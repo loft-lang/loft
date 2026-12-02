@@ -168,18 +168,18 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer?) -> 
       _ => ""
     };
     d = if plain_name == "" { -1 } else { el::def_nr(e, plain_name) };
+    tv_found = false;
     for tv in e.type_vars {
       if tv.spelling == plain_name {
-        el::refuse(e, "a `sizeof` of a type variable");
-        return ex(ir::NdNull, int_t);
+        tv_found = true;
       }
     }
-    if plain_name == "" || (d >= 0 && el::def(e, d).def_type != el::DT_ENUM_VALUE) {
+    if plain_name == "" || tv_found || (d >= 0 && el::def(e, d).def_type != el::DT_ENUM_VALUE) {
       t = el_types::parse_type(e, st!);
       if t == null {
         return ex(ir::NdNull, int_t);
       }
-      return sized(e, packed_size(e, t!, d), int_t);
+      return sizeof_value(e, t!, d, int_t);
     }
     value = st;
   }
@@ -189,7 +189,7 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer?) -> 
   }
   aft = assoc_field_type(e, vars, value!);
   if aft != null {
-    return sized(e, packed_size(e, aft!, -1), int_t);
+    return sizeof_value(e, aft!, -1, int_t);
   }
   x = match e.p.nodes[value!] { STy { name: nm } => name_expression(e, vars, nm, "", false), _ => el_ex_assign::expression(e, vars, value!) };
   en = match el_types::base(x.tp) { TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
@@ -199,11 +199,25 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer?) -> 
     }
     return ex(variant_size(e, vars, x.code, en, packed_size(e, x.tp, -1)), int_t);
   }
+  if el_types::type_var(e, el_types::base(x.tp)) >= 0 {
+    return sizeof_value(e, x.tp, -1, int_t);
+  }
   if !(el_types::base(x.tp) is TyTuple) && elm_def(e, x.tp) < 0 {
     el::refuse(e, "a `sizeof` of a value of this type: {type_kind(x.tp)}");
     return ex(ir::NdNull, int_t);
   }
-  sized(e, packed_size(e, x.tp, -1), int_t)
+  sizeof_value(e, x.tp, -1, int_t)
+}
+
+pub fn sizeof_value(e: el::El, tp: ir::TypeT, alias: integer, int_t: ir::TypeT) -> Ex {
+  if e.first_pass {
+    return ex(ir::NdNull, int_t);
+  }
+  tvh = el_types::type_var(e, el_types::base(tp));
+  if tvh >= 0 {
+    return ex(el_ir::cl(e, "OpSizeofRef", [ir::NdInt { n: -2147483647 }, ir::NdInt { n: tvh }]), int_t);
+  }
+  sized(e, packed_size(e, tp, alias), int_t)
 }
 
 pub fn sized(e: el::El, n: integer, int_t: ir::TypeT) -> Ex {
@@ -260,6 +274,9 @@ pub fn packed_size(e: el::El, t: ir::TypeT, alias: integer) -> integer {
     TyTrie { n: _ } => { return collection_size(e, t); },
     TyTuple { elems } => {
       d = el_types::tuple_def_of(e, elems);
+      if d >= 0 {
+        el_schema::lay_out_late(e, d);
+      }
       kt = if d < 0 { el::NO_TYPE } else { el::def(e, d).known_type };
       return if kt == el::NO_TYPE { -1 } else { e.b.types[kt]!.size };
     },
@@ -390,7 +407,19 @@ pub fn capture_test(e: el::El, vars: el_vars::Vars, x: Ex, vd: integer, test: ir
       }
     }
     read = field_get(e, vd, a, stable);
+    raw_read = read;
+    if !e.first_pass && is_nullable_wrapper(e, ft) && read != null {
+      rtag = el_ex_into::read_through_tag(e, vars, ex(read!, ft));
+      if rtag == null {
+        return ex(ir::NdNull, ir::TyBoolean);
+      }
+      read = rtag!.code;
+      ft = rtag!.tp;
+    }
     v = el_vars::create_unique(vars, "mv_{f}", ft);
+    if !e.first_pass {
+      el_vars::set_var_type(vars, v, ft);
+    }
     el_vars::set_defined(vars, v);
     // A text payload is bound as its own copy of the characters (`record_text_payload_view`
     // is the scope pass's note); a scalar owns nothing.
@@ -402,9 +431,9 @@ pub fn capture_test(e: el::El, vars: el_vars::Vars, x: Ex, vd: integer, test: ir
       return ex(ir::NdNull, ir::TyBoolean);
     }
     // (`mv_field_origin`, loft#1160: the field this capture projects.)
-    if !e.first_pass && !vars.mv_origins.contains(v) {
+    if !e.first_pass && !vars.mv_origins.contains(v) && raw_read != null {
       vars.mv_origins += [v];
-      vars.mv_origin_reads += [read!];
+      vars.mv_origin_reads += [raw_read!];
       vars.mv_origin_defs += [vd];
     }
     vars.is_bindings += [el_ir::v_set(v, read!)];
@@ -514,18 +543,18 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
   // untyped there, resolved — or refused — on the second.  (`parse_var_inner`'s unresolved arm:
   // the first pass makes a variable of that name, user-named, the forward reference it most
   // likely is — the second pass resolves the name past it, `name_expression`.)
-  if e.first_pass && d < 0 {
+  if e.first_pass && (d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN) {
     // (Only a lower-case name, a function's spelling: a capitalised one the port cannot resolve
     // is a constant or a type variable it does not carry, which Rust resolves.)
     type_spelled = looks_like_a_type(name) || (starts_uppercase(name) && site_followed_by_dot(e, vars));
-    if !type_spelled && len(name) > 0 && name[0..1] == name[0..1].to_lowercase() {
+    if d < 0 && !type_spelled && len(name) > 0 && name[0..1] == name[0..1].to_lowercase() {
       uv = el_vars::add_variable(vars, name, ir::TyUnknown { n: 0 });
       el_vars::mark_user_named(vars, uv, "parse_var_inner");
     }
     // (A type's spelling — a variant written above its enum, `Two`, or a `.`-qualified enum name
     // `T.N` / `U.Ua` — leaves a stub of the name the declaration adopts in place, loft#801,
     // loft#1047; a foreign `<T>` placeholder occupies no name in this source, `@FR-G-Gen-Scope`.)
-    if type_spelled && visible_def_nr(e, name) < 0 && e.at >= 0 && !el::pending_import_names(e, name) && !visible_any_source(e, name) {
+    if d < 0 && type_spelled && visible_def_nr(e, name) < 0 && e.at >= 0 && !el::pending_import_names(e, name) && !visible_any_source(e, name) {
       e.speculative += [el::add_def(e, name, el::pos_at(e, e.at), el::DT_UNKNOWN)];
     }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -590,7 +619,8 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
           return ex(ir::NdNull, c.tp);
         }
         el_vars::in_use(vars, e.closure_var, true);
-        a = attr_nr(el::def(e, e.closure_rec), name);
+        cslot = el_ex_closure::capture_slot(e, e.context, e.closure_rec, name);
+        a = attr_nr(el::def(e, e.closure_rec), cslot);
         got = if a < 0 { null } else { field_get(e, e.closure_rec, a, ir::NdVar { n: e.closure_var }) };
         if got == null {
           el::refuse(e, "a captured local with no field in its closure record");
@@ -603,7 +633,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
         }
         // A shared record or vector reads as the captured value's own type; a NULLABLE one as
         // its closure-record field, the dense pointer borrowing `__closure` (`closure_capture_read`).
-        if el_ex_closure::record_type(e, c.tp) || el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp)) {
+        if el_ex_closure::record_type(e, c.tp) || el_convert::struct_enum(el_types::base(c.tp)) || el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp)) {
           if c.tp is TyOptional {
             return ex(got!, el_types::with_deps(el_types::without_deps(el_types::base(c.tp)), [e.closure_var]));
           }
@@ -613,7 +643,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
           if keyed_kind(el_types::base(c.tp)) || el_types::base(c.tp) is TyVector {
             return ex(got!, el_types::with_deps(c.tp, [e.closure_var]));
           }
-          return ex(got!, c.tp);
+          return ex(got!, el_types::with_deps(el_types::without_deps(c.tp), [e.closure_var]));
         }
         // (`t.depending(closure_param)`: a captured text read borrows the closure record, whose
         // store holds it — `-> text["__closure", …]` where a lambda answers one.)

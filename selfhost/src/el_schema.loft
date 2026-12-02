@@ -335,12 +335,12 @@ pub fn make_vector_def(e: el::El, elm: ir::TypeT, nm: text, pos: ir::Position, t
   // a known element (`??`'s default) has them made when the literal is built, `main_vector` first.
   match t {
     TyInteger { spec } => {
-      if narrow_early && (el_types::narrow_width(spec) > 0 || el_types::uint4(spec)) {
+      if store && narrow_early && (el_types::narrow_width(spec) > 0 || el_types::uint4(spec)) {
         vector_type(e, content_type(e, t));
       }
     },
     // (…and a nullable narrow one's, its nullable row: `byte<0,true>`.)
-    TyOptional { inner: noi } => match noi { TyInteger { spec: nos } => { if narrow_early && el_types::narrow_width(nos) > 0 { vector_type(e, content_type(e, t)); } }, _ => {} },
+    TyOptional { inner: noi } => match noi { TyInteger { spec: nos } => { if store && narrow_early && (el_types::narrow_width(nos) > 0 || el_types::uint4(nos)) { vector_type(e, content_type(e, t)); } }, _ => {} },
     _ => {}
   }
   // (A tagged `__nullable<S>` element's row follows its holder's: made where `main_vector` is filled.)
@@ -376,7 +376,7 @@ pub fn pushed_vector_row(e: el::El, t: ir::TypeT) {
         return;
       }
     },
-    TyOptional { inner: poi } => match poi { TyInteger { spec: pos } => { if el_types::narrow_width(pos) > 0 { vector_type(e, content_type(e, t)); return; } }, _ => {} },
+    TyOptional { inner: poi } => match poi { TyInteger { spec: pos } => { if el_types::narrow_width(pos) > 0 || el_types::uint4(pos) { vector_type(e, content_type(e, t)); return; } }, _ => {} },
     _ => {}
   }
   vector_store_type(e, t, nm);
@@ -678,6 +678,11 @@ fn fill_database(e: el::El, d: integer) {
                 vtd = match el_types::base(ove) { TyReference { n: oen } => oen, TyEnum { n: oen } => oen, _ => if el::source_nr(e, 0, el_types::elem_name(e, el_types::base(ove))) >= 0 { el::source_nr(e, 0, el_types::elem_name(e, el_types::base(ove))) } else { el::source_nr(e, 0, "vector") } };
               }
             },
+            TyFloat => { vtd = el::source_nr(e, 0, "float"); },
+            TySingle => { vtd = el::source_nr(e, 0, "single"); },
+            TyBoolean => { vtd = el::source_nr(e, 0, "boolean"); },
+            TyCharacter => { vtd = el::source_nr(e, 0, "character"); },
+            TyEnum { n: oen, is_ref: oer } => { if !oer && el_types::type_var(e, ovi) < 0 { vtd = oen; } },
             _ => {}
           },
           TyReference { n: vrn, dep: vrd } => { if len(vrd) == 0 && el_types::type_var(e, vti) < 0 { vtd = vrn; } },
@@ -849,7 +854,7 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
     // A nullable struct enum's slot is the enum's record (its null the zero tag).
     // (A nullable plain enum is stored as the enum's byte, its null inside: `vector<C?>` is laid
     // out as `vector<C>`.)
-    TyOptional { inner } => match inner { TyEnum { n, is_ref: _ } => enum_content(e, n), TyInteger { spec: ns } => if el_types::int4(ns) || el_types::narrow_width(ns) > 0 { int_part(e, ns, el::NONE, true) } else if el_types::nullable_scalar_elem(e, t) == "integer" { schema_type(e, "integer") } else { -1 }, TyFloat => known(e, "float"), TyBoolean => known(e, "boolean"), TyText { dep: _ } => known(e, "text"), _ => -1 },
+    TyOptional { inner } => match inner { TyEnum { n, is_ref: _ } => enum_content(e, n), TyInteger { spec: ns } => if el_types::int4(ns) || el_types::uint4(ns) || el_types::narrow_width(ns) > 0 { int_part(e, ns, el::NONE, true) } else if el_types::nullable_scalar_elem(e, t) == "integer" { schema_type(e, "integer") } else { -1 }, TyFloat => known(e, "float"), TyBoolean => known(e, "boolean"), TyText { dep: _ } => known(e, "text"), TyCharacter => known(e, "character"), _ => -1 },
     TyBoolean => known(e, "boolean"),
     TyFloat => known(e, "float"),
     TySingle => known(e, "single"),
@@ -907,6 +912,9 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
         return if ic < 0 { -1 } else { vector_type(e, ic) };
       }
       nm = el_types::elem_name(e, inner);
+      if nm == "" && inner is TyVector {
+        nm = el_types::type_key_name(e, inner);
+      }
       if nm == "" {
         return -1;
       }
@@ -1093,7 +1101,7 @@ fn key_contents(e: el::El, content: integer, position: integer, cs: vector<integ
 
 // The element store type of a keyed collection, registered first where it is missing.
 fn keyed_content(e: el::El, n: integer) -> integer {
-  if el::def(e, n).def_type != el::DT_STRUCT {
+  if el::def(e, n).def_type != el::DT_STRUCT && el::def(e, n).def_type != el::DT_ENUM_VALUE {
     return -1;
   }
   if el::def(e, n).known_type == NO_TYPE {
@@ -1272,8 +1280,15 @@ fn narrow_part(e: el::El, name: text, part: ir::DbParts, size: integer) -> integ
 // first time it is asked for — a 4-byte handle, complex.
 pub fn vector_type(e: el::El, content: integer) -> integer {
   // (A content with no store type yet — a tuple's record ahead of its layout — is the bare
-  // `vector` row, as `Stores::vector` names it.)
-  name = if content < 0 || content >= len(e.b.types) { "vector" } else { "vector<{e.b.types[content].name}>" };
+  // `vector` row, as `Stores::vector` names it.  `promoted_lookup_key`: `finish` renames a linked
+  // element's `vector<T>` to `array<T>`, so look up the constructor spelling.)
+  inner_nm = if content < 0 || content >= len(e.b.types) { "" } else {
+    ct = e.b.types[content];
+    if starts_with(ct.name, "array<") { "vector<{ct.name[6..]}" }
+    else if starts_with(ct.name, "ordered<") { "sorted<{ct.name[8..]}" }
+    else { ct.name }
+  };
+  name = if inner_nm == "" { "vector" } else { "vector<{inner_nm}>" };
   t = schema_type(e, name);
   if t >= 0 {
     return t;

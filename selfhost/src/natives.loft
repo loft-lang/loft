@@ -732,6 +732,7 @@ pub struct ParJob {
   acc: integer?,
   parts: vector<integer?>,
   phase: integer,
+  since: integer,
 }
 
 pub struct ParBuf {
@@ -957,7 +958,7 @@ pub fn par_start(pk: integer, img: ir::RunImage, stk: integer, regs: vector<inte
   wret = if w.ret >= 1 && w.ret <= 8 { w.ret } else if rsize < 1 { 1 } else if rsize > 8 { 8 } else { rsize };
   n = crt::vec_len(io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0);
   nth = if threads < 1 { 1 } else if threads > n { n } else { threads };
-  job = ParJob { plan: w.row, kind: pk, depth: (regs[2] ?? 0) + 1, back: regs[1] ?? 0, start: img.starts[wdef] ?? 0, input: w.input, ret: if pk == PAR_QUEUE_NARROW { w.ret } else { wret }, stride: rsize, in_s: io[0] ?? NULL_STORE, in_r: io[1] ?? 0, in_p: io[2] ?? 0, esize: esize, extras: extras, row: 0, n: n, res: [], texts: [], bytes: [], refs: [], wtexts: w.texts, wbase: 0, dests: w.dests, held: [], init: init, threads: nth, t: 0, rend: if nth > 0 { (n / nth) ?? 0 } else { 0 }, acc: init, parts: [], phase: 0 };
+  job = ParJob { plan: w.row, kind: pk, depth: (regs[2] ?? 0) + 1, back: regs[1] ?? 0, start: img.starts[wdef] ?? 0, input: w.input, ret: if pk == PAR_QUEUE_NARROW { w.ret } else { wret }, stride: rsize, in_s: io[0] ?? NULL_STORE, in_r: io[1] ?? 0, in_p: io[2] ?? 0, esize: esize, extras: extras, row: 0, n: n, res: [], texts: [], bytes: [], refs: [], wtexts: w.texts, wbase: 0, dests: w.dests, held: [], init: init, threads: nth, t: 0, rend: if nth > 0 { (n / nth) ?? 0 } else { 0 }, acc: init, parts: [], phase: 0, since: crt::serial_now() };
   if n == 0 {
     if pk == PAR_DISCARD {
       regs[0] = sp;
@@ -1079,7 +1080,7 @@ pub fn par_return(stk: integer, regs: vector<integer>, pjobs: vector<ParJob>, pb
           seen = true;
         }
       }
-      if st != NULL_STORE && !seen {
+      if st != NULL_STORE && !seen && crt::store_serial(st) > pjobs[k]!.since {
         ad += [st];
       }
       j += 3;

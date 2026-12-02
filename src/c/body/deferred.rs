@@ -84,6 +84,18 @@ fn read_op(name: &str) -> bool {
                 | "OpGetText"
                 | "OpConvBoolFromRef"
                 | "OpRefIsNull"
+                | "OpWalkBegin"
+                | "OpWalkVec"
+                | "OpWalkStep"
+                | "OpWalkIsLast"
+                | "OpWalkReordered"
+                | "OpCursorStageVecRemove"
+                | "OpCursorStageKeyedRemove"
+                | "OpTextSliceStart"
+                | "OpTextSliceEnd"
+                | "OpCursorSetPos"
+                | "OpCursorIndex"
+                | "OpCursorNextPos"
         )
 }
 

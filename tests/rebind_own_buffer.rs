@@ -88,7 +88,7 @@ fn the_switch_keeps_the_own_buffer_copied() {
 
 #[test]
 fn a_view_of_the_local_read_across_the_call_declines() {
-    let found = verdicts(VIEW, &[]);
+    let found = verdicts(VIEW, &[("LOFT_NO_WALK_REPLACE_COPY", "1")]);
     expect(
         &found,
         &[(
@@ -97,4 +97,24 @@ fn a_view_of_the_local_read_across_the_call_declines() {
             "DECLINED: a view of the local is read across the call",
         )],
     );
+}
+
+#[test]
+fn walk_replace_isolates_the_walk_so_rebind_admits_and_runs_cleanly() {
+    let found = verdicts(VIEW, &[]);
+    expect(&found, &[("n_plain", "n_shift", "ADMITTED")]);
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join(VIEW);
+    let out = loft::platform::process::harness_command(PathBuf::from(env!("CARGO_BIN_EXE_loft")))
+        .arg("--interpret")
+        .arg(&src)
+        .env("LOFT_POISON", "1")
+        .env("LOFT_LEAK_CHECK", "1")
+        .output()
+        .expect("run rebind-view-across-call");
+    assert!(
+        out.status.success(),
+        "rebind-view-across-call failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "420012003");
 }

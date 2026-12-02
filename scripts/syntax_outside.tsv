@@ -12,7 +12,6 @@ computed	unreached: a field expression run at every read of the field; it sees o
 default	unreached: a field expression run when a record is built without the field; it sees only the record
 init	unreached: a field expression run once when a record is built; it sees only the record
 virtual	unreached: the older spelling of `computed`
-next	unreached: `f#next = e` moves a file's position and takes an expression; the prelude has no file
 read	unreached: `f#read(n)` takes a byte count; the prelude has no file
 format	unreached: `f#format = e` takes a value; the prelude has no file
 lock	unreached: `d#lock = e` takes a boolean; a locked store would stop the cell's own writes

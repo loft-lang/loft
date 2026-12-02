@@ -116,6 +116,11 @@ pub(super) struct Graph {
     /// a call's answer reads them (`Run::shapes_answer`), and the call drops them.
     args: BTreeMap<usize, Tgt>,
     nodes: Vec<Node>,
+    /// The walks running here (@PLN237 H4, `@FR-I-Replace`), by the local a walk reads its
+    /// collection through — its hold (`Function::is_walk_hold`) or its iteration state: the
+    /// collection's local, its node, and whether the collection was replaced since the walk
+    /// began (a write-back through `&`, `OpReplaceKeyed` into it, its holder re-initialised).
+    holds: BTreeMap<u16, (u16, Tgt, bool)>,
     meta: Meta,
 }
 
@@ -134,6 +139,8 @@ pub(super) struct Meta {
     left: BTreeMap<u16, (u16, bool)>,
     /// Per local, how it holds what it names on this path (set at each bind).
     kind: BTreeMap<u16, Hold>,
+    /// Per walk (`Graph::holds`), what replaced its collection and where.
+    replaced: BTreeMap<u16, (u32, String)>,
 }
 
 /// How a local holds the store it names, in the RULES' terms.  A plain bind copies
@@ -154,7 +161,10 @@ pub(super) enum Hold {
 
 impl PartialEq for Graph {
     fn eq(&self, other: &Self) -> bool {
-        self.names == other.names && self.args == other.args && self.nodes == other.nodes
+        self.names == other.names
+            && self.args == other.args
+            && self.nodes == other.nodes
+            && self.holds == other.holds
     }
 }
 
@@ -168,7 +178,12 @@ impl PartialOrd for Graph {
 
 impl Ord for Graph {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        (&self.names, &self.args, &self.nodes).cmp(&(&other.names, &other.args, &other.nodes))
+        (&self.names, &self.args, &self.nodes, &self.holds).cmp(&(
+            &other.names,
+            &other.args,
+            &other.nodes,
+            &other.holds,
+        ))
     }
 }
 
@@ -202,6 +217,14 @@ pub(super) struct ShapeRun {
     /// Per finding, the graph and path it fired on (`explain` only).
     pub(super) witness: BTreeMap<(&'static str, u32), String>,
     serial: std::cell::Cell<u32>,
+    /// The leak evidence (@PLN237 H3b), per site: a store the graphs let go live (no name,
+    /// argument or slot reaches it any more), and one live at an exit that the answer and the
+    /// parameters do not reach (`unsure` where an unknown target could be it).
+    pub(super) lost: BTreeSet<u32>,
+    pub(super) exit_live: BTreeSet<u32>,
+    pub(super) exit_unsure: BTreeSet<u32>,
+    /// The sites the graphs made a store of (`mint`).
+    seen: std::cell::RefCell<BTreeSet<u32>>,
     /// Each store's facts (`facts_on` only).
     pub(super) story: BTreeMap<StoryKey, Story>,
     /// The line each site first made a store at, for the facts (`mint` sees the walk only
@@ -223,6 +246,41 @@ impl ShapeRun {
     /// The walk forgot a local past the cap (`widen`): its silence says less.
     pub(super) fn forgot(&self) -> bool {
         FORGETS.load(std::sync::atomic::Ordering::Relaxed) != self.forgets_at
+    }
+
+    /// Whether the graphs may veto a records leak of a store of `site` (@PLN237 H3b): they
+    /// followed the whole function, made stores of that site, and never let one go live — at
+    /// a rebind, a scope end or an exit — or lost sight of it.  `LOFT_RECORDS_NO_VETO=1` and
+    /// `LOFT_RECORDS_NO_LEAK_VETO=1` veto none.
+    pub(super) fn vetoes_leak(&self, site: u32) -> bool {
+        !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VETO").is_some())
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_LEAK_VETO").is_some())
+            && !self.top
+            && !self.forgot()
+            && self.seen.borrow().contains(&site)
+            && !self.lost.contains(&site)
+            && !self.exit_live.contains(&site)
+            && !self.exit_unsure.contains(&site)
+    }
+
+    /// Why the graphs do not veto a records leak of `site` (`vetoes_leak`), for the debugging
+    /// output; `None` where they do.
+    pub(super) fn leak_kept_by(&self, site: u32) -> Option<&'static str> {
+        if self.top {
+            Some("the graphs gave up")
+        } else if self.forgot() {
+            Some("the graphs forgot a local")
+        } else if !self.seen.borrow().contains(&site) {
+            Some("the graphs made no store of the site")
+        } else if self.lost.contains(&site) {
+            Some("a graph let a store of the site go live")
+        } else if self.exit_live.contains(&site) {
+            Some("a graph reaches an exit with a store of the site live")
+        } else if self.exit_unsure.contains(&site) {
+            Some("a graph reaches an exit with a store of the site live, maybe handed out")
+        } else {
+            None
+        }
     }
 
     /// Whether the graphs may veto a records finding of `kind` about local `name` at `line`
@@ -375,6 +433,32 @@ impl Graph {
     /// The canonical form: nodes numbered breadth-first from the locals in order, then by slot
     /// offset; a node no local reaches is dropped, one deeper than `DEPTH` is unknown.  Two
     /// graphs that differ only in node numbering get one form.
+    /// The nodes reachable from `roots` through slots, at any depth.
+    fn reach(&self, roots: impl Iterator<Item = Tgt>) -> BTreeSet<u16> {
+        let mut seen = BTreeSet::new();
+        let mut todo: Vec<Tgt> = roots.collect();
+        while let Some(t) = todo.pop() {
+            if let Tgt::Node(n) = t
+                && seen.insert(n)
+            {
+                todo.extend(self.nodes[n as usize].slots.values().copied());
+            }
+        }
+        seen
+    }
+
+    /// Whether an unknown target is reachable from `roots` through slots.
+    fn reaches_unknown(&self, roots: impl Iterator<Item = Tgt>) -> bool {
+        let roots: Vec<Tgt> = roots.collect();
+        roots.contains(&Tgt::Unknown)
+            || self.reach(roots.into_iter()).iter().any(|n| {
+                self.nodes[*n as usize]
+                    .slots
+                    .values()
+                    .any(|t| *t == Tgt::Unknown)
+            })
+    }
+
     fn canon(&self) -> Graph {
         let mut map: Vec<Option<u16>> = vec![None; self.nodes.len()];
         let mut order: Vec<(usize, usize)> = Vec::new();
@@ -387,7 +471,12 @@ impl Graph {
                 order.push((n as usize, depth));
             }
         };
-        for t in self.names.values().chain(self.args.values()) {
+        for t in self
+            .names
+            .values()
+            .chain(self.args.values())
+            .chain(self.holds.values().map(|(_, t, _)| t))
+        {
             visit(*t, 0, &mut order);
         }
         let mut i = 0;
@@ -424,6 +513,7 @@ impl Graph {
                 .filter_map(|(n, x)| key(*n).map(|m| (m, *x)))
                 .collect(),
             kind: self.meta.kind.clone(),
+            replaced: self.meta.replaced.clone(),
         };
         Graph {
             meta,
@@ -439,6 +529,12 @@ impl Graph {
                 .iter()
                 .map(|(k, t)| (*k, tr(*t)))
                 .filter(|(_, t)| *t != Tgt::Unknown)
+                .collect(),
+            holds: self
+                .holds
+                .iter()
+                .map(|(k, (c, t, r))| (*k, (*c, tr(*t), *r)))
+                .filter(|(_, (_, t, _))| matches!(t, Tgt::Node(_)))
                 .collect(),
             nodes: order
                 .iter()
@@ -683,6 +779,28 @@ impl Run<'_> {
         for g in gs {
             out.extend(f(self, g));
         }
+        for g in &out {
+            let reached = g.reach(g.names.values().chain(g.args.values()).copied());
+            for n in Self::own_live(g) {
+                if !reached.contains(&n)
+                    && self.shape.lost.insert(g.nodes[n as usize].site)
+                    && self.shape.explain
+                {
+                    self.witness("lost", g);
+                    let path = self
+                        .shape
+                        .witness
+                        .get(&("lost", self.line))
+                        .cloned()
+                        .unwrap_or_default();
+                    eprintln!(
+                        "    line {}: {} is let go live{path}",
+                        self.line,
+                        self.label(g, Tgt::Node(n)),
+                    );
+                }
+            }
+        }
         st.shapes = Shapes::from_graphs(out);
         self.shapes_note(st);
     }
@@ -875,6 +993,7 @@ impl Run<'_> {
                     g.meta.left.insert(n, (*v, false));
                 }
                 g.names.remove(v);
+                g.holds.remove(v);
             }
             vec![g]
         });
@@ -900,8 +1019,8 @@ impl Run<'_> {
 
     /// A parameter the source wrote and passes by value (`@FR-F-ParamRebind`): not a hidden
     /// buffer, not a `&` parameter — the one whose stashed free the records judge.
-    fn visible_param(&self, p: u16) -> bool {
-        // As the records ask it (`Run::stashed_free`): the function's parameter attribute.
+    pub(super) fn visible_param(&self, p: u16) -> bool {
+        // The function's parameter attribute, as the records ask it too (`Run::stashed_free`).
         self.params.iter().position(|q| *q == p).is_some_and(|i| {
             self.data
                 .def(self.d_nr)
@@ -1519,8 +1638,207 @@ impl Run<'_> {
             .first()
             .filter(|a| matches!(a.unspan(), Value::Var(_) | Value::TupleGet(..)))
             .map(|a| self.render(a));
+        self.shapes_walk_reads(st, args);
+        self.shapes_write_backs(st, d, args);
         self.shapes_call_effect(st, node, d, args);
         self.shape.subject = None;
+    }
+
+    /// A call that may write back through a `&` argument (`f(OpCreateStack(w))`, @FR-F-ParamRef)
+    /// rebinds `w` in a way the graphs do not follow: the store `w` named is one they cannot
+    /// vouch for, so no leak of its site is vetoed (`ShapeRun::lost`).
+    fn shapes_write_backs(&mut self, st: &mut State, d: u32, args: &[Value]) {
+        let callee = self.data.def(d).name();
+        let callee = callee.strip_prefix("n_").unwrap_or(callee).to_string();
+        for (i, a) in args.iter().enumerate() {
+            let Value::Call(op, cargs) = a.unspan() else {
+                continue;
+            };
+            let replaces = u16::try_from(i).is_ok_and(|p| {
+                self.data
+                    .walk_replaced
+                    .get(&d)
+                    .is_some_and(|ps| ps.contains(&p))
+            });
+            if self.op_name(*op) != "OpCreateStack"
+                || !(replaces || super::call::may_write_back(self.data, d, i))
+            {
+                continue;
+            }
+            let Some(Value::Var(w)) = cargs.first().map(Value::unspan) else {
+                continue;
+            };
+            let w = *w;
+            let cause = format!("`{callee}` replaced `{}`", self.var_name(w));
+            self.shapes_map(st, |run, mut g| {
+                if let Tgt::Node(n) = g.get(w) {
+                    run.shape.lost.insert(g.nodes[n as usize].site);
+                }
+                let t = run.walk_node(&g, w);
+                run.replace_walked(&mut g, t, &cause);
+                vec![g]
+            });
+        }
+    }
+
+    /// The node the collection local `c` is kept in: its own, or — for a collection the graphs
+    /// do not follow, a vector field read out of its record (`v = OpGetField(__vdb_1, …)`) —
+    /// the node of a local its type depends on (@PLN237 H4).
+    fn walk_node(&self, g: &Graph, c: u16) -> Tgt {
+        let vars = &self.data.def(self.d_nr).variables;
+        let mut todo = vec![(c, 0u8)];
+        while let Some((v, depth)) = todo.pop() {
+            if let t @ Tgt::Node(_) = g.get(v) {
+                return t;
+            }
+            if depth < 3 && v < vars.count() {
+                todo.extend(vars.tp(v).depend().into_iter().map(|d| (d, depth + 1)));
+            }
+        }
+        Tgt::Unknown
+    }
+
+    /// The collection in node `t` is replaced in place: every walk over it reads what replaced
+    /// it from here (`Graph::holds`), so its next read is a use after end.
+    fn replace_walked(&self, g: &mut Graph, t: Tgt, cause: &str) {
+        if !matches!(t, Tgt::Node(_)) {
+            return;
+        }
+        let keys: Vec<u16> = g
+            .holds
+            .iter()
+            .filter(|(_, (_, n, _))| *n == t)
+            .map(|(k, _)| *k)
+            .collect();
+        for k in keys {
+            if let Some(h) = g.holds.get_mut(&k) {
+                h.2 = true;
+            }
+            g.meta
+                .replaced
+                .entry(k)
+                .or_insert_with(|| (self.line, cause.to_string()));
+        }
+    }
+
+    /// `x = val` (after `shapes_bind`): a walk begins where `x` is a walk's hold
+    /// (`Function::is_walk_hold`) or its iteration state (`OpIterate(src, …)`); its collection
+    /// is the local `src` (or the hold's value) is rooted at, or the one the hold's type
+    /// depends on (a keyed snapshot, `n_hash_sorted(h, …)`).  Any other bind of `x` ends the
+    /// walk it kept (`Graph::holds`, @PLN237 H4).
+    pub(super) fn shapes_walk_bind(&mut self, st: &mut State, x: u16, val: &Value) {
+        if !st.shapes.active() {
+            return;
+        }
+        let vars = &self.data.def(self.d_nr).variables;
+        let hold = x < vars.count() && vars.is_walk_hold(x);
+        let src = match val.unspan() {
+            Value::Call(d, a) if self.op_name(*d) == "OpIterate" => a.first(),
+            _ if hold => Some(val),
+            _ => None,
+        };
+        // `x` keeps a walk, or is the collection a walk steps by name (its iteration state,
+        // `OpStepKey(state, x, …)`, not a hold, which keeps the store it was bound to).
+        let (kept, stepped) = match &st.shapes {
+            Shapes::Set(gs) => (
+                gs.iter().any(|g| g.holds.contains_key(&x)),
+                gs.iter().any(|g| {
+                    g.holds
+                        .iter()
+                        .any(|(k, (c, _, _))| *c == x && !vars.is_walk_hold(*k))
+                }),
+            ),
+            _ => (false, false),
+        };
+        if src.is_none() && !kept && !stepped {
+            return;
+        }
+        let cause = format!("`{}` was rebound", self.var_name(x));
+        let root = src.and_then(|v| Self::root_var(Some(v), self.ops.get_field));
+        let deps: Vec<u16> = if hold {
+            vars.tp(x).depend()
+        } else {
+            Vec::new()
+        };
+        self.shapes_map(st, |run, mut g| {
+            if stepped {
+                // The walks stepping `x` by name read the store it names now.
+                let now = run.walk_node(&g, x);
+                let vars = &run.data.def(run.d_nr).variables;
+                let keys: Vec<u16> = g
+                    .holds
+                    .iter()
+                    .filter(|(k, (c, t, _))| *c == x && !vars.is_walk_hold(**k) && *t != now)
+                    .map(|(k, _)| *k)
+                    .collect();
+                for k in keys {
+                    if let Some(h) = g.holds.get_mut(&k) {
+                        h.2 = true;
+                    }
+                    g.meta
+                        .replaced
+                        .entry(k)
+                        .or_insert_with(|| (run.line, cause.clone()));
+                }
+            }
+            g.holds.remove(&x);
+            g.meta.replaced.remove(&x);
+            if src.is_some() {
+                let walk = root
+                    .and_then(|r| {
+                        g.holds.get(&r).copied().or_else(|| {
+                            let t = run.walk_node(&g, r);
+                            matches!(t, Tgt::Node(_)).then_some((r, t, false))
+                        })
+                    })
+                    .or_else(|| {
+                        deps.iter().find_map(|d| {
+                            let t = run.walk_node(&g, *d);
+                            matches!(t, Tgt::Node(_)).then_some((*d, t, false))
+                        })
+                    });
+                if let Some(w) = walk {
+                    g.holds.insert(x, w);
+                }
+            }
+            vec![g]
+        });
+    }
+
+    /// A read through a walk's hold or iteration state (an argument `k` of the call being
+    /// evaluated): where the collection was replaced since the walk began, or freed, the walk
+    /// reads what it did not start with — a use after end (`@FR-I-Replace`, @PLN237 H4).
+    fn shapes_walk_reads(&mut self, st: &State, args: &[Value]) {
+        let Shapes::Set(gs) = &st.shapes else {
+            return;
+        };
+        for a in args {
+            let Value::Var(k) = a.unspan() else {
+                continue;
+            };
+            for g in gs {
+                let Some(&(c, t, replaced)) = g.holds.get(k) else {
+                    continue;
+                };
+                let freed = !g.names.contains_key(k) && g.freed(t);
+                if !replaced && !freed {
+                    continue;
+                }
+                let cn = self.var_name(c);
+                let why = g.meta.replaced.get(k).map_or_else(
+                    || "its store was freed".to_string(),
+                    |(l, cause)| format!("{cause} at line {l}"),
+                );
+                self.shape_find(
+                    "use-after-end",
+                    format!(
+                        "the walk over `{cn}` reads it after {why}: a walk keeps the collection \
+                         it started with"
+                    ),
+                );
+                self.witness("use-after-end", g);
+            }
+        }
     }
 
     /// A call's effect on each graph, one arm per op.
@@ -1564,6 +1882,7 @@ impl Run<'_> {
                 self.shapes_map(st, |run, mut g| {
                     // A store the local still names is re-initialised in place.
                     if let Tgt::Node(n) = g.get(r) {
+                        run.replace_walked(&mut g, Tgt::Node(n), &format!("`{rn}` was made again"));
                         let node = &mut g.nodes[n as usize];
                         node.freed = LIVE;
                         node.slots.clear();
@@ -1583,6 +1902,19 @@ impl Run<'_> {
                             format!("`{rn}` = a new {}", run.label(g, t))
                         });
                     }
+                    vec![g]
+                });
+            }
+            // A keyed collection's contents replaced in place (`c = [...]`): a walk over it
+            // reads what replaced it (@PLN237 H4).
+            "OpReplaceKeyed" => {
+                let Some(c) = Self::root_var(args.get(1), self.ops.get_field) else {
+                    return;
+                };
+                let cause = format!("`{}` was replaced", self.var_name(c));
+                self.shapes_map(st, |run, mut g| {
+                    let t = run.walk_node(&g, c);
+                    run.replace_walked(&mut g, t, &cause);
                     vec![g]
                 });
             }
@@ -1622,20 +1954,40 @@ impl Run<'_> {
                     vec![g]
                 });
             }
+            // A copy of a record's fields; the type's `0x8000` bit frees the source store after
+            // it (a move of a fresh value, `state::io::replace_keyed`), bare: its fields go on
+            // in the copy.
             "OpCopyRecord" => {
                 let (Some(src), Some(dst)) = (var0, Self::first_var(args, 1)) else {
                     return;
                 };
-                self.shapes_map(st, |_, mut g| {
-                    if let (Tgt::Node(a), Tgt::Node(b)) = (g.get(src), g.get(dst)) {
+                let moves = matches!(args.get(2).map(Value::unspan),
+                    Some(Value::Int(t)) if t & 0x8000 != 0);
+                let what = format!("the copy's free of its source `{}`", self.var_name(src));
+                self.shapes_map(st, |run, mut g| {
+                    let from = g.get(src);
+                    if let (Tgt::Node(a), Tgt::Node(b)) = (from, g.get(dst)) {
                         let slots = g.nodes[a as usize].slots.clone();
                         g.nodes[b as usize].slots = slots;
+                    }
+                    if moves
+                        && matches!(from, Tgt::Node(a) if g.nodes[a as usize].param == u16::MAX)
+                    {
+                        let cause = run.end_cause(&g, src);
+                        run.shape_free(&mut g, from, &what, &cause);
                     }
                     vec![g]
                 });
             }
-            // A tuple member freed (`OpFreeRef(c.0)`): its store, no local to reset.
-            "OpFreeRef" if matches!(args.first().map(Value::unspan), Some(Value::TupleGet(..))) => {
+            // A tuple member freed (`OpFreeRef(c.0)`), or a record's slot
+            // (`OpFreeRef(OpGetDbRef(___clos_1, 0))`, a rebuild's free of the old capture): its
+            // store, no local to reset.
+            "OpFreeRef"
+                if matches!(
+                    args.first().map(Value::unspan),
+                    Some(Value::TupleGet(..) | Value::Call(..))
+                ) =>
+            {
                 let a = &args[0];
                 let what = format!("`OpFreeRef({})`", self.render(a));
                 self.shapes_map(st, |run, mut g| {
@@ -1821,6 +2173,12 @@ impl Run<'_> {
         self.shape.shadowed = run.shape.shadowed;
         // The copy started from this walk's facts: what it adds is a path the graphs run.
         self.shape.story = std::mem::take(&mut run.shape.story);
+        // The copy started from this walk's evidence: what it adds is a path the graphs run.
+        self.shape.events = std::mem::take(&mut run.shape.events);
+        self.shape.lost = std::mem::take(&mut run.shape.lost);
+        self.shape.exit_live = std::mem::take(&mut run.shape.exit_live);
+        self.shape.exit_unsure = std::mem::take(&mut run.shape.exit_unsure);
+        self.shape.seen = std::mem::take(&mut run.shape.seen);
         self.shape.minted = std::mem::take(&mut run.shape.minted);
         out.map_or(Shapes::Off, |(s, _)| s.shapes)
     }
@@ -1867,6 +2225,47 @@ impl Run<'_> {
             }
             vec![g]
         });
+    }
+
+    /// An exit (a return, the function's end): every store of this frame still live that the
+    /// answer and the parameters do not reach is a leak there (`ShapeRun::exit_live`), unless
+    /// an unknown target among them could be it (`exit_unsure`).  The parameters' own names
+    /// count: a store bound to a buffer parameter goes back to the caller.
+    pub(super) fn shapes_exit(&mut self, st: &mut State) {
+        if !st.shapes.active() {
+            return;
+        }
+        let params: Vec<u16> = self.params.clone();
+        self.shapes_map(st, |run, g| {
+            let roots: Vec<Tgt> = std::iter::once(g.get(RESULT))
+                .chain(g.args.values().copied())
+                .chain(params.iter().map(|p| g.get(*p)))
+                .collect();
+            let unsure = roots.contains(&Tgt::Unknown) || g.reaches_unknown(roots.iter().copied());
+            let reached = g.reach(roots.into_iter());
+            for n in Self::own_live(&g) {
+                if !reached.contains(&n) {
+                    let site = g.nodes[n as usize].site;
+                    if unsure {
+                        run.shape.exit_unsure.insert(site);
+                    } else {
+                        run.shape.exit_live.insert(site);
+                    }
+                }
+            }
+            vec![g]
+        });
+    }
+
+    /// The nodes of `g` that are this frame's stores (a site, no parameter) and may be live.
+    fn own_live(g: &Graph) -> Vec<u16> {
+        (0..g.nodes.len())
+            .filter(|&n| {
+                let node = &g.nodes[n];
+                node.freed != FREED && node.param == u16::MAX && node.site != u32::MAX
+            })
+            .filter_map(|n| u16::try_from(n).ok())
+            .collect()
     }
 
     /// `@FR-O-Buffer` at an exit that answers another store: a store this frame minted into its
@@ -1945,6 +2344,7 @@ impl Run<'_> {
     /// A new node of `site` in `g`, with its serial and line kept for the debugging output.
     fn mint(&self, g: &mut Graph, site: u32) -> Tgt {
         let t = g.add(site);
+        self.shape.seen.borrow_mut().insert(site);
         // A store of no site (`u32::MAX`) is one the facts cannot name: left out.
         if facts_on() && site != u32::MAX {
             self.shape

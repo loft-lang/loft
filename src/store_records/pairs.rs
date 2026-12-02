@@ -595,10 +595,10 @@ impl Run<'_> {
             }
             Place::Slot(r, off) => {
                 let held = Self::held_by_record(st, r, Some(off));
-                if held.iter().all(|h| to.contains(h)) {
-                    return true;
+                if !held.iter().all(|h| to.contains(h)) {
+                    Self::narrow_slot(st, r, off, |h| to.contains(h));
                 }
-                Self::narrow_slot(st, r, off, |h| to.contains(h))
+                true
             }
         }
     }

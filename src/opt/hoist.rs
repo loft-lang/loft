@@ -6203,6 +6203,7 @@ mod store_free_sentinel {
         "OpReserveFrame",
         "OpStaticCall",
         "OpInitCreateStack",
+        "OpWalkEndFrame",
         // Literals: `Value::Int` and friends in the IR, an op only in bytecode.
         "OpConstInt",
         "OpConstShort",
@@ -6258,6 +6259,7 @@ mod store_free_sentinel {
         "OpCoroutineCreate",
         "OpCoroutineNext",
         "OpCursorPeek",
+        "OpCursorSetPos",
         "OpCoroutineReturn",
         "OpCoroutineYield",
     ];

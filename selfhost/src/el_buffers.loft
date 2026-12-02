@@ -567,7 +567,7 @@ fn dead_store(e: el::El, code: ir::Node, v: integer) -> boolean {
   // appends to — the append's own ops write into it and observe nothing of its content.
   counts: vector<integer> = [0, 0];
   el_ex_base::fills(e, code, v, false, counts);
-  reads_of(e, code, v, counts[0]! >= 1 && counts[1]! >= 1) == 0
+  (counts[0]! + counts[1]!) > 0 && reads_of(e, code, v, counts[0]! >= 1 && counts[1]! >= 1) == 0
 }
 
 fn reads_of(e: el::El, n: ir::Node, v: integer, appended_copy: boolean) -> integer {

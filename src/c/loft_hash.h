@@ -557,6 +557,8 @@ static uint32_t loft_h_grow_if_full(loft_cx *cx, loft_ref c, uint32_t claim, uin
     return grown;
 }
 
+static void loft_replace_in_scratches(loft_cx *cx, loft_ref c, loft_ref old_e, loft_ref new_e);
+
 /* hash::inline_rebuild: an inline table of `want` buckets, the live entries moved in by tag. */
 static uint32_t loft_h_inline_rebuild(loft_cx *cx, loft_ref c, uint32_t claim, uint32_t want) {
     loft_store_t *s = loft_store_of(cx, c);
@@ -580,12 +582,18 @@ static uint32_t loft_h_inline_rebuild(loft_cx *cx, loft_ref c, uint32_t claim, u
         loft_set_u32(cx, s, grown, LOFT_H_BUCKET0 + at * 8 + 4, tag);
         /* The entry in 8-byte words where its stride allows: a fixed-size copy the compiler
          * inlines, where a variable-size memcpy was a libc call per entry. */
-        uint8_t *to = s->buf + (size_t) grown * 8 + new0 + at * h.stride;
-        const uint8_t *from = s->buf + (size_t) claim * 8 + old0 + i * h.stride;
+        uint32_t old_pos = old0 + i * h.stride, new_pos = new0 + at * h.stride;
+        uint8_t *to = s->buf + (size_t) grown * 8 + new_pos;
+        const uint8_t *from = s->buf + (size_t) claim * 8 + old_pos;
         if ((h.stride & 7) == 0 && h.stride <= 64) {
             for (uint32_t w = 0; w < h.stride; w += 8) memcpy(to + w, from + w, 8);
         } else {
             memcpy(to, from, h.stride);
+        }
+        if (cx->nscratches) {
+            loft_ref old_e = { c.store_nr, claim, old_pos, 0 };
+            loft_ref new_e = { c.store_nr, grown, new_pos, 0 };
+            loft_replace_in_scratches(cx, c, old_e, new_e);
         }
     }
     loft_h_install_table(cx, c, claim, grown);
@@ -642,12 +650,17 @@ static void loft_h_inline_demote(loft_cx *cx, loft_ref c, uint32_t claim, const 
     for (uint32_t at = 0; at < h.count; at++) {
         uint32_t seq = loft_u32(cx, s, claim, LOFT_H_BUCKET0 + at * 8);
         if (seq == 0 || seq == LOFT_H_TOMB) continue;
-        memcpy(bytes, s->buf + (size_t) claim * 8 + e0 + at * h.stride, h.stride);
+        uint32_t old_pos = e0 + at * h.stride;
+        memcpy(bytes, s->buf + (size_t) claim * 8 + old_pos, h.stride);
         loft_ref e = {0};
         e.store_nr = c.store_nr;
         (void) loft_ar_alloc_at(cx, s, loft_u32(cx, s, c.rec, c.pos), h.stride, owner, &e.rec, &e.pos);
         memcpy(s->buf + (size_t) e.rec * 8 + e.pos, bytes, h.stride);
         (void) loft_h_add(cx, c, e, keys, nk);
+        if (cx->nscratches) {
+            loft_ref old_e = { c.store_nr, claim, old_pos, 0 };
+            loft_replace_in_scratches(cx, c, old_e, e);
+        }
     }
     free(bytes);
     loft_st_delete(cx, s, claim);
@@ -1689,7 +1702,8 @@ static void loft_hash_remove_i64(loft_cx *cx, const loft_tdesc *T, uint16_t elem
  * which leaves the mark a stored reference reads as null (`@FR-H-Removed`). */
 static void loft_hash_displace(loft_cx *cx, const loft_tdesc *T, uint16_t elem, loft_ref c, loft_ref existing, const loft_key *keys,
                                int nk, int secondary) {
-    uint32_t slot = loft_hash_unlink(cx, c, existing, keys, nk);
+    /* `@FR-I-Snapshot`: leave `existing` in live scratches until `loft_h_add` answers the replacement's slot. */
+    uint32_t slot = loft_h_remove(cx, c, existing, keys, nk);
     if (secondary) return;
     loft_h_release_removed(cx, T, elem, c, 0, existing, slot);
 }
@@ -1811,8 +1825,8 @@ static loft_ref loft_hash_insert(loft_cx *cx, const loft_tdesc *T, uint16_t elem
         return loft_ref_null(cx);
     }
     if (p.kind == LOFT_H_PRESENT) {
-        /* The new entry takes the displaced one's bucket. */
-        loft_forget_in_scratches(cx, c, p.entry);
+        /* `@FR-I-Snapshot`: the new entry takes the displaced one's bucket and its snapshot slot. */
+        loft_replace_in_scratches(cx, c, p.entry, rec);
         uint32_t gone = loft_h_replace_at(cx, c, p.bucket, p.index);
         if (!secondary) loft_h_release_removed(cx, T, elem, c, 0, p.entry, gone);
         cx->h_filed = rec;
@@ -1829,6 +1843,7 @@ static loft_ref loft_hash_insert(loft_cx *cx, const loft_tdesc *T, uint16_t elem
         displaced = existing;
     }
     cx->h_filed = loft_h_add(cx, c, rec, keys, nk);
+    if (displaced.rec != 0) loft_replace_in_scratches(cx, c, displaced, cx->h_filed);
     return displaced;
 }
 
@@ -2152,6 +2167,25 @@ static void loft_forget_in_scratches(loft_cx *cx, loft_ref c, loft_ref e) {
         for (uint32_t j = 0; j < len; j++) {
             if (loft_u32(cx, s, vec, 8 + j * width) == e.rec && (width == 4 || loft_u32(cx, s, vec, 12 + j * 8) == e.pos))
                 loft_set_u32(cx, s, vec, 8 + j * width, 0);
+        }
+    }
+}
+
+/* Stores::replace_in_scratches (`@FR-I-Snapshot`, loft#2722): overwrite `old_e` with `new_e` in
+ * every live snapshot over `c`. */
+static void loft_replace_in_scratches(loft_cx *cx, loft_ref c, loft_ref old_e, loft_ref new_e) {
+    for (int i = 0; i < cx->nscratches; i++) {
+        loft_live_scratch *w = &cx->scratches[i];
+        if (w->source.store_nr != c.store_nr || w->source.rec != c.rec || w->source.pos != c.pos) continue;
+        loft_store_t *s = loft_store_of(cx, w->scratch);
+        uint32_t vec = loft_u32(cx, s, w->scratch.rec, 4), len = loft_u32(cx, s, vec, 4);
+        uint32_t width = loft_u32(cx, s, w->scratch.rec, 12) & 0xFFFFu;
+        for (uint32_t j = 0; j < len; j++) {
+            if (loft_u32(cx, s, vec, 8 + j * width) == old_e.rec
+                && (width == 4 || loft_u32(cx, s, vec, 12 + j * 8) == old_e.pos)) {
+                loft_set_u32(cx, s, vec, 8 + j * width, new_e.rec);
+                if (width == 8) loft_set_u32(cx, s, vec, 12 + j * 8, new_e.pos);
+            }
         }
     }
 }

@@ -133,6 +133,9 @@ fn copy_carries_drop(function: &Function, data: &Data, v: u16, src_tp: &Type) ->
 /// re-bound over an owned `bl` kept the join's borrow of `q`, and the interpreter's re-bind
 /// then aliased it where native copied.
 pub(super) fn var_copy_owns(function: &Function, data: &Data, v: u16, src: u16) -> bool {
+    if function.is_loop_step_view(src) {
+        return false;
+    }
     let (Type::Reference(d_nr, _) | Type::Enum(d_nr, true, _)) = function.tp(v).base() else {
         return false;
     };

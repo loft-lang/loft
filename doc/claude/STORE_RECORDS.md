@@ -277,9 +277,6 @@ arms of a branch start from one state, so where one arm minted at a site and the
 the other's current store is renamed older before they join, and a current key names one
 generation on both sides (`LOFT_RECORDS_NO_GENERATION_ALIGN=1`); a loop's head and its exits
 are not renamed, as on each path the current key already names the latest store.
-Where `OpStoreLive(OpGetDbRef(w, off))` holds (the frame end's let-go of a capture), the slot
-names none of its stores freed on every path or never made: the free it guards cannot reach one
-(`LOFT_RECORDS_NO_SLOT_LIVE_NARROW=1`).
 A store keeps a COVER: the variables that, on every path where it is live, name every live store
 under its key (an older generation stands for several).  A bind adds its name and a rebind drops
 it; a capture slot, a record field or a hand-over makes it unknown.  A certain free that empties
@@ -431,6 +428,16 @@ else { P { … } }`) keeps the value form at a first bind of a local assigned ag
 `??` to its owner slot; `LOFT_NO_WRITE_OUT_NCC_ARM=1` writes the bind out per arm, and the frame
 frees the `??`'s stores under the escaping closure: the records report a closure record handed
 back whose capture slot names a store the frame already released (`leaving_captures`).
+A collection walk or `as iterator<T>` cursor whose source place is replaced with `=` during the
+walk (inline, through a `&` or holder callee, or through `CallRef`) copies the source at walk
+start (`Parser::isolate_replaced_walk_sources`, `@FR-I-Replace`); `LOFT_NO_WALK_REPLACE_COPY=1`
+skips the copy, and the records follow a snapshot scratch (`n_hash_sorted`, `n_radix_sorted`,
+`n_spatial_range`, `n_trie_prefix`) as placed in its collection's store so `OpReplaceKeyed`
+(inline or through a `&` callee) ends the scratch's generation (`use-after-end`).
+An inline generator or cursor handle argument (`step(gen())`, `step(held().v as iterator<T>)`, or
+`(gen(), 1)`) is lifted into a `__lift_N` holder (`Scopes::inline_generator_return`, `@FR-G-Hold`);
+`LOFT_NO_INLINE_GEN_LIFT=1` leaves the handle unlifted, and the records report `leak` on an
+unlifted generator call at a non-generator callee (`check_unlifted_inline_generator_arg`).
 
 A stored reference only points (`@FR-H-RefHome`): the holder the place is rooted at (`h`,
 `h.f`, a struct enum's variant inline in `h`) records the store it names, a copy of the
@@ -695,8 +702,6 @@ Around the relation, the holder sets follow a record that outlives a pass which 
   before `hold` reads the slot (`LOFT_RECORDS_NO_NULL_SLOT_FORGETS=1`).
 - In the SAME arm of `OpDistinctStore(OpGetDbRef(r, off), q)`, `q` joins every holder set
   naming the record for a store no other owner slot holds (`LOFT_RECORDS_NO_SAME_SLOT_HOLDS=1`).
-- A cascade drops the alternatives naming its record, whose paths it ends; one left becomes
-  the must-holders, none left a certain end (`LOFT_RECORDS_NO_CASCADE_ALTS=1`).
 - A free that resets a record local to null drops `live_some` naming it, as a bind does
   (`LOFT_RECORDS_NO_RESET_FORGETS_SOME=1`).
 
@@ -710,45 +715,22 @@ A record a fn-ref keeps from an earlier pass is reached through a typed VIEW `__
 holder of a record a fn-ref's drop releases.
 
 The HAND-OVER (`first = f` on two passes: the displaced record hands its owner slot to a live
-record viewing the store) reads clean through two rules:
-
-- A fn-ref names one record at run time, so its drop is ONE cascade: a store the slots of two
-  records it may name both hold (two generations of one build site, after a loop) is ended once
-  (`LOFT_RECORDS_NO_DROP_ONCE=1` ends it per record, a false double end).
-- A join keeps as a must-holder every name that is in each alternative of both sides, though
-  neither side's must-holders alone name it (`{second}` joined with `[{second, k}, {second,
-  k}]`); `LOFT_RECORDS_NO_JOIN_ALT_MEET=1` keeps only the names both must-holder sets share,
-  which lost every holder there (a false leak).
-- The displaced fn-ref (`__fkeep_N = first`) and the kept view the previous stash wrote
-  (`__kept_N = ___clos_1`, under a test of `first` against `___clos_1`) are tied by the copy
-  pairs, so on the hand-over's skip arm where the view is null the displaced fn-ref names no
-  record, and its drop ends nothing.
+record viewing the store) is judged by both layers.  The records keep one rule of their own: a
+fn-ref names one record at run time, so its drop is ONE cascade, and a store the slots of two
+records it may name both hold (two generations of one build site, after a loop) is ended once
+(`LOFT_RECORDS_NO_DROP_ONCE=1` ends it per record, a false double end).  The rest is the
+graphs': which record the displaced fn-ref names on each arm, and whether its slot still holds
+the store a later record reads, are facts about several names on one path, which they follow
+and the records' sets do not; a records finding they followed with every target known is
+vetoed (§ The graph set beside the records).
 
 Guards: `rules/closures/L-CapKeep/2719-a-closure-stashed-on-every-pass-leaves-one-owner-of-its-capture.loft`
-(CAUGHT with `LOFT_NO_KEPT_RECORD_HANDOVER` or `LOFT_NO_KEPT_CAPTURE_WITNESS`) and
+(CAUGHT with `LOFT_NO_KEPT_RECORD_HANDOVER` or `LOFT_NO_KEPT_CAPTURE_WITNESS`, by the graphs),
 `2719-a-closure-stashed-on-two-passes-hands-its-capture-to-the-record-that-reads-it.loft`
-(rebinds before and after the build; no `@catches`, see the second item below), and
-`2719-a-closure-stashed-on-one-pass-keeps-its-capture-past-the-later-builds.loft` (a stash on
-one pass, by a literal or a parameter: read clean only with the closure place, the copy pairs,
-the settle of two locals and the unreached-slot join).
-
-Open:
-
-- A captured local read after a loop that stashes a closure into a fn-ref on EVERY pass, the
-  local rebound on one (`first = f`; `if i == r { w = mk(); }`), reads as a use after end.  On
-  the hand-over's no-take arm the displaced record's slot holds a store other than `w`'s, which
-  the relation cannot say: it keeps no slot-to-slot pair (`distinct(slot(r, 0), slot(k, 12))`;
-  `pair_places` drops it).  [@PLN237](plans/237-record-keyed-holders/README.md) Q2; its
-  `probes/stash_matrix.py` scores the 24 stash shapes.
-- With `LOFT_NO_KEPT_CAPTURE_WITNESS=1` the every-pass cell frees `w`'s store twice at the
-  exit: both fn-refs keep a record whose owner slot holds it.  The records see each cascade as
-  a MAY end (either fn-ref may still hold its initial plain fn), so no certain double end is
-  left to report.  A check at the build cannot tell this from the code generator's own brief
-  double ownership, which it resolves by giving one capture up before any cascade
-  (`@FR-L-CapOne`); keeping a slot's possible null at a join (`hold` drops it) adds false
-  findings rather than removing these (@PLN237 Q3, measured).
-- With `LOFT_NO_KEPT_RECORD_HANDOVER=1` the rebind cell's use after free comes on the second
-  pass, and the loop join reads the state of a pass that may not have run: a MISS.
+(rebinds before and after the build), `2719-a-closure-stashed-on-one-pass-keeps-its-capture-past-the-later-builds.loft`
+(a stash on one pass, by a literal or a parameter) and
+`2719-a-closure-stashed-on-every-pass-reads-the-local-a-pass-rebound.loft` (clean only with
+the graphs' veto).
 
 ## The graph set beside the records
 
@@ -832,13 +814,21 @@ up, none forgot a local), saw a free or read of that local with every graph know
 target (a store or null, never unknown or maybe freed), and found nothing at that line
 (`ShapeRun::vetoes`; `LOFT_RECORDS_NO_VETO=1` vetoes none).  Guard:
 `rules/closures/L-CapKeep/2719-a-closure-stashed-on-every-pass-reads-the-local-a-pass-rebound.loft`
-reads clean only with the veto.  The records keep path precision only where it does more than the veto: a narrowing that
-keeps a false LEAK away (the graphs judge no leak, so nothing vetoes one), or one the graphs
-read back (the pair relation, whose lift resets the graphs take).  A narrowing that only kept
-a false use after end, re-free, double end or wrong end away is the graphs' to settle
-(@PLN237 H3 measures each).
-[@PLN237](plans/237-record-keyed-holders/README.md) H1–H5 say what each layer judges;
-`probes/shapes_compare.py` compares the two.
+reads clean only with the veto.  The graphs also veto a records LEAK of a store of site `s` (`ShapeRun::vetoes_leak`;
+`LOFT_RECORDS_NO_LEAK_VETO=1` vetoes none): where they made stores of `s`, never let one go
+while live (no name, argument or slot reaches it, `ShapeRun::lost`), and at every exit reach
+each live one from the answer or a parameter (`exit_live`; `exit_unsure` where an unknown
+target could be it).  A store whose local a call may write back over (`f(OpCreateStack(w))`
+with a callee that writes its `&` parameter) is one they cannot vouch for: lost.  Under
+`LOFT_STORE_EXPLAIN` each kept leak says which of these kept it, and a store let go live
+prints its path.  The records keep path precision only where the graphs read it back: the
+pair relation (whose lift resets they take) and the null tests (a graph never binds what the
+records rule out).  So each layer judges what it reads best: the records the lowering's own
+decisions, the leaks the pair relation settles and the scope check; the graphs the facts of
+several names on one path.  `doc/claude/plans/237-record-keyed-holders/probes/shapes_compare.py`
+gives the combined checker's verdict per suite pair (`--extra LOFT_RECORDS_NO_<X>` measures a
+narrowing switched off); [@PLN237's record](plans/237-record-keyed-holders/record.md) has each
+narrowing's measurement.
 
 **Debugging output.**  `LOFT_STORE_EXPLAIN=<fn>` (or `LOFT_STORE_TRACE=<fn>`) prints under
 each graph finding one path the code's guards allow to it, and the heap there:
@@ -870,6 +860,36 @@ the locals they differ on instead (`graphs[136], differing in: g ∈ {mk@102#4, 
 (freed)}; …`), which names what multiplies them.  A function whose graphs give up prints
 `SHAPE <fn>: gave up at line <n>` (with `in an arm the records rule out` where it was in a
 throwaway walk).
+
+**A finding in the program's terms** (@PLN237 H5, `store_records::terms`).  Both layers judge
+the lowered function, so their findings would name its temps and ops; each is said instead by
+what it stands for in the source, at the line of the finding.  A temp is described by, in this
+order: its own name (an owner witness `__own_x` is `x`); the source local whose type depends
+on it (a vector's buffer is its local); the literal its block builds ("the `P {…}` literal at
+line 5"); the fn-ref its closure is bound to ("`g`'s closure"); its first value-carrying bind
+("`get(…)`'s answer", "the next item of `it`", "a part of `ts`", "… or its fallback" for a
+`??`); the store made in it ("the `Ty` built at line 32", "a closure built at line 47"); or
+where it first appears ("a value made at line 12").  The ops read as words ("freeing `x`",
+"the guarded free of", "the rebind of", "a read of"), and a store's label says what made it
+and where ("[the store `mk(…)` answers at line 37]").  Over every `@catches` pair with its cure
+off (754 findings) no compiler temp, op name or store number is left.
+`LOFT_STORE_EXPLAIN_ALL=1` keeps the lowering's text.  Guard:
+`findings_name_the_programs_terms` in `tests/ownership_oracle.rs`.
+
+**A walk keeps the collection it started with** (`@FR-I-Replace`, @PLN237 H4).  A graph keeps
+the walks running in it (`Graph::holds`), keyed by the local a walk reads its collection
+through: its hold (`Function::is_walk_hold` — `_vector_N`, a keyed snapshot) or its iteration
+state (`p#iter_state = OpIterate(src, …)`).  The collection is the local the source is rooted
+at, or the one a hold's type depends on; a local the graphs do not follow (a vector field read
+out of its record) is followed to its record's node.  The collection is REPLACED where a callee
+replaces the `&` argument it was passed (`Data::walk_replaced`, the parser's own map, or a
+write-back), `OpReplaceKeyed` writes into it, or its holder is made again (`OpDatabase` on a
+node a local names); a walk stepping the collection by name (an iteration state) also reads a
+new store where the local is rebound.  A read through a replaced walk's local is a
+`use-after-end` the graphs report in loft terms ("the walk over `h` reads it after `hreset`
+replaced `h` at line 13").  Guard: `iteration/I-Replace/a-walk-keeps-the-collection-it-started-with.loft`
+(`@catches: LOFT_NO_WALK_REPLACE_COPY`; every failing test function has findings, the vector
+and ordered walks from the graphs alone).
 
 **The stores' facts.**  `LOFT_STORE_FACTS=<fn>` (with the checker on; empty names every
 function) prints, per function, what each store does over every path the graphs follow, in
@@ -912,6 +932,13 @@ function (`Definition::store_facts`), so the image's per-function state prints i
 variables (`report::state_report`, `LOFT_REPORT_STATE=1`, the `defs` tool) as
 `[state] fn=n_every store=mk@4 owners=w …`.  No other image carries it.  Guard:
 `tests/store_facts.rs`.
+
+## Open work
+
+- **The graphs beside the running program.**  At a line `loft debug` stops at, the frame's
+  real heap should match one graph of that line's state; none matching is a fault of the
+  graphs, named there.  It would test the graphs against the run rather than the suite's
+  runtime detectors.  Not built; no trigger yet.
 
 ## Phases
 

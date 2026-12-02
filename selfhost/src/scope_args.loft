@@ -1821,6 +1821,9 @@ fn vector_link(t: ir::TypeT) -> boolean {
 
 // port: data.rs fn returns_borrowed_view
 fn returns_borrowed_view(d: ir::Definition) -> boolean {
+  if d.returned_ref {
+    return true;
+  }
   for x in scope_fn::depend(d.returned[0] ?? ir::TyVoid) {
     a = d.attributes[x];
     if a == null || !a!.hidden {

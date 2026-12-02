@@ -987,7 +987,8 @@ impl Parser {
             | Type::Radix(_, _, _)
             | Type::Trie(_, _, _)
             | Type::Index(_, _, _)
-            | Type::Enum(_, true, _) => self.cl("OpNullRefSentinel", &[]),
+            | Type::Enum(_, true, _)
+            | Type::Iterator(..) => self.cl("OpNullRefSentinel", &[]),
             _ => self.null(tp),
         }
     }

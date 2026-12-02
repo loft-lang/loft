@@ -4521,7 +4521,10 @@ impl Parser {
                         depth = outer;
                         continue;
                     }
-                } else if self.lexer.peek_token(",") {
+                } else if self.lexer.peek_token(",")
+                    || self.lexer.peek_token("..")
+                    || self.lexer.peek_token("..=")
+                {
                     found = true;
                     break;
                 } else if self.lexer.peek_token(";") {
@@ -4540,7 +4543,9 @@ impl Parser {
                 if depth == 0 {
                     if self.lexer.peek_token(")") {
                         self.lexer.cont();
-                        found = self.lexer.peek_token(".") || self.lexer.peek_token("[");
+                        found = self.lexer.peek_token(".")
+                            || self.lexer.peek_token("[")
+                            || self.lexer.peek_token("as");
                     }
                     break;
                 }
@@ -4603,15 +4608,18 @@ impl Parser {
     /// vector or ordered keyed source that runs a call (`hold_loop_source`), which was handed to
     /// every step, so `"{for p in mk(c) { … }}"` called `mk` per element.  `None` for every other
     /// source, which reads the same place each step.
-    fn format_loop_source(&mut self, expr: &mut Value, in_type: &mut Type) -> Option<Value> {
-        if let Some((_, fill)) = self.keyed_snapshot(expr, in_type, false) {
-            return Some(fill);
+    fn format_loop_source(&mut self, expr: &mut Value, in_type: &mut Type) -> (u16, Option<Value>) {
+        if let Some((sv, fill)) = self.keyed_snapshot(expr, in_type, false) {
+            return (sv, Some(fill));
         }
-        (matches!(
-            in_type.base(),
-            Type::Vector(..) | Type::Sorted(..) | Type::Index(..)
-        ) && self.ir_has_user_call(expr))
-        .then(|| self.hold_loop_source(expr, in_type))
+        (
+            u16::MAX,
+            (matches!(
+                in_type.base(),
+                Type::Vector(..) | Type::Sorted(..) | Type::Index(..)
+            ) && self.ir_has_user_call(expr))
+            .then(|| self.hold_loop_source(expr, in_type)),
+        )
     }
 
     // Iterator for
@@ -4631,12 +4639,14 @@ impl Parser {
             let loop_nr = self.vars.start_loop();
             let mut expr = Value::Null;
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+            let orig_coll_expr = expr.clone();
+            let walk_src = self.extract_walk_source(&expr, &in_type);
             // A keyed source is walked through its snapshot here as in a `for` statement and a
             // comprehension (`keyed_snapshot`, the one home).  Without it `"{for e in h {…}}"`
             // walked the HASH as if it were a snapshot and read a record number out of its
             // table header: a store panic on both backends.  The scope-exit release frees the
             // scratch, as it does for a comprehension's.
-            let snapshot = self.format_loop_source(&mut expr, &mut in_type);
+            let (fmt_scratch_var, snapshot) = self.format_loop_source(&mut expr, &mut in_type);
             // For text loops: {id}#next drives the loop; {id}#index is saved per-iteration.
             let (iter_var, pre_var) = if super::collections::walks_text(&in_type) {
                 let pos_var = self.create_var(&format!("{id}#next"), &self.count_type());
@@ -4653,6 +4663,7 @@ impl Parser {
                 self.vars.set_name(&src_id, for_var);
             }
             self.vars.defined(for_var);
+            let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
             let if_step = if self.lexer.has_token("if") {
                 let mut if_expr = Value::Null;
                 self.expression(&mut if_expr);
@@ -4664,6 +4675,7 @@ impl Parser {
             // length (loft#1000), as the statement `for` and the comprehension end.
             let src_coll = expr.clone();
             let mut create_iter = expr;
+            super::collections::slice_counter_is_index(&mut create_iter, iter_var, pre_var);
             let it = Type::Iterator(
                 Box::new(var_tp.clone()),
                 Box::new(Type::Null),
@@ -4672,6 +4684,7 @@ impl Parser {
             let (iter_next, walk_keep) =
                 self.iterator_by_key(&mut create_iter, &in_type, &it, iter_var, pre_var);
             if !self.first_pass && iter_next == Value::Null && !self.source_refused {
+                self.finish_walk_replace(walk_active, None);
                 diagnostic!(
                     self.lexer,
                     Level::Error,
@@ -4679,6 +4692,18 @@ impl Parser {
                 );
                 return Type::Null;
             }
+            if !self.first_pass && iter_next == Value::Null {
+                self.finish_walk_replace(walk_active, None);
+                return Type::Null;
+            }
+            let fmt_held_var = if fmt_scratch_var == u16::MAX
+                && let Some(ref f) = snapshot
+                && let Value::Set(hv, _) = f.unspan()
+            {
+                Some(*hv)
+            } else {
+                None
+            };
             // The snapshot is filled before the walk's init reads it (`append_iter` emits the
             // init first); `Insert` keeps both at the loop's own scope level.
             if let Some(fill) = snapshot
@@ -4694,8 +4719,34 @@ impl Parser {
             let format_type = self.parse_block("for", &mut block, &Type::Unknown(0));
             self.change_var_type(*append_value, &format_type);
             self.in_loop = in_loop;
+            let is_coro = matches!(in_type.base(), Type::Iterator(..))
+                && matches!(for_next.unspan(), Value::Set(_, rhs)
+                    if matches!(rhs.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpCoroutineNext"));
+            let existing_step = self.vars.loop_step_var(loop_nr);
+            let step_var = self.split_loop_item_view(
+                for_var,
+                &var_tp,
+                &in_type,
+                is_coro,
+                existing_step,
+                &[&orig_coll_expr],
+                &mut for_next,
+                &[&block, &if_step],
+            );
+            let loop_state_var = self.vars.loop_state_var(for_var);
+            let walk_rw = Self::build_walk_rewrite(
+                walk_src,
+                fmt_held_var,
+                fmt_scratch_var,
+                iter_var,
+                loop_state_var,
+                for_var,
+                step_var,
+            );
+            self.finish_walk_replace(walk_active, walk_rw);
             // `@FR-I-Resume` — the key a resumed walk gave, kept ahead of the filter and body.
-            let keep = self.walk_keep_reads(walk_keep, for_var, &mut for_next, &[&block, &if_step]);
+            let keep =
+                self.walk_keep_reads(walk_keep, step_var, &mut for_next, &[&block, &if_step]);
             let mut lp = vec![for_next];
             let source = if pre_var.is_some() {
                 &create_iter
@@ -4707,11 +4758,14 @@ impl Parser {
                 source,
                 &in_type,
                 (iter_var, pre_var),
-                for_var,
+                step_var,
                 &var_tp,
             );
             lp.extend(end);
             lp.extend(keep);
+            if step_var != for_var {
+                lp.push(v_set(for_var, Value::Var(step_var)));
+            }
             if if_step != Value::Null {
                 lp.push(v_if(if_step, Value::Null, Value::Continue(0)));
             }
@@ -4937,11 +4991,13 @@ impl Parser {
         }
         // Where the end bound was WRITTEN, for a diagnostic about it; an open end has none.
         let mut till_at: Option<Position> = None;
+        let mut slice_open_end = false;
         let mut till_tp = if let Some(tp) = open_end_tp {
             tp
         } else if till != Value::Null {
             crate::data::I64.clone()
         } else if self.lexer.peek_token("]") {
+            slice_open_end = *data != Value::Null;
             till = if *data == Value::Null {
                 Value::Int(i32::MAX)
             } else {
@@ -5163,6 +5219,25 @@ impl Parser {
         // end reads OOB nulls/garbage in raw iteration.  Both bounds are bound to
         // temps (evaluated once) and clamped; the slice then runs as a plain
         // exclusive range, so pure ranges keep their raw bounds untouched.
+        let raw_slice_bounds = (*data != Value::Null).then(|| {
+            (
+                expr.clone(),
+                in_type.clone(),
+                if slice_open_end {
+                    Value::Int(0)
+                } else {
+                    till.clone()
+                },
+                if slice_open_end {
+                    self.count_type()
+                } else {
+                    till_tp.clone()
+                },
+                incl,
+                slice_open_end,
+                reverse || self.reverse_iterator,
+            )
+        });
         if *data != Value::Null {
             let len_var = self.create_unique("slice_len", &self.count_type());
             let lo_var = self.create_unique("slice_lo", &self.count_type());
@@ -5482,6 +5557,7 @@ impl Parser {
         } else {
             elm_type
         };
+        self.last_slice_bounds = raw_slice_bounds;
         *expr = Value::Iter(
             u16::MAX,
             Box::new(iter_init),
@@ -5533,6 +5609,88 @@ impl Parser {
             }
             _ => false,
         }
+    }
+
+    /// `@FR-I-Cursor` — parse `rev(…)` when followed by `as iterator<…>` in expression position.
+    pub(crate) fn parse_rev_cursor_source(&mut self, val: &mut Value) -> Type {
+        self.lexer.has_identifier();
+        self.lexer.token("(");
+        if let LexItem::Identifier(n) = &self.lexer.peek().has
+            && !self.vars.name_exists(n)
+            && self.data.def_nr(n) != u32::MAX
+            && self.data.def_type(self.data.def_nr(n)) == DefType::Enum
+        {
+            let n = n.clone();
+            let link = self.lexer.link();
+            self.lexer.has_identifier();
+            if self.lexer.peek_token(")")
+                && let Some(tp @ Type::Enum(_, struct_enum, _)) =
+                    self.parse_type_inner(u32::MAX, &n, false)
+            {
+                self.lexer.token(")");
+                *val = Value::Int(0);
+                self.pending_range_cursor = Some(crate::parser::RangeCursorSpec {
+                    from: Value::Int(0),
+                    from_tp: crate::data::I64.clone(),
+                    till: Value::Null,
+                    till_tp: Type::Null,
+                    inclusive: true,
+                    open_end: true,
+                    rev: true,
+                    whole_enum: Some((n, tp.clone(), struct_enum)),
+                });
+                return tp;
+            }
+            self.lexer.revert(link);
+        }
+        let outer_rev = std::mem::replace(&mut self.reverse_iterator, true);
+        let tp = self.expression(val);
+        if self.lexer.has_token("..") {
+            let incl = self.lexer.has_token("=");
+            let open_end = !incl && self.lexer.peek_token(")");
+            let mut till = Value::Null;
+            let till_tp = if open_end {
+                Type::Null
+            } else {
+                self.expression(&mut till)
+            };
+            self.reverse_iterator = outer_rev;
+            self.lexer.token(")");
+            if open_end {
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "rev(a..) has no start — give the range an end bound (`rev(a..b)` or `rev(a..=b)`)"
+                    );
+                }
+                *val = Value::Null;
+                return Type::Never;
+            }
+            let from_expr = std::mem::replace(val, Value::Null);
+            self.pending_range_cursor = Some(crate::parser::RangeCursorSpec {
+                from: from_expr,
+                from_tp: tp.clone(),
+                till,
+                till_tp,
+                inclusive: incl,
+                open_end: false,
+                rev: true,
+                whole_enum: None,
+            });
+            return Type::Iterator(
+                Box::new(tp.base().clone()),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            );
+        }
+        let unconsumed_rev = self.reverse_iterator;
+        self.reverse_iterator = outer_rev;
+        self.lexer.token(")");
+        if unconsumed_rev {
+            self.rev_cursor_pending = true;
+        }
+        tp
     }
 
     pub(crate) fn parse_in_range(

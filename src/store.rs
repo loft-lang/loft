@@ -829,10 +829,6 @@ pub struct Store {
     /// a `Stores` makes it live or adopts it; `None` before.
     #[cfg(feature = "op-census")]
     pub(crate) tap: Option<std::sync::Arc<crate::store_census::Tap>>,
-    /// `@FR-I-Position` — the walks running over this store's vectors (`src/walks.rs`), so a
-    /// move of a vector's elements corrects them.  Every new store, a copy or a worker's
-    /// borrow included, starts with none: the walks are the running context's, never shared.
-    pub(crate) walks: crate::walks::Walks,
     /// Bytecode position that allocated this store (via OpDatabase).
     /// Used for diagnostics when a store is leaked at program exit.
     pub created_at: u32,
@@ -864,6 +860,8 @@ pub struct Store {
     /// not-taken branch on an ordinary run.  Kept alongside the buffer so growth and moves
     /// update it automatically.
     init_shadow: Vec<u32>,
+    /// `@FR-I-Position`, `@FR-C-Own` — active vector and slice walks for this context (`stores[0]`).
+    pub walks: crate::walks::WalkTable,
     /// Where a production run's DISCARDED write lands (`@FR-H-WriteLocked`): scratch that
     /// nothing reads, grown to the widest discarded write.  The store's own, so no other
     /// thread writes it (`@FR-C-Own`).
@@ -1456,7 +1454,6 @@ impl Store {
             trace_worker: 0,
             #[cfg(feature = "op-census")]
             tap: None,
-            walks: crate::walks::Walks::default(),
             created_at: 0,
             freed_at: 0,
             last_op_at: 0,
@@ -1492,6 +1489,7 @@ impl Store {
             parse_errors: Vec::new(),
             parse_type: u16::MAX,
             init_shadow: Vec::new(),
+            walks: crate::walks::WalkTable::new(),
             discard: Vec::new(),
             relocated: Vec::new(),
             #[cfg(test)]
@@ -1688,7 +1686,6 @@ impl Store {
             trace_worker: 0,
             #[cfg(feature = "op-census")]
             tap: None,
-            walks: crate::walks::Walks::default(),
             created_at: 0,
             freed_at: 0,
             last_op_at: 0,
@@ -1701,6 +1698,7 @@ impl Store {
             parse_errors: Vec::new(),
             parse_type: u16::MAX,
             init_shadow: Vec::new(),
+            walks: crate::walks::WalkTable::new(),
             discard: Vec::new(),
             relocated: Vec::new(),
             #[cfg(test)]
@@ -1783,7 +1781,6 @@ impl Store {
             trace_worker: 0,
             #[cfg(feature = "op-census")]
             tap: None,
-            walks: crate::walks::Walks::default(),
             created_at: 0,
             freed_at: 0,
             last_op_at: 0,
@@ -1821,6 +1818,7 @@ impl Store {
             parse_errors: Vec::new(),
             parse_type: u16::MAX,
             init_shadow: Vec::new(),
+            walks: crate::walks::WalkTable::new(),
             discard: Vec::new(),
             relocated: Vec::new(),
             #[cfg(test)]
@@ -1911,7 +1909,6 @@ impl Store {
             trace_worker: 0,
             #[cfg(feature = "op-census")]
             tap: None,
-            walks: crate::walks::Walks::default(),
             created_at: 0,
             freed_at: 0,
             last_op_at: 0,
@@ -1947,6 +1944,7 @@ impl Store {
             parse_errors: Vec::new(),
             parse_type: u16::MAX,
             init_shadow: Vec::new(),
+            walks: crate::walks::WalkTable::new(),
             discard: Vec::new(),
             relocated: Vec::new(),
             #[cfg(test)]
@@ -3758,7 +3756,6 @@ impl Store {
             trace_worker: 0,
             #[cfg(feature = "op-census")]
             tap: None,
-            walks: crate::walks::Walks::default(),
             created_at: 0,
             freed_at: 0,
             last_op_at: 0,
@@ -3771,6 +3768,7 @@ impl Store {
             parse_errors: self.parse_errors.clone(),
             parse_type: self.parse_type,
             init_shadow: Vec::new(),
+            walks: crate::walks::WalkTable::new(),
             discard: Vec::new(),
             relocated: Vec::new(),
             #[cfg(test)]
@@ -3837,7 +3835,6 @@ impl Store {
             trace_worker: self.trace_worker,
             #[cfg(feature = "op-census")]
             tap: self.tap.clone(),
-            walks: crate::walks::Walks::default(),
             created_at: self.created_at,
             freed_at: self.freed_at,
             last_op_at: self.last_op_at,
@@ -3873,6 +3870,7 @@ impl Store {
             parse_errors: self.parse_errors.clone(),
             parse_type: self.parse_type,
             init_shadow: Vec::new(),
+            walks: crate::walks::WalkTable::new(),
             discard: Vec::new(),
             relocated: Vec::new(),
             #[cfg(test)]
@@ -3938,7 +3936,6 @@ impl Store {
             trace_worker: 0,
             #[cfg(feature = "op-census")]
             tap: None,
-            walks: crate::walks::Walks::default(),
             created_at: 0,
             freed_at: 0,
             last_op_at: 0,
@@ -3951,6 +3948,7 @@ impl Store {
             parse_errors: self.parse_errors.clone(),
             parse_type: self.parse_type,
             init_shadow: Vec::new(),
+            walks: crate::walks::WalkTable::new(),
             discard: Vec::new(),
             relocated: Vec::new(),
             #[cfg(test)]

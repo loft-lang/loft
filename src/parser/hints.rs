@@ -463,6 +463,74 @@ impl Parser {
         it
     }
 
+    /// `@FR-I-Cursor` — whether `as iterator` follows after any enclosing `)`.
+    pub(crate) fn paren_as_iterator_follows(&mut self) -> bool {
+        let link = self.lexer.link();
+        while self.lexer.peek_token(")") {
+            self.lexer.cont();
+        }
+        let ok = self.as_iterator_follows();
+        self.lexer.revert(link);
+        ok
+    }
+
+    /// `@FR-I-Cursor`, `@FR-I-Enum` — whether the current identifier (an enum type name) is
+    /// followed (after any enclosing `)`) by `as iterator`: looked at, not consumed, so `Ew.Red`
+    /// stays variant access.
+    pub(crate) fn enum_as_iterator_follows(&mut self) -> bool {
+        let link = self.lexer.link();
+        self.lexer.has_identifier();
+        while self.lexer.peek_token(")") {
+            self.lexer.cont();
+        }
+        let ok = self.as_iterator_follows();
+        self.lexer.revert(link);
+        ok
+    }
+
+    /// `@FR-I-Cursor` — whether `rev(…)` at the lexer is followed (after its matching `)` and any
+    /// enclosing `)`) by `as iterator`: looked at, not consumed, so an author-defined `fn rev(…)`
+    /// called normally stays a function call.
+    pub(crate) fn rev_as_iterator_follows(&mut self) -> bool {
+        if !matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(t) if t == "rev") {
+            return false;
+        }
+        let link = self.lexer.link();
+        self.lexer.has_identifier();
+        if !self.lexer.has_token("(") {
+            self.lexer.revert(link);
+            return false;
+        }
+        let mut depth: i32 = 1;
+        while depth > 0 {
+            if matches!(
+                self.lexer.peek().has,
+                crate::lexer::LexItem::None | crate::lexer::LexItem::CString(_)
+            ) {
+                self.lexer.revert(link);
+                return false;
+            }
+            if self.lexer.peek_token("(")
+                || self.lexer.peek_token("[")
+                || self.lexer.peek_token("{")
+            {
+                depth += 1;
+            } else if self.lexer.peek_token(")")
+                || self.lexer.peek_token("]")
+                || self.lexer.peek_token("}")
+            {
+                depth -= 1;
+            }
+            self.lexer.cont();
+        }
+        while self.lexer.peek_token(")") {
+            self.lexer.cont();
+        }
+        let ok = self.as_iterator_follows();
+        self.lexer.revert(link);
+        ok
+    }
+
     /// `@C177`, `(F-Mode)` — the format spec at the lexer is the DATA form, `j` or `#j`
     /// (JSON, `json` too): looked at, not consumed.
     pub(crate) fn spec_is_data(&mut self) -> bool {

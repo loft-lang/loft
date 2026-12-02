@@ -1,0 +1,2363 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): a part of src/parser/mod.rs
+
+//! `@FR-I-Position`, `@FR-R-WalkPlain` — vector and slice walks follow element-shifting mutations
+//! (`insert`, `remove`, `clear`, `keep_range`, `prepend`, `rotate`, and `Col-Group` sibling
+//! removals), refuse visible reorders (`sort`, `sort_by`, `reverse`) that do not immediately exit
+//! the walk, halt at runtime on opaque reorders, and keep the plain index step whenever no move,
+//! `CallRef` or `yield` can reach the walked vector (`R-WalkPlain`).
+//!
+//! Runs in [`Parser::after_pass2`], after [`Parser::isolate_replaced_walk_sources`], once every
+//! pass-2 body and monomorphised generic in the compilation unit exists (`@FR-F-Order`).
+
+use super::walk_replace::{
+    CAPTURE_SLOT_BIT, PlaceStep, ReplacePlace, collect_closure_builds, collect_fnref_targets,
+    collect_local_links, push_unique, resolve_place_links,
+};
+use super::{
+    Data, DefType, Function, Level, Parser, Type, Value, diagnostic_format, v_block, v_if, v_set,
+};
+use crate::database::Stores;
+use crate::fxhash::FxHashMap as HashMap;
+
+type EffectMap = HashMap<u32, Vec<(u16, Vec<PlaceStep>)>>;
+
+#[derive(Clone, Debug)]
+enum VecWalkKind {
+    Whole {
+        vec_expr: Value,
+        iter_var: u16,
+        rev: bool,
+    },
+    Slice {
+        vec_expr: Value,
+        iter_var: u16,
+        lo_var: u16,
+        hi_var: u16,
+        rev: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct WalkOpIds {
+    begin: u32,
+    vec: u32,
+    step: u32,
+    end: u32,
+    is_last: u32,
+    item_at: u32,
+    lt_int: u32,
+    le_int: u32,
+    len_vec: u32,
+    get_vn: u32,
+    ref_vn: u32,
+    get_v: u32,
+    ref_v: u32,
+    op_remove: u32,
+    stage_vec_rem: u32,
+    cursor_rem: u32,
+}
+
+impl WalkOpIds {
+    fn lookup(data: &Data) -> Option<Self> {
+        let begin = data.def_nr("OpWalkBegin");
+        if begin == u32::MAX {
+            return None;
+        }
+        Some(Self {
+            begin,
+            vec: data.def_nr("OpWalkVec"),
+            step: data.def_nr("OpWalkStep"),
+            end: data.def_nr("OpWalkEnd"),
+            is_last: data.def_nr("OpWalkIsLast"),
+            item_at: data.def_nr("OpWalkItemAt"),
+            lt_int: data.def_nr("OpLtInt"),
+            le_int: data.def_nr("OpLeInt"),
+            len_vec: data.def_nr("OpLengthVector"),
+            get_vn: data.def_nr("OpGetVectorNullable"),
+            ref_vn: data.def_nr("OpVectorRefNullable"),
+            get_v: data.def_nr("OpGetVector"),
+            ref_v: data.def_nr("OpVectorRef"),
+            op_remove: data.def_nr("OpRemove"),
+            stage_vec_rem: data.def_nr("OpCursorStageVecRemove"),
+            cursor_rem: data.def_nr("OpCursorRemove"),
+        })
+    }
+}
+
+struct FnWalkEnv<'a> {
+    d_nr: u32,
+    is_coroutine: bool,
+    is_default_file: bool,
+    cursor_elem_db_tp: Option<u16>,
+    def_name: String,
+    file: crate::lexer::FileName,
+    decl_line: u32,
+    links: HashMap<u16, ReplacePlace>,
+    aliases: HashMap<u16, ReplacePlace>,
+    fnref_targets: HashMap<u16, Vec<(u32, u16)>>,
+    reorder_map: &'a EffectMap,
+    move_map: &'a EffectMap,
+    grow_map: &'a EffectMap,
+    op_ids: WalkOpIds,
+    walk_tp: Type,
+    next_site: u16,
+    diagnostics: Vec<(crate::lexer::FileName, u32, String)>,
+}
+
+impl Parser {
+    pub(crate) fn register_moved_vector_walks(&mut self) {
+        let Some(op_ids) = WalkOpIds::lookup(&self.data) else {
+            return;
+        };
+        self.inject_stdlib_sort_reorder_guards();
+        let (reorder_map, move_map, grow_map) = self.build_vector_effect_maps(op_ids);
+        let walk_tp = self.data.def(op_ids.begin).returned.clone();
+
+        let def_count = self.data.definitions();
+        let mut all_diags: Vec<(crate::lexer::FileName, u32, String)> = Vec::new();
+
+        for d_nr in 0..def_count {
+            if !matches!(self.data.def(d_nr).def_type, DefType::Function)
+                || self.data.def(d_nr).variables.done
+            {
+                continue;
+            }
+            if matches!(self.data.def(d_nr).code.unspan(), Value::Null) {
+                continue;
+            }
+            // Stdlib `sort` and `sort_by` copy keys / elements into temporary vectors and write
+            // `self` only after those walks complete; `inject_stdlib_sort_reorder_guards` already
+            // guards `self` at entry.
+            if is_stdlib_sort_fn(&self.data, d_nr) {
+                continue;
+            }
+
+            let code_snapshot = self.data.definitions[d_nr as usize].code.clone();
+            let links = collect_local_links(&code_snapshot, &self.data.def(d_nr).variables, self);
+            let aliases =
+                collect_local_source_aliases(&code_snapshot, &self.data.def(d_nr).variables, self);
+            let fnref_targets = collect_fnref_targets(&code_snapshot);
+            let def = self.data.def(d_nr);
+            let is_coroutine = matches!(def.returned.base(), Type::Iterator(..));
+            let file_str = def.position.file.as_str();
+            let is_default_file = file_str.starts_with("default/")
+                || file_str.starts_with("default\\")
+                || file_str.contains("/default/")
+                || file_str.contains("\\default\\");
+            let def_name = def.name().to_string();
+            let cursor_elem_db_tp = if is_coroutine
+                && (def_name.contains("___cursor_vector") || def_name.contains("___cursor_slice"))
+                && let Some(&v_arg) = def.variables.arguments().first()
+                && let Type::Vector(vtp, _) = def.variables.tp(v_arg).peel_link().base().clone()
+            {
+                let vec_tp = self.data.type_def_nr(&vtp);
+                Some(
+                    self.data
+                        .vector_element_type(&vtp, &mut self.database)
+                        .unwrap_or_else(|| {
+                            if vec_tp == u32::MAX {
+                                u16::MAX
+                            } else {
+                                self.data.def(vec_tp).known_type()
+                            }
+                        }),
+                )
+            } else {
+                None
+            };
+            let def = self.data.def(d_nr);
+            let mut env = FnWalkEnv {
+                d_nr,
+                is_coroutine,
+                is_default_file,
+                cursor_elem_db_tp,
+                def_name,
+                file: def.position.file,
+                decl_line: def.position.line,
+                links,
+                aliases,
+                fnref_targets,
+                reorder_map: &reorder_map,
+                move_map: &move_map,
+                grow_map: &grow_map,
+                op_ids,
+                walk_tp: walk_tp.clone(),
+                next_site: 1,
+                diagnostics: Vec::new(),
+            };
+
+            let saved_ctx = self.context;
+            std::mem::swap(
+                &mut self.vars,
+                &mut self.data.definitions[d_nr as usize].variables,
+            );
+            self.context = d_nr;
+            let mut code =
+                std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+            let scope = match code.unspan() {
+                Value::Block(b) => b.scope,
+                _ => 0,
+            };
+            self.rewrite_walks_in_value(&mut code, scope, env.decl_line, &mut env);
+            self.data.definitions[d_nr as usize].code = code;
+            std::mem::swap(
+                &mut self.vars,
+                &mut self.data.definitions[d_nr as usize].variables,
+            );
+            self.context = saved_ctx;
+            all_diags.extend(env.diagnostics);
+        }
+
+        for (file, line, msg) in all_diags {
+            let pos = crate::lexer::Position { file, line, pos: 1 };
+            diagnostic_at!(self.lexer, &pos, Level::Error, "{msg}");
+        }
+    }
+
+    /// Prepend `OpWalkReordered(self)` to monomorphised stdlib `sort<T>` and `sort_by<T, K>`
+    /// definitions (`default/01_code.loft`), which merge-sort via element reads/writes rather than
+    /// calling `OpSortVector`.
+    fn inject_stdlib_sort_reorder_guards(&mut self) {
+        let op_reordered = self.data.def_nr("OpWalkReordered");
+        if op_reordered == u32::MAX {
+            return;
+        }
+        let def_count = self.data.definitions();
+        for d_nr in 0..def_count {
+            if !is_stdlib_sort_fn(&self.data, d_nr) || self.data.def(d_nr).variables.done {
+                continue;
+            }
+            let Some(&self_var) = self.data.def(d_nr).variables.arguments().first() else {
+                continue;
+            };
+            let guard = Value::Call(op_reordered, vec![Value::Var(self_var)]);
+            let code = &mut self.data.definitions[d_nr as usize].code;
+            prepend_stmt_once(code, guard, op_reordered);
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single fixpoint build over reorder, move, and grow maps"
+    )]
+    fn build_vector_effect_maps(&self, op_ids: WalkOpIds) -> (EffectMap, EffectMap, EffectMap) {
+        let mut reorder_map: EffectMap = HashMap::default();
+        let mut move_map: EffectMap = HashMap::default();
+        let mut grow_map: EffectMap = HashMap::default();
+        let mut fn_links: HashMap<u32, HashMap<u16, ReplacePlace>> = HashMap::default();
+        let mut fn_aliases: HashMap<u32, HashMap<u16, ReplacePlace>> = HashMap::default();
+        let mut max_walk_steps: Option<usize> = None;
+
+        for d_nr in 0..self.data.definitions() {
+            if !matches!(self.data.def(d_nr).def_type, DefType::Function) {
+                continue;
+            }
+            let def = self.data.def(d_nr);
+            if matches!(def.code.unspan(), Value::Null) {
+                continue;
+            }
+            let links = collect_local_links(&def.code, &def.variables, self);
+            let aliases = collect_local_source_aliases(&def.code, &def.variables, self);
+            if !def.variables.done && !is_stdlib_sort_fn(&self.data, d_nr) {
+                def.code.walk(&mut |n| {
+                    if let Value::Loop(_) = n {
+                        let mut has_walk = false;
+                        n.any_node(&mut |inner| {
+                            if let Value::Call(cd, cargs) = inner
+                                && (*cd == op_ids.get_vn || *cd == op_ids.ref_vn)
+                                && let Some(v) = cargs.first()
+                            {
+                                has_walk = true;
+                                if let Some(raw) = self.replace_place_of(v) {
+                                    let d1 = resolve_place_links(&raw, &links).steps.len();
+                                    let d2 = resolve_full_place(&raw, &links, &aliases).steps.len();
+                                    let d = d1.max(d2);
+                                    max_walk_steps = Some(max_walk_steps.map_or(d, |m| m.max(d)));
+                                }
+                                return false;
+                            }
+                            false
+                        });
+                        if has_walk && max_walk_steps.is_none() {
+                            max_walk_steps = Some(0);
+                        }
+                    }
+                });
+            }
+            if !links.is_empty() {
+                fn_links.insert(d_nr, links);
+            }
+            if !aliases.is_empty() {
+                fn_aliases.insert(d_nr, aliases);
+            }
+        }
+        let Some(max_steps) = max_walk_steps else {
+            return (reorder_map, move_map, grow_map);
+        };
+        let empty_map = HashMap::default();
+
+        for d_nr in 0..self.data.definitions() {
+            if !matches!(self.data.def(d_nr).def_type, DefType::Function) {
+                continue;
+            }
+            let def = self.data.def(d_nr);
+            if matches!(def.code.unspan(), Value::Null) {
+                continue;
+            }
+            let links = fn_links.get(&d_nr).unwrap_or(&empty_map);
+            let aliases = fn_aliases.get(&d_nr).unwrap_or(&empty_map);
+            if is_stdlib_reorder_fn(&self.data, d_nr)
+                && let Some(&self_var) = def.variables.arguments().first()
+            {
+                let pl = ReplacePlace {
+                    root: self_var,
+                    steps: Vec::new(),
+                };
+                record_param_or_capture_effect(
+                    d_nr,
+                    &pl,
+                    &def.variables,
+                    max_steps,
+                    &mut reorder_map,
+                );
+                record_param_or_capture_effect(d_nr, &pl, &def.variables, max_steps, &mut move_map);
+            }
+            let mut reorders = Vec::new();
+            let mut moves = Vec::new();
+            let mut grows = Vec::new();
+            self.collect_direct_node_effects(
+                &def.code,
+                links,
+                aliases,
+                &mut reorders,
+                &mut moves,
+                &mut grows,
+            );
+            for p in reorders {
+                record_param_or_capture_effect(
+                    d_nr,
+                    &p,
+                    &def.variables,
+                    max_steps,
+                    &mut reorder_map,
+                );
+                record_param_or_capture_effect(d_nr, &p, &def.variables, max_steps, &mut move_map);
+            }
+            for p in moves {
+                record_param_or_capture_effect(d_nr, &p, &def.variables, max_steps, &mut move_map);
+            }
+            for p in grows {
+                record_param_or_capture_effect(d_nr, &p, &def.variables, max_steps, &mut grow_map);
+            }
+        }
+
+        // Least fixpoint bounded by `max_steps` (`with_suffix_slice` never shrinks `steps.len()`,
+        // and every comparison against `src_places` requires `steps.len() <= max_steps`).
+        let mut changed = !reorder_map.is_empty() || !move_map.is_empty() || !grow_map.is_empty();
+        while changed {
+            changed = false;
+            for d_nr in 0..self.data.definitions() {
+                if !matches!(self.data.def(d_nr).def_type, DefType::Function) {
+                    continue;
+                }
+                let def = self.data.def(d_nr);
+                if matches!(def.code.unspan(), Value::Null) {
+                    continue;
+                }
+                let links = fn_links.get(&d_nr);
+                let aliases = fn_aliases.get(&d_nr);
+                let (cr, cm, cg) = self.collect_call_effects(
+                    d_nr,
+                    &def.code,
+                    &reorder_map,
+                    &move_map,
+                    &grow_map,
+                    links,
+                    aliases,
+                );
+                for p in cr {
+                    if record_param_or_capture_effect(
+                        d_nr,
+                        &p,
+                        &def.variables,
+                        max_steps,
+                        &mut reorder_map,
+                    ) {
+                        changed = true;
+                    }
+                    if record_param_or_capture_effect(
+                        d_nr,
+                        &p,
+                        &def.variables,
+                        max_steps,
+                        &mut move_map,
+                    ) {
+                        changed = true;
+                    }
+                }
+                for p in cm {
+                    if record_param_or_capture_effect(
+                        d_nr,
+                        &p,
+                        &def.variables,
+                        max_steps,
+                        &mut move_map,
+                    ) {
+                        changed = true;
+                    }
+                }
+                for p in cg {
+                    if record_param_or_capture_effect(
+                        d_nr,
+                        &p,
+                        &def.variables,
+                        max_steps,
+                        &mut grow_map,
+                    ) {
+                        changed = true;
+                    }
+                }
+            }
+        }
+        (reorder_map, move_map, grow_map)
+    }
+
+    fn collect_direct_node_effects(
+        &self,
+        subtree: &Value,
+        links: &HashMap<u16, ReplacePlace>,
+        aliases: &HashMap<u16, ReplacePlace>,
+        reorders: &mut Vec<ReplacePlace>,
+        moves: &mut Vec<ReplacePlace>,
+        grows: &mut Vec<ReplacePlace>,
+    ) {
+        subtree.walk(&mut |node| {
+            let Value::Call(d, args) = node else {
+                return;
+            };
+            if is_stdlib_reorder_fn(&self.data, *d) {
+                if let Some(arg0) = args.first()
+                    && let Some(p) = self.resolve_vec_place(arg0, links, aliases)
+                {
+                    push_unique(reorders, p.clone());
+                    push_unique(moves, p);
+                }
+                return;
+            }
+            let name = self.data.def(*d).name();
+            match name {
+                "OpSortVector" | "OpReverseVector" => {
+                    if let Some(arg0) = args.first()
+                        && let Some(p) = self.resolve_vec_place(arg0, links, aliases)
+                    {
+                        push_unique(reorders, p.clone());
+                        push_unique(moves, p);
+                    }
+                }
+                "OpInsertVector" | "OpRemoveVector" | "OpClearVector" | "OpClear"
+                | "OpKeepRange" | "OpKeepVectorRange" | "OpPrependVector" | "OpHashRemove"
+                | "OpClearKeyed" | "OpSetKeyed" => {
+                    if let Some(arg0) = args.first()
+                        && let Some(p) = self.resolve_vec_place(arg0, links, aliases)
+                    {
+                        push_unique(moves, p.clone());
+                        push_unique(grows, p);
+                    }
+                }
+                "OpRemove" => {
+                    if let Some(arg1) = args.get(1)
+                        && let Some(p) = self.resolve_vec_place(arg1, links, aliases)
+                    {
+                        push_unique(moves, p.clone());
+                        push_unique(grows, p);
+                    }
+                }
+                _ if name == "OpNewRecord"
+                    || name == "OpNewRecordNP"
+                    || name == "OpAppendVector"
+                    || name == "OpAppendCopy"
+                    || name == "OpPreAllocVector"
+                    || name == "OpReserveVector"
+                    || name == "OpAppendTextBytes"
+                    || name.starts_with("OpPush") =>
+                {
+                    if let Some(p) = self.resolve_op_vec_place(name, args, links, aliases) {
+                        push_unique(grows, p);
+                    }
+                }
+                _ => {}
+            }
+        });
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "interprocedural effect propagation across calls and closures"
+    )]
+    fn collect_call_effects(
+        &self,
+        d_nr: u32,
+        subtree: &Value,
+        reorder_map: &EffectMap,
+        move_map: &EffectMap,
+        grow_map: &EffectMap,
+        links: Option<&HashMap<u16, ReplacePlace>>,
+        aliases: Option<&HashMap<u16, ReplacePlace>>,
+    ) -> (Vec<ReplacePlace>, Vec<ReplacePlace>, Vec<ReplacePlace>) {
+        let def = self.data.def(d_nr);
+        let fnref_targets = collect_fnref_targets(&def.code);
+        let clos_builds = collect_closure_builds(&def.code, &self.data, self);
+        let empty = HashMap::default();
+        let links_map = links.unwrap_or(&empty);
+        let aliases_map = aliases.unwrap_or(&empty);
+        let mut cr = Vec::new();
+        let mut cm = Vec::new();
+        let mut cg = Vec::new();
+
+        subtree.walk(&mut |node| match node {
+            Value::Call(callee, args) => {
+                self.map_callee_effects(
+                    *callee,
+                    args,
+                    u16::MAX,
+                    &clos_builds,
+                    links_map,
+                    aliases_map,
+                    reorder_map,
+                    &mut cr,
+                );
+                self.map_callee_effects(
+                    *callee,
+                    args,
+                    u16::MAX,
+                    &clos_builds,
+                    links_map,
+                    aliases_map,
+                    move_map,
+                    &mut cm,
+                );
+                self.map_callee_effects(
+                    *callee,
+                    args,
+                    u16::MAX,
+                    &clos_builds,
+                    links_map,
+                    aliases_map,
+                    grow_map,
+                    &mut cg,
+                );
+            }
+            Value::CallRef(fn_var, args) => {
+                if let Some(targets) = fnref_targets.get(fn_var)
+                    && !targets.is_empty()
+                {
+                    for &(target_d, clos_var) in targets {
+                        self.map_callee_effects(
+                            target_d,
+                            args,
+                            clos_var,
+                            &clos_builds,
+                            links_map,
+                            aliases_map,
+                            reorder_map,
+                            &mut cr,
+                        );
+                        self.map_callee_effects(
+                            target_d,
+                            args,
+                            clos_var,
+                            &clos_builds,
+                            links_map,
+                            aliases_map,
+                            move_map,
+                            &mut cm,
+                        );
+                        self.map_callee_effects(
+                            target_d,
+                            args,
+                            clos_var,
+                            &clos_builds,
+                            links_map,
+                            aliases_map,
+                            grow_map,
+                            &mut cg,
+                        );
+                    }
+                }
+            }
+            _ => {}
+        });
+        (cr, cm, cg)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "maps one callee's parameter and capture effects to caller places"
+    )]
+    fn map_callee_effects(
+        &self,
+        callee: u32,
+        args: &[Value],
+        clos_var: u16,
+        clos_builds: &HashMap<u16, HashMap<u16, ReplacePlace>>,
+        links: &HashMap<u16, ReplacePlace>,
+        aliases: &HashMap<u16, ReplacePlace>,
+        effect_map: &EffectMap,
+        out: &mut Vec<ReplacePlace>,
+    ) {
+        let Some(entries) = effect_map.get(&callee) else {
+            return;
+        };
+        for (slot, steps) in entries {
+            if slot & CAPTURE_SLOT_BIT != 0 {
+                let off = slot & !CAPTURE_SLOT_BIT;
+                if clos_var != u16::MAX
+                    && let Some(cap_places) = clos_builds.get(&clos_var)
+                    && let Some(cap_base) = cap_places.get(&off)
+                {
+                    let composed =
+                        resolve_full_place(&cap_base.with_suffix_slice(steps), links, aliases);
+                    push_unique(out, composed);
+                }
+            } else if let Some(arg) = args.get(*slot as usize)
+                && let Some(base) = self.replace_place_of(arg)
+            {
+                let composed = resolve_full_place(&base.with_suffix_slice(steps), links, aliases);
+                push_unique(out, composed);
+            }
+        }
+    }
+
+    fn resolve_vec_place(
+        &self,
+        expr: &Value,
+        links: &HashMap<u16, ReplacePlace>,
+        aliases: &HashMap<u16, ReplacePlace>,
+    ) -> Option<ReplacePlace> {
+        let raw = self.replace_place_of(expr)?;
+        Some(resolve_full_place(&raw, links, aliases))
+    }
+
+    fn resolve_op_vec_place(
+        &self,
+        name: &str,
+        args: &[Value],
+        links: &HashMap<u16, ReplacePlace>,
+        aliases: &HashMap<u16, ReplacePlace>,
+    ) -> Option<ReplacePlace> {
+        let mut p = self.resolve_vec_place(args.first()?, links, aliases)?;
+        if matches!(name, "OpNewRecord" | "OpNewRecordNP")
+            && let Some(Value::Int(ptp)) = args.get(1).map(Value::unspan)
+            && let Some(Value::Int(fld)) = args.get(2).map(Value::unspan)
+            && let (Ok(ptp), Ok(fld)) = (u16::try_from(*ptp), u16::try_from(*fld))
+            && fld != u16::MAX
+        {
+            let owner = self.database.key_owner(ptp);
+            let offset = self.database.field_position(owner, fld);
+            if offset != u16::MAX {
+                p.steps.push(PlaceStep::Field {
+                    struct_tp: owner,
+                    offset,
+                });
+            }
+        }
+        Some(p)
+    }
+
+    fn rewrite_walks_in_value(
+        &mut self,
+        node: &mut Value,
+        fn_scope: u16,
+        cur_line: u32,
+        env: &mut FnWalkEnv<'_>,
+    ) {
+        match node {
+            Value::Span(bx) => {
+                self.rewrite_walks_in_value(&mut bx.1, fn_scope, bx.0.line, env);
+            }
+            Value::Block(bl) | Value::Loop(bl) => {
+                self.rewrite_walks_in_seq(&mut bl.operators, fn_scope, cur_line, env);
+            }
+            Value::Insert(ops) => {
+                self.rewrite_walks_in_seq(ops, fn_scope, cur_line, env);
+            }
+            Value::If(c, t, e) => {
+                self.rewrite_walks_in_value(c, fn_scope, cur_line, env);
+                self.rewrite_walks_in_value(t, fn_scope, cur_line, env);
+                self.rewrite_walks_in_value(e, fn_scope, cur_line, env);
+            }
+            Value::Return(v) | Value::Drop(v) | Value::Yield(v) => {
+                self.rewrite_walks_in_value(v, fn_scope, cur_line, env);
+            }
+            Value::Set(_, rhs) | Value::TuplePut(_, _, rhs) => {
+                self.rewrite_walks_in_value(rhs, fn_scope, cur_line, env);
+            }
+            Value::Call(_, args) | Value::CallRef(_, args) | Value::Tuple(args) => {
+                for a in args {
+                    self.rewrite_walks_in_value(a, fn_scope, cur_line, env);
+                }
+            }
+            Value::Parallel(arms) => {
+                for a in arms {
+                    self.rewrite_walks_in_value(a, fn_scope, cur_line, env);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn rewrite_walks_in_seq(
+        &mut self,
+        ops: &mut Vec<Value>,
+        fn_scope: u16,
+        mut cur_line: u32,
+        env: &mut FnWalkEnv<'_>,
+    ) {
+        let mut i = 0;
+        while i < ops.len() {
+            if let Value::Line(n) = ops[i].unspan() {
+                cur_line = *n;
+                i += 1;
+                continue;
+            }
+            // Recurse into inner statements / nested loops first (bottom-up).
+            self.rewrite_walks_in_value(&mut ops[i], fn_scope, cur_line, env);
+
+            let Some(kind) = self.classify_vec_walk_loop(&ops[i], &ops[..i], env) else {
+                i += 1;
+                continue;
+            };
+            let src_places = self.walk_source_places(&kind, env);
+
+            // A8: check visible reorders inside the loop body (refusing any reorder not followed
+            // directly on all paths by `break` of this loop or `return`).
+            let mut has_terminal_reorder = false;
+            let refused = self.check_visible_reorders_in_loop(
+                &ops[i],
+                &src_places,
+                cur_line,
+                env,
+                &mut has_terminal_reorder,
+            );
+            if refused {
+                i += 1;
+                continue;
+            }
+
+            let iter_var = match &kind {
+                VecWalkKind::Whole { iter_var, .. } | VecWalkKind::Slice { iter_var, .. } => {
+                    *iter_var
+                }
+            };
+            let decline_reason = self.walk_decline_reason(&ops[i], &kind, &src_places, env);
+            let Some(why) = decline_reason else {
+                if !env.is_default_file {
+                    let _in_body =
+                        crate::rewrite_census::InBody::enter("parse", env.def_name.as_str());
+                    crate::rewrite_census::fired("R-WalkPlain", 1);
+                }
+                i += 1;
+                continue;
+            };
+
+            if !env.is_default_file {
+                crate::rewrite_census::declined_in(
+                    "R-WalkPlain",
+                    env.def_name.as_str(),
+                    self.vars.name(iter_var),
+                    why,
+                );
+            }
+
+            let site = env.next_site;
+            env.next_site = env.next_site.wrapping_add(1).max(1);
+            let walk_var = self.vars.add_unique("walk", &env.walk_tp, fn_scope);
+            self.vars.defined(walk_var);
+
+            let begin_stmt = Self::build_walk_begin_stmt(walk_var, &kind, site, env);
+            self.patch_registered_walk_loop(
+                &mut ops[i],
+                walk_var,
+                &kind,
+                fn_scope,
+                has_terminal_reorder,
+                &src_places,
+                env,
+            );
+            let end_stmt = Value::Call(env.op_ids.end, vec![Value::Var(walk_var)]);
+
+            ops.insert(i, begin_stmt);
+            ops.insert(i + 2, end_stmt);
+            i += 3;
+        }
+    }
+
+    fn classify_vec_walk_loop(
+        &self,
+        stmt: &Value,
+        preceding: &[Value],
+        env: &FnWalkEnv<'_>,
+    ) -> Option<VecWalkKind> {
+        let Value::Loop(lp) = stmt.unspan() else {
+            return None;
+        };
+        let first = lp.operators.first()?;
+        if let Value::Set(lhs, _) = first.unspan()
+            && self.vars.name(*lhs).starts_with("_slice_elm")
+        {
+            // Compiler-synthesised slice-to-vector copy (`materialize_iterator`), not a walk.
+            return None;
+        }
+        // 1. Whole-vector walk (`Block("iter next", [Set(iter_var, step), ref_expr])`).
+        let mut whole = None;
+        first.any_node(&mut |n| {
+            if let Value::Block(bl) = n
+                && bl.name == "iter next"
+                && bl.operators.len() >= 2
+                && let Value::Set(iter_var, step_expr) = bl.operators[0].unspan()
+            {
+                let rev = step_expr
+                    .any_node(&mut |s| matches!(s, Value::Block(rb) if rb.name == "rev step"))
+                    || has_rev_init_for(*iter_var, preceding, env.op_ids.len_vec);
+                if let Some(vec_expr) = find_vec_in_ref_expr(&bl.operators[1], env.op_ids) {
+                    whole = Some(VecWalkKind::Whole {
+                        vec_expr,
+                        iter_var: *iter_var,
+                        rev,
+                    });
+                    return true;
+                }
+            }
+            false
+        });
+        if whole.is_some() {
+            return whole;
+        }
+
+        // 2. Vector slice walk (`Block("Vector Index", [op_with_Iter_range])`).
+        let mut slice = None;
+        first.any_node(&mut |n| {
+            if let Value::Block(bl) = n
+                && bl.name == "Vector Index"
+                && let Some(op) = bl.operators.first()
+                && let Some(vec_expr) = find_vec_in_ref_expr(op, env.op_ids)
+                && let Some((iter_var, rev)) = find_slice_iter_range(op, env.op_ids.lt_int)
+                && let Some((lo_var, hi_var)) = self.find_slice_bounds_vars(preceding)
+            {
+                slice = Some(VecWalkKind::Slice {
+                    vec_expr,
+                    iter_var,
+                    lo_var,
+                    hi_var,
+                    rev,
+                });
+                return true;
+            }
+            false
+        });
+        slice
+    }
+
+    fn find_slice_bounds_vars(&self, preceding: &[Value]) -> Option<(u16, u16)> {
+        let mut lo_var = None;
+        let mut hi_var = None;
+        for s in preceding.iter().rev() {
+            s.walk(&mut |n| {
+                if let Value::Set(v, _) = n {
+                    let nm = self.vars.name(*v);
+                    if lo_var.is_none() && nm.starts_with("_slice_lo") {
+                        lo_var = Some(*v);
+                    } else if hi_var.is_none() && nm.starts_with("_slice_hi") {
+                        hi_var = Some(*v);
+                    }
+                }
+            });
+            if lo_var.is_some() && hi_var.is_some() {
+                return Some((lo_var?, hi_var?));
+            }
+        }
+        Some((lo_var?, hi_var?))
+    }
+
+    fn walk_source_places(&self, kind: &VecWalkKind, env: &FnWalkEnv<'_>) -> Vec<ReplacePlace> {
+        let vec_expr = match kind {
+            VecWalkKind::Whole { vec_expr, .. } | VecWalkKind::Slice { vec_expr, .. } => vec_expr,
+        };
+        let mut out = Vec::new();
+        if let Some(raw) = self.replace_place_of(vec_expr) {
+            push_unique(&mut out, resolve_place_links(&raw, &env.links));
+            push_unique(&mut out, resolve_full_place(&raw, &env.links, &env.aliases));
+        }
+        out
+    }
+
+    /// `@FR-I-Position` (`A8`) — check the loop body for any visible reorder (`sort`, `sort_by`,
+    /// `reverse`) on `src_places` that is NOT immediately followed on all exit paths by `return`
+    /// or `break` of this walked loop (`d >= loop_depth`).
+    fn check_visible_reorders_in_loop(
+        &self,
+        loop_node: &Value,
+        src_places: &[ReplacePlace],
+        start_line: u32,
+        env: &mut FnWalkEnv<'_>,
+        has_terminal_reorder: &mut bool,
+    ) -> bool {
+        if src_places.is_empty() {
+            return false;
+        }
+        let Value::Loop(lp) = loop_node.unspan() else {
+            return false;
+        };
+        let mut refused = false;
+        self.scan_seq_reorders(
+            &lp.operators[1..],
+            0,
+            false,
+            start_line,
+            src_places,
+            env,
+            &mut refused,
+            has_terminal_reorder,
+        );
+        refused
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "tracks loop depth, tail-exit reachability, and line numbers together"
+    )]
+    fn scan_seq_reorders(
+        &self,
+        stmts: &[Value],
+        loop_depth: usize,
+        tail_exits_walk: bool,
+        mut cur_line: u32,
+        src_places: &[ReplacePlace],
+        env: &mut FnWalkEnv<'_>,
+        refused: &mut bool,
+        has_terminal_reorder: &mut bool,
+    ) {
+        for (idx, stmt) in stmts.iter().enumerate() {
+            if let Value::Line(n) = stmt.unspan() {
+                cur_line = *n;
+                continue;
+            }
+            let rest_exits = suffix_exits_walk(&stmts[idx + 1..], loop_depth, tail_exits_walk);
+            self.scan_node_reorders(
+                stmt,
+                loop_depth,
+                rest_exits,
+                cur_line,
+                src_places,
+                env,
+                refused,
+                has_terminal_reorder,
+            );
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "recursive companion to scan_seq_reorders"
+    )]
+    fn scan_node_reorders(
+        &self,
+        node: &Value,
+        loop_depth: usize,
+        exits_after: bool,
+        cur_line: u32,
+        src_places: &[ReplacePlace],
+        env: &mut FnWalkEnv<'_>,
+        refused: &mut bool,
+        has_terminal_reorder: &mut bool,
+    ) {
+        match node {
+            Value::Span(bx) => {
+                self.scan_node_reorders(
+                    &bx.1,
+                    loop_depth,
+                    exits_after,
+                    bx.0.line,
+                    src_places,
+                    env,
+                    refused,
+                    has_terminal_reorder,
+                );
+            }
+            Value::Block(bl) => {
+                self.scan_seq_reorders(
+                    &bl.operators,
+                    loop_depth,
+                    exits_after,
+                    cur_line,
+                    src_places,
+                    env,
+                    refused,
+                    has_terminal_reorder,
+                );
+            }
+            Value::Insert(ops) => {
+                self.scan_seq_reorders(
+                    ops,
+                    loop_depth,
+                    exits_after,
+                    cur_line,
+                    src_places,
+                    env,
+                    refused,
+                    has_terminal_reorder,
+                );
+            }
+            Value::Loop(bl) => {
+                self.scan_seq_reorders(
+                    &bl.operators,
+                    loop_depth + 1,
+                    false,
+                    cur_line,
+                    src_places,
+                    env,
+                    refused,
+                    has_terminal_reorder,
+                );
+            }
+            Value::If(c, t, e) => {
+                self.scan_node_reorders(
+                    c,
+                    loop_depth,
+                    false,
+                    cur_line,
+                    src_places,
+                    env,
+                    refused,
+                    has_terminal_reorder,
+                );
+                self.scan_node_reorders(
+                    t,
+                    loop_depth,
+                    exits_after,
+                    cur_line,
+                    src_places,
+                    env,
+                    refused,
+                    has_terminal_reorder,
+                );
+                self.scan_node_reorders(
+                    e,
+                    loop_depth,
+                    exits_after,
+                    cur_line,
+                    src_places,
+                    env,
+                    refused,
+                    has_terminal_reorder,
+                );
+            }
+            _ => {
+                let reordered = self.stmt_reordered_places(node, env);
+                for rp in reordered {
+                    if places_match_same_vec(&rp, src_places, &self.database)
+                        || self.shares_a_param_store(env.d_nr, &rp, src_places)
+                    {
+                        if exits_after {
+                            *has_terminal_reorder = true;
+                        } else {
+                            *refused = true;
+                            let vname = display_vec_name(&self.vars, rp.root);
+                            env.diagnostics.push((
+                                env.file,
+                                cur_line,
+                                format!(
+                                    "cannot reorder `{vname}` (sort, sort_by or reverse) while \
+                                     walking it — reorder it after the loop, or `break` / `return` \
+                                     right after reordering"
+                                ),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn stmt_reordered_places(&self, stmt: &Value, env: &FnWalkEnv<'_>) -> Vec<ReplacePlace> {
+        let mut reorders = Vec::new();
+        let mut dummy_m = Vec::new();
+        let mut dummy_g = Vec::new();
+        self.collect_direct_node_effects(
+            stmt,
+            &env.links,
+            &env.aliases,
+            &mut reorders,
+            &mut dummy_m,
+            &mut dummy_g,
+        );
+        let (cr, _, _) = self.collect_call_effects(
+            env.d_nr,
+            stmt,
+            env.reorder_map,
+            env.move_map,
+            env.grow_map,
+            Some(&env.links),
+            Some(&env.aliases),
+        );
+        for p in cr {
+            push_unique(&mut reorders, p);
+        }
+        reorders
+    }
+
+    /// Decide whether `R-WalkPlain` admits this walk (`None`) or declines it (`Some(reason)`).
+    /// `@FR-F-ParamHeap` × `@FR-I-Write` — does a write at `p` reach a walk over `src_places`
+    /// through a parameter store they share?  Two heap parameters may name one store
+    /// (`g(buf, buf)`, `g(h.items, h)`; [`crate::data::store_sharing_params`]), and where in the
+    /// other the shared store sits is not known, so a write rooted at one reaches a walk rooted
+    /// at the other whatever the steps — the safe direction.  [`ReplacePlace::replaces`] is
+    /// left alone: the replacement analysis reads it, and rebinding a parameter's NAME writes
+    /// nothing a sibling reaches.
+    fn shares_a_param_store(
+        &self,
+        d_nr: u32,
+        p: &ReplacePlace,
+        src_places: &[ReplacePlace],
+    ) -> bool {
+        let others = crate::data::store_sharing_params(&self.data, d_nr, p.root);
+        !others.is_empty() && src_places.iter().any(|sp| others.contains(&sp.root))
+    }
+
+    fn walk_decline_reason(
+        &self,
+        loop_node: &Value,
+        kind: &VecWalkKind,
+        src_places: &[ReplacePlace],
+        env: &FnWalkEnv<'_>,
+    ) -> Option<&'static str> {
+        if crate::env_once!(std::env::var("LOFT_NO_WALK_PLAIN").is_ok_and(|v| v != "0")) {
+            return Some("switch");
+        }
+        let Value::Loop(lp) = loop_node.unspan() else {
+            return None;
+        };
+        let body_stmts = &lp.operators[1..];
+        let mut has_yield = false;
+        let mut has_opaque_callref = false;
+        let mut has_cursor_remove = false;
+        for s in body_stmts {
+            s.walk(&mut |n| match n {
+                Value::Yield(_) => has_yield = true,
+                Value::Call(d, _) if *d == env.op_ids.cursor_rem => has_cursor_remove = true,
+                Value::CallRef(fn_var, args) => {
+                    let resolved = env.fnref_targets.get(fn_var).is_some_and(|t| !t.is_empty());
+                    if !resolved && Self::callref_can_reach_source(*fn_var, args, src_places, env) {
+                        has_opaque_callref = true;
+                    }
+                }
+                _ => {}
+            });
+        }
+        if has_yield {
+            return Some("yield");
+        }
+        if has_opaque_callref {
+            return Some("call_ref");
+        }
+        if has_cursor_remove {
+            return Some("move");
+        }
+        if src_places.is_empty() {
+            return None;
+        }
+
+        let iter_var = match kind {
+            VecWalkKind::Whole { iter_var, .. } | VecWalkKind::Slice { iter_var, .. } => *iter_var,
+        };
+        let is_slice = matches!(kind, VecWalkKind::Slice { .. });
+        let has_whole_last = !is_slice
+            && body_stmts
+                .iter()
+                .any(|s| s.any_node(&mut |n| is_whole_walk_last_expr(n, iter_var, env.op_ids)));
+
+        let mut direct_reorders = Vec::new();
+        let mut direct_moves = Vec::new();
+        let mut direct_grows = Vec::new();
+        for s in body_stmts {
+            self.collect_direct_node_effects_filtered(
+                s,
+                iter_var,
+                is_slice,
+                has_whole_last,
+                env,
+                &mut direct_reorders,
+                &mut direct_moves,
+                &mut direct_grows,
+            );
+        }
+        let mut call_moves = Vec::new();
+        let mut call_grows = Vec::new();
+        for s in body_stmts {
+            let (_, cm, cg) = self.collect_call_effects(
+                env.d_nr,
+                s,
+                env.reorder_map,
+                env.move_map,
+                env.grow_map,
+                Some(&env.links),
+                Some(&env.aliases),
+            );
+            for p in cm {
+                push_unique(&mut call_moves, p);
+            }
+            for p in cg {
+                push_unique(&mut call_grows, p);
+            }
+        }
+
+        let moved = direct_moves.iter().chain(call_moves.iter()).any(|mp| {
+            mp_affects_walk(mp, src_places, &self.database)
+                || self.shares_a_param_store(env.d_nr, mp, src_places)
+        });
+        if moved {
+            return Some("move");
+        }
+
+        let holder_grown = direct_grows
+            .iter()
+            .chain(call_grows.iter())
+            .any(|gp| is_strict_holder_prefix(gp, src_places, &self.database));
+        if holder_grown {
+            return Some("holder");
+        }
+
+        None
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "filters direct body effects for own-walk #remove and terminal reorders"
+    )]
+    fn collect_direct_node_effects_filtered(
+        &self,
+        stmt: &Value,
+        own_iter_var: u16,
+        is_slice: bool,
+        stmt_has_whole_last: bool,
+        env: &FnWalkEnv<'_>,
+        reorders: &mut Vec<ReplacePlace>,
+        moves: &mut Vec<ReplacePlace>,
+        grows: &mut Vec<ReplacePlace>,
+    ) {
+        stmt.walk(&mut |node| {
+            let Value::Call(d, args) = node else {
+                return;
+            };
+            let name = self.data.def(*d).name();
+            if *d == env.op_ids.op_remove {
+                let is_own_whole_remove = !is_slice
+                    && !stmt_has_whole_last
+                    && matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if *v == own_iter_var);
+                if !is_own_whole_remove
+                    && let Some(arg1) = args.get(1)
+                    && let Some(p) = self.resolve_vec_place(arg1, &env.links, &env.aliases)
+                {
+                    push_unique(moves, p.clone());
+                    push_unique(grows, p);
+                }
+                return;
+            }
+            if matches!(name, "OpSortVector" | "OpReverseVector")
+                || is_stdlib_reorder_fn(&self.data, *d)
+            {
+                let _ = reorders;
+                return;
+            }
+            match name {
+                "OpInsertVector"
+                | "OpRemoveVector"
+                | "OpClearVector"
+                | "OpClear"
+                | "OpKeepRange"
+                | "OpKeepVectorRange"
+                | "OpPrependVector"
+                | "OpHashRemove"
+                | "OpClearKeyed"
+                | "OpSetKeyed" => {
+                    if let Some(arg0) = args.first()
+                        && let Some(p) = self.resolve_vec_place(arg0, &env.links, &env.aliases)
+                    {
+                        push_unique(moves, p.clone());
+                        push_unique(grows, p);
+                    }
+                }
+                _ if name == "OpNewRecord"
+                    || name == "OpNewRecordNP"
+                    || name == "OpAppendVector"
+                    || name == "OpAppendCopy"
+                    || name == "OpPreAllocVector"
+                    || name == "OpReserveVector"
+                    || name == "OpAppendTextBytes"
+                    || name.starts_with("OpPush") =>
+                {
+                    if let Some(p) =
+                        self.resolve_op_vec_place(name, args, &env.links, &env.aliases)
+                    {
+                        push_unique(grows, p);
+                    }
+                }
+                _ => {}
+            }
+        });
+    }
+
+    fn callref_can_reach_source(
+        _fn_var: u16,
+        _args: &[Value],
+        _src_places: &[ReplacePlace],
+        _env: &FnWalkEnv<'_>,
+    ) -> bool {
+        // An unresolved `fn(...)` may mutate its arguments or captured places.
+        true
+    }
+
+    fn build_walk_begin_stmt(
+        walk_var: u16,
+        kind: &VecWalkKind,
+        site: u16,
+        env: &FnWalkEnv<'_>,
+    ) -> Value {
+        let (vec_expr, lo, hi, rev, open_hi) = match kind {
+            VecWalkKind::Whole { vec_expr, rev, .. } => {
+                (vec_expr.clone(), Value::Int(0), Value::Int(0), *rev, true)
+            }
+            VecWalkKind::Slice {
+                vec_expr,
+                lo_var,
+                hi_var,
+                rev,
+                ..
+            } => (
+                vec_expr.clone(),
+                Value::Var(*lo_var),
+                Value::Var(*hi_var),
+                *rev,
+                false,
+            ),
+        };
+        let mut flags: i32 = 0;
+        if rev {
+            flags |= 1;
+        }
+        if env.is_coroutine {
+            flags |= 2;
+        }
+        if open_hi {
+            flags |= 4;
+        }
+        v_set(
+            walk_var,
+            Value::Call(
+                env.op_ids.begin,
+                vec![
+                    vec_expr,
+                    lo,
+                    hi,
+                    Value::Int(flags),
+                    Value::Int(i32::from(site)),
+                ],
+            ),
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "rewrites header, #last, #remove, and terminal reorders in one pass"
+    )]
+    fn patch_registered_walk_loop(
+        &mut self,
+        loop_node: &mut Value,
+        walk_var: u16,
+        kind: &VecWalkKind,
+        fn_scope: u16,
+        has_terminal_reorder: bool,
+        src_places: &[ReplacePlace],
+        env: &FnWalkEnv<'_>,
+    ) {
+        let Value::Loop(lp) = loop_node.unspan_mut() else {
+            return;
+        };
+        if lp.operators.is_empty() {
+            return;
+        }
+        let (vec_expr, iter_var, slice_bounds) = match kind {
+            VecWalkKind::Whole {
+                vec_expr, iter_var, ..
+            } => (vec_expr.clone(), *iter_var, None),
+            VecWalkKind::Slice {
+                vec_expr,
+                iter_var,
+                lo_var,
+                hi_var,
+                ..
+            } => (vec_expr.clone(), *iter_var, Some((*lo_var, *hi_var))),
+        };
+        let live_vec = Value::Call(env.op_ids.vec, vec![vec_expr.clone(), Value::Var(walk_var)]);
+        let step_call = Value::Call(
+            env.op_ids.step,
+            vec![vec_expr.clone(), Value::Var(walk_var)],
+        );
+        let break_on_exhausted = v_if(
+            Value::Call(env.op_ids.lt_int, vec![Value::Var(iter_var), Value::Int(0)]),
+            v_block(vec![Value::Break(0)], Type::Void, "break"),
+            Value::Null,
+        );
+
+        match kind {
+            VecWalkKind::Whole { .. } => {
+                patch_whole_iter_next(
+                    &mut lp.operators[0],
+                    iter_var,
+                    &vec_expr,
+                    &live_vec,
+                    step_call,
+                    break_on_exhausted,
+                    env.op_ids,
+                );
+                strip_redundant_vec_breaks(&mut lp.operators, iter_var, env.op_ids);
+            }
+            VecWalkKind::Slice { .. } => {
+                patch_slice_vector_index(
+                    &mut lp.operators[0],
+                    iter_var,
+                    &vec_expr,
+                    &live_vec,
+                    step_call,
+                    break_on_exhausted,
+                    env.op_ids,
+                );
+                strip_redundant_vec_breaks(&mut lp.operators, iter_var, env.op_ids);
+            }
+        }
+
+        let last_call = Value::Call(
+            env.op_ids.is_last,
+            vec![vec_expr.clone(), Value::Var(walk_var)],
+        );
+        let mut rem_var: Option<u16> = None;
+        for stmt in &mut lp.operators[1..] {
+            rewrite_walk_last_in_body(stmt, iter_var, slice_bounds, &last_call, env.op_ids);
+            self.rewrite_walk_remove_in_body(
+                stmt,
+                iter_var,
+                walk_var,
+                &vec_expr,
+                &live_vec,
+                fn_scope,
+                &mut rem_var,
+                env.op_ids,
+            );
+            if let Some(elem_db_tp) = env.cursor_elem_db_tp
+                && elem_db_tp != u16::MAX
+                && env.op_ids.stage_vec_rem != u32::MAX
+            {
+                inject_vec_stage_before_yield(
+                    stmt,
+                    env.op_ids.stage_vec_rem,
+                    &live_vec,
+                    walk_var,
+                    elem_db_tp,
+                );
+            }
+        }
+
+        if has_terminal_reorder {
+            self.insert_end_before_terminal_reorder(
+                &mut lp.operators[1..],
+                0,
+                false,
+                walk_var,
+                src_places,
+                env,
+            );
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "rewrites own-walk OpRemove without nested-loop confusion"
+    )]
+    fn rewrite_walk_remove_in_body(
+        &mut self,
+        node: &mut Value,
+        iter_var: u16,
+        walk_var: u16,
+        vec_expr: &Value,
+        live_vec: &Value,
+        fn_scope: u16,
+        rem_var: &mut Option<u16>,
+        ids: WalkOpIds,
+    ) {
+        if let Value::Call(d, args) = node.unspan()
+            && *d == ids.op_remove
+            && matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if *v == iter_var)
+        {
+            let rv = *rem_var.get_or_insert_with(|| {
+                let tp = self.vars.tp(iter_var).clone();
+                let v = self.vars.add_unique("walk_rem", &tp, fn_scope);
+                self.vars.defined(v);
+                v
+            });
+            let mut new_call = node.unspan().clone();
+            if let Value::Call(_, cargs) = &mut new_call {
+                cargs[0] = Value::Var(rv);
+                if cargs.get(1) == Some(vec_expr) {
+                    cargs[1] = live_vec.clone();
+                }
+            }
+            let item_at = Value::Call(ids.item_at, vec![Value::Var(walk_var)]);
+            let non_neg = Value::Call(ids.le_int, vec![Value::Int(0), Value::Var(rv)]);
+            *node = Value::Insert(vec![
+                v_set(rv, item_at),
+                v_if(
+                    non_neg,
+                    v_block(vec![new_call], Type::Void, "walk remove"),
+                    Value::Null,
+                ),
+            ]);
+            return;
+        }
+        match node {
+            Value::Span(bx) => self.rewrite_walk_remove_in_body(
+                &mut bx.1, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids,
+            ),
+            Value::Block(bl) | Value::Loop(bl) => {
+                for op in &mut bl.operators {
+                    self.rewrite_walk_remove_in_body(
+                        op, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids,
+                    );
+                }
+            }
+            Value::Insert(ops) | Value::Parallel(ops) | Value::Tuple(ops) => {
+                for op in ops {
+                    self.rewrite_walk_remove_in_body(
+                        op, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids,
+                    );
+                }
+            }
+            Value::If(c, t, e) => {
+                self.rewrite_walk_remove_in_body(
+                    c, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids,
+                );
+                self.rewrite_walk_remove_in_body(
+                    t, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids,
+                );
+                self.rewrite_walk_remove_in_body(
+                    e, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids,
+                );
+            }
+            Value::Set(_, r)
+            | Value::TuplePut(_, _, r)
+            | Value::Return(r)
+            | Value::Drop(r)
+            | Value::Yield(r) => {
+                self.rewrite_walk_remove_in_body(
+                    r, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids,
+                );
+            }
+            Value::Call(d, args) => {
+                if *d == ids.get_v
+                    && args.first() == Some(vec_expr)
+                    && args.get(2) == Some(&Value::Var(iter_var))
+                {
+                    args[0] = live_vec.clone();
+                    args[2] = Value::Call(ids.item_at, vec![Value::Var(walk_var)]);
+                }
+                for a in args {
+                    self.rewrite_walk_remove_in_body(
+                        a, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids,
+                    );
+                }
+            }
+            Value::CallRef(_, args) => {
+                for a in args {
+                    self.rewrite_walk_remove_in_body(
+                        a, iter_var, walk_var, vec_expr, live_vec, fn_scope, rem_var, ids,
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn insert_end_before_terminal_reorder(
+        &self,
+        stmts: &mut [Value],
+        loop_depth: usize,
+        tail_exits_walk: bool,
+        walk_var: u16,
+        src_places: &[ReplacePlace],
+        env: &FnWalkEnv<'_>,
+    ) {
+        let len = stmts.len();
+        for idx in 0..len {
+            let rest_exits = suffix_exits_walk(&stmts[idx + 1..], loop_depth, tail_exits_walk);
+            self.wrap_terminal_reorder_node(
+                &mut stmts[idx],
+                loop_depth,
+                rest_exits,
+                walk_var,
+                src_places,
+                env,
+            );
+        }
+    }
+
+    fn wrap_terminal_reorder_node(
+        &self,
+        node: &mut Value,
+        loop_depth: usize,
+        exits_after: bool,
+        walk_var: u16,
+        src_places: &[ReplacePlace],
+        env: &FnWalkEnv<'_>,
+    ) {
+        match node {
+            Value::Span(bx) => {
+                self.wrap_terminal_reorder_node(
+                    &mut bx.1,
+                    loop_depth,
+                    exits_after,
+                    walk_var,
+                    src_places,
+                    env,
+                );
+            }
+            Value::Block(bl) => {
+                self.insert_end_before_terminal_reorder(
+                    &mut bl.operators,
+                    loop_depth,
+                    exits_after,
+                    walk_var,
+                    src_places,
+                    env,
+                );
+            }
+            Value::Insert(ops) => {
+                self.insert_end_before_terminal_reorder(
+                    ops,
+                    loop_depth,
+                    exits_after,
+                    walk_var,
+                    src_places,
+                    env,
+                );
+            }
+            Value::Loop(bl) => {
+                self.insert_end_before_terminal_reorder(
+                    &mut bl.operators,
+                    loop_depth + 1,
+                    false,
+                    walk_var,
+                    src_places,
+                    env,
+                );
+            }
+            Value::If(_, t, e) => {
+                self.wrap_terminal_reorder_node(
+                    t,
+                    loop_depth,
+                    exits_after,
+                    walk_var,
+                    src_places,
+                    env,
+                );
+                self.wrap_terminal_reorder_node(
+                    e,
+                    loop_depth,
+                    exits_after,
+                    walk_var,
+                    src_places,
+                    env,
+                );
+            }
+            _ if exits_after => {
+                let reordered = self.stmt_reordered_places(node, env);
+                if reordered.iter().any(|rp| {
+                    places_match_same_vec(rp, src_places, &self.database)
+                        || self.shares_a_param_store(env.d_nr, rp, src_places)
+                }) {
+                    let orig = std::mem::replace(node, Value::Null);
+                    let end_call = Value::Call(env.op_ids.end, vec![Value::Var(walk_var)]);
+                    *node = Value::Insert(vec![end_call, orig]);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn display_vec_name(vars: &Function, root: u16) -> &str {
+    if vars.is_compiler_generated(root) {
+        for u in 0..vars.count() {
+            if !vars.is_compiler_generated(u) && vars.tp(u).depend().contains(&root) {
+                return vars.written_name(u);
+            }
+        }
+    }
+    vars.written_name(root)
+}
+
+fn is_stdlib_sort_fn(data: &Data, d_nr: u32) -> bool {
+    let def = data.def(d_nr);
+    matches!(def.def_type, DefType::Function)
+        && def.position.file.as_str().ends_with("01_code.loft")
+        && matches!(def.original_name().as_str(), "sort" | "sort_by")
+}
+
+fn is_stdlib_reorder_fn(data: &Data, d_nr: u32) -> bool {
+    let def = data.def(d_nr);
+    matches!(def.def_type, DefType::Function | DefType::Generic)
+        && def.position.file.as_str().ends_with("01_code.loft")
+        && matches!(def.original_name().as_str(), "sort" | "sort_by" | "reverse")
+}
+
+fn prepend_stmt_once(code: &mut Value, stmt: Value, guard_op: u32) {
+    match code {
+        Value::Span(bx) => prepend_stmt_once(&mut bx.1, stmt, guard_op),
+        Value::Block(bl) => {
+            let already = bl
+                .operators
+                .first()
+                .is_some_and(|op| matches!(op.unspan(), Value::Call(d, _) if *d == guard_op));
+            if !already {
+                bl.operators.insert(0, stmt);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_local_source_aliases(
+    code: &Value,
+    vars: &Function,
+    parser: &Parser,
+) -> HashMap<u16, ReplacePlace> {
+    let mut out: HashMap<u16, Option<ReplacePlace>> = HashMap::default();
+    code.walk(&mut |n| {
+        if let Value::Set(lhs, rhs) = n
+            && !vars.is_argument(*lhs)
+            && !matches!(rhs.unspan(), Value::Null)
+        {
+            let target = parser.replace_place_of(rhs).filter(|p| p.root != *lhs);
+            out.entry(*lhs)
+                .and_modify(|prev| {
+                    if *prev != target {
+                        *prev = None;
+                    }
+                })
+                .or_insert(target);
+        }
+    });
+    out.into_iter()
+        .filter_map(|(k, v)| v.map(|p| (k, p)))
+        .collect()
+}
+
+fn resolve_full_place(
+    place: &ReplacePlace,
+    links: &HashMap<u16, ReplacePlace>,
+    aliases: &HashMap<u16, ReplacePlace>,
+) -> ReplacePlace {
+    let mut cur = resolve_place_links(place, links);
+    for _ in 0..8 {
+        if let Some(base) = aliases.get(&cur.root) {
+            if base.root == cur.root {
+                break;
+            }
+            cur = resolve_place_links(&base.with_suffix_slice(&cur.steps), links);
+        } else {
+            break;
+        }
+    }
+    cur
+}
+
+trait PlaceSuffixExt {
+    fn with_suffix_slice(&self, suffix: &[PlaceStep]) -> ReplacePlace;
+}
+
+impl PlaceSuffixExt for ReplacePlace {
+    fn with_suffix_slice(&self, suffix: &[PlaceStep]) -> ReplacePlace {
+        let mut steps = Vec::with_capacity(self.steps.len() + suffix.len());
+        steps.extend_from_slice(&self.steps);
+        steps.extend_from_slice(suffix);
+        ReplacePlace {
+            root: self.root,
+            steps,
+        }
+    }
+}
+
+fn record_param_or_capture_effect(
+    d_nr: u32,
+    place: &ReplacePlace,
+    vars: &Function,
+    max_steps: usize,
+    out: &mut EffectMap,
+) -> bool {
+    if !vars.is_argument(place.root) {
+        return false;
+    }
+    let (slot, rest_steps) = if vars.name(place.root) == "__closure" {
+        let Some(PlaceStep::Field { offset, .. }) = place.steps.first() else {
+            return false;
+        };
+        (CAPTURE_SLOT_BIT | *offset, place.steps[1..].to_vec())
+    } else {
+        let Some(pos) = vars.arguments().iter().position(|&a| a == place.root) else {
+            return false;
+        };
+        let Ok(s) = u16::try_from(pos) else {
+            return false;
+        };
+        (s, place.steps.clone())
+    };
+    if rest_steps.len() > max_steps {
+        return false;
+    }
+    let entry = (slot, rest_steps);
+    let list = out.entry(d_nr).or_default();
+    if list.contains(&entry) {
+        false
+    } else {
+        list.push(entry);
+        true
+    }
+}
+
+fn places_match_same_vec(p: &ReplacePlace, targets: &[ReplacePlace], db: &Stores) -> bool {
+    targets
+        .iter()
+        .any(|t| p.steps.len() == t.steps.len() && p.replaces(t, db))
+}
+
+fn mp_affects_walk(mp: &ReplacePlace, src_places: &[ReplacePlace], db: &Stores) -> bool {
+    src_places.iter().any(|sp| mp.replaces(sp, db))
+}
+
+fn is_strict_holder_prefix(gp: &ReplacePlace, src_places: &[ReplacePlace], db: &Stores) -> bool {
+    src_places
+        .iter()
+        .any(|sp| gp.steps.len() < sp.steps.len() && gp.replaces(sp, db))
+}
+
+fn suffix_exits_walk(stmts: &[Value], loop_depth: usize, tail_exits_walk: bool) -> bool {
+    for s in stmts {
+        if matches!(s.unspan(), Value::Line(_) | Value::Null) {
+            continue;
+        }
+        return stmt_exits_walk(s, loop_depth);
+    }
+    tail_exits_walk
+}
+
+fn stmt_exits_walk(stmt: &Value, loop_depth: usize) -> bool {
+    match stmt.unspan() {
+        Value::Return(_) => true,
+        Value::Break(n) => usize::from(*n) >= loop_depth,
+        Value::Block(bl) => suffix_exits_walk(&bl.operators, loop_depth, false),
+        Value::Insert(ops) => suffix_exits_walk(ops, loop_depth, false),
+        Value::If(_, t, e) => stmt_exits_walk(t, loop_depth) && stmt_exits_walk(e, loop_depth),
+        _ => false,
+    }
+}
+
+fn find_vec_in_ref_expr(expr: &Value, ids: WalkOpIds) -> Option<Value> {
+    let mut found = None;
+    expr.any_node(&mut |n| {
+        if let Value::Call(d, args) = n
+            && (*d == ids.get_vn || *d == ids.ref_vn)
+            && let Some(v) = args.first()
+        {
+            found = Some(v.clone());
+            return true;
+        }
+        false
+    });
+    found
+}
+
+fn has_rev_init_for(iter_var: u16, preceding: &[Value], len_vec_op: u32) -> bool {
+    for stmt in preceding.iter().rev() {
+        let mut hit = None;
+        stmt.any_node(&mut |n| {
+            if let Value::Set(v, rhs) = n
+                && *v == iter_var
+            {
+                hit =
+                    Some(rhs.any_node(&mut |r| matches!(r, Value::Call(d, _) if *d == len_vec_op)));
+                return true;
+            }
+            false
+        });
+        if let Some(is_rev) = hit {
+            return is_rev;
+        }
+    }
+    false
+}
+
+fn find_slice_iter_range(op: &Value, lt_int_op: u32) -> Option<(u16, bool)> {
+    let mut found = None;
+    op.any_node(&mut |n| {
+        if let Value::Block(bl) = n
+            && bl.name == "Iter range"
+            && let Some(Value::Var(ivar)) = bl.operators.last().map(Value::unspan)
+        {
+            let rev = bl.operators.iter().any(|s| {
+                matches!(
+                    s.unspan(),
+                    Value::If(cond, then_b, _)
+                        if matches!(then_b.unspan(), Value::Break(_))
+                            && matches!(cond.unspan(), Value::Call(d, _) if *d == lt_int_op)
+                )
+            });
+            found = Some((*ivar, rev));
+            return true;
+        }
+        false
+    });
+    found
+}
+
+fn patch_whole_iter_next(
+    first_stmt: &mut Value,
+    iter_var: u16,
+    vec_expr: &Value,
+    live_vec: &Value,
+    step_call: Value,
+    break_on_exhausted: Value,
+    ids: WalkOpIds,
+) {
+    match first_stmt {
+        Value::Span(bx) => patch_whole_iter_next(
+            &mut bx.1,
+            iter_var,
+            vec_expr,
+            live_vec,
+            step_call,
+            break_on_exhausted,
+            ids,
+        ),
+        Value::Block(bl) if bl.name == "iter next" && bl.operators.len() >= 2 => {
+            let mut ref_expr = bl.operators.remove(1);
+            replace_vec_arg_in_read(&mut ref_expr, vec_expr, live_vec, ids);
+            bl.operators = vec![v_set(iter_var, step_call), break_on_exhausted, ref_expr];
+        }
+        Value::Block(bl) => {
+            for op in &mut bl.operators {
+                patch_whole_iter_next(
+                    op,
+                    iter_var,
+                    vec_expr,
+                    live_vec,
+                    step_call.clone(),
+                    break_on_exhausted.clone(),
+                    ids,
+                );
+            }
+        }
+        Value::Set(_, rhs) => patch_whole_iter_next(
+            rhs,
+            iter_var,
+            vec_expr,
+            live_vec,
+            step_call,
+            break_on_exhausted,
+            ids,
+        ),
+        Value::Call(_, args) => {
+            for a in args {
+                patch_whole_iter_next(
+                    a,
+                    iter_var,
+                    vec_expr,
+                    live_vec,
+                    step_call.clone(),
+                    break_on_exhausted.clone(),
+                    ids,
+                );
+            }
+        }
+        Value::If(_, t, e) => {
+            patch_whole_iter_next(
+                t,
+                iter_var,
+                vec_expr,
+                live_vec,
+                step_call.clone(),
+                break_on_exhausted.clone(),
+                ids,
+            );
+            patch_whole_iter_next(
+                e,
+                iter_var,
+                vec_expr,
+                live_vec,
+                step_call,
+                break_on_exhausted,
+                ids,
+            );
+        }
+        _ => {}
+    }
+}
+
+fn patch_slice_vector_index(
+    first_stmt: &mut Value,
+    iter_var: u16,
+    vec_expr: &Value,
+    live_vec: &Value,
+    step_call: Value,
+    break_on_exhausted: Value,
+    ids: WalkOpIds,
+) {
+    match first_stmt {
+        Value::Span(bx) => patch_slice_vector_index(
+            &mut bx.1,
+            iter_var,
+            vec_expr,
+            live_vec,
+            step_call,
+            break_on_exhausted,
+            ids,
+        ),
+        Value::Block(bl) if bl.name == "Vector Index" => {
+            for op in &mut bl.operators {
+                replace_vec_arg_in_read(op, vec_expr, live_vec, ids);
+                replace_iter_range_block(
+                    op,
+                    iter_var,
+                    step_call.clone(),
+                    break_on_exhausted.clone(),
+                );
+            }
+        }
+        Value::Block(bl) => {
+            for op in &mut bl.operators {
+                patch_slice_vector_index(
+                    op,
+                    iter_var,
+                    vec_expr,
+                    live_vec,
+                    step_call.clone(),
+                    break_on_exhausted.clone(),
+                    ids,
+                );
+            }
+        }
+        Value::Set(_, rhs) => patch_slice_vector_index(
+            rhs,
+            iter_var,
+            vec_expr,
+            live_vec,
+            step_call,
+            break_on_exhausted,
+            ids,
+        ),
+        Value::Call(_, args) => {
+            for a in args {
+                patch_slice_vector_index(
+                    a,
+                    iter_var,
+                    vec_expr,
+                    live_vec,
+                    step_call.clone(),
+                    break_on_exhausted.clone(),
+                    ids,
+                );
+            }
+        }
+        Value::If(_, t, e) => {
+            patch_slice_vector_index(
+                t,
+                iter_var,
+                vec_expr,
+                live_vec,
+                step_call.clone(),
+                break_on_exhausted.clone(),
+                ids,
+            );
+            patch_slice_vector_index(
+                e,
+                iter_var,
+                vec_expr,
+                live_vec,
+                step_call,
+                break_on_exhausted,
+                ids,
+            );
+        }
+        _ => {}
+    }
+}
+
+fn replace_vec_arg_in_read(node: &mut Value, vec_expr: &Value, live_vec: &Value, ids: WalkOpIds) {
+    match node {
+        Value::Span(bx) => replace_vec_arg_in_read(&mut bx.1, vec_expr, live_vec, ids),
+        Value::Call(d, args) => {
+            if (*d == ids.get_vn || *d == ids.ref_vn || *d == ids.get_v || *d == ids.ref_v)
+                && args.first() == Some(vec_expr)
+            {
+                args[0] = live_vec.clone();
+                for a in &mut args[1..] {
+                    replace_vec_arg_in_read(a, vec_expr, live_vec, ids);
+                }
+                return;
+            }
+            for a in args {
+                replace_vec_arg_in_read(a, vec_expr, live_vec, ids);
+            }
+        }
+        Value::Block(bl) => {
+            for op in &mut bl.operators {
+                replace_vec_arg_in_read(op, vec_expr, live_vec, ids);
+            }
+        }
+        Value::If(c, t, e) => {
+            replace_vec_arg_in_read(c, vec_expr, live_vec, ids);
+            replace_vec_arg_in_read(t, vec_expr, live_vec, ids);
+            replace_vec_arg_in_read(e, vec_expr, live_vec, ids);
+        }
+        Value::Set(_, rhs) => replace_vec_arg_in_read(rhs, vec_expr, live_vec, ids),
+        Value::Tuple(items) | Value::Insert(items) => {
+            for it in items {
+                replace_vec_arg_in_read(it, vec_expr, live_vec, ids);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn replace_iter_range_block(
+    node: &mut Value,
+    iter_var: u16,
+    step_call: Value,
+    break_on_exhausted: Value,
+) {
+    match node {
+        Value::Span(bx) => {
+            replace_iter_range_block(&mut bx.1, iter_var, step_call, break_on_exhausted);
+        }
+        Value::Block(bl) if bl.name == "Iter range" => {
+            bl.operators = vec![
+                v_set(iter_var, step_call),
+                break_on_exhausted,
+                Value::Var(iter_var),
+            ];
+        }
+        Value::Block(bl) => {
+            for op in &mut bl.operators {
+                replace_iter_range_block(
+                    op,
+                    iter_var,
+                    step_call.clone(),
+                    break_on_exhausted.clone(),
+                );
+            }
+        }
+        Value::Call(_, args) | Value::Tuple(args) | Value::Insert(args) => {
+            for a in args {
+                replace_iter_range_block(
+                    a,
+                    iter_var,
+                    step_call.clone(),
+                    break_on_exhausted.clone(),
+                );
+            }
+        }
+        Value::If(c, t, e) => {
+            replace_iter_range_block(c, iter_var, step_call.clone(), break_on_exhausted.clone());
+            replace_iter_range_block(t, iter_var, step_call.clone(), break_on_exhausted.clone());
+            replace_iter_range_block(e, iter_var, step_call, break_on_exhausted);
+        }
+        Value::Set(_, rhs) => {
+            replace_iter_range_block(rhs, iter_var, step_call, break_on_exhausted);
+        }
+        _ => {}
+    }
+}
+
+fn strip_redundant_vec_breaks(lp_ops: &mut Vec<Value>, iter_var: u16, ids: WalkOpIds) {
+    let is_iter_break = |s: &Value| -> bool {
+        let Value::If(cond, then_b, else_b) = s.unspan() else {
+            return false;
+        };
+        if !matches!(else_b.unspan(), Value::Null) {
+            return false;
+        }
+        let breaks_loop = match then_b.unspan() {
+            Value::Break(0) => true,
+            Value::Block(bl) => matches!(bl.operators.as_slice(), [Value::Break(0)]),
+            _ => false,
+        };
+        if !breaks_loop {
+            return false;
+        }
+        match cond.unspan() {
+            Value::Call(d, args) if *d == ids.le_int && args.len() == 2 => {
+                matches!(args[0].unspan(), Value::Call(ld, _) if *ld == ids.len_vec)
+                    && matches!(args[1].unspan(), Value::Var(v) if *v == iter_var)
+            }
+            Value::Call(d, args) if *d == ids.lt_int && args.len() == 2 => {
+                matches!(args[0].unspan(), Value::Var(v) if *v == iter_var)
+                    && matches!(args[1].unspan(), Value::Int(0))
+            }
+            _ => false,
+        }
+    };
+    let k = 1;
+    while k < lp_ops.len() {
+        if is_iter_break(&lp_ops[k]) {
+            lp_ops.remove(k);
+            continue;
+        }
+        if let Value::Insert(inner) = &mut lp_ops[k] {
+            inner.retain(|x| !is_iter_break(x));
+            if inner.is_empty() {
+                lp_ops.remove(k);
+                continue;
+            }
+        }
+        break;
+    }
+}
+
+fn rewrite_walk_last_in_body(
+    node: &mut Value,
+    iter_var: u16,
+    slice_bounds: Option<(u16, u16)>,
+    last_call: &Value,
+    ids: WalkOpIds,
+) {
+    if is_whole_walk_last_expr(node, iter_var, ids)
+        || slice_bounds.is_some_and(|(lo, hi)| is_slice_walk_last_expr(node, iter_var, lo, hi, ids))
+    {
+        *node = last_call.clone();
+        return;
+    }
+    match node {
+        Value::Span(bx) => {
+            rewrite_walk_last_in_body(&mut bx.1, iter_var, slice_bounds, last_call, ids);
+        }
+        Value::Block(bl) | Value::Loop(bl) => {
+            for op in &mut bl.operators {
+                rewrite_walk_last_in_body(op, iter_var, slice_bounds, last_call, ids);
+            }
+        }
+        Value::Insert(ops)
+        | Value::Parallel(ops)
+        | Value::Tuple(ops)
+        | Value::Call(_, ops)
+        | Value::CallRef(_, ops) => {
+            for op in ops {
+                rewrite_walk_last_in_body(op, iter_var, slice_bounds, last_call, ids);
+            }
+        }
+        Value::If(c, t, e) => {
+            rewrite_walk_last_in_body(c, iter_var, slice_bounds, last_call, ids);
+            rewrite_walk_last_in_body(t, iter_var, slice_bounds, last_call, ids);
+            rewrite_walk_last_in_body(e, iter_var, slice_bounds, last_call, ids);
+        }
+        Value::Set(_, r)
+        | Value::TuplePut(_, _, r)
+        | Value::Return(r)
+        | Value::Drop(r)
+        | Value::Yield(r) => {
+            rewrite_walk_last_in_body(r, iter_var, slice_bounds, last_call, ids);
+        }
+        _ => {}
+    }
+}
+
+fn is_whole_walk_last_expr(node: &Value, iter_var: u16, ids: WalkOpIds) -> bool {
+    let Value::If(cond, then_b, else_b) = node.unspan() else {
+        return false;
+    };
+    if !matches!(then_b.unspan(), Value::Boolean(true)) {
+        return false;
+    }
+    let Value::Call(cd, cargs) = cond.unspan() else {
+        return false;
+    };
+    if *cd != ids.lt_int || cargs.len() != 2 || !matches!(cargs[1].unspan(), Value::Int(0)) {
+        return false;
+    }
+    let Value::Call(ed, eargs) = else_b.unspan() else {
+        return false;
+    };
+    if *ed != ids.le_int || eargs.len() != 2 {
+        return false;
+    }
+    if !matches!(eargs[0].unspan(), Value::Call(ld, _) if *ld == ids.len_vec) {
+        return false;
+    }
+    cargs[0] == eargs[1] && cargs[0].any_node(&mut |n| matches!(n, Value::Var(v) if *v == iter_var))
+}
+
+fn is_slice_walk_last_expr(
+    node: &Value,
+    iter_var: u16,
+    lo_var: u16,
+    hi_var: u16,
+    ids: WalkOpIds,
+) -> bool {
+    let Value::Call(d, args) = node.unspan() else {
+        return false;
+    };
+    if args.len() != 2 {
+        return false;
+    }
+    // `_slice_hi_*` is never named by user code inside the body; its `<=` test is `x#last`
+    // (whether the RHS is `ivar + 1` or `_next_*`).
+    if *d == ids.le_int && matches!(args[0].unspan(), Value::Var(v) if *v == hi_var) {
+        return true;
+    }
+    if *d == ids.lt_int
+        && matches!(args[1].unspan(), Value::Var(v) if *v == lo_var)
+        && (args[0].any_node(&mut |n| matches!(n, Value::Var(v) if *v == iter_var))
+            || matches!(args[0].unspan(), Value::Var(v) if *v != lo_var && *v != hi_var))
+    {
+        return true;
+    }
+    false
+}
+
+fn inject_vec_stage_before_yield(
+    node: &mut Value,
+    op_stage: u32,
+    live_vec: &Value,
+    walk_var: u16,
+    elem_db_tp: u16,
+) {
+    match node {
+        Value::Span(bx) => {
+            inject_vec_stage_before_yield(&mut bx.1, op_stage, live_vec, walk_var, elem_db_tp);
+        }
+        Value::Yield(_) => {
+            let orig = std::mem::replace(node, Value::Null);
+            let stage = Value::Call(
+                op_stage,
+                vec![
+                    live_vec.clone(),
+                    Value::Var(walk_var),
+                    Value::Int(i32::from(elem_db_tp)),
+                ],
+            );
+            *node = Value::Insert(vec![stage, orig]);
+        }
+        other => other.for_each_child_mut(&mut |child| {
+            inject_vec_stage_before_yield(child, op_stage, live_vec, walk_var, elem_db_tp);
+        }),
+    }
+}

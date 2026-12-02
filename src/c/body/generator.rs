@@ -212,11 +212,90 @@ impl FnWriter<'_> {
                     K::Int,
                 )))
             }
+            ("OpCursorSetPos", [idx, nxt]) => {
+                let idx = self.expr(idx, ind)?;
+                let nxt = self.expr(nxt, ind)?;
+                self.line(
+                    ind,
+                    &format!(
+                        "loft_cursor_set_pos(cx, {}, {});",
+                        super::as_int(idx)?,
+                        super::as_int(nxt)?
+                    ),
+                );
+                Ok(Some(E::new("", K::Void)))
+            }
+            ("OpCursorIndex", [g]) => {
+                let g = self.expr(g, ind)?;
+                Ok(Some(E::new(
+                    format!("loft_cursor_index(cx, {})", as_ref(g)?),
+                    K::Int,
+                )))
+            }
+            ("OpCursorNextPos", [g]) => {
+                let g = self.expr(g, ind)?;
+                Ok(Some(E::new(
+                    format!("loft_cursor_next_pos(cx, {})", as_ref(g)?),
+                    K::Int,
+                )))
+            }
             ("OpCoroutineExhausted", [g]) => {
                 let g = self.expr(g, ind)?;
                 Ok(Some(E::new(
                     format!("loft_gen_exhausted(cx, {})", as_ref(g)?),
                     K::Bool,
+                )))
+            }
+            // `@FR-I-Position` — registered vector and slice walk ops.
+            ("OpWalkBegin", [v, lo, hi, flags, site]) => {
+                let flags = Self::literal(flags, "walk flags")?;
+                let site = Self::literal(site, "walk site")?;
+                let v = self.expr(v, ind)?;
+                let lo = self.expr(lo, ind)?;
+                let hi = self.expr(hi, ind)?;
+                Ok(Some(E::new(
+                    format!(
+                        "loft_walk_begin(cx, {}, {}, {}, {flags}u, {site}u)",
+                        as_ref(v)?,
+                        super::as_int(lo)?,
+                        super::as_int(hi)?,
+                    ),
+                    K::Int,
+                )))
+            }
+            ("OpWalkVec", [v, w]) => {
+                let v = self.expr(v, ind)?;
+                let w = self.expr(w, ind)?;
+                Ok(Some(E::new(
+                    format!("loft_walk_vec(cx, {}, {})", as_ref(v)?, super::as_int(w)?),
+                    K::Ref,
+                )))
+            }
+            ("OpWalkStep", [v, w]) => {
+                let v = self.expr(v, ind)?;
+                let w = self.expr(w, ind)?;
+                Ok(Some(E::new(
+                    format!("loft_walk_step(cx, {}, {})", as_ref(v)?, super::as_int(w)?),
+                    K::Int,
+                )))
+            }
+            ("OpWalkIsLast", [v, w]) => {
+                let v = self.expr(v, ind)?;
+                let w = self.expr(w, ind)?;
+                Ok(Some(E::new(
+                    format!(
+                        "loft_walk_is_last(cx, {}, {})",
+                        as_ref(v)?,
+                        super::as_int(w)?
+                    ),
+                    K::Bool,
+                )))
+            }
+            ("OpWalkItemAt", [w]) => {
+                let w = self.expr(w, ind)?;
+                Ok(Some(E::new(
+                    format!("loft_walk_item_at(cx, {})", super::as_int(w)?),
+                    K::Int,
                 )))
             }
             _ => Ok(None),

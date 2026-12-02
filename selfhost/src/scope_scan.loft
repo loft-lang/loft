@@ -286,6 +286,9 @@ pub struct Scopes {
   pub written_tuple_members: vector<integer>,
   pub tuple_claimants: vector<VarList>,
   pub owned_handle_members: vector<integer>,
+  pub tuphold_parent: vector<integer>,
+  pub tuphold_member: vector<integer>,
+  pub tuple_backings: vector<VarList>,
   // Callees named in this body whose ownership summary would read an earlier function body
   // that this pass refused (`check::stale_callees`), and the body itself (the oracle follows
   // a variable to its binds there).
@@ -897,43 +900,103 @@ pub fn lift_set(s: Scopes, b: ir::Bundle, tmp: integer, value: ir::Node, f: ir::
 }
 
 // port: handoff.rs fn drop_bearing_source — the variable whose release a copy of `src` hands
-// over, -1 for none, -2 for a tuple member whose backing the image cannot name.
-pub fn drop_bearing_source(src: ir::Node, f: ir::Function) -> integer {
+// over, -1 for none.
+pub fn drop_bearing_source(s: Scopes, src: ir::Node, f: ir::Function) -> integer {
   match scope_fn::unspan(src) {
     NdVar { n: v } => v,
-    NdTupleGet { var, idx } => tuple_member_backing(var, idx, f),
+    NdTupleGet { var, idx } => tuple_member_backing(s, var, idx, f),
     NdBlock { block } => {
       k = len(block[0]!.operators);
-      if k == 0 { -1 } else { drop_bearing_source(block[0]!.operators[k - 1]!, f) }
+      if k == 0 { -1 } else { drop_bearing_source(s, block[0]!.operators[k - 1]!, f) }
     },
-    NdInsert { items } => if len(items) == 0 { -1 } else { drop_bearing_source(items[len(items) - 1]!, f) },
+    NdInsert { items } => if len(items) == 0 { -1 } else { drop_bearing_source(s, items[len(items) - 1]!, f) },
     _ => -1
   }
 }
 
-// port: handoff.rs fn tuple_member_backing — -1 where Rust answers `None` without reading a
-// fact the image lacks, -2 where the answer reads `Function::tuphold_origin` or
-// `Vars::tuple_backings`.  `None` without them: a parameter's member, a member that is no heap
-// record, and a member whose type names no dep — `tuple_backings` records the deps the members
-// spelled when the union was written onto the variable, so a member with none had none to
-// record, and the dep list then holds fewer entries than the tuple has heap leaves.
-fn tuple_member_backing(base: integer, i: integer, f: ir::Function) -> integer {
-  if scope_fn::name(f, base).starts_with("_tuphold_") {
-    return -2;
+struct LeafAt {
+  leaf: ir::TypeT,
+  ordinal: integer
+}
+
+// port: handoff.rs fn tuple_leaf_at — the member `path` names inside tuple type `tp`, with its
+// ordinal among the tuple's heap leaves in pre-order.
+fn tuple_leaf_at(tp: ir::TypeT, path: vector<integer>, pos: integer) -> LeafAt? {
+  elems: vector<ir::TypeT> = match scope_fn::base(tp) {
+    TyTuple { elems: te } => te,
+    _ => return null
+  };
+  if pos >= len(path) {
+    return null;
   }
-  if scope_fn::is_argument(f, base) {
+  idx = path[pos]!;
+  if idx < 0 || idx >= len(elems) {
+    return null;
+  }
+  before = 0;
+  for j in 0..idx {
+    before += binds::heap_leaves(elems[j]!);
+  }
+  elem = elems[idx]!;
+  if pos + 1 == len(path) {
+    return LeafAt { leaf: elem, ordinal: before };
+  }
+  inner = tuple_leaf_at(elem, path, pos + 1);
+  if inner == null {
+    return null;
+  }
+  LeafAt { leaf: inner!.leaf, ordinal: before + inner!.ordinal }
+}
+
+// port: handoff.rs fn tuple_member_backing — the work-ref backing member `i` of `base` (walking
+// `tuphold_origin` back to the root tuple and pairing leaves via `tuple_backings` or positional
+// heap-leaf deps), -1 for none.
+fn tuple_member_backing(s: Scopes, base: integer, i: integer, f: ir::Function) -> integer {
+  rev_path: vector<integer> = [i];
+  cur = base;
+  while cur >= 0 && cur < len(s.tuphold_parent) && s.tuphold_parent[cur]! >= 0 {
+    parent = s.tuphold_parent[cur]!;
+    if parent >= cur {
+      break;
+    }
+    m = s.tuphold_member[cur]!;
+    if m >= 0 {
+      rev_path += [m];
+    }
+    cur = parent;
+  }
+  if scope_fn::is_argument(f, cur) {
     return -1;
   }
-  match scope_fn::base(scope_fn::tp(f, base)) {
-    TyTuple { elems } => {
-      leaf = elems[i];
-      if leaf == null || !scope_fn::is_dbref(scope_fn::base(leaf!)) || len(scope_fn::depend(leaf!)) == 0 {
-        return -1;
-      }
-      -2
-    },
-    _ => -1
+  path: vector<integer> = [];
+  pk = len(rev_path) - 1;
+  while pk >= 0 {
+    path += [rev_path[pk]!];
+    pk -= 1;
   }
+  root_tp = scope_fn::tp(f, cur);
+  hit = tuple_leaf_at(root_tp, path, 0);
+  if hit == null || !scope_fn::is_dbref(scope_fn::base(hit!.leaf)) {
+    return -1;
+  }
+  ord = hit!.ordinal;
+  recorded = list_of(s.tuple_backings, cur);
+  if ord >= 0 && ord < len(recorded) {
+    dep0 = recorded[ord]!;
+    if dep0 >= 0 && dep0 != scope_fn::NONE {
+      return dep0;
+    }
+  }
+  deps: vector<integer> = match scope_fn::base(hit!.leaf) {
+    TyReference { dep } => dep,
+    TyEnum { is_ref, dep } => if is_ref { dep } else { return -1 },
+    _ => return -1
+  };
+  if len(deps) != binds::heap_leaves(root_tp) || ord < 0 || ord >= len(deps) {
+    return -1;
+  }
+  dep = deps[ord]!;
+  if dep != scope_fn::NONE { dep } else { -1 }
 }
 
 // port: data.rs fn is_loft_defined
@@ -1397,10 +1460,8 @@ fn scan_call(s: Scopes, b: ir::Bundle, d_nr: integer, args: vector<ir::Node>, f:
   if d_nr == s.ops.copy_record {
     match scope_fn::unspan(args[2] ?? ir::NdNull) {
       NdInt { n: tp } => if (tp / 32768) % 2 == 1 {
-        w = drop_bearing_source(args[0] ?? ir::NdNull, f);
-        if w == -2 {
-          refuse(s, "handoff::drop_bearing_source: a tuple member copied and freed (tuple_member_backing)");
-        } else if w >= 0 && scope_fn::name(f, w).starts_with("__ref_") && !scope_fn::has(s.per_path_pairs, scope_handoff::pair(scope_fn::NONE, w)) {
+        w = drop_bearing_source(s, args[0] ?? ir::NdNull, f);
+        if w >= 0 && scope_fn::name(f, w).starts_with("__ref_") && !scope_fn::has(s.per_path_pairs, scope_handoff::pair(scope_fn::NONE, w)) {
           set_add(s.drop_transferred, mapped(s, w));
         }
       },

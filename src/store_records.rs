@@ -36,6 +36,7 @@ mod ends;
 mod eval;
 mod pairs;
 mod shapes;
+mod terms;
 
 use crate::data::{Data, DefType, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -511,27 +512,6 @@ fn guarded_rest_reports() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_GUARDED_REST_REPORTS").is_none())
 }
 
-/// `LOFT_RECORDS_NO_SLOT_DEAD_ARM=1`: the dead arm of a slot liveness test leaves the store the
-/// slot names as it was (the records' bisect switch).
-fn slot_dead_arm() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_SLOT_DEAD_ARM").is_none())
-}
-
-/// `LOFT_RECORDS_NO_SLOT_CORR_JOIN=1`: a slot's correlation is intersected at a join and
-/// dropped at a re-mint of its store's site (the records' bisect switch).
-fn slot_corr_join() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_SLOT_CORR_JOIN").is_none())
-}
-
-/// `LOFT_RECORDS_NO_SLOT_CORR_NARROW=1`: a store narrowed out of a capture slot keeps its
-/// liveness, and a slot is narrowed only against one store (the records' bisect switch).
-fn slot_corr_narrow() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_SLOT_CORR_NARROW").is_none())
-}
-
 /// `LOFT_RECORDS_NO_KEEP_DROP_CASCADE=1`: a keep temporary's guarded `OpDropFnRef` cascades
 /// nothing, as the emitter's stand-down drop (the records' bisect switch).
 fn keep_drop_cascade() -> bool {
@@ -546,25 +526,12 @@ fn join_info(a: &SInfo, b: &SInfo) -> SInfo {
         (false, true) => y.clone(),
         (false, false) => BTreeSet::new(),
     };
-    // Live on both sides with holders known on each: every path of either side has some
-    // alternative's names all holding the store, so a name in EVERY alternative of both holds
-    // it on every path — a must-holder, though neither side's must-holders alone name it
-    // (`{second}` joined with `[{second, k}, {second, k}]`).  `LOFT_RECORDS_NO_JOIN_ALT_MEET=1`
-    // keeps only the names both sides' must-holders share.
     let both_alts = match (a.has(LIVE), b.has(LIVE)) {
         (true, true) => holder_alts(a).zip(holder_alts(b)),
         _ => None,
     };
-    let live = match &both_alts {
-        Some((x, y))
-            if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_JOIN_ALT_MEET").is_some()) =>
-        {
-            let mut all = x.iter().chain(y);
-            let first = all.next().cloned().unwrap_or_default();
-            all.fold(first, |acc, s| acc.intersection(s).copied().collect())
-        }
-        _ => meet(&a.live, a.has(LIVE), &b.live, b.has(LIVE)),
-    };
+    // The names both sides' must-holders share.
+    let live = meet(&a.live, a.has(LIVE), &b.live, b.has(LIVE));
     let alts = match (a.has(LIVE), b.has(LIVE)) {
         (true, true) => match both_alts {
             Some((x, y)) => normal_alts(x.into_iter().chain(y).collect(), &live),
@@ -645,9 +612,8 @@ fn demote(st: &mut State, site: u32) {
                 if v.pts.remove(&Pt::Store(cur)) {
                     v.pts.insert(Pt::Store(old));
                 }
-                if v.corr.remove(&cur) && slot_corr_join() && (old_quiet || v.corr.contains(&old)) {
-                    v.corr.insert(old);
-                } else if !old_quiet {
+                v.corr.remove(&cur);
+                if !old_quiet {
                     v.corr.remove(&old);
                 }
             }
@@ -817,20 +783,8 @@ fn join_slots(a: &State, b: &State) -> SlotParts {
             match into.get_mut(off) {
                 Some(x) => {
                     x.pts.extend(v.pts.iter().copied());
-                    // A store stays correlated with the slot where, on each side, it is
-                    // correlated there or not live (as for a value, `join_out`).
-                    x.corr = if slot_corr_join() {
-                        x.corr
-                            .union(&v.corr)
-                            .copied()
-                            .filter(|c| {
-                                (x.corr.contains(c) || !info_of(a, *c).has(LIVE))
-                                    && (v.corr.contains(c) || !info_of(b, *c).has(LIVE))
-                            })
-                            .collect()
-                    } else {
-                        x.corr.intersection(&v.corr).copied().collect()
-                    };
+                    // A store stays correlated with the slot where it is on both sides.
+                    x.corr = x.corr.intersection(&v.corr).copied().collect();
                 }
                 None => {
                     into.insert(*off, v.clone());
@@ -989,6 +943,8 @@ fn buf_arg_summary() -> bool {
 #[derive(Clone, Default)]
 struct SiteRec {
     origin: Option<Origin>,
+    /// The line the site is first met at (`Run::site`), for a reader.
+    line: u32,
     holders: BTreeSet<u16>,
     uses: BTreeSet<String>,
     ends: BTreeSet<String>,
@@ -1005,6 +961,9 @@ struct Finding {
 struct Ops {
     database: u32,
     copy_record: u32,
+    coro_retain: u32,
+    free_ref: u32,
+    free_if_distinct: u32,
     set_dbref: u32,
     ref_is_null: u32,
     vector_is_null: u32,
@@ -1029,6 +988,9 @@ impl Ops {
         Ops {
             database: data.def_nr("OpDatabase"),
             copy_record: data.def_nr("OpCopyRecord"),
+            coro_retain: data.def_nr("OpCoroutineRetain"),
+            free_ref: data.def_nr("OpFreeRef"),
+            free_if_distinct: data.def_nr("OpFreeRefIfDistinct"),
             set_dbref: data.def_nr("OpSetDbRef"),
             ref_is_null: data.def_nr("OpRefIsNull"),
             vector_is_null: data.def_nr("OpVectorIsNull"),
@@ -1142,6 +1104,11 @@ struct Run<'a> {
     /// The guarded frees of one variable against another, after which the code generator resets
     /// the variable where the free ran (`Codegen::generate_call`, `@FR-O-NoDiverge`).
     cond_resets: BTreeSet<usize>,
+    /// The `OpCoroutineRetain` leaf calls of a `Set` right-hand side (`(G-Hold)`,
+    /// `scopes::handles`): each mints a hold of its own for the destination (including inside an
+    /// `if` / `match` branch), whereas a retain passed straight to a generator call is the
+    /// callee's hold.
+    retain_binds: BTreeSet<usize>,
     /// The `OpDropFnRef(f)` nodes inside the emitter's stand-down guard
     /// (`if OpDistinctStore(OpFnRefClosure(f), …)`, `get_free_vars::fnref_stand_down`): the
     /// fn-ref's own release, which runs only for a closure no local record releases, so its
@@ -1187,6 +1154,7 @@ impl Run<'_> {
         let s = self.sites.len() as u32;
         self.sites.push(SiteRec {
             origin: Some(origin),
+            line: self.line,
             ..Default::default()
         });
         self.site_of.insert(key, s);
@@ -1441,7 +1409,34 @@ fn traced(name: &str) -> bool {
         .is_some_and(|f| name.contains(f))
 }
 
+/// The `OpCoroutineRetain` leaf calls of a bind's value, through its branches and block tails
+/// (`Run::retain_binds`, `(G-Hold)`).
+fn mark_retain_leaves(rhs: &Value, retain: u32, out: &mut BTreeSet<usize>) {
+    let inner = rhs.unspan();
+    match inner {
+        Value::If(_, t, e) => {
+            mark_retain_leaves(t, retain, out);
+            mark_retain_leaves(e, retain, out);
+        }
+        Value::Block(bl) => {
+            if let Some(tail) = bl.operators.last() {
+                mark_retain_leaves(tail, retain, out);
+            }
+        }
+        Value::Insert(ops) => {
+            if let Some(tail) = ops.last() {
+                mark_retain_leaves(tail, retain, out);
+            }
+        }
+        Value::Call(op, _) if *op == retain => {
+            out.insert(std::ptr::from_ref(inner) as usize);
+        }
+        _ => {}
+    }
+}
+
 /// Run one function's body; its answer, findings and records.
+#[expect(clippy::too_many_lines, reason = "inherited")]
 fn run_fn<'a>(
     data: &'a Data,
     ops: &'a Ops,
@@ -1482,6 +1477,7 @@ fn run_fn<'a>(
         rebinds: BTreeMap::new(),
         resets: BTreeSet::new(),
         cond_resets: BTreeSet::new(),
+        retain_binds: BTreeSet::new(),
         standdown_drops: BTreeSet::new(),
         released_records: BTreeSet::new(),
         fn_record: BTreeMap::new(),
@@ -1500,13 +1496,12 @@ fn run_fn<'a>(
     // and the frees the code generator follows with a reset to null.
     let mut seen: BTreeSet<u16> = run.params.iter().copied().collect();
     let mut owned_reassigned: BTreeSet<u16> = BTreeSet::new();
-    let unconditional = data.def_nr("OpFreeRef");
-    let if_distinct = data.def_nr("OpFreeRefIfDistinct");
     let vars = &def.variables;
     body.walk(&mut |n| {
         let at = std::ptr::from_ref(n) as usize;
         match n {
             Value::Set(x, val) => {
+                mark_retain_leaves(val, ops.coro_retain, &mut run.retain_binds);
                 if seen.insert(*x) {
                     run.first_sets.insert(at);
                 } else {
@@ -1520,21 +1515,21 @@ fn run_fn<'a>(
             // The interpreter resets after EVERY `OpFreeRef` of a variable unless
             // `LOFT_NO_FREE_RESET` (`Codegen::generate_call`, the twin of this test).
             Value::Call(op, args)
-                if (*op == unconditional || *op == if_distinct)
+                if (*op == ops.free_ref || *op == ops.free_if_distinct)
                     && let Some(Value::Var(x)) = args.first().map(Value::unspan)
                     && (owned_reassigned.contains(x)
                         || vars.is_lift_temp(*x)
-                        || (*op == unconditional && !crate::keys::free_reset_off())) =>
+                        || (*op == ops.free_ref && !crate::keys::free_reset_off())) =>
             {
                 run.resets.insert(at);
-                if *op == unconditional && vars.is_compiler_generated(*x) {
+                if *op == ops.free_ref && vars.is_compiler_generated(*x) {
                     run.freed_temps.insert(*x);
                 }
             }
             // …and after a guarded free of one variable against another, where the free ran
             // (`LOFT_NO_GUARDED_FREE_RESET`, the twin of `Codegen::generate_call`'s test).
             Value::Call(op, args)
-                if *op == if_distinct
+                if *op == ops.free_if_distinct
                     && matches!(args.first().map(Value::unspan), Some(Value::Var(_)))
                     && matches!(args.get(1).map(Value::unspan), Some(Value::Var(_)))
                     && !crate::keys::guarded_free_reset_off() =>
@@ -1551,7 +1546,7 @@ fn run_fn<'a>(
         run.answer = run.answer.join(run.summary_of(&value.pts));
         run.leaving(&s, &value, Run::tail_var(&body));
         Run::hand_on(&mut s, &value);
-        run.exit(&s, "the end of the function");
+        run.exit(&mut s, "the end of the function");
     }
     run
 }
@@ -1793,18 +1788,32 @@ fn analyse_all(
                     let run = run_fn(data, ops, sum, d);
                     let mut shape = shape_out(&run);
                     let mut lines: Vec<String> = Vec::new();
+                    let terms = (!run.findings.is_empty()).then(|| terms::Terms::of(data, d));
                     for (f, line) in &run.findings {
+                        let detail = terms
+                            .as_ref()
+                            .map_or_else(|| f.detail.clone(), |t| t.say(&f.detail, *line));
                         let text = format!(
-                            "store-{} {}{}{}",
+                            "store-{} {}{detail}{}",
                             f.kind,
                             site_label(&run, f.site),
-                            f.detail,
                             line_note(*line)
                         );
                         // The heap graphs veto a store-lifetime finding about a local they
                         // followed there with every target known (@PLN237 H2).
                         let subject = f.detail.split('`').nth(1).unwrap_or_default();
-                        if shapes::on() && run.shape.vetoes(f.kind, subject, *line) {
+                        let vetoed = if f.kind == "leak" {
+                            run.shape.vetoes_leak(f.site)
+                        } else {
+                            run.shape.vetoes(f.kind, subject, *line)
+                        };
+                        if f.kind == "leak"
+                            && run.shape.explain
+                            && let Some(why) = run.shape.leak_kept_by(f.site)
+                        {
+                            eprintln!("    leak of site {} kept: {why}", f.site);
+                        }
+                        if shapes::on() && vetoed {
                             shape.vetoed.push(text);
                         } else {
                             lines.push(text);
@@ -1905,6 +1914,7 @@ pub fn store_facts(data: &Data) -> BTreeMap<u32, String> {
 /// The graph set's part of one function's walk (`analyse_all`): its findings with their
 /// witness paths, the stores' facts where they are gathered, and how far it followed.
 fn shape_out(run: &Run) -> ShapeOut {
+    let terms = (!run.shape.findings.is_empty()).then(|| terms::Terms::of(run.data, run.d_nr));
     ShapeOut {
         lines: run
             .shape
@@ -1912,6 +1922,9 @@ fn shape_out(run: &Run) -> ShapeOut {
             .iter()
             .map(|(key, detail)| {
                 let witness = run.shape.witness.get(key).map_or("", String::as_str);
+                let detail = terms
+                    .as_ref()
+                    .map_or_else(|| detail.clone(), |t| t.say(detail, key.1));
                 format!("store-{} {detail}{}{witness}", key.0, line_note(key.1))
             })
             .collect(),
@@ -2028,7 +2041,29 @@ pub fn observe(data: &Data) {
 }
 
 fn site_label(run: &Run, site: u32) -> String {
-    match run.sites.get(site as usize).and_then(|s| s.origin.as_ref()) {
+    let Some(rec) = run.sites.get(site as usize) else {
+        return String::new();
+    };
+    if !terms::raw() {
+        // In the source's terms (@PLN237 H5): what made the store, and where.
+        let at = if rec.line == 0 {
+            String::new()
+        } else {
+            format!(" at line {}", rec.line)
+        };
+        return match rec.origin.as_ref() {
+            Some(Origin::Mint | Origin::MintInto(_)) => format!("[the store made{at}] "),
+            Some(Origin::Copy) => format!("[a copy made{at}] "),
+            Some(Origin::Place) => format!("[the record placed{at}] "),
+            Some(Origin::Call(d)) => {
+                let f = run.data.def(*d).name();
+                let f = f.strip_prefix("n_").unwrap_or(f);
+                format!("[the store `{f}(…)` answers{at}] ")
+            }
+            None => String::new(),
+        };
+    }
+    match rec.origin.as_ref() {
         Some(Origin::Mint | Origin::MintInto(_)) => format!("[store #{site}, minted] "),
         Some(Origin::Copy) => format!("[store #{site}, copied] "),
         Some(Origin::Place) => format!("[store #{site}, placed] "),

@@ -642,16 +642,25 @@ impl Stores {
             Some(k) => k.to_vec(),
             None => keys::get_key(value, &self.allocations, &keys),
         };
-        let existing = self.find(coll, db, &key);
-        if existing.rec != 0 {
-            // `(Col-Assign)`: a record already under the key is REPLACED, which is a removal
-            // (@FR-Col-Remove) — so it takes the one removal home, which unlinks and releases
-            // in the order each kind needs.  Its own copy released the record's claims before
-            // unlinking it: for a hash with a TEXT key that freed the key the unlink hashes, the
-            // bucket search missed, and the old record stayed in the table beside the new one
-            // (`len` 2 after two writes under one key, on both backends, depending on the
-            // seed).
-            self.remove_owned(coll, &existing, db);
+        // `@FR-I-Snapshot` — `Hash` and `Trie` displace any existing record under `key` inside
+        // `record_finish` (`insert_record`) and update live snapshot walks via
+        // `replace_in_scratches`; removing first would zero the snapshot entry via
+        // `forget_in_scratches`.
+        if !matches!(
+            self.types[db as usize].parts,
+            Parts::Hash(..) | Parts::Trie(..)
+        ) {
+            let existing = self.find(coll, db, &key);
+            if existing.rec != 0 {
+                // `(Col-Assign)`: a record already under the key is REPLACED, which is a removal
+                // (@FR-Col-Remove) — so it takes the one removal home, which unlinks and releases
+                // in the order each kind needs.  Its own copy released the record's claims before
+                // unlinking it: for a hash with a TEXT key that freed the key the unlink hashes, the
+                // bucket search missed, and the old record stayed in the table beside the new one
+                // (`len` 2 after two writes under one key, on both backends, depending on the
+                // seed).
+                self.remove_owned(coll, &existing, db);
+            }
         }
         // insert: claim a fresh record, deep-copy `value` into it, link by key.
         let new = self.record_new(parent, parent_tp, field);
@@ -677,9 +686,14 @@ impl Stores {
     /// [`Self::keyed_place_finish`] writes the key and links it.  `sub` must carry every key
     /// part (the caller's subscript), as `set_keyed`'s `full` case.
     pub fn keyed_place_begin(&mut self, coll: &DbRef, db: u16, sub: &[Content]) -> DbRef {
-        let existing = self.find(coll, db, sub);
-        if existing.rec != 0 {
-            self.remove_owned(coll, &existing, db);
+        if !matches!(
+            self.types[db as usize].parts,
+            Parts::Hash(..) | Parts::Trie(..)
+        ) {
+            let existing = self.find(coll, db, sub);
+            if existing.rec != 0 {
+                self.remove_owned(coll, &existing, db);
+            }
         }
         self.record_new(coll, db, u16::MAX)
     }
@@ -958,7 +972,7 @@ impl Stores {
         content_tp: u16,
         secondary: bool,
     ) {
-        let slot = self.unlink(data, existing, db);
+        let slot = self.unlink_inner(data, existing, db, false);
         if !secondary {
             if matches!(self.types[db as usize].parts, Parts::Hash(_, _)) {
                 self.release_hash_entry(data, existing, slot, content_tp);
@@ -1179,6 +1193,7 @@ impl Stores {
             );
         }
         store.set_u32_raw(vec_rec, 4, kept);
+        crate::walks::keep_range(data, i64::from(lo), i64::from(kept), &self.allocations);
     }
 
     /// `@FR-R-Compact`'s prepend form — `g`'s elements put in front of `data`'s, in `data`'s
@@ -1218,6 +1233,13 @@ impl Stores {
             )
         };
         elements.rotate_right((after - before) as usize * size);
+        crate::walks::inserted(
+            data,
+            0,
+            i64::from(after - before),
+            size as u32,
+            &self.allocations,
+        );
         true
     }
 
@@ -1300,6 +1322,10 @@ impl Stores {
     /// not hold).  The two callers that go on to RELEASE the entry hand it to
     /// `hash::free_slot`, which otherwise scans the arena's directory to find it again.
     fn unlink(&mut self, data: &DbRef, rec: &DbRef, db: u16) -> u32 {
+        self.unlink_inner(data, rec, db, true)
+    }
+
+    fn unlink_inner(&mut self, data: &DbRef, rec: &DbRef, db: u16, forget_scratch: bool) -> u32 {
         // The KIND and its content id are all this reads of the type row.  Cloning the
         // row's `Parts` — a `Hash`'s key list with it — and then the key descriptors again
         // for the call below was three allocations per removal, a quarter of a `hash`
@@ -1318,11 +1344,14 @@ impl Stores {
         {
             return 0;
         }
-        // A loop over a snapshot kind may be walking this collection (loft#1710).
-        if matches!(
-            kind,
-            RemoveKind::Hash | RemoveKind::Trie | RemoveKind::Radix
-        ) {
+        // A loop over a snapshot kind may be walking this collection (loft#1710).  Same-key
+        // replacement (`!forget_scratch`) updates the slot via `replace_in_scratches` instead.
+        if forget_scratch
+            && matches!(
+                kind,
+                RemoveKind::Hash | RemoveKind::Trie | RemoveKind::Radix
+            )
+        {
             self.forget_in_scratches(data, rec);
         }
         match kind {

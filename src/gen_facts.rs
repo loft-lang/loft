@@ -32,7 +32,7 @@ fn arg_offsets(def: &Definition) -> Vec<(u32, &Type)> {
 pub fn text_arg_offsets(def: &Definition) -> Vec<u32> {
     arg_offsets(def)
         .into_iter()
-        .filter(|(_, tp)| matches!(tp, Type::Text(_)))
+        .filter(|(_, tp)| matches!(tp.base(), Type::Text(_)))
         .map(|(off, _)| off)
         .collect()
 }
@@ -80,7 +80,7 @@ pub fn zone2_size(def: &Definition) -> usize {
 pub fn text_local_slots(def: &Definition) -> Vec<u16> {
     let vars = &def.variables();
     (0..vars.count())
-        .filter(|&v| !vars.is_argument(v) && matches!(vars.tp(v), Type::Text(_)))
+        .filter(|&v| !vars.is_argument(v) && matches!(vars.tp(v).base(), Type::Text(_)))
         .map(|v| vars.stack(v))
         .filter(|&slot| slot != u16::MAX)
         .collect()

@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "selfhost", "bench"))
 import elab_gate  # noqa: E402
 import scratch  # noqa: E402
+import verdict_cache  # noqa: E402
 
 
 def reports(o, path):
@@ -34,28 +35,44 @@ def reports(o, path):
     env = dict(os.environ, LOFT_NO_CACHE="1", LOFT_ELAB_LIB=":".join(libs))
     with tempfile.TemporaryDirectory(prefix="loft-probe-") as tmp:
         img = os.path.join(tmp, "p.store")
-        made = subprocess.run([o.loft] + lib_args + [path],
-                              env=dict(env, LOFT_EMIT_PARSED=img, LOFT_TRACE_RETPROMO="1", LOFT_REPORT_CONTRACT="1", LOFT_TRACE_VARFLAGS="*"),
-                              capture_output=True, text=True, errors="replace", timeout=180)
-        if not os.path.exists(img):
-            return None, None, []
-        std = o.std
+        std = getattr(o, "std", None)
         if not std:
-            empty = os.path.join(tmp, "empty.loft")
-            with open(empty, "w", encoding="utf-8") as fh:
-                fh.write("fn main() {}\n")
             std = os.path.join(tmp, "std.store")
-            subprocess.run([o.loft, empty], env=dict(env, LOFT_EMIT_PARSED=std), capture_output=True, timeout=180)
-        dr = subprocess.run([o.defs, img, "program", std],
-                            env=dict(env, LOFT_REPORT_STATE="1"), capture_output=True, text=True,
-                            errors="replace", timeout=300)
-        want = dr.stdout.splitlines()
+            if not verdict_cache.ensure_std_store(ROOT, o.loft, env, std):
+                return None, None, []
+        if verdict_cache.enabled():
+            ok_oc, img_pair, made_err, dr_out, dr_err = verdict_cache.parsed_oracle(
+                ROOT, o.loft, o.defs, path, libs, std, env, trace_retpromo=True)
+            if not ok_oc:
+                return None, None, []
+            verdict_cache.write_image_pair(img, img_pair)
+            made_lines = made_err.splitlines()
+            want = dr_out.splitlines()
+            dr_state = [l for l in dr_err.splitlines() if l.startswith("[state] ")]
+        else:
+            made = subprocess.run([o.loft] + lib_args + [path],
+                                  env=dict(env, LOFT_EMIT_PARSED=img, LOFT_TRACE_RETPROMO="1", LOFT_REPORT_CONTRACT="1", LOFT_TRACE_VARFLAGS="*"),
+                                  capture_output=True, text=True, errors="replace", timeout=180)
+            if not os.path.exists(img):
+                return None, None, []
+            dr = subprocess.run([o.defs, img, "program", std],
+                                env=dict(env, LOFT_REPORT_STATE="1"), capture_output=True, text=True,
+                                errors="replace", timeout=300)
+            made_lines = made.stderr.splitlines()
+            want = dr.stdout.splitlines()
+            dr_state = [l for l in dr.stderr.splitlines() if l.startswith("[state] ")]
         m = subprocess.run([o.elab, img, path, std], env=dict(env, LOFT_ELAB_WHERE="1", LOFT_TRACE_RETPROMO="1", LOFT_REPORT_STATE="1", LOFT_REPORT_CONTRACT="1", LOFT_TRACE_VARFLAGS="*"),
                            capture_output=True, text=True, errors="replace", timeout=300)
-    o.decisions = (made.stderr.splitlines(), m.stderr.splitlines())
-    o.state = ([l for l in dr.stderr.splitlines() if l.startswith("[state] ")],
-               [l for l in m.stderr.splitlines() if l.startswith("[state] ")])
-    return want, m.stdout.splitlines(), [l for l in m.stderr.splitlines() if l.startswith("where: ")]
+    o.decisions = (made_lines, m.stderr.splitlines())
+    o.state = (dr_state, [l for l in m.stderr.splitlines() if l.startswith("[state] ")])
+    got = m.stdout.splitlines()
+    mine = [l for l in got if not l.startswith(("refused: ", "refused-in: "))]
+    refused = [l[len("refused: "):] for l in got if l.startswith("refused: ")]
+    if refused:
+        verdict_cache.set_elab_verdict(ROOT, o.loft, env, path, libs, "refused", refused[0])
+    elif want == mine and not state_differences(o) and not contract_differences(o, want):
+        verdict_cache.set_elab_verdict(ROOT, o.loft, env, path, libs, "agree", "")
+    return want, got, [l for l in m.stderr.splitlines() if l.startswith("where: ")]
 
 
 RUST_RETPROMO = re.compile(r"^\[retpromo\] fn=(\S+) v=\d+ name=(\S+) pass=(\d) .*=> (\w+)")

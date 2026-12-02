@@ -228,9 +228,9 @@ fn a_body_with_conditionals_splits_and_answers_with_them_off_and_on() {
     .arg(loft::file_access::with_extension(&prog, "1.c"))
     .arg("-o")
     .arg(&exe)
-    .arg("-lm")
-    // The platform's own thread and loader libraries, as a C backend unit links them.
-    .args(loft::platform::c_thread_link_args());
+    .arg("-lm");
+    // The loader and threads the runtime links, as the platform names them.
+    cc.args(loft::platform::c_thread_link_args());
     let built = cc.output().expect("cc runs");
     assert!(built.status.success(), "-DLOFT_VERIFY: {built:?}");
     let run = loft::platform::process::harness_command(&exe)

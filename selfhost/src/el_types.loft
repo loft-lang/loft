@@ -311,7 +311,7 @@ pub fn nullable_width(spec: ir::IntegerSpec) -> integer {
 pub fn elem_name(e: el::El, t: ir::TypeT) -> text {
   match t {
     // (A 64-bit literal's own type, `IntegerSpec::wide`, is the plain integer's element too.)
-    TyInteger { spec } => if int4(spec) || (spec.forced_size == 0 && spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295)) { "integer" } else if narrow_width(spec) > 0 || uint4(spec) { "integer({spec.min}, {spec.max})" } else { "" },
+    TyInteger { spec } => if int4(spec) || (spec.forced_size == 0 && spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295)) { "integer" } else if narrow_width(spec) > 0 || uint4(spec) || spec.forced_size == 0 { "integer({spec.min}, {spec.max})" } else { "" },
     TyText { dep: _ } => "text",
     TyBoolean => "boolean",
     TyFloat => "float",
@@ -326,7 +326,7 @@ pub fn elem_name(e: el::El, t: ir::TypeT) -> text {
     // the enum's records, null the zero tag.
     // A nullable plain integer, float or boolean is named the same way (`vector<integer?>`):
     // stored as the scalar it is, null its sentinel.
-    TyOptional { inner } => match inner { TyEnum { n, is_ref } => if !starts_with(el::def(e, n).name, "__nullable<") { "{el::def(e, n).name}?" } else { "" }, TyInteger { spec: ons } => if elem_name(e, inner) == "integer" { "integer?" } else if narrow_width(ons) > 0 { "{elem_name(e, inner)}?" } else { "" }, TyFloat => "float?", TyBoolean => "boolean?", TyText { dep: _ } => "text?", TyCharacter => "character?", _ => "" },
+    TyOptional { inner } => match inner { TyEnum { n, is_ref } => if !starts_with(el::def(e, n).name, "__nullable<") { "{el::def(e, n).name}?" } else { "" }, TyInteger { spec: ons } => if elem_name(e, inner) == "integer" { "integer?" } else if narrow_width(ons) > 0 || uint4(ons) { "{elem_name(e, inner)}?" } else { "" }, TyFloat => "float?", TyBoolean => "boolean?", TyText { dep: _ } => "text?", TyCharacter => "character?", _ => "" },
     // A vector of vectors: its element is named as the inner vector's own type.
     TyVector { inner } => if elem_name(e, inner) == "" { "" } else { "vector<{elem_name(e, inner)}>" },
     // A function value is named as its type is spelled (`fn(integer) -> integer`).
@@ -591,6 +591,15 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         el_t = inner!;
         if e.source != el::STD_SOURCE {
           sd = nullable_record_of(e, el_t);
+          if sd < 0 {
+            sd = match el_t {
+              TyOptional { inner: uin } => match uin {
+                TyUnknown { n: un } => if un > 0 && el::def(e, un).source != el::STD_SOURCE { un } else { -1 },
+                _ => -1
+              },
+              _ => -1
+            };
+          }
           if sd >= 0 && el::def(e, sd).source != el::STD_SOURCE {
             close = args[0];
             match e.p.nodes[args[0]] { STy { at: ia } => { close = ia; }, _ => {} }
@@ -613,6 +622,10 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         }
         sub = match inner! {
           TyReference { n } => n,
+          TyUnknown { n } => if e.first_pass && n > 0 { n } else {
+            el::refuse(e, "a keyed collection of this element: {name}");
+            return null;
+          },
           _ => {
             el::refuse(e, "a keyed collection of this element: {name}");
             return null;
@@ -646,6 +659,10 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         }
         sub = match inner! {
           TyReference { n } => n,
+          TyUnknown { n } => if e.first_pass && n > 0 { n } else {
+            el::refuse(e, "a keyed collection of this element: {name}");
+            return null;
+          },
           _ => {
             el::refuse(e, "a keyed collection of this element: {name}");
             return null;
@@ -695,7 +712,12 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         }
         // (`sub_nr`: the definition the element names — a record, or an enum such as an enum
         // template's instance, `reference<Tree<T>>`; the result is a `Reference` to it either way.)
-        rd = match inner! { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
+        rd = match inner! {
+          TyReference { n } => n,
+          TyEnum { n } => n,
+          TyUnknown { n } => if n > 0 { n } else { -1 },
+          _ => -1
+        };
         if rd < 0 {
           el::refuse(e, "a `reference<…>` of something other than a record");
           return null;
@@ -747,7 +769,9 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
             // around the type (a vector over it, a typed local, a field) register what Rust
             // registers there (register, then refuse).
             if inst >= 0 && len(keys) == 0 && member == "" {
-              el::refuse(e, "a type with arguments, keys, a limit or a member: {name}");
+              if is_open_instance(e, inst) || el::def(e, inst).def_type != el::DT_STRUCT {
+                el::refuse(e, "a type with arguments, keys, a limit or a member: {name}");
+              }
               it = el::def(e, inst).returned[0] ?? ir::TyVoid;
               return if nullable { ir::TyOptional { inner: it } } else { it };
             }
@@ -1316,6 +1340,11 @@ pub fn carried_step(t: ir::TypeT) -> boolean {
     TyText { dep: _ } => true,
     TyReference { n: _ } => true,
     TyVector { inner: _ } => true,
+    TyHash { n: _ } => true,
+    TySorted { n: _ } => true,
+    TyIndex { n: _ } => true,
+    TyRadix { n: _ } => true,
+    TyTrie { n: _ } => true,
     // A struct enum's value is a record as any other: the yielded element is its `DbRef`.
     TyEnum { n: _, is_ref } => is_ref,
     TyInteger { spec: _ } => true,
@@ -1574,6 +1603,9 @@ pub fn identity_spelling(e: el::El, t: ir::TypeT) -> text {
     TyEnum { n } => declared_identity(e, n),
     TyHash { n, names } => "hash<{declared_identity(e, n)},[{join([for k in names { "\"{k.name}\"" }], ", ")}]>",
     TyRadix { n, names } => "spatial<{declared_identity(e, n)},[{join([for k in names { "\"{k.name}\"" }], ", ")}]>",
+    TySorted { n, keys } => "sorted<{declared_identity(e, n)},[{join([for k in keys { "(\"{k.name}\", {k.asc})" }], ", ")}]>",
+    TyIndex { n, keys } => "index<{declared_identity(e, n)},[{join([for k in keys { "(\"{k.name}\", {k.asc})" }], ", ")}]>",
+    TyTrie { n, key } => "trie<{declared_identity(e, n)}[{key}]>",
     TyText { dep: _ } => "text",
     TyBoolean => "boolean",
     TyFloat => "float",

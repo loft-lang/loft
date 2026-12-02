@@ -672,27 +672,35 @@ impl Scopes<'_> {
         (!bases.is_empty() && (!single || bases.len() == 1)).then_some(bases)
     }
 
-    /// The literal-backing accumulators (`__kvb_N`, `__vdb_N`,
-    /// [`crate::variables::owns_literal_backing_store`]) an `ncc` block's arms end in: an arm
-    /// that builds a literal yields its accumulator as the block's tail.
-    pub(super) fn ncc_literal_accumulators(bl: &Block, function: &Function) -> Vec<u16> {
+    /// The holders an `ncc` block's fallback arms end in: a local, a work reference a literal
+    /// is built in (`__ref_p2_N`), a literal's accumulator (`__kvb_N`, `__vdb_N`), an inner
+    /// lift — any variable an arm other than the subject's (`__ncc_N`, the block's first bind)
+    /// yields.  Each owns its store with a free of its own, so a lift of the block owns only
+    /// what the subject answered (`Scopes::lift_set`).
+    pub(super) fn ncc_fallback_holders(bl: &Block) -> Vec<u16> {
         let Some(last) = bl.operators.last() else {
             return Vec::new();
+        };
+        let subject = match bl.operators.first().map(Value::unspan) {
+            Some(Value::Set(v, _)) => Some(*v),
+            _ => None,
         };
         let mut arms: Vec<&Value> = Vec::new();
         Self::ncc_tail_arms(last, &mut arms);
         arms.iter()
             .filter_map(|a| match a.unspan() {
+                Value::Var(v) => Some(*v),
                 Value::Block(b) => match b.operators.last().map(Value::unspan) {
-                    Some(Value::Var(acc))
-                        if crate::variables::owns_literal_backing_store(function.name(*acc)) =>
-                    {
-                        Some(*acc)
-                    }
+                    Some(Value::Var(v)) => Some(*v),
+                    _ => None,
+                },
+                Value::Insert(ops) => match ops.last().map(Value::unspan) {
+                    Some(Value::Var(v)) => Some(*v),
                     _ => None,
                 },
                 _ => None,
             })
+            .filter(|v| Some(*v) != subject)
             .collect()
     }
 

@@ -240,6 +240,7 @@ static void loft_index_remove(loft_cx *cx, loft_ref c, loft_ref e) {
         uint8_t *base = loft_at(cx, s, r, 0);
         memmove(base + 8 + i * 4, base + 8 + (i + 1) * 4, (size_t) (len - i - 1) * 4);
         loft_set_u32(cx, s, r, 4, len - 1);
+        loft_walk_removed_rec(cx, c.store_nr, r, (loft_word) i, 4);
         return;
     }
 }
@@ -307,38 +308,38 @@ static int loft_walk_past_end(loft_cx *cx, loft_ref e, const loft_key *keys, con
 
 /* `@FR-I-Resume` — OpStepKey over an index: the first step is loft_ix_step's and marks the state
  * GIVEN (its high word); every later one resumes by the kept key `at` and ends past `end`. */
-static loft_ref loft_ix_step_key(loft_cx *cx, int64_t *state, loft_ref data, const loft_key *keys, int nk, int reverse,
+static loft_ref loft_ix_step_key(loft_cx *cx, loft_word *state, loft_ref data, const loft_key *keys, int nk, int reverse,
                                  int inclusive, const loft_kv *at, int nat, const loft_kv *end, int nend) {
     uint64_t st = (uint64_t) *state;
     uint32_t cur = (uint32_t) st, finish = (uint32_t) (st >> 32);
     if (finish != LOFT_WALK_GIVEN) {
         loft_ref e = loft_ix_step(cx, state, data, keys, nk, reverse);
-        if (e.rec != 0) *state = (int64_t) ((uint64_t) LOFT_WALK_GIVEN << 32 | (uint32_t) *state);
+        if (e.rec != 0) *state = (loft_word) ((uint64_t) LOFT_WALK_GIVEN << 32 | (uint32_t) *state);
         return e;
     }
     uint32_t n = data.store_nr == 0xFFFF || data.rec == 0 ? 0 : loft_bt_step_by_key(cx, data, keys, nk, cur, at, nat, reverse);
     if (n != 0) {
         loft_ref e = { data.store_nr, n, 8, 0 };
         if (!loft_walk_past_end(cx, e, keys, end, nend, reverse, inclusive)) {
-            *state = (int64_t) ((uint64_t) LOFT_WALK_GIVEN << 32 | n);
+            *state = (loft_word) ((uint64_t) LOFT_WALK_GIVEN << 32 | n);
             return e;
         }
     }
-    *state = (int64_t) ((uint64_t) UINT32_MAX << 32);
+    *state = (loft_word) ((uint64_t) UINT32_MAX << 32);
     return loft_ref_null(cx);
 }
 
 /* `@FR-I-Resume` — OpStepKey over a sorted (`size` its element) or an ordered (0): the first step is
  * loft_seq_step's; later ones step from the slot given last while it still holds the kept key
  * `at`, else seek the first key past it, and end past `end`. */
-static loft_ref loft_seq_step_key(loft_cx *cx, int64_t *state, loft_ref c, uint32_t size, const loft_key *keys, int nk,
+static loft_ref loft_seq_step_key(loft_cx *cx, loft_word *state, loft_ref c, uint32_t size, const loft_key *keys, int nk,
                                   int reverse, int inclusive, const loft_kv *at, int nat, const loft_kv *end, int nend) {
     uint64_t st = (uint64_t) *state;
     uint32_t lo = (uint32_t) st, hi = (uint32_t) (st >> 32);
     if (hi != LOFT_WALK_GIVEN) {
         loft_ref e = loft_seq_step(cx, state, c, size, reverse);
         /* loft_iter_next visited `lo` walking forward, `hi - 1` walking back. */
-        if (e.rec != 0) *state = (int64_t) ((uint64_t) LOFT_WALK_GIVEN << 32 | (reverse ? hi - 1 : lo));
+        if (e.rec != 0) *state = (loft_word) ((uint64_t) LOFT_WALK_GIVEN << 32 | (reverse ? hi - 1 : lo));
         return e;
     }
     if (c.store_nr != 0xFFFF && c.rec != 0) {
@@ -349,15 +350,15 @@ static loft_ref loft_seq_step_key(loft_cx *cx, int64_t *state, loft_ref c, uint3
             loft_seq_at(cx, &q, lo, &rec, &pos);
             holds = loft_key_cmp_val(cx, at, nat, q.s, rec, pos, keys) == 0;
         }
-        int64_t next = holds      ? (reverse ? (int64_t) lo - 1 : (int64_t) lo + 1)
-                       : reverse ? (int64_t) loft_seq_search(cx, &q, len, 1, at, nat, 0, 0, keys, nk, &found) - 1
-                                 : (int64_t) loft_seq_search(cx, &q, len, 0, at, nat, 0, 0, keys, nk, &found);
-        if (next >= 0 && next < (int64_t) len) {
+        loft_word next = holds      ? (reverse ? (loft_word) lo - 1 : (loft_word) lo + 1)
+                         : reverse ? (loft_word) loft_seq_search(cx, &q, len, 1, at, nat, 0, 0, keys, nk, &found) - 1
+                                   : (loft_word) loft_seq_search(cx, &q, len, 0, at, nat, 0, 0, keys, nk, &found);
+        if (next >= 0 && next < (loft_word) len) {
             loft_ref e = { 0 };
             e.store_nr = c.store_nr;
             loft_seq_at(cx, &q, (uint32_t) next, &e.rec, &e.pos);
             if (!loft_walk_past_end(cx, e, keys, end, nend, reverse, inclusive)) {
-                *state = (int64_t) ((uint64_t) LOFT_WALK_GIVEN << 32 | (uint32_t) next);
+                *state = (loft_word) ((uint64_t) LOFT_WALK_GIVEN << 32 | (uint32_t) next);
                 return e;
             }
         }
@@ -368,12 +369,12 @@ static loft_ref loft_seq_step_key(loft_cx *cx, int64_t *state, loft_ref c, uint3
 
 /* `@FR-I-Last` over a walk that resumes by key: would its next step give nothing?  The step taken on
  * a copy of the state, so the walk does not move. */
-static int loft_ix_walk_last(loft_cx *cx, int64_t state, loft_ref data, const loft_key *keys, int nk, int reverse,
+static int loft_ix_walk_last(loft_cx *cx, loft_word state, loft_ref data, const loft_key *keys, int nk, int reverse,
                              int inclusive, const loft_kv *at, int nat, const loft_kv *end, int nend) {
     return loft_ix_step_key(cx, &state, data, keys, nk, reverse, inclusive, at, nat, end, nend).rec == 0;
 }
 
-static int loft_seq_walk_last(loft_cx *cx, int64_t state, loft_ref c, uint32_t size, const loft_key *keys, int nk,
+static int loft_seq_walk_last(loft_cx *cx, loft_word state, loft_ref c, uint32_t size, const loft_key *keys, int nk,
                               int reverse, int inclusive, const loft_kv *at, int nat, const loft_kv *end, int nend) {
     return loft_seq_step_key(cx, &state, c, size, keys, nk, reverse, inclusive, at, nat, end, nend).rec == 0;
 }
@@ -611,9 +612,11 @@ static void loft_set_keyed(loft_cx *cx, const loft_tdesc *T, uint16_t etp, loft_
             key[i].s = loft_view(cx, &own[i]);
         }
     }
-    loft_ref existing = loft_keyed_find(cx, c, kind, size, keys, nk, key, n);
-    if (existing.rec != 0) {
-        loft_keyed_remove_at(cx, T, etp, c, existing, kind, keys, nk, size);
+    if (kind != LOFT_KEYED_HASH && kind != LOFT_KEYED_TRIE) {
+        loft_ref existing = loft_keyed_find(cx, c, kind, size, keys, nk, key, n);
+        if (existing.rec != 0) {
+            loft_keyed_remove_at(cx, T, etp, c, existing, kind, keys, nk, size);
+        }
     }
     loft_ref e = kind == LOFT_KEYED_SORTED ? loft_sorted_new(cx, c, size)
                  : kind == LOFT_KEYED_HASH ? loft_hash_entry(cx, c, size, T[etp].linked)
@@ -655,9 +658,11 @@ static loft_ref loft_keyed_place_begin(loft_cx *cx, const loft_tdesc *T, uint16_
                                        int nk, const loft_kv *sub, int nsub) {
     if (c.store_nr == 0xFFFF || c.rec == 0) return loft_ref_null(cx);
     uint32_t size = T[etp].size;
-    loft_ref existing = loft_keyed_find(cx, c, kind, size, keys, nk, sub, nsub);
-    if (existing.rec != 0) {
-        loft_keyed_remove_at(cx, T, etp, c, existing, kind, keys, nk, size);
+    if (kind != LOFT_KEYED_HASH && kind != LOFT_KEYED_TRIE) {
+        loft_ref existing = loft_keyed_find(cx, c, kind, size, keys, nk, sub, nsub);
+        if (existing.rec != 0) {
+            loft_keyed_remove_at(cx, T, etp, c, existing, kind, keys, nk, size);
+        }
     }
     loft_ref e = kind == LOFT_KEYED_SORTED ? loft_sorted_new(cx, c, size)
                  : kind == LOFT_KEYED_HASH ? loft_hash_entry(cx, c, size, T[etp].linked)
@@ -819,6 +824,7 @@ static int loft_rotate_into(loft_cx *cx, loft_ref vec, loft_ref src, uint32_t si
     memcpy(tmp, base, size);
     memmove(base, base + size, (size_t) (k - 1) * size);
     memcpy(base + (size_t) (k - 1) * size, tmp, size);
+    loft_walk_rotated_left_one(cx, vec, k);
     return 1;
 }
 
@@ -997,6 +1003,7 @@ static int loft_rotate_from_parts(loft_cx *cx, loft_ref vec, const loft_text *f,
     memcpy(tmp, base, size);
     memmove(base, base + size, (size_t) (k - 1) * size);
     memcpy(base + (size_t) (k - 1) * size, tmp, size);
+    loft_walk_rotated_left_one(cx, vec, k);
     return 1;
 }
 
@@ -1860,6 +1867,91 @@ typedef void (*loft_par_adopt)(loft_cx *cx, void *ctx, int64_t lo, int64_t hi, u
  * (`loft_par_run`): where `loft_par_move_rows` puts the stores it takes, and grows. */
 
 
+/* ── `@FR-I-Remove` — eager cursor `#remove` over vector, slice and keyed cursors ── */
+typedef struct loft_rem_kv_pack {
+    loft_kv kv[8];
+    loft_text own[8];
+} loft_rem_kv_pack;
+
+static void loft_free_rem_kv_pack(loft_cx *cx, void *p) {
+    loft_rem_kv_pack *pk = (loft_rem_kv_pack *) p;
+    for (int i = 0; i < 8; i++) loft_text_free(cx, &pk->own[i]);
+}
+
+static void loft_cursor_stage_vec_rem(loft_cx *cx, const loft_tdesc *T, uint16_t tp, uint32_t size,
+                                      uint8_t vec_kind, loft_ref v, loft_int walk) {
+    loft_gen_slot *g = loft_active_gen(cx);
+    if (!g) return;
+    loft_gen_clear_rem(cx, &g->pending_rem);
+    loft_int at = loft_walk_item_at(cx, walk);
+    loft_int item_w = loft_walk_begin_item(cx, v, loft_int_wide(at), g->uid);
+    g->pending_rem.kind = vec_kind;
+    g->pending_rem.etp = tp;
+    g->pending_rem.size = size;
+    g->pending_rem.item_walk = item_w;
+    g->pending_rem.coll = v;
+    g->pending_rem.tdesc = T;
+}
+
+static void loft_cursor_stage_keyed_rem(loft_cx *cx, const loft_tdesc *T, uint16_t etp, uint8_t keyed_kind,
+                                        const loft_key *keys, uint8_t nk, uint32_t size,
+                                        loft_ref coll, loft_ref elem) {
+    loft_gen_slot *g = loft_active_gen(cx);
+    if (!g || elem.store_nr == 0xFFFF || elem.rec == 0) return;
+    loft_gen_clear_rem(cx, &g->pending_rem);
+    loft_rem_kv_pack *pk = (loft_rem_kv_pack *) calloc(1, sizeof *pk);
+    if (!pk) { fputs("loft: out of memory\n", stderr); abort(); }
+    int n = (int) nk < 8 ? (int) nk : 8;
+    loft_store_t *es = loft_store_of(cx, elem);
+    for (int i = 0; i < n; i++) {
+        pk->kv[i] = loft_key_get(cx, es, elem.rec, elem.pos, &keys[i]);
+        if (pk->kv[i].kind == LOFT_KV_TEXT) {
+            loft_text_set(cx, &pk->own[i], pk->kv[i].s);
+            pk->kv[i].s = loft_view(cx, &pk->own[i]);
+        }
+    }
+    g->pending_rem.kind = 4;
+    g->pending_rem.keyed_kind = keyed_kind;
+    g->pending_rem.nk = nk;
+    g->pending_rem.n_extracted = (uint8_t) n;
+    g->pending_rem.etp = etp;
+    g->pending_rem.size = size;
+    g->pending_rem.coll = coll;
+    g->pending_rem.tdesc = T;
+    g->pending_rem.keys = keys;
+    g->pending_rem.kv_owned = pk;
+    g->pending_rem.free_kv = loft_free_rem_kv_pack;
+}
+
+static void loft_cursor_remove(loft_cx *cx, loft_ref gen) {
+    loft_gen_slot *g = loft_gen_of(cx, gen);
+    if (!g || !g->taken_rem.kind) return;
+    loft_gen_rem r = g->taken_rem;
+    memset(&g->taken_rem, 0, sizeof g->taken_rem);
+    if (r.kind >= 1 && r.kind <= 3) {
+        loft_int at = loft_walk_item_at(cx, r.item_walk);
+        loft_ref holder = loft_walk_vec(cx, r.coll, r.item_walk);
+        loft_walk_end(cx, r.item_walk);
+        r.item_walk = 0;
+        if (at >= 0) {
+            if (r.kind == 1) (void) loft_vec_remove(cx, holder, r.size, loft_int_wide(at));
+            else if (r.kind == 2) (void) loft_vec_remove_at(cx, (const loft_tdesc *) r.tdesc, r.etp, holder, loft_int_wide(at));
+            else (void) loft_vec_remove_linked(cx, (const loft_tdesc *) r.tdesc, r.etp, holder, loft_int_wide(at));
+        }
+    } else if (r.kind == 4 && r.coll.store_nr != 0xFFFF && r.coll.rec != 0) {
+        if (!LOFT_WRITE_REFUSED(loft_store_of(cx, r.coll))) {
+            loft_rem_kv_pack *pk = (loft_rem_kv_pack *) r.kv_owned;
+            loft_ref existing = loft_keyed_find(cx, r.coll, (int) r.keyed_kind, r.size,
+                                                (const loft_key *) r.keys, (int) r.nk, pk->kv, (int) r.n_extracted);
+            if (existing.rec != 0) {
+                loft_keyed_remove_at(cx, (const loft_tdesc *) r.tdesc, r.etp, r.coll, existing,
+                                     (int) r.keyed_kind, (const loft_key *) r.keys, (int) r.nk, r.size);
+            }
+        }
+    }
+    loft_gen_clear_rem(cx, &r);
+}
+
 /* Everything a context holds besides its store table, released when its thread ends (a `par`
  * worker, a hosted unit's context for an interpreter thread): the frames, the held texts, the
  * queues and stacks its walks grew, the text pool's cached blocks, the transient arena's spill
@@ -1909,6 +2001,7 @@ static void loft_cx_end(loft_cx *cx) {
     for (int i = 0; i < cx->ncomps; i++)
         if (cx->comps[i].end) cx->comps[i].end(cx->comps[i].cx);
     free(cx->scratches);
+    free(cx->walks);
     free(cx->pg_refusal);
     free(cx->vc_starts);
     for (size_t i = 0; i < cx->jerr_n; i++) loft_text_free(cx, &cx->jerr[i]);

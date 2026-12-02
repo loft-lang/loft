@@ -45,10 +45,40 @@ use el_ex_into;
 // null, a call's record — is refused by name.
 pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
   in_boxed_tail = vars.boxed_tail >= 0 && vars.site == vars.boxed_tail;
+  want_elems: vector<ir::TypeT> = if vars.expect_node == vars.site { match el_types::base(vars.expect) { TyTuple { elems: we0 } => we0, _ => [] } } else { [] };
+  saved_expect_node = vars.expect_node;
+  saved_expect = ex(ir::NdNull, vars.expect);
   items: vector<ir::Node> = [];
   tps: vector<ir::TypeT> = [];
   for n in elems {
+    if n#index < len(want_elems) && is_nullable_wrapper(e, want_elems[n#index]!) {
+      tsyn = el_types::struct_enum_def(want_elems[n#index]!);
+      tpay = el_ex_into::nullable_payload(e, tsyn);
+      if el_ex_into::literal_of(e, n, tpay) {
+        nb = el_ex_into::nullable_some_literal(e, vars, tsyn, n);
+        if nb == null {
+          return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+        }
+        items += [nb!];
+        tps += [ir::TyOptional { inner: ir::TyReference { n: tpay, dep: [] } }];
+        continue;
+      }
+    }
+    saved_ln = vars.lambda_node;
+    saved_lh = ex(ir::NdNull, vars.lambda_hint);
+    if n#index < len(want_elems) && keyed_kind(el_types::base(want_elems[n#index]!)) {
+      vars.expect_node = n;
+      vars.expect = want_elems[n#index]!;
+    }
+    if n#index < len(want_elems) && el_types::base(want_elems[n#index]!) is TyFunction && e.p.nodes[n] is SLambda {
+      vars.lambda_node = n;
+      vars.lambda_hint = el_types::base(want_elems[n#index]!);
+    }
     x = el_ex_assign::expression(e, vars, n);
+    vars.expect_node = saved_expect_node;
+    vars.expect = saved_expect.tp;
+    vars.lambda_node = saved_ln;
+    vars.lambda_hint = saved_lh.tp;
     if el_types::is_unknown(x.tp) {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
@@ -65,15 +95,15 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // (…and so is a FIELD of one, `(d.items, k)`: a projection rooted at a local.  Rooted at a
     // PARAMETER it is a view of the parameter, as the parameter member itself is.)
     field_member = match el_ir::unspan(x.code) { NdCall { def_nr: fmd } => el::def(e, fmd).name == "OpGetField" && place_root(e, el_ir::unspan(x.code)) >= 0, _ => false };
-    // (Not in a LAMBDA's boxed tail — its tuple answer, returned through its `__retbuf` — whose
-    // members are the box's own copies, `test_lambda_tuple_is_boxed`.)
-    in_lambda_box = in_boxed_tail && starts_with(el::def(e, e.context).name, "n___lambda_");
-    if field_member && !in_lambda_box && vars.vars[place_root(e, el_ir::unspan(x.code))].argument && !(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector) {
+    if field_member && vars.vars[place_root(e, el_ir::unspan(x.code))].argument && !(el_vars::tp(vars, place_root(e, el_ir::unspan(x.code))) is TyRefVar) && !(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector || keyed_kind(x.tp)) {
       items += [x.code];
       tps += [el_types::with_deps(el_types::without_deps(x.tp), [place_root(e, el_ir::unspan(x.code))])];
       continue;
     }
-    if !in_boxed_tail && !(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector || el_convert::struct_enum(x.tp)) && (el_ir::unspan(x.code) is NdVar || field_member) && !param_member {
+    xb = el_types::base(x.tp);
+    copyable_local = (xb is TyReference || el_convert::struct_enum(xb) || keyed_kind(xb) || (!(x.tp is TyOptional) && xb is TyVector));
+    local_tup_get = match el_ir::unspan(x.code) { NdTupleGet { var: tgv } => !vars.vars[tgv].argument, NdBlock { block: tgb } => tgb[0].name == "tuple_tmp", _ => false };
+    if !in_boxed_tail && copyable_local && (el_ir::unspan(x.code) is NdVar || field_member || local_tup_get) && !param_member {
       c = tuple_member_copy(e, vars, x);
       if c == null {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -125,32 +155,41 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     }
     // A nullable plain scalar is held as it is: its null is the scalar's own sentinel.
     nullable_scalar = match x.tp { TyOptional { inner } => is_scalar(inner), _ => false };
-    // A vector LITERAL member is its value block (`Vector`), the tuple holding the vector.
-    vec_lit = x.tp is TyVector && e.p.nodes[n] is SVecLit && (e.first_pass || match el_ir::unspan(x.code) { NdBlock { block: vb } => vb[0].name == "Vector", _ => false });
+    // A vector LITERAL or comprehension member is its value block, the tuple holding the vector.
+    vec_lit = (x.tp is TyVector || keyed_kind(x.tp)) && (e.p.nodes[n] is SVecLit || e.p.nodes[n] is SComprehension) && (e.first_pass || match el_ir::unspan(x.code) { NdBlock { block: vb } => vb[0].name == "Vector" || vb[0].name == "Vector comprehension" || vb[0].name == "Const fill comprehension", _ => false });
     // A tuple of plain values as a member (`((1, 2), 3)`) is held as the tuple it is.
     // (A text member of it was handled where the inner literal was built: `((1, "a1"), 2)`.)
     // (An inner tuple LITERAL had each of its members built here already: `((a, 1), 2)`.)
     plain_inner = match x.tp { TyTuple { elems: ie } => len(ie) > 0 && (len([for it in ie if !is_scalar(it) { it }]) == 0 || el_ir::unspan(x.code) is NdTuple), _ => false };
-    // A record a call answers fresh is held as that call (`(mk(11), 2)`), the tuple its owner.
-    // (Not carried: a tuple holding a call's record is moved and released by rules of its own
-    // — `tuple_member_move` — so the member stays refused by name.)
+    // A record or vector a call answers fresh is held as that call (`(mk(11), 2)`, `(od_inc(k.0), 2)`).
     ux_tp = el_types::unrewritten(x.tp);
-    call_rec = (ux_tp is TyReference || match ux_tp { TyOptional { inner } => el_types::unrewritten(inner) is TyReference, _ => false }) && (if e.first_pass { e.p.nodes[n] is SCall } else { match el_ir::unspan(x.code) { NdCall { def_nr: cd, args: _ } => el::def(e, cd).name.starts_with("n_"), _ => false } });
+    is_user_call = if e.first_pass { e.p.nodes[n] is SCall } else { match el_ir::unspan(x.code) { NdCall { def_nr: cd, args: _ } => el::def(e, cd).name.starts_with("n_") || el::def(e, cd).name.starts_with("t_"), _ => false } };
+    call_rec = (ux_tp is TyReference || keyed_kind(ux_tp) || match ux_tp { TyOptional { inner } => el_types::unrewritten(inner) is TyReference || keyed_kind(el_types::unrewritten(inner)), _ => false }) && (if e.first_pass { e.p.nodes[n] is SCall } else { match el_ir::unspan(x.code) { NdCall { def_nr: cd, args: _ } => el::def(e, cd).name.starts_with("n_"), _ => false } });
     if call_rec {
       items += [x.code];
       tps += [match ux_tp { TyOptional { inner } => ir::TyOptional { inner: el_types::without_deps(el_types::unrewritten(inner)) }, _ => el_types::without_deps(ux_tp) }];
       continue;
     }
-    // A record or vector PARAMETER member is the parameter itself, a view of it (`ref(P)["p"]`).
-    if param_member && !(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector) {
+    if !(ux_tp is TyOptional) && ux_tp is TyVector && is_user_call {
+      items += [x.code];
+      tps += [ux_tp];
+      continue;
+    }
+    // A record, vector or keyed PARAMETER member is the parameter itself, a view of it (`ref(P)["p"]`).
+    if param_member && !(x.tp is TyOptional) && (x.tp is TyReference || x.tp is TyVector || keyed_kind(x.tp)) {
       pmn = match el_ir::unspan(x.code) { NdVar { n: pmv2 } => pmv2, _ => -1 };
       items += [x.code];
       tps += [el_types::with_deps(el_types::without_deps(x.tp), [pmn])];
       continue;
     }
-    if !(is_scalar(x.tp) || x.tp is TyText || nullable_scalar || vec_lit || boxed_rec || plain_inner || call_rec) {
+    if !(is_scalar(x.tp) || x.tp is TyText || el_types::base(x.tp) is TyFunction || nullable_scalar || vec_lit || boxed_rec || plain_inner || call_rec) {
       el::refuse(e, "a tuple with a member of this type: {type_kind(x.tp)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    if !e.first_pass && el_types::base(x.tp) is TyFunction {
+      items += [el_ex_match::widen_bare_fn_ref(x.code, el_types::base(x.tp))];
+      tps += [x.tp];
+      continue;
     }
     // port: vectors.rs tuple_member_owned_copy (Type::Text leg)
     if x.tp is TyText && !in_boxed_tail {
@@ -231,18 +270,27 @@ fn plain_struct_member(e: el::El, t: ir::TypeT) -> boolean {
 // borrowing the vector it is read out of (`vector_element_cursor_deps`), never freed where it
 // borrows — that mark taken on the second pass only (loft#848: the `__ref_N` counter restarts).
 pub fn unbox_cursor(e: el::El, vars: el_vars::Vars, td: integer, elem: ir::Node) -> integer {
-  croot = place_root(e, elem);
-  ct = ir::TyReference { n: td, dep: if croot >= 0 { [croot] } else { [] } };
+  ue = el_ir::unspan(elem);
+  borrows_root = match ue {
+    NdVar { n: bv } => if (el_types::base(el_vars::tp(vars, bv)) is TyRefVar) { bv } else { -1 },
+    NdCall { def_nr: bd, args: ba } => if el::def(e, bd).name == "OpGetVector" || el::def(e, bd).name == "OpGetVectorNullable" {
+      match el_ir::unspan(ba[0] ?? ir::NdNull) {
+        NdVar { n: bv2 } => bv2,
+        _ => place_root(e, ue)
+      }
+    } else { -1 },
+    _ => -1
+  };
+  ct = ir::TyReference { n: td, dep: if borrows_root >= 0 { [borrows_root] } else { [] } };
   cw = el_vars::work_ref(vars, ct);
   if !e.first_pass {
     el_vars::set_var_type(vars, cw, ct);
-    borrows = croot >= 0 || match el_ir::unspan(elem) {
-      NdVar { n: bv } => el_types::base(el_vars::tp(vars, bv)) is TyRefVar,
-      NdCall { def_nr: bd } => el::def(e, bd).name == "OpGetVector" || el::def(e, bd).name == "OpGetVectorNullable",
+    borrows = borrows_root >= 0 || match ue {
+      NdCall { def_nr: bd2 } => el::def(e, bd2).name == "OpGetVector" || el::def(e, bd2).name == "OpGetVectorNullable",
       _ => false
     };
     if borrows {
-      el_vars::set_skip_free(vars, cw, "unbox_tuple_from_dbref");
+      el_vars::set_skip_free(vars, cw, "unbox_tuple_from_dbref_p2");
     }
   }
   cw
@@ -279,7 +327,7 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   if e.first_pass {
     return null;
   }
-  el_vars::set_skip_free(vars, tmp, "unbox_tuple_from_dbref");
+  el_vars::set_skip_free(vars, tmp, "unbox_tuple_from_dbref_p2");
   dense = match el_ir::unspan(x.code) { NdCall { def_nr: dd, args: da } => if el::def(e, dd).name == "OpGetVectorNullable" { el_ir::cl(e, "OpGetVector", da) } else { el_ir::unspan(x.code) }, _ => x.code };
   items: vector<ir::Node> = [];
   local_tp_members: vector<ir::TypeT> = match el_types::base(x.tp) { TyTuple { elems: lme } => lme, _ => [] };
@@ -334,7 +382,7 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
 }
 
 // port: fields.rs unbox_tuple_from_dbref + unboxed_member_types
-pub fn unbox_tuple_dbref(e: el::El, vars: el_vars::Vars, dbref: ir::Node, td: integer, elems: vector<ir::TypeT>, force_p1: boolean = false) -> Ex? {
+pub fn unbox_tuple_dbref(e: el::El, vars: el_vars::Vars, dbref: ir::Node, td: integer, elems: vector<ir::TypeT>, force_p1: boolean = false, keep_elem_deps: boolean = false) -> Ex? {
   if e.first_pass {
     if force_p1 {
       _ = unbox_cursor(e, vars, td, dbref);
@@ -358,7 +406,54 @@ pub fn unbox_tuple_dbref(e: el::El, vars: el_vars::Vars, dbref: ir::Node, td: in
     items += [g!];
     mtps += [if heap_def(m) >= 0 { el_types::with_deps(m, [tmp]) } else { m }];
   }
-  ex(el_ir::v_block([el_ir::v_set(tmp, dbref), ir::NdTuple { items: items }], ir::TyTuple { elems: [for be in elems { el_types::without_deps(be) }] }, "tuple_unbox"), ir::TyTuple { elems: mtps })
+  bt = if keep_elem_deps { ir::TyTuple { elems: elems } } else { ir::TyTuple { elems: [for be in elems { el_types::without_deps(be) }] } };
+  ex(el_ir::v_block([el_ir::v_set(tmp, dbref), ir::NdTuple { items: items }], bt, "tuple_unbox"), ir::TyTuple { elems: mtps })
+}
+
+// `block_result`'s `arm_of_sibling` boxed-tuple conversions (loft#1350): a stack-tuple arm
+// meeting a sibling's `__tuple<…>` record is boxed into a fresh work ref (`boxed_arm_w`), and a
+// `__tuple<…>` arm meeting a sibling's stack tuple is unboxed (`unboxes_stored_tuple`).
+pub fn arm_boxed_tuple(e: el::El, vars: el_vars::Vars, tail: ir::Node, t: ir::TypeT, result: ir::TypeT) -> Ex? {
+  match result {
+    TyReference { n: btd } => {
+      if starts_with(el::def(e, btd).name, "__tuple<") {
+        match t {
+          TyTuple { elems } => {
+            if el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]) == btd {
+              if e.first_pass {
+                return ex(tail, ir::TyReference { n: btd, dep: [] });
+              }
+              bw = el_vars::work_ref(vars, ir::TyReference { n: btd, dep: [] });
+              nt = el_expressions::boxed_tail_into(e, vars, tail, bw, btd);
+              if nt != null {
+                return ex(nt!, ir::TyReference { n: btd, dep: [bw] });
+              }
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    TyTuple { elems: ues } => {
+      match t {
+        TyReference { n: utd } => {
+          if starts_with(el::def(e, utd).name, "__tuple<") && el_types::tuple_def_of(e, [for um in ues { el_types::without_deps(um) }]) == utd {
+            plain_t = el_types::without_deps(result);
+            if e.first_pass {
+              return ex(tail, plain_t);
+            }
+            ub = unbox_tuple_dbref(e, vars, tail, utd, ues, keep_elem_deps: true);
+            if ub != null {
+              return ex(ub!.code, plain_t);
+            }
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  null
 }
 
 pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: integer) -> Ex? {
@@ -524,7 +619,7 @@ pub fn snapshot_tuple_self_read(e: el::El, vars: el_vars::Vars, v: integer, v_tp
   }
   snap = el_vars::create_unique(vars, "tsnap", ir::TyTuple { elems: tps });
   el_vars::set_defined(vars, snap);
-  renamed = el_ex_base::rename_var(code, v, snap);
+  renamed = el_ex_base::rename_reads(code, v, snap);
   ir::NdInsert { items: [el_ir::v_set(snap, ir::NdTuple { items: members }), el_ir::v_set(v, renamed)] }
 }
 
@@ -536,7 +631,7 @@ pub fn snapshot_tuple_self_read(e: el::El, vars: el_vars::Vars, v: integer, v_tp
 pub fn member_owned_copy(e: el::El, vars: el_vars::Vars, base: integer, m: ir::Node, t: ir::TypeT) -> Ex? {
   b = el_types::base(t);
   if is_scalar(b) || e.first_pass {
-    if !is_scalar(b) && !(b is TyText) && !(b is TyReference) && !(b is TyVector) && !(b is TyTuple) {
+    if !is_scalar(b) && !(b is TyText) && !(b is TyReference) && !(b is TyVector) && !(b is TyTuple) && !keyed_kind(b) && !el_convert::struct_enum(b) {
       el::refuse(e, "a tuple bound whole with a member of this type: {type_kind(b)}");
       return null;
     }
@@ -578,20 +673,36 @@ pub fn member_owned_copy(e: el::El, vars: el_vars::Vars, base: integer, m: ir::N
     },
     _ => {}
   }
-  if !(b is TyReference) && !(b is TyVector) {
+  if !(b is TyReference) && !(b is TyVector) && !keyed_kind(b) && !el_convert::struct_enum(b) {
     el::refuse(e, "a tuple bound whole with a member of this type: {type_kind(b)}");
     return null;
   }
   tuple_member_copy(e, vars, ex(m, el_types::without_deps(t)))
 }
 
-// `tuple_member_copy` for a record or vector local `x`: a record copied into a fresh
-// `__ref_p2_N` (`OpDatabase`, `OpCopyRecord` in a "tuple_member_copy_fill" block), a vector into
-// a `_tupcopy_N` given a store of its own and filled with the local's elements; the member
-// borrows that copy.  A struct enum, and an element type with no rows, are refused by name.
+// `tuple_member_copy` for a record, keyed or vector local `x`: a keyed collection into a fresh
+// `__ref_N` (`OpDatabase`, `OpReplaceKeyed`), a record copied into a fresh `__ref_p2_N`
+// (`OpDatabase`, `OpCopyRecord` in a "tuple_member_copy_fill" block), a vector into a `_tupcopy_N`
+// given a store of its own and filled with the local's elements; the member borrows that copy.
 pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
   is_opt = x.tp is TyOptional;
-  match el_types::base(x.tp) {
+  xb = el_types::base(x.tp);
+  if keyed_kind(xb) && !(xb is TyVector) {
+    keyed_tp = el_types::without_deps(x.tp);
+    if e.first_pass {
+      return ex(ir::NdNull, keyed_tp);
+    }
+    kt = el_schema::keyed_type(e, el_types::without_deps(xb));
+    if kt < 0 {
+      el::refuse(e, "a tuple member copy of a keyed collection with no known type");
+      return null;
+    }
+    ko = el_vars::work_ref(vars, keyed_tp);
+    owned_kt = el_types::with_deps(keyed_tp, [ko]);
+    kops = [el_ir::v_set(ko, ir::NdNull), el_ir::cl(e, "OpDatabase", [ir::NdVar { n: ko }, ir::NdInt { n: kt }]), el_ir::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: ko }, ir::NdInt { n: kt }]), ir::NdVar { n: ko }];
+    return ex(el_ir::v_block(kops, owned_kt, "tuple_member_copy"), owned_kt);
+  }
+  match xb {
     TyVector { inner } => if !is_opt {
       vt = ir::TyVector { inner: inner, dep: [] };
       tc = el_vars::create_unique(vars, "tupcopy", vt);
@@ -668,6 +779,7 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
   vars.boxed_tuple_at = tg_outer_boxed;
   // The element of a member an assignment writes is its place: read dense (`OpGetVector`).
   if te! == vars.place_tuple_subject && x.tp is TyOptional && el_types::base(x.tp) is TyTuple {
+    vars.place_tuple_opt = true;
     match el_ir::unspan(x.code) {
       NdCall { def_nr: nd, args: na } => {
         if el::def(e, nd).name == "OpGetVectorNullable" || el::def(e, nd).name == "OpGetVector" {
@@ -725,8 +837,13 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
     _ => {}
   }
   // (`@FR-T-Ref-Rep`: a `&(…)` parameter links the `__tuple<…>` record — its members are read
-  // as a boxed tuple's are.)
-  xlt = match x.tp { TyRefVar { inner: xli } => if el_types::base(xli) is TyReference { el_types::base(xli) } else { x.tp }, _ => x.tp };
+  // as a boxed tuple's are; a `τ?` boxed tuple's member is `σ?`, `@FR-N-Chain`.)
+  xlt = match x.tp {
+    TyRefVar { inner: xli } => if el_types::base(xli) is TyReference { el_types::base(xli) } else { x.tp },
+    TyOptional { inner: xoi } => if (xoi is TyReference) && starts_with(el::def(e, match xoi { TyReference { n: xon } => xon, _ => 0 }).name, "__tuple<") { xoi } else { x.tp },
+    _ => x.tp
+  };
+  x_opt = (x.tp is TyOptional) && !(xlt is TyOptional);
   // (A boxed tuple a CALL answers is read off the call, its member a field of the record.)
   match el_ir::unspan(x.code) {
     NdCall { def_nr: bcd } => {
@@ -741,7 +858,8 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
               bgot = field_get(e, bcn, index, x.code);
               if bgot != null {
                 broot = if belem { place_root(e, x.code) } else { -1 };
-                return ex(bgot!, if bmt is TyText { ir::TyText { dep: if broot >= 0 { [broot] } else { [] } } } else { bmt });
+                bres_tp = if bmt is TyText { ir::TyText { dep: if broot >= 0 { [broot] } else { [] } } } else { bmt };
+                return ex(bgot!, if x_opt && !(bres_tp is TyOptional) { ir::TyOptional { inner: bres_tp } } else { bres_tp });
               }
             }
           }
@@ -763,9 +881,9 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
           if t is TyText {
             t = ir::TyText { dep: [tv] };
           }
-          // A vector member is read as the vector it is, a view of the tuple's local; a tuple
-          // member carries that borrow into each of its members (`(integer, text["a"])`).
-          if t is TyVector || t is TyTuple {
+          // A vector or keyed member is read as the collection it is, a view of the tuple's local;
+          // a tuple member carries that borrow into each of its members (`(integer, text["a"])`).
+          if t is TyVector || t is TyTuple || keyed_kind(el_types::base(t)) {
             t = el_types::with_deps(t, [tv]);
           }
           return ex(ir::NdTupleGet { var: tv, idx: index }, t);
@@ -787,7 +905,7 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
               return nrt!;
             }
             // (A record member is read where it lies: a view of the tuple's local.)
-            rec = struct_ref(e, mt) >= 0 && el_ex_object::literal_def(e, struct_ref(e, mt)) && !(mt is TyOptional);
+            rec = ((struct_ref(e, mt) >= 0 && el_ex_object::literal_def(e, struct_ref(e, mt))) || el_convert::struct_enum(mt)) && !(mt is TyOptional);
             // (…and so is a vector member: its field, `OpGetField(t, pos, vector)`, a view of the
             // tuple's local.)
             if el_types::base(mt) is TyVector {
@@ -802,13 +920,32 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
             if got == null {
               return ex(ir::NdNull, ir::TyUnknown { n: 0 });
             }
-            return ex(got!, if mt is TyText { ir::TyText { dep: [tv] } } else if opt_text { ir::TyOptional { inner: ir::TyText { dep: [tv] } } } else if rec { el_types::with_deps(mt, [tv]) } else { mt });
+            vres_tp = if mt is TyText { ir::TyText { dep: [tv] } } else if opt_text { ir::TyOptional { inner: ir::TyText { dep: [tv] } } } else if rec { el_types::with_deps(mt, [tv]) } else { mt };
+            return ex(got!, if x_opt && !(vres_tp is TyOptional) { ir::TyOptional { inner: vres_tp } } else { vres_tp });
           }
         },
         _ => {}
       }
     },
-    _ => {}
+    _ => {
+      match xlt {
+        TyReference { n: cbd } => {
+          if starts_with(el::def(e, cbd).name, "__tuple<") && index >= 0 && index < len(el::def(e, cbd).attributes) {
+            cmt = el::def(e, cbd).attributes[index]!.typedef[0] ?? ir::TyVoid;
+            if e.first_pass && (cmt is TyText || el_convert::plain_scalar(cmt) || ((cmt is TyOptional) && (el_convert::plain_scalar(el_types::base(cmt)) || (el_types::base(cmt) is TyText) || struct_ref(e, el_types::base(cmt)) >= 0))) {
+              cm0 = el_types::without_deps(cmt);
+              return ex(ir::NdNull, if x_opt && !(cm0 is TyOptional) { ir::TyOptional { inner: cm0 } } else { cm0 });
+            }
+            if !e.first_pass && is_nullable_wrapper(e, cmt) {
+              csyn = el_types::struct_enum_def(cmt);
+              cnslot = el_ir::cl(e, "OpGetField", [x.code, ir::NdInt { n: field_position(e, cbd, el::def(e, cbd).attributes[index]!.name) }, ir::NdInt { n: el::def(e, csyn).known_type }]);
+              return ex(cnslot, el_types::without_deps(cmt));
+            }
+          }
+        },
+        _ => {}
+      }
+    }
   }
   // (An element read by a variable index is a `τ?` tuple: its member is read off the element
   // as a dense one's is — `(T-Absent)`: an absent element's members are null.)
@@ -919,4 +1056,380 @@ pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer) -
   }
   refuse_known(e, x.tp, "a tuple member of this subject: {type_kind(x.tp)}");
   ex(ir::NdNull, ir::TyUnknown { n: 0 })
+}
+
+fn tuple_arg_size(elems: vector<ir::TypeT>) -> integer {
+  total = 0;
+  for m in elems {
+    mb = el_types::base(m);
+    sz = match mb {
+      TyInteger { spec } => if el_types::narrow_width(spec) > 0 || el_types::int4(spec) || el_types::uint4(spec) { 4 } else { 8 },
+      TyFloat => 8,
+      TySingle => 4,
+      TyBoolean => 4,
+      TyCharacter => 4,
+      TyText { dep: _ } => 16,
+      TyFunction { args: _ } => 16,
+      TyTuple { elems: sub } => tuple_arg_size(sub),
+      TyEnum { is_ref } => if is_ref { 12 } else { 4 },
+      _ => 12
+    };
+    total += sz;
+  }
+  total
+}
+
+// port: generics.rs tuple_return_rewrite
+pub fn tuple_return_rewrite(e: el::El, returned: ir::TypeT, from_type_var: boolean, pos: ir::Position) -> ir::TypeT {
+  match returned {
+    TyOptional { inner } => {
+      rew = tuple_return_rewrite(e, inner, from_type_var, pos);
+      return if (rew is TyOptional) { rew } else { ir::TyOptional { inner: rew } };
+    },
+    TyTuple { elems } => {
+      clean = [for m in elems { el_types::without_deps(m) }];
+      has_lc = len([for m in clean if !el_convert::plain_scalar(el_types::base(m)) { 1 }]) > 0;
+      if !from_type_var {
+        if !has_lc {
+          return returned;
+        }
+        td0 = el_types::tuple_def(e, clean, pos);
+        if !e.first_pass && td0 >= 0 && el::def(e, td0).known_type == el_schema::NO_TYPE {
+          el_schema::lay_out_late(e, td0);
+        }
+        return if td0 < 0 { returned } else { ir::TyReference { n: td0, dep: [] } };
+      }
+      wide = tuple_arg_size(clean) > 8;
+      has_fn = len([for m in clean if (el_types::base(m) is TyFunction) { 1 }]) > 0;
+      if has_lc || (wide && !has_fn) {
+        td = el_types::tuple_def(e, clean, pos);
+        if !e.first_pass && td >= 0 && el::def(e, td).known_type == el_schema::NO_TYPE {
+          el_schema::lay_out_late(e, td);
+        }
+        return if td < 0 { returned } else { ir::TyReference { n: td, dep: [] } };
+      }
+      return returned;
+    },
+    _ => returned
+  }
+}
+
+fn is_absent_tuple_arm(e: el::El, arm: ir::Node) -> boolean {
+  match el_ir::unspan(arm) {
+    NdNull => true,
+    NdCall { def_nr, args } => len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel",
+    NdBlock { block } => block[0].name == "tvnull" || (len(block[0].operators) > 0 && is_absent_tuple_arm(e, block[0].operators[-1]!)),
+    _ => false
+  }
+}
+
+fn retype_absent_tuple_arm(e: el::El, arm: ir::Node, ret: ir::TypeT) -> ir::Node {
+  if !is_absent_tuple_arm(e, arm) {
+    return arm;
+  }
+  match arm {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: retype_absent_tuple_arm(e, inner, ret) },
+    NdBlock { block } => {
+      bl = block[0];
+      if el_types::base(bl.result[0] ?? ir::TyVoid) is TyTuple {
+        bl.result = [ret];
+      }
+      if bl.name != "tvnull" && len(bl.operators) > 0 {
+        bl.operators[len(bl.operators) - 1] = retype_absent_tuple_arm(e, bl.operators[-1]!, ret);
+      }
+      ir::NdBlock { block: [bl] }
+    },
+    _ => arm
+  }
+}
+
+// port: monomorph.rs every_result_is_a_tuple_read
+pub fn every_result_is_a_tuple_read(e: el::El, v: ir::Node, tail: boolean) -> boolean {
+  match v {
+    NdSpan { pos: _, inner } => every_result_is_a_tuple_read(e, inner, tail),
+    NdReturn { inner } => every_result_is_a_tuple_read(e, inner, true),
+    NdBlock { block } => {
+      bl = block[0];
+      if tail && bl.name == "tvtupleread" {
+        return true;
+      }
+      if bl.name == "tvnull" {
+        return tail;
+      }
+      n = len(bl.operators);
+      for op in bl.operators {
+        if !every_result_is_a_tuple_read(e, op, tail && op#index + 1 == n) {
+          return false;
+        }
+      }
+      true
+    },
+    NdLoop { block } => {
+      for op in block[0].operators {
+        if !every_result_is_a_tuple_read(e, op, false) {
+          return false;
+        }
+      }
+      !tail
+    },
+    NdInsert { items } => {
+      n = len(items);
+      for op in items {
+        if !every_result_is_a_tuple_read(e, op, tail && op#index + 1 == n) {
+          return false;
+        }
+      }
+      true
+    },
+    NdIf { cond, t, f } => {
+      if tail {
+        every_result_is_a_tuple_read(e, cond, false) && every_result_is_a_tuple_read(e, t, true) && every_result_is_a_tuple_read(e, f, true)
+      } else {
+        every_result_is_a_tuple_read(e, cond, false) && every_result_is_a_tuple_read(e, t, false) && every_result_is_a_tuple_read(e, f, false)
+      }
+    },
+    NdSet { var: _, inner } => !tail && every_result_is_a_tuple_read(e, inner, false),
+    NdDrop { inner } => !tail && every_result_is_a_tuple_read(e, inner, false),
+    NdCall { def_nr: _, args } => if tail { is_absent_tuple_arm(e, v) } else { len([for a in args if !every_result_is_a_tuple_read(e, a, false) { 1 }]) == 0 },
+    _ => if tail { is_absent_tuple_arm(e, v) } else { true }
+  }
+}
+
+struct KeptTupleRead { pub code: ir::Node, pub yields: boolean }
+
+fn keep_tuple_reads_rec(e: el::El, v: ir::Node, tail: boolean, ret: ir::TypeT) -> KeptTupleRead {
+  match v {
+    NdSpan { pos, inner } => {
+      r = keep_tuple_reads_rec(e, inner, tail, ret);
+      KeptTupleRead { code: ir::NdSpan { pos: pos, inner: r.code }, yields: r.yields }
+    },
+    NdReturn { inner } => {
+      r = keep_tuple_reads_rec(e, inner, true, ret);
+      KeptTupleRead { code: ir::NdReturn { inner: r.code }, yields: false }
+    },
+    NdBlock { block } => {
+      bl = block[0];
+      if tail && bl.name == "tvtupleread" && len(bl.operators) == 1 {
+        return KeptTupleRead { code: bl.operators[0]!, yields: true };
+      }
+      n = len(bl.operators);
+      yields = false;
+      for op in bl.operators {
+        r = keep_tuple_reads_rec(e, op, tail && op#index + 1 == n, ret);
+        bl.operators[op#index] = r.code;
+        if tail && op#index + 1 == n && r.yields {
+          yields = true;
+        }
+      }
+      if yields && (el_types::base(bl.result[0] ?? ir::TyVoid) is TyTuple) {
+        bl.result = [ret];
+      }
+      KeptTupleRead { code: ir::NdBlock { block: [bl] }, yields: yields }
+    },
+    NdLoop { block } => {
+      bl = block[0];
+      for op in bl.operators {
+        bl.operators[op#index] = keep_tuple_reads_rec(e, op, false, ret).code;
+      }
+      KeptTupleRead { code: ir::NdLoop { block: [bl] }, yields: false }
+    },
+    NdInsert { items } => {
+      n = len(items);
+      out: vector<ir::Node> = [];
+      yields = false;
+      for op in items {
+        r = keep_tuple_reads_rec(e, op, tail && op#index + 1 == n, ret);
+        out += [r.code];
+        if tail && op#index + 1 == n && r.yields {
+          yields = true;
+        }
+      }
+      KeptTupleRead { code: ir::NdInsert { items: out }, yields: yields }
+    },
+    NdIf { cond, t, f } => {
+      rc = keep_tuple_reads_rec(e, cond, false, ret);
+      rt = keep_tuple_reads_rec(e, t, tail, ret);
+      rf = keep_tuple_reads_rec(e, f, tail, ret);
+      yields = tail && (rt.yields || rf.yields) && (rt.yields || is_absent_tuple_arm(e, rt.code)) && (rf.yields || is_absent_tuple_arm(e, rf.code));
+      nt = if yields { retype_absent_tuple_arm(e, rt.code, ret) } else { rt.code };
+      nf = if yields { retype_absent_tuple_arm(e, rf.code, ret) } else { rf.code };
+      KeptTupleRead { code: ir::NdIf { cond: rc.code, t: nt, f: nf }, yields: yields }
+    },
+    NdSet { var, inner } => KeptTupleRead { code: ir::NdSet { var: var, inner: keep_tuple_reads_rec(e, inner, false, ret).code }, yields: false },
+    NdDrop { inner } => KeptTupleRead { code: ir::NdDrop { inner: keep_tuple_reads_rec(e, inner, false, ret).code }, yields: false },
+    NdCall { def_nr, args } => KeptTupleRead { code: ir::NdCall { def_nr: def_nr, args: [for a in args { keep_tuple_reads_rec(e, a, false, ret).code }] }, yields: false },
+    _ => KeptTupleRead { code: v, yields: false }
+  }
+}
+
+pub fn keep_returned_tuple_reads(e: el::El, code: ir::Node, ret: ir::TypeT) -> ir::Node {
+  keep_tuple_reads_rec(e, code, true, ret).code
+}
+
+pub fn has_tvnull(n: ir::Node) -> boolean {
+  match n {
+    NdSpan { pos: _, inner } => has_tvnull(inner),
+    NdBlock { block } => block[0].name == "tvnull" || len([for op in block[0].operators if has_tvnull(op) { 1 }]) > 0,
+    NdLoop { block } => len([for op in block[0].operators if has_tvnull(op) { 1 }]) > 0,
+    NdInsert { items } => len([for op in items if has_tvnull(op) { 1 }]) > 0,
+    NdIf { cond, t, f } => has_tvnull(cond) || has_tvnull(t) || has_tvnull(f),
+    NdReturn { inner } => has_tvnull(inner),
+    _ => false
+  }
+}
+
+fn yields_stack_tuple(v: ir::Node, vars: el_vars::Vars, tail: boolean) -> boolean {
+  match el_ir::unspan(v) {
+    NdReturn { inner } => yields_stack_tuple(inner, vars, true),
+    NdTuple { items: _ } => tail,
+    NdVar { n } => tail && n >= 0 && n < len(vars.vars) && (el_types::base(el_vars::tp(vars, n)) is TyTuple),
+    NdCallRef { var, args: _ } => tail && var >= 0 && var < len(vars.vars) && match el_types::base(el_vars::tp(vars, var)) { TyFunction { result } => el_types::base(result) is TyTuple, _ => false },
+    NdIf { cond: _, t, f } => yields_stack_tuple(t, vars, tail) || yields_stack_tuple(f, vars, tail),
+    NdBlock { block } => {
+      n = len(block[0].operators);
+      len([for op in block[0].operators if yields_stack_tuple(op, vars, tail && op#index + 1 == n) { 1 }]) > 0
+    },
+    NdLoop { block } => {
+      n = len(block[0].operators);
+      len([for op in block[0].operators if yields_stack_tuple(op, vars, tail && op#index + 1 == n) { 1 }]) > 0
+    },
+    NdInsert { items } => {
+      n = len(items);
+      len([for op in items if yields_stack_tuple(op, vars, tail && op#index + 1 == n) { 1 }]) > 0
+    },
+    _ => false
+  }
+}
+
+fn rewrite_tail_tuple_with_w(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, synth: integer) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rewrite_tail_tuple_with_w(e, vars, inner, w, synth) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: rewrite_tail_tuple_with_w(e, vars, t, w, synth), f: rewrite_tail_tuple_with_w(e, vars, f, w, synth) },
+    NdBlock { block } => {
+      bl = block[0];
+      if len(bl.operators) > 0 {
+        bl.operators[len(bl.operators) - 1] = rewrite_tail_tuple_with_w(e, vars, bl.operators[-1]!, w, synth);
+      }
+      bl.result = [ir::TyReference { n: synth, dep: [w] }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdInsert { items } => {
+      if len(items) == 0 {
+        return n;
+      }
+      ir::NdInsert { items: items[0..len(items) - 1] + [rewrite_tail_tuple_with_w(e, vars, items[-1]!, w, synth)] }
+    },
+    _ => {
+      bt = el_expressions::boxed_tail_into(e, vars, n, w, synth);
+      bt ?? n
+    }
+  }
+}
+
+fn rewrite_tuple_returns_with_w(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, synth: integer) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: rewrite_tuple_returns_with_w(e, vars, inner, w, synth) },
+    NdReturn { inner } => ir::NdReturn { inner: rewrite_tail_tuple_with_w(e, vars, inner, w, synth) },
+    NdBlock { block } => {
+      bl = block[0];
+      bl.operators = [for op in bl.operators { rewrite_tuple_returns_with_w(e, vars, op, w, synth) }];
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0];
+      bl.operators = [for op in bl.operators { rewrite_tuple_returns_with_w(e, vars, op, w, synth) }];
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for op in items { rewrite_tuple_returns_with_w(e, vars, op, w, synth) }] },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: rewrite_tuple_returns_with_w(e, vars, t, w, synth), f: rewrite_tuple_returns_with_w(e, vars, f, w, synth) },
+    _ => n
+  }
+}
+
+// port: control.rs promote_monomorph_tuple_return
+pub fn promote_monomorph_tuple_return(e: el::El, d: integer) {
+  synth = match el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) {
+    TyReference { n: sn } => if starts_with(el::def(e, sn).name, "__tuple<") { sn } else { -1 },
+    _ => -1
+  };
+  if synth < 0 {
+    return;
+  }
+  vars = el_vars::load(el::def(e, d).variables);
+  code = el::def(e, d).code[0] ?? ir::NdNull;
+  match code {
+    NdBlock { block } => {
+      bl = block[0];
+      if len([for op in bl.operators if yields_stack_tuple(op, vars, true) { 1 }]) == 0 {
+        return;
+      }
+      if el::def(e, synth).known_type == el_schema::NO_TYPE {
+        el_schema::lay_out_late(e, synth);
+      }
+      saved_ctx = e.context;
+      saved_fp = e.first_pass;
+      e.context = d;
+      e.first_pass = false;
+      w = el_vars::work_ref(vars, ir::TyReference { n: synth, dep: [] });
+      bl.operators = [for op in bl.operators { rewrite_tuple_returns_with_w(e, vars, op, w, synth) }];
+      if len(bl.operators) > 0 {
+        bl.operators[len(bl.operators) - 1] = rewrite_tail_tuple_with_w(e, vars, bl.operators[-1]!, w, synth);
+      }
+      bl.result = [ir::TyReference { n: synth, dep: [] }];
+      e.context = saved_ctx;
+      e.first_pass = saved_fp;
+      e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
+      e.b.data.definitions[d].variables = el_vars::stored(vars);
+    },
+    _ => {}
+  }
+}
+
+fn copy_source_in(e: el::El, ops: vector<ir::Node>) -> ir::Node? {
+  for ri in 0..len(ops) {
+    op = el_ir::unspan(ops[len(ops) - 1 - ri]!);
+    match op {
+      NdCall { def_nr: cd, args: ca } => {
+        nm = el::def(e, cd).name;
+        if nm == "OpAppendVector" && len(ca) >= 2 {
+          return ca[1]!;
+        }
+        if (nm == "OpReplaceKeyed" || nm == "OpCopyRecord") && len(ca) >= 1 {
+          return ca[0]!;
+        }
+      },
+      NdBlock { block: ib } => {
+        if ib[0].name == "tuple_member_copy_fill" || ib[0].name == "yield_copy_fill" {
+          f = copy_source_in(e, ib[0].operators);
+          if f != null {
+            return f;
+          }
+        }
+      },
+      NdIf { t: it, f: ifl } => {
+        ft = copy_source_in(e, [it]);
+        if ft != null {
+          return ft;
+        }
+        ff = copy_source_in(e, [ifl]);
+        if ff != null {
+          return ff;
+        }
+      },
+      _ => {}
+    }
+  }
+  null
+}
+
+// port: vectors.rs tuple_member_copy_source
+pub fn tuple_member_copy_source(e: el::El, val: ir::Node) -> ir::Node? {
+  match el_ir::unspan(val) {
+    NdBlock { block: b } => if b[0].name == "tuple_member_copy" || b[0].name == "tuple_member_move" || b[0].name == "yield_copy" {
+      copy_source_in(e, b[0].operators)
+    } else {
+      null
+    },
+    _ => null
+  }
 }

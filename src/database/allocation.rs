@@ -2837,6 +2837,75 @@ impl Stores {
         self.live_scratches = live;
     }
 
+    /// `@FR-I-Snapshot` (loft#2722) — overwrite any live snapshot slot over `coll` that names
+    /// `old_elem` with `new_elem`, so a same-key replacement in a `hash` or `trie` (or an inline
+    /// hash table rebuild/demotion) yields the replacing entry when the walk reaches that key's
+    /// slot.
+    pub(crate) fn replace_in_scratches(
+        &mut self,
+        coll: &DbRef,
+        old_elem: &DbRef,
+        new_elem: &DbRef,
+    ) {
+        Self::replace_in_scratches_raw(
+            &mut self.live_scratches,
+            &mut self.allocations,
+            coll,
+            old_elem,
+            new_elem,
+        );
+    }
+
+    pub(crate) fn replace_in_scratches_raw(
+        live_scratches: &mut Vec<(DbRef, DbRef)>,
+        allocations: &mut [Store],
+        coll: &DbRef,
+        old_elem: &DbRef,
+        new_elem: &DbRef,
+    ) {
+        if live_scratches.is_empty() {
+            return;
+        }
+        let mut live = std::mem::take(live_scratches);
+        live.retain(|(source, scratch)| {
+            if source != coll || scratch.store_nr as usize >= allocations.len() {
+                return source != coll;
+            }
+            let store = &mut allocations[scratch.store_nr as usize];
+            if !store.live
+                || !store.is_claimed_record(scratch.rec)
+                || !crate::vector::is_scratch_header(store, scratch)
+                || store.get_u32_raw(scratch.rec, scratch.pos + 4) as u16 != coll.store_nr
+            {
+                return false;
+            }
+            let vec_rec = store.get_u32_raw(scratch.rec, scratch.pos);
+            if vec_rec == 0 || !store.is_claimed_record(vec_rec) {
+                return false;
+            }
+            let tag = store.get_u32_raw(
+                scratch.rec,
+                scratch.pos + crate::vector::SCRATCH_TAG_FLD - 4,
+            );
+            let wide = tag & 0xFFFF == 8;
+            let stride = if wide { 8 } else { 4 };
+            let len = store.get_u32_raw(vec_rec, 4);
+            for i in 0..len {
+                let at = 8 + i * stride;
+                if store.get_u32_raw(vec_rec, at) == old_elem.rec
+                    && (!wide || store.get_u32_raw(vec_rec, at + 4) == old_elem.pos)
+                {
+                    store.set_u32_raw(vec_rec, at, new_elem.rec);
+                    if wide {
+                        store.set_u32_raw(vec_rec, at + 4, new_elem.pos);
+                    }
+                }
+            }
+            true
+        });
+        *live_scratches = live;
+    }
+
     /// Release an iteration scratch at loop exit — the counterpart of
     /// [`build_rec_scratch`](Self::build_rec_scratch), enforcing that a scratch's
     /// lifetime is **the loop** whether dedicated or co-located.  Called from both
@@ -3470,6 +3539,7 @@ impl Stores {
             std::ptr::copy(base.add(sz), base, (n - 1) * sz);
             std::ptr::copy_nonoverlapping(tmp.as_ptr(), base.add((n - 1) * sz), sz);
         }
+        crate::walks::rotated_left_one(vec, k, &self.allocations);
         true
     }
 
@@ -3602,6 +3672,7 @@ impl Stores {
             std::ptr::copy(base.add(sz), base, (n - 1) * sz);
             std::ptr::copy_nonoverlapping(tmp.as_ptr(), base.add((n - 1) * sz), sz);
         }
+        crate::walks::rotated_left_one(vec, k, &self.allocations);
         true
     }
 

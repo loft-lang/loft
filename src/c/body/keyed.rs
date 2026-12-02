@@ -1106,6 +1106,7 @@ impl FnWriter<'_> {
     }
 
     /// The keyed operators that write a collection, or `None` for another.
+    #[expect(clippy::too_many_lines, reason = "one arm per keyed write operator")]
     fn keyed_write(&mut self, name: &str, args: &[Value], ind: usize) -> Result<Option<E>, String> {
         match (name, args) {
             // The record releases what it owns (`Stores::remove_claims`): a keyed collection
@@ -1190,6 +1191,31 @@ impl FnWriter<'_> {
                 self.walk_remove(*state, data, on, tp, ind).map(Some)
             }
             ("OpHashRemove", [data, rec, tp]) => self.keyed_remove(data, rec, tp, ind).map(Some),
+            ("OpCursorStageKeyedRemove", [coll, elem, tp]) => {
+                let raw = u16::try_from(Self::literal(tp, "type")?)
+                    .map_err(|_| "a type number out of range".to_string())?;
+                let (kind, etp, size) = self.keyed_of(raw)?;
+                let (keys, nk) = self.cx.keys_of(raw);
+                self.cx.name_types();
+                self.cx.describe_type(etp);
+                let (coll, elem) = self.two("OpCursorStageKeyedRemove", &[coll, elem], ind)?;
+                let ckind = match kind {
+                    Keyed::Hash => "LOFT_KEYED_HASH",
+                    Keyed::Sorted => "LOFT_KEYED_SORTED",
+                    Keyed::Index => "LOFT_KEYED_INDEX",
+                    Keyed::Ordered | Keyed::Array => "LOFT_KEYED_ORDERED",
+                    Keyed::Spatial => "LOFT_KEYED_SPATIAL",
+                    Keyed::Trie => "LOFT_KEYED_TRIE",
+                };
+                Ok(Some(E::new(
+                    format!(
+                        "loft_cursor_stage_keyed_rem(cx, loft_types, {etp}, {ckind}, {keys}, {nk}, {size}, {}, {})",
+                        as_ref(coll)?,
+                        as_ref(elem)?
+                    ),
+                    K::Void,
+                )))
+            }
             ("OpReserveHash", [h, count, tp]) => self.reserve_hash(h, count, tp, ind).map(Some),
             _ => Ok(None),
         }

@@ -1546,6 +1546,26 @@ impl Parser {
                     Level::Error,
                     "yield is only allowed inside generator functions (return type must be iterator<T>)"
                 );
+            } else if let Type::Iterator(_, _, keeps) = &r_type
+                && !self.first_pass
+                && self.data.def(self.context).source != crate::data::STD_SOURCE
+            {
+                if keeps.has(crate::data::CursorKeeps::INDEX) {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a user generator has no underlying positioned source for `#index` — \
+                         only a cursor made by `as` over a vector, slice, or text keeps `#index`"
+                    );
+                }
+                if keeps.has(crate::data::CursorKeeps::REMOVE) {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a user generator has no underlying mutable collection for `#remove` — \
+                         only a cursor made by `as` over a mutable collection keeps `#remove`"
+                    );
+                }
             }
             if self.lexer.has_keyword("from") {
                 // CO1.4: yield from sub_gen — desugar to:
@@ -2038,10 +2058,8 @@ use a separate collection or add after the loop"
         // one to a `sorted` or an `index` is seen by the walk (`@FR-I-Resume`); only a
         // REPLACING write is this notice's.
         if op != "="
-            && matches!(
-                f_type.peel_link(),
-                Type::Vector(..) | Type::Sorted(..) | Type::Index(..)
-            )
+            && (matches!(f_type.peel_link().base(), Type::Vector(..))
+                || crate::data::is_keyed(f_type.peel_link().base()))
         {
             return;
         }
@@ -2049,19 +2067,7 @@ use a separate collection or add after the loop"
             return;
         };
         let root = lhs_base_var(&place, &self.data);
-        if root == u16::MAX {
-            return;
-        }
-        // loft#1695 — pass 1 notes that the loop's source place is REPLACED (`=`) in its
-        // body, so pass 2 binds a COLLECTION source as a copy (`Parser::parse_for`); an
-        // append (`v += …`) replaces nothing and keeps its own refusal (`check_iter_safety`).
-        // The notice is pass 2's alone.
-        if self.first_pass {
-            if op != "=" {
-                return;
-            }
-            self.loop_sources_replaced
-                .insert((self.context, self.vars.name(root).to_string()));
+        if root == u16::MAX || self.first_pass {
             return;
         }
         let name = self.vars.written_name(root).to_string();
@@ -5507,6 +5513,7 @@ use a separate collection or add after the loop"
         }
         self.check_iter_safety(to, f_type, op);
         self.check_loop_source_write(to, op, f_type);
+        self.record_replace_write(to, op);
         // `@FR-H-RefHome`, `@FR-H-Removed` — a local vector a stored reference names into is
         // emptied IN PLACE when reassigned, as a field's `v = …` is: its records are removed,
         // so the reference reads null, where a fresh store would free them under it.
@@ -5955,10 +5962,14 @@ use a separate collection or add after the loop"
             *code = Value::Null;
         }
         // An ended LOOP variable views an element of the collection it walked, so building
-        // into it would write that element: it starts from nothing too.
-        let build_into = if ended_bind == Some(var_nr)
-            && (crate::data::is_scalar(self.vars.tp(var_nr).base())
-                || self.vars.was_loop_var(var_nr))
+        // into it would write that element: it starts from nothing too.  So does an
+        // `iterator<T>` (or `&iterator<T>`) target: a `[…]` or `S { … }` at the head of its
+        // RHS is an operand of `as iterator<…>` or a method call, never built into the cursor.
+        let cursor_target = matches!(place_tp.base(), Type::Iterator(..));
+        let build_into = if cursor_target
+            || (ended_bind == Some(var_nr)
+                && (crate::data::is_scalar(self.vars.tp(var_nr).base())
+                    || self.vars.was_loop_var(var_nr)))
         {
             if matches!(code.unspan(), Value::Var(v) if *v == var_nr) {
                 *code = Value::Null;

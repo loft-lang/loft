@@ -2064,18 +2064,6 @@ fn OpIterate(
   till_key: const u8
 ) -> integer;
 fn OpStep(state_var: const u16, data: reference, on: const u8, arg: const u16) -> reference[data];
-// `@FR-I-Position` — a walk over a vector that can meet a move of its elements registers in the
-// table of active walks (`src/walks.rs`) the vector's store keeps, keyed by its own record; every
-// move adjusts the places registered there, so the walk stays on the element it gave last.  `site`
-// names the walk within its function: one live walk per site per frame.
-fn OpWalkBegin(vec: vector, rev: const u8, site: const u16) -> integer;
-#rust"s.walk_begin(&@vec, @rev, @site)"
-fn OpWalkLink(vec: vector, at: reference, token: reference, rev: const u8, site: const u16);
-#rust"s.walk_link(&@vec, &@at, &@token, @rev, @site);"
-fn OpWalkStep(walk: integer) -> integer;
-#rust"s.walk_step(@walk)"
-fn OpWalkEnd(walk: integer);
-#rust"s.walk_end(@walk);"
 fn OpRemove(state_var: const u16, data: reference, on: const u8, tp: const u16);
 #cold
 // Release what the `tp` record at `data` owns — its vectors, texts and nested records —

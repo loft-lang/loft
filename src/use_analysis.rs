@@ -4050,6 +4050,27 @@ fn projection_walk_depth(
             return None;
         };
         let name = data.def(*d).name();
+        if name == "OpWalkVec" {
+            match args
+                .first()
+                .map(|a| discharged_variable(a).unwrap_or(a.unspan()))
+            {
+                Some(Value::Var(c)) if elems > 0 || field != ANY_FIELD => {
+                    return Some((
+                        *c,
+                        field,
+                        elems,
+                        root_index.map(|i| (run_since_elem, i)),
+                        nearest,
+                    ));
+                }
+                Some(Value::Var(_)) | None => return None,
+                Some(inner) => {
+                    cur = inner;
+                    continue;
+                }
+            }
+        }
         // Peel `OpRefFromChildRec` around an out-of-line `-> &Tree?` call (`returned_ref`), and
         // `OpSlotTag` around a non-null field projection; plain `OpRefFromChildRec(OpGetField(...))`
         // stays `None` here so `@FR-B-OutOfLine`'s dedicated child-record rules handle it.
@@ -4993,6 +5014,10 @@ pub(crate) fn read_only_uses(
                 | "OpGetStackText"
                 | "OpLengthVector"
                 | "t_6vector_len"
+                | "OpWalkBegin"
+                | "OpWalkStep"
+                | "OpWalkIsLast"
+                | "OpWalkReordered"
         )
     }
     struct Cx<'a> {
@@ -7092,6 +7117,10 @@ impl Census<'_> {
                 if matches!(rhs.unspan(), Value::Var(src)
                     if src != v
                         && !self.func.tp(*v).depend().contains(src)
+                        // @FR-O-Proxy asks copy — a loop step's view is copied only into a
+                        // destination with no deps (an owner).
+                        && (!self.func.is_loop_step_view(*src)
+                            || self.func.tp(*v).depend().is_empty())
                         && self.whole_tuple != Some(*src))
                     && crate::lease::copy_observed(self.data, self.func.tp(*v).base()) =>
             {
@@ -8692,7 +8721,7 @@ fn binds_a_returned_place(data: &Data, func: &Function, code: &Value, v: u16) ->
 /// (`w = u`, `(B-Copy)`), or a call that returns a projection of an argument the caller named
 /// ([`copies_a_reachable_place`], `(F-Ret)`).
 fn copies_a_place(data: &Data, func: &Function, rhs: &Value, v: u16) -> bool {
-    matches!(rhs.unspan(), Value::Var(x) if *x != v && !func.name(*x).starts_with('_'))
+    matches!(rhs.unspan(), Value::Var(x) if *x != v && !func.name(*x).starts_with('_') && !func.is_loop_step_view(*x))
         || copies_a_reachable_place(data, func, rhs)
 }
 
@@ -9280,8 +9309,15 @@ impl DoubleMove<'_> {
 pub(crate) fn projection_root(node: &Value, data: &Data) -> Option<u16> {
     match node.unspan() {
         Value::TupleGet(base, _) => Some(*base),
-        Value::Call(d, args) if data.def(*d).name().starts_with("OpGet") => {
-            place_root(args.first()?, data)
+        Value::Call(d, args) => {
+            let name = data.def(*d).name();
+            if name.starts_with("OpGet") || matches!(name, "OpVectorRef" | "OpVectorRefNullable") {
+                place_root(args.first()?, data)
+            } else if matches!(name, "OpStep" | "OpStepKey") {
+                place_root(args.get(1)?, data)
+            } else {
+                None
+            }
         }
         _ => None,
     }

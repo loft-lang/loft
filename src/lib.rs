@@ -389,7 +389,6 @@ pub mod value_record;
 mod variables;
 pub mod vec_copy;
 pub mod vector;
-pub mod walks;
 pub mod wrapper_inline;
 pub mod zero_count;
 
@@ -530,6 +529,7 @@ pub mod store_guard;
 pub mod timeout;
 pub mod triggers;
 pub mod verify_self;
+pub mod walks;
 
 pub mod doc_catalogue;
 pub mod doc_construct;

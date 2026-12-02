@@ -3072,6 +3072,7 @@ impl Stores {
                 } else {
                     crate::vector::grown_elems(1, elem_size)
                 };
+                crate::walks::cleared_mode(db, &self.allocations, true);
                 {
                     let store = &mut self.allocations[db.store_nr as usize];
                     store.init();

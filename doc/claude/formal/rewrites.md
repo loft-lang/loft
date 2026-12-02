@@ -310,7 +310,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-VecCopy)` | `R-VecCopy` ir |
 | `(R-Version)` | `R-Version` c · `/nest` c |
 | `(R-View)` | `R-View` c |
-| `(R-WalkPlain)` | counted; admitted on no bench program |
+| `(R-WalkPlain)` | `R-WalkPlain` parse |
 | `(R-WorkBuffer)` | `R-WorkBuffer` parse · `/onward` parse · `/result` parse |
 | `(R-WorkPark)` | `R-WorkPark` c |
 | `(R-WorkView)` | not counted — unbuilt: no code; the C's (R-TextBorrow) format clause covers the shape |
@@ -1301,35 +1301,6 @@ fact, shared), `FnWriter::guard_index`.  Census row `R-Base/guard`.  Guard
 falsified with the kill struck: a wrong sum on `--native-c`, and the verify build stops on "a
 guarded index").  Not yet: the else side, an early exit (`if e >= len(v) { return }`), a field
 vector, a hidden return buffer (a caller may hand a call its own destination).
-
-### A vector walk no move can reach does not register
-
-```
-  (R-WalkPlain)  a walk over a vector (iteration.md I-Position) registers in the table of
-                 active walks only where something it cannot see may move that vector's
-                 elements while it runs: a call through a function value, a `yield`, an
-                 operator not known to leave existing elements where they are, or a call
-                 of a function that could reach a vector (a parameter that is not a
-                 scalar, a text, a plain enum, or a tuple or nullable of those — loft has
-                 no mutable globals) whose own body may move one or cannot be read.  A
-                 walk whose body and filter hold none of these keeps its plain step and
-                 position, unregistered.  Known to leave the elements: a read, a
-                 computation, an append (the walk gives it in its turn), a field write or
-                 a record copied into its place (contents, not positions), a new record or
-                 store, a capacity reservation, a walk's own operators, and the walk's own
-                 `x#remove`, which steps that walk back itself.  What the walk gives is
-                 the same either way: registration only lets a move it cannot see correct
-                 its position.
-```
-
-**In words.**  The table of active walks costs a registered loop its fused end test and a
-stack link, so a walk registers only where a move it cannot see is possible.  The test is
-one walk over the body (`Parser::vector_move`, `src/parser/collections.rs`), reading each
-callee's body once; anything it does not know counts as a move, so a gap costs a
-registration, never a wrong answer.  Switch `LOFT_NO_WALK_PLAIN` registers every walk: the
-control, which must answer alike.  Refusals are counted with their reason
-(`make decline-census ARGS="--functions <prog>"`).  Guard
-`loft-suite/rules/rewrites/R-WalkPlain/a-walk-no-move-can-reach-keeps-its-plain-step.loft`.
 
 ### A record local declared in a loop keeps its store
 
@@ -3878,9 +3849,10 @@ nothing a value can read sees an unfiled entry, so evaluating them before the pr
 changes no value.  A held view of the old entry is not a witness either, because a view
 taken while its collection grows is copied out (the advice says so).  Hash iteration runs
 in key order through a sorted snapshot, so where the entry sits is not observable.  Where a
-snapshot of the collection is LIVE, a replace takes the displaced record out of it and an
-overwrite would not.  So `Stores::keyed_entry_long` takes the general path there at run
-time, and also where the collection has no table yet: it claims, writes the key and files
+snapshot of the collection is LIVE, `Stores::keyed_entry_long` takes the general path at run
+time so `(I-Snapshot)` updates `live_scratches` (`replace_in_scratches`) and any rehash updates
+every live snapshot, and also where the collection has no table yet: it claims, writes the key
+and files
 the record through `record_finish` first, which a hash may do because it places an entry
 by its key alone.  The heap-free condition is what makes an overwrite release nothing: a
 replaced text or vector would otherwise be stranded.  A miss pays one walk and the arena
@@ -8428,6 +8400,30 @@ copy, which it folds away.  Switch `LOFT_NO_REF_PARAM_COPY`; its guard is every 
 sweep runs, since every function with a reference parameter takes the copy (a copy that drops a
 field fails the corpus at once).  Site: `ref_params_copied` in `src/c/tidy.rs`, `LOFT_REF_IN`
 in `src/c/loft_rt.h`.
+
+### A vector or slice walk no element move can reach keeps its plain step
+
+```
+  (R-WalkPlain)  a walk over a vector or vector slice whose body and filter contain no `yield`,
+                 no unresolved `CallRef`, no element-moving operation (`insert`, `remove`,
+                 `clear`, `keep_range`, `prepend`, `rotate`, or a `Col-Group` sibling removal —
+                 except the walk's own inline `x#remove` on a whole-vector walk without `x#last`,
+                 which rewinds its own counter in place), and no outer-holder growth on an
+                 enclosing vector of holders, keeps its plain counter step without registering in
+                 the active-walk table (`OpWalkBegin` / `OpWalkStep` / `OpWalkEnd`).
+```
+
+**In words.**  `(I-Position)` requires a vector or slice walk to follow element shifts and halt
+on an opaque reorder, which costs a walk-table slot and per-step lookup only when the body can
+suspend (`yield`), call an opaque function value (`CallRef`), move elements of the walked vector
+(inline or through any direct/monomorphised/forward-declared callee, `@FR-F-Order`), or grow an
+enclosing vector of holders (`holders[0].items`).  When none of those is reachable after pass 2,
+the plain counter step answers identically with zero frame-slot or runtime overhead, leaving
+`(R-Header)`, `(R-ForwardWalk)` and `(R-Base)` untouched.  Switch `LOFT_NO_WALK_PLAIN=1`
+registers every vector and slice walk (`both-backend` switch A/B); guard
+`loft-suite/rules/rewrites/R-WalkPlain/a-walk-no-move-can-reach-keeps-its-plain-step.loft`.
+Sites: `Parser::register_moved_vector_walks` in `src/parser/walk_position.rs`,
+`Parser::after_pass2` in `src/parser/passes.rs`.
 
 ### Proposed clauses on existing rules
 

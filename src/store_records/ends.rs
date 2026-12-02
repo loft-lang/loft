@@ -40,7 +40,12 @@ impl Run<'_> {
             }
         }
         let pts = Self::pts(st, v);
-        let label = format!("{how}({})", self.var_name(v));
+        // A stash (`u16::MAX`, `Run::stashed_free`) has no local of its own: the cause alone.
+        let label = if v == u16::MAX {
+            how.to_string()
+        } else {
+            format!("{how}({})", self.var_name(v))
+        };
         for k in Self::stores_of(&pts) {
             if only.is_some_and(|o| !o.contains(&k)) {
                 continue;
@@ -715,29 +720,10 @@ impl Run<'_> {
             }
             // A slot that holds `k` on some paths only, the pair relation shows (`pairs.rs`):
             // `k` ends there and stays live where another name holds it.
-            // The paths where the record holds `k` (an alternative naming `w`, the owner slot's
-            // hand-over put it there) are the ones its cascade ends: those alternatives go, and
-            // where none is left the end is certain.  `LOFT_RECORDS_NO_CASCADE_ALTS=1` keeps them.
-            let alts_left: Option<Vec<BTreeSet<u16>>> = (!info.alts.is_empty()
-                && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_CASCADE_ALTS").is_some()))
-            .then(|| {
-                info.alts
-                    .iter()
-                    .filter(|a| !a.contains(&w))
-                    .cloned()
-                    .collect()
-            });
             if how == "its cascade"
-                && !alts_left.as_ref().is_some_and(Vec::is_empty)
                 && let Some((q, q_named)) = self.pair_slot_end(st, w, k)
             {
                 let mut next = info.clone();
-                if let Some(mut left) = alts_left {
-                    if left.len() == 1 {
-                        next.live.extend(left.pop().unwrap_or_default());
-                    }
-                    next.alts = left;
-                }
                 let was_stale =
                     info.has(ENDED) && info.stale.as_ref().is_none_or(|s| s.contains(&q));
                 next.stale = stale_on_end(st, k, &info);
@@ -953,8 +939,11 @@ impl Run<'_> {
         }
     }
 
-    /// Every store that may still be live at an exit is a leak.
-    pub(super) fn exit(&mut self, st: &State, how: &str) {
+    /// Every store that may still be live at an exit is a leak; the graphs judge the same exit
+    /// (`shapes_exit`).
+    pub(super) fn exit(&mut self, st: &mut State, how: &str) {
+        self.shapes_exit(st);
+        let st: &State = st;
         if self.traced {
             self.trace(&Value::Text(format!("exit: {how}")), st);
         }

@@ -1648,12 +1648,18 @@ impl Scopes<'_> {
         // Asked once, here: the arm below clears the never-free mark this reads, because a
         // materialised binding is no longer a view.
         let keyed_view = keyed_payload_view(function, v);
+        let is_loop_view =
+            matches!(unspanned_value, Value::Var(src) if function.is_loop_step_view(*src));
         if (matches!(
             function.tp(v).base(),
             Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Vector(_, _)
         ) || keyed_view)
             && let Some(cause) = self.views_to_materialise.get(&v).copied()
-            && let Some(container) = base_container_var(unspanned_value, data)
+            && let Some(container) = if is_loop_view {
+                Some(cause.container)
+            } else {
+                base_container_var(unspanned_value, data)
+            }
             // Every dep this binding carries names the container being disturbed — a VIEW
             // test, not an ownership one, and deliberately not the empty-deps proxy: what
             // makes the binding a view here is the walk's answer plus `base_container_var`,
@@ -1665,9 +1671,12 @@ impl Scopes<'_> {
             // A dep may also name what the container itself VIEWS: a capture read out of a
             // `match` subject's temp (`_match_subj_N = o.items`) borrows `o`, the subject's
             // source, which is the container one view out (`@FR-P-Cap-View`).
-            && function.tp(v).depend().iter().all(|d| {
-                *d == container || function.tp(container).depend().contains(d)
-            })
+            // `@FR-I-Item`: a loop variable bound from `{id}#cur` may hold a parser dep on the
+            // loop's temp (`_vector_N` or `_hash_scratch_N`) rather than on `cause.container`.
+            && (is_loop_view
+                || function.tp(v).depend().iter().all(|d| {
+                    *d == container || function.tp(container).depend().contains(d)
+                }))
         {
             let vname = function.name(v).to_string();
             let deps: Vec<u16> = function.tp(v).depend().clone();

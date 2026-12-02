@@ -8,7 +8,7 @@
 use super::{
     ABSENT, BTreeSet, ENDED, HANDED, LIVE, Origin, Pt, Pts, Run, SKey, State, Summary, Value,
     field_record_holds, info_of, join_opt_arms, member_key, rule_out_everywhere, rule_out_holder,
-    slot_corr_narrow, slot_dead_arm, slot_holders_off, slot_null,
+    slot_holders_off, slot_null,
 };
 
 impl Run<'_> {
@@ -149,11 +149,6 @@ impl Run<'_> {
                 (distinct, same)
             }
             Value::Call(op, a) if a.len() == 1 => {
-                if *op == self.ops.store_live
-                    && let Some(arms) = self.slot_live_test(&a[0], &st)
-                {
-                    return arms;
-                }
                 if (*op == self.ops.ref_present || *op == self.ops.ref_is_null)
                     && let Some((present, null)) = self.slot_present_test(&a[0], &st)
                 {
@@ -673,10 +668,6 @@ impl Run<'_> {
         Some(distinct)
     }
 
-    /// `OpStoreLive(OpGetDbRef(w, off))` (the frame end's let-go of a capture, `@FR-L-CapOwn`):
-    /// where it holds, the slot names none of its stores that is freed on every path or was
-    /// never made — the free it guards cannot reach one (`LOFT_RECORDS_NO_SLOT_LIVE_NARROW=1`).
-    /// The other arm keeps the slot whole.
     /// `OpConvBoolFromRef(OpGetDbRef(w, off))`: the (present, null) arms, decided by what the
     /// slot may hold on this path — a store for the first, null for the second.  `None` where a
     /// record `w` may name has no such slot followed.
@@ -715,151 +706,16 @@ impl Run<'_> {
         Some((may_store.then(|| st.clone()), may_null.then(|| st.clone())))
     }
 
-    pub(super) fn slot_live_test(
-        &self,
-        arg: &Value,
-        st: &State,
-    ) -> Option<(Option<State>, Option<State>)> {
-        let Value::Call(g, ga) = arg.unspan() else {
-            return None;
-        };
-        let (Some(Value::Var(w)), Some(off)) =
-            (ga.first().map(Value::unspan), Self::const_offset(ga.get(1)))
-        else {
-            return None;
-        };
-        if *g != self.ops.get_dbref
-            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_SLOT_LIVE_NARROW").is_some())
-        {
-            return None;
-        }
-        let held_pts = Self::held_by_record(st, *w, Some(off));
-        let held = Self::stores_of(&held_pts);
-        let dead: BTreeSet<SKey> = held
-            .iter()
-            .copied()
-            .filter(|k| info_of(st, *k).status & (LIVE | HANDED) == 0)
-            .collect();
-        // The dead arm of a slot that names ONE store: that store is not live there.  Where the
-        // records have it ended or absent on some path, the arm keeps those; where they have it
-        // live on every path, the arm cannot run.
-        let single = slot_dead_arm()
-            && held.len() == 1
-            && !held_pts
-                .iter()
-                .any(|p| matches!(p, Pt::Unknown | Pt::Param(_) | Pt::Slot(..)));
-        // …and a store correlated with the slot of the one record `w` names: live only where
-        // the slot names it, and where it does, it is the store found dead.
-        let recs = Self::stores_of(&Self::pts(st, *w));
-        let corr: Vec<SKey> = if slot_dead_arm() && recs.len() == 1 {
-            st.slots
-                .get(&recs[0])
-                .and_then(|m| m.get(&off))
-                .map(|v| {
-                    v.corr
-                        .iter()
-                        .copied()
-                        .filter(|c| Self::sole_slot(st, recs[0], off, *c))
-                        .collect()
-                })
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        if dead.is_empty() && !single && corr.is_empty() {
-            return None;
-        }
-        let mut live = st.clone();
-        if !dead.is_empty() {
-            let _ = Self::narrow_slot(
-                &mut live,
-                *w,
-                off,
-                |p| !matches!(p, Pt::Store(k) if dead.contains(k)),
-            );
-        }
-        let mut not_live: Vec<SKey> = corr;
-        if single {
-            not_live.push(held[0]);
-        }
-        let mut d = st.clone();
-        let mut feasible = true;
-        for k in not_live {
-            if let Some(i) = d.stores.get_mut(&k)
-                && i.has(LIVE)
-            {
-                if i.status & (ENDED | ABSENT | HANDED) == 0 {
-                    feasible = false;
-                    break;
-                }
-                i.status &= !LIVE;
-                i.live.clear();
-                i.alts.clear();
-            }
-        }
-        let dead_arm = feasible.then_some(d);
-        Some((Some(live), dead_arm))
-    }
-
-    /// Is slot `off` of record `rec` the only holder of `k` — no variable, fn field or other
-    /// slot names it?  A slot's correlation ("live only where the slot names it") is read only
-    /// then: a store an older record's slot also holds is live through that one too.
-    pub(super) fn sole_slot(st: &State, rec: SKey, off: i32, k: SKey) -> bool {
-        let p = Pt::Store(k);
-        !st.vars.values().any(|v| v.contains(&p))
-            && !st.field_captures.values().any(|v| v.contains(&p))
-            && st.slots.iter().all(|(r, m)| {
-                m.iter()
-                    .all(|(o, v)| (*r == rec && *o == off) || !v.pts.contains(&p))
-            })
-    }
-
     /// Keep, in the slot `off` of every record `w` names, only the stores `keep` admits — a
     /// path-sensitive refinement of what the slot holds on one arm of an identity test.  Its
-    /// `corr` follows: a store dropped from the slot is not live through it.
-    /// `false` where the narrowing leaves no path: a store live only where the slot names it,
-    /// and live on every path, is dropped from the only record that could hold it.
-    pub(super) fn narrow_slot(
-        st: &mut State,
-        w: u16,
-        off: i32,
-        keep: impl Fn(&Pt) -> bool,
-    ) -> bool {
-        let recs = Self::stores_of(&Self::pts(st, w));
-        let mut gone: Vec<SKey> = Vec::new();
-        if recs.len() == 1
-            && let Some(v) = st.slots.get(&recs[0]).and_then(|m| m.get(&off))
-        {
-            gone = v
-                .corr
-                .iter()
-                .copied()
-                .filter(|c| !keep(&Pt::Store(*c)) && Self::sole_slot(st, recs[0], off, *c))
-                .collect();
-        }
-        for k in &recs {
+    /// `corr` follows.
+    pub(super) fn narrow_slot(st: &mut State, w: u16, off: i32, keep: impl Fn(&Pt) -> bool) {
+        for k in &Self::stores_of(&Self::pts(st, w)) {
             if let Some(v) = st.slots.get_mut(k).and_then(|m| m.get_mut(&off)) {
                 v.pts.retain(|p| !matches!(p, Pt::Store(_)) || keep(p));
                 v.corr.retain(|c| keep(&Pt::Store(*c)));
             }
         }
-        // A correlated store is live only where the slot names it: dropped from the slot of the
-        // one record `w` names, it is not live on this path.
-        if slot_corr_narrow() && recs.len() == 1 {
-            for c in gone {
-                if let Some(i) = st.stores.get_mut(&c)
-                    && i.has(LIVE)
-                {
-                    if i.status & (ABSENT | ENDED | HANDED) == 0 {
-                        return false;
-                    }
-                    i.status &= !LIVE;
-                    i.live.clear();
-                    i.alts.clear();
-                }
-            }
-        }
-        true
     }
 
     /// On a path where `x` is known to name only `to`: a store it does not name there, and that

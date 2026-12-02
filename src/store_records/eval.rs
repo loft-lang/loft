@@ -13,6 +13,10 @@ impl Run<'_> {
     /// through (a `break`, `continue` or `return`).
     pub(super) fn eval(&mut self, v: &Value, st: State) -> Option<(State, Val)> {
         let mut out = self.eval_node(v, st);
+        // A span's node runs through `eval` again (`eval_node`), which applies what follows.
+        if matches!(v, Value::Span(..)) {
+            return out;
+        }
         if let (Value::Call(_, args) | Value::CallRef(_, args) | Value::Tuple(args), Some((s, _))) =
             (v, &mut out)
         {
@@ -143,20 +147,20 @@ impl Run<'_> {
                 };
                 let child_rec = matches!(val.unspan(), Value::Call(n, _)
                     if self.data.def(*n).name() == "OpChildRec");
-                // `(G-Hold)`: a local bound to a retained handle holds a hold of its own
-                // (`bind_retained`); every other bind is `assign`'s.
-                let (mut st, out) = match val.unspan() {
-                    Value::Call(d, args) if self.data.def(*d).name() == "OpCoroutineRetain" => {
-                        self.bind_retained(v, *x, *d, args, st)?
-                    }
-                    _ => self.assign(v, *x, val, st)?,
-                };
+                let (mut st, out) = self.assign(v, *x, val, st)?;
                 if child_rec {
                     st.nonnull.insert(*x);
                 }
                 st.placed.retain(|(r, _)| r != x);
                 if let Value::Call(op, a) = val.unspan()
-                    && *op == self.ops.place
+                    && (*op == self.ops.place
+                        || matches!(
+                            self.data.def(*op).name(),
+                            "n_hash_sorted"
+                                | "n_radix_sorted"
+                                | "n_spatial_range"
+                                | "n_trie_prefix"
+                        ))
                     && let Some(h) = Self::first_var(a, 0)
                     && h != *x
                     && !crate::env_once!(
@@ -208,6 +212,7 @@ impl Run<'_> {
                     }
                 }
                 self.shapes_bind(&mut st, v, *x, val, &mints_before, alone_before);
+                self.shapes_walk_bind(&mut st, *x, val);
                 Some((st, out))
             }
             Value::If(cond, then_v, else_v) => {
@@ -263,7 +268,7 @@ impl Run<'_> {
                 self.returned_after_drop(&s, &value, x);
                 self.leaving(&s, &value, x);
                 Self::hand_on_var(&mut s, x, &value);
-                self.exit(&s, "a return");
+                self.exit(&mut s, "a return");
                 None
             }
             Value::Break(n) => {
@@ -606,29 +611,6 @@ impl Run<'_> {
         }
     }
 
-    /// `(G-Hold)`: a local bound to a retained handle (`x = OpCoroutineRetain(g)`) holds the
-    /// frame on a hold of its own, which its free gives back — not the store `g` names (a
-    /// `match` over an iterator parameter, `scopes::handles`).  A retain handed straight to a
-    /// call is the callee's hold, read as its argument.
-    fn bind_retained(
-        &mut self,
-        node: &Value,
-        x: u16,
-        d: u32,
-        args: &[Value],
-        st: State,
-    ) -> Option<(State, Val)> {
-        let (mut s, _) = self.args(args, st)?;
-        let site = self.site(node, Origin::Call(d));
-        let k = Self::fresh(&mut s, site);
-        let value = Val {
-            pts: [Pt::Store(k)].into(),
-            corr: [k].into(),
-        };
-        self.bind(&mut s, x, &value);
-        Some((s, Val::null()))
-    }
-
     /// `x = val`, as the code generator lowers it: the arm `bind_lowering` decides, with its
     /// store meaning — a bind, a copy into a store of `x`'s own, a copy-or-adopt, a move —
     /// and, for a reassignment, the free of the store `x` displaces.
@@ -861,6 +843,15 @@ impl Run<'_> {
             return Val::unknown();
         }
         let def = self.data.def(d);
+        if matches!(
+            def.name(),
+            "n_hash_sorted" | "n_radix_sorted" | "n_spatial_range" | "n_trie_prefix"
+        ) {
+            return vals.first().map_or_else(Val::unknown, |v| Val {
+                pts: v.pts.clone(),
+                corr: BTreeSet::new(),
+            });
+        }
         let deps = def.returned().depend();
         let viewed: Vec<usize> = deps
             .iter()
@@ -960,6 +951,7 @@ impl Run<'_> {
                 crate::data::Type::Vector(..)
                     | crate::data::Type::Reference(..)
                     | crate::data::Type::Enum(_, true, _)
+                    | crate::data::Type::Iterator(..)
             )
             || crate::data::is_keyed(inner.base()))
         {
@@ -1030,6 +1022,7 @@ impl Run<'_> {
             crate::data::Type::Vector(..)
                 | crate::data::Type::Reference(..)
                 | crate::data::Type::Enum(_, true, _)
+                | crate::data::Type::Iterator(..)
         ) || crate::data::is_keyed(inner.base());
         let releases = ((store_kind && owned) || inner.heap_def_nr().is_some())
             && function.link_write_releases(x)
@@ -1141,7 +1134,8 @@ impl Run<'_> {
             // frees the store under its owner.  The generator copies such a place
             // (`Parser::amp_rhs_is_place`); a value still naming a parameter here is the defect.
             if matches!(function.tp(x).base(), crate::data::Type::RefVar(inner)
-                    if inner.heap_def_nr().is_some())
+                    if inner.heap_def_nr().is_some()
+                        || matches!(inner.base(), crate::data::Type::Iterator(..)))
                 && let Some(Pt::Param(p)) = value
                     .pts
                     .iter()
@@ -1384,15 +1378,7 @@ impl Run<'_> {
             && let Some(Pt::Param(p)) = old.iter().next()
             && !bound.pts.contains(&Pt::Param(*p))
             && !bound.pts.iter().any(|q| matches!(q, Pt::Unknown))
-            && self.params.iter().position(|q| *q == *p).is_some_and(|i| {
-                self.data
-                    .def(self.d_nr)
-                    .attributes()
-                    .get(i)
-                    .is_some_and(|a| {
-                        !a.hidden && !matches!(a.typedef, crate::data::Type::RefVar(_))
-                    })
-            })
+            && self.visible_param(*p)
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_STASHED_PARAM_END").is_some())
         {
             let name = self.var_name(x);

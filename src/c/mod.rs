@@ -5905,7 +5905,7 @@ fn framed(
         && !cx.switches.guard_free_disabled
         && cx.guard_free.borrow_mut().is_guard_free(cx.data, d);
     crate::rewrite_census::fired("R-GuardFree", usize::from(guard_free));
-    let (push, release) = if hands_up || guard_free {
+    let (mut push, mut release) = if hands_up || guard_free {
         (push, String::new())
     } else {
         (
@@ -5913,6 +5913,12 @@ fn framed(
             "    if (cx->nfnrefs != fm) loft_fnref_release(cx, fm);\n".to_string(),
         )
     };
+    if body.contains("loft_walk_begin(") {
+        push.push_str("    uint32_t wm = ++cx->walk_depth;\n");
+        release.push_str(
+            "    if (cx->nlive_walks) loft_walk_end_frame(cx, wm);\n    cx->walk_depth--;\n",
+        );
+    }
     if ret == CType::Void {
         format!(
             "{push}{dv_enter}    {call};\n{dv_leave}{release}    LOFT_HOLD_BACK(hm);\n    loft_frame_pop(cx);\n"

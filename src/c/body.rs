@@ -6663,6 +6663,7 @@ impl FnWriter<'_> {
             Type::Reference(..)
                 | Type::Vector(..)
                 | Type::Enum(_, true, _)
+                | Type::Iterator(..)
                 | Type::Hash(..)
                 | Type::Sorted(..)
                 | Type::Index(..)
@@ -6681,12 +6682,17 @@ impl FnWriter<'_> {
         // Not through a link to a plain parameter, whose store is the caller's
         // (`@FR-F-ParamRebind`, `link_write_releases`).
         let releases = self.vars.link_write_releases(var);
+        let iter_displaces = matches!(inner.base(), Type::Iterator(..)) && releases;
         let displaces = (owned
             || matches!(inner.base(), Type::Reference(..) | Type::Enum(_, true, _)))
             && releases;
-        let e = self.expr(x, ind)?;
         let r = self.temp(CType::Ref);
-        self.line(ind, &format!("{r} = {};", as_ref(e)?));
+        if matches!(x.unspan(), Value::Null) {
+            self.null_into(&r, CType::Ref, ind);
+        } else {
+            let e = self.expr(x, ind)?;
+            self.line(ind, &format!("{r} = {};", as_ref(e)?));
+        }
         // @PLN219 `@FR-F-ParamRef` — a slot cell: the field write when it names a field (an
         // owned value given up there), the write-back otherwise.  A field-naming cell is the
         // same before and after, so the displaced-store release below finds nothing to free.
@@ -6726,7 +6732,12 @@ impl FnWriter<'_> {
             return Ok(());
         }
         let name = self.var(var);
-        if displaces {
+        if iter_displaces {
+            let old = self.temp(CType::Ref);
+            self.line(ind, &format!("{old} = {name};"));
+            self.line(ind, &format!("{name} = {r};"));
+            self.line(ind, &format!("loft_free_ref(cx, {old});"));
+        } else if displaces {
             let old = self.temp(CType::Ref);
             self.line(ind, &format!("{old} = {name};"));
             self.line(ind, &format!("{name} = {r};"));
@@ -8258,7 +8269,9 @@ impl FnWriter<'_> {
             | Type::Hash(..)
             | Type::Index(..)
             | Type::Radix(..)
-            | Type::Trie(..) => "OpNullRefSentinel",
+            | Type::Trie(..)
+            | Type::Enum(_, true, _)
+            | Type::Iterator(..) => "OpNullRefSentinel",
             _ => return None,
         };
         let nr = self.cx.data.def_nr(op);
@@ -12248,6 +12261,7 @@ impl FnWriter<'_> {
         ))
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per slot operator")]
     fn slot_operator(&mut self, name: &str, args: &[Value], ind: usize) -> Result<E, String> {
         match (name, args) {
             ("OpGetBoolean", [r, fld]) => {
@@ -12323,6 +12337,25 @@ impl FnWriter<'_> {
                         as_int(till)?
                     ),
                     K::View,
+                ))
+            }
+            ("OpTextSliceStart" | "OpTextSliceEnd", [_, _, _]) => {
+                let es = self.args(args, ind)?;
+                let [t, from, till] =
+                    <[E; 3]>::try_from(es).map_err(|_| format!("{name} without three operands"))?;
+                let fn_name = if name == "OpTextSliceStart" {
+                    "loft_text_slice_start"
+                } else {
+                    "loft_text_slice_end"
+                };
+                Ok(E::new(
+                    format!(
+                        "{fn_name}(cx, {}, (loft_int) ({}), (loft_int) ({}))",
+                        as_view(t)?,
+                        as_int(from)?,
+                        as_int(till)?
+                    ),
+                    K::Int,
                 ))
             }
             ("OpConvCharacterFromNull", []) => Ok(E::new("((uint32_t) 0)", K::Char)),
@@ -12579,6 +12612,8 @@ const OP_INT: &[&str] = &[
     "OpLengthVector",
     "OpLengthText",
     "OpSizeText",
+    "OpTextSliceStart",
+    "OpTextSliceEnd",
     "OpMinSingleInt",
     "OpBitNotSingleInt",
     "OpSizeStruct",
@@ -12614,6 +12649,9 @@ const OP_INT: &[&str] = &[
     "OpRemIntNullable",
     "OpCastIntFromText",
     "OpCastLongFromText",
+    "OpWalkBegin",
+    "OpWalkStep",
+    "OpWalkItemAt",
 ];
 const OP_BOOL: &[&str] = &[
     "OpEqInt",
@@ -12646,6 +12684,7 @@ const OP_BOOL: &[&str] = &[
     "OpNeContent",
     "OpEqRef",
     "OpNeRef",
+    "OpWalkIsLast",
 ];
 const OP_REF: &[&str] = &[
     "OpPlaceRecord",
@@ -12666,6 +12705,7 @@ const OP_REF: &[&str] = &[
     "OpChildRec",
     "OpCopyClosure",
     "OpCoroutineRetain",
+    "OpWalkVec",
 ];
 const OP_ENUM: &[&str] = &[
     "OpGetEnum",
