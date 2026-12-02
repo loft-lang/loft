@@ -1941,7 +1941,6 @@ pub fn run_image_sidecars(data: &Data, program: &Stores) -> Vec<RunSidecarShape>
                 data.def(*c).name.as_str(),
                 "n_store_persist_copy"
                     | "n_store_load"
-                    | "n_store_load_untrusted"
                     | "n_store_verify"
                     | "n_store_load_key"
                     | "n_store_load_key_text"

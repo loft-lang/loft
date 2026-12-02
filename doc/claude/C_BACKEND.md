@@ -577,8 +577,9 @@ build's order (a paged load still refuses it, as the interpreter's does), and tr
 under placement token 1, whose records `loft_trie_refile` files again (a paged load reads them
 as written).  A store holding references has them re-pointed at its slot from the slot its
 sidecar recorded (`rebase_stored_refs`), read off the image's bytes before it is adopted, so a
-refusal leaves the store as it was; `store_load_untrusted` validates the block structure first
-(`Store::validate_structure`); compaction on load is not done (it declines for an image
+refusal leaves the store as it was; the load validates the block structure first
+(`Store::validate_structure`) and walks the image's numbers before it adopts it (`@FR-S-Sound`,
+@C178); compaction on load is not done (it declines for an image
 `store_persist_copy` wrote, which is already dense).  `tests/c_emit.rs` crosses a file written
 by each backend with every reader — the interpreter, the C, `--native` — on a store of every
 collection kind, and checks the C's image and sidecar against the interpreter's byte for byte.

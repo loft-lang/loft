@@ -1840,13 +1840,12 @@ int64_t loft_crt_image_write(int64_t s, int64_t r, int64_t p, const char *path, 
                             loft_crt_str(cx, path, plen), &loft_crt_sidecars[sc]) ? 1 : 0;
 }
 
-/* `store_load(r, path)` / `store_load_untrusted` (`loft_image_load`) with sidecar `sc`. */
-int64_t loft_crt_image_load(int64_t s, int64_t r, int64_t p, const char *path, int64_t plen, int64_t sc,
-                            int64_t untrusted) {
+/* `store_load(r, path)` (`loft_image_load`) with sidecar `sc`: the image walked before it is
+ * adopted (`@FR-S-Sound`, @C178). */
+int64_t loft_crt_image_load(int64_t s, int64_t r, int64_t p, const char *path, int64_t plen, int64_t sc) {
     loft_cx *cx = &loft_main_cx;
     if (sc < 0 || sc >= loft_crt_nsidecars) return 0;
-    return loft_image_load(cx, loft_crt_ref(cx, s, r, p), loft_crt_str(cx, path, plen), &loft_crt_sidecars[sc], (int) untrusted)
-               ? 1 : 0;
+    return loft_image_load(cx, loft_crt_ref(cx, s, r, p), loft_crt_str(cx, path, plen), &loft_crt_sidecars[sc]) ? 1 : 0;
 }
 
 /* `store_load_key(r, path, key)` / `_text` (`loft_pg_load_keys`, the C backend's `paged_load`):

@@ -231,11 +231,14 @@ it may place blocks differently, but it must write each kind of block the same w
               records, a hash's table and entries, an array's and an ordered's elements, an
               index's nodes and records, a spatial's and a trie's nodes and records, and a
               stored reference.  It runs at EVERY LOAD (@C178): store_load,
-              store_load_untrusted, store_load_url and store_load_url_trusted run it on
-              the image before anything else reads it, and the lazy and paged loaders
-              (store_bind_lazy, store_load_key and the other key, prefix, box and range
-              loaders) on each record they bring in, before it is read; each refuses
-              (S-Gate's answer) when it fails.  store_verify answers it for a value.  So
+              store_load_url and store_load_url_trusted run it on
+              the image before anything else reads it, refusing (S-Gate's answer) when it
+              fails.  The lazy and paged loaders (store_bind_lazy, store_load_key and the
+              other key, prefix, box and range loaders) copy each entry into the program's
+              own store: a text or vector they bring in whose length claims more than its
+              record holds is not copied, and the copy is a record claimed for its length
+              (`copy_flat_subrecord`), so the length fact below holds for what they bring
+              in too.  store_verify answers it for a value.  So
               no store a program holds has a number that does not hold — in particular no
               vector, sorted vector, array or text claims more than its block holds — and
               code reading one never tests for it (R-Header).  THE RISK: that sentence is
@@ -244,9 +247,9 @@ it may place blocks differently, but it must write each kind of block the same w
               length that lies reach code that trusts it, which reads and writes outside
               the store's memory: a crash or a silent overwrite, not a wrong value.  Every
               such entry point runs the walk before anything reads what it bound, and its
-              guard loads a changed image and expects the refusal.  Not built yet: today
-              store_load and the trusted, lazy and paged loaders skip the walk, and
-              (R-Header)'s accesses still test the room.
+              guard loads a changed image and expects the refusal
+              (`tests/store_image_sound.rs`).  Not built yet: (R-Header)'s accesses still
+              test the room.
   (S-Guard)   beside an image at <path> may lie its GUARD <path>.guard, UTF-8 lines:
                 LOFT-GUARD v1
                 image=<SHA-256 of the image's bytes, 64 hex digits>
@@ -257,9 +260,10 @@ it may place blocks differently, but it must write each kind of block the same w
               that is there before it reads the image or the sidecar for what they hold.
               The guard does not HOLD when it cannot be read, is not one, names no image, or
               names another image or sidecar than the ones there:
-                - store_load_untrusted refuses (S-Gate's answer);
-                - store_load says so on stderr and reads the file as it is.
-              NO guard — the file is read as it is, by both.  A reader takes the lines it
+              store_load says so on stderr and reads the file all the same — its walk
+              (S-Sound) still holds the image to its numbers, so a guard that does not
+              hold says the file changed, not that it is unsafe; a file's authenticity is
+              store_load_url's pin.  NO guard — the file is read as it is.  A reader takes the lines it
               knows and passes over the others.  The paged, lazy and URL loaders do not read
               a guard.
 ```
@@ -488,12 +492,11 @@ computes differently from the resident store becomes a lookup that silently answ
 - **`S-Pair`** — `tests/scripts/2173-an-image-and-its-sidecar-are-written-together.loft`.
 - **`S-Sound`** — `tests/store_image_sound.rs`: one number changed per copy of an image (a
   vector's length and record, a text's length, record and bytes, the same inside a vector's
-  element), each refused by `store_load_untrusted` and answered false by `store_verify` after a
-  plain load, on the interpreter and on the C build, beside the image and a plain copy.
+  element), each refused by `store_load` (and the empty value it leaves verifies), on the
+  interpreter and on the C build, beside the image and a plain copy.
 - **`S-Guard`** — `tests/store_image_guard.rs`: each backend writes (no guard), each reads
-  with both loaders — a value changed under a guard, and a guard naming another image or
-  sidecar, are read with a warning by `store_load` and refused by `store_load_untrusted`; the
-  changed image without its guard loads, as do a store with no guard and one whose guard
+  with `store_load` — a value changed under a guard, and a guard naming another image or
+  sidecar, are read with a warning; the changed image without its guard loads, as do a store with no guard and one whose guard
   carries a later writer's line; a save over a guarded store removes the guard.
 - **`S-Gate`, an image with no sidecar** —
   `loft-suite/rules/layout/L-Sound/2174-an-image-without-its-sidecar-is-refused.loft` (whole, untrusted and paged

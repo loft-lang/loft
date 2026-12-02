@@ -1036,9 +1036,9 @@ static const char *loft_image_refusal(loft_cx *cx, const uint8_t *bytes, size_t 
     return 0;
 }
 
-/* `store_load` (`load_path`), and with `untrusted` `store_load_untrusted`
- * (`load_path_untrusted`): an image whose block structure does not hold is rejected before it is
- * adopted, and the slot keeps the store it had. */
+/* `store_load` (`load_path`): an image whose block structure or numbers do not hold is rejected
+ * before it is adopted (`@FR-S-Sound`, every load walks: @C178), and the slot keeps the store it
+ * had. */
 /* `schema_sidecar::nul_is_null`: a sidecar before version 3, whose image may hold a null text
  * as a record of one NUL byte. */
 static int loft_sidecar_legacy_nul(loft_cx *cx, const char *text) {
@@ -1211,7 +1211,7 @@ static uint8_t loft_store_verify(loft_cx *cx, const loft_tdesc *T, uint32_t nt, 
  * in use, whose own references carry its store's number; otherwise an image that is not
  * adopted yet, whose references still carry the slot it was written from — that slot, or -1
  * for an image that records none. */
-static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, int untrusted, const loft_sidecar *sc,
+static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, const loft_sidecar *sc,
                             long recorded, const char *what, const char *who);
 
 /* An image the gate admitted in the old key order (`gate == 2`), adopted at `r`: every collection
@@ -1223,8 +1223,8 @@ static void loft_rekey_image(loft_cx *cx, const loft_sidecar *sc, loft_ref r) {
 }
 
 
-static int loft_image_load(loft_cx *cx, loft_ref r, loft_str path, const loft_sidecar *sc, int untrusted) {
-    const char *who = untrusted ? "store_load_untrusted" : "store_load";
+static int loft_image_load(loft_cx *cx, loft_ref r, loft_str path, const loft_sidecar *sc) {
+    const char *who = "store_load";
     if (r.store_nr == 0xFFFF || r.store_nr >= cx->nstores || loft_path_refused(cx, path)) return 0;
     char *p = loft_cpath(cx, path, 0);
     cx->gate_trie_v1 = 0;
@@ -1258,21 +1258,15 @@ static int loft_image_load(loft_cx *cx, loft_ref r, loft_str path, const loft_si
         char *q = loft_cpath(cx, path, 0);
         char why[200];
         if (!loft_guard_holds(cx, q, bytes, n, why, sizeof why)) {
-            /* The loader for a file from elsewhere refuses; the other reads it with a
-             * warning: a guard a write did not know of would otherwise cost a good save. */
-            if (untrusted) {
-                fprintf(stderr, "%s: refusing %s \xe2\x80\x94 %s; remove %s.guard to load the file as it is.\n", who, q, why, q);
-                free(q);
-                free(bytes);
-                return 0;
-            }
+            /* Read with a warning: a guard a write did not know of would otherwise cost a good
+             * save, and the walk below still holds the image to its numbers. */
             fprintf(stderr, "%s: %s \xe2\x80\x94 %s; it is loaded as it is.  Remove %s.guard if the change was meant.\n", who, q, why, q);
         }
         free(q);
     }
     /* `store_load` asks for at least the header before it reads (`image_at_least`): a shorter
-     * file is no image and says nothing; the untrusted loader reads it and says why. */
-    if (!untrusted && n < 16) {
+     * file is no image and says nothing. */
+    if (n < 16) {
         free(bytes);
         return 0;
     }
@@ -1312,7 +1306,7 @@ static int loft_image_load(loft_cx *cx, loft_ref r, loft_str path, const loft_si
         free(q);
     }
     char *what = loft_cstr_own(cx, path);
-    int ok = loft_image_adopt(cx, r, bytes, n, untrusted, sc, recorded, what, untrusted ? "store_load_untrusted" : "store_load");
+    int ok = loft_image_adopt(cx, r, bytes, n, sc, recorded, what, "store_load");
     free(what);
     if (ok) cx->stores[r.store_nr].legacy_nul = (uint8_t) legacy_nul;
     if (ok && trie_v1) loft_trie_refile(cx, sc->types, sc->tp, r.store_nr);
@@ -1324,7 +1318,7 @@ static int loft_image_load(loft_cx *cx, loft_ref r, loft_str path, const loft_si
  * store `r` names — a store keeps its type and its liveness, its allocator state re-derived from
  * the image's own blocks; with `validate` an image whose block structure does not hold is
  * rejected first and the slot keeps the store it had. */
-static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, int untrusted, const loft_sidecar *sc,
+static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, const loft_sidecar *sc,
                             long recorded, const char *what, const char *who) {
     char reason[160];
     const char *bad = loft_image_refusal(cx, bytes, n, reason, sizeof reason);
@@ -1334,10 +1328,11 @@ static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, i
         return 0;
     }
     uint32_t words = (uint32_t) (n / 8), unrecorded = 1;
-    /* `@FR-S-Sound` — a loader for a file from elsewhere asks the walk before anything follows
-     * a number the image holds, the rebase below included.  The image stands in the slot for
-     * the walk and is taken out again: nothing is adopted yet. */
-    if (untrusted && loft_T && LOFT_KNOWN(cx->stores[r.store_nr]) != 0xFFFF) {
+    /* `@FR-S-Sound` at every load (@C178) — the loader asks the walk before anything follows a
+     * number the image holds, the rebase below included, so no store a program holds has a
+     * length that lies and the accesses reading it need not test one.  The image stands in the
+     * slot for the walk and is taken out again: nothing is adopted yet. */
+    if (loft_T && LOFT_KNOWN(cx->stores[r.store_nr]) != 0xFFFF) {
         loft_store_t *t = &cx->stores[r.store_nr];
         uint8_t *held_buf = t->buf;
         uint32_t held_size = t->size;

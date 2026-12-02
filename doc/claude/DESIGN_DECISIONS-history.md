@@ -5371,3 +5371,14 @@ writing parameter are refused when the program is built, and a constant passed t
 parameter is a copy — so `#lock` is the only lock a write meets at run time, and only writes its
 store can reach keep the test.
 
+**Built (2026-12-02).** `store_load_untrusted` is removed: `store_load` is the one local loader and
+walks every image (the guard stays lenient: reported, and the file read).  Measured on the build,
+`store_load` before (no walk) against after, `--ship`, pinned, 20 loads, three runs each: a 12 MB
+image (a million integers, 100,000 records with texts) 2,295 → 4,101 µs a load (+79 %), an 8 KB
+image 3.42 → 3.54 µs (+4 %).  The earlier 9 % compared the two loaders over 5 unpinned loads and
+was wrong.  The profile puts the time in the walk's TRAVERSAL — the per-record function's entry,
+its dispatch on the field's type, the block-start bitmap — not in the checks a lighter walk would
+skip, so a length-only walk would cost about the same.  The owner accepted the cost for now: the
+check goes in, and the walk is made cheaper afterwards (per-type pointer-field lists so scalar
+fields and scalar vectors are never visited; iteration over a vector's elements).
+

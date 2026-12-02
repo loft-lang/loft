@@ -1957,7 +1957,7 @@ static uint8_t loft_swap_world(loft_cx *cx, loft_ref w, const loft_sidecar *sc, 
     if (sl > 6 && strcmp(snap + sl - 6, ".store") == 0) {
         /* A world handed over as a store image loads through the converter; a change it refuses
          * ends THIS build before it serves, which the old build reads as a failed swap. */
-        if (loft_sw.sc && loft_image_load(cx, w, loft_lit(cx, snap, sl), loft_sw.sc, 0)) {
+        if (loft_sw.sc && loft_image_load(cx, w, loft_lit(cx, snap, sl), loft_sw.sc)) {
             fprintf(stderr, "loft-swap: world restored from %s\n", snap);
             return 1;
         }

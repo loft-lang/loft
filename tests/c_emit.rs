@@ -9818,11 +9818,16 @@ fn a_local_bound_to_a_work_buffer_parks_it_at_its_release() {
     let body = &text[at..end];
     let bound = |l: &&str| l.contains("_out);") && !l.contains("__work");
     assert!(
-        body.lines().filter(bound).any(|l| l.contains("loft_wpark_put(cx, &loft_wp_n_count_of_")),
+        body.lines()
+            .filter(bound)
+            .any(|l| l.contains("loft_wpark_put(cx, &loft_wp_n_count_of_")),
         "the bound local parks the work text's buffer:\n{body}"
     );
     assert!(
-        !body.lines().filter(bound).any(|l| l.contains("loft_text_free(")),
+        !body
+            .lines()
+            .filter(bound)
+            .any(|l| l.contains("loft_text_free(")),
         "the bound local is never freed:\n{body}"
     );
     let exe = dir.join("bind");

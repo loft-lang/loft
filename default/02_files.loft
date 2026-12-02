@@ -455,8 +455,13 @@ pub fn store_persist_copy(r: const reference, path: text) -> boolean fs#update;
 /// itself is left as it is.  Returns `false` on a missing / truncated /
 /// wrong-format file, and on a change the conversion cannot carry, such as
 /// one that looks like a rename (no panic; the reason is printed on stderr).
-/// It believes the record numbers and lengths the file holds: for a file from
-/// somewhere else use `store_load_untrusted`, or ask `store_verify` afterwards.
+/// Before it adopts the file it walks the record numbers and lengths inside it
+/// (the walk `store_verify` runs), so a crafted, corrupt or changed file cannot
+/// send a read outside its own data: it is refused (`false`, the reason on
+/// stderr).  A guard beside the file that does not match it is reported on
+/// stderr and the file is read all the same — the walk still holds.  To know
+/// a file is the one its publisher wrote, load it by `store_load_url` with its
+/// SHA-256 pin.
 /// This is the whole-file load that the browser's working-set path builds on.
 ///   h: hash<Rec[id]> = []
 ///   store_load(h, "world.store")   // h now holds the file's records
@@ -567,19 +572,6 @@ pub fn store_load_url(r: reference, url: text, sha256: text, schema_sha256: text
 ///   store_load_url_trusted(world, "https://cdn.internal/world.store")
 pub fn store_load_url_trusted(r: reference, url: text) -> boolean fs#read;
 #rust"stores.load_url((@r).store_nr, @url)"
-#impure(io)
-
-/// Load a store IMAGE from a local file that may be UNTRUSTED into `r` — the
-/// validated counterpart of store_load. Before it adopts the file it checks its
-/// block structure and walks the record numbers and lengths inside it (the walk
-/// `store_verify` runs), so a crafted or corrupt file cannot send a read outside
-/// its own data; it is rejected (false), as is a file that does not match a
-/// guard beside it. store_load skips the walk and is faster for a file you
-/// produced yourself; use this for a file whose provenance you don't control.
-///   h: hash<Rec[id]> = []
-///   if !store_load_untrusted(h, "downloaded.store") { /* rejected — malformed */ }
-pub fn store_load_untrusted(r: reference, path: text) -> boolean fs#read;
-#rust"stores.load_path_untrusted((@r).store_nr, std::path::Path::new(@path))"
 #impure(io)
 
 /// Structural integrity check of a store-rooted collection's heap graph: verify

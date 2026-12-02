@@ -1560,13 +1560,12 @@ fn store_load_url_verifies_sha_before_adopting_both_backends() {
     }
 }
 
-/// @PLN97 arc G Phase 2 — `store_load_untrusted` reads a local store IMAGE that
-/// may be untrusted and adopts it ONLY after `validate_structure` passes: a
-/// well-formed image loads every key + is sound; a garbage file is rejected
-/// (`false`) cleanly — never a hang or a misread. Both backends.
+/// `@FR-S-Sound` (@C178) — `store_load` walks a local store IMAGE and adopts it ONLY after
+/// the walk passes: a well-formed image loads every key and is sound; a garbage file is
+/// rejected (`false`) cleanly — never a hang or a misread.  Both backends.
 #[test]
-fn store_load_untrusted_validates_before_adopting_both_backends() {
-    let dir = scratch("store_load_untrusted");
+fn store_load_walks_before_adopting_both_backends() {
+    let dir = scratch("store_load_walked");
     let path = dir.join("u.store");
 
     let (out_w, code_w) = run_mode(&load_script(), &path, "write");
@@ -1574,18 +1573,18 @@ fn store_load_untrusted_validates_before_adopting_both_backends() {
     assert!(out_w.contains("write keys=7,13,42"), "write: {out_w:?}");
 
     for backend in ["--interpret", "--native"] {
-        let (out, code) = run_mode_backend(backend, &load_script(), &path, "loaduntrusted");
-        assert_eq!(code, 0, "{backend} loaduntrusted exit: {out:?}");
+        let (out, code) = run_mode_backend(backend, &load_script(), &path, "loadwalked");
+        assert_eq!(code, 0, "{backend} loadwalked exit: {out:?}");
         assert!(
-            out.contains("untrusted keys=7,13,42"),
+            out.contains("walked keys=7,13,42"),
             "{backend}: a valid image must load all keys: {out:?}"
         );
         assert!(
-            out.contains("untrusted lookup h[13]=1300"),
+            out.contains("walked lookup h[13]=1300"),
             "{backend}: key lookup must be correct: {out:?}"
         );
         assert!(
-            out.contains("untrusted verify=true"),
+            out.contains("walked verify=true"),
             "{backend}: the adopted store must be structurally sound: {out:?}"
         );
     }
@@ -1597,11 +1596,11 @@ fn store_load_untrusted_validates_before_adopting_both_backends() {
         b"not a loft store image, just junk bytes right here!!",
     )
     .unwrap();
-    let (out, code) = run_mode(&load_script(), &garbage, "loaduntrusted");
+    let (out, code) = run_mode(&load_script(), &garbage, "loadwalked");
     assert_eq!(code, 0, "garbage reject should be graceful: {out:?}");
     assert!(
-        out.contains("FAIL untrusted-load-returned-false"),
-        "a garbage file must reject cleanly (store_load_untrusted=false): {out:?}"
+        out.contains("FAIL walked-load-returned-false"),
+        "a garbage file must reject cleanly (store_load=false): {out:?}"
     );
 }
 
