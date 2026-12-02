@@ -1217,8 +1217,10 @@ pub(crate) fn collect_fnref_targets(code: &Value) -> HashMap<u16, Vec<(u32, u16)
             let mut found = false;
             rhs.walk(&mut |r| match r {
                 Value::FnRef(d_nr, clos_var, _) => {
-                    push_unique(direct.entry(*lhs).or_default(), (*d_nr as u32, *clos_var));
-                    found = true;
+                    if let Ok(d) = u32::try_from(*d_nr) {
+                        push_unique(direct.entry(*lhs).or_default(), (d, *clos_var));
+                        found = true;
+                    }
                 }
                 Value::FnRefDnr(d_nr) => {
                     push_unique(

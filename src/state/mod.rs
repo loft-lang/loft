@@ -1089,6 +1089,7 @@ impl State {
     When the statically defined alignment is not correct.
     */
     #[must_use]
+    #[expect(clippy::too_many_lines, reason = "inherited")]
     pub fn new(mut db: Stores) -> State {
         // DEFINED: the stack census reads the stack store whole (`Store::defined`).
         let stack_cur = db.database_defined(1000);
@@ -3042,9 +3043,9 @@ impl State {
         }
     }
 
-    fn drop_staged_remove(&self, rem: Option<StagedRemove>) {
+    fn drop_staged_remove(&self, rem: Option<&StagedRemove>) {
         if let Some(StagedRemove::Vec { item_walk, .. }) = rem {
-            crate::walks::end(item_walk, &self.database.allocations);
+            crate::walks::end(*item_walk, &self.database.allocations);
         }
     }
 
@@ -3062,7 +3063,7 @@ impl State {
         } else {
             None
         };
-        self.drop_staged_remove(old);
+        self.drop_staged_remove(old.as_ref());
     }
 
     fn clear_cursor_taken_remove(&mut self, store_nr: u16, rec: u32, generation: u32) {
@@ -3077,13 +3078,13 @@ impl State {
             .cursor_removes
             .get_mut(&key)
             .and_then(|slot| slot.taken.take());
-        self.drop_staged_remove(old);
+        self.drop_staged_remove(old.as_ref());
     }
 
     fn release_cursor_remove(&mut self, key: (u16, u32, u32)) {
         if let Some(slot) = self.cursor_removes.remove(&key) {
-            self.drop_staged_remove(slot.pending);
-            self.drop_staged_remove(slot.taken);
+            self.drop_staged_remove(slot.pending.as_ref());
+            self.drop_staged_remove(slot.taken.as_ref());
         }
         if key.0 == COROUTINE_STORE {
             let coro_uid = (u64::from(key.2) << 32) | u64::from(key.1);
@@ -3115,7 +3116,7 @@ impl State {
                 item_walk,
                 db_tp,
             });
-        self.drop_staged_remove(prev);
+        self.drop_staged_remove(prev.as_ref());
     }
 
     /// `OpCursorStageKeyedRemove` (`@FR-I-Remove`) — stage the yielded keyed item's owned key on
@@ -3156,7 +3157,7 @@ impl State {
                     db_tp,
                     key: owned_key,
                 });
-        self.drop_staged_remove(prev);
+        self.drop_staged_remove(prev.as_ref());
     }
 
     /// `OpCursorRemove` (`@FR-I-Remove`) — eagerly remove the item `gen_ref` gave last.

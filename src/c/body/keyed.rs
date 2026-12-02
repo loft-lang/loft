@@ -1106,6 +1106,7 @@ impl FnWriter<'_> {
     }
 
     /// The keyed operators that write a collection, or `None` for another.
+    #[expect(clippy::too_many_lines, reason = "one arm per keyed write operator")]
     fn keyed_write(&mut self, name: &str, args: &[Value], ind: usize) -> Result<Option<E>, String> {
         match (name, args) {
             // The record releases what it owns (`Stores::remove_claims`): a keyed collection

@@ -68,7 +68,7 @@ fn step_matches(w: &PlaceStep, r: &PlaceStep, database: &Stores) -> bool {
             }
             // `@FR-Col-Group` — replacing any member of a linked keyed group replaces the shared
             // record set every member views.
-            let st = if *wt != u16::MAX { *wt } else { *rt };
+            let st = if *wt == u16::MAX { *rt } else { *wt };
             st != u16::MAX
                 && database
                     .keyed_group_members(st, *wo)

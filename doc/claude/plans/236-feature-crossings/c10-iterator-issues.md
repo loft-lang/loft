@@ -22,20 +22,20 @@ A step that changes the IR also shows that every loop it should not touch is byt
 (`scripts/introspect_diff.sh`, with `--c` for the C writer).  A step that changes when stores
 are released also runs the poison sweep (`LOFT_POISON=1`) and `scripts/own_sweep.py`.
 
-## The order
+## The order (all 10 steps landed on `tuxedo-loft4`, `iteration.md` `OPEN: 0`)
 
-| # | Issue | Why at this place |
+| # | Issue | Status & commit |
 |---|---|---|
-| J | a cursor or generator escaping its source's scope UAFs, and `&iterator<T>` ICEs | silent freed-store read + compiler panic in L4/CO1 |
-| C | the loop variable is not materialised — D-iter-22, loft#2723 | silent wrong on main, and needed before B's in-round reads |
-| B | a replaced collection is walked as the new one, or freed under the walk — D-iter-20, loft#2721 | reads a FREED store on main |
-| F | a slice cursor outside a `for` — the branch's own L4 defect | a compiler panic; uses J's escape check |
-| D | a snapshot walk skips a replaced key — D-iter-21, loft#2722 | silent wrong on main; extends existing `live_scratches` |
-| A | a vector walk does not follow its elements — D-iter-24, loft#2725 | silent wrong on main; the prototype exists |
-| E | `#remove` on a slice walk and on a cursor — D-iter-23, loft#2724 | a refusal; uses A's walk table and slice end |
-| G | a text slice's `c#index` is the slice's offset | a contract change (`G0` measured: 0 blockers) |
-| H | a range is not a cursor source | a missing surface |
-| I | a cursor has no position (`it#index`, `it#next`) | needs F and G |
+| J | a cursor or generator escaping its source's scope UAFs, and `&iterator<T>` ICEs | ✅ `f4ab5d225` (`loft-suite` `450ff3d`) |
+| C | the loop variable is not materialised — D-iter-22, loft#2723 | ✅ `1f3b78115` (`loft-suite` `c888d87`), D-iter-22 / loft#2723 closed |
+| B | a replaced collection is walked as the new one, or freed under the walk — D-iter-20, loft#2721 | ✅ `4b31523fc` (`loft-suite` `dfa60b5`), D-iter-20 / loft#2721 closed |
+| F | a slice cursor outside a `for` — the branch's own L4 defect | ✅ `325b33887` (`loft-suite` `af0858e`) |
+| D | a snapshot walk skips a replaced key — D-iter-21, loft#2722 | ✅ `60ec462a6` (`loft-suite` `e5f4ba0`), D-iter-21 / loft#2722 closed |
+| A | a vector walk does not follow its elements — D-iter-24, loft#2725 | ✅ `249bee40a` (`loft-suite` `d7b37c6`), D-iter-24 / loft#2725 closed |
+| E | `#remove` on a slice walk and on a cursor — D-iter-23, loft#2724 | ✅ `0210ca690` (`loft-suite` `2be1395`), D-iter-23 / loft#2724 closed |
+| G | a text slice's `c#index` is the slice's offset | ✅ `b64a73cf9` (`loft-suite` `e23fbe0`) |
+| H | a range is not a cursor source | ✅ `0a2b344a9` (`loft-suite` `55f6161`) |
+| I | a cursor has no position (`it#index`, `it#next`) | ✅ `b319ff7b7` (`loft-suite` `ae6b340`) |
 
 J, C, D, A, G and H do not depend on each other.  B pairs with C because a comprehension or
 loop body reading `p.k` after `hreset(h)` on the *same* round needs `p` materialised (`C`) as

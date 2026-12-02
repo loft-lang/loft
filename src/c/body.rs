@@ -12261,6 +12261,7 @@ impl FnWriter<'_> {
         ))
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per slot operator")]
     fn slot_operator(&mut self, name: &str, args: &[Value], ind: usize) -> Result<E, String> {
         match (name, args) {
             ("OpGetBoolean", [r, fld]) => {

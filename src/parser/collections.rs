@@ -4461,10 +4461,10 @@ use #count instead"
                     .data
                     .vector_element_type(&spec.elm_tp, &mut self.database)
                     .unwrap_or_else(|| {
-                        if vec_tp != u32::MAX {
-                            self.data.def(vec_tp).known_type()
-                        } else {
+                        if vec_tp == u32::MAX {
                             u16::MAX
+                        } else {
+                            self.data.def(vec_tp).known_type()
                         }
                     });
                 self.vars

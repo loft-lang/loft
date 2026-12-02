@@ -1436,6 +1436,7 @@ fn mark_retain_leaves(rhs: &Value, retain: u32, out: &mut BTreeSet<usize>) {
 }
 
 /// Run one function's body; its answer, findings and records.
+#[expect(clippy::too_many_lines, reason = "inherited")]
 fn run_fn<'a>(
     data: &'a Data,
     ops: &'a Ops,

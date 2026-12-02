@@ -321,10 +321,12 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         `it#count` is the items taken from it by any holder since
                                         it was made, read only through a type that keeps it.
                                         `#index` is KEPT the same way on a cursor made by `as` from
-                                        a positioned source (vector, slice, text, text slice):
-                                        `it#index` is the position of the item last TAKEN (never a
-                                        peeked one, I-Peek), and on a text cursor `it#next` is the
-                                        byte offset past that codepoint (`it#index + width`, I-Text).
+                                        a positioned source (vector, slice, text, text slice, `rev`):
+                                        `it#index` is the position of the item last TAKEN (`null`
+                                        before the first take and after the end; never a peeked one,
+                                        I-Peek), on a text cursor `it#next` is the byte offset past
+                                        that codepoint (`it#index + width`, I-Text), and in `for x in
+                                        it` `x#index` and `c#next` read them.
                                         `#remove` is KEPT on a cursor made by `as` from a mutable
                                         collection (vector, slice, sorted, index, hash, spatial,
                                         trie): `it#remove` and `x#remove` in `for x in it` remove

@@ -1732,7 +1732,7 @@ fn generator_remove_rejected() {
         "fn gen() -> iterator<integer> { yield 1; yield 2; }
          fn test() { for n in gen() { n#remove; } }"
     )
-    .error("'n#remove' is only valid on a loop iteration variable (e.g. 'for n in collection { n#remove }') at generator_remove_rejected:2:48");
+    .error("`n#remove` removes from the collection the cursor walks, and `iterator<integer>` keeps no `#remove` — make it by `as` over a mutable collection, or declare a parameter `iterator<…[#remove]>` at generator_remove_rejected:2:48");
 }
 
 // ── Fix #91 — Circular init detection ────────────────────────────────────────

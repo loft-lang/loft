@@ -705,7 +705,7 @@ impl Parser {
                 None
             };
         };
-        if !item.is_equal(&want) && !want.is_unknown() {
+        if !item.is_equal(want) && !want.is_unknown() {
             if !self.first_pass {
                 let f = from.source_name(&self.data);
                 let i = item.source_name(&self.data);
@@ -1044,7 +1044,7 @@ impl Parser {
             }
             if !item.is_unknown()
                 && matches!(
-                    &self.data.definitions[d as usize].returned,
+                    self.data.definitions[d as usize].returned.base(),
                     Type::Iterator(inner, _, _) if inner.is_unknown()
                 )
             {
