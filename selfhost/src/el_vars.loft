@@ -610,7 +610,7 @@ pub fn add_variable(v: Vars, name: text, t: ir::TypeT) -> integer {
     // wins (`add_variable(reuse)`), and so it does for a discharge hoist (`is_discharge_hoist_name`:
     // `__ncc_N`, `_ncr_N`), whose holder a pass-2-only `??` site mints.  (Rust's other `__`
     // families come through paths of their own.)
-    if is_unknown(tp(v, nr)) || ((starts_with(name, "__ref_") || starts_with(name, "__ncc_") || starts_with(name, "_ncr_")) && !is_unknown(t) && tp(v, nr) != t) {
+    if is_unknown(tp(v, nr)) || ((starts_with(name, "__ref_") || starts_with(name, "__kvb_") || starts_with(name, "__ncc_") || starts_with(name, "_ncr_")) && !is_unknown(t) && tp(v, nr) != t) {
       v.vars[nr].type_def = [t];
     }
     return nr;
@@ -1323,6 +1323,12 @@ pub fn work_vec_db(v: Vars, t: ir::TypeT) -> integer {
   nr = add_variable(v, "__vdb_{v.work_vdb}", t);
   v.work_refs = sorted_in(v.work_refs, nr);
   nr
+}
+
+pub fn work_keyed(v: Vars, t: ir::TypeT) -> integer {
+  kvb = create_unique(v, "_kvb", el_types::without_deps(t));
+  register_work_ref(v, kvb);
+  kvb
 }
 
 pub fn sorted_in(l: vector<integer>, nr: integer) -> vector<integer> {

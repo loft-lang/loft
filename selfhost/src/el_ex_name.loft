@@ -633,7 +633,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
         }
         // A shared record or vector reads as the captured value's own type; a NULLABLE one as
         // its closure-record field, the dense pointer borrowing `__closure` (`closure_capture_read`).
-        if el_ex_closure::record_type(e, c.tp) || el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp)) {
+        if el_ex_closure::record_type(e, c.tp) || el_convert::struct_enum(el_types::base(c.tp)) || el_types::base(c.tp) is TyVector || keyed_kind(el_types::base(c.tp)) {
           if c.tp is TyOptional {
             return ex(got!, el_types::with_deps(el_types::without_deps(el_types::base(c.tp)), [e.closure_var]));
           }

@@ -1555,7 +1555,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
       uniform = len(owning) == total && len([for ov in owning if field_position(e, ov, name) != field_position(e, found, name) { 1 }]) == 0;
       slot_read = match place { NdCall { def_nr: spd } => el::def(e, spd).name == "OpGetField" || el::def(e, spd).name == "OpGetVector", _ => false };
       non_place_call = match place { NdCall { def_nr: cpd } => !el::def(e, cpd).returned_ref && el::def(e, cpd).name != "OpGetField" && el::def(e, cpd).name != "OpGetVector" && el::def(e, cpd).name != "OpVectorRef", _ => false };
-      if !uniform && !non_place_call {
+      if !uniform && !non_place_call && !(slot_read && proot >= 0) {
         el::refuse(e, "a field of a struct enum read off something other than a local");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -1567,6 +1567,8 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
   if e.first_pass {
     return ex(ir::NdNull, t);
   }
+  raw_place = place;
+  place = el_ex_into::enum_slot_read(e, place, x.tp, vars);
   // The declaring variants by offset, in declaration order.
   offsets: vector<integer> = [];
   for v in owning {
@@ -1589,7 +1591,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
   }
   // Where the offsets differ, a place an `is` test proved holds one variant reads that variant's field directly.
   for pv in rev(vars.proven) {
-    if pv.place == place {
+    if pv.place == place || pv.place == raw_place {
       for v in owning {
         if variant_ord(e, v) == pv.disc {
           return ex(field_get(e, v, attr_nr(el::def(e, v), name), place) ?? ir::NdNull, t);
@@ -2452,16 +2454,8 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
           }
         }
         hint_lambda(e, vars, hd, len(list), ae!, sofar: types);
-        // (`special_form_callback_hint`: `any` / `all` / `count_if`'s predicate is
-        // `fn(T) -> boolean` over the vector's element, where the program declares none.)
-        if hd < 0 && source < 0 && len(list) == 1 && (name == "any" || name == "all" || name == "count_if") && el::def_nr(e, "n_{name}") < 0 {
-          match el_types::base(types[0]!) {
-            TyVector { inner: sfi } => {
-              vars.lambda_node = ae!;
-              vars.lambda_hint = ir::TyFunction { args: [sfi], result: ir::TyBoolean, dep: [], consts: 0 };
-            },
-            _ => {}
-          }
+        if vars.lambda_node < 0 && source < 0 && len(list) >= 1 && el::def_nr(e, "n_{name}") < 0 {
+          el_ex_loop::special_form_hint(e, vars, name, len(list), types, list[0]!, ae!);
         }
         eh = argument_element_hint(e, hd, len(list), ae!);
         built += [eh];
@@ -2570,6 +2564,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     if name == "reduce" && len(list) == 3 && el_types::base(types[2]!) is TyFunction && (e.first_pass || el_ir::unspan(list[2]!) is NdInt) && el_ex_loop::reduce_is_special(e, types) {
       return el_ex_loop::reduce_call(e, vars, at, list, types);
     }
+  }
+  if source < 0 && name == "reduce" && len(list) == 3 && !(el_types::peel_link(first) is TyVector) && el_ex_loop::combinator_source_elem(e, first) != null && (el_types::base(types[2]!) is TyFunction) && !open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
+    return el_ex_loop::reduce_call(e, vars, at, list, types);
   }
   if source < 0 && !e.first_pass && rust_builds_in_place(e, name, list, types) {
     el::refuse(e, "a `{name}` this port does not build in place");
@@ -3678,6 +3675,11 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     }
     if slot >= 0 {
       hint_nr = el_dispatch::method_hint(e, name, x.tp, slot);
+    } else if (name == "map" || name == "filter" || name == "reduce") && !(el_types::peel_link(x.tp) is TyVector) {
+      cse = el_ex_loop::combinator_source_elem(e, x.tp);
+      if cse != null {
+        hint_nr = find_fn(e, name, ir::TyVector { inner: cse!, dep: [] });
+      }
     }
   }
   for a in args {
@@ -3716,6 +3718,9 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
           el_trace::state(e, vars, "arg", aat, ae!);
         }
         hint_lambda(e, vars, hint_nr, len(list), ae!, sofar: types);
+        if hint_nr >= 0 && starts_with(el::def(e, hint_nr).name, "t_6vector_") && len(list) >= 1 {
+          el_ex_loop::special_form_hint(e, vars, name, len(list), types, list[0]!, ae!);
+        }
         eh = argument_element_hint(e, hint_nr, len(list), ae!);
         y = hinted_argument(e, vars, ae!, eh, d: hint_nr, i: len(list), sofar: types);
         built += [eh];
@@ -3771,6 +3776,9 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   // (`reduce` through a function VALUE, or into a non-text heap accumulator `reduce<T, U>` covers,
   // is a call of the standard library's generic; `reduce_is_special` keeps scalars and text.)
   if name == "reduce" && len(list) == 3 && el_types::base(x.tp) is TyVector && !(x.tp is TyOptional) && el_types::base(types[2]!) is TyFunction && (e.first_pass || el_ir::unspan(list[2]!) is NdInt) && el_ex_loop::reduce_is_special(e, types) && !open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
+    return el_ex_loop::reduce_call(e, vars, at, list, types);
+  }
+  if name == "reduce" && len(list) == 3 && !(el_types::peel_link(x.tp) is TyVector) && el_ex_loop::combinator_source_elem(e, x.tp) != null && (el_types::base(types[2]!) is TyFunction) && !open_types(e, types) && el_dispatch::own_set(e, name) < 0 && el::def_nr(e, "n_reduce") < 0 {
     return el_ex_loop::reduce_call(e, vars, at, list, types);
   }
   if !e.first_pass && rust_builds_in_place(e, name, list, types) {

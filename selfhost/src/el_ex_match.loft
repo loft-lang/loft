@@ -1186,15 +1186,26 @@ fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<ir::
               }
               // A plain struct member's `S { … }` (`parse_field_sub_pattern` over the member): its
               // bare fields bound, its sub-patterns `field_sub` tests (`struct_alternative`).
-              tpd = struct_ref(e, el_types::base(et));
-              if tpd >= 0 && struct_enum_of(e, et) < 0 && e.p.nodes[tpe] is PName {
+              fet = el_ex_pattern::forward_field_type(e, et);
+              tpd = if struct_ref(e, el_types::base(fet)) >= 0 {
+                struct_ref(e, el_types::base(fet))
+              } else if e.first_pass {
+                match el_types::base(fet) { TyUnknown { n: tun } => if tun > 0 { tun } else { -1 }, _ => -1 }
+              } else {
+                -1
+              };
+              if tpd >= 0 && struct_enum_of(e, fet) < 0 && (e.p.nodes[tpe] is PName) {
                 plain = false;
-                tsa = el_ex_pattern::struct_alternative(e, vars, ex(tget, et), tpd, tpe, []);
+                tsa = el_ex_pattern::struct_alternative(e, vars, ex(tget, fet), tpd, tpe, []);
                 if tsa == null {
                   return null;
                 }
                 tbinds += tsa!.binds;
                 tnames += tsa!.names;
+                if (fet is TyOptional) {
+                  tnot = el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpRefIsNull", [tget])]);
+                  cond = if cond == null { tnot } else { el_ir::v_if(cond!, tnot, ir::NdBoolean { b: false }) };
+                }
                 for tsc in tsa!.conds {
                   cond = if cond == null { tsc } else { el_ir::v_if(cond!, tsc, ir::NdBoolean { b: false }) };
                 }
@@ -1853,7 +1864,8 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   penum = el_convert::plain_enum(elm);
   tup_td = match elm { TyTuple { elems: vte } => el_types::tuple_def_of(e, vte), _ => -1 };
   opt_ok = match elm { TyOptional { inner: voi } => (el_convert::plain_scalar(voi) || voi is TyText || voi is TyVector) && elem_size(elm) > 0, _ => false };
-  if !(el_convert::plain_scalar(elm) || elm is TyText || sed >= 0 || pstruct || penum || (elm is TyVector) || tup_td >= 0 || opt_ok) || (narrow && (e.first_pass && false)) {
+  fwd_elem = e.first_pass && match el_types::base(elm) { TyUnknown { n: fun } => fun > 0, _ => false };
+  if !(el_convert::plain_scalar(elm) || elm is TyText || sed >= 0 || pstruct || penum || (elm is TyVector) || tup_td >= 0 || opt_ok || fwd_elem) || (narrow && (e.first_pass && false)) {
     el::refuse(e, "a vector match over this element type: {type_kind(elm)}");
     return void;
   }
@@ -2745,17 +2757,17 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   if len(cur) > 0 {
     // (A repetition of plain elements is `parse_slice_repetition`, cursor-aware.)
     for el0 in elems {
-      if el_ex_pattern::rep_group(e, el0) >= 0 && subrule_group(e, el0) < 0 && el_types::struct_enum_def(elm) >= 0 {
+      if el_ex_pattern::rep_group(e, el0) >= 0 && subrule_group(e, el0) < 0 && !is_nullable_wrapper(e, elm) && el_types::struct_enum_def(elm) >= 0 {
         return el_ex_pattern::slice_rep(e, vars, sv, src, elm, elems, names);
       }
     }
     return cursor_arm(e, vars, sv, src, elm, elems, names);
   }
   for el0 in elems {
-    if el_ex_pattern::rep_group(e, el0) >= 0 && el_types::struct_enum_def(elm) >= 0 {
+    if el_ex_pattern::rep_group(e, el0) >= 0 && !is_nullable_wrapper(e, elm) && el_types::struct_enum_def(elm) >= 0 {
       return el_ex_pattern::slice_rep(e, vars, sv, src, elm, elems, names);
     }
-    if alt_group(e, el0) >= 0 && el_types::struct_enum_def(elm) >= 0 {
+    if alt_group(e, el0) >= 0 && !is_nullable_wrapper(e, elm) && el_types::struct_enum_def(elm) >= 0 {
       return el_ex_pattern::slice_alt(e, vars, sv, src, elm, elems, names);
     }
   }
@@ -2767,7 +2779,13 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   tail_pat: vector<integer> = [];
   has_rest = false;
   rest = "";
-  sed = el_types::struct_enum_def(elm);
+  sed = if is_nullable_wrapper(e, elm) { -1 } else { el_types::struct_enum_def(elm) };
+  elem_sd = if is_nullable_wrapper(e, elm) {
+    el_ex_into::nullable_payload(e, el_types::struct_enum_def(elm))
+  } else {
+    esr = el_ex_base::struct_ref(e, el_types::base(elm));
+    if esr >= 0 { esr } else if e.first_pass { match el_types::base(elm) { TyUnknown { n: eun } => if eun > 0 { eun } else { -1 }, _ => -1 } } else { -1 }
+  };
   // A capture's literal test (`[x: 5, y]`), position by position: the literal node, -1 for none.
   head_lit: vector<integer> = [];
   tail_lit: vector<integer> = [];
@@ -2890,7 +2908,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
             } else if sed < 0 && cpm == "" && !cpb && len(cpf) == 0 && cpnm == el_types::elem_name(e, elm) {
               nm = cn;
             } else {
-            cpsd = el_ex_base::struct_ref(e, el_types::base(elm));
+            cpsd = elem_sd;
             if sed >= 0 || cpsd < 0 || cpm != "" || cpnm != el::def(e, cpsd).name {
               el::refuse(e, "a slice pattern element of this form: {syn_kind(e, el0)}");
               return null;
@@ -2913,7 +2931,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
           vnode = el0;
         } else {
           nm = el_ex_pattern::rename_of(e, el0);
-          if nm == "" && (sed >= 0 || el_ex_base::struct_ref(e, el_types::base(elm)) >= 0) && e.p.nodes[el0] is PName {
+          if nm == "" && (sed >= 0 || elem_sd >= 0) && (e.p.nodes[el0] is PName) {
             pat = el0;
           } else if nm == "" && el_ex_pattern::single_alt_group(e, el0) {
             // (A single-element alternation, `[(A | B)]`: `single_alt`, at its position.)
@@ -2950,19 +2968,21 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   if len(cur) > 0 {
     cond = el_ir::cl(e, "OpLeInt", [el_ir::cl(e, "OpAddInt", [ir::NdVar { n: cur[3]! }, ir::NdInt { n: fixed }]), ln]);
   }
-  rec = sed >= 0 || el_ex_base::struct_ref(e, el_types::base(elm)) >= 0;
+  rec = sed >= 0 || elem_sd >= 0 || is_nullable_wrapper(e, elm);
   es = if rec || (elm is TyTuple) { element_stride(e, elm) } else { elem_size(elm) };
   // A record or vector element bound by name views the subject's element: it borrows what the subject does.
   named_t = if rec || (el_types::base(elm) is TyVector) { el_types::with_deps(elm, [src]) } else { elm };
-  penum_def = match el_types::base(elm) { TyEnum { n: pen } => if sed < 0 { pen } else { -1 }, _ => -1 };
+  penum_def = match el_types::base(elm) { TyEnum { n: pen } => if sed < 0 && !is_nullable_wrapper(e, elm) { pen } else { -1 }, _ => -1 };
   slice_td = match elm { TyTuple { elems: ste0 } => el_types::tuple_def_of(e, ste0), _ => -1 };
   binds: vector<ir::Node> = [];
   // (A single-element alternation's captures are bound before the slice's other names.)
   alt_binds: vector<ir::Node> = [];
+  elem_refutable = false;
   for h in head {
     at = el_ir::cl(e, "OpGetVector", [ir::NdVar { n: sv }, ir::NdInt { n: es }, if len(cur) > 0 { el_ir::cl(e, "OpAddInt", [ir::NdVar { n: cur[3]! }, ir::NdInt { n: h#index }]) } else { ir::NdInt { n: h#index } }]);
     hvnode = head_vnode[h#index] ?? -1;
     if hvnode >= 0 && penum_def >= 0 {
+      elem_refutable = true;
       hvnm = match e.p.nodes[hvnode] { PName { name: vpn } => vpn, _ => "" };
       hva = attr_nr(el::def(e, penum_def), hvnm);
       if hva >= 0 {
@@ -2980,9 +3000,23 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         slice_element_view(vars, hcv, named_t);
         alt_binds += [el_ir::v_set(hcv, slice_elem(e, elm, at))];
       }
-      hsa = el_ex_pattern::struct_alternative(e, vars, ex(slice_elem(e, elm, at), elm), el_ex_base::struct_ref(e, el_types::base(elm)), head_pat[h#index] ?? -1, []);
+      hex: Ex? = if is_nullable_wrapper(e, elm) {
+        el_ex_into::read_through_tag(e, vars, ex(slice_elem(e, elm, at), el_types::with_deps(elm, [src])))
+      } else {
+        ex(slice_elem(e, elm, at), elm)
+      };
+      if hex == null {
+        return null;
+      }
+      hsa = el_ex_pattern::struct_alternative(e, vars, hex!, elem_sd, head_pat[h#index] ?? -1, []);
       if hsa == null {
         return null;
+      }
+      if is_nullable_wrapper(e, elm) || (elm is TyOptional) || len(hsa!.conds) > 0 {
+        elem_refutable = true;
+      }
+      if is_nullable_wrapper(e, elm) || (elm is TyOptional) {
+        cond = el_ir::v_if(cond, el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpRefIsNull", [hex!.code])]), ir::NdBoolean { b: false });
       }
       for hsc in hsa!.conds {
         cond = el_ir::v_if(cond, hsc, ir::NdBoolean { b: false });
@@ -3047,9 +3081,23 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
         slice_element_view(vars, tcv, named_t);
         alt_binds += [el_ir::v_set(tcv, slice_elem(e, elm, at))];
       }
-      tsa = el_ex_pattern::struct_alternative(e, vars, ex(slice_elem(e, elm, at), elm), el_ex_base::struct_ref(e, el_types::base(elm)), tail_pat[t#index] ?? -1, []);
+      tex: Ex? = if is_nullable_wrapper(e, elm) {
+        el_ex_into::read_through_tag(e, vars, ex(slice_elem(e, elm, at), el_types::with_deps(elm, [src])))
+      } else {
+        ex(slice_elem(e, elm, at), elm)
+      };
+      if tex == null {
+        return null;
+      }
+      tsa = el_ex_pattern::struct_alternative(e, vars, tex!, elem_sd, tail_pat[t#index] ?? -1, []);
       if tsa == null {
         return null;
+      }
+      if is_nullable_wrapper(e, elm) || (elm is TyOptional) || len(tsa!.conds) > 0 {
+        elem_refutable = true;
+      }
+      if is_nullable_wrapper(e, elm) || (elm is TyOptional) {
+        cond = el_ir::v_if(cond, el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpRefIsNull", [tex!.code])]), ir::NdBoolean { b: false });
       }
       for tsc in tsa!.conds {
         cond = el_ir::v_if(cond, tsc, ir::NdBoolean { b: false });
@@ -3161,7 +3209,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   if len(cur) > 0 {
     binds += [el_ex_object::set_field(e, cur[1]!, cur[2]!, ir::NdVar { n: cur[0]! }, el_ir::cl(e, "OpAddInt", [ir::NdVar { n: cur[3]! }, ir::NdInt { n: fixed }]))];
   }
-  SliceArm { binds: binds, cond: cond, shape: SliceShape { min: fixed, exact: !has_rest } }
+  SliceArm { binds: binds, cond: cond, shape: if elem_refutable { SliceShape { min: -1, exact: true } } else { SliceShape { min: fixed, exact: !has_rest } } }
 }
 
 // The `PGroup` a slice element is when it is an optional group `( … )?` or an alternation of

@@ -940,7 +940,19 @@ pub fn element_of_path(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
+// `Parser::reads_a_capture_whole` (loft#1489): `OpGetDbRef(__closure, off)` reading a capture's
+// pointer slot directly off the lambda's closure record.
+pub fn reads_a_capture_whole(e: el::El, code: ir::Node) -> boolean {
+  e.closure_var >= 0 && match el_ir::unspan(code) {
+    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetDbRef" && len(args) > 0 && el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var },
+    _ => false
+  }
+}
+
 pub fn copies_whole_vector(e: el::El, vars: el_vars::Vars, code: ir::Node) -> boolean {
+  if reads_a_capture_whole(e, code) {
+    return true;
+  }
   match el_ir::unspan(code) {
     NdVar { n: _ } => true,
     // A vector member of a stack tuple (`b = a.0`).
@@ -1452,6 +1464,7 @@ pub fn type_def_nr(e: el::El, t: ir::TypeT) -> integer {
     TyFunction { args: _ } => el::def_nr(e, "i32"),
     // A tuple is named by its synthetic `__tuple<…>` record, where the shape has one.
     TyTuple { elems } => el_types::tuple_def_of(e, elems),
+    TyIterator { step: _ } => el::source_nr(e, 0, "iterator"),
     _ => {
       el::refuse(e, "a call whose first argument is a collection, a tuple or a function: {type_kind(t)}");
       -1

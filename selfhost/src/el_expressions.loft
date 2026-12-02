@@ -510,11 +510,11 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     }
   }
   // (A boxed tuple's body is delivered above: none of the record delivery below applies.)
-  rb = if btd >= 0 { -1 } else { el_vars::var(vars, "__retbuf") };
+  lambda = !place_ret && starts_with(el::def(e, e.context).name, "n___lambda_");
+  rb = if btd >= 0 { -1 } else if lambda && !e.first_pass && el_vars::var(vars, "__retbuf") < 0 { el_ex_null::return_buffer(e, vars) } else { el_vars::var(vars, "__retbuf") };
   // A lambda answering a record has no buffer on the first pass (it is reserved between the
   // passes): a parameter at its tail is what the result borrows, by attribute number.
-  lambda = !place_ret && starts_with(el::def(e, e.context).name, "n___lambda_");
-  if rb < 0 && e.first_pass && (el_types::base(result) is TyReference || (el_types::base(result) is TyVector && !(result is TyOptional))) && lambda {
+  if rb < 0 && e.first_pass && (el_types::base(result) is TyReference || el_convert::struct_enum(el_types::base(result)) || (el_types::base(result) is TyVector && !(result is TyOptional))) && lambda {
     r0 = el::def(e, e.context).returned[0];
     ds = el_types::deps(r0);
     vm_tail = match body_tail(code) { NdBlock { block: lvmb } => lvmb[0].name == "vector_match", _ => false };
@@ -565,7 +565,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     }
   }
   // A lambda's record body is typed by the result as this pass met it (`block_result`).
-  if !e.first_pass && lambda && el_types::base(result) is TyReference {
+  if !e.first_pass && lambda && (el_types::base(result) is TyReference || el_convert::struct_enum(el_types::base(result)) || (keyed_kind(el_types::base(result)) && len(el_types::deps(result)) == 0)) {
     match code {
       NdBlock { block } => {
         bl = block[0];
@@ -640,7 +640,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // `MaterializeView` for a lambda's tail that reads a capture (`return_views_a_capture`): the
   // record belongs to the frame that built the closure, so it is copied into the late buffer
   // behind its null test, the result borrowing the buffer.
-  if lambda && !e.first_pass && rb >= 0 && e.closure_var >= 0 && el_types::base(result) is TyReference {
+  if lambda && !e.first_pass && rb >= 0 && e.closure_var >= 0 && (el_types::base(result) is TyReference || el_convert::struct_enum(el_types::base(result))) {
     cc = el_ex_deliver::capture_tail_copy(e, vars, code, rb);
     if cc == null {
       cc = el_ex_deliver::capture_if_copy(e, vars, code, rb);
@@ -774,6 +774,8 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         e.b.data.definitions[e.context].returned = [el_types::with_deps(lcret, el_types::deps(lcret) + [lcqa])];
       }
     }
+  } else if !place_ret && rb < 0 && e.first_pass && (el_types::base(result) is TyReference || el_convert::struct_enum(el_types::base(result))) && !(result is TyOptional) {
+    el_ex_deliver::lambda_ref_pass1(e, vars, code, result);
   } else if !place_ret && rb < 0 && !e.first_pass && el_types::base(result) is TyVector && !(result is TyOptional) && e.declared_lambdas.contains(el::def(e, e.context).name) {
     code = el_ex_deliver::grown_tail(e, vars, code);
   }
@@ -1303,7 +1305,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
         }
         // (A hoisted default's body is typed by the buffer as it is named now, not by the
         // retired placeholder: `default_value_fn` types it after the delivery.)
-        brb = if starts_with(el::def(e, e.context).name, "n___dflt_") && el_ex_null::return_buffer(e, vars) >= 0 { el_ex_null::return_buffer(e, vars) } else { rb };
+        brb = if (starts_with(el::def(e, e.context).name, "n___dflt_") || el::def(e, e.context).name.contains("___dflt_")) && el_ex_null::return_buffer(e, vars) >= 0 { el_ex_null::return_buffer(e, vars) } else { rb };
         bl.result = [if used_ret_join { result } else { el_types::with_deps(el_types::without_deps(result), [brb]) }];
         code = ir::NdBlock { block: [bl] };
         if mat_tail && attr_nr(el::def(e, e.context), "__retbuf") >= 0 {
@@ -1380,7 +1382,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   }
   // A hoisted default's record body is typed by its buffer as that variable is named now
   // (`default_value_fn` types the block after the delivery), not in attribute numbering.
-  if !e.first_pass && starts_with(el::def(e, e.context).name, "n___dflt_") && el_types::base(result) is TyReference && el_ex_null::return_buffer(e, vars) >= 0 && attr_nr(el::def(e, e.context), "__retbuf") < 0 {
+  if !e.first_pass && (starts_with(el::def(e, e.context).name, "n___dflt_") || el::def(e, e.context).name.contains("___dflt_")) && el_types::base(result) is TyReference && el_ex_null::return_buffer(e, vars) >= 0 && attr_nr(el::def(e, e.context), "__retbuf") < 0 {
     code = el_ex_null::block_typed(code, el_types::with_deps(el_types::without_deps(result), [el_ex_null::return_buffer(e, vars)]));
   }
   fin = finish_body(e, vars, code);
