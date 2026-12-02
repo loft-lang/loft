@@ -10020,13 +10020,26 @@ impl Parser {
     /// container variable while a loop item view is open?  `Some` names the clause that
     /// answered yes — the reason a loop item is split, which the decline census records
     /// against the `R-RecPtr/held` it costs.
-    fn disturbance_in(&self, body: &Value) -> Option<&'static str> {
+    fn disturbance_in(&self, body: &Value, walked: &Type) -> Option<&'static str> {
         let mut why = None;
+        // Only a concrete collection type can be told apart from an argument's: for anything
+        // else (a type variable, an unresolved type) every call that may write counts, as before.
+        let concrete = matches!(
+            walked,
+            Type::Vector(..)
+                | Type::Sorted(..)
+                | Type::Index(..)
+                | Type::Hash(..)
+                | Type::Radix(..)
+                | Type::Trie(..)
+        );
+        let walked = std::slice::from_ref(walked);
         body.any_node(&mut |n| {
             why = match n {
-                Value::Call(d, _)
+                Value::Call(d, args)
                     if !Self::reads_or_computes(self.data.def(*d).name())
-                        && Self::call_may_reach_a_collection(&self.data, *d) =>
+                        && Self::call_may_reach_a_collection(&self.data, *d)
+                        && (!concrete || args.iter().any(|a| self.value_may_hold(a, walked))) =>
                 {
                     Some("the loop item is split: the body calls what may write a collection")
                 }
@@ -10046,6 +10059,44 @@ impl Parser {
             why.is_some()
         });
         why
+    }
+
+    /// `@FR-I-Item`, `@FR-I-Write` — can the argument `arg` reach a collection of the `walked`
+    /// type?  A call moves the walked collection's elements only through an argument that can
+    /// hold that collection — loft has no mutable globals, and the route of a write is an
+    /// argument or nothing — so a call whose arguments cannot hold it (`ints += [..]` beside a
+    /// walk of `m.verts`: a `vector<integer>` holds no `vector<V3>`) cannot disturb the walk.
+    /// A variable answers by its type and a call by its declared result
+    /// ([`crate::data::type_may_hold`], which follows references and answers yes for anything
+    /// opaque); a literal holds nothing.  Any other expression answers yes: its type is not
+    /// read here, and yes keeps the split.
+    fn value_may_hold(&self, arg: &Value, walked: &[Type]) -> bool {
+        match arg.unspan() {
+            Value::Null
+            | Value::Int(_)
+            | Value::Long(_)
+            | Value::Float(_)
+            | Value::Single(_)
+            | Value::Boolean(_)
+            | Value::Enum(..)
+            | Value::Text(_) => false,
+            Value::Var(v) => crate::data::type_may_hold(&self.data, self.vars.tp(*v), walked),
+            // A scalar, text or empty result holds nothing (`OpMulInt`, `micro(f)`).  Past that,
+            // an operator's declared result is generic (`OpGetField` answers the projection
+            // `h.items`, whatever its type), so it may hold; a function's declared result is
+            // its type, or an unresolved one, which `type_may_hold` keeps.
+            Value::Call(c, _) => {
+                let def = self.data.def(*c);
+                let ret = def.returned();
+                if crate::data::is_scalar(ret) || matches!(ret.base(), Type::Text(_) | Type::Void) {
+                    false
+                } else {
+                    def.name().starts_with("Op")
+                        || crate::data::type_may_hold(&self.data, ret, walked)
+                }
+            }
+            _ => true,
+        }
     }
 
     /// `@FR-I-Item` — can a call of `d` disturb a collection?  A disturbance (B-Disturb) is
@@ -10100,7 +10151,8 @@ impl Parser {
             return for_var;
         }
         if existing_step == u16::MAX {
-            let Some(why) = parts.iter().find_map(|p| self.disturbance_in(p)) else {
+            let walked = in_type.peel_link().base().clone();
+            let Some(why) = parts.iter().find_map(|p| self.disturbance_in(p, &walked)) else {
                 return for_var;
             };
             crate::rewrite_census::declined_in(
