@@ -616,7 +616,7 @@ int64_t loft_crt_store_from_image(int64_t *io, int64_t n_io, const char *bytes, 
     uint8_t *copy = (uint8_t *) malloc((size_t) n);
     if (!copy) { fputs("loft: out of memory\n", stderr); abort(); }
     memcpy(copy, bytes, (size_t) n);
-    if (!loft_image_adopt(cx, r, copy, (size_t) n, 0, 0, 0, "a constant", "run image")) return 0;
+    if (!loft_image_adopt(cx, r, copy, (size_t) n, 0, 0, "a constant", "run image")) return 0;
     loft_crt_put_ref(cx, io, n_io, r);
     return 1;
 }
