@@ -44,6 +44,11 @@ switches, [RUN_BOUNDS.md](../../../doc/claude/RUN_BOUNDS.md)):
   `LOFT_MEMORY_LIMIT` names the type and splits one store from many.
 - *What does the frame hold at line N?* `loft debug prog.loft:N`, scripted with `--rpc`
   (§ The agent debug surface below).
+- *Did a rewrite give this wrong answer?* Switch it off: every rewrite has a `LOFT_NO_*`
+  switch, the before-half of an A/B on one binary — [NATIVE_SWITCHES.md](../../../doc/claude/NATIVE_SWITCHES.md)
+  for the C backend's (the interpreter is their oracle),
+  [BOTH_BACKEND_SWITCHES.md](../../../doc/claude/BOTH_BACKEND_SWITCHES.md) for the scope
+  pass's and lowering's, where the two backends agreeing is no evidence.
 - *What did the parser resolve at compile time?* `LOFT_TRACE=<category>` (§ Parser tracing
   below).
 - *Does this expression, or this statement, evaluate its operand once, in order, to the

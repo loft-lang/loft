@@ -59,7 +59,10 @@ and text: `{c:>5}` pads a character, `{v:>12}` a vector, `{p:*^16}` a struct.  T
 choose the rendering (`#`, `:j`) are separate from width and alignment and combine with them.
 Zero-padding is the exception: `0N` pads a NUMBER (`{-1:04}` is `-001`) and is a compile error
 on anything else — use a fill instead (`{b:*>6}`).  Inside a `<T: Printable>` generic a hole
-renders as the instance's type (`{x:05}` on an integer `T` is `00042`).
+renders as the instance's type (`{x:05}` on an integer `T` is `00042`).  On a type with its own
+`operator to_text(self, spec: text)`, the fill, alignment and width pad what it returns and the
+rest reaches `spec` as written (`{m:*>9short}`); a `to_text(self)` takes only the padding
+(formal/formatting.md `(F-Spec)`).
 
 ## Match beyond a plain enum
 
