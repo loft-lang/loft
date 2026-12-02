@@ -185,10 +185,14 @@ printf '%s\n' \
    **serially** (`cargo test --release --test <bin> <name> -- --test-threads=1`) before trusting it.
 5. **Cached library C units (`native-auto/`).** Hosted C library units are content-keyed, including
    the `LOFT_CC` compiler path; if a custom wrapper script changed in place without its path or
-   reported version moving, rebuild with a fresh cache or `--no-cache`.
+   reported version moving, drop the cache with `loft cache prune --all`.
+6. **Another tree's stdlib.** Thousands of tests failing in ~0.02 s each, quoting
+   `default/01_code.loft`, means the binaries loaded another checkout's `default/` — a binary
+   finds its stdlib from where it SITS, so a worktree sharing another checkout's
+   `CARGO_TARGET_DIR` tests the wrong stdlib (RUNNING_TESTS.md § Thousands of failures).
 
 Pattern: a sudden wave of native-compile/link failures right after a rebase / dep /
-toolchain change is almost always 2–5, not a regression. Rebuild fully + re-run
+toolchain change is almost always 2–6, not a regression. Rebuild fully + re-run
 serially before believing them.
 
 ## Parser tracing (`LOFT_TRACE`)
