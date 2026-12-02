@@ -6040,6 +6040,19 @@ use a separate collection or add after the loop"
         // @C168: a bind whose value pass 1 cannot type yet (see `append_leaves_untyped`).
         if self.first_pass && op == "=" && var_nr != u16::MAX && s_type.is_unknown() {
             self.vars.mark_untyped_bind(var_nr);
+            // `@FR-O-Borrow-Final` — a value pass 1 could not type that is a READ it could not
+            // follow may be a VIEW, and pass 1's list has no root for it: the lookahead must not
+            // read the local as an owner.  `x = r!.f` with `r`'s type in a module not parsed yet
+            // leaves either nothing (`Null`: the access dropped whole) or only `r`'s read (a
+            // record local).  A call to a function declared further down, or through a closure,
+            // mints or names its own answer and stays out, so its in-place rebuilds are kept.
+            // `LOFT_NO_UNRESOLVED_PASS1_VIEW=1` reads it as an owner again (the falsifier).
+            if (matches!(code.unspan(), Value::Null) || self.reads_a_record_local(code, var_nr))
+                && !matches!(code.unspan(), Value::Call(..) | Value::CallRef(..))
+                && !crate::env_once!(std::env::var_os("LOFT_NO_UNRESOLVED_PASS1_VIEW").is_some())
+            {
+                self.vars.mark_unresolved_pass1_read(var_nr);
+            }
         }
         // A value that answers nothing has nothing to bind.  Admitted, `s = f()` of a function
         // with no result left `s` a `void` local, and each later read misfired far from the
@@ -10949,6 +10962,29 @@ use a separate collection or add after the loop"
             }
             _ => false,
         }
+    }
+
+    /// `@FR-O-Borrow-Final`: does `value` read a local other than `target` whose type is a heap
+    /// record, or not resolved yet — a local a projection of it could view?  The fallback is
+    /// `false`: a value naming no such local cannot be a view of one, and a `false` keeps the
+    /// in-place rebuild the lookahead allows today.
+    fn reads_a_record_local(&self, value: &Value, target: u16) -> bool {
+        let mut found = false;
+        value.walk(&mut |n| {
+            if let Value::Var(r) = n
+                && *r != target
+                && *r < self.vars.count()
+                && !self.vars.is_compiler_generated(*r)
+            {
+                let tp = self.vars.tp(*r);
+                if tp.is_unknown()
+                    || matches!(tp.base(), Type::Reference(_, _) | Type::Enum(_, true, _))
+                {
+                    found = true;
+                }
+            }
+        });
+        found
     }
 
     pub(crate) fn parse_assign(&mut self, code: &mut Value) -> Type {

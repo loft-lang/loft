@@ -576,6 +576,8 @@ fn terms_findings(extra: &[(&str, &str)]) -> Vec<String> {
         .arg(&prog)
         .env("LOFT_OWN_ORACLE", "check-records")
         .env("LOFT_NO_NCC_LITERAL_WITNESS", "1")
+        // An advance under `??` is an owned subject (loft#2738): the literal witness alone
+        // reopens nothing, so the subject's ownership is switched off too.
         .env("LOFT_NO_NCC_ADVANCE_SUBJECT", "1")
         .env("LOFT_NO_CACHE", "1");
     for (k, v) in extra {
@@ -596,8 +598,8 @@ fn terms_findings(extra: &[(&str, &str)]) -> Vec<String> {
 ///
 /// @falsified-at: hand-measured by the run that wrote this test.
 ///   CHANNEL: the checker's `RED` / `SHAPE` lines on stderr.
-///   ARMED: LOFT_NO_NCC_LITERAL_WITNESS=1 and LOFT_NO_NCC_ADVANCE_SUBJECT=1 (set by the test: the
-///     defect the findings report).
+///   ARMED: LOFT_NO_NCC_LITERAL_WITNESS=1 + LOFT_NO_NCC_ADVANCE_SUBJECT=1 (set by the test: the
+///   defect the findings report).
 ///   WITNESS: with `terms::raw` answering true, the lines name `__ref_1` and the test fails.
 ///   HOLDS: the interpreter (the checker is the same on every backend).
 #[test]
@@ -616,7 +618,7 @@ fn findings_name_the_programs_terms() {
     }
     assert!(
         lines.iter().any(|l| l.contains("the `P` built at line 6")),
-        "no finding names the fallback's record: {lines:?}"
+        "no finding names the fallback's call: {lines:?}"
     );
     let raw = terms_findings(&[("LOFT_STORE_EXPLAIN_ALL", "1")]);
     assert!(

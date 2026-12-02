@@ -236,6 +236,10 @@ pub struct Variable {
     /// variable a view (`r = Lit {}` … `r = b.tp` further down) reads
     /// [`Function::viewed_in_pass_one`], never the type.
     pass1_deps: Vec<u16>,
+    /// `@FR-O-Borrow-Final` — pass 1 bound this variable to a value it could not build (a read
+    /// through a receiver whose type was not resolved yet), so its pass-1 list cannot say
+    /// whether that bind is a view: [`Function::viewed_in_pass_one`] answers yes.
+    unresolved_pass1_read: bool,
     scope: u16,
     /// The deps each earlier bind of this variable ENDED with on pass 2 ([`Function::note_bind`])
     /// — each store a bind left it viewing.  The type keeps only the LAST bind's deps (a rebind
@@ -1208,6 +1212,7 @@ impl Function {
                 nullable_line: 0,
                 blind_capture: false,
                 pass1_deps: Vec::new(),
+                unresolved_pass1_read: false,
                 defined: false,
                 const_binding: false,
                 amp_link: false,
@@ -1259,6 +1264,9 @@ impl Function {
         let Some(v) = self.variables.get(var_nr as usize) else {
             return false;
         };
+        if v.unresolved_pass1_read {
+            return true;
+        }
         let d = &v.pass1_deps;
         !(d.is_empty()
             || (d.len() == 1
@@ -3593,6 +3601,7 @@ impl Function {
             nullable_line: 0,
             blind_capture: false,
             pass1_deps: Vec::new(),
+            unresolved_pass1_read: false,
             argument: false,
             defined: false,
             const_binding: false,
@@ -3662,6 +3671,7 @@ impl Function {
             nullable_line: 0,
             blind_capture: false,
             pass1_deps: Vec::new(),
+            unresolved_pass1_read: false,
             argument: false,
             defined: self.variables[var as usize].defined,
             const_binding: self.variables[var as usize].const_binding,
@@ -3722,6 +3732,7 @@ impl Function {
             nullable_line: 0,
             blind_capture: false,
             pass1_deps: Vec::new(),
+            unresolved_pass1_read: false,
             argument: false,
             defined: false,
             const_binding: false,
@@ -3778,6 +3789,7 @@ impl Function {
             nullable_line: 0,
             blind_capture: false,
             pass1_deps: Vec::new(),
+            unresolved_pass1_read: false,
             argument: false,
             defined: true,
             const_binding: false,
@@ -7007,6 +7019,13 @@ impl Function {
     /// @C168: see [`Self::untyped_binds`].
     pub(crate) fn mark_untyped_bind(&mut self, var_nr: u16) {
         self.untyped_binds.insert(var_nr);
+    }
+
+    /// `@FR-O-Borrow-Final`: see [`Variable::unresolved_pass1_read`].
+    pub(crate) fn mark_unresolved_pass1_read(&mut self, var_nr: u16) {
+        if let Some(v) = self.variables.get_mut(var_nr as usize) {
+            v.unresolved_pass1_read = true;
+        }
     }
 
     /// @C168: was `var_nr` bound on pass 1 to a value of unknown type?
