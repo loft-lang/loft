@@ -3921,6 +3921,12 @@ LOFT_HOT_INLINE int loft_grid_fits(loft_cx *cx, loft_vh h, int64_t rows, int64_t
 }
 LOFT_HOT_INLINE uint8_t *loft_vh_at_addr(loft_cx *cx, loft_vh h, uint32_t size, loft_int f) {
     LOFT_PROVED(f >= 0 && f < h.len, "R-Base counter: address");
+    /* A proven index means at least one element, so the vector has its bytes and the address
+     * is not null: said to the compiler, which then drops the null branch of the narrow reader
+     * (`loft_pa_*`) the address is handed to. */
+#if !defined(LOFT_VERIFY) && (defined(__GNUC__) || defined(__clang__))
+    if (!h.base) __builtin_unreachable();
+#endif
     return h.base + (size_t) f * size;
 }
 
