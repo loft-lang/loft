@@ -87,6 +87,12 @@ interface method signatures do not warn.
 
 ### New
 
+**A whole struct-enum value can be copied in one expression.**  `saved = Ty { ..st.expect }`
+copies whichever variant `st.expect` holds, as `Lib { ..st.lib }` copies a struct.  Take the copy
+before a call that may change the field, and putting it back afterwards restores the old value.
+`saved = st.expect` alone keeps following the field, and the `view-written-back` warning now
+suggests this copy instead of a helper function.
+
 **A function can return a place with `-> &T`.**  Write `fn first(s: State) -> &Enemy { s.enemies[0] }`
 when a helper or method should hand back an element or field inside one of its parameters rather
 than a copy.  Calling it stands for that place wherever you use it: `first(s).hp -= 10` and
