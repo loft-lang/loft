@@ -456,6 +456,21 @@ fn overlaps(a: u32, an: u32, b: u32, bn: u32) -> bool {
 ///
 /// Only `return`: a `break` or `continue` carries the arm's state on to the loop's exit or its
 /// back edge, where the views it disturbed are still read.
+/// The element a collection of type `tp` moves when it is grown, shrunk or re-keyed — a
+/// vector's element type, a keyed collection's record — or `None` for anything else (a record,
+/// a text), whose writes [`ViewWalk::shake_places_keyed`] does not narrow.
+fn collection_element(tp: &Type) -> Option<Type> {
+    match tp.peel_link().base() {
+        Type::Vector(e, _) => Some((**e).clone()),
+        Type::Sorted(d, _, _)
+        | Type::Index(d, _, _)
+        | Type::Hash(d, _, _)
+        | Type::Radix(d, _, _)
+        | Type::Trie(d, _, _) => Some(Type::Reference(*d, crate::data::Deps::none())),
+        _ => None,
+    }
+}
+
 fn arm_returns(branch: &Value) -> bool {
     let ops = match branch {
         Value::Block(b) => &b.operators,
@@ -2027,16 +2042,38 @@ impl ViewWalk<'_> {
         // known, so its whole place below the parameter itself is taken, the safe direction.
         // A reassignment rebinds a NAME and writes nothing the sibling reaches.  Expanded once:
         // the aliases' own aliases are the places already shaken.
+        //
+        // Narrowed by what moved: a write to a WHOLE collection moves its elements only, so a
+        // sibling that cannot hold such an element has no view among them — `out += [Hit {…}]`
+        // moves `Hit` records, never the `Node` records their references name, and ending
+        // `n`'s views there would copy them and break identity (`&a == &t`, loft#2500's cell).
+        // A write to a field place leaves the element type unread here and expands as before.
         if cause == ViewCause::Reassigned {
             return;
         }
-        let aliased: HashSet<(u16, u32)> = places
-            .iter()
-            .filter_map(|p| self.param_aliases.get(&p.0))
-            .flatten()
-            .map(|&q| (q, ANY_FIELD))
-            .filter(|q| !places.contains(q))
-            .collect();
+        let mut aliased: HashSet<(u16, u32)> = HashSet::default();
+        for p in places {
+            let Some(others) = self.param_aliases.get(&p.0) else {
+                continue;
+            };
+            let moved = if p.1 == ANY_FIELD {
+                collection_element(self.function.tp(p.0))
+            } else {
+                None
+            };
+            for &q in others {
+                let reaches = moved.as_ref().is_none_or(|e| {
+                    crate::data::type_may_hold(
+                        self.data,
+                        self.function.tp(q),
+                        std::slice::from_ref(e),
+                    )
+                });
+                if reaches && !places.contains(&(q, ANY_FIELD)) {
+                    aliased.insert((q, ANY_FIELD));
+                }
+            }
+        }
         if !aliased.is_empty() {
             self.shake_places_keyed_here(
                 &aliased,
