@@ -652,7 +652,9 @@ load, and the risk), [rewrites.md](formal/rewrites.md) `(R-Header)` THE ROOM and
 counter clause, [heap.md](formal/heap.md) `(H-WriteLocked-Static)`; guard
 `tests/store_image_sound.rs` (a changed image refused by `store_load` on every backend).  Built:
 every loader walks, `store_load_untrusted` is gone; a held header carries no room and no access
-tests one (`src/c/loft_rt.h` `LOFT_VH_LEN`).  Not built yet: every write through a held header
-still tests the lock.  Owed: the lock test kept only where a `#lock` reaches, proven counter
-writes, a `#lock`ed store's write still refused, a guard that every loader the standard
-library defines walks, and a cheaper walk.
+tests one (`src/c/loft_rt.h` `LOFT_VH_LEN`); an element write at a range counter inside its
+held vector takes no index test (`loft_vh_put_*`).  Not built yet: every write through a held
+header still tests the lock.  Owed: the lock test only on writes into a store a `#lock` can
+reach — decided per store, never by a construct elsewhere in the program — a `#lock`ed store's
+write still refused, a guard that every loader the standard library defines walks, and a
+cheaper walk.
