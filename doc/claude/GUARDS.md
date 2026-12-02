@@ -24,7 +24,7 @@ how — and that is established by **reasoning about the mechanic at n=1, determ
 A stress run does not *find* a race; it verifies that the small-scale soundness claim held.
 A clean 10 000-iteration run proves nothing about absence (the window may be narrow), and a
 dirty one is only a louder hint.  (The same distrust of statistics as the store refcount in
-[GOALS.md § Goal E](GOALS.md#goal-e--predictable-memory-the-programmers-model-is-the-truth).)
+[GOALS_MEMORY.md § Goal E](GOALS_MEMORY.md#goal-e--predictable-memory-the-programmers-model-is-the-truth).)
 
 The ladder: **reason the mechanic small → state the soundness claim → only then**, if the
 claim is "race-free *because* lock X holds under contention", reach for stress or the

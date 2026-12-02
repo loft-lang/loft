@@ -76,7 +76,7 @@ reliable stays on WS). The arcade-machine model (§ below) is what these two ser
 ## The goal this plan serves — arcade-style multiplayer (one machine, distributed)
 
 This goal is an instance of the project's purpose
-([GOALS § Purpose](../../GOALS.md) — **bringing fun to game developers and
+([GOALS_PURPOSE.md § Purpose](../../GOALS_PURPOSE.md#purpose--what-loft-is-for) — **bringing fun to game developers and
 players**): for *players*, the arcade machine is the most fun-dense multiplayer form
 ever built — walk up, grab the stick, compete with the people in the room; for
 *developers*, the same-machine model is the most fun to BUILD on — one world, one

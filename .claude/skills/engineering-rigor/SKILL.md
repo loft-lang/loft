@@ -311,10 +311,11 @@ debugging policy and test layout.
   cost-of-next-case, one-home-per-fact, subtraction-not-a-guard, matched-to-domain)
   and the countable brittleness form.
 - **Heavyweight investigations** — `doc/claude/plans/_INVESTIGATION_TEMPLATE.md`.
-- **The deep why** — `doc/claude/GOALS.md` § Stability trumps features: robustness by
+- **The deep why** — `doc/claude/GOALS_SOUNDNESS.md` § Stability trumps features: robustness by
   *subtraction* — remove the mechanism rather than guard it; the reason the short version is
-  usually the robust one.  § Don't tolerate re-derivation patterns there is the "own the
-  medium" step: one explicit home for shared state, and the second derivation deleted.
+  usually the robust one.  `doc/claude/GOALS_METHOD.md` § Don't tolerate re-derivation
+  patterns is the "own the medium" step: one explicit home for shared state, and the second
+  derivation deleted.
 - **The cheapest probe in loft** — `loft introspect prog.loft` (IR and bytecode in one
   capture), `loft --native-emit out.c prog.loft` for the C backend's source, and a
   `LOFT_LOG` preset; the `loft-debug` skill has the

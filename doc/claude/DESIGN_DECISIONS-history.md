@@ -1270,7 +1270,7 @@ before the writer baked in the unboxed layout and crashed at runtime
 consumer needs the shape: the @PLN18 kernel that surfaced it
 immediately preferred a struct (`w.n`), which also makes the sharing
 visible at every use site.  First worked example of
-[GOALS.md § "Stability trumps features"](GOALS.md#stability-trumps-features).
+[GOALS_SOUNDNESS.md § "Stability trumps features"](GOALS_SOUNDNESS.md#stability-trumps-features).
 
 **Decision.** **Closed — rejected at compile time.**  Dated
 2026-06-10.  When more than one closure captures a scalar that any
@@ -1521,7 +1521,7 @@ load-bearing rules:
    turn-offs. "Not learnable from above" is the goal; "the dev had to learn it anyway"
    is a bug.
 
-**Anti-cage.** This is [GOALS.md § Purpose](GOALS.md#purpose--what-loft-is-for)'s "win
+**Anti-cage.** This is [GOALS_PURPOSE.md § Purpose](GOALS_PURPOSE.md#purpose--what-loft-is-for)'s "win
 the dependability *without the cage*" stated as a boundary. The AS/400's engine bought
 its reliability as a *closed* box — opaque to everyone. loft's engine is closed only to
 the developer's *concern*, and open to anyone who wants to work on loft itself; everything

@@ -53,7 +53,7 @@ language should be keeping to itself.
 The test loft holds itself to is frequency in idiomatic code: **a well-built
 library, used as intended, should need zero `as`**. A deliberate `x as u8` at the
 moment you *choose* to throw bits away is fine — you are in the editor, doing it
-on purpose. ([GOALS.md § Goal F](../GOALS.md))
+on purpose. ([GOALS_SURFACE.md § Goal F](../GOALS_SURFACE.md))
 
 ## Why records with indexes live in the language, not a library
 
@@ -103,7 +103,7 @@ Keeping four modes honest is expensive: every semantic change ships to the
 interpreter and the native backend **in lockstep**, and cross-mode divergence is
 treated as a bug rather than a quirk. That cost is accepted deliberately, because
 a language whose browser build behaves differently from its native build cannot
-make the "share a link" promise. ([GOALS.md § Goal D](../GOALS.md))
+make the "share a link" promise. ([GOALS_PARITY.md § Goal D](../GOALS_PARITY.md))
 
 ## Why the standard library is small, and libraries are chunked
 
