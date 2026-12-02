@@ -189,7 +189,8 @@ pub(crate) const TYVECTOR_INNER: u32 = 4;
 pub(crate) const TYVECTOR_DEP: u32 = 8;
 pub(crate) const TYROUTINE_N: u32 = 8;
 pub(crate) const TYITER_STEP: u32 = 4;
-pub(crate) const TYITER_INNER: u32 = 8;
+pub(crate) const TYITER_INNER: u32 = 16;
+pub(crate) const TYITER_KEEPS: u32 = 8;
 pub(crate) const TYSORTED_N: u32 = 8;
 pub(crate) const TYSORTED_KEYS: u32 = 4;
 pub(crate) const TYSORTED_DEP: u32 = 16;
@@ -1692,6 +1693,7 @@ mod tests {
         assert_eq!(pos(ids.ty_routine, "n"), TYROUTINE_N);
         assert_eq!(pos(ids.ty_iterator, "step"), TYITER_STEP);
         assert_eq!(pos(ids.ty_iterator, "inner"), TYITER_INNER);
+        assert_eq!(pos(ids.ty_iterator, "keeps"), TYITER_KEEPS);
         assert_eq!(pos(ids.ty_sorted, "n"), TYSORTED_N);
         assert_eq!(pos(ids.ty_sorted, "keys"), TYSORTED_KEYS);
         assert_eq!(pos(ids.ty_sorted, "dep"), TYSORTED_DEP);

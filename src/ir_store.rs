@@ -165,10 +165,11 @@ fn write_type(stores: &mut Stores, slot: &Record, ty: &Type) {
             slot.set_discriminant(stores, ds::TY_ROUTINE);
             slot.set_field_int(stores, ds::TYROUTINE_N, i64::from(*n));
         }
-        Type::Iterator(step, inner, _) => {
+        Type::Iterator(step, inner, keeps) => {
             slot.set_discriminant(stores, ds::TY_ITERATOR);
             type_child_rec(stores, slot, ds::TYITER_STEP, step);
             type_child_rec(stores, slot, ds::TYITER_INNER, inner);
+            slot.set_field_int(stores, ds::TYITER_KEEPS, i64::from(keeps.0));
         }
         Type::Sorted(n, keys, dep) => {
             slot.set_discriminant(stores, ds::TY_SORTED);

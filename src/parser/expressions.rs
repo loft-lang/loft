@@ -10954,7 +10954,29 @@ use a separate collection or add after the loop"
     pub(crate) fn parse_assign(&mut self, code: &mut Value) -> Type {
         let outer_discharge = self.last_place_discharge;
         let outer_read = self.length_local_read.replace(false);
+        let at = *self.lexer.peek_pos();
         let tp = self.parse_assign_inner(code);
+        // `@FR-H-Move` — a `??` whose join borrows nothing makes its local an owner only when
+        // it is that local's ONLY binding.  A local bound again (`x = mk(3); x = f() ?? d`,
+        // `x = f() ?? d; x = mk(5)`, a loop's `x = f(x) ?? d` handing its store to the next
+        // pass, `@FR-O-Witness`) releases its other stores through the view it is, so
+        // returning it copies as before (loft#2737): every such temp it depends on is cleared.
+        if let Value::Set(v, rhs) = code.unspan()
+            && *v < self.vars.count()
+            && self.first_bind_at.get(&(self.context, *v)) != Some(&(at.line, at.pos))
+        {
+            let mut joins = self.vars.tp(*v).depend();
+            if let Value::Block(bl) = rhs.unspan()
+                && bl.name == "ncc"
+            {
+                joins.extend(bl.result.depend());
+            }
+            for d in joins {
+                if self.vars.is_owned_join(d) {
+                    self.vars.set_owned_join(d, false);
+                }
+            }
+        }
         self.last_place_discharge = outer_discharge;
         if !self.first_pass
             && let Value::Set(v, _) = code.unspan()

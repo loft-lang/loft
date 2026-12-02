@@ -85,7 +85,7 @@ enum TypeT {
   TyRefVar { inner: TypeT },
   TyVector { inner: TypeT, dep: vector<integer> },
   TyRoutine { n: integer },
-  TyIterator { step: TypeT, inner: TypeT },
+  TyIterator { step: TypeT, inner: TypeT, keeps: integer = 0 },
   TySorted { n: integer, keys: vector<SortKey>, dep: vector<integer> },
   TyIndex { n: integer, keys: vector<SortKey>, dep: vector<integer> },
   TyRadix { n: integer, names: vector<NameRef>, dep: vector<integer> },

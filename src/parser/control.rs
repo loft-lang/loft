@@ -9712,6 +9712,20 @@ impl Parser {
             }
             for d in self.vars.tp(v).depend() {
                 if d < self.vars.count() && seen.insert(d) {
+                    // `@FR-H-Move` — a `??` temp whose join borrows nothing holds the store
+                    // its local owns on that path, and every other arm's store is a mint
+                    // of this frame: the local is no view, so its return moves.  Read as a
+                    // view, the return copied it, a second structure whose drop hook ran
+                    // again (loft#2737).  The mark holds only for a local's FIRST binding
+                    // (`Parser::parse_assign` clears it on a rebind).
+                    // `LOFT_NO_OWNED_JOIN_RETURN=1` copies again.
+                    if self.vars.is_owned_join(d)
+                        && !crate::env_once!(
+                            std::env::var_os("LOFT_NO_OWNED_JOIN_RETURN").is_some()
+                        )
+                    {
+                        continue;
+                    }
                     if !attr_names.contains_key(self.vars.name(d)) {
                         return true; // borrows from a non-parameter local
                     }

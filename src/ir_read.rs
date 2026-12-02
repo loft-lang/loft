@@ -211,9 +211,12 @@ pub fn read_type(stores: &Stores, slot: Record) -> Type {
                 stores,
                 slot.field_child(stores, ds::TYITER_INNER),
             )),
-            // `@FR-I-Keep` — the image carries no attributes: each run-time behaviour they
-            // select is an op the parser already emitted.
-            crate::data::CursorKeeps::NONE,
+            // `@FR-I-Keep` — what a cursor keeps is part of its type: a caller compiled against a
+            // signature read from the image is checked against it (`p: iterator<T[#break]>`
+            // declares that the callee may end the caller's loop), so the image carries it.
+            crate::data::CursorKeeps(
+                u8::try_from(slot.field_int(stores, ds::TYITER_KEEPS)).unwrap_or(0),
+            ),
         ),
         TypeKind::Sorted => Type::Sorted(
             slot.field_int(stores, ds::TYSORTED_N) as u32,
@@ -1387,6 +1390,14 @@ mod tests {
                 Box::new(Type::Integer(IntegerSpec::wide())),
                 Box::new(Type::Null),
                 crate::data::CursorKeeps::NONE,
+            ),
+            // `@FR-I-Keep` — a cursor's attributes survive the image.
+            Type::Iterator(
+                Box::new(Type::Integer(IntegerSpec::wide())),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps(
+                    crate::data::CursorKeeps::COUNT | crate::data::CursorKeeps::BREAK,
+                ),
             ),
             Type::Sorted(
                 3,

@@ -1160,6 +1160,61 @@ impl Scopes<'_> {
         self.var_order.extend(records);
     }
 
+    /// `@FR-H-Drop` — a local bound to an owned `??` (`a = f() ?? d`, `a = next(g) ?? d`)
+    /// views the `??` temp, which owns the subject's store, and the stores its default arms
+    /// deliver (a literal's buffer, a call default's owner, a nested `??`'s own).  All are
+    /// minted where the local is bound, so they release in the local's turn — just after it,
+    /// in reverse declaration order — not in the temps' creation order at the head of the
+    /// function, which released `a`'s record before `b`'s.  A borrowed subject's temp
+    /// (`skip_free`) owns nothing and stays.  `LOFT_NO_NCC_BINDING_TURN=1` leaves them.
+    pub(super) fn ncc_in_binding_turn(&mut self, v: u16, value: &Value, function: &Function) {
+        fn turn(bl: &crate::data::Block, function: &Function, out: &mut Vec<u16>) {
+            let Some(Value::Set(t, _)) = bl.operators.first().map(Value::unspan) else {
+                return;
+            };
+            if function.is_skip_free(*t) {
+                return;
+            }
+            out.push(*t);
+            out.extend(Scopes::ncc_fallback_holders(bl));
+            let mut arms = Vec::new();
+            if let Some(last) = bl.operators.last() {
+                Scopes::ncc_tail_arms(last, &mut arms);
+            }
+            for a in arms {
+                if let Value::Block(inner) = a.unspan()
+                    && inner.name == "ncc"
+                {
+                    turn(inner, function, out);
+                }
+            }
+        }
+        if crate::env_once!(std::env::var_os("LOFT_NO_NCC_BINDING_TURN").is_some()) {
+            return;
+        }
+        let Value::Block(bl) = value.unspan() else {
+            return;
+        };
+        if bl.name != "ncc" {
+            return;
+        }
+        let mut owners = Vec::new();
+        turn(bl, function, &mut owners);
+        if owners.is_empty() || self.var_order.last() != Some(&v) {
+            return;
+        }
+        self.var_order.pop();
+        // Pushed in reverse, so the sweep (which walks `var_order` backwards) releases the
+        // subject's temp first, then each default's holder.
+        for o in owners.iter().rev() {
+            if let Some(pos) = self.var_order.iter().position(|x| x == o) {
+                self.var_order.remove(pos);
+                self.var_order.push(*o);
+            }
+        }
+        self.var_order.push(v);
+    }
+
     #[must_use]
     pub(super) fn variables(&self, to_scope: u16) -> Vec<u16> {
         let mut scopes = HashSet::default();

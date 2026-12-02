@@ -562,6 +562,16 @@ impl Scopes<'_> {
         true
     }
 
+    /// Is `w` the buffer a record or enum literal is built in (`P { … }`, a unit variant): the
+    /// literal block's tail, a compiler work-ref the frame frees at its exit, so the store it
+    /// answers is that buffer's and never a lift's (loft#2736).
+    fn is_record_literal_buffer(jb: &Block, w: u16, function: &Function) -> bool {
+        matches!(jb.name, "Object" | "EnumUnitLit")
+            && function.is_compiler_generated(w)
+            && function.name(w).starts_with("__ref_")
+            && !function.is_skip_free(w)
+    }
+
     /// The one variable whose store a borrowed arm of this `ncc` block answers, where every
     /// other arm yields a store the frame owns (`Own::Owned`): `f() ?? d`, `f() ?? o.m`,
     /// `f() ?? vs[1].m` — a projection lives in its root's store, so the root is the base.
@@ -637,9 +647,9 @@ impl Scopes<'_> {
                     ) && let Some(Value::Var(w)) = jb.operators.last().map(Value::unspan)
                         && (jb.name == "join-arm-owner"
                             || (*w < function.count()
-                                && crate::variables::owns_literal_backing_store(
+                                && (crate::variables::owns_literal_backing_store(
                                     function.name(*w),
-                                ))) =>
+                                ) || Self::is_record_literal_buffer(jb, *w, function)))) =>
                 {
                     if !bases.contains(w) {
                         bases.push(*w);
@@ -695,7 +705,7 @@ impl Scopes<'_> {
     }
 
     /// The terminal value of each arm of an `ncc` block's tail `if`.
-    fn ncc_tail_arms<'a>(val: &'a Value, out: &mut Vec<&'a Value>) {
+    pub(super) fn ncc_tail_arms<'a>(val: &'a Value, out: &mut Vec<&'a Value>) {
         match val.unspan() {
             Value::If(_, t, f) => {
                 Self::ncc_tail_arms(t, out);
@@ -727,6 +737,23 @@ impl Scopes<'_> {
             // @FR-B-RefType-Return — a place-returning call yields a DbRef into a caller store,
             // never a callee-minted record temporary to lift and free.
             return None;
+        }
+        // `@FR-G-Own` — an ADVANCE's record is the consumer's, fresh (a bound `x = next(g)`
+        // frees it), and read inline (`next(g).k`) it was owned by nothing: one leaked record
+        // per evaluation, on every cursor kind (loft#2740).  The op carries no type, so the
+        // record's comes from the cursor it advances (`iterator<R>`).  An exhausted advance
+        // answers null, which the lift's free skips.  `LOFT_NO_ADVANCE_LIFT=1` leaves it.
+        if let Value::Call(fn_nr, args) = val.unspan()
+            && (*fn_nr as usize) < data.definitions.len()
+            && data.def(*fn_nr).name() == "OpCoroutineNext"
+            && !crate::env_once!(std::env::var_os("LOFT_NO_ADVANCE_LIFT").is_some())
+            && let Some(Value::Var(c)) = args.first().map(Value::unspan)
+            && *c < function.count()
+            && let Type::Iterator(step, _, _) = function.tp(*c).base()
+            && let (elem @ (Type::Reference(..) | Type::Enum(_, true, _)), opt) =
+                step.peel_optional()
+        {
+            return Some(Self::reopt(opt, elem.with_deps(&Deps::none())));
         }
         // loft#721 — a closure call is lifted only when its target definition is
         // known AND that definition does not return a borrowed view.
@@ -804,6 +831,20 @@ impl Scopes<'_> {
             && let (Type::Reference(d_nr, dep), opt) = bl.result.peel_optional()
             && ((dep.is_empty() && !subject_is_call_ref) || self.ncc_join_is_witnessed(val, data))
         {
+            // `@FR-H-FreeTwice` — the lift owns the subject's store only.  A default arm answers
+            // a store someone else frees — a local (`next(it) ?? d`), or the buffer a record
+            // literal is built in (`next(it) ?? P { … }`) — so the lift's free is guarded against
+            // each such base, as the keyed branch below guards it: it declines where the
+            // default answered.  Unguarded, an exhausted generator's default was freed twice,
+            // or under the live local (loft#2736).  `LOFT_NO_NCC_REF_ARM_WITNESS=1` declines.
+            if crate::keys::lift_join_witness_enabled()
+                && !crate::env_once!(std::env::var_os("LOFT_NO_NCC_REF_ARM_WITNESS").is_some())
+                && let Some(bases) = self.ncc_local_arm_bases(bl, data, function)
+                && !bases.is_empty()
+            {
+                self.pending_join_witness.set(bases[0]);
+                *self.pending_extra_witnesses.borrow_mut() = bases[1..].to_vec();
+            }
             return Some(Self::reopt(opt, Type::Reference(*d_nr, Deps::none())));
         }
         // …and a `!` discharge of a loft call's record answer (`{#ncr _ncr_N = f(…); <check>;

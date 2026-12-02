@@ -948,6 +948,9 @@ struct SiteRec {
     holders: BTreeSet<u16>,
     uses: BTreeSet<String>,
     ends: BTreeSet<String>,
+    /// The cursor an ADVANCE site (`OpCoroutineNext`) steps: `OpCoroutineExhausted(g)` says
+    /// its latest answer was null (`decide`).
+    advances: Option<u16>,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -977,6 +980,7 @@ struct Ops {
     free_in: u32,
     store_live: u32,
     not: u32,
+    coro_exhausted: u32,
     unconditional: BTreeSet<u32>,
     conditional: BTreeSet<u32>,
     text_free: u32,
@@ -1004,6 +1008,7 @@ impl Ops {
             free_in: data.def_nr("OpFreeRecordIn"),
             store_live: data.def_nr("OpStoreLive"),
             not: data.def_nr("OpNot"),
+            coro_exhausted: data.def_nr("OpCoroutineExhausted"),
             unconditional: s.unconditional_ref_frees.iter().copied().collect(),
             conditional: s.conditional_ref_frees.iter().copied().collect(),
             text_free: s.text_free,

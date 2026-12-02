@@ -91,7 +91,11 @@ use sha2::{Digest, Sha256};
 ///
 /// 20 — a program manifest names the identity of the image it was written with (`bfid`,
 /// loft#2532), and a warm load takes no other: a manifest without the line is a miss.
-const CACHE_FORMAT_VERSION: u8 = 20;
+///
+/// 21 — `TyIterator` carries `keeps` (byte 8, `inner` moved 8 → 16): a warm load read an
+/// iterator's inner type from where its attributes now are, and dropped `#break` from a
+/// signature its callers are compiled against.
+const CACHE_FORMAT_VERSION: u8 = 21;
 
 /// Loft crate version — a release bump invalidates every cache.
 const LOFT_VERSION: &str = env!("CARGO_PKG_VERSION");

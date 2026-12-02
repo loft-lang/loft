@@ -605,6 +605,11 @@ pub struct Function {
     /// too made store confinement free that store at its own block's exit), so a closure
     /// capture of the result learns the other arm here: `scopes::capture_join_candidates`.
     join_owners: HashMap<u16, Vec<u16>>,
+    /// `@FR-H-Move` — the `??` temps (`__ncc_N`) whose join has no BORROWED arm: the subject
+    /// is an owned call's store the temp holds, and every default is a store this frame mints
+    /// (a literal's buffer, a call default's owner, a nested such join, `null`).  A local bound
+    /// to such a join owns what it holds on every path, so returning it MOVES (loft#2737).
+    owned_joins: std::collections::HashSet<u16>,
     /// `@FR-H-RefHome` — the stored references to copy out before a local's store is freed:
     /// `[holder, field offset, owner, record type]`, the holder a parameter whose field may
     /// name a record of the store `owner` owns.  Set by `Parser::check_reshape_under_reference`
@@ -1010,6 +1015,7 @@ impl Function {
             nullable_text_buffers: std::collections::HashSet::new(),
             capture_placeholders: std::collections::HashSet::new(),
             join_owners: HashMap::new(),
+            owned_joins: std::collections::HashSet::new(),
             ref_evacuations: Vec::new(),
             ref_named: Vec::new(),
             name: name.to_string(),
@@ -1295,6 +1301,7 @@ impl Function {
         // parsing (loft#1721).
         self.join_owners.clear();
         self.join_owners.clone_from(&other.join_owners);
+        self.owned_joins.clone_from(&other.owned_joins);
         self.ref_evacuations.clone_from(&other.ref_evacuations);
         self.ref_named.clone_from(&other.ref_named);
         // CARRIED: pass 1 promotes a `text?` local to a hidden work buffer and pass 2 reads
@@ -1390,6 +1397,7 @@ impl Function {
             nullable_text_buffers: other.nullable_text_buffers.clone(),
             capture_placeholders: other.capture_placeholders.clone(),
             join_owners: other.join_owners.clone(),
+            owned_joins: other.owned_joins.clone(),
             ref_evacuations: other.ref_evacuations.clone(),
             ref_named: other.ref_named.clone(),
             name: other.name.clone(),
@@ -3820,6 +3828,22 @@ impl Function {
                 entry.push(o);
             }
         }
+    }
+
+    /// Record whether the `??` temp `tmp`'s join has no borrowed arm (see `owned_joins`).  Both
+    /// passes set it, and the pass that sees the default decides.
+    pub fn set_owned_join(&mut self, tmp: u16, owned: bool) {
+        if owned {
+            self.owned_joins.insert(tmp);
+        } else {
+            self.owned_joins.remove(&tmp);
+        }
+    }
+
+    /// Is `var_nr` a `??` temp whose join has no borrowed arm?
+    #[must_use]
+    pub fn is_owned_join(&self, var_nr: u16) -> bool {
+        self.owned_joins.contains(&var_nr)
     }
 
     /// The other stores `var_nr` — a `??` temp — may deliver; empty for every other local.
