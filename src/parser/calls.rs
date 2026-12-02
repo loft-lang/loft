@@ -1661,7 +1661,7 @@ impl Parser {
             .filter(|&&(_, lv)| lv != u16::MAX)
             .map(|&(f, _)| crate::data::v_set(f, Value::Boolean(false)))
             .collect();
-        let keep = !matches!(tp, Type::Void | Type::Never);
+        let keep = !matches!(tp.base(), Type::Void | Type::Never);
         let tmp = keep.then(|| self.create_unique("__brk_call", tp));
         ops.push(match tmp {
             Some(t) => crate::data::v_set(t, call),

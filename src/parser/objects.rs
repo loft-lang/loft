@@ -8015,29 +8015,15 @@ impl Parser {
         }
     }
 
-    /// `@FR-B-Copy` — `S { f₁: e₁, …, ..base }`, the record UPDATE (loft-lang/plans#202 P2):
-    /// the value is a COPY of `base` with the named fields written over it, and it lowers to
-    /// the two statements it stands for — `dest = base;` then `dest.fᵢ = eᵢ;` for each named
-    /// field, in order — through the assignment path those statements take, so a `text` or
-    /// collection field releases what the copy brought (`OpSetTextReplace`, `OpClearVector`),
-    /// a `const` field is refused, and the IR is the two statements' own.  `dest` is the
-    /// variable the literal is bound to when it is the whole right-hand side (the update then
-    /// IS the assignment: `Value::Insert`, `Type::Rewritten`), else a work reference the
-    /// value is answered from.  `..base` is the last entry; the base is a `S`, not absent.
-    /// A VARIANT literal updates the same way when the base's static type IS that variant
-    /// (loft-lang/plans#202 P2b): the copy carries the tag, so no runtime check is made or
-    /// wanted — a base typed as the ENUM is refused, naming the checked cast
-    /// (`..(n as V)` inside `if n is V`) that names the variant statically.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one road: the destination, the named fields as assignments, the base and its four refusals, the bind"
-    )]
     /// `E {` followed by `..` (or a `field:`): the whole-value copy of a struct-enum (`@FR-B-Copy`,
     /// loft#2728).  Looked ahead so an `E {` that is not one — a block after a type name —
     /// parses as it did.
     fn is_whole_enum_copy(&mut self, d_nr: u32) -> bool {
         if self.data.def_type(d_nr) != DefType::Enum
-            || !matches!(self.data.def(d_nr).returned(), Type::Enum(_, true, _))
+            || !matches!(
+                self.data.def(d_nr).returned().base(),
+                Type::Enum(_, true, _)
+            )
             || !self.lexer.peek_token("{")
         {
             return false;
@@ -8052,6 +8038,24 @@ impl Parser {
         copy
     }
 
+    /// `@FR-B-Copy` — `S { f₁: e₁, …, ..base }`, the record UPDATE (loft-lang/plans#202 P2):
+    /// the value is a COPY of `base` with the named fields written over it, and it lowers to
+    /// the two statements it stands for — `dest = base;` then `dest.fᵢ = eᵢ;` for each named
+    /// field, in order — through the assignment path those statements take, so a `text` or
+    /// collection field releases what the copy brought (`OpSetTextReplace`, `OpClearVector`),
+    /// a `const` field is refused, and the IR is the two statements' own.  `dest` is the
+    /// variable the literal is bound to when it is the whole right-hand side (the update then
+    /// IS the assignment: `Value::Insert`, `Type::Rewritten`), else a work reference the
+    /// value is answered from.  `..base` is the last entry; the base is a `S`, not absent.
+    /// A VARIANT literal updates the same way when the base's static type IS that variant
+    /// (loft-lang/plans#202 P2b): the copy carries the tag, so no runtime check is made or
+    /// wanted — a base typed as the ENUM is refused, naming the checked cast
+    /// (`..(n as V)` inside `if n is V`) that names the variant statically.  A whole
+    /// struct-enum `E { ..base }` is this road with no named fields (loft#2728).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one road: the destination, the named fields as assignments, the base and its four refusals, the bind"
+    )]
     fn parse_object_update(
         &mut self,
         td_nr: u32,
@@ -8068,7 +8072,10 @@ impl Parser {
         // `E { ..base }`: a copy of a whole struct-enum, which names no fields — which variant
         // the base holds is a runtime fact, and the copy carries its tag (loft#2728).
         let whole_enum = self.data.def_type(td_nr) == DefType::Enum
-            && matches!(self.data.def(td_nr).returned(), Type::Enum(_, true, _));
+            && matches!(
+                self.data.def(td_nr).returned().base(),
+                Type::Enum(_, true, _)
+            );
         if !variant && !whole_enum && self.data.def_type(td_nr) != DefType::Struct {
             if !self.first_pass {
                 self.lexer.pos_diagnostic(

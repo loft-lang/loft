@@ -201,7 +201,7 @@ impl Cx<'_> {
                 params.push("loft_text *".into());
             } else {
                 params.push(
-                    if visible == 0 && matches!(a.typedef, Type::Enum(_, false, _)) {
+                    if visible == 0 && matches!(a.typedef.base(), Type::Enum(_, false, _)) {
                         "uint8_t".into()
                     } else if visible == 0 {
                         "loft_ref".into()
@@ -232,7 +232,7 @@ impl Cx<'_> {
         for a in def.attributes() {
             if !a.hidden {
                 args.push(
-                    if visible == 0 && matches!(a.typedef, Type::Enum(_, false, _)) {
+                    if visible == 0 && matches!(a.typedef.base(), Type::Enum(_, false, _)) {
                         // A plain enum is a byte, not a record: its override takes the value.
                         "*loft_at(cx, loft_store_of(cx, r), r.rec, r.pos)".into()
                     } else if visible == 0 {

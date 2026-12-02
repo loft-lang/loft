@@ -430,10 +430,8 @@ impl Scopes<'_> {
                     // onto the buffer and joined with a construction (`if c { W { xs: [rep!] } }
                     // else { rep! }`) got no conditional free, and the run that copied it left
                     // its store owned by nobody (loft#2727).
-                    if matches!(
-                        nullable_join_type(function.tp(v)),
-                        Type::Reference(_, _) | Type::Enum(_, true, _)
-                    ) && self.owns_freeable_store(function, data, v)
+                    if joins_as_record(function.tp(v))
+                        && self.owns_freeable_store(function, data, v)
                         && !null_arm_record_sources.contains(&v)
                     {
                         null_arm_record_sources.push(v);
@@ -535,10 +533,7 @@ impl Scopes<'_> {
                 if function.is_argument(v)
                     && !sources.contains(&v)
                     && !null_arm_record_sources.contains(&v)
-                    && matches!(
-                        nullable_join_type(function.tp(v)),
-                        Type::Reference(_, _) | Type::Enum(_, true, _)
-                    )
+                    && joins_as_record(function.tp(v))
                 {
                     let n = function.name(v);
                     if n != "__retbuf"
@@ -1888,12 +1883,10 @@ fn hooks_follow_returned_frees(ls: &mut [Value], ret: u16, data: &Data) {
     }
 }
 
-/// The type a join-return source is asked about: through `base()` (`@FR-L-Null` — `t?` owns its
-/// store as `t` does), unless `LOFT_NO_NULLABLE_JOIN_SOURCE=1` asks bare, as before loft#2727.
-fn nullable_join_type(tp: &Type) -> &Type {
-    if crate::keys::nullable_join_source() {
-        tp.base()
-    } else {
-        tp
-    }
+/// Does a join of `tp` own a record the free must reach — a struct or a struct-enum, and its
+/// `t?` as `t` (`@FR-L-Null`, loft#2727)?  `LOFT_NO_NULLABLE_JOIN_SOURCE=1` asks a `t?` bare
+/// again, so it owns none.
+fn joins_as_record(tp: &Type) -> bool {
+    matches!(tp.base(), Type::Reference(_, _) | Type::Enum(_, true, _))
+        && (crate::keys::nullable_join_source() || !matches!(tp, Type::Optional(_)))
 }

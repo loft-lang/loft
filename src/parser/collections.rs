@@ -3502,7 +3502,7 @@ use #count instead"
             Value::Call(stub, _) => *stub,
             _ => unreachable!("try_bound_to_text_call answers a call"),
         };
-        let is_null = if matches!(self.data.attr_type(stub, 0), Type::Enum(_, false, _)) {
+        let is_null = if matches!(self.data.attr_type(stub, 0).base(), Type::Enum(_, false, _)) {
             // A plain enum is a byte: its null is the absent discriminant.
             let present = self.cl("OpConvBoolFromEnum", &[subject]);
             self.cl("OpNot", &[present])
@@ -9599,7 +9599,7 @@ impl Parser {
         if *if_step != Value::Null {
             return Err("a filtered loop knows its last match only by testing the rest");
         }
-        if matches!(in_type, Type::Text(_)) {
+        if matches!(in_type.base(), Type::Text(_)) {
             let next_var = self.vars.var(&format!("{id}#next"));
             let index_var = self.vars.var(&format!("{id}#index"));
             return match text {

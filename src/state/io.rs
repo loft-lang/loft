@@ -923,7 +923,7 @@ impl State {
         // A plain enum is a byte, not a record: its override takes the value the walk met.
         if self.data_ptr.get().is_some_and(|d| {
             matches!(
-                d.def(o).attributes().first().map(|a| &a.typedef),
+                d.def(o).attributes().first().map(|a| a.typedef.base()),
                 Some(crate::data::Type::Enum(_, false, _))
             )
         }) {
