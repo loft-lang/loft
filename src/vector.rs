@@ -105,15 +105,24 @@ pub fn insert_vector(db: &DbRef, size: u32, index: i64, stores: &mut [Store]) ->
         return DbRef::NULL;
     }
     let real = real as i32;
-    let store = keys::mut_store(db, stores);
-    let mut vec_rec = store.collection_rec(db.rec, db.pos);
+    let mut vec_rec = keys::store(db, stores).collection_rec(db.rec, db.pos);
     let new_length;
     if vec_rec == 0 {
+        let store = keys::mut_store(db, stores);
         vec_rec = store.claim(checked_vec_cap(grown_elems(1, size), size));
         store.set_u32_raw(db.rec, db.pos, vec_rec);
-        new_length = 1;
-    } else {
+        store.set_u32_raw(vec_rec, 4, 1);
+        crate::walks::allocated(db, vec_rec, stores);
+        crate::walks::inserted(db, i64::from(real), 1, size, stores);
+        return DbRef {
+            store_nr: db.store_nr,
+            rec: vec_rec,
+            pos: checked_vec_pos(real as u32, size),
+        };
+    }
+    {
         new_length = len + 1;
+        let store = keys::mut_store(db, stores);
         // The growth step only when the room runs out (`@FR-Col-Capacity`).
         let words = u32::try_from(store.read::<i32>(vec_rec, 0)).unwrap_or(0);
         let new_vec = if new_length > vector_capacity(words, size) {
@@ -126,8 +135,10 @@ pub fn insert_vector(db: &DbRef, size: u32, index: i64, stores: &mut [Store]) ->
         };
         if new_vec != vec_rec {
             store.set_u32_raw(db.rec, db.pos, new_vec);
+            crate::walks::rekey(db.store_nr, vec_rec, new_vec, stores);
             vec_rec = new_vec;
         }
+        let store = keys::mut_store(db, stores);
         store.copy_block(
             new_vec,
             checked_vec_pos(real as u32, size) as isize,
@@ -136,7 +147,8 @@ pub fn insert_vector(db: &DbRef, size: u32, index: i64, stores: &mut [Store]) ->
             (len as isize - real as isize) * size as isize,
         );
     }
-    store.set_u32_raw(vec_rec, 4, new_length);
+    keys::mut_store(db, stores).set_u32_raw(vec_rec, 4, new_length);
+    crate::walks::inserted(db, i64::from(real), 1, size, stores);
     DbRef {
         store_nr: db.store_nr,
         rec: vec_rec,
@@ -203,6 +215,7 @@ pub fn pre_alloc_vector(db: &DbRef, count: u32, elem_size: u32, stores: &mut [St
     let new_rec = store.claim(words);
     store.set_u32_raw(db.rec, db.pos, new_rec);
     store.set_u32_raw(new_rec, 4, 0); // length = 0
+    crate::walks::allocated(db, new_rec, stores);
 }
 
 /// Give `db`'s vector room for `count` elements, so appending that many performs
@@ -241,6 +254,7 @@ pub fn reserve_vector(db: &DbRef, count: i64, elem_size: u32, stores: &mut [Stor
         let new_rec = store.claim(words);
         store.set_u32_raw(db.rec, db.pos, new_rec);
         store.set_u32_raw(new_rec, 4, 0); // length = 0
+        crate::walks::allocated(db, new_rec, stores);
         return;
     }
     // `resize` returns early when the block is already big enough, so shrinking
@@ -249,6 +263,7 @@ pub fn reserve_vector(db: &DbRef, count: i64, elem_size: u32, stores: &mut [Stor
     let new_rec = store.resize(vec_rec, words);
     if new_rec != vec_rec {
         store.set_u32_raw(db.rec, db.pos, new_rec);
+        crate::walks::rekey(db.store_nr, vec_rec, new_rec, stores);
     }
 }
 
@@ -298,7 +313,9 @@ pub fn append_bytes(db: &DbRef, bytes: &[u8], stores: &mut [Store]) {
         vec_rec = store.claim(checked_vec_cap(grown_elems(n, 1), 1));
         store.set_u32_raw(db.rec, db.pos, vec_rec);
         store.set_u32_raw(vec_rec, 4, 0);
+        crate::walks::allocated(db, vec_rec, stores);
     }
+    let store = keys::mut_store(db, stores);
     let length = store.get_u32_raw(vec_rec, 4);
     let Some(needed) = length.checked_add(n) else {
         return;
@@ -311,9 +328,11 @@ pub fn append_bytes(db: &DbRef, bytes: &[u8], stores: &mut [Store]) {
         let new_vec = store.resize(vec_rec, checked_vec_cap(grown_elems(needed, 1), 1));
         if new_vec != vec_rec {
             store.set_u32_raw(db.rec, db.pos, new_vec);
+            crate::walks::rekey(db.store_nr, vec_rec, new_vec, stores);
             vec_rec = new_vec;
         }
     }
+    let store = keys::mut_store(db, stores);
     let (from, to) = (length as usize, needed as usize);
     let Some(dst) = store.buffer(vec_rec).get_mut(from..to) else {
         return;
@@ -431,6 +450,7 @@ pub fn vector_append(db: &DbRef, size: u32, stores: &mut [Store]) -> DbRef {
         vec_rec = store.claim(checked_vec_cap(grown_elems(1, size), size));
         store.set_u32_raw(db.rec, db.pos, vec_rec);
         store.set_u32_raw(vec_rec, 4, 0); // initial length
+        crate::walks::allocated(db, vec_rec, stores);
         0
     } else {
         let length = store.get_u32_raw(vec_rec, 4);
@@ -477,6 +497,7 @@ pub fn vector_append(db: &DbRef, size: u32, stores: &mut [Store]) -> DbRef {
             // owner slot, the place every long-term reference to this vector names.
             if new_vec != vec_rec {
                 store.set_u32_raw(db.rec, db.pos, new_vec);
+                crate::walks::rekey(db.store_nr, vec_rec, new_vec, stores);
                 vec_rec = new_vec;
             }
         }
@@ -508,6 +529,7 @@ pub fn vector_buffer_reset(db: &DbRef, stores: &mut [Store]) {
     if db.is_null() || db.rec == 0 {
         return;
     }
+    crate::walks::cleared(db, stores);
     let store = keys::mut_store(db, stores);
     // A buffer that VIEWS foreign bytes (bound from a bridge's answer or a
     // slice of a mapping on the previous pass) has no length to reset: the reset drops
@@ -773,6 +795,7 @@ pub fn clear_vector(db: &DbRef, stores: &mut [Store]) {
         // indexes stores[u16::MAX].
         return;
     }
+    crate::walks::cleared(db, stores);
     let store = keys::mut_store(db, stores);
     // A view of foreign bytes is dropped by its clear, never written.
     if store.is_foreign() {
@@ -1839,12 +1862,13 @@ pub fn remove_vector(db: &DbRef, size: u32, index: i64, stores: &mut [Store]) ->
         return false; // nothing to remove from a null (absent) vector
     }
     let len = i64::from(length_vector(db, stores));
-    let store = keys::mut_store(db, stores);
-    let vec_rec = store.collection_rec(db.rec, db.pos);
     let i = if index < 0 { index + len } else { index };
+    let vec_rec = keys::store(db, stores).collection_rec(db.rec, db.pos);
     if i >= len || i < 0 || vec_rec == 0 {
         return false;
     }
+    crate::walks::removed(db, i, size, stores);
+    let store = keys::mut_store(db, stores);
     if len - i > 1 {
         // Shift elements [i+1 .. len) down to [i .. len-1): that is
         // `len - i - 1` elements.  Using `len - i` reads element `len` — one
@@ -2342,6 +2366,7 @@ pub fn vector_step_rev(data: &DbRef, pos: &mut i32, stores: &[Store]) {
 /// at — the string data stays in place; only the offset order
 /// changes.
 pub fn sort_text_vector(db: &DbRef, stores: &mut [Store]) {
+    crate::walks::reordered(db, stores);
     let len = length_vector(db, stores) as usize;
     if len < 2 {
         return;
@@ -2416,6 +2441,7 @@ pub enum SortOrder {
 /// observable only for floats, whose `-0.0` and `0.0` compare equal; equal integers are one
 /// value).  `elem_size` is the byte size of each element (1, 2, 4, or 8).
 pub fn sort_vector(db: &DbRef, elem_size: u16, order: SortOrder, stores: &mut [Store]) {
+    crate::walks::reordered(db, stores);
     let is_float = order == SortOrder::Float;
     let len = length_vector(db, stores) as usize;
     if len < 2 {
@@ -2497,6 +2523,7 @@ pub fn sort_vector(db: &DbRef, elem_size: u16, order: SortOrder, stores: &mut [S
 
 /// Reverse a vector in-place by swapping elements from the ends toward the middle.
 pub fn reverse_vector(db: &DbRef, elem_size: u32, stores: &mut [Store]) {
+    crate::walks::reordered(db, stores);
     let len = length_vector(db, stores);
     if len < 2 {
         return;

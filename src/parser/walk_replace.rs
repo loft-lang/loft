@@ -14,156 +14,11 @@
 //! pass-2 variable-counter drift.
 
 use super::{Data, DefType, Deps, Function, Level, Parser, Type, Value, diagnostic_format, v_set};
-use crate::database::Stores;
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
-
-const CAPTURE_SLOT_BIT: u16 = 0x4000;
-
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum PlaceStep {
-    /// Field at `offset` inside struct database type `struct_tp` (`u16::MAX` when unknown).
-    Field { struct_tp: u16, offset: u16 },
-    /// Element or key lookup inside a collection (`v[i]`, `h[k]`).
-    Element,
-    /// Tuple member (`t.0`).
-    TupleMember(u16),
-}
-
-/// A syntactic place rooted at a frame variable (`v`, `b.nums`, `o.s.rs`, `v[0].nums`).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ReplacePlace {
-    pub root: u16,
-    pub steps: Vec<PlaceStep>,
-}
-
-impl ReplacePlace {
-    /// Does writing `=` to `write` replace `read` (either `read` itself or an enclosing holder,
-    /// including a `Col-Group` sibling keyed field)?
-    #[must_use]
-    pub fn replaces(&self, read: &Self, database: &Stores) -> bool {
-        if self.root != read.root || self.steps.len() > read.steps.len() {
-            return false;
-        }
-        self.steps
-            .iter()
-            .zip(&read.steps)
-            .all(|(w, r)| step_matches(w, r, database))
-    }
-
-    #[must_use]
-    fn with_suffix(&self, suffix: &[PlaceStep]) -> Self {
-        let mut steps = Vec::with_capacity(self.steps.len() + suffix.len());
-        steps.extend_from_slice(&self.steps);
-        steps.extend_from_slice(suffix);
-        Self {
-            root: self.root,
-            steps,
-        }
-    }
-}
-
-fn step_matches(w: &PlaceStep, r: &PlaceStep, database: &Stores) -> bool {
-    match (w, r) {
-        (
-            PlaceStep::Field {
-                struct_tp: wt,
-                offset: wo,
-            },
-            PlaceStep::Field {
-                struct_tp: rt,
-                offset: ro,
-            },
-        ) => {
-            if wo == ro {
-                return true;
-            }
-            // `@FR-Col-Group` — replacing any member of a linked keyed group replaces the shared
-            // record set every member views.
-            let st = if *wt == u16::MAX { *rt } else { *wt };
-            st != u16::MAX
-                && database
-                    .keyed_group_members(st, *wo)
-                    .iter()
-                    .any(|(pos, _, _)| pos == ro)
-        }
-        (PlaceStep::Element, PlaceStep::Element) => true,
-        (PlaceStep::TupleMember(a), PlaceStep::TupleMember(b)) => a == b,
-        _ => false,
-    }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum WalkRewrite {
-    /// Source was already bound into `held_var` (`Set(held_var, src)`).
-    Held { held_var: u16, coll_tp: Type },
-    /// Snapshot keyed walk (`Set(scratch_var, Call(n_*_sorted | n_spatial_range | n_trie_prefix, [src, …]))`).
-    Snapshot {
-        scratch_var: u16,
-        coll_tp: Type,
-        for_var: u16,
-        step_var: u16,
-    },
-    /// Ordered keyed walk or vector/slice walk reading `sub_expr` without a `held_var`.
-    DirectIter {
-        anchor_var: u16,
-        sub_expr: Value,
-        coll_tp: Type,
-        for_var: u16,
-        step_var: u16,
-    },
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct WalkSite {
-    pub src_places: Vec<ReplacePlace>,
-    pub direct_writes: Vec<ReplacePlace>,
-    pub rewrite: WalkRewrite,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct CursorSite {
-    pub seq: u32,
-    pub loop_nr: u16,
-    pub line: u32,
-    pub cursor_dnr: u32,
-    pub occurrence: usize,
-    pub sub_expr: Value,
-    pub coll_tp: Type,
-    pub src_places: Vec<ReplacePlace>,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct WriteEvent {
-    pub seq: u32,
-    pub loop_nr: u16,
-    pub place: ReplacePlace,
-}
-
-#[derive(Clone, Debug, Default)]
-pub(crate) struct WalkReplaceFn {
-    pub next_seq: u32,
-    pub active_walks: Vec<(Vec<ReplacePlace>, Vec<ReplacePlace>)>,
-    pub writes: Vec<WriteEvent>,
-    pub walks: Vec<WalkSite>,
-    pub cursors: Vec<CursorSite>,
-}
-
-impl WalkReplaceFn {
-    pub fn substitute_types(&mut self, tv_nr: u32, concrete: &Type) {
-        for w in &mut self.walks {
-            match &mut w.rewrite {
-                WalkRewrite::Held { coll_tp, .. }
-                | WalkRewrite::Snapshot { coll_tp, .. }
-                | WalkRewrite::DirectIter { coll_tp, .. } => {
-                    *coll_tp = Function::subst_type(coll_tp.clone(), tv_nr, concrete);
-                }
-            }
-        }
-        for c in &mut self.cursors {
-            c.coll_tp = Function::subst_type(c.coll_tp.clone(), tv_nr, concrete);
-        }
-    }
-}
+pub(crate) use crate::variables::walk_replace::{
+    CAPTURE_SLOT_BIT, CursorSite, PlaceStep, ReplacePlace, WalkReplaceFn, WalkRewrite, WalkSite,
+    WriteEvent,
+};
 
 /// Parameter / capture slot and inner steps replaced by `=` inside a callee.
 type ReplacedMap = HashMap<u32, Vec<(u16, Vec<PlaceStep>)>>;
@@ -557,6 +412,7 @@ impl Parser {
     fn build_replaced_params_map(&self) -> ReplacedMap {
         let mut out: ReplacedMap = HashMap::default();
         let mut fn_links: HashMap<u32, HashMap<u16, ReplacePlace>> = HashMap::default();
+        let mut max_target_steps: Option<usize> = None;
         for d_nr in 0..self.data.definitions() {
             if !matches!(self.data.def(d_nr).def_type, DefType::Function) {
                 continue;
@@ -566,19 +422,50 @@ impl Parser {
                 continue;
             }
             let links = collect_local_links(&def.code, &def.variables, self);
-            if let Some(wr) = def.variables.walk_replace.as_ref() {
-                for ev in &wr.writes {
-                    let resolved = resolve_place_links(&ev.place, &links);
-                    record_param_or_capture_replace(d_nr, &resolved, &def.variables, &mut out);
+            if !def.variables.done
+                && let Some(wr) = def.variables.walk_replace.as_ref()
+            {
+                for w in &wr.walks {
+                    for sp in &w.src_places {
+                        let d = resolve_place_links(sp, &links).steps.len();
+                        max_target_steps = Some(max_target_steps.map_or(d, |m| m.max(d)));
+                    }
+                }
+                for c in &wr.cursors {
+                    for sp in &c.src_places {
+                        let d = resolve_place_links(sp, &links).steps.len();
+                        max_target_steps = Some(max_target_steps.map_or(d, |m| m.max(d)));
+                    }
                 }
             }
             if !links.is_empty() {
                 fn_links.insert(d_nr, links);
             }
         }
+        let Some(max_steps) = max_target_steps else {
+            return out;
+        };
+        for d_nr in 0..self.data.definitions() {
+            if !matches!(self.data.def(d_nr).def_type, DefType::Function) {
+                continue;
+            }
+            let def = self.data.def(d_nr);
+            let Some(wr) = def.variables.walk_replace.as_ref() else {
+                continue;
+            };
+            let empty_links = HashMap::default();
+            let links = fn_links.get(&d_nr).unwrap_or(&empty_links);
+            for ev in &wr.writes {
+                let resolved = resolve_place_links(&ev.place, links);
+                record_param_or_capture_replace(d_nr, &resolved, &def.variables, max_steps, &mut out);
+            }
+        }
 
-        // Least fixpoint across direct calls and CallRef / closures.
-        let mut changed = true;
+        // Least fixpoint across direct calls and CallRef / closures, bounded by `max_steps`
+        // (`base.with_suffix(steps)` never shrinks `steps.len()`, and `replaces` requires
+        // `write.steps.len() <= target.steps.len() <= max_steps`, preventing unbounded growth on
+        // recursive types like `grow(n.kids[0])`).
+        let mut changed = !out.is_empty();
         while changed {
             changed = false;
             for d_nr in 0..self.data.definitions() {
@@ -592,7 +479,13 @@ impl Parser {
                 let links = fn_links.get(&d_nr);
                 let call_places = self.collect_call_replaced_places(d_nr, &def.code, &out, links);
                 for place in call_places {
-                    if record_param_or_capture_replace(d_nr, &place, &def.variables, &mut out) {
+                    if record_param_or_capture_replace(
+                        d_nr,
+                        &place,
+                        &def.variables,
+                        max_steps,
+                        &mut out,
+                    ) {
                         changed = true;
                     }
                 }
@@ -978,7 +871,7 @@ impl Parser {
         let tag = *mint_seq;
         *mint_seq = mint_seq.saturating_add(1);
         let base_tp = coll_tp.peel_link().without_deps();
-        if let Type::Vector(elm, _) = &base_tp {
+        if let Type::Vector(elm, _) = base_tp.base() {
             let elm_tp = (**elm).clone();
             let copy_var = self
                 .vars
@@ -1190,13 +1083,13 @@ fn replace_type_deps(tp: &Type, deps: Deps) -> Type {
     }
 }
 
-fn push_unique<T: PartialEq>(vec: &mut Vec<T>, item: T) {
+pub(crate) fn push_unique<T: PartialEq>(vec: &mut Vec<T>, item: T) {
     if !vec.contains(&item) {
         vec.push(item);
     }
 }
 
-fn collect_local_links(
+pub(crate) fn collect_local_links(
     code: &Value,
     vars: &Function,
     parser: &Parser,
@@ -1250,7 +1143,10 @@ fn collect_local_view_aliases(
         .collect()
 }
 
-fn resolve_place_links(place: &ReplacePlace, links: &HashMap<u16, ReplacePlace>) -> ReplacePlace {
+pub(crate) fn resolve_place_links(
+    place: &ReplacePlace,
+    links: &HashMap<u16, ReplacePlace>,
+) -> ReplacePlace {
     let mut cur = place.clone();
     for _ in 0..8 {
         let Some(base) = links.get(&cur.root) else {
@@ -1268,6 +1164,7 @@ fn record_param_or_capture_replace(
     d_nr: u32,
     place: &ReplacePlace,
     vars: &Function,
+    max_steps: usize,
     out: &mut ReplacedMap,
 ) -> bool {
     if !vars.is_argument(place.root) {
@@ -1293,6 +1190,9 @@ fn record_param_or_capture_replace(
         };
         (s, place.steps.clone())
     };
+    if rest_steps.len() > max_steps {
+        return false;
+    }
     let entry = (slot, rest_steps);
     let list = out.entry(d_nr).or_default();
     if list.contains(&entry) {
@@ -1303,7 +1203,7 @@ fn record_param_or_capture_replace(
     }
 }
 
-fn collect_fnref_targets(code: &Value) -> HashMap<u16, Vec<(u32, u16)>> {
+pub(crate) fn collect_fnref_targets(code: &Value) -> HashMap<u16, Vec<(u32, u16)>> {
     let mut direct: HashMap<u16, Vec<(u32, u16)>> = HashMap::default();
     let mut copies: Vec<(u16, u16)> = Vec::new();
     code.walk(&mut |n| {
@@ -1346,7 +1246,7 @@ fn collect_fnref_targets(code: &Value) -> HashMap<u16, Vec<(u32, u16)>> {
     direct
 }
 
-fn collect_closure_builds(
+pub(crate) fn collect_closure_builds(
     code: &Value,
     data: &Data,
     parser: &Parser,
@@ -1368,7 +1268,7 @@ fn collect_closure_builds(
     out
 }
 
-fn walk_lined_ir(code: &Value, line: u32, f: &mut impl FnMut(&Value, u32)) {
+pub(crate) fn walk_lined_ir(code: &Value, line: u32, f: &mut impl FnMut(&Value, u32)) {
     let node = code.unspan();
     let stmts: Option<&[Value]> = match node {
         Value::Block(b) | Value::Loop(b) => Some(&b.operators),

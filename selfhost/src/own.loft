@@ -155,7 +155,7 @@ struct Ops {
 // src/op_sets.rs:45 fn projection_ops.
 fn projection_ops(b: ir::Bundle) -> vector<integer> {
   out: vector<integer> = [];
-  for n in ["OpGetVector", "OpGetVectorNullable", "OpGetField", "OpVectorRef", "OpVectorRefNullable", "OpGetRecord", "OpGetDbRef"] {
+  for n in ["OpGetVector", "OpGetVectorNullable", "OpGetField", "OpVectorRef", "OpVectorRefNullable", "OpGetRecord", "OpGetDbRef", "OpWalkVec"] {
     d = def_nr(b, n);
     if d != UMAX {
       out += [d];
@@ -382,6 +382,15 @@ fn is_overwritten_view(f: ir::Function, v: integer) -> boolean {
   n.starts_with("_mv_") || n.starts_with("__ncc_")
 }
 
+// src/variables/mod.rs fn is_loop_step_view.
+pub fn is_loop_step_view(f: ir::Function, v: integer) -> boolean {
+  if v < 0 || v >= len(f.variables) {
+    return false;
+  }
+  n = var_name(f, v);
+  n.starts_with("__cur_") && n.contains("#@")
+}
+
 // src/variables/mod.rs:4077 fn record_copy_source — null for `None`.  `tp` of a variable out of
 // range is `Type::Null`, which answers no record.
 fn record_copy_source(b: ir::Bundle, f: ir::Function, v: integer, src: integer) -> integer? {
@@ -393,7 +402,7 @@ fn record_copy_source(b: ir::Bundle, f: ir::Function, v: integer, src: integer) 
     return null;
   }
   src_tp = sx.type_def[0]!;
-  src_d = if base_is_ref_var(src_tp) {
+  src_d = if base_is_ref_var(src_tp) || is_loop_step_view(f, src) {
     if len(tp_depend(f, v)) != 0 {
       return null;
     }
@@ -1028,7 +1037,7 @@ fn fnref_target_of(rhss: vector<ir::Node>) -> integer? {
 // of a child is a view of its host.
 fn is_projection_op(b: ir::Bundle, d: integer) -> boolean {
   n = def_name(b, d);
-  n == "OpGetField" || n == "OpGetVector" || n == "OpVectorRef" || n == "OpGetRecord" || n == "OpRefFromChildRec"
+  n == "OpGetField" || n == "OpGetVector" || n == "OpVectorRef" || n == "OpGetRecord" || n == "OpRefFromChildRec" || n == "OpWalkVec"
 }
 
 // src/use_analysis.rs fn bracket_can_name — can the store-lock bracket name the store `arg` lies in?

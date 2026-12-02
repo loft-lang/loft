@@ -941,6 +941,12 @@ skips copying a walked or cursor-cast collection whose source place is replaced 
 the walk (`Parser::isolate_replaced_walk_sources`), reproducing the freed-store read and
 switched-collection faults caught by `rules/iteration/I-Replace/`.
 
+**`LOFT_NO_WALK_PLAIN=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON, post-pass-2, BOTH
+backends) registers every vector and slice walk in the runtime active-walk table (`OpWalkBegin` /
+`OpWalkStep` / `OpWalkEnd`), even when no element move, `CallRef`, or `yield` can reach the
+walked vector (`Parser::register_moved_vector_walks` in `src/parser/walk_position.rs`); it is the
+first bisect step when a walk skips or repeats an element after a move that `(R-WalkPlain)` missed.
+
 ## Runtime policies
 
 The runtime switches — repeat fills and self-appends, keyed collections, store claims and

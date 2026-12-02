@@ -310,7 +310,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-VecCopy)` | `R-VecCopy` ir |
 | `(R-Version)` | `R-Version` c · `/nest` c |
 | `(R-View)` | `R-View` c |
-| `(R-WalkPlain)` | counted; admitted on no bench program |
+| `(R-WalkPlain)` | `R-WalkPlain` parse |
 | `(R-WorkBuffer)` | `R-WorkBuffer` parse · `/onward` parse · `/result` parse |
 | `(R-WorkPark)` | `R-WorkPark` c |
 | `(R-WorkView)` | not counted — unbuilt: no code; the C's (R-TextBorrow) format clause covers the shape |
@@ -8399,6 +8399,30 @@ copy, which it folds away.  Switch `LOFT_NO_REF_PARAM_COPY`; its guard is every 
 sweep runs, since every function with a reference parameter takes the copy (a copy that drops a
 field fails the corpus at once).  Site: `ref_params_copied` in `src/c/tidy.rs`, `LOFT_REF_IN`
 in `src/c/loft_rt.h`.
+
+### A vector or slice walk no element move can reach keeps its plain step
+
+```
+  (R-WalkPlain)  a walk over a vector or vector slice whose body and filter contain no `yield`,
+                 no unresolved `CallRef`, no element-moving operation (`insert`, `remove`,
+                 `clear`, `keep_range`, `prepend`, `rotate`, or a `Col-Group` sibling removal —
+                 except the walk's own inline `x#remove` on a whole-vector walk without `x#last`,
+                 which rewinds its own counter in place), and no outer-holder growth on an
+                 enclosing vector of holders, keeps its plain counter step without registering in
+                 the active-walk table (`OpWalkBegin` / `OpWalkStep` / `OpWalkEnd`).
+```
+
+**In words.**  `(I-Position)` requires a vector or slice walk to follow element shifts and halt
+on an opaque reorder, which costs a walk-table slot and per-step lookup only when the body can
+suspend (`yield`), call an opaque function value (`CallRef`), move elements of the walked vector
+(inline or through any direct/monomorphised/forward-declared callee, `@FR-F-Order`), or grow an
+enclosing vector of holders (`holders[0].items`).  When none of those is reachable after pass 2,
+the plain counter step answers identically with zero frame-slot or runtime overhead, leaving
+`(R-Header)`, `(R-ForwardWalk)` and `(R-Base)` untouched.  Switch `LOFT_NO_WALK_PLAIN=1`
+registers every vector and slice walk (`both-backend` switch A/B); guard
+`loft-suite/rules/rewrites/R-WalkPlain/a-walk-no-move-can-reach-keeps-its-plain-step.loft`.
+Sites: `Parser::register_moved_vector_walks` in `src/parser/walk_position.rs`,
+`Parser::after_pass2` in `src/parser/passes.rs`.
 
 ### Proposed clauses on existing rules
 

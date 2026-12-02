@@ -53,6 +53,7 @@ pub(crate) fn projection_ops(data: &Data) -> HashSet<u32> {
             "OpVectorRefNullable",
             "OpGetRecord",
             "OpGetDbRef",
+            "OpWalkVec",
         ],
     )
 }
@@ -131,6 +132,10 @@ pub(crate) fn value_reader_ops(data: &Data) -> HashSet<u32> {
             "OpGetCharacter",
             "OpLengthVector",
             "t_6vector_len",
+            "OpWalkBegin",
+            "OpWalkStep",
+            "OpWalkIsLast",
+            "OpWalkReordered",
         ],
     )
 }

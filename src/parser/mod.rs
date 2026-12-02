@@ -2206,6 +2206,7 @@ pub(super) mod store_text;
 mod suggest;
 pub(super) mod vectors;
 mod visibility;
+pub(crate) mod walk_position;
 pub(crate) mod walk_replace;
 mod width32;
 pub(crate) mod work_buffer;

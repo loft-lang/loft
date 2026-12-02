@@ -4359,3 +4359,117 @@ fn consumer_review_census_matches_labels_and_gate() {
         String::from_utf8_lossy(&out.stderr),
     );
 }
+
+/// `@FR-I-Position` — every vector element-shifting, resizing, clearing, or reordering runtime
+/// entry point on both backends notifies the active-walk table (`crate::walks::*` in Rust,
+/// `loft_walk_*` in C), so a new shift/resize helper cannot silently leave live walks behind.
+///
+/// @falsified-at: 60ec462a6 — 44 vector shift/resize/clear/reorder sites across `src/vector.rs`,
+/// `src/database/*.rs`, `src/c/loft_rt.h` and `src/c/loft_keyed.h` lacked active-walk notification
+/// calls -> 0 missing sites once `@FR-I-Position` wired them.
+#[test]
+fn vector_shift_sites_notify_active_walks() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let check_fn_body = |rel: &str, sig: &str, needle: &str| -> Option<String> {
+        let content = std::fs::read_to_string(root.join(rel)).ok()?;
+        let mut search_from = 0;
+        let rest = loop {
+            let off = content[search_from..].find(sig)?;
+            let candidate = &content[search_from + off..];
+            let brace_open = candidate.find('{')?;
+            if candidate[..brace_open].contains(';') {
+                search_from += off + brace_open;
+                continue;
+            }
+            break candidate;
+        };
+        let brace_open = rest.find('{')?;
+        let bytes = rest.as_bytes();
+        let mut depth = 0i32;
+        let mut end = rest.len();
+        for (idx, &b) in bytes[brace_open..].iter().enumerate() {
+            if b == b'{' {
+                depth += 1;
+            } else if b == b'}' {
+                depth -= 1;
+                if depth == 0 {
+                    end = brace_open + idx + 1;
+                    break;
+                }
+            }
+        }
+        let body = &rest[..end];
+        (!body.contains(needle)).then(|| format!("  {rel}: `{sig}` has no `{needle}` call"))
+    };
+
+    let rust_sites = [
+        ("src/vector.rs", "pub fn insert_vector("),
+        ("src/vector.rs", "pub fn pre_alloc_vector("),
+        ("src/vector.rs", "pub fn reserve_vector("),
+        ("src/vector.rs", "pub fn append_bytes("),
+        ("src/vector.rs", "pub fn vector_append("),
+        ("src/vector.rs", "pub fn vector_buffer_reset("),
+        ("src/vector.rs", "pub fn clear_vector("),
+        ("src/vector.rs", "pub fn remove_vector("),
+        ("src/vector.rs", "pub fn sort_text_vector("),
+        ("src/vector.rs", "pub fn sort_vector("),
+        ("src/vector.rs", "pub fn reverse_vector("),
+        ("src/database/mod.rs", "pub fn clear_vector_release("),
+        ("src/database/structures.rs", "pub fn vector_keep_range("),
+        ("src/database/structures.rs", "pub fn vector_add("),
+        ("src/database/structures.rs", "pub fn vector_set_size("),
+        ("src/database/search.rs", "pub fn keep_vector_range("),
+        ("src/database/search.rs", "pub fn prepend_vector("),
+        ("src/database/allocation.rs", "pub fn rotate_into("),
+        ("src/database/allocation.rs", "pub fn rotate_from_parts("),
+    ];
+    let c_sites = [
+        ("src/c/loft_rt.h", "static void loft_vec_prealloc("),
+        ("src/c/loft_rt.h", "static loft_ref loft_vec_append_slow("),
+        ("src/c/loft_rt.h", "static void loft_vec_clear("),
+        ("src/c/loft_rt.h", "static loft_ref loft_vec_insert("),
+        ("src/c/loft_rt.h", "static void loft_vec_reserve("),
+        ("src/c/loft_rt.h", "static void loft_vec_keep_range("),
+        ("src/c/loft_rt.h", "static int loft_vec_remove("),
+        ("src/c/loft_rt.h", "static void loft_vec_clear_release_body("),
+        ("src/c/loft_rt.h", "static void loft_vec_set_size("),
+        ("src/c/loft_rt.h", "static void loft_vec_add("),
+        ("src/c/loft_rt.h", "static uint8_t loft_vec_prepend("),
+        ("src/c/loft_rt.h", "static void loft_vec_reverse("),
+        ("src/c/loft_rt.h", "static void loft_vec_sort("),
+        ("src/c/loft_rt.h", "static void loft_vec_grow_for("),
+        ("src/c/loft_rt.h", "static void loft_keep_vector_range("),
+        ("src/c/loft_keyed.h", "static void loft_index_remove("),
+        ("src/c/loft_keyed.h", "static int loft_rotate_into("),
+        ("src/c/loft_keyed.h", "static int loft_rotate_from_parts("),
+    ];
+
+    let mut missing = Vec::new();
+    for (rel, sig) in rust_sites {
+        match check_fn_body(rel, sig, "walks::") {
+            Some(err) => missing.push(err),
+            None => {
+                let content = std::fs::read_to_string(root.join(rel)).unwrap_or_default();
+                if !content.contains(sig) {
+                    missing.push(format!("  {rel}: signature `{sig}` not found"));
+                }
+            }
+        }
+    }
+    for (rel, sig) in c_sites {
+        match check_fn_body(rel, sig, "loft_walk_") {
+            Some(err) => missing.push(err),
+            None => {
+                let content = std::fs::read_to_string(root.join(rel)).unwrap_or_default();
+                if !content.contains(sig) {
+                    missing.push(format!("  {rel}: signature `{sig}` not found"));
+                }
+            }
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "vector shift/resize/reorder sites missing active-walk notification (`@FR-I-Position`):\n{}",
+        missing.join("\n")
+    );
+}

@@ -4050,6 +4050,12 @@ fn projection_walk_depth(
             return None;
         };
         let name = data.def(*d).name();
+        if name == "OpWalkVec"
+            && let Some(inner) = args.first()
+        {
+            cur = inner;
+            continue;
+        }
         // Peel `OpRefFromChildRec` around an out-of-line `-> &Tree?` call (`returned_ref`), and
         // `OpSlotTag` around a non-null field projection; plain `OpRefFromChildRec(OpGetField(...))`
         // stays `None` here so `@FR-B-OutOfLine`'s dedicated child-record rules handle it.
@@ -4993,6 +4999,10 @@ pub(crate) fn read_only_uses(
                 | "OpGetStackText"
                 | "OpLengthVector"
                 | "t_6vector_len"
+                | "OpWalkBegin"
+                | "OpWalkStep"
+                | "OpWalkIsLast"
+                | "OpWalkReordered"
         )
     }
     struct Cx<'a> {

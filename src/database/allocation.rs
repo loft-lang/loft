@@ -3539,6 +3539,7 @@ impl Stores {
             std::ptr::copy(base.add(sz), base, (n - 1) * sz);
             std::ptr::copy_nonoverlapping(tmp.as_ptr(), base.add((n - 1) * sz), sz);
         }
+        crate::walks::rotated_left_one(vec, k, &self.allocations);
         true
     }
 
@@ -3671,6 +3672,7 @@ impl Stores {
             std::ptr::copy(base.add(sz), base, (n - 1) * sz);
             std::ptr::copy_nonoverlapping(tmp.as_ptr(), base.add((n - 1) * sz), sz);
         }
+        crate::walks::rotated_left_one(vec, k, &self.allocations);
         true
     }
 

@@ -92,6 +92,21 @@ impl FnWriter<'_> {
                     K::Void,
                 ))
             }
+            ("OpWalkEnd", [w]) => {
+                let w = self.expr(w, ind)?;
+                Ok(E::new(format!("loft_walk_end(cx, {})", as_int(w)?), K::Void))
+            }
+            ("OpWalkEndFrame", []) => Ok(E::new(
+                "loft_walk_end_frame(cx, cx->walk_depth)",
+                K::Void,
+            )),
+            ("OpWalkReordered", [v]) => {
+                let v = self.expr(v, ind)?;
+                Ok(E::new(
+                    format!("loft_walk_reordered(cx, {})", as_ref(v)?),
+                    K::Void,
+                ))
+            }
             ("OpSortVector", [v, tp]) => {
                 let tp = u16::try_from(Self::literal(tp, "element type")?)
                     .map_err(|_| "an element type out of range")?;

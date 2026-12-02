@@ -2403,12 +2403,391 @@ static void loft_free_ref(loft_cx *cx, loft_ref r) {
  * them.  The interpreter runs each test in a fork of its own program, so nothing a test made
  * outlives it; here every store made since `mark` (`cx->stores_allocated` as the test began)
  * that is still live and not pinned is released (@PLN206 D31). */
+static void loft_walk_reset(loft_cx *cx);
+static void loft_gen_reset_all(loft_cx *cx);
 LOFT_NOINLINE static void loft_release_stores_since(loft_cx *cx, uint64_t mark) {
+    loft_walk_reset(cx);
+    loft_gen_reset_all(cx);
     for (uint32_t i = 0; i < cx->nstores; i++) {
         const loft_store_t *s = &cx->stores[i];
         if (s->live && !s->pinned && s->serial > mark) {
             loft_ref r = { (uint16_t) i, 1, 8, 0 };
             loft_free_ref(cx, r);
+        }
+    }
+}
+
+/* ── Active vector and slice walks (`@FR-I-Position`, `src/walks.rs`) ─────────────────── */
+#define LOFT_WALK_EXHAUSTED ((loft_int) (INT32_MIN + 1))
+#define LOFT_WALK_OPEN_HI ((loft_word) INT64_MAX)
+#define LOFT_WALK_FRAME 0u
+#define LOFT_WALK_CORO 1u
+
+typedef struct loft_walk_slot {
+    uint16_t store_nr;
+    uint16_t site;
+    uint32_t vec_rec;
+    loft_ref holder;
+    loft_word place;
+    loft_word item_at;
+    loft_word lo;
+    loft_word hi;
+    uint64_t owner_id;
+    uint32_t generation;
+    uint8_t rev;
+    uint8_t owner_kind;
+    uint8_t live;
+} loft_walk_slot;
+
+static void loft_walk_free_slot(loft_cx *cx, uint32_t i) {
+    if (cx->walks[i].live) {
+        cx->walks[i].live = 0;
+        if (cx->nlive_walks) cx->nlive_walks--;
+    }
+}
+
+static void loft_walk_reset(loft_cx *cx) {
+    cx->nwalks = 0;
+    cx->nlive_walks = 0;
+    cx->walk_depth = 0;
+    cx->active_gen_uid = 0;
+}
+
+static void loft_walk_vec_rec_len(loft_cx *cx, loft_ref v, uint32_t *out_rec, loft_word *out_len) {
+    *out_rec = 0;
+    *out_len = 0;
+    if (v.store_nr >= cx->nstores || v.rec == 0 || v.pos == 0) return;
+    loft_store_t *s = &cx->stores[v.store_nr];
+    if (!s->live) return;
+    uint32_t r = loft_u32(cx, s, v.rec, v.pos);
+    if (r == 0 || r == 0xFFFFFFFFu) return;
+    *out_rec = r;
+    *out_len = (loft_word) loft_u32(cx, s, r, 4);
+}
+
+static loft_walk_slot *loft_walk_lookup(loft_cx *cx, loft_int h, uint32_t *out_idx) {
+    if (h <= 0 || h > 0x3FFFFFFF) return 0;
+    uint32_t idx = (uint32_t) (h & 0xFFFF);
+    uint32_t gen = ((uint32_t) (h >> 16)) & 0x3FFFu;
+    if (idx >= cx->nwalks) return 0;
+    loft_walk_slot *s = &cx->walks[idx];
+    if (!s->live || s->generation != gen) return 0;
+    if (out_idx) *out_idx = idx;
+    return s;
+}
+
+static loft_int loft_walk_begin(loft_cx *cx, loft_ref v, loft_int lo_in, loft_int hi_in, uint8_t flags, uint16_t site) {
+    uint8_t rev = (uint8_t) ((flags & 1u) != 0);
+    loft_word lo = loft_int_wide(lo_in);
+    loft_word hi = loft_int_wide(hi_in);
+    if (flags & 4u) {
+        lo = 0;
+        hi = LOFT_WALK_OPEN_HI;
+    }
+    uint8_t owner_kind = (flags & 2u) && cx->active_gen_uid ? LOFT_WALK_CORO : LOFT_WALK_FRAME;
+    uint64_t owner_id = owner_kind == LOFT_WALK_CORO ? cx->active_gen_uid : (uint64_t) cx->walk_depth;
+    uint32_t v_rec = 0;
+    loft_word len = 0;
+    loft_walk_vec_rec_len(cx, v, &v_rec, &len);
+    loft_word place = hi == LOFT_WALK_OPEN_HI ? (rev ? len : -1) : (rev ? hi : lo - 1);
+    uint32_t free_idx = UINT32_MAX;
+    for (uint32_t i = 0; i < cx->nwalks; i++) {
+        if (cx->walks[i].live) {
+            if (site != 0 && cx->walks[i].owner_kind == owner_kind && cx->walks[i].owner_id == owner_id
+                && cx->walks[i].site == site) {
+                loft_walk_free_slot(cx, i);
+                if (free_idx == UINT32_MAX) free_idx = i;
+            }
+        } else if (free_idx == UINT32_MAX) {
+            free_idx = i;
+        }
+    }
+    if (free_idx == UINT32_MAX) {
+        if (cx->nwalks == cx->capwalks) {
+            uint32_t cap = cx->capwalks ? cx->capwalks * 2 : 16;
+            loft_walk_slot *w = (loft_walk_slot *) realloc(cx->walks, cap * sizeof *w);
+            if (!w) { fputs("loft: out of memory\n", stderr); abort(); }
+            memset(w + cx->capwalks, 0, (cap - cx->capwalks) * sizeof *w);
+            cx->walks = w;
+            cx->capwalks = cap;
+        }
+        free_idx = cx->nwalks++;
+    }
+    uint32_t gen = (cx->walks[free_idx].generation + 1u) & 0x3FFFu;
+    if (gen == 0) gen = 1u;
+    loft_walk_slot *s = &cx->walks[free_idx];
+    s->store_nr = v.store_nr;
+    s->site = site;
+    s->vec_rec = v_rec;
+    s->holder = v;
+    s->place = place;
+    s->item_at = -1;
+    s->lo = lo;
+    s->hi = hi;
+    s->owner_id = owner_id;
+    s->generation = gen;
+    s->rev = rev;
+    s->owner_kind = owner_kind;
+    s->live = 1;
+    cx->nlive_walks++;
+    return (loft_int) (((uint32_t) gen << 16) | (free_idx & 0xFFFFu));
+}
+
+static loft_ref loft_walk_vec(loft_cx *cx, loft_ref fallback, loft_int h) {
+    if (!cx->nlive_walks) return fallback;
+    loft_walk_slot *s = loft_walk_lookup(cx, h, 0);
+    return s ? s->holder : fallback;
+}
+
+static loft_int loft_walk_step(loft_cx *cx, loft_ref v, loft_int h) {
+    uint32_t idx = 0;
+    loft_walk_slot *s = loft_walk_lookup(cx, h, &idx);
+    if (!s) return LOFT_WALK_EXHAUSTED;
+    loft_ref holder = s->holder.store_nr == 0xFFFF ? v : s->holder;
+    uint32_t v_rec = 0;
+    loft_word len = 0;
+    loft_walk_vec_rec_len(cx, holder, &v_rec, &len);
+    if (s->vec_rec == 0 && v_rec != 0) s->vec_rec = v_rec;
+    loft_word start = s->lo < 0 ? 0 : s->lo;
+    loft_word end = s->hi == LOFT_WALK_OPEN_HI ? len : (s->hi < len ? s->hi : len);
+    loft_word next;
+    if (s->rev) {
+        loft_word capped = s->place < end ? s->place : end;
+        loft_word cand = capped - 1;
+        if (cand < start) {
+            loft_walk_free_slot(cx, idx);
+            return LOFT_WALK_EXHAUSTED;
+        }
+        next = cand;
+    } else {
+        loft_word cand = s->place + 1;
+        if (cand < start) cand = start;
+        if (cand >= end) {
+            loft_walk_free_slot(cx, idx);
+            return LOFT_WALK_EXHAUSTED;
+        }
+        next = cand;
+    }
+    if (next >= end) {
+        loft_walk_free_slot(cx, idx);
+        return LOFT_WALK_EXHAUSTED;
+    }
+    s->place = next;
+    s->item_at = next;
+    return (loft_int) next;
+}
+
+static uint8_t loft_walk_is_last(loft_cx *cx, loft_ref v, loft_int h) {
+    loft_walk_slot *s = loft_walk_lookup(cx, h, 0);
+    if (!s) return 1;
+    loft_ref holder = s->holder.store_nr == 0xFFFF ? v : s->holder;
+    uint32_t v_rec = 0;
+    loft_word len = 0;
+    loft_walk_vec_rec_len(cx, holder, &v_rec, &len);
+    loft_word start = s->lo < 0 ? 0 : s->lo;
+    loft_word end = s->hi == LOFT_WALK_OPEN_HI ? len : (s->hi < len ? s->hi : len);
+    if (s->rev) {
+        loft_word capped = s->place < end ? s->place : end;
+        return (uint8_t) (capped - 1 < start);
+    }
+    loft_word cand = s->place + 1;
+    if (cand < start) cand = start;
+    return (uint8_t) (cand >= end);
+}
+
+static loft_int loft_walk_item_at(loft_cx *cx, loft_int h) {
+    if (!cx->nlive_walks) return -1;
+    loft_walk_slot *s = loft_walk_lookup(cx, h, 0);
+    return s ? (loft_int) s->item_at : -1;
+}
+
+static void loft_walk_end(loft_cx *cx, loft_int h) {
+    if (!cx->nlive_walks) return;
+    uint32_t idx = 0;
+    if (loft_walk_lookup(cx, h, &idx)) loft_walk_free_slot(cx, idx);
+}
+
+static void loft_walk_end_frame(loft_cx *cx, uint32_t depth) {
+    if (!cx->nlive_walks) return;
+    for (uint32_t i = 0; i < cx->nwalks; i++) {
+        if (cx->walks[i].live && cx->walks[i].owner_kind == LOFT_WALK_FRAME
+            && cx->walks[i].owner_id >= (uint64_t) depth) {
+            loft_walk_free_slot(cx, i);
+        }
+    }
+}
+
+static void loft_walk_end_coro(loft_cx *cx, uint64_t uid) {
+    if (!cx->nlive_walks || !uid) return;
+    for (uint32_t i = 0; i < cx->nwalks; i++) {
+        if (cx->walks[i].live && cx->walks[i].owner_kind == LOFT_WALK_CORO
+            && cx->walks[i].owner_id == uid) {
+            loft_walk_free_slot(cx, i);
+        }
+    }
+}
+
+static inline void loft_walk_allocated(loft_cx *cx, loft_ref v, uint32_t new_rec) {
+    if (!cx->nlive_walks || new_rec == 0 || v.store_nr == 0xFFFF) return;
+    for (uint32_t i = 0; i < cx->nwalks; i++) {
+        loft_walk_slot *s = &cx->walks[i];
+        if (s->live && s->vec_rec == 0 && s->store_nr == v.store_nr
+            && s->holder.rec == v.rec && s->holder.pos == v.pos) {
+            s->vec_rec = new_rec;
+        }
+    }
+}
+
+static inline void loft_walk_rekey(loft_cx *cx, uint16_t store_nr, uint32_t old_rec, uint32_t new_rec) {
+    if (!cx->nlive_walks || old_rec == 0 || new_rec == 0 || old_rec == new_rec) return;
+    for (uint32_t i = 0; i < cx->nwalks; i++) {
+        loft_walk_slot *s = &cx->walks[i];
+        if (!s->live || s->store_nr != store_nr) continue;
+        if (s->vec_rec == old_rec) s->vec_rec = new_rec;
+        if (s->holder.store_nr == store_nr && s->holder.rec == old_rec) s->holder.rec = new_rec;
+    }
+}
+
+static void loft_walk_apply_inserted(loft_walk_slot *s, loft_word at, loft_word count) {
+    if (count <= 0 || s->place == (loft_word) LOFT_WALK_EXHAUSTED) return;
+    if (at <= s->place) s->place += count;
+    if (s->item_at >= 0 && at <= s->item_at) s->item_at += count;
+    if (at < s->lo) s->lo += count;
+    if (s->hi != LOFT_WALK_OPEN_HI && at < s->hi) s->hi += count;
+}
+
+static void loft_walk_apply_removed(loft_walk_slot *s, loft_word at) {
+    if (s->place == (loft_word) LOFT_WALK_EXHAUSTED) return;
+    if (s->item_at >= 0) {
+        if (at == s->item_at) s->item_at = -1;
+        else if (at < s->item_at) s->item_at -= 1;
+    }
+    if (s->rev) {
+        if (at < s->place) s->place -= 1;
+    } else if (at <= s->place) {
+        s->place -= 1;
+    }
+    if (at < s->lo) s->lo -= 1;
+    if (s->hi != LOFT_WALK_OPEN_HI && at < s->hi) {
+        loft_word nh = s->hi - 1;
+        s->hi = nh < s->lo ? s->lo : nh;
+    }
+}
+
+static void loft_walk_inserted(loft_cx *cx, loft_ref v, loft_word at, loft_word count, uint32_t elem_size) {
+    if (!cx->nlive_walks || count <= 0 || v.store_nr == 0xFFFF) return;
+    uint32_t target = 0;
+    loft_word len = 0;
+    loft_walk_vec_rec_len(cx, v, &target, &len);
+    for (uint32_t i = 0; i < cx->nwalks; i++) {
+        loft_walk_slot *s = &cx->walks[i];
+        if (!s->live || s->store_nr != v.store_nr) continue;
+        int match = (target != 0 && s->vec_rec == target)
+            || (s->vec_rec == 0 && s->holder.rec == v.rec && s->holder.pos == v.pos);
+        if (match) {
+            loft_walk_apply_inserted(s, at, count);
+        } else if (target != 0 && elem_size > 0 && s->holder.rec == target
+                   && (loft_word) s->holder.pos >= 8 + at * (loft_word) elem_size) {
+            s->holder.pos += (uint32_t) (count * (loft_word) elem_size);
+        }
+    }
+}
+
+static void loft_walk_removed_rec(loft_cx *cx, uint16_t store_nr, uint32_t target, loft_word at, uint32_t elem_size) {
+    if (!cx->nlive_walks || target == 0 || at < 0) return;
+    for (uint32_t i = 0; i < cx->nwalks; i++) {
+        loft_walk_slot *s = &cx->walks[i];
+        if (!s->live || s->store_nr != store_nr) continue;
+        if (s->vec_rec == target) {
+            loft_walk_apply_removed(s, at);
+        } else if (elem_size > 0 && s->holder.rec == target
+                   && (loft_word) s->holder.pos > 8 + at * (loft_word) elem_size) {
+            s->holder.pos -= elem_size;
+        }
+    }
+}
+
+static void loft_walk_cleared(loft_cx *cx, loft_ref v, int reset_rec) {
+    if (!cx->nlive_walks || v.store_nr == 0xFFFF) return;
+    uint32_t target = 0;
+    loft_word len = 0;
+    loft_walk_vec_rec_len(cx, v, &target, &len);
+    for (uint32_t i = 0; i < cx->nwalks; i++) {
+        loft_walk_slot *s = &cx->walks[i];
+        if (!s->live || s->store_nr != v.store_nr) continue;
+        int match = (target != 0 && s->vec_rec == target)
+            || (s->holder.rec == v.rec && s->holder.pos == v.pos);
+        if (match) {
+            s->place = -1;
+            s->item_at = -1;
+            s->lo = 0;
+            if (s->hi != LOFT_WALK_OPEN_HI) s->hi = 0;
+            if (reset_rec) s->vec_rec = 0;
+        }
+    }
+}
+
+static void loft_walk_keep_range(loft_cx *cx, loft_ref v, loft_word lo, loft_word kept) {
+    if (!cx->nlive_walks || v.store_nr == 0xFFFF) return;
+    uint32_t target = 0;
+    loft_word len = 0;
+    loft_walk_vec_rec_len(cx, v, &target, &len);
+    if (target == 0) return;
+    if (lo < 0) lo = 0;
+    if (kept < 0) kept = 0;
+    for (uint32_t i = 0; i < cx->nwalks; i++) {
+        loft_walk_slot *s = &cx->walks[i];
+        if (!s->live || s->store_nr != v.store_nr || s->vec_rec != target || s->place == (loft_word) LOFT_WALK_EXHAUSTED) continue;
+        if (s->item_at >= 0) {
+            if (s->item_at < lo || s->item_at >= lo + kept) s->item_at = -1;
+            else s->item_at -= lo;
+        }
+        loft_word p = s->place - lo;
+        if (s->rev) {
+            s->place = p < 0 ? 0 : (p > kept ? kept : p);
+        } else {
+            loft_word hi_p = kept - 1;
+            s->place = p < -1 ? -1 : (p > hi_p ? hi_p : p);
+        }
+        loft_word nl = s->lo - lo;
+        s->lo = nl < 0 ? 0 : (nl > kept ? kept : nl);
+        if (s->hi != LOFT_WALK_OPEN_HI) {
+            loft_word nh = s->hi - lo;
+            s->hi = nh < s->lo ? s->lo : (nh > kept ? kept : nh);
+        }
+    }
+}
+
+static void loft_walk_rotated_left_one(loft_cx *cx, loft_ref v, loft_word k) {
+    if (!cx->nlive_walks || k < 1 || v.store_nr == 0xFFFF) return;
+    uint32_t target = 0;
+    loft_word len = 0;
+    loft_walk_vec_rec_len(cx, v, &target, &len);
+    if (target == 0) return;
+    for (uint32_t i = 0; i < cx->nwalks; i++) {
+        loft_walk_slot *s = &cx->walks[i];
+        if (s->live && s->store_nr == v.store_nr && s->vec_rec == target) {
+            loft_walk_apply_removed(s, 0);
+            loft_walk_apply_inserted(s, k - 1, 1);
+        }
+    }
+}
+
+static void loft_walk_reordered(loft_cx *cx, loft_ref v) {
+    if (!cx->nlive_walks || v.store_nr == 0xFFFF || v.rec == 0 || v.pos == 0) return;
+    uint32_t target = 0;
+    loft_word len = 0;
+    loft_walk_vec_rec_len(cx, v, &target, &len);
+    for (uint32_t i = 0; i < cx->nwalks; i++) {
+        loft_walk_slot *s = &cx->walks[i];
+        if (s->live && s->store_nr == v.store_nr
+            && ((target != 0 && s->vec_rec == target)
+                || (target == 0 && s->vec_rec == 0 && s->holder.rec == v.rec && s->holder.pos == v.pos))) {
+            static const char msg[] =
+                "cannot reorder a vector (sort, sort_by or reverse) while a walk over it was running"
+                " \xe2\x80\x94 reorder it after the walk";
+            loft_panic(cx, loft_lit(cx, msg, sizeof msg - 1), loft_lit(cx, "", 0), 0);
+            return;
         }
     }
 }
@@ -2423,7 +2802,7 @@ typedef struct { int32_t state; int32_t done; } loft_gen_head;
 /* `holds`: the holders that share the frame (`(G-Hold)`) — a release by one of several gives its
  * hold back, and the last one releases the frame.  `counted` / `taken` (`@FR-I-Keep`): a generator
  * made to keep its count, and the items any holder took from it since. */
-typedef struct loft_gen_slot { void *frame; void (*resume)(loft_cx *cx, void *frame, void *out); void (*release)(loft_cx *cx, void *frame); uint32_t holds; uint32_t counted; int64_t taken;
+typedef struct loft_gen_slot { void *frame; void (*resume)(loft_cx *cx, void *frame, void *out); void (*release)(loft_cx *cx, void *frame); uint32_t holds; uint32_t counted; loft_int taken; uint64_t uid;
     /* `@FR-I-Peek` — the item a peek saw, kept for the step that takes it: `stash_state` 0 none,
      * 1 an item in `stash` (`stash_size` bytes, a `loft_text` when `stash_text`), 2 the end. */
     void *stash; uint32_t stash_size; uint8_t stash_state; uint8_t stash_text; } loft_gen_slot;
@@ -2445,6 +2824,7 @@ static loft_ref loft_gen_new(loft_cx *cx, void *frame, void (*resume)(loft_cx *,
     cx->gens[i].holds = 1;
     cx->gens[i].counted = 0;
     cx->gens[i].taken = 0;
+    cx->gens[i].uid = ++cx->next_gen_uid;
     cx->gens[i].stash = 0;
     cx->gens[i].stash_size = 0;
     cx->gens[i].stash_state = 0;
@@ -2480,11 +2860,16 @@ static void loft_gen_next(loft_cx *cx, loft_ref g, void *out) {
         return;
     }
     if (((loft_gen_head *) s->frame)->done) return;
+    uint64_t prev_uid = cx->active_gen_uid;
+    uint64_t uid = s->uid;
+    cx->active_gen_uid = uid;
     s->resume(cx, s->frame, out);
+    cx->active_gen_uid = prev_uid;
     /* The resume may make generators and move the table: find the slot again.  A step that
      * leaves the generator live handed out an item (`@FR-I-Keep`). */
     s = loft_gen_of(cx, g);
-    if (s && s->counted && !((loft_gen_head *) s->frame)->done) s->taken++;
+    if (s && ((loft_gen_head *) s->frame)->done) loft_walk_end_coro(cx, uid);
+    else if (s && s->counted) s->taken++;
 }
 
 /* OpCursorPeek (`@FR-I-Peek`): the item the next step gives, left in the generator.  `out` holds
@@ -2501,10 +2886,15 @@ static void loft_gen_peek(loft_cx *cx, loft_ref g, void *out, uint32_t size, int
             void *buf = malloc(size);
             if (!buf) { fputs("loft: out of memory\n", stderr); abort(); }
             memcpy(buf, out, size);
+            uint64_t prev_uid = cx->active_gen_uid;
+            uint64_t uid = s->uid;
+            cx->active_gen_uid = uid;
             s->resume(cx, s->frame, buf);
+            cx->active_gen_uid = prev_uid;
             s = loft_gen_of(cx, g);
             if (!s) { free(buf); return; }
             if (((loft_gen_head *) s->frame)->done) {
+                loft_walk_end_coro(cx, uid);
                 free(buf);
                 s->stash_state = 2;
             } else {
@@ -2529,7 +2919,7 @@ static loft_ref loft_cursor_keep_count(loft_cx *cx, loft_ref g) {
 }
 
 /* OpCursorCount (`@FR-I-Keep`): `it#count`, the items taken since it began counting. */
-static int64_t loft_cursor_count(loft_cx *cx, loft_ref g) {
+static loft_int loft_cursor_count(loft_cx *cx, loft_ref g) {
     loft_gen_slot *s = loft_gen_of(cx, g);
     return s ? s->taken : 0;
 }
@@ -2584,8 +2974,19 @@ static void loft_gen_free(loft_cx *cx, loft_ref g) {
     }
     s->stash = 0;
     s->stash_state = 0;
+    loft_walk_end_coro(cx, s->uid);
     s->release(cx, s->frame);
     s->frame = 0;
+}
+
+static void loft_gen_reset_all(loft_cx *cx) {
+    for (uint32_t g = 0; g < cx->ngens; g++) {
+        if (cx->gens[g].frame) {
+            cx->gens[g].holds = 1;
+            loft_ref gr = { 0xFFFE, g + 1, 0, 0 };
+            loft_gen_free(cx, gr);
+        }
+    }
 }
 
 /* A constant built at compile time (compile.rs build_const_vectors): its store's words as the
@@ -3029,6 +3430,7 @@ static void loft_vec_prealloc(loft_cx *cx, loft_ref v, uint32_t count, uint32_t 
     uint32_t r = loft_claim(cx, s, loft_vec_cap_words(cx, count, size));
     loft_set_u32(cx, s, v.rec, v.pos, r);
     loft_set_u32(cx, s, r, 4, 0);
+    loft_walk_allocated(cx, v, r);
 }
 
 /* vector_append: room for one more element of `size`; the reference to its slot.  The
@@ -3071,6 +3473,7 @@ static loft_ref loft_vec_append_slow(loft_cx *cx, loft_ref v, uint32_t size) {
         r = loft_claim(cx, s, loft_vec_cap_words(cx, loft_vec_grown(cx, 1, size), size));
         loft_set_u32(cx, s, v.rec, v.pos, r);
         loft_set_u32(cx, s, r, 4, 0);
+        loft_walk_allocated(cx, v, r);
         len = 0;
     } else {
         len = loft_u32(cx, s, r, 4);
@@ -3081,6 +3484,7 @@ static loft_ref loft_vec_append_slow(loft_cx *cx, loft_ref v, uint32_t size) {
             uint32_t nr = loft_st_resize(cx, s, r, loft_vec_cap_words(cx, loft_vec_grown(cx, len + 1, size), size));
             if (nr != r) {
                 loft_set_u32(cx, s, v.rec, v.pos, nr);
+                loft_walk_rekey(cx, v.store_nr, r, nr);
                 r = nr;
             }
         }
@@ -3719,6 +4123,7 @@ static void loft_vec_clear(loft_cx *cx, loft_ref v) {
     /* A view of foreign bytes is dropped by its clear, never written. */
     if (loft_st_is_foreign(cx, s)) { loft_st_release_foreign(cx, s); return; }
 #endif
+    loft_walk_cleared(cx, v, 0);
     if (loft_u32(cx, s, v.rec, v.pos) == 0xFFFFFFFFu) { loft_set_u32(cx, s, v.rec, v.pos, 0); return; }
     uint32_t r = loft_collection_rec(cx, s, v.rec, v.pos);
     if (r != 0) loft_set_u32(cx, s, r, 4, 0);
@@ -4416,6 +4821,7 @@ static loft_ref loft_vec_insert(loft_cx *cx, loft_ref v, uint32_t size, int64_t 
     if (r == 0) {
         r = loft_claim(cx, s, loft_vec_cap_words(cx, loft_vec_grown(cx, 1, size), size));
         loft_set_u32(cx, s, v.rec, v.pos, r);
+        loft_walk_allocated(cx, v, r);
         nl = 1;
     } else {
         nl = (uint32_t) len + 1;
@@ -4426,6 +4832,7 @@ static loft_ref loft_vec_insert(loft_cx *cx, loft_ref v, uint32_t size, int64_t 
             ? loft_st_resize(cx, s, r, loft_vec_cap_words(cx, loft_vec_grown(cx, nl, size), size)) : r;
         if (nr != r) {
             loft_set_u32(cx, s, v.rec, v.pos, nr);
+            loft_walk_rekey(cx, v.store_nr, r, nr);
             r = nr;
         }
         if (len > real)
@@ -4433,6 +4840,7 @@ static loft_ref loft_vec_insert(loft_cx *cx, loft_ref v, uint32_t size, int64_t 
                     (size_t) (len - real) * size);
     }
     loft_set_u32(cx, s, r, 4, nl);
+    loft_walk_inserted(cx, v, real, 1, size);
     loft_ref e = { v.store_nr, r, 8 + (uint32_t) real * size, 0 };
     return e;
 }
@@ -4452,10 +4860,14 @@ static void loft_vec_reserve(loft_cx *cx, loft_ref v, int64_t count, uint32_t si
         r = loft_st_claim(cx, s, words);
         loft_set_u32(cx, s, v.rec, v.pos, r);
         loft_set_u32(cx, s, r, 4, 0);
+        loft_walk_allocated(cx, v, r);
         return;
     }
     uint32_t nr = loft_st_resize(cx, s, r, words);
-    if (nr != r) loft_set_u32(cx, s, v.rec, v.pos, nr);
+    if (nr != r) {
+        loft_set_u32(cx, s, v.rec, v.pos, nr);
+        loft_walk_rekey(cx, v.store_nr, r, nr);
+    }
 }
 
 /* `@FR-R-PushFill`'s window clause (vector::PushWindow, Stores::push_windowed) — the hot state
@@ -4877,6 +5289,7 @@ static void loft_vec_keep_range(loft_cx *cx, loft_ref v, int64_t lo, int64_t hi,
 #endif
     if (bytes) memmove(loft_at(cx, s, r, 8), loft_at(cx, s, r, 8 + (uint32_t) lo * size), bytes);
     loft_set_u32(cx, s, r, 4, (uint32_t) (hi - lo));
+    loft_walk_keep_range(cx, v, lo, hi - lo);
 }
 
 /* OpMoveField (Stores::move_field_out): a field's value moved into `dst` — within one store its
@@ -4910,6 +5323,7 @@ static int loft_vec_remove(loft_cx *cx, loft_ref v, uint32_t size, int64_t index
                 (size_t) (len - i - 1) * size);
     }
     loft_set_u32(cx, s, r, 4, (uint32_t) (len - 1));
+    loft_walk_removed_rec(cx, v.store_nr, r, i, size);
     return 1;
 }
 
@@ -5173,6 +5587,7 @@ static void loft_vec_clear_release_body(loft_cx *cx, const loft_tdesc *T, uint32
             uint32_t size = T[elem].size;
             if (one_field && s->nplaced == 0) {
                 uint32_t reached = loft_vec_reached(cx, v, size);
+                loft_walk_cleared(cx, v, 1);
                 loft_st_init(cx, s);
                 uint32_t root = loft_st_claim(cx, s, 1 + (T[kt].size + 7u) / 8);
                 memset(s->buf + (size_t) root * 8 + 4, 0, (size_t) loft_st_i32(cx, s, root, 0) * 8 - 4);
@@ -5238,6 +5653,7 @@ static void loft_vec_set_size(loft_cx *cx, loft_ref v, uint32_t adding, uint32_t
         uint32_t nr = loft_st_resize(cx, s, r, loft_vec_cap_words(cx, len + adding, size));
         if (nr != r) {
             loft_set_u32(cx, s, v.rec, v.pos, nr);
+            loft_walk_rekey(cx, v.store_nr, r, nr);
             r = nr;
         }
     }
@@ -5277,6 +5693,7 @@ static void loft_vec_add(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft_ref
         uint32_t rec = loft_claim(cx, s, (uint32_t) (((uint64_t) n * size + 15) / 8));
         loft_set_u32(cx, s, v.rec, v.pos, rec);
         loft_set_u32(cx, s, rec, 4, n);
+        loft_walk_allocated(cx, v, rec);
         if (v.store_nr == o.store_nr) o_rec = loft_u32(cx, loft_store_of(cx, o), o.rec, o.pos);
         loft_ref dst = { v.store_nr, rec, 0, 0 }, src = { o.store_nr, o_rec, 0, 0 };
         loft_copy_bytes(cx, dst, 8, src, 8, (size_t) n * size);
@@ -5321,6 +5738,7 @@ static uint8_t loft_vec_prepend(loft_cx *cx, const loft_tdesc *T, uint16_t tp, l
     memmove(e + moved, e, total - moved);
     memcpy(e, tmp, moved);
     free(tmp);
+    loft_walk_inserted(cx, v, 0, after - before, (uint32_t) size);
     return 1;
 }
 
@@ -5366,6 +5784,7 @@ static void loft_move_vector(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft
 
 /* OpReverseVector (vector::reverse_vector): the elements in the opposite order. */
 static void loft_vec_reverse(loft_cx *cx, loft_ref v, uint32_t size) {
+    loft_walk_reordered(cx, v);
     int64_t n = loft_vec_len(cx, v);
     if (n < 2) return;
     loft_store_t *s = loft_store_of(cx, v);
@@ -5483,6 +5902,7 @@ LOFT_STABLE_SORT(loft_sort_text, uint32_t)
  * (`loft_sort_f32`/`_f64`), a byte or short by its stored code, a 4-byte integer signed or, in
  * the unsigned encoding (`Stores::sorts_unsigned`), unsigned. */
 static void loft_vec_sort(loft_cx *cx, loft_ref v, uint32_t size, int is_float, int is_text, int is_unsigned) {
+    loft_walk_reordered(cx, v);
     int64_t n = loft_vec_len(cx, v);
     if (n < 2) return;
     loft_store_t *s = loft_store_of(cx, v);
@@ -5518,13 +5938,17 @@ static void loft_vec_grow_for(loft_cx *cx, loft_ref v, uint32_t needed, uint32_t
         r = loft_claim(cx, s, loft_vec_cap_words(cx, loft_vec_grown(cx, needed, size), size));
         loft_set_u32(cx, s, v.rec, v.pos, r);
         loft_set_u32(cx, s, r, 4, 0);
+        loft_walk_allocated(cx, v, r);
         return;
     }
     int32_t claimed;
     memcpy(&claimed, loft_at(cx, s, r, 0), 4);
     if (claimed <= 0 || needed <= ((uint32_t) claimed * 8 - 8) / size) return;
     uint32_t nr = loft_st_resize(cx, s, r, loft_vec_cap_words(cx, loft_vec_grown(cx, needed, size), size));
-    if (nr != r) loft_set_u32(cx, s, v.rec, v.pos, nr);
+    if (nr != r) {
+        loft_set_u32(cx, s, v.rec, v.pos, nr);
+        loft_walk_rekey(cx, v.store_nr, r, nr);
+    }
 }
 
 static void loft_append_text_bytes(loft_cx *cx, loft_ref v, loft_str t, int64_t lo, int64_t hi) {
@@ -5671,6 +6095,7 @@ static void loft_keep_vector_range(loft_cx *cx, const loft_tdesc *T, uint16_t tp
     uint32_t kept = (uint32_t) (hi - lo);
     if (lo > 0 && kept > 0) memmove(loft_at(cx, s, r, 8), loft_at(cx, s, r, 8 + (uint32_t) lo * size), (size_t) kept * size);
     loft_set_u32(cx, s, r, 4, kept);
+    loft_walk_keep_range(cx, v, lo, (loft_word) kept);
 }
 
 /* A whole-value bind `dst = src` (@C86): an independent copy of a present source, the null of

@@ -449,13 +449,11 @@ case past it (QUALITY-history.md B8i).
 
 ## Deviations
 
-**OPEN: 2.**  Each in full, and the record of the closed entries, is in the companion
+**OPEN: 1.**  Each in full, and the record of the closed entries, is in the companion
 [iteration-history.md](iteration-history.md).
 
 - **D-iter-23** (loft#2724) — `x#remove` is refused in a slice walk, and a cursor has no
   `#remove` (`(I-Remove)`).
-- **D-iter-24** (loft#2725) — a vector walk does not follow its elements, so a move under it
-  skips or repeats elements (`(I-Position)`).
 
 ## Conformance
 
