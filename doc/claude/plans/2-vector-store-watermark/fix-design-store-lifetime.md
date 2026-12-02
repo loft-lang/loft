@@ -6,7 +6,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 ## Why this matters (the real stakes)
 
-This is the implementation of **[GOALS.md Goal E — Predictable memory](../../GOALS.md#goal-e--predictable-memory-the-programmers-model-is-the-truth)**
+This is the implementation of **[GOALS_MEMORY.md Goal E — Predictable memory](../../GOALS_MEMORY.md#goal-e--predictable-memory-the-programmers-model-is-the-truth)**
 (the programmer's model *is* the truth).  Not a watermark cosmetic.  A
 block-scoped vector that lives until **function exit**
 means a running program holds **more heap than the source implies** — and a memory
@@ -268,7 +268,7 @@ The primary objection is **NOT that rc is unsound** — it works.  It is that rc
 over the lifetime details**: it is opaque machinery that decides *behind your back* when a
 store really dies, so the actual memory model is hidden and can't be reasoned about
 directly.  That is precisely the kind of system the user does not trust, and exactly what
-[Goal E](../../GOALS.md#goal-e--predictable-memory-the-programmers-model-is-the-truth)
+[Goal E](../../GOALS_MEMORY.md#goal-e--predictable-memory-the-programmers-model-is-the-truth)
 rejects (the C-vs-Rust transparency stance: the *programmer's* model is the truth, not a
 counter's).  Removing rc is therefore a **transparency** goal first — make the lifetime
 explicit (scope-based, source = truth) instead of abstracted away.

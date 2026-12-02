@@ -565,12 +565,16 @@ impl FnWriter<'_> {
                     K::Bool,
                 )))
             }
-            ("n_store_load" | "n_store_load_untrusted", [r, path]) => {
+            ("n_store_load", [r, path]) => {
                 // The gate reads the layout of the store's root type, the value's static type.
                 let tp = self
                     .store_value_type(r)
                     .and_then(|t| self.cx.root_type(&t, self.cx.data.def(self.d).source()))
                     .ok_or("a loaded value whose store type is not known here")?;
+                // `@FR-S-Sound` at every load (@C178): the load walks the image under its type,
+                // as `store_verify` does, so every type the value reaches is described.
+                self.cx.name_types();
+                self.cx.describe_type(tp);
                 // A store holding references (re-pointed at its slot) or a trie (filed again when
                 // an older placement wrote it) is loaded by a walk of its type.
                 if self.cx.load_walks_type(tp) {
@@ -583,10 +587,9 @@ impl FnWriter<'_> {
                 let (r, path) = self.two(name, &[r, path], ind)?;
                 Ok(Some(E::new(
                     format!(
-                        "(uint8_t) loft_image_load(cx, {}, {}, {sc}, {})",
+                        "(uint8_t) loft_image_load(cx, {}, {}, {sc})",
                         as_ref(r)?,
-                        as_view(path)?,
-                        u8::from(name == "n_store_load_untrusted")
+                        as_view(path)?
                     ),
                     K::Bool,
                 )))

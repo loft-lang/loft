@@ -12,7 +12,7 @@ happens at owner death. That is the design, and it is not what this document is 
 This document is the **census of the remainder** — the places where loft decides
 something the source does not say, ranked by whether the programmer can find out and
 whether they can say otherwise. The principle it serves is
-[GOALS.md § Legible cost](GOALS.md): *a performance-critical decision is never abstracted
+[GOALS_PERFORMANCE.md § Legible cost](GOALS_PERFORMANCE.md#legible-cost--you-keep-the-performance-critical-decisions): *a performance-critical decision is never abstracted
 away; what is automated stays deterministic.* Hidden is fine. **Hidden, unmeasured, and
 growing** is not, which is why this is a census with a number rather than a list of
 complaints.

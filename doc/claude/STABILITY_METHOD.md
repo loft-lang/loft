@@ -6,7 +6,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 # STABILITY_METHOD.md — find dual invariants, move algorithms to their data, then de-duplicate
 
 The working method for turning a grown codebase into a stable one.  It is
-[GOALS.md](GOALS.md) Goal E ("one home per fact", robustness by subtraction)
+[GOALS_MEMORY.md](GOALS_MEMORY.md) Goal E ("one home per fact", robustness by subtraction)
 expressed as a **procedure with three separated passes**.  The separation is
 the point: each pass produces a complete artifact before the next starts, so
 the survey is never invalidated by the repairs, and the repairs are never
@@ -441,7 +441,7 @@ reach figure only for the rules that report their declines.
    (`wa:none`, *"blocks whoever hits it"*). Read `wa:none` as decisive; `wa:clean` only runs one
    way and is weak evidence. That is also why a VERIFIED workaround belongs in every issue —
    it is the ranking datum, not a courtesy.
-   [GOALS.md § Not every unwalked cell is worth the same](GOALS.md).
+   [GOALS_USEFUL_NOT_STABLE.md § Not every unwalked cell is worth the same](GOALS_USEFUL_NOT_STABLE.md#not-every-unwalked-cell-is-worth-the-same--rank-by-how-contrived-it-is).
 5. **The defects live in the disagreements.** Where two sites answer the same question
    differently, one of them is wrong, and the wrong one has usually been wrong quietly.
 6. **Guard on the channel the defect actually moved.** It is frequently not the value channel —
@@ -674,7 +674,7 @@ lives in, which decides who acts:
 | **defect** | a rule states the answer and the code gives another, or crashes, leaks, refuses | fix on both backends now, with a suite cell under the rule |
 | **deviation** | a rule allows the program and the code refuses it | the rule wins: lift the refusal, or record the deviation with its issue |
 | **gap** | no rule says what the program means | the owner's call, and only with evidence that it is wanted (below) |
-| **cost** | the answer is right and the C does more work than the meaning needs | an `R-` rewrite's work ([PERFORMANCE.md](PERFORMANCE.md)), only for a natural spelling (GOALS.md § F) |
+| **cost** | the answer is right and the C does more work than the meaning needs | an `R-` rewrite's work ([PERFORMANCE.md](PERFORMANCE.md)), only for a natural spelling ([GOALS_SURFACE.md](GOALS_SURFACE.md)) |
 
 **Zero open before the next pass.**  Every defect and deviation a pass finds is fixed before
 the next pass starts, and before the next feature ships.  The pass ends with its probes
@@ -766,7 +766,7 @@ is an approximation from the filing and closing stamps.
 
 ## Relation to the rest of the method stack
 
-- [GOALS.md](GOALS.md) Goal E — the destination this method walks toward;
+- [GOALS_MEMORY.md](GOALS_MEMORY.md) Goal E — the destination this method walks toward;
   § "Stability trumps features" governs what to do when a sweep finding is
   better closed by rejection than by consolidation (→ @C74/@C75 precedents).
 - The **engineering-rigor skill** — supplies the per-finding instruments

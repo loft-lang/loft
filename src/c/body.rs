@@ -1922,7 +1922,7 @@ impl FnWriter<'_> {
                 let e = self.nested(|w| w.expr(&expr, ind))?;
                 let h = format!("h{}", self.decls.len() + 1);
                 self.decls
-                    .push(format!("loft_vh {h} = {{ 0xFFFF, 0, 0, 0, 0, 0 }};"));
+                    .push(format!("loft_vh {h} = {{ 0xFFFF, 0, 0, 0, 0 }};"));
                 self.line(ind, &format!("{h} = loft_vh_of(cx, {});", as_ref(e)?));
                 if self.pending_grown.contains(&path) {
                     self.grown_headers.insert(h.clone());
@@ -3360,6 +3360,17 @@ impl FnWriter<'_> {
                     "OpSetInt4Raw" => ("loft_vh_set_u32", "loft_vh_put_u32", as_int(value)?),
                     _ => ("loft_vh_set_float", "loft_vh_put_float", as_float(value)?),
                 };
+                // `@FR-R-Base`'s counter clause for a WRITE (@C178): the counter of a range over
+                // the held vector's own length is inside it, as for a read, so the element is
+                // written by the proven put with no index test.
+                if let Some(i) = self.counter_index(idx, &held) {
+                    let proof = self.held_proof(vec, &held);
+                    crate::rewrite_census::fired("R-Base/counter", 1);
+                    return Ok(Some(E::new(
+                        format!("({proof}, {put}(cx, {held}, {size}, {i}, {fld}, {value}))"),
+                        K::Void,
+                    )));
+                }
                 let guard = self.guard_index(idx);
                 if guard == Some(true) {
                     let index = as_wint(index)?;
@@ -3918,7 +3929,7 @@ impl FnWriter<'_> {
         });
         let h = format!("h{}", self.decls.len() + 1);
         self.decls
-            .push(format!("loft_vh {h} = {{ 0xFFFF, 0, 0, 0, 0, 0 }};"));
+            .push(format!("loft_vh {h} = {{ 0xFFFF, 0, 0, 0, 0 }};"));
         let base = if let Some((src, base)) = held {
             self.line(ind, &format!("{h} = {src};"));
             base

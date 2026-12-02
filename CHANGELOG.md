@@ -34,6 +34,14 @@ takes `--runtime` or `--no-runtime`.
 
 ### May need a change in your code
 
+**`store_load` checks every file it reads, and `store_load_untrusted` is gone.**  `store_load`
+now checks a saved store's record numbers and lengths before it uses the file, as
+`store_load_untrusted` did, and refuses a damaged or edited file with a line saying what is
+wrong.  Replace `store_load_untrusted(r, path)` with `store_load(r, path)`.  A load can take
+a little longer (about a tenth on a large file); in return the program reading the data no
+longer pays for checks in its loops.  A `.guard` that does not match its file is still reported
+and the file read, as before.
+
 **A library's native part is C.**  A package whose `loft.toml` declares a native library of its
 own in Rust — `[library] native`, `[native] crate`, `[native.functions]` or `[native.wasm]` — is
 refused where it is used, at that line, with the cure: list the C sources under
@@ -77,6 +85,15 @@ reports where `x` sits in `v` — so `t[c#index..c#next]` is always `"{c}"` and 
 rest of `t` from `c` onward.  Code that added the slice start back by hand (`t[a + c#index..]`) can
 now write `t[c#index..]` directly; code that wanted the 0-based character pass count uses
 `c#count`.
+
+**A `for` over a cursor variable steps the cursor.**  `for x in c` with `c` a cursor walked a
+copy, so `c` was where it started after the loop; it now steps `c` itself, and a function handed
+`c` inside the loop sees its position.  To walk a copy, write `d = c; for x in d`.
+
+**Sorting or reversing a vector inside a loop over it is refused.**  `for x in v { v.sort(); }`
+compiled and skipped or repeated elements; the compiler now refuses a reorder of the collection
+a loop is walking, unless a `break` or `return` follows it.  A reorder reached through a cursor
+the compiler cannot see halts the program instead.
 
 **A text of one NUL character is a text, not `null`.**  Absence used to be spelled as the text
 `"\0"`, so a lone NUL — from input, `text_from_bytes([0])`, a slice of a longer text — read as
@@ -311,6 +328,24 @@ the function, once in the caller.  Returning the `??` directly was not affected.
 `(next(it) ?? P { k: "-" }).k` printed `-` and then halted with "a store was freed twice", and
 `(next(it) ?? d).k` freed the local `d` while it was still in use.  Binding the `??` to a variable
 first was not affected.
+
+**A `??` releases its record when the statement that reads it ends.**  `"{(f() ?? d).k}"` or
+`take(next(it) ?? d)` held the record until the function returned — in a loop, one per pass —
+and a type's drop hook ran that late.  A `??` bound inside an `if` arm, a loop body or a rebind
+releases with the local it is bound to, in that local's turn.
+
+**A function that answers `null` runs no drop hook.**  A call to a function returning `T?`
+where `T` has a drop hook ran that hook on a record that was never built, when the function
+answered `null`.
+
+**A literal no longer overwrites a record a local still views.**  Where two modules use each
+other, `lt = rw!.elem` in one loop pass and `lt = TRef { … }` in a later one wrote the literal
+into `rw.elem` itself, or freed a store twice; the literal now gets a store of its own.
+
+**A local bound from a `match` on a call keeps the value it views.**  `inner = match
+kind(t) { Vec { inner: i } => i, _ => Void }` released the call's result at the end of the
+`match` when `inner` is also bound elsewhere from a call, so `inner` read `Void` on the
+interpreter and freed memory on `--native`.
 
 **A method that does not read `self` compiles without a warning.**  A dispatch default
 (`fn area(self: Shape) -> float { 0.0 }`), a variant stub or an interface method that answers

@@ -1270,7 +1270,7 @@ before the writer baked in the unboxed layout and crashed at runtime
 consumer needs the shape: the @PLN18 kernel that surfaced it
 immediately preferred a struct (`w.n`), which also makes the sharing
 visible at every use site.  First worked example of
-[GOALS.md § "Stability trumps features"](GOALS.md#stability-trumps-features).
+[GOALS_SOUNDNESS.md § "Stability trumps features"](GOALS_SOUNDNESS.md#stability-trumps-features).
 
 **Decision.** **Closed — rejected at compile time.**  Dated
 2026-06-10.  When more than one closure captures a scalar that any
@@ -1521,7 +1521,7 @@ load-bearing rules:
    turn-offs. "Not learnable from above" is the goal; "the dev had to learn it anyway"
    is a bug.
 
-**Anti-cage.** This is [GOALS.md § Purpose](GOALS.md#purpose--what-loft-is-for)'s "win
+**Anti-cage.** This is [GOALS_PURPOSE.md § Purpose](GOALS_PURPOSE.md#purpose--what-loft-is-for)'s "win
 the dependability *without the cage*" stated as a boundary. The AS/400's engine bought
 its reliability as a *closed* box — opaque to everyone. loft's engine is closed only to
 the developer's *concern*, and open to anyone who wants to work on loft itself; everything
@@ -5370,4 +5370,15 @@ probed on both backends: a direct write to a constant and a mapped file's bytes 
 writing parameter are refused when the program is built, and a constant passed to a writing
 parameter is a copy — so `#lock` is the only lock a write meets at run time, and only writes its
 store can reach keep the test.
+
+**Built (2026-12-02).** `store_load_untrusted` is removed: `store_load` is the one local loader and
+walks every image (the guard stays lenient: reported, and the file read).  Measured on the build,
+`store_load` before (no walk) against after, `--ship`, pinned, 20 loads, three runs each: a 12 MB
+image (a million integers, 100,000 records with texts) 2,295 → 4,101 µs a load (+79 %), an 8 KB
+image 3.42 → 3.54 µs (+4 %).  The earlier 9 % compared the two loaders over 5 unpinned loads and
+was wrong.  The profile puts the time in the walk's TRAVERSAL — the per-record function's entry,
+its dispatch on the field's type, the block-start bitmap — not in the checks a lighter walk would
+skip, so a length-only walk would cost about the same.  The owner accepted the cost for now: the
+check goes in, and the walk is made cheaper afterwards (per-type pointer-field lists so scalar
+fields and scalar vectors are never visited; iteration over a vector's elements).
 

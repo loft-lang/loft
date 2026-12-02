@@ -3759,11 +3759,10 @@ LOFT_HOT_INLINE loft_ref loft_vec_get(loft_cx *cx, loft_ref v, uint32_t size, in
 /* A vector held for a loop (@FR-R-Header, opt::header): its store, record, length and element
  * base, read once before a loop that writes no store but in place — no record moves and no
  * length changes inside it — so an element read is one bounds test and one load. */
-/* `room` is the bytes the record holds past its header: a length word that claims more (a store
- * loaded with `store_load`, never walked) is held to it by every raw access, as `LOFT_VH_LEN`.
- * `len` is the record header's 32-bit length and `locked` packs after `store_nr`, keeping the
- * whole header in three 8-byte words (24 B) when passed by value to `__inv` helpers. */
-typedef struct { uint16_t store_nr; uint8_t locked; uint32_t rec; uint32_t len; uint32_t room; uint8_t *base; } loft_vh;
+/* `len` is the record header's 32-bit length and `locked` packs after `store_nr`, keeping the
+ * whole header in three 8-byte words (24 B) when passed by value to `__inv` helpers.  No room is
+ * held: a vector's length lies inside its record (`@FR-R-Header` THE ROOM, @C178). */
+typedef struct { uint16_t store_nr; uint8_t locked; uint32_t rec; uint32_t len; uint8_t *base; } loft_vh;
 
 /* `@FR-H-WriteLocked` — a header over a locked store has no writable element: its lock state is
  * read with the header (no loop the hoist admits locks or unlocks a store), and a write through
@@ -3780,7 +3779,6 @@ LOFT_HOT_INLINE loft_vh loft_vh_of(loft_cx *cx, loft_ref v) {
     h.len = 0;
     h.base = 0;
     h.locked = 0;
-    h.room = 0;
     if (v.store_nr == 0xFFFF || v.rec == 0 || v.pos == 0) return h;
     loft_store_t *s = loft_store_of(cx, v);
     h.locked = s->read_only;
@@ -3789,9 +3787,6 @@ LOFT_HOT_INLINE loft_vh loft_vh_of(loft_cx *cx, loft_ref v) {
     h.rec = r;
     h.len = loft_u32(cx, s, r, 4);
     h.base = loft_elem_base(cx, s, r);
-    int32_t claimed;
-    memcpy(&claimed, loft_at(cx, s, r, 0), 4);
-    h.room = claimed < 1 ? 0 : (uint32_t) claimed * 8u - 8u;
     return h;
 }
 
@@ -3807,29 +3802,18 @@ LOFT_HOT_INLINE loft_vh loft_vh_fresh(loft_cx *cx, loft_vh h) {
  * record, length and base it was held with. */
 static int loft_vh_same(loft_cx *cx, loft_vh h, loft_ref v) {
     loft_vh now = loft_vh_of(cx, v);
-    return now.store_nr == h.store_nr && now.rec == h.rec && now.len == h.len && now.base == h.base
-        && now.room == h.room;
+    return now.store_nr == h.store_nr && now.rec == h.rec && now.len == h.len && now.base == h.base;
 }
 
 /* The element index `from` names (negative from the end), or -1 outside, as loft_vec_get.
  * Branch-free: a negative `from` adds the length (`from >> 63` is all ones), and one unsigned
  * compare tests both ends — the null index, the most negative one, stays outside. */
-/* `@FR-R-Header` — the elements of `size` bytes a raw access through `h` may address: its
- * length, held to the record's room.  For a vector the runtime wrote the two agree (its claim
- * covers `len * size`), so this is `len`; a length word that claims more is cut to what the
- * record holds, and the elements past it read as past the end.  With `size` a constant and a
- * header the loop does not write, the compiler takes it once, before the loop.  Every raw
- * access below names it, through `LOFT_VH_LEN` with the `size` in its scope. */
-LOFT_HOT_INLINE loft_int loft_vh_lim(loft_vh h, uint32_t size) {
-    uint32_t held = h.room / size;
-    return (loft_int) (h.len < held ? h.len : held);
-}
-#define LOFT_VH_LEN(h) loft_vh_lim((h), size)
+/* `@FR-R-Header` THE ROOM (@C178): a vector's length always lies inside its record — the runtime
+ * writes it so, and every loader walks an image before anything reads it (`@FR-S-Sound`) — so a
+ * raw access through `h` is held to its length alone. */
+#define LOFT_VH_LEN(h) ((loft_int) (h).len)
 #define LOFT_VH_WRAP(h, from) ((from) < 0 ? (from) + LOFT_VH_LEN(h) : (from))
 #define LOFT_VH_OUT(h, f) LOFT_UNLIKELY((loft_uint) (f) >= (loft_uint) LOFT_VH_LEN(h))
-/* `@FR-R-Header`, THE ROOM, as one fact per held header: does it lack the room for its whole
- * length?  The same at every step of its loop, and false for every vector the runtime wrote. */
-#define LOFT_VH_SHORT(h) LOFT_UNLIKELY((uint64_t) (h).len * size > (uint64_t) (h).room)
 LOFT_HOT_INLINE loft_int loft_vh_index(loft_cx *cx, loft_vh h, uint32_t size, loft_int from) {
     loft_int f = LOFT_VH_WRAP(h, from);
     return LOFT_VH_OUT(h, f) ? -1 : f;
@@ -3884,20 +3868,8 @@ LOFT_HOT_INLINE void loft_vh_set_float(loft_cx *cx, loft_vh h, uint32_t size, lo
 
 /* @FR-R-Version — a fast twin's element read and write at an index its precondition proved in
  * [0, len). */
-/* The proven index is inside the length word, so it can pass the room only on a short header;
- * there the read runs out of line, held to the room as every access is.  Tested in the read,
- * the room's null was a second value the read could give, and gcc turned the `?? 0` after it
- * into a select chain (index_read +33 % against 2026.11). */
-LOFT_NOINLINE LOFT_COLD static int64_t loft_vh_at_int_short(loft_cx *cx, loft_vh h, uint32_t size, loft_int f,
-                                                            uint32_t fld) {
-    if (LOFT_VH_OUT(h, f)) return LOFT_NULL;
-    int64_t v;
-    memcpy(&v, h.base + (size_t) f * size + fld, 8);
-    return v;
-}
 LOFT_HOT_INLINE int64_t loft_vh_at_int(loft_cx *cx, loft_vh h, uint32_t size, loft_int f, uint32_t fld) {
     LOFT_PROVED(f >= 0 && f < h.len, "a proven index: int");
-    if (LOFT_VH_SHORT(h)) return loft_vh_at_int_short(cx, h, size, f, fld);
     int64_t v;
     memcpy(&v, h.base + (size_t) f * size + fld, 8);
     return v;
@@ -3905,7 +3877,6 @@ LOFT_HOT_INLINE int64_t loft_vh_at_int(loft_cx *cx, loft_vh h, uint32_t size, lo
 
 LOFT_HOT_INLINE void loft_vh_put_int(loft_cx *cx, loft_vh h, uint32_t size, loft_int f, uint32_t fld, int64_t v) {
     LOFT_PROVED(f >= 0 && f < h.len, "a proven index: put int");
-    if (LOFT_VH_OUT(h, f)) return;
     LOFT_VH_WRITABLE(h);
     memcpy(h.base + (size_t) f * size + fld, &v, 8);
 }
@@ -3913,7 +3884,6 @@ LOFT_HOT_INLINE void loft_vh_put_int(loft_cx *cx, loft_vh h, uint32_t size, loft
 /* @FR-R-Version — a fast twin's boolean element write at an index its precondition proved. */
 LOFT_HOT_INLINE void loft_vh_put_bool(loft_cx *cx, loft_vh h, uint32_t size, loft_int f, uint32_t fld, uint8_t v) {
     LOFT_PROVED(f >= 0 && f < h.len, "a proven index: put bool");
-    if (LOFT_VH_OUT(h, f)) return;
     LOFT_VH_WRITABLE(h);
     h.base[(size_t) f * size + fld] = v;
 }
@@ -3921,23 +3891,20 @@ LOFT_HOT_INLINE void loft_vh_put_bool(loft_cx *cx, loft_vh h, uint32_t size, lof
 /* @FR-R-Base's guard clause — a float element's write at an index proven in [0, len). */
 LOFT_HOT_INLINE void loft_vh_put_float(loft_cx *cx, loft_vh h, uint32_t size, loft_int f, uint32_t fld, double v) {
     LOFT_PROVED(f >= 0 && f < h.len, "a proven index: put float");
-    if (LOFT_VH_OUT(h, f)) return;
     LOFT_VH_WRITABLE(h);
     memcpy(h.base + (size_t) f * size + fld, &v, 8);
 }
 
 /* @FR-R-Base's counter clause — an element of a held vector at a range counter proven in
- * [0, len): its float, its reference and its address, no index test. */
+ * [0, len): its float, its reference and its address, no index test and no room test (THE ROOM). */
 LOFT_HOT_INLINE double loft_vh_at_float(loft_cx *cx, loft_vh h, uint32_t size, loft_int f, uint32_t fld) {
     LOFT_PROVED(f >= 0 && f < h.len, "R-Base counter: float");
-    if (LOFT_VH_OUT(h, f)) return (loft_fword) NAN;
     double v;
     memcpy(&v, h.base + (size_t) f * size + fld, 8);
     return v;
 }
 LOFT_HOT_INLINE loft_ref loft_vh_at_ref(loft_cx *cx, loft_vh h, uint32_t size, loft_int f) {
     LOFT_PROVED(f >= 0 && f < h.len, "R-Base counter: element");
-    if (LOFT_VH_OUT(h, f)) return loft_ref_null(cx);
     loft_ref e = loft_ref_null(cx);
     e.store_nr = h.store_nr;
     e.rec = h.rec;
@@ -3954,7 +3921,6 @@ LOFT_HOT_INLINE int loft_grid_fits(loft_cx *cx, loft_vh h, int64_t rows, int64_t
 }
 LOFT_HOT_INLINE uint8_t *loft_vh_at_addr(loft_cx *cx, loft_vh h, uint32_t size, loft_int f) {
     LOFT_PROVED(f >= 0 && f < h.len, "R-Base counter: address");
-    if (LOFT_VH_OUT(h, f)) return (uint8_t *) 0;
     return h.base + (size_t) f * size;
 }
 
@@ -5341,13 +5307,6 @@ LOFT_HOT_INLINE loft_vh loft_ph_vh(loft_cx *cx, const loft_ph *h) {
     r.len = h->len;
     r.base = h->rec != 0 ? loft_elem_base(cx, &cx->stores[h->v.store_nr], h->rec) : 0;
     r.locked = h->rec != 0 && cx->stores[h->v.store_nr].read_only;
-    /* `@FR-R-Header`: the room the record holds, as `loft_vh_of` takes it. */
-    r.room = 0;
-    if (h->rec != 0) {
-        int32_t claimed;
-        memcpy(&claimed, loft_at(cx, &cx->stores[h->v.store_nr], h->rec, 0), 4);
-        r.room = claimed < 1 ? 0 : (uint32_t) claimed * 8u - 8u;
-    }
     return r;
 }
 

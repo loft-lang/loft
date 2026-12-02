@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-//! `@FR-S-Sound` — the one walk that says whether a store's numbers hold, asked for by the
-//! program: `store_verify`, and the loader for a file from elsewhere.
+//! `@FR-S-Sound` — the one walk that says whether a store's numbers hold, run at every load
+//! and by `store_verify`.
 //!
 //! A save is a file people pass on, and every read after a load believes what the file says:
 //! which record a field names, how many elements a vector has, how long a text is.  One
@@ -11,12 +11,12 @@
 //! program opens the copy two ways, on the interpreter and on the C build.
 //!
 //! Expected, fixed in advance:
-//! - `store_load_untrusted` reads the untouched image and a plain copy as
+//! - `store_load` reads the untouched image and a plain copy as
 //!   `name [seven77] len 3 walked 3 sum 60 labels a1b2c3` (10 + 20 + 30), and refuses every
 //!   changed copy — `loaded false`, an empty value, a line saying which number;
-//! - `store_load` followed by `store_verify` answers `verify true` for the two sound files
-//!   and `verify false` for every changed one.  A plain `store_load` runs no walk: the
-//!   program that wants the answer asks.
+//! - `store_load` followed by `store_verify` answers `verify true` for the two sound files;
+//!   a changed one is refused by the load itself (every load walks, @C178), so the value
+//!   stays empty and verifies.
 
 use loft::file_access as fa;
 use std::path::{Path, PathBuf};
@@ -40,7 +40,7 @@ fn main() {
     println("loaded {store_load(l, p)} verify {store_verify(l)}");
     return;
   }
-  ok = store_load_untrusted(l, p);
+  ok = store_load(l, p);
   s = 0;
   n = 0;
   labels = "";
@@ -141,11 +141,11 @@ fn a_number_inside_an_image_that_does_not_hold_refuses_the_load() {
             let (out, err) = loft(&dir, backend, "read.loft", &file, "");
             assert_eq!(out, REFUSED, "{backend} {tag}: the image is refused\n{err}");
             assert!(
-                err.contains("[cr-check]") && err.contains("store_load_untrusted: refusing"),
+                err.contains("[cr-check]") && err.contains("store_load: refusing"),
                 "{backend} {tag}: and the refusal says which number\n{err}"
             );
             let (out, err) = loft(&dir, backend, "read.loft", &file, "verify");
-            assert_eq!(out, "loaded true verify false", "{backend} {tag}\n{err}");
+            assert_eq!(out, "loaded false verify true", "{backend} {tag}\n{err}");
         }
     }
     let _ = fa::remove_dir_all(&dir);
@@ -182,14 +182,14 @@ fn main() {
   p = env_variable("IMG") ?? "";
   if (env_variable("MODE") ?? "") == "churned" {
     c = Churned { };
-    ok = store_load_untrusted(c, p);
+    ok = store_load(c, p);
     n = 0; for _ in c.by { n += 1; }
     m = 0; for _ in c.words { m += 1; }
     println("loaded {ok} by {n} words {m} pick {c.pick.label}");
     return;
   }
   l = W { name: "" };
-  ok = store_load_untrusted(l, p);
+  ok = store_load(l, p);
   if !ok { println("loaded false name [{l.name}]"); return; }
   n = 0; s = 0;
   for r in l.by { n += 1; s += r.v; }
@@ -206,7 +206,7 @@ fn main() {
 /// node `n` at byte `8 + 296 n`, a node's count at 0, its kind at 4, its next leaf at 8, its
 /// records at 144 and its children at 208.
 ///
-/// Expected, fixed in advance: both sound images load through `store_load_untrusted` on both
+/// Expected, fixed in advance: both sound images load through `store_load` on both
 /// backends — `by[105] r5 walked 40 sum 4780 pick r17` (the sum of 100..139), and
 /// `by 290 words 225 pick again5` (600 − 400 + 90, and 300 − 75) — and every changed copy
 /// is refused with a line saying which number.  Before the walk read a tree, the same copies
@@ -301,7 +301,7 @@ fn a_tree_or_a_reference_that_does_not_hold_refuses_the_load() {
                 "{backend} {tag}: the image is refused\n{err}"
             );
             assert!(
-                err.contains("[cr-check]") && err.contains("store_load_untrusted: refusing"),
+                err.contains("[cr-check]") && err.contains("store_load: refusing"),
                 "{backend} {tag}: and the refusal says which number\n{err}"
             );
         }
@@ -329,7 +329,7 @@ struct W { name: text, at: spatial<P[x, y]>, words: trie<K[w]> }
 
 fn main() {
   l = W { name: "" };
-  ok = store_load_untrusted(l, env_variable("IMG") ?? "");
+  ok = store_load(l, env_variable("IMG") ?? "");
   if !ok { println("loaded false name [{l.name}]"); return; }
   n = 0; s = 0;
   for p in l.at { n += 1; s += p.x + p.y; }
@@ -430,7 +430,7 @@ fn a_spatial_or_trie_tree_that_does_not_hold_refuses_the_load() {
                 "{backend} {tag}: the image is refused\n{err}"
             );
             assert!(
-                err.contains("[cr-check]") && err.contains("store_load_untrusted: refusing"),
+                err.contains("[cr-check]") && err.contains("store_load: refusing"),
                 "{backend} {tag}: and the refusal says which number\n{err}"
             );
         }
@@ -438,17 +438,12 @@ fn a_spatial_or_trie_tree_that_does_not_hold_refuses_the_load() {
     let _ = fa::remove_dir_all(&dir);
 }
 
-// `@C178` — the same, for the checked and long routes: the room until the load walks.
-// `@FR-R-Header` — a loop that holds a vector's header takes its length once and reads and
-// writes elements through a raw base.  The length comes from the record's own word, so in a
-// store loaded with a plain `store_load` (no walk) a word that claims more than the record
-// holds sent those accesses past the record, and past the store's memory: reads of a
-// three-element vector whose word was changed to 1,000,000.  Every raw access through a held
-// header is held to the record's room, so the elements past what the record holds read as past
-// the end, and a write there lands nowhere — in a checked read, a write, a long loop and a call
-// through a twin that takes the header.  (The interpreter's accessors stop at the store's end:
-// a plain load of a changed file answers differently per backend, as `@FR-S-Sound` allows, but
-// no backend reads or writes outside its memory.)
+// `@C178`, `@FR-S-Sound` — a loop that holds a vector's header takes its length once and
+// reads and writes elements through a raw base, trusting that length.  Every load walks the image
+// first, so a vector whose length word claims more than its record holds (here a three-element
+// vector changed to claim 1,000,000) is refused at the load: a checked read, a long loop, a write
+// loop and a call through a twin that takes the header all find the load refused, and none
+// reads or writes past the record.
 const HOIST_WRITER: &str = r#"struct W { name: text, v: vector<integer> }
 fn main() {
   w = W { name: "n63", v: [10, 20, 30] };
@@ -477,6 +472,7 @@ fn at(v: vector<integer>, i: integer) -> integer { v[i] ?? 0 }
 fn main() {
   l = W { name: "", v: [] };
   ok = store_load(l, env_variable("IMG") ?? "");
+  if !ok { println("refused"); return; }
   n = 0;
   for i in 0..200000 { if l.v[i] != null { n += 1; } }
   t = 0;
@@ -520,36 +516,28 @@ fn a_hoisted_loop_reads_no_further_than_the_record_holds() {
         out, "loaded true len 3 present 3 sum 60",
         "a sound image\n{err}"
     );
-    // The record's own slack past element 3 is zero-filled, so it reads as present zeros.
+    // The changed one is refused at the load (`@FR-S-Sound`, every load walks): the value stays
+    // empty, so no read reaches a length that lies.
     let (out, err) = loft(&dir, "--native", "read.loft", "bad.store", "");
     assert_eq!(
-        out,
-        format!("loaded true len 1000000 present {held} sum 60"),
-        "the reads stop where the record does\n{err}"
+        out, "loaded false len 0 present 0 sum 0",
+        "the load refuses the image\n{err}"
     );
+    assert!(err.contains("store_load: refusing"), "and says so\n{err}");
     // The sound image: 3 present, 10+20+30 through the twin, and the writes land in the 3.
     let (out, err) = loft(&dir, "--native", "routes.loft", "img.store", "");
     assert_eq!(out, "long 3 twin 60 written 15", "a sound image\n{err}");
-    // The changed one: every route stops at the record's room, the writes included.
+    // The changed one: refused at the load, so no route runs over it.
     let (out, err) = loft(&dir, "--native", "routes.loft", "bad.store", "");
-    assert_eq!(
-        out,
-        format!("long {held} twin 60 written {}", 5 * held),
-        "every route stops where the record does\n{err}"
-    );
+    assert_eq!(out, "refused", "the load refuses the image\n{err}");
     let _ = fa::remove_dir_all(&dir);
 }
 
-// `@C178` — a changed image must never be read outside its store.  Today `store_load` skips the
-// walk and the room holds every route below inside the record; once every loader walks
-// (`@FR-S-Sound`), the load refuses this image instead.  A build that drops the room before the
-// walk is in place reads outside the store and fails here.
-// `@FR-R-Header`, THE ROOM, on the PROVEN routes: a counter over `len(v)` reads through the
-// proven-index accessor, and an element walk over a vector of records through the held
-// element and its address.  Their index is inside the length word, so a changed word is all
-// that can take them past the record; the room is asked once per header and the short header's
-// integer read runs out of line (`LOFT_VH_SHORT`).  With the room test gone the counter below reads outside
-// the store's memory (a segfault, measured).
+// `@C178`, `@FR-S-Sound` — the same on the PROVEN routes: a counter over `len(v)` and an
+// element walk over records read without an index test, trusting the length.  The changed image
+// (both length words set to 1,000,000) is refused at the load, so neither runs over it.  With the
+// load's walk switched off and the room gone from the accessors, the walk below reads outside the
+// store and segfaults.
 const PROVEN_WRITER: &str = r#"struct R { v: integer, k: integer }
 struct W { name: text, v: vector<integer>, rs: vector<R> }
 fn main() {
@@ -607,12 +595,16 @@ fn a_proven_index_and_an_element_walk_read_no_further_than_the_record_holds() {
             out, "loaded true len 3 3 counter 3 60 walk 3 21",
             "{backend}: a sound image\n{err}"
         );
-        // The record's own slack past element 3 is zero-filled: present zeros and records.
+        // Refused at the load: the value stays empty, so the counter and the walk never meet
+        // a length that lies.
         let (out, err) = loft(&dir, backend, "read.loft", "bad.store", "");
         assert_eq!(
-            out,
-            format!("loaded true len 1000000 1000000 counter {held_v} 60 walk {held_r} 21"),
-            "{backend}: the proven reads stop where the record does\n{err}"
+            out, "loaded false len 0 0 counter 0 0 walk 0 0",
+            "{backend}: the load refuses the image\n{err}"
+        );
+        assert!(
+            err.contains("store_load: refusing"),
+            "{backend}: and says so\n{err}"
         );
     }
     let _ = fa::remove_dir_all(&dir);
@@ -636,7 +628,7 @@ struct W { name: text, h: hash<E[k]> }
 
 fn main() {
   l = W { name: "" };
-  ok = store_load_untrusted(l, env_variable("IMG") ?? "");
+  ok = store_load(l, env_variable("IMG") ?? "");
   if !ok { println("loaded false name [{l.name}]"); return; }
   n = 0; s = 0;
   for e in l.h { n += 1; s += e.k; }
@@ -780,7 +772,7 @@ fn a_hash_table_whose_layout_does_not_hold_refuses_the_load() {
                 "{backend} {tag}: the image is refused\n{err}"
             );
             assert!(
-                err.contains("[cr-check]") && err.contains("store_load_untrusted: refusing"),
+                err.contains("[cr-check]") && err.contains("store_load: refusing"),
                 "{backend} {tag}: and the refusal says which number\n{err}"
             );
         }

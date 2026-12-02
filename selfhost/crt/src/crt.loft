@@ -607,8 +607,8 @@ fn c_sidecar_add(tp: integer, hash: integer, walks: integer, before: text, blen:
 #c "loft_crt_sidecar_add" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t)"
 fn c_image_write(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer) -> integer;
 #c "loft_crt_image_write" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
-fn c_image_load(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer, untrusted: integer) -> integer;
-#c "loft_crt_image_load" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t, int64_t)"
+fn c_image_load(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer) -> integer;
+#c "loft_crt_image_load" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
 fn c_store_verify(s: integer, r: integer, p: integer) -> integer;
 #c "loft_crt_store_verify" "int64_t(int64_t, int64_t, int64_t)"
 fn c_array_remove(store: integer, rec: integer, pos: integer, r_store: integer, r_rec: integer, r_pos: integer, elem: integer, view: integer);
@@ -1203,8 +1203,8 @@ pub fn image_write(s: integer, r: integer, p: integer, path: text, sc: integer) 
 }
 
 // `store_load(r, path)` with sidecar `sc`: whether the image was loaded.
-pub fn image_load(s: integer, r: integer, p: integer, path: text, sc: integer, untrusted: boolean) -> boolean {
-  c_image_load(s, r, p, path, path.size(), sc, if untrusted { 1 } else { 0 }) != 0
+pub fn image_load(s: integer, r: integer, p: integer, path: text, sc: integer) -> boolean {
+  c_image_load(s, r, p, path, path.size(), sc) != 0
 }
 
 // `store_verify(r)`: whether the store's record graph is sound.

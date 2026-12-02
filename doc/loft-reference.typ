@@ -9447,7 +9447,7 @@ A `reference\<T\>` to a record in the same collection is carried: it names the s
 pub fn store_load(r: reference, path: text) -> boolean fs#read
 ```
 
-Load a persisted store IMAGE fully into memory, populating the empty store-rooted collection `r` so it can be queried like any in-memory collection — the reading counterpart of `store\_persist\_copy`.  It copies the file into memory, so it works on EVERY backend, wasm included, and writes after it stay in memory: write the collection again with `store\_persist\_copy` to save them.  A file whose `.dschema` records an older layout than `r`'s declared type is converted in memory: every added field takes its default (which may read the record through `\$`), and the file itself is left as it is.  Returns `false` on a missing / truncated / wrong-format file, and on a change the conversion cannot carry, such as one that looks like a rename (no panic; the reason is printed on stderr). It believes the record numbers and lengths the file holds: for a file from somewhere else use `store\_load\_untrusted`, or ask `store\_verify` afterwards. This is the whole-file load that the browser's working-set path builds on. h: hash\<Rec\[id\]\> = \[\] store\_load(h, "world.store")   // h now holds the file's records
+Load a persisted store IMAGE fully into memory, populating the empty store-rooted collection `r` so it can be queried like any in-memory collection — the reading counterpart of `store\_persist\_copy`.  It copies the file into memory, so it works on EVERY backend, wasm included, and writes after it stay in memory: write the collection again with `store\_persist\_copy` to save them.  A file whose `.dschema` records an older layout than `r`'s declared type is converted in memory: every added field takes its default (which may read the record through `\$`), and the file itself is left as it is.  Returns `false` on a missing / truncated / wrong-format file, and on a change the conversion cannot carry, such as one that looks like a rename (no panic; the reason is printed on stderr). Before it adopts the file it walks the record numbers and lengths inside it (the walk `store\_verify` runs), so a crafted, corrupt or changed file cannot send a read outside its own data: it is refused (`false`, the reason on stderr).  A guard beside the file that does not match it is reported on stderr and the file is read all the same — the walk still holds.  To know a file is the one its publisher wrote, load it by `store\_load\_url` with its SHA-256 pin. This is the whole-file load that the browser's working-set path builds on. h: hash\<Rec\[id\]\> = \[\] store\_load(h, "world.store")   // h now holds the file's records
 
 ```rust
 pub struct Release { pub major: integer, pub minor: integer, pub patch: integer }
@@ -9485,12 +9485,6 @@ pub fn store_load_url_trusted(r: reference, url: text) -> boolean fs#read
 ```
 
 Load a whole store IMAGE over HTTP(S)/file:// from a TRUSTED source into `r` — the INSTANT counterpart of store\_load\_url: skips the SHA-256 pin (you trust the origin) for a fast read, but is still structurally validated, so a corrupt or malformed image is rejected (false), never adopted, and an image whose `\<url\>.dschema` records a different layout is refused. Use store\_load\_url for an untrusted source. world: hash\<Rec\[id\]\> = \[\] store\_load\_url\_trusted(world, "https://cdn.internal/world.store")
-
-```rust
-pub fn store_load_untrusted(r: reference, path: text) -> boolean fs#read
-```
-
-Load a store IMAGE from a local file that may be UNTRUSTED into `r` — the validated counterpart of store\_load. Before it adopts the file it checks its block structure and walks the record numbers and lengths inside it (the walk `store\_verify` runs), so a crafted or corrupt file cannot send a read outside its own data; it is rejected (false), as is a file that does not match a guard beside it. store\_load skips the walk and is faster for a file you produced yourself; use this for a file whose provenance you don't control. h: hash\<Rec\[id\]\> = \[\] if !store\_load\_untrusted(h, "downloaded.store") { /\* rejected — malformed \*/ }
 
 ```rust
 pub fn store_verify(r: const reference) -> boolean

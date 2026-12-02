@@ -23,7 +23,7 @@ change journal** — a record-change write-ahead log
 *is* the WAL primitive; **Tier 3 (phase 03) builds on it rather than a parallel WAL**
 — see [§ Convergence](#convergence-with-the-pln16-store-change-journal-tier-3s-substrate).
 The "done safely" rationale is not re-argued here — it is homed in
-[GOALS.md § Purpose](../../GOALS.md#purpose--what-loft-is-for) (the AS/400
+[GOALS_PURPOSE.md § Purpose](../../GOALS_PURPOSE.md#purpose--what-loft-is-for) (the AS/400
 single-level-store / "software that doesn't fail" aim).
 
 A `Store::open_durable` API + three opt-in durability tiers

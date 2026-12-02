@@ -2169,7 +2169,7 @@ static int loft_up_load(loft_cx *cx, loft_ref r, const loft_sidecar *sc, const c
         loft_ref o = { old_nr, LOFT_ST_PRIMARY, 8, 0 };
         uint8_t *own = bytes;
         bytes = 0;
-        if (!loft_image_adopt(cx, o, own, n, 1, 0, -1, what, "store upgrade")) {
+        if (!loft_image_adopt(cx, o, own, n, 0, -1, what, "store upgrade")) {
             loft_ub_printf(cx, why, "%s is not a store image", what);
             goto done;
         }
@@ -2197,7 +2197,7 @@ static int loft_up_load(loft_cx *cx, loft_ref r, const loft_sidecar *sc, const c
             int32_t free_words = -(int32_t) (target - live_end);
             memcpy(img + (size_t) live_end * 8, &free_words, 4);
         }
-        if (!loft_image_adopt(cx, r, img, (size_t) target * 8, 0, 0, -1, what, "store upgrade")) {
+        if (!loft_image_adopt(cx, r, img, (size_t) target * 8, 0, -1, what, "store upgrade")) {
             loft_ub_puts(cx, why, "the converted store could not be adopted");
             goto done;
         }

@@ -348,7 +348,7 @@ step exists for.
 
 **Output — boring by construction (owner principle, 2026-07-31).**
 Applied across steps 2-5 after the fact, and recorded in
-[GOALS.md § The destination is BORING](../../GOALS.md): loft should be noticed only
+[GOALS_PURPOSE.md § The destination is BORING](../../GOALS_PURPOSE.md#the-destination-is-boring--a-tool-you-notice-only-when-it-is-missing): loft should be noticed only
 in its absence, so a command says nothing when nothing needs acting on.  What
 changed: the advisory line is gone when clean; `verify-self` in a source checkout
 says one line instead of three; the closing explanation appears only on failure,

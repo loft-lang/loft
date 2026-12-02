@@ -6,11 +6,11 @@
 //! checked before they are believed.
 //!
 //! ONE walk, [`Stores::validate_claims`], asked wherever the question comes up: by
-//! `store_verify`, by the loader for a file from elsewhere (`store_load_untrusted` and the
-//! URL loaders, before anything else reads the image), and by the copy diagnostics.  It
+//! `store_verify`, by every loader (`store_load` and the URL loaders, before anything else
+//! reads the image: @C178), and by the copy diagnostics.  It
 //! never follows a number it has not checked: a record number must name a claimed block,
-//! and what each kind keeps in a block must lie inside that block.  A plain `store_load`
-//! does not run it — a program that wrote the file itself does not pay for the walk.
+//! and what each kind keeps in a block must lie inside that block.  Every load pays for it
+//! once, so code reading a loaded store never tests a length (`@FR-R-Header`).
 
 use crate::database::{Parts, Stores};
 use crate::keys::DbRef;

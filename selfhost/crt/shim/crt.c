@@ -616,7 +616,7 @@ int64_t loft_crt_store_from_image(int64_t *io, int64_t n_io, const char *bytes, 
     uint8_t *copy = (uint8_t *) malloc((size_t) n);
     if (!copy) { fputs("loft: out of memory\n", stderr); abort(); }
     memcpy(copy, bytes, (size_t) n);
-    if (!loft_image_adopt(cx, r, copy, (size_t) n, 0, 0, 0, "a constant", "run image")) return 0;
+    if (!loft_image_adopt(cx, r, copy, (size_t) n, 0, 0, "a constant", "run image")) return 0;
     loft_crt_put_ref(cx, io, n_io, r);
     return 1;
 }
@@ -1840,13 +1840,12 @@ int64_t loft_crt_image_write(int64_t s, int64_t r, int64_t p, const char *path, 
                             loft_crt_str(cx, path, plen), &loft_crt_sidecars[sc]) ? 1 : 0;
 }
 
-/* `store_load(r, path)` / `store_load_untrusted` (`loft_image_load`) with sidecar `sc`. */
-int64_t loft_crt_image_load(int64_t s, int64_t r, int64_t p, const char *path, int64_t plen, int64_t sc,
-                            int64_t untrusted) {
+/* `store_load(r, path)` (`loft_image_load`) with sidecar `sc`: the image walked before it is
+ * adopted (`@FR-S-Sound`, @C178). */
+int64_t loft_crt_image_load(int64_t s, int64_t r, int64_t p, const char *path, int64_t plen, int64_t sc) {
     loft_cx *cx = &loft_main_cx;
     if (sc < 0 || sc >= loft_crt_nsidecars) return 0;
-    return loft_image_load(cx, loft_crt_ref(cx, s, r, p), loft_crt_str(cx, path, plen), &loft_crt_sidecars[sc], (int) untrusted)
-               ? 1 : 0;
+    return loft_image_load(cx, loft_crt_ref(cx, s, r, p), loft_crt_str(cx, path, plen), &loft_crt_sidecars[sc]) ? 1 : 0;
 }
 
 /* `store_load_key(r, path, key)` / `_text` (`loft_pg_load_keys`, the C backend's `paged_load`):

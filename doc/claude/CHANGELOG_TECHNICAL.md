@@ -70,6 +70,18 @@ All notable changes to the loft language and interpreter.
   formatted record carried the ~80 KB of table before.
 - The not-a-place refusal (`parse_assign_op_inner`) takes only the literal `null` as its target;
   a local bound to a bare `null` is typed null until its next bind widens it (`@FR-N-Join`).
+- `@FR-O-Borrow-Final`: a pass-1 bind whose value pass 1 could not type and that is a read it
+  could not follow (`Null`, or a value still reading a record local — not a call, not a
+  `CallRef`) marks the local `Variable::unresolved_pass1_read`, and `viewed_in_pass_one` answers
+  yes for it, so `parse_object` builds the literal in a fresh store instead of in place.  Two
+  modules that use each other left `lt = rw!.elem` untyped on pass 1 with no dependency: the
+  in-place rebuild freed a store twice under an owner witness (the self-hosted elaborator's
+  `format_for`) and overwrote the viewed record without one.  `LOFT_NO_UNRESOLVED_PASS1_VIEW=1`.
+- `@FR-O-Witness`: `scopes::witness::view_bind_bases` looks through block, insert and `if` tails,
+  so a witnessed local bound to a value block's view (a `match` capture of a call's result, an
+  arm's projection of a loop-local record) keeps that view's holder alive at the local's scope,
+  as an un-witnessed local's dependency walk does; the match subject was freed at the block's
+  end (the elaborator's `el_drop`, `ts[0] is null`).  `LOFT_NO_WITNESS_BLOCK_VIEW_BASE=1`.
 
 ### An advance is an owned answer: `??` subject, inline lift, binding turn, and the store records
 

@@ -87,8 +87,8 @@ lavition's runtime is **two cooperating layers over one shared store**:
 - **loft is the live-editable layer** — the game's scripting and, more
   fundamentally, its **data model**.  The logic and data a developer edits while
   iterating live in loft, where they are predictable
-  ([Goal E](GOALS.md#goal-e--predictable-memory-the-programmers-model-is-the-truth)),
-  friction-free ([Goal F](GOALS.md#goal-f--friction-free-surface-the-language-serves-the-programmer-not-the-compiler)),
+  ([Goal E](GOALS_MEMORY.md#goal-e--predictable-memory-the-programmers-model-is-the-truth)),
+  friction-free ([Goal F](GOALS_SURFACE.md#goal-f--friction-free-surface-the-language-serves-the-programmer-not-the-compiler)),
   and — the point of this layer — **survive being edited while the game runs**.
 
 **The seam between them is the store.**  Both layers read and write **one shared
@@ -117,8 +117,8 @@ reading and writing store records, and loft reads and writes the same records.
 
 The reason for this architecture is a single engine capability: **a developer
 edits the game while it runs, and the running game stays alive.**  That is a
-constellation, not one feature — data migration (the [GOALS.md
-purpose](GOALS.md#why-a-language-not-a-store-bolted-onto-an-existing-one)) is the
+constellation, not one feature — data migration (the [GOALS_LANGUAGE.md
+purpose](GOALS_LANGUAGE.md#why-a-language-not-a-store-bolted-onto-an-existing-one)) is the
 first key node:
 
 | node | what it preserves across an edit | status |
@@ -196,7 +196,7 @@ means slow *for the function you're editing*, never slow *for the game*.
 
 **Parity is what makes the per-function swap sound.**  A function moving
 interpreted ↔ wasm is invisible *only because the three backends produce identical
-results* — [Goal D](GOALS.md#goal-d--cross-platform--cross-backend-parity).  Were
+results* — [Goal D](GOALS_PARITY.md#goal-d--cross-platform--cross-backend-parity).  Were
 they ever to disagree, the swap would silently change the running game
 mid-session — so the differential backend sweep (Goal D's Check — "identical
 output and diagnostics, zero differences") is the **enabling mechanism** for
