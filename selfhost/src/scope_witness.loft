@@ -307,29 +307,85 @@ fn ow_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: ir::Function, m
   }
 }
 
-// port: witness.rs fn view_bind_bases — the named locals a PROJECTION bound into `v` is rooted
-// at (`v = b.f`, `v = b[i]`), for `@FR-O-Witness`: a witnessed local's view binds keep their
-// bases alive.  A parameter and a compiler temp are none.
+// port: witness.rs fn view_bind_bases — the locals a VIEW bound into `v` is held by, for
+// `@FR-O-Witness`: a witnessed local's view binds keep what they view alive.  A projection's
+// named root (`v = b.f`, `v = b[i]`; a parameter and a compiler temp are none), and through a
+// value block (`v = match f() { V { c } => c, … }`, `v = if k { b.f } else { … }`) each tail's
+// projection root or a tail local that is itself a view (the `match` capture).
 pub fn view_bind_bases(b: ir::Bundle, code: ir::Node, v: integer, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
-  bases_walk(b, code, v, f, own::projection_ops(b), out);
+  bases_walk(b, code, v, f, own::projection_ops(b), env_variable("LOFT_NO_WITNESS_BLOCK_VIEW_BASE") == null, out);
   out
 }
 
-fn bases_walk(b: ir::Bundle, n: ir::Node, v: integer, f: ir::Function, projections: vector<integer>, out: vector<integer>) {
+fn bases_walk(b: ir::Bundle, n: ir::Node, v: integer, f: ir::Function, projections: vector<integer>, block_views: boolean, out: vector<integer>) {
   u = scope_fn::unspan(n);
   match u {
-    NdSet { var: t, inner } => if t == v && scope_fn::unspan(inner) is NdCall {
-      r = projection_root(inner, projections);
-      if r >= 0 && r != v && r < scope_fn::count(f) && !scope_fn::is_argument(f, r) && !scope_fn::is_compiler_generated(f, r)
-        && own::heap_def_nr(scope_fn::tp(f, r)) != null && !scope_fn::has(out, r) {
-        out += [r];
+    NdSet { var: t, inner } => if t == v {
+      tails: vector<ir::Node> = [];
+      iu = scope_fn::unspan(inner);
+      if iu is NdCall {
+        tails += [inner];
+      } else if block_views && (iu is NdBlock || iu is NdInsert || iu is NdIf) {
+        value_tails(inner, tails);
+      }
+      for tl in tails {
+        tu = scope_fn::unspan(tl);
+        r = match tu {
+          NdCall => {
+            x = projection_root(tl, projections);
+            if x >= 0 && x != v && x < scope_fn::count(f) && !scope_fn::is_argument(f, x) && !scope_fn::is_compiler_generated(f, x)
+              && own::heap_def_nr(scope_fn::tp(f, x)) != null { x } else { -1 }
+          },
+          NdVar { n: x } => if view_local(b, f, v, x) { x } else { -1 },
+          _ => -1
+        };
+        if r >= 0 && !scope_fn::has(out, r) {
+          out += [r];
+        }
       }
     },
     _ => {}
   }
   for c in scope_fn::children(u) {
-    bases_walk(b, c, v, f, projections, out);
+    bases_walk(b, c, v, f, projections, block_views, out);
+  }
+}
+
+// A local that VIEWS a store (its deps name a holder other than itself) and is no compiler temp
+// that hands its store over by its own rule.
+fn view_local(b: ir::Bundle, f: ir::Function, v: integer, x: integer) -> boolean {
+  if x == v || x >= scope_fn::count(f) || scope_fn::is_argument(f, x) || own::heap_def_nr(scope_fn::tp(f, x)) == null {
+    return false;
+  }
+  viewing = false;
+  for d in scope_fn::deps(f, x) {
+    if d != x {
+      viewing = true;
+    }
+  }
+  viewing && !held_by_compiler_temp(b, ir::NdVar { n: x }, f)
+}
+
+// port: witness.rs fn value_tails — the expressions a value can deliver: through a block's (or
+// insert's) last operator and both arms of a branch.
+fn value_tails(n: ir::Node, out: vector<ir::Node>) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdBlock { block } => {
+      k = len(block[0].operators);
+      if k > 0 {
+        value_tails(block[0].operators[k - 1]!, out);
+      }
+    },
+    NdInsert { items } => if len(items) > 0 {
+      value_tails(items[len(items) - 1]!, out);
+    },
+    NdIf { t, f: e } => {
+      value_tails(t, out);
+      value_tails(e, out);
+    },
+    _ => { out += [u]; }
   }
 }
 

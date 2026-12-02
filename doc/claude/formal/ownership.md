@@ -908,6 +908,17 @@ analysis directly (the certifier sidesteps it).
   it to the witness and is reset; the witness releases it after the value displacing it is
   computed.  Guard `loft-suite/rules/ownership/O-Witness/2699-…`.
 
+- **A witnessed local's view through a value block keeps its holder alive (`O-Witness`,
+  `O-Borrow`)** — a `match` that hands out a capture of a call's answer
+  (`x = match f(…) { V { c } => c, … }`) or an `if` whose arm projects a local
+  (`x = if k { b.f } else { … }`) is a view, and the witnessed local's one dep list does not
+  name it.  So every tail such a block can deliver joins the list as a bare projection's base
+  does: a projection's named root, or a local that is itself a view (the capture, whose deps
+  reach the `match` subject temp holding the call's answer).  The subject is then reserved at
+  the local's binding scope, as an un-witnessed local's deps reserve it, and is not released
+  at the block's end while the local still reads it.  `LOFT_NO_WITNESS_BLOCK_VIEW_BASE=1`
+  falsifies it.  Guard `loft-suite/rules/ownership/O-Witness/a-witnessed-locals-view-through-a-value-block-keeps-its-holder-alive.loft`.
+
 This area's "falsifying programs" are the store-lifetime bugs themselves — each is a
 program where the derived-free invariant (O-Derived) or completeness (O-Complete) fails
 and a store leaks, double-frees, or a backend diverges. The area is **formal when OPEN
