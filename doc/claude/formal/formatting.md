@@ -121,8 +121,14 @@ against.
                 text                the characters as-is      null (no text)    → "null"
                 character           the single codepoint      null (0)         → ""  (nothing)
                 enum                the variant name          null (0xFF disc) → "null"
+                struct-enum         "V {field:value,…}"  — the variant's name, then its fields
                 vector              "[e₀,e₁,…]"  (compact, elements rendered by F-Render)
                 struct              "{field:value,…}"  (compact loft form; the `:j` spec → JSON)
+              A struct-enum value renders by the value, never by the type it is held as: a
+              variant held as itself (`c = NdInt { n: 7 }`, a `-> NdInt` result) renders as it
+              does held as its enum (`NdInt {n:7}`), and it takes its enum's own
+              `operator to_text` (F-Mode) — so a widening, a call or an annotation never
+              changes what a value reads as (loft#2730).
 
   (F-Render-Fields)  a struct renders EVERY field it declares, in declaration order — a null
                 field as `null`, and under `:j` as JSON `null` (@C143).  Nested records and the

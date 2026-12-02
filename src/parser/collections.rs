@@ -3498,10 +3498,20 @@ use #count instead"
             }
             Value::Var(holder)
         };
-        let null_handle = self.cl("OpRefIsNull", std::slice::from_ref(&subject));
-        let present = self.cl("OpConvBoolFromRef", &[subject]);
-        let no_record = self.cl("OpNot", &[present]);
-        let is_null = v_if(null_handle, Value::Boolean(true), no_record);
+        let stub = match text_call.unspan() {
+            Value::Call(stub, _) => *stub,
+            _ => unreachable!("try_bound_to_text_call answers a call"),
+        };
+        let is_null = if matches!(self.data.attr_type(stub, 0), Type::Enum(_, false, _)) {
+            // A plain enum is a byte: its null is the absent discriminant.
+            let present = self.cl("OpConvBoolFromEnum", &[subject]);
+            self.cl("OpNot", &[present])
+        } else {
+            let null_handle = self.cl("OpRefIsNull", std::slice::from_ref(&subject));
+            let present = self.cl("OpConvBoolFromRef", &[subject]);
+            let no_record = self.cl("OpNot", &[present]);
+            v_if(null_handle, Value::Boolean(true), no_record)
+        };
         let null_text = self.cl("OpConvTextFromNull", &[]);
         let null_arm = self.cl(
             &(start.to_owned() + "Text"),
@@ -3532,13 +3542,16 @@ use #count instead"
     /// type's implementation, just like an explicit
     /// `x.to_text()` call site.
     fn try_bound_to_text_call(&mut self, d_nr: u32, format: &Value, spec: &str) -> Option<Value> {
+        // `@FR-F-Render`, `@C177` — an enum's own `operator to_text` renders it as a struct's
+        // does, and a variant held as itself renders as its enum's value.
+        let d_nr = self.data.display_owner(d_nr);
         // @PLN99 Arc B — route `{x}` / `{x:spec}` through the type's OWN
         // `to_text(self, …)` for ANY struct, not only the current bounded-
         // generic's type variable (the old gate required `context == Generic`).
         // A struct with no `t_<len><Type>_to_text` method (`stub_nr == u32::MAX`
         // below) falls back to the generic `OpFormatDatabase` dump — nothing
         // regresses.
-        if self.data.def_type(d_nr) != DefType::Struct {
+        if !matches!(self.data.def_type(d_nr), DefType::Struct | DefType::Enum) {
             return None;
         }
         // loft#1147 — a TYPE VARIABLE's stub existing is not evidence that THIS function may
@@ -3588,7 +3601,8 @@ use #count instead"
         // substitutes `Self` with the holder — so require it to name THIS definition.  A
         // struct's genuine `t_<LEN><Type>_to_text` names itself and still routes; a stub
         // belonging to a same-named type variable does not.
-        if !matches!(self.data.attr_type(stub_nr, 0), Type::Reference(r, _) if r == d_nr) {
+        if !matches!(self.data.attr_type(stub_nr, 0), Type::Reference(r, _) | Type::Enum(r, _, _) if r == d_nr)
+        {
             return None;
         }
         // `@FR-Op-Mark` (@PLN182) — `"{x}"` reaches only an `operator to_text`; a plain
@@ -4090,6 +4104,14 @@ use #count instead"
                         ],
                     ));
                 }
+            }
+            Type::Enum(d_nr, _, _)
+                if state.radix >= 0
+                    && self.data.render_override(d_nr) != u32::MAX
+                    && let Some(text_call) =
+                        self.try_bound_to_text_call(d_nr, format, state.spec) =>
+            {
+                self.append_user_text_unless_null(list, start, var, format, text_call, state);
             }
             Type::Enum(d_nr, is_ref, _) => {
                 let fmt = format.clone();

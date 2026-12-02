@@ -6,6 +6,7 @@
 //! `loft_show{tp}` per type a program renders, with the type's field and variant names in
 //! it; the runtime's `loft_show_*` helpers are the parts every type shares.
 use super::{Cx, body::c_string};
+use crate::data::Type;
 use crate::database::{Field, Parts};
 use std::fmt::Write as _;
 
@@ -199,11 +200,15 @@ impl Cx<'_> {
             if a.hidden {
                 params.push("loft_text *".into());
             } else {
-                params.push(if visible == 0 {
-                    "loft_ref".into()
-                } else {
-                    "loft_str".into()
-                });
+                params.push(
+                    if visible == 0 && matches!(a.typedef, Type::Enum(_, false, _)) {
+                        "uint8_t".into()
+                    } else if visible == 0 {
+                        "loft_ref".into()
+                    } else {
+                        "loft_str".into()
+                    },
+                );
                 visible += 1;
             }
         }
@@ -226,11 +231,16 @@ impl Cx<'_> {
         let mut visible = 0;
         for a in def.attributes() {
             if !a.hidden {
-                args.push(if visible == 0 {
-                    "r".into()
-                } else {
-                    "loft_lit(cx, \"\", 0)".into()
-                });
+                args.push(
+                    if visible == 0 && matches!(a.typedef, Type::Enum(_, false, _)) {
+                        // A plain enum is a byte, not a record: its override takes the value.
+                        "*loft_at(cx, loft_store_of(cx, r), r.rec, r.pos)".into()
+                    } else if visible == 0 {
+                        "r".into()
+                    } else {
+                        "loft_lit(cx, \"\", 0)".into()
+                    },
+                );
                 visible += 1;
             } else if crate::native_gate::is_text_work_buffer(&a.typedef) {
                 args.push("&w".into());
@@ -329,11 +339,13 @@ impl Cx<'_> {
             Parts::Struct(_) => {
                 let _ = writeln!(out, "    loft_showf{tp}(cx, s, r, fmt, ind, {complex});");
             }
+            // `@FR-F-Render` — a variant held as itself is named as its enum names it, `V {…}`.
             Parts::EnumValue(..) => {
                 let open = c_string(&format!("{{\"{}\":", t.name));
+                let named = c_string(&format!("{} ", t.name));
                 let _ = writeln!(
                     out,
-                    "    if (fmt & 2) {{ loft_push_cstr(cx, s, {open}); loft_showf{tp}(cx, s, r, fmt, ind, {complex}); {brace} }}\n    else loft_showf{tp}(cx, s, r, fmt, ind, {complex});"
+                    "    if (fmt & 2) {{ loft_push_cstr(cx, s, {open}); loft_showf{tp}(cx, s, r, fmt, ind, {complex}); {brace} }}\n    else {{ loft_push_cstr(cx, s, {named}); loft_showf{tp}(cx, s, r, fmt, ind, {complex}); }}"
                 );
             }
             Parts::Enum(values) => self.enum_body(out, &t.name, values, complex, brace),

@@ -3821,8 +3821,11 @@ impl Parser {
             // element's field) owns the same DSL: the shape is asked of the peeled type,
             // and an absent value renders `null` before the hook would run
             // (`append_user_text_unless_null`).
-            let custom_fmt = if let Type::Reference(fd, _) = tp.base() {
-                self.data.def_type(*fd) == DefType::Struct && {
+            let custom_fmt = if let Type::Reference(fd, _) | Type::Enum(fd, _, _) = tp.base() {
+                // An enum's own `to_text` owns its spec as a struct's does; a variant held as
+                // itself takes its enum's.
+                let fd = &self.data.display_owner(*fd);
+                matches!(self.data.def_type(*fd), DefType::Struct | DefType::Enum) && {
                     let m = self.type_method(*fd, &crate::data::Data::op_key("to_text"));
                     // Only an `operator to_text` owns the spec (`@FR-Op-Mark`).
                     m != u32::MAX && self.data.def(m).operator_form()

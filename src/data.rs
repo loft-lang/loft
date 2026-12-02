@@ -15500,7 +15500,15 @@ impl Data {
             return u32::MAX;
         }
         let def = self.def(type_nr);
-        if def.name().is_empty() || !matches!(self.def_type(type_nr), DefType::Struct) {
+        // A variant held as itself renders as its enum's value (`@FR-F-Render`), so it takes
+        // the enum's override.
+        let owner = self.display_owner(type_nr);
+        if owner != type_nr {
+            return self.render_override(owner);
+        }
+        if def.name().is_empty()
+            || !matches!(self.def_type(type_nr), DefType::Struct | DefType::Enum)
+        {
             return u32::MAX;
         }
         let mangled = Self::mangle_method(def.name(), &Self::op_key("to_text"));
@@ -15513,6 +15521,19 @@ impl Data {
         } else {
             u32::MAX
         }
+    }
+
+    /// The type whose display a value of `d_nr` takes: a variant's enum (`@FR-F-Render` — a
+    /// variant held as itself renders as its enum's value), any other type itself.
+    #[must_use]
+    pub fn display_owner(&self, d_nr: u32) -> u32 {
+        if d_nr < self.definitions() && matches!(self.def_type(d_nr), DefType::EnumValue) {
+            let parent = self.def(d_nr).parent;
+            if parent != d_nr && parent < self.definitions() {
+                return parent;
+            }
+        }
+        d_nr
     }
 
     /// `@C177` — every type with its own `operator to_text`, as (its store type, the

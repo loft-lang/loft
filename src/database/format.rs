@@ -2036,9 +2036,12 @@ impl ShowDb<'_> {
                         self.write_struct(s, st, indent);
                         self.write_close(s, "}");
                     } else {
-                        // loft emits the variant as its own constructor `V{…}`.
-                        if self.loft {
-                            s.push_str(&self.stores.types[self.known_type as usize].name);
+                        // loft emits the variant as its own constructor `V{…}`; display text
+                        // names it as its enum does, `V {…}`, so one value has one text
+                        // whether it is held as its variant or as its enum (`@FR-F-Render`).
+                        s.push_str(&self.stores.types[self.known_type as usize].name);
+                        if !self.loft {
+                            s.push(' ');
                         }
                         self.write_struct(s, st, indent);
                     }
