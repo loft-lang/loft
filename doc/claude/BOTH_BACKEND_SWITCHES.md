@@ -341,6 +341,11 @@ after it frees the record (`@FR-H-FreeTwice`, loft#2726); **`LOFT_NO_JOIN_BACKIN
 remembers none, so the free is bare and the arm's work-ref frees the same store number again at
 exit — by then, often, a store minted in between.  Guards
 `loft-suite/rules/heap/H-FreeTwice/2726-…`.
+A local declared `T?` and renamed onto the return buffer is a record source of a join return
+and a candidate the early `return` of another store frees, as its dense twin is (`@FR-L-Null`,
+loft#2727); **`LOFT_NO_NULLABLE_JOIN_SOURCE=1`** asks its type bare, so the run that hands out
+another store leaves the one it minted owned by nobody.  Guards
+`loft-suite/rules/ownership/O-Buffer/2727-…`.
 A local that outlives a loop pass, rebound in it from a `??` that reads it
 (`for … { x = alt(x) ?? x }`), is witnessed, and on the run that takes the subject temp's store
 the temp hands it to the witness and is reset (`@FR-O-Witness`, loft#2699); <!-- doc-lint: ok -->

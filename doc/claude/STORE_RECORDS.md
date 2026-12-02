@@ -787,7 +787,11 @@ most of them — an unknown local draws no finding, so this too only drops findi
 - a lift temp or a reassigned owner is reset to null after its guarded free whether or not
   the free ran (`Run::resets`), as after an `OpFreeRef`;
 - a return reads the value it hands out, and every capture of a closure record that value
-  reaches (the caller reads them through it);
+  reaches (the caller reads them through it); a store this frame minted into a hidden return
+  buffer, still live there and neither the value nor reached from it, is a `leak`: the caller
+  gets the buffer's store back only through the answer (`@FR-O-Buffer`, loft#2727).  The
+  joined records read every store a buffer holds as handed back (`exit`), so this one is
+  judged per graph only (`LOFT_RECORDS_NO_BUFFER_LEFT=1` judges none);
 - a statement that answers no value — a bind, a void call, a release, an inserted statement,
   a test whose arms are such statements — leaves the block's value as it was (the cleanup a
   coalesce block runs after its value, as the records' `seq` keeps it);
@@ -799,7 +803,8 @@ most of them — an unknown local draws no finding, so this too only drops findi
 - a projection names its root's store, through a chain of projections (each reads its
   argument's value) and the nullable vector reads (`OpGetVectorNullable`,
   `OpVectorRefNullable`);
-- each reference parameter is a node of the caller's: two of them may be one store, neither
+- each reference parameter — a struct, a vector, a struct-enum, a nullable one — is a node of
+  the caller's: two of them may be one store, neither
   is one of the frame's, either may be null (a null test splits).  Freeing one is a
   `wrong-end` (`LOFT_RECORDS_SHAPES_NO_PARAM_ENDS=1` reports none), judged as the records judge
   it: at an `OpFreeRef(x)` only where the records' points-to of `x`, read before the free, has
