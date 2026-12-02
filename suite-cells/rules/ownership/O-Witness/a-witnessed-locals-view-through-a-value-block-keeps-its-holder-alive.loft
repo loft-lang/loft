@@ -30,7 +30,7 @@
 //   capture is `TyInt { w: 5 }`; `buf_ty` answers `TyVector { inner: TyInt { w: kind + 6 } }`;
 //   the rebind is `TyInt { w: 4 }`; the loop-local record of pass k holds `TVec { TRef { k } }`.
 //
-// @falsified-at: 3cebd92261 with LOFT_NO_WITNESS_BLOCK_VIEW_BASE=1 — interpret: the first
+// @falsified-at: LOFT_NO_WITNESS_BLOCK_VIEW_BASE=1 on 9c46cf139a (the reading of 77f66c9a38) — interpret: the first
 //   asserts read `void`; native: USE AFTER FREE under LOFT_STRICT_STORES=1.
 // CHANNEL: the asserts, then the strict-store refusal.
 // ARMED: LOFT_STRICT_STORES=1 (`@ARMED`).
