@@ -591,6 +591,15 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         el_t = inner!;
         if e.source != el::STD_SOURCE {
           sd = nullable_record_of(e, el_t);
+          if sd < 0 {
+            sd = match el_t {
+              TyOptional { inner: uin } => match uin {
+                TyUnknown { n: un } => if un > 0 && el::def(e, un).source != el::STD_SOURCE { un } else { -1 },
+                _ => -1
+              },
+              _ => -1
+            };
+          }
           if sd >= 0 && el::def(e, sd).source != el::STD_SOURCE {
             close = args[0];
             match e.p.nodes[args[0]] { STy { at: ia } => { close = ia; }, _ => {} }
@@ -703,7 +712,12 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         }
         // (`sub_nr`: the definition the element names — a record, or an enum such as an enum
         // template's instance, `reference<Tree<T>>`; the result is a `Reference` to it either way.)
-        rd = match inner! { TyReference { n } => n, TyEnum { n } => n, _ => -1 };
+        rd = match inner! {
+          TyReference { n } => n,
+          TyEnum { n } => n,
+          TyUnknown { n } => if n > 0 { n } else { -1 },
+          _ => -1
+        };
         if rd < 0 {
           el::refuse(e, "a `reference<…>` of something other than a record");
           return null;

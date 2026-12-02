@@ -3191,6 +3191,9 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   // A declared local copies a whole record or vector local as an inferred one does.
   x.tp = el_ex_bind::record_copy_type(e, vars, v, rhs!, x.tp);
   x.code = el_ex_bind::discharge_copy_typed(e, rhs!, x);
+  if v >= 0 && !el_ex_bind::is_link(e, rhs!) {
+    x = el_ex_bind::materialize_capture_bind(e, vars, x);
+  }
   // (`parse_assign_op_inner`'s `(B-Copy)` mark for a text, which a declared bind reaches as an
   // inferred one does: a text read out of a place is a COPY of it.)
   if !(el_ir::unspan(x.code) == ir::NdVar { n: v }) && el_types::base(x.tp) is TyText && el_ex_assign::copied_place(e, x.code) {

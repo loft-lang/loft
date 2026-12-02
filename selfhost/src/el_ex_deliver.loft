@@ -1222,7 +1222,10 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
     return code;
   }
   b = ir::NdVar { n: rb };
-  lbk = match el_ir::unspan(bl.operators[-1]) { NdBlock { block: lb0 } => literal_backing_store(lb0[0]), _ => -1 };
+  lbk = match el_ir::unspan(bl.operators[-1]) {
+    NdBlock { block: lb0 } => if lb0[0].name == "Append Vector" && len(el_types::deps(lb0[0].result[0] ?? ir::TyVoid)) == 1 { el_types::deps(lb0[0].result[0]!)[0]! } else { literal_backing_store(lb0[0]) },
+    _ => -1
+  };
   if lbk >= 0 {
     el_trace::retpromo(e, vars, lbk, "Bind");
   }
@@ -2208,7 +2211,7 @@ fn projection_params(e: el::El, vars: el_vars::Vars, n: ir::Node, out: vector<in
 // An arm among the `if`'s answering a body local, a buffered call or a projection.
 // Is block `b` a fresh vector build — a literal, a concatenation, a comprehension, a slice?
 fn fresh_vector_build(b: ir::Block) -> boolean {
-  b.name == "Vector" || b.name == "Append Vector" || b.name == "Vector comprehension" || b.name == "iter_vec"
+  b.name == "Vector" || b.name == "Append Vector" || b.name == "Vector comprehension" || b.name == "iter_vec" || b.name == "reduce"
 }
 
 fn built_arm(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
@@ -2793,7 +2796,8 @@ pub fn tail_syntax(e: el::El, body: integer) -> integer {
 // borrowing it; the second pass reads it as a renamed buffer (`MergeAttr`).
 pub fn lambda_grow(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) {
   d = e.context;
-  if !e.first_pass || !e.declared_lambdas.contains(el::def(e, d).name) || hidden_buffer_held(e, d) || attr_nr(el::def(e, d), "__retbuf") >= 0 {
+  dflt_fn = starts_with(el::def(e, d).name, "n___dflt_") || el::def(e, d).name.contains("___dflt_");
+  if !e.first_pass || (!e.declared_lambdas.contains(el::def(e, d).name) && !dflt_fn) || hidden_buffer_held(e, d) || attr_nr(el::def(e, d), "__retbuf") >= 0 {
     return;
   }
   bl = match code { NdBlock { block } => block[0], _ => return };
@@ -2817,8 +2821,94 @@ pub fn lambda_grow(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::T
         e.b.data.definitions[d].returned = [el_types::with_deps(gret, el_types::deps(gret) + [gi])];
       }
     },
+    NdVar { n: gv } => {
+      gcap = len([for lc in e.captures if lc.name == el_vars::name_of(vars, gv) { 1 }]) > 0;
+      if !(el_types::base(result) is TyVector) || vars.vars[gv].argument || !(el_types::unrewritten(el_vars::tp(vars, gv)) is TyVector) || gcap || bound_to_branch(code, gv) || branch_bound_syntax(e, vars.body, el_vars::name_of(vars, gv)) {
+        return;
+      }
+      for gd in el_types::deps(el_vars::tp(vars, gv)) {
+        if gd >= 0 && gd < len(vars.vars) && !vars.vars[gd].argument {
+          return;
+        }
+      }
+      ga = el::attribute(el_vars::name_of(vars, gv), el_types::without_deps(el_types::base(result)));
+      ga.hidden = true;
+      e.b.data.definitions[d].attributes += [ga];
+      el_vars::become_argument(vars, gv);
+      gi = len(el::def(e, d).attributes) - 1;
+      gret = el::def(e, d).returned[0];
+      gds = el_types::deps(gret);
+      if !gds.contains(gi) {
+        gds += [gi];
+      }
+      for gd in el_types::deps(el_vars::tp(vars, gv)) {
+        gpa = if gd >= 0 && gd < len(vars.vars) && vars.vars[gd].argument && !hidden_param(e, vars, gd) { attr_nr(el::def(e, d), el_vars::name_of(vars, gd)) } else { -1 };
+        if gpa >= 0 && !gds.contains(gpa) {
+          gds += [gpa];
+        }
+      }
+      e.b.data.definitions[d].returned = [el_types::with_deps(gret, gds)];
+    },
     _ => {}
   }
+}
+
+// Pass 1 of a lambda answering a dense record or struct enum: `MaterializeView` mints its
+// `__ref_N` on a capture or local-projection tail (grown into a hidden parameter when the tail is
+// no bare variable, `RetPromotion::Grow`); a tail call grows its hidden buffer (`lambda_grow`).
+pub fn lambda_ref_pass1(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) {
+  d = e.context;
+  dflt_fn = starts_with(el::def(e, d).name, "n___dflt_") || el::def(e, d).name.contains("___dflt_");
+  if !e.first_pass || (!starts_with(el::def(e, d).name, "n___lambda_") && !dflt_fn) || hidden_buffer_held(e, d) || attr_nr(el::def(e, d), "__retbuf") >= 0 {
+    return;
+  }
+  bl = match code { NdBlock { block } => block[0], _ => return };
+  if len(bl.operators) == 0 {
+    return;
+  }
+  tail = el_ir::unspan(bl.operators[-1]);
+  td = heap_def(el_types::base(result));
+  if td < 0 {
+    return;
+  }
+  views_cap = match tail {
+    NdVar { n: tv } => len([for lc in e.captures if lc.name == el_vars::name_of(vars, tv) { 1 }]) > 0 || var_bound_from_capture_p1(e, vars, bl.operators, tv),
+    NdCall { def_nr } => projection_op(el::def(e, def_nr).name) && place_root(e, tail) >= 0 && !vars.vars[place_root(e, tail)].argument,
+    _ => false
+  };
+  if views_cap {
+    mw = el_vars::work_ref(vars, ir::TyReference { n: td, dep: [] });
+    if !(tail is NdVar) {
+      ga = el::attribute(el_vars::name_of(vars, mw), el_types::without_deps(el_types::base(result)));
+      ga.hidden = true;
+      e.b.data.definitions[d].attributes += [ga];
+      el_vars::become_argument(vars, mw);
+      gi = len(el::def(e, d).attributes) - 1;
+      gret = el::def(e, d).returned[0];
+      if !el_types::deps(gret).contains(gi) {
+        e.b.data.definitions[d].returned = [el_types::with_deps(gret, el_types::deps(gret) + [gi])];
+      }
+    }
+    return;
+  }
+  lambda_grow(e, vars, code, result);
+}
+
+fn var_bound_from_capture_p1(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, v: integer) -> boolean {
+  for op in ops {
+    match el_ir::unspan(op) {
+      NdSet { var, inner } => {
+        if var == v {
+          match el_ir::unspan(inner) {
+            NdVar { n: sv } => if len([for lc in e.captures if lc.name == el_vars::name_of(vars, sv) { 1 }]) > 0 { return true; },
+            _ => {}
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  false
 }
 
 // The second pass of a lambda that grew its buffer (`lambda_grow`): its tail call is handed the
@@ -2828,9 +2918,21 @@ pub fn grown_tail(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node {
   if len(bl.operators) == 0 {
     return code;
   }
-  gv = match el_ir::unspan(bl.operators[-1]) { NdCall { args: ga } => match el_ir::unspan(ga[-1] ?? ir::NdNull) { NdVar { n: gn } => if vars.vars[gn].argument && hidden_param(e, vars, gn) { gn } else { -1 }, _ => -1 }, _ => -1 };
+  gv = match el_ir::unspan(bl.operators[-1]) {
+    NdCall { args: ga } => match el_ir::unspan(ga[-1] ?? ir::NdNull) { NdVar { n: gn } => if vars.vars[gn].argument && hidden_param(e, vars, gn) { gn } else { -1 }, _ => -1 },
+    NdVar { n: gvn } => if vars.vars[gvn].argument && hidden_param(e, vars, gvn) { gvn } else { -1 },
+    _ => -1
+  };
   if gv < 0 {
     return code;
+  }
+  if el_ir::unspan(bl.operators[-1]) is NdVar {
+    gdef = el::def(e, e.context);
+    bdeps = [for ra in vars.start_ret_deps if ra >= 0 && ra < len(gdef.attributes) && el_vars::var(vars, gdef.attributes[ra]!.name) >= 0 { el_vars::var(vars, gdef.attributes[ra]!.name) }];
+    bl.result = [el_types::with_deps(el_types::without_deps(bl.result[0] ?? ir::TyVoid), bdeps)];
+    gv_deps = el_types::deps(el_vars::tp(vars, gv));
+    kept = [for ra in el_types::deps(gdef.returned[0] ?? ir::TyVoid) if ra >= 0 && ra < len(gdef.attributes) && (gdef.attributes[ra]!.hidden || gv_deps.contains(el_vars::var(vars, gdef.attributes[ra]!.name))) { ra }];
+    e.b.data.definitions[e.context].returned = [el_types::with_deps(gdef.returned[0] ?? ir::TyVoid, kept)];
   }
   bl.operators[0] = ir::NdInsert { items: [el_ir::cl(e, "OpClearVector", [ir::NdVar { n: gv }]), bl.operators[0]] };
   ir::NdBlock { block: [bl] }
@@ -3276,28 +3378,53 @@ pub fn ncc_over_capture(e: el::El, code: ir::Node) -> boolean {
 // A lambda body whose tail is a read of its closure record's field: the tail copied into the
 // buffer `rb` (`{ rb = null; OpDatabase(rb, kt); OpCopyRecord(cap, rb, kt); rb }`) where the
 // capture is present, the null sentinel where not; null for any other tail.
+fn closure_rooted(e: el::El, n: ir::Node) -> boolean {
+  if e.closure_var < 0 {
+    return false;
+  }
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      if len(args) == 0 {
+        return false;
+      }
+      nm = el::def(e, def_nr).name;
+      if nm == "OpGetDbRef" {
+        return el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var };
+      }
+      projection_op(nm) && (el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var } || closure_rooted(e, args[0]!))
+    },
+    _ => false
+  }
+}
+
 pub fn capture_tail_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer) -> ir::Node? {
   bl = match code { NdBlock { block } => block[0], _ => return null };
   if len(bl.operators) == 0 {
     return null;
   }
   tail = el_ir::unspan(bl.operators[-1]!);
-  rooted = match tail { NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetDbRef" && len(args) > 0 && el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var }, _ => false };
+  rooted = closure_rooted(e, tail) || match tail {
+    NdVar { n: lv } => !vars.vars[lv].argument && el_expressions::ls_views_local(e, vars, [lv]),
+    _ => false
+  };
   td = heap_def(el_vars::tp(vars, rb));
   if !rooted || td < 0 {
     return null;
   }
   kt = ir::NdInt { n: el::def(e, td).known_type };
   b = ir::NdVar { n: rb };
-  owned = el_types::with_deps(el_types::without_deps(el_vars::tp(vars, rb)), [rb]);
+  owned = ir::TyReference { n: td, dep: [rb] };
   copy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, kt]), el_ir::cl(e, "OpCopyRecord", [tail, b, kt]), b], owned, "materialized_view_return");
   // (`ref_return`'s tail work ref — `SkipInnerRef` on the first pass, `Bind { substitute }` on
-  // the second — is minted and retired: `unregister_work_ref`, `skip_free`, no null-init.)
-  tw = el_vars::work_ref(vars, el_types::without_deps(el_vars::tp(vars, rb)));
-  el_vars::unregister_work_ref(vars, tw);
+  // the second — is minted and retired unless `rb` itself is that grown work ref.)
+  tw = el_vars::work_ref(vars, ir::TyReference { n: td, dep: [] });
+  if tw != rb {
+    el_trace::retpromo(e, vars, tw, "Bind");
+    el_vars::unregister_work_ref(vars, tw);
+  }
   bl.operators[-1] = el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [tail]), el_ir::cl(e, "OpNullRefSentinel", []), copy);
   d = e.context;
-  ba = attr_nr(el::def(e, d), "__retbuf");
+  ba = attr_nr(el::def(e, d), el_vars::name_of(vars, rb));
   ret = el::def(e, d).returned[0];
   if ba >= 0 && !el_types::deps(ret).contains(ba) {
     e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
@@ -3366,7 +3493,7 @@ pub fn capture_if_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integ
   }
   kt = ir::NdInt { n: el::def(e, td).known_type };
   b = ir::NdVar { n: rb };
-  owned = el_types::with_deps(el_types::without_deps(el_vars::tp(vars, rb)), [rb]);
+  owned = ir::TyReference { n: td, dep: [rb] };
   captures = 0;
   arms: vector<ir::Node> = [];
   cond = ir::NdNull;
@@ -3379,16 +3506,20 @@ pub fn capture_if_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integ
           return null;
         }
         al = el_ir::unspan(ab.operators[-1]!);
-        cap = match al { NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetDbRef" && len(args) > 0 && el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var }, _ => false };
+        cap = closure_rooted(e, al);
         sentinel = match al { NdCall { def_nr, args } => len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel", _ => false };
         if cap {
           copy = el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, kt]), el_ir::cl(e, "OpCopyRecord", [al, b, kt]), b], owned, "materialized_view_return");
           ab.operators[-1] = el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [al]), el_ir::cl(e, "OpNullRefSentinel", []), copy);
-          ab.result = [owned];
+          if el_types::base(ab.result[0] ?? ir::TyVoid) is TyReference {
+            ab.result = [owned];
+          }
           arms += [ir::NdBlock { block: [ab] }];
           captures += 1;
         } else if sentinel {
-          ab.result = [owned];
+          if el_types::base(ab.result[0] ?? ir::TyVoid) is TyReference {
+            ab.result = [owned];
+          }
           arms += [ir::NdBlock { block: [ab] }];
         } else if heap_def(ab.result[0] ?? ir::TyVoid) == td && len(el_types::deps(ab.result[0] ?? ir::TyVoid)) == 0 {
           arms += [el_ir::v_block([el_ir::v_set(rb, ir::NdNull), el_ir::cl(e, "OpDatabase", [b, kt]), el_ir::cl(e, "OpCopyRecord", [arm, b, kt]), b], owned, "materialized_view_return")];
@@ -3404,8 +3535,11 @@ pub fn capture_if_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integ
   }
   // (`MaterializeView` mints its work ref, and `ref_return`'s `Bind { substitute }` puts the
   // buffer in its place and retires it — `unregister_work_ref`: `skip_free`, no null-init.)
-  mvw = el_vars::work_ref(vars, el_types::without_deps(el_vars::tp(vars, rb)));
-  el_vars::unregister_work_ref(vars, mvw);
+  mvw = el_vars::work_ref(vars, ir::TyReference { n: td, dep: [] });
+  if mvw != rb {
+    el_trace::retpromo(e, vars, mvw, "Bind");
+    el_vars::unregister_work_ref(vars, mvw);
+  }
   ni = el_ir::v_if(cond, arms[0]!, arms[1]!);
   bl.operators[-1] = if returned { ir::NdReturn { inner: ni } } else { ni };
   d = e.context;

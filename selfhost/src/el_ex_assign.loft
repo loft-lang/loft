@@ -1329,7 +1329,7 @@ pub fn keyed_call_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, kcur: 
     el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), [place_root(e, el_ir::unspan(x.code))]));
     return ex(el_ir::v_set(v, x.code), ir::TyVoid);
   }
-  if el::def(e, cd).name == "OpGetField" && place_root(e, el_ir::unspan(x.code)) >= 0 {
+  if (el::def(e, cd).name == "OpGetField" && place_root(e, el_ir::unspan(x.code)) >= 0) || reads_a_capture_whole(e, x.code) {
     el_vars::drop_use(vars, v);
     // (The local holds its own copy: it borrows nothing of the source.)
     el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
@@ -2905,6 +2905,9 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   vars.len_read = outer_read || read_through_length;
   x.tp = el_ex_bind::record_copy_type(e, vars, v, rhs!, x.tp);
   x.code = el_ex_bind::discharge_copy_typed(e, rhs!, x);
+  if op == "=" && v >= 0 && !el_ex_bind::is_link(e, rhs!) {
+    x = el_ex_bind::materialize_capture_bind(e, vars, x);
+  }
   // `assign_keyed_rebind`: a keyed local bound a keyed value copies it into a store of its own —
   // `v = null; OpReplaceKeyed(value, v, type)` — and borrows nothing; `v = v` is no statement.
   // A value other than a local (a call, a join, a field) is refused by name.
@@ -3004,6 +3007,12 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         return ex(ir::NdNull, ir::TyVoid);
       },
       _ => {
+        if match el_ir::unspan(x.code) { NdBlock { block: rnb } => rnb[0].name == "reduce", _ => false } {
+          el_vars::drop_use(vars, v);
+          el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
+          kt = el_schema::keyed_type(e, el_types::base(kcur));
+          return ex(ir::NdInsert { items: kg + [el_ir::v_set(v, ir::NdNull), el_ir::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: v }, ir::NdInt { n: kt }])] }, ir::TyVoid);
+        }
         // (A `??`'s `ncc` block — `h = pick(c) ?? [R {…}]` — is such a join.)
         if match el_ir::unspan(x.code) { NdBlock { block: nb } => nb[0].name == "ncc", _ => false } {
           ncopy = keyed_join_copy(e, vars, v, x, kcur, kg);
