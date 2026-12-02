@@ -249,8 +249,12 @@ fn main() {
   // The compiler prevents `v += [x]` inside `for e in v`. This protects
   // against infinite loops. The guard also catches field access:
   // `for e in db.items { db.items += [x]; }` is blocked too.
-  // Removing is the one mutation a loop may make: `e#remove` drops the current
-  // element, in a plain loop or in a filtered one.
+  // Other changes are allowed, and the loop follows the element it gave last
+  // through them: `e#remove` drops the current element, in a plain loop or in a
+  // filtered one; `v.remove(i)` and `v.clear()` skip nothing and give nothing
+  // twice; an append made through a function the vector is passed to is visited
+  // in its turn. Reordering it (`v.sort()`, `v.reverse()`) is refused unless a
+  // `break` or `return` follows directly.
   shrinking = [1, 2, 3];
   for e in shrinking if e > 1 { e#remove; }
   assert(len(shrinking) == 1, "`e#remove` drops the elements the filter selected");
