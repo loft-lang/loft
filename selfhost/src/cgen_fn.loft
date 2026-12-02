@@ -370,6 +370,8 @@ fn typed_nulls(b: ir::Bundle, d: integer, args: vector<ir::Node>) -> vector<ir::
         TyIndex { n: _, keys: _, dep: _ } => "OpNullRefSentinel",
         TyRadix { n: _, names: _, dep: _ } => "OpNullRefSentinel",
         TyTrie { n: _, key: _, dep: _ } => "OpNullRefSentinel",
+        TyEnum { n: _, is_ref, dep: _ } => if is_ref { "OpNullRefSentinel" } else { "" },
+        TyIterator { step: _, inner: _ } => "OpNullRefSentinel",
         _ => "",
       };
     }
