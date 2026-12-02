@@ -6259,6 +6259,7 @@ mod store_free_sentinel {
         "OpCoroutineCreate",
         "OpCoroutineNext",
         "OpCursorPeek",
+        "OpCursorSetPos",
         "OpCoroutineReturn",
         "OpCoroutineYield",
     ];

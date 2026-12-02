@@ -212,6 +212,33 @@ impl FnWriter<'_> {
                     K::Int,
                 )))
             }
+            ("OpCursorSetPos", [idx, nxt]) => {
+                let idx = self.expr(idx, ind)?;
+                let nxt = self.expr(nxt, ind)?;
+                self.line(
+                    ind,
+                    &format!(
+                        "loft_cursor_set_pos(cx, {}, {});",
+                        super::as_int(idx)?,
+                        super::as_int(nxt)?
+                    ),
+                );
+                Ok(Some(E::new("", K::Void)))
+            }
+            ("OpCursorIndex", [g]) => {
+                let g = self.expr(g, ind)?;
+                Ok(Some(E::new(
+                    format!("loft_cursor_index(cx, {})", as_ref(g)?),
+                    K::Int,
+                )))
+            }
+            ("OpCursorNextPos", [g]) => {
+                let g = self.expr(g, ind)?;
+                Ok(Some(E::new(
+                    format!("loft_cursor_next_pos(cx, {})", as_ref(g)?),
+                    K::Int,
+                )))
+            }
             ("OpCoroutineExhausted", [g]) => {
                 let g = self.expr(g, ind)?;
                 Ok(Some(E::new(

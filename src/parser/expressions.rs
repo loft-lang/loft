@@ -1546,6 +1546,26 @@ impl Parser {
                     Level::Error,
                     "yield is only allowed inside generator functions (return type must be iterator<T>)"
                 );
+            } else if let Type::Iterator(_, _, keeps) = &r_type
+                && !self.first_pass
+                && self.data.def(self.context).source != crate::data::STD_SOURCE
+            {
+                if keeps.has(crate::data::CursorKeeps::INDEX) {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a user generator has no underlying positioned source for `#index` — \
+                         only a cursor made by `as` over a vector, slice, or text keeps `#index`"
+                    );
+                }
+                if keeps.has(crate::data::CursorKeeps::REMOVE) {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a user generator has no underlying mutable collection for `#remove` — \
+                         only a cursor made by `as` over a mutable collection keeps `#remove`"
+                    );
+                }
             }
             if self.lexer.has_keyword("from") {
                 // CO1.4: yield from sub_gen — desugar to:

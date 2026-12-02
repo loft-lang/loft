@@ -93,6 +93,9 @@ fn read_op(name: &str) -> bool {
                 | "OpCursorStageKeyedRemove"
                 | "OpTextSliceStart"
                 | "OpTextSliceEnd"
+                | "OpCursorSetPos"
+                | "OpCursorIndex"
+                | "OpCursorNextPos"
         )
 }
 

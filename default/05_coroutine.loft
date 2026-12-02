@@ -35,11 +35,11 @@ pub interface Steps {
 // steps the same items in the same order, because it IS that `for`.  The compiler calls these
 // for the cast; they are not a program's API.
 fn __cursor_vector<T>(v: const vector<T>) -> iterator<T> {
-  for e in v { yield e; }
+  for e in v { OpCursorSetPos(e#index, e#index + 1); yield e; }
 }
 
 fn __cursor_vector_rev<T>(v: const vector<T>) -> iterator<T> {
-  for e in rev(v) { yield e; }
+  for e in rev(v) { OpCursorSetPos(e#index, e#index - 1); yield e; }
 }
 
 fn __cursor_slice<T>(
@@ -64,19 +64,19 @@ fn __cursor_slice<T>(
       if t1 < 0 { 0 } else if t1 > n { n } else { t1 }
     };
     if rev_dir {
-      for e in rev(v[lo..hi]) { yield e; }
+      for e in rev(v[lo..hi]) { OpCursorSetPos(e#index, e#index - 1); yield e; }
     } else {
-      for e in v[lo..hi] { yield e; }
+      for e in v[lo..hi] { OpCursorSetPos(e#index, e#index + 1); yield e; }
     }
   }
 }
 
 fn __cursor_text(t: const text) -> iterator<character> {
-  for c in t { yield c; }
+  for c in t { OpCursorSetPos(c#index, c#next); yield c; }
 }
 
 fn __cursor_text_slice(t: const text, from: i32, till: i32) -> iterator<character> {
-  for c in t[from..till] { yield c; }
+  for c in t[from..till] { OpCursorSetPos(c#index, c#next); yield c; }
 }
 
 fn __cursor_steps<T: Steps>(c: T) -> iterator<T.Item> {
