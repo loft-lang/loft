@@ -651,7 +651,20 @@ fn unknown_sizeof() {
 
 #[test]
 fn index_non_indexable() {
-    code!("fn test() { v = 5; v[1]; }").error("Indexing a non vector — keyed collections (hash/sorted/index/spatial) have no generic-constructor expression; name the key via a type annotation and initialise from a vector literal: `h: hash<Row[id]> = [Row { id: 1 }];` (a struct field `struct Db { h: hash<Row[id]> }` works too) at index_non_indexable:1:23");
+    code!("fn test() { v = 5; v[1]; }").error(
+        "a value of type integer cannot be indexed: `[…]` belongs to vector, text and the keyed \
+         collections at index_non_indexable:1:23",
+    );
+}
+
+/// A target of type `null` is no place to store into: one error that says so, not a refusal
+/// naming a "field of type null" the program does not have.
+#[test]
+fn assign_to_null_is_not_a_place() {
+    code!("fn test() { null = \"x\"; }").error(
+        "the left side of `=` is not a place: it is a value of type null, so nothing can be \
+         stored into it — assign to a variable or a field at assign_to_null_is_not_a_place:1:23",
+    );
 }
 
 #[test]
@@ -796,7 +809,6 @@ fn a_nullable_variant_method_beside_an_enum_level_one_is_ambiguous() {
     code!(
         "enum En {\n    Fi { n: integer },\n    Cr { n: integer }\n}\nfn kd(self: Fi?) -> integer { 1 }\nfn kd(self: En) -> integer { self.n }\nfn test() { f: En = Fi { n: 1 }; f.kd(); }"
     )
-    .warning("Parameter self is never read at a_nullable_variant_method_beside_an_enum_level_one_is_ambiguous:5:30")
     .error("`kd(En)` is ambiguous at (Fi) — that variant is taken by kd(Fi?) and kd(En) and nothing ranks them; give the call the arguments that pick one, or drop one definition at a_nullable_variant_method_beside_an_enum_level_one_is_ambiguous:7:41");
 }
 
@@ -3593,6 +3605,25 @@ fn test() {
     .warning(
         "Variable unused is never read at genuinely_unread_local_and_parameter_still_warn:3:13",
     );
+}
+
+// A method's receiver is not an unread parameter: the name `self` is what makes the function
+// a method, so neither cure (drop it, name it `_self`) exists.  A dispatch default that answers
+// without its receiver is silent; an unread parameter BESIDE `self` still warns.
+#[test]
+fn an_unread_receiver_does_not_warn() {
+    code!(
+        "enum Shape { Circle { r: float }, Dot { n: integer } }
+fn area(self: Circle) -> float { self.r }
+fn area(self: Shape) -> float { 0.5 }
+fn bump(self: Shape, by: integer) -> integer { 1 }
+fn test() {
+    s: Shape = Dot { n: 1 };
+    c: Shape = Circle { r: 2.0 };
+    assert(s.area() == 0.5 && c.area() == 2.0 && s.bump(3) == 1, \"dispatch\");
+}"
+    )
+    .warning("Parameter by is never read at an_unread_receiver_does_not_warn:4:47");
 }
 
 // formal/binding.md B-Ref-Reshape — removing from a container while a reference into it is

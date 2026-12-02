@@ -2557,13 +2557,20 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                          give `{name}` a method that reads an element, and call it"
                     );
                 }
-                // QUALITY-history.md 6d: the "Indexing a non vector" message fires for two
-                // very different user intents — real misuse of `[..]` on a
-                // scalar, and an attempted generic-constructor
-                // (`hash<Row[id]>()`, `sorted<Elm[k]>()`) that the language
-                // doesn't support.  The second case leaves readers stuck; point
-                // at the type-annotated local idiom that *does* work (a struct
-                // field works too, but the local form is usually what they want).
+                // A scalar VALUE indexed is plain misuse: name its type.
+                scalar if crate::data::is_scalar(scalar) => {
+                    let name = scalar.source_name(&self.data);
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a value of type {name} cannot be indexed: `[…]` belongs to vector, \
+                         text and the keyed collections"
+                    );
+                }
+                // A type name read as a value (`hash<Row[id]>()`, `sorted<Elm[k]>()`) is an
+                // attempted generic constructor, which the language does not have: point at
+                // the type-annotated local idiom that does work (a struct field works too,
+                // but the local form is usually what they want).
                 _ => diagnostic!(
                     self.lexer,
                     Level::Error,

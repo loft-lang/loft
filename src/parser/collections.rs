@@ -10025,7 +10025,7 @@ impl Parser {
         // Only a concrete collection type can be told apart from an argument's: for anything
         // else (a type variable, an unresolved type) every call that may write counts, as before.
         let concrete = matches!(
-            walked,
+            walked.base(),
             Type::Vector(..)
                 | Type::Sorted(..)
                 | Type::Index(..)
@@ -10146,7 +10146,7 @@ impl Parser {
             || is_coroutine_loop
             || var_tp.base().heap_def_nr().is_none()
             || matches!(self.vars.tp(for_var).base(), Type::RefVar(_))
-            || matches!(in_type.peel_link().base(), Type::Iterator(_, s, _) if !matches!(**s, Type::Null))
+            || matches!(in_type.peel_link().base(), Type::Iterator(_, s, _) if !matches!(s.base(), Type::Null))
         {
             return for_var;
         }
@@ -10179,7 +10179,7 @@ impl Parser {
             || for_var == u16::MAX
             || var_tp.base().heap_def_nr().is_none()
             || matches!(self.vars.tp(for_var).base(), Type::RefVar(_))
-            || matches!(in_type.peel_link().base(), Type::Iterator(_, s, _) if !matches!(**s, Type::Null))
+            || matches!(in_type.peel_link().base(), Type::Iterator(_, s, _) if !matches!(s.base(), Type::Null))
         {
             return for_var;
         }

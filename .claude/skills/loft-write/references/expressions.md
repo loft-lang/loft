@@ -89,8 +89,8 @@ match (a, b) {
 ```
 
 **Slice arms that together cover every length need no `_`** — `[]` with `[x, ..rest]` is the
-list recursion; a rest arm alone, or a set that leaves a length out, is refused (*"a slice
-pattern can fail"*):
+list recursion; `[x, ..rest]` alone, or a set that leaves a length out, is refused (*"a slice
+pattern can fail"*), while `[..rest]` takes every length:
 
 <!-- from tests/reference/skill-is-and-match.loft -->
 ```loft
