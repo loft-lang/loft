@@ -272,10 +272,46 @@ fn is_handle_var(f: ir::Function, x: integer) -> boolean {
   scope_fn::base(scope_fn::tp(f, x)) is TyIterator
 }
 
+fn is_handle_link(f: ir::Function, x: integer) -> boolean {
+  match scope_fn::base(scope_fn::tp(f, x)) {
+    TyRefVar { inner } => scope_fn::base(inner) is TyIterator,
+    _ => false
+  }
+}
+
+fn wrap_link_rhs(b: ir::Bundle, f: ir::Function, cx: RetainCx, v: ir::Node) -> ir::Node {
+  match v {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: wrap_link_rhs(b, f, cx, inner) },
+    NdIf { cond, t, f: e } => ir::NdIf { cond: cond, t: wrap_link_rhs(b, f, cx, t), f: wrap_link_rhs(b, f, cx, e) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      k = len(bl.operators);
+      if k == 0 {
+        return v;
+      }
+      ir::NdBlock { block: [ir_pass_tree::with_operators(bl, [for o in bl.operators { if o#index == k - 1 { wrap_link_rhs(b, f, cx, o) } else { o } }])] }
+    },
+    NdInsert { items } => {
+      k = len(items);
+      if k == 0 {
+        return v;
+      }
+      ir::NdInsert { items: [for o in items { if o#index == k - 1 { wrap_link_rhs(b, f, cx, o) } else { o } }] }
+    },
+    _ => {
+      shared = match scope_fn::unspan(v) {
+        NdVar { n: y } => is_handle_var(f, y) || is_handle_link(f, y),
+        _ => kept(b, f, cx, v)
+      };
+      if shared { wrap(cx, v) } else { v }
+    }
+  }
+}
+
 // port: handles.rs fn RetainCx::kept — a handle whose source keeps its own hold.
 fn kept(b: ir::Bundle, f: ir::Function, cx: RetainCx, val: ir::Node) -> boolean {
   match scope_fn::unspan(val) {
-    NdVar { n: x } => is_handle_var(f, x) && (scope_fn::is_argument(f, x) || scope_fn::is_skip_free(f, x)),
+    NdVar { n: x } => is_handle_link(f, x) || (is_handle_var(f, x) && (scope_fn::is_argument(f, x) || scope_fn::is_skip_free(f, x))),
     NdTupleGet { var: x, idx } => match scope_fn::base(scope_fn::tp(f, x)) {
       TyTuple { elems } => {
         e = elems[idx];
@@ -374,7 +410,7 @@ fn rewrite(b: ir::Bundle, f: ir::Function, cx: RetainCx, v: ir::Node) -> ir::Nod
       if is_generator(b, def_nr) {
         return ir::NdCall { def_nr: def_nr, args: [for a in args {
           handle = match scope_fn::unspan(a) {
-            NdVar { n: x } => is_handle_var(f, x),
+            NdVar { n: x } => is_handle_var(f, x) || is_handle_link(f, x),
             _ => kept(b, f, cx, a)
           };
           if handle { wrap(cx, a) } else { a }
@@ -384,6 +420,9 @@ fn rewrite(b: ir::Bundle, f: ir::Function, cx: RetainCx, v: ir::Node) -> ir::Nod
     },
     // A LOCAL that will release, bound from a parameter or a view VARIABLE.
     NdSet { var: x, inner } => {
+      if is_handle_link(f, x) && binds::link_write_releases(f, x) {
+        return ir::NdSet { var: x, inner: wrap_link_rhs(b, f, cx, inner) };
+      }
       if is_handle_var(f, x) && !scope_fn::is_argument(f, x) && !scope_fn::is_skip_free(f, x) && scope_fn::unspan(inner) is NdVar && kept(b, f, cx, inner) {
         return ir::NdSet { var: x, inner: wrap(cx, inner) };
       }

@@ -126,6 +126,7 @@ fn program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer, pre
   e.line = 0;
   el::reset_uses(e);
   el_definitions::elab_file(e, tree ?? 0);
+  el_definitions::finish_deferred_imports(e);
   // `resolve_deferred_unknowns`: the instances made above their template are filled now.
   el_ex_call::rebuild_stale(e);
   // After the second pass, on the settled IR (`Parser::after_pass2`): the text-return

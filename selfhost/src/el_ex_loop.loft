@@ -249,6 +249,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   // (The port's first pass types a literal of records as unknown where Rust has its vector: a
   // literal source is hoisted whatever this pass typed it.)
   vec = if par == null && in_type is TyUnknown && !(e.p.nodes[source] is SVecLit) { -1 } else { el_vars::create_unique(vars, "vector", in_type) };
+  el_vars::set_iteration_source(vars, vec);
   if !e.first_pass {
     el_vars::set_var_type(vars, vec, in_type);
     // (`hold_loop_source`: a KEYED source that is a view — its type names what it borrows — is
@@ -1071,6 +1072,7 @@ fn par_keyed(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, par: integer, lo
   // (A hash is walked through a scratch copy of its records, `keyed_snapshot` — unsorted for a
   // `par` loop, `n_hash_unsorted` — minted ahead of the vector, on both passes.)
   scratch = if ct is TyHash { el_vars::create_unique(vars, "hash_scratch", elem) } else { -1 };
+  el_vars::set_walk_scratch(vars, scratch);
   if el_schema::wants_vector_def(e, nm) {
     ptok = match e.p.nodes[par] { SPar { at: pat } => pat, _ => 0 };
     el_schema::make_vector_def(e, ir::TyReference { n: el_d, dep: [] }, nm, el::pos_at(e, ptok + 1), true);
@@ -1286,6 +1288,7 @@ pub fn key_whole(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
       return null;
     }
     cv = el_vars::create_unique(vars, "vector", cb);
+    el_vars::set_iteration_source(vars, cv);
     el_vars::set_defined(vars, cv);
     pre = [el_ir::v_set(cv, cx.code)];
   }
@@ -1681,6 +1684,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     sdeps = el_types::deps(x.tp);
     scratch_tp = el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, sdeps);
     scratch = el_vars::create_unique(vars, "hash_scratch", scratch_tp);
+    el_vars::set_walk_scratch(vars, scratch);
     elem = if len(sdeps) == 0 && !(el_ir::unspan(x.code) is NdVar) { el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, [scratch]) } else { scratch_tp };
   } else if texted {
     elem = ir::TyCharacter;
@@ -1721,6 +1725,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
         _ => {}
       }
       vec = el_vars::create_unique(vars, "vector", in_type);
+      el_vars::set_iteration_source(vars, vec);
       if !e.first_pass {
         el_vars::set_var_type(vars, vec, in_type);
         // (`hold_loop_source`: a KEYED source that is a view — its type names what it borrows — is
@@ -2358,6 +2363,7 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
   held_fill = ir::NdNull;
   if (ct is TySorted || ct is TyIndex) && el_ex_into::any_user_call(e, [x.code]) {
     held_src = el_vars::create_unique(vars, "vector", ct);
+    el_vars::set_iteration_source(vars, held_src);
     // (Typed as this pass's source: a `??` viewing a local borrows it, `["h"]`.)
     if !e.first_pass {
       el_vars::set_var_type(vars, held_src, ct);
@@ -2381,6 +2387,7 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, rev: boolean
   scratch = -1;
   if ct is TyHash || ct is TyRadix || ct is TyTrie {
     scratch = el_vars::create_unique(vars, "hash_scratch", el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, el_types::deps(ct)));
+    el_vars::set_walk_scratch(vars, scratch);
     // (A source whose type borrows nothing — `for c in mk()` — is walked through the snapshot
     // alone: the record borrows the scratch, `keyed_snapshot`'s `dep.is_empty()` arm.)
     if len(el_types::deps(ct)) == 0 && !(el_ir::unspan(x.code) is NdVar) {
@@ -3248,6 +3255,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     cx = el_ex_assign::expression(e, vars, source);
     if el_types::base(cx.tp) is TyVector {
       sv = el_vars::create_unique(vars, "vector", el_types::base(cx.tp));
+      el_vars::set_iteration_source(vars, sv);
       if !e.first_pass {
         el_vars::set_var_type(vars, sv, cx.tp);
       }
@@ -3258,6 +3266,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     } else if el_types::base(cx.tp) is TySorted || el_types::base(cx.tp) is TyIndex {
       // (An ordered keyed answer is held in `_vector_N` and walked as a keyed local is.)
       sv = el_vars::create_unique(vars, "vector", el_types::base(cx.tp));
+      el_vars::set_iteration_source(vars, sv);
       if !e.first_pass {
         el_vars::set_var_type(vars, sv, cx.tp);
       }
@@ -3272,6 +3281,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
       keyed = true;
       el_d = el_types::keyed_elem(st);
       scratch = el_vars::create_unique(vars, "hash_scratch", ir::TyReference { n: el_d, dep: [] });
+      el_vars::set_walk_scratch(vars, scratch);
       lt = ir::TyReference { n: el_d, dep: [scratch] };
       call_hold = cx.code;
     } else {
@@ -3289,6 +3299,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     el_d = el_types::keyed_elem(st);
     if st is TyHash {
       scratch = el_vars::create_unique(vars, "hash_scratch", ir::TyReference { n: el_d, dep: [sv] });
+      el_vars::set_walk_scratch(vars, scratch);
     }
     lt = ir::TyReference { n: el_d, dep: [sv] };
   } else if walks_text {
@@ -3313,7 +3324,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
       return null;
     }
     idx = rw!.idx;
-    lt = rw!.elem;
+    lt = el_types::with_deps(el_types::without_deps(rw!.elem), el_types::deps(rw!.elem));
     init = el_ex_pattern::range_init(rw!);
     // (`iter_init_steps` keeps the walk's `create_iter` whole: a range with more than one init
     // step is an `Insert` of its own inside the loop's.)
@@ -3380,7 +3391,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   // view of what it borrows included — `{for s in v {s}}`'s `text["s"]`.)
   vt = b.tp;
   el_vars::set_var_type(vars, val, vt);
-  step_v = el_ex_walk::split_loop_item_view(e, vars, lv, lt, if range || walks_text { ir::TyIterator { step: lt, inner: ir::TyNull } } else { st }, false, el_ex_walk::block_after_pos(e, body!), el_ex_walk::body_and_filter(b.code, fc));
+  step_v = if range || walks_text { lv } else { el_ex_walk::split_loop_item_view(e, vars, lv, lt, st, false, el_ex_walk::block_after_pos(e, body!), el_ex_walk::body_and_filter(b.code, fc)) };
   cnt = el_vars::var(vars, "{id}#count");
   if cnt < 0 {
     cnt = el_vars::add_variable(vars, "{id}#count", count_type(e));

@@ -133,6 +133,8 @@ pub struct Vars {
   pub defined: vector<boolean>,
   // `Variable::pass1_deps` (`@FR-O-Borrow-Final`): each local's final pass-1 borrows, stripped on pass 2
   pub pass1_deps: vector<vector<integer>> = [],
+  // `Variable::unresolved_pass1_read` (`@FR-O-Borrow-Final`): locals bound to an untyped non-call read in pass 1
+  pub unresolved_pass1: vector<integer> = [],
   // `Function::work_texts`: the `__work_N` text buffers this body minted, in order
   pub work_texts: vector<integer>,
   pub work_text: integer = 0,
@@ -595,6 +597,9 @@ pub fn fresh_variable(name: text, tp: ir::TypeT) -> ir::Variable {
     copy_bound: false,
     buffer_witnessed: false,
     value_const: false,
+    iteration_source: false,
+    walk_scratch: false,
+    amp_link: false,
     owner_witness: 65535,
     rebind_orig: 65535,
     scope: 65535
@@ -1284,10 +1289,42 @@ pub fn viewed_in_pass_one(v: Vars, nr: integer) -> boolean {
   if nr < 0 || nr >= len(v.vars) {
     return false;
   }
+  if v.unresolved_pass1.contains(nr) {
+    return true;
+  }
   d = v.pass1_deps[nr] ?? [];
   tb = el_types::base(tp(v, nr));
   rec = tb is TyReference || match tb { TyEnum { is_ref } => is_ref, _ => false };
   !(len(d) == 0 || (len(d) == 1 && d[0] == nr && !rec))
+}
+
+pub fn set_iteration_source(v: Vars, nr: integer) {
+  if nr >= 0 && nr < len(v.vars) {
+    v.vars[nr].iteration_source = true;
+  }
+}
+
+pub fn set_walk_scratch(v: Vars, nr: integer) {
+  if nr >= 0 && nr < len(v.vars) {
+    v.vars[nr].walk_scratch = true;
+  }
+}
+
+pub fn set_amp_link(v: Vars, nr: integer) {
+  if nr >= 0 && nr < len(v.vars) {
+    v.vars[nr].amp_link = true;
+  }
+}
+
+pub fn add_join_owners(v: Vars, tmp: integer, owners: vector<integer>) {
+  if tmp < 0 || tmp >= len(v.vars) {
+    return;
+  }
+  for o in owners {
+    if o >= 0 && o != tmp && o != 65535 && !v.vars[tmp]!.join_owners.contains(o) {
+      v.vars[tmp].join_owners += [o];
+    }
+  }
 }
 
 // port: variables/mod.rs adopt_remint_deps (`@FR-O-Borrow-Final`)

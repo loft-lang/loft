@@ -19,6 +19,7 @@ use scope_backings;
 use scope_handles;
 use scope_phase;
 use scope_capture_builds;
+use scope_closure_keep;
 
 // port: witness.rs fn displaces_owned_through_fresh_callee
 pub fn displaces_owned_through_fresh_callee(b: ir::Bundle, value: ir::Node, v: integer, ov: integer) -> boolean {
@@ -174,6 +175,25 @@ fn witness_candidate(f: ir::Function, t: integer) -> boolean {
 // has an OWNER slot (loft#2131); one with an owner slot assigned more than once (loft#2132) and
 // one reassigned after a build the record adopted from (`@FR-O-Latest`) mix ownership by
 // construction.
+fn set_in_loops(node: ir::Node, in_loop: boolean, out: vector<integer>) {
+  u = scope_fn::unspan(node);
+  match u {
+    NdSet { var: v } => if in_loop {
+      scope_scan::set_add(out, v);
+    },
+    NdLoop => {
+      for c in scope_fn::children(u) {
+        set_in_loops(c, true, out);
+      }
+      return;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    set_in_loops(c, in_loop, out);
+  }
+}
+
 pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node, f: ir::Function) -> vector<integer> {
   minted: vector<integer> = [];
   viewed: vector<integer> = [];
@@ -188,6 +208,19 @@ pub fn owner_witness_locals(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
   if any_capture {
     for v in scope_phase::multi_assigned_in(code) {
       if v < scope_fn::count(f) && scope_fn::is_captured(f, v) && scope_capture_builds::has_owner_slot(b, f, v) && witness_candidate(f, v) && scope_scan::get(s.views_to_materialise, v) < 0 {
+        scope_scan::set_add(minted, v);
+        scope_scan::set_add(viewed, v);
+      }
+    }
+  }
+  if any_capture && len(env_variable("LOFT_NO_KEPT_CAPTURE_WITNESS")) == 0 {
+    in_loops: vector<integer> = [];
+    set_in_loops(code, false, in_loops);
+    for v in scope_closure_keep::kept_captures(s.closure_keep) {
+      if v < scope_fn::count(f) && !scope_fn::has(in_loops, v) && scope_fn::is_captured(f, v) && scope_capture_builds::has_owner_slot(b, f, v)
+        && !scope_fn::is_argument(f, v) && !scope_fn::name(f, v).starts_with("__") && !scope_fn::was_loop_var(f, v)
+        && !(scope_fn::base(scope_fn::tp(f, v)) is TyRefVar) && own::heap_def_nr(scope_fn::base(scope_fn::tp(f, v))) != null
+        && scope_scan::get(s.views_to_materialise, v) < 0 {
         scope_scan::set_add(minted, v);
         scope_scan::set_add(viewed, v);
       }

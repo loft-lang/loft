@@ -61,7 +61,7 @@ def one(loft, defs, scoped, std, path, tmp, env, i):
         text = fh.read()
     if "@EXPECT_ERROR" in text:
         return "noimage", {}
-    libs = elab_gate.lib_dirs(text)
+    libs = elab_gate.lib_dirs(text, path)
     if verdict_cache.enabled():
         cv, cfns = verdict_cache.get_scope_verdict(ROOT, loft, env, path, libs)
         if cv is not None and cfns is not None:

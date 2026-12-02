@@ -62,16 +62,22 @@ def build(loft, src, out, env):
         split_ship=ship, timeout=BUILD_SECONDS, out=out)
 
 
-def lib_dirs(text):
+def lib_dirs(text, path=None):
     """The `--lib` directories of a program's `// @ARGS:` line, absolute."""
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    suite_root = path.split("/rules/")[0] if path and "/rules/" in path else None
     out = []
     for line in text.splitlines():
         if line.startswith("// @ARGS:"):
             args = line[len("// @ARGS:"):].split()
             for k, a in enumerate(args[:-1]):
                 if a == "--lib":
-                    out.append(os.path.normpath(os.path.join(root, args[k + 1])))
+                    cand = os.path.normpath(os.path.join(root, args[k + 1]))
+                    if not os.path.exists(cand) and suite_root:
+                        sc = os.path.normpath(os.path.join(suite_root, args[k + 1]))
+                        if os.path.exists(sc):
+                            cand = sc
+                    out.append(cand)
     return out
 
 
@@ -517,7 +523,7 @@ def one(loft, defs, elab, std, path, tmp, env, i, *, use_cached=False):
     # The `--lib` directories the program's `@ARGS` line names, as the script runner passes them
     # (relative to the repository root): to the Rust front end on its command line, to the
     # elaborator as `LOFT_ELAB_LIB`.
-    libs = lib_dirs(text)
+    libs = lib_dirs(text, path)
     env = dict(env, LOFT_ELAB_LIB=":".join(libs))
     if use_cached and verdict_cache.enabled():
         cv, cwhys, cfns = verdict_cache.get_elab_full_verdict(RUST_ROOT, loft, env, path, libs)
@@ -884,7 +890,7 @@ def main():
             for i, (part, f) in enumerate(todo):
                 with open(f, encoding="utf-8", errors="replace") as fh:
                     text = fh.read()
-                by_libs[tuple(lib_dirs(text))].append((i, part, f, text))
+                by_libs[tuple(lib_dirs(text, f))].append((i, part, f, text))
             chunk_sz = max(8, min(BATCH_CHUNK_SIZE, (len(todo) + o.jobs * 3 - 1) // max(o.jobs * 3, 1)))
             chunks = []
             for clibs, items in by_libs.items():

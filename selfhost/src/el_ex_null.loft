@@ -213,6 +213,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       if owned_vector {
         vars.vars[held].skip_free = false;
         el_vars::mark_inline(vars, held, "build_null_coalesce_default_inner");
+        el_vars::add_join_owners(vars, held, el_types::deps(d.tp));
       } else {
         el_vars::set_skip_free(vars, held, "build_null_coalesce_default_inner");
       }
@@ -2914,6 +2915,13 @@ pub fn text_arm_into(c: integer, arm: ir::Node) -> ir::Node? {
 // return of a text or heap value (a hidden return buffer) or of a type it converts, are refused
 // by name.
 pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
+  prev_un = e.ret_site_unsettled;
+  res = jump_inner(e, vars, kind, x, e.at);
+  e.ret_site_unsettled = prev_un;
+  res
+}
+
+fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: integer) -> Ex {
   if kind == "break" && x == null {
     return ex(ir::NdBreak { n: 0 }, ir::TyNever);
   }
@@ -2923,7 +2931,7 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
   // (`break <value>` returns the value from the enclosing function: loft's loops are
   // void-typed, so Rust desugars it to `return <value>`.)
   if kind == "break" {
-    return jump(e, vars, "return", x);
+    return jump_inner(e, vars, "return", x, jump_at);
   }
   if kind == "return" {
     result = el::def(e, e.context).returned[0];
@@ -2951,6 +2959,7 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
       vars.expect_node = x!;
       vars.expect = el_types::without_deps(el_types::base(result));
     }
+    ret_mark = e.unsettled_calls;
     v = if hinted && e.p.nodes[x!] is SVecLit && el_ex_place::vec_lit_len(e, x!) == 0 && el_types::base(result) is TyVector {
       vt = el_types::without_deps(el_types::base(result));
       // The vector's definitions are made where a value literal makes them, at its `]`, when
@@ -2971,6 +2980,7 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
     } else {
       el_ex_assign::expression(e, vars, x!)
     };
+    e.ret_site_unsettled = el::mark_site_unsettled(e, "{e.context}:ret:{jump_at}", ret_mark);
     if hinted {
       vars.expect_node = outer_expect_node;
       vars.expect = outer_expect.tp;
@@ -3769,7 +3779,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   a = if w >= 0 { attr_nr(el::def(e, d), el_vars::name_of(vars, w)) } else { -1 };
   // `MergeAttr` of a visible parameter: handed back as it is, the result borrowing it; `ref_return`
   // keeps every parameter merged here (`mid_return_param_deps`).
-  if a >= 0 && !chain && !el::def(e, d).attributes[a].hidden {
+  if a >= 0 && !chain && !el::def(e, d).attributes[a].hidden && !(e.ret_site_unsettled && rb >= 0) {
     if !vars.mid_params.contains(w) {
       vars.mid_params += [w];
     }
@@ -3801,7 +3811,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // A field or an element of a visible parameter is handed back as that view (`MergeAttr`):
   // the result borrows the parameter, nothing is delivered into the buffer.
   proot = place_root(e, x);
-  if w < 0 && x is NdCall && proot >= 0 && vars.vars[proot].argument {
+  if w < 0 && x is NdCall && proot >= 0 && vars.vars[proot].argument && !(e.ret_site_unsettled && rb >= 0) {
     pa = attr_nr(el::def(e, d), el_vars::name_of(vars, proot));
     if pa >= 0 && !el::def(e, d).attributes[pa].hidden {
       ret = el::def(e, d).returned[0];
@@ -3815,7 +3825,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // borrows is visible parameters: `MergeAttr` for each, the call handed back as it is.
   // (A FIELD of a call's result is no such call: it is copied out of the held result,
   // `return_source`, below.)
-  if w < 0 && x is NdCall && !projection_op(el::def(e, match x { NdCall { def_nr: xd } => xd, _ => 0 }).name) && returns_argument_view(el::def(e, match x { NdCall { def_nr: xd } => xd, _ => 0 })) && len(el_types::deps(v.tp)) > 0 {
+  if w < 0 && x is NdCall && !(e.ret_site_unsettled && rb >= 0) && !projection_op(el::def(e, match x { NdCall { def_nr: xd } => xd, _ => 0 }).name) && returns_argument_view(el::def(e, match x { NdCall { def_nr: xd } => xd, _ => 0 })) && len(el_types::deps(v.tp)) > 0 {
     vattrs: vector<integer> = [];
     for dv in el_types::deps(v.tp) {
       va = if vars.vars[dv].argument { attr_nr(el::def(e, d), el_vars::name_of(vars, dv)) } else { -1 };
@@ -4322,6 +4332,9 @@ pub fn bind_tail_call(e: el::El, vars: el_vars::Vars, code: ir::Node, buf: integ
 // borrows the parameters the call's answer borrows, the buffer left as it is.  Null when the
 // answer borrows anything but this function's visible parameters.
 pub fn merge_view_call(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node? {
+  if e.ret_site_unsettled && return_buffer(e, vars) >= 0 {
+    return null;
+  }
   bl = match code { NdBlock { block } => block[0], _ => return null };
   if len(bl.operators) == 0 {
     return null;

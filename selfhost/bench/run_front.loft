@@ -148,6 +148,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
   e.line = 0;
   el::reset_uses(e);
   el_definitions::elab_file(e, tree ?? 0);
+  el_definitions::finish_deferred_imports(e);
   el_ex_call::rebuild_stale(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
@@ -287,6 +288,7 @@ fn main() {
   e.line = 0;
   el::reset_uses(e);
   el_definitions::elab_file(e, tree ?? 0);
+  el_definitions::finish_deferred_imports(e);
   el_ex_call::rebuild_stale(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);

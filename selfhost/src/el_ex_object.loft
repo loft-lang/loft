@@ -2679,9 +2679,11 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   // `type_named(a, b)` matched against the standard library's).  While the file still declares
   // one ahead, the call waits for pass 2, as any call of a later definition does.
   if e.first_pass && d >= 0 && el::def(e, d).position.file != e.file && el_dispatch::file_has_pending_fn(e, name) {
+    note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if d < 0 && set >= 0 {
+    note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if d < 0 && source < 0 && name == "size" && len(types) == 1 {
@@ -2723,6 +2725,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     }
     // A receiver already refused (untyped on the second pass) chose no method: not refused again.
     if e.first_pass || (el_types::is_unknown(first) && len(types) > 0) {
+      if e.first_pass && !(source < 0 && len(types) == 1 && !el_types::is_unknown(first) && by_receiver_type(e, name, list, first) != null) {
+        note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
+      }
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     if source < 0 && len(types) == 1 {
@@ -2768,7 +2773,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   }
   wrap = transparent && nullable_arg && el_convert::plain_scalar(ct);
   if e.first_pass {
-    return ex(c.code, if wrap { ir::TyOptional { inner: ct } } else { ct });
+    p1_ret = if wrap { ir::TyOptional { inner: ct } } else { ct };
+    note_unsettled_call(e, vars, d, list, types, p1_ret);
+    return ex(c.code, p1_ret);
   }
   // A call with no arguments returns before `parse_call`'s position wrap.
   code = if len(args) == 0 { c.code } else { ir::NdSpan { pos: el::pos_at(e, after_paren(e, at)), inner: c.code } };
@@ -3825,6 +3832,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     d = slot_routine(e, routed_receiver(x.tp, types), name);
   }
   if d < 0 && mset >= 0 {
+    note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // (A builtin the receiver's TYPE decides, met where no definition takes the receiver — `ix.len()`
@@ -3839,6 +3847,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     if !e.first_pass {
       el::refuse(e, "a method call: {name}");
     }
+    note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if hinted_literal(e, d, args, 1, built) {
@@ -3861,9 +3870,40 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     c.tp = ir::TyOptional { inner: c.tp };
   }
   if e.first_pass {
+    note_unsettled_call(e, vars, d, list, types, c.tp);
     return c;
   }
   ex(ir::NdSpan { pos: el::pos_at(e, at), inner: c.code }, c.tp)
+}
+
+fn note_unsettled_call(e: el::El, vars: el_vars::Vars, c: integer, args: vector<ir::Node>, types: vector<ir::TypeT>, ret: ir::TypeT) {
+  if !e.first_pass || e.context < 0 || len(env_variable("LOFT_NO_UNSETTLED_COPY")) > 0 {
+    return;
+  }
+  unsettled = (c < 0 && el_types::is_unknown(ret))
+    || c == e.context
+    || (c >= 0 && !e.pass1_ended.contains(c)
+      && (el::def(e, c).def_type == el::DT_FUNCTION || el::def(e, c).def_type == el::DT_UNKNOWN)
+      && el::def(e, c).native == "" && el::def(e, c).rust == ""
+      && el::def(e, c).source == el::def(e, e.context).source);
+  if !unsettled {
+    return;
+  }
+  local_ref = false;
+  for a in args {
+    t = el_types::base(types[a#index] ?? ir::TyVoid);
+    is_heap = t is TyReference || t is TyVector || match t { TyEnum { is_ref } => is_ref, _ => false };
+    is_param = match el_ir::unspan(a) {
+      NdVar { n: av } => av >= 0 && av < len(vars.vars) && attr_nr(el::def(e, e.context), el_vars::name_of(vars, av)) >= 0,
+      _ => false
+    };
+    if is_heap && !is_param {
+      local_ref = true;
+    }
+  }
+  if local_ref {
+    e.unsettled_calls += 1;
+  }
 }
 
 // Whether `wrap_projection_nullable` makes `t` a `t?`: a type with a null of its own

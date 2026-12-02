@@ -1267,8 +1267,8 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
           sub: vector<integer> = [];
           match e.p.nodes[fe!] {
             SStructLit { name: vn, member: vm, fields: vf, base: vb } => {
-              if vm == "" && vb == null {
-                vd = el::def_nr(e, vn);
+              if vb == null && (vm == "" || el::use_exists(e, vn)) {
+                vd = el::qualified_def(e, vn, vm);
                 sub = vf;
               }
             },

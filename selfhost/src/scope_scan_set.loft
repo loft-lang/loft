@@ -292,15 +292,17 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
     && scope_scan::get(s.owned_refs, v) == len(s.loops)
     && !ref_rhs_owned(s, b, value)
     && !scope_fn::reads_var(value, v) && !scope_fn::reads_var(value, ov) {
-    cb = scope_scan::get(s.construction_backing, v);
-    if cb >= 0 {
+    cbs = scope_scan::list_of(s.construction_backing, v);
+    if len(cbs) > 0 {
       tf_ops: vector<ir::Node> = [];
       hook = scope_drops::drop_hook(s, b, f, v);
       if hook != null {
         tf_ops += [hook!];
       }
       tf_ops += [scope_drops::free_ref(s, v)];
-      tf_ops += [scope_fn::v_set(cb, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+      for cb in cbs {
+        tf_ops += [scope_fn::v_set(cb, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+      }
       transition_free = ir::NdInsert { items: tf_ops };
     } else {
       transition_free = scope_drops::free_ref(s, v);
@@ -318,15 +320,22 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   // A handle view's flag (`handle_views`) is empty.
   w = scope_backings::delivered_work_ref(b, value, f);
   if w >= 0 && w != v && !scope_fn::proxy_says_owned(f, v) {
-    scope_scan::put(s.construction_backing, v, w);
+    scope_scan::vlist_set(s.construction_backing, v, [w]);
   } else if w >= 0 && w != v {
     // …and where the construction READS the binding, the reuse gives up.
     if scope_drops::drop_hook(s, b, f, v) != null || scope_fn::reads_var(value, v) || scope_fn::reads_var(value, ov) {
       handoff_disarm += [scope_fn::v_set(w, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
     }
-    scope_scan::unput(s.construction_backing, v);
+    scope_scan::vlist_drop(s.construction_backing, v);
+  } else if w < 0 && len(env_variable("LOFT_NO_JOIN_BACKING_DISARM")) == 0 && !scope_fn::proxy_says_owned(f, v) {
+    ws: vector<integer> = [for cw in scope_backings::construction_work_refs(b, value, f) if cw != v { cw }];
+    if len(ws) == 0 {
+      scope_scan::vlist_drop(s.construction_backing, v);
+    } else {
+      scope_scan::vlist_set(s.construction_backing, v, ws);
+    }
   } else {
-    scope_scan::unput(s.construction_backing, v);
+    scope_scan::vlist_drop(s.construction_backing, v);
   }
   // D-heap-3 (loft#1506) — the member a view-bound local NAMES, retired from both ends.
   scope_scan::unput(s.view_backing, v);
@@ -445,6 +454,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value: ir::No
   if first_binding {
     scope_scan::register_binding(s, v, f);
   }
+  scope_scan::ncc_in_binding_turn(s, v, value, f, first_binding);
   if scope_fn::base(scope_fn::tp(f, v)) is TyVector {
     bb = scope_backings::bind_backing_of(value, f, s.ops.get_field);
     if bb >= 0 {
@@ -1702,7 +1712,8 @@ fn pair_call_buffers(s: scope_scan::Scopes, f: ir::Function, v: integer, value: 
           continue;
         }
         av_scope = scope_of(s, av);
-        v_scope = scope_of(s, v);
+        nh = scope_scan::get(s.ncc_home, v);
+        v_scope = if nh >= 0 { nh } else { scope_of(s, v) };
         if av == v {
           continue;
         }
