@@ -295,6 +295,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-StartStep)` | `R-StartStep` interp |
 | `(R-State)` | not counted — condition: the hoist state the header rules share; counted under them |
 | `(R-StickySum)` | `R-StickySum` c |
+| `(R-Stream)` | not counted — unbuilt: the rule is stated, the pass is next |
 | `(R-Switch)` | not counted — meta: every rewrite's switch and falsifier |
 | `(R-TableHandle)` | `R-TableHandle` c |
 | `(R-Tabulate)` | `R-Tabulate` c |
@@ -7254,6 +7255,43 @@ counted loop the local form gets: hex_world `get_cell` on the ship lane 3.23× �
 2.84× → 2.03× (gcc-16).  It declined at first on the routine's hidden `Cell` result buffer, a
 record parameter; the scalar-only exemption, shared with `(R-InRange)`, is what admits it.
 Guard `loft-suite/rules/rewrites/R-ForwardWalk/a-walk-over-a-field-reads-its-length-where-the-body-can-change-it.loft`.
+
+### A vector built only to be walked once is not built
+
+```
+  (R-Stream)     A vector that a comprehension builds and ONE forward walk then reads, and
+                 that nothing else names, is not built: the walk's body runs where each
+                 element would have been pushed, its element bound to the pushed value.
+                 `[for …]`, `map`, `filter` and `reduce` lower to such producers and walks,
+                 and so does `for x in` over any of them, so a chain runs as one loop; the
+                 rule names no combinator and applies wherever the shape is.  The shape:
+                 - PRODUCER: `V = {comprehension}`, whose result `R` receives one push of a
+                   scalar (`OpPushInt` and its kin), the LAST statement of a loop that lies
+                   in no other loop of the comprehension;
+                 - WALK: next, `V#index = -1` and the walk over `V`, its element read the
+                   same scalar kind (`OpGet<T>(OpGetVectorNullable(V, size, i), 0)`);
+                 - `V`, `R` and the walk's index are named nowhere else: not in the walk's
+                   body, not after it.
+                 ORDER.  Staged, every producer turn runs before the first walk turn; here
+                 producer turn k+1 runs after walk turn k.  No program can see the
+                 difference when the walk's body is LOCAL: it reads only the element,
+                 scalar variables the producer never sets and variables it sets itself;
+                 it sets only variables the producer never names; its one store write is
+                 a push into the result of a comprehension that encloses the pattern; and
+                 it calls nothing but operators.  A `break` the walk takes leaves the
+                 push's loop, skipping producer turns, so it is admitted only when the
+                 producer is local in the same sense: no call but operators, no write but
+                 its own variables and `R`.  A `continue` ends the push's turn, of which
+                 the push was the last statement.  Anything else keeps the vector.
+                 `R` is still made, empty: the store records see the same stores.
+                 Switch `LOFT_NO_STREAM=1`.  Not built yet.
+```
+
+**In words.**  Each stage of a chain is its own loop over a fresh vector (`@FR-I-Map`,
+`@FR-I-Filter`, `@FR-I-Reduce`, `@FR-I-Comp`); the vector between two stages exists only to
+hand elements from one loop to the next.  The rule removes that hand-over and nothing else:
+the producer's turns, the walk's body and their effects stay what they were, in an order no
+local walk can tell apart.
 
 ### A record element its loop proves in range is read plainly
 
