@@ -1168,8 +1168,8 @@ static size_t loft_utf8(loft_cx *cx, uint32_t c, char *out);
 #else
 #define LOFT_TEXT_SUB_INLINE LOFT_TEXT_INLINE
 #endif
-static void loft_text_sub_range(loft_str v, int32_t from, int32_t till, int32_t *out_start, int32_t *out_end) {
-    if (v.p == loft_null_text) {
+static void loft_text_sub_range(loft_cx *cx, loft_str v, int32_t from, int32_t till, int32_t *out_start, int32_t *out_end) {
+    if (loft_str_is_null(cx, v)) {
         *out_start = 0;
         *out_end = 0;
         return;
@@ -1209,22 +1209,20 @@ LOFT_TEXT_SUB_INLINE loft_str loft_text_sub(loft_cx *cx, loft_str v, int64_t fro
     int32_t from = (int32_t) (uint32_t) (uint64_t) from64;
     int32_t till = (int32_t) (uint32_t) (uint64_t) till64;
     int32_t s, e;
-    loft_text_sub_range(v, from, till, &s, &e);
+    loft_text_sub_range(cx, v, from, till, &s, &e);
     if (e <= s) return loft_lit(cx, v.p, 0);
     return loft_lit(cx, v.p + s, (size_t) (e - s));
 }
 
 static loft_int loft_text_slice_start(loft_cx *cx, loft_str v, loft_int from_in, loft_int till_in) {
-    (void) cx;
     int32_t s, e;
-    loft_text_sub_range(v, (int32_t) (uint32_t) (loft_word) from_in, (int32_t) (uint32_t) (loft_word) till_in, &s, &e);
+    loft_text_sub_range(cx, v,(int32_t) (uint32_t) (loft_word) from_in, (int32_t) (uint32_t) (loft_word) till_in, &s, &e);
     return (loft_int) s;
 }
 
 static loft_int loft_text_slice_end(loft_cx *cx, loft_str v, loft_int from_in, loft_int till_in) {
-    (void) cx;
     int32_t s, e;
-    loft_text_sub_range(v, (int32_t) (uint32_t) (loft_word) from_in, (int32_t) (uint32_t) (loft_word) till_in, &s, &e);
+    loft_text_sub_range(cx, v,(int32_t) (uint32_t) (loft_word) from_in, (int32_t) (uint32_t) (loft_word) till_in, &s, &e);
     return (loft_int) e;
 }
 
