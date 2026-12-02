@@ -460,6 +460,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t33, "step", crec_step);
     let crec_inner = db.child_rec(t7);
     db.field(t33, "inner", crec_inner);
+    db.field(t33, "keeps", 0);
     let byte_enum = db.byte(0, false);
     db.field(t34, "enum", byte_enum);
     db.field(t34, "n", 0);
