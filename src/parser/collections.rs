@@ -10012,11 +10012,12 @@ impl Parser {
                     Some("the loop item is split: the body calls through a function value")
                 }
                 Value::Yield(_) => Some("the loop item is split: the body yields"),
-                Value::Set(v, _)
-                    if crate::data::holds_dbref(self.vars.tp(*v))
-                        || matches!(self.vars.tp(*v).base(), Type::RefVar(_)) =>
-                {
-                    Some("the loop item is split: the body rebinds a reference local")
+                // A rebind of a plain local writes no collection: rebinding the walked source,
+                // or a holder of it, is a replacement, and the walk keeps the collection it
+                // started with (`@FR-I-Replace`), so the item it gave stays where it was.
+                // Only a `&` local writes THROUGH to a place another name reaches.
+                Value::Set(v, _) if matches!(self.vars.tp(*v).base(), Type::RefVar(_)) => {
+                    Some("the loop item is split: the body writes through a reference local")
                 }
                 _ => None,
             };
@@ -10030,14 +10031,25 @@ impl Parser {
     /// collection only through a parameter.  So one whose every parameter is a scalar or a
     /// `text` value (`sqrt(s.x)`, `format_hex(n)`) cannot, and a walk calling it keeps its
     /// item a plain view — the zero-copy bind the C writer's held-element pointer reads
-    /// (`R-RecPtr/held`).  An operator keeps the name list of [`Self::reads_or_computes`]:
-    /// some address a variable by a constant operand, which no parameter type shows.
+    /// (`R-RecPtr/held`).  A `const` parameter (C124, `value_const`, a fact of the signature
+    /// even for a native) is one the callee cannot write through, so it reaches nothing it
+    /// could disturb.  An operator past the name list of [`Self::reads_or_computes`] reaches
+    /// one through a heap operand or a bytecode-constant operand (`mutable == false`, such as
+    /// `pos: const u16`), which addresses a variable no parameter type shows; one with only
+    /// scalar value operands (`OpLandInt`) computes.
     fn call_may_reach_a_collection(data: &crate::data::Data, d: u32) -> bool {
         let def = data.def(d);
-        def.name().starts_with("Op")
-            || !def.attributes.iter().all(|a| {
-                crate::data::is_scalar(&a.typedef) || matches!(a.typedef.base(), Type::Text(_))
-            })
+        if def.name().starts_with("Op") {
+            return def
+                .attributes
+                .iter()
+                .any(|a| !a.mutable || !crate::data::is_scalar(&a.typedef));
+        }
+        !def.attributes.iter().all(|a| {
+            a.value_const
+                || crate::data::is_scalar(&a.typedef)
+                || matches!(a.typedef.base(), Type::Text(_))
+        })
     }
 
     /// `@FR-I-Item` — split `for_next = Set(for_var, iter_next)` into `Set(step_var, iter_next)`
