@@ -1586,6 +1586,15 @@ pub fn tuple_declared_type(x: Ex, want: vector<ir::TypeT>) -> ir::TypeT {
   ir::TyTuple { elems: out }
 }
 
+fn tuple_literal_tails(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdTuple { items: _ } => true,
+    NdIf { cond: _, t, f } => tuple_literal_tails(t) && tuple_literal_tails(f),
+    NdBlock { block } => block[0].name != "ncc" && len(block[0].operators) > 0 && tuple_literal_tails(block[0].operators[-1]!),
+    _ => false
+  }
+}
+
 pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::TypeT>) -> ir::Node? {
   have = match x.tp { TyTuple { elems } => elems, _ => return null };
   if len(have) != len(want) {
@@ -1608,6 +1617,30 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
   }
   held = -1;
   if len(lit) != len(want) {
+    needs_rebuild = false;
+    lit_tails = tuple_literal_tails(x.code);
+    for w in want {
+      ht0 = have[w#index]!;
+      sb0 = el_types::base(ht0);
+      db0 = el_types::base(w);
+      widens = (sb0 is TyInteger && (db0 is TyFloat || db0 is TySingle)) || (sb0 is TySingle && db0 is TyFloat);
+      owes_guard = !lit_tails && el_convert::guard_range(e, ir::NdVar { n: 0 }, w, ht0, w is TyOptional) != ir::NdVar { n: 0 };
+      if widens || owes_guard {
+        needs_rebuild = true;
+      }
+    }
+    if !needs_rebuild {
+      for w in want {
+        ht0 = have[w#index]!;
+        wb0 = el_types::base(w);
+        if (is_scalar(wb0) || wb0 is TyText) && !(ht0 is TyNull) {
+          if !el_types::is_equal(e, el_types::base(ht0), wb0) && stored(e, vars, ex(ir::NdVar { n: 0 }, ht0), w) == null {
+            return null;
+          }
+        }
+      }
+      return x.code;
+    }
     held = el_vars::create_unique(vars, "_tconv", x.tp);
   }
   out: vector<ir::Node> = [];

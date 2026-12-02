@@ -2851,6 +2851,16 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
   if declared == null {
     return ex(ir::NdNull, ir::TyVoid);
   }
+  match declared! {
+    TyTuple { elems: rel } => {
+      rok = len(rel) > 0 && len([for rm in rel if rm is TyOptional || el_types::base(rm) is TyRoutine || el_types::base(rm) is TyTuple { 1 }]) == 0;
+      rtd = if rok { el_types::tuple_def_of(e, rel) } else { -1 };
+      if rtd >= 0 {
+        declared = ir::TyReference { n: rtd, dep: [] };
+      }
+    },
+    _ => {}
+  }
   // (`place_view`: pass 1 made a link to a heap place the place's record view; the annotation
   // names that record, so the view stands.)
   amp_coll = el_types::is_collection(el_types::base(declared!));

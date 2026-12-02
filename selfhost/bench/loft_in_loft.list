@@ -83,6 +83,7 @@ loft-suite/rules/calls/F-Rec/a-recursive-call-gets-its-own-frame.loft
 loft-suite/rules/calls/F-Recv/1780-a-method-call-dispatches-on-every-argument-like-the-call.loft
 loft-suite/rules/calls/F-Recv/a-method-and-its-nullable-twin-are-two-bodies.loft
 loft-suite/rules/calls/F-Ret/1346-a-nullable-record-from-a-call-copies-when-reassigned-or-joined.loft
+loft-suite/rules/calls/F-Ret/1350-a-lifetime-tuple-result-joins-a-tuple-literal.loft
 loft-suite/rules/calls/F-Ret/1368-a-return-that-may-borrow-two-sources-is-fresh.loft
 loft-suite/rules/calls/F-Ret/1506b-a-join-and-a-returned-projection-release-once.loft
 loft-suite/rules/calls/F-Ret/153-p4-a-nullable-parameter-and-return-deliver-like-their-dense-twins.loft
@@ -273,6 +274,7 @@ loft-suite/rules/interfaces/G-Mono/1881-a-recursive-generic-hands-back-what-its-
 loft-suite/rules/interfaces/G-Mono/2156-a-generic-vector-local-is-built-at-its-instance-element.loft
 loft-suite/rules/interfaces/G-Mono/a-generic-at-a-keyed-collection-builds-its-empty-and-copies-its-bind.loft
 loft-suite/rules/interfaces/G-Mono/a-generic-format-hole-renders-as-its-instance-type.loft
+loft-suite/rules/interfaces/G-Mono/a-generic-nullable-result-at-a-tuple-answers-on-every-path.loft
 loft-suite/rules/interfaces/G-Mono/a-generic-record-parameter-reassigns-like-its-twin.loft
 loft-suite/rules/interfaces/G-Mono/a-generic-reserves-at-its-elements-width.loft
 loft-suite/rules/interfaces/G-Mono/a-spec-part-only-some-instances-execute-renders-on-those.loft
@@ -703,6 +705,7 @@ loft-suite/rules/tuples/T-Proj/1698b-a-stored-tuples-text-and-scalar-members-are
 loft-suite/rules/tuples/T-Record/a-link-to-a-narrow-tuple-member-writes-the-member.loft
 loft-suite/rules/tuples/T-Record/a-link-to-a-text-tuple-member-writes-the-member.loft
 loft-suite/rules/tuples/T-Record/a-text-member-write-copies-its-source.loft
+loft-suite/rules/tuples/T-Ref/a-destructure-unpacks-a-reference-tuple.loft
 loft-suite/rules/types/C-Never/2388-a-local-bound-to-a-value-that-never-arrives-ends-the-block.loft
 loft-suite/rules/types/C-Never/2444-a-diverging-arm-does-not-type-the-match.loft
 loft-suite/rules/types/C-Never/a-bare-break-or-return-before-a-comma-carries-no-value.loft
@@ -772,6 +775,7 @@ loft-suite/rules/types/P-Opt-Ty/a-full-width-narrow-capture-keeps-its-top-value.
 loft-suite/rules/types/P-Opt-Ty/an-optional-capture-is-the-nullable-of-its-field-type.loft
 loft-suite/rules/types/P-Opt-Ty/an-optional-tuple-capture-is-the-in-flight-absent-tuple.loft
 loft-suite/rules/types/T-Chk-Lam/a-lambda-body-converts-into-its-expected-return.loft
+loft-suite/rules/types/T-Chk/1682-a-null-member-in-the-first-tuple-arm-does-not-pin-the-join.loft
 loft-suite/rules/types/T-Chk/2337-an-empty-literal-arm-builds-its-fields-collection.loft
 loft-suite/rules/types/T-Sub/1932-a-declared-integer-local-takes-an-enum-tag.loft
 loft-suite/rules/types/T-Syn/a-struct-literal-inside-sizeof-or-type-name-synthesises-its-type.loft

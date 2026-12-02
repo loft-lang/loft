@@ -1360,6 +1360,9 @@ pub fn match_fallback(e: el::El, rbase: ir::TypeT) -> ir::Node? {
   if rbase is TyVector {
     return el_ir::cl(e, "OpNullRefSentinel", []);
   }
+  if (rbase is TyTuple) {
+    return ir::NdNull;
+  }
   el_convert::null_of(e, rbase)
 }
 

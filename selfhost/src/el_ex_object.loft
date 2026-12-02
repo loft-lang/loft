@@ -1737,12 +1737,44 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
   if rhs == null {
     return ex(ir::NdNull, ir::TyVoid);
   }
+  all_plain_names = len(places) > 0 && len([for pl in places if !(match e.p.nodes[pl] { SName { name: pn, member: pm } => pm == "" && pn != "_", _ => false }) { 1 }]) == 0;
+  pre_vars: vector<integer> = [];
+  if all_plain_names {
+    for pl in places {
+      pnm = match e.p.nodes[pl] { SName { name: pn } => pn, _ => "" };
+      pre_vars += [binding_var(e, vars, pnm)];
+    }
+  }
   outer_boxed = vars.boxed_tuple_at;
   vars.boxed_tuple_at = match e.p.nodes[rhs!] { SCall { at: ca } => ca, _ => -1 };
   x = el_ex_assign::expression(e, vars, rhs!);
   vars.boxed_tuple_at = outer_boxed;
   if el_types::is_unknown(x.tp) {
     return ex(ir::NdNull, ir::TyVoid);
+  }
+  match x.tp {
+    TyRefVar { inner: rti } => {
+      rtv = match el_ir::unspan(x.code) { NdVar { n: rvn } => rvn, _ => -1 };
+      if rtv >= 0 {
+        match el_types::base(rti) {
+          TyReference { n: rtd } => {
+            if starts_with(el::def(e, rtd).name, "__tuple<") {
+              rtelems = [for ra in el::def(e, rtd).attributes { ra.typedef[0] ?? ir::TyVoid }];
+              rtub = el_ex_tuple::unbox_tuple_dbref(e, vars, ir::NdVar { n: rtv }, rtd, rtelems, force_p1: true, keep_elem_deps: false);
+              if rtub != null {
+                rt_mtps = [for rtm in rtelems { if scalar_type(rtm) { rtm } else { el_types::with_deps(el_types::without_deps(rtm), [rtv]) } }];
+                x = ex(rtub!.code, ir::TyTuple { elems: rt_mtps });
+              }
+            }
+          },
+          TyTuple { elems: rtel } => {
+            x = ex(ir::NdTuple { items: [for rti2 in 0..len(rtel) { ir::NdTupleGet { var: rtv, idx: rti2 } }] }, ir::TyTuple { elems: rtel });
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
   }
   // A boxed tuple a call answered (`__tuple<…>`'s record): held in a `__ref_N`, a scalar member
   // read from it, a record member copied into a work ref of its own that the place then names.
@@ -1768,7 +1800,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         el::refuse(e, "a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scalar or record");
         return ex(ir::NdNull, ir::TyVoid);
       }
-      bv = binding_var(e, vars, bnm);
+      bv = if all_plain_names { pre_vars[pl#index]! } else { binding_var(e, vars, bnm) };
       if bv < 0 {
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -1807,20 +1839,33 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
     refuse_known(e, x.tp, "a destructure of this value: {type_kind(x.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
+  owned_base = match el_ir::unspan(x.code) {
+    NdVar { n: obs } => !vars.vars[obs].argument && (el_vars::tp(vars, obs) is TyTuple),
+    NdBlock { block: ubb } => ubb[0].name == "tuple_unbox" && len(ubb[0].operators) > 0 && match el_ir::unspan(ubb[0].operators[0]!) {
+      NdSet { inner: ubs } => el_ex_base::projection_op(match el_ir::unspan(ubs) { NdCall { def_nr: ubd } => el::def(e, ubd).name, _ => "" }) && place_root(e, ubs) >= 0 && !vars.vars[place_root(e, ubs)].argument,
+      _ => false
+    },
+    _ => false
+  };
   tmp = el_vars::work_ref(vars, x.tp);
+  if !e.first_pass {
+    el_vars::change_var_type(e, vars, tmp, x.tp);
+  }
   steps: vector<ir::Node> = [el_ir::v_set(tmp, x.code)];
   for pl in places {
     i = pl#index;
     et = elems[i] ?? ir::TyVoid;
     nm = match e.p.nodes[pl] { SName { name, member } => if member == "" { name } else { "" }, _ => "" };
-    if nm == "" || !(el_convert::plain_scalar(el_types::base(et)) || el_types::base(et) is TyText) {
+    etb = el_types::base(et);
+    if nm == "" || !(el_convert::plain_scalar(etb) || etb is TyText || el_types::is_collection(etb) || etb is TyReference || el_convert::struct_enum(etb)) {
       el::refuse(e, "a destructure into a place that is not a name, or of a member that is not a plain scalar");
       return ex(ir::NdNull, ir::TyVoid);
     }
-    v = binding_var(e, vars, nm);
+    v = if all_plain_names { pre_vars[i]! } else { binding_var(e, vars, nm) };
     if v < 0 {
       return ex(ir::NdNull, ir::TyVoid);
     }
+    el_vars::set_defined(vars, v);
     // A declared local takes the member as its `=` does — converted, a narrow one checked
     // (`convert`: `a: u8? = …` reads the member through its `dn4cast`), the local keeping the
     // type its author declared.
@@ -1866,6 +1911,13 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       _ => false
     };
     read = if declared_scalar && constant { match el_ir::unspan(x.code) { NdTuple { items } => items[i]!, _ => ir::NdNull } } else { ir::NdTupleGet { var: tmp, idx: i } };
+    if owned_base && el_types::is_collection(etb) && !e.first_pass {
+      ocp = el_ex_tuple::member_owned_copy(e, vars, tmp, read, et);
+      if ocp != null {
+        read = ocp!.code;
+        el_vars::change_var_type(e, vars, v, ocp!.tp);
+      }
+    }
     steps += [el_ir::v_set(v, read)];
   }
   ex(ir::NdInsert { items: steps }, ir::TyVoid)
@@ -4578,11 +4630,13 @@ pub fn predict_template_return(e: el::El, d: integer, types: vector<ir::TypeT>, 
   // `-> Box<T>` predicts the instance the binding names: the open instances it closes are minted
   // here, as Rust's `open_instance_bindings` does before it substitutes.
   el_types::open_instance_bindings(e, d, fb_vars, fb_types, at: at);
-  r = el::def(e, d).returned[0] ?? ir::TyVoid;
+  r0 = el::def(e, d).returned[0] ?? ir::TyVoid;
+  from_tv = len([for tv in fb_vars if match el_types::base(r0) { TyReference { n: rn } => rn == tv, _ => false } { 1 }]) > 0;
+  r = r0;
   for t in fb_types {
     r = substitute(r, fb_vars[t#index] ?? -1, t);
   }
-  r
+  if el::def(e, d).returned_ref { r } else { el_ex_tuple::tuple_return_rewrite(e, r, from_tv, if at >= 0 { el::pos_at(e, el::past_call(e, at)) } else if e.at >= 0 { el::pos_at(e, el::past_call(e, e.at)) } else { ir::Position { ..el::def(e, d).position } }) }
 }
 
 // `Function::subst_type`: the variable table's twin of `substitute`, which keeps the
@@ -4662,7 +4716,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
         return "";
       }
       // (`lowers`: the instance lowers a null check and a default of the variable itself.)
-      lowered = (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
+      lowered = bl.name == "tvnull" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
       if !lowered && bl.name.starts_with("tv") || bl.name == "yield_copy" || bl.name == "tuple_member_copy" || bl.name == "tuple_member_move" || bl.name == "materialized_view_return" {
         return "a `{bl.name}` block";
       }
