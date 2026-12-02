@@ -661,6 +661,11 @@ can still REACH (read off the return type's deps) — the second is what keeps
 `LOFT_NO_STEER` (@PLN102 arc C recommended-idiom channel: a call FROM OWNED source to a
 `#superseded "Y"` symbol warns *"`X` is superseded — use `Y`"* + a CI fold-lint; inert until a
 symbol is marked — see [COMPATIBILITY.md § Folding](COMPATIBILITY.md)) ·
+`LOFT_NO_TAIL_WARN` (`tail-call-not-jumped`, `(R-TailSelf)`, @C155: a self-call in tail
+position that stays an ordinary call.  Silences the warning only — `LOFT_NO_TAIL_SELF` is the
+switch that stops the jump itself, so a call that does jump still jumps.  For a run over
+recursion on trees known shallow, an AST walk, where every site would need its
+`r = f(…); r`) ·
 `LOFT_NO_PARAM_COUNT` (≥8 REQUIRED parameters — defaulted and compiler-hidden ones
 excluded; separate from complexity because a caller's burden and a reader's burden have
 different fixes: a struct vs an extracted function) · `LOFT_NO_API_ADVICE` (the two API-design advices, `@FR-R-Escape`: `api-copies-collection`,
