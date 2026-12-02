@@ -1,8 +1,7 @@
 diff --git a/src/parser/control.rs b/src/parser/control.rs
-index 68d5b95..61a521b 100644
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -925,19 +925,6 @@ impl Parser {
+@@ -922,19 +922,6 @@ impl Parser {
                  .starts_with("n___lambda_")
      }
  
@@ -22,10 +21,10 @@ index 68d5b95..61a521b 100644
      /// Skip one `{ … }` block, nested braces included, when the parser is at its `{`.
      pub(super) fn skip_braced_block(&mut self) {
          if !self.lexer.peek_token("{") {
-@@ -1168,35 +1155,6 @@ impl Parser {
+@@ -1165,35 +1152,6 @@ impl Parser {
              let stmt_at = *self.lexer.pos();
              tail_at = stmt_at;
-             tail_mark = (self.unsettled_calls, self.unbacked_vectors);
+             tail_mark = self.unsettled_calls;
 -            // @C67 — loft has no `try { … } catch { … }`, and was refusing it as a bare
 -            // "Expect token ;" that named neither the decision nor the spelling to use.  Said
 -            // by name, then both blocks are skipped so nothing cascades.  Only `try` directly

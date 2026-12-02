@@ -1,8 +1,7 @@
-diff --git b/src/parser/control.rs a/src/parser/control.rs
-index 2f68059df..54c4ea56d 100644
---- b/src/parser/control.rs
-+++ a/src/parser/control.rs
-@@ -14208,36 +14208,13 @@ impl Parser {
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -12059,36 +12059,13 @@ impl Parser {
                  consumed.append(&mut cf);
                  a || b2
              }
