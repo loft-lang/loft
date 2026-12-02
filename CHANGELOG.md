@@ -94,6 +94,10 @@ interface method signatures do not warn.
 
 ### New
 
+**Returning a local bound to a `??` runs its drop hook once.**  `first = pk() ?? B; first`
+copied the record into the return value, so a record with an `OpDrop` ran it twice: once in
+the function, once in the caller.  Returning the `??` directly was not affected.
+
 **A `??` on an exhausted generator no longer frees its default twice.**  Read inline,
 `(next(it) ?? P { k: "-" }).k` printed `-` and then halted with "a store was freed twice", and
 `(next(it) ?? d).k` freed the local `d` while it was still in use.  Binding the `??` to a variable

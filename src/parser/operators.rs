@@ -5212,6 +5212,8 @@ impl Parser {
             self.convert(&mut true_branch, lhs_type, &result_type);
             self.wrap_dense_default_as_some(&result_type, &rhs_type, &mut rhs);
             self.record_coalesce_default(&rhs, &rhs_type);
+            // Read before the default is folded into the join (`default_is_owned`).
+            let owned_default = owned_record && self.default_is_owned(&rhs);
             let if_expr = v_if(null_check, true_branch, rhs);
             // @PLN102 `??` Vector view-model (OWNED subject only): the subject
             // `__ncc_N` is a function-scope OWNER freed by `get_free_vars` (see
@@ -5249,6 +5251,7 @@ impl Parser {
             // Naming the present arm's owner makes the consumer a BORROW, which is what
             // the value is.
             if owned_record && let Some(view) = Self::frame_view_of(&result_type, tmp) {
+                self.vars.set_owned_join(tmp, owned_default);
                 *code = v_block(vec![set_tmp, if_expr], view.clone(), "ncc");
                 *ctp = Self::wrap_if_fallback_nullable(view, fallback_nullable);
                 return;
@@ -5267,6 +5270,34 @@ impl Parser {
             self.coalesce_defaults.remove(0);
         }
         self.coalesce_defaults.push((rhs.clone(), rhs_type.clone()));
+    }
+
+    /// Is a `??` default a store this frame mints — a record or enum literal (its own buffer),
+    /// a call default given its owner (`JOIN_ARM_OWNER`), an owned call, a nested `??` whose
+    /// join has no borrowed arm, or `null`?  A local, a parameter or a projection is borrowed.
+    /// With such a default the join borrows nothing, so a local bound to it owns what it holds
+    /// and a return of it moves (`@FR-H-Move`, loft#2737).
+    fn default_is_owned(&self, rhs: &Value) -> bool {
+        match rhs.unspan() {
+            // The first pass spells a literal without its buffer: a unit variant is its
+            // constant, a record literal the `Insert` `parse_object` writes with no
+            // destination.  Pass 1 chooses the return's delivery (the signature), so it must
+            // answer as pass 2 does.
+            Value::Null | Value::Enum(..) => true,
+            Value::Insert(_) if self.first_pass => true,
+            Value::Block(bl)
+                if bl.name == "Object"
+                    || bl.name == "EnumUnitLit"
+                    || bl.name == Self::JOIN_ARM_OWNER =>
+            {
+                true
+            }
+            Value::Block(bl) if bl.name == "ncc" => {
+                let deps = bl.result.depend();
+                !deps.is_empty() && deps.iter().all(|&d| self.vars.is_owned_join(d))
+            }
+            other => self.every_tail_is_an_owned_call(other),
+        }
     }
 
     /// Does this `??` subject deliver a RECORD store the frame must own?
