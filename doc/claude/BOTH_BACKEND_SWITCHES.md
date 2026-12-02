@@ -696,7 +696,9 @@ over fresh locals, literal and plain-variable arguments read in place.  Inside t
 body three reductions follow: a redundant all-ones mask and a provably non-null `??` go
 (`@FR-R-MaskRange`), the last temporary moves into its one read (`@FR-R-SingleUse`), and a
 power-of-two scale folds into a literal divisor (`@FR-R-ScaleFold`).  A program parsed against
-again keeps the calls (`Data::open_world`).  **`LOFT_NO_INLINE_LEAF=1`** keeps every call and
+again keeps the calls (`Data::open_world`), except the native live tier's lambda literals
+(`Data::inline_open_lambdas`; **`LOFT_NO_INLINE_OPEN_LAMBDA=1`** keeps those too).
+**`LOFT_NO_INLINE_LEAF=1`** keeps every call and
 is the first bisect step for a wrong answer out of a small scalar function on either backend;
 **`LOFT_NO_MASK_RANGE=1`**, **`LOFT_NO_SINGLE_USE=1`** and **`LOFT_NO_SCALE_FOLD=1`** keep one
 reduction each; **`LOFT_NO_INLINE_APPENDER=1`** keeps the calls of a void leaf that appends to a

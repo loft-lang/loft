@@ -6216,6 +6216,12 @@ pub struct Data {
     /// closed program: a later parse would type a call by the rewritten signature, and a
     /// caller outside loft would read a record the function no longer returns.
     pub open_world: bool,
+    /// `@FR-R-InlineLeaf`, the lambda clause: an open program built for the native live tier
+    /// still inlines its LAMBDA LITERALS.  A lambda is written inside the function that calls
+    /// it, so an edit replaces both and an inlined copy is never stale; a debugger session,
+    /// which wants the lambda's own lines, never sets this.  Set by the native build path
+    /// alone.
+    pub inline_open_lambdas: bool,
     /// The whole-program rewrites (`compile::close_program`) have run on this `Data`.  They
     /// read facts the scope pass leaves on each function that the program cache's image does
     /// not carry (scopes, loops, intervals), so a program is closed BEFORE its image is taken
@@ -7254,6 +7260,7 @@ impl Data {
             definitions: Vec::new(),
             limits: crate::limits::Limits::default(),
             open_world: false,
+            inline_open_lambdas: false,
             program_closed: false,
             ledger_sites: Vec::new(),
             fn_fields_settled: 0,

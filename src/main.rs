@@ -9614,6 +9614,9 @@ fn main() {
         // parse-only shadow must see the definitions the running program has.
         std::env::var_os("LOFT_LIVE_RELOAD").is_some()
     };
+    // `@FR-R-InlineLeaf`'s lambda clause: the native live tier is open for live reload, not
+    // for a debugger, so its lambda literals still inline (`--html --debug` is a debugger).
+    p.data.inline_open_lambdas = ships_live_tier && html_out.is_none();
     let mut warm_store: Option<(loft::database::Stores, loft::keys::DbRef)> = None;
     if html_out.is_some() {
         loft::interp::extensions::set_browser_target();

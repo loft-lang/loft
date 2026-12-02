@@ -9920,3 +9920,54 @@ fn a_counter_write_inside_its_vector_takes_no_index_test() {
         assert_eq!(String::from_utf8_lossy(&out.stdout), want, "{name}");
     }
 }
+
+/// `@FR-R-InlineLeaf`'s lambda clause: the native live tier keeps its program open (live
+/// reload), and still inlines a lambda literal into the one function that writes it, so
+/// `v.map(|x| …)` and `v.filter(|x| …)` cost their comprehension there instead of a framed call
+/// per element.  `LOFT_NO_INLINE_OPEN_LAMBDA=1` keeps the calls: the falsifier.
+#[test]
+fn the_native_live_tier_inlines_a_lambda_literal_into_its_function() {
+    let dir = scratch("open_lambda");
+    let file = dir.join("lam.loft");
+    fa::write(
+        &file,
+        "fn main() {\n\
+           v: vector<integer> = [1, 2, 3, 4];\n\
+           w = v.map(|x| { x * 2 });\n\
+           f = v.filter(|x| { x % 2 == 0 });\n\
+           println(\"{w} {f}\");\n\
+         }\n",
+    )
+    .expect("write program");
+    let emit = |off: bool| {
+        let c = dir.join(if off { "lam_off.c" } else { "lam.c" });
+        let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+        cmd.arg("--native-c")
+            .arg("--native-emit")
+            .arg(&c)
+            .arg(&file)
+            .env("LOFT_NO_CACHE", "1");
+        if off {
+            cmd.env("LOFT_NO_INLINE_OPEN_LAMBDA", "1");
+        }
+        let out = cmd.output().expect("run loft --native-c --native-emit");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = fa::read_to_string(&c).expect("read the unit");
+        let body_fn = reached_body(&text, "n_main");
+        let at = definition_of(&text, &body_fn).expect("n_main's body is written");
+        let end = text[at..].find("\n}\n").map_or(text.len(), |e| at + e);
+        text[at..end].contains("n___lambda_main_")
+    };
+    assert!(
+        !emit(false),
+        "the open native tier still calls a lambda literal from n_main"
+    );
+    assert!(
+        emit(true),
+        "LOFT_NO_INLINE_OPEN_LAMBDA=1 should keep the lambda calls"
+    );
+}

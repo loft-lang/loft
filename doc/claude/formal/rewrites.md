@@ -6650,9 +6650,16 @@ two operands a correct fold may not regroup (below).
                  `open_world` program, not in one compiled for a run that observes
                  function entries (`Data::observes_entries`: `loft test`'s coverage), and
                  not into a generator or a `parallel` body.
+  (R-InlineLeaf) + In an `open_world` program a LAMBDA LITERAL is still inlined where the
+                 native live tier built it (`Data::inline_open_lambdas`): it is written in
+                 the one function that calls it, so an edit replaces both and the copy is
+                 never stale.  Never in a debugger session, which keeps the lambda's lines.
 ```
 
-**In words.** Applies in: the IR phase, both backends (native already inlined through LLVM).
+**In words.** Applies in: the IR phase, both backends.  The lambda clause is why `v.map(|x| e)`
+costs its comprehension on `--native` too: there a call keeps a stack frame, which the inlined
+body does not push, so a fault inside the lambda names the function that wrote it.
+`LOFT_NO_INLINE_OPEN_LAMBDA=1` keeps those calls.
 **Regrouping is not exact**: every integer operator tests its result for the sentinel, so
 `(a ^ x) ^ b` and `(a ^ b) ^ x` disagree when an intermediate is `i64::MIN` — the fold takes
 `1 * 73856093` and `7 * 83492791`, not their xor across `i * 19349663`.  Coverage counts a function <!-- doc-lint: ok -->
