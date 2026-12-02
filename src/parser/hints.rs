@@ -531,15 +531,10 @@ impl Parser {
         ok
     }
 
-    /// `@C177`, `(F-Mode)` — the format spec at the lexer is the DATA form, `j` or `#j`
-    /// (JSON, `json` too): looked at, not consumed.
-    pub(crate) fn spec_is_data(&mut self) -> bool {
-        let link = self.lexer.link();
-        self.lexer.has_token("#");
-        let data = matches!(&self.lexer.peek().has,
-            crate::lexer::LexItem::Identifier(t) if crate::parser::radix_for(t) == Some(-1));
-        self.lexer.revert(link);
-        data
+    /// `@C177`, `(F-Mode)` — a type's own spec, past its field-shaping part, is the DATA
+    /// form, `j` or `#j` (JSON, `json` too).
+    pub(crate) fn spec_is_data(rest: &str) -> bool {
+        crate::parser::radix_for(rest.strip_prefix('#').unwrap_or(rest)) == Some(-1)
     }
 
     pub(crate) fn interpolation_target(&self, tp: &Type) -> u32 {

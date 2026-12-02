@@ -2929,6 +2929,29 @@ impl Lexer {
             .map(String::as_str)
     }
 
+    /// The text of the source line `pos` stands on, as this parse read it — the line the scan
+    /// cursor is in, or that line of a source this parse kept — or `None` when the lexer can
+    /// no longer name it.  For a reader whose grammar is the source's own CHARACTERS rather
+    /// than loft's tokens: a type's own format spec (`{dt:%Y-%m}`, `{m:0.00}`), which the
+    /// tokens would respell (`0.00` is the number `0`).  A replayed token's cursor is not the
+    /// scan cursor, so there the kept source answers.
+    #[must_use]
+    pub fn source_line(&self, pos: &Position) -> Option<&str> {
+        if self.replay_return.is_none()
+            && self.position.file == pos.file
+            && self.position.line == pos.line
+        {
+            return Some(&self.iter.line);
+        }
+        let name = pos.file.as_str();
+        let text = self
+            .virtual_files
+            .get(name)
+            .or_else(|| self.page_files.get(name))
+            .or_else(|| self.parse_snapshot.get(name))?;
+        text.split('\n').nth((pos.line as usize).checked_sub(1)?)
+    }
+
     /// Start a new parse: forget the bytes the previous one read, so this one reads the disk
     /// as it is NOW, once per file, for both its passes.  See `parse_snapshot`.
     pub fn begin_parse(&mut self) {
