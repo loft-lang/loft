@@ -998,8 +998,14 @@ impl Run<'_> {
 
     /// Drop what no later step can observe: a store that cannot be live any more once no
     /// variable (or outer closure record's `<fn>__clos` slot) names it.
-    pub(super) fn normalize(st: &mut State) {
+    pub(super) fn normalize(&self, st: &mut State) {
         let mut named: BTreeSet<SKey> = st.vars.values().flat_map(Self::stores_of).collect();
+        // A store only a waiting block value names is reachable through the local that value
+        // is bound to: an ended one kept, a bind of it reads as an alias made after its end
+        // (`LOFT_RECORDS_NO_PENDING_VALUE=1` drops it as before).
+        if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PENDING_VALUE").is_some()) {
+            named.extend(self.pending.iter().flat_map(Self::stores_of));
+        }
         let mut queue: Vec<SKey> = named.iter().copied().collect();
         let mut i = 0;
         while i < queue.len() {

@@ -1067,6 +1067,10 @@ struct Run<'a> {
     findings: BTreeMap<Finding, u32>,
     /// The line of the last `Line` marker the walk passed.
     line: u32,
+    /// The values the enclosing sequences hold while their later statements run (a block's
+    /// value waits across the frees the scope pass places after it): a store one names is
+    /// still reachable, through the local the block's value is bound to (`normalize`).
+    pending: Vec<Pts>,
     /// Where each store first ended: its line and the free that ended it, for the re-free and
     /// use-after-end findings to name.  Beside the state, not in it: a fact about the walk.
     end_lines: BTreeMap<SKey, (u32, String)>,
@@ -1441,6 +1445,10 @@ fn mark_retain_leaves(rhs: &Value, retain: u32, out: &mut BTreeSet<usize>) {
 }
 
 /// Run one function's body; its answer, findings and records.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the walk's state is one struct literal, a line per field, before the walk itself"
+)]
 fn run_fn<'a>(
     data: &'a Data,
     ops: &'a Ops,
@@ -1457,6 +1465,7 @@ fn run_fn<'a>(
         .filter(|&v| def.variables.name(v).starts_with("___clos_"))
         .collect();
     let mut run = Run {
+        pending: Vec::new(),
         data,
         ops,
         summaries,

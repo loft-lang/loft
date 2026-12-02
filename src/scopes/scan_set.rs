@@ -1206,8 +1206,8 @@ impl Scopes<'_> {
         }
         if first_binding {
             self.register_binding(v, function);
-            self.ncc_in_binding_turn(v, value, function);
         }
+        self.ncc_in_binding_turn(v, value, function, first_binding);
         if matches!(function.tp(v).base(), Type::Vector(_, _)) {
             match bind_backing_of(value, function, data) {
                 Some(b) => {

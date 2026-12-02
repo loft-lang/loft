@@ -551,7 +551,7 @@ fn store_facts_tell_each_store_in_the_sources_terms() {
     );
 }
 
-/// A generator's `next` with a literal fallback read as a temporary, for the findings' terms.
+/// A generator's `next` with a call fallback read as a temporary, for the findings' terms.
 const TERMS_PROG: &str = "struct P { k: text, v: integer }
 fn gen() -> iterator<P> { yield P { k: \"b\", v: 2 }; }
 fn mkp() -> P { P { k: \"m\", v: 9 } }
@@ -564,7 +564,8 @@ fn main() {
 ";
 
 /// The lines the checker prints for `TERMS_PROG` with the lift's witness switched off (a
-/// double free of the fallback's store), and any extra env.
+/// double free of the fallback's store), and any extra env.  Since loft#2738 an advance is an
+/// owned `??` subject and is not lifted, so the advance-subject cure is switched off too.
 fn terms_findings(extra: &[(&str, &str)]) -> Vec<String> {
     let dir = std::env::temp_dir().join(format!("loft-store-terms-{}", std::process::id()));
     fa::create_dir_all(&dir).expect("temp dir");

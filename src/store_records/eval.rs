@@ -251,7 +251,7 @@ impl Run<'_> {
                     let more = self.shapes_shadow(body, pre);
                     out.0.shapes = super::shapes::join(&out.0.shapes, &more);
                 }
-                Self::normalize(&mut out.0);
+                self.normalize(&mut out.0);
                 Some(out)
             }
             Value::Return(val) => {
@@ -1525,7 +1525,10 @@ impl Run<'_> {
         for op in ops {
             let value = cur.1;
             self.shapes_keep_value(&mut cur.0, level);
-            let Some(next) = self.eval(op, cur.0) else {
+            self.pending.push(value.pts.clone());
+            let next = self.eval(op, cur.0);
+            self.pending.pop();
+            let Some(next) = next else {
                 self.shapes_level_leave(None, level);
                 return None;
             };
@@ -1699,7 +1702,7 @@ impl Run<'_> {
         let Some(mut head) = head else {
             return exits.map(|s| (s, Val::null()));
         };
-        Self::normalize(&mut head);
+        self.normalize(&mut head);
         for pass in 0..LOOP_PASSES {
             self.loops.push((None, None));
             let out = self.seq(body, head.clone());
@@ -1708,7 +1711,7 @@ impl Run<'_> {
             let again = join_opt(join_opt(Some(head.clone()), out.map(|(s, _)| s)), cont)
                 .expect("the head state is a path");
             let mut again = again;
-            Self::normalize(&mut again);
+            self.normalize(&mut again);
             if again == head || self.imprecise {
                 break;
             }
