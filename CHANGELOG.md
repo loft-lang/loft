@@ -202,6 +202,11 @@ hex_neighbor(q, r, d)` inside a counted loop, where every answer of the helper m
 the overflow checks on the arithmetic that reads them.  The hex grid's neighbour walk went
 from four times slower than Rust to 1.2.
 
+**`map`, `filter` and `reduce` with a lambda cost what their comprehension costs.**  `v.map(|x|
+{ x * 2 })` runs the lambda's body in the loop instead of calling it per element, on
+`--native` now as well as in the interpreter and `--ship` — three times faster there.  A fault
+inside such a lambda names the function that wrote it.
+
 **A loop that calls small accessors runs a plain copy.**  A loop whose only calls are to
 functions like `get_pixel` and `set_pixel`, and whose index arithmetic is checked once before
 the loop, now runs a copy with no per-pixel checks when those checks hold for the whole loop.
