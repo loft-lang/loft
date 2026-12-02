@@ -9916,7 +9916,10 @@ impl Parser {
     /// container variable while a loop item view is open?
     pub(crate) fn may_disturb_collection(&self, body: &Value) -> bool {
         body.any_node(&mut |n| match n {
-            Value::Call(d, _) => !Self::reads_or_computes(self.data.def(*d).name()),
+            Value::Call(d, _) => {
+                !Self::reads_or_computes(self.data.def(*d).name())
+                    && Self::call_may_reach_a_collection(&self.data, *d)
+            }
             Value::CallRef(..) | Value::Yield(_) => true,
             Value::Set(v, _) => {
                 let tp = self.vars.tp(*v);
@@ -9924,6 +9927,21 @@ impl Parser {
             }
             _ => false,
         })
+    }
+
+    /// `@FR-I-Item` — can a call of `d` disturb a collection?  A disturbance (B-Disturb) is
+    /// a write into a collection, and loft has no mutable globals: a FUNCTION reaches a
+    /// collection only through a parameter.  So one whose every parameter is a scalar or a
+    /// `text` value (`sqrt(s.x)`, `format_hex(n)`) cannot, and a walk calling it keeps its
+    /// item a plain view — the zero-copy bind the C writer's held-element pointer reads
+    /// (`R-RecPtr/held`).  An operator keeps the name list of [`Self::reads_or_computes`]:
+    /// some address a variable by a constant operand, which no parameter type shows.
+    fn call_may_reach_a_collection(data: &crate::data::Data, d: u32) -> bool {
+        let def = data.def(d);
+        def.name().starts_with("Op")
+            || !def.attributes.iter().all(|a| {
+                crate::data::is_scalar(&a.typedef) || matches!(a.typedef, Type::Text(_))
+            })
     }
 
     /// `@FR-I-Item` — split `for_next = Set(for_var, iter_next)` into `Set(step_var, iter_next)`
