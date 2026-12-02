@@ -349,6 +349,16 @@ impl Parser {
         iter_var: u16,
         pre_var: Option<u16>,
     ) -> Value {
+        self.iter_text_at(code, iter_var, pre_var, Value::Int(0))
+    }
+
+    pub(crate) fn iter_text_at(
+        &mut self,
+        code: &mut Value,
+        iter_var: u16,
+        pre_var: Option<u16>,
+        start_expr: Value,
+    ) -> Value {
         // iter_var is {id}#next — the post-advance byte position (loop driver).
         // pre_var  is {id}#index — saved to the start position of the current char.
         let index_var = pre_var.unwrap();
@@ -383,7 +393,7 @@ impl Parser {
         ];
         // Initialise the loop driver at the outer scope.
         // The caller must separately initialise index_var at the same scope level.
-        *code = v_set(iter_var, Value::Int(0));
+        *code = v_set(iter_var, start_expr);
         v_block(next, Type::Character, "for text next")
     }
 
@@ -412,7 +422,11 @@ impl Parser {
     pub(crate) fn text_loop_break(&mut self, coll: &Value, index_var: u16) -> Vec<Value> {
         let live = self.cl("OpConvBoolFromText", std::slice::from_ref(coll));
         let is_null = self.cl("OpNot", &[live]);
-        let size = self.cl("OpSizeText", std::slice::from_ref(coll));
+        let size = if let Some(&end_var) = self.text_slice_ends.get(&(self.context, index_var)) {
+            Value::Var(end_var)
+        } else {
+            self.cl("OpSizeText", std::slice::from_ref(coll))
+        };
         let past_end = self.cl("OpLeInt", &[size, Value::Var(index_var)]);
         vec![is_null, past_end]
             .into_iter()
@@ -628,6 +642,57 @@ impl Parser {
             // Its root is recorded on the loop, so such a write is told it no longer moves
             // the walk (`loop-source-written`).  ONE home: every text walk — the `for`
             // statement, the comprehension — builds its iterator here.
+            if let Value::Call(d, sub_args) = code.unspan().clone()
+                && self.data.def(d).name() == "OpGetTextSub"
+                && sub_args.len() == 3
+            {
+                // `@FR-I-Text`, `@FR-I-Index` — walk `t[a..b]` directly in `t` so `c#index` and
+                // `c#next` report byte offsets in `t` rather than in a sliced copy.
+                let [raw_t, raw_from, raw_till] = <[Value; 3]>::try_from(sub_args).unwrap();
+                if is_text_place(&raw_t, &self.data) {
+                    self.record_source_places(&raw_t);
+                }
+                let text_var = self.create_unique("for_text", is_type);
+                let from_var = self.create_unique("slice_from", &crate::data::I32);
+                let till_var = self.create_unique("slice_till", &crate::data::I32);
+                let word_tp = self.count_type();
+                let end_var = self.create_unique("slice_end", &word_tp);
+                if let Some(idx_var) = pre_var {
+                    self.text_slice_ends
+                        .insert((self.context, idx_var), end_var);
+                }
+                let set_t = v_set(text_var, raw_t);
+                let set_from = v_set(from_var, raw_from);
+                let set_till = v_set(till_var, raw_till);
+                let set_end = v_set(
+                    end_var,
+                    self.cl(
+                        "OpTextSliceEnd",
+                        &[
+                            Value::Var(text_var),
+                            Value::Var(from_var),
+                            Value::Var(till_var),
+                        ],
+                    ),
+                );
+                let start_expr = self.cl(
+                    "OpTextSliceStart",
+                    &[
+                        Value::Var(text_var),
+                        Value::Var(from_var),
+                        Value::Var(till_var),
+                    ],
+                );
+                *code = Value::Var(text_var);
+                let next = self.iter_text_at(code, iter_var, pre_var, start_expr);
+                let init = std::mem::replace(code, Value::Null);
+                *code = v_block(
+                    vec![set_t, set_from, set_till, set_end, init],
+                    Type::Void,
+                    "for text source",
+                );
+                return next;
+            }
             if is_text_place(code, &self.data) {
                 self.record_source_places(code);
             }
@@ -9408,10 +9473,17 @@ impl Parser {
         }
         if matches!(in_type, Type::Text(_)) {
             let next_var = self.vars.var(&format!("{id}#next"));
+            let index_var = self.vars.var(&format!("{id}#index"));
             return match text {
                 Some(t) if next_var != u16::MAX => {
-                    // `c#next` is a BYTE offset: the end is the text's size, not its length.
-                    let len = self.cl("OpSizeText", std::slice::from_ref(t));
+                    // `c#next` is a BYTE offset: the end is the slice's end or the text's size.
+                    let len = if let Some(&end_var) =
+                        self.text_slice_ends.get(&(self.context, index_var))
+                    {
+                        Value::Var(end_var)
+                    } else {
+                        self.cl("OpSizeText", std::slice::from_ref(t))
+                    };
                     Ok(self.cl("OpLeInt", &[len, Value::Var(next_var)]))
                 }
                 _ => Err("this text walk keeps no position"),
@@ -10022,6 +10094,8 @@ impl Parser {
             "OpStep",
             "OpStepKey",
             "OpNullRefSentinel",
+            "OpTextSliceStart",
+            "OpTextSliceEnd",
         ];
         PREFIXES.iter().any(|p| name.starts_with(p)) || NAMES.contains(&name)
     }

@@ -75,6 +75,10 @@ fn __cursor_text(t: const text) -> iterator<character> {
   for c in t { yield c; }
 }
 
+fn __cursor_text_slice(t: const text, from: i32, till: i32) -> iterator<character> {
+  for c in t[from..till] { yield c; }
+}
+
 fn __cursor_steps<T: Steps>(c: T) -> iterator<T.Item> {
   for x in c { yield x; }
 }

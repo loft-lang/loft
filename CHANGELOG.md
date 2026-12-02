@@ -58,6 +58,13 @@ lines changed; the gallery and the documentation pages are.
 has ended is reported as out of scope.  Before, the `:` of the spec let such a hole slip past both
 checks.  If a program now reports "`qx` was bound inside a block that has ended", bind the name
 before the block (`qx = 0.0;` ahead of the `if`) or give the block a value
+
+**Walking a text slice gives byte offsets in the text, not in the slice.**  In `for c in t[a..b]`,
+`c#index` and `c#next` now report where `c` sits in `t` — just as `x#index` in `for x in v[a..b]`
+reports where `x` sits in `v` — so `t[c#index..c#next]` is always `"{c}"` and `t[c#index..]` is the
+rest of `t` from `c` onward.  Code that added the slice start back by hand (`t[a + c#index..]`) can
+now write `t[c#index..]` directly; code that wanted the 0-based character pass count uses
+`c#count`.
 (`qx = if … { … } else { … }`).
 
 **A text of one NUL character is a text, not `null`.**  Absence used to be spelled as the text

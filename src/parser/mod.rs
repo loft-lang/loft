@@ -1327,6 +1327,7 @@ pub struct Parser {
     /// `@FR-I-Cursor` — raw slice operands recorded by `parse_vector_index` per `(function, ivar)`
     /// before negative-index clamping, so `v[a..b] as iterator<T>` calls `__cursor_slice`.
     pub(crate) slice_cursors: HashMap<(u32, u16), SliceCursorSpec>,
+    pub(crate) text_slice_ends: HashMap<(u32, u16), u16>,
     pub(crate) last_slice_subject: Option<Value>,
     pub(crate) last_slice_bounds: Option<RawSliceBounds>,
     pub(crate) rev_cursor_pending: bool,
@@ -2470,6 +2471,7 @@ impl Parser {
             cursor_lambda_sites: HashSet::new(),
             cursor_snippet: None,
             slice_cursors: HashMap::new(),
+            text_slice_ends: HashMap::new(),
             last_slice_subject: None,
             last_slice_bounds: None,
             rev_cursor_pending: false,

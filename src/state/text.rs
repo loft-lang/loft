@@ -530,85 +530,49 @@ impl State {
 
     #[inline]
     pub fn get_text_sub(&mut self) {
-        let mut till = self.get_stack::<i64>() as i32;
-        let mut from = self.get_stack::<i64>() as i32;
+        let till = self.get_stack::<i64>() as i32;
+        let from = self.get_stack::<i64>() as i32;
         let v1 = self.string();
-        // @FR-Slice-Value — a negative bound is `size + bound`, floored at the start:
-        // the same rule the vector slice, `s[-1]` and `char_slice` follow, applied to the
-        // FROM end as it already is to the TILL end below.  A byte index is what a text
-        // slice takes, so the count is from the end in BYTES, and the boundary snap under
-        // this normalises whatever character it lands inside.
-        if from < 0 {
-            from = (from + v1.len as i32).max(0);
-        }
-        if from >= v1.len as i32 {
+        if v1.is_null() {
             self.put_stack(Str {
                 ptr: v1.ptr,
                 len: 0,
             });
             return;
         }
-        let mut b = v1.str().as_bytes()[from as usize];
-        while b & 0xC0 == 0x80 && from > 0 {
-            from -= 1;
-            b = v1.str().as_bytes()[from as usize];
-        }
-        if till == i32::MIN {
-            let b = v1.str().as_bytes()[from as usize];
-            let ch = if b & 0xE0 == 0xC0 {
-                from as u32 + 2
-            } else if b & 0xF0 == 0xE0 {
-                from as u32 + 3
-            } else if b & 0xF0 == 0xF0 {
-                from as u32 + 4
-            } else {
-                from as u32 + 1
-            };
-            let res = unsafe {
-                Str {
-                    ptr: v1.ptr.offset(from as isize),
-                    len: ch - from as u32,
-                }
-            };
-            self.put_stack(res);
-            return;
-        }
-        if till < 0 {
-            till += v1.len as i32;
-        }
-        let mut len = till - from;
-        if len <= 0 {
+        let (start, end) = text_sub_range(v1.str().as_bytes(), from, till);
+        let len = end - start;
+        if len == 0 {
             self.put_stack(Str {
                 ptr: v1.ptr,
                 len: 0,
             });
             return;
-        }
-        if len + from > v1.len as i32 {
-            len = v1.len as i32 - from;
-        } else if till < v1.len as i32 {
-            // Snap `till` FORWARD past continuation bytes so the slice ends on a
-            // character boundary.  loft#749 — the bound must be tested against the
-            // index about to be READ: the old loop checked `t < len` before the
-            // increment and then read `t + 1`, so a slice ending one byte into the
-            // string's LAST character walked off the end and panicked
-            // ("index out of bounds: the len is 5 but the index is 5").  That is
-            // `s[i..s.len()]` on any text whose tail is multi-byte, and it is
-            // also what took `split_text` down when a multi-byte character
-            // followed the final separator.
-            let bytes = v1.str().as_bytes();
-            let mut t = till as usize;
-            while t < bytes.len() && bytes[t] & 0xC0 == 0x80 {
-                t += 1;
-                len += 1;
-            }
         }
         unsafe {
             self.put_stack(Str {
-                ptr: v1.ptr.offset(from as isize),
+                ptr: v1.ptr.add(start),
                 len: len as u32,
             });
         }
+    }
+
+    #[must_use]
+    pub fn text_slice_start(&self, v1: &str, from: i64, till: i64) -> i64 {
+        let _ = self;
+        if crate::text_null::is_null(v1) {
+            return 0;
+        }
+        text_sub_range(v1.as_bytes(), from as i32, till as i32).0 as i64
+    }
+
+    #[must_use]
+    pub fn text_slice_end(&self, v1: &str, from: i64, till: i64) -> i64 {
+        let _ = self;
+        if crate::text_null::is_null(v1) {
+            return 0;
+        }
+        text_sub_range(v1.as_bytes(), from as i32, till as i32).1 as i64
     }
 
     pub fn clear_text(&mut self) {
@@ -916,4 +880,54 @@ impl State {
             ops::format_text(s, val.str(), width, dir, token)
         });
     }
+}
+
+/// `@FR-Slice-Value`, `@FR-I-Text` — compute the normalised `[start, end)` byte range in `bytes`
+/// for `s[from..till]` (shared by `OpGetTextSub`, `OpTextSliceStart`, and `OpTextSliceEnd`):
+/// negative bounds count from `bytes.len()`, `from` snaps back to a UTF-8 leading byte, and `till`
+/// snaps forward past continuation bytes (`till == i32::MIN` selects the single codepoint at
+/// `from`).
+#[must_use]
+pub(crate) fn text_sub_range(bytes: &[u8], mut from: i32, mut till: i32) -> (usize, usize) {
+    let n = bytes.len() as i32;
+    if from < 0 {
+        from = (from + n).max(0);
+    }
+    if from >= n {
+        return (0, 0);
+    }
+    while from > 0 && (bytes[from as usize] & 0xC0) == 0x80 {
+        from -= 1;
+    }
+    if till == i32::MIN {
+        let b = bytes[from as usize];
+        let w = if b & 0xE0 == 0xC0 {
+            2
+        } else if b & 0xF0 == 0xE0 {
+            3
+        } else if b & 0xF0 == 0xF0 {
+            4
+        } else {
+            1
+        };
+        let end = (from + w).min(n);
+        return (from as usize, end as usize);
+    }
+    if till < 0 {
+        till += n;
+    }
+    let mut len = till - from;
+    if len <= 0 {
+        return (from as usize, from as usize);
+    }
+    if len + from > n {
+        len = n - from;
+    } else if till < n {
+        let mut t = till as usize;
+        while t < bytes.len() && (bytes[t] & 0xC0) == 0x80 {
+            t += 1;
+            len += 1;
+        }
+    }
+    (from as usize, (from + len) as usize)
 }
