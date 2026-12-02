@@ -157,7 +157,7 @@ value-shaped decision, and value clauses would make coverage undecidable.
 | Disp-Dynamic, Disp-Return | `parser::dispatch::dynamic_dispatcher` | `loft-suite/attic/scripts/a-method-at-the-enum-is-the-wildcard-for-variants-without-their-own.loft`, `loft-suite/attic/scripts/a-nullable-enum-argument-is-dispatched-on-its-variant.loft` |
 | Disp-Match-Equiv | the oracle twin | `tests/oracle/34-dispatch-set.loft` / `34-dispatch-set-as-match.loft`, `tests/oracle/35-dispatch-self-set.loft` (`@ORACLE_TWIN`) |
 | Disp-World | `live_reload::add_fn_block` | `tests/live_world.rs` |
-| Disp-Trigger | `Parser::trigger_map` (with `cmdline_dep_root`, `packages_in`, `loft_lib_dirs`), `Parser::catalog_trigger_map`, the ambiguity refusal `Parser::ambiguous_providers` (`registry_index::ambiguous_trigger_providers` for the catalogue) | `tests/builder_trigger.rs` (`a_lib_flag_copy_fires_its_own_method_triggers`, `a_registry_dependency_fires_its_type_and_builder_triggers`, `a_loft_lib_package_fires_its_method_triggers`, `a_method_two_packages_provide_is_refused_naming_both`, `a_method_two_catalogue_packages_provide_is_refused_naming_both`) |
+| Disp-Trigger | `Parser::trigger_map` (with `cmdline_dep_root`, `packages_in`, `loft_lib_dirs`), `Parser::catalog_trigger_map`, the ambiguity refusal `Parser::ambiguous_providers` (`registry_index::ambiguous_trigger_providers` for the catalogue) | `tests/builder_trigger.rs` (`a_lib_flag_copy_fires_its_own_method_triggers`, `a_registry_dependency_fires_its_type_and_builder_triggers`, `a_loft_lib_package_fires_its_method_triggers`, `a_programs_own_enum_variant_is_no_type_trigger`, `a_method_two_packages_provide_is_refused_naming_both`, `a_method_two_catalogue_packages_provide_is_refused_naming_both`) |
 
 ## Deviations
 

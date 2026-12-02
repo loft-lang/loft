@@ -3226,9 +3226,9 @@ impl Parser {
                             str::to_string,
                         );
                     // A type the file DECLARES is its own, never a trigger: a script with
-                    // its own `struct Path` must not load a package that also has one, nor
-                    // one with a variant `Run { … }` a package whose struct is `Run`.
-                    let declared = crate::libscan::scan_declared_type_names(&src);
+                    // its own `struct Path` must not load a package that also has one — nor
+                    // one with its own variant `Run { … }` a package's `struct Run`.
+                    let declared = crate::libscan::scan_declared_names(&src);
                     // Likewise a function the file DECLARES: its own `fn set` wins over a
                     // library's builder of that name, which `pkg::set(…)` still reaches.  Nor
                     // is a name the stdlib (or a loaded file) already defines: the scan hands
