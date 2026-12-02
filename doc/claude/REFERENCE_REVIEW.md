@@ -835,7 +835,7 @@ differently and only a cell could ever have caught the claim.
 |---|---|---|
 | `default` | 2026-11-30 | `9b4bfd893d` |
 | `doc/00-vs-python.html` | 2026-11-30 | `9b4bfd893d` |
-| `doc/00-vs-rust.html` | 2026-11-30 | `9b4bfd893d` |
+| `doc/00-vs-rust.html` | 2026-12-02 | `0526fcd0e2` |
 | `doc/install.html` | 2026-12-02 | `4a3d42baab` |
 | `doc/roadmap.html` | 2026-12-02 | `8aaa6531a9` |
 | `tests/docs/01-keywords.loft` | 2026-11-29 | `9e84211ef8` |
@@ -846,7 +846,7 @@ differently and only a cell could ever have caught the claim.
 | `tests/docs/06-function.loft` | 2026-12-02 | `8aaa6531a9` |
 | `tests/docs/07-vector.loft` | 2026-12-02 | `8aaa6531a9` |
 | `tests/docs/08-struct.loft` | 2026-12-02 | `8aaa6531a9` |
-| `tests/docs/09-enum.loft` | 2026-11-30 | `9b4bfd893d` |
+| `tests/docs/09-enum.loft` | 2026-12-02 | `0526fcd0e2` |
 | `tests/docs/10-sorted.loft` | 2026-11-30 | `9b4bfd893d` |
 | `tests/docs/11-index.loft` | 2026-11-30 | `9b4bfd893d` |
 | `tests/docs/12-hash.loft` | 2026-11-29 | `9e84211ef8` |
