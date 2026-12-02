@@ -858,38 +858,6 @@ impl Parser {
                     } else {
                         *vtp.clone()
                     };
-                    // `@FR-I-Position` — a walk that may meet a move of the vector's elements
-                    // steps through the table of active walks; its consumer puts the plain
-                    // step back where the body cannot move them.
-                    let step = if self.walk_by_key
-                        && crate::env_once!(std::env::var_os("LOFT_VECTOR_WALKS").is_some())
-                    {
-                        let at = *self.lexer.pos();
-                        let base = self.vars.name(iter_var).to_string();
-                        let base = base.strip_suffix("#index").unwrap_or(&base).to_string();
-                        let w = self.create_var(
-                            &format!("{base}#walk@{}:{}", at.line, at.pos),
-                            &crate::data::I64,
-                        );
-                        self.vars.defined(w);
-                        // A walk in a function's frame keeps its own step and position, which
-                        // the table corrects in place when the vector moves (`OpWalkLink`); a
-                        // generator's frame moves between resumes, so its walk steps through
-                        // the table (`OpWalkStep`).
-                        if matches!(
-                            self.data.def(self.context).returned().base(),
-                            Type::Iterator(..)
-                        ) {
-                            self.vector_walk = Some((w, code.clone(), step, reverse, None));
-                            self.cl("OpWalkStep", &[Value::Var(w)])
-                        } else {
-                            self.vector_walk =
-                                Some((w, code.clone(), step.clone(), reverse, Some(iter_var)));
-                            step
-                        }
-                    } else {
-                        step
-                    };
                     let next =
                         v_block(vec![v_set(iter_var, step), ref_expr], block_tp, "iter next");
                     // The reverse bit belongs in `on` even though this loop steps its
@@ -5023,7 +4991,6 @@ use #count instead"
                     destructure_names.as_deref(),
                 );
             let walk_keep = std::mem::take(&mut self.walk_keep);
-            let vector_walk = self.vector_walk.take();
             self.bind_loop_variable(&iterable_fact, for_var);
             // loft#1540 — a loop variable over a value-const value's elements is a view of it.
             self.mark_const_view(for_var, &orig_coll_expr, true);
@@ -5330,53 +5297,6 @@ use #count instead"
             } else {
                 walk_keep
             };
-            // `@FR-I-Position` — a body (and filter) that cannot move the vector's elements
-            // steps its own counter; any other registers its walk for the loop's run.
-            // `@FR-R-WalkPlain` — a walk no move can reach keeps its plain step; the switch
-            // registers every walk, the control that must answer alike.
-            let walk_move = vector_walk.as_ref().and_then(|w| {
-                if crate::env_once!(std::env::var_os("LOFT_NO_WALK_PLAIN").is_some()) {
-                    return Some("LOFT_NO_WALK_PLAIN");
-                }
-                let own = w.4.unwrap_or(u16::MAX);
-                Self::vector_move(&self.data, &block, own)
-                    .or_else(|| Self::vector_move(&self.data, &if_step, own))
-            });
-            if vector_walk.is_some() && !self.first_pass {
-                match walk_move {
-                    None => crate::rewrite_census::fired("R-WalkPlain", 1),
-                    Some(why) => crate::rewrite_census::declined_in(
-                        "R-WalkPlain",
-                        self.data.def(self.context).name(),
-                        &format!("{}", self.lexer.pos().line),
-                        why,
-                    ),
-                }
-            }
-            let vector_walk = match vector_walk {
-                Some(walk) if walk_move.is_some() => {
-                    let (w, vec, _, rev, linked) = &walk;
-                    let (rev, site) = (Value::Int(i32::from(*rev)), Value::Int(i32::from(*w)));
-                    if let Some(at) = linked {
-                        for_steps.push(v_set(*w, Value::Int(0)));
-                        let at_ref = self.cl("OpCreateStack", &[Value::Var(*at)]);
-                        let token_ref = self.cl("OpCreateStack", &[Value::Var(*w)]);
-                        let link =
-                            self.cl("OpWalkLink", &[vec.clone(), at_ref, token_ref, rev, site]);
-                        for_steps.push(link);
-                    } else {
-                        let begin = self.cl("OpWalkBegin", &[vec.clone(), rev, site]);
-                        for_steps.push(v_set(*w, begin));
-                    }
-                    Some(*w)
-                }
-                Some(walk) => {
-                    self.vector_walk = Some(walk);
-                    self.plain_vector_step(&mut for_next);
-                    None
-                }
-                None => None,
-            };
             let mut lp = vec![for_next];
             // CO1.5b: coroutine iterators also need a termination check.
             //
@@ -5514,9 +5434,6 @@ use #count instead"
                 ));
             }
             for_steps.push(v_loop(lp, "For loop"));
-            if let Some(w) = vector_walk {
-                for_steps.push(self.cl("OpWalkEnd", &[Value::Var(w)]));
-            }
             // on=4 epilogue — free a read-only source's DEDICATED scratch store on loop
             // exit.  Runs on completion AND break (break leaves the v_loop to here), and
             // once per (re-)entry so a loop-in-loop frees each build.  Conditional:
@@ -9801,109 +9718,6 @@ impl Parser {
     /// operator, at a function value's call, at a `yield` (another holder of the cursor runs
     /// then), and at every operator outside [`Self::reads_or_computes`].  An operator missing
     /// from that set costs only the resumed step, never a wrong answer.
-    /// `@FR-I-Position`, `@FR-R-WalkPlain` — can `body` (a loop's body or its filter) move the elements of the
-    /// vector the loop walks, so the walk must register in the table of active walks
-    /// (`src/walks.rs`)?  Yes at a function value's call and at a `yield` (code the loop cannot
-    /// see runs then); at a call of a function that could move a vector — one with a parameter
-    /// that could reach a vector (anything but a scalar, a text, a plain enum, or a tuple or
-    /// nullable of those: loft has no mutable globals) whose own body may move one, or that has
-    /// no loft body to read; and at every operator that is not known to leave existing elements
-    /// where they are.  Known to: [`Self::reads_or_computes`], an append (the walk gives the new
-    /// element in its turn), a field write or a record copied into its place (contents, not
-    /// positions), a new record or store, a capacity reservation, a walk's own operators, and
-    /// `own`'s `x#remove`, which steps its own walk back.  An operator or a
-    /// function missing from those costs only the registration, never a wrong answer.
-    /// The answer is the fixed label `(R-WalkPlain)` reports its refusal by, or `None`.
-    pub(crate) fn vector_move(
-        data: &crate::data::Data,
-        body: &Value,
-        own: u16,
-    ) -> Option<&'static str> {
-        let mut memo = std::collections::HashMap::new();
-        Self::moves_in(data, body, own, &mut memo, 0)
-    }
-
-    fn moves_in(
-        data: &crate::data::Data,
-        body: &Value,
-        own: u16,
-        memo: &mut std::collections::HashMap<u32, Option<&'static str>>,
-        depth: u32,
-    ) -> Option<&'static str> {
-        fn cannot_reach(tp: &Type) -> bool {
-            match tp {
-                Type::Integer(_)
-                | Type::Boolean
-                | Type::Float
-                | Type::Single
-                | Type::Character
-                | Type::Text(_)
-                | Type::Null
-                | Type::Void
-                | Type::Never
-                | Type::Enum(_, false, _) => true,
-                Type::Optional(inner) => cannot_reach(inner),
-                Type::Tuple(elems) => elems.iter().all(cannot_reach),
-                _ => false,
-            }
-        }
-        let mut why = None;
-        body.any_node(&mut |n| {
-            why = match n {
-                Value::Call(d, args) => {
-                    let def = data.def(*d);
-                    let name = def.name();
-                    if name.starts_with("Op") {
-                        let own_remove = name == "OpRemove"
-                            && matches!(args.first(), Some(Value::Var(v)) if *v == own);
-                        let keeps = own_remove
-                            || Self::reads_or_computes(name)
-                            || name.starts_with("OpPush")
-                            || name.starts_with("OpWalk")
-                            || name.starts_with("OpSet")
-                            || matches!(
-                                name,
-                                "OpAppendVector"
-                                    | "OpCreateStack"
-                                    | "OpVarRef"
-                                    | "OpNullRefSentinel"
-                                    | "OpPreAllocVector"
-                                    | "OpReserveVector"
-                                    | "OpNewRecord"
-                                    | "OpFinishRecord"
-                                    | "OpDatabase"
-                                    | "OpIterate"
-                                    | "OpStep"
-                                    | "OpStepKey"
-                                    | "OpRefIsNull"
-                                    | "OpCopyRecord"
-                            );
-                        (!keeps).then_some("an operator that may move vector elements")
-                    } else if def.attributes().iter().all(|a| cannot_reach(&a.typedef)) {
-                        None
-                    } else if let Some(known) = memo.get(d) {
-                        *known
-                    } else if depth > 8 || *def.code() == Value::Null {
-                        Some("a call that can reach a vector, into a body that cannot be read")
-                    } else {
-                        // Assumed to move while its own body is read, so a recursion answers yes.
-                        let label = "a call that can reach a vector, into a body that may move one";
-                        memo.insert(*d, Some(label));
-                        let moves = Self::moves_in(data, def.code(), u16::MAX, memo, depth + 1)
-                            .map(|_| label);
-                        memo.insert(*d, moves);
-                        moves
-                    }
-                }
-                Value::CallRef(..) => Some("a call through a function value"),
-                Value::Yield(_) => Some("a yield, where another holder runs"),
-                _ => None,
-            };
-            why.is_some()
-        });
-        why
-    }
-
     pub(crate) fn may_write_collections(data: &crate::data::Data, body: &Value) -> bool {
         body.any_node(&mut |n| match n {
             Value::Call(d, _) => !Self::reads_or_computes(data.def(*d).name()),
@@ -10234,28 +10048,9 @@ impl Parser {
     ) -> (Value, Vec<(u16, u32, usize)>) {
         self.walk_keep.clear();
         let outer = std::mem::replace(&mut self.walk_by_key, true);
-        let mut next = self.iterator(code, is_type, should, iter_var, pre_var);
+        let next = self.iterator(code, is_type, should, iter_var, pre_var);
         self.walk_by_key = outer;
-        // `@FR-I-Position` — not yet registered by these consumers: they keep the plain step.
-        self.plain_vector_step(&mut next);
         (next, std::mem::take(&mut self.walk_keep))
-    }
-
-    /// `@FR-I-Position` — put back the plain step of a vector walk `iterator` registered, for a
-    /// consumer that does not register it.
-    pub(crate) fn plain_vector_step(&mut self, next: &mut Value) {
-        let Some((w, _, plain, _, _)) = self.vector_walk.take() else {
-            return;
-        };
-        let walk_step = self.data.def_nr("OpWalkStep");
-        next.map_nodes(&mut |n| {
-            if let Value::Call(d, args) = n
-                && *d == walk_step
-                && matches!(args.as_slice(), [Value::Var(v)] if *v == w)
-            {
-                *n = plain.clone();
-            }
-        });
     }
 
     /// `@FR-I-Resume` — the statements that keep the key a walk gave, read off its loop variable

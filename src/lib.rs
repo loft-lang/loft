@@ -389,7 +389,6 @@ pub mod value_record;
 mod variables;
 pub mod vec_copy;
 pub mod vector;
-pub mod walks;
 pub mod wrapper_inline;
 pub mod zero_count;
 

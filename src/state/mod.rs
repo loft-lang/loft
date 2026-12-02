@@ -1924,9 +1924,6 @@ impl State {
         if !self.fnref_bufs.is_empty() || !self.fnref_calls.is_empty() {
             self.release_fnref_bufs(value);
         }
-        // `@FR-I-Position` — a walk the returning frame registered ends with it, whichever way
-        // it left its loop.
-        crate::walks::end_frame(self.call_stack.len() as u32);
         self.call_stack.pop();
     }
 
@@ -2870,34 +2867,6 @@ impl State {
     /// `OpCursorCount` (`@FR-I-Keep`) — `it#count`: the items taken from the generator since
     /// it was made to keep its count.
     #[must_use]
-    /// `@FR-I-Position` — register a walk over the vector `vec` names, for this frame.
-    pub fn walk_begin(&mut self, vec: &DbRef, rev: u8, site: u16) -> i64 {
-        let len = if rev == 0 {
-            0
-        } else {
-            i64::from(crate::vector::length_vector(
-                vec,
-                &self.database.allocations,
-            ))
-        };
-        crate::walks::begin(vec, rev != 0, len, self.call_stack.len() as u32, site)
-    }
-
-    /// `@FR-I-Position` — register a walk in this frame that keeps its position in the local
-    /// `at`; the table writes the walk's handle into `token`.
-    pub fn walk_link(&mut self, vec: &DbRef, at: &DbRef, token: &DbRef, rev: u8, site: u16) {
-        let frame = self.call_stack.len() as u32;
-        crate::walks::begin_linked(
-            vec,
-            at,
-            token,
-            rev != 0,
-            frame,
-            site,
-            &mut self.database.allocations,
-        );
-    }
-
     pub fn cursor_count(&self, gen_ref: &DbRef) -> i64 {
         self.cursor_counts
             .get(&(gen_ref.store_nr, gen_ref.rec, gen_ref.pos))

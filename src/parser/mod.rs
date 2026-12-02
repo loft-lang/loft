@@ -1316,10 +1316,6 @@ pub struct Parser {
     /// variable after each step.  Unset, a keyed walk keeps `OpStep`.
     pub(crate) walk_by_key: bool,
     pub(crate) walk_keep: Vec<(u16, u32, usize)>,
-    /// `@FR-I-Position` — the walk over a whole vector `iterator` registered in the table of
-    /// active walks (`src/walks.rs`): its handle local, the vector, the plain step it replaced
-    /// and its direction.  Taken by the consumer, which keeps it or puts the plain step back.
-    pub(crate) vector_walk: Option<(u16, Value, Value, bool, Option<u16>)>,
     /// `@FR-I-Resume` — the collection a key range or a partial-key match walks, by the walk's
     /// state variable (`(function, variable)`): `iterator` resumes that walk by key.
     pub(crate) range_walks: HashMap<(u32, u16), Type>,
@@ -2468,7 +2464,6 @@ impl Parser {
             cursor_param_edges: Vec::new(),
             walk_by_key: false,
             walk_keep: Vec::new(),
-            vector_walk: None,
             range_walks: HashMap::new(),
             cursor_lambda_sites: HashSet::new(),
             cursor_snippet: None,
