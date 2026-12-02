@@ -1,0 +1,103 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Intended home: ../loft-suite/rules/formatting/F-Spec/a-types-own-to-text-takes-its-spec-and-a-width-pads-it.loft
+//
+// A TYPE'S OWN `operator to_text` TAKES ITS SPEC, AND A WIDTH PADS WHAT IT RETURNS (`@FR-F-Spec`,
+// `@FR-F-Mode`, `@FR-Op-Back`).  A spec's field-shaping front — a fill before an alignment,
+// `<` `>` `^`, a width — pads the rendering of EVERY type, a type with its own `to_text`
+// included; the rest of the spec reaches a `to_text(self, spec: text)` as written, character
+// for character; `:j` is the built-in JSON whatever the type defines.
+//
+// Axes it MOVES: the spec (width, each alignment, fill, precision, a dashed and a `%` spec, a
+//   number-shaped spec, a width before a named spec, `j`, none), the operator's shape (with
+//   and without a spec parameter), the value's kind (struct, struct-enum variant, plain
+//   enum), the value's presence (null), the spelling (`"{…}"`, `as text`, a generic's hole),
+//   the hole's place (a tuple member, whose text the parser reads twice).
+// Values hand-computed per cell: `a7` / `b7/<spec>` are the operators' texts, padded to the
+//   width on the side the alignment names (a centre puts the odd pad on the right).
+//
+// @falsified-at: b2bab3bb34 — every hole with a width or a non-word spec on a type with its
+//   own `to_text` was refused ("this format hole does not close here"), interpret and native;
+//   and with the specs taken out, `{One { n: 7 }}` before `{Red}` in one function held the
+//   record in the plain enum's subject temp: SIGSEGV on the interpreter, refused by native.
+// CHANNEL: the compile, then the asserts.
+// ARMED: no instrument.
+// WITNESS: each message prints the rendering.
+// HOLDS: every cell, on the interpreter and native.
+
+struct A { x: integer }
+operator to_text(self: A) -> text { "a{self.x}" }
+struct B { x: integer }
+operator to_text(self: B, spec: text) -> text { "b{self.x}/{spec}" }
+enum V { One { n: integer }, Two }
+operator to_text(self: V) -> text { match self { One { n } => "one{n}", Two => "two" } }
+enum W { WOne { n: integer }, WTwo }
+operator to_text(self: W, spec: text) -> text { match self { WOne { n } => "w{n}/{spec}", WTwo => "wtwo/{spec}" } }
+enum C { Red, Green }
+operator to_text(self: C) -> text { if self == Red { "r" } else { "g" } }
+enum K { Kred, Kgreen }
+operator to_text(self: K, spec: text) -> text { if self == Kred { "k/{spec}" } else { "kg/{spec}" } }
+
+fn show<T: Printable>(v: T) -> text { "[{v:9}][{v:>9}]" }
+
+// A `to_text(self)` with no spec parameter: the field-shaping spec pads its text.
+fn test_a_width_pads_a_to_text_without_a_spec() {
+  a = A { x: 7 };
+  w = 6;
+  assert_eq("[{a:9}]", "[a7       ]", "width");
+  assert_eq("[{a:<9}]", "[a7       ]", "left");
+  assert_eq("[{a:>9}]", "[       a7]", "right");
+  assert_eq("[{a:^9}]", "[   a7    ]", "centre");
+  assert_eq("[{a:*>9}]", "[*******a7]", "fill");
+  assert_eq("[{a:w}]", "[a7    ]", "a width from a variable");
+  assert_eq("[{a:j}]", "[{{\"x\":7}}]", "data form");
+}
+
+// A `to_text(self, spec)`: the rest of the spec reaches it as written, after the width.
+fn test_the_rest_of_the_spec_reaches_the_operator_as_written() {
+  b = B { x: 7 };
+  assert_eq("[{b:9}]", "[b7/      ]", "width pads the empty spec's text");
+  assert_eq("[{b:^9}]", "[   b7/   ]", "centre");
+  assert_eq("[{b:*>9}]", "[******b7/]", "fill");
+  assert_eq("[{b:short}]", "[b7/short]", "a word");
+  assert_eq("[{b:yyyy-mm}]", "[b7/yyyy-mm]", "a dashed spec");
+  assert_eq("[{b:%Y-%m}]", "[b7/%Y-%m]", "a percent spec");
+  assert_eq("[{b:.2}]", "[b7/.2]", "a precision is the type's");
+  assert_eq("[{b:0.00}]", "[b7/0.00]", "a number-shaped spec keeps its spelling");
+  assert_eq("[{b:09}]", "[b7/09]", "a leading zero is no width");
+  assert_eq("[{b:x}]", "[b7/x]", "a radix letter is the type's");
+  assert_eq("[{b:>12date}]", "[     b7/date]", "a width, then the type's spec");
+  assert_eq("[{b:*^11short}]", "[*b7/short**]", "fill, centre, width, then the spec");
+  assert_eq("[{b:}]", "[b7/]", "an empty spec");
+  assert_eq("[{b:>12j}]", "[     {{\"x\":7}}]", "data form, padded, never the operator");
+}
+
+// A struct-enum variant and a plain enum take their enum's operator the same way.  The
+// literal holes come first: a hole after them once took a literal's subject temp, a record
+// held where a plain enum was expected.
+fn test_a_variant_and_a_plain_enum() {
+  assert_eq("[{One { n: 7 }}][{Red}]", "[one7][r]", "no spec, literal first");
+  assert_eq("[{One { n: 7 }:>9}]", "[     one7]", "variant, no spec parameter");
+  assert_eq("[{WOne { n: 7 }:>9}]", "[      w7/]", "variant, width");
+  assert_eq("[{WOne { n: 7 }:yyyy-mm}]", "[w7/yyyy-mm]", "variant, its spec");
+  assert_eq("[{Red:^9}]", "[    r    ]", "plain enum, no spec parameter");
+  assert_eq("[{Kred:>9}]", "[       k/]", "plain enum, width");
+  assert_eq("[{Kred:%d}]", "[k/%d]", "plain enum, its spec");
+}
+
+// Null renders `null` without calling the operator, and the width still pads it; the same
+// spec in a tuple member, whose text the parser reads twice; a generic's hole as its twin.
+fn test_null_a_tuple_member_and_a_generic() {
+  a = A { x: 7 };
+  b = B { x: 7 };
+  na: A? = null;
+  nb: B? = null;
+  assert_eq("[{na:6}]", "[null  ]", "null, no spec parameter");
+  assert_eq("[{nb:>6}]", "[  null]", "null, spec parameter");
+  t = ("{b:0.00}|{b:007}|{b:>5x}", 2);
+  assert_eq(t.0, "b7/0.00|b7/007| b7/x", "tuple member");
+  assert_eq(show(a), "[a7       ][       a7]", "generic, no spec parameter");
+  assert_eq(show(b), "[b7/      ][      b7/]", "generic, spec parameter");
+  assert_eq(b as text, "b7/", "as text");
+}

@@ -67,8 +67,9 @@ fn main() {
   for f in file("examples").files() {
     path = "{f.path}";
     if !path.ends_with(".loft") or path.ends_with("/.loft") { continue; }
-    base = path[path.find("/") + 1..path.len() - 5];
-    if base.find("/") >= 0 { base = base[base.find("/") + 1..]; }
+    base = path[(path.find("/") ?? -1) + 1..path.len() - 5];
+    slash = base.find("/");
+    if slash != null { base = base[slash + 1..]; }
     name = pretty_example_name(base);
     code = "";
     desc = "";
@@ -112,16 +113,17 @@ fn main() {
   for f in file("tests/docs").files() {
     path = "{f.path}";
     if !path.ends_with(".loft") or path.ends_with("/.loft") { continue; }
-    base = path[path.find("/") + 1..path.len() - 5];
-    if base.find("/") >= 0 { base = base[base.find("/") + 1..]; }
+    base = path[(path.find("/") ?? -1) + 1..path.len() - 5];
+    slash = base.find("/");
+    if slash != null { base = base[slash + 1..]; }
     name = base;
     code = "";
     desc = "";
     for line in f.lines() {
       np = line.find("@NAME:");
-      if np >= 0 { name = line[np + 7..]; }
+      if np != null { name = line[np + 7..]; }
       tp = line.find("@TITLE:");
-      if tp >= 0 { desc = line[tp + 8..]; }
+      if tp != null { desc = line[tp + 8..]; }
       // Fallback description: first prose line after the metadata.
       if desc.len() == 0 and line.len() > 3 and line.starts_with("// ") {
         body = line[3..];

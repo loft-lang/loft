@@ -63,7 +63,7 @@
     b += <span class="st">"{v#index}:{v}"</span>
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(b == <span class="st">"0:1 1:3 2:6 3:9"</span>, <span class="st">"result {b}"</span>);</code></pre>
-<p><code>+=</code> appends another vector to the end of an existing one. You can filter and delete elements in a single pass: Add <code>if condition</code> after <code>in vector</code> to visit only matching elements. Write <code>v#remove</code> inside the loop body to delete the current element. Here we keep only multiples of 3 by removing everything else. Note: you cannot append to a vector (v += [...]) while iterating over it — that is a compile error because the loop would then visit the new elements too, which could loop forever.</p>
+<p><code>+=</code> appends another vector to the end of an existing one. You can filter and delete elements in a single pass: Add <code>if condition</code> after <code>in vector</code> to visit only matching elements. Write <code>v#remove</code> inside the loop body to delete the current element. Here we keep only multiples of 3 by removing everything else. A loop follows the element it gave last while the vector changes under it: an element removed ahead of it (<code>x.remove(0)</code>, <code>x.clear()</code>) is skipped, none is given twice, and an element appended ahead of it is visited in its turn. So writing <code>x += [...]</code> directly in the body of a loop over <code>x</code> is a compile error ("Cannot add elements to <code>x</code> while it is being iterated"), because an append on every step would never end; an append that reaches <code>x</code> through a function it is passed to is allowed, and the loop visits what it added. Reordering the vector it walks (<code>x.sort()</code>, <code>x.reverse()</code>) is refused, unless a <code>break</code> or <code>return</code> follows it directly.</p>
 <pre><code>  x +=[<span class="nm">12</span>, <span class="nm">14</span>, <span class="nm">15</span>];
   <span class="kw">for</span> v <span class="kw">in</span> x <span class="kw">if</span> v % <span class="nm">3</span> != <span class="nm">0</span> {
     v#remove;
@@ -233,9 +233,14 @@ fn main() {
   //   Add 'if condition' after 'in vector' to visit only matching elements.
   //   Write 'v#remove' inside the loop body to delete the current element.
   // Here we keep only multiples of 3 by removing everything else.
-  // Note: you cannot append to a vector (v += [...]) while iterating over it —
-  // that is a compile error because the loop would then visit the new elements too,
-  // which could loop forever.
+  // A loop follows the element it gave last while the vector changes under it: an
+  // element removed ahead of it ('x.remove(0)', 'x.clear()') is skipped, none is given
+  // twice, and an element appended ahead of it is visited in its turn. So writing
+  // 'x += [...]' directly in the body of a loop over 'x' is a compile error ("Cannot add
+  // elements to 'x' while it is being iterated"), because an append on every step would
+  // never end; an append that reaches 'x' through a function it is passed to is allowed,
+  // and the loop visits what it added. Reordering the vector it walks ('x.sort()',
+  // 'x.reverse()') is refused, unless a 'break' or 'return' follows it directly.
   x +=[12, 14, 15];
   for v in x if v % 3 != 0 {
     v#remove;

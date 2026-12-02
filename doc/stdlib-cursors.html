@@ -28,7 +28,10 @@
   <span class="kw">type</span> <span class="en">Item</span>;
   <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">next</span>(self: <span class="en">Self</span>) -&gt; <span class="en">Self</span>.<span class="en">Item</span>?;
 }</code></pre>
-<p>A type a <code>for</code> steps and <code>next(x)</code> takes one item from: it declares <code>operator next</code>, which answers its item or <code>null</code> at the end.  A generic over a cursor bounds on it: fn first_two&lt;C: Steps&gt;(c: C) -&gt; vector&lt;C.Item&gt; { … } (<code>@FR-I-Cursor</code>, <code>formal/iteration.md</code>.)</p>
+<p>A type a <code>for</code> steps and <code>next(x)</code> takes one item from: it declares <code>operator next</code>, which answers its item or <code>null</code> at the end.  A generic over a cursor bounds on it:</p>
+<p><code></code><code>loft fn firsts&lt;C: Steps&gt;(c: C) -&gt; iterator&lt;C.Item&gt; { for x in c { yield x; } } </code><code></code></p>
+<p>**Any source a <code>for</code> walks becomes a cursor with <code>as iterator&lt;T&gt;</code>** — a vector, a slice, a range, a plain enum, a text (<code>iterator&lt;character&gt;</code>), a <code>sorted</code>, <code>index</code>, <code>hash</code>, <code>spatial</code> or <code>trie</code> — and gives the same items in the same order.  A cursor is one place every holder shares: <code>next(it)</code> takes one item, <code>peek(it)</code> answers the next item and leaves it there, and a <code>for x in it</code> goes on from where <code>next</code> left it.  What else a cursor answers is written in its type: <code>iterator&lt;T[#index]&gt;</code> (<code>it#index</code>, the position of the item last taken), <code>[#count]</code> (<code>it#count</code>, items taken so far), <code>[#remove]</code> (<code>it#remove</code> removes the item last taken from the collection), <code>[#last]</code> (<code>it#last</code> in a loop over it), and a parameter <code>c: iterator&lt;T[#break]&gt;</code> may end its caller's loop over <code>c</code> with <code>c#break</code>.</p>
+<p><code></code><code>loft v = [10, 20, 30]; it = v as iterator&lt;integer[#index]&gt;; first = next(it);        // 10, it#index is 0 ahead = peek(it);        // 20, still in the cursor for x in it { … }        // 20, then 30 </code><code></code></p>
 </div>
 
   </article>

@@ -10,7 +10,7 @@
 <header class="print-header">
 <h1>Loft Language Reference</h1>
 <p class="tagline">Complete language and standard library documentation</p>
-<p class="version">v2026.11.0</p>
+<p class="version">v2026.12.0</p>
 <p><a href="index.html">&#8592; Back to online documentation</a> &nbsp;|&nbsp; <a href="00-vs-rust.html">vs Rust comparison</a></p>
 </header>
 <nav class="print-toc">
@@ -450,7 +450,7 @@
   a += b + c;
 }</code></pre>
 <h2 id="early-return">Early Return</h2>
-<p>Use <code>return value;</code> to exit a function before reaching the end. This is handy for guard clauses: handle the special cases first, then write the normal path without extra nesting. Every path through a non-empty <code>-&gt; T</code> function must produce a <code>T</code>. An empty braced stub (<code>fn blank() -&gt; integer { }</code>) returns <code>T</code><code>s default value for quick prototyping and emits 'warning[empty-body-return]</code> so an unfinished stub is never silent.</p>
+<p>Use <code>return value;</code> to exit a function before reaching the end. This is handy for guard clauses: handle the special cases first, then write the normal path without extra nesting. Every path through a non-empty <code>-&gt; T</code> function must produce a <code>T</code>. An empty braced stub (<code>fn blank() -&gt; integer { }</code>) returns the default value of <code>T</code> (0, "", 0.0) for quick prototyping and emits <code>warning[empty-body-return]</code> so an unfinished stub is never silent. A body with statements but a path that produces nothing (<code>if n &gt; 0 { return n; }</code> and then the end) is refused: "expected integer, got void".</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">classify</span>(n: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> {
   <span class="kw">if</span> n &lt; <span class="nm">0</span> {
     <span class="kw">return</span> <span class="st">"negative"</span>;
@@ -589,7 +589,7 @@
     b += <span class="st">"{v#index}:{v}"</span>
   }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(b == <span class="st">"0:1 1:3 2:6 3:9"</span>, <span class="st">"result {b}"</span>);</code></pre>
-<p><code>+=</code> appends another vector to the end of an existing one. You can filter and delete elements in a single pass: Add <code>if condition</code> after <code>in vector</code> to visit only matching elements. Write <code>v#remove</code> inside the loop body to delete the current element. Here we keep only multiples of 3 by removing everything else. Note: you cannot append to a vector (v += [...]) while iterating over it — that is a compile error because the loop would then visit the new elements too, which could loop forever.</p>
+<p><code>+=</code> appends another vector to the end of an existing one. You can filter and delete elements in a single pass: Add <code>if condition</code> after <code>in vector</code> to visit only matching elements. Write <code>v#remove</code> inside the loop body to delete the current element. Here we keep only multiples of 3 by removing everything else. A loop follows the element it gave last while the vector changes under it: an element removed ahead of it (<code>x.remove(0)</code>, <code>x.clear()</code>) is skipped, none is given twice, and an element appended ahead of it is visited in its turn. So writing <code>x += [...]</code> directly in the body of a loop over <code>x</code> is a compile error ("Cannot add elements to <code>x</code> while it is being iterated"), because an append on every step would never end; an append that reaches <code>x</code> through a function it is passed to is allowed, and the loop visits what it added. Reordering the vector it walks (<code>x.sort()</code>, <code>x.reverse()</code>) is refused, unless a <code>break</code> or <code>return</code> follows it directly.</p>
 <pre><code>  x +=[<span class="nm">12</span>, <span class="nm">14</span>, <span class="nm">15</span>];
   <span class="kw">for</span> v <span class="kw">in</span> x <span class="kw">if</span> v % <span class="nm">3</span> != <span class="nm">0</span> {
     v#remove;
@@ -869,7 +869,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">tree_sum</span>(root) == <span class="nm">12</span>, <span class="st">"without the right branch: {tree_sum(root)}"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{root}"</span> == <span class="st">"{{key:5,left:{{key:3,left:null,right:{{key:4,left:null,right:null}}}},right:null}}"</span>, <span class="st">"prints nested: {root}"</span>);</code></pre>
 <h2 id="a-record-with-some-fields-changed">A record with some fields changed</h2>
-<p><code>Product { price: 90, ..apple }</code> is a copy of <code>apple</code> with <code>price</code> written — exactly <code>sale = apple; sale.price = 90;</code> in one expression. The base keeps its value, the named fields are written as assignments (each reads the BASE, never the half-written copy), and <code>..base</code> is the last entry. The base must be a Product and present. A variant updates the same way when the base is known to be that variant: a local of the variant's type, or <code>..(s as Circle)</code> inside <code>if s is Circle</code>.</p>
+<p><code>Product { price: 90, ..apple }</code> is a copy of <code>apple</code> with <code>price</code> written — exactly <code>sale = apple; sale.price = 90;</code> in one expression. The base keeps its value, the named fields are written as assignments (each reads the BASE, never the half-written copy), and <code>..base</code> is the last entry. The base must be a Product and present. A variant updates the same way when the base is known to be that variant: a local of the variant's type, or <code>..(s as Circle)</code> inside <code>if s is Circle</code>. The field shorthand works here too: with a local <code>price</code>, <code>Product { price, ..apple }</code> is the same copy.</p>
 <pre><code>  price = <span class="nm">90</span>;
   sale = <span class="en">Product</span> { price, ..apple };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sale.price == <span class="nm">90</span> &amp;&amp; sale.name == <span class="st">"Apple"</span> &amp;&amp; sale.stock == <span class="nm">49</span>, <span class="st">"the copy with price written: {sale.price} {sale.name} {sale.stock}"</span>);
@@ -2243,7 +2243,7 @@ elapsed_ms  = elapsed_us / 1000
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(ordered == <span class="st">"apple zebra "</span>, <span class="st">"the hash walks ascending key order: {ordered}"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(cat.by_key) == <span class="nm">2</span>, <span class="st">"…over the records the vector was given: {len(cat.by_key)}"</span>);</code></pre>
 <h2 id="mutation-guard-blocks-appending-during-iteration">Mutation guard blocks appending during iteration</h2>
-<p>The compiler prevents <code>v += [x]</code> inside <code>for e in v</code>. This protects against infinite loops. The guard also catches field access: <code>for e in db.items { db.items += [x]; }</code> is blocked too. Removing is the one mutation a loop may make: <code>e#remove</code> drops the current element, in a plain loop or in a filtered one.</p>
+<p>The compiler prevents <code>v += [x]</code> inside <code>for e in v</code>. This protects against infinite loops. The guard also catches field access: <code>for e in db.items { db.items += [x]; }</code> is blocked too. Other changes are allowed, and the loop follows the element it gave last through them: <code>e#remove</code> drops the current element, in a plain loop or in a filtered one; <code>v.remove(i)</code> and <code>v.clear()</code> skip nothing and give nothing twice; an append made through a function the vector is passed to is visited in its turn. Reordering it (<code>v.sort()</code>, <code>v.reverse()</code>) is refused unless a <code>break</code> or <code>return</code> follows directly.</p>
 <pre><code>  shrinking = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>];
   <span class="kw">for</span> e <span class="kw">in</span> shrinking <span class="kw">if</span> e &gt; <span class="nm">1</span> { e#remove; }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(shrinking) == <span class="nm">1</span>, <span class="st">"`e#remove` drops the elements the filter selected"</span>);</code></pre>
@@ -2569,14 +2569,15 @@ Walkable   — the method `children() -&gt; vector&lt;Self&gt;`.  The standard l
 }</code></pre>
 <h2 id="your-own-types-under-a-bound">Your own types under a bound</h2>
 <p>The built-in bounds are not only for built-in types, and this is what they are for: a struct satisfies one by DEFINING the operation, with no declaration that it does.  An operator is an <code>operator</code> method — written with the keyword <code>operator</code> where a function has <code>fn</code> — named for what it does:</p>
-<pre><code>Ordered      operator compare(self: T, other: T) -&gt; Ordering   (`&lt;` `&lt;=` `&gt;` `&gt;=`)
+<pre><code>Ordered      operator compare(self: T, other: T) -&gt; Ordering   (`&lt;=&gt;` `&lt;` `&lt;=` `&gt;` `&gt;=`)
 Addable      operator plus(self: T, other: T) -&gt; T            (`+`)
 Subtractable operator minus(self: T, other: T) -&gt; T           (binary `-`)
 Numeric      operator times(self: T, other: T) -&gt; T           (`*`)
              operator negate(self: T) -&gt; T                    (unary `-`)
 Scalable     fn scale(self: T, factor: integer) -&gt; integer
-Printable    every struct, enum and collection has it structurally (`"{x}"` and `"{x:j}"`);
-             `operator to_text(self: T) -&gt; text` overrides default `"{x}"`
+Printable    every scalar, struct, enum and vector has it structurally (`"{x}"` and
+             `"{x:j}"`) — a `hash` or a `sorted` does not; `operator to_text(self: T)
+             -&gt; text` replaces the `"{x}"` and `x as text` form, never `"{x:j}"`
 Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 </code></pre>
 <p><code>compare</code> answers <code>Less</code>, <code>Equal</code> or <code>Greater</code>, and <code>a &lt;=&gt; b</code> is that answer; every built-in ordered type has one, so <code>self.cents &lt;=&gt; other.cents</code> is the whole body for one field. <code>Equatable</code> is met by every type: <code>==</code> always compares what two values hold — a struct field by field — and no type can redefine it; a comparison of your own is a named method.</p>
@@ -2617,6 +2618,8 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 }</code></pre>
 <h2 id="declaring-your-own-interface-and-default-methods">Declaring your own interface and default methods</h2>
 <p>An <code>interface</code> lists the methods a bound requires, using <code>Self</code> for the implementing type.  A <code>fn</code> member may also supply a default <code>{ … }</code> body written in terms of <code>self</code>'s other interface methods: a type that omits it inherits the default, and a type that defines its own replaces it.</p>
+<p>An interface may extend another: <code>interface Detailed: Summarizable</code> asks for everything <code>Summarizable</code> does, plus its own members.  It may also declare a companion TYPE that each implementing type chooses: <code>type Tag: Printable</code> is whatever that type's <code>tag</code> returns (an <code>integer</code> for <code>Note</code> below), and a generic names it <code>T.Tag</code> — so <code>check_tag(note, 8)</code> accepts an integer where a text is refused.  A type that lacks a member is refused at the call, naming it: "<code>Note</code> does not satisfy interface <code>Detailed</code>: missing tag".</p>
+<p>Even an unbounded <code>T</code> can be inspected: <code>type_of(x).name</code> and <code>for f in x#fields</code> read its type and walk its fields by name, while <code>x.field</code> stays refused (see Disallowed operations below).</p>
 <pre><code>interface <span class="en">Summarizable</span> {
   <span class="kw">fn</span> <span class="fn-call">title</span>(self: <span class="en">Self</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span>
   <span class="kw">fn</span> <span class="fn-call">summary</span>(self: <span class="en">Self</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"[{self.title()}]"</span> }
@@ -4305,7 +4308,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <pre><code><span class="kw">pub</span> interface <span class="en"><a href="stdlib-interfaces.html">Printable</a></span> {
   <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">to_text</span>(self: <span class="en">Self</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span>
 }</code></pre>
-<p>Types that format in <code>&quot;{x}&quot;</code> and <code>.to_text()</code>. Every scalar, <code>text</code>, struct (without a plain <code>fn to_text</code>), enum, variant, and <code>vector</code> satisfies <code>Printable</code> structurally (<code>@FR-G-Sat-Print</code>), using built-in structural or <code>:j</code> JSON formatting unless overridden by a custom <code>operator to_text(self: T) -&gt; text</code> (or <code>operator to_text(self: T, spec: text) -&gt; text</code>).</p>
+<p>Types that format in <code>&quot;{x}&quot;</code> and convert with <code>x as text</code>. Every scalar, <code>text</code>, struct, enum, variant and <code>vector</code> satisfies <code>Printable</code> with the built-in rendering; a type's own <code>operator to_text(self: T) -&gt; text</code> (or <code>operator to_text(self: T, spec: text) -&gt; text</code>) replaces it for <code>&quot;{x}&quot;</code> and <code>x as text</code>. <code>&quot;{x:j}&quot;</code> always writes the built-in JSON form.  A struct with a plain <code>fn to_text</code> does not satisfy it until that is written with <code>operator</code>; a <code>hash</code> or a <code>sorted</code> has no text rendering and does not satisfy it.</p>
 </div>
 <h2 id="stdlib-math">Math</h2>
 <p class="section-desc">Functions for numeric computation. All trigonometric functions work in radians. Both single and float variants exist for every floating-point function — choose single for speed, float for precision.</p>
@@ -5469,7 +5472,10 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
   <span class="kw">type</span> <span class="en">Item</span>;
   <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">next</span>(self: <span class="en">Self</span>) -&gt; <span class="en">Self</span>.<span class="en">Item</span>?;
 }</code></pre>
-<p>A type a <code>for</code> steps and <code>next(x)</code> takes one item from: it declares <code>operator next</code>, which answers its item or <code>null</code> at the end.  A generic over a cursor bounds on it: fn first_two&lt;C: Steps&gt;(c: C) -&gt; vector&lt;C.Item&gt; { … } (<code>@FR-I-Cursor</code>, <code>formal/iteration.md</code>.)</p>
+<p>A type a <code>for</code> steps and <code>next(x)</code> takes one item from: it declares <code>operator next</code>, which answers its item or <code>null</code> at the end.  A generic over a cursor bounds on it:</p>
+<p><code></code><code>loft fn firsts&lt;C: Steps&gt;(c: C) -&gt; iterator&lt;C.Item&gt; { for x in c { yield x; } } </code><code></code></p>
+<p>**Any source a <code>for</code> walks becomes a cursor with <code>as iterator&lt;T&gt;</code>** — a vector, a slice, a range, a plain enum, a text (<code>iterator&lt;character&gt;</code>), a <code>sorted</code>, <code>index</code>, <code>hash</code>, <code>spatial</code> or <code>trie</code> — and gives the same items in the same order.  A cursor is one place every holder shares: <code>next(it)</code> takes one item, <code>peek(it)</code> answers the next item and leaves it there, and a <code>for x in it</code> goes on from where <code>next</code> left it.  What else a cursor answers is written in its type: <code>iterator&lt;T[#index]&gt;</code> (<code>it#index</code>, the position of the item last taken), <code>[#count]</code> (<code>it#count</code>, items taken so far), <code>[#remove]</code> (<code>it#remove</code> removes the item last taken from the collection), <code>[#last]</code> (<code>it#last</code> in a loop over it), and a parameter <code>c: iterator&lt;T[#break]&gt;</code> may end its caller's loop over <code>c</code> with <code>c#break</code>.</p>
+<p><code></code><code>loft v = [10, 20, 30]; it = v as iterator&lt;integer[#index]&gt;; first = next(it);        // 10, it#index is 0 ahead = peek(it);        // 20, still in the cursor for x in it { … }        // 20, then 30 </code><code></code></p>
 </div>
 <h2 id="stdlib-json">JSON</h2>
 <div class="item">
@@ -5715,7 +5721,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p>The declared shape of <code>value</code>'s type.</p>
 <p>**The argument is read for its TYPE and is not evaluated** — the same contract C's <code>sizeof</code> has, and for the same reason: nothing about the answer depends on the value. Pass a variable, a field or a parameter; an expression with a side effect will not have it.</p>
 <p><code></code><code>loft t = type_of(row); println(&quot;{t.name}:&quot;); for f in t.fields { println(&quot;  {f.name}: {f.type_name} @{f.position}&quot;) } </code><code></code></p>
-<p>**Specialised per concrete type inside a generic (<code>@FR-G-Mono</code>).** Inside <code>fn f&lt;T&gt;(v: T)</code>, <code>type_of(v)</code> resolves in each monomorph to the concrete type <code>T</code> binds to, answering the same <code>TypeInfo</code> a hand-written call on that concrete type answers.</p>
+<p>**Inside a generic it answers the concrete type.** Inside <code>fn f&lt;T&gt;(v: T)</code>, <code>type_of(v)</code> answers the type <code>T</code> is at each call — <code>f(5)</code> reads <code>integer</code>, <code>f(row)</code> reads <code>Row</code> — the same <code>TypeInfo</code> a call outside the generic answers.</p>
 <p>Describes a TYPE. To read what a VALUE holds at one of these positions, use <code>field_value</code>. Reflection offers no way to WRITE a value by field.</p>
 </div>
 <div class="item">
@@ -5759,7 +5765,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p><code></code><code>loft t = type_of(row); for f in t.fields { v = field_value(row, f.position); if v.is_null { println(&quot;{f.name}=null&quot;) } else { println(&quot;{f.name}={v.t}&quot;) } } </code><code></code></p>
 <p>**The position is CHECKED against the type's own descriptor, never trusted.** A number that does not begin a field — a hand-made offset, a stale one, a position from a different type — answers <code>OtherKind</code>. A field whose type has no scalar reading (a nested record, a vector, a keyed collection, a stored reference) answers its own kind with no payload. So there is no offset a caller can pass that reads bytes belonging to something else, which is what makes this ordinary loft rather than a pointer.</p>
 <p><code>kind</code> is the DESCRIPTOR's answer, not the caller's: passing the position of an <code>integer</code> field does not make the reading an integer, it makes it whatever that field is. That is why the kind is reported rather than requested.</p>
-<p>**Specialised per concrete type inside a generic (<code>@FR-G-Mono</code>).** Inside <code>fn f&lt;T&gt;(v: T, …)</code>, both <code>field_value(v, pos)</code> and <code>field_value(v, path)</code> resolve <code>v</code>'s concrete layout in each monomorph; instantiating <code>f</code> at a non-record type is a compile error naming that concrete type.</p>
+<p>**Inside a generic it reads the concrete type.** Inside <code>fn f&lt;T&gt;(v: T, …)</code>, both <code>field_value(v, pos)</code> and <code>field_value(v, path)</code> read the layout of the type <code>T</code> is at each call; a call that makes <code>T</code> a type with no fields (<code>f(5)</code>) is a compile error naming it (&quot;field_value needs a record — integer has no fields to read&quot;).</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-type-reflection.html">reflect_field_path</a></span>(value: const <span class="en"><a href="stdlib-type-reflection.html">TypeInfo</a></span>, path: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, kt: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="en"><a href="stdlib-type-reflection.html">ValueInfo</a></span></code></pre>

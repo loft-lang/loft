@@ -639,10 +639,10 @@ pub struct Function {
     /// MINTS has to come out identical on both passes or every slot number after it
     /// shifts.  Cleared by `append`, beside `unique`, for that reason.
     loop_binds: HashMap<String, u16>,
-    /// The number pass 1 gave each match SITE's subject temp (`_match_subj_N`), keyed by the
-    /// lexer position where it was minted ([`Function::match_subject`]).  Carried by `append`:
-    /// pass 2 reads it to hand each site pass 1's name back.
-    subject_sites: HashMap<(u32, u32), u16>,
+    /// The number pass 1 gave each SITE's temp (`_match_subj_N`, `_hole_subject_N`), keyed by
+    /// the temp's family and the lexer position where it was minted ([`Function::site_temp`]).
+    /// Carried by `append`: pass 2 reads it to hand each site pass 1's name back.
+    subject_sites: HashMap<(&'static str, u32, u32), u16>,
     /// loft#1160 — the field access each variant-payload BINDING in this function was
     /// projected from (`_mv_<field> = OpGetField(subject, off, tp)`), with the type that
     /// names the variant, by the binding's variable number.
@@ -3437,20 +3437,44 @@ impl Function {
         type_def: &Type,
         lexer: &mut Lexer,
     ) -> u16 {
+        self.site_temp(
+            ("match_subj", "match_subj_late"),
+            site,
+            first_pass,
+            type_def,
+            lexer,
+        )
+    }
+
+    /// A temp of `family` named for its SITE, as [`Self::match_subject`] names a match's: the
+    /// number is pass 1's for the site, and a site pass 1 did not mint at gets a name of the
+    /// `late` family, which only pass 2 counts.  For any temp whose minting depends on a type
+    /// pass 1 may not know — a format hole's subject is minted only once the hole's type is
+    /// known to have an `operator to_text`, and a struct literal or a call to a function
+    /// declared lower is not, on pass 1.
+    pub fn site_temp(
+        &mut self,
+        (family, late): (&'static str, &'static str),
+        site: (u32, u32),
+        first_pass: bool,
+        type_def: &Type,
+        lexer: &mut Lexer,
+    ) -> u16 {
+        let key = (family, site.0, site.1);
         if first_pass {
-            let v = self.unique("match_subj", type_def, lexer);
-            if let Some(&nr) = self.unique.get("match_subj") {
-                self.subject_sites.entry(site).or_insert(nr);
+            let v = self.unique(family, type_def, lexer);
+            if let Some(&nr) = self.unique.get(family) {
+                self.subject_sites.entry(key).or_insert(nr);
             }
             return v;
         }
-        match self.subject_sites.get(&site) {
+        match self.subject_sites.get(&key) {
             Some(&nr) => {
-                let full = format!("_match_subj_{nr}");
+                let full = format!("_{family}_{nr}");
                 self.adopt_remint_deps(&full, type_def);
                 self.add_variable(&full, type_def, lexer)
             }
-            None => self.unique("match_subj_late", type_def, lexer),
+            None => self.unique(late, type_def, lexer),
         }
     }
 

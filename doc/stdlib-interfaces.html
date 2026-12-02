@@ -68,7 +68,7 @@
 <pre><code><span class="kw">pub</span> interface <span class="en"><a href="stdlib-interfaces.html">Printable</a></span> {
   <span class="kw"><a href="stdlib-min-max-clamp.html">operator</a></span> <span class="fn-call">to_text</span>(self: <span class="en">Self</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span>
 }</code></pre>
-<p>Types that format in <code>&quot;{x}&quot;</code> and <code>.to_text()</code>. Every scalar, <code>text</code>, struct (without a plain <code>fn to_text</code>), enum, variant, and <code>vector</code> satisfies <code>Printable</code> structurally (<code>@FR-G-Sat-Print</code>), using built-in structural or <code>:j</code> JSON formatting unless overridden by a custom <code>operator to_text(self: T) -&gt; text</code> (or <code>operator to_text(self: T, spec: text) -&gt; text</code>).</p>
+<p>Types that format in <code>&quot;{x}&quot;</code> and convert with <code>x as text</code>. Every scalar, <code>text</code>, struct, enum, variant and <code>vector</code> satisfies <code>Printable</code> with the built-in rendering; a type's own <code>operator to_text(self: T) -&gt; text</code> (or <code>operator to_text(self: T, spec: text) -&gt; text</code>) replaces it for <code>&quot;{x}&quot;</code> and <code>x as text</code>. <code>&quot;{x:j}&quot;</code> always writes the built-in JSON form.  A struct with a plain <code>fn to_text</code> does not satisfy it until that is written with <code>operator</code>; a <code>hash</code> or a <code>sorted</code> has no text rendering and does not satisfy it.</p>
 </div>
 
   </article>
