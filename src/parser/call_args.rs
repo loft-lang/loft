@@ -72,7 +72,8 @@ impl Parser {
                 .or_else(|| original.split_once("__sel_"))
                 .map_or_else(|| original.clone(), |(set, _)| set.to_string())
         } else {
-            original
+            // An operator's key shows as its form (`@FR-Op-Name`): `compare`, never `#compare`.
+            crate::data::Data::form_of_key(&original).to_string()
         };
         let callarg_nstore =
             crate::keys::callarg_nstore_enabled() && !Self::is_null_transparent(&callee_name);
@@ -436,7 +437,7 @@ impl Parser {
                     let context = format!(
                         "argument {} of call to {}",
                         nr + 1,
-                        self.data.def(d_nr).original_name()
+                        crate::data::Data::form_of_key(&self.data.def(d_nr).original_name())
                     );
                     // `arg_pos[nr]` is the argument's start, captured in
                     // `parse_call`; the lexer cursor has drifted to `)` / `,`.
@@ -558,6 +559,11 @@ impl Parser {
     }
 
     // Gather depended on variables from arguments of the given called routine.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per collection shape over the same peeled type; a split would \
+                  carry `reopt` and the peel state into each part"
+    )]
     pub(super) fn call_dependencies(&mut self, d_nr: u32, types: &[Type]) -> Type {
         // loft#938 — peel `Optional` before asking the shape question, and put it back on
         // the answer.  Every arm below matches a BARE shape, so a `-> vector<T>?` return
@@ -678,6 +684,21 @@ impl Parser {
                     types,
                     &filter_hidden(d.as_attr_indices()),
                 )),
+            ))
+        } else if !tp.is_optional()
+            && let Type::Function(args, ret, d, consts) = tp.base()
+            && !d.is_empty()
+            && d.entries()
+                .all(|e| matches!(e, crate::data::DepEntry::CalleeFrame(_)))
+        {
+            // `@FR-O-Borrow-Final` — a returned fn-ref's callee-frame note says only that the
+            // result owns a closure record the callee minted (`owns_closure`); its number is a
+            // callee frame variable.  The caller reads it in one form, the same on both passes.
+            reopt(Type::Function(
+                args.clone(),
+                ret.clone(),
+                Deps::callee_frame_seen(),
+                *consts,
             ))
         } else {
             reopt(tp)
@@ -1042,6 +1063,114 @@ impl Parser {
         Some(vr)
     }
 
+    /// `@FR-I-Break` — the flag a call hands a callee that can break the cursor it receives
+    /// as its `param` (`arg`, as written): a fresh one when a loop here walks that cursor, or
+    /// this function's own when it breaks its parameter by handing it on.  Each is recorded
+    /// in `break_checks` for the call's wrapper (`wrap_break_checks`).  Anywhere else the break
+    /// would have no loop to end: refused.
+    pub(crate) fn break_flag_arg(
+        &mut self,
+        arg: Option<&Value>,
+        fname: &str,
+        param: &str,
+    ) -> Value {
+        let cursor = arg.and_then(|a| match *a.unspan() {
+            Value::Var(v) => Some(v),
+            _ => None,
+        });
+        let level = cursor.and_then(|v| self.vars.loop_of_cursor(v));
+        // Handed on: `c` is this function's own parameter and it breaks it too
+        // (`close_cursor_breaks`, or its type says `#break`) — pass its own flag.
+        let own = cursor.filter(|_| level.is_none()).map(|v| {
+            let n = format!("__brk_{}", self.vars.name(v));
+            self.vars.var(&n)
+        });
+        if let Some(flag) = own.filter(|f| *f != u16::MAX) {
+            self.break_checks.push((flag, u16::MAX));
+            return Value::Var(flag);
+        }
+        let handed_by_pub = cursor.is_some_and(|v| self.vars.is_argument(v))
+            && self.data.def(self.context).pub_visible;
+        if level.is_none() && !self.first_pass && handed_by_pub {
+            let here = self.data.def(self.context).display_name().to_string();
+            let cure = cursor.map_or_else(String::new, |v| self.break_declaration(v));
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "`{fname}` can end the loop that walks `{param}` (`{param}#break`), and handing it \
+                 a parameter makes the `pub` function `{here}` end its caller's loop{cure}"
+            );
+        } else if level.is_none() && !self.first_pass {
+            let written = cursor.map_or_else(|| "c".to_string(), |v| self.vars.name(v).to_string());
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "`{fname}` can end the loop that walks its `{param}` (`{param}#break`), and no loop \
+                 around this call walks `{written}` — call it inside `for x in {written} {{ … }}`, \
+                 handing that loop's cursor"
+            );
+        }
+        let flag = self.create_unique("__brk", &Type::Boolean);
+        self.vars.defined(flag);
+        if let Some(lv) = level {
+            self.break_checks.push((flag, lv));
+        }
+        self.cl("OpCreateStack", &[Value::Var(flag)])
+    }
+
+    /// `@FR-I-Break` — a function that can end its caller's loop (it carries a hidden
+    /// `__brk_<c>`) is not a value: a call through a function value hands no flag and
+    /// checks none, and a function value's type cannot say it breaks.
+    pub(crate) fn refuse_breaking_fn_value(&mut self, d_nr: u32) {
+        if self.first_pass || d_nr == u32::MAX {
+            return;
+        }
+        let def = self.data.def(d_nr);
+        // A `#break` its parameter's type declares is in the function's type: a call through
+        // the value hands the flag.  Only an inferred one is invisible there.
+        let Some(param) = def
+            .attributes()
+            .iter()
+            .filter_map(|a| a.name.strip_prefix("__brk_"))
+            .find(|p| {
+                let j = self.data.attr(d_nr, p);
+                j == usize::MAX || !self.data.attr_type(d_nr, j).declares_break()
+            })
+            .map(str::to_string)
+        else {
+            return;
+        };
+        let fname = def.display_name().to_string();
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "`{fname}` can end the loop that walks its `{param}` (`{param}#break`), and a \
+             function value's type says so only when the parameter does: write its type \
+             `iterator<T[#break]>`, or call `{fname}` by name inside that loop"
+        );
+    }
+
+    /// `@FR-I-Break` — on pass 1, each argument that is a cursor PARAMETER of this
+    /// function, handed on outside any loop of this function that walks it, is an edge for
+    /// `close_cursor_breaks`: if `callee` breaks that argument, this function breaks its own.
+    pub(crate) fn note_cursor_hand_on(&mut self, callee: &str, args: &[Value]) {
+        if self.context == u32::MAX {
+            return;
+        }
+        for (j, arg) in args.iter().enumerate() {
+            if let Value::Var(v) = *arg.unspan()
+                && self.vars.exists(v)
+                && self.vars.is_argument(v)
+                && self.vars.loop_of_cursor(v).is_none()
+                && self.break_cursor(self.vars.name(v)).is_some()
+            {
+                let name = self.vars.name(v).to_string();
+                self.cursor_param_edges
+                    .push((self.context, name, callee.to_string(), j));
+            }
+        }
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(super) fn add_defaults(
         &mut self,
@@ -1057,6 +1186,12 @@ impl Parser {
         // promotion re-find no longer depends on work-ref numbering.
         // The slots the caller wrote: every caller hands in its own arguments alone.
         let supplied = actual.len();
+        // `@FR-I-Break` — a cursor PARAMETER handed on: recorded on pass 1.
+        if self.first_pass {
+            let callee = self.data.def(d_nr).name().to_string();
+            let supplied_args: Vec<Value> = actual.iter().take(supplied).cloned().collect();
+            self.note_cursor_hand_on(&callee, &supplied_args);
+        }
         // Extend to full parameter count so we can fill gaps from named arguments.
         while actual.len() < self.data.attributes(d_nr) {
             actual.push(Value::Null);
@@ -1132,6 +1267,18 @@ impl Parser {
                 // parameter left to fill.  A slot with a user `= …` default has a value,
                 // so it takes the general path instead; before loft#699 these arms ran
                 // for it too and asserted the default away.
+                // `@FR-I-Break` — the callee can break the cursor handed at `param`: the
+                // caller hands a fresh flag when a loop here walks that cursor, and `call_nr`
+                // leaves that loop right after the call if the flag is set.  Anywhere else the
+                // break would have no loop to end: refused.
+                if let Some(param) = a_name.strip_prefix("__brk_") {
+                    let j = self.data.attr(d_nr, param);
+                    let arg = (j != usize::MAX).then(|| actual[j].clone());
+                    let fname = self.data.def(d_nr).display_name().to_string();
+                    actual[a_nr] = self.break_flag_arg(arg.as_ref(), &fname, param);
+                    all_types[a_nr] = Type::RefVar(Box::new(Type::Boolean));
+                    continue;
+                }
                 let no_default = default == Value::Null;
                 if let Type::Vector(content, _) = &tp
                     && no_default

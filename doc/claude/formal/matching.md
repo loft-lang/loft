@@ -289,15 +289,21 @@ backtracking safe.
 ```
   (M-Total)  total(pat):
                total(_) = total(bare name) = true
-               total(V) / total(V{f…}) = true  iff every field sub-pattern is total
+               total(V) / total(V{f…}) = true  iff every field sub-pattern is total — at an
+                     ARM's top, where V names the variant the arm covers.  At a FIELD position a
+                     variant sub-pattern is NEVER total, one-variant enum included: it tests the
+                     field, so `Node { l: Leaf, r: _ }` and `Wrap { o: Only { v } }` are not total;
+                     a STRUCT sub-pattern is total iff its own field sub-patterns are.  Coverage
+                     spread over several arms is not counted (OCAML_BAR C6, @PLN236 C8).
                total(sequence | alternation-not-covering | optional-in-required-pos | repetition |
                      length-constrained slice | literal | range) = false
                total(pat if cond) = false — a GUARD can reject, so a guarded arm NEVER secures
                      totality, whatever its pattern.
              ENFORCEMENT splits on whether coverage is DECIDABLE:
                • ENUM subject — the variant set is finite + known, so coverage IS checked.  A variant
-                 counts as covered only by a TOTAL arm (bare `Variant` / `_`), NEVER by a guarded or
-                 otherwise non-total arm.  A variant left uncovered with no `_` is a STATIC ERROR
+                 counts as covered only by ONE TOTAL arm (bare `Variant`, `Variant { … }` whose field
+                 sub-patterns are total, `_`), NEVER by a guarded or otherwise non-total arm, nor by
+                 several arms that cover it only together.  A variant left uncovered with no `_` is a STATIC ERROR
                  ("match on T is not exhaustive — missing: X; add the missing variants or a `_ =>`
                  wildcard"), and an arm naming something that is NOT a variant of the subject's enum
                  is a static error at the arm (M-Unit) rather than an arm that never fires.

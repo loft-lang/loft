@@ -38,6 +38,7 @@ pub const CONSTRUCTS: &[&str] = &[
     "op:??",
     "op:??-return",
     "op:?",
+    "op:!",
     "op:**",
     "op:==",
     "op:compare",
@@ -341,6 +342,13 @@ fn operator_construct(chars: &[char], start: usize, end: usize) -> Option<&'stat
         "<" | "<=" | ">" | ">=" => "op:compare",
         "+" | "-" | "*" | "/" | "%" => "op:arith",
         "+=" | "-=" | "*=" | "/=" | "%=" => "op:compound",
+        // `@FR-N-Present` — `x!` is written against its operand: a `!` glued to the end of
+        // one; after a space or an operator it negates what follows.
+        "!" if start > 0
+            && matches!(chars[start - 1], c if c.is_alphanumeric() || matches!(c, '_' | ')' | ']')) =>
+        {
+            "op:!"
+        }
         "&&" | "||" | "!" => "op:logic",
         "&" if head_trimmed.ends_with("->") || head_trimmed.ends_with("-> const") => "return:&",
         "&" if before == Some(':') => "param:&",

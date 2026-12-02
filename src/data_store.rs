@@ -332,7 +332,7 @@ pub(crate) const NAMENR_NAME: u32 = 8; // text
 /// `Definition` record (element of `Data.definitions` = `vector<Definition>`).
 /// Inlines `Position` (`DEF_POSITION` base) and `Function` (`DEF_VARIABLES`
 /// base).  `def_type` / `purity` store integer codes (see `ir_store`).
-pub(crate) const DEFINITION_STRIDE: u32 = 216; // @PLN204 — +8 for width32; loft#2227 — +8 for native_answer_tp; // @PLN24 arc A — +8 for the two #c text refs; @PLN165 D2/D3 — +16 for type_params, instance_of, instance_args; arc E — +1 for builtin; @PLN182 — +1 for operator; @PLN187 — +4 for returned_fact; @FR-R-CompleteWrite — no_prefill in the 4 bytes left; @PLN91 — ref_evacuations in the 4 the bools left, which move up by 4
+pub(crate) const DEFINITION_STRIDE: u32 = 224; // @PLN237 — +4 for store_facts, the bools up by 4, then aligned to 8; @PLN204 — +8 for width32; loft#2227 — +8 for native_answer_tp; // @PLN24 arc A — +8 for the two #c text refs; @PLN165 D2/D3 — +16 for type_params, instance_of, instance_args; arc E — +1 for builtin; @PLN182 — +1 for operator; @PLN187 — +4 for returned_fact; @FR-R-CompleteWrite — no_prefill in the 4 bytes left; @PLN91 — ref_evacuations in the 4 the bools left, which move up by 4
 pub(crate) const DEF_SOURCE: u32 = 0;
 pub(crate) const DEF_DEF_TYPE: u32 = 8;
 pub(crate) const DEF_PARENT: u32 = 16;
@@ -356,14 +356,14 @@ pub(crate) const DEF_FIELD_GROUPS: u32 = 160; // vector<LinkedFieldGroup>
 pub(crate) const DEF_SYNTHETIC: u32 = 164; // Option<&str>; "" = None
 pub(crate) const DEF_CAP: u32 = 168; // @PLN86 the group#right call-gate link; "" = unlinked
 pub(crate) const DEF_SUPERSEDED: u32 = 172; // @PLN102 arc C #superseded "Y"; "" = not superseded
-pub(crate) const DEF_RETURNED_NOT_NULL: u32 = 204;
-pub(crate) const DEF_PUB_VISIBLE: u32 = 205;
-pub(crate) const DEF_NULL_SAFE: u32 = 206; // @PLN46 W2 #null_safe; false = unannotated
-pub(crate) const DEF_BUILTIN: u32 = 207; // @PLN165 arc E #builtin; false = an ordinary body
-pub(crate) const DEF_OPERATOR_FORM: u32 = 208; // @PLN182 written `operator`; false = a plain `fn`
-pub(crate) const DEF_RETURNED_CONST: u32 = 209; // @FR-Const-Foreign `-> const T`; false = writable
-pub(crate) const DEF_OP_HOT: u32 = 210; // `#hot` — an operator's first-class priority (`Data::op_code`)
-pub(crate) const DEF_OP_COLD: u32 = 211; // `#cold` — its last-class priority; neither = normal
+pub(crate) const DEF_RETURNED_NOT_NULL: u32 = 208;
+pub(crate) const DEF_PUB_VISIBLE: u32 = 209;
+pub(crate) const DEF_NULL_SAFE: u32 = 210; // @PLN46 W2 #null_safe; false = unannotated
+pub(crate) const DEF_BUILTIN: u32 = 211; // @PLN165 arc E #builtin; false = an ordinary body
+pub(crate) const DEF_OPERATOR_FORM: u32 = 212; // @PLN182 written `operator`; false = a plain `fn`
+pub(crate) const DEF_RETURNED_CONST: u32 = 213; // @FR-Const-Foreign `-> const T`; false = writable
+pub(crate) const DEF_OP_HOT: u32 = 214; // `#hot` — an operator's first-class priority (`Data::op_code`)
+pub(crate) const DEF_OP_COLD: u32 = 215; // `#cold` — its last-class priority; neither = normal
 pub(crate) const DEF_NATIVE_ANSWER_TP: u32 = 96; // loft#2227 a #native heap answer's copy-out type id
 pub(crate) const DEF_C_SYMBOL: u32 = 176; // @PLN24 #c "sym"; "" = not a C binding
 pub(crate) const DEF_C_SIG: u32 = 180; // @PLN24 the declared C signature; "" = none
@@ -372,15 +372,17 @@ pub(crate) const DEF_INSTANCE_OF: u32 = 88; // @PLN165 D3 the template; -1 = not
 pub(crate) const DEF_RETURNED_FACT: u32 = 192; // @PLN187 text: where the declared result names an alias
 pub(crate) const DEF_NO_PREFILL: u32 = 196; // @FR-R-CompleteWrite text: `NoPrefill::encode`
 pub(crate) const DEF_INSTANCE_ARGS: u32 = 188; // @PLN165 D3 vector<TypeT>
-pub(crate) const DEF_WIDTH32: u32 = 212; // @PLN204 the body is under the 32-bit regime
-pub(crate) const DEF_VALUE_STRUCT: u32 = 213; // @PLN91 a `value struct` (`Data::is_value_struct`)
+pub(crate) const DEF_WIDTH32: u32 = 216; // @PLN204 the body is under the 32-bit regime
+pub(crate) const DEF_VALUE_STRUCT: u32 = 217; // @PLN91 a `value struct` (`Data::is_value_struct`)
 /// @PLN91 `Definition::literal_const != u32::MAX`: the function's constant twin
 /// (`__const_<name>`, `@FR-R-Const`) is linked; the scope pass reads it.
-pub(crate) const DEF_CONST_LINKED: u32 = 214;
+pub(crate) const DEF_CONST_LINKED: u32 = 218;
 /// `@FR-B-RefType-Return` — `Definition::returned_ref`: declared `-> &T`, returning a caller place.
-pub(crate) const DEF_RETURNED_REF: u32 = 215;
+pub(crate) const DEF_RETURNED_REF: u32 = 219;
 /// @PLN91 `Function::ref_evacuations` (`@FR-H-RefHome`), flattened: holder, field, owner, type.
 pub(crate) const DEF_REF_EVACUATIONS: u32 = 200;
+/// @PLN237 `Definition::store_facts`: each store's facts, one line per store (`[state]`).
+pub(crate) const DEF_STORE_FACTS: u32 = 204;
 
 /// `Data` record (the root).
 pub(crate) const DATA_SOURCE: u32 = 0;
@@ -598,38 +600,69 @@ pub(crate) const BUNDLE_ROOT_WORDS: u32 = (8 + BUNDLE_STRIDE).div_ceil(8);
 /// sidecars: vector<RunSidecar>, oldest, bridge, source: text, main: integer, cwd: boolean }` — the run
 /// image's store root (@PLN91).  `format` comes first, at offset 0 in every format: it is what a
 /// runner reads before it trusts the rest (`RUN_IMAGE_FORMAT`).
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_FORMAT: u32 = 0;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_MAIN: u32 = 8;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_CODE: u32 = 16;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_STARTS: u32 = 20;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_OPS: u32 = 24;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_LAYOUTS: u32 = 28;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_NATIVES: u32 = 32;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_CONSTS: u32 = 36;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_FNREFS: u32 = 40;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_TYPES: u32 = 44;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_GENS: u32 = 48;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_SHARED: u32 = 52;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_WORKERS: u32 = 56;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_SIDECARS: u32 = 60;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_OLDEST: u32 = 64;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_BRIDGE: u32 = 68;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_SOURCE: u32 = 72;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_STORE_INSTS: u32 = 76;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_NAMES: u32 = 80;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_DEF_FILES: u32 = 84;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_FILES: u32 = 88;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_LINES: u32 = 92;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_CNATIVES: u32 = 96;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_CWD: u32 = 100;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNIMG_STRIDE: u32 = 104;
 /// `RunFnRef { def, drop, kind, cascade: integer, hidden: vector<integer> }` — a call through a function
 /// reference's shape.
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNFNREF_DEF: u32 = 0;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNFNREF_DROP: u32 = 8;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNFNREF_KIND: u32 = 16;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNFNREF_CASCADE: u32 = 24;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNFNREF_HIDDEN: u32 = 32;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNFNREF_STRIDE: u32 = 40;
 /// `RunGen { def, zone2: integer, text_args, ref_args, text_locals, owned_locals, tuple_refs:
 /// vector<integer> }` — a generator's frame facts (`gen_facts`).
@@ -653,26 +686,46 @@ pub(crate) const RUNSIDECAR_REFS: u32 = 73;
 pub(crate) const RUNSIDECAR_REKEY: u32 = 74;
 pub(crate) const RUNSIDECAR_STRIDE: u32 = 80;
 /// `RunWorker { def, input, ret, texts, dests: integer }` — a `par` worker's call shape.
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNWORKER_DEF: u32 = 0;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNWORKER_INPUT: u32 = 8;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNWORKER_RET: u32 = 16;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNWORKER_TEXTS: u32 = 24;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNWORKER_DESTS: u32 = 32;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNWORKER_ROW: u32 = 40;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNWORKER_STRIDE: u32 = 48;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNGEN_DEF: u32 = 0;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNGEN_ZONE2: u32 = 8;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNGEN_TEXT_ARGS: u32 = 16;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNGEN_REF_ARGS: u32 = 20;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNGEN_TEXT_LOCALS: u32 = 24;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNGEN_OWNED_LOCALS: u32 = 28;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNGEN_TUPLE_REFS: u32 = 32;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNGEN_STRIDE: u32 = 40;
 /// `RunConst { def, rec, pos: integer, bytes: vector<u8> }` — one constant's store as bytes.
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNCONST_DEF: u32 = 0;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNCONST_REC: u32 = 8;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNCONST_POS: u32 = 16;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNCONST_BYTES: u32 = 24;
+#[cfg(any(feature = "mmap", test))]
 pub(crate) const RUNCONST_STRIDE: u32 = 32;
 #[cfg(feature = "mmap")] // only `save_run_image` claims a run-image root
 pub(crate) const RUNIMG_ROOT_WORDS: u32 = (8 + RUNIMG_STRIDE).div_ceil(8);
@@ -1820,6 +1873,7 @@ mod tests {
         assert_eq!(pos(ids.definition, "ref_evacuations"), DEF_REF_EVACUATIONS);
         assert_eq!(pos(ids.definition, "const_linked"), DEF_CONST_LINKED);
         assert_eq!(pos(ids.definition, "returned_ref"), DEF_RETURNED_REF);
+        assert_eq!(pos(ids.definition, "store_facts"), DEF_STORE_FACTS);
 
         // Data record (root).
         assert_eq!(pos(ids.data, "source"), DATA_SOURCE);

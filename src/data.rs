@@ -1495,6 +1495,16 @@ impl Deps {
     /// pointer/share markers stay unambiguous.
     const CALLEE_FRAME_BIT: u16 = 0x8000;
 
+    /// The frame-var note a CALLER sees (`@FR-O-Borrow-Final`): to a caller the note only says
+    /// "the returned fn-ref owns a closure record minted in the callee"; the callee's frame
+    /// number names nothing in the caller's frame.  Pass 1, which builds no closure record,
+    /// writes this placeholder where pass 2 writes the work var, so both passes hand a caller
+    /// lowered above the same type.  `0x7FFE` is no real frame variable.
+    #[must_use]
+    pub fn callee_frame_seen() -> Deps {
+        Self::callee_frame1(0x7FFE)
+    }
+
     /// One callee-internal frame-var note for a def-space list — the
     /// closure-factory shape: a returned fn-ref carries its closure work
     /// var so the defining function's scope analysis keeps the record
@@ -1665,6 +1675,64 @@ impl Deps {
     }
 }
 
+/// `@FR-I-Keep` — the attributes a cursor's type lists after its element type,
+/// `iterator<T[#count, #last, #break]>`.  `#count` and `#last` are KEPT by the cursor: a holder
+/// reads them only through a type that keeps them, and a cursor keeping more passes where less
+/// is asked, never the reverse.  `#break` is a parameter's declaration that the function may
+/// end the loop walking it; nothing is kept for it, so it takes no part in that order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct CursorKeeps(pub u8);
+
+impl CursorKeeps {
+    pub const NONE: CursorKeeps = CursorKeeps(0);
+    pub const COUNT: u8 = 1;
+    pub const LAST: u8 = 2;
+    pub const BREAK: u8 = 4;
+    pub const REMOVE: u8 = 8;
+    pub const INDEX: u8 = 16;
+    /// The attribute names in their written order, with their bit.
+    pub const NAMES: [(&'static str, u8); 5] = [
+        ("count", Self::COUNT),
+        ("index", Self::INDEX),
+        ("last", Self::LAST),
+        ("break", Self::BREAK),
+        ("remove", Self::REMOVE),
+    ];
+
+    #[must_use]
+    pub fn has(self, bit: u8) -> bool {
+        self.0 & bit != 0
+    }
+
+    #[must_use]
+    pub fn with(self, bit: u8) -> CursorKeeps {
+        CursorKeeps(self.0 | bit)
+    }
+
+    /// The kept attributes `self` lacks that `asked` needs: `#count` (state kept from creation),
+    /// `#index` (position kept from a positioned `as` source), and `#remove` (capability granted
+    /// only by `as` over a mutable collection).  `#break` is the parameter's, and `#last` looks
+    /// ahead when read (`@FR-I-Peek`).
+    #[must_use]
+    pub fn missing_for(self, asked: CursorKeeps) -> CursorKeeps {
+        CursorKeeps(asked.0 & !self.0 & (Self::COUNT | Self::REMOVE | Self::INDEX))
+    }
+
+    /// `[#count, #last]`, or the empty text when nothing is kept.
+    #[must_use]
+    pub fn render(self) -> String {
+        if self.0 == 0 {
+            return String::new();
+        }
+        let names: Vec<String> = Self::NAMES
+            .iter()
+            .filter(|(_, b)| self.has(*b))
+            .map(|(n, _)| format!("#{n}"))
+            .collect();
+        format!("[{}]", names.join(", "))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 #[allow(dead_code)]
 /// Static type of a parsed expression or variable.
@@ -1717,7 +1785,8 @@ pub enum Type {
     Routine(u32),
     /// Iterator with a certain result, the first type is the result per step.
     /// The second is the internal iterator value or `Type::Null` for structure iterator: `(i32,i32)`
-    Iterator(Box<Type>, Box<Type>), // @F10 — iterator<T> values
+    /// The third is what the cursor keeps (`@FR-I-Keep`): `iterator<T[#count, #last, #break]>`.
+    Iterator(Box<Type>, Box<Type>, CursorKeeps), // @F10 — iterator<T> values
     /// An ordered vector on a record, second is the key [field name, ascending]
     Sorted(u32, Vec<(String, bool)>, Deps), // @F8 — sorted<T[keys]> collection
     /// An index towards other records. The key is [field name, ascending]
@@ -1840,7 +1909,7 @@ impl Type {
             Type::RefVar(inner) | Type::Rewritten(inner) | Type::Optional(inner) => {
                 inner.renumber_frame_deps(from, to);
             }
-            Type::Iterator(step, state) => {
+            Type::Iterator(step, state, _) => {
                 step.renumber_frame_deps(from, to);
                 state.renumber_frame_deps(from, to);
             }
@@ -2151,7 +2220,7 @@ impl Type {
     pub fn for_each_child(&self, f: &mut impl FnMut(&Type)) {
         match self {
             Type::RefVar(t) | Type::Vector(t, _) | Type::Rewritten(t) | Type::Optional(t) => f(t),
-            Type::Iterator(a, b) => {
+            Type::Iterator(a, b, _) => {
                 f(a);
                 f(b);
             }
@@ -2210,7 +2279,7 @@ impl Type {
             // type the step half does, and `retarget_parametric_coroutine_next` reads the
             // PAIR to decide a generator's yield channel — a step rewritten without its
             // state leaves the accessor on the 12-byte DbRef channel for an 8-byte scalar.
-            Type::Iterator(a, b) => Type::Iterator(Box::new(f(a)), Box::new(f(b))),
+            Type::Iterator(a, b, k) => Type::Iterator(Box::new(f(a)), Box::new(f(b)), *k),
             Type::Function(args, ret, deps, consts) => Type::Function(
                 args.iter().map(&mut *f).collect(),
                 Box::new(f(ret)),
@@ -2318,7 +2387,7 @@ impl Type {
             | (Type::Vector(a, _), Type::Vector(b, _))
             | (Type::Rewritten(a), Type::Rewritten(b))
             | (Type::Optional(a), Type::Optional(b)) => Some(vec![(&**a, &**b)]),
-            (Type::Iterator(a1, a2), Type::Iterator(b1, b2)) => {
+            (Type::Iterator(a1, a2, _), Type::Iterator(b1, b2, _)) => {
                 Some(vec![(&**a1, &**b1), (&**a2, &**b2)])
             }
             (Type::Function(a_args, a_ret, ..), Type::Function(b_args, b_ret, ..)) => {
@@ -2879,6 +2948,23 @@ impl Type {
             || (matches!(self, Type::Vector(_, _)) && matches!(other, Type::Vector(_, _)))
             || (matches!(self, Type::Integer(_)) && matches!(other, Type::Integer(_)))
             || (matches!(self, Type::Text(_)) && matches!(other, Type::Text(_)))
+            || (matches!(self, Type::Iterator(..)) && matches!(other, Type::Iterator(..)))
+    }
+
+    /// `@FR-I-Break` — a cursor type written with `#break`: the parameter it types may end
+    /// the loop walking it.
+    #[must_use]
+    pub fn declares_break(&self) -> bool {
+        matches!(self.peel_link().base(), Type::Iterator(_, _, k) if k.has(CursorKeeps::BREAK))
+    }
+
+    /// `@FR-I-Keep` — what a cursor of this type keeps (none for anything else).
+    #[must_use]
+    pub fn cursor_keeps(&self) -> CursorKeeps {
+        match self.peel_link().base() {
+            Type::Iterator(_, _, k) => *k,
+            _ => CursorKeeps::NONE,
+        }
     }
 
     #[must_use]
@@ -2905,10 +2991,21 @@ impl Type {
             (Type::Trie(r, rf, _), Type::Trie(o, of, _)) => return r == o && rf == of,
             (Type::Sorted(r, rf, _), Type::Sorted(o, of, _))
             | (Type::Index(r, rf, _), Type::Index(o, of, _)) => return r == o && rf == of,
+            // `@FR-I-Keep` — a binding may declare what a generator keeps, so the attributes
+            // are not part of an iterator's identity here; an argument is checked against the
+            // parameter's apart (`Parser::refuse_missing_keeps`).
+            (Type::Iterator(s, si, _), Type::Iterator(o, oi, _)) => {
+                return s.is_equal(o) && si.is_equal(oi);
+            }
+            // A parameter's `#break` is a hidden flag in the call, so two function types agree
+            // on it exactly (`@FR-I-Break`).
             (Type::Function(sp, sr, _, sc), Type::Function(op, or, _, oc)) => {
                 return sc.ret_ref() == oc.ret_ref()
                     && sp.len() == op.len()
-                    && sp.iter().zip(op.iter()).all(|(a, b)| a.is_equal(b))
+                    && sp
+                        .iter()
+                        .zip(op.iter())
+                        .all(|(a, b)| a.is_equal(b) && a.declares_break() == b.declares_break())
                     && sr.is_equal(or);
             }
             // A `τ?` is the same type as another `τ?` when the types it wraps are the same
@@ -3158,7 +3255,9 @@ impl Type {
             }
             Type::Integer(spec) => format!("integer({}, {})", spec.min, spec.max),
             Type::Keys => "keys".to_string(),
-            Type::Iterator(elem, _) => format!("iterator<{}>", elem.render(data, source)),
+            Type::Iterator(elem, _, keeps) => {
+                format!("iterator<{}{}>", elem.render(data, source), keeps.render())
+            }
             Type::Tuple(elems) => {
                 let inner = elems
                     .iter()
@@ -3462,7 +3561,7 @@ pub fn element_stack_size_in(t: &Type, owned: bool) -> usize {
         // `@FR-O-One-Kind` — every heap value is one `DbRef` on the stack (@C125).
         // A generator handle is a `DbRef` naming its frame (loft#1585); sized 0 here, a tuple
         // member of one overlapped its neighbours.
-        | Type::Iterator(_, _) => std::mem::size_of::<crate::keys::DbRef>(),
+        | Type::Iterator(..) => std::mem::size_of::<crate::keys::DbRef>(),
         Type::Tuple(elems) => {
             // @PLN114 — the STACK view: one `aligned_stack_step` slot per element,
             // because that is what a push actually advances.  The natural-alignment
@@ -4872,6 +4971,12 @@ pub struct Definition {
     /// child-rec field (`OpGetField` inside `OpRefFromChildRec`), so callers wrap the call in
     /// `OpRefFromChildRec`.
     pub returned_ref_ool: bool,
+    /// `@PLN237` — what each store does in this body, over every path, in the source's terms:
+    /// one `store=… named=… in=… holds=… ends=… returned` line per store, written by the store
+    /// records' graphs where an image is emitted after the scope pass (`LOFT_EMIT_SCOPED`,
+    /// `store_records::store_facts`); "" elsewhere.  Persisted through the IR store
+    /// (`DEF_STORE_FACTS`), mirrored in `selfhost/src/ir.loft`, printed as `[state]` lines.
+    pub store_facts: String,
     /// DbRef into CONST_STORE for pre-built vector constants.
     /// `None` for non-constant definitions or constants that couldn't be pre-built.
     pub const_ref: Option<crate::keys::DbRef>,
@@ -5054,10 +5159,11 @@ impl Definition {
             name = parts.rest;
         }
         if let Some(parts) = Data::split_key(name).filter(|k| k.kind == KeyKind::Method) {
-            return parts.rest;
+            return Data::form_of_key(parts.rest);
         }
-        // A store instance (`n_grow@st1`, @PLN167 C3) displays as the author's `grow`.
-        name.strip_prefix("n_").unwrap_or(name)
+        // A store instance (`n_grow@st1`, @PLN167 C3) displays as the author's `grow`; an
+        // operator's key as its form (`@FR-Op-Name`).
+        Data::form_of_key(name.strip_prefix("n_").unwrap_or(name))
     }
 
     /// Source-file id this definition was parsed from.
@@ -5833,7 +5939,7 @@ impl Definition {
     /// copies, so a candidate walk over function values must pass it by.
     #[must_use]
     pub fn is_store_text_instance(&self) -> bool {
-        self.name.starts_with("n_") && self.name.contains('@')
+        self.name.starts_with("n_") && self.name.contains("@st")
     }
 
     /// The name a trace, a profile or a runtime report shows for this definition: a free
@@ -6131,6 +6237,11 @@ pub struct Data {
     /// removes calls (`leaf_inline::rewrite_program`, `@FR-R-InlineLeaf`) leaves them alone
     /// here, as it does in an `open_world` program, so the report names what the tests call.
     pub observes_entries: bool,
+    /// Per function, the positions of the `&` arguments it may replace while the caller walks
+    /// them (`@FR-I-Replace`; `Parser::isolate_replaced_walk_sources`'s map, its fixpoint over
+    /// calls included).  Read by the store checker (@PLN237 H4), which marks a caller's walk over
+    /// such an argument as reading what replaced it.  Kept in memory only: no image carries it.
+    pub walk_replaced: HashMap<u32, Vec<u16>>,
     /// @PLN133 S9 — the lazy drivers, answered once per definition set.
     ///
     /// [`Data::lazy_fetch_drivers`] walks every definition, and it is asked on
@@ -6244,11 +6355,10 @@ pub struct Data {
     /// `Type::Unknown` — sweeping by shape rewrote `vector<T>` and broke the stdlib.
     /// Drained by [`Data::resolve_adopted_stubs`] at the end of pass 1.
     adopted_stubs: Vec<u32>,
-    /// Each compiler-made VARIANT ([`Self::add_variant_fn`]) to the function it copies.  A
-    /// variant runs that function's code, so whatever was decided about the original at parse
-    /// time holds for it too; the sandbox designation is the case that needs this (loft#2158).
-    /// Not part of the program image: a sandboxed program is always parsed fresh.
-    pub variant_origin: HashMap<u32, u32>,
+    /// `@FR-Fact-Twin` — IR-materialised twins (`add_variant_fn`, `_tuple`, `_in`, `@st`) and
+    /// their origin definitions.  A twin runs its origin's code, so parse-time designations
+    /// (sandbox profiles, loft#2158) carry over through [`crate::twins::Twins::origin_of`].
+    pub twins: crate::twins::Twins,
     /// Current source file
     pub source: u16,
     /// @PLN101 — struct def_nrs declared `value struct`: a value (copy) type stored inline
@@ -6530,7 +6640,7 @@ pub fn is_dbref(tp: &Type) -> bool {
 /// error at the first put (loft#1585).
 #[must_use]
 pub fn is_dbref_slot(tp: &Type) -> bool {
-    is_dbref(tp) || matches!(tp, Type::Iterator(_, _))
+    is_dbref(tp) || matches!(tp, Type::Iterator(..))
 }
 
 /// How many HEAP LEAVES a tuple type holds, counting THROUGH nested tuples.
@@ -6616,6 +6726,108 @@ fn collect_own_backings(tp: &Type, out: &mut Vec<u16>) {
 pub fn holds_dbref(tp: &Type) -> bool {
     let base = tp.base();
     is_dbref(base) || matches!(base, Type::Tuple(elems) if elems.iter().any(holds_dbref))
+}
+
+/// Can a value of type `from` be, or hold inside it, a value shaped like one of `goals`
+/// — through vector elements, tuple members, struct fields and enum variants?  Types
+/// compare by SHAPE (a record by its definition, a number by its kind), so a narrowed
+/// integer and its plain spelling are one.  An unresolved or opaque type answers `true`:
+/// every caller asks to rule a sharing OUT, so the unknown answer is the one that keeps it.
+#[must_use]
+pub fn type_may_hold(data: &Data, from: &Type, goals: &[Type]) -> bool {
+    fn shape_eq(a: &Type, b: &Type) -> bool {
+        match (a.base(), b.base()) {
+            (Type::Vector(x, _), Type::Vector(y, _)) => shape_eq(x, y),
+            (
+                Type::Reference(x, _) | Type::Enum(x, true, _),
+                Type::Reference(y, _) | Type::Enum(y, true, _),
+            ) => x == y,
+            (Type::Tuple(x), Type::Tuple(y)) => {
+                x.len() == y.len() && x.iter().zip(y).all(|(p, q)| shape_eq(p, q))
+            }
+            (x, y) => std::mem::discriminant(x) == std::mem::discriminant(y),
+        }
+    }
+    let mut seen: Vec<u32> = Vec::new();
+    let mut work = vec![from.clone()];
+    while let Some(t) = work.pop() {
+        let t = match t {
+            // A wrapper says nothing about what its value can hold, so it is looked
+            // through — `τ?` included (`@FR-N-Shape`): a nullable view of the destination
+            // holds it as surely as a plain one, and a wrapper inside another is peeled
+            // on the next turn.
+            Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) => {
+                work.push(*b);
+                continue;
+            }
+            other => other,
+        };
+        if goals.iter().any(|g| shape_eq(&t, g)) {
+            return true;
+        }
+        match t.base() {
+            Type::Vector(e, _) => work.push((**e).clone()),
+            Type::Tuple(ms) => work.extend(ms.iter().cloned()),
+            Type::Reference(d, _)
+            | Type::Enum(d, true, _)
+            | Type::Sorted(d, _, _)
+            | Type::Index(d, _, _)
+            | Type::Hash(d, _, _)
+            | Type::Radix(d, _, _)
+            | Type::Trie(d, _, _) => {
+                if seen.contains(d) {
+                    continue;
+                }
+                seen.push(*d);
+                let mut defs = vec![*d];
+                defs.extend(data.children_of(*d));
+                for r in defs {
+                    for a in 0..data.attributes(r) {
+                        work.push(data.attr_type(r, a));
+                    }
+                }
+            }
+            Type::Unknown(_) | Type::Function(..) | Type::Iterator(..) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// `@FR-F-ParamHeap` — the declared heap parameters of `d_nr` that may name the SAME store as
+/// its parameter `p`.  One call may hand one place to two heap parameters (`both(a, a)`), or
+/// a container to one and its holder to another (`g(h.items, h)`), and `const` on either does
+/// not stop it (it restricts writes through that name only).  So two parameters whose types
+/// overlap — one is, or can hold inside it, the shape of the other ([`type_may_hold`]) — may.
+/// A write through one is then a write through the other (`@FR-I-Write`: the route never
+/// matters).  A hidden parameter is left out: a return buffer is a fresh destination the
+/// caller made (`@FR-F-Ret`), never one of its arguments.  Parameters lead the variable
+/// numbering, so `p` indexes the attribute list; one past it answers nothing.
+#[must_use]
+pub fn store_sharing_params(data: &Data, d_nr: u32, p: u16) -> Vec<u16> {
+    if d_nr as usize >= data.definitions.len() {
+        return Vec::new();
+    }
+    let attrs = &data.def(d_nr).attributes;
+    let heap = |t: &Type| holds_dbref(t) || matches!(t.base(), Type::RefVar(i) if holds_dbref(i));
+    let Some(own) = attrs
+        .get(usize::from(p))
+        .filter(|a| !a.hidden && heap(&a.typedef))
+    else {
+        return Vec::new();
+    };
+    attrs
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| {
+            *i != usize::from(p)
+                && !a.hidden
+                && heap(&a.typedef)
+                && (type_may_hold(data, &own.typedef, std::slice::from_ref(&a.typedef))
+                    || type_may_hold(data, &a.typedef, std::slice::from_ref(&own.typedef)))
+        })
+        .filter_map(|(i, _)| u16::try_from(i).ok())
+        .collect()
 }
 
 /// Is `tp` a SCALAR — a value that lives inline in its slot and owns no store?
@@ -7046,6 +7258,7 @@ impl Data {
             ledger_sites: Vec::new(),
             fn_fields_settled: 0,
             observes_entries: false,
+            walk_replaced: HashMap::new(),
             lazy_drivers: LazyDriverCache::default(),
             def_names: DefIndex::default(),
             use_names: HashMap::new(),
@@ -7061,7 +7274,7 @@ impl Data {
             ambiguous: HashMap::new(),
             unknown_key_fields: Vec::new(),
             adopted_stubs: Vec::new(),
-            variant_origin: HashMap::new(),
+            twins: crate::twins::Twins::default(),
             source: STD_SOURCE,
             value_structs: HashSet::new(),
             user_operator_conversions: false,
@@ -7234,7 +7447,7 @@ impl Data {
                     .collect()
             };
             self.definitions.truncate(keep as usize);
-            self.variant_origin.retain(|v, _| *v < keep);
+            self.twins.truncate_defs(keep);
             // `Disp-Key` (@PLN162): an overload that joined a set and is now dropped must
             // leave the set too, or the name's dispatcher carries a routine number nothing
             // defines — a stale member every later selection would rank.
@@ -7781,6 +7994,7 @@ impl Data {
             returned_ref: false,
             returned_ref_param: u16::MAX,
             returned_ref_ool: false,
+            store_facts: String::new(),
             const_ref: None,
             literal_const: u32::MAX,
             forced_size: None,
@@ -7800,6 +8014,21 @@ impl Data {
     /// # Panics
     /// When a definition named `name` already exists in `of`'s source.
     pub fn add_variant_fn(&mut self, of: u32, name: &str, why: &'static str) -> u32 {
+        self.add_ir_twin(of, crate::twins::Assumption::Variant(why), name, why)
+    }
+
+    /// `@FR-Fact-Twin` — clone function `of` under `name` in `of`'s source and register it in
+    /// [`Self::twins`] under `assumption`.
+    ///
+    /// # Panics
+    /// When a definition named `name` already exists in `of`'s source.
+    pub fn add_ir_twin(
+        &mut self,
+        of: u32,
+        assumption: crate::twins::Assumption,
+        name: &str,
+        why: &'static str,
+    ) -> u32 {
         let rec = self.definitions();
         let mut def = self.definitions[of as usize].clone();
         assert!(
@@ -7817,8 +8046,8 @@ impl Data {
         def.pub_visible = false;
         def.synthetic = Some(why);
         self.definitions.push(def);
-        let origin = self.variant_origin.get(&of).copied().unwrap_or(of);
-        self.variant_origin.insert(rec, origin);
+        self.twins
+            .register_ir(of, crate::twins::Assumptions::one(assumption), rec);
         rec
     }
 
@@ -8134,6 +8363,9 @@ impl Data {
         params: &[Type],
         result: Option<&Type>,
     ) -> Option<u32> {
+        let is_compare = form == "compare";
+        let op = Self::op_key(form);
+        let form = op.as_str();
         let first = params.first()?;
         let shape = first.base();
         if !matches!(shape, Type::Reference(_, _) | Type::Enum(_, _, _)) {
@@ -8173,7 +8405,7 @@ impl Data {
             self.def(d).operator_form
                 && self.def(d).def_type != DefType::Generic
                 && self.params_fit(d, params)
-                && if form == "compare" {
+                && if is_compare {
                     matches!(self.def(d).returned().base(), Type::Enum(e, false, _) if *e == ordering)
                 } else {
                     // By the type alone: a method handing back `self` carries a dep on it.
@@ -8244,6 +8476,39 @@ impl Data {
     /// The `operator` form a bound's operator member names: `OpLt` → `compare`, `OpAdd` →
     /// `plus`, a two-operand `OpMin` → `minus`, `OpMul` → `times`, `OpDiv` → `divided_by`,
     /// `OpRem` → `remainder`, a one-operand `OpMin` → `negate`.
+    /// `@FR-Op-Name`, @C176 — the key an `operator` definition is registered and looked up
+    /// under: its form behind a `#`, a name no written call can spell, so the definition is
+    /// reached only through the form it backs and the bare name stays free for a program's own
+    /// functions.  A name that is no form, and a key already made, pass through unchanged.
+    #[must_use]
+    pub fn op_key(form: &str) -> String {
+        if form.starts_with('#') || !Self::is_operator_form_name(form) {
+            form.to_string()
+        } else {
+            format!("#{form}")
+        }
+    }
+
+    /// `op_key("to_text")`, spelled once for the sites that match a bound stub's name per call
+    /// and must not allocate.
+    pub const TO_TEXT_KEY: &'static str = "#to_text";
+
+    /// The form a key names, as the author wrote it — what every diagnostic shows.
+    #[must_use]
+    pub fn form_of_key(key: &str) -> &str {
+        key.trim_start_matches('#')
+    }
+
+    /// Whether `name` is the name of an operator form (`@FR-Op-Back`): the table's names and
+    /// every conversion `to_<t>`.
+    #[must_use]
+    pub fn is_operator_form_name(name: &str) -> bool {
+        matches!(
+            name,
+            "compare" | "plus" | "minus" | "times" | "divided_by" | "remainder" | "negate" | "next"
+        ) || name.starts_with("to_")
+    }
+
     #[must_use]
     pub fn operator_form_of_member(member: &str, arity: usize) -> Option<&'static str> {
         match (member, arity) {
@@ -9706,7 +9971,8 @@ impl Data {
     /// only for the method's own first-parameter type, so "reserved whatever the parameters"
     /// would be false for it.
     fn redefinition_text(&self, lexer: &Lexer, winner: u32, fn_name: &str) -> String {
-        let name = fn_name.strip_prefix("n_").unwrap_or(fn_name);
+        // An operator's key reads as its form (`@FR-Op-Name`).
+        let name = Self::form_of_key(fn_name.strip_prefix("n_").unwrap_or(fn_name));
         let at = &self.def(winner).position;
         // …and an operator function the stdlib keeps under its own `Op…` name (`OpNot`).
         if (self.def(winner).name.starts_with("n_") || self.def(winner).is_operator())
@@ -9912,7 +10178,7 @@ impl Data {
             Type::Vector(elm, _) if !matches!(elm.base(), Type::Unknown(_)) => {
                 format!("vector<{}>", rec(elm))
             }
-            Type::Iterator(elm, _) => format!("iterator<{}>", rec(elm)),
+            Type::Iterator(elm, _, keeps) => format!("iterator<{}{}>", rec(elm), keeps.render()),
             // A tuple is spelled `__tuple<…>` from its MEMBERS, boxed or not, whether or not
             // its synthetic struct is registered yet: read off the registry, a key spelled
             // `(integer, text)` before the struct existed and `__tuple<…>` after, and one type
@@ -9974,7 +10240,7 @@ impl Data {
             Type::Vector(elm, _) if !matches!(elm.base(), Type::Unknown(_)) => {
                 format!("vector<{}>", rec(elm))
             }
-            Type::Iterator(elm, _) => format!("iterator<{}>", rec(elm)),
+            Type::Iterator(elm, _, keeps) => format!("iterator<{}{}>", rec(elm), keeps.render()),
             Type::Tuple(elems) => {
                 format!("({})", elems.iter().map(rec).collect::<Vec<_>>().join(", "))
             }
@@ -10193,7 +10459,20 @@ impl Data {
             .iter()
             .filter(|a| !a.hidden)
             .count();
-        for &iface_nr in &self.def(holder_nr).bounds {
+        let expanded = self.expand_interface_bounds(&self.def(holder_nr).bounds);
+        for &iface_nr in &expanded {
+            if expanded.iter().any(|&other| {
+                other != iface_nr && self.interface_extends(other, iface_nr) && {
+                    let other_key = format!("__iface_{other}#{arity}_{method}");
+                    let oc = match self.source_nr(self.def(other).source, &other_key) {
+                        u32::MAX => self.any_source_nr(&other_key),
+                        found => found,
+                    };
+                    oc != u32::MAX && self.interface_default_fn(oc) != u32::MAX
+                }
+            }) {
+                continue;
+            }
             let stub_key = format!("__iface_{iface_nr}#{arity}_{method}");
             let child_nr = match self.source_nr(self.def(iface_nr).source, &stub_key) {
                 u32::MAX => self.any_source_nr(&stub_key),
@@ -10207,6 +10486,35 @@ impl Data {
             }
         }
         u32::MAX
+    }
+
+    /// `@FR-G-Iface` — transitive closure of interface bounds `roots` (each interface visited
+    /// before its superinterfaces, deduplicated and cycle-safe).
+    #[must_use]
+    pub fn expand_interface_bounds(&self, roots: &[u32]) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        fn visit(data: &Data, iface_nr: u32, out: &mut Vec<u32>) {
+            if (iface_nr as usize) >= data.definitions.len()
+                || data.def_type(iface_nr) != DefType::Interface
+                || out.contains(&iface_nr)
+            {
+                return;
+            }
+            out.push(iface_nr);
+            for &sup in &data.definitions[iface_nr as usize].bounds {
+                visit(data, sup, out);
+            }
+        }
+        for &r in roots {
+            visit(self, r, &mut out);
+        }
+        out
+    }
+
+    /// True when interface `sub` transitively extends `target` (`sub != target`).
+    #[must_use]
+    pub fn interface_extends(&self, sub: u32, target: u32) -> bool {
+        sub != target && self.expand_interface_bounds(&[sub]).contains(&target)
     }
 
     /// `@FR-G-Default` × `@C98` — every default-method template for `method_name` whose owning
@@ -10335,6 +10643,16 @@ impl Data {
     #[must_use]
     pub fn is_bound_stub_name(name: &str) -> bool {
         name.starts_with("t_") && name.contains(Self::HOLDER_MARK)
+    }
+
+    /// `@FR-G-Iface` — true when `d_nr` is an `interface` member declaration/default template or
+    /// a bound-holder dispatch stub (`t_<LEN><Holder>\x01_…`), neither of which is a concrete
+    /// runtime-callable function for a hosted C library unit.
+    #[must_use]
+    pub fn is_interface_or_bound_stub(&self, d_nr: u32) -> bool {
+        let def = self.def(d_nr);
+        Self::is_bound_stub_name(def.name())
+            || (def.parent != u32::MAX && matches!(self.def_type(def.parent), DefType::Interface))
     }
 
     /// Mark `d_nr` as a bound HOLDER, so every method key for it takes the stub spelling.
@@ -10939,7 +11257,19 @@ impl Data {
                     Type::Routine(nr) => *nr,
                     _ => u32::MAX,
                 };
-                if existing_rt != u32::MAX && self.def(existing_rt).source == STD_SOURCE {
+                if existing_rt != u32::MAX
+                    && self.def(existing_rt).source == STD_SOURCE
+                    && fn_name.starts_with('#')
+                {
+                    // `@FR-Op-Name` — an operator is reached by its form, which can back only
+                    // one definition per type; named as written, never by its key.
+                    let form = Self::form_of_key(fn_name);
+                    diagnostic!(
+                        lexer,
+                        Level::Error,
+                        "`{form}` is a stdlib operator on `{tname}` — the form it backs can't be two things; drop yours (the stdlib already provides it)",
+                    );
+                } else if existing_rt != u32::MAX && self.def(existing_rt).source == STD_SOURCE {
                     diagnostic!(
                         lexer,
                         Level::Error,
@@ -10949,7 +11279,8 @@ impl Data {
                     diagnostic!(
                         lexer,
                         Level::Error,
-                        "cannot redefine method `{fn_name}` on `{tname}` (already defined at {})",
+                        "cannot redefine method `{}` on `{tname}` (already defined at {})",
+                        Self::form_of_key(fn_name),
                         self.def(existing_rt).position
                     );
                 } else {
@@ -11362,6 +11693,13 @@ impl Data {
     /// operators live in `possible`, never as `t_` methods, so they are unaffected).
     #[must_use]
     pub fn find_op_method(&self, source: u16, fn_name: &str, tp: &Type) -> u32 {
+        self.find_plain_method(source, &Self::op_key(fn_name), tp)
+    }
+
+    /// A method of `tp`'s type under exactly `fn_name` — for an operator form the PLAIN method
+    /// a program wrote, which `(Op-Mark)`'s hint names; `find_op_method` asks for the operator.
+    #[must_use]
+    pub fn find_plain_method(&self, source: u16, fn_name: &str, tp: &Type) -> u32 {
         let type_nr = self.referent_def_nr(tp);
         if type_nr == u32::MAX {
             return u32::MAX;
@@ -11483,8 +11821,8 @@ impl Data {
                 }
                 // …except that "pass 2 re-parses a signature" is not what `parse_function`
                 // does: it stores `returned` on pass 1 only.  The TUPLE case above is why a
-                // swept tuple return is unsound, and `refuse_forward_tuple_returns` refuses
-                // it; a stub NESTED in any other return (`-> vector<Memo>` with `Memo`
+                // swept tuple return is unsound, and `promote_forward_tuple_returns` redoes
+                // its promotion with the members resolved (`@FR-F-Order`); a stub NESTED in any other return (`-> vector<Memo>` with `Memo`
                 // declared below) has no promotion to redo and nothing else re-resolves it
                 // — `fill_all` peels only a bare `Unknown` and its `?`.  Left in place, every
                 // caller read the call as `vector<unknown>`: `for m in chains(k) { m.name }`
@@ -13230,7 +13568,7 @@ impl Data {
     pub fn type_holds_generator(&self, t: &Type) -> bool {
         fn walk(data: &Data, t: &Type, path: &mut HashSet<u32>) -> bool {
             match t {
-                Type::Iterator(_, _) => true,
+                Type::Iterator(..) => true,
                 Type::Reference(d, _)
                 | Type::Enum(d, true, _)
                 | Type::Sorted(d, _, _)
@@ -13299,7 +13637,7 @@ impl Data {
             }
             Type::Tuple(elms) => elms.iter().any(|e| self.type_owns_droppable(e, path)),
             // A generator handle owns its frame (loft#1585): whatever holds one releases it.
-            Type::Iterator(_, _) => true,
+            Type::Iterator(..) => true,
             _ => false,
         }
     }
@@ -13318,7 +13656,7 @@ impl Data {
     pub fn any_generator_member(&self) -> bool {
         fn holds(t: &Type) -> bool {
             match t {
-                Type::Iterator(_, _) => true,
+                Type::Iterator(..) => true,
                 Type::Vector(e, _) => holds(e),
                 Type::Optional(i) | Type::Rewritten(i) => holds(i),
                 Type::Tuple(es) => es.iter().any(holds),
@@ -14770,7 +15108,7 @@ impl Data {
             Type::Optional(inner) => {
                 Self::rewrite_type_opt(inner, stub, target).map(Type::optional)
             }
-            Type::Iterator(step, internal) => {
+            Type::Iterator(step, internal, keeps) => {
                 let new_step = Self::rewrite_type_opt(step, stub, target);
                 let new_internal = Self::rewrite_type_opt(internal, stub, target);
                 if new_step.is_none() && new_internal.is_none() {
@@ -14779,6 +15117,7 @@ impl Data {
                     Some(Type::Iterator(
                         Box::new(new_step.unwrap_or_else(|| (**step).clone())),
                         Box::new(new_internal.unwrap_or_else(|| (**internal).clone())),
+                        *keeps,
                     ))
                 }
             }
@@ -15152,6 +15491,64 @@ impl Data {
         self.used_attributes.insert((d_nr, a_nr));
     }
 
+    /// `@C177`, `(F-Mode)` — a type's own `operator to_text`, the DISPLAY rendering of every
+    /// value of the type at every depth: the definition, or `u32::MAX`.  A plain `fn to_text`
+    /// is an ordinary function and renders nothing (`@FR-Op-Mark`).
+    #[must_use]
+    pub fn render_override(&self, type_nr: u32) -> u32 {
+        if type_nr == u32::MAX || type_nr >= self.definitions() {
+            return u32::MAX;
+        }
+        let def = self.def(type_nr);
+        // A variant held as itself renders as its enum's value (`@FR-F-Render`), so it takes
+        // the enum's override.
+        let owner = self.display_owner(type_nr);
+        if owner != type_nr {
+            return self.render_override(owner);
+        }
+        if def.name().is_empty()
+            || !matches!(self.def_type(type_nr), DefType::Struct | DefType::Enum)
+        {
+            return u32::MAX;
+        }
+        let mangled = Self::mangle_method(def.name(), &Self::op_key("to_text"));
+        let mut found = self.def_nr(&mangled);
+        if found == u32::MAX {
+            found = self.source_nr(def.source, &mangled);
+        }
+        if found != u32::MAX && self.def(found).operator_form() {
+            found
+        } else {
+            u32::MAX
+        }
+    }
+
+    /// The type whose display a value of `d_nr` takes: a variant's enum (`@FR-F-Render` — a
+    /// variant held as itself renders as its enum's value), any other type itself.
+    #[must_use]
+    pub fn display_owner(&self, d_nr: u32) -> u32 {
+        if d_nr < self.definitions() && matches!(self.def_type(d_nr), DefType::EnumValue) {
+            let parent = self.def(d_nr).parent;
+            if parent != d_nr && parent < self.definitions() {
+                return parent;
+            }
+        }
+        d_nr
+    }
+
+    /// `@C177` — every type with its own `operator to_text`, as (its store type, the
+    /// override): the table the DISPLAY walk of each runtime consults.
+    #[must_use]
+    pub fn render_overrides(&self) -> Vec<(u16, u32)> {
+        (0..self.definitions())
+            .filter_map(|d| {
+                let o = self.render_override(d);
+                let kt = self.def(d).known_type();
+                (o != u32::MAX && kt != u16::MAX).then_some((kt, o))
+            })
+            .collect()
+    }
+
     pub fn def_used(&mut self, d_nr: u32) {
         self.used_definitions.insert(d_nr);
     }
@@ -15202,7 +15599,7 @@ impl Data {
             Type::Function(..) => self.def_nr("i32"),
             // A generator HANDLE — a 12-byte reference to its frame — stored in a field or an
             // element (loft#1585): the stdlib's `type iterator`, laid out as a stored `DbRef`.
-            Type::Iterator(_, _) => self.source_nr(0, "iterator"),
+            Type::Iterator(..) => self.source_nr(0, "iterator"),
             _ => u32::MAX,
         }
     }
@@ -15291,7 +15688,7 @@ impl Data {
             // Same lookup as `type_def_nr`'s Function arm.
             Type::Function(..) => self.def_nr("i32"),
             // A generator handle element (loft#1585) — see `type_def_nr`.
-            Type::Iterator(_, _) => self.source_nr(0, "iterator"),
+            Type::Iterator(..) => self.source_nr(0, "iterator"),
             _ => u32::MAX,
         }
     }
@@ -15421,7 +15818,9 @@ impl Data {
                 let args_s: Vec<String> = args.iter().map(&name).collect();
                 format!("fn({}) -> {}", args_s.join(", "), name(ret))
             }
-            Type::Iterator(inner, _) => format!("iterator<{}>", name(inner)),
+            Type::Iterator(inner, _, keeps) => {
+                format!("iterator<{}{}>", name(inner), keeps.render())
+            }
             Type::Rewritten(inner) => name(inner),
             Type::Radix(d_nr, _, _) => format!("spatial<{}>", self.def(*d_nr).name),
             Type::Trie(d_nr, key, _) => format!("trie<{}[{key}]>", self.def(*d_nr).name),
@@ -15485,7 +15884,7 @@ impl Data {
             | Type::Index(_, _, _) => "DbRef",
             Type::Routine(_) => "u32",
             Type::Unknown(_) => "??",
-            Type::Iterator(_, _) => "Iterator",
+            Type::Iterator(..) => "Iterator",
             Type::Keys => "&[Key]",
             // @PLN25: `Optional(τ)` shares its base's Rust type (sentinel storage) — mirrors
             // the `rust_spelling::rust_type` twin. Missing this panicked the native bridge
@@ -16204,7 +16603,11 @@ mod type_name_user_facing_tests {
     #[test]
     fn iterator_renders_with_inner_type() {
         let d = Data::new();
-        let it = Type::Iterator(Box::new(Type::Boolean), Box::new(Type::Null));
+        let it = Type::Iterator(
+            Box::new(Type::Boolean),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        );
         assert_eq!(it.name(&d), "iterator<boolean>");
     }
 

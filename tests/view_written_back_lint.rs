@@ -186,10 +186,10 @@ fn a_write_back_that_restores_what_the_view_was_bound_to_is_quiet() {
     ]);
 }
 
-/// The fix line names a cure that exists for the view's TYPE (`@FR-B-Copy`, loft#2605): a
-/// struct place takes the record update with its own type name; an enum-typed place, which the
-/// update cannot take, the plain bind of a call's answer.  And the enum cure it names compiles,
-/// runs and restores the value: a call's answer is copied, so the view's write-back keeps it.
+/// The fix line names a cure that exists for the view's TYPE (`@FR-B-Copy`, loft#2605): every
+/// record type spells its whole-value copy `T { ..<place> }`, a struct and a struct-enum alike
+/// (loft#2728).  And the enum cure it names compiles, runs and restores the value: the copy is
+/// the place's value at the bind, so the write-back puts it back.
 #[test]
 fn the_fix_names_a_copy_that_exists_for_the_views_type() {
     const ENUM: &str = "enum T { Int { min: integer }, Vec { inner: integer }, Void }\n\
@@ -225,12 +225,8 @@ fn the_fix_names_a_copy_that_exists_for_the_views_type() {
         ),
     );
     assert!(
-        err.contains("fn keep(t: T) -> T { t }") && err.contains("outer = keep(<place>)"),
-        "the enum fix names the call copy:\n{err}"
-    );
-    assert!(
-        !err.contains("T { ..<place> }"),
-        "no update spelling for an enum:\n{err}"
+        err.contains("outer = T { ..<place> }") && !err.contains("fn keep("),
+        "the enum fix names the whole-enum copy, as a struct's names the update (loft#2728):\n{err}"
     );
     let (_, err) = explain(
         "fix_struct",
@@ -246,7 +242,7 @@ fn the_fix_names_a_copy_that_exists_for_the_views_type() {
     let (ok, out) = explain(
         "cure_enum",
         &format!(
-            "{ENUM}fn keep(t: T) -> T {{ t }}\nfn bind(v: V) {{ outer = keep(v.expect); \
+            "{ENUM}fn bind(v: V) {{ outer = T {{ ..v.expect }}; \
              v.expect = T::Int {{ min: 7 }}; v.expect = outer; }}\nfn main() {{ v = V {{ expect: \
              T::Vec {{ inner: 3 }} }}; bind(v); r = show(v.expect); assert(r == \"vec 3\", r); \
              println(\"restored {{r}}\"); }}\n"

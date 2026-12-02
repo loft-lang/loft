@@ -20,7 +20,7 @@ fn main() {
 
   // One request at a time is plenty for the round-trip demo.
   while true {
-    req = srv.next();
+    req = srv.receive();
     if req == null { continue; }
 
     // Any path on this server upgrades to a WebSocket.
@@ -31,7 +31,7 @@ fn main() {
     // each with "bye world".  No JSON, no framing on top of text —
     // raw text in, raw text out.
     while true {
-      msg = ws.next();
+      msg = ws.receive();
       if msg == null { break; }
       println("received: " + msg);
       ws.send("bye world");

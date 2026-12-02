@@ -55,7 +55,7 @@ impl Parser {
         for (i, (holder, bound)) in var_bindings.iter().enumerate() {
             let concrete_nr = self.data.type_def_nr(bound);
             let (o, c) =
-                self.infer_associated_for(self.var_bounds(g_nr, *holder, i == 0), concrete_nr);
+                self.infer_associated_for(&self.var_bounds(g_nr, *holder, i == 0), concrete_nr);
             out.extend(o);
             clashes.extend(c);
         }
@@ -66,12 +66,17 @@ impl Parser {
     /// off the implementor `concrete_nr`'s own signatures.
     pub(super) fn infer_associated_for(
         &self,
-        bounds: Vec<u32>,
+        bounds: &[u32],
         concrete_nr: u32,
     ) -> (Vec<(u32, Type)>, Vec<String>) {
         if bounds.is_empty() || concrete_nr == u32::MAX {
             return (Vec::new(), Vec::new());
         }
+        let bounds = self.data.expand_interface_bounds(bounds);
+        let all_children: Vec<u32> = bounds
+            .iter()
+            .flat_map(|&i| self.data.children_of(i))
+            .collect();
         let concrete_type = self.data.def(concrete_nr).returned().clone();
         let mut out: Vec<(u32, Type)> = Vec::new();
         let mut clashes: Vec<String> = Vec::new();
@@ -84,7 +89,7 @@ impl Parser {
                 }
                 let mut found: Option<(Type, String)> = None;
                 let mut clash: Option<(String, String)> = None;
-                for &child_nr in &children {
+                for &child_nr in &all_children {
                     let Some(method) = Self::interface_method_name(&self.data, child_nr) else {
                         continue;
                     };
@@ -207,6 +212,24 @@ impl Parser {
         }
     }
 
+    /// `(G-Sat-Print)`, `@FR-G-Sat-Print` — does `(F-Render)` format `concrete_nr` out of the
+    /// box when it declares no `to_text` of its own: a concrete struct (excluding synthetic
+    /// `__tuple<…>` and uninstantiated type-variable placeholders), an enum or variant, a
+    /// `vector`, or a generator handle (its kind)?
+    pub(super) fn structurally_printable(&self, concrete_nr: u32) -> bool {
+        if self.data.is_type_var_placeholder(concrete_nr) {
+            return false;
+        }
+        let name = self.data.def(concrete_nr).name();
+        match self.data.def_type(concrete_nr) {
+            DefType::Struct => !name.starts_with("__tuple<"),
+            DefType::Enum | DefType::EnumValue => true,
+            // A generator handle renders as its kind (loft#1585): the bound follows the
+            // formatter (`@C177`, one predicate).
+            _ => name == "vector" || name == "iterator",
+        }
+    }
+
     /// Is `child_nr` (named `member`) the symbolic alias of an `operator` member of the same
     /// interface — `OpLt` beside `operator compare`, `OpMin` at one operand beside `operator
     /// negate`?  Read from the interface's own members, so it holds for an interface loaded
@@ -220,7 +243,8 @@ impl Parser {
             c != child_nr
                 && self.data.def(c).operator_form()
                 && Self::visible_arity(&self.data, c) == arity
-                && Self::interface_method_name(&self.data, c).as_deref() == Some(form)
+                && Self::interface_method_name(&self.data, c)
+                    .is_some_and(|m| Data::form_of_key(&m) == form)
         })
     }
 
@@ -251,6 +275,7 @@ impl Parser {
         concrete: &Type,
     ) -> String {
         let arity = Self::visible_arity(&self.data, child_nr);
+        let method_suffix = method_suffix.trim_start_matches('#');
         let t = concrete.source_name(&self.data);
         // A member written `operator` IS its form; a symbolic one names it.
         let form = if self.data.def(child_nr).operator_form() {
@@ -315,6 +340,11 @@ impl Parser {
                 "it needs {}, which only the built-in types define",
                 Self::member_symbol(method_suffix, arity)
             ),
+            // `@C177`, `(G-Sat-Print)` — a type the formatter cannot render is told so, not sent
+            // looking for a `to_text` it could not declare.
+            None if method_suffix.trim_start_matches('#') == "to_text" => {
+                "it has no text rendering".to_string()
+            }
             None => format!("missing {method_suffix}"),
         }
     }
@@ -331,6 +361,7 @@ impl Parser {
         concrete: &Type,
     ) -> bool {
         let arity = Self::visible_arity(&self.data, child_nr);
+        let method_suffix = method_suffix.trim_start_matches('#');
         let form = if self.data.def(child_nr).operator_form() {
             Data::operator_form_of_member(method_suffix, arity).or(match method_suffix {
                 "compare" => Some("compare"),
@@ -374,6 +405,10 @@ impl Parser {
                 .is_some_and(|(p, want_recv)| !self.data.param_fits(want_recv, &p.typedef))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one failure line per requirement of the interface, collected in order"
+    )]
     pub(crate) fn satisfaction_failures(&self, iface_nr: u32, concrete_nr: u32) -> Vec<String> {
         let concrete_name = self.data.def(concrete_nr).name().to_string();
         let concrete_type = self.data.def(concrete_nr).returned().clone();
@@ -452,6 +487,7 @@ impl Parser {
                 found = u32::MAX;
             }
             let want = Self::visible_arity(&self.data, child_nr);
+            let raw_found = found;
             if found != u32::MAX && Self::visible_arity(&self.data, found) != want {
                 found = self
                     .data
@@ -479,9 +515,11 @@ impl Parser {
                     if let Some(member) = self.data.overload_with_params(&method_suffix, &params) {
                         found = member;
                     } else {
+                        // A diagnostic names the form, never its key (`@FR-Op-Name`).
+                        let shown = Data::form_of_key(&method_suffix);
                         misfit = Some(format!(
-                            "'{method_suffix}' is a template, and a bound takes a concrete \
-                             '{method_suffix}' of its signature; declare one for '{}'",
+                            "'{shown}' is a template, and a bound takes a concrete \
+                             '{shown}' of its signature; declare one for '{}'",
                             concrete_type.source_name(&self.data)
                         ));
                         // Refused outright, `==` included: the type HAS an `OpEq`, which the
@@ -495,21 +533,21 @@ impl Parser {
                         found = member;
                     } else {
                         if !self.is_unrelated_free_for_default(child_nr, found, &params) {
-                            misfit = self.param_misfit(found, &params, &method_suffix);
+                            misfit = self.param_misfit(
+                                found,
+                                &params,
+                                Data::form_of_key(&method_suffix),
+                            );
                         }
                         found = u32::MAX;
                     }
                 }
             }
-            // `(G-Sat-Eq)`, @C91 — every type satisfies `==`: one with no `OpEq` of its own is
-            // compared by content, which the monomorph lowers (`content_eq_pending`).  An
-            // `OpEq` that does not take `(Self, Self)` is not its own for this purpose: the
-            // concrete `a == b` compares such a type by content too.
-            if found == u32::MAX
-                && method_suffix == "OpEq"
-                && want == 2
-                && self.content_comparable(concrete_nr)
-            {
+            if self.builtin_bound_satisfied(
+                (child_nr, &method_suffix, want, raw_found, concrete_nr),
+                &mut found,
+                &mut misfit,
+            ) {
                 continue;
             }
             self.record_member_verdict(
@@ -535,6 +573,52 @@ impl Parser {
         out
     }
 
+    /// `(G-Sat-Eq)` (`@C91`) and `(G-Sat-Print)` (`@FR-G-Sat-Print`) — built-in structural
+    /// satisfaction for `==` and `Printable`:
+    /// - Every type satisfies `==`: one with no `OpEq` of its own is compared by content in the
+    ///   monomorph (`content_eq_pending`).
+    /// - Every type that `(F-Render)` formats out of the box (structs without a plain
+    ///   `fn to_text`, enums, variants, `vector`) and any type defining
+    ///   `operator to_text(self, spec: text) -> text` satisfies `Printable`; a plain `fn to_text`
+    ///   still reaches `record_member_verdict` so `@FR-Op-Iface` reports that `operator` is needed.
+    fn builtin_bound_satisfied(
+        &self,
+        (child_nr, method_suffix, want, raw_found, concrete_nr): (u32, &str, usize, u32, u32),
+        found: &mut u32,
+        misfit: &mut Option<String>,
+    ) -> bool {
+        if *found != u32::MAX {
+            return false;
+        }
+        if method_suffix == "OpEq" && want == 2 && self.content_comparable(concrete_nr) {
+            return true;
+        }
+        if method_suffix != Data::TO_TEXT_KEY
+            || want != 1
+            || !self.data.def(child_nr).operator_form()
+        {
+            return false;
+        }
+        // The key finds only an `operator to_text` (`@FR-Op-Name`); a PLAIN `fn to_text` the
+        // type declares is asked by its name, so `@FR-Op-Iface` still refuses it below rather
+        // than the type passing as structurally printable.
+        let raw_found = if raw_found == u32::MAX {
+            self.data
+                .def_nr(&self.data.method_key(concrete_nr, "to_text", 1))
+        } else {
+            raw_found
+        };
+        if raw_found == u32::MAX {
+            self.structurally_printable(concrete_nr)
+        } else if self.data.def(raw_found).operator_form() {
+            true
+        } else {
+            *found = raw_found;
+            *misfit = None;
+            false
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn record_member_verdict(
         &self,
@@ -553,15 +637,22 @@ impl Parser {
         } else if found == u32::MAX && default_tmpl != u32::MAX {
             // `@FR-G-Default` — omitted member satisfied by the interface's default body.
             unoverridden_defaults.push((child_nr, method_suffix, default_tmpl));
+        } else if self.data.def(child_nr).operator_form()
+            && if found == u32::MAX {
+                self.plain_method_of_form(&method_suffix, concrete_type)
+            } else {
+                !self.data.def(found).operator_form()
+            }
+        {
+            // `@FR-Op-Iface` — a member written `operator` is met only by an `operator`
+            // definition; a plain `fn` of the name is an ordinary method, which the operator's
+            // key does not even find (`@FR-Op-Name`): name it, and the declaration to write.
+            let shown = Data::form_of_key(&method_suffix);
+            out.push(format!(
+                "`{shown}` is a plain `fn`, and the interface asks for `operator {shown}`"
+            ));
         } else if found == u32::MAX {
             out.push(self.missing_member(&method_suffix, child_nr, concrete_type));
-        } else if self.data.def(child_nr).operator_form() && !self.data.def(found).operator_form() {
-            // `@FR-Op-Iface` — a member written `operator` is met only by an `operator`
-            // definition; a plain `fn` of the name is an ordinary method.
-            out.push(format!(
-                "`{method_suffix}` is a plain `fn`, and the interface asks for `operator \
-                 {method_suffix}`"
-            ));
         } else if let Some(msg) =
             self.return_type_mismatch(child_nr, found, concrete_nr, &method_suffix)
         {
@@ -695,9 +786,10 @@ impl Parser {
     pub(super) fn var_bounds(&self, g_nr: u32, holder: u32, first: bool) -> Vec<u32> {
         let own = &self.data.definitions[holder as usize].bounds;
         if !own.is_empty() {
-            own.clone()
+            self.data.expand_interface_bounds(own)
         } else if first {
-            self.data.definitions[g_nr as usize].bounds.clone()
+            self.data
+                .expand_interface_bounds(&self.data.definitions[g_nr as usize].bounds)
         } else {
             Vec::new()
         }
@@ -706,6 +798,10 @@ impl Parser {
     /// Every reason `concrete_nr` fails `g_nr`'s bounds and its associated types' bounds, as
     /// the words a diagnostic prints — empty when it satisfies them.  The one home of the
     /// judgement [`Self::check_satisfaction`] and [`Self::satisfies`] both read.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each variable's binding judged against its own bounds and its associated types', in one place"
+    )]
     pub(super) fn satisfaction_messages(
         &self,
         g_nr: u32,
@@ -733,6 +829,22 @@ impl Parser {
                 self.shown_type_name(concrete_nr)
             };
             let bounds = self.var_bounds(g_nr, *holder, i == 0);
+            // `@C177`, `(G-Sat-Print)` — the bound and the formatter ask one question: a
+            // function value has no text rendering (a format of one is refused), so it is not
+            // `Printable`, although its type is kept as an integer's.
+            if matches!(bound.base(), Type::Function(..))
+                && let Some(&p) = bounds
+                    .iter()
+                    .find(|&&b| self.data.def(b).name() == "Printable")
+            {
+                let shown = bound.source_name(&self.data);
+                let iface_name = self.data.def(p).name();
+                messages.push(format!(
+                    "'{shown}' does not satisfy interface '{iface_name}': a function value has no \
+                     text rendering"
+                ));
+                continue;
+            }
             for &iface_nr in &bounds {
                 let iface_name = self.data.def(iface_nr).name().to_string();
                 let failures = self.satisfaction_failures(iface_nr, concrete_nr);
@@ -747,7 +859,7 @@ impl Parser {
                 if ok_here {
                     for child in self.data.children_of(iface_nr).collect::<Vec<u32>>() {
                         if self.data.def_type(child) == DefType::Struct
-                            && self.has_unbound_defaulted_companion(iface_nr, child, concrete_nr)
+                            && self.has_unbound_defaulted_companion(&bounds, child, concrete_nr)
                         {
                             let ph_name = self.data.def(child).name();
                             let short = ph_name
@@ -811,7 +923,10 @@ impl Parser {
                 self.shown_type_name(companion_nr)
             };
             let concrete_name = implementor_of(*ph);
-            for bound_nr in self.data.definitions[*ph as usize].bounds.clone() {
+            let ph_bounds = self
+                .data
+                .expand_interface_bounds(&self.data.definitions[*ph as usize].bounds);
+            for bound_nr in ph_bounds {
                 let bound_name = self.data.def(bound_nr).name().to_string();
                 for why in self.satisfaction_failures(bound_nr, companion_nr) {
                     messages.push(format!(
@@ -827,12 +942,16 @@ impl Parser {
     /// `@FR-G-Default` × `@FR-G-Companion` — true when at least one member of `iface_nr` names
     /// associated-type placeholder `ph`, every such member has a default body, and `concrete_nr`
     /// defines no concrete override for any of them (leaving `ph` with nothing to infer from).
-    fn has_unbound_defaulted_companion(&self, iface_nr: u32, ph: u32, concrete_nr: u32) -> bool {
+    fn has_unbound_defaulted_companion(&self, bounds: &[u32], ph: u32, concrete_nr: u32) -> bool {
         let concrete_type = self.data.def(concrete_nr).returned().clone();
         let variant_type = (self.data.def_type(concrete_nr) == DefType::EnumValue)
             .then(|| Type::Reference(concrete_nr, crate::data::Deps::none()));
         let mut any_mentions = false;
-        for child_nr in self.data.children_of(iface_nr).collect::<Vec<u32>>() {
+        let all_children: Vec<u32> = bounds
+            .iter()
+            .flat_map(|&i| self.data.children_of(i))
+            .collect();
+        for child_nr in all_children {
             let Some(method) = Self::interface_method_name(&self.data, child_nr) else {
                 continue;
             };
@@ -898,9 +1017,18 @@ impl Parser {
                     continue;
                 }
                 if let Some((_, _, prev_iface)) = seen
-                    .iter()
+                    .iter_mut()
                     .find(|(m, a, prev)| *m == method_suffix && *a == want && *prev != iface_nr)
                 {
+                    // `@FR-G-Iface` — a sub-interface refining a superinterface's default overrides
+                    // it rather than conflicting with it.
+                    if self.data.interface_extends(*prev_iface, iface_nr) {
+                        continue;
+                    }
+                    if self.data.interface_extends(iface_nr, *prev_iface) {
+                        *prev_iface = iface_nr;
+                        continue;
+                    }
                     let b1 = self.data.def(*prev_iface).name();
                     let b2 = self.data.def(iface_nr).name();
                     messages.push(format!(
@@ -956,7 +1084,10 @@ impl Parser {
                 match t.peel_link() {
                     Type::Reference(d, _)
                         if iface != u32::MAX
-                            && self.data.def(*d).parent == iface
+                            && (self.data.def(*d).parent == iface
+                                || self
+                                    .data
+                                    .interface_extends(iface, self.data.def(*d).parent))
                             && matches!(self.data.def_type(*d), DefType::Struct) =>
                     {
                         if matches!(t.base(), Type::RefVar(_)) {
@@ -973,6 +1104,16 @@ impl Parser {
 
     /// The `(G-Sat)` refusal for a member whose parameter list does not take `params`: the
     /// first position that does not, named as the author wrote both types.
+    /// Whether `concrete` has a PLAIN method named like the operator member `key` names —
+    /// the `fn plus` an author wrote for `operator plus`, which the key does not reach.
+    fn plain_method_of_form(&self, key: &str, concrete: &Type) -> bool {
+        let name = Data::form_of_key(key);
+        name != key && {
+            let d = self.data.find_plain_method(u16::MAX, name, concrete);
+            d != u32::MAX && !self.data.def(d).operator_form()
+        }
+    }
+
     pub(super) fn param_misfit(&self, found: u32, params: &[Type], method: &str) -> Option<String> {
         let have = self.data.visible_params(found);
         have.iter()
@@ -1003,7 +1144,8 @@ impl Parser {
         iface != u32::MAX
             && tp.any_node(&mut |t| {
                 matches!(t.base(), Type::Reference(d, _)
-                    if self.data.def(*d).parent == iface
+                    if (self.data.def(*d).parent == iface
+                        || self.data.interface_extends(iface, self.data.def(*d).parent))
                         && matches!(self.data.def_type(*d), DefType::Struct))
             })
     }
@@ -1104,7 +1246,8 @@ impl Parser {
         // "declared by the interface this method belongs to" is a parent comparison.
         let iface = self.data.def(iface_method).parent;
         if iface != u32::MAX
-            && self.data.def(w).parent == iface
+            && (self.data.def(w).parent == iface
+                || self.data.interface_extends(iface, self.data.def(w).parent))
             && matches!(self.data.def_type(w), DefType::Struct)
         {
             return None;
@@ -1130,10 +1273,12 @@ impl Parser {
         let Some(bindings) = Self::bind_template(&self.data, d_nr, types) else {
             return declared;
         };
-        let known: Vec<(u32, Type)> = bindings
+        let mut known: Vec<(u32, Type)> = bindings
             .into_iter()
             .filter(|(_, b)| !b.is_unknown())
             .collect();
+        let (assoc, _) = self.infer_associated(d_nr, &known);
+        known.extend(assoc);
         // Closed: `f: fn(Grid<T>) -> integer` at `T = integer` hands the lambda the call's
         // `Grid<integer>`, where a plain substitution left the open `Grid<T>` (@PLN165 D11).
         let hint = self.close_open(&declared, &known);
@@ -1230,12 +1375,26 @@ impl Parser {
         tv_nr: u32,
         concrete_tp: &Type,
     ) -> Type {
+        Self::resolve_type_var_in(data, template_tp, tv_nr, concrete_tp, true)
+    }
+
+    /// [`Parser::resolve_type_var`], told whether `concrete_tp` is a VALUE's type (a call's
+    /// argument, a field value) or a part of one (an element, a member), where the storage
+    /// spelling of a nullable record is the type's own: an instance's `vector<T?>` must name
+    /// the `vector<__nullable<S>>` its twin declares.
+    fn resolve_type_var_in(
+        data: &Data,
+        template_tp: &Type,
+        tv_nr: u32,
+        concrete_tp: &Type,
+        value: bool,
+    ) -> Type {
         // `Rewritten(T)` is a value-construction marker (e.g. `P { v: 99 }`
         // becoming an Insert sequence) that should not propagate into the
         // bound T — the type variable describes the data shape, not how
         // a particular argument got assembled.  Strip it before unifying.
         if let Type::Rewritten(inner) = concrete_tp {
-            return Self::resolve_type_var(data, template_tp, tv_nr, inner);
+            return Self::resolve_type_var_in(data, template_tp, tv_nr, inner, value);
         }
         // A `&` link is the same category as the `Rewritten` marker above: it records how
         // the argument is REACHED, not what it IS, and a type variable is bound to the data
@@ -1246,17 +1405,37 @@ impl Parser {
         // parameter from argument type" for `sum` / `min_of` / `max_of` and for EVERY
         // user-written generic over a collection.
         if let Type::RefVar(inner) = concrete_tp {
-            return Self::resolve_type_var(data, template_tp, tv_nr, inner);
+            return Self::resolve_type_var_in(data, template_tp, tv_nr, inner, value);
+        }
+        // `@FR-L-Null` — the synthetic `__nullable<S>` a nullable record field is stored as is
+        // that field's STORAGE spelling of `S?`, and a type variable is bound to what the
+        // author wrote.  Bound to the wrapper, `copy(st.opt)` minted a `__nullable<S>`
+        // instance whose answer the caller read the payload of and never released — one
+        // store per call — where the twin `keep(x: S?)` is clean (`@FR-G-Mono`, loft#2729).
+        // `LOFT_NO_NULLABLE_WRAPPER_BIND=1` binds the wrapper again.
+        if value
+            && matches!(concrete_tp, Type::Enum(_, true, _))
+            && data.is_nullable_wrapper(concrete_tp)
+            && let Some(payload) = data.nullable_struct_payload(concrete_tp)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_NULLABLE_WRAPPER_BIND").is_some())
+        {
+            let spelled = Type::Optional(Box::new(Type::Reference(
+                payload,
+                crate::data::Deps::none(),
+            )));
+            return Self::resolve_type_var_in(data, template_tp, tv_nr, &spelled, value);
         }
         // @FR-F-ParamRef / @FR-G-Mono — a `&` parameter (`a: &T`, `v: &vector<T>`, `s: &T?`)
         // takes a place of the referent type, so the call argument arrives as `τ` while the
         // template parameter is `RefVar(…T…)`.  Peel the parameter's `&` link just like an
         // already-linked argument's above so `T` binds to the referent's data shape.
         if let Type::RefVar(inner) = template_tp.base() {
-            return Self::resolve_type_var(data, inner, tv_nr, concrete_tp);
+            return Self::resolve_type_var_in(data, inner, tv_nr, concrete_tp, value);
         }
         match template_tp {
-            Type::RefVar(inner) => Self::resolve_type_var(data, inner, tv_nr, concrete_tp),
+            Type::RefVar(inner) => {
+                Self::resolve_type_var_in(data, inner, tv_nr, concrete_tp, value)
+            }
             // Same principle as the `Rewritten` strip above: the call-site
             // argument's dep list records what THAT expression borrows in the
             // CALLER's frame — not part of the data shape.  Bound verbatim, it
@@ -1288,7 +1467,7 @@ impl Parser {
             // template and unify against the base; the nullability of the binding is
             // the template's to state, not the argument's to carry.
             Type::Optional(inner) if !matches!(concrete_tp, Type::Optional(_)) => {
-                Self::resolve_type_var(data, inner, tv_nr, concrete_tp.base())
+                Self::resolve_type_var_in(data, inner, tv_nr, concrete_tp.base(), value)
             }
             // An OPEN instance (@PLN165 D5) against an instance of the same template pairs
             // their recorded arguments: `Box<T>` against `Box<integer>` binds `T` to
@@ -1312,7 +1491,7 @@ impl Parser {
                     .instance_args
                     .iter()
                     .zip(&members)
-                    .map(|(t, a)| Self::resolve_type_var(data, t, tv_nr, a))
+                    .map(|(t, a)| Self::resolve_type_var_in(data, t, tv_nr, a, false))
                     .find(|r| !r.is_unknown())
                     .unwrap_or(Type::Unknown(0))
             }
@@ -1329,7 +1508,7 @@ impl Parser {
                     .instance_args
                     .iter()
                     .zip(&data.def(*c).instance_args)
-                    .map(|(t, a)| Self::resolve_type_var(data, t, tv_nr, a))
+                    .map(|(t, a)| Self::resolve_type_var_in(data, t, tv_nr, a, false))
                     .find(|r| !r.is_unknown())
                     .unwrap_or(Type::Unknown(0))
             }
@@ -1340,7 +1519,7 @@ impl Parser {
             _ => match template_tp.zip_children(concrete_tp) {
                 Some(pairs) => pairs
                     .into_iter()
-                    .map(|(t, c)| Self::resolve_type_var(data, t, tv_nr, c))
+                    .map(|(t, c)| Self::resolve_type_var_in(data, t, tv_nr, c, false))
                     .find(|r| !r.is_unknown())
                     .unwrap_or(Type::Unknown(0)),
                 None => Type::Unknown(0),

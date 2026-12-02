@@ -1,0 +1,8 @@
+fn take2(it: iterator<character>) -> text { a = next(it) ?? 'x'; b = next(it) ?? 'x'; "{a}{b}" }
+fn main() {
+  t = "aé€bcd";
+  println("call {take2(t[1..6] as iterator<character>)}");
+  u = t[1..6] as iterator<character>;
+  println("plain {next(u) ?? 'x'}");
+  r = ""; for c in t[1..6] { r += " {t[c#index..c#index + 1]}"; } println("idx-into-t{r}");
+}

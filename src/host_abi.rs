@@ -300,4 +300,5 @@ impl<T: Copy, const N: usize> IdTable<T, N> {
 /// The name of the symbol a generated cdylib exports to declare the type layout
 /// it was built against.  Read by [`layout_fp_of_relocated`] before the artifact
 /// is adopted.
+#[cfg(feature = "native-extensions")]
 pub(crate) const LAYOUT_FP_SYMBOL: &str = "loft_type_layout_fp_v1";

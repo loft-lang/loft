@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md.  Run: loft --interpret / --native <file>.
+// lookahead on a struct cursor (index-based), handed to a handler: shared via field mutation?
+// EXPECT (shared): -o=out pos=x
+struct Cur { v: vector<text>, at: integer }
+fn peek(self: Cur) -> text? { if self.at < len(self.v) { self.v[self.at] } else { null } }
+fn take(self: Cur) -> text? { p = self.peek(); if p != null { self.at += 1; } p }
+fn opt_value(c: Cur) -> text { p = c.peek() ?? ""; if p != "" && !p.starts_with("-") { c.take() ?? "" } else { "" } }
+fn main() { c = Cur { v: ["-o", "out", "x"], at: 0 }; s = ""; while true { a = c.take() ?? break; if a == "-o" { s += " -o={opt_value(c)}"; } else { s += " pos={a}"; } } println(s.trim()); }

@@ -1,4 +1,4 @@
-// @PLN231 probe — FAILS (@GH2707)
+// @PLN231 probe — PASSES (@GH2707 fixed in W0a)
 // Probe 62 — `-> &vector<T>` collection-field place return + keyed `hash` / `sorted` element place return.
 struct Entry { key: text, val: integer }
 struct StoreBox {

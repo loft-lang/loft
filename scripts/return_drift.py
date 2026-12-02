@@ -45,6 +45,11 @@ def drift_of(loft, path):
             parts = line.split("\t")
             if len(parts) >= 6:
                 rows.append((parts[1], parts[2], parts[3], parts[4], parts[5]))
+            elif len(parts) == 2 and parts[1].split(" ")[0] in ("settled", "unsettled"):
+                # Pass 2 repeated to settle the returns (`LOFT_PASS2_REPEAT`): how often, and
+                # whether a caller still read a stale one when the bound stopped it.
+                word, n = parts[1].split(" ")[0], int(parts[1].split(" ")[2])
+                rows.append((word, path, n, n, word))
     return path, rows
 
 
@@ -59,16 +64,25 @@ def measure(loft, jobs):
 
 def counts(out):
     names, programs, harmful, hnames, hprograms = set(), set(), 0, set(), set()
+    repeated, unsettled, most = 0, 0, 0
     for path, rows in out.items():
         for name, at, p1, p2, kind in rows or []:
+            if kind in ("settled", "unsettled"):
+                repeated += 1
+                unsettled += kind == "unsettled"
+                most = max(most, p1)
+                continue
             names.add(name)
             programs.add(path)
             if kind == "harmful":
                 harmful += 1
                 hnames.add(name)
                 hprograms.add(path)
-    return {"drift-names": len(names), "drift-programs": len(programs), "harmful": harmful,
-            "harmful-names": len(hnames), "harmful-programs": len(hprograms)}
+    c = {"drift-names": len(names), "drift-programs": len(programs), "harmful": harmful,
+         "harmful-names": len(hnames), "harmful-programs": len(hprograms)}
+    if repeated:
+        c.update({"repeated-programs": repeated, "most-repeats": most, "unsettled": unsettled})
+    return c
 
 
 def main():
@@ -87,11 +101,16 @@ def main():
           f"{c['drift-names']} function(s) in {c['drift-programs']} program(s) change their return "
           f"between the passes; HARMFUL {c['harmful']} instance(s), {c['harmful-names']} name(s), "
           f"{c['harmful-programs']} program(s)")
+    if "repeated-programs" in c:
+        print(f"pass 2 repeated in {c['repeated-programs']} program(s), at most "
+              f"{c['most-repeats']} time(s); UNSETTLED {c['unsettled']}")
     if "--list" in args:
         for path in sorted(out):
             for name, at, p1, p2, kind in out[path] or []:
                 if kind == "harmful":
                     print(f"  {path}\t{name}\t{p1} -> {p2}")
+                elif kind in ("settled", "unsettled"):
+                    print(f"  {path}\t{kind} after {p1} repeat(s)")
     if "--write-baseline" in args:
         with open(BASELINE, "w", encoding="utf-8") as fh:
             fh.write("# The return-drift census (scripts/return_drift.py, @PLN233): counts over the corpus.\n"
@@ -114,6 +133,16 @@ def main():
             return 1
         if was is not None and c["harmful"] < was:
             print(f"return drift: HARMFUL fell {was} -> {c['harmful']} — record it: --write-baseline")
+        # @PLN233 — pass 3 is allowed, but each program it changes is a pass-2 defect: a caller
+        # read a return protocol pass 2 then changed.  A ratchet: the count may only fall.
+        was3, now3 = base.get("repeated-programs"), c.get("repeated-programs", 0)
+        if was3 is not None and now3 > was3:
+            print(f"return drift: pass 3 changed {now3} program(s), the baseline is {was3} — "
+                  "each is a pass-2 defect (--list names them; @PLN233 § Pass 3)")
+            return 1
+        if was3 is not None and now3 < was3:
+            print(f"return drift: pass 3 changed {now3} program(s), down from {was3} — record "
+                  "it: --write-baseline")
     return 0
 
 

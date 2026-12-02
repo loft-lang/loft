@@ -189,8 +189,8 @@ fn identical_signatures_still_share() {
 
 // The same BOUND named twice, which is the commonest sharing of all: both headers must reach
 // the one placeholder, and a value must satisfy it from either.
-fn p_one1300<T: Printable>(x: T) -> text { x.to_text() }
-fn p_two1300<T: Printable>(x: T) -> text { "[{x.to_text()}]" }
+fn p_one1300<T: Printable>(x: T) -> text { x as text }
+fn p_two1300<T: Printable>(x: T) -> text { "[{x}]" }
 
 fn the_same_bound_twice_is_one_variable() {
   assert(p_one1300(7) == "7", "one: {p_one1300(7)}");

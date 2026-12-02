@@ -533,6 +533,12 @@ while [[ $# -gt 0 ]]; do
       if TEST_SELECT="$(changed_filter "$_ref")"; then
         SELECT_LABEL="changed:$_ref"
         lifetime_check_due "$_ref" && export LIFETIME_DUE=1
+      elif [[ $? -eq 2 ]]; then
+        # Nothing differs: nothing to select.  The curated set is for a diff that reaches
+        # every binary, and it does not fit the run's cap.  A committed branch is
+        # `--changed origin/main`.
+        echo "nothing to run: nothing differs from $_ref (a committed branch: --changed origin/main)"
+        exit 0
       else
         SELECT_LABEL="curated"; TEST_SELECT="$(curated_filter)"
       fi ;;

@@ -194,18 +194,32 @@ static loft_ref loft_reflect_field_at(loft_cx *cx, const loft_rlayout *L, const 
     return out;
 }
 
+static loft_word loft_rpath_step(loft_cx *cx, loft_store_t *ps, uint32_t inner, uint32_t stride, loft_word i) {
+    const void *p = loft_at(cx, ps, inner, 8 + (uint32_t) i * stride);
+    if (stride == 1) { uint8_t x; memcpy(&x, p, 1); return x; }
+    if (stride == 2) { int16_t x; memcpy(&x, p, 2); return x; }
+    if (stride == 4) { int32_t x; memcpy(&x, p, 4); return x == INT32_MIN ? LOFT_WORD_NULL : (loft_word) x; }
+    loft_word x; memcpy(&x, p, 8); return x;
+}
+
 /* `reflect_field_path_into`: each step but the last descends into an inline record. */
 static loft_ref loft_reflect_field_path_at(loft_cx *cx, const loft_rlayout *L, const loft_rtype *T, uint32_t nt, loft_ref value,
-                                           loft_ref path, uint16_t kt) {
+                                           loft_ref path, uint16_t kt, uint32_t stride) {
     int64_t n = loft_vec_len(cx, path);
     if (n == 0) return loft_reflect_field_at(cx, L, T, nt, value, value.pos, kt, -1);
+    if (!stride) {
+#ifdef LOFT_STD_INT4
+        stride = 4;
+#else
+        stride = 8;
+#endif
+    }
     loft_store_t *ps = loft_store_of(cx, path);
     uint32_t inner = loft_collection_rec(cx, ps, path.rec, path.pos);
     uint16_t cur = kt;
     uint32_t pos = value.pos;
     for (int64_t i = 0; i + 1 < n; i++) {
-        int64_t step;
-        memcpy(&step, loft_at(cx, ps, inner, 8 + (uint32_t) i * 8), 8);
+        loft_word step = loft_rpath_step(cx, ps, inner, stride, i);
         const loft_rdata *e = 0;
         if (cur < nt && step >= 0 && step <= 0xFFFF)
             for (int j = 0; j < T[cur].nd; j++)
@@ -214,8 +228,7 @@ static loft_ref loft_reflect_field_path_at(loft_cx *cx, const loft_rlayout *L, c
         pos += e->pos;
         cur = e->content;
     }
-    int64_t last;
-    memcpy(&last, loft_at(cx, ps, inner, 8 + (uint32_t) (n - 1) * 8), 8);
+    loft_word last = loft_rpath_step(cx, ps, inner, stride, n - 1);
     return loft_reflect_field_at(cx, L, T, nt, value, pos, cur, last);
 }
 #endif

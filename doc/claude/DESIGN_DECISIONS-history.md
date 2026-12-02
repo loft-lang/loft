@@ -372,6 +372,13 @@ tuple member destructures, projects and copies as a value.
 
 **Catalogue:** @F38 (arithmetic safety), @F44 (logging — panic/assert).
 
+> **Applied to narrowing, 2026-11-30 (owner, @PLN236 C7).**  `(N-Guard)` said a failed
+> `assert` halts "in every build" and `(N-Present)` that `x!` halts, while production logged and
+> went on — so a value the compiler had proved present arrived absent there.  The owner: the
+> null check has to be able to fail, and then the normal path applies — stop during testing,
+> report during production.  The rules now say so; the behaviour was already this on both
+> backends, and `production_mode_logs_and_continues_on_both_backends` guards it.
+
 > **Revised by [@C80](#c80--the-spreadsheet-fault-model-nothing-stops-a-running-calculation)
 > (2026-06-24).** The "development *may halt*" half no longer applies to **calculation**
 > faults (divide-by-zero, overflow, OOB, null-deref): those now yield **null and continue in
@@ -5195,6 +5202,22 @@ definition ids do not have to be order independent.
 
 **Built.** The guard alone — one body per caller with its callees above and below, asserting the
 value and the release trace of each.  Not built: the numbering change.
+
+**Amended 2026-11-30 (owner, @PLN236 candidate C4): every item, not only functions.**  The
+decision covered a callee's position only, and the formal text cited it in `(H-Drop)` alone,
+while 17 closed issues had turned on a TYPE, variant or function declared below its user
+(#1764, #1811, #2278, #2312, #2404, #2450, #2463, #2478, #2497, #2544, #2546, #2547, #2564,
+#2607, #2679, #2692, #2693; all fixed as defects, 14 `contract:settled`, 3 `silent-wrong`).
+The owner took the extension: `formal/calls.md` `(F-Order)` states it for every item.  Measured
+on `tuxedo-loft2` @ e2f39d495a before the rule was written: 44 cells (struct, plain enum,
+struct-enum and its variants, generic struct and enum, interface with and without default
+bodies, constant, function, generic function, user operator and conversion, recursive and
+mutually recursive types; used as field, parameter, return, nullable return, literal, pattern,
+`is` test, method call, default, `par` worker and context, closure, `-> &T`, `&Tree?` slot,
+record update), each in both orders on the interpreter (strict stores, poison) and the C
+backend, values and diagnostics compared.  42 cells are order-independent; the other two are
+one refusal at two sites, `D-call-33` (loft#2717), lifted the same day (formal/calls-history.md
+§ D-call-33).
 
 
 ## C169 — A C unit carries its whole runtime; no build compiles the runtime apart

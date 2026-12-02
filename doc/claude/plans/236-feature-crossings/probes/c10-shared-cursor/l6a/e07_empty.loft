@@ -1,0 +1,2 @@
+// EXPECT: |
+fn main() { v: vector<integer> = []; s = ""; for x in v { if x#last { s += "!"; } } println("{s}|"); }

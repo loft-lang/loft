@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 F4 probe — the order of an enum.
+// MEASURED (both backends): 3 Less
+enum C { Red, Green, Blue }
+fn main() { println("{Blue as integer} {(Red as integer) <=> (Blue as integer)}"); }

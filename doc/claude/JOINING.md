@@ -50,21 +50,25 @@ this order: `DERIVED` (it touches only derived artefacts), `DUP` (an earlier sou
 subject), `HERE` (its diff applies in reverse to this tree, file by file), `SUBJECT` (this
 branch has a commit of that subject — a sibling's pick of our own work, resolved against its
 tree), `SQUASHED` (a squash on the base lists it as a `* <subject>` line), `WIP` (a `wip` /
-`fixup!` / `squash!` checkpoint, left out while the rest of the source is taken; a commit
-that builds on it stops `apply` at its conflict, where it is resolved or dropped), `UNDONE-PAIR`
+`fixup!` / `squash!` checkpoint the source ENDS on, left out while the rest is taken), `UNDONE-PAIR`
 (a pending commit and a later one that exactly inverts it — the self-reverting run below, skipped
 whole), else `NEW`, or `PARTIAL` when only some of its files are here.
 
-So a commit meant to land is never named `wip:`: the join leaves it out, and nothing says so until
-a later commit that uses it fails to build on the joined base.
+Only that trailing run is left out.  A checkpoint with any commit after it is in the middle of
+the branch and is classified like every other commit: the commits after it were written on top
+of it, and joining them without it gives a tree no conflict reports when they touch other files
+(`trailing_wip` in `scripts/join.py`).  The survey, and `run` again at its end, lists what it
+left out under `LEFT OUT` with the command that takes it as well: `survey --take-wip <source>`,
+once per source whose checkpoints are wanted.  `scripts/join.py skipped` prints each left-out
+commit's full message and the files it changes (`--all`: every skipped commit).
 
 A source NOT on the base (a pre-squash branch) is cut first at its **squash point**: the
 newest of its commits that a squash on the base lists, read from every squash since the branch
 left the base.  A squash of the branch itself carries its tree, so a commit up to that point is
 in — `SQUASHED` when a squash lists it, `CARRIED` when it does not (a commit the squash's body
 left out) — and the ladder classifies the commits after it.  A JOIN's squash carries only what
-the join picked: it left the source's WIP checkpoints out (an older join left the run after one
-out too), below a squash point a later pick moved past them.  So a commit below the point
+the join picked: it left the WIP checkpoints the source ended on out (an older join left the run
+after one out too), below a squash point a later pick moved past them.  So a commit below the point
 whose diff applies forward and not in reverse, or one that changes a file such a commit
 changes, goes through the ladder as well, and its WIP checkpoints are left out there in plain
 view.

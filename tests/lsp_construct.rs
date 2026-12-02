@@ -56,6 +56,8 @@ const CELLS: &[(&str, &str, &str)] = &[
     ("  a = b ?? 0;", "??", "op:??"),
     ("  a = b ?? return;", "??", "op:??-return"),
     ("  a = b?;", "?", "op:?"),
+    ("  a = b!;", "!", "op:!"),
+    ("  if a and !b { }", "!", "op:logic"),
     ("  a = b ** 2;", "**", "op:**"),
     ("  if a == b { }", "==", "op:=="),
     ("  if a <= b { }", "<=", "op:compare"),

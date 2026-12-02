@@ -1378,6 +1378,45 @@ fn step_record(
     found
 }
 
+/// `@FR-I-Resume` — one step of a walk that resumes by KEY: the record after (`back`: before)
+/// the one it gave last, `rec`, whose key the walk kept as `at`.  The walk stands on `rec`'s
+/// slot only while the hint names a slot of a live leaf holding `rec` AND that record's key is
+/// still `at` — a removed record's number may be another record's now.  Otherwise it seeks the
+/// first key strictly above `at` (below it, `back`), and never reads `rec`, which may be gone.
+#[must_use]
+pub fn step_by_key(
+    hints: &WalkHints,
+    data: &DbRef,
+    stores: &[Store],
+    keys: &[Key],
+    rec: u32,
+    at: &[Content],
+    back: bool,
+) -> u32 {
+    let Some(arena) = arena_of(data, stores) else {
+        return 0;
+    };
+    let store = keys::store(data, stores);
+    let here = hinted(hints, arena, store, data.store_nr, rec).filter(|_| {
+        let r = DbRef {
+            store_nr: data.store_nr,
+            rec,
+            pos: 8,
+        };
+        keys::key_compare(at, &r, stores, keys) == Ordering::Equal
+    });
+    let to = match here {
+        Some(p) => arena.step(store, p, back),
+        None => find(data, back, stores, keys, at),
+    };
+    if to == 0 {
+        return 0;
+    }
+    let found = arena.rec(store, to / FANOUT, to % FANOUT);
+    remember(hints, data.store_nr, arena.0, found, to);
+    found
+}
+
 /// How many walks keep a hint at once, per thread: nested walks over different indexes
 /// each keep theirs.
 const HINTS: usize = 4;

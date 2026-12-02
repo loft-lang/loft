@@ -253,6 +253,14 @@ struct loft_cx {
     struct loft_live_scratch *scratches;
     int nscratches;
     int scratch_cap;
+    /* active vector and slice walks (`@FR-I-Position`, `loft_rt.h`) */
+    struct loft_walk_slot *walks;
+    uint32_t nwalks;
+    uint32_t capwalks;
+    uint32_t nlive_walks;
+    uint32_t walk_depth;
+    uint64_t active_gen_uid;
+    uint64_t next_gen_uid;
     /* stored images (`loft_image.h`) */
     char *pg_refusal;
     int gate_paged;

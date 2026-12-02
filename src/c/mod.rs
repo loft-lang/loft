@@ -403,14 +403,14 @@ pub(crate) struct Cx<'a> {
     pub(crate) sql_plans: std::cell::RefCell<std::collections::BTreeSet<u16>>,
     /// The lazy fetch functions written so far (`loft_lazy_fetch{n}`).
     pub(crate) lazy_fetchers: std::cell::Cell<usize>,
-    /// The place twins the unit calls (`twin_name`): a function by definition number, with
-    /// the mask of its `&` parameters that receive a store place rather than a variable.
-    twins: std::cell::RefCell<Vec<(u32, u64)>>,
+    /// `@FR-Fact-Twin` — the specialised writer twins the unit calls (`spell_twin`), in request
+    /// order so transitive requests from a twin's own body append cleanly.
+    twins: std::cell::RefCell<crate::twins::Twins>,
     /// The compiled-target rewrite switches (`LOFT_NO_*`), read once, as native reads them.
     pub(crate) switches: crate::lower::switches::Switches,
-    /// The loop verdict's memos shared across the unit (`hoist::hoistable`,
-    /// `hoist::callee_inputs`): which callees write a store, their write sets, their inputs.
-    pub(crate) hoist_memo: std::cell::RefCell<HoistMemo>,
+    /// `@FR-Fact-One` — one long-lived cross-call fact handle for the unit (`hoist::hoistable`,
+    /// `hoist::callee_inputs`, `writes::call_writes_store`, per-body slots pushed by `FnWriter`).
+    pub(crate) facts: std::cell::RefCell<crate::opt::facts::Facts<'static>>,
     /// `@FR-R-ValueRecord`'s plan (`opt::value_records`), computed on first use: empty under
     /// `LOFT_NO_VALUE_RECORD=1` and for a program whose plan holds a form the C does not
     /// write (`Cx::value_records`).
@@ -424,90 +424,6 @@ pub(crate) struct Cx<'a> {
     dv: std::cell::OnceCell<std::rc::Rc<crate::lower::decode_view::DvPlan>>,
     ps: std::cell::OnceCell<std::rc::Rc<crate::lower::decode_structure::PsPlan>>,
 }
-
-/// The memos [`Cx::hoist_memo`] keeps.
-#[derive(Default)]
-pub(crate) struct HoistMemo {
-    pub(crate) writes: crate::opt::body_writes::WriteCache,
-    pub(crate) inputs: crate::opt::hoist::InputCache,
-    pub(crate) stores_written: std::collections::HashMap<u32, bool>,
-}
-
-/// The mask bit of an `__inv` twin (`@FR-R-Inputs`): the function written again taking the
-/// headers its caller holds for the vectors it indexes (`hoist::callee_inputs`).  The bits
-/// below it are the place mask, one per `&` parameter.
-pub(crate) const INV_BIT: u64 = 1 << 63;
-
-/// The mask bit of a `__nk` twin (`@FR-R-HandOver`'s rotate clause): a suffix-keep callee
-/// written again without its keep statement, which the rotate has done
-/// (`lower::hand_over::keep_statement`).
-pub(crate) const NK_BIT: u64 = 1 << 62;
-
-/// The mask bit of an `__apr` twin (`@FR-R-Apart` instance 4): the function written again taking
-/// its apart parameter as the value's field buffers (`loft_text *loft_aprp`), not a record.
-pub(crate) const APR_BIT: u64 = 1 << 61;
-
-/// The mask bit of an `__apv` twin (`@FR-R-Apart` instance 2): the function written again
-/// answering its record of fixed-length float vectors as a value through `loft_apo`, taking its
-/// record parameters as values (`const loft_ap_<T> *`) and no return buffer.
-pub(crate) const APV_BIT: u64 = 1 << 60;
-
-/// The mask bit of a `__kh` twin (`@FR-R-Header`'s growth half, the kept-twin clause): the
-/// function written again taking its caller's header for its one vector parameter by pointer
-/// (`loft_vh *khp`), reading through it and deriving it again after each growth, so the
-/// caller's header is current when the call returns (`opt::apart::kept_growth_param`).
-pub(crate) const KH_BIT: u64 = 1 << 59;
-
-/// The mask bit of an `__ap` twin (`@FR-R-AppendTwin`): the function written again with its
-/// return buffer the CALLER's vector — `X += f(args)` calls `f__ap(args, X)` — so the body's
-/// appends land after X's own elements and the copy is gone (`opt::append_twin::eligible`).
-pub(crate) const AP_BIT: u64 = 1 << 58;
-
-/// The mask bit of a `__d` twin (`@FR-R-Destination`): the function written again with its
-/// return buffer the CALLER's fresh element — the moved field sits at the buffer's offset 0 —
-/// and its scalar fields answered as a tuple (`lower::destination::shape`).
-pub(crate) const DS_BIT: u64 = 1 << 57;
-
-/// The mask bit of a `__vf` twin (`@FR-R-Version`): a leaf's held-inputs twin written again
-/// with its decided tests taken, its proven element accesses at their index and its tested
-/// operations plain — called where the leaf's precondition holds over a loop's remaining range.
-pub(crate) const VF_BIT: u64 = 1 << 56;
-
-/// The bits of a `__nn` twin (`@FR-R-NonSentinelParam`'s twin clause), one per parameter from
-/// bit 32: the function written again with those parameters seeded as non-sentinel, called by
-/// a call site whose arguments prove them where the program-wide fact cannot (another caller
-/// passes a value that may be null).  The first [`NN_PARAMS`] parameters can be named, so the
-/// mask ends at bit 53, below every named twin bit — one bit more and parameter 23 would read
-/// as `DV_BIT`.
-pub(crate) const NN_SHIFT: u32 = 32;
-pub(crate) const NN_PARAMS: usize = 22;
-pub(crate) const NN_MASK: u64 = ((1u64 << NN_PARAMS) - 1) << NN_SHIFT;
-const _: () = assert!(
-    NN_MASK
-        & (DV_BIT
-            | RG_BIT
-            | VF_BIT
-            | DS_BIT
-            | AP_BIT
-            | KH_BIT
-            | APV_BIT
-            | APR_BIT
-            | NK_BIT
-            | INV_BIT)
-        == 0
-);
-
-/// The mask bit of a `__dv` twin (`@FR-R-DecodeView`): a function of a decode region written
-/// again over the twin layout — a text or byte-string field of a view type may hold a span of
-/// the root's frame (`body/decode_view.rs`).  Every call a twin or a root makes to a region
-/// function takes it, with whatever other variant the call takes.
-pub(crate) const DV_BIT: u64 = 1 << 54;
-
-/// The mask bit of a `__rg` twin (`@FR-R-RangedCall`): the function written again with its
-/// integer parameters seeded within `[-L, L]` (`opt::ranged_call::param_seeds`), called where
-/// the caller's facts prove every integer argument there, so `(R-Range)` writes the operators
-/// those bounds make unable to fault plain — native's `__rg` variant.
-pub(crate) const RG_BIT: u64 = 1 << 55;
 
 /// The record collections beside a plain vector the C carries; each layout is described in
 /// `loft_keyed.h`.  An `array` and an `ordered` are the forms a vector and a sorted take when
@@ -583,10 +499,10 @@ impl<'a> Cx<'a> {
             par_sites: std::cell::Cell::new(0),
             sql_plans: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             lazy_fetchers: std::cell::Cell::new(0),
-            twins: std::cell::RefCell::new(Vec::new()),
+            twins: std::cell::RefCell::new(crate::twins::Twins::default()),
             switches: crate::lower::switches::Switches::from_env(),
             guard_free: std::cell::RefCell::default(),
-            hoist_memo: std::cell::RefCell::new(HoistMemo::default()),
+            facts: std::cell::RefCell::new(crate::opt::facts::Facts::fresh()),
             vr: std::cell::OnceCell::new(),
             vr_ptr: std::cell::RefCell::new(std::collections::HashMap::new()),
             apr: std::cell::OnceCell::new(),
@@ -1801,51 +1717,87 @@ pub(crate) fn type_word(tp: &Type) -> String {
         .to_string()
 }
 
-/// The C name of definition `d`: the identifier every compiled target gives it.
+/// `@FR-Fact-Twin` — the C identifier of `key`, spelling every assumption in the C writer's
+/// fixed suffix order (`__dv`, `_pl<mask>`, `__inv`, `__nk`, `__apr`, `__apv`, `__kh`,
+/// `__nn<hex>`, `__ap`, `__d`, `__vf`, `__rg`).  A plain key spells the function itself.
 #[must_use]
-/// The C name of `d`'s place twin for `mask` (`_pl<mask>`; `_st` is the IR's own text
-/// instances, `parser/store_text.rs`): the function written again with each `&`
-/// parameter whose bit is set receiving a store place (a field, an element) as a `loft_ref`
-/// — `--native`'s `_st` twins.  Mask 0 is the function itself.
-/// An `__inv` twin ([`INV_BIT`]) adds `__inv` after the place mask's name.
-pub(crate) fn twin_name(data: &Data, d: u32, mask: u64) -> String {
-    let places = mask
-        & !INV_BIT
-        & !NK_BIT
-        & !APR_BIT
-        & !APV_BIT
-        & !KH_BIT
-        & !AP_BIT
-        & !DS_BIT
-        & !VF_BIT
-        & !RG_BIT
-        & !DV_BIT
-        & !NN_MASK;
-    let inv = if mask & INV_BIT == 0 { "" } else { "__inv" };
-    let kh = if mask & KH_BIT == 0 { "" } else { "__kh" };
-    let nn_bits = (mask & NN_MASK) >> NN_SHIFT;
-    let kh = if nn_bits == 0 {
+pub(crate) fn spell_twin(data: &Data, key: &crate::twins::TwinKey) -> String {
+    use crate::twins::Assumption;
+    let places = key.assume.place_mask();
+    let inv = if key.has(Assumption::Inputs) {
+        "__inv"
+    } else {
+        ""
+    };
+    let kh = if key.has(Assumption::Kept) {
+        "__kh"
+    } else {
+        ""
+    };
+    let nn_params = key.assume.non_sentinel_params();
+    let mut nn_bits = 0u64;
+    let mut nn_high = String::new();
+    for p in nn_params {
+        if p < 64 {
+            nn_bits |= 1u64 << p;
+        } else {
+            let _ = write!(nn_high, "_{p}");
+        }
+    }
+    let kh = if nn_bits == 0 && nn_high.is_empty() {
         kh.to_string()
     } else {
-        format!("{kh}__nn{nn_bits:x}")
+        format!("{kh}__nn{nn_bits:x}{nn_high}")
     };
-    let nk = if mask & NK_BIT == 0 { "" } else { "__nk" };
-    let apr = if mask & APR_BIT == 0 { "" } else { "__apr" };
-    let apv = if mask & APV_BIT == 0 { "" } else { "__apv" };
-    let ap = if mask & AP_BIT == 0 { "" } else { "__ap" };
-    let ds = if mask & DS_BIT == 0 { "" } else { "__d" };
-    let vf = if mask & VF_BIT == 0 { "" } else { "__vf" };
-    let rg = if mask & RG_BIT == 0 { "" } else { "__rg" };
-    let dv = if mask & DV_BIT == 0 { "" } else { "__dv" };
+    let nk = if key.has(Assumption::NoKeep) {
+        "__nk"
+    } else {
+        ""
+    };
+    let apr = if key.has(Assumption::Apart) {
+        "__apr"
+    } else {
+        ""
+    };
+    let apv = if key.has(Assumption::ApartValue) {
+        "__apv"
+    } else {
+        ""
+    };
+    let ap = if key.has(Assumption::AppendBuf) {
+        "__ap"
+    } else {
+        ""
+    };
+    let ds = if key.has(Assumption::Destination(0)) {
+        "__d"
+    } else {
+        ""
+    };
+    let vf = if key.has(Assumption::Fast) {
+        "__vf"
+    } else {
+        ""
+    };
+    let rg = if key.has(Assumption::Interval) {
+        "__rg"
+    } else {
+        ""
+    };
+    let dv = if key.has(Assumption::DecodeView) {
+        "__dv"
+    } else {
+        ""
+    };
     if places == 0 {
         format!(
             "{}{dv}{inv}{nk}{apr}{apv}{kh}{ap}{ds}{vf}{rg}",
-            c_name(data, d)
+            c_name(data, key.of)
         )
     } else {
         format!(
             "{}{dv}_pl{places}{inv}{nk}{apr}{apv}{kh}{ap}{ds}{vf}{rg}",
-            c_name(data, d)
+            c_name(data, key.of)
         )
     }
 }
@@ -1863,18 +1815,9 @@ impl Cx<'_> {
         {
             return None;
         }
-        let memo = &mut *self.hoist_memo.borrow_mut();
-        crate::opt::hoist::callee_inputs(
-            d,
-            self.data,
-            self.stores,
-            &mut crate::opt::facts::Facts::with(
-                &mut memo.stores_written,
-                &mut memo.writes,
-                Some(&mut memo.inputs),
-            )
-            .with_schema(self.stores),
-        )
+        self.facts.borrow_mut().unit_hoist(true, self.stores, |fx| {
+            crate::opt::hoist::callee_inputs(d, self.data, self.stores, fx)
+        })
     }
 
     /// Does a call to `d` run no store write?  Then a text argument may view the store it was
@@ -1945,13 +1888,10 @@ impl Cx<'_> {
     }
 
     pub(crate) fn call_keeps_stores(&self, d: u32) -> bool {
-        let memo = &mut *self.hoist_memo.borrow_mut();
-        !crate::opt::writes::call_writes_store(
-            d,
-            self.data,
-            &mut crate::opt::facts::Facts::over(&mut memo.stores_written),
-            None,
-        )
+        !self
+            .facts
+            .borrow_mut()
+            .unit_stores(|fx| crate::opt::writes::call_writes_store(d, self.data, fx, None))
     }
 
     /// `@FR-R-Destination`: `d`'s destination twin shape, its moved field at offset 0.
@@ -1989,8 +1929,8 @@ impl Cx<'_> {
             .twins
             .borrow()
             .iter()
-            .filter(|(_, m)| m & INV_BIT != 0)
-            .map(|(d, _)| *d)
+            .filter(|(k, _)| k.has(crate::twins::Assumption::Inputs))
+            .map(|(k, _)| k.of)
             .collect();
         for &c in self.loop_callees.borrow().iter() {
             if cands.contains(&c) {
@@ -2015,12 +1955,9 @@ impl Cx<'_> {
         hot
     }
 
-    /// The place twin `(d, mask)` is called: it is written with the unit.
-    pub(crate) fn request_twin(&self, d: u32, mask: u64) {
-        let mut t = self.twins.borrow_mut();
-        if !t.contains(&(d, mask)) {
-            t.push((d, mask));
-        }
+    /// `@FR-Fact-Twin` — register writer twin `key` for emission with this unit.
+    pub(crate) fn request_twin(&self, key: crate::twins::TwinKey) {
+        self.twins.borrow_mut().request_writer(key);
     }
 }
 
@@ -2353,9 +2290,16 @@ fn write_twins(
     bodies: &mut String,
 ) -> Result<(), Refusal> {
     while *written < cx.twins.borrow().len() {
-        let (d, mask) = cx.twins.borrow()[*written];
+        let key = cx
+            .twins
+            .borrow()
+            .get(*written)
+            .expect("in-bounds twin")
+            .0
+            .clone();
         *written += 1;
-        let (sig, body) = function(cx, d, mask).map_err(|why| Refusal {
+        let d = key.of;
+        let (sig, body) = function(cx, &key).map_err(|why| Refusal {
             function: cx.data.def(d).original_name().clone(),
             why,
         })?;
@@ -2373,17 +2317,12 @@ fn write_twins(
 pub fn unported_natives(data: &Data) -> Vec<String> {
     // An interface's method declarations and a bound's stubs are resolved to the type's own
     // method before any code is written, so no unit calls one.
-    let members: std::collections::HashSet<u32> = (0..data.definitions())
-        .filter(|&d| matches!(data.def_type(d), DefType::Interface))
-        .flat_map(|d| data.children_of(d))
-        .collect();
     let mut out: Vec<String> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
             matches!(def.def_type(), DefType::Function)
                 && !is_operator(data, d)
-                && !members.contains(&d)
-                && !Data::is_bound_stub_name(def.name())
+                && !data.is_interface_or_bound_stub(d)
                 && def.code() == &Value::Null
                 && def.c_sig.is_empty()
                 && def.native().is_empty()
@@ -2565,10 +2504,11 @@ fn emit_unit_with(
     let split = split_units_asked(hosted.is_some() || shape.browser || shape.wasm);
     cx.split_units.set(split);
     for &d in &fns {
-        let (sig, body) = function(&cx, d, 0).map_err(|why| Refusal {
-            function: data.def(d).original_name().clone(),
-            why,
-        })?;
+        let (sig, body) =
+            function(&cx, &crate::twins::TwinKey::plain(d)).map_err(|why| Refusal {
+                function: data.def(d).original_name().clone(),
+                why,
+            })?;
         let _ = writeln!(protos, "{sig};");
         if split {
             // @PLN229 B1: each function's body goes to the unit of the file it is declared in.
@@ -3309,10 +3249,16 @@ fn unit_defines(
     // of its directory the way the interpreter does, through the full lowercase mapping
     // (`str::to_lowercase`): `É.txt` beside `é.txt` is a case clash, not a second file.  The
     // table is the one `t.to_lowercase()` already registers, so only such a unit carries it.
-    if reached
-        .iter()
-        .any(|&d| data.def(d).position.file.ends_with("02_files.loft"))
-    {
+    // The library is the file's FUNCTIONS.  An operator declared there is no file access: an
+    // `Op…` (the walks', the cursors') is in every unit with a loop, and a type's own
+    // `operator to_text` (`Release`'s) in every unit that formats a record (`@C177` reaches
+    // every override), so counting either gave such units the table.
+    if reached.iter().any(|&d| {
+        let def = data.def(d);
+        def.position.file.ends_with("02_files.loft")
+            && !is_operator(data, d)
+            && !def.name().contains('#')
+    }) {
         cx.unicode_case(false);
         out.push_str("#define LOFT_PATH_FOLD 1\n");
     }
@@ -3526,7 +3472,7 @@ static loft_ref loft_reflect_field(loft_cx *cx, loft_ref value, int64_t position
 }
 
 static loft_ref loft_reflect_field_path(loft_cx *cx, loft_ref value, loft_ref path, int64_t kt) {
-    return loft_reflect_field_path_at(cx, &loft_rlay, loft_rtypes, loft_nrtypes, value, path, (uint16_t) kt);
+    return loft_reflect_field_path_at(cx, &loft_rlay, loft_rtypes, loft_nrtypes, value, path, (uint16_t) kt, (uint32_t) (((uint64_t) kt >> 16) & 0xFF));
 }
 
 static loft_ref loft_type_named(loft_cx *cx, loft_str name) {
@@ -4097,8 +4043,8 @@ fn small_function(statements: usize) -> bool {
 
 /// `@FR-R-Inline`'s twin clause, the helper half: a plain function of this size or less that a
 /// hinted twin or a twin's caller calls is hinted with it; decided once the twins are written.
-fn hot_helper_size(mask: u64, statements: usize) -> bool {
-    mask == 0
+fn hot_helper_size(key: &crate::twins::TwinKey, statements: usize) -> bool {
+    key.is_plain()
         && statements <= 80
         && !crate::env_once!(std::env::var("LOFT_NO_INLINE_TWIN").is_ok_and(|v| v != "0"))
         && !crate::env_once!(std::env::var("LOFT_NO_INLINE_HINT").is_ok_and(|v| v != "0"))
@@ -4107,32 +4053,23 @@ fn hot_helper_size(mask: u64, statements: usize) -> bool {
 /// `@FR-R-Inline`'s twin clause: an `__inv` twin exists only because a loop holds its inputs
 /// for the call, so every call of it is hot; up to this size it is hinted inline whatever the
 /// twelve-statement bound says.
-fn hot_twin(mask: u64, statements: usize) -> bool {
-    mask & INV_BIT != 0
+fn hot_twin(key: &crate::twins::TwinKey, statements: usize) -> bool {
+    key.has(crate::twins::Assumption::Inputs)
         && statements <= 64
         && !crate::env_once!(std::env::var("LOFT_NO_INLINE_TWIN").is_ok_and(|v| v != "0"))
         && !crate::env_once!(std::env::var("LOFT_NO_INLINE_HINT").is_ok_and(|v| v != "0"))
 }
 
-/// The signature and the body of function `d`.
+/// The signature and the body of `key`.
 #[expect(clippy::too_many_lines)]
-fn function(cx: &Cx, d: u32, mask: u64) -> Result<(String, String), String> {
+fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), String> {
+    use crate::twins::Assumption;
+    let d = key.of;
     let data = cx.data;
     // Writing the body changes no body, so the ownership oracle's whole-function walk is done
     // once for it, not once per question the writer asks — as the bytecode and Rust writers do.
     let _defs_memo = crate::use_analysis::defs_memo_scope(data, d);
-    let places = mask
-        & !INV_BIT
-        & !NK_BIT
-        & !APR_BIT
-        & !APV_BIT
-        & !KH_BIT
-        & !AP_BIT
-        & !DS_BIT
-        & !VF_BIT
-        & !RG_BIT
-        & !DV_BIT
-        & !NN_MASK;
+    let places = key.assume.place_mask();
     let def = data.def(d);
     // A `#c` binding (@PLN24): the C function itself, called by its declared signature — a
     // `#c_twin` too, whose body the C backend's definitions do not hold.
@@ -4202,9 +4139,7 @@ fn function(cx: &Cx, d: u32, mask: u64) -> Result<(String, String), String> {
     }
     // `@FR-R-Apart` instance 2: an `__apv` twin answers its value through `loft_apo` and takes
     // no return buffer; its record parameters arrive as values.
-    let apv = if mask & APV_BIT == 0 {
-        None
-    } else {
+    let apv = if key.has(Assumption::ApartValue) {
         let plan = cx.ap2_plan();
         let rec = *plan
             .twins
@@ -4212,16 +4147,18 @@ fn function(cx: &Cx, d: u32, mask: u64) -> Result<(String, String), String> {
             .ok_or("an __apv twin of a function the plan has no twin for")?;
         let roles = plan.twin_roles.get(&d).cloned().unwrap_or_default();
         Some((rec, roles, def.hidden_return_buffer_attr()))
+    } else {
+        None
     };
     let ret = if apv.is_some() { CType::Void } else { ret };
     // `@FR-R-Destination` — a `__d` twin answers its scalar fields as a tuple.
-    let ret = if mask & DS_BIT == 0 {
-        ret
-    } else {
+    let ret = if key.has(Assumption::Destination(0)) {
         let shape = cx
             .dest_shape(d)
             .ok_or("a __d twin of a function with no destination shape")?;
         CType::Tuple(cx.tuple_id(shape.scalars.iter().map(dest_scalar_ctype).collect()))
+    } else {
+        ret
     };
     let vars = def.variables();
     // The parameters are the argument variables, in number order: `ref_return` can promote a
@@ -4231,7 +4168,7 @@ fn function(cx: &Cx, d: u32, mask: u64) -> Result<(String, String), String> {
         return Err("parameters that do not match their arguments".into());
     }
     let mut shapes = variable_shapes(cx, vars, def.code(), &args, data.body_width32(d))?;
-    if mask == 0 {
+    if key.is_plain() {
         trace_shapes(cx, d, &shapes);
         trace_counters(cx, d);
         body::trace_texts(cx, d);
@@ -4247,9 +4184,7 @@ fn function(cx: &Cx, d: u32, mask: u64) -> Result<(String, String), String> {
     }
     let dropped = vr_shapes(cx, d, vr_key, &mut shapes);
     // `@FR-R-Apart` instance 4: an `__apr` twin takes its apart parameter as the field buffers.
-    let apr_at = if mask & APR_BIT == 0 {
-        None
-    } else {
+    let apr_at = if key.has(Assumption::Apart) {
         Some(
             cx.apr_plan()
                 .twins
@@ -4257,6 +4192,8 @@ fn function(cx: &Cx, d: u32, mask: u64) -> Result<(String, String), String> {
                 .ok_or("an __apr twin of a function the plan has no twin for")?
                 .1,
         )
+    } else {
+        None
     };
     let vr_ptr = cx.vr_ptr_params(d);
     // Each parameter's declaration by variable, for a `parallel` arm that reads one.
@@ -4274,7 +4211,7 @@ fn function(cx: &Cx, d: u32, mask: u64) -> Result<(String, String), String> {
                 format!("const {t} *loft_avp{a}")
             } else if apr_at == Some(i) {
                 "loft_text *loft_aprp".to_string()
-            } else if places & (1 << i) != 0 || vars.is_store_text_link(a) {
+            } else if key.assume.has_place(i) || vars.is_store_text_link(a) {
                 format!("loft_ref {name}")
             } else if matches!(vars.tp(a).base(), Type::RefVar(_)) {
                 format!("{} *{name}", held(cx, c))
@@ -4291,17 +4228,18 @@ fn function(cx: &Cx, d: u32, mask: u64) -> Result<(String, String), String> {
     // them; its body serves those vectors' accesses from them as a loop's held headers.
     let mut params = params;
     // `@FR-R-AppendTwin`'s window clause: the caller's push window over the buffer.
-    if mask & AP_BIT != 0 && cx.ap_window(d).is_some() {
+    if key.has(Assumption::AppendBuf) && cx.ap_window(d).is_some() {
         params.push("loft_win *loft_apw".to_string());
     }
     if let Some((rec, _, _)) = &apv {
         let t = cx.ap2_ctype(*rec).ok_or("an __apv twin of no apart type")?;
         params.push(format!("{t} *loft_apo"));
     }
-    let (mut inputs, scalar_inputs) = inv_inputs(cx, d, mask, &mut params)?;
+    let has_inv = key.has(Assumption::Inputs);
+    let (mut inputs, scalar_inputs) = inv_inputs(cx, d, has_inv, &mut params)?;
     // A `__kh` twin: the caller's header for its vector parameter, by pointer — held, with its
     // base, and derived again through the pointer after each growth (`kept`).
-    let kept = mask & KH_BIT != 0;
+    let kept = key.has(Assumption::Kept);
     if kept {
         let k = crate::opt::apart::kept_growth_param(data, d)
             .ok_or("a __kh twin of a function that keeps no header")?;
@@ -4320,13 +4258,13 @@ fn function(cx: &Cx, d: u32, mask: u64) -> Result<(String, String), String> {
         .chain(params)
         .collect::<Vec<_>>()
         .join(", ");
-    let name = twin_name(data, d, mask);
+    let name = spell_twin(data, key);
     let sig = format!("static {} {name}({params})", held(cx, ret));
     // `LOFT_REWRITE_CENSUS_FN`: this body's admissions under its own name, phase `c`, so they
     // line up with the native writer's per function.
     let _census_body = crate::rewrite_census::InBody::enter("c", def.name());
-    if let Type::Iterator(elem, _) = def.returned().base() {
-        if mask != 0 {
+    if let Type::Iterator(elem, ..) = def.returned().base() {
+        if !key.is_plain() {
             return Err("a generator handed a store place for a & parameter".into());
         }
         // A tuple rides the frame as a struct copy, a move; a yield copies its texts into the
@@ -4346,12 +4284,14 @@ fn function(cx: &Cx, d: u32, mask: u64) -> Result<(String, String), String> {
     // without it when the writer declines it.
     // A root of `@FR-R-DecodeView` keeps its decoded values in the store, where their span
     // words are: it takes no transient site.
-    let dv_root = mask & DV_BIT == 0 && cx.dv_plan().roots.contains_key(&d);
-    let site = if mask == 0 && inputs.is_empty() && scalar_inputs.is_empty() && !kept && !dv_root {
-        body::transient::site_plan(cx, d)
-    } else {
-        None
-    };
+    let has_dv = key.has(Assumption::DecodeView);
+    let dv_root = !has_dv && cx.dv_plan().roots.contains_key(&d);
+    let site =
+        if key.is_plain() && inputs.is_empty() && scalar_inputs.is_empty() && !kept && !dv_root {
+            body::transient::site_plan(cx, d)
+        } else {
+            None
+        };
     let tried = site.and_then(|tf| {
         let mut s = shapes.clone();
         tf.shape(&mut s);
@@ -4359,7 +4299,7 @@ fn function(cx: &Cx, d: u32, mask: u64) -> Result<(String, String), String> {
             .param_decls(param_decls.clone())
             .places(places)
             .transient(tf)
-            .decode_view(mask & DV_BIT != 0)
+            .decode_view(has_dv)
             .write()
         {
             Ok(b) => {
@@ -4379,7 +4319,7 @@ fn function(cx: &Cx, d: u32, mask: u64) -> Result<(String, String), String> {
     });
     // `@FR-R-Cold`'s loft clause: the ordinary body only — a twin's carries what its call site
     // set up.
-    let cold = mask == 0 && places == 0 && inputs.is_empty() && scalar_inputs.is_empty() && !kept;
+    let cold = key.is_plain() && inputs.is_empty() && scalar_inputs.is_empty() && !kept;
     let ordinary = |cold: bool, shapes: Vec<CType>, inputs, scalar_inputs| {
         body::FnWriter::new(cx, d, shapes, ret)
             .param_decls(param_decls.clone())
@@ -4388,22 +4328,22 @@ fn function(cx: &Cx, d: u32, mask: u64) -> Result<(String, String), String> {
             .inputs(inputs)
             .scalar_inputs(scalar_inputs)
             .kept_growth(kept)
-            .nn_seed(mask)
-            .ranged(mask & RG_BIT != 0, mask & INV_BIT != 0)
-            .nokeep(mask & NK_BIT != 0)?
-            .apart(mask & APR_BIT != 0)
-            .apart_value(mask & APV_BIT != 0)
-            .append_twin(mask & AP_BIT != 0)
-            .destination(mask & DS_BIT != 0)
-            .version_fast(mask & VF_BIT != 0)?
-            .decode_view(mask & DV_BIT != 0)
+            .nn_seed(key.assume.non_sentinel_params())
+            .ranged(key.has(Assumption::Interval), has_inv)
+            .nokeep(key.has(Assumption::NoKeep))?
+            .apart(key.has(Assumption::Apart))
+            .apart_value(key.has(Assumption::ApartValue))
+            .append_twin(key.has(Assumption::AppendBuf))
+            .destination(key.has(Assumption::Destination(0)))
+            .version_fast(key.has(Assumption::Fast))?
+            .decode_view(has_dv)
             .write()
     };
     // `@FR-R-DecodeView`'s structure clause: a root whose chain holds every decoded value as a
     // position is written in its positional form, under its own name; one this writer cannot
     // write keeps the form it had.
     let tried = match tried {
-        None if mask == 0 && cx.ps_plan().roots.contains(&d) => {
+        None if key.is_plain() && cx.ps_plan().roots.contains(&d) => {
             let mut s = shapes.clone();
             body::decode_structure::consumer_shapes(cx, d, &mut s);
             match body::FnWriter::new(cx, d, s, ret)
@@ -4443,9 +4383,10 @@ fn function(cx: &Cx, d: u32, mask: u64) -> Result<(String, String), String> {
     let body = tabulated(cx, d, ret, &params, body);
     // `@FR-R-Inline`: a small function is declared `inline`, its frame wrapper with it.
     // A `__rg` twin is its base's body with plainer operators: it is hinted as its base is.
-    let inline = small_function(statements) || hot_twin(mask & !RG_BIT, statements);
+    let base_key = key.without(Assumption::Interval);
+    let inline = small_function(statements) || hot_twin(&base_key, statements);
     crate::rewrite_census::fired("R-Inline", usize::from(inline));
-    let helper = !inline && hot_helper_size(mask & !RG_BIT, statements);
+    let helper = !inline && hot_helper_size(&base_key, statements);
     let storage = if inline {
         "static inline".to_string()
     } else if helper {
@@ -4473,7 +4414,7 @@ fn function(cx: &Cx, d: u32, mask: u64) -> Result<(String, String), String> {
         .dv_plan()
         .roots
         .get(&d)
-        .filter(|_| mask & DV_BIT == 0)
+        .filter(|_| !has_dv)
         .map(|&b| body::var_name(vars.name(b), b));
     Ok((
         sig,
@@ -4508,13 +4449,13 @@ pub(crate) fn twin_scalar_shape(cx: &Cx, getter: &Value) -> Option<CType> {
 
 /// An `__inv` twin's inputs, appended to `params` — first each record scalar it reads
 /// (`is{k}`, rustc's `__is_k`), then each header (`hi{k}`) — and the frames its body serves
-/// them from: the scalars as a loop's held scalars, the headers as its held headers.  None for
-/// any other mask.
+/// them from: the scalars as a loop's held scalars, the headers as its held headers.  None when
+/// `has_inv` is false.
 #[allow(clippy::type_complexity)]
 fn inv_inputs(
     cx: &Cx,
     d: u32,
-    mask: u64,
+    has_inv: bool,
     params: &mut Vec<String>,
 ) -> Result<
     (
@@ -4525,7 +4466,7 @@ fn inv_inputs(
 > {
     let mut inputs = Vec::new();
     let mut scalars = Vec::new();
-    if mask & INV_BIT != 0 {
+    if has_inv {
         let fi = cx
             .callee_inputs(d)
             .ok_or("an __inv twin of a function with no inputs")?;
@@ -5970,7 +5911,7 @@ fn framed(
         && !cx.switches.guard_free_disabled
         && cx.guard_free.borrow_mut().is_guard_free(cx.data, d);
     crate::rewrite_census::fired("R-GuardFree", usize::from(guard_free));
-    let (push, release) = if hands_up || guard_free {
+    let (mut push, mut release) = if hands_up || guard_free {
         (push, String::new())
     } else {
         (
@@ -5978,6 +5919,12 @@ fn framed(
             "    if (cx->nfnrefs != fm) loft_fnref_release(cx, fm);\n".to_string(),
         )
     };
+    if body.contains("loft_walk_begin(") {
+        push.push_str("    uint32_t wm = ++cx->walk_depth;\n");
+        release.push_str(
+            "    if (cx->nlive_walks) loft_walk_end_frame(cx, wm);\n    cx->walk_depth--;\n",
+        );
+    }
     if ret == CType::Void {
         format!(
             "{push}{dv_enter}    {call};\n{dv_leave}{release}    LOFT_HOLD_BACK(hm);\n    loft_frame_pop(cx);\n"

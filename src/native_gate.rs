@@ -149,7 +149,7 @@ pub fn bridge_decline(data: &Data, d: u32) -> Option<String> {
                 )
                 // @PLN199 D1 — a generator: the bridge registers it in the host's coroutine
                 // table and answers the handle (`HostTable::coroutine_adopt`).
-                || matches!(ret, Type::Iterator(elem, _) if generator_crosses(elem))
+                || matches!(ret, Type::Iterator(elem, ..) if generator_crosses(elem))
                 // @PLN199 C1 — a function value is returned as its `(d_nr, closure)`; the
                 // interpreter calls it like any of its own.
                 || matches!(ret, Type::Function(..))
@@ -254,7 +254,7 @@ fn is_bridge_type(t: &Type) -> bool {
     }
     // @PLN199 D3 — a generator handle, interpreted or compiled: both advance through the
     // host's table (`coroutine_host::CoroutineHost`).
-    if let Type::Iterator(elem, _) = t.base() {
+    if let Type::Iterator(elem, ..) = t.base() {
         return generator_crosses(elem);
     }
     is_scalar_type(t)
@@ -359,6 +359,9 @@ pub enum Decline {
     CallRef,
     /// The body calls this function, which itself stays interpreted.
     Callee(u32),
+    /// `type_named(name)`: a library unit's reflection table holds the library's own types and
+    /// not the program's, so a name the program declared would answer null there.
+    ReflectByName,
 }
 
 fn fn_decline(data: &Data, d_nr: u32, visited: &mut HashSet<u32>) -> Option<Decline> {
@@ -369,7 +372,7 @@ fn fn_decline(data: &Data, d_nr: u32, visited: &mut HashSet<u32>) -> Option<Decl
         return None; // cycle — already being checked higher up the stack
     }
     let def = data.def(d_nr);
-    if !matches!(def.def_type(), DefType::Function) {
+    if !matches!(def.def_type(), DefType::Function) || data.is_interface_or_bound_stub(d_nr) {
         return Some(Decline::NotFunction);
     }
     // @PLN24 — a `#c` definition is ALREADY bound, to a C symbol, and its empty
@@ -382,10 +385,18 @@ fn fn_decline(data: &Data, d_nr: u32, visited: &mut HashSet<u32>) -> Option<Decl
     if def.is_c_binding() {
         return Some(Decline::CBinding);
     }
+    // A library unit answers `type_named` from the reflection table emitted for the unit
+    // (`loft_rtypes`), which holds the library's own types and the built-in ones: a program
+    // type, the one a caller usually names, answers null there.  Interpreted, the lookup reads
+    // the program's own table (`Stores::name`), as a bridge resolves a hidden destination's
+    // type in the caller's store (`native_key`): the unit's type IDs are another ID space.
+    if def.name() == "n_type_named" {
+        return Some(Decline::ReflectByName);
+    }
     // @PLN199 D1 — a generator compiles, unless its yield has no native transport: the
     // generator's emitter answers that with a `compile_error!` naming it, which in a library
     // would fail the whole cdylib.
-    if let Type::Iterator(elem, _) = def.returned().base()
+    if let Type::Iterator(elem, ..) = def.returned().base()
         && crate::coroutine_layout::channel_tag(elem) == crate::coroutine_layout::CHANNEL_NONE
     {
         return Some(Decline::Yield);
@@ -529,6 +540,10 @@ pub fn explain_interpreted(data: &Data, d_nr: u32) -> Option<String> {
                             .to_string()
                     }
                     Decline::Callee(c) => format!("a cycle through `{}`", data.def(c).name()),
+                    Decline::ReflectByName => {
+                        "`type_named`, which a library unit answers from its own types only"
+                            .to_string()
+                    }
                 };
                 return Some(if chain.is_empty() {
                     format!("its body uses {why}")

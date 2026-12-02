@@ -242,9 +242,13 @@ quadratic time above 400 runtime-call sites in one function, where gcc stays lin
 long test `main` can cost minutes.  `src/c/split.rs` therefore writes a function body over
 300 runtime-call sites as a chain of `LOFT_NOINLINE` parts, `<fn>__part<k>`.  Each part holds
 consecutive top-level statements, and the locals that live across parts share one frame
-struct.  A body the pass cannot read for certain stays whole: a `setjmp`, a preprocessor
-conditional, a block comment over lines, or a label it cannot place.  A split changes no
-answer.  The function is written both ways, the parts under `#if LOFT_C_SPLIT_ABOVE > 0 &&
+struct.  No part boundary falls inside a preprocessor conditional: one inside a statement
+moves with that statement, a top-level `#if … #endif` region that only acts moves as one unit,
+and a region that only declares makes its locals members declared under the same condition,
+wherever they are written.  A body the pass cannot read for certain stays whole, and
+`LOFT_TRACE_C_SPLIT=1` says why: a `setjmp`, a directive other than a conditional or `#line`,
+a region with an `#else` or one that both declares and acts, a block comment over lines, or a
+label it cannot place.  A split changes no answer.  The function is written both ways, the parts under `#if LOFT_C_SPLIT_ABOVE > 0 &&
 <its sites> > LOFT_C_SPLIT_ABOVE` and the whole body under `#else`, so each C compiler takes
 the parts above its own size (`loft_cc.h`):
 - **MSVC: 300**, for `cl`'s optimiser time.

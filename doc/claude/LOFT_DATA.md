@@ -36,7 +36,9 @@ was at index 1, and the element converts as any element store does (`2` into a
 `vector<float>` is `2.0`; `300` into a `vector<u8>` is refused).  `sort` takes any element
 with a `<` (`Ordered`): a struct defining `op <` sorts by it, stably, and a null sorts first.
 `reduce` folds into any accumulator — a number, a `text`, a struct, a vector — and takes any
-function value, a fn-ref variable or a capturing lambda included.
+function value, a fn-ref variable or a capturing lambda included.  `map`, `filter` and `reduce`
+also accept any keyed collection (`hash`, `sorted`, `index`, `trie`, `spatial`) or `iterator<T>`
+generator, returning a `vector` (or accumulator `U`).
 
 **Slices are iterators, and a vector wherever a vector is expected.**  `v[lo..hi]`
 can be used in `for x in v[lo..hi] { … }` and wherever an iterator is accepted
@@ -386,12 +388,14 @@ and the record-ownership rules: [DATABASE.md § Clearing one member of a linked 
 
 ## Structs and record initialization
 
-Named form (recommended; type is explicit):
+Named form (recommended; type is explicit, and `Point { x, y: 2.0 }` is field-init shorthand for
+`Point { x: x, y: 2.0 }` whenever a local or parameter `x` is in scope — `@FR-E-Record`):
 ```
 point = Point { x: 1.0, y: 2.0 }
+point2 = Point { x, y: 2.0 }
 ```
 
-Anonymous form (type is inferred from context):
+Anonymous form (type is inferred from context; requires explicit `field: expr` pairs):
 ```
 point = { x: 1.0, y: 2.0 }
 ```
@@ -407,12 +411,18 @@ of `u` and then writes the named fields — exactly what `d = u; d.hp = 0;` does
 written as the assignments they stand for, so a `text` or collection field releases what the copy
 brought and a `const` field is refused; and each field reads the BASE, never the half-written
 copy (`Unit { y: u.hp, hp: u.y, ..u }` swaps).  `..base` is the last entry.  The base is a `Unit`
-and never absent — discharge a `Unit?` first (`..(u ?? Unit { … })`).  A **variant** is updated
+and never absent — discharge a `Unit?` first (`..(u ?? Unit { … })`, or `..u?` for the
+type's default).  A **variant** is updated
 the same way when the base's type IS that variant: a `Bin` local, parameter, field or call
 result, or the checked cast `..(n as Bin)` inside `if n is Bin`.  The copy carries the tag, so no
 check runs when the program does.  A base typed as the enum (`n: Node`) may hold any of its
 variants and is refused, naming that cast; a generic enum's variant has no type of its own, so
-there `match` on the base and build the variant from its fields.
+there `match` on the base and build the variant from its fields.  A whole **struct-enum** is
+copied by naming the enum: `saved = Ty { ..st.expect }` copies whichever variant the base holds,
+tag and fields, and names no fields of its own (`(B-Copy)`).  It is the copy to take before a call
+that may change the place, which a plain `saved = st.expect` — a view of the place — does not
+survive.  A generic enum's copy names its instance on the binding, `t: Tr<integer> = Tr { ..h.t }`,
+as a generic struct's does.
 
 **A nullable STRUCT-enum (`Shape?`) works** as a local, a parameter, a return, a struct FIELD and
 a `vector<Shape?>` element — `= null`, `== null`, truthiness, `??`, `match` and reassignment in
@@ -524,13 +534,13 @@ these methods `pub` to use them across a `use` boundary.  The full rules:
 [formal/operators.md](formal/operators.md).
 
 - **Operators** — `operator compare(self: T, other: T) -> Ordering` gives `a < b`, `<=`, `>`,
-  `>=` (one call, `a.compare(b) == Less` and so on); `operator plus` / `minus` / `times` /
+  `>=` and `a <=> b` (one call: `a < b` is `(a <=> b) == Less`); `operator plus` / `minus` / `times` /
   `divided_by` / `remainder` give `+`, `-`, `*`, `/`, `%`, and `a += b` with them;
   `operator negate` gives `-x`.  `==` and `!=` always compare the fields (@C134).  They
   dispatch **directly**, not only inside `<T: Ordered>`.
   **One operator may be overloaded on its second operand's type** — `operator minus(self: T, o:
   T)` beside `operator minus(self: T, o: integer)`, in either order: `a - b` reaches the one
-  the call `a.minus(b)` would, the exact type preferred over a conversion ((F-Recv),
+  the right operand's type selects, the exact type preferred over a conversion ((F-Recv),
   `formal/calls.md`), and a `<T: Subtractable>` body takes the `(T, T)` one.  A second operand
   no overload takes errors (`No matching operator '-' on 'T' and 'text'`, naming the `operator`
   to declare), and so does a type with no such operator (`dt + 5` stays a compile error —
@@ -556,10 +566,26 @@ these methods `pub` to use them across a `use` boundary.  The full rules:
   (a row addressed by column NAME takes a `text`).  `x[i]` on a program's type is refused naming
   that cure ([INTERFACES.md § Indexing](INTERFACES.md#indexing--a-library-type-reads-through-a-named-method)).
 - **Formatting** — define `operator to_text(self: T, spec: text) -> text`.  Then `"{x}"` calls it with
-  `spec == ""` and `"{x:anything}"` passes `"anything"` raw — the type owns its whole spec
-  vocabulary (the Python `__format__` model; core learns no date/money tokens).  *Known issue
-  (#533): today the body must not be a bare tail `if` — bind the result to a local and return it
-  (`r = if … else …; r`), else the branch mis-selects.*
+  `spec == ""` and `"{x:anything}"` passes `"anything"` as written — the type owns its spec
+  vocabulary (the Python `__format__` model; core learns no date/money tokens) — except `:j`,
+  which is the data form below and never reaches it, and a field-shaping front (a fill,
+  `<` `>` `^`, a width), which pads the result: `"{x:>12date}"` is `to_text(x, "date")` padded
+  to 12 ([formatting.md](formal/formatting.md) `(F-Spec)`).
+
+  ⚠ **Display text and data text are two different things** (@C177, `formal/formatting.md`
+  `(F-Mode)`).  Text for a PERSON — `"{x}"`, `println(x)`, `x as text` — uses your
+  `operator to_text` wherever the value sits: on its own, as a vector's element, as a struct's
+  field, inside a variant.  Text for a PROGRAM to read back — `"{x:j}"`, JSON — always uses the
+  built-in rendering and never calls your `to_text`, because nothing checks that your text can be
+  parsed again.  So store or send `"{x:j}"`; show `"{x}"`.
+
+  ```grammar
+  struct Event { at: DateTime, what: text }
+  println("{e}");        // {at:2026-11-30 12:00,what:"lunch"}   — for a person
+  save("{e:j}");         // {"at":{"ms":1796…},"what":"lunch"}    — reads back: `text as Event`
+  ```
+
+  A type with no `to_text` of its own, and none inside it, writes the same text both ways.
 - **Conversions** — define `operator to_<t>(self: S) -> T`, where `t` is `T`'s name in snake
   case (`operator to_date_time(self: text) -> DateTime`), and `s as T` dispatches it:
   a date text `as DateTime`, `"red" as Colour`, `"1.5" as Decimal`.  A conversion INTO the
@@ -725,10 +751,10 @@ released before the jump; a vector or record parameter is passed through as the 
 call would share — itself, another parameter, a part of one (`r.next`, `v[i]`) — and a text or
 `&` parameter as itself.  A text, record, vector or generic result is delivered as the call
 would deliver it, and what the caller owns afterwards is what the call would have left it.
-What the jump cannot bind the way a call does is refused at the call, naming the variable and
-the cure: an argument that makes a fresh value (`f(n - 1, acc + "x")`) or names a local, a text
+What the jump cannot bind the way a call does stays an ordinary call, which stops at 10 000
+frames, and `warning[tail-call-not-jumped]` names the variable and the cure: an argument that makes a fresh value (`f(n - 1, acc + "x")`) or names a local, a text
 parameter handed another text (`swap(n - 1, b, a)` over two texts), and a parameter the body
-rebinds; a generic is refused per instance (`swap<text>` where `swap<S>` jumps).  A self-call
+rebinds; a generic is warned about per instance (`swap<text>` where `swap<S>` jumps).  A self-call
 that is an operand (`1 + f(n - 1)`), or whose value is bound to a local before it is returned
 (`r = f(n - 1); r`), is an ordinary call and keeps its frame.
 

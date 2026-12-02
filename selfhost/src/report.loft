@@ -959,6 +959,14 @@ pub fn state_report(b: ir::Bundle, from: integer) -> text {
       }
       r += "[state] fn={d.name} inline_refs{names}\n";
     }
+    // What each store does, in the source's terms (@PLN237): where it is made, the source
+    // locals and records that hold it, where it ends and why.  Only an image written after the
+    // scope pass carries it; the Rust store records write it (`store_records::store_facts`).
+    if d.store_facts != "" {
+      for sl in d.store_facts.split('\n') {
+        r += "[state] fn={d.name} {sl}\n";
+      }
+    }
   }
   r
 }

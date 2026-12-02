@@ -34,7 +34,8 @@ settles and the candidate's `release-gate.yml` is green.
 
 | row | state | evidence |
 |---|---|---|
-| `A-main` | ✅ | HEAD contains `origin/main` (`bdb6f04214`) |
+| `A-main` | ✅ | HEAD contains `origin/main` (`9b4bfd893d`, PR `#2716`) |
+| `A-deviations` | ✅ | `0` open formal deviations a release can resolve (`D-iter-19` closed in `#2712`/`#2716`; `@PLN211`'s `D-phase-5`, `D-fact-1`, and `D-fact-3` closed on this branch; only the 3 permanent meta entries `D-op-1`, `D-op-2`, `D-perf-2` remain) |
 | `A-registry-prev` | ✅ | `v2026.11.0` present in signed registry index with 4 anchored binaries; `A-selfupdate-resolves` green |
 | `A-audit` | ✅ | `cargo audit`: 0 advisories across 192 crates in `Cargo.lock` (`ed25519-dalek` `2.2.0 → 3.0.0` / `curve25519-dalek` `4.1.3 → 5.1.0`, clearing `RUSTSEC-2026-0620`; `9b4efb67ff`) |
 | `A-thirdparty` | ✅ | Tier-2 semver patch updates (`78431fb130`) plus `ed25519-dalek` `3.0.0` (`9b4efb67ff`); `thirdparty.py --check --release` reports 0 actions needed |
@@ -45,7 +46,7 @@ settles and the candidate's `release-gate.yml` is green.
 | `A-changelog` / `A-changelog-tech` | ✅ | `CHANGELOG.md` (`## 2026-12`, +212 lines) and `CHANGELOG_TECHNICAL.md` (+274 lines) populated |
 | `A-release-notes` | ✅ | Written in [release-notes.md](release-notes.md) |
 | `M-changelog-read` | ✅ | Read `CHANGELOG.md` `## 2026-12` in full: migration notes, new features, and user-visible fixes verified with no leftover `2026-11` items |
-| `M-close-plans` | ✅ | Re-verified `v2026.11.0..HEAD`: `@PLN219` and `@PLN232` closed with `status:finished` |
+| `M-close-plans` | ✅ | Re-verified `v2026.11.0..HEAD`: `@PLN211`, `@PLN219`, and `@PLN232` closed with `status:finished` |
 | `M-doc-review` | ✅ | Brought [WINDOWS.md](../../WINDOWS.md) (84 lines, 0 findings; dated probes and closed gaps `G4`/`G5` moved to [WINDOWS-history.md](../../WINDOWS-history.md)) and [PACKAGES.md](../../PACKAGES.md) (single H1) under [DOC_CONTRACT.md](../../DOC_CONTRACT.md) in code-free commit `faaaa271d6` |
 | `M-doc-validation-mid` / `M-doc-validation` | ✅ | *Libraries*: `67/67` reviewed (`0` never reviewed, `0` to re-read, `0` undocumented across `1,839` published `pub` items), new `gpu/docs/01-getting-started.loft` guide + 10 `@TAG` worked examples merged across `loft-libs-core` PR 67, `loft-libs-net` PR 40, `loft-libs-game` PR 45, `loft-libs-world` PR 64, and `loft-libs-graphics` PR 130; *User docs*: `264/264` `doc_review.py` sections cleared + `gendoc` refreshed across cached packages (`5a1cfc8633`); *Features*: all 24 moved `@F` entries verified on both backends, 17 upstream issues updated, `F128` exempted, `features-check` clean (`97f2764165`) |
 | `M-ndb` | ✅ | C `--native-debug` (`-O0 -g`, `#line`) verified at `692325093c` with `objdump` and stock `gdb 17.2` (no plugin) on recursive single-file and multi-file packages: all 7 `.debug_*` sections present, `decodedline` resolves `.loft` files/lines directly, `break helper.loft:2` / `list` / `next` / `bt` / `info locals` step `.loft` lines, `--native` vs `--native-debug` caches separate binaries, `--out` strips ship binaries while `--out --native-debug` keeps DWARF, and `loft debug --native --rpc` hits conditional breakpoints, evaluates, and steps; `lldb` not installed on this host |
@@ -56,14 +57,11 @@ settles and the candidate's `release-gate.yml` is green.
 ### Still open before cutting the tag candidate
 
 1. **Open issue queue (`make work` — blocks release per bug-filing policy):**
-   - Compiler & lifetime fixes actively worked by `Fix issues` / surfaced by `Porter` and `Projects`: `#2701` (`self: &T` method), `#2702` (interface `&self` rebind), `#2703` (generic `&` param inference), `#2704` (`-> &T` call codegen), `#2705` (`silent-wrong`: enum `match` with `null` arm infers non-null `T`), `#2706` (tuple comprehension `__work_N` dep retention), `#2707` (whole-value place), `#2708` (reshaped store-lifetime), `#2709` (`-> &T?` out-of-bounds/null), `#2710` (synthesized parser def), `#2711` (associated type).
-   - Scheduled workflow reds on `main`: `loft#1772` (`miri.yml` `Language suite with its attic (interpreter + C)`), `switch-ab.yml` (run `46161974790`), and `release-gate.yml` (last 3 scheduled runs red).
-2. **`A-deviations` (4 open deviations a release can resolve):**
-   - **`D-iter-19`** (`doc/claude/formal/iteration.md`): tracked by open `loft#2712` (non-vector `reduce` collection accumulator).
-   - **`D-fact-1`, `D-fact-3`, `D-phase-5`** (`@PLN211` facts/phase harmonisation — owner shipped `D-fact-1..3` open in `2026.11.0`; confirm whether `@PLN211` closes before `2026.12.0` or carries the same ruling).
-3. **Remaining pre-tag manual checks (`[mid]`):**
+   - Check remaining open issues after PR `#2713` (`#2701`–`#2711`) and PR `#2716` (`#2712`, `#2714`, `#2715`, `#1772` attic/suite fixes).
+   - Scheduled workflow runs on `main`: verify next scheduled `miri.yml`, `switch-ab.yml`, and `release-gate.yml` runs on `9b4bfd893d`+.
+2. **Remaining pre-tag manual checks (`[mid]`):**
    - **`M-file-split`**: deferred per owner instruction; note `#2533` (`a56f6f1fb1`, *"Split control.rs's match subject into five parts"*) landed the first `M-file-sizes` pick (`src/parser/control.rs`); verify payoff and decide whether to tick `M-file-split` on `#2533` alone or take the second pick (`tests/issues.rs`).
-4. **Candidate & release-window steps (wait until sibling fixes join and candidate freezes):**
-   - Bump `Cargo.toml` to `2026.12.0` (`A-version`), run `cargo run --bin gendoc && make pdf` (`A-pdf`, `A-pdf-version` — deferred past `tuxedo-loft4` join to avoid generated-doc conflicts).
+3. **Candidate & release-window steps (wait until sibling fixes join and candidate freezes):**
+   - Bump `Cargo.toml` to `2026.12.0` (`A-version`), run `cargo run --bin gendoc && make pdf` (`A-pdf`, `A-pdf-version`), and resolve or re-pin the `+14` `tests/fixtures/libs/` `docs-lint` count from `#2716` (`A-docs-lint`).
    - Run `make ci` (`A-ci`) and `make release-gate` (`A-release-gate`, which also satisfies `[cand]` rows `M-valgrind` and `M-wasm` on the candidate's commit), then open the single release-day PR (`A-release-pr`).
    - Tag, verify `A-draft` / `A-smoke` / `A-consumers`, run `M-install-sh`, `M-publish`, `M-registry-splice` (`A-registry-this`, `A-acquisition`), `M-self-update-win`, and `M-pages`.

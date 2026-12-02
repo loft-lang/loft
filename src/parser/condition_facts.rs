@@ -1,0 +1,551 @@
+// Copyright (c) 2022-2025 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): a part of src/parser/mod.rs
+
+//! What a condition proves and where it holds: the null facts an `if` condition, a match guard
+//! or a `for` range establishes (`@FR-N-Guard`), the sign, variant and divisor proofs the domain
+//! checks read (`@FR-N-Domain`), and the fact stacks they are pushed to and taken back from.
+//! A part of control flow split out of `control.rs`; the others are listed there.
+
+use super::{Parser, Value};
+
+/// Where the parser's fact stacks stood before a condition's facts were assumed
+/// ([`Parser::assume_condition`]); [`Parser::forget_facts`] truncates them back to it.
+#[must_use]
+#[derive(Clone, Copy)]
+pub(crate) struct FactMark([usize; 6]);
+
+impl Parser {
+    /// Are these the same projection, ignoring SOURCE POSITIONS?
+    ///
+    /// The proof is pushed from the CONDITION's parse and read at the field-read site, which
+    /// are different source positions, so the `Span` wrappers differ all the way down and a
+    /// plain `==` answers no for two spellings of one lookup.  Measured: the extractor fired
+    /// and the comparison never matched.
+    ///
+    /// Only `Call` is descended, which is all a projection chain is (`OpGetField` /
+    /// `OpGetRecord` / `OpGetVector` over a `Var`); everything else falls back to `==`.  That
+    /// makes the answer CONSERVATIVE by construction — a shape this cannot see through
+    /// compares unequal, and unequal means *do not narrow*, which costs a diagnostic on
+    /// correct code rather than silence on a null read.
+    pub(crate) fn same_projection(a: &Value, b: &Value) -> bool {
+        match (a.unspan(), b.unspan()) {
+            (Value::Call(da, aa), Value::Call(db, ba)) => {
+                da == db
+                    && aa.len() == ba.len()
+                    && aa.iter().zip(ba).all(|(x, y)| Self::same_projection(x, y))
+            }
+            (x, y) => x == y,
+        }
+    }
+
+    /// The PROJECTION a condition proves non-null, and on which side — the expression twin of
+    /// [`Self::narrowing_from_condition`], which answers for a NAME.
+    ///
+    /// `if !db.map[k] { … } else { … }` proves `db.map[k]` non-null in the ELSE arm, and there
+    /// is no variable to record it against.  That shape is why `(N-Prop)` could not land:
+    /// `@FR-Col-Lookup` makes the lookup `τ?`, `(N-Prop)` makes `.val` on it `τ?`, and the
+    /// guard cleared nothing because it cleared names.  Measured over the whole suite, it was
+    /// the ONLY shape that broke — the `?`, `??` and `if x != null` cures were all already
+    /// clean, so this is the last one.
+    ///
+    /// Deliberately narrow: the operand must be a CALL (a lookup or a field read), never a
+    /// bare `Var` — a name is [`Self::narrowing_from_condition`]'s to answer, and answering it
+    /// here as well would put one fact in two lists with two lifetimes.
+    pub(crate) fn projection_narrowing_from_condition(
+        &self,
+        test: &Value,
+    ) -> Option<(Value, bool)> {
+        let Value::Call(op, args) = test.unspan() else {
+            return None;
+        };
+        let name = self.data.def(*op).name();
+        let is_projection = |v: &Value| matches!(v.unspan(), Value::Call(_, _));
+        // `if !<proj>` — the negated truthy test, so the projection is non-null on the ELSE
+        // side.  This is the corpus idiom (`if !db.map[k] { -1 } else { db.map[k].val }`).
+        if name == "OpNot"
+            && args.len() == 1
+            && let Value::Call(inner_op, inner_args) = args[0].unspan()
+            && self
+                .data
+                .def(*inner_op)
+                .name()
+                .starts_with("OpConvBoolFrom")
+            && inner_args.len() == 1
+            && is_projection(&inner_args[0])
+        {
+            return Some((inner_args[0].unspan().clone(), false));
+        }
+        // `if <proj>` — the plain truthy test, non-null on the THEN side.
+        if name.starts_with("OpConvBoolFrom") && args.len() == 1 && is_projection(&args[0]) {
+            return Some((args[0].unspan().clone(), true));
+        }
+        // A heap projection tests through its own op, like the name case one door over.
+        if name == "OpNot"
+            && args.len() == 1
+            && let Value::Call(inner_op, inner_args) = args[0].unspan()
+            && matches!(
+                self.data.def(*inner_op).name(),
+                "OpRefIsNull" | "OpVectorIsNull"
+            )
+            && inner_args.len() == 1
+            && is_projection(&inner_args[0])
+        {
+            return Some((inner_args[0].unspan().clone(), true));
+        }
+        if matches!(name, "OpRefIsNull" | "OpVectorIsNull")
+            && args.len() == 1
+            && is_projection(&args[0])
+        {
+            return Some((args[0].unspan().clone(), false));
+        }
+        None
+    }
+
+    /// @PLN25 DN3 flow-narrowing — read a non-null proof out of a parsed `if` condition.
+    /// Returns `(var, non_null_in_then)`: `v != null` / `if v` (truthy) narrow `v` in the
+    /// THEN branch (`true`); `v == null` narrows `v` in the ELSE branch (`false`). The null
+    /// side of a comparison is any `OpConv*FromNull()` (the parser's typed-null lowering).
+    /// `@FR-N-Guard` — the condition an `assert` statement proves on its fall-through, in either
+    /// lowering [`Parser::parse_call_diagnostic`] gives it: a call to `n_assert`, or the
+    /// `"assert"` block that tests the condition before building a message.  `None` for any
+    /// other statement.
+    pub(super) fn assert_condition<'v>(&self, n: &'v Value) -> Option<&'v Value> {
+        match n.unspan() {
+            Value::Call(d, args) if *d == self.data.def_nr("n_assert") => args.first(),
+            Value::Block(bl) if bl.name == "assert" => match bl.operators.as_slice() {
+                [only] => match only.unspan() {
+                    Value::If(test, _, _) => Some(test),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// `@FR-N-Guard` — every null fact a condition proves, [`Self::narrowing_from_condition`]'s
+    /// facts read through `&&` and `||`.  `a && b` lowers to `if a { b } else { false }`: where
+    /// it is TRUE both operands are, so it proves what each proves true
+    /// (`len(c) >= cap && t != null`).  `a || b` is `if a { true } else { b }`: where it is
+    /// FALSE both are, so it proves what each proves false (`t == null || u == null` guarding
+    /// a return).
+    pub(crate) fn narrowings_from_condition(&self, test: &Value) -> Vec<(u16, bool)> {
+        let Value::If(a, b, c) = test.unspan() else {
+            return self.narrowing_from_condition(test).into_iter().collect();
+        };
+        let (sides, polarity) = if matches!(c.unspan(), Value::Boolean(false)) {
+            ([a.as_ref(), b.as_ref()], true)
+        } else if matches!(b.unspan(), Value::Boolean(true)) {
+            ([a.as_ref(), c.as_ref()], false)
+        } else {
+            return Vec::new();
+        };
+        sides
+            .into_iter()
+            .flat_map(|side| self.narrowings_from_condition(side))
+            .filter(|&(_, p)| p == polarity)
+            .collect()
+    }
+
+    /// `@FR-N-Guard` — the null fact a condition proves: `Some((v, p))` says that where the
+    /// test evaluates to `p`, the variable `v` is present.  The fallback is `None`, because a
+    /// shape not named here (a compound condition, a comparison with anything but the null
+    /// literal) proves nothing, and the callers then narrow nothing.
+    pub(crate) fn narrowing_from_condition(&self, test: &Value) -> Option<(u16, bool)> {
+        // `if v` BEFORE the boolean conversion is materialised — the same truthy test as the
+        // `OpConvBoolFrom*` arm below, just earlier in the pipeline.  PASS 1 leaves the
+        // condition as a bare `Var`; only pass 2 wraps it, so reading `Call` alone made the
+        // two passes disagree about whether the guard narrows, and the parser keeps the FIRST
+        // answer for an inferred local.  `if hit { hit.val }` then typed `integer?` from pass
+        // 1 and `integer` from pass 2, and the `integer?` won — a rule reporting the very code
+        // its own diagnostic asks for.  Recognising the pre-conversion shape is what makes the
+        // proof pass-independent; a boolean var narrows to itself, so the extra arm costs
+        // nothing where the condition was never nullable.
+        if let Value::Var(v) = test.unspan() {
+            return Some((*v, true));
+        }
+        // A HEAP value tests against `null` through a dedicated op rather than a comparison
+        // with a null literal, so the scalar arm below never sees one: `s == null` on a
+        // struct or a vector is `OpRefIsNull(s)` / `OpVectorIsNull(s)`, and on a struct-enum
+        // that test with a second question behind it, which is not a call at all.  The bare
+        // test is the `== null` question, which proves the var non-null on the ELSE side.
+        if let Some(v) = self.heap_null_test(test) {
+            return Some((v, false));
+        }
+        // `a && b` / `a || b` prove one fact per operand ([`Self::narrowings_from_condition`]);
+        // a caller that takes a single fact gets the first.
+        if matches!(test.unspan(), Value::If(..)) {
+            return self.narrowings_from_condition(test).into_iter().next();
+        }
+        // `@FR-N-Guard` — the null test has a SECOND spelling: on a TYPE VARIABLE (`T?`,
+        // `C.Item?`) the test is not an op yet but a deferred marker the monomorph lowers once
+        // `T` is concrete — `v == null` / `v != null` is `TV_NULLTEST_EQ` / `_NE` and a truthy
+        // `if v` is the coalesce's `TV_NULLCHECK`, each holding the operand.  Reading only the op
+        // spelling, every guard in a generic body proved nothing, and the store the guard
+        // protects warned that a `T?` "becomes null" in the `T` slot — on exactly the code the
+        // warning asks for.
+        if let Value::Block(bl) = test.unspan()
+            && let [operand] = bl.operators.as_slice()
+            && let Value::Var(v) = operand.unspan()
+        {
+            return match bl.name {
+                Self::TV_NULLTEST_NE | Self::TV_NULLCHECK => Some((*v, true)),
+                Self::TV_NULLTEST_EQ => Some((*v, false)),
+                _ => None,
+            };
+        }
+        let Value::Call(op, args) = test.unspan() else {
+            return None;
+        };
+        let name = self.data.def(*op).name();
+        let is_null_conv = |a: &Value| {
+            matches!(a.unspan(), Value::Call(c, ca)
+                if ca.is_empty() && self.data.def(*c).name().ends_with("FromNull"))
+        };
+        // `v == null` / `v != null` (Var on either side of the null literal).
+        if (name.starts_with("OpEq") || name.starts_with("OpNe")) && args.len() == 2 {
+            let pair = match (args[0].unspan(), args[1].unspan()) {
+                (Value::Var(v), other) | (other, Value::Var(v)) if is_null_conv(other) => Some(*v),
+                _ => None,
+            };
+            if let Some(v) = pair {
+                return Some((v, name.starts_with("OpNe")));
+            }
+        }
+        // A NEGATED test proves what its operand proves, on the other side: "the test is `p`
+        // proves `v` present" is the same statement as "the negation is `!p` proves it".  So
+        // one arm reads every negation — `s != null` on a heap value (its null test under
+        // `OpNot`), `if !v` (#585, the guard clause `if !v { return }`: the fall-through is
+        // where `v` is truthy), and the plain enum's `c != null`, which lowers to the DOUBLE
+        // negation `OpNot(OpNot(OpConvBoolFromEnum(c)))` and which a reader of only the
+        // single-negation shapes left un-narrowed (X18, `@FR-N-Guard`).
+        if name == "OpNot"
+            && args.len() == 1
+            && let Some((v, polarity)) = self.narrowing_from_condition(&args[0])
+        {
+            return Some((v, !polarity));
+        }
+        // `if v` (truthy) — a bare nullable read converted to boolean → non-null in THEN.
+        if name.starts_with("OpConvBoolFrom")
+            && args.len() == 1
+            && let Value::Var(v) = args[0].unspan()
+        {
+            return Some((*v, true));
+        }
+        None
+    }
+
+    /// `@FR-N-Guard` — assume what `test` proves on its `side` (true: where it holds, false:
+    /// where it fails) for the code parsed next: a name proven present, a projection, a divisor
+    /// proven non-zero, a sign, a variant (where it holds only — the other side knows only
+    /// which variant it is NOT) and an index proven in bounds.  The mark it answers is what
+    /// [`Self::forget_facts`] takes back, at the end of the code that runs on that side.
+    pub(crate) fn assume_condition(&mut self, test: &Value, side: bool) -> FactMark {
+        let mark = self.fact_mark();
+        for (v, s) in self.narrowings_from_condition(test) {
+            if s == side {
+                self.narrowed_non_null.push(v);
+            }
+        }
+        if let Some((e, s)) = self.projection_narrowing_from_condition(test)
+            && s == side
+        {
+            self.narrowed_non_null_exprs.push(e);
+        }
+        if let Some((v, s)) = self.divisor_proof_from_condition(test)
+            && s == side
+        {
+            self.divisor_nonzero.push(v);
+        }
+        if let Some((v, sg, s)) = self.math_sign_proof_from_condition(test)
+            && s == side
+        {
+            self.math_sign_proven.push((v, sg));
+        }
+        if let Some((subj, discs, pol)) = self.variant_proof_from_condition(test)
+            && pol == side
+        {
+            self.variant_proven.push((subj, discs));
+        }
+        let caps = std::collections::HashMap::new();
+        let pairs = if side {
+            crate::parser::operators::collect_guard_pairs(test, &self.data, &caps)
+        } else {
+            crate::parser::operators::collect_guard_pairs_negated(test, &self.data, &caps)
+        };
+        self.index_bounded.extend(pairs);
+        mark
+    }
+
+    /// A match arm's guard holds wherever its body runs (`@FR-P-Guard`: a false guard fails
+    /// the arm), so the body reads with what the guard proves, as the right operand of `&&`
+    /// does (`@FR-N-Guard`).  No guard assumes nothing.
+    pub(crate) fn assume_guard(&mut self, guard: Option<&Value>) -> FactMark {
+        match guard {
+            Some(g) => self.assume_condition(g, true),
+            None => self.fact_mark(),
+        }
+    }
+
+    /// `@FR-N-Guard` — what a `for` over a range proves in its body.  `for k in lo..n`, `lo` a
+    /// constant, runs the body only where `lo <= k < n`: with `lo >= 0` the end `n` is at least
+    /// 1, and with `lo >= 1` the counter `k` is too — `lo..=n` included — so each is a divisor
+    /// proven non-zero (`@FR-N-Div`).  The proof ends where the body writes the end, as a
+    /// guard's does.  `bounds` is the range's start and exclusive end as the range recorded
+    /// them (`last_range_from`, `last_range_till`); an inclusive computed end records none.
+    pub(crate) fn assume_range(
+        &mut self,
+        bounds: &(Option<Value>, Option<Value>),
+        counter: u16,
+    ) -> FactMark {
+        let mark = self.fact_mark();
+        let Some(lo) = bounds.0.as_ref().and_then(|f| self.const_int(f)) else {
+            return mark;
+        };
+        if lo >= 0
+            && let Some(Value::Var(n)) = bounds.1.as_ref().map(Value::unspan)
+            && !self.divisor_nonzero.contains(n)
+        {
+            self.divisor_nonzero.push(*n);
+        }
+        if lo >= 1 && counter != u16::MAX && !self.divisor_nonzero.contains(&counter) {
+            self.divisor_nonzero.push(counter);
+        }
+        mark
+    }
+
+    /// Where every fact stack stands now.
+    fn fact_mark(&self) -> FactMark {
+        FactMark([
+            self.narrowed_non_null.len(),
+            self.narrowed_non_null_exprs.len(),
+            self.divisor_nonzero.len(),
+            self.math_sign_proven.len(),
+            self.variant_proven.len(),
+            self.index_bounded.len(),
+        ])
+    }
+
+    /// Take back every fact assumed since `mark`.
+    pub(crate) fn forget_facts(&mut self, mark: FactMark) {
+        let FactMark([present, projections, divisors, signs, variants, indices]) = mark;
+        self.narrowed_non_null.truncate(present);
+        self.narrowed_non_null_exprs.truncate(projections);
+        self.divisor_nonzero.truncate(divisors);
+        self.math_sign_proven.truncate(signs);
+        self.variant_proven.truncate(variants);
+        self.index_bounded.truncate(indices);
+    }
+
+    /// The variable a HEAP null test names, when `test` is one.
+    ///
+    /// A struct or a vector answers "is this absent?" through its own opcode — `OpRefIsNull`,
+    /// `OpVectorIsNull` — where a scalar compares against a `…FromNull` literal.  Callers that
+    /// read a null proof out of a condition need both spellings; this is the heap one, and it
+    /// answers only for a plain variable, which is the only place a proof can be recorded.
+    ///
+    /// A NULLABLE STRUCT held inline — a `vector<P?>` element, a `for` variable over one — is
+    /// the synthetic `__nullable<P>` enum (`Data::is_nullable_wrapper`), whose null test is its
+    /// discriminant: `OpEqInt(OpConvIntFromEnum(OpGetEnum(v, 0)), 0)`, the `== null` lowering
+    /// `coalesce_not_null` mirrors.  Unrecognised, `if e != null { s += e.a }` over such an
+    /// element proved nothing and `e.a` stayed `integer?`.  Only a wrapper qualifies: an
+    /// ordinary enum's discriminant test says nothing about null.
+    ///
+    /// A STRUCT-ENUM in a handle asks twice — `if OpRefIsNull(v) true else <its first word is
+    /// 0>` (`null_test`'s handle arms) — because a present value has a variant there and an
+    /// absent slot has none.  Whatever the else arm asks, the whole test is true wherever the
+    /// handle is null, so it names the same variable: unrecognised, `if e != null { f(e) }`
+    /// on an `E?` proved nothing and `f(e)` was reported as a nullable stored into a
+    /// non-null parameter, where the struct twin was not.
+    fn heap_null_test(&self, test: &Value) -> Option<u16> {
+        if let Value::If(handle, then, _) = test.unspan()
+            && matches!(then.unspan(), Value::Boolean(true))
+        {
+            return self.heap_null_test(handle);
+        }
+        let Value::Call(op, args) = test.unspan() else {
+            return None;
+        };
+        if self.data.def(*op).name() == "OpEqInt"
+            && let [lhs, Value::Int(0)] = args.as_slice()
+            && let Value::Call(conv, conv_args) = lhs.unspan()
+            && self.data.def(*conv).name() == "OpConvIntFromEnum"
+            && let [get] = conv_args.as_slice()
+            && let Value::Call(get_op, get_args) = get.unspan()
+            && self.data.def(*get_op).name() == "OpGetEnum"
+            && let [subject, Value::Int(0)] = get_args.as_slice()
+            && let Value::Var(v) = subject.unspan()
+            && self.data.is_nullable_wrapper(self.vars.tp(*v))
+        {
+            return Some(*v);
+        }
+        if args.len() != 1 || !matches!(self.data.def(*op).name(), "OpRefIsNull" | "OpVectorIsNull")
+        {
+            return None;
+        }
+        match args[0].unspan() {
+            Value::Var(v) => Some(*v),
+            _ => None,
+        }
+    }
+
+    /// `@FR-N-Domain`'s guard licence, MATH family — read a SIGN proof for a variable out of
+    /// a parsed `if` condition, with the branch it holds in.
+    ///
+    /// Only `<` and `<=` exist as ops; every spelling lowers into one of four shapes, and each
+    /// proves a sign on exactly one side:
+    ///
+    /// | written | lowered | proves | branch |
+    /// |---|---|---|---|
+    /// | `x > 0`  | `OpLt(0, x)` | `Pos`    | THEN |
+    /// | `x >= 0` | `OpLe(0, x)` | `NonNeg` | THEN |
+    /// | `x < 0`  | `OpLt(x, 0)` | `NonNeg` | ELSE |
+    /// | `x <= 0` | `OpLe(x, 0)` | `Pos`    | ELSE |
+    ///
+    /// ⚠ **NOT the truthy spellings**, for the reason `divisor_proof_from_condition` records
+    /// from measurement: `if x { … }` proves nothing about a sign, an arm for the divisor twin
+    /// was written and reverted the same hour, and eliding on it answered a silent null through
+    /// a non-null slot.  A comparison against a zero LITERAL is the whole admissible set.
+    pub(super) fn math_sign_proof_from_condition(
+        &self,
+        test: &Value,
+    ) -> Option<(u16, super::Sign, bool)> {
+        let Value::Call(op, args) = test.unspan() else {
+            return None;
+        };
+        let name = self.data.def(*op).name();
+        let strict = if name.starts_with("OpLt") {
+            true
+        } else if name.starts_with("OpLe") {
+            false
+        } else {
+            return None;
+        };
+        if args.len() != 2 {
+            return None;
+        }
+        let is_zero = |a: &Value| match a.unspan() {
+            Value::Int(0) | Value::Long(0) => true,
+            Value::Float(f) => *f == 0.0,
+            Value::Single(f) => *f == 0.0,
+            _ => false,
+        };
+        match (args[0].unspan(), args[1].unspan()) {
+            // `0 < x` / `0 <= x` — the proof holds in the THEN branch.
+            (zero, Value::Var(v)) if is_zero(zero) => Some((
+                *v,
+                if strict {
+                    super::Sign::Pos
+                } else {
+                    super::Sign::NonNeg
+                },
+                true,
+            )),
+            // `x < 0` / `x <= 0` — the proof is the NEGATION, so it holds in the ELSE branch.
+            (Value::Var(v), zero) if is_zero(zero) => Some((
+                *v,
+                if strict {
+                    super::Sign::NonNeg
+                } else {
+                    super::Sign::Pos
+                },
+                false,
+            )),
+            _ => None,
+        }
+    }
+
+    /// The `(subject, discriminants, polarity)` an `is` / `is not` test proves: `polarity = true`
+    /// when `test` holds where `subject` is one of `discriminants`, `polarity = false` under `OpNot`
+    /// (`is not` / `!(… is …)`), where `subject` is one of `discriminants` on the FALSE side.
+    pub(super) fn variant_proof_from_condition(
+        &self,
+        test: &Value,
+    ) -> Option<(Value, Vec<i32>, bool)> {
+        match test.unspan() {
+            Value::Insert(ops) => ops
+                .last()
+                .and_then(|t| self.variant_proof_from_condition(t)),
+            Value::If(a, then_v, b) if matches!(then_v.unspan(), Value::Boolean(true)) => {
+                let (s1, mut d1, true) = self.variant_proof_from_condition(a)? else {
+                    return None;
+                };
+                let (s2, d2, true) = self.variant_proof_from_condition(b)? else {
+                    return None;
+                };
+                if !Self::same_projection(&s1, &s2) {
+                    return None;
+                }
+                for d in d2 {
+                    if !d1.contains(&d) {
+                        d1.push(d);
+                    }
+                }
+                Some((s1, d1, true))
+            }
+            Value::Call(op, args) => {
+                let op_name = self.data.def(*op).name();
+                if op_name == "OpNot" && args.len() == 1 {
+                    let (s, d, pol) = self.variant_proof_from_condition(&args[0])?;
+                    return Some((s, d, !pol));
+                }
+                if op_name != "OpEqInt" || args.len() != 2 {
+                    return None;
+                }
+                let Value::Int(disc) = args[1].unspan() else {
+                    return None;
+                };
+                let Value::Call(conv, conv_args) = args[0].unspan() else {
+                    return None;
+                };
+                if self.data.def(*conv).name() != "OpConvIntFromEnum" {
+                    return None;
+                }
+                let first = conv_args.first()?;
+                if let Value::Call(get, get_args) = first.unspan()
+                    && self.data.def(*get).name() == "OpGetEnum"
+                {
+                    get_args
+                        .first()
+                        .map(|s| (s.unspan().clone(), vec![*disc], true))
+                } else {
+                    Some((first.unspan().clone(), vec![*disc], true))
+                }
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn divisor_proof_from_condition(&self, test: &Value) -> Option<(u16, bool)> {
+        let Value::Call(op, args) = test.unspan() else {
+            return None;
+        };
+        let name = self.data.def(*op).name();
+        // ⚠ NOT the truthy spellings.  `if d { … }` / `if !d { … }` prove a NULLABLE value
+        // present — which is why `narrowing_from_condition` reads them one door over — and they
+        // prove NOTHING about an integer being non-zero here: measured, `if 0 { … }` takes the
+        // THEN branch and `!0` is `false`, exactly as `!3` is.  An arm for them was written and
+        // reverted the same hour: it elided the `?` on `if !d { return -1; } … a / d`, where the
+        // guard never fires, so `f(10, 0)` answered a silent null through a non-null slot.  A
+        // widening that removes a diagnostic has to be measured on the cell the diagnostic was
+        // ABOUT, not only on the cells it was annoying in.
+        let then_branch = if name.starts_with("OpNe") {
+            true
+        } else if name.starts_with("OpEq") {
+            false
+        } else {
+            return None;
+        };
+        if args.len() != 2 {
+            return None;
+        }
+        let is_zero = |a: &Value| matches!(a.unspan(), Value::Int(0) | Value::Long(0));
+        match (args[0].unspan(), args[1].unspan()) {
+            (Value::Var(v), other) | (other, Value::Var(v)) if is_zero(other) => {
+                Some((*v, then_branch))
+            }
+            _ => None,
+        }
+    }
+}

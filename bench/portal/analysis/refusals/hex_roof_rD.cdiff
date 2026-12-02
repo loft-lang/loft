@@ -1,0 +1,8 @@
+38286c38286
+< static double n_seg_distance__inv__fr(loft_cx *cx, loft_ref v0_t, int64_t v1_i, double v2_px, double v3_py, loft_vh hi0, loft_vh hi1);
+---
+> static inline __attribute__((always_inline)) double n_seg_distance__inv__fr(loft_cx *cx, loft_ref v0_t, int64_t v1_i, double v2_px, double v3_py, loft_vh hi0, loft_vh hi1);
+46239c46239
+< static double n_seg_distance__inv__fr(loft_cx *cx, loft_ref v0_t__in, int64_t v1_i, double v2_px, double v3_py, loft_vh hi0, loft_vh hi1) {
+---
+> static inline __attribute__((always_inline)) double n_seg_distance__inv__fr(loft_cx *cx, loft_ref v0_t__in, int64_t v1_i, double v2_px, double v3_py, loft_vh hi0, loft_vh hi1) {

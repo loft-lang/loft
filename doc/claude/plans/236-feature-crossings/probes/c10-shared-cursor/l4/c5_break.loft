@@ -1,0 +1,3 @@
+// EXPECT: -a -b | next x
+fn opt(it: iterator<text[#break]>, a: text) { if a == "--" { it#break; } }
+fn main() { it = ["-a", "-b", "--", "x"] as iterator<text>; s = ""; for a in it { opt(it, a); s += " {a}"; } n = next(it) ?? "none"; println("{s.trim()} | next {n}"); }

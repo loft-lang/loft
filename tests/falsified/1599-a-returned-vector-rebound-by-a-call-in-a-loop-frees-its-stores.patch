@@ -1,8 +1,7 @@
 diff --git a/src/parser/control.rs b/src/parser/control.rs
-index 0fbf8978a..0d9e57d03 100644
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -15144,38 +15144,6 @@
+@@ -9444,38 +9444,6 @@ impl Parser {
      /// hidden buffer argument, so a verdict that differed would move the ABI between them.
      /// `match` lowers to nested `If`, so one shape covers both spellings.  (loft#1081,
      /// D-own-8 in `formal/ownership.md`.)
@@ -41,7 +40,7 @@ index 0fbf8978a..0d9e57d03 100644
      /// Is the vector local `v` rebound, ANYWHERE in the body, from a call that READS `v`
      /// through one of its arguments (`v = g(v)`, `v = f(w, v.len())`)?  Once `v` is renamed
      /// onto the return buffer, the straight-line collapse hands that call `v` itself as ITS
-@@ -18368,7 +18336,6 @@
+@@ -13108,7 +13076,6 @@ impl Parser {
          // has nothing to abandon there.
          let bound_to_vector_join = matches!(ctx.ret.ret_promo_base(), Type::Vector(_, _))
              && (Self::var_bound_to_branch(body, v)

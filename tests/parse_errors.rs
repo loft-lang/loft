@@ -651,7 +651,20 @@ fn unknown_sizeof() {
 
 #[test]
 fn index_non_indexable() {
-    code!("fn test() { v = 5; v[1]; }").error("Indexing a non vector — keyed collections (hash/sorted/index/spatial) have no generic-constructor expression; name the key via a type annotation and initialise from a vector literal: `h: hash<Row[id]> = [Row { id: 1 }];` (a struct field `struct Db { h: hash<Row[id]> }` works too) at index_non_indexable:1:23");
+    code!("fn test() { v = 5; v[1]; }").error(
+        "a value of type integer cannot be indexed: `[…]` belongs to vector, text and the keyed \
+         collections at index_non_indexable:1:23",
+    );
+}
+
+/// A target of type `null` is no place to store into: one error that says so, not a refusal
+/// naming a "field of type null" the program does not have.
+#[test]
+fn assign_to_null_is_not_a_place() {
+    code!("fn test() { null = \"x\"; }").error(
+        "the left side of `=` is not a place: it is a value of type null, so nothing can be \
+         stored into it — assign to a variable or a field at assign_to_null_is_not_a_place:1:23",
+    );
 }
 
 #[test]
@@ -796,7 +809,6 @@ fn a_nullable_variant_method_beside_an_enum_level_one_is_ambiguous() {
     code!(
         "enum En {\n    Fi { n: integer },\n    Cr { n: integer }\n}\nfn kd(self: Fi?) -> integer { 1 }\nfn kd(self: En) -> integer { self.n }\nfn test() { f: En = Fi { n: 1 }; f.kd(); }"
     )
-    .warning("Parameter self is never read at a_nullable_variant_method_beside_an_enum_level_one_is_ambiguous:5:30")
     .error("`kd(En)` is ambiguous at (Fi) — that variant is taken by kd(Fi?) and kd(En) and nothing ranks them; give the call the arguments that pick one, or drop one definition at a_nullable_variant_method_beside_an_enum_level_one_is_ambiguous:7:41");
 }
 
@@ -876,11 +888,14 @@ fn exhausted_on_a_type_that_declares_none_is_refused() {
 
 #[test]
 fn stub_suppresses_missing_variant_warning() {
-    // Rect has an empty-body stub — no warning should be emitted for either variant.
+    // Rect has an empty-body stub — neither missing-variant nor unused-self warns;
+    // empty-body-return nudges towards an explicit `{ 0.0 }`.
     code!(
         "enum Shape {\n    Circle { r: float },\n    Rect { w: float, h: float }\n}\nfn area(self: Circle) -> float { self.r * self.r }\nfn area(self: Rect) -> float { }\nfn test() { 1 + 1; }"
+    )
+    .warning(
+        "empty body on `area` implicitly returns the default `float` at stub_suppresses_missing_variant_warning:6:23",
     );
-    // no .warning() → assert_diagnostics expects an empty diagnostic set
 }
 
 // Direct call to stub (empty-body variant method) must not panic
@@ -892,8 +907,10 @@ fn direct_call_to_stub() {
 fn area(self: Circle) -> float { self.r * self.r }
 fn area(self: Rect) -> float { }
 fn test() { r = Rect { w: 3.0, h: 4.0 }; r.area(); }"
+    )
+    .warning(
+        "empty body on `area` implicitly returns the default `float` at direct_call_to_stub:3:23",
     );
-    // no .error() → compilation must succeed
 }
 
 // P257 (2026-05-12) — capturing a vector into a closure body used to
@@ -1514,7 +1531,7 @@ fn an_optional_enum_variant_payload_may_hold_its_enum() {
         "enum CycE { Leaf, Branch { n: CycE? } }
 fn test() {
     e = Branch { n: null };
-    assert(\"{e}\" == \"{{n:null}}\", \"an absent child renders null\");
+    assert(\"{e}\" == \"Branch {{n:null}}\", \"an absent child renders null\");
 }"
     );
 }
@@ -1727,7 +1744,7 @@ fn generator_remove_rejected() {
         "fn gen() -> iterator<integer> { yield 1; yield 2; }
          fn test() { for n in gen() { n#remove; } }"
     )
-    .error("'n#remove' is only valid on a loop iteration variable (e.g. 'for n in collection { n#remove }') at generator_remove_rejected:2:48");
+    .error("`n#remove` removes from the collection the cursor walks, and `iterator<integer>` keeps no `#remove` — make it by `as` over a mutable collection, or declare a parameter `iterator<…[#remove]>` at generator_remove_rejected:2:48");
 }
 
 // ── Fix #91 — Circular init detection ────────────────────────────────────────
@@ -1789,12 +1806,13 @@ fn the_cure_lists_the_enclosing_loops_innermost_first() {
     .warning("Variable j is never read at the_cure_lists_the_enclosing_loops_innermost_first:1:53");
 }
 
-/// OUTSIDE a loop the pre-existing message is the right one, and stays the ONLY one —
-/// adding "…and `k` is not a loop variable" says the same thing twice from further away.
+/// OUTSIDE a loop the break refusal is the right one, and stays the ONLY one — adding "…and
+/// `k` is not a loop variable" says the same thing twice from further away.  It names why a
+/// function handed a loop's cursor cannot end that loop, and the two cures (`@FR-I-Cursor`).
 #[test]
 fn outside_a_loop_keeps_its_own_message() {
     code!("fn test() { k = 0; k#break }")
-        .error("Cannot break outside a loop at outside_a_loop_keeps_its_own_message:1:29");
+        .error("Cannot break outside a loop: `k#break` leaves a loop of this function, and a function cannot end its caller's loop — answer a value the loop tests (`if !step(c) { break; }`), or take the rest of the cursor at outside_a_loop_keeps_its_own_message:1:29");
 }
 
 /// loft#996, C132 — a SLICE on a program's type is ONE refusal, never `Expect token ]` at the
@@ -3587,6 +3605,25 @@ fn test() {
     .warning(
         "Variable unused is never read at genuinely_unread_local_and_parameter_still_warn:3:13",
     );
+}
+
+// A method's receiver is not an unread parameter: the name `self` is what makes the function
+// a method, so neither cure (drop it, name it `_self`) exists.  A dispatch default that answers
+// without its receiver is silent; an unread parameter BESIDE `self` still warns.
+#[test]
+fn an_unread_receiver_does_not_warn() {
+    code!(
+        "enum Shape { Circle { r: float }, Dot { n: integer } }
+fn area(self: Circle) -> float { self.r }
+fn area(self: Shape) -> float { 0.5 }
+fn bump(self: Shape, by: integer) -> integer { 1 }
+fn test() {
+    s: Shape = Dot { n: 1 };
+    c: Shape = Circle { r: 2.0 };
+    assert(s.area() == 0.5 && c.area() == 2.0 && s.bump(3) == 1, \"dispatch\");
+}"
+    )
+    .warning("Parameter by is never read at an_unread_receiver_does_not_warn:4:47");
 }
 
 // formal/binding.md B-Ref-Reshape — removing from a container while a reference into it is
@@ -5411,7 +5448,7 @@ fn sort_in_a_generic_needs_the_bound() {
 /// program, once the stdlib's `Release` compared against a text.
 #[test]
 fn another_types_compare_set_does_not_meet_a_bare_variables_bound() {
-    code!("struct D { ms: integer }\npub operator compare(self: D, other: D) -> Ordering { self.ms.compare(other.ms) }\npub operator compare(self: D, other: integer) -> Ordering { self.ms.compare(other) }\nfn g<T>(v: vector<T>) { sort(v) }\nfn test() { g([2, 1]); }")
+    code!("struct D { ms: integer }\npub operator compare(self: D, other: D) -> Ordering { self.ms <=> other.ms }\npub operator compare(self: D, other: integer) -> Ordering { self.ms <=> other }\nfn g<T>(v: vector<T>) { sort(v) }\nfn test() { g([2, 1]); }")
         .error("'T' does not satisfy interface 'Ordered': missing `operator compare(self: T, other: T) -> Ordering` at another_types_compare_set_does_not_meet_a_bare_variables_bound:4:33");
 }
 
@@ -5419,7 +5456,7 @@ fn another_types_compare_set_does_not_meet_a_bare_variables_bound() {
 #[test]
 fn a_types_own_compare_in_a_set_meets_its_bound() {
     code!(
-        "struct D { ms: integer }\npub operator compare(self: D, other: D) -> Ordering { self.ms.compare(other.ms) }\npub operator compare(self: D, other: integer) -> Ordering { self.ms.compare(other) }\nfn g<T: Ordered>(v: vector<T>) -> vector<T> { sort(v); v }\nfn test() { s = g([D { ms: 3 }, D { ms: 1 }, D { ms: 2 }]); assert(\"{s[0].ms}{s[1].ms}{s[2].ms}\" == \"123\", \"sorted by its own compare\"); }"
+        "struct D { ms: integer }\npub operator compare(self: D, other: D) -> Ordering { self.ms <=> other.ms }\npub operator compare(self: D, other: integer) -> Ordering { self.ms <=> other }\nfn g<T: Ordered>(v: vector<T>) -> vector<T> { sort(v); v }\nfn test() { s = g([D { ms: 3 }, D { ms: 1 }, D { ms: 2 }]); assert(\"{s[0].ms}{s[1].ms}{s[2].ms}\" == \"123\", \"sorted by its own compare\"); }"
     );
 }
 
@@ -6022,7 +6059,7 @@ fn test() {
 
 #[test]
 fn operator_with_a_name_that_backs_nothing() {
-    code!("struct P { v: integer }\npub operator frob(self: P, other: P) -> Ordering { self.v.compare(other.v) }\nfn test() { }")
+    code!("struct P { v: integer }\npub operator frob(self: P, other: P) -> Ordering { self.v <=> other.v }\nfn test() { }")
         .error("`frob` is not an operator: `operator` takes the name of the form it backs — `compare` for `<`, `<=`, `>` and `>=`, `plus` for `+`, `minus` for `-`, `times` for `*`, `divided_by` for `/`, `remainder` for `%`, `negate` for a unary `-`, `next` for `for e in x`, `to_text` for `\"{x}\"`, `to_<type>` for `x as <type>`; declare an ordinary method with `fn` at operator_with_a_name_that_backs_nothing:2:51");
 }
 
@@ -6036,13 +6073,13 @@ fn operator_of_a_form_not_built_yet() {
 /// check peels `.base()` and states the nullability question itself (`@FR-N-Shape`).
 #[test]
 fn operator_compare_answering_a_nullable_ordering_is_refused() {
-    code!("struct P { v: integer }\noperator compare(self: P, o: P) -> Ordering? { self.v.compare(o.v) }\nfn test() { }")
+    code!("struct P { v: integer }\noperator compare(self: P, o: P) -> Ordering? { self.v <=> o.v }\nfn test() { }")
         .error("`operator compare` takes `self` and the value it is compared with, and answers an `Ordering`: `operator compare(self: P, other: P) -> Ordering` at operator_compare_answering_a_nullable_ordering_is_refused:2:47");
 }
 
 #[test]
 fn operator_compare_without_self() {
-    code!("struct P { v: integer }\noperator compare(a: P, b: P) -> Ordering { a.v.compare(b.v) }\nfn test() { }")
+    code!("struct P { v: integer }\noperator compare(a: P, b: P) -> Ordering { a.v <=> b.v }\nfn test() { }")
         .error("`operator compare` is a method: its first parameter is `self`, the type `<` is written on — `operator compare(self: T, other: T) -> Ordering` at operator_compare_without_self:2:43");
 }
 
@@ -6054,7 +6091,7 @@ fn operator_compare_of_the_wrong_shape() {
 
 #[test]
 fn a_plain_compare_does_not_make_less_than_work() {
-    code!("struct P { v: integer }\nfn compare(self: P, other: P) -> Ordering { self.v.compare(other.v) }\nfn test() { a = P { v: 1 }; b = P { v: 2 }; assert(a < b, \"lt\"); }")
+    code!("struct P { v: integer }\nfn compare(self: P, other: P) -> Ordering { self.v <=> other.v }\nfn test() { a = P { v: 1 }; b = P { v: 2 }; assert(a < b, \"lt\"); }")
         .error("`P` has a method `compare`, but `<` reaches only one written with `operator`: declare it `operator compare(self: P, other: P) -> Ordering` at a_plain_compare_does_not_make_less_than_work:3:58");
 }
 
@@ -6062,6 +6099,31 @@ fn a_plain_compare_does_not_make_less_than_work() {
 fn a_plain_plus_does_not_make_plus_work() {
     code!("value struct Du { ms: integer }\nfn plus(self: Du, o: Du) -> Du { Du { ms: self.ms + o.ms } }\nfn test() { a = Du { ms: 1 }; b = a + a; assert(b.ms == 2, \"p\"); }")
         .error("`Du` has a method `plus`, but `+` reaches only one written with `operator`: declare it `operator plus(self: Du, other: Du) -> Du` at a_plain_plus_does_not_make_plus_work:3:41");
+}
+
+/// A refused cast names its target with the type's arguments (`vector<text>`), not only the
+/// first identifier of it.
+#[test]
+fn a_refused_cast_names_the_whole_target_type() {
+    code!("fn test() { x = 1; v = x as vector<text>; _ = v; }")
+        .error("Unknown cast from integer to vector<text> at a_refused_cast_names_the_whole_target_type:1:42");
+}
+
+/// An unknown loop attribute is named as written — the variable and the attribute — and the
+/// list offers only attributes that exist: it once named the variable as the attribute
+/// (`'#x'`), and `#last` is one of them (`@FR-I-Last`).
+#[test]
+fn an_unknown_loop_attribute_is_named_as_written() {
+    code!("fn test() { s = \"\"; for x in [1, 2] { l = x#size; s += \"{l}\"; } }")
+        .error("Unknown loop attribute 'x#size'; use #index, #count, #first, #last, #remove, or #break at an_unknown_loop_attribute_is_named_as_written:1:50");
+}
+
+/// `@FR-Op-Name`, @C176 — an `operator` definition is reached only through its form: a call of
+/// its name is refused naming the form, once, with nothing after it about the call's value.
+#[test]
+fn an_operator_called_by_name_is_refused_naming_the_form() {
+    code!("value struct Du { ms: integer }\noperator plus(self: Du, o: Du) -> Du { Du { ms: self.ms + o.ms } }\nfn test() { a = Du { ms: 1 }; assert(a.plus(a).ms == 2, \"p\"); }")
+        .error("`plus` is an `operator` definition and is not called by name — write `a + b` at an_operator_called_by_name_is_refused_naming_the_form:3:45");
 }
 
 #[test]
@@ -6097,7 +6159,15 @@ fn a_plain_to_text_does_not_drive_formatting() {
 #[test]
 fn operator_next_of_the_wrong_shape() {
     code!("struct C { n: integer }\noperator next(self: C, k: integer) -> integer? { if self.n > k { null } else { 1 } }\nfn test() { }")
-        .error("`operator next` has the wrong shape: `operator next(self: T) -> E?`, answering null when the walk is done at operator_next_of_the_wrong_shape:2:49");
+        .error("`operator next` has the wrong shape: `operator next(self: T) -> E?`, answering null when the walk is done — a cursor that advances and answers whether it did is a plain `fn next` at operator_next_of_the_wrong_shape:2:49");
+}
+
+/// `@FR-Op-Shape` — `next` answers the item and null when the walk is done, so a non-null answer
+/// is refused: a `for` over `-> boolean` never ended.
+#[test]
+fn operator_next_answering_a_non_null_value_is_refused() {
+    code!("struct C { n: integer }\noperator next(self: C) -> boolean { self.n += 1; self.n < 3 }\nfn test() { }")
+        .error("`operator next` has the wrong shape: `operator next(self: T) -> E?`, answering null when the walk is done — a cursor that advances and answers whether it did is a plain `fn next` at operator_next_answering_a_non_null_value_is_refused:2:36");
 }
 
 #[test]

@@ -1,0 +1,5 @@
+// EXPECT: 1 2 | 3 — a function taking the breaker as a typed parameter
+fn gen() -> iterator<integer> { for i in 1..6 { yield i; } }
+fn stop(g: iterator<integer[#break]>, x: integer) { if x == 2 { g#break; } }
+fn walk(g: iterator<integer>, h: fn(iterator<integer[#break]>, integer)) -> text { s = ""; for x in g { s += " {x}"; h(g, x); } s }
+fn main() { g = gen(); s = walk(g, stop); s += " |"; for y in g { s += " {y}"; break; } println(s.trim()); }

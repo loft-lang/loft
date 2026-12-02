@@ -1,0 +1,6 @@
+// EXPECT: <M1>
+use shower;
+struct M { a: integer }
+operator to_text(self: M) -> text { "M{self.a}" }
+enum V { One { m: M }, Two }
+fn main() { println(shower::show(M { a: 1 })); }

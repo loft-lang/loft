@@ -59,3 +59,17 @@ fn test_default_method_and_override() {
   h = Headline { body: "breaking" };
   assert(n.summary() == "[todo]" and h.summary() == "=== breaking ===", "default vs override");
 }
+
+interface Detailed: Summarizable + Printable {
+  type Tag: Printable
+  fn tag(self: Self) -> Self.Tag
+}
+fn tag(self: Note) -> integer { len(self.body) }
+fn describe_tagged<T: Detailed>(item: T, expected: T.Tag) -> text {
+  "{item.summary()}:{expected}:{item:j}"
+}
+
+fn test_superinterface_companion_and_structural_printable() {
+  n = Note { body: "todo" };
+  assert(describe_tagged(n, 4) == "[todo]:4:{{\"body\":\"todo\"}}", "sub-interface + T.Tag + :j");
+}

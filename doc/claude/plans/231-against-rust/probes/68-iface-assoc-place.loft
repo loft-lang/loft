@@ -1,4 +1,4 @@
-// @PLN231 probe — FAILS (@GH2711)
+// @PLN231 probe — PASSES (@GH2711 fixed in W0a)
 // Probe 68 — Interface with associated type `Self.Item` + default method returning `-> &Self.Item`
 // crossed with bounded generics at Struct, integer, and text.
 interface Bumpable {

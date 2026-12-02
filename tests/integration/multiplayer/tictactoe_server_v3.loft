@@ -221,7 +221,7 @@ fn handle_ws_session(ws: server::WebSocket) {
   g = new_game();
 
   while g.winner == null {
-    msg = ws.next();
+    msg = ws.receive();
     if msg == null { break; }
     if !msg.starts_with("click:") {
       println("v3-game: ignoring non-click frame \"{msg}\"");
@@ -290,7 +290,7 @@ fn main() {
   // is path-based for now (`/ws`); once `tcp_headers()` ships
   // we can detect via the actual `Upgrade: websocket` header.
   while true {
-    req = srv.next();
+    req = srv.receive();
     if req == null { continue; }
     if req.path == "/ws" {
       ws = server::ws_upgrade();

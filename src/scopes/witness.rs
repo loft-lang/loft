@@ -270,6 +270,23 @@ pub(super) fn nullable_locals_that_displace(
     out
 }
 
+/// The locals some `Set` inside a loop body binds.
+fn set_in_loops(node: &Value, in_loop: bool, out: &mut HashSet<u16>) {
+    match node.unspan() {
+        Value::Set(v, _) if in_loop => {
+            out.insert(*v);
+        }
+        Value::Loop(_) => {
+            node.unspan()
+                .for_each_child(&mut |c| set_in_loops(c, true, out));
+            return;
+        }
+        _ => {}
+    }
+    node.unspan()
+        .for_each_child(&mut |c| set_in_loops(c, in_loop, out));
+}
+
 /// Which heap-record LOCALS have assignments that MIX ownership — at least one that hands
 /// the local a store of its own and at least one that hands it a view?
 ///
@@ -428,6 +445,34 @@ pub(super) fn owner_witness_locals(
     for v in reassigned_captures {
         minted.insert(v);
         viewed.insert(v);
+    }
+    // `@FR-L-CapKeep`, `@FR-L-CapOne` — a local captured by a record a fn-ref can keep from one
+    // loop pass to the next (`first = f`): the records of two passes coexist, and among records
+    // adopting one store exactly one may own it.  Without a witness each build's capture slot
+    // owns, so two kept records free one store twice; witnessed, the capture slot borrows and
+    // the one owner slot carries the store from record to record (`closure_keep_handover`).
+    // `LOFT_NO_KEPT_CAPTURE_WITNESS=1` leaves such a local unwitnessed.
+    if any_capture && crate::keys::kept_capture_witness() {
+        // Only a local whose store outlives a pass: one bound inside a loop gives each run's
+        // record a store of its own, and the capture slot's ownership is right for it.
+        let mut in_loops: HashSet<u16> = HashSet::default();
+        set_in_loops(code, false, &mut in_loops);
+        for v in super::closure_keep::closure_keep_set(data, function, code).kept_captures() {
+            if v < function.count()
+                && !in_loops.contains(&v)
+                && function.is_captured(v)
+                && has_owner_slot(data, function, v)
+                && !function.is_argument(v)
+                && !function.name(v).starts_with("__")
+                && !function.was_loop_var(v)
+                && !matches!(function.tp(v).base(), Type::RefVar(_))
+                && function.tp(v).base().heap_def_nr().is_some()
+                && !materialised_views.contains_key(&v)
+            {
+                minted.insert(v);
+                viewed.insert(v);
+            }
+        }
     }
     for &v in &builds.reassigned_after_build {
         // Both spellings of "the record took this local's store": a STRUCT capture names the

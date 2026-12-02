@@ -1,0 +1,398 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# 236 — Feature crossings: probe how the recent additions integrate, and fix what we find
+
+[loft-lang/plans#236](https://github.com/loft-lang/plans/issues/236) · a standing verification plan
+
+## Status
+
+| Stage | Status |
+|---|---|
+| P0 — Does the method find what the standing walks miss? | ✅ yes — of @PLN231's 30 pass defects the slot matrix reached 0 and the walk had queued 6 and built 0 ([p0-premise.md](p0-premise.md)) |
+| P1 — The inventory: families, their rules, their idioms | ✅ 11 families, 50 rules, 35 of them naming two or fewer neighbours; `exit`, `contains` and library auto-loading have no rule ([p1-inventory.md](p1-inventory.md)) |
+| P1c — The catalogue pass: every `@F` issue our families touch, its claims against the language | 🟡 ~160 claims checked; docs and 10 catalogue issues fixed; defects D1–D7 to fix before P2; C6–C8 wait on the owner ([p1c-catalogue.md](p1c-catalogue.md)) |
+| P2–P12 — One crossing pass per family, zero open before the next | ⬜ next: P2, opening with P0's three debts |
+| P13 — Every "cannot" in the user docs is a failing-when-lifted cell | ⬜ not started |
+| Feature & docs check — every claim about the family run as a probe, in every pass from P2 on | ⬜ starts with P2 ([§ Feature & docs check](#feature--docs-check--every-pass)) |
+| Rules and features — evaluated in every pass from P2 on | 🟡 seeded from P0 and P1: five rule candidates, two features to classify ([§ Candidates](#candidates)) |
+
+## Goal
+
+Walk the language surface loft added in the 2026-11 and 2026-12 cycles and probe, after the
+fact, whether each addition is fully part of the language: whether it works next to the other
+features, in the idioms a programmer brings from other languages, and in every configuration a
+program runs in.  Each defect a pass finds is fixed on both backends before the next pass
+starts.
+
+The method is [STABILITY_METHOD.md § The feature crossing pass](../../STABILITY_METHOD.md#the-feature-crossing-pass--the-walk-that-starts-outside-loft).
+@PLN231 § W0 is the worked example: four passes over `-> &T`, `par` context arguments,
+default interface bodies and the general `map`/`filter`/`reduce` found and fixed about thirty
+defects, many of them store-lifetime faults the features' own tests had not reached.  This
+plan runs the same pass over the additions that shipped before the pass became a closing
+condition (`_LIFECYCLE.md § Before closing a plan that ships surface`).
+
+**Thoroughness over pace (owner).**  This plan is a thorough examination of what loft has
+built, not a walk to hurry along: each claim is run, each finding is followed to its cause, and
+a pass ends when its family is understood, not when a checklist is ticked.  It is not a plan to
+close soon.
+
+The plan stays open while its passes keep finding defects.  It closes when every family has
+had its pass with nothing left open and P13's ratchet stands at zero, or when the owner ends
+it.
+
+## In-plan policy
+
+As in every investigation plan: a defect found here is FIXED here, on both backends, with a
+suite cell under the rule it breaks and a `make falsify` receipt (CLAUDE.md § Bug-filing
+policy).  A store-lifetime defect is fixed in the three places (STORE_RECORDS.md § Every new
+defect).  A compiler defect is held against the slot matrix (ISSUE_TRACKING.md § Every defect
+is held against the slot matrix).  Only a finding that needs the owner (a gap, a decision to
+reopen) or a design of its own is filed, and then as an issue linked from its pass's row.
+
+**Fixes do not accumulate (owner).**  The plan locks each feature into the language, so its
+fixes are ongoing work, not a backlog: a defect a probe finds is fixed in the same session,
+before the next probe batch starts, and a pass does not move on with one open.  At most two
+findings may wait at any time, each because it needs the owner or a design; a third stops the
+probing until one of them closes.
+
+## P0 — the premise (XS)
+
+The method claims to find what the rule-led walk and the slot matrix would not.  Measure it
+before building on it: for each defect @PLN231's W0a–W0d passes fixed (`@GH2707`–`@GH2711`
+and the defects listed in W0b–W0d), record
+
+- whether `rule_tags.py pairs` lists the rule pair the defect sits in (would the walk have
+  queued it?), and whether `RULE_CROSSINGS-history.md` had a row for it;
+- whether `scripts/slot_matrix.py` reaches it (the reach ledger, or a `cell` run of the
+  reduction);
+- which of the three sets reached it: an outside idiom, a neighbouring feature, or a
+  configuration (`--ship`, `#width 32`, `--html`, strict stores).
+
+**Can go red:** if most defects were already queued or reachable, the sentence in
+STABILITY_METHOD.md that the pass finds what the other two miss is wrong, and is corrected
+before P2.  The table also orders P2–P12: the set that found the most is crossed first in
+every pass.
+
+**Result** ([p0-premise.md](p0-premise.md)): the premise holds.  The slot matrix reached none
+of the 30 defects (6 more need only rows).  The walk's queue held 6 of the 30 rule pairs and
+had built none.  28 of the 30 were reached by crossing the feature with a neighbour, 3 by a
+configuration and 1 by an outside idiom, so each pass builds its neighbour cells first.  A
+new rule is invisible to the walk until its formal text names its neighbours, so each pass
+also writes the compositions it verified into the formal text.
+
+## P1 — the inventory (XS)
+
+Confirm the families below against the CHANGELOG `New` sections of 2026-11 and 2026-12 and
+the feature catalogue (`@F` issues closed in those cycles).  For each family, record its rules
+(`rule_tags.py sites @FR-<rule>`) and the rows of `00-vs-rust.html`, OCAML_BAR.md and
+LUA_BAR.md that touch it.  The surface @PLN231 already crossed is left out: `-> &T`, `par`
+context arguments, default interface bodies, the general combinators, and the W6–W7 generics
+and ergonomic lifts (crossed by @PLN231 W8a–W8d, with `W6`–`W8` `RULE_CROSSINGS` and slot-matrix rows recorded).
+
+P0 left three debts from @PLN231's earlier `W0a`–`W0d` passes that P1 records and the first pass clears:
+
+- @PLN231's `W0a`–`W0d` passes wrote no [RULE_CROSSINGS.md](../../RULE_CROSSINGS.md) rows: one row per
+  pair in [p0-premise.md](p0-premise.md)'s table, with the graduated cell as its guard.
+- The walk's queue still holds six uncrossed `@FR-B-RefType-Return` pairs: B-Ref-Alias,
+  F-Ret, G-NoRefParam, O-Opaque, T-Ref-El, T-Ref-Rep.
+- The slot matrix's six `fits-rows` defects become rows (a generator source filler, a `&` link
+  parameter, tuple and struct accumulators, a self-reading destination, a lambda filler), each
+  checked to fail on a build with the defect (`make falsify`).
+
+## P1c — the catalogue pass (XS–S)
+
+One sweep over the feature catalogue before the first family pass, so P2–P12 start from
+catalogue issues that say what the language does.  The pass below (§ Feature & docs check)
+then keeps each family's issues true as it goes.  The shape is the review @PLN231's lifts
+received: for each issue, the claim that is stale or missing, the measured behaviour, and the
+update it needs.
+
+For every issue below: read its title and whole body, run each claim (example, limitation,
+"works with") as a probe on both backends with its answer written first, and record one row
+— issue · stale or missing claim · measured · update.  Then edit the issue on GitHub,
+`make features-fetch && make features-gen && make features-check`, and commit the shadow.  A
+claim that needs a rule first goes to § Candidates; an addition with no issue gets one
+(`kind:feature`, its runnable example first).
+
+**Not ours to edit:** the issues @PLN231's lifts made stale (@F12, @F14, @F16, @F24, @F26,
+@F30, @F33, @F107, @F111, @F113) are the `tuxedo-loft4` stream's.  Where one also covers our
+families (@F12 record update and recursive fields, @F14 lists built in place, @F16 tail calls,
+@F30 narrowing), P1c checks only our families' claims there, after loft4's edit has landed.
+
+| Family | Catalogue issues to check |
+|---|---|
+| P2 recursive types | @F12, @F14 (loft4's first); Struct records' "a field may hold its own type" |
+| P3 field links | @F21 References `&T` |
+| P4 record update | @F12 (loft4's first) |
+| P5 user operators | @F124, @F37 Operator set, @F26's operator interfaces (loft4's first) |
+| P6 presence and narrowing | @F1 Nullable value semantics, @F2 `??` (incl. `?? return`), @F96 `x?`, @F38 Arithmetic safety, @F44 Logging & diagnostics (`assert`, `panic`; `exit`), @F30 (loft4's first) |
+| P7 match completeness | @F29 Pattern matching, @F99 Sequence match patterns |
+| P8 recursion depth | @F16 (loft4's first), @F53 Native-binary backend (`--ship` depth), @F88 Stack traces |
+| P9 writes that do not land | @F126 A store's failure arm, @F100 Dead-code lint (lost writes) |
+| P10 collections | @F7 `hash<T[keys]>` (`unordered`), @F6 `vector<T>` (`contains`) |
+| P11 libraries and packaging | @F47 Library imports / module system (`#package`, bare names, a type that loads its library), @F128 Compiled libraries, @F127 Store upgrade |
+| P12 the cycle's rewrites | none (speed only); a "faster" claim in an issue is checked against the portal |
+| missing | an issue for each addition P1 found without one (recursive types, field links, record update, `x!`, tail calls, `unordered`, `contains`, `#package`, `exit`) — opened in its family's pass, not before its claims are measured |
+
+## The families, in risk order
+
+Store-lifetime surface first: that is where @PLN231's passes found most of their defects.
+
+| Pass | Family | What shipped | Rules (P1 completes) |
+|---|---|---|---|
+| P2 | Recursive types, built in place | a struct or enum holding its own type (`left: Tree?`); `l = Cons { v, next: l }` moves the old list; a `match` walk reads without copying; a tree-rewriting recursion keeps the parts it reuses | heap.md, `@FR-R-PushRec`, `@FR-R-SelfReplace`, `@FR-R-RecPtr` |
+| P3 | Field links | a `&Tree?` parameter takes a field (`take_min(t.right)`), `slot = &slot.left` walks down, `n = &t.left` is handed on | binding.md (`B-Ref` family) |
+| P4 | Record update | `d = Unit { hp: 0, ..u }` | `@FR-E-Record` |
+| P5 | User operators | `<`, `<=`, `>`, `>=`; `+`, `-`, `*`; `/`, `%`, unary `-`; `as` via `operator to_<type>` | operators.md (`@FR-Op-*`, `@FR-Op-Conv`) |
+| P6 | Presence and narrowing | `x!`; `assert(x != null, …)` narrows; `a && b` and the `else` of `a == null \|\| b == null` narrow; `?? exit(2)` / `?? panic(…)`; `exit(n)` | `@FR-E-And`, `@FR-E-Or`, `@FR-E-Assert`, `@FR-C-Never`, `@FR-E-Coalesce` |
+| P7 | Match completeness | `[]` and `[x, ..rest]` complete a match; a scalar `match` with a hole says so | matching.md (`@FR-P-Whole`) |
+| P8 | Recursion depth | a tail self-call runs to any depth; one that cannot be a jump is refused; a recursion that cannot be a loop warns; `--ship` recurses to the machine's stack, a development build keeps its limit | `@FR-F-Rec`, `@FR-R-TailSelf`, `@FR-R-CTail` |
+| P9 | Writes that do not land | `scores[7] = 70 else { … }`; the dropped-write report; the lost-write warning on a field written into a copy | binding.md, heap.md, DIAGNOSTICS.md |
+| P10 | Collections | `for e in unordered(h)`; `v.contains(x)` | `@FR-Col-Unordered`, collections.md |
+| P11 | Libraries and packaging | `#package`; a library's bare-name functions; naming a library's type loads it; a library compiled through C called from the interpreter; a store image under an older layout | `@FR-F-Package`, calls.md, PLACEMENT.md |
+| P12 | The cycle's rewrites (correctness only) | index checks made once; bounded helper arithmetic; accessor loops run as a plain copy; box checks hoisted | rewrites.md — each crossed with its `LOFT_NO_*` switch on and off ([NATIVE_SWITCHES.md](../../NATIVE_SWITCHES.md)): the answers equal, and equal to the hand-computed value |
+
+Each pass crosses its family with the three sets of the method: outside idioms, the other
+families and the @PLN231 features (`-> &T`, `par`, generics, closures, combinators), and the
+configurations (interpreter with store-safety on, `--native`, `--native --ship`, `#width 32`,
+`--html` where it applies, through a library).  **Declaration order** is crossed in every
+pass: each probe whose program declares a type, a variant, an interface or a function used
+above its declaration also runs with that item moved above its first use, and both orders
+must answer the same (candidate C4 below).
+
+## Rules and features — evaluated in every pass
+
+Every pass from P2 on ends with two questions, and its row in § Passes records both answers.
+
+**Does the family need more formal rules?**  A rule is owed when the pass meets one of these:
+
+1. **A probe's answer has no rule to hold it against** — nothing in `doc/claude/formal/`
+   says what the program means.  The pass writes the rule before it calls the answer right or
+   wrong (`design-protocol`: tabulate the candidate meanings over real uses).
+2. **A fix had to choose** — its `Contract:` trailer reads `strained`.  The choice becomes a
+   rule, or an extension of the rule that almost covered it.
+3. **A verified composition is not written down** — the pass found how two rules combine and
+   neither rule's text names the other.  It writes the sentence under the rule that governs
+   (`rule_tags.py pairs --unstated`), which also puts the pair in the walk's queue.
+4. **Two rules answer differently** for one program.  That is a conflict for the owner, filed
+   with both readings.
+
+A rule that only describes what the code already does, with no program that could tell it from
+another reading, is not owed.  A new rule follows DESIGN_DECISIONS_RULES.md when it settles a
+choice, and it is the owner's call when it changes a decision.
+
+**Does the family need more features?**  A feature is a candidate when an outside idiom, or a
+neighbour's form, has no natural loft spelling and the evidence says it is wanted: a workaround
+in a consumer's or library's code, a gotcha in their loft notes, an issue, or an absence that
+passes the three conditions of STABILITY_METHOD.md § The feature crossing pass.  Each candidate
+is recorded with its layer (semantic, representation or cost), what it would cost, what it would
+break, and the evidence.  **This plan builds no feature.**  It records the candidate and the
+owner decides: a feature the owner takes becomes its own plan, which runs its own crossing pass
+before it closes.  A candidate the evidence does not support is recorded as such, so the next
+pass does not raise it again.
+
+The reverse is recorded too: a refusal or a rule that a pass shows nothing needs, or a bar row
+whose FAIL is stale.
+
+## Feature & docs check — every pass
+
+The catalogue and the user docs make claims about each feature, and nothing runs most of them:
+a catalogue issue's FIRST ```` ```loft ```` fence becomes a test (`tests/docs/features/`), and
+its limitations, its "works with …" and its "not yet" are prose.  @PLN231 found many of those
+claims contradicting what its passes had just measured.  So every pass, before it closes,
+reads every claim about its family and runs each one:
+
+1. **Collect the claims.**  The family's `@F` issues in
+   [`loft-lang/features`](https://github.com/loft-lang/features/issues) (title, body, every
+   example and every limitation); the `LOFT_*.md` page the feature lives on and `LOFT.md`'s
+   index line; `STDLIB.md`, `INTERFACES.md`, `CAVEATS.md` and `DIAGNOSTICS.md` where they name
+   it; the `loft-write` skill (its traps, its known bugs, its error table); `tests/docs/*.loft`
+   and `00-vs-rust.html` / `tests/comparisons/`; the bars' rows; the CHANGELOG entry that
+   introduced it.
+2. **Run each as a probe** in the pass's probe directory, both backends, with its expected
+   answer written first: an example must print what the text says, a limitation must still be
+   refused or wrong in the way the text says, a "works with X" must work with X.
+3. **Classify** each claim: *holds* · *stale* (a limitation the language has lifted, an
+   example that no longer compiles as written) · *wrong* (it never held, or holds only in one
+   order, on one backend, under one width) · *missing* (the pass measured behaviour no doc
+   states — a refusal, an interaction, an edge).
+4. **Fix the doc in the same pass**, as a defect is fixed.  A catalogue issue is edited on
+   GitHub, then `make features-fetch && make features-gen` regenerates its shadow — never edit
+   `index/features.json`, `doc/features/` or `tests/docs/features/` by hand (`make
+   features-check` fails on that).  A feature the pass shows has no catalogue issue gets one
+   (`kind:feature`, its runnable example FIRST).  A limitation that still holds is cited to
+   the cell that refuses it (P13's rule), so it fails the day it is lifted.
+5. **Record** the count per class in the pass's row (§ Passes), and the claims fixed in the
+   commit.  A doc a pass corrected is re-read by the next pass that touches the feature.
+
+A claim the pass cannot settle — two docs disagree and no rule decides — is a rule candidate
+(§ Rules and features), not a doc edit.
+
+## Candidates
+
+Seeded from P0 and P1; each pass adds its own.  `C` marks a rule candidate, `F` a feature candidate.
+
+| ID | Pass | Candidate | Evidence | Status |
+|---|---|---|---|---|
+| C1 | P6 | Rule: what `exit(n)` and `?? exit(n)` mean — the exit code, the releases that run, the order against output | no rule names `exit` (P1) | to write in P6 |
+| C2 | P10 | Rule: what `v.contains(x)` answers — the equality it uses, a nullable element, a `null` argument | no rule (P1) | to write in P10 |
+| C3 | P11 | Rule: when naming a library's type, or calling its bare-name function, loads the library | no rule found (P1) | to write in P11 |
+| C4 | all | Rule: **a program means the same whatever order its items are declared in** — types, variants, interfaces and functions alike.  `@C168` promises it for functions only, and the formal text cites it only in `(H-Drop)` | 11 lines of `slot_reach.tsv`; two of P0's 30 defects; 17 closed issues where an item declared below its user changed the answer, all fixed as defects (14 `contract:settled`, 3 `silent-wrong`): #1764, #1811, #2278, #2312, #2404, #2450, #2463, #2478, #2497, #2544, #2546, #2547, #2564, #2607, #2679, #2692, #2693 | **taken** (owner, 2026-11-30): `(F-Order)` in calls.md, @C168 amended.  Measured: 44 cells, 42 order-independent on both backends ([c4-declaration-order.md](c4-declaration-order.md)); `D-call-33` ([loft#2717](https://github.com/loft-lang/loft/issues/2717)) and two internal compiler errors of the same class fixed — every cell now order-independent |
+| C5 | all | Rules: the compositions of the 16 family rules that name no neighbour | P1 | each pass, for the rules of its family |
+| C6 | P5 | **Rule conflict — the owner's call.**  Does `x as text` mean `x.to_text()`?  `formal/operators.md` `(Op-Conv)` and `formal/interfaces.md` `(G-Sat-Print)` say yes; @F5 and @F124 say it is refused (*"write `"{x}"`"*), and both backends refuse it, in a generic too.  Either the rules win and the cast is built, or the refusal is a decision and the three formal sentences change | P1c: `docs-check/a2/p03a`, `p03b`; a generic `show<T>(x: T) -> text { x as text }` | **settled** (owner, 2026-11-30): `x as text` is the canonical shorthand for `"{x}"`.  Built as one lowering with the format hole (`Parser::format_as_text`, IR byte-identical); the nullness refusal skips it (a formatted text is never null).  Follow-up question from the owner: is `to_text` needed outside generics? (§ p1c-catalogue.md) |
+| C7 | P6 | **Rule conflict — the owner's call.**  Under `--production` a failed `assert(x != null)` or `x!` does not stop the program, so a value typed non-null holds null after it.  `(N-Guard)` says assert is checked in every build and `(N-Present)` says `x!` halts; STDLIB.md says `--production` demotes both to a log entry.  Either production halts on them, or the rules name `--production` and narrowing does not hold there | P1c: `a3/p31_assert_production.loft`, `a3/p06_present_production.loft` | **settled** (owner, 2026-11-30): keep @C66 — the check can fail; testing stops, production reports and goes on.  The rules said more than the behaviour: `(N-Guard)`, `(N-Present)`, `(E-Assert)` and @C66 now say so, guarded by `production_mode_logs_and_continues_on_both_backends` (narrowing assert, `x!`) |
+| C8 | P7 | **Rule wording — the owner's call.**  `(M-Total)`'s `total(V{f…}) = true iff every field sub-pattern is total` reads, at a nested field position, as if arms that together cover a nested enum count; the compiler counts a variant only through one total arm (sound, conservative; OCAML_BAR C6).  Either the formula says so, or nested coverage is built (a feature) | P1c: `a3/o_c6_*` | **settled** (owner, 2026-11-30): the rule says what the compiler does — at a field position a variant sub-pattern is never total (one-variant enum included), a struct sub-pattern is total iff its fields are, and coverage spread over arms is not counted; the formula as written would have admitted a match with a hole.  Suite: `M-Total/nested-variant-patterns-do-not-cover-their-variant-refused.loft`, `…/a-nested-pattern-beside-a-total-arm-covers-the-variant.loft`.  Nested coverage as a feature: F3 |
+| C9 | P5 | **Retire the method spelling of every operator definition — measured first (owner).**  `x.to_text()` is a third way to say `x as text`; `(Op-Name)` keeps the method spelling for every operator.  Measured over the stdlib, the self-hosted compiler, the eight library repos, the dogfood programs, tests, suite and docs (370 `operator` definitions; real-code calls by name): **true duplicates** — `plus`, `minus`, `times`, `divided_by`, `remainder`, `negate`, `to_<t>`, `to_text` — have 8 calls in real code (4 `to_text` in the stdlib's `assert_eq`/`assert_ne`, 4 `minus`/`negate` in `time`'s own tests) and ~48 in tests and the suite.  **Not duplicates** — `compare` answers an `Ordering`, which no operator spelling gives (the stdlib's `Release` and `time` build lexicographic orders with `.compare(…).then(…)`, on `integer` too), and `next` takes ONE item (`req = srv.next()` in the `server` library's examples ×10, `Lines` in `lib/process`), which `for` cannot | survey in the session's `scratchpad/opm/` | **taken** (owner, 2026-11-30): named definitions, reached only through their form, in a namespace of their own; `a <=> b` for the `Ordering`; a plain method for taking one item.  § C9 below |
+| C10 | P9 | **The shared cursor — the owner's paradigm.**  One cursor a loop walks and any function handed it takes parts of (`-abc`, `--file <name>`, a token stream, lines, bytes); every holder sees one position | 13 probes, both backends: works over coroutines end to end; `for` over a struct cursor walks a copy and answers wrong silently; no step form for a program's own cursor or in a generic; no lookahead; no source hands out a cursor ([c10-shared-cursor.md](c10-shared-cursor.md)) | **owner: go** (2026-11-30).  **All layers + C10 J..I built** (`tuxedo-loft4`, `iteration.md` `OPEN: 0`, [c10-iterator-issues.md](c10-iterator-issues.md)): L1 + L2 (`for` steps in place, `next(c)` / `c.next()`, `&iterator<T>`, `(I-Cursor)`), L3 (`peek(c)`, `c#last` / `x#last`, `(I-Peek)`), L4 + F + H + L6d (`x as iterator<T>` over vectors, slices, `rev`, ranges `(a..b)` / `(a..=b)` / `(a..)`, plain enums & variant ranges, text & text slices, `operator next`, and keyed collections), L6 + E + I (`iterator<T[#count, #index, #last, #break, #remove]>`, `it#index` / `it#next`, `it#remove`, `(I-Keep)`, `(I-Remove)`), L7 (`c#break`, `(I-Break)`), G (text-slice `#index` / `#next` in `t`, `(I-Text)`), and walk-mutation rules A/B/C/D/J (`(I-Position)`, `(R-WalkPlain)`, `(I-Replace)`, `(I-Item)`, `(I-Snapshot)`, `(G-Arg-Rebind)` — closing `D-iter-20`..`D-iter-24`, loft#2721–loft#2725) |
+| C11 | P9 | **One text rendering; a type's own wins everywhere — the owner's ruling.**  A type's `operator to_text` wins at the top level (`"{m}"`, `as text`, a generic) and loses nested (a vector element, a struct field, a variant's field render the default); the `Printable` bound admits a function value the formatter cannot print | measured 2026-11-30, both backends ([c11-one-rendering.md](c11-one-rendering.md)) | **owner: the override wins everywhere** (2026-11-30).  **Built** (@C177, `(F-Mode)`): DISPLAY renders the override at every depth on both backends, DATA (`:j`) never; the bound admits what the formatter renders.  Open: a width on an overridden type (`{m:5}`) |
+| F1 | P2 | Classify OCAML_BAR A5: a generic recursive enum still needs `reference<Tree<T>>`, or `(T-Recursive)`'s out-of-line field now covers it | the bar row predates `T-Recursive` | P2 measures it |
+| F2 | P7 | Classify OCAML_BAR C6 (exhaustiveness through nesting, PARTIAL): `(M-Total)` defines totality through nested field patterns, so the PARTIAL is a defect or a deviation rather than a missing feature | the bar row, `(M-Total)` | **classified**: a rule wording defect, settled with C8 (the compiler was sound) |
+| F3 | P7 | Feature: nested exhaustiveness (OCaml's and Rust's pattern-matrix check) — accept arms that cover a variant together, and name the exact hole | measured 2026-11-30: of all the stdlib, self-hosted compiler, library and dogfood code, 4 matches nest a variant or literal sub-pattern, and none would drop its catch-all with nested coverage (2 nest a literal, 1 is a cursor match, 1 keeps `_` for other variants); no consumer note or issue asks for it | **not supported by evidence** — reopen on a consumer workaround or gotcha |
+| F4 | C9 | Gap: a plain enum orders by `<` (declaration order) but has no `operator compare`, so it is not `Ordered`: `A <=> B`, `v.sort()`, `max_of` and a `<T: Ordered>` generic refuse it ([probes/enum-order/](probes/enum-order/)) | measured 2026-11-30, both backends: `<` `<=` `>` answer (`true false true`); `<=>`, `sort`, `max_of`, `lo<T: Ordered>` refused; an enum's own `operator compare` works and drives its `<` too; a struct-enum refuses `<`, naming the VARIANT in its cure (`other: Line`, meant `S`); a null enum compares below every value (`null < Blue` is `true`) | **owner: allow `<=>` on enums.**  Recommended: every plain enum gets the ordinal `compare` the order forms already use — `<=>`, `sort`, `max_of` and `Ordered` follow, a program's own `operator compare` on its enum still wins; a struct-enum stays explicit (an order across variants with fields is the program's), its cure naming the enum; the null comparison read against the rules first |
+| F5 | C10 | Gap (owner's question): walking an enum's values.  `for c in Color` is refused ("Unknown in expression type Color"), `Color#variants` is a syntax error; a RANGE of variants walks them on the interpreter (`Red..=Blue`, `Red..Blue`, `rev(…)`, `#count` / `#first` right) and the C backend refuses it ("does not carry this program yet: an enum value expected, a Int found") — a backend disagreement (@C170) behind a feature no doc states; an open `Green..` and a struct-enum range fail with an unrelated operator message; reflection lists the variants as data (`type_of(Red).variants`) ([probes/enum-walk/](probes/enum-walk/)) | measured 2026-11-30 | **built (owner: go, 2026-11-30)** — `for c in Color` and every range of variants on both backends, `(I-Enum)`; fielded variants and a range across two enums refused.  Found and fixed: `i as Color` ran on the interpreter only (the cast was called with a surplus type operand the C backend refused), and an integer numbering no variant gave a value that printed `null` and was not null (SIGSEGV natively) — now `null`, `(Op-EnumNum)`.  Suite: `iteration/I-Enum/` (2), `operators/Op-EnumNum/`, each failing on 5e6c8404b0.  Owed at merge: @F13 / @F28 |
+
+## C9 — an operator definition is reached only through its form (M)
+
+The owner's ruling: one spelling per operation, and a program keeps the names.  Today `operator
+plus` on a type is keyed as the ordinary method `plus` (`Data::mangle_method`), so `a.plus(b)`
+duplicates `a + b` and a program cannot define its own `fn plus` on a type that has the
+operator — on `integer` for everyone, since the stdlib defines it there.  Compared with other
+languages (Kotlin is loft's model; C# alone makes an operator uncallable; Python, Lua and D keep
+operator names out of the user's namespace; C++20, Ruby and PHP spell the three-way comparison
+`<=>`), the design keeps the readable named definitions @PLN182 chose and changes their key:
+
+```loft
+operator plus(self: Money, o: Money) -> Money { … }    // keyed `#plus`: a + b only
+operator compare(self: Money, o: Money) -> Ordering { self.cents <=> o.cents }
+fn plus(a: integer, b: integer) -> integer { a + b }   // allowed: `plus` is a name again
+o = a <=> b;                                           // the Ordering, as a form
+// a.plus(b) — error: `plus` is an `operator` definition and is not called by name — write `a + b`
+```
+
+Steps, each able to fail on its own:
+
+1. **Probe (XS)** — ✅ **the premise holds** (2026-11-30, [probes/c9-step1/](probes/c9-step1/)).
+   With `plus` keyed `#plus`, on both backends: `a + b`, `+=`, the stdlib's `sum` over `integer`
+   and over a user type, a generic `<T: Addable>` at both, and a user interface's `operator plus`
+   member all resolve (`p1.loft`: `V9 V12 6 V12 9 V5 7`); a program's own `fn plus(a: integer,
+   b: integer)` and a plain `plus` method compile and run (`p2.loft`: `5 7`); `a.plus(a)` reaches
+   no operator (`p3.loft`).  The lookups that had to move to the key: registration
+   (`parse_function`, an interface's `operator` member), `Data::find_op_method`, the overload-set
+   name in `operator_member`, and `Data::operator_member_with` (bound satisfaction); `bounds.rs`
+   compares form names without the `#`.  The parser test subject: 1048 of 1054, the six failures
+   all `x.to_text()` calls (step 4) or the `(Op-Mark)` message below; the operator and interface
+   chapters: every failure a call by name (step 4) or the leak below.  The probe is
+   `op-key-probe.patch` there (with the call-by-name refusal), reversed out of the tree.
+2. **The key for every form** — ✅ built (2026-11-30, local commits on `tuxedo-loft2`).  Every
+   form site asks `Data::op_key` (`#<form>`): `operators.rs` (binary, unary, `as`), `bounds.rs`
+   (stubs, aliases — `is_operator_alias` compared `plus` with `#plus` and took the alias for a
+   second requirement), `collections.rs` / `control.rs` (`next`), `objects.rs` /
+   `generics.rs` / `monomorph.rs` (`to_text`, `Data::TO_TEXT_KEY`), `operator_member_with`
+   (its `compare` test had to keep the written name).  A by-name call is refused naming the
+   form (`Parser::operator_called_by_name`) at the method call, the free call and the bound,
+   and then typed as the operator's call, so nothing cascades.  Diagnostics name the form:
+   `display_name`, the call-argument messages, the bound messages, the stdlib-clash message.
+   Every hint a plain method gave survives by a second lookup of the plain name
+   (`find_plain_method`): `(Op-Mark)` for `+ - < for "{x}" as`, `(Op-Iface)`, and
+   `(G-Sat-Print)`'s plain-`to_text` exclusion, which otherwise passed the type as
+   structurally printable (a silent change of meaning the `Op-Iface` and `Op-Fold` cells
+   caught).  Probes: all eleven forms on both backends, the names free beside the operators, an
+   operator inherited through a superinterface (@PLN231 W8).
+3. **`a <=> b`** — ✅ built.  One token in `lexer.rs` (`<=` extended by `>`), at comparison
+   precedence, not chaining; `Parser::three_way_compare`: the program's member as `<` finds it,
+   the stdlib's on a built-in type, the bound's stub in a generic.  Refusals name `<=>`, not
+   `<` (`operator_compare` takes the written operator, which also fixed `a > b` naming `<`).
+   The C runtime's and the self-hosted lexers (`loft_lex.h`, `selfhost/src/lex.loft`) number
+   token kinds by position and do not have it yet: @PLN91 ports it; the stdlib does not use
+   `<=>` until then.  Found: a plain enum orders by `<` but has no `compare`, so it is not
+   `Ordered` and `A <=> B` is refused — older than C9, candidate F4.
+4. **Users** — ✅ in this tree; the libraries in flight.  The stdlib (`Release`'s two
+   `compare`s by `<`, `assert_eq`'s format holes), loft's tests (the bounded-method tuple and
+   first-pass tests keep their subject through a plain interface member, `fn shown`), the
+   suite (23 cells; the Op-Name cell that held an operator to be a method became two, every
+   new cell failing on 5e6c8404b0 and passing after, both backends; pinned at `20be796`),
+   `process` (`read_line`, the one take `operator next` makes), the sqldb fixtures (an
+   advancing cursor is a plain `fn next`), and the docs and the skill.  Found on the way,
+   fixed: `operator next` answering a non-null `boolean` was admitted and its `for` never
+   ended — a two-state `boolean` has no null; the check refused only `void`.  A non-null
+   `integer`, `text` or record still ends through its null sentinel (loft#1310, warned).  The published-library sweep: 55
+   clean, `time` 0.4.2 a COMPILE-BREAK — loft-libs-game#46 (`time` 0.4.3, `<`/`>` in
+   `compare`) and loft-libs-net#41 (`server` 0.8.1 `receive`, `game_protocol` 0.1.9), both
+   with auto-merge armed, each compiling on the loft before and after.
+5. **The record** — `(Op-Name)`, `(Op-Back)`, `(Op-Order)`, `(Op-Conv)`, `(Op-Shape)`'s
+   check; @C176 (amends @PLN182 Q12), cited at its sites, a guard and the rule; CHANGELOG;
+   @F124 / @F32 phase 1 (examples valid before and after, the "ordinary method" sentence
+   gone).  `time` 0.4.3 is released and in the registry (2026-11-30, registry `461a271`): the
+   published-lib sweep is clean, 56 of 56.  `server` 0.8.1 and `game_protocol` 0.1.9 are
+   released too (registry `84de031`; both pass the sweep).  **Owed before the PR:** @F124 / @F32 / @F37 phase 2 (`<=>` and "reached only through its form"); the C
+   runtime's and the self-hosted lexers' `<=>` (@PLN91); `freeze:broken` on the PR — a
+   program that called an operator by name stops compiling.
+   The suite's attic (nightly) migrated too: 5982 pass on both backends.  **Red on the
+   merged tree before C9** (measured on 5e6c8404b0, a pristine build, not C9's): the attic's
+   `a-narrower-pattern-is-the-more-specific-generic` (`g(vector<integer>)` now ambiguous
+   between `g<T>(vector<T>)` and `g<T: Printable>(T)` — structural `Printable`, the @PLN231
+   merge);
+   `width32` (`src/c/loft_reflect.h` 16 → 19 fixed-width lines, the @PLN231 merge),
+   `lsp_construct` (@F129's `op:!` key reached by no hover — this plan's P1c issue),
+   `decode_structure` (`n_req_op` no longer a root), `n3_use_native` (51 → 46 compiled), six
+   `native` sqldb tests ("the element type … is not a type in this program").
+## C10 — the shared cursor (recommendation, the owner's call)
+
+The paradigm: one cursor with a shared identity — a loop walks it, and any function handed it
+takes one part, several, or descends into one (`-abc`, `--file <name>`, `--size 3 4`, a token
+stream handed to a sub-parser, a file's header then its records, a length prefix then its
+bytes); afterwards every holder sees the same position.  Measured: it works today over a
+coroutine, end to end; the limits are a `for` that copies a struct cursor (a silent wrong
+answer), no step form for a program's own cursor or inside a generic, no lookahead, and no
+source that hands out a cursor.  The invariant recommended: **a cursor is a place, not a
+value** — lifted in five steps, the first a measurement of who relies on the copy.  `next(x)`
+for a program's own cursor rests on it (owner): it lands with that rule or not at all.  The loop
+attributes follow: `#last` computed when read, a lazy peek on a cursor, and the cursor's own
+`#count` / `#last` declared in its type (`iterator<T[#count, #last]>`); a cursor over a keyed
+collection in a store is a view of the store and resumes by key.  It covers every iterable
+structure, text included (owner): each source's unit, position and `#last` cost are measured.  Design,
+evidence and the steps: [c10-shared-cursor.md](c10-shared-cursor.md); probes:
+[probes/c10-shared-cursor/](probes/c10-shared-cursor/).
+
+## P13 — "cannot" claims expire (XS–S)
+
+@PLN231 W1d made every refusal in VS_RUST.md cite an `@EXPECT_ERROR` cell.  Extend that to
+the user docs: a lint that lists each sentence in `LOFT.md`, the `LOFT_*.md` pages, `STDLIB.md`
+and `CAVEATS.md` that says loft cannot or does not do something, and requires a cited cell
+that turns red when the restriction is lifted.  The count of uncited claims becomes a ratchet
+that only goes down (`doc_lint.py` or `rule_tags.py fences` hosts it; P13 picks the one with
+the closer shape).
+
+Each uncited claim is evaluated as the passes evaluate a probe (§ Rules and features): a claim
+that a rule states becomes a refusal cell; a claim no rule states needs the rule first; a
+claim that is stale goes, and the feature it denied is recorded as shipped.
+
+## Passes
+
+One row per finished pass.  A pass is finished when nothing it found is left open.
+
+| Pass | Probes | Found | Fixed in | Cells graduated | RULE_CROSSINGS rows | Claims checked: holds / stale / wrong / missing | Rules written | Features recorded |
+|---|---|---|---|---|---|---|---|---|
+
+## Documentation
+
+- [ ] [STABILITY_METHOD.md](../../STABILITY_METHOD.md) § The feature crossing pass — corrected by P0's measurement if its premise does not hold.
+- [ ] [RULE_CROSSINGS.md](../../RULE_CROSSINGS.md) — one row per rule pair each pass exercised (in its history companion).
+- [ ] The user docs (`LOFT_*.md`, `STDLIB.md`, `CAVEATS.md`) — each limitation a pass finds lifted or stale is corrected; each remaining one cites its cell (P13).
+- [ ] The feature catalogue — every family's `@F` issues re-read and corrected by its pass (§ Feature & docs check), a missing one opened, the shadow regenerated (`make features-fetch && make features-gen`).
+- [ ] The `loft-write` skill — a known bug or workaround a pass fixes is struck.
+- [ ] CHANGELOG.md — the user-visible fixes, under Bug fixes.
+- [ ] `doc/claude/formal/` — every rule a pass writes or extends (§ Candidates), with its `OPEN:` line, and the composition sentences.
+- [ ] DESIGN_DECISIONS_SYNTAX.md `@C168` — extended to every item if the owner takes C4.
+- [ ] The bars (OCAML_BAR.md, LUA_BAR.md) — a row a pass shows stale is re-measured.
+- [ ] Each feature candidate the owner takes — its own plan issue, linked from § Candidates.
+
+## See also
+
+[@PLN231](../231-against-rust/README.md) (the worked example) ·
+[STABILITY_METHOD.md](../../STABILITY_METHOD.md) · [RULE_CROSSINGS.md](../../RULE_CROSSINGS.md) ·
+[SLOT_MATRIX.md](../../SLOT_MATRIX.md) · [DEBUG_PROBES.md](../../DEBUG_PROBES.md) ·
+[bars/](../../bars/README.md)

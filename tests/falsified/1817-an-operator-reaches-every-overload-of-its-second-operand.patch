@@ -1,11 +1,11 @@
 diff --git a/src/parser/operators.rs b/src/parser/operators.rs
-index fb604ca..16d9634 100644
+index 080cccb99e..0068c51a8c 100644
 --- a/src/parser/operators.rs
 +++ b/src/parser/operators.rs
-@@ -1219,7 +1219,7 @@ impl Parser {
-         let set_source = self.data.receiver_overload_source(form, &types[0]);
-         let chosen = if self.data.has_overload_set_in(set_source, form) {
-             match self.select_overload(set_source, form, &routed) {
+@@ -1533,7 +1533,7 @@ impl Parser {
+             && self.data.has_overload_set_in(set_source, &op)
+         {
+             match self.select_overload(set_source, &op, &routed) {
 -                crate::parser::dispatch::Selection::One(d) => d,
 +                crate::parser::dispatch::Selection::One(_) => key,
                  crate::parser::dispatch::Selection::Ambiguous(_) => return None,

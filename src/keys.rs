@@ -736,6 +736,17 @@ pub fn constant_condition_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_CONSTANT_CONDITION"))
 }
 
+/// `tail-call-not-jumped` (`(R-TailSelf)`, @C155): a self-call in tail position that stays an
+/// ordinary call.  **Default ON**; `LOFT_NO_TAIL_WARN` silences the warning for one run and
+/// leaves the jump itself alone — `LOFT_NO_TAIL_SELF` is the switch that turns the jump off.
+/// For a recursion over a tree known shallow (an AST walk), where every site would need its
+/// `r = f(…); r`.  One cached env read.
+#[must_use]
+pub fn tail_warn_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_TAIL_WARN"))
+}
+
 #[must_use]
 pub fn dead_stores_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -3582,6 +3593,35 @@ pub fn pass_end_backing_detach() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_BACKING_DETACH"))
 }
 
+/// `LOFT_NO_PASS_END_OWNER_GIVE_BACK=1` — a loop pass's record released at the pass end keeps
+/// the store its OWNER slot adopted even where the capture's local still names it
+/// (`closure_keep_pass_end`): the record's cascade frees the store the local goes on reading,
+/// and the next pass reads freed memory (`@FR-L-CapKeep`).
+#[must_use]
+pub fn pass_end_owner_give_back() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_PASS_END_OWNER_GIVE_BACK"))
+}
+
+/// `LOFT_NO_KEPT_RECORD_HANDOVER=1` — a record a fn-ref keeps from an earlier pass keeps the
+/// store its OWNER slot adopted when that fn-ref is rebound to the newer record viewing the same
+/// store (`closure_keep_rebind`): the displaced record's cascade frees what the new one goes on
+/// reading (`@FR-L-CapKeep`, a closure stashed on two passes with no rebind between).
+#[must_use]
+pub fn kept_record_handover() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_KEPT_RECORD_HANDOVER"))
+}
+
+/// `LOFT_NO_KEPT_CAPTURE_WITNESS=1` — a local captured by a closure record that a fn-ref can
+/// keep from one loop pass to the next, and never rebound, keeps the capture slot as its owner:
+/// two records kept at once then both own one store and each frees it (`@FR-L-CapKeep`).
+#[must_use]
+pub fn kept_capture_witness() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_KEPT_CAPTURE_WITNESS"))
+}
+
 /// `LOFT_NO_STAYING_JOIN_CAPTURE_BORROWS=1` — a record that stays in its frame keeps owning a
 /// join-bound capture reassigned after the build (`capture_adoption`): its cascade and the
 /// frame's arm release free the same store.
@@ -3803,6 +3843,24 @@ pub fn lift_delivered_move() -> bool {
 pub fn temp_held_view() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_TEMP_HELD_VIEW"))
+}
+
+/// `LOFT_NO_NULLABLE_JOIN_SOURCE=1` — a join-return source or a promoted return buffer declared
+/// `T?` is asked about its type bare again, as before loft#2727: it is no record, so the run that
+/// returns another store leaves the one it minted owned by nobody.
+#[must_use]
+pub fn nullable_join_source() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_NULLABLE_JOIN_SOURCE"))
+}
+
+/// `LOFT_NO_JOIN_BACKING_DISARM=1` — a local bound from a value JOIN whose arms are
+/// constructions keeps no record of the arms' work-refs, as before loft#2726: a later rebind to a
+/// view frees the record bare, and the arm's work-ref frees the same store number at exit.
+#[must_use]
+pub fn join_backing_disarm() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_JOIN_BACKING_DISARM"))
 }
 
 /// `LOFT_NO_NCC_WITNESS_HANDOVER=1` — a witnessed local rebound in a loop from a `??` keeps viewing

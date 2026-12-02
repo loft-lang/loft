@@ -72,19 +72,19 @@ directly — no capture needed); `x = v[i]; if x != null { … }` when the consu
 "missing → null".  A negative `i` is not caught by any of these — it counts from the end (the
 skill's § Vectors).
 
-## Parsing text is fallible: `text as integer` types `integer?`
+## Parsing text is fallible: a bare `text as integer` is refused
 
-`as float` → `float?`, `as single` → `single?`.  `"42" as integer` is a **parse**, not a numeric
-cast — a non-numeric string yields `null`, so the compiler types the result nullable and
-**rejects storing it into a non-null slot**.  Discharge at the parse site:
-`n = s as integer ?? 0` (default), `n = s as integer?` (keep it nullable), or `match`.  This is
-the same reachable-fault rule as `÷0` / out-of-bounds indexing (@PLN25 `(N-Parse)`).  A
+`"42" as integer` is a **parse**, and a parse is a cast: a bare `as` ASSERTS the text parses,
+which the compiler cannot prove, so it refuses it (`text-parse-may-fail`; the same for `as float`
+and `as single`).  Say what a miss does at the parse site: `n = s as integer ?? 0` (default),
+`n = s as integer?` (keep it nullable), or `match` (formal/types.md `(N-Cast)`).  A
 *numeric* `as` (`3.14 as integer`, `x as u8`) is not a parse and does not add `?` on its own (a
 narrowing numeric cast that can miss uses `as u8?`).
 
 **`x!` when no default is right — the value, or a halt naming `x` (@C160).**  Write it for a
 read an invariant guarantees: a table entry by its own index, a record the input promises.
-`v[i]!.f` chains; it works on a reference and a bare enum, where `?` cannot.  Never write
+`v[i]!.f` chains; it works on a record whose bare-enum field has no default and on a `&T`
+reference, where `?` cannot.  Never write
 `?? panic("…")` for this — keep that spelling for a halt whose message must say MORE than
 "`x` is null".  Glue it to its operand: `x!`, never `x !` (that is a negation of what follows).
 

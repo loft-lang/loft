@@ -167,6 +167,10 @@ pub fn read_value(stores: &Stores, slot: Node) -> Value {
 /// If `slot`'s discriminant byte is not a known `TypeT` variant — only possible
 /// on a record not written by [`crate::ir_store`] (a corrupt or foreign store).
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per `TypeT` variant of the image"
+)]
 pub fn read_type(stores: &Stores, slot: Record) -> Type {
     match type_kind(slot.discriminant(stores)) {
         TypeKind::Unknown => Type::Unknown(slot.field_int(stores, ds::TYUNKNOWN_N) as u32),
@@ -207,6 +211,9 @@ pub fn read_type(stores: &Stores, slot: Record) -> Type {
                 stores,
                 slot.field_child(stores, ds::TYITER_INNER),
             )),
+            // `@FR-I-Keep` — the image carries no attributes: each run-time behaviour they
+            // select is an op the parser already emitted.
+            crate::data::CursorKeeps::NONE,
         ),
         TypeKind::Sorted => Type::Sorted(
             slot.field_int(stores, ds::TYSORTED_N) as u32,
@@ -617,6 +624,7 @@ pub fn open_bundle(path: &str) -> std::io::Result<(Data, Vec<SchemaType>)> {
 }
 
 /// The program's C libraries a bundle carries (`ImageCLib`, `materialize_bundle`).
+#[cfg(feature = "mmap")]
 fn read_c_libraries(stores: &Stores, root: Record) -> Vec<crate::c_libs::CLibrary> {
     let v = root.field_recvec(ds::BUNDLE_C_LIBRARIES, ds::IMAGECLIB_STRIDE);
     (0..v.len(stores))
@@ -814,6 +822,7 @@ pub fn read_definition(stores: &Stores, r: Record, bodies: bool) -> Definition {
         returned_ref: r.field_bool(stores, ds::DEF_RETURNED_REF),     // @FR-B-RefType-Return
         returned_ref_param: u16::MAX,
         returned_ref_ool: false,
+        store_facts: r.field_str(stores, ds::DEF_STORE_FACTS).to_string(), // @PLN237
         closure_record: r.field_int(stores, ds::DEF_CLOSURE_RECORD) as u32,
         mutated_captures: read_name_list(
             stores,
@@ -1377,6 +1386,7 @@ mod tests {
             Type::Iterator(
                 Box::new(Type::Integer(IntegerSpec::wide())),
                 Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
             ),
             Type::Sorted(
                 3,

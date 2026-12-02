@@ -1,0 +1,10 @@
+fn main() {
+  v = [10, 11, 12, 13, 14, 15, 16];
+  r = ""; for x in v[2..5] { r += " {x}:{x#index}:{x#count}:{x#last}"; } println("vslice{r}");
+  r = ""; for x in rev(v[2..5]) { r += " {x}:{x#index}:{x#last}"; } println("vslice-rev{r}");
+  t = "aé€bcd";
+  r = ""; for c in t[1..6] { r += " {c}:{c#index}:{c#count}:{c#last}"; } println("tslice{r}");
+  r = ""; for c in t { r += " {c}:{c#index}"; } println("text{r}");
+  r = ""; for i in 0..20 { if i % 5 == 0 { r += " {i}:{i#count}:{i#last}"; } } println("range{r}");
+  r = ""; for i in rev(0..20) { if i % 5 == 0 { r += " {i}:{i#last}"; } } println("range-rev{r}");
+}

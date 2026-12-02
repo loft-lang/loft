@@ -450,8 +450,9 @@ DESIGN_DECISIONS.md @C123.
               if it sat in the `src` directory beside that `tests`.  Only F's own
               directive counts: a file reading F's internals declares nothing.  Membership is
               where F is, never how it was reached (`use`, `--lib`, the registry).  A file a
-              program `use`s may say `#package`, and only that: `#cwd` and `#link` set how
-              the whole program runs and are refused there.  A shared item imports, glob or
+              program `use`s may say `#package` and `#width` (a file's own regime, @PLN204), and
+              nothing else: `#cwd` and `#link` set how the whole program runs and are refused
+              there.  A shared item imports, glob or
               selective, as a `pub` one does, and never passes on: `pub use` re-exports only
               what is `pub` (F-Surface), so nothing reaches past the two directories.
 ```
@@ -491,6 +492,47 @@ its declaration is a forward-reference stub, not an item: it travels with any im
 (`Data::passes_on`) and the declaration that adopts it decides its `pub` (the definition loop
 in `src/parser/mod.rs`) — `tests/scripts/a-type-named-above-its-*.loft` in one file,
 `a-module-names-its-importers-*.loft` across two.
+
+### Where an item is declared changes nothing a program can observe
+
+```
+  (F-Order) a program means the same whatever order its items are declared in.  A struct, an
+            enum and its variants, an interface, a constant and a function may be used above
+            the line that declares it — in a field type, a parameter or return type, a
+            literal, a pattern, an `is` test, a call, a method call, an operator, a bound, a
+            default, a `par` worker — and every value the program computes, every diagnostic
+            it gets and the order its release hooks run are those of the same program with
+            the item declared above its first use (@C168).
+            NOT part of it: the numbers the compiler gives definitions, variables and hidden
+            stores, which follow position (@C168's second half); the order INSIDE one item,
+            which other rules give a meaning — an enum's variants order its values (`Red <
+            Blue`), a struct's fields order its defaults, its layout and its rendering, a
+            match's arms are tried top to bottom — and `use` declarations, which come before
+            every other declaration (grammar.md).
+            Where the rule that types a use site reads an item declared below it, that rule
+            governs as if the item were declared first: (B-RefType-Return)'s place,
+            (T-Ref-Rep)'s record, (F-Ret)'s boxed tuple, (T-Record)'s loop element,
+            (G-Mono)'s instance, (G-Default)'s body, (C-Shared)'s context argument,
+            (E-Record)'s update, (E-Is)'s variant test, (T-Recursive)'s field,
+            (F-Default-Field)'s default, (Op-Def)'s and (Op-Conv)'s operator, and
+            (N-Join)'s join.
+```
+
+**In words.** Moving a declaration is never a change to the program.  The compiler reads a
+file in two passes, and an item used above its declaration is known on the first pass only
+by name.  Every fact the second pass learns about it — its fields, its variants, its return
+type, whether a result is nullable, which store a result lives in — must reach the user exactly
+as it would have if the item had come first.  A difference in any value, diagnostic or release
+order is a defect of the site that decided early, never a reason to reorder the program.
+
+*Anchors:* DESIGN_DECISIONS @C168; the two-pass definition loop in `src/parser/mod.rs`; the
+frame-top declarations in `Parser::parse_code` (`src/parser/expressions.rs`); for a tuple
+signature naming a type declared below it, `Parser::promote_forward_tuple_returns` and
+`promote_forward_ref_tuple_params` (`src/parser/passes.rs`), which settle it between the
+passes and lay its record out before pass 2 reads it.  Guards:
+`loft-suite/rules/calls/F-Order/` (both orders of each cell, one file per order), and for a
+callee below its caller `loft-suite/rules/heap/H-Drop/a-callee-declared-below-its-caller-changes-nothing-a-program-can-see.loft`
+and `loft-suite/rules/types/N-Join/a-compound-assignment-does-not-type-a-local-bound-from-a-later-function.loft`.
 
 
 ---

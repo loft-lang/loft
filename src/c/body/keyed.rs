@@ -982,6 +982,10 @@ impl FnWriter<'_> {
     }
 
     /// The keyed operators, or `None` for another.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per keyed operator, each a few lines of C"
+    )]
     pub(super) fn keyed_operator(
         &mut self,
         name: &str,
@@ -1043,6 +1047,35 @@ impl FnWriter<'_> {
                     K::Ref,
                 )))
             }
+            (
+                "OpStepKey",
+                [
+                    Value::Var(state),
+                    data,
+                    on,
+                    arg,
+                    Value::Keys(keys),
+                    rest @ ..,
+                ],
+            ) => self
+                .step_key(*state, data, on, arg, keys, rest, ind)
+                .map(Some),
+            (
+                "OpWalkLast",
+                [
+                    Value::Var(state),
+                    data,
+                    on,
+                    arg,
+                    Value::Keys(keys),
+                    rest @ ..,
+                ],
+            ) => {
+                let step = self.step_key(*state, data, on, arg, keys, rest, ind)?;
+                // The step on a COPY of the state: the walk does not move.
+                let call = step.code.replacen("_step_key(cx, &", "_walk_last(cx, ", 1);
+                Ok(Some(E::new(call, K::Cond)))
+            }
             ("OpFreeScratch", [x]) => {
                 let x = self.expr(x, ind)?;
                 Ok(Some(E::new(
@@ -1073,6 +1106,7 @@ impl FnWriter<'_> {
     }
 
     /// The keyed operators that write a collection, or `None` for another.
+    #[expect(clippy::too_many_lines, reason = "one arm per keyed write operator")]
     fn keyed_write(&mut self, name: &str, args: &[Value], ind: usize) -> Result<Option<E>, String> {
         match (name, args) {
             // The record releases what it owns (`Stores::remove_claims`): a keyed collection
@@ -1157,6 +1191,31 @@ impl FnWriter<'_> {
                 self.walk_remove(*state, data, on, tp, ind).map(Some)
             }
             ("OpHashRemove", [data, rec, tp]) => self.keyed_remove(data, rec, tp, ind).map(Some),
+            ("OpCursorStageKeyedRemove", [coll, elem, tp]) => {
+                let raw = u16::try_from(Self::literal(tp, "type")?)
+                    .map_err(|_| "a type number out of range".to_string())?;
+                let (kind, etp, size) = self.keyed_of(raw)?;
+                let (keys, nk) = self.cx.keys_of(raw);
+                self.cx.name_types();
+                self.cx.describe_type(etp);
+                let (coll, elem) = self.two("OpCursorStageKeyedRemove", &[coll, elem], ind)?;
+                let ckind = match kind {
+                    Keyed::Hash => "LOFT_KEYED_HASH",
+                    Keyed::Sorted => "LOFT_KEYED_SORTED",
+                    Keyed::Index => "LOFT_KEYED_INDEX",
+                    Keyed::Ordered | Keyed::Array => "LOFT_KEYED_ORDERED",
+                    Keyed::Spatial => "LOFT_KEYED_SPATIAL",
+                    Keyed::Trie => "LOFT_KEYED_TRIE",
+                };
+                Ok(Some(E::new(
+                    format!(
+                        "loft_cursor_stage_keyed_rem(cx, loft_types, {etp}, {ckind}, {keys}, {nk}, {size}, {}, {})",
+                        as_ref(coll)?,
+                        as_ref(elem)?
+                    ),
+                    K::Void,
+                )))
+            }
             ("OpReserveHash", [h, count, tp]) => self.reserve_hash(h, count, tp, ind).map(Some),
             _ => Ok(None),
         }
@@ -1576,6 +1635,78 @@ impl FnWriter<'_> {
             return Ok(E::new(t, K::Ref));
         }
         Ok(E::new(find, K::Ref))
+    }
+
+    /// `@FR-I-Resume` — `OpStepKey(state, data, on, arg, keys, n_at, at…, n_end, end…)`: a step of
+    /// a walk over an index, a sorted or an ordered that resumes by the kept key `at`.
+    #[allow(clippy::too_many_arguments)]
+    fn step_key(
+        &mut self,
+        state: u16,
+        data: &Value,
+        on: &Value,
+        arg: &Value,
+        keys: &[Key],
+        rest: &[Value],
+        ind: usize,
+    ) -> Result<E, String> {
+        let on = Self::literal(on, "walk kind")?;
+        let arg = Self::literal(arg, "walk argument")?;
+        if self.shapes[state as usize] == CType::Int32 {
+            return Err("a walk whose state is held in 32 bits".into());
+        }
+        let nat = usize::try_from(Self::literal(
+            rest.first().ok_or("a resumed walk without its kept key")?,
+            "key count",
+        )?)
+        .map_err(|_| "a negative key count")?;
+        let end_at = 1 + nat;
+        let nend = usize::try_from(Self::literal(
+            rest.get(end_at)
+                .ok_or("a resumed walk without its end bound")?,
+            "bound count",
+        )?)
+        .map_err(|_| "a negative bound count")?;
+        let at = rest
+            .get(1..end_at)
+            .ok_or("a resumed walk without its kept key")?;
+        let end = rest
+            .get(end_at + 1..end_at + 1 + nend)
+            .ok_or("a resumed walk without its end bound")?;
+        if at.len() > keys.len() || end.len() > keys.len() {
+            return Err("a resumed walk with more key values than keys".into());
+        }
+        let state = self.var(state);
+        let mut all: Vec<&Value> = vec![data];
+        all.extend(at.iter());
+        all.extend(end.iter());
+        let mut es = self.args(&all, ind)?.into_iter();
+        let data = as_ref(es.next().ok_or("a walk without its collection")?)?;
+        let mut values = Vec::new();
+        for (i, e) in es.enumerate() {
+            let k = if i < nat { i } else { i - nat };
+            values.push(key_value(e, keys[k].type_nr)?);
+        }
+        let end_values = values.split_off(nat);
+        let (nk, ka) = (keys.len(), key_array(keys));
+        let (a, b) = (value_array(&values), value_array(&end_values));
+        let reverse = i32::from(on & 64 != 0);
+        let inclusive = i32::from(on & 128 != 0);
+        Ok(E::new(
+            match on & 63 {
+                1 => format!(
+                    "loft_ix_step_key(cx, &{state}, {data}, {ka}, {nk}, {reverse}, {inclusive}, {a}, {nat}, {b}, {nend})"
+                ),
+                2 => format!(
+                    "loft_seq_step_key(cx, &{state}, {data}, {arg}, {ka}, {nk}, {reverse}, {inclusive}, {a}, {nat}, {b}, {nend})"
+                ),
+                3 => format!(
+                    "loft_seq_step_key(cx, &{state}, {data}, 0, {ka}, {nk}, {reverse}, {inclusive}, {a}, {nat}, {b}, {nend})"
+                ),
+                k => return Err(format!("a resumed walk of kind {k}")),
+            },
+            K::Ref,
+        ))
     }
 
     /// `OpIterate(data, on, arg, keys, n_from, from…, n_till, till…)`: the walk's first state.

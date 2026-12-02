@@ -59,19 +59,23 @@ FAULTS = [
     # record number (`LOFT_POISON` fills a freed record, so its reference reads as corrupt).
     # The strict child-record check (`Stores::ref_from_child_rec`) is the same fault reached
     # through a child's number: under `LOFT_POISON` it can fire before any access report.
+    # A vector whose backing record reads the poison fill as its size word (0xDEADBEEF, signed)
+    # is the same fault reached through an append (`vector_append`'s refusal).
     ("uaf", re.compile(r"USE AFTER FREE|use-after-free \(LOFT_UAF\)|the reference is corrupt"
-                       r"|strict stores: the child-record field")),
+                       r"|strict stores: the child-record field|whose size word is -559038737")),
     ("wrong-free", re.compile(r"loft: BUG \(#(?:306|405)\)")),
     # A free of an already-freed store (`LOFT_DOUBLE_FREE`'s census): harmless only while
     # nothing takes the slot in between, so the compiler removes it (STORE_RECORDS.md).
     ("re-free", re.compile(r"\[double-free\] [1-9][0-9]* re-free")),
 ]
-RED = re.compile(r"^RED ", re.M)
+# A checker finding: the store records' (`RED`) or the heap graphs' (`SHAPE … store-<kind>`;
+# a `SHAPE <fn>: gave up` line is none) — one checker, two layers (@PLN237 H1).
+RED = re.compile(r"^(?:RED |SHAPE [^:]*: store-)", re.M)
 # The kind of each checker finding (`RED <fn>: store-<kind> …`).
-RED_KIND = re.compile(r"^RED [^:]*: store-([a-z-]+)", re.M)
+RED_KIND = re.compile(r"^(?:RED|SHAPE) [^:]*: store-([a-z-]+)", re.M)
 # One finding's identity across two builds of one program: its line, with the numbers a
 # lowering switch can shift (store numbers, compiler temporaries) taken out.
-RED_LINE = re.compile(r"^RED .*$", re.M)
+RED_LINE = re.compile(r"^(?:RED .*|SHAPE [^:]*: store-.*)$", re.M)
 RED_VOLATILE = re.compile(r"#\d+|\b(_{1,3}[a-z][a-z0-9]*_)\d+\b")
 
 
@@ -161,6 +165,10 @@ def run(loft, cell, switch, timeout):
         os.unlink(fault_log)
         return cell, switch, "timeout", 0, "", "", ()
     kinds = [k for k, rx in FAULTS if rx.search(out)]
+    # The checker itself panicked: the compile died, so no fault and no finding would read
+    # CLEAN — a fault of the checker's own, which no finding answers (a MISS).
+    if "panicked at src/store_records" in out:
+        kinds.append("checker-panic")
     if WRONG[0] and FAILED_TEST.search(out):
         kinds.append("wrong")
     for k in logged_kinds(fault_log):
@@ -168,7 +176,7 @@ def run(loft, cell, switch, timeout):
             kinds.append(k)
     os.unlink(fault_log)
     reds = len(RED.findall(out))
-    first_red = next((ln for ln in out.splitlines() if ln.startswith("RED ")), "")
+    first_red = next((ln for ln in out.splitlines() if RED.match(ln)), "")
     red_kinds = ",".join(sorted(set(RED_KIND.findall(out))))
     red_lines = tuple(red_identity(ln) for ln in RED_LINE.findall(out))
     return cell, switch, ",".join(kinds), reds, first_red, red_kinds, red_lines

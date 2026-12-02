@@ -18,3 +18,9 @@ fn distance(self: const Point) -> float {
 }
 assert(p.x == 1.5, "the field write landed");
 assert(p.distance() > 2.49 and p.distance() < 2.51, "a method on the struct");
+
+x = 3.0;
+y = 4.0;
+p2 = Point { x, y };
+p3 = Point { x: 0.0, ..p2 };
+assert(p2.distance() == 5.0 and p3.y == 4.0, "field-init shorthand and functional update");

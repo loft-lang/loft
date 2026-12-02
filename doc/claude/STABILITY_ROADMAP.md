@@ -49,9 +49,9 @@ Rust implementation byte for byte at every layer under
 [@PLN91 § The port method](plans/91-self-host/README.md#the-port-method--the-diff-is-the-work-the-reference-is-the-truth):
 a mismatch is first a question to the formal rule, a defect in the reference is fixed in the
 reference with its cell, and the port follows the corrected result exactly.  Every aspect of
-loft is evaluated and tested there; it is not hurried.  The store-lifetime rules moving into the
-IR ([@PLN211](https://github.com/loft-lang/plans/issues/211)) is the current core inflow, and
-the source of most of this cycle's fixes: a decision made once, where every backend reads it.
+loft is evaluated and tested there; it is not hurried.  The store-lifetime rules moved into the
+IR ([@PLN211](plans/211-rule-phases/README.md), finished) drove most of the cycle's core fixes:
+a decision made once, where every backend reads it.
 The aim at the end: the defects left are shallow — each a disagreement between two independent
 implementations of a written rule, caught by a diff, pinned by a cell.
 

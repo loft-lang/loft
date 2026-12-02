@@ -845,7 +845,7 @@ pub(crate) fn tuple_param_candidates(
         let def = data.def(d_nr);
         if !matches!(def.def_type, crate::data::DefType::Function)
             || !def.rust().is_empty()
-            || matches!(def.returned().base(), Type::Iterator(_, _))
+            || matches!(def.returned().base(), Type::Iterator(..))
         {
             continue;
         }

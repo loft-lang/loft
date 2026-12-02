@@ -1,8 +1,7 @@
 diff --git a/src/parser/builtins.rs b/src/parser/builtins.rs
-index cf7b1696ab..e706491a6f 100644
 --- a/src/parser/builtins.rs
 +++ b/src/parser/builtins.rs
-@@ -882,7 +882,7 @@ impl Parser {
+@@ -1066,7 +1066,7 @@ impl Parser {
              diagnostic!(
                  self.lexer,
                  Level::Error,
@@ -11,7 +10,7 @@ index cf7b1696ab..e706491a6f 100644
              );
              return Type::Unknown(0);
          }
-@@ -894,7 +894,7 @@ impl Parser {
+@@ -1078,7 +1078,7 @@ impl Parser {
                      "parallel_for: first argument",
                      list.first(),
                      false,
@@ -20,7 +19,7 @@ index cf7b1696ab..e706491a6f 100644
                  );
                  return Type::Unknown(0);
              };
-@@ -1044,7 +1044,7 @@ impl Parser {
+@@ -1228,7 +1228,7 @@ impl Parser {
              diagnostic!(
                  self.lexer,
                  Level::Error,
@@ -29,7 +28,7 @@ index cf7b1696ab..e706491a6f 100644
              );
              return Type::Unknown(0);
          }
-@@ -1089,7 +1089,7 @@ impl Parser {
+@@ -1273,7 +1273,7 @@ impl Parser {
                  "par_fold: third argument",
                  list.get(2),
                  false,
@@ -39,10 +38,9 @@ index cf7b1696ab..e706491a6f 100644
              return Type::Unknown(0);
          };
 diff --git a/src/parser/collections.rs b/src/parser/collections.rs
-index 38eb91dcc2..1691cae2e1 100644
 --- a/src/parser/collections.rs
 +++ b/src/parser/collections.rs
-@@ -7094,7 +7094,7 @@ use #count instead"
+@@ -7634,7 +7634,7 @@ use #count instead"
              diagnostic!(
                  self.lexer,
                  Level::Error,
@@ -51,7 +49,7 @@ index 38eb91dcc2..1691cae2e1 100644
              );
              return placeholder;
          }
-@@ -7135,7 +7135,7 @@ use #count instead"
+@@ -7675,7 +7675,7 @@ use #count instead"
                  "map: second argument",
                  list.get(1),
                  true,
@@ -60,7 +58,7 @@ index 38eb91dcc2..1691cae2e1 100644
              );
              return placeholder;
          };
-@@ -7288,7 +7288,7 @@ use #count instead"
+@@ -7842,7 +7842,7 @@ use #count instead"
              diagnostic!(
                  self.lexer,
                  Level::Error,
@@ -69,7 +67,7 @@ index 38eb91dcc2..1691cae2e1 100644
              );
              return Err(placeholder);
          }
-@@ -7310,7 +7310,7 @@ use #count instead"
+@@ -7864,7 +7864,7 @@ use #count instead"
                  "filter: second argument",
                  list.get(1),
                  true,
@@ -78,7 +76,7 @@ index 38eb91dcc2..1691cae2e1 100644
              );
              return Err(placeholder);
          };
-@@ -8332,7 +8332,7 @@ use #count instead"
+@@ -8954,7 +8954,7 @@ use #count instead"
                  diagnostic!(
                      self.lexer,
                      Level::Error,
@@ -87,7 +85,7 @@ index 38eb91dcc2..1691cae2e1 100644
                  );
              }
              return None;
-@@ -8376,7 +8376,7 @@ use #count instead"
+@@ -8998,7 +8998,7 @@ use #count instead"
                  &format!("{name}: second argument"),
                  list.get(1),
                  true,
@@ -97,10 +95,9 @@ index 38eb91dcc2..1691cae2e1 100644
              return None;
          }
 diff --git a/src/parser/control.rs b/src/parser/control.rs
-index 24f78fb691..d4a47365d5 100644
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -17782,7 +17782,7 @@ impl Parser {
+@@ -16384,7 +16384,7 @@ impl Parser {
      //
      // The parser intercepts calls by name "parallel_for" before normal overload
      // resolution.  Compile-time checks performed here:
@@ -109,7 +106,7 @@ index 24f78fb691..d4a47365d5 100644
      // - Second arg must be `Type::Vector(T, _)`.
      // - Worker's first parameter must be a reference to T (type checked by name).
      // - Return type must be a primitive: integer, long, float, or boolean.
-@@ -17882,7 +17882,7 @@ impl Parser {
+@@ -16491,7 +16491,7 @@ impl Parser {
              diagnostic!(
                  self.lexer,
                  Level::Error,
@@ -118,7 +115,7 @@ index 24f78fb691..d4a47365d5 100644
              );
              return Type::Unknown(0);
          }
-@@ -17903,7 +17903,7 @@ impl Parser {
+@@ -16512,7 +16512,7 @@ impl Parser {
              diagnostic!(
                  self.lexer,
                  Level::Error,

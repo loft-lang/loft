@@ -43,6 +43,8 @@ pub(crate) fn library_candidates(data: &Data, pkg_dir: &str) -> HashSet<u32> {
             matches!(def.def_type(), DefType::Function)
                 && def.pub_visible
                 && !is_synthetic_name(def.name())
+                && !data.is_interface_or_bound_stub(d)
+                && !def.is_instance()
                 && (def.native().is_empty() || def.native().starts_with("loft_shared_"))
                 && def.c_sig.is_empty()
                 && crate::file_access::is_under(def.position().file.as_str(), pkg_dir)
@@ -396,6 +398,7 @@ pub(crate) fn source_newer_than(pkg_dirs: &[String], artifact: &std::path::Path)
 /// `#native` definition its exports reach.  The program around it may load others; linked
 /// too, their symbols shared the artifact's flat C-ABI namespace, and one exported by two of
 /// them refused a library that calls only its own.
+#[cfg(feature = "native-extensions")]
 pub(crate) fn linked_packages(data: &Data, export_set: &HashSet<u32>) -> Vec<(String, String)> {
     let roots: Vec<u32> = export_set.iter().copied().collect();
     let reach = crate::opt::names::reachable_functions(data, &roots);
@@ -418,6 +421,7 @@ pub(crate) fn linked_packages(data: &Data, export_set: &HashSet<u32>) -> Vec<(St
 /// the crate name; it is read from the manifest (the SAME stem the interpreter resolves with),
 /// falling back to the crate name.  `None` when the cdylib cannot be resolved
 /// ([`crate::extensions::resolve_native_lib`] already printed why).
+#[cfg(feature = "native-extensions")]
 pub(crate) fn native_pkg_lib(
     crate_name: &str,
     pkg_dir: &str,

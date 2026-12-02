@@ -1,10 +1,10 @@
-<!-- reference for the loft-write skill: read for an interface, a multi-line string, loop attributes, `main` with arguments, or the CLI -->
+<!-- reference for the loft-write skill: read for an interface, a multi-line string, loop attributes or cursors, `main` with arguments, or the CLI -->
 # loft-write: program shape and less common syntax
 
 The syntax half of the [loft-write skill](../SKILL.md) that a short program rarely needs.  Read
 it when you declare an interface or a bounded generic, write a multi-line backtick string, use
-a loop attribute (`v#index`, `v#remove`), take command-line arguments in `main`, or run loft by
-hand.
+a loop attribute (`v#index`, `v#remove`) or a cursor (`v as iterator<T>`), take command-line
+arguments in `main`, or run loft by hand.
 
 ## Interfaces and bounded generics
 
@@ -48,15 +48,25 @@ SHADER = `
 
 ```grammar
 for v in collection {
-    v#index    // 0-based position (vector/sorted); byte offset (text)
+    v#index    // 0-based position (vector, slice, rev, sorted, hash in key order); byte offset (text)
     v#count    // iterations completed so far (all types)
     v#first    // true for first element (all types)
+    v#last     // true for the last element; refused on a filtered loop, hash, spatial, trie
     v#next     // byte offset after current char (text only)
-    v#remove   // remove current element (plain or filtered loops)
+    v#remove   // remove current element (plain or filtered; vector, slice or keyed collection)
+    v#break    // leave THIS loop (a jump, not a value)
 }
 ```
 
-`#index` is NOT supported on `index` collections — use `#count` there.
+`#index` is NOT supported on `index` collections — use `#count` there.  An enum without
+fielded variants is walked too: `for c in Color`, `for c in Green..`, `rev(Color)`.
+
+**A cursor** is any source a `for` walks, made with `as`: `it = v as iterator<integer>`.  The
+loop and every function handed `it` step the same stream: `next(it) ?? break`, `peek(it)`
+(the next item, left in place), `it#break` from a helper ends the caller's `for x in it`.  What
+a cursor keeps is in its type — `it#count` needs `iterator<T[#count]>`, a helper that breaks
+takes `iterator<T[#break]>`, and the error names the missing one.  The full rules:
+[LOFT_CONTROL.md § Custom iterators](../../../../doc/claude/LOFT_CONTROL.md#custom-iterators-i13), `formal/iteration.md`.
 
 
 ## The entry point, and reading arguments

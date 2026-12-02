@@ -32,7 +32,7 @@ fn main() {
   }
   println("v5-t1: listening port={port}");
 
-  req = srv.next();
+  req = srv.receive();
   if req == null {
     println("v5-t1: accept-failed");
     return;
@@ -45,7 +45,7 @@ fn main() {
   }
   println("v5-t1: upgraded");
 
-  msg = ws.next();
+  msg = ws.receive();
   if msg == null {
     println("v5-t1: recv-failed");
     return;

@@ -128,6 +128,53 @@ impl Scopes<'_> {
         Some((own, OwnerHolders { witness, temps }))
     }
 
+    /// `@FR-L-CapKeep`, loft#2131 — the statement that gives the OWNER slot of record `rec` for
+    /// capture `c` back to the frame's holder where the capture still names the store it holds:
+    /// the local is not done with that store, so a release of the record must not take it along.
+    /// Run before every release of a live record that could have adopted `c` through its owner
+    /// slot — a rebuild and the end of the pass the record was built in.  `None` where the
+    /// record has no owner slot for `c`: then the record never adopted the frame's store, and
+    /// its release releases only what it owns.
+    pub(super) fn owner_slot_give_back(
+        &self,
+        function: &Function,
+        data: &Data,
+        rec: u16,
+        c: u16,
+    ) -> Option<Value> {
+        let (own, holders) = self.owner_slot_handoff(function, data, rec, c)?;
+        let back = holders.back();
+        let c_v = *self.var_mapping.get(&c).unwrap_or(&c);
+        let held = Value::Call(
+            data.def_nr("OpGetDbRef"),
+            vec![Value::Var(rec), Value::Int(i32::from(own))],
+        );
+        let live = crate::data::v_if(
+            Value::Call(data.def_nr("OpRefIsNull"), vec![Value::Var(rec)]),
+            Value::Boolean(false),
+            Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(rec)]),
+        );
+        let give_back = crate::data::v_if(
+            Value::Call(
+                data.def_nr("OpDistinctStore"),
+                vec![held.clone(), Value::Var(c_v)],
+            ),
+            Value::Null,
+            Value::Insert(vec![
+                v_set(back, held),
+                Value::Call(
+                    data.def_nr("OpSetDbRef"),
+                    vec![
+                        Value::Var(rec),
+                        Value::Int(i32::from(own)),
+                        Value::Call(data.def_nr("OpNullRefSentinel"), vec![]),
+                    ],
+                ),
+            ]),
+        );
+        Some(crate::data::v_if(live, give_back, Value::Null))
+    }
+
     /// The byte position of capture `c`'s own slot in the closure record local `rec` builds.
     fn capture_slot_pos(&self, function: &Function, data: &Data, rec: u16, c: u16) -> Option<i32> {
         let c = *self.var_mapping.get(&c).unwrap_or(&c);
@@ -1312,21 +1359,21 @@ impl Scopes<'_> {
         data: &Data,
     ) -> Value {
         let unspanned = value.unspan();
-        // `@FR-H-FreeTwice`, `@FR-O-Witness` — a lifted `??` join whose default is a literal
-        // built in a function-scoped accumulator (`h() ?? []`, `__kvb_N`) holds the subject's
-        // store on one path and the ACCUMULATOR's on the other.  The accumulator owns its store
-        // for the function's life (its entry null init mints it, each build reclaims it in
-        // place, its exit free releases it), so the lift frees only where it holds another
-        // store: the accumulator is its join witness.  Freed plainly, the lift released the
-        // accumulator's store and the exit free released it again.
-        // `LOFT_NO_NCC_LITERAL_WITNESS=1` frees the lift plainly.
+        // `@FR-H-FreeTwice`, `@FR-O-Witness` — a lifted `??` join holds the subject's store on
+        // one path and its fallback's on the other.  The fallback's holder owns that store with
+        // a free of its own: a literal's accumulator (`h() ?? []`, `__kvb_N`, freed at exit), a
+        // literal's work reference (`next(it) ?? P {…}`, `__ref_p2_N`), a local (`?? d`), an
+        // inner lift (`?? mk()`).  So the lift frees only where it holds another store: the
+        // holder is its join witness.  Freed plainly, the lift released the fallback's store
+        // and the holder's own free released it again (a generator's `next` in a format string,
+        // an argument or a field read).  `LOFT_NO_NCC_LITERAL_WITNESS=1` frees the lift plainly.
         if let Value::Block(bl) = unspanned
             && bl.name == "ncc"
             && !self.lift_join_witness.contains_key(&tmp)
             && !crate::env_once!(std::env::var_os("LOFT_NO_NCC_LITERAL_WITNESS").is_some())
-            && let [acc] = Self::ncc_literal_accumulators(bl, function)[..]
+            && let [holder] = Self::ncc_fallback_holders(bl)[..]
         {
-            self.lift_join_witness.insert(tmp, acc);
+            self.lift_join_witness.insert(tmp, holder);
         }
         if let Value::Call(fn_nr, _) = unspanned
             && (*fn_nr as usize) < data.definitions.len()

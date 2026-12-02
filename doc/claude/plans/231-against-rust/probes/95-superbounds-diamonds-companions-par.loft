@@ -1,0 +1,91 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN231 W8b Probe 95 — Diamond superinterfaces (declared both above and below callers),
+// companion types, default methods returning `-> &Self.Item`, overload specificity,
+// non-vector `map`/`filter`/`reduce`, and `par(...)` workers.
+
+struct Metric {
+  key: text,
+  score: integer,
+}
+
+fn read_item(self: const Metric) -> const &integer { self.score }
+fn edit_item(self: &Metric) -> &integer { self.score }
+fn tag_text(self: const Metric) -> text { self.key }
+operator compare(self: Metric, other: Metric) -> Ordering { self.score.compare(other.score) }
+fn stepped(self: integer, by: integer) -> integer { self + by }
+
+// Generic over diamond `DiamondBot` declared BELOW its callers!
+fn rank_diamond<T: TopItem>(x: const T) -> text { "top:{x.describe()}" }
+fn rank_diamond<T: DiamondBot>(x: const T) -> text { "bot:{x.describe()}:{x.summary()}" }
+
+fn boost_and_check<T: DiamondBot>(x: &T, delta: T.Item, target: T.Item) -> boolean {
+  x.edit_item() = target.stepped(delta);
+  x.read_item() == target.stepped(delta)
+}
+
+fn worker_eval(m: Metric, bonus: integer) -> text {
+  score = m.score + bonus;
+  key = m.key;
+  m2 = Metric { key, score };
+  "{rank_diamond(m2)}={m2:j}"
+}
+
+fn main() {
+  h: hash<Metric[key]> = [
+    Metric { key: "a", score: 10 },
+    Metric { key: "b", score: 25 },
+    Metric { key: "c", score: 5 },
+  ];
+
+  // Non-vector filter + map + reduce crossed with generic `#fields`, `Printable`, and shorthand
+  big = h.filter(|m| { m.score >= 10 });
+  assert_eq(len(big), 2, "hash filter len");
+
+  total = h.reduce(0, |acc, m| {
+    acc + m.read_item()
+  });
+  assert_eq(total, 40, "hash reduce total");
+
+  m0 = Metric { key: "z", score: 1 };
+  assert(boost_and_check(m0, 2, 75), "boost_and_check");
+  assert_eq(m0.score, 77, "m0 mutated via superinterface -> &Self.Item");
+  assert_eq(rank_diamond(m0), "bot:left+right:z:[z]", "diamond specificity + override");
+
+  // `par` over `big` calling generic `DiamondBot` + `:j` `Printable` + shorthand
+  out: vector<text> = [];
+  for item in big par(line = worker_eval(item, 3), 2) {
+    out += [line];
+  }
+  assert_eq(len(out), 2, "par len");
+  assert_eq(out[0], `bot:left+right:a:[a]={{"key":"a","score":13}}`, "par 0");
+  assert_eq(out[1], `bot:left+right:b:[b]={{"key":"b","score":28}}`, "par 1");
+}
+
+// Forward-declared diamond interface hierarchy (below `main` and generic callers!)
+interface TopItem {
+  type Item: Steppable + Equatable
+  fn read_item(self: const Self) -> const &Self.Item
+  fn edit_item(self: &Self) -> &Self.Item
+  fn tag_text(self: const Self) -> text
+  fn describe(self: const Self) -> text { "top:{self.tag_text()}" }
+}
+
+interface LeftBranch: TopItem {
+  operator compare(self: Self, other: Self) -> Ordering
+  fn summary(self: const Self) -> text { "[{self.tag_text()}]" }
+}
+
+interface RightBranch: TopItem {
+  fn describe(self: const Self) -> text { "right:{self.tag_text()}" }
+}
+
+interface DiamondBot: LeftBranch + RightBranch {
+  fn describe(self: const Self) -> text { "left+right:{self.tag_text()}" }
+}
+
+// Forward-declared associated-type bound (declared BELOW TopItem itself!)
+interface Steppable {
+  fn stepped(self: Self, by: Self) -> Self
+}

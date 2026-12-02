@@ -87,7 +87,8 @@ Use when the deliverable is a feature ship or a fix landing.
    (REQUIRED): what the work must update OUTSIDE the plan when it finishes (the user
    docs and the reference pages that run, `DIAGNOSTICS.md`, the formal chapter, the
    changelog, the bars and the catalogue, the skills, the library docs), one line per
-   item.  The template lists the usual set.  Link the source
+   item.  The template lists the usual set.  A plan that ships surface names the
+   **crossing pass** as its last phase (`_TEMPLATE.md`).  Link the source
    issue(s) and carry the plan id in the body.
 4. **Label the issue** — one `subject:*` + one `status:*` (`future` planned · `next`
    queued · `active` in progress; the full set: `gh label list -R loft-lang/plans`).  No
@@ -166,7 +167,10 @@ can see that.
 **Close the moment the work is FINISHED — do NOT gate on merging to main.**  "Finished"
 means design + build + tests + docs are all done (on the branch) — "docs" being every line of
 the plan's **Documentation** section, each marked with its commit; at *that* moment the plan
-closes.  A plan with an open Documentation line is not finished, however green its code.  A plan issue is a claim about the DESIGN being settled and delivered, not about the
+closes.  A plan with an open Documentation line is not finished, however green its code.  Nor is
+a plan that ships surface (a spelling, a type, an operator, a builtin, a lifted refusal) until
+its last phase, the **crossing pass**, has run with nothing left open and is recorded in its
+Status block (`_LIFECYCLE.md` § Before closing a plan that ships surface).  A plan issue is a claim about the DESIGN being settled and delivered, not about the
 commit having reached the trunk — the code lands on main later, on its own clock, usually
 **batched** with other work.  So:
 

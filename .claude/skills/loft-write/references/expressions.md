@@ -34,9 +34,10 @@ reconstructs the correct variant.
 ## Operators on your own type
 
 Write `operator` in place of `fn`, `self` first, in the type's own package only:
-`compare` → `< <= > >=` (answers `Ordering`); `plus minus times divided_by remainder negate` →
-`+ - * / %` and unary `-` (`a += b` is `a = a.plus(b)`); `to_<type>` → `as`; `to_text` /
-`next` → `"{x}"` / `for`.  `==` / `!=` stay structural for every type, and a plain `fn` named
+`compare` → `<=> < <= > >=` (`a <=> b` answers the `Ordering`); `plus minus times divided_by
+remainder negate` → `+ - * / %` and unary `-`; `to_<type>` → `as`; `to_text` / `next` → `"{x}"`
+/ `for`.  The definition is reached only through its form: `a.plus(b)` is refused (write `a + b`),
+and the name stays free for your own `fn plus`.  `==` / `!=` stay structural for every type, and a plain `fn` named
 like one drives nothing — nor does a user `fn Op…`: `OpXxx` names are the stdlib's operator
 table only (@C132).  `[…]` is the built-in collections' (a type reads through a named method,
 `x.at(i)`).  Full list and rules: LOFT_OPERATORS.md § Operators on your own type, `formal/operators.md`,
@@ -88,8 +89,8 @@ match (a, b) {
 ```
 
 **Slice arms that together cover every length need no `_`** — `[]` with `[x, ..rest]` is the
-list recursion; a rest arm alone, or a set that leaves a length out, is refused (*"a slice
-pattern can fail"*):
+list recursion; `[x, ..rest]` alone, or a set that leaves a length out, is refused (*"a slice
+pattern can fail"*), while `[..rest]` takes every length:
 
 <!-- from tests/reference/skill-is-and-match.loft -->
 ```loft

@@ -450,6 +450,93 @@ impl Parser {
         self.data.source_nr(def.source, &mangled)
     }
 
+    /// `@FR-I-Cursor` — the lexer is at `as iterator`: a literal before it is a receiver.
+    /// Looked at, not consumed.
+    pub(crate) fn as_iterator_follows(&mut self) -> bool {
+        if !self.lexer.peek_token("as") {
+            return false;
+        }
+        let link = self.lexer.link();
+        self.lexer.has_token("as");
+        let it = matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(t) if t == "iterator");
+        self.lexer.revert(link);
+        it
+    }
+
+    /// `@FR-I-Cursor` — whether `as iterator` follows after any enclosing `)`.
+    pub(crate) fn paren_as_iterator_follows(&mut self) -> bool {
+        let link = self.lexer.link();
+        while self.lexer.peek_token(")") {
+            self.lexer.cont();
+        }
+        let ok = self.as_iterator_follows();
+        self.lexer.revert(link);
+        ok
+    }
+
+    /// `@FR-I-Cursor`, `@FR-I-Enum` — whether the current identifier (an enum type name) is
+    /// followed (after any enclosing `)`) by `as iterator`: looked at, not consumed, so `Ew.Red`
+    /// stays variant access.
+    pub(crate) fn enum_as_iterator_follows(&mut self) -> bool {
+        let link = self.lexer.link();
+        self.lexer.has_identifier();
+        while self.lexer.peek_token(")") {
+            self.lexer.cont();
+        }
+        let ok = self.as_iterator_follows();
+        self.lexer.revert(link);
+        ok
+    }
+
+    /// `@FR-I-Cursor` — whether `rev(…)` at the lexer is followed (after its matching `)` and any
+    /// enclosing `)`) by `as iterator`: looked at, not consumed, so an author-defined `fn rev(…)`
+    /// called normally stays a function call.
+    pub(crate) fn rev_as_iterator_follows(&mut self) -> bool {
+        if !matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(t) if t == "rev") {
+            return false;
+        }
+        let link = self.lexer.link();
+        self.lexer.has_identifier();
+        if !self.lexer.has_token("(") {
+            self.lexer.revert(link);
+            return false;
+        }
+        let mut depth: i32 = 1;
+        while depth > 0 {
+            if matches!(
+                self.lexer.peek().has,
+                crate::lexer::LexItem::None | crate::lexer::LexItem::CString(_)
+            ) {
+                self.lexer.revert(link);
+                return false;
+            }
+            if self.lexer.peek_token("(")
+                || self.lexer.peek_token("[")
+                || self.lexer.peek_token("{")
+            {
+                depth += 1;
+            } else if self.lexer.peek_token(")")
+                || self.lexer.peek_token("]")
+                || self.lexer.peek_token("}")
+            {
+                depth -= 1;
+            }
+            self.lexer.cont();
+        }
+        while self.lexer.peek_token(")") {
+            self.lexer.cont();
+        }
+        let ok = self.as_iterator_follows();
+        self.lexer.revert(link);
+        ok
+    }
+
+    /// `@C177`, `(F-Mode)` — a type's own spec, past its field-shaping part, is the DATA
+    /// form, `j` or `#j` (JSON, `json` too).
+    pub(crate) fn spec_is_data(rest: &str) -> bool {
+        crate::parser::radix_for(rest.strip_prefix('#').unwrap_or(rest)) == Some(-1)
+    }
+
     pub(crate) fn interpolation_target(&self, tp: &Type) -> u32 {
         let Type::Reference(d_nr, _) = tp else {
             return u32::MAX;

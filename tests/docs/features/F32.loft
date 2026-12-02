@@ -5,12 +5,17 @@ struct Countdown {
     n: integer
 }
 
-// Return the next value, or null when there is nothing left.
-operator next(self: Countdown) -> integer? {
+// Take the next value, or null when there is nothing left.
+fn take(self: Countdown) -> integer? {
     if self.n <= 0 { return null; }
     v = self.n;
     self.n = v - 1;
     v
+}
+
+// What `for x in c` asks for each value.
+operator next(self: Countdown) -> integer? {
+    self.take()
 }
 
 fn main() {
@@ -19,9 +24,9 @@ fn main() {
         println("{x}");   // 3, then 2, then 1
     }
     println("c.n is still {c.n}");   // c.n is still 3 — the loop walked a copy
-    x = next(c);
+    x = c.take();
     while x != null {
-        x = next(c);      // consumes `c` itself
+        x = c.take();     // consumes `c` itself
     }
     println("c.n is now {c.n}");     // c.n is now 0
 }

@@ -15,8 +15,19 @@ runs:
       shell: bash
       run: |
         gcc=/c/msys64/ucrt64/bin/gcc.exe
+        # An MSYS2 mirror that stalls ("Operation too slow") fails one download and with it the
+        # job, while the next attempt usually gets through (main's CI run 46735005686): each
+        # install is tried three times.
+        retry() {
+          for attempt in 1 2 3; do
+            "$@" && return 0
+            echo "::warning::attempt $attempt of 3 failed: $*"
+            sleep 30
+          done
+          return 1
+        }
         if [ ! -x "$gcc" ]; then
-          timeout 600 /c/msys64/usr/bin/pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-gcc
+          retry timeout 600 /c/msys64/usr/bin/pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-gcc
         fi
         # gcc 16.2.0 is held at package revision 6: with revision 7 the net component's TLS
         # client does not compile, while every job on revision 6 builds it (main's CI run
@@ -33,12 +44,12 @@ runs:
         have=$(/c/msys64/usr/bin/pacman -Q mingw-w64-ucrt-x86_64-gcc | cut -d' ' -f2)
         have_bu=$(/c/msys64/usr/bin/pacman -Q mingw-w64-ucrt-x86_64-binutils | cut -d' ' -f2)
         if [ "$have_bu" != "$binutils" ]; then
-          timeout 600 /c/msys64/usr/bin/pacman -U --noconfirm \
+          retry timeout 600 /c/msys64/usr/bin/pacman -U --noconfirm \
             "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-binutils-$binutils-any.pkg.tar.zst"
         fi
         if [ "$have" != "$want" ]; then
           repo=https://repo.msys2.org/mingw/ucrt64
-          timeout 600 /c/msys64/usr/bin/pacman -U --noconfirm \
+          retry timeout 600 /c/msys64/usr/bin/pacman -U --noconfirm \
             "$repo/mingw-w64-ucrt-x86_64-gcc-$want-any.pkg.tar.zst" \
             "$repo/mingw-w64-ucrt-x86_64-libgcc-$want-any.pkg.tar.zst" \
             "$repo/mingw-w64-ucrt-x86_64-cc-libs-$want-any.pkg.tar.zst" \

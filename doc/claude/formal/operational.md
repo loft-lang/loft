@@ -127,10 +127,23 @@ vector.  Guards: `loft-suite/rules/operational/E-Left/`.
   (E-Index)  ⟨e[i], σ⟩ and ⟨e[a..b], σ⟩ over a text
                               reduce e first, then the index or the bounds left to right,
                               each once (E-Left); then read the character or the slice.
-  (E-Is)     ⟨e is V, σ⟩      reduce e once; the answer is whether its variant is V.
-  (E-Record) ⟨T { f₁: e₁, …, fₙ: eₙ }, σ⟩
-                              reduce e₁ … eₙ in the order they are WRITTEN, each once, then
-                              build the record; a field left out takes its declared default.
+  (E-Is)     ⟨e is [not] [Qual::]V₁ [{ f̄ }] | … | [Qual::]Vₖ [{ f̄ }], σ⟩
+                              reduce e once; the answer is whether its variant is in {V₁ … Vₖ}
+                              (inverted under contextual `not`; `Qual::` may name the declaring
+                              library or enum).  Every arm in a capturing `|` alternation binds the
+                              same field set `{ f̄ }` with compatible types (including out-of-line
+                              recursive children, binding.md (B-OutOfLine), and closures capturing a
+                              narrowed binding, closures.md (L-CapOwn)): in `then` for `if e is …`,
+                              in `else` for `if e is not … { … } else { … }`, and in the remainder
+                              of the enclosing block when `if e is not … { S }` has no `else` and
+                              `S` diverges (types.md (N-Guard)).
+  (E-Record) ⟨T { f₁: e₁, …, fₙ: eₙ [, ..base] }, σ⟩
+                              a bare identifier field `fᵢ` with no `:` desugars to `fᵢ: fᵢ` in a
+                              named struct, generic-struct (interfaces.md (G-Type)), or enum-variant
+                              literal or update (not in an anonymous `{ … }`); reduce e₁ … eₙ (after
+                              `..base` when present, binding.md (B-Copy), ownership.md (O-Move)) in
+                              the order they are WRITTEN, each once, then build the record; a field
+                              left out without `..base` takes its declared default.
 ```
 
 **In words.** However an operand is spelled, it runs once.  That is what a reader assumes of
@@ -223,10 +236,9 @@ puts a counted operand of every form into every operand position, on both backen
                 value terminates.  Two operands that are one record are equal — the fast
                 path, never the meaning.  IDENTITY is asked in the source: `&a == &b` /
                 `&a != &b` answer whether both name one record, and `&` on one side only
-                is refused.  A type's own `OpEq` replaces this for that type.  `!=` is the
-                exact complement of `==` for every type, a type's own `OpEq` included,
-                with each operand evaluated once; a type's own `OpNe` replaces the
-                complement.  Against the `null` literal `==` is the presence test, and two
+                is refused.  No type redefines it (operators.md `(Op-Eq)`, @C134).  `!=` is
+                the exact complement of `==` for every type, with each operand evaluated
+                once.  Against the `null` literal `==` is the presence test, and two
                 nullable operands are equal when both are absent.  Two vectors of
                 DIFFERENT element types compare element by element in the same way when
                 each element pair has a `==` without an `as` — the integer widths,
@@ -385,7 +397,8 @@ null whether or not it sits under `??` (@C80); `??` just decides what to do with
 **In words.** `assert` reduces its condition first, once.  When the condition holds, the
 message is not reduced at all: a call written in it does not run, and its effects do not
 happen.  When the condition fails, the message is reduced then, once, and the run halts
-with it.  `assert` is in this the same as `??` ((E-Coalesce)): the operand that is only
+with it — a development or test run; a `--production` run reports it in the log and goes on
+(@C66).  `assert` is in this the same as `??` ((E-Coalesce)): the operand that is only
 needed on one path is evaluated only on that path.  It is therefore NOT an ordinary call
 under `(F-Args)`, whose arguments are all reduced before the body.
 

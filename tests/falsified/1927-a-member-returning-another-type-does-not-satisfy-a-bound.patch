@@ -1,8 +1,8 @@
 diff --git a/src/data.rs b/src/data.rs
-index 668a7df3c..37848cc54 100644
+index f1d5afa2ed..0f605d52fb 100644
 --- a/src/data.rs
 +++ b/src/data.rs
-@@ -7159,33 +7159,6 @@ impl Data {
+@@ -8043,33 +8043,6 @@ impl Data {
          h == w || variant_of(h, w) || variant_of(w, h)
      }
  
@@ -37,10 +37,10 @@ index 668a7df3c..37848cc54 100644
      /// ([`Self::params_fit`]) — `None` when the name has no set or no member fits.  What
      /// [`Self::possible_with_signature`] asks by arity and receiver, asked of the whole
 diff --git a/src/parser/bounds.rs b/src/parser/bounds.rs
-index e5a158394..3c0ca6886 100644
+index a0f307443e..927c1becd1 100644
 --- a/src/parser/bounds.rs
 +++ b/src/parser/bounds.rs
-@@ -732,20 +732,6 @@ impl Parser {
+@@ -1108,21 +1108,6 @@ impl Parser {
              })
      }
  
@@ -53,7 +53,8 @@ index e5a158394..3c0ca6886 100644
 -        iface != u32::MAX
 -            && tp.any_node(&mut |t| {
 -                matches!(t.base(), Type::Reference(d, _)
--                    if self.data.def(*d).parent == iface
+-                    if (self.data.def(*d).parent == iface
+-                        || self.data.interface_extends(iface, self.data.def(*d).parent))
 -                        && matches!(self.data.def_type(*d), DefType::Struct))
 -            })
 -    }
@@ -61,7 +62,7 @@ index e5a158394..3c0ca6886 100644
      pub(super) fn return_type_mismatch(
          &self,
          iface_method: u32,
-@@ -769,29 +755,7 @@ impl Parser {
+@@ -1176,29 +1161,7 @@ impl Parser {
              _ => None,
          };
          let (Some(w), Some(g)) = (named(&want), named(&got)) else {

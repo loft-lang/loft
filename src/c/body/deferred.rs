@@ -66,8 +66,6 @@ enum Point {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DeferredCopies {
     pub vars: HashMap<u16, DcVar>,
-    /// `call_writes_store`'s memo, shared by every copy-point test of the function.
-    pub writes: std::rc::Rc<std::cell::RefCell<HashMap<u32, bool>>>,
     /// The reference variables that hold the null reference at every mention (`null_only`):
     /// a callee handed one names no store that exists, so whatever it writes through it is new.
     pub null_only: HashSet<u16>,
@@ -86,6 +84,18 @@ fn read_op(name: &str) -> bool {
                 | "OpGetText"
                 | "OpConvBoolFromRef"
                 | "OpRefIsNull"
+                | "OpWalkBegin"
+                | "OpWalkVec"
+                | "OpWalkStep"
+                | "OpWalkIsLast"
+                | "OpWalkReordered"
+                | "OpCursorStageVecRemove"
+                | "OpCursorStageKeyedRemove"
+                | "OpTextSliceStart"
+                | "OpTextSliceEnd"
+                | "OpCursorSetPos"
+                | "OpCursorIndex"
+                | "OpCursorNextPos"
         )
 }
 
@@ -488,20 +498,17 @@ impl FnWriter<'_> {
         let apart = |v: u16| self.dc_apart(v, dv, &facts, &owns);
         let mut flag = false;
         let mut ks: Vec<Value> = Vec::new();
-        let memo = self.dc.writes.clone();
-        let mut memo = memo.borrow_mut();
         s.any_node(&mut |node| {
             if let Value::Call(op, args) = node
                 && (*op as usize) < data.definitions.len()
                 && !read_op(data.def(*op).name())
                 // An operator or callee that writes no store cannot disturb a source — the
                 // question the header gate asks (`call_writes_store`), answered the same way.
-                && crate::opt::writes::call_writes_store(
-                    *op,
-                    data,
-                    &mut crate::opt::facts::Facts::over(&mut memo),
-                    None,
-                )
+                && self
+                    .cx
+                    .facts
+                    .borrow_mut()
+                    .deferred_stores(|fx| crate::opt::writes::call_writes_store(*op, data, fx, None))
                 && !args.iter().all(|a| super::mentions_apart(a, data, &apart))
             {
                 if let Some(k) = self.dc_indexed(data.def(*op).name(), args, dv, whole) {

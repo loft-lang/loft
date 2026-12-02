@@ -226,9 +226,11 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
       // `@FR-R-NoLocks`: a store is read-only only through `#lock = …`, a mapped file or a
       // constant store.
       locked = true;
-    } else if d.position.file.ends_with("02_files.loft") {
+    } else if d.position.file.ends_with("02_files.loft") && !n.starts_with("Op") && !n.contains("#") {
       // `@FR-Path-Case`: a name is compared with its directory's entries through the full
-      // lowercase mapping, the table `to_lowercase` registers.
+      // lowercase mapping, the table `to_lowercase` registers.  The library is the file's
+      // functions; an operator declared there (a walk's, a cursor's, a type's own
+      // `to_text`) is no file access.
       fold = true;
     } else if n.starts_with("n_json_") || n.starts_with("t_9JsonValue_") || n == "n_struct_from_jsonvalue" {
       json_tree = true;

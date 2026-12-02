@@ -154,6 +154,37 @@ pub fn borrowed_store_texts(
         false
     });
     let mut why: HashMap<u16, &'static str> = HashMap::new();
+    // `@FR-R-SliceBorrow`'s walk clause.  A local whose every bind is a literal or a slice — of
+    // a plain text parameter, of a WALK variable that borrows (`already`), or of another such
+    // local — has a ROOT: the parameter, or that walk.  A walk variable's bytes (the element,
+    // or under the versioned clause its own copy) are replaced only at its loop's head, and the
+    // walk's admission already judged every writer of the loop body, so a local rooted at a
+    // walk borrows when its every mention lies in that body; one that also lives outside it
+    // is no candidate.  A parameter's bytes are the caller's for the whole frame.
+    let walk_bodies = walk_bodies(body, data, already);
+    let roots = if slice_disabled {
+        HashMap::new()
+    } else {
+        slice_roots(
+            body,
+            &locals,
+            &walk_bodies,
+            &|to: &Value| slice_of(to),
+            &plain_text_arg,
+        )
+    };
+    locals.retain(|&v| match roots.get(&v) {
+        Some(Some(s)) => {
+            walk_bodies[s]
+                .iter()
+                .map(|op| mention_count(op, v))
+                .sum::<usize>()
+                == mention_count(body, v)
+        }
+        _ => true,
+    });
+    let walk_slice =
+        |to: &Value| !slice_disabled && slice_of(to).is_some_and(|s| walk_bodies.contains_key(&s));
     // The format clause: a local bound to a format string borrows the format's work text
     // instead of copying it, when that work text is the format's own — named nowhere else
     // in the body — so only the bind's next run rewrites it.  The format must not read the
@@ -215,6 +246,7 @@ pub fn borrowed_store_texts(
                 param_read(to)
                     || (!slice_disabled
                         && slice_of(to).is_some_and(|s| plain_text_arg(s) || admitted.contains(&s)))
+                    || walk_slice(to)
             }
         };
         let temp_ok = |to: &Value| param_read(to) || local_read(to).is_some();
@@ -260,13 +292,11 @@ pub fn borrowed_store_texts(
             out.work.insert(v);
             continue;
         }
-        // `@FR-R-SliceBorrow` — a slice of a plain parameter names no store either: its
-        // bytes are the caller's `&str`, which no store write of this frame can move.
-        if !slice_disabled
-            && text_bound_only_by(body, v, &|to: &Value| {
-                matches!(to.unspan(), Value::Text(_)) || slice_of(to).is_some_and(plain_text_arg)
-            })
-        {
+        // `@FR-R-SliceBorrow` — a slice rooted at a plain parameter names no store either: its
+        // bytes are the caller's `&str`, which no store write of this frame can move.  One
+        // rooted at a walk is held to the walk's own condition, which judged every writer of
+        // the loop body its every mention lies in.
+        if roots.contains_key(&v) {
             continue;
         }
         let scope = mention_scope(body, v);
@@ -341,6 +371,7 @@ pub fn borrowed_store_texts(
                 param_read(to)
                     || (!slice_disabled
                         && slice_of(to).is_some_and(|s| plain_text_arg(s) || admitted.contains(&s)))
+                    || walk_slice(to)
             }
         };
         let lost: Vec<u16> = locals
@@ -372,7 +403,7 @@ pub fn borrowed_store_texts(
     if trace {
         for v in temps.iter().chain(locals.iter()) {
             let what = if slices.contains(v) {
-                "a slice of a parameter's text"
+                "a slice of a parameter's or a walk's text"
             } else if out.tested.contains_key(v) {
                 "a parameter's text while its store is not the return buffer's"
             } else if fmt_bound.contains(v) {
@@ -558,26 +589,39 @@ fn text_bound_only_by(body: &Value, v: u16, ok: &dyn Fn(&Value) -> bool) -> bool
     })
 }
 
-/// Is `r` a PARAMETER reached through field and element reads — a place in a store that was
-/// live when the frame began?  The parameter must be a plain one the body never rebinds.
+/// Does op `d` read a place INSIDE the record or collection its first argument names — a
+/// field, or an element in either spelling: `OpGetVector[Nullable]` on a plain vector, and
+/// `OpVectorRef[Nullable]` on a vector an index keys (`hash<T[k]>`, `index<…>`, `sorted<…>`
+/// beside it), whose elements are records of the vector's own store as a plain vector's are.
+/// A matcher that knew only the first spelling read a keyed vector's element text as rooted
+/// nowhere, so a `??` temp over it was copied, and a return typed as borrowing the parameter
+/// left that copy unfreed (loft#2718's leak).
+fn reads_a_place(data: &Data, d: u32) -> bool {
+    (d as usize) < data.definitions.len()
+        && matches!(
+            data.def(d).name(),
+            "OpGetField"
+                | "OpGetVector"
+                | "OpGetVectorNullable"
+                | "OpVectorRef"
+                | "OpVectorRefNullable"
+        )
+}
+
 /// The frame LOCAL a text read's record is reached from, through field and element reads
 /// (`texts[si]`, `f.names[i]`): `None` for a parameter or any other root.
 fn local_root(r: &Value, data: &Data, vars: &crate::variables::Function) -> Option<u16> {
     match r.unspan() {
         Value::Var(a) if !vars.is_argument(*a) => Some(*a),
-        Value::Call(d, args)
-            if (*d as usize) < data.definitions.len()
-                && matches!(
-                    data.def(*d).name(),
-                    "OpGetField" | "OpGetVector" | "OpGetVectorNullable"
-                ) =>
-        {
+        Value::Call(d, args) if reads_a_place(data, *d) => {
             args.first().and_then(|a| local_root(a, data, vars))
         }
         _ => None,
     }
 }
 
+/// Is `r` a PARAMETER reached through field and element reads — a place in a store that was
+/// live when the frame began?  The parameter must be a plain one the body never rebinds.
 fn param_rooted(
     r: &Value,
     data: &Data,
@@ -590,16 +634,9 @@ fn param_rooted(
                 && !matches!(vars.tp(*a).base(), Type::RefVar(_))
                 && !rebound.contains(a)
         }
-        Value::Call(d, args)
-            if (*d as usize) < data.definitions.len()
-                && matches!(
-                    data.def(*d).name(),
-                    "OpGetField" | "OpGetVector" | "OpGetVectorNullable"
-                ) =>
-        {
-            args.first()
-                .is_some_and(|a| param_rooted(a, data, vars, rebound))
-        }
+        Value::Call(d, args) if reads_a_place(data, *d) => args
+            .first()
+            .is_some_and(|a| param_rooted(a, data, vars, rebound)),
         _ => false,
     }
 }
@@ -687,15 +724,9 @@ fn minted_expr(e: &Value, data: &Data, minted: &HashSet<u16>) -> bool {
     match e.unspan() {
         Value::Var(v) => minted.contains(v),
         Value::Call(d, args)
-            if (*d as usize) < data.definitions.len()
-                && matches!(
-                    data.def(*d).name(),
-                    "OpGetField"
-                        | "OpGetVector"
-                        | "OpGetVectorNullable"
-                        | "OpGetRecord"
-                        | "OpNewRecord"
-                ) =>
+            if reads_a_place(data, *d)
+                || ((*d as usize) < data.definitions.len()
+                    && matches!(data.def(*d).name(), "OpGetRecord" | "OpNewRecord")) =>
         {
             args.first().is_some_and(|a| minted_expr(a, data, minted))
         }
@@ -1065,4 +1096,100 @@ pub(crate) fn foreign_store_writer(
         _ => false,
     });
     why
+}
+
+/// The loop body of each walk variable in `walks`: the `For loop`'s statements after its head,
+/// where the variable holds one element.  `@FR-R-SliceBorrow`'s walk clause reads it.
+fn walk_bodies<'a>(
+    body: &'a Value,
+    data: &Data,
+    walks: &HashMap<u16, TextBorrow>,
+) -> HashMap<u16, &'a [Value]> {
+    let mut out = HashMap::new();
+    body.any_node(&mut |n| {
+        if let Value::Loop(lp) = n
+            && lp.name == "For loop"
+            && let Some(head) = lp.operators.first()
+            && let Some((p, ..)) = crate::opt::text_borrow::text_walk_head(head, data)
+            && walks.contains_key(&p)
+        {
+            out.insert(p, &lp.operators[1..]);
+        }
+        false
+    });
+    out
+}
+
+/// How often `node` names `v`: its reads and its binds.
+fn mention_count(node: &Value, v: u16) -> usize {
+    let mut c = 0usize;
+    node.any_node(&mut |n| {
+        if matches!(n, Value::Var(x) | Value::Set(x, _) if *x == v) {
+            c += 1;
+        }
+        false
+    });
+    c
+}
+
+/// `@FR-R-SliceBorrow`'s roots: each local of `locals` whose every bind is a text literal or a
+/// slice of a plain text parameter, of a walk variable in `walk_bodies`, or of another rooted
+/// local — answered with its walk (`Some`) or with none for a parameter's or a literal's bytes
+/// (a local bound to literals alone is rooted so, as no store write moves a constant).  A local whose
+/// binds reach two different walks, or a walk and a parameter, has no single root and is left
+/// out, as is one bound to anything else.  A fixpoint: a slice of a slice is rooted once its
+/// source is.
+fn slice_roots(
+    body: &Value,
+    locals: &HashSet<u16>,
+    walk_bodies: &HashMap<u16, &[Value]>,
+    slice_of: &dyn Fn(&Value) -> Option<u16>,
+    plain_text_arg: &dyn Fn(u16) -> bool,
+) -> HashMap<u16, Option<u16>> {
+    let mut binds: HashMap<u16, Vec<&Value>> = HashMap::new();
+    body.any_node(&mut |n| {
+        if let Value::Set(v, to) = n
+            && locals.contains(v)
+        {
+            binds.entry(*v).or_default().push(to);
+        }
+        false
+    });
+    let mut roots: HashMap<u16, Option<u16>> = HashMap::new();
+    loop {
+        let mut grew = false;
+        for (&v, tos) in &binds {
+            if roots.contains_key(&v) {
+                continue;
+            }
+            let mut root: Option<Option<u16>> = None;
+            let mut ok = true;
+            for to in tos {
+                if matches!(to.unspan(), Value::Text(_)) {
+                    continue;
+                }
+                let this = match slice_of(to) {
+                    Some(s) if plain_text_arg(s) => Some(None),
+                    Some(s) if walk_bodies.contains_key(&s) => Some(Some(s)),
+                    Some(s) => roots.get(&s).copied(),
+                    None => None,
+                };
+                match (this, root) {
+                    (None, _) => ok = false,
+                    (Some(r), None) => root = Some(r),
+                    (Some(r), Some(q)) if r != q => ok = false,
+                    _ => {}
+                }
+            }
+            // A local bound to literals alone is rooted as a parameter's bytes are: a constant
+            // no store write of this frame can move.
+            if ok {
+                roots.insert(v, root.unwrap_or(None));
+                grew = true;
+            }
+        }
+        if !grew {
+            return roots;
+        }
+    }
 }

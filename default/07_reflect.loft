@@ -151,10 +151,10 @@ pub struct TypeInfo {
 /// for f in t.fields { println("  {f.name}: {f.type_name} @{f.position}") }
 /// ```
 ///
-/// **Not inside a generic.** A generic body is parsed ONCE against its type
-/// variable, so `type_of(v)` there answers a type-variable placeholder
-/// (`__typevar_T…`) — the same reason `"{v:j}"` in a generic body renders `{}`.
-/// Call it where the concrete type is known.
+/// **Inside a generic it answers the concrete type.** Inside `fn f<T>(v: T)`,
+/// `type_of(v)` answers the type `T` is at each call — `f(5)` reads `integer`,
+/// `f(row)` reads `Row` — the same `TypeInfo` a call outside the generic answers.
+// @FR-G-Mono
 ///
 /// Describes a TYPE. To read what a VALUE holds at one of these positions, use
 /// `field_value`. Reflection offers no way to WRITE a value by field.
@@ -253,13 +253,12 @@ pub struct ValueInfo {
 /// an `integer` field does not make the reading an integer, it makes it whatever
 /// that field is. That is why the kind is reported rather than requested.
 ///
-/// **REFUSED inside a generic**, and refused rather than merely unsupported. A
-/// generic body is parsed once against its type variable, so there is no
-/// concrete type to read positions out of — the same limit `type_of` has. Left
-/// to answer, every call there reports `OtherKind`, which for an ORM's write
-/// half is an EMPTY ROW rather than an error: the write succeeds and the columns
-/// are missing. So it is a compile error naming the type variable. Call it one
-/// frame out, where the type is known, and pass the values in.
+/// **Inside a generic it reads the concrete type.** Inside `fn f<T>(v: T, …)`,
+/// both `field_value(v, pos)` and `field_value(v, path)` read the layout of the
+/// type `T` is at each call; a call that makes `T` a type with no fields
+/// (`f(5)`) is a compile error naming it ("field_value needs a record — integer
+/// has no fields to read").
+// @FR-G-Mono
 pub fn reflect_field(value: const TypeInfo, position: integer, kt: integer) -> ValueInfo;
 #impure(host_io)
 

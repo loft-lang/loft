@@ -69,6 +69,15 @@ impl Cx<'_> {
                     .map(|c| (c, false)),
             })
             .collect::<Option<Vec<_>>>()?;
+        // `@FR-I-Break` — the flags of the `#break` parameters follow the visible ones, as the
+        // call through the value hands them.
+        let mut params = params;
+        params.extend(
+            def.attributes()
+                .iter()
+                .filter(|a| a.hidden && a.name.starts_with("__brk_"))
+                .map(|_| (CType::Bool, true)),
+        );
         Some((params, self.return_ctype(d, attr_places)?))
     }
 
@@ -342,7 +351,7 @@ impl Cx<'_> {
     /// place twin: a text place goes to the IR's own store instance (`n_app@st1`,
     /// `parser/store_text.rs`), which reads and writes the field; any other place to the place
     /// twin of the function the arm calls.
-    fn arm_callee(&self, d: u32, mask: u64) -> Result<(u32, u64), String> {
+    fn arm_callee(&self, d: u32, mask: u64) -> Result<crate::twins::TwinKey, String> {
         let def = self.data.def(d);
         let text_bits = def
             .attributes()
@@ -365,10 +374,11 @@ impl Cx<'_> {
             }
         }
         let mask = mask & !text_bits;
-        if mask != 0 {
-            self.request_twin(callee, mask);
+        let key = crate::twins::TwinKey::from_places(callee, mask);
+        if !key.is_plain() {
+            self.request_twin(key.clone());
         }
-        Ok((callee, mask))
+        Ok(key)
     }
 
     /// The arm calling `d`: its visible parameters in order, the value's closure, a text
@@ -400,9 +410,19 @@ impl Cx<'_> {
         };
         let mut uses_vec_buf = false;
         let mut rb_used = false;
+        let n_visible = def
+            .attributes()
+            .iter()
+            .filter(|a| !a.hidden && a.name != "__closure")
+            .count();
+        let mut flags = 0;
         for (i, a) in def.attributes().iter().enumerate() {
             if a.name == "__closure" {
                 args.push("f.clos".to_string());
+            } else if a.hidden && a.name.starts_with("__brk_") {
+                // `@FR-I-Break` — the caller's flag, after the visible arguments.
+                args.push(format!("a{}", n_visible + flags));
+                flags += 1;
             } else if !a.hidden {
                 if places.get(visible) == Some(&true) {
                     mask |= 1 << i;
@@ -447,10 +467,10 @@ impl Cx<'_> {
                 ));
             }
         }
-        let (callee, mask) = self.arm_callee(d, mask)?;
+        let key = self.arm_callee(d, mask)?;
         let call = format!(
             "{}({})",
-            super::twin_name(self.data, callee, mask),
+            super::spell_twin(self.data, &key),
             super::cx_args(&args)
         );
         let _ = write!(out, "    case INT64_C({d}): {{");

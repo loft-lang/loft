@@ -612,7 +612,7 @@ fn p240_bounded_generic_two_operator_tuple_return() {
 
 /// P243 — bounded-generic fn returning a tuple with one or more
 /// `text` elements where one element is built by a bound-supplied
-/// method call (e.g. `(x.to_text(), "x")`) silently returned
+/// method call (e.g. `(x.shown(), "x")`) silently returned
 /// empty strings on `--native` because the missing `.to_string()`
 /// wrap on the bound-method element produced a `(Str, String)`
 /// tuple that rustc rejected with E0308.  Interp was correct.
@@ -642,9 +642,10 @@ fn p240_bounded_generic_two_operator_tuple_return() {
 fn p243_bounded_generic_tuple_with_text_method_call() {
     code!(
         "struct P243Item { p243_id: integer }
-operator to_text(self: P243Item) -> text { return \"item-{self.p243_id}\"; }
-fn p243_show_pair<T: Printable>(p243x: T) -> (text, text) {
-    return (p243x.to_text(), \"x\");
+interface Shown { fn shown(self: Self) -> text }
+fn shown(self: P243Item) -> text { return \"item-{self.p243_id}\"; }
+fn p243_show_pair<T: Shown>(p243x: T) -> (text, text) {
+    return (p243x.shown(), \"x\");
 }"
     )
     .expr("p243_show_pair(P243Item { p243_id: 7 }).0")
@@ -669,9 +670,10 @@ fn p243_show_pair<T: Printable>(p243x: T) -> (text, text) {
 fn p329_bounded_generic_tuple_text_integer_chained() {
     code!(
         "struct P329Item { p329_id: integer }
-operator to_text(self: P329Item) -> text { return \"item-{self.p329_id}\"; }
-fn p329_show_pair<T: Printable>(p329x: T, n: integer) -> (text, integer) {
-    return (p329x.to_text(), n);
+interface Shown { fn shown(self: Self) -> text }
+fn shown(self: P329Item) -> text { return \"item-{self.p329_id}\"; }
+fn p329_show_pair<T: Shown>(p329x: T, n: integer) -> (text, integer) {
+    return (p329x.shown(), n);
 }"
     )
     .expr("p329_show_pair(P329Item { p329_id: 3 }, 42).0")
@@ -684,9 +686,10 @@ fn p329_show_pair<T: Printable>(p329x: T, n: integer) -> (text, integer) {
 fn p329_bounded_generic_tuple_three_text_chained() {
     code!(
         "struct P329Tri { p329_tri_id: integer }
-operator to_text(self: P329Tri) -> text { return \"item-{self.p329_tri_id}\"; }
-fn p329_show_triple<T: Printable>(p329x: T) -> (text, text, text) {
-    return (p329x.to_text(), \"middle\", p329x.to_text());
+interface Shown { fn shown(self: Self) -> text }
+fn shown(self: P329Tri) -> text { return \"item-{self.p329_tri_id}\"; }
+fn p329_show_triple<T: Shown>(p329x: T) -> (text, text, text) {
+    return (p329x.shown(), \"middle\", p329x.shown());
 }"
     )
     .expr("p329_show_triple(P329Tri { p329_tri_id: 4 }).0")
@@ -723,9 +726,10 @@ fn p329_show_triple<T: Printable>(p329x: T) -> (text, text, text) {
 fn p330_generic_tuple_return_assign_then_chain_first() {
     code!(
         "struct P330Item { p330_id: integer }
-operator to_text(self: P330Item) -> text { return \"item-{self.p330_id}\"; }
-fn p330_pair<T: Printable>(p330x: T) -> (text, text) {
-    return (p330x.to_text(), \"sentinel\");
+interface Shown { fn shown(self: Self) -> text }
+fn shown(self: P330Item) -> text { return \"item-{self.p330_id}\"; }
+fn p330_pair<T: Shown>(p330x: T) -> (text, text) {
+    return (p330x.shown(), \"sentinel\");
 }
 fn p330_take_first(p330a: P330Item) -> text {
     p330r = p330_pair(p330a);
@@ -740,9 +744,10 @@ fn p330_take_first(p330a: P330Item) -> text {
 fn p330_generic_tuple_return_assign_then_chain_second() {
     code!(
         "struct P330Item2 { p330_id2: integer }
-operator to_text(self: P330Item2) -> text { return \"item-{self.p330_id2}\"; }
-fn p330_pair2<T: Printable>(p330x2: T) -> (text, text) {
-    return (\"prefix\", p330x2.to_text());
+interface Shown { fn shown(self: Self) -> text }
+fn shown(self: P330Item2) -> text { return \"item-{self.p330_id2}\"; }
+fn p330_pair2<T: Shown>(p330x2: T) -> (text, text) {
+    return (\"prefix\", p330x2.shown());
 }
 fn p330_take_second(p330a2: P330Item2) -> text {
     p330r2 = p330_pair2(p330a2);
@@ -760,9 +765,10 @@ fn p330_take_second(p330a2: P330Item2) -> text {
 fn p329_bounded_generic_tuple_text_text_chained_second_elem() {
     code!(
         "struct P329Second { p329_second_id: integer }
-operator to_text(self: P329Second) -> text { return \"item-{self.p329_second_id}\"; }
-fn p329_pair_second<T: Printable>(p329x: T) -> (text, text) {
-    return (\"first\", p329x.to_text());
+interface Shown { fn shown(self: Self) -> text }
+fn shown(self: P329Second) -> text { return \"item-{self.p329_second_id}\"; }
+fn p329_pair_second<T: Shown>(p329x: T) -> (text, text) {
+    return (\"first\", p329x.shown());
 }"
     )
     .expr("p329_pair_second(P329Second { p329_second_id: 8 }).1")

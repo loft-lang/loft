@@ -77,14 +77,14 @@ fn test_vector_generics() {
 // Each names the FEWEST methods it needs, because the operators are derived:
 // `<`, `<=`, `>` and `>=` all read `compare`, and `!=` comes from `==`.
 //
-//   Ordered    — declares `compare`; gives you `<`, `<=`, `>`, `>=`
+//   Ordered    — declares `compare`; gives you `<=>`, `<`, `<=`, `>`, `>=`
 //   Equatable  — declares nothing; every type has `==` and `!=`
 //   Addable      — `+` only.  NOT `-`
 //   Numeric      — `*` and the UNARY `-a`.  NOT `+`, NOT `/`
 //   Subtractable — the BINARY `a - b`
 //   Scalable   — the method `scale(self, factor: integer) -> integer`.  Not an
 //                operator, and no built-in type satisfies it — it is for your own types
-//   Printable  — the method `to_text() -> text`, and `"{x}"` interpolation
+//   Printable  — `operator to_text`: `"{x}"` interpolation and `x as text`
 //   Walkable   — the method `children() -> vector<Self>`.  The standard library's
 //                `tree_walk` is bounded by it, so defining `children` on your own
 //                type gets you a breadth-first walk without writing one
@@ -109,7 +109,7 @@ fn same<T: Equatable>(gen_x: T, gen_y: T) -> boolean {
   gen_x == gen_y
 }
 fn described<T: Printable>(gen_x: T) -> text {
-  gen_x.to_text()
+  gen_x as text
 }
 fn test_bounded() {
   assert(gen_max(3, 7) == 7, "max int");
@@ -140,17 +140,20 @@ fn test_combined_bounds() {
 // that it does.  An operator is an `operator` method — written with the keyword
 // `operator` where a function has `fn` — named for what it does:
 //
-//   Ordered      operator compare(self: T, other: T) -> Ordering   (`<` `<=` `>` `>=`)
+//   Ordered      operator compare(self: T, other: T) -> Ordering   (`<=>` `<` `<=` `>` `>=`)
 //   Addable      operator plus(self: T, other: T) -> T            (`+`)
 //   Subtractable operator minus(self: T, other: T) -> T           (binary `-`)
 //   Numeric      operator times(self: T, other: T) -> T           (`*`)
 //                operator negate(self: T) -> T                    (unary `-`)
 //   Scalable     fn scale(self: T, factor: integer) -> integer
-//   Printable    operator to_text(self: T) -> text
+//   Printable    every scalar, struct, enum and vector has it structurally (`"{x}"` and
+//                `"{x:j}"`) — a `hash` or a `sorted` does not; `operator to_text(self: T)
+//                -> text` replaces the `"{x}"` and `x as text` form, never `"{x:j}"`
 //   Walkable     fn children(self: T) -> vector<T>
 //
-// `compare` answers `Less`, `Equal` or `Greater`; every built-in ordered type has
-// one, so `self.cents.compare(other.cents)` is the whole body for one field.
+// `compare` answers `Less`, `Equal` or `Greater`, and `a <=> b` is that answer; every
+// built-in ordered type has one, so `self.cents <=> other.cents` is the whole body for
+// one field.
 // `Equatable` is met by every type: `==` always compares what two values hold — a
 // struct field by field — and no type can redefine it; a comparison of your own is a
 // named method.
@@ -161,7 +164,7 @@ fn test_combined_bounds() {
 // Money, other: Money) -> Ordering`" — at the CALL site, because that is where
 // the concrete type is known.
 struct Money { cents: integer }
-operator compare(self: Money, other: Money) -> Ordering { self.cents.compare(other.cents) }
+operator compare(self: Money, other: Money) -> Ordering { self.cents <=> other.cents }
 operator plus(self: Money, other: Money) -> Money { Money { cents: self.cents + other.cents } }
 operator minus(self: Money, other: Money) -> Money { Money { cents: self.cents - other.cents } }
 operator negate(self: Money) -> Money { Money { cents: 0 - self.cents } }
@@ -200,22 +203,51 @@ fn test_walkable() {
 // implementing type.  A `fn` member may also supply a default `{ … }` body
 // written in terms of `self`'s other interface methods: a type that omits it
 // inherits the default, and a type that defines its own replaces it.
+//
+// An interface may extend another: `interface Detailed: Summarizable` asks for
+// everything `Summarizable` does, plus its own members.  It may also declare a
+// companion TYPE that each implementing type chooses: `type Tag: Printable` is
+// whatever that type's `tag` returns (an `integer` for `Note` below), and a generic
+// names it `T.Tag` — so `check_tag(note, 8)` accepts an integer where a text is
+// refused.  A type that lacks a member is refused at the call, naming it: "'Note'
+// does not satisfy interface 'Detailed': missing tag".
+//
+// Even an unbounded `T` can be inspected: `type_of(x).name` and `for f in x#fields`
+// read its type and walk its fields by name, while `x.field` stays refused (see
+// Disallowed operations below).
 interface Summarizable {
   fn title(self: Self) -> text
   fn summary(self: Self) -> text { "[{self.title()}]" }
 }
+interface Detailed: Summarizable {
+  type Tag: Printable
+  fn tag(self: Self) -> Self.Tag
+}
 struct Note { body: text }
 fn title(self: Note) -> text { self.body }
+fn tag(self: Note) -> integer { len(self.body) }
 struct Headline { body: text }
 fn title(self: Headline) -> text { self.body }
 fn summary(self: Headline) -> text { "=== {self.body} ===" }
 fn render_summary<T: Summarizable>(item: T) -> text { item.summary() }
+fn check_tag<T: Detailed>(item: T, expected: T.Tag) -> text {
+  "{item.summary()}:{expected}"
+}
+fn json_line<T: Printable>(x: T) -> text { "{x:j}" }
+fn field_names<T>(x: T) -> text {
+  out = "{type_of(x).name}:";
+  for f in x#fields { out += "{f.name},"; }
+  out
+}
 fn test_default_interface_methods() {
   note = Note { body: "buy milk" };
   head = Headline { body: "shipped" };
   assert(render_summary(note) == "[buy milk]", "inherited default");
   assert(render_summary(head) == "=== shipped ===", "concrete override");
   assert(note.summary() == "[buy milk]" && head.summary() == "=== shipped ===", "concrete call");
+  assert(check_tag(note, 8) == "[buy milk]:8", "sub-interface + T.Tag parameter");
+  assert(json_line(note) == "{{\"body\":\"buy milk\"}}", "structural + :j Printable");
+  assert(field_names(note) == "Note:body,", "type_of + #fields inside <T>");
 }
 // ## Generic structs
 // A struct may declare type variables: `struct Box<T> { v: T }`.  `Box<integer>`
@@ -250,7 +282,7 @@ fn map_grid<T, U>(g: Grid<T>, f: fn(T) -> U) -> Grid<U> {
   for c in g.cells { out += [f(c)]; }
   Grid { w: g.w, cells: out }
 }
-fn show<T: Printable>(g: Grid<T>) -> text { r = ""; for c in g.cells { r += "[{c.to_text()}]"; } r }
+fn show<T: Printable>(g: Grid<T>) -> text { r = ""; for c in g.cells { r += "[{c}]"; } r }
 fn show(g: Grid<Tile>) -> text { "tiles:{len(g.cells)}" }
 fn test_two_variables() {
   tiles = Grid { w: 2, cells: [Tile { height: 3, name: "a" }, Tile { height: 5, name: "b" }] };

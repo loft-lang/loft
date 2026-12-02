@@ -25,6 +25,19 @@ pub(crate) struct GroupMember {
 /// because a field's ops are order-sensitive against the record-creation
 /// prelude (`Set(x, Null)` + `OpDatabase`), and the field parse does not know
 /// where that prelude ends.
+/// A spec a type owns, split by `Parser::field_shape`: the field-shaping part every type's
+/// spec has, and the rest, which the type's `operator to_text(self, spec)` receives.
+struct FieldShape {
+    /// The pad character, when one is written before the alignment.
+    fill: Option<char>,
+    /// `<` −1, `^` 0, `>` 1; `None` keeps the default alignment.
+    dir: Option<i32>,
+    /// The minimum field width, 0 for none.
+    width: i32,
+    /// What is left — the type's own spec, as written.
+    rest: String,
+}
+
 #[derive(Default)]
 pub(crate) struct FieldSinks {
     /// #330 — a field initialiser that READS the in-place target, lifted into a
@@ -887,8 +900,22 @@ impl Parser {
             Type::Enum(syn, true, _) | Type::Reference(syn, _) => Some(*syn),
             _ => None,
         };
+        // loft#2731 — a GENERIC literal names the template (`Idx { … }`) while the wrapper
+        // names the instance (`__nullable<Idx<Tag>>`): matched by the payload's template, it
+        // builds the `Some` the same way, and without it the dense instance was built straight
+        // into the wrapper's place — its first field landing on the discriminant.
+        let wraps_literal = |syn: u32| {
+            self.data.def(syn).name == format!("__nullable<{nm}>")
+                || self
+                    .data
+                    .nullable_struct_payload(&Type::Enum(syn, true, crate::data::Deps::none()))
+                    .is_some_and(|d| {
+                        let of = self.data.def(d).instance_of;
+                        of != u32::MAX && self.data.def(of).name() == nm
+                    })
+        };
         if let Some(syn) = syn_nullable
-            && self.data.def(syn).name == format!("__nullable<{nm}>")
+            && wraps_literal(syn)
             && self.lexer.peek_token("{")
         {
             let some_d = self.data.variant_of(syn, "Some");
@@ -1077,7 +1104,8 @@ impl Parser {
                     self.var_usages(index_var, true);
                     *code = Value::Int(fn_d_nr as i32);
                     self.data.def_used(fn_d_nr);
-                    self.record_sandbox_fn_ref(fn_d_nr); // @PLN86 L4
+                    self.record_sandbox_fn_ref(fn_d_nr);
+                    self.refuse_breaking_fn_value(fn_d_nr); // @PLN86 L4
                     // A forward-declared value-returning fn re-resolved on pass 2
                     // reaches here; same buffer-exclusion as the bare-name path.
                     let arg_types = self.fn_ref_arg_types(fn_d_nr);
@@ -1350,6 +1378,7 @@ impl Parser {
                     *code = Value::Int(fq as i32);
                     self.data.def_used(fq);
                     self.record_sandbox_fn_ref(fq);
+                    self.refuse_breaking_fn_value(fq);
                     let arg_types = self.fn_ref_arg_types(fq);
                     let ret_type = self.data.def(fq).returned().clone();
                     t = Type::Function(
@@ -1585,6 +1614,7 @@ impl Parser {
                             *code = Value::Int(member as i32);
                             self.data.def_used(member);
                             self.record_sandbox_fn_ref(member);
+                            self.refuse_breaking_fn_value(member);
                             Type::Function(
                                 self.fn_ref_arg_types(member),
                                 Box::new(self.data.def(member).returned().clone()),
@@ -1690,7 +1720,8 @@ impl Parser {
             {
                 *code = Value::Int(fn_d_nr as i32);
                 self.data.def_used(fn_d_nr);
-                self.record_sandbox_fn_ref(fn_d_nr); // @PLN86 L4
+                self.record_sandbox_fn_ref(fn_d_nr);
+                self.refuse_breaking_fn_value(fn_d_nr); // @PLN86 L4
                 let arg_types = self.fn_ref_arg_types(fn_d_nr);
                 let ret_type = self.data.def(fn_d_nr).returned().clone();
                 t = Type::Function(
@@ -3067,6 +3098,11 @@ impl Parser {
             t = self.data.def(d_nr).returned().clone();
             if self.data.def_type(d_nr) == DefType::Function {
                 t = Type::Routine(d_nr);
+            } else if self.is_whole_enum_copy(d_nr) {
+                let tp = self.parse_object(d_nr, code);
+                if tp != Type::Unknown(0) {
+                    return tp;
+                }
             } else if matches!(
                 self.data.def_type(d_nr),
                 DefType::Struct | DefType::EnumValue
@@ -3253,7 +3289,7 @@ impl Parser {
         if d_nr == u32::MAX
             && !self.vars.name_exists(name)
             && self.lexer.peek_token("{")
-            && self.peek_struct_literal_body()
+            && self.peek_struct_literal_body(super::is_camel(name))
         {
             // Pass 1 leaves a forward-reference STUB for the name, the same one a written
             // type would leave (`r: Roofs = …` goes through `parse_type`, which registers
@@ -3312,14 +3348,48 @@ impl Parser {
                 }
             }
             self.lexer.has_token("{");
+            // `@FR-O-Borrow-Final` — the position `parse_object` keys a literal by.  A literal of
+            // a type pass 1 cannot name yet is skipped here, so its `..base` is the one fact pass
+            // 1 can still record: pass 2 then takes the update road at once instead of building
+            // a fresh record, meeting the `..`, and abandoning it (pass 1's other literals record
+            // the same at their `..`).
+            let literal_pos = *self.lexer.pos();
             let mut depth = 1u32;
+            // A spread starts an ENTRY of this literal: right after its `{` or a `,` of its own,
+            // with no bracket or parenthesis open — a range's `..` (`[for i in 0..n { i }]`)
+            // starts none.
+            let mut nested = 0u32;
+            let mut entry_start = true;
             while depth > 0 {
                 let before = self.lexer.peek().position;
                 if self.lexer.has_token("{") {
                     depth += 1;
+                    entry_start = false;
                 } else if self.lexer.has_token("}") {
                     depth -= 1;
+                    entry_start = false;
                 } else {
+                    let top = depth == 1 && nested == 0;
+                    if top
+                        && entry_start
+                        && self.first_pass
+                        && self.context != u32::MAX
+                        && self.lexer.peek_token("..")
+                    {
+                        self.update_literals.insert((
+                            self.context,
+                            literal_pos.line,
+                            literal_pos.pos,
+                        ));
+                    }
+                    entry_start = top && self.lexer.peek_token(",");
+                    if self.lexer.peek_token("(") || self.lexer.peek_token("[") {
+                        nested += 1;
+                    } else if (self.lexer.peek_token(")") || self.lexer.peek_token("]"))
+                        && nested > 0
+                    {
+                        nested -= 1;
+                    }
                     self.lexer.cont();
                 }
                 if self.lexer.peek().position == before {
@@ -3378,7 +3448,7 @@ impl Parser {
     /// braces inside a call, an index or a vector in the condition, where they can only be
     /// a literal (loft#1768: `if w(v[0] ?? Helper { })` read the `{` as the `if`'s body).
     /// The flag cannot say that itself — it does not reset inside nested delimiters.
-    fn peek_struct_literal_body(&mut self) -> bool {
+    fn peek_struct_literal_body(&mut self, is_camel_name: bool) -> bool {
         let link = self.lexer.link();
         self.lexer.token("{");
         let empty = self.lexer.peek_token("}");
@@ -3390,10 +3460,12 @@ impl Parser {
                     .any(|t| self.lexer.peek_token(t))
             });
         let looks_like_struct = empty_literal
+            || (!empty && self.lexer.peek_token(".."))
             || (!empty
                 && self.lexer.has_identifier().is_some()
                 && ((self.lexer.peek_token(":") && !self.lexer.peek_token(":="))
-                    || self.lexer.peek_token(",")));
+                    || self.lexer.peek_token(",")
+                    || (is_camel_name && self.lexer.peek_token("}"))));
         self.lexer.revert(link);
         looks_like_struct
     }
@@ -3758,36 +3830,62 @@ impl Parser {
             let mut state = OUTPUT_DEFAULT;
             let mut token = "0".to_string();
             let mut spec_string = String::new();
-            // @PLN99 Arc B — a value whose type defines its own `to_text` owns its
-            // `{x:spec}` DSL: read the spec RAW (v1: one identifier/token) instead
-            // of the numeric width/radix grammar (which rejects `date`/`dollars`
-            // as an "Unknown variable" width expression). Pass-stable: the
-            // `t_<len><Type>_to_text` def is collected in both parser passes, so
-            // both take this branch.  `@FR-N-Shape` — a nullable value (`D?`, a keyed
-            // element's field) owns the same DSL: the shape is asked of the peeled type,
-            // and an absent value renders `null` before the hook would run
-            // (`append_user_text_unless_null`).
-            let custom_fmt = if let Type::Reference(fd, _) = tp.base() {
-                self.data.def_type(*fd) == DefType::Struct && {
-                    let m = self.type_method(*fd, "to_text");
+            // @PLN99 Arc B — a value whose type has an `operator to_text(self, spec: text)`
+            // owns the RENDERING part of its `{x:spec}`: that part reaches the operator as the
+            // author wrote it, character for character (`date`, `yyyy-mm`, `.2`, `0.00`), and
+            // is not read by the numeric width/radix grammar.  `@FR-F-Spec` — the
+            // field-shaping part (fill, alignment, width) shapes ⟦v⟧ for EVERY type, so it is
+            // split off the front and pads what the operator returns.  `@FR-F-Spec-Exec` — a
+            // `to_text(self)` with no spec parameter owns no spec vocabulary: its hole reads
+            // the built-in grammar, its width pads, and any part it cannot execute is refused
+            // rather than dropped.  Pass-stable: the `t_<len><Type>_to_text` def is collected
+            // in both parser passes, so both take the same branch.  `@FR-N-Shape` — a
+            // nullable value (`D?`, a keyed element's field) owns the same DSL: the shape is
+            // asked of the peeled type, and an absent value renders `null` before the hook
+            // would run (`append_user_text_unless_null`).  `peel_link` reads through the
+            // marker a struct or variant literal carries on the first pass too, so both
+            // passes read one spec grammar for `{B { x: 7 }:>9q}`.
+            let owns_spec = if let Type::Reference(fd, _) | Type::Enum(fd, _, _) = tp.peel_link() {
+                // An enum's own `to_text` owns its spec as a struct's does; a variant held as
+                // itself takes its enum's.
+                let fd = &self.data.display_owner(*fd);
+                matches!(self.data.def_type(*fd), DefType::Struct | DefType::Enum) && {
+                    let m = self.type_method(*fd, &crate::data::Data::op_key("to_text"));
                     // Only an `operator to_text` owns the spec (`@FR-Op-Mark`).
-                    m != u32::MAX && self.data.def(m).operator_form()
+                    m != u32::MAX
+                        && self.data.def(m).operator_form()
+                        && (1..self.data.attributes(m))
+                            .any(|a| matches!(self.data.attr_type(m, a), Type::Text(_)))
                 }
             } else {
                 false
             };
             let had_spec = self.lexer.has_token(":");
+            let owned = if had_spec && owns_spec {
+                let raw = self.owned_spec_text();
+                let shape = Self::field_shape(&raw);
+                // `@C177`, `(F-Mode)` — `:j` is the DATA form: the built-in JSON at every
+                // depth, never the type's own `operator to_text`, whose text is for a reader.
+                // The built-in grammar reads it, field-shaping included.
+                (!Self::spec_is_data(&shape.rest)).then_some(shape)
+            } else {
+                None
+            };
             if had_spec {
-                if custom_fmt {
-                    let spec = match &self.lexer.peek().has {
-                        LexItem::Token(t) => Some((*t).to_string()),
-                        LexItem::Identifier(t) => Some(t.clone()),
-                        _ => None,
-                    };
-                    if let Some(spec) = spec {
-                        spec_string = spec;
-                        self.lexer.cont();
+                if let Some(shape) = owned {
+                    self.skip_owned_spec();
+                    if let Some(fill) = shape.fill {
+                        token.clear();
+                        token.push(fill);
+                        state.token = &token;
                     }
+                    if let Some(dir) = shape.dir {
+                        state.dir = dir;
+                    }
+                    if shape.width > 0 {
+                        state.width = Value::Int(shape.width);
+                    }
+                    spec_string = shape.rest;
                 } else {
                     if let LexResult {
                         has: LexItem::Token(t),
@@ -3923,6 +4021,23 @@ impl Parser {
         } else {
             Type::Text(crate::data::Deps::none())
         }
+    }
+
+    /// `@FR-Op-Conv` — `x as text` IS `"{x}"` (owner, @PLN236 C6): the canonical text of any
+    /// value, a type's own `operator to_text` included.  Built from the pieces a format hole
+    /// uses — the hole's `un_ref`, a fresh work text, `append_data` with the default spec, the
+    /// same `Formatted string` block — so the two spellings lower to one IR and cannot drift.
+    pub(crate) fn format_as_text(&mut self, code: &mut Value, tp: &Type) -> Type {
+        let mut tp = tp.clone();
+        let mut value = code.clone();
+        self.un_ref(&mut tp, &mut value);
+        let var = self.vars.work_text(&mut self.lexer);
+        let mut list = vec![v_set(var, Value::str(""))];
+        self.append_data(tp, &mut list, var, u16::MAX, &value, OUTPUT_DEFAULT);
+        list.push(Value::Var(var));
+        let result = Type::Text(crate::data::Deps::frame1(var));
+        *code = v_block(list, result.clone(), "Formatted string");
+        result
     }
 
     /// `@FR-R-FormatAppend` — a format string appended to a text is written INTO it.
@@ -4304,6 +4419,126 @@ impl Parser {
         }
     }
 
+    /// The spec of a `{x:spec}` hole whose type owns its spec, as the author wrote it — the
+    /// characters from the token ahead (the first after the `:`) up to the `}` that closes the
+    /// hole.  Reads the source line and consumes nothing.  A hole closes on its own line
+    /// (`@FR-F-Escape`), so the line holds the whole spec.  Where the lexer can no longer name
+    /// the line, the tokens' own spellings stand in — exact for a word, a mark or a plain
+    /// number.
+    fn owned_spec_text(&mut self) -> String {
+        if matches!(self.lexer.peek().has, LexItem::CString(_) | LexItem::None)
+            || self.lexer.peek_token("}")
+        {
+            return String::new();
+        }
+        let at = self.lexer.peek().position;
+        if let Some(line) = self.lexer.source_line(&at) {
+            let start = (at.pos as usize).saturating_sub(1);
+            let mut chars = line.chars().skip(start.saturating_sub(1));
+            // The character before the spec is the `:` just read — the check that the line
+            // and the column are the ones the token came from.
+            if start > 0 && chars.next() == Some(':') {
+                let spec: String = chars.take_while(|c| *c != '}').collect();
+                if !spec.is_empty() {
+                    return spec;
+                }
+            }
+        }
+        let link = self.lexer.link();
+        let mut spec = String::new();
+        loop {
+            if matches!(self.lexer.peek().has, LexItem::CString(_) | LexItem::None)
+                || self.lexer.peek_token("}")
+            {
+                break;
+            }
+            match &self.lexer.peek().has {
+                LexItem::Token(t) => spec += t,
+                LexItem::Identifier(t) => spec += t,
+                LexItem::Integer(n, lead) => {
+                    if *lead {
+                        spec.push('0');
+                    }
+                    spec += &n.to_string();
+                }
+                LexItem::Float(f, _) => spec += &f.to_string(),
+                _ => {}
+            }
+            self.lexer.cont();
+        }
+        self.lexer.revert(link);
+        spec
+    }
+
+    /// Step over an owned spec's tokens to the `}` that closes its hole, leaving the lexer on
+    /// the rest of the text.  The tokens may have been scanned as code by a look-ahead
+    /// (`skip_format_spec_ahead` reads a width that way), where the `}` is a token of its own;
+    /// `set_mode` exchanges it for the text it resumes, as it does after a width.
+    fn skip_owned_spec(&mut self) {
+        loop {
+            if matches!(self.lexer.peek().has, LexItem::CString(_) | LexItem::None) {
+                return;
+            }
+            if self.lexer.peek_token("}") {
+                self.lexer.set_mode(Mode::Formatting);
+                return;
+            }
+            self.lexer.cont();
+        }
+    }
+
+    /// `@FR-F-Spec`, `@FR-F-Spec-Fill` — split an owned spec into the FIELD-SHAPING part a
+    /// spec has for every type, which pads the rendering, and the rest, which chooses the
+    /// rendering and so belongs to the type's `operator to_text`.  The shaping part is an
+    /// optional fill (one character that is not a digit, and only before an alignment), an
+    /// optional `<` `>` `^`, and an optional width — digits not starting with `0`.  A leading
+    /// `0` is the zero pad, which fills a NUMBER (`@FR-F-Spec-Zero`): it is no field-shaping,
+    /// so it stays with the rest (`0.00` is the type's).
+    fn field_shape(spec: &str) -> FieldShape {
+        let chars: Vec<char> = spec.chars().collect();
+        let align = |c: char| match c {
+            '<' => Some(-1),
+            '^' => Some(0),
+            '>' => Some(1),
+            _ => None,
+        };
+        let mut at = 0;
+        let mut fill = None;
+        let mut dir = None;
+        if chars.len() >= 2
+            && !chars[0].is_ascii_digit()
+            && let Some(d) = align(chars[1])
+        {
+            fill = Some(chars[0]);
+            dir = Some(d);
+            at = 2;
+        } else if let Some(d) = chars.first().and_then(|c| align(*c)) {
+            dir = Some(d);
+            at = 1;
+        }
+        let digits = chars[at..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
+        let mut width = 0;
+        if digits > 0
+            && chars[at] != '0'
+            && let Ok(w) = chars[at..at + digits]
+                .iter()
+                .collect::<String>()
+                .parse::<i32>()
+        {
+            width = w;
+            at += digits;
+        }
+        FieldShape {
+            fill,
+            dir,
+            width,
+            rest: chars[at..].iter().collect(),
+        }
+    }
+
     /// Does the item ahead, after a spec's fill and flags, start its WIDTH — read as code — or
     /// is it the radix letter (or nothing) that closes the spec?  One predicate for the two
     /// readers of the grammar, `parse_string` and `skip_format_spec_ahead`: the answer picks
@@ -4439,7 +4674,10 @@ impl Parser {
                         depth = outer;
                         continue;
                     }
-                } else if self.lexer.peek_token(",") {
+                } else if self.lexer.peek_token(",")
+                    || self.lexer.peek_token("..")
+                    || self.lexer.peek_token("..=")
+                {
                     found = true;
                     break;
                 } else if self.lexer.peek_token(";") {
@@ -4458,7 +4696,9 @@ impl Parser {
                 if depth == 0 {
                     if self.lexer.peek_token(")") {
                         self.lexer.cont();
-                        found = self.lexer.peek_token(".") || self.lexer.peek_token("[");
+                        found = self.lexer.peek_token(".")
+                            || self.lexer.peek_token("[")
+                            || self.lexer.peek_token("as");
                     }
                     break;
                 }
@@ -4521,19 +4761,26 @@ impl Parser {
     /// vector or ordered keyed source that runs a call (`hold_loop_source`), which was handed to
     /// every step, so `"{for p in mk(c) { … }}"` called `mk` per element.  `None` for every other
     /// source, which reads the same place each step.
-    fn format_loop_source(&mut self, expr: &mut Value, in_type: &mut Type) -> Option<Value> {
-        if let Some((_, fill)) = self.keyed_snapshot(expr, in_type, false) {
-            return Some(fill);
+    fn format_loop_source(&mut self, expr: &mut Value, in_type: &mut Type) -> (u16, Option<Value>) {
+        if let Some((sv, fill)) = self.keyed_snapshot(expr, in_type, false) {
+            return (sv, Some(fill));
         }
-        (matches!(
-            in_type.base(),
-            Type::Vector(..) | Type::Sorted(..) | Type::Index(..)
-        ) && self.ir_has_user_call(expr))
-        .then(|| self.hold_loop_source(expr, in_type))
+        (
+            u16::MAX,
+            (matches!(
+                in_type.base(),
+                Type::Vector(..) | Type::Sorted(..) | Type::Index(..)
+            ) && self.ir_has_user_call(expr))
+            .then(|| self.hold_loop_source(expr, in_type)),
+        )
     }
 
     // Iterator for
     // <for> ::= <identifier> 'in' <range> '{' <block>
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per kind of source a `for` walks"
+    )]
     pub(crate) fn iter_for(&mut self, val: &mut Value, append_value: &mut u16) -> Type {
         if let Some(src_id) = self.lexer.has_identifier() {
             // loft#915 — the name this loop BINDS; its companions hang off it too.
@@ -4545,12 +4792,14 @@ impl Parser {
             let loop_nr = self.vars.start_loop();
             let mut expr = Value::Null;
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+            let orig_coll_expr = expr.clone();
+            let walk_src = self.extract_walk_source(&expr, &in_type);
             // A keyed source is walked through its snapshot here as in a `for` statement and a
             // comprehension (`keyed_snapshot`, the one home).  Without it `"{for e in h {…}}"`
             // walked the HASH as if it were a snapshot and read a record number out of its
             // table header: a store panic on both backends.  The scope-exit release frees the
             // scratch, as it does for a comprehension's.
-            let snapshot = self.format_loop_source(&mut expr, &mut in_type);
+            let (fmt_scratch_var, snapshot) = self.format_loop_source(&mut expr, &mut in_type);
             // For text loops: {id}#next drives the loop; {id}#index is saved per-iteration.
             let (iter_var, pre_var) = if super::collections::walks_text(&in_type) {
                 let pos_var = self.create_var(&format!("{id}#next"), &self.count_type());
@@ -4567,6 +4816,7 @@ impl Parser {
                 self.vars.set_name(&src_id, for_var);
             }
             self.vars.defined(for_var);
+            let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
             let if_step = if self.lexer.has_token("if") {
                 let mut if_expr = Value::Null;
                 self.expression(&mut if_expr);
@@ -4578,9 +4828,16 @@ impl Parser {
             // length (loft#1000), as the statement `for` and the comprehension end.
             let src_coll = expr.clone();
             let mut create_iter = expr;
-            let it = Type::Iterator(Box::new(var_tp.clone()), Box::new(Type::Null));
-            let iter_next = self.iterator(&mut create_iter, &in_type, &it, iter_var, pre_var);
+            super::collections::slice_counter_is_index(&mut create_iter, iter_var, pre_var);
+            let it = Type::Iterator(
+                Box::new(var_tp.clone()),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            );
+            let (iter_next, walk_keep) =
+                self.iterator_by_key(&mut create_iter, &in_type, &it, iter_var, pre_var);
             if !self.first_pass && iter_next == Value::Null && !self.source_refused {
+                self.finish_walk_replace(walk_active, None);
                 diagnostic!(
                     self.lexer,
                     Level::Error,
@@ -4588,6 +4845,18 @@ impl Parser {
                 );
                 return Type::Null;
             }
+            if !self.first_pass && iter_next == Value::Null {
+                self.finish_walk_replace(walk_active, None);
+                return Type::Null;
+            }
+            let fmt_held_var = if fmt_scratch_var == u16::MAX
+                && let Some(ref f) = snapshot
+                && let Value::Set(hv, _) = f.unspan()
+            {
+                Some(*hv)
+            } else {
+                None
+            };
             // The snapshot is filled before the walk's init reads it (`append_iter` emits the
             // init first); `Insert` keeps both at the loop's own scope level.
             if let Some(fill) = snapshot
@@ -4595,7 +4864,7 @@ impl Parser {
             {
                 create_iter = Value::Insert(vec![fill, create_iter]);
             }
-            let for_next = v_set(for_var, iter_next);
+            let mut for_next = v_set(for_var, iter_next);
             self.vars.loop_var(for_var);
             let in_loop = self.in_loop;
             self.in_loop = true;
@@ -4603,6 +4872,34 @@ impl Parser {
             let format_type = self.parse_block("for", &mut block, &Type::Unknown(0));
             self.change_var_type(*append_value, &format_type);
             self.in_loop = in_loop;
+            let is_coro = matches!(in_type.base(), Type::Iterator(..))
+                && matches!(for_next.unspan(), Value::Set(_, rhs)
+                    if matches!(rhs.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpCoroutineNext"));
+            let existing_step = self.vars.loop_step_var(loop_nr);
+            let step_var = self.split_loop_item_view(
+                for_var,
+                &var_tp,
+                &in_type,
+                is_coro,
+                existing_step,
+                &[&orig_coll_expr],
+                &mut for_next,
+                &[&block, &if_step],
+            );
+            let loop_state_var = self.vars.loop_state_var(for_var);
+            let walk_rw = Self::build_walk_rewrite(
+                walk_src,
+                fmt_held_var,
+                fmt_scratch_var,
+                iter_var,
+                loop_state_var,
+                for_var,
+                step_var,
+            );
+            self.finish_walk_replace(walk_active, walk_rw);
+            // `@FR-I-Resume` — the key a resumed walk gave, kept ahead of the filter and body.
+            let keep =
+                self.walk_keep_reads(walk_keep, step_var, &mut for_next, &[&block, &if_step]);
             let mut lp = vec![for_next];
             let source = if pre_var.is_some() {
                 &create_iter
@@ -4614,10 +4911,14 @@ impl Parser {
                 source,
                 &in_type,
                 (iter_var, pre_var),
-                for_var,
+                step_var,
                 &var_tp,
             );
             lp.extend(end);
+            lp.extend(keep);
+            if step_var != for_var {
+                lp.push(v_set(for_var, Value::Var(step_var)));
+            }
             if if_step != Value::Null {
                 lp.push(v_if(if_step, Value::Null, Value::Continue(0)));
             }
@@ -4627,7 +4928,11 @@ impl Parser {
                 var_tp.clone()
             };
             lp.push(block);
-            let tp = Type::Iterator(Box::new(format_type), Box::new(Type::Null));
+            let tp = Type::Iterator(
+                Box::new(format_type),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            );
             // For text loops, extra_init holds v_set(index_var, 0) which must be emitted at
             // the same scope level as the iterator init (outside the loop) so the slot
             // assigner sees {id}#index as live across the entire loop body.
@@ -4681,7 +4986,7 @@ impl Parser {
                 for_next.any_node(&mut |n| matches!(n, Value::Block(bl) if bl.name == "rev step"));
             return self.vector_loop_break(source, iter_var, reversible);
         }
-        if matches!(in_type.base(), Type::Iterator(_, _)) {
+        if matches!(in_type.base(), Type::Iterator(..)) {
             return Vec::new();
         }
         let absent = self.item_absent(for_var, var_tp);
@@ -4825,7 +5130,9 @@ impl Parser {
         // counter past every value the loop variable's type holds.  A computed `integer`
         // keeps `i64::MAX`: its spec's `max` describes a value, not the type's storage.
         let mut open_end_tp = None;
-        if *data == Value::Null && !incl && self.lexer.peek_token("{") {
+        let open_end = std::mem::take(&mut self.whole_enum_range)
+            || (*data == Value::Null && !incl && self.lexer.peek_token("{"));
+        if open_end {
             incl = true;
             till = Value::Long(i64::MAX);
             if let Type::Integer(spec) = in_type.base()
@@ -4837,11 +5144,13 @@ impl Parser {
         }
         // Where the end bound was WRITTEN, for a diagnostic about it; an open end has none.
         let mut till_at: Option<Position> = None;
+        let mut slice_open_end = false;
         let mut till_tp = if let Some(tp) = open_end_tp {
             tp
         } else if till != Value::Null {
             crate::data::I64.clone()
         } else if self.lexer.peek_token("]") {
+            slice_open_end = *data != Value::Null;
             till = if *data == Value::Null {
                 Value::Int(i32::MAX)
             } else {
@@ -4851,6 +5160,58 @@ impl Parser {
         } else {
             till_at = Some(*self.lexer.peek_pos());
             self.expression(&mut till)
+        };
+        // `@FR-I-Enum` — a range of a plain enum's variants (`Red..=Blue`, `Green..`) walks
+        // them in declaration order: the range runs over their ordinals `1..=n`, and only the
+        // value the loop binds is the variant again (below).  An open end is the last variant.
+        // The counters were enum-typed and stored integers, which the C backend refused.
+        let enum_range = match in_type.base() {
+            Type::Enum(e, struct_enum, _) if *data == Value::Null => {
+                if *struct_enum {
+                    // A variant that carries fields has no value until its fields are given,
+                    // so there is nothing to bind it to: name what lists them instead.
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "`for` walks the variants of an enum without fields, and `{}`'s variants \
+                         carry fields — `type_of(x).variants` lists their names",
+                        in_type.base().source_name(&self.data)
+                    );
+                }
+                Some((in_type.clone(), *e))
+            }
+            _ => None,
+        };
+        let in_type = if let Some((etp, e)) = &enum_range {
+            let variants = self
+                .data
+                .children_of(*e)
+                .filter(|&c| self.data.def_type(c) == crate::data::DefType::EnumValue)
+                .count();
+            // Which enum, not only "an enum": `is_same` answers the shape, and any two enums
+            // share it.
+            let same_enum = matches!(till_tp.base(), Type::Enum(t, _, _) if t == e);
+            if !open_end && !till_tp.is_unknown() && !same_enum {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "a range of `{}` ends at a `{}`: both ends are variants of one enum",
+                    etp.base().source_name(&self.data),
+                    till_tp.base().source_name(&self.data)
+                );
+            }
+            let start = std::mem::replace(expr, Value::Null);
+            *expr = self.cl("OpConvIntFromEnum", &[start]);
+            till = if open_end {
+                Value::Int(i32::try_from(variants).unwrap_or(i32::MAX))
+            } else {
+                let end = std::mem::replace(&mut till, Value::Null);
+                self.cl("OpConvIntFromEnum", &[end])
+            };
+            till_tp = crate::data::I64.clone();
+            crate::data::I64.clone()
+        } else {
+            in_type
         };
         // The end's type as written, for the element type's join below (`till_tp` is moved
         // into the lowering).
@@ -5011,6 +5372,25 @@ impl Parser {
         // end reads OOB nulls/garbage in raw iteration.  Both bounds are bound to
         // temps (evaluated once) and clamped; the slice then runs as a plain
         // exclusive range, so pure ranges keep their raw bounds untouched.
+        let raw_slice_bounds = (*data != Value::Null).then(|| {
+            (
+                expr.clone(),
+                in_type.clone(),
+                if slice_open_end {
+                    Value::Int(0)
+                } else {
+                    till.clone()
+                },
+                if slice_open_end {
+                    self.count_type()
+                } else {
+                    till_tp.clone()
+                },
+                incl,
+                slice_open_end,
+                reverse || self.reverse_iterator,
+            )
+        });
         if *data != Value::Null {
             let len_var = self.create_unique("slice_len", &self.count_type());
             let lo_var = self.create_unique("slice_lo", &self.count_type());
@@ -5283,7 +5663,11 @@ impl Parser {
                 ls.push(v_if(test, Value::Break(0), Value::Null));
             }
         }
-        ls.push(Value::Var(ivar));
+        ls.push(if enum_range.is_some() {
+            self.cl("OpCastEnumFromInt", &[Value::Var(ivar)])
+        } else {
+            Value::Var(ivar)
+        });
         // The loop init runs once before iteration.  For a slice it carries the
         // bound-clamp prelude (len/lo/hi temps) ahead of the iterator-var reset;
         // `iterator()` keeps this init slot (it drops only `extra_init`), so the
@@ -5315,7 +5699,9 @@ impl Parser {
             Type::Optional(inner) => *inner,
             plain => plain,
         };
-        let elm_type = if plain_range && !end_fits_start {
+        let elm_type = if let Some((etp, _)) = &enum_range {
+            etp.base().clone()
+        } else if plain_range && !end_fits_start {
             self.integer_arm_union(&elm_type, &end_tp)
                 .map_or(elm_type, |joined| match joined {
                     Type::Optional(inner) => *inner,
@@ -5324,6 +5710,7 @@ impl Parser {
         } else {
             elm_type
         };
+        self.last_slice_bounds = raw_slice_bounds;
         *expr = Value::Iter(
             u16::MAX,
             Box::new(iter_init),
@@ -5334,7 +5721,11 @@ impl Parser {
             self.lexer.token(")");
             self.reverse_iterator = false;
         }
-        Type::Iterator(Box::new(elm_type), Box::new(Type::Null))
+        Type::Iterator(
+            Box::new(elm_type),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        )
     }
 
     /// `@FR-I-For` — record on the current loop every PLACE a loop source reads: a variable,
@@ -5373,6 +5764,88 @@ impl Parser {
         }
     }
 
+    /// `@FR-I-Cursor` — parse `rev(…)` when followed by `as iterator<…>` in expression position.
+    pub(crate) fn parse_rev_cursor_source(&mut self, val: &mut Value) -> Type {
+        self.lexer.has_identifier();
+        self.lexer.token("(");
+        if let LexItem::Identifier(n) = &self.lexer.peek().has
+            && !self.vars.name_exists(n)
+            && self.data.def_nr(n) != u32::MAX
+            && self.data.def_type(self.data.def_nr(n)) == DefType::Enum
+        {
+            let n = n.clone();
+            let link = self.lexer.link();
+            self.lexer.has_identifier();
+            if self.lexer.peek_token(")")
+                && let Some(tp @ Type::Enum(_, struct_enum, _)) =
+                    self.parse_type_inner(u32::MAX, &n, false)
+            {
+                self.lexer.token(")");
+                *val = Value::Int(0);
+                self.pending_range_cursor = Some(crate::parser::RangeCursorSpec {
+                    from: Value::Int(0),
+                    from_tp: crate::data::I64.clone(),
+                    till: Value::Null,
+                    till_tp: Type::Null,
+                    inclusive: true,
+                    open_end: true,
+                    rev: true,
+                    whole_enum: Some((n, tp.clone(), struct_enum)),
+                });
+                return tp;
+            }
+            self.lexer.revert(link);
+        }
+        let outer_rev = std::mem::replace(&mut self.reverse_iterator, true);
+        let tp = self.expression(val);
+        if self.lexer.has_token("..") {
+            let incl = self.lexer.has_token("=");
+            let open_end = !incl && self.lexer.peek_token(")");
+            let mut till = Value::Null;
+            let till_tp = if open_end {
+                Type::Null
+            } else {
+                self.expression(&mut till)
+            };
+            self.reverse_iterator = outer_rev;
+            self.lexer.token(")");
+            if open_end {
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "rev(a..) has no start — give the range an end bound (`rev(a..b)` or `rev(a..=b)`)"
+                    );
+                }
+                *val = Value::Null;
+                return Type::Never;
+            }
+            let from_expr = std::mem::replace(val, Value::Null);
+            self.pending_range_cursor = Some(crate::parser::RangeCursorSpec {
+                from: from_expr,
+                from_tp: tp.clone(),
+                till,
+                till_tp,
+                inclusive: incl,
+                open_end: false,
+                rev: true,
+                whole_enum: None,
+            });
+            return Type::Iterator(
+                Box::new(tp.base().clone()),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            );
+        }
+        let unconsumed_rev = self.reverse_iterator;
+        self.reverse_iterator = outer_rev;
+        self.lexer.token(")");
+        if unconsumed_rev {
+            self.rev_cursor_pending = true;
+        }
+        tp
+    }
+
     pub(crate) fn parse_in_range(
         &mut self,
         expr: &mut Value,
@@ -5405,6 +5878,27 @@ impl Parser {
         let prev_iterable_context = self.iterable_context;
         self.iterable_context = true;
         let mut start_at = None;
+        // `@FR-I-Enum` — `for c in Color`: the type is the set of its values, a range from
+        // the first variant to the last (an enum whose variants carry fields is refused there).
+        if let LexItem::Identifier(n) = &self.lexer.peek().has
+            && !self.vars.name_exists(n)
+            && self.data.def_nr(n) != u32::MAX
+            && self.data.def_type(self.data.def_nr(n)) == DefType::Enum
+        {
+            let n = n.clone();
+            self.lexer.has_identifier();
+            if let Some(tp @ Type::Enum(e, _, _)) = self.parse_type_inner(u32::MAX, &n, false) {
+                *expr = self
+                    .data
+                    .def(e)
+                    .attributes()
+                    .first()
+                    .map_or(Value::Null, |a| a.value.clone());
+                self.iterable_context = prev_iterable_context;
+                self.whole_enum_range = true;
+                return self.parse_in_range_body(expr, data, subject_tp, name, tp, reverse);
+            }
+        }
         let in_type = if self.lexer.peek_token("..") || self.lexer.peek_token("..=") {
             // Open-start range: treat missing start as 0.
             *expr = Value::Int(0);
@@ -5959,17 +6453,26 @@ impl Parser {
         self_read_root: Option<(u16, u32)>,
         sinks: &mut FieldSinks,
     ) -> bool {
-        // Accept both bare identifiers and JSON-style quoted strings as field names.
-        let field = if let Some(id) = self.lexer.has_identifier() {
-            id
+        // Accept bare identifiers (`field: expr` and `@FR-E-Record` shorthand `field`) and
+        // JSON-style quoted strings (`"field": expr`) as field names.
+        let field_link = self.lexer.link();
+        let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
+            (id, true)
         } else if let Some(s) = self.lexer.has_cstring() {
-            s
+            (s, false)
         } else {
             return false;
         };
-        if !self.lexer.has_token(":") {
+        let shorthand = if self.lexer.has_token(":") {
+            false
+        } else if is_ident
+            && !self.in_anonymous_object
+            && (self.lexer.peek_token(",") || self.lexer.peek_token("}"))
+        {
+            true
+        } else {
             return false;
-        }
+        };
         let nr = self.data.attr(td_nr, &field);
         if nr != usize::MAX {
             self.check_visibility("literal-field", td_nr, nr);
@@ -5994,9 +6497,14 @@ impl Parser {
             // next `,`/`}` instead of choking on the orphaned value and cascading
             // ("Expect token }" / "Expect token ;").  Only runs on an already-
             // errored unknown field, so valid literals are unaffected.
-            let mut discard = Value::Null;
-            self.expression(&mut discard);
+            if !shorthand {
+                let mut discard = Value::Null;
+                self.expression(&mut discard);
+            }
         } else {
+            if shorthand {
+                self.lexer.revert(field_link);
+            }
             let td = self.data.attr_type(td_nr, nr);
             // @PLN25 — whether the field carries a record-pointer HEADER is a question
             // about its storage, and `Optional(τ)` shares τ's storage exactly.  Peel the
@@ -6199,6 +6707,7 @@ impl Parser {
                 // value builds (`(T-Chk-Vec)`): an `if`'s then arm `[]` asks this channel for its
                 // element, as it does under a declared local or a field assignment, which push it.
                 let saved_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
+                let saved_anon = std::mem::replace(&mut self.in_anonymous_object, false);
                 // `@FR-W-Lit` — a wide integer field in a regime file: a literal past i32 for it
                 // checks at the field's width.
                 if Self::seeds_lambda_hint(&td)
@@ -6206,6 +6715,8 @@ impl Parser {
                     || (self.data.width32() && matches!(td_base, Type::Integer(s) if s.is_wide()))
                 {
                     self.expected = td.clone();
+                } else if let Some(instance) = self.literal_context(&td) {
+                    self.expected = instance;
                 }
                 // A COLLECTION member of a literal rebuilt into a whole local — a struct literal
                 // of its type or a variant of its enum (`@FR-R-InPlaceLiteral`'s variant clause)
@@ -6278,10 +6789,12 @@ impl Parser {
                 }
                 if !self.first_pass && sinks.demote_field.as_deref() == Some(field.as_str()) {
                     self.expected = saved_expected;
+                    self.in_anonymous_object = saved_anon;
                     self.amp_head = AmpHead::No;
                     return true;
                 }
                 self.expected = saved_expected;
+                self.in_anonymous_object = saved_anon;
                 self.amp_head = AmpHead::No;
                 // The field store below IS the binding a `reference<T>` field's `&` annotates,
                 // so the `&` is consumed here.  Left pending, it reached the enclosing
@@ -6536,15 +7049,20 @@ impl Parser {
         let mut lambdas: Vec<String> = Vec::new();
         self.lexer.token("{");
         while !self.lexer.peek_token("}") {
-            let Some(field) = self
-                .lexer
-                .has_identifier()
-                .or_else(|| self.lexer.has_cstring())
-            else {
+            let field_link = self.lexer.link();
+            let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
+                (id, true)
+            } else if let Some(s) = self.lexer.has_cstring() {
+                (s, false)
+            } else {
                 break;
             };
             if !self.lexer.has_token(":") {
-                break;
+                if is_ident && (self.lexer.peek_token(",") || self.lexer.peek_token("}")) {
+                    self.lexer.revert(field_link);
+                } else {
+                    break;
+                }
             }
             let outer = std::mem::replace(&mut self.expected, Type::Unknown(0));
             let skipped = std::mem::replace(&mut self.discovery_skipped_lambda, false);
@@ -6663,6 +7181,25 @@ impl Parser {
         (inst != u32::MAX).then_some(inst)
     }
 
+    /// The context a place declared `tp` gives a generic literal standing there — a struct
+    /// field's value, a vector element (loft#2731): the instance it builds when its field
+    /// values name no type variable, as a binding's annotation gives it (`literal_instance`
+    /// reads `expected`).  An instance of a generic struct or enum is its own context; a
+    /// nullable one in either spelling (`τ?`, and `__nullable<τ>`, which a nullable record
+    /// field is rewritten to before pass 2) is `τ?`, as a nullable local's annotation is.
+    /// `None` for a type no generic literal builds.
+    pub(crate) fn literal_context(&self, tp: &Type) -> Option<Type> {
+        let generic = |d: u32| d != u32::MAX && self.data.def(d).instance_of != u32::MAX;
+        match tp.base() {
+            Type::Reference(d, _) | Type::Enum(d, _, _) if generic(*d) => Some(tp.clone()),
+            _ => self
+                .data
+                .nullable_struct_payload(tp)
+                .filter(|&d| generic(d))
+                .map(|d| Type::Optional(Box::new(Type::Reference(d, crate::data::Deps::none())))),
+        }
+    }
+
     /// A literal of the OPEN instance `open` (@PLN165 D5): its field values, parsed each
     /// against its declared field type, deferred as a [`Parser::TV_OBJECT`] each monomorph
     /// builds into a fresh record of the instance it names (`lower_open_object`).
@@ -6670,14 +7207,21 @@ impl Parser {
         let mut fields = vec![Value::Int(open as i32)];
         self.lexer.token("{");
         while !self.lexer.peek_token("}") {
-            let Some(field) = self
-                .lexer
-                .has_identifier()
-                .or_else(|| self.lexer.has_cstring())
-            else {
+            let field_link = self.lexer.link();
+            let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
+                (id, true)
+            } else if let Some(s) = self.lexer.has_cstring() {
+                (s, false)
+            } else {
                 break;
             };
-            self.lexer.token(":");
+            if !self.lexer.has_token(":") {
+                if is_ident && (self.lexer.peek_token(",") || self.lexer.peek_token("}")) {
+                    self.lexer.revert(field_link);
+                } else {
+                    self.lexer.token(":");
+                }
+            }
             let nr = self.data.attr(open, &field);
             if nr == usize::MAX && !self.first_pass {
                 let shown = self.data.def(open).name().to_string();
@@ -7045,6 +7589,12 @@ impl Parser {
             }
             _ => None,
         };
+        // `@FR-B-Copy` — `E { ..base }` on a struct-enum is the whole-value copy, the update
+        // road with no named fields (loft#2728).
+        if self.data.def_type(td_nr) == DefType::Enum {
+            self.lexer.revert(link);
+            return self.parse_object_update(td_nr, code, update_dest, &literal_pos);
+        }
         // Pass 1 met this literal's `..base` after its fields; pass 2 takes the update road
         // here, before the roads below mint a work reference for a record the update never
         // builds.
@@ -7618,6 +8168,29 @@ impl Parser {
         }
     }
 
+    /// `E {` followed by `..` (or a `field:`): the whole-value copy of a struct-enum (`@FR-B-Copy`,
+    /// loft#2728).  Looked ahead so an `E {` that is not one — a block after a type name —
+    /// parses as it did.
+    fn is_whole_enum_copy(&mut self, d_nr: u32) -> bool {
+        if self.data.def_type(d_nr) != DefType::Enum
+            || !matches!(
+                self.data.def(d_nr).returned().base(),
+                Type::Enum(_, true, _)
+            )
+            || !self.lexer.peek_token("{")
+        {
+            return false;
+        }
+        // `E { ..base }`, or `E { f: …` — a field named where the copy names none, which the
+        // update refuses with its cure.
+        let link = self.lexer.link();
+        self.lexer.cont();
+        let copy = self.lexer.peek_token("..")
+            || (self.lexer.has_identifier().is_some() && self.lexer.peek_token(":"));
+        self.lexer.revert(link);
+        copy
+    }
+
     /// `@FR-B-Copy` — `S { f₁: e₁, …, ..base }`, the record UPDATE (loft-lang/plans#202 P2):
     /// the value is a COPY of `base` with the named fields written over it, and it lowers to
     /// the two statements it stands for — `dest = base;` then `dest.fᵢ = eᵢ;` for each named
@@ -7630,7 +8203,8 @@ impl Parser {
     /// A VARIANT literal updates the same way when the base's static type IS that variant
     /// (loft-lang/plans#202 P2b): the copy carries the tag, so no runtime check is made or
     /// wanted — a base typed as the ENUM is refused, naming the checked cast
-    /// (`..(n as V)` inside `if n is V`) that names the variant statically.
+    /// (`..(n as V)` inside `if n is V`) that names the variant statically.  A whole
+    /// struct-enum `E { ..base }` is this road with no named fields (loft#2728).
     #[expect(
         clippy::too_many_lines,
         reason = "one road: the destination, the named fields as assignments, the base and its four refusals, the bind"
@@ -7648,7 +8222,14 @@ impl Parser {
         self.lexer.token("{");
         let name = self.data.def(td_nr).name().to_string();
         let variant = self.data.def_type(td_nr) == DefType::EnumValue;
-        if !variant && self.data.def_type(td_nr) != DefType::Struct {
+        // `E { ..base }`: a copy of a whole struct-enum, which names no fields — which variant
+        // the base holds is a runtime fact, and the copy carries its tag (loft#2728).
+        let whole_enum = self.data.def_type(td_nr) == DefType::Enum
+            && matches!(
+                self.data.def(td_nr).returned().base(),
+                Type::Enum(_, true, _)
+            );
+        if !variant && !whole_enum && self.data.def_type(td_nr) != DefType::Struct {
             if !self.first_pass {
                 self.lexer.pos_diagnostic(
                     Level::Error,
@@ -7674,7 +8255,9 @@ impl Parser {
             Some(v) => (v, false),
             None => (self.vars.work_refs_p2(&ret, &mut self.lexer), true),
         };
-        if !self.first_pass && self.vars.tp(dest).is_unknown() {
+        // A whole-enum copy types its destination as the enum in both passes: a pass-1 bind
+        // from a variant base would type it as the variant.
+        if (!self.first_pass || whole_enum) && self.vars.tp(dest).is_unknown() {
             self.change_var_type(dest, &ret);
         }
         let parent_tp = Type::Reference(td_nr, crate::data::Deps::none()).depending(dest);
@@ -7685,11 +8268,26 @@ impl Parser {
             if self.lexer.peek_token("..") {
                 break;
             }
-            let Some(field) = self
-                .lexer
-                .has_identifier()
-                .or_else(|| self.lexer.has_cstring())
-            else {
+            if whole_enum {
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "`{name} {{ ..base }}` copies a whole `{name}` and names no fields — to \
+                         change a field, name the variant: `V {{ f: e, ..(base as V) }}` inside \
+                         `if base is V`"
+                    );
+                }
+                self.skip_object_body();
+                *code = Value::Null;
+                return Type::Never;
+            }
+            let field_link = self.lexer.link();
+            let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
+                (id, true)
+            } else if let Some(s) = self.lexer.has_cstring() {
+                (s, false)
+            } else {
                 if !self.first_pass {
                     diagnostic!(self.lexer, Level::Error, "Expect a field name or `..base`");
                 }
@@ -7697,7 +8295,14 @@ impl Parser {
                 *code = Value::Null;
                 return Type::Never;
             };
-            self.lexer.token(":");
+            let shorthand = if self.lexer.has_token(":") {
+                false
+            } else if is_ident && (self.lexer.peek_token(",") || self.lexer.peek_token("}")) {
+                true
+            } else {
+                self.lexer.token(":");
+                false
+            };
             let nr = self.data.attr(td_nr, &field);
             if nr == usize::MAX {
                 if !self.first_pass {
@@ -7711,9 +8316,14 @@ impl Parser {
                         diagnostic!(self.lexer, Level::Error, "Unknown field {name}.{field}");
                     }
                 }
-                let mut discard = Value::Null;
-                self.expression(&mut discard);
+                if !shorthand {
+                    let mut discard = Value::Null;
+                    self.expression(&mut discard);
+                }
             } else {
+                if shorthand {
+                    self.lexer.revert(field_link);
+                }
                 self.check_visibility("literal-field", td_nr, nr);
                 let f_type = self.data.attr_type(td_nr, nr);
                 let to = self.get_field(td_nr, nr, Value::Var(dest));
@@ -7776,7 +8386,19 @@ impl Parser {
         // Both passes judge the base; pass 2 says so.  A pass-1 bind of a base of another type
         // would type `dest` as that type, and pass 2 then reported the mismatch in the
         // assignment's words instead of these.
-        let is_same = matches!(base_tp.base(), Type::Reference(d, _) if *d == td_nr);
+        let is_same = if whole_enum {
+            // The enum, or one of its variants (`(C-Var)`): either is a whole `E` to copy.
+            match base_tp.base() {
+                Type::Enum(e, true, _) => *e == td_nr,
+                Type::Reference(v, _) => {
+                    self.data.def_type(*v) == DefType::EnumValue
+                        && self.data.def(*v).parent == td_nr
+                }
+                _ => false,
+            }
+        } else {
+            matches!(base_tp.base(), Type::Reference(d, _) if *d == td_nr)
+        };
         let absent = is_same && matches!(base_tp, Type::Optional(_));
         // A variant literal over a base typed as its ENUM: which variant the base holds is a
         // runtime fact, and the update makes no runtime check (loft-lang/plans#202 P2b) — the
@@ -7815,7 +8437,13 @@ impl Parser {
                     ),
                 );
             } else if !absent && !self.first_pass {
-                let kind = if variant { "variant" } else { "type" };
+                let kind = if variant {
+                    "variant"
+                } else if whole_enum {
+                    "enum or one of its variants"
+                } else {
+                    "type"
+                };
                 self.lexer.pos_diagnostic(
                     Level::Error,
                     &base_pos,
@@ -7954,17 +8582,21 @@ impl Parser {
             ops.push(bind);
         }
         ops.append(&mut writes);
+        // The literal's value is the record it names: a struct or a variant, or a whole enum.
+        let value_tp = |deps| {
+            if whole_enum {
+                Type::Enum(td_nr, true, deps)
+            } else {
+                Type::Reference(td_nr, deps)
+            }
+        };
         if fresh {
             ops.push(Value::Var(dest));
-            *code = v_block(
-                ops,
-                Type::Reference(td_nr, crate::data::Deps::frame1(dest)),
-                "Object",
-            );
-            Type::Reference(td_nr, crate::data::Deps::none())
+            *code = v_block(ops, value_tp(crate::data::Deps::frame1(dest)), "Object");
+            value_tp(crate::data::Deps::none())
         } else {
             *code = Value::Insert(ops);
-            Type::Rewritten(Box::new(Type::Reference(td_nr, crate::data::Deps::none())))
+            Type::Rewritten(Box::new(value_tp(crate::data::Deps::none())))
         }
     }
 

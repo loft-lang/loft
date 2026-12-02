@@ -1,0 +1,3 @@
+fn p<T: Printable>(x: T) -> text { "{x}" }
+struct S { a: integer }
+fn main() { println(p([S { a: 1 }])); }

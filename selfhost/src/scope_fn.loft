@@ -358,6 +358,13 @@ pub fn kind_name(t: ir::TypeT) -> text {
     TyIterator => "generator handle",
     TyRefVar => "`&` variable",
     TyKeys => "keys",
+    TyOptional => "nested `?`",
+    TyRewritten => "rewritten",
+    TyRoutine => "routine",
+    TyUnknown { n } => "unknown (type #{n})",
+    TyNull => "null",
+    TyVoid => "void",
+    TyNever => "never",
     _ => if is_plain(t) { "scalar" } else { "other" }
   }
 }

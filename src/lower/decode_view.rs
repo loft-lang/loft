@@ -39,9 +39,6 @@ use crate::data::{Data, DefType, Type, Value};
 use crate::database::{Parts, Stores};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
-/// The bit a `__dv` twin's request carries on its function number in the twin queues.
-pub const DV_BIT: u32 = 1 << 31;
-
 /// The span fields of one view type.
 #[derive(Clone, Debug, Default)]
 pub struct DvType {
@@ -915,20 +912,28 @@ fn region_of(
 }
 
 /// A root's frame: a byte-vector parameter that is not a `&` one, of a function whose other
-/// parameters cannot alias it (numbers and texts only).
-fn root_frame(t: &Types<'_>, d: u32) -> Option<u16> {
+/// parameters cannot alias it (numbers and texts only).  `Err(Some(why))` names the test that
+/// refused a function handing bytes to a decoder ([`hands_bytes_to_decoder`], the pattern);
+/// `Err(None)` is a function that does not, which is no refusal.
+fn root_frame(t: &Types<'_>, d: u32) -> Result<u16, Option<&'static str>> {
     let data = t.data;
     let def = data.def(d);
+    let refuse = |why: &'static str| Err(hands_bytes_to_decoder(t, d).then_some(why));
     let mut frame = None;
     for (i, a) in def.attributes().iter().enumerate() {
-        let pv = param_var(data, d, i)?;
+        let Some(pv) = param_var(data, d, i) else {
+            return Err(None);
+        };
         let tp = def.variables().tp(pv);
         // The shape question sees through `τ?` (`@FR-N-Shape`); whether a NULLABLE byte
         // string may be the frame is a nullability question, spelled here: it may not, a
         // view over an absent frame has nothing to point into.
         if byte_vector(tp) && !tp.peel_optional().1 {
-            if frame.is_some() || a.hidden {
-                return None;
+            if frame.is_some() {
+                return refuse("the function takes more than one byte string");
+            }
+            if a.hidden {
+                return refuse("the byte string is a buffer the call hands in");
             }
             frame = Some(pv);
         } else if a.hidden {
@@ -942,10 +947,12 @@ fn root_frame(t: &Types<'_>, d: u32) -> Option<u16> {
                 | Type::Character
                 | Type::Text(_)
         ) {
-            return None;
+            return refuse("another parameter may alias the frame");
         }
     }
-    let b = frame?;
+    let Some(b) = frame else {
+        return refuse("the decoded bytes are not a parameter");
+    };
     // It hands the frame to a call that answers a decoded value.
     let hands = def.code.any_node(&mut |n| {
         matches!(n, Value::Call(g, args) if loft_fn(data, *g)
@@ -959,7 +966,23 @@ fn root_frame(t: &Types<'_>, d: u32) -> Option<u16> {
             def.variables().name(b)
         )
     });
-    hands.then_some(b)
+    if hands {
+        Ok(b)
+    } else {
+        refuse("the decoded bytes are not a parameter")
+    }
+}
+
+/// `(R-DecodeView)`'s pattern: `d` hands a byte string — a parameter or a local — to a loft
+/// call that answers a decoded value.  A function that does not is no root and no refusal.
+fn hands_bytes_to_decoder(t: &Types<'_>, d: u32) -> bool {
+    let data = t.data;
+    let vars = data.def(d).variables();
+    data.def(d).code.any_node(&mut |n| {
+        matches!(n, Value::Call(g, args) if loft_fn(data, *g)
+            && t.holds_type(&data.def(*g).returned) == Holds::Yes
+            && args.iter().any(|a| matches!(a.unspan(), Value::Var(v) if byte_vector(vars.tp(*v)))))
+    })
 }
 
 /// The byte locals of `d` a span stands for: `bs` filled only by `if g { OpSliceVector(bs,
@@ -1251,8 +1274,14 @@ pub fn plan(data: &Data, stores: &Stores) -> DvPlan {
         if !loft_fn(data, d) {
             continue;
         }
-        let Some(b) = root_frame(&t, d) else {
-            continue;
+        let b = match root_frame(&t, d) {
+            Ok(b) => b,
+            Err(None) => continue,
+            Err(Some(why)) => {
+                crate::rewrite_census::declined("R-DecodeView", data.def(d).name(), why);
+                trace(|| format!("{}: declines: {why}", data.def(d).name()));
+                continue;
+            }
         };
         match region_of(&t, &types, &variant_of, d, b) {
             Ok(r) if r.sites > 0 => {

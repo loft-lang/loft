@@ -1,0 +1,6 @@
+fn main() {
+  v = [1, 2, 3, 4, 5];
+  r = ""; for x in v { r += " {x}"; for y in v { if y == x && x == 2 { y#remove; } } } println("p6 nested, inner removes outer's current:{r} {v}");
+  w = [1, 2, 3, 4, 5];
+  r = ""; for x in w { r += " {x}"; if x == 2 { w.remove(x#index); } } println("p7 vector, remove(x#index):{r} {w}");
+}

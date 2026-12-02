@@ -811,7 +811,9 @@ def main():
         sys.exit("--cached cannot be combined with --check, --write-baseline, --pass1, or --diff")
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     loft = o.loft if os.path.isabs(o.loft) else os.path.join(root, o.loft)
-    suite = os.path.realpath(os.environ.get("LOFT_SUITE_DIR", os.path.join(os.path.dirname(root), "loft-suite-91")))
+    sys.path.insert(0, os.path.join(root, "scripts"))
+    import suite_pin  # noqa: E402
+    suite = os.path.realpath(suite_pin.ensure(quiet=True))
     pin = baseline.require_pin(root, suite, o.check) if (o.check or o.write_baseline) else None
     env = dict(os.environ, LOFT_NO_CACHE="1", LOFT_TIMEOUT="300")
     if o.files:

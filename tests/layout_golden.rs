@@ -704,6 +704,7 @@ fn every_heap_value_is_carried_as_a_dbref() {
             Type::Iterator(
                 Box::new(Type::Integer(loft::data::IntegerSpec::wide())),
                 Box::new(Type::Null),
+                loft::data::CursorKeeps::NONE,
             ),
         ),
     ];

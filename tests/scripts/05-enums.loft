@@ -53,7 +53,8 @@ fn blob_val(self: Full) -> float {
   self.v
 }
 
-fn blob_val(self: Hollow) -> float {} // explicit stub: no warning, returns null at runtime
+// @EXPECT_WARNING: empty body on `blob_val` implicitly returns the default `float`
+fn blob_val(self: Hollow) -> float {} // empty-body stub: answers 0.0 and warns [empty-body-return]
 // --- Common base field: both variants share the field name "name" ---
 
 enum Tagged {

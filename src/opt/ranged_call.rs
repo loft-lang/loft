@@ -5,7 +5,8 @@
 //! `@FR-R-RangedCall`'s facts, which every writer reads: whether a call of a function repays a
 //! ranged variant (the gain test), whether a call's integer arguments are proven within
 //! `[-L, L]`, and the facts a ranged variant's body runs under (its integer parameters seeded
-//! to `[-L, L]`).  The C writer keeps only its spelling, the `__rg` twin (`c::RG_BIT`).
+//! to `[-L, L]`).  The C writer keeps only its spelling, the `__rg` twin
+//! (`crate::twins::Assumption::Interval`).
 //! `LOFT_NO_RANGED_CALLS=1` keeps every template (`range::ranged_calls_enabled`).
 
 use crate::data::{Block, Data, Type, Value};
@@ -36,7 +37,7 @@ fn checked_ops(data: &Data, d: u32, depth: u8) -> usize {
         return 0;
     }
     let def = data.def(d);
-    if !def.is_loft_defined() || matches!(def.returned().base(), Type::Iterator(_, _)) {
+    if !def.is_loft_defined() || matches!(def.returned().base(), Type::Iterator(..)) {
         return 0;
     }
     let mut n = 0;

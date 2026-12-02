@@ -1,0 +1,6 @@
+// EXPECT: a b!
+fn gen() -> iterator<integer> { for i in 1..4 { yield i; } }
+struct P { n: text }
+fn recs() -> iterator<P> { for s in ["p", "q"] { yield P { n: s }; } }
+fn skip(it: iterator<text[#last]>) { x = next(it); }
+fn main() { it = ["a", "skip", "x", "b"] as iterator<text[#last]>; s = ""; for w in it { if w == "skip" { skip(it); continue; } s += w; if w#last { s += "!"; } else { s += " "; } } println(s); }

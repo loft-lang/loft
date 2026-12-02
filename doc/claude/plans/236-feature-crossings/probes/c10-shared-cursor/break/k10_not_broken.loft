@@ -1,0 +1,5 @@
+// EXPECT: 3 2 1 | c.n 0
+struct Cd { n: integer }
+operator next(self: Cd) -> integer? { if self.n <= 0 { return null; } v = self.n; self.n = v - 1; v }
+fn maybe(c: Cd, x: integer) { if x == 9 { c#break; } }
+fn main() { c = Cd { n: 3 }; s = ""; for x in c { s += " {x}"; maybe(c, x); } println("{s.trim()} | c.n {c.n}"); }

@@ -8,10 +8,32 @@
 //! pass 2 can finish, and the H5 name-stability contract that checks pass 2 reproduced pass 1.
 
 use super::{
-    BTreeSet, Data, DefType, DiagEntry, Function, ImportSpec, Level, Lexer, ParseResult, Parser,
-    Type, Value, diagnostic_format, other_sep, registry_type_hint, scopes, sep, sep_str,
+    BTreeSet, BodyStart, Data, DefType, DiagEntry, Function, ImportSpec, Level, Lexer, ParseResult,
+    Parser, Type, Value, diagnostic_format, other_sep, registry_type_hint, scopes, sep, sep_str,
 };
 use std::io::Write;
+
+/// `@FR-O-Borrow-Final` — pass 2 runs at most once more (pass 3).  Pass 2 has all the information
+/// a program needs, so anything pass 3 changes is a defect in pass 2: a caller lowered above its
+/// callee read a return protocol pass 2 then changed.  Pass 3 is allowed while those defects are
+/// fixed, and the census (`scripts/return_drift.py`) counts each program it changes as a
+/// ratchet; it is not a cure to extend (plans/233 § Pass 3).
+const PASS2_REPEAT_BOUND: usize = 1;
+
+/// `@FR-O-Borrow-Final` — pass 3 is a debugging aid, off by default: `LOFT_PASS2_REPEAT=1` turns
+/// it on.  A program whose behaviour changes with it shows a pass-2 defect (DEBUG_STORES.md § the
+/// switch table).
+fn pass2_may_repeat() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_PASS2_REPEAT").is_some())
+}
+
+/// `LOFT_PASS2_REPEAT=always` — pass 3 runs on every program, not only after a stale read, so
+/// pass 2 can be validated everywhere: with `LOFT_STATE_TRACE=1` the trace after
+/// `state pass3-begin` is pass 3's, and with `LOFT_RETURN_DRIFT=1` each diagnostic pass 3 adds
+/// or drops is a `return-drift\tdiag` line.  Anything that differs is a pass-2 defect.
+fn pass3_always() -> bool {
+    crate::env_once!(std::env::var("LOFT_PASS2_REPEAT").is_ok_and(|v| v == "always"))
+}
 
 impl Parser {
     /// # Panics
@@ -214,25 +236,25 @@ impl Parser {
             crate::diagnostics::set_first_pass(false);
             self.reverse_iterator = false;
             self.iterable_context = false;
+            let diagnostics_at_pass2 = self.lexer.diagnostics().mark();
+            // Read only by pass 3 and by the drift report: one list per definition, the
+            // stdlib's included, so an ordinary compile does not build it.
+            let returns_read = if pass2_may_repeat() || crate::keys::return_drift_enabled() {
+                self.return_protocols()
+            } else {
+                Vec::new()
+            };
             self.reparse_main(filename, content, default);
-            // @PLN35 PC3 — reject a left-recursive sub-rule grammar (a cycle in the invocation
-            // graph) at compile time, before it can hang at runtime.  Post-parse over pass-2 edges.
-            self.check_subrule_wellformedness();
-            self.assert_pass2_def_attr_stable(&pass1_attr_counts);
-            self.after_pass2();
-            // `LOFT_PASS2_REPEAT=1` (a measurement for @PLN233): pass 2 once more, so every
-            // caller reads the returns pass 2 settled; reports whether they are then stable.
-            if std::env::var_os("LOFT_PASS2_REPEAT").is_some() {
-                let before: Vec<Vec<u16>> = (0..self.data.definitions())
-                    .map(|d| self.data.def(d).returned().depend())
-                    .collect();
-                self.reparse_main(filename, content, default);
-                self.after_pass2();
-                let changed = (0..before.len().min(self.data.definitions() as usize))
-                    .filter(|&d| self.data.def(d as u32).returned().depend() != before[d])
-                    .count();
-                eprintln!("pass2-repeat: {changed} return(s) changed on the repeat");
-            }
+            // `@FR-O-Borrow-Final`: a caller typed against a return pass 2 then changed.  The
+            // repeats are parses alone; `after_pass2`'s promotions run once, over the final one.
+            self.settle_returns(
+                filename,
+                content,
+                default,
+                diagnostics_at_pass2,
+                returns_read,
+            );
+            self.close_pass2(&pass1_attr_counts);
         }
         self.backfill_native_symbol_crates();
         // Plan-07 phase 4h — emit `not null` field-reminder hints
@@ -253,10 +275,330 @@ impl Parser {
         self.diagnostics.is_empty()
     }
 
+    /// Close pass 2, after its final parse: the sub-rule grammar check (@PLN35 PC3 — a
+    /// left-recursive sub-rule grammar is refused at compile time, before it can hang at
+    /// runtime), the H5 attribute stability assert, and `after_pass2`'s promotions.  Those
+    /// change signatures in place (a text return gains its hidden `&text` buffer) and patch
+    /// their own callers, so they run once: a parse after them would read a signature already
+    /// promoted, and promote it again.
+    fn close_pass2(&mut self, pass1_attr_counts: &[usize]) {
+        self.check_subrule_wellformedness();
+        self.assert_pass2_def_attr_stable(pass1_attr_counts);
+        self.after_pass2();
+    }
+
+    /// `@FR-O-Borrow-Final` — a caller parsed before its callee read the
+    /// callee's return as the pass before left it; where pass 2 changed that return, the
+    /// caller's typing is stale (a borrow of a store it owns, a store it does not own read as
+    /// its own).  That is a defect in pass 2, which has the information to get it right; until
+    /// it is fixed, pass 2 runs once more (pass 3, `PASS2_REPEAT_BOUND`), reading the returns
+    /// it settled and reporting only its own diagnostics.  Pass 3 starts every body as pass 2
+    /// began it (`pass2_start`), so a body lowers as it did on pass 2 and only a caller reached
+    /// before its callee reads something new — the change the census counts as a defect.
+    fn settle_returns(
+        &mut self,
+        filename: &str,
+        content: Option<&str>,
+        default: bool,
+        diagnostics_at_pass2: (usize, Level),
+        mut returns_read: Vec<Vec<u16>>,
+    ) {
+        if !pass2_may_repeat() {
+            // Pass 3 is off: report a caller that read a return pass 2 then changed, which is
+            // the defect pass 3 would have hidden.  The census counts these programs.
+            if crate::keys::return_drift_enabled() && self.stale_return_read(&returns_read) {
+                for (caller, callee) in self.stale_reads(&returns_read) {
+                    eprintln!(
+                        "return-drift\tstale\t{}\t{}\t{:?} -> {:?}",
+                        self.data.def(caller).name(),
+                        self.data.def(callee).name(),
+                        returns_read[callee as usize],
+                        self.data.def(callee).returned().depend()
+                    );
+                }
+                eprintln!("return-drift\tunsettled after 0 repeat(s)");
+            }
+            return;
+        }
+        self.pass2_repeating = true;
+        let mut repeats = 0;
+        let mut settled = true;
+        // Pass 2's own diagnostics, to compare with pass 3's (`pass3_always`).
+        let pass2_diags: Vec<String> = if crate::keys::return_drift_enabled() {
+            self.lexer.diagnostics().lines()[diagnostics_at_pass2.0..].to_vec()
+        } else {
+            Vec::new()
+        };
+        while self.stale_return_read(&returns_read) || (repeats == 0 && pass3_always()) {
+            if repeats == PASS2_REPEAT_BOUND {
+                settled = false;
+                // Not settled: a caller still reads a return the final parse changed.  The census
+                // (`scripts/return_drift.py`) counts these rows; the ratchet holds them at 0.
+                if crate::keys::return_drift_enabled() {
+                    eprintln!("return-drift\tunsettled after {repeats} repeat(s)");
+                }
+                break;
+            }
+            repeats += 1;
+            let repeat = repeats;
+            if crate::keys::return_drift_enabled() {
+                for d in 0..self.data.definitions() {
+                    let now = self.data.def(d).returned().depend();
+                    if (d as usize) < returns_read.len()
+                        && matches!(self.data.def_type(d), DefType::Function)
+                        && now != returns_read[d as usize]
+                    {
+                        eprintln!(
+                            "return-drift\trepeat {repeat}\t{}\t{:?} -> {now:?}",
+                            self.data.def(d).original_name(),
+                            returns_read[d as usize]
+                        );
+                    }
+                }
+            }
+            returns_read = self.return_protocols();
+            self.lexer.rewind_diagnostics(diagnostics_at_pass2);
+            if self.state_trace_on() {
+                eprintln!("state pass3-begin");
+                // The `var` point prints what changed since this pass last printed a function;
+                // pass 3 is a reading of its own, as pass 2 was.
+                self.trace_vars.clear();
+            }
+            self.reparse_main(filename, content, default);
+        }
+        if repeats > 0 && crate::keys::return_drift_enabled() {
+            // The diagnostics pass 3 raised that pass 2 did not (`+`) and the reverse (`-`).
+            let mut after: Vec<String> =
+                self.lexer.diagnostics().lines()[diagnostics_at_pass2.0..].to_vec();
+            for d in &pass2_diags {
+                if let Some(i) = after.iter().position(|a| a == d) {
+                    after.remove(i);
+                } else {
+                    eprintln!("return-drift\tdiag\t-\t{d}");
+                }
+            }
+            for d in after {
+                eprintln!("return-drift\tdiag\t+\t{d}");
+            }
+            // What pass 3 changed of pass 2's protocols: each is a pass-2 defect's footprint.
+            for d in 0..self.data.definitions().min(returns_read.len() as u32) {
+                let now = self.data.def(d).returned().depend();
+                if matches!(self.data.def_type(d), DefType::Function)
+                    && now != returns_read[d as usize]
+                {
+                    eprintln!(
+                        "return-drift\tpass3\t{}\t{:?} -> {now:?}",
+                        self.data.def(d).name(),
+                        returns_read[d as usize]
+                    );
+                }
+            }
+        }
+        if settled && repeats > 0 && crate::keys::return_drift_enabled() {
+            eprintln!("return-drift\tsettled after {repeats} repeat(s)");
+        }
+        self.pass2_repeating = false;
+        self.pass2_start.clear();
+    }
+
+    /// A pass-2 body begins (a function's or a lambda's): record the order the parse reached it
+    /// in, and on a repeat start it as pass 2 began it (`BodyStart`).
+    ///
+    /// `@FR-O-Borrow-Final`: a repeat is pass 2 again with only the callees'
+    /// returns settled, so everything else a body reads must be what pass 2 read — and each
+    /// run leaves behind what its bodies rewrote.  The return: loft#2660's `f`, declared below
+    /// its caller, read its own at its recursive call and flipped `[1]` → `[1, 0]` → `[1]` from
+    /// run to run.  The variable table: `strip_carried_deps` keeps the carried lists as pass 1's
+    /// lookahead (`viewed_in_pass_one`), and a repeat carried pass 2's, so a record literal
+    /// bound to a local a closure captures was built in a temp the closure record then freed a
+    /// second time.  The attributes: `ref_return` renames the hidden buffer onto the local it
+    /// promotes, and a repeat found it renamed and bound a fresh local of that name instead.
+    pub(super) fn begin_final_body(&mut self, d_nr: u32) {
+        // The order is read only by pass 3 and by the drift report (`stale_reads`).
+        if pass2_may_repeat() || crate::keys::return_drift_enabled() {
+            self.body_order.push(d_nr);
+        }
+        let def = &mut self.data.definitions[d_nr as usize];
+        if self.pass2_repeating {
+            if let Some(start) = self.pass2_start.get(&d_nr) {
+                def.returned.clone_from(&start.returned);
+                def.attributes.clone_from(&start.attributes);
+                def.attr_names.clone_from(&start.attr_names);
+                def.variables.clone_from(&start.variables);
+                def.code.clone_from(&start.code);
+            }
+            // `@FR-B-Scope`: the blocks the last run bound this body's locals in have ended, and
+            // pass 2 began the body knowing none of them.  A read before its binding is recorded
+            // — a comprehension's filter, `[for b in v if b.x != 0 { … }]` — found the last
+            // run's ended block and was refused as `local-out-of-scope`.
+            self.bound_in_block
+                .retain(|&(first, ctx, _), _| first || ctx != d_nr);
+        } else if pass2_may_repeat() {
+            self.pass2_start.entry(d_nr).or_insert_with(|| BodyStart {
+                returned: def.returned.clone(),
+                attributes: def.attributes.clone(),
+                attr_names: def.attr_names.clone(),
+                variables: def.variables.clone(),
+                code: def.code.clone(),
+            });
+        }
+    }
+
+    /// A body ends (a function's or a lambda's): on pass 1, a call to it reads a settled return
+    /// from here on.
+    pub(super) fn body_end(&mut self, d: u32) {
+        if self.first_pass && d != u32::MAX {
+            // Sized once for every definition so far: grown insert by insert, the set cost a
+            // reallocation per doubling over the stdlib's bodies (the front-end allocation pins).
+            if self.pass1_ended.capacity() == 0 {
+                self.pass1_ended.reserve(self.data.definitions() as usize);
+            }
+            self.pass1_ended.insert(d);
+        }
+        self.state_trace_fn_end(d);
+    }
+
+    /// Pass 1 read a call to definition `c` (`u32::MAX`: a name no definition held yet) with
+    /// `args` of `types`, which answered `ret`.  Its return is
+    /// one nobody settled yet when it is the function being lowered or one not declared yet
+    /// (declared below; pass 1 drops that call from the body it builds).  Pass 2 may then
+    /// answer otherwise, but only for an argument that is not a parameter: a borrow of a
+    /// parameter is the same borrow on both passes, while a borrow of a local view is copied
+    /// on pass 2.  Such a call is counted (`unsettled_calls`).
+    pub(super) fn note_unsettled_call(
+        &mut self,
+        c: u32,
+        args: &[Value],
+        types: &[Type],
+        ret: &Type,
+    ) {
+        if !self.first_pass
+            || self.context == u32::MAX
+            || crate::env_once!(std::env::var_os("LOFT_NO_UNSETTLED_COPY").is_some())
+        {
+            return;
+        }
+        // A name no definition held before the call is a function declared below only when the
+        // call answered nothing pass 1 could type: `len(b.schemas)` names no `n_len` (it is a
+        // method) and answers `integer`.
+        let unsettled = (c == u32::MAX && ret.is_unknown())
+            || c == self.context
+            || (c != u32::MAX
+                && !self.pass1_ended.contains(&c)
+                && matches!(self.data.def_type(c), DefType::Function | DefType::Unknown)
+                && self.data.def(c).native.is_empty()
+                && self.data.def(c).rust.is_empty()
+                && self.data.def(c).source == self.data.def(self.context).source);
+        // A parameter is borrowed the same on both passes.  One passed in another position
+        // (`twin(n, b, a)`) can change WHICH parameter the answer borrows, but copying there
+        // turns a borrow the caller relies on into a copy (`pick(b, a, n - 1)`, frame_vars),
+        // and no code differs between the passes for it — so it is not counted.
+        let attrs = &self.data.def(self.context).attr_names;
+        let local_ref = args.iter().zip(types).any(|(a, t)| {
+            matches!(
+                t.base(),
+                Type::Reference(..) | Type::Enum(_, true, _) | Type::Vector(..)
+            ) && !matches!(a.unspan(), Value::Var(v)
+                    if *v < self.vars.count() && attrs.contains_key(self.vars.name(*v)))
+        });
+        if unsettled && local_ref {
+            self.unsettled_calls += 1;
+        }
+    }
+
+    /// `@FR-O-Borrow-Final` — the return site at `at` is about to be delivered; `mark` is
+    /// `unsettled_calls` before its value was read.  On pass 1 the site reads through an
+    /// unsettled call when the count moved, and is recorded; pass 2 reads the record, so both
+    /// passes deliver the site alike.
+    pub(super) fn ret_site_reads(&mut self, at: crate::lexer::Position, mark: u32) {
+        let key = (self.context, at.line, at.pos);
+        self.ret_site_unsettled = if self.first_pass {
+            let moved = self.unsettled_calls > mark;
+            if moved {
+                self.unsettled_sites.insert(key);
+            }
+            moved
+        } else {
+            self.unsettled_sites.contains(&key)
+        };
+    }
+
+    /// Each definition's return protocol — the dependency list of what it returns — as the
+    /// next parse's callers will read it.
+    fn return_protocols(&self) -> Vec<Vec<u16>> {
+        (0..self.data.definitions())
+            .map(|d| self.data.def(d).returned().depend())
+            .collect()
+    }
+
+    /// Did a caller read a return the parse then changed?  A function whose protocol differs
+    /// from `read` (what the parse began with), called from a function whose body the parse
+    /// reached BEFORE it (`body_order`): that caller typed the call against the old protocol.
+    /// A caller reached after it read the new one.  A recursive call reads its own function's
+    /// old protocol, which the clean lists already keep from leaking (loft#2660's own
+    /// program).  Definition numbers are no order here: a call to a function declared below
+    /// mints its definition at the call, numbered before its caller's.
+    fn stale_return_read(&self, read: &[Vec<u16>]) -> bool {
+        !self.stale_reads(read).is_empty()
+    }
+
+    /// Each `(caller, callee)` behind [`Self::stale_return_read`]: the caller's body, reached
+    /// before the callee's, calls a callee whose protocol differs from `read`.
+    fn stale_reads(&self, read: &[Vec<u16>]) -> Vec<(u32, u32)> {
+        let changed: Vec<u32> = (0..read.len().min(self.data.definitions() as usize))
+            .filter(|&d| {
+                matches!(self.data.def_type(d as u32), DefType::Function)
+                    && self.data.def(d as u32).returned().depend() != read[d]
+            })
+            .map(|d| d as u32)
+            .collect();
+        let mut out = Vec::new();
+        if changed.is_empty() {
+            return out;
+        }
+        let rank = |d: u32| self.body_order.iter().position(|&b| b == d);
+        for (at, &c) in self.body_order.iter().enumerate() {
+            self.data.def(c).code.any_node(&mut |n| {
+                if let Value::Call(d, _) = n
+                    && *d != c
+                    && changed.contains(d)
+                    && rank(*d).is_some_and(|r| r > at)
+                    && !out.contains(&(c, *d))
+                {
+                    out.push((c, *d));
+                }
+                false
+            });
+        }
+        out
+    }
+
     /// Parse the main file once more over the definitions the pass before left (`data.reset()`
     /// keeps them, so def numbers hold): pass 2, and the @PLN233 phase-2a repeat of it.  The
     /// per-parse tables are cleared here and nowhere else, so the two cannot drift apart.
     fn reparse_main(&mut self, filename: &str, content: Option<&str>, default: bool) {
+        self.body_order.clear();
+        // A link's text kind is recorded as each parse binds it (`bind_text_link_kind`); left
+        // from the parse before, every first bind read as a second one of the other kind.
+        self.text_link_kinds.clear();
+        // Filled on pass 2 only, as the parse goes, so a parse after it starts them empty too:
+        // the `&` links registered so far (a whole-value write to one refills the shared
+        // store), and the complexity charged so far (one charge per construct and parse).
+        self.amp_vector_locals.clear();
+        self.amp_vector_link_partners.clear();
+        self.complexity.clear();
+        self.cc_deepest.clear();
+        // Pass 2's progress, which a parse after it repeats from the start: the referenced
+        // locals assigned so far (the next `=` is a reassignment), the literals found reading
+        // their destination (`@FR-R-Demote`), the loops walked without positions, and the
+        // field reads counted for the `not null` hint.
+        self.referenced_assigned.clear();
+        // `@FR-B-Scope` — the blocks a parse bound its locals in end with that parse; pass 1's
+        // entries are the lookahead a later parse reads, and stay.
+        self.bound_in_block.retain(|&(first, _, _), _| first);
+        self.demote_declined.clear();
+        self.positionless_loops.clear();
+        self.field_read_counts.clear();
         self.applied_imports.clear();
         self.deferred_unknown.clear();
         self.deferred_import_misses.clear();
@@ -339,26 +681,6 @@ impl Parser {
     /// same promoted type and the two passes agree. Idempotent — a worker declared
     /// BELOW its par site was already promoted in pass 1 and is skipped by the
     /// `Type::Tuple` guard.
-    /// loft#944 — refuse a tuple RETURN whose member is declared lower in the file.
-    ///
-    /// Everything else about a forward reference inside a tuple works: locals, vector
-    /// elements (declared and inferred), struct-literal members, parameters, nesting. A
-    /// RETURN does not, and the reason is structural rather than a missing branch.
-    ///
-    /// A heap-carrying tuple return is BOXED into the synthetic `Reference(__tuple<...>)`
-    /// and given a hidden `__retbuf`. `parse_function` decides that by asking whether an
-    /// element "carries a lifetime concern", and an unresolved member carries none — so
-    /// pass 1 says no, and the return type is stored on pass 1 ONLY. Promoting it between
-    /// the passes gets the signature right and still miscompiles: the synthetic struct is
-    /// minted after pass 1's `fill_all`, so it has no LAYOUT while pass 2 parses the bodies
-    /// that read it, and every offset lands as `u16::MAX` — the emitted body reads
-    /// `OpDatabase(__ref_2, 65535)` where the working spelling reads `79`. Making it work
-    /// means minting and laying out that struct during pass 1, from members that do not
-    /// resolve until the end of it.
-    ///
-    /// So this says so, at the declaration, with the one-line cure. It replaces an internal
-    /// compiler error — and, once the rest of loft#944 was fixed, something worse: a body
-    /// that ran on the interpreter and read its first member back as `0` on `--native`.
     /// Wrap `tp` as the reference type a user-written `&` denotes, refusing an element
     /// type a reference tuple cannot address.
     ///
@@ -464,48 +786,76 @@ impl Parser {
         }
     }
 
-    pub(super) fn refuse_forward_tuple_returns(&mut self, adopted: &[(u32, Type)]) {
+    /// `@FR-F-Order` (@C168) — a tuple RETURN naming a type declared below its function gets
+    /// the signature it gets with the type declared above.
+    ///
+    /// A heap-carrying tuple return is BOXED into `Reference(__tuple<…>)` and given a hidden
+    /// `__retbuf`; `parse_function` decides that with [`Parser::boxed_tuple_return`], by asking
+    /// whether a member carries a lifetime concern, and stores the return on pass 1 ONLY.  A
+    /// member declared below is still `Unknown(stub)` there, carries no concern, and the
+    /// return stays a bare tuple.  Every declaration is seen here, so the members are
+    /// resolved and the same question is asked again.  The record it mints is laid out at
+    /// once ([`crate::typedef::lay_out_late`]): pass 2 reads its store type while parsing
+    /// the bodies, and a record minted after pass 1's `fill_all` has none (the `OpDatabase(…,
+    /// 65535)` loft#944 measured when only the signature was promoted).  Runs before
+    /// `reserve_late_return_buffers`, which gives the boxed return its `__retbuf` — the order
+    /// `resolve_forward_generic_returns` keeps for a forward generic return, the same problem.
+    /// A return with no adopted member is untouched, so a program without forward references
+    /// compiles exactly as before.
+    pub(super) fn promote_forward_tuple_returns(&mut self, adopted: &[(u32, Type)]) {
         if adopted.is_empty() {
             return;
         }
         for d in 0..self.data.definitions.len() as u32 {
-            if !matches!(self.data.def_type(d), crate::data::DefType::Function) {
+            let generic = match self.data.def_type(d) {
+                DefType::Function => false,
+                DefType::Generic => true,
+                _ => continue,
+            };
+            let ret = self.data.def(d).returned().clone();
+            // A nullable tuple return stays as declared: `boxed_tuple_return` boxes the plain
+            // tuple only, so `(…)?` is not promoted here either (a nullability question,
+            // spelled — @FR-N-Shape).
+            if ret.peel_optional().1 || !matches!(ret.base(), Type::Tuple(_)) {
                 continue;
             }
-            let Type::Tuple(elems) = self.data.def(d).returned().clone() else {
+            let mut resolved = ret;
+            let mut named_late = false;
+            for (stub, target) in adopted {
+                if let Some(t) = Data::rewrite_type_opt(&resolved, *stub, target) {
+                    resolved = t;
+                    named_late = true;
+                }
+            }
+            if !named_late || Data::type_has_unresolved(&resolved) {
                 continue;
+            }
+            // A generic template whose return SHAPE depends on its type variable keeps the
+            // bare tuple and each instance is boxed on its own (`tuple_return_rewrite`), the
+            // decision `parse_function` makes; it still needs its members resolved, or every
+            // instance would ask `tuple_def` about a stub.
+            let promoted = if generic && self.return_shape_depends_on_type_var_of(d, &resolved) {
+                resolved
+            } else {
+                self.boxed_tuple_return(resolved)
             };
-            let Some(late) = elems.iter().find_map(|e| match e {
-                Type::Unknown(n) => adopted
-                    .iter()
-                    .find(|(stub, _)| stub == n)
-                    .map(|(stub, _)| self.data.def(*stub).name().to_string()),
-                _ => None,
-            }) else {
-                continue;
-            };
-            let fname = self.data.def(d).name().trim_start_matches("n_").to_string();
-            let pos = self.data.def(d).position;
-            self.lexer.pos_diagnostic(
-                Level::Error,
-                &pos,
-                &format!(
-                    "`{fname}` returns a tuple containing `{late}`, which is declared later \
-                     in the file — move the declaration of `{late}` above `{fname}`. A tuple \
-                     RETURN has to know at its declaration whether it carries heap storage, \
-                     and it cannot ask a type that does not exist yet; every other use of a \
-                     forward-declared type in a tuple (a local, a vector element, a struct \
-                     field, a parameter) works"
-                ),
-            );
+            if let Type::Reference(t, _) = promoted.base() {
+                crate::typedef::lay_out_late(&mut self.data, &mut self.database, *t);
+            }
+            self.data.definitions[d as usize].returned = promoted;
         }
     }
 
-    /// tuples.md T-Ref — a `&(…)` PARAMETER with a heap element is backed by the synthesized
-    /// `__tuple<…>` record, whose shape the signature must know; an element declared later in
-    /// the file is a stub on pass 1, so the two passes would type the parameter two ways.  The
-    /// same refusal a tuple RETURN gets (`refuse_forward_tuple_returns`), for the same reason.
-    pub(super) fn refuse_forward_ref_tuple_params(&mut self, adopted: &[(u32, Type)]) {
+    /// `@FR-F-Order`, `@FR-T-Ref-Rep` — a `&(…)` PARAMETER naming a type declared below its
+    /// function gets the record form it gets with the type declared above.
+    ///
+    /// [`Parser::ref_var_type`] links a `&(…)` with a heap member to the `__tuple<…>` RECORD,
+    /// but cannot mint that record while a member is a stub, so on pass 1 the parameter kept
+    /// the bare `RefVar(Tuple(…))`.  `resolve_adopted_stubs` has resolved the members by now;
+    /// asking `ref_var_type` again gives the record form, and the parameter's attribute and
+    /// its variable — the frame its callers push, and the slot its body reads — take it before
+    /// pass 2 parses either.  The record is laid out at once, as for a return.
+    pub(super) fn promote_forward_ref_tuple_params(&mut self, adopted: &[(u32, Type)]) {
         if adopted.is_empty() {
             return;
         }
@@ -513,42 +863,35 @@ impl Parser {
             if !matches!(self.data.def_type(d), crate::data::DefType::Function) {
                 continue;
             }
-            let late = self.data.def(d).attributes().iter().find_map(|a| {
-                let Type::RefVar(inner) = &a.typedef else {
-                    return None;
+            for a in 0..self.data.def(d).attributes().len() {
+                let attr = &self.data.def(d).attributes()[a];
+                let Type::RefVar(inner) = &attr.typedef else {
+                    continue;
                 };
                 let Type::Tuple(elems) = &**inner else {
-                    return None;
+                    continue;
                 };
-                if !crate::data::ref_tuple_is_record(elems) {
-                    return None;
+                if !crate::data::ref_tuple_is_record(elems)
+                    || elems.iter().any(Data::type_has_unresolved)
+                {
+                    continue;
                 }
-                // `resolve_adopted_stubs` has already pointed the stub at the real type, so a
-                // forward-declared element is recognised by BEING one of the adopted types.
-                elems.iter().find_map(|e| {
-                    adopted
-                        .iter()
-                        .find(|(stub, real)| {
-                            e == real || matches!(e, Type::Unknown(n) if n == stub)
-                        })
-                        .map(|(stub, _)| (a.name.clone(), self.data.def(*stub).name().to_string()))
-                })
-            });
-            let Some((pname, late)) = late else {
-                continue;
-            };
-            let fname = self.data.def(d).name().trim_start_matches("n_").to_string();
-            let pos = self.data.def(d).position;
-            self.lexer.pos_diagnostic(
-                Level::Error,
-                &pos,
-                &format!(
-                    "`{fname}` takes `{pname}: &(…)` containing `{late}`, which is declared later \
-                     in the file — move the declaration of `{late}` above `{fname}`. A `&(…)` \
-                     with a heap element is backed by a record whose shape the signature has \
-                     to know, and it cannot ask a type that does not exist yet"
-                ),
-            );
+                let (name, elems) = (attr.name.clone(), elems.clone());
+                let linked = self.ref_var_type(Type::Tuple(elems));
+                let Type::RefVar(target) = &linked else {
+                    continue;
+                };
+                let Type::Reference(t, _) = &**target else {
+                    continue;
+                };
+                crate::typedef::lay_out_late(&mut self.data, &mut self.database, *t);
+                self.data.definitions[d as usize].attributes[a].typedef = linked.clone();
+                let vars = &mut self.data.definitions[d as usize].variables;
+                let v = vars.var(&name);
+                if v != u16::MAX {
+                    vars.set_type(v, linked);
+                }
+            }
         }
     }
 
@@ -587,6 +930,13 @@ impl Parser {
         // After the promotion: a store instance clones its function's FINAL signature, and a
         // call it retargets already carries any buffer the promotion added.
         self.mint_store_text_instances();
+        // `@FR-I-Replace` — isolate walk and cursor sources replaced by `=` (inline, via `&` or
+        // holder callees declared above or below, or via `CallRef`).
+        self.isolate_replaced_walk_sources();
+        // `@FR-I-Position`, `@FR-R-WalkPlain` — refuse visible vector reorders under an active
+        // walk and register only vector/slice walks that an element move, `CallRef`, or `yield`
+        // can reach.
+        self.register_moved_vector_walks();
         self.report_return_drift();
     }
 
@@ -645,6 +995,7 @@ impl Parser {
     /// and called from the running program's sites read its return buffer off the wrong slot
     /// and faulted at the first `OpAppendText`.
     pub(super) fn between_passes(&mut self) {
+        self.close_cursor_breaks();
         self.promote_par_worker_tuple_returns();
         // loft#944 — every declaration has now been seen, so a forward reference the parser
         // left as a stub has been adopted.  Point the stored `Type::Unknown(stub)` values at
@@ -671,8 +1022,8 @@ impl Parser {
                 self.data.definitions[d].returned = updated;
             }
         }
-        self.refuse_forward_tuple_returns(&adopted);
-        self.refuse_forward_ref_tuple_params(&adopted);
+        self.promote_forward_tuple_returns(&adopted);
+        self.promote_forward_ref_tuple_params(&adopted);
         self.record_forward_ref_tuple_links();
         // @PLN125 — the same class, one step earlier in the chain: a bound-method stub's
         // hidden parameters are decided from the INTERFACE method's return type, which on
@@ -809,6 +1160,56 @@ impl Parser {
     /// two-pass contract. Idempotent wherever the two passes already agreed, which is what
     /// keeps `bytecode-comparisons/bound-stubs-corpus.loft` byte-identical.
     pub(super) fn refresh_bound_method_stubs(&mut self) {
+        // `@FR-G-Iface` — wire forward-declared superinterfaces recorded on pass 1 before
+        // refreshing and minting any inherited bound-method stubs for type-variable holders.
+        let iface_supers: Vec<(u32, Vec<String>)> = self
+            .iface_super_names
+            .iter()
+            .map(|(&i, names)| (i, names.iter().map(|(n, _)| n.clone()).collect()))
+            .collect();
+        for (iface_nr, names) in iface_supers {
+            let mut resolved = Vec::new();
+            for b in names {
+                let b_nr = self.data.def_nr(&b);
+                if b_nr != u32::MAX
+                    && matches!(self.data.def_type(b_nr), DefType::Interface)
+                    && b_nr != iface_nr
+                    && !self.data.interface_extends(b_nr, iface_nr)
+                    && !resolved.contains(&b_nr)
+                {
+                    resolved.push(b_nr);
+                }
+            }
+            self.data.definitions[iface_nr as usize].bounds = resolved;
+        }
+        let assoc_bounds: Vec<(u32, Vec<String>)> = self
+            .assoc_bound_names
+            .iter()
+            .map(|(&a, names)| (a, names.clone()))
+            .collect();
+        for (a_nr, names) in assoc_bounds {
+            let mut resolved = Vec::new();
+            for b in names {
+                let b_nr = self.data.def_nr(&b);
+                if b_nr != u32::MAX
+                    && matches!(self.data.def_type(b_nr), DefType::Interface)
+                    && !resolved.contains(&b_nr)
+                {
+                    resolved.push(b_nr);
+                }
+            }
+            self.data.definitions[a_nr as usize].bounds = resolved;
+        }
+        let holders: Vec<(u32, Vec<u32>)> = (0..self.data.definitions.len() as u32)
+            .filter(|&d| {
+                self.data.def(d).bound_holder
+                    && !self.data.definitions[d as usize].bounds.is_empty()
+            })
+            .map(|d| (d, self.data.definitions[d as usize].bounds.clone()))
+            .collect();
+        for (holder_nr, bounds) in holders {
+            self.create_bound_method_stubs(holder_nr, &bounds);
+        }
         for (stub_nr, child_nr, holder_nr) in std::mem::take(&mut self.bound_method_stubs) {
             self.set_bound_stub_signature(stub_nr, child_nr, holder_nr);
         }
@@ -899,6 +1300,52 @@ impl Parser {
                 let boxed = self.boxed_tuple_return(raw);
                 self.data.definitions[lambda_d as usize].returned = boxed;
                 self.adopted_ret_defs.insert(lambda_d);
+            }
+        }
+    }
+
+    /// `@FR-I-Break` — the inferred half of `c#break`: a function that hands its cursor
+    /// parameter `c` on to a function that breaks it, outside any loop of its own over `c`,
+    /// breaks it too, and takes its own hidden `__brk_<c>` — closed to a fixpoint over pass 1's
+    /// edges, now that every body has been read once, so declaration order does not matter
+    /// (`(F-Order)`).  A `pub` function or a lambda takes none: pass 2 refuses the call there.
+    pub(super) fn close_cursor_breaks(&mut self) {
+        let edges = std::mem::take(&mut self.cursor_param_edges);
+        let breaks = |data: &Data, d: u32, param: &str| {
+            data.attr(d, &format!("__brk_{param}")) != usize::MAX
+        };
+        loop {
+            let mut grown = false;
+            for (caller, param, callee_name, j) in &edges {
+                let callee = self.data.def_nr(callee_name);
+                if callee == u32::MAX || *j >= self.data.attributes(callee) {
+                    continue;
+                }
+                let callee_param = self.data.attr_name(callee, *j);
+                if !breaks(&self.data, callee, &callee_param) || breaks(&self.data, *caller, param)
+                {
+                    continue;
+                }
+                let def = self.data.def(*caller);
+                if def.pub_visible || def.name().starts_with("n___lambda_") {
+                    continue;
+                }
+                let flag_name = format!("__brk_{param}");
+                let flag_tp = Type::RefVar(Box::new(Type::Boolean));
+                let a =
+                    self.data
+                        .add_attribute(&mut self.lexer, *caller, &flag_name, flag_tp.clone());
+                self.data.definitions[*caller as usize].attributes[a].hidden = true;
+                let f = &mut self.data.definitions[*caller as usize].variables;
+                let v = f.add_temp_var(&flag_name, &flag_tp);
+                if v != u16::MAX {
+                    f.become_argument(v);
+                    f.mark_used(v);
+                }
+                grown = true;
+            }
+            if !grown {
+                break;
             }
         }
     }

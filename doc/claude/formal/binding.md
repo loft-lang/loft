@@ -181,7 +181,10 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   whatever shape `b` has (a view of a place is held, then copied).  A
                   variant literal `V { …, ..b }` takes `b` only when its static type IS
                   `V`, so the copy carries the tag and no runtime check is made; a `b`
-                  typed as V's enum is refused.  For a type that
+                  typed as V's enum is refused.  A whole struct-enum is copied by naming
+                  the enum, `E { ..b }` with `b` an `E` or one of its variants: the copy
+                  carries whichever tag `b` holds, and names no fields (loft#2728) — so
+                  every record type spells its whole-value copy `T { ..b }`.  For a type that
                   owns a droppable without `OpCopy`, such a bind is a compile-time error on
                   its own line, whatever follows it ([heap.md](heap.md) H-Copy-Refuse); with
                   `OpCopy` it takes a second lease (H-Copy-Lease).
@@ -230,6 +233,9 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   and the author is told — so writes through it stop reaching the
                   container (@PLN130 F2/F4/F8).  A plain bind already copies, so this
                   is consistent with what it meant; a `&` gets B-Ref-Reshape instead.
+                  The LOOP VARIABLE of a walk over a collection of records is such a view of
+                  the element it was given, bound afresh each round, and materialises on the
+                  same terms ([iteration.md](iteration.md) I-Item).
                   A `?`-DISCHARGED element read (`e = v[i]?`) is the same projection with
                   its absence discharged and is a VIEW on the same terms: the PRESENT
                   element is viewed, and an ABSENT one discharges to the type's DEFAULT

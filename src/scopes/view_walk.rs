@@ -7,9 +7,9 @@
 //! that may move.
 
 use super::disturbance::{
-    ContainerAt, Disturbance, DisturbedParams, RemovedParams, ViewCause, cleared_tagged_slots,
-    grown_containers, named_place, overwritten_records, released_children, reshaped_containers,
-    reshaped_containers_except_slot, value_write_clears,
+    CAPTURE_SLOT_BIT, ContainerAt, Disturbance, DisturbedParams, RemovedParams, ViewCause,
+    cleared_tagged_slots, grown_containers, named_place, overwritten_records, released_children,
+    reshaped_containers, reshaped_containers_except_slot, value_write_clears,
 };
 use super::places::{
     ParamPlace, add_offset, call_arg_at, compose_param_at, get_record_literal_keys,
@@ -61,6 +61,7 @@ fn keyed_removal_keys(
     code: &Value,
     data: &Data,
     function: &Function,
+    database: Option<&crate::database::Stores>,
 ) -> HashMap<(u16, u32), Vec<Value>> {
     let mut out: HashMap<(u16, u32), Vec<Value>> = HashMap::default();
     let mut ambiguous: HashSet<(u16, u32)> = HashSet::default();
@@ -72,10 +73,27 @@ fn keyed_removal_keys(
         let Some(place) = args.first().and_then(|a| named_place(a, data)) else {
             return;
         };
-        if place.1 != ANY_FIELD
-            || matches!(function.tp(place.0).base(), Type::Sorted(_, _, _))
-            || ambiguous.contains(&place)
-        {
+        let is_sorted = if place.1 == ANY_FIELD {
+            matches!(
+                function.tp(place.0).peel_link().base(),
+                Type::Sorted(_, _, _)
+            )
+        } else {
+            args.get(2).map(Value::unspan).is_none_or(|a| match a {
+                Value::Int(tp) => database.is_none_or(|db| {
+                    let tp = (*tp as usize) & 0x7fff;
+                    matches!(
+                        db.types.get(tp).map(|t| &t.parts),
+                        None | Some(
+                            crate::database::Parts::Sorted(..)
+                                | crate::database::Parts::Ordered(..)
+                        )
+                    )
+                }),
+                _ => true,
+            })
+        };
+        if is_sorted || ambiguous.contains(&place) {
             return;
         }
         // TWO removals from one container in one statement, or one whose key is computed:
@@ -254,7 +272,9 @@ pub(super) fn collect_views_to_materialise(
     let (mut out, write_backs) =
         ViewWalk::run(code, function, data, None, disturbed, Some(database), 0);
     out.retain(|v, _| {
-        !function.name(*v).starts_with("_plink") && !function.name(*v).starts_with("__vplace")
+        !function.name(*v).starts_with("_plink")
+            && !function.name(*v).starts_with("__vplace")
+            && !function.name(*v).starts_with("__ref_")
     });
     if !out.is_empty() && crate::env_once!(std::env::var_os("LOFT_DEBUG_F8").is_some()) {
         let mut names: Vec<String> = out
@@ -344,6 +364,16 @@ pub(super) struct ViewWalk<'a> {
     /// which does end its place.  Keyed on the resolved root, such a binding would be spared
     /// from the one disturbance that genuinely reaches it.
     whole_container: HashMap<u16, (u16, u32)>,
+    /// The links that name a whole LOCAL VARIABLE (`bv = &buf`, `hr = &h`;
+    /// [`Self::inherit_linked_view`]).  Such a link reads the variable's slot, so even a
+    /// reassignment of the variable — which writes a new value INTO that slot — leaves it
+    /// valid, where a link to a field (`d = &cv.data`) loses its slot when `cv` is reassigned.
+    /// The element views below it still end; only the link itself is spared.
+    variable_links: HashSet<u16>,
+    /// `@FR-F-ParamHeap` — for each heap parameter, the other parameters that may name the same
+    /// store ([`crate::data::store_sharing_params`]): a removal or growth through one ends the
+    /// element views of the others, whatever name the write went through (`@FR-I-Write`).
+    param_aliases: HashMap<u16, Vec<u16>>,
     /// Views whose container has been disturbed since the bind, and by what. Being shaken is
     /// not yet a verdict — it becomes one at the next use.
     shaken: HashMap<u16, Disturbance>,
@@ -405,6 +435,11 @@ pub(super) struct ViewWalk<'a> {
     /// While a loop's whole body is shaken ahead of its walk, that loop's level; 0 otherwise
     /// (`Disturbance::provisional`).
     loop_edge: u8,
+    /// Resolved targets and closure-capture variable bindings for fn-ref locals (`CallRef`),
+    /// populated only when the function has a `Type::Function` slot so ordinary functions
+    /// allocate nothing.
+    fnref_targets: HashMap<u16, u32>,
+    fnref_captures: HashMap<u16, Vec<(i32, u16)>>,
 }
 
 /// One write [`ViewWalk::place_writes`] found: the place, its depth, its literal root index,
@@ -421,6 +456,21 @@ fn overlaps(a: u32, an: u32, b: u32, bn: u32) -> bool {
 ///
 /// Only `return`: a `break` or `continue` carries the arm's state on to the loop's exit or its
 /// back edge, where the views it disturbed are still read.
+/// The element a collection of type `tp` moves when it is grown, shrunk or re-keyed — a
+/// vector's element type, a keyed collection's record — or `None` for anything else (a record,
+/// a text), whose writes [`ViewWalk::shake_places_keyed`] does not narrow.
+fn collection_element(tp: &Type) -> Option<Type> {
+    match tp.peel_link().base() {
+        Type::Vector(e, _) => Some((**e).clone()),
+        Type::Sorted(d, _, _)
+        | Type::Index(d, _, _)
+        | Type::Hash(d, _, _)
+        | Type::Radix(d, _, _)
+        | Type::Trie(d, _, _) => Some(Type::Reference(*d, crate::data::Deps::none())),
+        _ => None,
+    }
+}
+
 fn arm_returns(branch: &Value) -> bool {
     let ops = match branch {
         Value::Block(b) => &b.operators,
@@ -479,6 +529,24 @@ impl ViewWalk<'_> {
         start_line: u32,
         seeds: &[(u16, u16, u32)],
     ) -> (HashMap<u16, Disturbance>, HashSet<u16>, Vec<WriteBack>) {
+        let has_fnref =
+            (0..function.count()).any(|v| matches!(function.tp(v).base(), Type::Function(..)));
+        let (fnref_targets, fnref_captures) = if has_fnref {
+            (
+                super::phase::collect_fnref_targets(code, function),
+                super::phase::collect_fnref_captures(code, function, data),
+            )
+        } else {
+            (HashMap::default(), HashMap::default())
+        };
+        let d_nr = data.def_nr(&function.name);
+        let param_aliases: HashMap<u16, Vec<u16>> = (0..function.count())
+            .filter(|&v| function.is_argument(v))
+            .filter_map(|v| {
+                let others = crate::data::store_sharing_params(data, d_nr, v);
+                (!others.is_empty()).then_some((v, others))
+            })
+            .collect();
         let mut walk = ViewWalk {
             function,
             data,
@@ -488,6 +556,8 @@ impl ViewWalk<'_> {
             view_depth: seeds.iter().map(|(v, _, _)| (*v, 1)).collect(),
             view_index: HashMap::default(),
             whole_container: HashMap::default(),
+            variable_links: HashSet::default(),
+            param_aliases,
             shaken: HashMap::default(),
             out: HashMap::default(),
             cross_frame,
@@ -503,6 +573,8 @@ impl ViewWalk<'_> {
             write_backs: Vec::new(),
             temp_names: HashMap::default(),
             value_clears: HashSet::default(),
+            fnref_targets,
+            fnref_captures,
         };
         walk.walk_block(std::slice::from_ref(code));
         let reached = seeds
@@ -1083,7 +1155,7 @@ impl ViewWalk<'_> {
             &whole,
             ViewCause::Reshaped,
             None,
-            &keyed_removal_keys(stmt, self.data, self.function),
+            &keyed_removal_keys(stmt, self.data, self.function, self.database),
             0,
         );
     }
@@ -1155,23 +1227,68 @@ impl ViewWalk<'_> {
         let Some(disturbed) = self.disturbed else {
             return;
         };
-        let mut hits: Vec<(ParamPlace, ContainerAt, ViewCause, Option<u32>, u32)> = Vec::new();
+        let mut hits: Vec<(ParamPlace, ContainerAt, ViewCause, Option<u32>, Option<u32>)> =
+            Vec::new();
         let data = self.data;
-        stmt.walk(&mut |v| {
-            let Value::Call(d, args) = v else { return };
-            let Some(places) = disturbed.get(d) else {
-                return;
-            };
-            for (&(slot, inner), pd) in places {
-                let Some(arg) = args.get(usize::from(slot)) else {
-                    continue;
+        stmt.walk(&mut |v| match v {
+            Value::Call(d, args) => {
+                let Some(places) = disturbed.get(d) else {
+                    return;
                 };
-                let Some((base, base_at)) = call_arg_at(arg, data) else {
-                    continue;
-                };
-                let (place, at) = compose_param_at(base, base_at, inner, pd.at);
-                hits.push((place, at, pd.cause, pd.span, *d));
+                for (&(slot, inner), pd) in places {
+                    let Some(arg) = args.get(usize::from(slot)) else {
+                        continue;
+                    };
+                    let Some((base, base_at)) = call_arg_at(arg, data) else {
+                        continue;
+                    };
+                    let (place, at) = compose_param_at(base, base_at, inner, pd.at);
+                    hits.push((place, at, pd.cause, pd.span, Some(*d)));
+                }
             }
+            Value::CallRef(fv, args) => {
+                if let Some(&d) = self.fnref_targets.get(fv).filter(|&&d| d != u32::MAX) {
+                    let Some(places) = disturbed.get(&d) else {
+                        return;
+                    };
+                    let caps = self.fnref_captures.get(fv);
+                    for (&(slot, inner), pd) in places {
+                        let resolved = if slot & CAPTURE_SLOT_BIT != 0 {
+                            let off = i32::from(slot & !CAPTURE_SLOT_BIT) * 4;
+                            caps.and_then(|cs| cs.iter().find(|&&(o, _)| o == off)).map(
+                                |&(_, cvar)| {
+                                    (
+                                        (cvar, ANY_FIELD),
+                                        ContainerAt {
+                                            depth: 0,
+                                            index: None,
+                                        },
+                                    )
+                                },
+                            )
+                        } else {
+                            args.get(usize::from(slot))
+                                .and_then(|a| call_arg_at(a, data))
+                        };
+                        let Some((base, base_at)) = resolved else {
+                            continue;
+                        };
+                        let (place, at) = compose_param_at(base, base_at, inner, pd.at);
+                        hits.push((place, at, pd.cause, pd.span, Some(d)));
+                    }
+                } else if let Type::Function(params, ..) = self.function.tp(*fv).peel_link().base()
+                {
+                    for (i, pt) in params.iter().enumerate() {
+                        if (crate::data::holds_dbref(pt) || matches!(pt.base(), Type::RefVar(_)))
+                            && let Some(arg) = args.get(i)
+                            && let Some((place, at)) = call_arg_at(arg, data)
+                        {
+                            hits.push((place, at, ViewCause::Reshaped, None, None));
+                        }
+                    }
+                }
+            }
+            _ => {}
         });
         for (place, at, cause, span, callee) in hits {
             let places = match span {
@@ -1179,7 +1296,7 @@ impl ViewWalk<'_> {
                 None => vec![place],
             };
             for place in places {
-                self.shake_plain_places(place, at, cause, Some(callee));
+                self.shake_plain_places(place, at, cause, callee);
             }
         }
     }
@@ -1265,6 +1382,12 @@ impl ViewWalk<'_> {
             .map(|(v, _, _)| (*v, self.shaken.get(v).copied()))
             .collect();
         self.shake_places_deeper(place, at.depth, at.index, cause, via);
+        // A callee's write through an argument that is itself an open view (`bi = &h.items;
+        // shrink(bi)`) is a write at the place that view names, as the inline path reads it
+        // ([`Self::shake_deeper_through_views`]): the route never matters (`@FR-I-Write`).
+        if let Some((root, depth)) = self.through_views(place, at.depth) {
+            self.shake_places_deeper(root, depth, None, cause, via);
+        }
         for (view, prior) in before {
             match prior {
                 Some(d) => {
@@ -1343,6 +1466,24 @@ impl ViewWalk<'_> {
                     }
                 }
             }
+            Value::CallRef(fv, args) => {
+                if let Some(&d) = self.fnref_targets.get(fv).filter(|&&d| d != u32::MAX) {
+                    if self.call_disturbs_below(d, args) {
+                        calls += 1;
+                        for (i, arg) in args.iter().enumerate() {
+                            if argument_cannot_carry_a_view(data, d, i, arg) {
+                                arg.walk(&mut |a| {
+                                    if let Value::Var(x) = a {
+                                        *early.entry(*x).or_default() += 1;
+                                    }
+                                });
+                            }
+                        }
+                    }
+                } else {
+                    calls += 2;
+                }
+            }
             _ => {}
         });
         (calls == 1 && !has_loop && !early.is_empty()).then_some(early)
@@ -1395,6 +1536,7 @@ impl ViewWalk<'_> {
             // Re-read per bind, exactly as `view_keys` is: a slot rebound from an element
             // read must not keep an earlier bind's whole-container answer (loft#1543).
             self.whole_container.remove(v);
+            self.variable_links.remove(v);
             self.view_depth.remove(v);
             self.view_index.remove(v);
             // Through `base()`: a nullable `S?` view is the same storage behind a
@@ -1587,20 +1729,41 @@ impl ViewWalk<'_> {
     /// from another open link (`Set(p, OpVarRef/OpCreateStack(Var(src)))`, including
     /// `p = &r.cell_mut(0)` via `_plink_N` and `p = &b`) inherits every container place `src`
     /// currently holds open.
+    ///
+    /// A link has two spellings, and both are read here: `OpVarRef` / `OpCreateStack(Var(src))`
+    /// (`hr = &h` on a record), and a bare `Var(src)` whose type says it views `src`
+    /// (`bv = &buf` on a vector lowers to `bv = buf` with `bv: vector<T>["buf"]`, sharing the
+    /// store).  A link to a heap local that has no open place of its own names that local's
+    /// WHOLE place, at depth 0 — a reference TO the container, as `d = &cv.data` is — so a
+    /// removal or growth written through either name ends the element views below it
+    /// (`@FR-I-Write`: the route never matters).  Missing, `for s in bv { shrink(buf) }` kept
+    /// `s` on the slot the removal shifted into (loft#2725's class, through a link).
     fn inherit_linked_view(&mut self, v: u16, idx: usize, rhs: &Value) {
-        let Value::Call(d, args) = rhs.unspan() else {
-            return;
+        let src = match rhs.unspan() {
+            Value::Call(d, args)
+                if matches!(self.data.def(*d).name(), "OpVarRef" | "OpCreateStack") =>
+            {
+                let Some(Value::Var(src)) = args.first().map(Value::unspan) else {
+                    return;
+                };
+                *src
+            }
+            Value::Var(src)
+                if self
+                    .function
+                    .tp(v)
+                    .heap_dep()
+                    .is_some_and(|deps| deps.contains(src)) =>
+            {
+                *src
+            }
+            _ => return,
         };
-        if !matches!(self.data.def(*d).name(), "OpVarRef" | "OpCreateStack") {
-            return;
-        }
-        let Some(Value::Var(src)) = args.first().map(Value::unspan) else {
-            return;
-        };
+        let src = &src;
         if *src == v {
             return;
         }
-        let copied: Vec<(u16, u32)> = self
+        let mut copied: Vec<(u16, u32)> = self
             .open
             .iter()
             .flatten()
@@ -1608,7 +1771,14 @@ impl ViewWalk<'_> {
             .map(|(_, c, f)| (*c, *f))
             .collect();
         if copied.is_empty() {
-            return;
+            if !crate::data::holds_dbref(self.function.tp(*src))
+                || self.function.is_compiler_generated(*src)
+            {
+                return;
+            }
+            copied.push((*src, ANY_FIELD));
+            self.whole_container.insert(v, (*src, ANY_FIELD));
+            self.variable_links.insert(v);
         }
         for (container, field) in copied {
             if !self.open[idx].contains(&(v, container, field)) {
@@ -1836,6 +2006,15 @@ impl ViewWalk<'_> {
     /// binding that names one field of it.  Sparing less is the safe direction: it costs a
     /// materialise, where the other costs a program its meaning.
     fn names_container_itself(&self, view: u16, place: (u16, u32), cause: ViewCause) -> bool {
+        // A link to a whole local variable reads that variable's slot: no event inside the
+        // variable — its reassignment, a growth or removal of one of its fields — moves the
+        // slot, so the link is spared whatever the cause and whichever field is named.
+        if self.variable_links.contains(&view) {
+            return self
+                .whole_container
+                .get(&view)
+                .is_some_and(|w| w.0 == place.0);
+        }
         cause != ViewCause::Reassigned && self.whole_container.get(&view) == Some(&place)
     }
 
@@ -1848,6 +2027,67 @@ impl ViewWalk<'_> {
     /// cannot read exactly where they were.  Getting that direction backwards turns a
     /// conservative rule into a silent one, which is the defect this closes.
     fn shake_places_keyed(
+        &mut self,
+        places: &HashSet<(u16, u32)>,
+        cause: ViewCause,
+        via: Option<u32>,
+        removal_keys: &HashMap<(u16, u32), Vec<Value>>,
+        min_depth: u8,
+    ) {
+        self.shake_places_keyed_here(places, cause, via, removal_keys, min_depth);
+        // A removal, growth or re-key through a heap parameter is one through every parameter
+        // that may name the same store (`@FR-F-ParamHeap`, `g(buf, buf)`; `@FR-I-Write`: the
+        // route never matters), so it ends their element views too — every path that ends
+        // views comes through here.  Where in the other parameter the shared store sits is not
+        // known, so its whole place below the parameter itself is taken, the safe direction.
+        // A reassignment rebinds a NAME and writes nothing the sibling reaches.  Expanded once:
+        // the aliases' own aliases are the places already shaken.
+        //
+        // Narrowed by what moved: a write to a WHOLE collection moves its elements only, so a
+        // sibling that cannot hold such an element has no view among them — `out += [Hit {…}]`
+        // moves `Hit` records, never the `Node` records their references name, and ending
+        // `n`'s views there would copy them and break identity (`&a == &t`, loft#2500's cell).
+        // A write to a field place leaves the element type unread here and expands as before.
+        if cause == ViewCause::Reassigned {
+            return;
+        }
+        let mut aliased: HashSet<(u16, u32)> = HashSet::default();
+        for p in places {
+            let Some(others) = self.param_aliases.get(&p.0) else {
+                continue;
+            };
+            let moved = if p.1 == ANY_FIELD {
+                collection_element(self.function.tp(p.0))
+            } else {
+                None
+            };
+            for &q in others {
+                let reaches = moved.as_ref().is_none_or(|e| {
+                    crate::data::type_may_hold(
+                        self.data,
+                        self.function.tp(q),
+                        std::slice::from_ref(e),
+                    )
+                });
+                if reaches && !places.contains(&(q, ANY_FIELD)) {
+                    aliased.insert((q, ANY_FIELD));
+                }
+            }
+        }
+        if !aliased.is_empty() {
+            self.shake_places_keyed_here(
+                &aliased,
+                cause,
+                via,
+                &HashMap::default(),
+                min_depth.max(1),
+            );
+        }
+    }
+
+    /// [`Self::shake_places_keyed`] for `places` alone, without the parameters that may share
+    /// their store.
+    fn shake_places_keyed_here(
         &mut self,
         places: &HashSet<(u16, u32)>,
         cause: ViewCause,

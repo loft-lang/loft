@@ -307,8 +307,11 @@ impl Parser {
         if !self.satisfies(r, &bindings) {
             return None;
         }
-        // `Box<T>` ranks as the instance the binding names (@PLN165 D5).
+        // `Box<T>` and `B.Item` rank as the concrete types the binding names (@PLN165 D5,
+        // `@FR-G-Companion`).
         let mut bindings = bindings;
+        let (assoc, _) = self.infer_associated(r, &bindings);
+        bindings.extend(assoc);
         let open = self.open_instance_bindings(&bindings, r);
         bindings.extend(open);
         let declared: Vec<Type> = self
@@ -760,13 +763,17 @@ impl Parser {
         tp.any_node(&mut |t| {
             if let Type::Reference(d, _) = t.base()
                 && self.data.is_type_var_placeholder(*d)
-                && let Some(keys) = self.data.type_var_bound_keys.get(d)
             {
-                out.extend(
-                    keys.split('+')
-                        .filter(|k| !k.is_empty())
-                        .map(str::to_string),
-                );
+                if let Some(keys) = self.data.type_var_bound_keys.get(d) {
+                    out.extend(
+                        keys.split('+')
+                            .filter(|k| !k.is_empty())
+                            .map(str::to_string),
+                    );
+                }
+                for iface_nr in self.data.expand_interface_bounds(&self.data.def(*d).bounds) {
+                    out.insert(self.data.def(iface_nr).name().to_string());
+                }
             }
             false
         });

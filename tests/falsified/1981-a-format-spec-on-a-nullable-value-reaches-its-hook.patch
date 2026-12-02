@@ -1,8 +1,8 @@
-diff --git b/src/parser/objects.rs a/src/parser/objects.rs
-index c457f5c49..3a65dbb52 100644
---- b/src/parser/objects.rs
-+++ a/src/parser/objects.rs
-@@ -3282,11 +3282,8 @@ impl Parser {
+diff --git a/src/parser/objects.rs b/src/parser/objects.rs
+index c972b5540..671c73913 100644
+--- a/src/parser/objects.rs
++++ b/src/parser/objects.rs
+@@ -3765,11 +3765,8 @@ impl Parser {
              // of the numeric width/radix grammar (which rejects `date`/`dollars`
              // as an "Unknown variable" width expression). Pass-stable: the
              // `t_<len><Type>_to_text` def is collected in both parser passes, so
@@ -14,5 +14,5 @@ index c457f5c49..3a65dbb52 100644
 +            // both take this branch.
 +            let custom_fmt = if let Type::Reference(fd, _) = &tp {
                  self.data.def_type(*fd) == DefType::Struct && {
-                     let m = self.type_method(*fd, "to_text");
+                     let m = self.type_method(*fd, &crate::data::Data::op_key("to_text"));
                      // Only an `operator to_text` owns the spec (`@FR-Op-Mark`).

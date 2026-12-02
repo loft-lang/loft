@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md.  Run: loft --interpret / --native <file>.
+// cursor identity under a bind: does `g2 = g` copy the coroutine or share it?
+// EXPECT (shared): 1 2 3 ; (copied): 1 2 2
+// MEASURED: 1 2 3 — a coroutine is one stream under a bind
+fn count() -> iterator<integer> { for i in 1..10 { yield i; } }
+fn main() { g = count(); a = next(g); g2 = g; b = next(g2); c = next(g); println("{a} {b} {c}"); }

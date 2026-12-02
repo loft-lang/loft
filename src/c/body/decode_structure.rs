@@ -784,6 +784,16 @@ impl FnWriter<'_> {
                             .rev()
                             .find(|(vv, at, _, _)| indexed_elem(self.cx.data, base, *vv, *at))
                     }) else {
+                        // A variant field read straight off a projected value (`d.value.entries`
+                        // as `OpGetField(OpGetField(d, vo), …)`, an `is` capture with no subject
+                        // local): the field of a `T` is that `T`'s own position, as the `T`
+                        // variable arm below answers `self.var(v)`.
+                        if let Some(base) = args.first()
+                            && let Value::Call(c, _) = base.unspan()
+                            && op_name(self.cx.data, *c) == "OpGetField"
+                        {
+                            return self.ps_rep_value(prod, cons, base, ind);
+                        }
                         return Err("decode structure: a field of no position".into());
                     };
                     let Some((etp, false)) = prod.elem.get(vtp) else {

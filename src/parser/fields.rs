@@ -59,12 +59,16 @@ impl Parser {
         let link = self.lexer.link();
         self.lexer.cont();
         let literal = match self.lexer.has_identifier() {
-            Some(f) if self.data.attr(variant, &f) != usize::MAX && self.lexer.has_token(":") => {
-                match self.lexer.has_identifier() {
-                    Some(t) if self.names_a_type(&t) => !["=", ";", "<", "?"]
-                        .iter()
-                        .any(|tok| self.lexer.peek_token(tok)),
-                    _ => true,
+            Some(f) if self.data.attr(variant, &f) != usize::MAX => {
+                if self.lexer.has_token(":") {
+                    match self.lexer.has_identifier() {
+                        Some(t) if self.names_a_type(&t) => !["=", ";", "<", "?"]
+                            .iter()
+                            .any(|tok| self.lexer.peek_token(tok)),
+                        _ => true,
+                    }
+                } else {
+                    self.lexer.has_token(",")
                 }
             }
             _ => false,
@@ -160,7 +164,7 @@ impl Parser {
         // (`iterator_as_vector`, the one home) when the method is a vector's and no iterator
         // declares it.  Both passes take this branch alike: pass 1 answers the vector type,
         // pass 2 the rewrite too.
-        if let Type::Iterator(elm, _) = tp.base()
+        if let Type::Iterator(elm, ..) = tp.base()
             && Self::slice_shaped(code)
             && self.slice_receiver_method()
         {
@@ -731,13 +735,35 @@ impl Parser {
                 return t;
             } else if !self.first_pass {
                 // generic-specific error for field access on T.
-                if let Some(tv_name) = self.generic_type_name(&t) {
-                    let tv_name = crate::data::Data::type_var_spelling(tv_name);
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "generic type {tv_name}: field access requires a concrete type",
-                    );
+                if let Some(tv_name) = self.generic_type_name(&t).map(str::to_string) {
+                    let tv_name = crate::data::Data::type_var_spelling(&tv_name);
+                    let holder_nr = match &t {
+                        Type::Reference(d, _) => *d,
+                        _ => u32::MAX,
+                    };
+                    if field == "next"
+                        && let Some(step) = self.cursor_step(&t)
+                        && self.lexer.has_token("(")
+                    {
+                        // `@FR-I-Cursor` — `it.next()` steps a bound cursor: the bound's stub.
+                        return self.parse_method(code, step, t.clone());
+                    } else if crate::data::Data::is_operator_form_name(&field)
+                        && self.has_bound_for_method(
+                            &crate::data::Data::op_key(&field),
+                            holder_nr,
+                            None,
+                        )
+                    {
+                        // `@FR-Op-Name` — the bound's member is an operator, reached by its form.
+                        let msg = self.operator_by_name_message(&field, None);
+                        diagnostic!(self.lexer, Level::Error, "{msg}");
+                    } else {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "generic type {tv_name}: field access requires a concrete type",
+                        );
+                    }
                 } else {
                     // INC#8 / QUALITY-history.md 6c: if a free function `n_<field>` exists
                     // whose first parameter is compatible with the receiver
@@ -759,7 +785,52 @@ impl Parser {
                     // `for` / `map` / `filter` were fixed there, a METHOD CALL was not.  One
                     // home answers all of them.
                     let recv = t.clone();
-                    if self.nullable_collection_refusal(
+                    if field == "next"
+                        && let Some(step) = self.cursor_step(&recv)
+                        && self.lexer.has_token("(")
+                    {
+                        // `@FR-I-Cursor` — `c.next()` is the method spelling of the step form.
+                        return self.parse_method(code, step, t.clone());
+                    }
+                    if (field == "next" || field == "peek")
+                        && matches!(recv.base(), Type::Iterator(..))
+                        && self.lexer.has_token("(")
+                    {
+                        // A coroutine's `g.next()` is the built-in `next(g)` (`(F-Recv)`: a
+                        // call has two spellings), which answered "Unknown field" here; `g.peek()`
+                        // the same of `peek(g)` (`@FR-I-Peek`).
+                        self.lexer.token(")");
+                        let at = *self.lexer.pos();
+                        let receiver = code.clone();
+                        return self.dispatch_call(
+                            code,
+                            u16::MAX,
+                            if field == "peek" { "peek" } else { "next" },
+                            &[receiver],
+                            std::slice::from_ref(&recv),
+                            &[],
+                            &at,
+                            &[],
+                            &at,
+                        );
+                    }
+                    if let Some((msg, op)) = self.operator_called_by_name(&field, &recv) {
+                        diagnostic!(self.lexer, Level::Error, "{msg}");
+                        // Typed as the form would type it — the overload its arguments select —
+                        // so the refusal is the one thing said about the call.
+                        if self.lexer.has_token("(") {
+                            return self.parse_method_selecting(
+                                code,
+                                op,
+                                t.clone(),
+                                &super::control::MethodSelect::ByName {
+                                    name: crate::data::Data::op_key(&field),
+                                    dispatch: t.clone(),
+                                    fallback: op,
+                                },
+                            );
+                        }
+                    } else if self.nullable_collection_refusal(
                         &recv,
                         &format!("call `.{field}` on"),
                         "has that method",
@@ -1320,17 +1391,29 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         {
             return recv;
         }
-        let guarded = recv.is_place_read(&self.data);
-        self.warn_unchecked_variant_field(enum_d, field, &owning, total, &recv, guarded);
-        if !guarded {
-            return recv;
-        }
         let mut discs: Vec<i32> = owning
             .iter()
             .map(|&v| self.variant_disc(enum_d, true, v, ""))
             .collect();
         discs.sort_unstable();
         discs.dedup();
+        if !discs.contains(&0)
+            && self
+                .variant_proven
+                .iter()
+                .rev()
+                .find(|(p, _)| Self::same_projection(p, &recv))
+                .is_some_and(|(_, proven)| {
+                    !proven.is_empty() && proven.iter().all(|d| discs.contains(d))
+                })
+        {
+            return recv;
+        }
+        let guarded = recv.is_place_read(&self.data);
+        self.warn_unchecked_variant_field(enum_d, field, &owning, total, &recv, guarded);
+        if !guarded {
+            return recv;
+        }
         // A disc of 0 is `variant_disc`'s "could not resolve" answer, not a real struct-enum
         // tag (they are +1-biased). Guarding on it would test against a tag no value carries
         // and turn every access into null, so leave the access unchecked instead.
@@ -1394,17 +1477,23 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             _ => None,
         }
         .or_else(|| {
-            let at = place.unspan();
-            self.variant_proven
+            let proven = self
+                .variant_proven
                 .iter()
                 .rev()
-                .find(|(p, _)| p.unspan() == at)
-                .and_then(|(_, disc)| {
-                    owning
-                        .iter()
-                        .copied()
-                        .find(|v| self.variant_disc(enum_d, true, *v, "") == *disc)
-                })
+                .find(|(p, _)| Self::same_projection(p, place))
+                .map(|(_, proven)| proven.clone())?;
+            let matched: Vec<u32> = owning
+                .iter()
+                .copied()
+                .filter(|v| proven.contains(&self.variant_disc(enum_d, true, *v, "")))
+                .collect();
+            let first = *matched.first()?;
+            let pos0 = self.field_position(first, field);
+            matched
+                .iter()
+                .all(|v| self.field_position(*v, field) == pos0)
+                .then_some(first)
         });
         if let Some(v) = known.filter(|v| owning.contains(v)) {
             let a = self.data.attr(v, field);
@@ -1636,7 +1725,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         }
         let mut ops = Vec::new();
         match elem_tp.base() {
-            Type::Iterator(_, _) => {
+            Type::Iterator(..) => {
                 let handle = self.cl("OpGetDbRef", &[elem.clone(), Value::Int(0)]);
                 ops.push(self.cl("OpFreeRef", &[handle]));
             }
@@ -1802,7 +1891,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             };
             let at = base + pos;
             match tp.base() {
-                Type::Iterator(_, _) => {
+                Type::Iterator(..) => {
                     let handle = self.cl("OpGetDbRef", &[rec.clone(), Value::Int(i32::from(at))]);
                     ops.push(self.cl("OpFreeRef", &[handle]));
                 }
@@ -1853,7 +1942,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         // vector-typed position like a method's receiver: the slice is materialised as the
         // fresh vector a bind makes (`iterator_as_vector`, the one home), then indexed.
         let mut tp = tp.clone();
-        if let Type::Iterator(elm, _) = tp.base()
+        if let Type::Iterator(elm, ..) = tp.base()
             && Self::slice_shaped(code)
         {
             let want = Type::Vector(elm.clone(), crate::data::Deps::none());
@@ -1892,10 +1981,16 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             // an inline call's FIELD (`make_bag().rows[i]`) views into the bag's store,
             // and the bag has no name until one is bound here.
             let dep = self.container_dep(code, &t);
+            let mut subj_tp = if matches!(tp.base(), Type::RefVar(_)) {
+                tp.unrewritten()
+            } else {
+                t.unrewritten()
+            };
             if let Some(cv) = dep {
                 elm_type = elm_type.depending(cv);
+                subj_tp = subj_tp.depending(cv);
             }
-            let iter_value = self.parse_vector_index(code, &elm_type, etp);
+            let iter_value = self.parse_vector_index(code, &elm_type, etp, &subj_tp);
             // A `v[i]` read is nullable — an out-of-bounds index yields the
             // null sentinel (exactly what the OOB defensive-check warns
             // about).  Clear `expr_not_null` (mirroring the keyed-collection
@@ -2462,13 +2557,20 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                          give `{name}` a method that reads an element, and call it"
                     );
                 }
-                // QUALITY-history.md 6d: the "Indexing a non vector" message fires for two
-                // very different user intents — real misuse of `[..]` on a
-                // scalar, and an attempted generic-constructor
-                // (`hash<Row[id]>()`, `sorted<Elm[k]>()`) that the language
-                // doesn't support.  The second case leaves readers stuck; point
-                // at the type-annotated local idiom that *does* work (a struct
-                // field works too, but the local form is usually what they want).
+                // A scalar VALUE indexed is plain misuse: name its type.
+                scalar if crate::data::is_scalar(scalar) => {
+                    let name = scalar.source_name(&self.data);
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a value of type {name} cannot be indexed: `[…]` belongs to vector, \
+                         text and the keyed collections"
+                    );
+                }
+                // A type name read as a value (`hash<Row[id]>()`, `sorted<Elm[k]>()`) is an
+                // attempted generic constructor, which the language does not have: point at
+                // the type-annotated local idiom that does work (a struct field works too,
+                // but the local form is usually what they want).
                 _ => diagnostic!(
                     self.lexer,
                     Level::Error,
@@ -2485,8 +2587,11 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         code: &mut Value,
         elm_type: &Type,
         etp: &Type,
+        full_subject_tp: &Type,
     ) -> Option<Type> {
         let mut p = Value::Null;
+        let orig_subject = code.clone();
+        self.last_slice_bounds = None;
         // The subject's own type, so the slice's once-only naming (loft#1521) has something to
         // declare the name with.  Rebuilt from the element type rather than threaded down: this
         // is the vector arm, so `etp` IS the element and the dep list belongs to the name's
@@ -2495,6 +2600,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         // The index's first token, for a diagnostic about a value with no span of its own.
         let index_start = *self.lexer.peek_pos();
         let index_t = self.parse_in_range(&mut p, code, &subject_tp, "$");
+        let raw_slice = self.last_slice_bounds.take();
         // @PLN25 — a nullable `τ?` INDEX is ACCEPTED (not an (N-Store) violation): `v[i]`
         // is already `τ?` (out-of-bounds → null), so the caller must null-check the result
         // regardless, and a null index just propagates to that null result. (N-Store) governs
@@ -2609,9 +2715,29 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                     Box::new(v_block(vec![op], etp.clone(), "Vector Index")),
                     extra_init,
                 );
+                if let Some((from, from_tp, till, till_tp, inclusive, open_end, rev)) = raw_slice
+                    && let Some(ivar) = crate::parser::convert::slice_iter_ivar(code)
+                {
+                    self.slice_cursors.insert(
+                        (self.context, ivar),
+                        crate::parser::SliceCursorSpec {
+                            subject: orig_subject,
+                            subject_tp: full_subject_tp.clone(),
+                            elm_tp: etp.clone(),
+                            from,
+                            from_tp,
+                            till,
+                            till_tp,
+                            inclusive,
+                            open_end,
+                            rev,
+                        },
+                    );
+                }
                 return Some(Type::Iterator(
                     Box::new(elm_type.clone()),
                     Box::new(Type::Null),
+                    crate::data::CursorKeeps::NONE,
                 ));
             }
             diagnostic!(self.lexer, Level::Error, "Invalid iterator expression");
@@ -2699,7 +2825,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 );
             } else if let Type::Tuple(elems) = etp {
                 *code = self.unbox_tuple_from_dbref(code.clone(), elems);
-            } else if matches!(etp.base(), Type::Iterator(_, _)) {
+            } else if matches!(etp.base(), Type::Iterator(..)) {
                 // A generator handle element (loft#1585): the slot holds the handle.
                 *code = self.get_val(etp, false, 0, code.clone(), u32::MAX);
             } else if matches!(etp, Type::Function(..)) {
@@ -4114,6 +4240,9 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 }
             }
             let iter = self.create_unique("iter", &crate::data::I64);
+            // `@FR-I-Resume` — the collection this walk steps, for `iterator` to resume it by key.
+            self.range_walks
+                .insert((self.context, iter), typedef.clone());
             // A bounded range is the OTHER lowering of a keyed iteration, and this is its
             // cursor. Record it on the loop so `#remove` inside `for x in c[a..b]` reaches
             // the same local `OpStep` does (loft#1272).
@@ -4209,6 +4338,9 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             }
             let inclusive = true;
             let iter = self.create_unique("iter", &crate::data::I64);
+            // `@FR-I-Resume` — the collection this walk steps, for `iterator` to resume it by key.
+            self.range_walks
+                .insert((self.context, iter), typedef.clone());
             let mut ls = Vec::new();
             if !self.first_pass {
                 // fill_iter calls set_loop which requires an active loop context.

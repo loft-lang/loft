@@ -318,7 +318,8 @@ the layout (`typedef::fill_database`), the write (`Stores::set_child_rec`, C `lo
 
 **Decision.** A postfix `!` written against a nullable operand — `v[i]!`, `find(x)!`,
 `h.link!.name` — is the value when it is present and a halt (`panic`) when it is absent, the
-message quoting the operand's source (`find(x) is null`) and the position the `!`'s.  It is
+message quoting the operand's source (`find(x) is null`) and the position the `!`'s; a
+`--production` run reports that and goes on with the value absent (@C66).  It is
 exactly `e ?? panic("<e> is null")`.  It needs no default, so it applies where `?` cannot: a
 reference, a bare enum.  On an operand that cannot be null it warns
 (`redundant-present`).  `x != y` is unchanged, and a `!` with a space before it is the prefix
@@ -357,3 +358,30 @@ and `Store::legacy_nul` (stored); `formal/layout.md` `(L-Null-Text)`; guards the
 `loft-suite/rules/layout/L-Null-Text/null-text-through-*.loft` and
 `tests/store_upgrade.rs::cell_an_image_holding_the_nul_record_reads_null`.
 **Catalogue:** @F1 (null / Optional); `formal/layout.md` `(L-Null-Text)`.
+
+## C177 — Text is for a reader or for a reader-back: display and data are two renderings
+
+**Decision.** A value becomes text in one of two modes, chosen by the SPELLING, never by the type.
+**Display** — `"{x}"`, `println(x)`, `x as text` and every display spec (a width, an alignment, a
+type's own named spec such as `{dt:date}`) — renders a type with its own `operator to_text` by
+that operator at EVERY depth: the value itself, a vector's element, a struct's field, a
+variant's field, a tuple member; a type without one by the built-in rendering `(F-Render)`.
+**Data** — the `:j` spec (JSON, `:#j` pretty) — renders by the built-in rendering at every depth
+and NEVER calls an override, the value itself included.  Only data text is promised to read
+back (`text as T`, `T.parse`): a display text of a type with an override, or of one holding such
+a type, is for a person and may not parse.  For a type that has no override and holds none, the
+two modes write the same text.  **Why.** The owner: printing "is to inform the user of data
+(that clearly needs the nice to_text definition) but it can also be used as a serializer of our
+data and there we cannot trust the per type to_text to read back again for de-serialization."
+One default rendering keeps output predictable; a programmer's own `to_text` clearly wins
+wherever a person reads the value; and a serializer that called it would write text no reader
+can take back.  An override took `:j` before, so `{m:j}` wrote the display text (`M1`), not
+JSON; that is retired (`freeze:broken`).
+
+**Revisit when.** A type needs its own DATA form — then as a writer and a reader declared
+together and checked against each other, never by letting the display override reach `:j`.
+Decided 2026-11-30 (owner, @PLN236 C11).
+**Guard:** `loft-suite/rules/formatting/F-Mode/` (both modes at every depth, read-back of the
+data form).
+**Catalogue:** @F36 (format specifiers) · @F105 (the `to_text` hook) · `formal/formatting.md` `(F-Mode)`, `(F-Render)` ·
+`formal/interfaces.md` `(G-Sat-Print)`.

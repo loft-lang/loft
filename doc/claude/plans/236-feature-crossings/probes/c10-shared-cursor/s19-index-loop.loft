@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md § A cursor over a keyed collection in a store.
+// a loop over an index held in a stored struct: #count, #first, #index; a key range
+// EXPECT: a:0:T b:1:F c:2:F | b c
+struct P { k: text, v: integer }
+struct Db { idx: index<P[k]> }
+fn main() {
+  db = Db { idx: [P { k: "c", v: 3 }, P { k: "a", v: 1 }, P { k: "b", v: 2 }] };
+  s = "";
+  for p in db.idx { s += " {p.k}:{p#count}:{if p#first {"T"} else {"F"}}"; }
+  s += " |";
+  for p in db.idx["b".."d"] { s += " {p.k}"; }
+  println(s.trim());
+}

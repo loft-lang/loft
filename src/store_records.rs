@@ -34,6 +34,9 @@ mod call;
 mod decide;
 mod ends;
 mod eval;
+mod pairs;
+mod shapes;
+mod terms;
 
 use crate::data::{Data, DefType, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -160,11 +163,6 @@ struct State {
     /// Pairs of variables one a plain copy of the other (`k = h`, smaller number first): the
     /// same value until either is bound again, so a test that narrows one narrows both.
     copies: BTreeSet<(u16, u16)>,
-    /// `(x, w)`: `x` names the store `w` names, or none of the stores `w` may name — `x` bound
-    /// from a projection rooted at `w` (`x = __lift.code`), kept across a join whose other side
-    /// has `w` null or `x` apart from `w`.  An identity test of the two then settles which side they are on: distinct
-    /// only where `w` is null (`OpDistinctStore(x, __lift)` guarding `x`'s free).
-    views: BTreeSet<(u16, u16)>,
     /// The function's closure-record variables (`___clos_N`), the same on every path: the
     /// `live_some` candidates of a store no record captures (`live_some_candidates`).
     records: BTreeSet<u16>,
@@ -194,6 +192,22 @@ struct State {
     /// as a variant literal mints one.  The absent half of a null test (`tag(x) == 0`) does
     /// not hold for them.
     tagged: BTreeSet<SKey>,
+    /// The pair relation (`pairs.rs`): per pair of places an identity test compares, the
+    /// combinations of what they name that occur together.
+    rel: pairs::Rel,
+    /// The graph set beside the records (`shapes.rs`, `LOFT_RECORDS_SHAPES=1`).
+    shapes: shapes::Shapes,
+}
+
+impl State {
+    /// A function's state at its start: nothing named yet, and the graph set's one empty
+    /// graph where it is on (`shapes.rs`).
+    fn start(def: &crate::data::Definition) -> State {
+        State {
+            shapes: shapes::Shapes::start(def),
+            ..State::default()
+        }
+    }
 }
 
 /// A set that holds a fact about a store on every path where the store is live: kept where
@@ -498,27 +512,6 @@ fn guarded_rest_reports() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_GUARDED_REST_REPORTS").is_none())
 }
 
-/// `LOFT_RECORDS_NO_SLOT_DEAD_ARM=1`: the dead arm of a slot liveness test leaves the store the
-/// slot names as it was (the records' bisect switch).
-fn slot_dead_arm() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_SLOT_DEAD_ARM").is_none())
-}
-
-/// `LOFT_RECORDS_NO_SLOT_CORR_JOIN=1`: a slot's correlation is intersected at a join and
-/// dropped at a re-mint of its store's site (the records' bisect switch).
-fn slot_corr_join() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_SLOT_CORR_JOIN").is_none())
-}
-
-/// `LOFT_RECORDS_NO_SLOT_CORR_NARROW=1`: a store narrowed out of a capture slot keeps its
-/// liveness, and a slot is narrowed only against one store (the records' bisect switch).
-fn slot_corr_narrow() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_SLOT_CORR_NARROW").is_none())
-}
-
 /// `LOFT_RECORDS_NO_KEEP_DROP_CASCADE=1`: a keep temporary's guarded `OpDropFnRef` cascades
 /// nothing, as the emitter's stand-down drop (the records' bisect switch).
 fn keep_drop_cascade() -> bool {
@@ -533,21 +526,25 @@ fn join_info(a: &SInfo, b: &SInfo) -> SInfo {
         (false, true) => y.clone(),
         (false, false) => BTreeSet::new(),
     };
+    let both_alts = match (a.has(LIVE), b.has(LIVE)) {
+        (true, true) => holder_alts(a).zip(holder_alts(b)),
+        _ => None,
+    };
+    // The names both sides' must-holders share.
+    let live = meet(&a.live, a.has(LIVE), &b.live, b.has(LIVE));
+    let alts = match (a.has(LIVE), b.has(LIVE)) {
+        (true, true) => match both_alts {
+            Some((x, y)) => normal_alts(x.into_iter().chain(y).collect(), &live),
+            None => Vec::new(),
+        },
+        (true, false) => a.alts.clone(),
+        (false, true) => b.alts.clone(),
+        (false, false) => Vec::new(),
+    };
     SInfo {
         status: a.status | b.status,
-        live: meet(&a.live, a.has(LIVE), &b.live, b.has(LIVE)),
-        alts: match (a.has(LIVE), b.has(LIVE)) {
-            (true, true) => match (holder_alts(a), holder_alts(b)) {
-                (Some(x), Some(y)) => normal_alts(
-                    x.into_iter().chain(y).collect(),
-                    &meet(&a.live, true, &b.live, true),
-                ),
-                _ => Vec::new(),
-            },
-            (true, false) => a.alts.clone(),
-            (false, true) => b.alts.clone(),
-            (false, false) => Vec::new(),
-        },
+        live,
+        alts,
         ended: meet(&a.ended, a.has(ENDED), &b.ended, b.has(ENDED)),
         stale: match (a.has(ENDED), b.has(ENDED)) {
             (true, true) => match (&a.stale, &b.stale) {
@@ -615,9 +612,8 @@ fn demote(st: &mut State, site: u32) {
                 if v.pts.remove(&Pt::Store(cur)) {
                     v.pts.insert(Pt::Store(old));
                 }
-                if v.corr.remove(&cur) && slot_corr_join() && (old_quiet || v.corr.contains(&old)) {
-                    v.corr.insert(old);
-                } else if !old_quiet {
+                v.corr.remove(&cur);
+                if !old_quiet {
                     v.corr.remove(&old);
                 }
             }
@@ -631,6 +627,7 @@ fn demote(st: &mut State, site: u32) {
             }
         }
     }
+    pairs::rename(st, cur, old);
 }
 
 /// Join the two arms of one branch.  They left the same state, so the arm that minted more at
@@ -645,61 +642,9 @@ fn join_arms(a: &State, b: &State) -> State {
     join_state(a, b)
 }
 
-/// A copy pair survives a join where, on each side, it was kept or both names are null there:
-/// two nulls are the same value (`LOFT_RECORDS_NO_NULL_COPY_JOIN=1` keeps only kept pairs).
+/// A copy pair survives a join where it was kept on each side.
 fn join_copies(a: &State, b: &State) -> BTreeSet<(u16, u16)> {
-    let null = |st: &State, v: u16| {
-        st.vars
-            .get(&v)
-            .is_none_or(|p| p.iter().all(|x| *x == Pt::Null))
-    };
-    let holds = |st: &State, p: &(u16, u16)| {
-        st.copies.contains(p)
-            || (!crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_NULL_COPY_JOIN").is_some())
-                && null(st, p.0)
-                && null(st, p.1))
-    };
-    a.copies
-        .union(&b.copies)
-        .filter(|p| holds(a, p) && holds(b, p))
-        .copied()
-        .collect()
-}
-
-/// The stores `v` may name on a path.
-fn stores_named(st: &State, v: u16) -> Vec<SKey> {
-    st.vars
-        .get(&v)
-        .map(|p| {
-            p.iter()
-                .filter_map(|x| if let Pt::Store(k) = x { Some(*k) } else { None })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// A view pair survives a join where, on each side, it was kept, its base is null there, or
-/// the view names none of the base's stores there.
-fn join_views(a: &State, b: &State) -> BTreeSet<(u16, u16)> {
-    let null = |st: &State, v: u16| {
-        st.vars
-            .get(&v)
-            .is_none_or(|p| p.iter().all(|x| *x == Pt::Null))
-    };
-    // The pair's claim, as the identity test reads it: `x` names `w`'s store, or none of the
-    // stores `w` may name.  A side whose `x` shares no store with `w` (`x` rebound to a fresh
-    // answer there) keeps it, as does a side where `w` is null.
-    let disjoint = |st: &State, p: &(u16, u16)| {
-        let w = stores_named(st, p.1);
-        stores_named(st, p.0).iter().all(|k| !w.contains(k))
-    };
-    let holds =
-        |st: &State, p: &(u16, u16)| st.views.contains(p) || null(st, p.1) || disjoint(st, p);
-    a.views
-        .union(&b.views)
-        .filter(|p| holds(a, p) && holds(b, p))
-        .copied()
-        .collect()
+    a.copies.intersection(&b.copies).copied().collect()
 }
 
 fn join_state(a: &State, b: &State) -> State {
@@ -784,7 +729,6 @@ fn join_state(a: &State, b: &State) -> State {
         points,
         nonnull: a.nonnull.intersection(&b.nonnull).copied().collect(),
         copies: join_copies(a, b),
-        views: join_views(a, b),
         records: a.records.union(&b.records).copied().collect(),
         placed: a.placed.union(&b.placed).copied().collect(),
         dropped: a.dropped.union(&b.dropped).copied().collect(),
@@ -793,7 +737,23 @@ fn join_state(a: &State, b: &State) -> State {
         dropped_must: join_must(a, b, |st| &st.dropped_must),
         tagged: join_must(a, b, |st| &st.tagged),
         mints: a.mints.clone(),
+        rel: pairs::join_rel(a, b),
+        shapes: shapes::join(&a.shapes, &b.shapes),
     }
+}
+
+/// The graph set's part of one function's run (`shapes.rs`): its findings, whether a state
+/// gave up, and the most graphs one state held.
+struct ShapeOut {
+    lines: Vec<String>,
+    /// Each store's facts (`shapes::facts_on`), for `Definition::store_facts`.
+    facts: Vec<String>,
+    top: bool,
+    top_at: Option<(u32, bool)>,
+    /// The records' findings the graphs vetoed (`ShapeRun::vetoes`).
+    vetoed: Vec<String>,
+    max: usize,
+    shadowed: usize,
 }
 
 /// The closure records' part of a state: slots, their source variables, fn-field captures.
@@ -823,20 +783,8 @@ fn join_slots(a: &State, b: &State) -> SlotParts {
             match into.get_mut(off) {
                 Some(x) => {
                     x.pts.extend(v.pts.iter().copied());
-                    // A store stays correlated with the slot where, on each side, it is
-                    // correlated there or not live (as for a value, `join_out`).
-                    x.corr = if slot_corr_join() {
-                        x.corr
-                            .union(&v.corr)
-                            .copied()
-                            .filter(|c| {
-                                (x.corr.contains(c) || !info_of(a, *c).has(LIVE))
-                                    && (v.corr.contains(c) || !info_of(b, *c).has(LIVE))
-                            })
-                            .collect()
-                    } else {
-                        x.corr.intersection(&v.corr).copied().collect()
-                    };
+                    // A store stays correlated with the slot where it is on both sides.
+                    x.corr = x.corr.intersection(&v.corr).copied().collect();
                 }
                 None => {
                     into.insert(*off, v.clone());
@@ -992,9 +940,11 @@ fn buf_arg_summary() -> bool {
 }
 
 /// One record per creation site.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct SiteRec {
     origin: Option<Origin>,
+    /// The line the site is first met at (`Run::site`), for a reader.
+    line: u32,
     holders: BTreeSet<u16>,
     uses: BTreeSet<String>,
     ends: BTreeSet<String>,
@@ -1011,6 +961,9 @@ struct Finding {
 struct Ops {
     database: u32,
     copy_record: u32,
+    coro_retain: u32,
+    free_ref: u32,
+    free_if_distinct: u32,
     set_dbref: u32,
     ref_is_null: u32,
     vector_is_null: u32,
@@ -1035,6 +988,9 @@ impl Ops {
         Ops {
             database: data.def_nr("OpDatabase"),
             copy_record: data.def_nr("OpCopyRecord"),
+            coro_retain: data.def_nr("OpCoroutineRetain"),
+            free_ref: data.def_nr("OpFreeRef"),
+            free_if_distinct: data.def_nr("OpFreeRefIfDistinct"),
             set_dbref: data.def_nr("OpSetDbRef"),
             ref_is_null: data.def_nr("OpRefIsNull"),
             vector_is_null: data.def_nr("OpVectorIsNull"),
@@ -1091,6 +1047,7 @@ fn member_key(t: u16, i: u16) -> Option<u16> {
 /// The evaluation steps one function may take before it is marked imprecise.
 const STEP_BUDGET: usize = 4_000_000;
 
+#[derive(Clone)]
 struct Run<'a> {
     data: &'a Data,
     ops: &'a Ops,
@@ -1147,6 +1104,11 @@ struct Run<'a> {
     /// The guarded frees of one variable against another, after which the code generator resets
     /// the variable where the free ran (`Codegen::generate_call`, `@FR-O-NoDiverge`).
     cond_resets: BTreeSet<usize>,
+    /// The `OpCoroutineRetain` leaf calls of a `Set` right-hand side (`(G-Hold)`,
+    /// `scopes::handles`): each mints a hold of its own for the destination (including inside an
+    /// `if` / `match` branch), whereas a retain passed straight to a generator call is the
+    /// callee's hold.
+    retain_binds: BTreeSet<usize>,
     /// The `OpDropFnRef(f)` nodes inside the emitter's stand-down guard
     /// (`if OpDistinctStore(OpFnRefClosure(f), …)`, `get_free_vars::fnref_stand_down`): the
     /// fn-ref's own release, which runs only for a closure no local record releases, so its
@@ -1177,6 +1139,10 @@ struct Run<'a> {
     /// A tuple literal met as a MEMBER of an enclosing tuple's value (the tail of a
     /// `tuple_member_move` block): its stores are that member's, not handed on.
     member_tuple: bool,
+    /// The pairs of places this function's identity tests compare (`pairs.rs`).
+    pairs: BTreeSet<(pairs::Place, pairs::Place)>,
+    /// The graph set's part of the walk (`shapes.rs`).
+    shape: shapes::ShapeRun,
 }
 
 impl Run<'_> {
@@ -1188,6 +1154,7 @@ impl Run<'_> {
         let s = self.sites.len() as u32;
         self.sites.push(SiteRec {
             origin: Some(origin),
+            line: self.line,
             ..Default::default()
         });
         self.site_of.insert(key, s);
@@ -1291,7 +1258,7 @@ impl Run<'_> {
             val
         };
         st.copies.retain(|&(a, b)| a != v && b != v);
-        st.views.retain(|&(a, b)| a != v && b != v);
+        pairs::forget_var(st, v);
         for k in Self::stores_of(&Self::pts(st, v)) {
             let info = info_of(st, k);
             if info.has(LIVE)
@@ -1442,6 +1409,32 @@ fn traced(name: &str) -> bool {
         .is_some_and(|f| name.contains(f))
 }
 
+/// The `OpCoroutineRetain` leaf calls of a bind's value, through its branches and block tails
+/// (`Run::retain_binds`, `(G-Hold)`).
+fn mark_retain_leaves(rhs: &Value, retain: u32, out: &mut BTreeSet<usize>) {
+    let inner = rhs.unspan();
+    match inner {
+        Value::If(_, t, e) => {
+            mark_retain_leaves(t, retain, out);
+            mark_retain_leaves(e, retain, out);
+        }
+        Value::Block(bl) => {
+            if let Some(tail) = bl.operators.last() {
+                mark_retain_leaves(tail, retain, out);
+            }
+        }
+        Value::Insert(ops) => {
+            if let Some(tail) = ops.last() {
+                mark_retain_leaves(tail, retain, out);
+            }
+        }
+        Value::Call(op, _) if *op == retain => {
+            out.insert(std::ptr::from_ref(inner) as usize);
+        }
+        _ => {}
+    }
+}
+
 /// Run one function's body; its answer, findings and records.
 fn run_fn<'a>(
     data: &'a Data,
@@ -1451,7 +1444,7 @@ fn run_fn<'a>(
 ) -> Run<'a> {
     let def = data.def(d_nr);
     let params = def.variables.arguments();
-    let mut st = State::default();
+    let mut st = State::start(def);
     for &p in &params {
         st.vars.insert(p, [Pt::Param(p)].into());
     }
@@ -1483,6 +1476,7 @@ fn run_fn<'a>(
         rebinds: BTreeMap::new(),
         resets: BTreeSet::new(),
         cond_resets: BTreeSet::new(),
+        retain_binds: BTreeSet::new(),
         standdown_drops: BTreeSet::new(),
         released_records: BTreeSet::new(),
         fn_record: BTreeMap::new(),
@@ -1492,19 +1486,21 @@ fn run_fn<'a>(
         freed_temps: BTreeSet::new(),
         par_sources: Vec::new(),
         member_tuple: false,
+        pairs: BTreeSet::new(),
+        shape: shapes::ShapeRun::for_fn(def.name()),
     };
     let body = def.code.clone();
+    run.pairs = run.pair_places(&body);
     // One pass in emission order: which assignments are first, each reassignment's lowering,
     // and the frees the code generator follows with a reset to null.
     let mut seen: BTreeSet<u16> = run.params.iter().copied().collect();
     let mut owned_reassigned: BTreeSet<u16> = BTreeSet::new();
-    let unconditional = data.def_nr("OpFreeRef");
-    let if_distinct = data.def_nr("OpFreeRefIfDistinct");
     let vars = &def.variables;
     body.walk(&mut |n| {
         let at = std::ptr::from_ref(n) as usize;
         match n {
             Value::Set(x, val) => {
+                mark_retain_leaves(val, ops.coro_retain, &mut run.retain_binds);
                 if seen.insert(*x) {
                     run.first_sets.insert(at);
                 } else {
@@ -1518,21 +1514,21 @@ fn run_fn<'a>(
             // The interpreter resets after EVERY `OpFreeRef` of a variable unless
             // `LOFT_NO_FREE_RESET` (`Codegen::generate_call`, the twin of this test).
             Value::Call(op, args)
-                if (*op == unconditional || *op == if_distinct)
+                if (*op == ops.free_ref || *op == ops.free_if_distinct)
                     && let Some(Value::Var(x)) = args.first().map(Value::unspan)
                     && (owned_reassigned.contains(x)
                         || vars.is_lift_temp(*x)
-                        || (*op == unconditional && !crate::keys::free_reset_off())) =>
+                        || (*op == ops.free_ref && !crate::keys::free_reset_off())) =>
             {
                 run.resets.insert(at);
-                if *op == unconditional && vars.is_compiler_generated(*x) {
+                if *op == ops.free_ref && vars.is_compiler_generated(*x) {
                     run.freed_temps.insert(*x);
                 }
             }
             // …and after a guarded free of one variable against another, where the free ran
             // (`LOFT_NO_GUARDED_FREE_RESET`, the twin of `Codegen::generate_call`'s test).
             Value::Call(op, args)
-                if *op == if_distinct
+                if *op == ops.free_if_distinct
                     && matches!(args.first().map(Value::unspan), Some(Value::Var(_)))
                     && matches!(args.get(1).map(Value::unspan), Some(Value::Var(_)))
                     && !crate::keys::guarded_free_reset_off() =>
@@ -1549,7 +1545,7 @@ fn run_fn<'a>(
         run.answer = run.answer.join(run.summary_of(&value.pts));
         run.leaving(&s, &value, Run::tail_var(&body));
         Run::hand_on(&mut s, &value);
-        run.exit(&s, "the end of the function");
+        run.exit(&mut s, "the end of the function");
     }
     run
 }
@@ -1767,7 +1763,7 @@ fn analyse_all(
     data: &Data,
     ops: &Ops,
     sum: &mut BTreeMap<u32, Summary>,
-) -> BTreeMap<u32, (Vec<String>, bool)> {
+) -> BTreeMap<u32, (Vec<String>, bool, ShapeOut)> {
     let fns: Vec<u32> = (0..data.definitions())
         .filter(|&d| is_analysed(data, d))
         .collect();
@@ -1778,7 +1774,7 @@ fn analyse_all(
     let t_all = std::time::Instant::now();
     let mut slow: Vec<(u128, u32)> = Vec::new();
     let mut runs = 0usize;
-    let mut found: BTreeMap<u32, (Vec<String>, bool)> = BTreeMap::new();
+    let mut found: BTreeMap<u32, (Vec<String>, bool, ShapeOut)> = BTreeMap::new();
     for comp in components(data, &fns) {
         for _ in 0..8 {
             let mut changed = false;
@@ -1787,22 +1783,42 @@ fn analyse_all(
                 if profile && std::env::var_os("LOFT_STORE_PROFILE_EACH").is_some() {
                     eprintln!("[stores] start {}", data.def(d).name());
                 }
-                let (answer, imprecise, lines) = {
+                let (answer, imprecise, lines, shape) = {
                     let run = run_fn(data, ops, sum, d);
-                    let lines: Vec<String> = run
-                        .findings
-                        .iter()
-                        .map(|(f, line)| {
-                            format!(
-                                "store-{} {}{}{}",
-                                f.kind,
-                                site_label(&run, f.site),
-                                f.detail,
-                                line_note(*line)
-                            )
-                        })
-                        .collect();
-                    (run.answer, run.imprecise, lines)
+                    let mut shape = shape_out(&run);
+                    let mut lines: Vec<String> = Vec::new();
+                    let terms = (!run.findings.is_empty()).then(|| terms::Terms::of(data, d));
+                    for (f, line) in &run.findings {
+                        let detail = terms
+                            .as_ref()
+                            .map_or_else(|| f.detail.clone(), |t| t.say(&f.detail, *line));
+                        let text = format!(
+                            "store-{} {}{detail}{}",
+                            f.kind,
+                            site_label(&run, f.site),
+                            line_note(*line)
+                        );
+                        // The heap graphs veto a store-lifetime finding about a local they
+                        // followed there with every target known (@PLN237 H2).
+                        let subject = f.detail.split('`').nth(1).unwrap_or_default();
+                        let vetoed = if f.kind == "leak" {
+                            run.shape.vetoes_leak(f.site)
+                        } else {
+                            run.shape.vetoes(f.kind, subject, *line)
+                        };
+                        if f.kind == "leak"
+                            && run.shape.explain
+                            && let Some(why) = run.shape.leak_kept_by(f.site)
+                        {
+                            eprintln!("    leak of site {} kept: {why}", f.site);
+                        }
+                        if shapes::on() && vetoed {
+                            shape.vetoed.push(text);
+                        } else {
+                            lines.push(text);
+                        }
+                    }
+                    (run.answer, run.imprecise, lines, shape)
                 };
                 runs += 1;
                 if profile {
@@ -1825,7 +1841,7 @@ fn analyse_all(
                     sum.insert(d, new);
                     changed = true;
                 }
-                found.insert(d, (lines, imprecise));
+                found.insert(d, (lines, imprecise, shape));
             }
             if !changed {
                 break;
@@ -1857,12 +1873,90 @@ pub fn findings(data: &Data) -> Vec<(u32, String)> {
     let mut sum = BTreeMap::new();
     let found = analyse_all(data, &ops, &mut sum);
     let mut out = Vec::new();
-    for (d, (lines, ok)) in &found {
-        if !ok {
+    for (d, (lines, imprecise, shape)) in &found {
+        if !imprecise {
             out.extend(lines.iter().map(|l| (*d, l.clone())));
+            // The graph set's findings where it followed the whole function, tagged (@PLN237 H1).
+            if !shape.top {
+                out.extend(shape.lines.iter().map(|l| {
+                    // `store-<kind> <detail>`, the witness after it left out.
+                    let first = l.lines().next().unwrap_or_default();
+                    let (kind, detail) = first.split_once(' ').unwrap_or((first, ""));
+                    (*d, format!("{kind} (heap graphs) {detail}"))
+                }));
+            }
         }
     }
     out
+}
+
+/// `@PLN237` — each analysed function's store facts, in the source's terms: per store where it
+/// is made, the source locals and records that hold it, what it holds, where it ends and why,
+/// and whether the function hands it out (`Run::story_lines`).  The lowering's temps never
+/// appear.  A function the graphs gave up on says where; one the records lost says so.  For a
+/// tool that keeps them beside a function's other state (the scoped image's `[state]` lines);
+/// `LOFT_STORE_FACTS=<fn>` prints them under the checker as `STATE` lines.
+pub fn store_facts(data: &Data) -> BTreeMap<u32, String> {
+    shapes::set_facts(true);
+    let found = {
+        let ops = Ops::new(data);
+        let mut sum = BTreeMap::new();
+        analyse_all(data, &ops, &mut sum)
+    };
+    shapes::set_facts(false);
+    found
+        .into_iter()
+        .map(|(d, (_, imprecise, shape))| (d, facts_text(imprecise, &shape)))
+        .collect()
+}
+
+/// The graph set's part of one function's walk (`analyse_all`): its findings with their
+/// witness paths, the stores' facts where they are gathered, and how far it followed.
+fn shape_out(run: &Run) -> ShapeOut {
+    let terms = (!run.shape.findings.is_empty()).then(|| terms::Terms::of(run.data, run.d_nr));
+    ShapeOut {
+        lines: run
+            .shape
+            .findings
+            .iter()
+            .map(|(key, detail)| {
+                let witness = run.shape.witness.get(key).map_or("", String::as_str);
+                let detail = terms
+                    .as_ref()
+                    .map_or_else(|| detail.clone(), |t| t.say(detail, key.1));
+                format!("store-{} {detail}{}{witness}", key.0, line_note(key.1))
+            })
+            .collect(),
+        facts: if shapes::facts_on() {
+            run.story_lines()
+        } else {
+            Vec::new()
+        },
+        top: run.shape.top,
+        top_at: run.shape.top_at,
+        max: run.shape.max,
+        shadowed: run.shape.shadowed,
+        vetoed: Vec::new(),
+    }
+}
+
+/// One function's store facts as text (`store_facts`).
+fn facts_text(imprecise: bool, shape: &ShapeOut) -> String {
+    if shape.top {
+        format!("stores=gave-up line={}", shape.top_at.map_or(0, |(l, _)| l))
+    } else if imprecise {
+        "stores=unknown".to_string()
+    } else {
+        shape.facts.join("\n")
+    }
+}
+
+/// `LOFT_STORE_FACTS=<fn>`: the functions whose store facts the checker prints.
+fn facts_shown(name: &str) -> bool {
+    static ON: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    ON.get_or_init(|| std::env::var("LOFT_STORE_FACTS").ok())
+        .as_deref()
+        .is_some_and(|f| name.contains(f))
 }
 
 /// The observer entry point, at the end of `close_program`.
@@ -1876,6 +1970,8 @@ pub fn observe(data: &Data) {
     let mut sum = BTreeMap::new();
     let found = analyse_all(data, &ops, &mut sum);
     let mut reds = 0usize;
+    let (mut shape_reds, mut shape_top, mut shape_max, mut shadowed, mut vetoed) =
+        (0usize, 0, 0, 0, 0);
     for d in (0..data.definitions()).filter(|&d| is_analysed(data, d)) {
         let name = data.def(d).name().to_string();
         let shown = table
@@ -1888,20 +1984,85 @@ pub fn observe(data: &Data) {
             let run = run_fn(data, &ops, &sum, d);
             print_records(&run, &name, sum[&d]);
         }
-        if check && let Some((lines, false)) = found.get(&d) {
+        if check && let Some((lines, false, _)) = found.get(&d) {
             for l in lines {
                 eprintln!("RED {name}: {l}");
                 reds += 1;
             }
         }
+        if facts_shown(&name)
+            && let Some((_, imprecise, shape)) = found.get(&d)
+        {
+            for l in facts_text(*imprecise, shape).lines() {
+                eprintln!("STATE {name}: {l}");
+            }
+        }
+        // The graph set's findings (`shapes.rs`), where it followed the whole function.
+        if check && let Some((_, imprecise, shape)) = found.get(&d) {
+            shape_max = shape_max.max(shape.max);
+            shadowed += shape.shadowed;
+            if !*imprecise {
+                for l in &shape.vetoed {
+                    eprintln!("VETO {name}: {l}");
+                    vetoed += 1;
+                }
+            }
+            if shape.top || *imprecise {
+                shape_top += usize::from(shape.top);
+                if let Some((line, shadow)) = shape.top_at {
+                    eprintln!(
+                        "SHAPE {name}: gave up at line {line}{}: more graphs than the cap",
+                        if shadow {
+                            " (in an arm the records rule out)"
+                        } else {
+                            ""
+                        }
+                    );
+                }
+            } else {
+                for l in &shape.lines {
+                    eprintln!("SHAPE {name}: {l}");
+                    shape_reds += 1;
+                }
+            }
+        }
     }
     if check {
         eprintln!("STORE-RECORDS: {reds} RED finding(s)");
+        if shapes::on() {
+            eprintln!(
+                "STORE-SHAPES: {shape_reds} finding(s); gave up in {shape_top} function(s); \
+                 at most {shape_max} graph(s); {shadowed} arm(s) the records rule out and a graph runs; \
+                 {vetoed} records finding(s) vetoed"
+            );
+        }
     }
 }
 
 fn site_label(run: &Run, site: u32) -> String {
-    match run.sites.get(site as usize).and_then(|s| s.origin.as_ref()) {
+    let Some(rec) = run.sites.get(site as usize) else {
+        return String::new();
+    };
+    if !terms::raw() {
+        // In the source's terms (@PLN237 H5): what made the store, and where.
+        let at = if rec.line == 0 {
+            String::new()
+        } else {
+            format!(" at line {}", rec.line)
+        };
+        return match rec.origin.as_ref() {
+            Some(Origin::Mint | Origin::MintInto(_)) => format!("[the store made{at}] "),
+            Some(Origin::Copy) => format!("[a copy made{at}] "),
+            Some(Origin::Place) => format!("[the record placed{at}] "),
+            Some(Origin::Call(d)) => {
+                let f = run.data.def(*d).name();
+                let f = f.strip_prefix("n_").unwrap_or(f);
+                format!("[the store `{f}(…)` answers{at}] ")
+            }
+            None => String::new(),
+        };
+    }
+    match rec.origin.as_ref() {
         Some(Origin::Mint | Origin::MintInto(_)) => format!("[store #{site}, minted] "),
         Some(Origin::Copy) => format!("[store #{site}, copied] "),
         Some(Origin::Place) => format!("[store #{site}, placed] "),
@@ -1975,61 +2136,6 @@ fn null_init_mints(
 
 /// The records driven from a hand-built function body: a shape no source spelling reaches
 /// (no loft source frees) can still be checked to be reported, and each rule gets a unit test.
-/// The view relation (`State::views`).  `LOFT_RECORDS_NO_VIEW_PAIRS=1` leaves it out.
-fn views_enabled() -> bool {
-    !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VIEW_PAIRS").is_some())
-}
-
-/// The paths a value can end on, as `(arm, tail)`: the arms of an `if`, and in a block its last
-/// statement, through spans.  `arm` is the whole arm, for asking what that path sets.
-fn value_tails<'v>(data: &Data, v: &'v Value, out: &mut Vec<(&'v Value, &'v Value)>) {
-    // A block's value is its last statement that is not a free: the frees the scan appends
-    // after the value answer nothing (`{ __lift = f(); __lift.x; OpFreeRef(__lift_1) }`).
-    fn is_free(data: &Data, op: &Value) -> bool {
-        matches!(op.unspan(), Value::Call(d, _)
-            if matches!(data.def(*d).name(),
-                "OpFreeRef" | "OpFreeRefIfDistinct" | "OpFreeRefUnlessEntry" | "OpFreeText"))
-    }
-    fn last_value<'v>(data: &Data, ops: &'v [Value]) -> Option<&'v Value> {
-        ops.iter().rev().find(|op| !is_free(data, op))
-    }
-    fn tail<'v>(data: &Data, v: &'v Value) -> &'v Value {
-        match v.unspan() {
-            Value::Block(bl) if !bl.operators.is_empty() => {
-                last_value(data, &bl.operators).map_or(v.unspan(), |l| tail(data, l))
-            }
-            other => other,
-        }
-    }
-    match v.unspan() {
-        Value::If(_, t, e) => {
-            value_tails(data, t, out);
-            value_tails(data, e, out);
-        }
-        Value::Block(bl) if !bl.operators.is_empty() => {
-            let last =
-                last_value(data, &bl.operators).unwrap_or_else(|| bl.operators.last().unwrap());
-            if matches!(last.unspan(), Value::If(..)) {
-                value_tails(data, last, out);
-            } else {
-                out.push((v, tail(data, v)));
-            }
-        }
-        _ => out.push((v, v)),
-    }
-}
-
-/// Does `v` assign `w` anywhere inside it?
-fn sets_var(v: &Value, w: u16) -> bool {
-    let mut found = false;
-    v.walk(&mut |n| {
-        if matches!(n, Value::Set(x, _) if *x == w) {
-            found = true;
-        }
-    });
-    found
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2070,7 +2176,7 @@ mod tests {
         let mut sum = BTreeMap::new();
         analyse_all(&p.data, &ops, &mut sum)
             .remove(&d)
-            .map(|(lines, _)| lines)
+            .map(|(lines, _, _)| lines)
             .unwrap_or_default()
     }
 

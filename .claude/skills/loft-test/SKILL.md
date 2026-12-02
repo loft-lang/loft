@@ -181,8 +181,8 @@ as green.)
 ## Pure loft tests — suite cells, `tests/scripts/*.loft` and `tests/docs/*.loft`
 
 A suite cell runs on both backends through `loft --tests` (`make suite`, the required
-`Language suite` check).  In this repo a `.loft` test file is **three legs for the price of
-one** under `tests/docs/`, two under `tests/scripts/`.  The same file is picked up by:
+`Language suite` check).  In this repo a `.loft` test file under `tests/docs/` or
+`tests/scripts/` is picked up by:
 
 - `tests/wrap.rs::dir` and the chunked `loft_suite_NN` tests (the chunking is explained at
   wrap.rs § loft_suite) — runs it through the **interpreter** end-to-end.
@@ -214,8 +214,7 @@ integration tests.**  A `code!(...)` test in `tests/issues.rs`
 exercises one execution path (the in-process interpreter via
 `State::execute`).  A `.loft` program runs on both backends — interpreter
 and `--native` — and any divergence between them surfaces as a
-backend-specific failure (a `tests/docs` page also gets a wasm leg; a
-`tests/scripts` file's wasm leg is only the corpus sweep).  When you fix a
+backend-specific failure (the wasm leg of either is the corpus sweep).  When you fix a
 codegen bug, one cell in the language suite locks both backends in one
 stroke; the same coverage in Rust would be separate tests.
 
@@ -266,12 +265,14 @@ When a script can't run in one backend (rare; usually a known feature
 gap), name it in the relevant skip array instead of marking the script
 itself with `@EXPECT_FAIL`:
 
-| Constant | File | When to add |
-|---|---|---|
+| Constant | When to add |
+|---|---|
 | `SUITE_SKIP` (in `wrap.rs`) | Used for "interpreter can't run this" — extremely rare since the interpreter is the reference backend. |
-| `WASM_SKIP` (in `wrap.rs`) | Add when WASM build can't accept the script (e.g. threading model differences).  An entry carries the open issue and the condition that removes it (TESTING.md § Every skip). |
 | `NATIVE_SKIP` (in `native.rs`) | For `tests/docs/`: native-specific feature gap. |
 | `SCRIPTS_NATIVE_SKIP` (in `native.rs`) | Same as `NATIVE_SKIP` but for `tests/scripts/`. |
+
+The library-test lists (`LIB_*_SKIP` in `wrap.rs`, `native.rs`, `html_wasm.rs`) and what every
+entry must carry are TESTING.md § Every skip.
 
 Prefer `@EXPECT_FAIL` for "this is broken right now" (single source of
 truth in the script) and the skip arrays for "this backend
@@ -282,8 +283,8 @@ status).
 
 - The bug reproduces in a sequence of statements that already mirrors
   loft idioms (file I/O, struct construction, vector ops).
-- You want all three backends to assert the same behaviour without
-  writing the assertion three times.
+- You want both backends to assert the same behaviour without
+  writing the assertion twice.
 - The fix is in codegen / runtime, where backend divergence is the
   actual hazard.
 - The compiler path synthesises a definition (a wrapper, a dispatcher, an
@@ -295,7 +296,7 @@ status).
 
 - The behaviour is a pure parse-error (no runtime to verify) — use
   `code!(...).error(...)` in `tests/parse_errors.rs`, faster than
-  spinning up wrap+native+wasm.
+  spinning up both backends.
 - You need precise control over a `Value` comparison or type — use
   `code!(...).expr(...).result(Value::Int(...))` in `tests/issues.rs`.
 - The bug is in the testing harness itself.

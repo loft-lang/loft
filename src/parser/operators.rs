@@ -1469,9 +1469,15 @@ impl Parser {
     ];
 
     /// The `operator compare` an order form on these operand types reaches
-    /// ([`Self::operator_member`]).
-    pub(crate) fn operator_compare(&mut self, types: &[Type]) -> Option<u32> {
-        self.operator_member("compare", types)
+    /// ([`Self::operator_member`]); `written` is the operator the program wrote, which a
+    /// refusal names (`<=>`, `>`).
+    pub(crate) fn operator_compare(&mut self, types: &[Type], written: &str) -> Option<u32> {
+        self.operator_member_as("compare", types, Some(written))
+    }
+
+    /// [`Self::operator_member_as`] naming the form's own symbol in a refusal.
+    pub(crate) fn operator_member(&mut self, form: &str, types: &[Type]) -> Option<u32> {
+        self.operator_member_as(form, types, None)
     }
 
     /// `@FR-Op-Back` (@PLN182) — the `operator <form>` a binary form on these operand types
@@ -1479,8 +1485,14 @@ impl Parser {
     /// right operand's type exactly as the method call `a.<form>(b)` would.  A plain `fn` of
     /// the name is an ordinary method and reaches nothing here (`@FR-Op-Mark`): where the type
     /// has one and no other way to answer the form, the refusal names it and the answer is
-    /// `Some(u32::MAX)`, so the caller does not add a second, vaguer one.
-    pub(crate) fn operator_member(&mut self, form: &str, types: &[Type]) -> Option<u32> {
+    /// `Some(u32::MAX)`, so the caller does not add a second, vaguer one.  The refusal names
+    /// `written` when given, else the form's symbol.
+    pub(crate) fn operator_member_as(
+        &mut self,
+        form: &str,
+        types: &[Type],
+        written: Option<&str>,
+    ) -> Option<u32> {
         // `@FR-Op-Std` — the stdlib's own bodies reach the stdlib's operator definitions, never
         // a user's: nothing to look up while `default/` is parsed (each lookup builds a key).
         if self.default || types.len() != 2 || types.iter().any(Type::is_unknown) {
@@ -1505,14 +1517,22 @@ impl Parser {
         // The left type's own key (`t_<len><T>_<form>`): its one definition, or — a type with
         // several of the name — the overload set under the bare name, chosen among by
         // `@FR-Disp-Select` as `a.<form>(b)` would choose.
-        let key = self.data.find_op_method(u16::MAX, form, &types[0]);
+        // The operator is keyed by its form behind a `#` (`@FR-Op-Name`); a PLAIN method of the
+        // form's name is found apart, for `(Op-Mark)`'s hint below.
+        let mut key = self.data.find_op_method(u16::MAX, form, &types[0]);
         if key == u32::MAX {
-            return None;
+            key = self.data.find_plain_method(u16::MAX, form, &types[0]);
+            if key == u32::MAX {
+                return None;
+            }
         }
         let routed = self.data.routed_types(types);
-        let set_source = self.data.receiver_overload_source(form, &types[0]);
-        let chosen = if self.data.has_overload_set_in(set_source, form) {
-            match self.select_overload(set_source, form, &routed) {
+        let op = crate::data::Data::op_key(form);
+        let set_source = self.data.receiver_overload_source(&op, &types[0]);
+        let chosen = if self.data.def(key).operator_form()
+            && self.data.has_overload_set_in(set_source, &op)
+        {
+            match self.select_overload(set_source, &op, &routed) {
                 crate::parser::dispatch::Selection::One(d) => d,
                 crate::parser::dispatch::Selection::Ambiguous(_) => return None,
                 // The set is the NAME's, across receivers: none of its members applying says
@@ -1541,7 +1561,8 @@ impl Parser {
             }
             return Some(chosen);
         }
-        let (_, symbol, old) = Self::OPERATOR_FORMS.iter().find(|(f, _, _)| *f == form)?;
+        let (_, table_symbol, old) = Self::OPERATOR_FORMS.iter().find(|(f, _, _)| *f == form)?;
+        let symbol = written.unwrap_or(table_symbol);
         if self
             .user_op_method(old, types)
             .is_none_or(|d| d == u32::MAX)
@@ -1581,9 +1602,12 @@ impl Parser {
         };
         let own = *own;
         let operand = operand.unrewritten();
-        let m = self.data.find_op_method(u16::MAX, form, &operand);
+        let mut m = self.data.find_op_method(u16::MAX, form, &operand);
         if m == u32::MAX {
-            return None;
+            m = self.data.find_plain_method(u16::MAX, form, &operand);
+            if m == u32::MAX {
+                return None;
+            }
         }
         let takes = self.data.visible_params(m);
         let mine = takes.first().is_some_and(
@@ -1661,17 +1685,43 @@ impl Parser {
         // INTO a struct is always asked: the stdlib declares conversions (`operator
         // to_version`) without setting the flag, and the flag is not in a warm stdlib cache,
         // so a cast must not depend on whether the stdlib was parsed or loaded.
+        let from = &from.unrewritten();
+        let from_tv = match from.base() {
+            Type::Reference(tv, _) if self.data.is_type_var_placeholder(*tv) => Some(*tv),
+            _ => None,
+        };
         if self.default
-            || (!self.data.user_operator_conversions && !matches!(to.base(), Type::Reference(..)))
+            || (!self.data.user_operator_conversions
+                && from_tv.is_none()
+                && !matches!(to.base(), Type::Reference(..)))
         {
             return None;
         }
-        let from = &from.unrewritten();
         let name = self.data.conversion_name(to.base())?;
-        let form = format!("to_{name}");
-        let m = self.data.find_op_method(u16::MAX, &form, from.base());
-        if m == u32::MAX {
+        let form = crate::data::Data::op_key(&format!("to_{name}"));
+        if let Some(tv) = from_tv
+            && !self.has_bound_for_method(&form, tv, None)
+        {
             return None;
+        }
+        let m = if let Some(tv) = from_tv {
+            self.data.def_nr(&self.data.method_key(tv, &form, 1))
+        } else {
+            self.data.find_op_method(u16::MAX, &form, from.base())
+        };
+        if m == u32::MAX {
+            // A PLAIN `fn to_<t>` is not the operator's key (`@FR-Op-Name`); found by its name,
+            // it is the method `@FR-Op-Mark`'s refusal names.
+            let plain = if from_tv.is_none() {
+                self.data.find_plain_method(
+                    u16::MAX,
+                    crate::data::Data::form_of_key(&form),
+                    from.base(),
+                )
+            } else {
+                u32::MAX
+            };
+            return (plain != u32::MAX && !self.data.def(plain).operator_form()).then_some(false);
         }
         if !self.data.def(m).operator_form() {
             return Some(false);
@@ -1826,6 +1876,86 @@ impl Parser {
             &[read, Value::Int(disc)],
         );
         Type::Boolean
+    }
+
+    /// `@FR-Op-Order` (@PLN236 C9) — `a <=> b` is ONE call of the left operand's `operator
+    /// compare`, answering its `Ordering`: the form of `compare`, which is not called by name
+    /// (`@FR-Op-Name`).  A program type's member is found as `<` finds it (`operator_compare`,
+    /// `@FR-Op-Left`, overloads and templates included); a built-in type's is the stdlib's.
+    pub(crate) fn three_way_compare(
+        &mut self,
+        code: &mut Value,
+        right: Value,
+        right_tp: Type,
+        left_tp: Type,
+    ) -> Type {
+        let ordering = self.data.def_nr("Ordering");
+        let answer = Type::Enum(ordering, false, crate::data::Deps::none());
+        if left_tp.is_unknown() || right_tp.is_unknown() {
+            return answer;
+        }
+        // Inside a generic, the bound's `operator compare` member (`Ordered`): its stub, which
+        // the monomorph resolves to each type's own, as `<` reaches `OpLt`'s.
+        if let Type::Reference(tv, _) = left_tp.base()
+            && self.data.is_type_var_placeholder(*tv)
+        {
+            let key = crate::data::Data::op_key("compare");
+            let stub = if self.has_bound_for_method(&key, *tv, None) {
+                self.data.def_nr(&self.data.method_key(*tv, &key, 2))
+            } else {
+                u32::MAX
+            };
+            if stub != u32::MAX {
+                let mut call = Value::Null;
+                let left = code.clone();
+                let tp = self.call_nr(
+                    &mut call,
+                    stub,
+                    &[left, right],
+                    &[left_tp, right_tp],
+                    true,
+                    &[],
+                    None,
+                );
+                *code = call;
+                return if tp.is_unknown() { answer } else { tp };
+            }
+        }
+        // `Some(u32::MAX)`: refused already, named by `operator_compare` (`@FR-Op-Mark`).
+        let member = self.operator_compare(&[left_tp.clone(), right_tp.clone()], "<=>");
+        let refused = member == Some(u32::MAX);
+        let cmp = member.unwrap_or_else(|| self.data.find_op_method(u16::MAX, "compare", &left_tp));
+        if cmp == u32::MAX {
+            if !self.first_pass && !refused {
+                let t = left_tp.base().source_name(&self.data);
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`<=>` compares by `operator compare`, and `{t}` has none: declare \
+                     `operator compare(self: {t}, other: {t}) -> Ordering`"
+                );
+            }
+            *code = Value::Null;
+            return answer;
+        }
+        let Ok(cmp) = self.operator_instance(cmp, "compare", &[left_tp.clone(), right_tp.clone()])
+        else {
+            *code = Value::Null;
+            return answer;
+        };
+        let mut call = Value::Null;
+        let left = code.clone();
+        let tp = self.call_nr(
+            &mut call,
+            cmp,
+            &[left, right],
+            &[left_tp, right_tp],
+            true,
+            &[],
+            None,
+        );
+        *code = call;
+        if tp.is_unknown() { answer } else { tp }
     }
 
     /** Mutate current code when it reads a value into writing it. This is needed for assignments.
@@ -2499,11 +2629,19 @@ impl Parser {
                 }
             }
             if operator.is_empty() {
-                // `expr is VariantName` — variant check at comparison precedence.
-                // Returns boolean: true if the enum value matches the named variant.
+                // `expr is [not] V₁ | V₂` — variant check at comparison precedence.
+                // Returns boolean: true if (or for `is not`, unless) the enum value matches.
                 if precedence == 3 && self.lexer.has_token("is") {
+                    let save_not = self.lexer.link();
+                    let negated = if self.lexer.has_identifier().as_deref() == Some("not") {
+                        true
+                    } else {
+                        self.lexer.revert(save_not);
+                        false
+                    };
                     if let Some(variant_name) = self.lexer.has_identifier() {
-                        current_type = self.parse_is_variant(code, &current_type, &variant_name);
+                        current_type =
+                            self.parse_is_variant(code, &current_type, &variant_name, negated);
                     } else {
                         // A value after `is` (`x is 3`): read it as the operand the author
                         // wrote, so the condition ends where they ended it and the body that
@@ -2680,7 +2818,7 @@ impl Parser {
                 }
             }
             // @PLN102 — non-associative comparison guard (see `compared_at_this_level`).
-            if matches!(operator, "==" | "!=" | "<" | "<=" | ">" | ">=") {
+            if matches!(operator, "==" | "!=" | "<" | "<=" | ">" | ">=" | "<=>") {
                 if compared_at_this_level && self.first_pass {
                     diagnostic!(
                         self.lexer,
@@ -2707,7 +2845,7 @@ impl Parser {
             // the copy a bind would make of it, so `v[..-1] + [x]` concatenates.
             if operator == "+"
                 && ls.is_empty()
-                && let Type::Iterator(elm, _) = current_type.base()
+                && let Type::Iterator(elm, ..) = current_type.base()
             {
                 let want = Type::Vector(elm.clone(), crate::data::Deps::none());
                 let is_tp = current_type.clone();
@@ -3470,6 +3608,29 @@ impl Parser {
             // how the type evolves through a chained expression
             // like `a.v.0` — the shape that hid the P197 dep loss.
             self.record_type_trace(&t);
+        }
+        // `@FR-I-Break` — `#break` after a projection: only a cursor VARIABLE names
+        // the loop that walks it, and a cursor kept in a field or an element cannot be broken.
+        if self.lexer.peek_token("#")
+            && self.lexer.peek_glued()
+            && !matches!(code.unspan(), Value::Var(_))
+        {
+            let link = self.lexer.link();
+            self.lexer.has_token("#");
+            if self.lexer.has_token("break") {
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "`#break` ends the loop walking a cursor VARIABLE, and a cursor kept in a \
+                         field or an element cannot be broken — hand the cursor itself to the \
+                         function as a parameter, or end the loop where it is walked"
+                    );
+                }
+                *code = Value::Null;
+                return Type::Never;
+            }
+            self.lexer.revert(link);
         }
         t
     }
@@ -5798,10 +5959,16 @@ impl Parser {
                 let src_base = ctp.base().clone();
                 let src_may_be_null = matches!(ctp, Type::Optional(_) | Type::Null);
                 let narrowing = Self::is_narrowing_int(&src_base, &tp);
+                // `@FR-Op-Conv` — `x as text` of a non-text value FORMATS it, as `"{x}"` does,
+                // and a formatted text is never null (an absent value renders `null`), so the
+                // nullness refusal below has nothing to guard there.
+                let formats_as_text =
+                    matches!(tp.base(), Type::Text(_)) && !matches!(src_base, Type::Text(_));
                 if !self.first_pass
                     && crate::keys::pln25_dn1_enabled()
                     && src_may_be_null
                     && !nullable_cast
+                    && !formats_as_text
                     && Self::is_non_null_scalar(&tp)
                 {
                     // DN5 — the nullness dimension: a possibly-null value cast to a non-null
@@ -5984,7 +6151,24 @@ impl Parser {
                         Value::Text(s) => Some(s.clone()),
                         _ => None,
                     };
-                    let by_operator = self.operator_conversion(code, cast_src, &tp);
+                    // `@FR-Op-Conv` — `x as text` is `"{x}"` for every value that is not
+                    // already a text (owner, @PLN236 C6); a text casts as itself below.
+                    let as_text = matches!(tp.base(), Type::Text(_))
+                        && !matches!(ctp.base(), Type::Text(_))
+                        && !ctp.is_unknown()
+                        && !matches!(ctp.base(), Type::Never | Type::Null);
+                    // `@FR-I-Cursor` (L4) — `x as iterator<T>`: a cursor over what a `for` walks.
+                    let cursor = self.cursor_cast(code, cast_src, &mut tp);
+                    let by_operator = if cursor.is_some() {
+                        // Made, or refused with its own message: nothing more to say.
+                        Some(true)
+                    } else if as_text {
+                        let formatted = self.format_as_text(code, ctp);
+                        self.conv_owned_result = Some(formatted);
+                        Some(true)
+                    } else {
+                        self.operator_conversion(code, cast_src, &tp)
+                    };
                     let converted = by_operator == Some(true)
                         || self.convert(code, cast_src, &tp)
                         || self.cast(code, cast_src, &tp);
@@ -6027,8 +6211,11 @@ impl Parser {
                             diagnostic!(
                                 self.lexer,
                                 Level::Error,
-                                "Unknown cast from {} to {tps}",
+                                "Unknown cast from {} to {}",
                                 &ctp.source_name(&self.data),
+                                // The parsed type, arguments included (`iterator<text>`), where
+                                // `tps` is only its first identifier.
+                                &tp.source_name(&self.data),
                             );
                         }
                     }
@@ -6266,10 +6453,9 @@ impl Parser {
                 // as a division by a constant zero does, unless it is checked directly: inside
                 // `if s is Circle { … }`, or spelled `as Circle?` for null on a miss.
                 if !nullable_cast && let Some(disc) = self.variant_cast_disc(ctp, &rt) {
-                    let proven = self
-                        .variant_proven
-                        .iter()
-                        .any(|(s, d)| *d == disc && Self::same_projection(s, &cast_operand));
+                    let proven = self.variant_proven.iter().any(|(s, discs)| {
+                        discs.as_slice() == [disc] && Self::same_projection(s, &cast_operand)
+                    });
                     let no_default = if proven {
                         None
                     } else {
@@ -6716,7 +6902,8 @@ impl Parser {
                 }
                 *ctp = Type::Boolean;
             } else if matches!(operator, "<" | "<=" | ">" | ">=")
-                && let Some(cmp) = self.operator_compare(&[ctp.clone(), second_type.clone()])
+                && let Some(cmp) =
+                    self.operator_compare(&[ctp.clone(), second_type.clone()], operator)
             {
                 // `@FR-Op-Order` — before the swap below: `a > b` is `a.compare(b) == Greater`,
                 // the LEFT operand's method with both operands in source order (`@FR-Op-Left`),
@@ -6852,6 +7039,8 @@ impl Parser {
             *ctp = if let Some(m) = user_member {
                 let form = Self::arith_form(operator).unwrap_or_default();
                 self.arith_through_operator(code, form, m, second_code, second_type, ctp.clone())
+            } else if operator == "<=>" {
+                self.three_way_compare(code, second_code, second_type, ctp.clone())
             } else {
                 self.call_op(
                     code,

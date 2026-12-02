@@ -209,17 +209,23 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                no default: present, or a halt that names it.  e!  ≡  e ?? panic("<e> is
                null"), the message quoting e's source text, the halt at the `!`.  No
                `has_default` side-condition, so it reaches a reference and a bare enum.  The
-               third of the family: `??` yours, `?` the type's, `!` none — it must be there.
+               third of the family: `??` yours, `?` the type's, `!` none — it must be there;
+               `--production` reports it and goes on with the value absent (@C66).
                ONE write applies it implicitly, by design: `c += [ … ]` on an ABSENT nullable
                collection instantiates the empty collection first — collections.md
                (Col-Insert-Absent).  Every other position keeps the explicit discharge.
   (N-Guard)    a TEST whose failing side cannot continue proves its fact for the rest of the
                block, so a variable `v: τ?` it proves present reads as `τ` there:
                  · `if t { S }` with no `else`, where S cannot fall through (it ends in
-                   `return`, `break`, `continue` or a halt), proves ¬t after it;
-                 · `assert(t, …)` proves t after it: a failed assert HALTS (operational.md)
-                   and `assert` is checked in every build.  (`debug_assert`, which a release
-                   would elide, proves nothing.)
+                   `return`, `break`, `continue` or a halt), proves ¬t after it — and when `t` is
+                   `e is not V₁ { f̄ } | … | Vₖ { f̄ }` (operational.md (E-Is)), binds `{ f̄ }`
+                   and narrows `e` to `{V₁ … Vₖ}` for the rest of the block;
+                 · `if v is V₁ | … | Vₖ` (and negated forms on the complementary side) narrows a
+                   struct-enum variable `v` to the proven variant subset `{V₁ … Vₖ}`, silencing
+                   `variant-field-unchecked` on any field declared by every variant in that set;
+                 · `assert(t, …)` proves t after it: checked in every build, a failed one HALTS
+                   a development or test run (operational.md); `--production` reports it and
+                   goes on (@C66), t then possibly false.  (`debug_assert` proves nothing.)
                  · `if t₁ || … || tₙ { S }`, with S as above, proves every ¬tᵢ after it: the
                    fall-through is where each test failed;
                  · the right operand of `t && b` runs only where t holds, and of `t || b`

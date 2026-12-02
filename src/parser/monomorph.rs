@@ -82,11 +82,18 @@ impl Parser {
             // VISIBLE on both sides: a user operator returning a struct carries a hidden
             // return buffer, so its raw count matched the other arity's visible one and the
             // unary `OpMin(self: V) -> V` (raw 2) was kept for a binary `a - b` (loft#1794).
-            if Self::visible_arity(data, resolved) != want
-                && let Some(by_signature) =
+            if Self::visible_arity(data, resolved) != want {
+                if let Some(by_signature) =
                     data.possible_with_signature(fn_name, want, &concrete_arg)
-            {
-                resolved = by_signature;
+                {
+                    resolved = by_signature;
+                } else if Data::is_bound_stub_for(def.name(), Data::TO_TEXT_KEY, 1) {
+                    // `(G-Sat-Print)` — a 2-parameter `operator to_text(self, spec: text)` meets
+                    // `Printable`; leave the 1-argument stub unresolved so `TO_TEXT_PENDING`
+                    // lowers it through `append_data` with `spec = ""` instead of calling the
+                    // 2-argument definition one argument short.
+                    return d_nr;
+                }
             }
             // `@FR-F-Recv` — at ONE arity the incumbent is still only the member declared
             // first: over `OpMin(self: V, o: integer)` declared before `OpMin(self: V, o: V)`,
@@ -240,7 +247,7 @@ impl Parser {
                 && *d == op
                 && args.len() >= 2
                 && let Value::Var(g) = args[0].unspan()
-                && let Type::Iterator(inner, _) = self.data.def(d_nr).variables.tp(*g).base()
+                && let Type::Iterator(inner, ..) = self.data.def(d_nr).variables.tp(*g).base()
             {
                 let (value_size, kinds) = crate::coroutine_layout::next_operands(inner);
                 let stale = matches!(&args[1], Value::Int(n) if *n != value_size)
@@ -1280,6 +1287,19 @@ impl Parser {
                     marked.push(Value::Int(tv_nr as i32));
                     return Value::Call(data.def_nr("OpEqContent"), marked);
                 }
+                // `(G-Sat-Print)`, `@FR-G-Sat-Print` — a bound `.to_text()` / `as text` on a
+                // type with no 1-argument `operator to_text` lowers through `append_data`
+                // (`resolve_pending_to_text`), matching `"{x}"`.
+                if new_args.len() == 2
+                    && Data::is_bound_stub_for(data.def(d).name(), Data::TO_TEXT_KEY, 1)
+                    && names_tv(d)
+                    && (new_d == u32::MAX || new_d == d)
+                {
+                    let mut marked = new_args;
+                    marked.push(Value::Int(Self::TO_TEXT_PENDING));
+                    marked.push(Value::Int(tv_nr as i32));
+                    return Value::Call(d, marked);
+                }
                 // I9-vec: fix vector element access with baked-in elm_size=0.
                 // The template bakes elm_size=0 for type-variable elements and omits the
                 // value-extraction wrapper (OpGetInt/OpGetFloat/etc.).  Fix both here.
@@ -1435,7 +1455,7 @@ impl Parser {
                         | Type::Index(_, _, _)
                         | Type::Radix(_, _, _)
                         | Type::Trie(_, _, _)
-                        | Type::Iterator(_, _)
+                        | Type::Iterator(..)
                         | Type::Function(..)
                         | Type::Routine(_)
                         | Type::RefVar(_)

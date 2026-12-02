@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md.  Run: loft --interpret / --native <file>.
+// text as a cursor: characters through a generator; a handler takes a run of digits.
+// EXPECT (with lookahead): a 123 b
+// MEASURED (both backends): a 123 — `digits` read the `b` to see the run end, and no cursor gives it back
+fn chars(t: text) -> iterator<character> { for c in t { yield c; } }
+fn digits(it: iterator<character>, first: character) -> text { s = "{first}"; while true { c = next(it) ?? break; if c < '0' || c > '9' { break; } s += "{c}"; } s }
+fn main() { it = chars("a123b"); s = ""; for c in it { if c >= '0' && c <= '9' { s += " {digits(it, c)}"; } else { s += " {c}"; } } println(s.trim()); }

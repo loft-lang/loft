@@ -3,64 +3,63 @@
 // @I68 — shared by the native Rust and the C99 generators
 
 //! `@FR-Fact-Engine` — the state the cross-call analyses keep while they look into callees:
-//! the memo each one reads, and the cycle guard of the writes family.
+//! the memos each one reads, owned by one long-lived handle per writer (`@PLN211` D-fact-1),
+//! and the cycle guards of each reach scope.
 //!
-//! One handle, [`Facts`], carries it through every walk instead of a map per parameter.  Each
-//! memo lives where its owner keeps it — the C writer keeps the stores-written answers per
-//! function body and the write sets and callee inputs per program, native keeps all three on
-//! its writer — so the handle BORROWS a memo from its owner, or OWNS a fresh one where a walk
-//! starts with an empty memo.  Either way the scope of every memo is the scope it had before
-//! the handle existed; `doc/claude/plans/210-c-worst-to-2x/facts-engine.md` § The order.
+//! [`Facts`] owns every memo slot so no writer keeps a parallel callee-fact map of its own:
+//! unit-wide memos (`unit_stores_written`, `unit_writes`, `unit_inputs`), a stack of per-body
+//! slots pushed by [`Facts::enter_fn`] and popped by [`Facts::leave_fn`] (nested helper bodies
+//! keep their own slot without disturbing an enclosing body), and an ephemeral `WriteCache` for
+//! stores-only walks.
 
 use crate::data::{Data, Definition, Value};
+use crate::database::Stores;
 use crate::opt::hoist::{InputCache, WriteCache};
 use std::collections::{HashMap, HashSet};
-use std::ops::{Deref, DerefMut};
 
-/// A memo the handle owns (a walk that starts empty) or borrows from the writer that keeps it.
-pub enum Memo<'m, T> {
-    Own(T),
-    Borrowed(&'m mut T),
+/// Which `StoresWritten` / `InPlaceOnly` slot the active walk reads and populates.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+enum StoresSlot {
+    /// Unit-wide (`Cx::callee_inputs`, `Cx::call_keeps_stores`, or a standalone [`Facts::fresh`]).
+    #[default]
+    Unit,
+    /// The innermost active `FnWriter`'s hoist / header / window / view-ptr slot.
+    Fn,
+    /// The innermost active `FnWriter`'s deferred-copy slot (`@FR-R-DeferredCopy`).
+    Deferred,
 }
 
-impl<T> Deref for Memo<'_, T> {
-    type Target = T;
-    fn deref(&self) -> &T {
-        match self {
-            Memo::Own(t) => t,
-            Memo::Borrowed(t) => t,
-        }
-    }
+#[derive(Default)]
+struct FnScope {
+    hoist: HashMap<u32, bool>,
+    deferred: HashMap<u32, bool>,
 }
 
-impl<T> DerefMut for Memo<'_, T> {
-    fn deref_mut(&mut self) -> &mut T {
-        match self {
-            Memo::Own(t) => t,
-            Memo::Borrowed(t) => t,
-        }
-    }
+#[derive(Default)]
+struct Memos {
+    unit_stores_written: HashMap<u32, bool>,
+    fn_scopes: Vec<FnScope>,
+    stores_slot: StoresSlot,
+    unit_writes: WriteCache,
+    ephemeral_writes: WriteCache,
+    use_ephemeral_writes: bool,
+    unit_inputs: InputCache,
+    inputs_enabled: bool,
+    inputs_guard: HashSet<u32>,
+    buffer_guard: HashSet<u32>,
 }
 
-/// The state of the cross-call analyses for one walk.
+/// The state of the cross-call analyses, owned by one handle per writer or standalone pass.
 pub struct Facts<'m> {
-    /// `call_writes_store`'s answers, and `in_place_only_writer`'s under `IN_PLACE_KEY`.
-    pub(crate) stores_written: Memo<'m, HashMap<u32, bool>>,
-    /// `callee_writes`' write sets.
-    pub(crate) writes: Memo<'m, WriteCache>,
-    /// `callee_inputs`' answers; `None` where the walk asks for no callee inputs.
-    pub(crate) inputs: Option<Memo<'m, InputCache>>,
+    memos: Memos,
     /// The writes family's cycle guard: the functions whose answer is being worked out.  A
     /// question about one of them answers the kind's cycle answer.
     pub(crate) active: HashSet<u32>,
-    /// The callee-inputs kind's own cycle guard.
-    inputs_guard: HashSet<u32>,
-    /// The buffer-only kind's cycle guard, and its memo, which its policy keeps empty.
-    buffer_guard: HashSet<u32>,
+    /// The buffer-only kind's memo, which its policy keeps empty.
     pub(crate) buffer_only: HashMap<u32, bool>,
-    /// The schema, where the walk's owner has one: `in_place_set` reads a slot's type from it
-    /// (loft#2569).  Without it an `OpSetInt4` stays a writer.
-    pub(crate) stores: Option<&'m crate::database::Stores>,
+    /// The unit's schema (`in_place_set` reads a slot's type from it when `use_schema` is set).
+    stores: Option<&'m Stores>,
+    use_schema: bool,
 }
 
 /// Where an answer came from — what a kind's memo policy may tell apart.
@@ -108,64 +107,199 @@ pub(crate) trait Kind {
     fn on_cycle(&self) -> Self::Fact;
     /// The memo policy: whether this answer, from `origin`, asked with `ctx`, is kept.
     fn keep(&self, origin: Origin, fact: &Self::Fact, ctx: Option<&Self::Ctx>) -> bool;
-    fn body(&self, fx: &mut Facts, data: &Data, d: u32, ctx: Option<&Self::Ctx>) -> Self::Fact;
+    fn body(&self, fx: &mut Facts<'_>, data: &Data, d: u32, ctx: Option<&Self::Ctx>) -> Self::Fact;
     /// Every answer computed (not one read from the memo): the rewrite census counts here.
     fn observe(&self, _fact: &Self::Fact) {}
 }
 
-impl<'m> Facts<'m> {
-    /// A walk that starts with every memo empty.
+impl Facts<'static> {
+    /// A handle with every memo empty (`@FR-Fact-One`).
     #[must_use]
     pub fn fresh() -> Facts<'static> {
         Facts {
-            stores_written: Memo::Own(HashMap::new()),
-            writes: Memo::Own(WriteCache::default()),
-            inputs: None,
+            memos: Memos::default(),
             active: HashSet::new(),
-            inputs_guard: HashSet::new(),
-            buffer_guard: HashSet::new(),
             buffer_only: HashMap::new(),
             stores: None,
+            use_schema: false,
         }
     }
 
-    /// The same walk, given the schema `in_place_set` reads slot types from.
+    /// Run a unit-wide hoist/callee-inputs query (`unit_stores_written` + `unit_writes` + schema).
+    pub fn unit_hoist<'s, R>(
+        &mut self,
+        inputs: bool,
+        stores: &'s Stores,
+        f: impl FnOnce(&mut Facts<'s>) -> R,
+    ) -> R {
+        self.with_stores(Some(stores), |fx| {
+            fx.run_scoped(StoresSlot::Unit, false, inputs, true, f)
+        })
+    }
+
+    /// Run a function-body hoist query (`FnScope::hoist` + `unit_writes` + optional `unit_inputs`
+    /// + schema).
+    pub fn fn_hoist<'s, R>(
+        &mut self,
+        inputs: bool,
+        stores: &'s Stores,
+        f: impl FnOnce(&mut Facts<'s>) -> R,
+    ) -> R {
+        self.with_stores(Some(stores), |fx| {
+            fx.run_scoped(StoresSlot::Fn, false, inputs, true, f)
+        })
+    }
+
+    fn with_stores<'s, R>(
+        &mut self,
+        stores: Option<&'s Stores>,
+        f: impl FnOnce(&mut Facts<'s>) -> R,
+    ) -> R {
+        let mut scoped = Facts {
+            memos: std::mem::take(&mut self.memos),
+            active: std::mem::take(&mut self.active),
+            buffer_only: std::mem::take(&mut self.buffer_only),
+            stores,
+            use_schema: stores.is_some(),
+        };
+        let r = f(&mut scoped);
+        self.memos = scoped.memos;
+        self.active = scoped.active;
+        self.buffer_only = scoped.buffer_only;
+        r
+    }
+}
+
+impl<'m> Facts<'m> {
+    /// Push a fresh per-body memo frame when entering a function writer.
+    pub fn enter_fn(&mut self) {
+        self.memos.fn_scopes.push(FnScope::default());
+    }
+
+    /// Pop the innermost per-body memo frame when leaving a function writer.
+    pub fn leave_fn(&mut self) {
+        let popped = self.memos.fn_scopes.pop();
+        debug_assert!(
+            popped.is_some(),
+            "Facts::leave_fn without matching enter_fn"
+        );
+    }
+
+    fn run_scoped<R>(
+        &mut self,
+        slot: StoresSlot,
+        ephemeral_writes: bool,
+        inputs: bool,
+        schema: bool,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let prev_slot = self.memos.stores_slot;
+        let prev_ephemeral = self.memos.use_ephemeral_writes;
+        let prev_inputs = self.memos.inputs_enabled;
+        let prev_schema = self.use_schema;
+        let saved_active = std::mem::take(&mut self.active);
+        let saved_inputs = std::mem::take(&mut self.memos.inputs_guard);
+        let saved_buffer = std::mem::take(&mut self.memos.buffer_guard);
+        let saved_bo = std::mem::take(&mut self.buffer_only);
+        let saved_ew = if ephemeral_writes {
+            std::mem::take(&mut self.memos.ephemeral_writes)
+        } else {
+            WriteCache::default()
+        };
+        self.memos.stores_slot = slot;
+        self.memos.use_ephemeral_writes = ephemeral_writes;
+        self.memos.inputs_enabled = inputs;
+        self.use_schema = schema;
+        let r = f(self);
+        if ephemeral_writes {
+            self.memos.ephemeral_writes = saved_ew;
+        }
+        self.buffer_only = saved_bo;
+        self.memos.buffer_guard = saved_buffer;
+        self.memos.inputs_guard = saved_inputs;
+        self.active = saved_active;
+        self.use_schema = prev_schema;
+        self.memos.inputs_enabled = prev_inputs;
+        self.memos.use_ephemeral_writes = prev_ephemeral;
+        self.memos.stores_slot = prev_slot;
+        r
+    }
+
+    /// Run a unit-wide stores-written query (`unit_stores_written` alone).
+    pub fn unit_stores<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.run_scoped(StoresSlot::Unit, true, false, false, f)
+    }
+
+    /// Run a function-body stores-written query (`FnScope::hoist` alone).
+    pub fn fn_stores<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.run_scoped(StoresSlot::Fn, true, false, false, f)
+    }
+
+    /// Run a deferred-copy stores-written query (`FnScope::deferred` alone).
+    pub fn deferred_stores<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.run_scoped(StoresSlot::Deferred, true, false, false, f)
+    }
+
+    /// Run `f` with the schema suppressed (`stores == None`) and restore it afterwards.
+    pub(crate) fn without_schema<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let prev = self.use_schema;
+        self.use_schema = false;
+        let r = f(self);
+        self.use_schema = prev;
+        r
+    }
+
+    /// The active `StoresWritten` / `InPlaceOnly` memo slot.
+    pub(crate) fn stores_written_mut(&mut self) -> &mut HashMap<u32, bool> {
+        match self.memos.stores_slot {
+            StoresSlot::Unit => &mut self.memos.unit_stores_written,
+            StoresSlot::Fn => {
+                &mut self
+                    .memos
+                    .fn_scopes
+                    .last_mut()
+                    .expect("Facts::Fn slot asked outside enter_fn")
+                    .hoist
+            }
+            StoresSlot::Deferred => {
+                &mut self
+                    .memos
+                    .fn_scopes
+                    .last_mut()
+                    .expect("Facts::Deferred slot asked outside enter_fn")
+                    .deferred
+            }
+        }
+    }
+
+    /// The active `Writes` memo slot.
+    pub(crate) fn writes_mut(&mut self) -> &mut WriteCache {
+        if self.memos.use_ephemeral_writes {
+            &mut self.memos.ephemeral_writes
+        } else {
+            &mut self.memos.unit_writes
+        }
+    }
+
+    /// Whether callee-inputs queries are enabled for this walk.
     #[must_use]
-    pub fn with_schema(mut self, stores: &'m crate::database::Stores) -> Facts<'m> {
-        self.stores = Some(stores);
-        self
+    pub(crate) fn has_inputs(&self) -> bool {
+        self.memos.inputs_enabled
     }
 
-    /// A walk over the stores-written memo its owner keeps; the other memos start empty.
-    pub fn over(stores_written: &'m mut HashMap<u32, bool>) -> Facts<'m> {
-        Facts {
-            stores_written: Memo::Borrowed(stores_written),
-            writes: Memo::Own(WriteCache::default()),
-            inputs: None,
-            active: HashSet::new(),
-            inputs_guard: HashSet::new(),
-            buffer_guard: HashSet::new(),
-            buffer_only: HashMap::new(),
-            stores: None,
-        }
+    /// The callee-inputs memo of a walk that keeps one (`hoistable` asks only when it does).
+    pub(crate) fn inputs(&mut self) -> &mut InputCache {
+        assert!(
+            self.memos.inputs_enabled,
+            "callee inputs asked of a walk that keeps none"
+        );
+        &mut self.memos.unit_inputs
     }
 
-    /// A walk over all three memos its owner keeps.
-    pub fn with(
-        stores_written: &'m mut HashMap<u32, bool>,
-        writes: &'m mut WriteCache,
-        inputs: Option<&'m mut InputCache>,
-    ) -> Facts<'m> {
-        Facts {
-            stores_written: Memo::Borrowed(stores_written),
-            writes: Memo::Borrowed(writes),
-            inputs: inputs.map(Memo::Borrowed),
-            active: HashSet::new(),
-            inputs_guard: HashSet::new(),
-            buffer_guard: HashSet::new(),
-            buffer_only: HashMap::new(),
-            stores: None,
-        }
+    /// The schema of the active walk, when enabled.
+    #[must_use]
+    pub(crate) fn schema(&self) -> Option<&'m Stores> {
+        self.use_schema.then_some(self.stores).flatten()
     }
 
     /// `@FR-Fact-Engine` — kind `k`'s answer for function `d`: the memo's when it has one;
@@ -204,16 +338,9 @@ impl<'m> Facts<'m> {
     fn guard(&mut self, s: Scope) -> &mut HashSet<u32> {
         match s {
             Scope::Writes => &mut self.active,
-            Scope::Inputs => &mut self.inputs_guard,
-            Scope::BufferOnly => &mut self.buffer_guard,
+            Scope::Inputs => &mut self.memos.inputs_guard,
+            Scope::BufferOnly => &mut self.memos.buffer_guard,
         }
-    }
-
-    /// The callee-inputs memo of a walk that keeps one (`hoistable` asks only when it does).
-    pub(crate) fn inputs(&mut self) -> &mut InputCache {
-        self.inputs
-            .as_deref_mut()
-            .expect("callee inputs asked of a walk that keeps none")
     }
 
     /// Run `f` with an EMPTY cycle guard and put the current one back after: the walks that

@@ -1,8 +1,7 @@
 diff --git a/src/parser/control.rs b/src/parser/control.rs
-index fdec1ac87e..c67124f5a5 100644
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -18037,6 +18037,25 @@ impl Parser {
+@@ -16581,6 +16581,25 @@ impl Parser {
          // answers what it accumulates.  The accumulator IS the fold's first parameter, so the
          // initial value is converted into it rather than the other way round; unchecked, a
          // float init folded through an integer function read the float's bits as an integer.
@@ -28,9 +27,9 @@ index fdec1ac87e..c67124f5a5 100644
          let mut init_code = list[1].clone();
          if !self.reduce_signature_fits(
              &mut init_code,
-@@ -18269,130 +18288,8 @@ impl Parser {
- 
-         let loop_body = vec![for_next, break_if_null, fold_step];
+@@ -16820,130 +16839,7 @@ impl Parser {
+         let keep = self.walk_keep_reads(walk_keep, for_var, &mut for_next, &[&fold_step]);
+         let loop_body = vec![for_next, break_if_null, Value::Insert(keep), fold_step];
  
 -        // `@FR-I-Reduce`, `@FR-B-Copy` (loft#2712) — seed `acc_var` in a store of its own so an
 -        // empty source or an in-place mutating fold never aliases or mutates the caller's `init`.
@@ -156,7 +155,6 @@ index fdec1ac87e..c67124f5a5 100644
 -        } else {
 -            vec![v_set(acc_var, init_code)]
 -        };
-+        let _ = (boxed_tuple, acc_store_tp);
 +        let mut ops = vec![v_set(acc_var, init_code)];
          if let Some(fv) = fn_ref_var {
              ops.push(v_set(fv, list[2].clone()));

@@ -1,0 +1,3 @@
+// EXPECT: refused
+fn gen() -> iterator<integer> { for i in 1..6 { yield i; } }
+fn main() { g: iterator<integer[#last]> = gen(); }

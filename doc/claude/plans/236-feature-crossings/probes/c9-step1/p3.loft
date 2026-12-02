@@ -1,0 +1,4 @@
+// @EXPECT: refused (no method plus)
+struct V { x: integer }
+operator plus(self: V, o: V) -> V { V { x: self.x + o.x } }
+fn main() { a = V { x: 7 }; r = a.plus(a); println("{r.x}"); }

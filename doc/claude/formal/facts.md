@@ -13,8 +13,8 @@ header verdict's callee clause, …) reads it from ONE generic routine.  This ch
 that routine computes, which way each fact may err, how far it follows calls, and how a fact
 proven at a call site specialises the callee.
 
-**OPEN: 2** — the register at the end.  The rewrites themselves stay in `rewrites.md`; this
-chapter is the fact source they cite.
+**OPEN: 0.**  The rewrites themselves stay in `rewrites.md`; this chapter is the fact source
+they cite.
 
 ## The routine
 
@@ -159,11 +159,12 @@ under the same reach share one answer, and makes a rewrite's reach visible where
 ```
 
 **In words.**  `__nn` (`(R-NonSentinelParam)`'s twin clause), `__rg` (`(R-RangedCall)`),
-`__inv` (`(R-Inputs)`), `__kh`, `__ap`, `__d` and `__apr` / `__apv` are each this rule with one
-assumption kind, and each carries its own key: a bit in the C writer's mask
-(`src/c/mod.rs` `INV_BIT` … `DS_BIT`, `NN_MASK`), a name suffix in native's.  One key makes
-two assumptions on one twin an ordinary case (`__rg__kh` exists by hand today) and the
-budget one number.
+`__inv` (`(R-Inputs)`), `__kh`, `__ap`, `__d`, `__apr`, `__apv`, `__vf`, `__nk`, `__dv` and
+`_pl<mask>` are each an `Assumption` in `twins::TwinKey { of, assume }` (`src/twins.rs`),
+deduplicated in insertion order by `twins::Twins` (`Cx::twins` for backend writer twins, spelled
+by `c::spell_twin`; `Data::twins` for IR-materialised `_tuple`, `_in`, `__given_` and `@st`
+variants and their origin mapping).  Two assumptions on one twin are an ordinary sorted
+`Assumptions` set with no bitmask width ceiling.
 
 ## One home and the oracle
 
@@ -243,30 +244,11 @@ function value as top (FNREFS `opaque`) and a native by its declaration.
 | total | effect-free and unable to report a fault | `solve`, least | — | `shared_call::total` |
 | non-sentinel entry | per (function, parameter) | `solve`, greatest | — | `opt::non_sentinel` |
 
-Outside the routine (D-fact-1): `view_return::callee` (whether a call answers a view
-— its own body only, memoised privately by native's writer), `ret_adopt::callee_reinits_buffer`
-(its own body only), `stream_walk::written_params` (the signature only).  The interval `entry`
+The C writer owns one long-lived `Facts` handle per unit (`Cx::facts`, pushing per-body memo
+frames in `FnWriter`) so no callee-fact memo lives outside the handle.  The interval `entry`
 facts are `opt::ranged_call`'s (the gain test, the argument and scalar-input tests, the seeds,
-the guarded copy's plan), one copy both writers read.
+the guarded copy's plan).
 
 ## Deviations
 
-Closed entries: [facts-history.md](facts-history.md).
-
-### D-fact-1 (OPEN, @PLN211) — three callee facts keep their own walk or memo
-- **Violates:** `Fact-One`
-- **Where:** `lower::view_return::callee` (native's `vr_memo`), `opt::ret_adopt::callee_reinits_buffer`,
-  `lower::stream_walk::written_params`
-- **Effect:** none of them looks past the callee's own body, so no answer depends on a cycle
-  rule; a memo of a callee fact still lives outside the handle.
-- **Removal:** one long-lived handle per writer (today a writer builds a handle per question
-  over the memos it keeps), the three as kinds of reach `own` on it.
-
-### D-fact-3 (OPEN, @PLN211) — each twin kind carries its own key
-- **Violates:** `Fact-Twin` (one key, one registry)
-- **Where:** `src/c/mod.rs` (`INV_BIT` … `VF_BIT`, `NN_MASK`); the bit keys OR'd into a
-  definition number (`DV_BIT`, `src/lower/decode_view.rs`); the IR's `_tuple`, `__given_` and `@st` names
-- **Effect:** a twin under two assumptions is a hand-made combination; the C's mask has eight
-  named bits and 24 parameter bits left, guarded by a compile-time assert.
-- **Removal:** a key of (function, assumptions) and one registry, the existing twins re-keyed
-  with their emission unchanged — designed in `plans/211-rule-phases/design.md` § D-fact-3.
+**OPEN: 0.**  Every closed entry is recorded in [facts-history.md](facts-history.md).

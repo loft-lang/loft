@@ -627,6 +627,97 @@ a loop and a branch around the statement, parameters in place of locals, fillers
 fillers — are minutes, not seconds, and are for a change to a lowering and for the night.
 The registers, the commands, the gate and the open work: [SLOT_MATRIX.md](SLOT_MATRIX.md).
 
+## The feature crossing pass — the walk that starts outside loft
+
+The rule-led walk crosses one rule with another, and the slot matrix crosses an operand
+position with a form of expression.  Both start from what loft already names: its rules and
+its lexicon.  The crossing pass starts from OUTSIDE loft: it takes one feature and asks how
+it behaves next to everything a programmer would put beside it, including things no rule
+names yet.  So it finds three kinds of result where the other two find one: a defect, a
+rule the code does not follow, and a form nothing states at all.
+
+**The three sets a pass crosses the feature with.**
+
+1. **Idioms from outside.**  The catalogues of how other languages write the same thing:
+   `00-vs-rust.html` and `tests/comparisons/*.loft`, [OCAML_BAR.md](bars/OCAML_BAR.md),
+   [LUA_BAR.md](bars/LUA_BAR.md), and the forms the consumers and the published libraries
+   actually write.  An idiom is translated into loft in its most natural spelling, not the
+   spelling the feature's own tests use.
+2. **The neighbouring features and their rules.**  Every other recent addition and every
+   rule whose sites the feature's code touches (`rule_tags.py sites @FR-<rule>`).  The
+   feature's return value as an argument, its result in a loop, inside a closure, a
+   generic, a `par` worker, a struct field, a nullable, a tuple, a match arm.  And the same
+   program with its items declared in the other order: an item used above its declaration
+   has changed the answer in many closed defects, and `@C168` says it must not.
+3. **Every configuration a program runs in.**  Each probe runs on all of these, and a
+   probe that answers differently in any of them is a finding:
+
+   | Configuration | How |
+   |---|---|
+   | the interpreter, store-safety on | `LOFT_STRICT_STORES=1 LOFT_POISON=1 loft --interpret`, plus the leak check (`LOFT_LEAK_CHECK=1` under `--tests`) |
+   | the C backend | `loft --native` (`LOFT_NATIVE_LEAK_CHECK=1` under `--tests`) |
+   | the shipped build | `loft --native --ship` (`-O3`; NATIVE.md § Optimisation tiers) |
+   | narrow integers | `#width 32` / `--width 32` ([LIBRARY_WIDTH32.md](LIBRARY_WIDTH32.md)) |
+   | the browser | `loft --html`, when the feature touches `par`, threads, I/O or the page |
+   | across a library | the feature used from a library a program `use`s, compiled and interpreted |
+
+**Each probe has a value written down beforehand.**  As in the rule-led walk, each cell gets
+its expected answer computed by hand before it runs.  Two backends agreeing does not count as
+a pass, and every probe directory holds a control cell that must fail
+(`scripts/probe-matrix <dir> --backend both`).
+
+**What a finding is, and what happens to it.**  Each finding is classified by the layer it
+lives in, which decides who acts:
+
+| Finding | Meaning | Action |
+|---|---|---|
+| **defect** | a rule states the answer and the code gives another, or crashes, leaks, refuses | fix on both backends now, with a suite cell under the rule |
+| **deviation** | a rule allows the program and the code refuses it | the rule wins: lift the refusal, or record the deviation with its issue |
+| **gap** | no rule says what the program means | the owner's call, and only with evidence that it is wanted (below) |
+| **cost** | the answer is right and the C does more work than the meaning needs | an `R-` rewrite's work ([PERFORMANCE.md](PERFORMANCE.md)), only for a natural spelling (GOALS.md § F) |
+
+**Zero open before the next pass.**  Every defect and deviation a pass finds is fixed before
+the next pass starts, and before the next feature ships.  The pass ends with its probes
+graduated to suite cells under their rules, and one row in
+[RULE_CROSSINGS.md](RULE_CROSSINGS.md) per rule pair it exercised, so the next walker sees
+which axes were crossed.  It also states each composition it verified in the formal text,
+under the rule that governs (`rule_tags.py pairs --unstated` says how).  The walk queues only
+pairs the formal text relates, and a new rule's entry names few neighbours, so until the pass
+writes those sentences the walk cannot see the new rule's crossings at all.
+
+**A gap counts as wanted only with evidence.**  The consumers are written against loft as it
+is, so a form loft refuses or punishes never appears in their code.  The absence of a form
+says *nobody wants it* only when all three hold:
+
+1. the form compiles and runs — for a refused form, look for its workaround instead: the
+   inline index where an accessor would be, a gotcha in a consumer's loft notes, an issue;
+2. nothing steered writers away from it — the `loft-write` skill, the docs, a diagnostic;
+3. it was never written and removed later — `git log -G '<form>'` over the consumers and
+   the libraries.
+
+**The claims about the feature are crossed too.**  The feature catalogue and the user docs
+say what the feature does, what it works with and what it cannot do, and only the first example
+of a catalogue issue runs as a test.  A pass reads every claim about its feature — the `@F`
+issue, the `LOFT_*.md` page, `STDLIB.md`, `CAVEATS.md`, the `loft-write` skill, the comparison
+pages and the bars — runs each as a probe with its expected answer written first, and fixes
+every one that is stale, wrong or missing in the same pass (a catalogue issue on GitHub, then
+`make features-fetch && make features-gen`).  A doc that contradicts the measured behaviour
+teaches users and agents the wrong program, which costs as much as the defect it hides.
+
+**Every "cannot" is a test that fails when it stops being true.**  A sentence in a doc that
+says loft cannot do something (a comparison page, `LOFT.md`, `STDLIB.md`, `CAVEATS.md`)
+cites an `@EXPECT_ERROR` cell that turns red the day the restriction is lifted.  Without
+one, the sentence turns false without anyone noticing, and it keeps teaching users and agents
+a workaround nothing needs.
+
+**When it runs.**  A plan that ships new surface runs one crossing pass before it closes
+([plans/_LIFECYCLE.md § Before closing a plan that ships surface](plans/_LIFECYCLE.md#before-closing-a-plan-that-ships-surface--the-crossing-pass)).
+The surface that shipped before that rule is walked after the fact by
+[@PLN236](https://github.com/loft-lang/plans/issues/236), which also measures how much the
+pass finds that the rule-led walk and the slot matrix would not.  The worked example is
+[@PLN231](plans/231-against-rust/README.md) § W0, the four passes over `-> &T`, `par` context
+arguments, default interface bodies and the general `map`/`filter`/`reduce`.
+
 ---
 
 ## The weekly read — `make stability-read`

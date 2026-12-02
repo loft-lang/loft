@@ -810,7 +810,11 @@ impl Parser {
         // per-iteration read temp so the free-analysis frees each read once (via the copy source),
         // not double-freeing the subject; text/scalar take NO dep (owned copy / no DbRef).
         let elm_borrowed = Self::element_view_of(elm_tp, v);
-        let iter_tp = Type::Iterator(Box::new(elm_borrowed), Box::new(Type::Null));
+        let iter_tp = Type::Iterator(
+            Box::new(elm_borrowed),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        );
         self.materialize_iterator(
             &mut mat,
             &iter_tp,
@@ -907,7 +911,11 @@ impl Parser {
         // scope-end free released the SUBJECT's record on every iteration (loft#1735).  Each one
         // is deep-copied into the projection; a scalar or text field is unchanged.
         let field_borrowed = Self::element_view_of(field_type, v);
-        let iter_tp = Type::Iterator(Box::new(field_borrowed), Box::new(Type::Null));
+        let iter_tp = Type::Iterator(
+            Box::new(field_borrowed),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        );
         self.materialize_iterator(
             &mut mat,
             &iter_tp,
@@ -1165,4 +1173,650 @@ impl Parser {
         let nr = self.pattern_binding(name, &vec_tp);
         self.vars.defined(nr);
     }
+
+    /// `@FR-E-Is` × `@FR-N-Guard` — `expr is [not] [Qual::]V₁ [{ f̄₁ }] | [Qual::]V₂ [{ f̄₂ }] | …`.
+    pub(crate) fn parse_is_variant(
+        &mut self,
+        code: &mut Value,
+        subject_type: &Type,
+        first_variant: &str,
+        negated: bool,
+    ) -> Type {
+        let raw_subject = subject_type.peel_link();
+        let Some((e_nr, is_struct)) = self.resolve_is_subject_enum(raw_subject, negated) else {
+            return Type::Boolean;
+        };
+        let mut arms: Vec<IsVariantArm> = Vec::new();
+        let Some(mut cur_name) = self.resolve_is_variant_ref(first_variant, e_nr) else {
+            self.skip_remaining_is_arms();
+            return Type::Boolean;
+        };
+        loop {
+            let Some(arm) = self.parse_is_arm(e_nr, is_struct, &cur_name) else {
+                return Type::Boolean;
+            };
+            arms.push(arm);
+            if !self.lexer.has_token("|") {
+                break;
+            }
+            let Some(next_ident) = self.lexer.has_identifier() else {
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "Expected variant name after `|` in `is` test"
+                    );
+                }
+                break;
+            };
+            let Some(next_name) = self.resolve_is_variant_ref(&next_ident, e_nr) else {
+                self.skip_remaining_is_arms();
+                return Type::Boolean;
+            };
+            cur_name = next_name;
+        }
+        let any_capture = arms.iter().any(|a| a.has_capture);
+        let subject_clone = code.clone();
+        let mut condition: Vec<Value> = Vec::new();
+        let stable_subject = if (arms.len() > 1 || any_capture)
+            && !Self::is_repeatable_place(&self.data, &subject_clone)
+        {
+            let tmp = self.create_unique("is_subj", raw_subject);
+            if tmp != u16::MAX {
+                self.vars.defined(tmp);
+                condition.push(v_set(tmp, subject_clone));
+            }
+            Value::Var(tmp)
+        } else {
+            subject_clone
+        };
+        if any_capture {
+            if negated && self.is_neg_capture_pos.is_none() {
+                self.is_neg_capture_pos = arms.iter().find_map(|a| a.capture_pos);
+            }
+            self.bind_is_captures(&arms, &stable_subject, negated);
+            if let Some(last_cap) = arms.last().filter(|a| a.has_capture) {
+                self.check_is_capture_follower(last_cap, &stable_subject, negated);
+            }
+        }
+        let check = self.build_is_disc_check(&stable_subject, is_struct, &arms, negated);
+        if condition.is_empty() {
+            *code = check;
+        } else {
+            condition.push(check);
+            *code = Value::Insert(condition);
+        }
+        Type::Boolean
+    }
+
+    fn resolve_is_subject_enum(
+        &mut self,
+        raw_subject: &Type,
+        negated: bool,
+    ) -> Option<(u32, bool)> {
+        let base_subject = raw_subject.base();
+        match base_subject {
+            Type::Enum(nr, is_s, _) => Some((*nr, *is_s)),
+            Type::Reference(d_nr, _)
+                if self.data.def_type(*d_nr) == DefType::EnumValue
+                    && matches!(
+                        self.data.def(self.data.def(*d_nr).parent).returned(),
+                        Type::Enum(_, true, _)
+                    ) =>
+            {
+                Some((self.data.def(*d_nr).parent(), true))
+            }
+            Type::Reference(d_nr, _)
+                if self.data.def_type(*d_nr) == DefType::Enum
+                    && matches!(self.data.def(*d_nr).returned(), Type::Enum(_, true, _)) =>
+            {
+                Some((*d_nr, true))
+            }
+            _ => {
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "'is' requires an enum type, got {}",
+                        raw_subject.source_name(&self.data)
+                    );
+                    self.skip_is_qualifier_tail();
+                    self.skip_remaining_is_arms();
+                } else if matches!(base_subject, Type::Unknown(_)) {
+                    self.forward_is_captures(negated);
+                }
+                None
+            }
+        }
+    }
+
+    fn resolve_is_variant_ref(&mut self, first_ident: &str, e_nr: u32) -> Option<String> {
+        if self.lexer.has_token("::") {
+            let Some(vname) = self.lexer.has_identifier() else {
+                if !self.first_pass {
+                    diagnostic!(self.lexer, Level::Error, "expect variant name after '::'");
+                }
+                return None;
+            };
+            let mut source = self.data.get_source(first_ident);
+            if source == u16::MAX && self.own_lib.as_deref() == Some(first_ident) {
+                source = self.data.source;
+            }
+            if source != u16::MAX {
+                if !self.first_pass
+                    && source != self.data.source
+                    && let Some(msg) = self.data.qualified_refusal(
+                        source,
+                        first_ident,
+                        &vname,
+                        &self.lexer.pos().file,
+                    )
+                {
+                    diagnostic!(self.lexer, Level::Error, "{msg}");
+                }
+                if !self.first_pass && e_nr != u32::MAX && self.data.def(e_nr).source != source {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "'{first_ident}::{vname}' is not a variant of {}",
+                        self.data.def(e_nr).name()
+                    );
+                    let _ = self.scan_forward_capture_names(true);
+                    return None;
+                }
+            } else if !self.first_pass && e_nr != u32::MAX {
+                let enum_name = self.data.def(e_nr).name().to_string();
+                let base_enum = enum_name.split('<').next().unwrap_or(&enum_name);
+                if first_ident != enum_name && first_ident != base_enum {
+                    if self.data.def_nr(first_ident) == u32::MAX {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "Unknown library or enum '{first_ident}'"
+                        );
+                    } else {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "'{first_ident}::{vname}' is not a variant of {enum_name}"
+                        );
+                    }
+                    let _ = self.scan_forward_capture_names(true);
+                    return None;
+                }
+            }
+            Some(vname)
+        } else if self.lexer.has_token(".") {
+            let Some(vname) = self.lexer.has_identifier() else {
+                if !self.first_pass {
+                    diagnostic!(self.lexer, Level::Error, "expect variant name after '.'");
+                }
+                return None;
+            };
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "qualify a variant in `is` with `::` (`{first_ident}::{vname}`), or write bare `{vname}`"
+                );
+            }
+            Some(vname)
+        } else {
+            Some(first_ident.to_string())
+        }
+    }
+
+    fn skip_is_qualifier_tail(&mut self) {
+        if self.lexer.has_token("::") || self.lexer.has_token(".") {
+            let _ = self.lexer.has_identifier();
+        }
+    }
+
+    fn skip_remaining_is_arms(&mut self) {
+        while self.lexer.has_token("|") {
+            if self.lexer.has_identifier().is_some() {
+                self.skip_is_qualifier_tail();
+                let _ = self.scan_forward_capture_names(true);
+            }
+        }
+    }
+
+    fn forward_is_captures(&mut self, negated: bool) {
+        let mut minted = false;
+        loop {
+            self.skip_is_qualifier_tail();
+            if let Some(binds) = self.scan_forward_capture_names(true)
+                && !minted
+            {
+                minted = true;
+                for name in binds {
+                    let v = self.create_unique(&format!("mv_{name}"), &Type::Unknown(0));
+                    self.vars.mark_blind_capture(v);
+                    if v == u16::MAX {
+                        continue;
+                    }
+                    self.vars.defined(v);
+                    if negated {
+                        self.is_neg_captures.push((name, v));
+                    } else {
+                        let old = self.name_capture(&name, v);
+                        self.is_capture_aliases.push((name, old));
+                    }
+                }
+            }
+            if !self.lexer.has_token("|") {
+                break;
+            }
+            let _ = self.lexer.has_identifier();
+        }
+    }
+
+    fn scan_forward_capture_names(&mut self, in_is_test: bool) -> Option<Vec<String>> {
+        if !self.lexer.peek_token("{") {
+            return None;
+        }
+        let link = self.lexer.link();
+        self.lexer.token("{");
+        let mut binds: Vec<String> = Vec::new();
+        loop {
+            let Some(field) = self.lexer.has_identifier() else {
+                self.lexer.revert(link);
+                return None;
+            };
+            let mut bind = field;
+            if self.lexer.has_token(":") {
+                let Some(alias) = self.lexer.has_identifier() else {
+                    self.lexer.revert(link);
+                    return None;
+                };
+                bind = alias;
+            }
+            if bind != "_" {
+                binds.push(bind);
+            }
+            if self.lexer.has_token("}") {
+                break;
+            }
+            if !self.lexer.has_token(",") {
+                self.lexer.revert(link);
+                return None;
+            }
+        }
+        if in_is_test && self.lexer.peek_token("else") {
+            self.lexer.revert(link);
+            return None;
+        }
+        Some(binds)
+    }
+
+    fn parse_is_arm(&mut self, e_nr: u32, is_struct: bool, vname: &str) -> Option<IsVariantArm> {
+        let variant_def_nr = self.data.variant_of(e_nr, vname);
+        if variant_def_nr != u32::MAX && self.data.def_type(variant_def_nr) == DefType::EnumValue {
+            self.check_visibility("variant", variant_def_nr, usize::MAX);
+        }
+        if variant_def_nr == u32::MAX || self.data.def_type(variant_def_nr) != DefType::EnumValue {
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "'{}' is not a variant of {}",
+                    vname,
+                    self.data.def(e_nr).name()
+                );
+            }
+            self.skip_remaining_is_arms();
+            return None;
+        }
+        let disc = self.variant_disc(e_nr, is_struct, variant_def_nr, vname);
+        let has_fields = is_struct && self.data.def(variant_def_nr).attributes().len() > 1;
+        let is_field_capture = has_fields && self.lexer.peek_token("{") && {
+            let link = self.lexer.link();
+            self.lexer.token("{");
+            let first = self.lexer.has_identifier();
+            let is_cap = first.is_some()
+                && (self.lexer.peek_token(",")
+                    || self.lexer.peek_token("}")
+                    || self.is_capture_rename_attempt(variant_def_nr, first.as_deref()));
+            self.lexer.revert(link);
+            is_cap
+        };
+        let mut fields: Vec<(String, Option<String>)> = Vec::new();
+        let mut capture_pos = None;
+        if is_field_capture {
+            capture_pos = Some(*self.lexer.peek_pos());
+            self.lexer.token("{");
+            let mut seen: HashSet<String> = HashSet::new();
+            while let Some(field_name) = self.lexer.has_identifier() {
+                if !self.first_pass && seen.contains(&field_name) {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "duplicate field binding '{}' in is-capture",
+                        field_name
+                    );
+                }
+                let rename = self.consume_is_capture_rename(variant_def_nr, &field_name);
+                if seen.insert(field_name.clone()) {
+                    fields.push((field_name, rename));
+                }
+                if !self.lexer.has_token(",") {
+                    break;
+                }
+            }
+            self.lexer.token("}");
+        }
+        Some(IsVariantArm {
+            def_nr: variant_def_nr,
+            disc,
+            has_capture: is_field_capture,
+            capture_pos,
+            fields,
+        })
+    }
+
+    fn consume_is_capture_rename(
+        &mut self,
+        variant_def_nr: u32,
+        field_name: &str,
+    ) -> Option<String> {
+        if !self.lexer.has_token(":") {
+            return None;
+        }
+        let alias = self.lexer.has_identifier().unwrap_or_default();
+        if !self.first_pass {
+            let vn = self.data.def(variant_def_nr).name().to_string();
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "an `is` capture binds a field under its own name — write `is {vn} \
+                 {{ {field_name} }}`; to bind it as `{alias}`, use `match`: \
+                 `{vn} {{ {field_name}: {alias} }} => …`"
+            );
+        }
+        Some(alias)
+    }
+
+    fn bind_is_captures(&mut self, arms: &[IsVariantArm], stable_subject: &Value, negated: bool) {
+        if let [arm] = arms {
+            self.bind_single_is_captures(arm, stable_subject, negated);
+        } else {
+            self.bind_multi_is_captures(arms, stable_subject, negated);
+        }
+    }
+
+    fn bind_single_is_captures(
+        &mut self,
+        arm: &IsVariantArm,
+        stable_subject: &Value,
+        negated: bool,
+    ) {
+        for (field_name, rename) in &arm.fields {
+            let Some((attr_idx, field_type)) = self.find_variant_attr(arm.def_nr, field_name)
+            else {
+                self.report_missing_variant_field(arm.def_nr, field_name);
+                continue;
+            };
+            let field_read = self.get_field(arm.def_nr, attr_idx, stable_subject.clone());
+            let v_nr = self.create_unique(&format!("mv_{field_name}"), &field_type);
+            if v_nr == u16::MAX {
+                continue;
+            }
+            self.vars.defined(v_nr);
+            self.vars.mv_field_origin.insert(
+                v_nr,
+                (
+                    field_read.clone(),
+                    Type::Reference(arm.def_nr, Deps::none()),
+                ),
+            );
+            if matches!(field_type.base(), Type::Text(_)) {
+                self.record_text_payload_view(v_nr, &field_read);
+            } else {
+                self.vars.set_skip_free(v_nr);
+            }
+            self.attach_is_borrow_dep(v_nr, &field_type, stable_subject);
+            let bound = self.pattern_field_value(arm.def_nr, attr_idx, stable_subject.clone());
+            self.push_is_capture_var(field_name, rename.as_deref(), v_nr, negated);
+            if negated {
+                self.is_neg_capture_bindings.push(v_set(v_nr, bound));
+            } else {
+                self.is_capture_bindings.push(v_set(v_nr, bound));
+            }
+        }
+    }
+
+    fn bind_multi_is_captures(
+        &mut self,
+        arms: &[IsVariantArm],
+        stable_subject: &Value,
+        negated: bool,
+    ) {
+        let Some(ref_arm) = arms.iter().find(|a| a.has_capture) else {
+            return;
+        };
+        let mut slots: Vec<(String, u16, Type)> = Vec::new();
+        for (field_name, rename) in &ref_arm.fields {
+            let Some((_, field_type)) = self.find_variant_attr(ref_arm.def_nr, field_name) else {
+                self.report_missing_variant_field(ref_arm.def_nr, field_name);
+                continue;
+            };
+            let v_nr = self.create_unique(&format!("mv_{field_name}"), &field_type);
+            if v_nr == u16::MAX {
+                continue;
+            }
+            self.vars.defined(v_nr);
+            if !matches!(field_type.base(), Type::Text(_)) {
+                self.vars.set_skip_free(v_nr);
+            }
+            self.attach_is_borrow_dep(v_nr, &field_type, stable_subject);
+            self.push_is_capture_var(field_name, rename.as_deref(), v_nr, negated);
+            slots.push((field_name.clone(), v_nr, field_type));
+        }
+        for arm in arms {
+            for (fname, _, want_tp) in &slots {
+                if !arm.fields.iter().any(|(n, _)| n == fname) {
+                    if !self.first_pass {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "every variant in `is` capture must bind `{fname}` — `{}` omits it",
+                            self.data.def(arm.def_nr).name()
+                        );
+                    }
+                } else if let Some((_, got_tp)) = self.find_variant_attr(arm.def_nr, fname) {
+                    if !self.first_pass && got_tp.without_deps() != want_tp.without_deps() {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "field `{fname}` has type `{}` in `{}` but `{}` in `{}`",
+                            want_tp.source_name(&self.data),
+                            self.data.def(ref_arm.def_nr).name(),
+                            got_tp.source_name(&self.data),
+                            self.data.def(arm.def_nr).name()
+                        );
+                    }
+                } else {
+                    self.report_missing_variant_field(arm.def_nr, fname);
+                }
+            }
+        }
+        if slots.is_empty() {
+            return;
+        }
+        let branch_ops = |this: &mut Self, arm: &IsVariantArm| -> Value {
+            let mut stmts = Vec::new();
+            for (fname, v_nr, _) in &slots {
+                if let Some((attr_idx, _)) = this.find_variant_attr(arm.def_nr, fname) {
+                    let b = this.pattern_field_value(arm.def_nr, attr_idx, stable_subject.clone());
+                    stmts.push(v_set(*v_nr, b));
+                }
+            }
+            v_block(stmts, Type::Void, "is_multi_cap")
+        };
+        let mut chain = branch_ops(self, &arms[arms.len() - 1]);
+        for arm in arms[..arms.len() - 1].iter().rev() {
+            let get_enum = self.cl("OpGetEnum", &[stable_subject.clone(), Value::Int(0)]);
+            let disc_expr = self.cl("OpConvIntFromEnum", &[get_enum]);
+            let cond = self.cl("OpEqInt", &[disc_expr, Value::Int(arm.disc)]);
+            let then_bl = branch_ops(self, arm);
+            chain = v_if(cond, then_bl, chain);
+        }
+        if negated {
+            self.is_neg_capture_bindings.push(chain);
+        } else {
+            self.is_capture_bindings.push(chain);
+        }
+    }
+
+    fn find_variant_attr(&self, variant_def_nr: u32, field_name: &str) -> Option<(usize, Type)> {
+        self.data.def(variant_def_nr).attributes[1..]
+            .iter()
+            .enumerate()
+            .find(|(_, a)| a.name == field_name)
+            .map(|(i, a)| (i + 1, a.typedef.clone()))
+    }
+
+    fn report_missing_variant_field(&mut self, variant_def_nr: u32, field_name: &str) {
+        if !self.first_pass {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "variant {} has no field '{}'",
+                self.data.def(variant_def_nr).name(),
+                field_name
+            );
+        }
+    }
+
+    fn attach_is_borrow_dep(&mut self, v_nr: u16, field_type: &Type, stable_subject: &Value) {
+        if matches!(
+            field_type.base(),
+            Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
+        ) && let Some(src) = self.match_borrow_source(stable_subject)
+        {
+            let bound_tp = Self::element_view_of(&self.vars.tp(v_nr).clone(), src);
+            self.vars.set_type(v_nr, bound_tp);
+        }
+    }
+
+    fn push_is_capture_var(
+        &mut self,
+        field_name: &str,
+        rename: Option<&str>,
+        v_nr: u16,
+        negated: bool,
+    ) {
+        if negated {
+            self.is_neg_captures.push((field_name.to_string(), v_nr));
+            if let Some(alias) = rename.filter(|a| !a.is_empty()) {
+                self.is_neg_captures.push((alias.to_string(), v_nr));
+            }
+        } else {
+            let old = self.name_capture(field_name, v_nr);
+            self.is_capture_aliases.push((field_name.to_string(), old));
+            if let Some(alias) = rename.filter(|a| !a.is_empty()) {
+                let old = self.name_capture(alias, v_nr);
+                self.is_capture_aliases.push((alias.to_string(), old));
+            }
+        }
+    }
+
+    fn check_is_capture_follower(
+        &mut self,
+        arm: &IsVariantArm,
+        stable_subject: &Value,
+        negated: bool,
+    ) {
+        let variant = self.data.def(arm.def_nr).name().to_string();
+        let names: Vec<&str> = arm.fields.iter().map(|(n, _)| n.as_str()).collect();
+        let captured = names.join(", ");
+        let is_kw = if negated { "is not" } else { "is" };
+        if ["and", "or", "&&", "||"]
+            .iter()
+            .any(|op| self.lexer.peek_token(op))
+        {
+            let subject = match stable_subject.unspan() {
+                Value::Var(v) if !self.vars.name(*v).starts_with('_') => {
+                    self.vars.name(*v).to_string()
+                }
+                _ => "…".to_string(),
+            };
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "a field capture cannot be combined with a condition — `{is_kw} {variant} \
+                 {{ {captured} }}` binds its fields for the body that follows it, and \
+                 nowhere else.  Nest the test, `if {subject} is {variant} {{ {captured} }} \
+                 {{ if … {{ … }} }}`, or use a `match` guard, `match {subject} {{ \
+                 {variant} {{ {captured} }} if … => …, _ => … }}`"
+            );
+        } else if !self.lexer.peek_token("{") {
+            let not_fields: Vec<&str> = names
+                .iter()
+                .copied()
+                .filter(|n| {
+                    !self.data.def(arm.def_nr).attributes[1..]
+                        .iter()
+                        .any(|a| a.name == *n)
+                })
+                .collect();
+            if not_fields.is_empty() {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`{{ {captured} }}` after `{is_kw} {variant}` is the field-capture list, not \
+                     the body — a block has to follow it. Write `{is_kw} {variant} {{ {captured} \
+                     }} {{ … }}`, repeating the name if the body is just that value, or use \
+                     `match`, which takes captures and IS an expression"
+                );
+            } else {
+                let missing = not_fields.join(", ");
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`{{ {captured} }}` after `{is_kw} {variant}` reads as a field-capture list, \
+                     and `{variant}` has no field `{missing}` — to make the braces the \
+                     then-branch, put the test in parentheses: `if (… {is_kw} {variant}) {{ \
+                     {captured} }} else {{ … }}`"
+                );
+            }
+            self.capture_took_body = Some(self.lexer.peek().position);
+        }
+    }
+
+    fn build_is_disc_check(
+        &mut self,
+        stable_subject: &Value,
+        is_struct: bool,
+        arms: &[IsVariantArm],
+        negated: bool,
+    ) -> Value {
+        let eq_for = |this: &mut Self, disc: i32| -> Value {
+            let disc_expr = if is_struct {
+                let get_enum = this.cl("OpGetEnum", &[stable_subject.clone(), Value::Int(0)]);
+                this.cl("OpConvIntFromEnum", &[get_enum])
+            } else {
+                this.cl("OpConvIntFromEnum", std::slice::from_ref(stable_subject))
+            };
+            this.cl("OpEqInt", &[disc_expr, Value::Int(disc)])
+        };
+        let mut pos_check = eq_for(self, arms[arms.len() - 1].disc);
+        for arm in arms[..arms.len() - 1].iter().rev() {
+            let eq = eq_for(self, arm.disc);
+            pos_check = v_if(eq, Value::Boolean(true), pos_check);
+        }
+        if negated {
+            self.cl("OpNot", &[pos_check])
+        } else {
+            pos_check
+        }
+    }
+}
+
+struct IsVariantArm {
+    def_nr: u32,
+    disc: i32,
+    has_capture: bool,
+    capture_pos: Option<crate::lexer::Position>,
+    fields: Vec<(String, Option<String>)>,
 }

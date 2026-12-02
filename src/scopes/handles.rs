@@ -125,7 +125,7 @@ pub(super) fn owned_handle_members(
             return;
         };
         for (i, t) in elems.iter().enumerate() {
-            if !matches!(t.base(), Type::Iterator(_, _)) || only.is_some_and(|o| o != i) {
+            if !matches!(t.base(), Type::Iterator(..)) || only.is_some_and(|o| o != i) {
                 continue;
             }
             let ok = match only {
@@ -151,7 +151,7 @@ pub(super) fn mixed_handle_views(code: &Value, function: &Function, data: &Data)
     let mut owned: BTreeSet<u16> = BTreeSet::new();
     code.walk(&mut |n| {
         if let Value::Set(v, rhs) = n.unspan()
-            && matches!(function.tp(*v).base(), Type::Iterator(_, _))
+            && matches!(function.tp(*v).base(), Type::Iterator(..))
             && function.is_skip_free(*v)
         {
             let (view, own) = handle_rhs_kinds(rhs, data);
@@ -215,18 +215,27 @@ struct RetainCx<'a> {
 
 impl RetainCx<'_> {
     fn is_handle_var(&self, x: u16) -> bool {
-        matches!(self.vars.tp(x).base(), Type::Iterator(_, _))
+        matches!(self.vars.tp(x).base(), Type::Iterator(..))
+    }
+
+    fn is_handle_link(&self, x: u16) -> bool {
+        matches!(
+            self.vars.tp(x).base(),
+            Type::RefVar(inner) if matches!(inner.base(), Type::Iterator(..))
+        )
     }
 
     /// Is `val` a handle whose source keeps its own hold?
     fn kept(&self, val: &Value) -> bool {
         match val.unspan() {
             Value::Var(x) => {
-                self.is_handle_var(*x) && (self.vars.is_argument(*x) || self.vars.is_skip_free(*x))
+                self.is_handle_link(*x)
+                    || (self.is_handle_var(*x)
+                        && (self.vars.is_argument(*x) || self.vars.is_skip_free(*x)))
             }
             Value::TupleGet(x, i) => matches!(
                 self.vars.tp(*x).base(),
-                Type::Tuple(m) if m.get(*i as usize).is_some_and(|t| matches!(t.base(), Type::Iterator(_, _)))
+                Type::Tuple(m) if m.get(*i as usize).is_some_and(|t| matches!(t.base(), Type::Iterator(..)))
             ),
             Value::Call(d, args) if *d == self.get_dbref => self.handle_field(args),
             _ => false,
@@ -246,7 +255,7 @@ impl RetainCx<'_> {
         };
         let kt = self.data.def(d_nr).known_type();
         self.data.def(d_nr).attributes().iter().any(|a| {
-            matches!(a.typedef.base(), Type::Iterator(_, _))
+            matches!(a.typedef.base(), Type::Iterator(..))
                 && i64::from(self.database.position(kt, &a.name)) == i64::from(*off)
         })
     }
@@ -260,7 +269,7 @@ impl RetainCx<'_> {
         let def = self.data.def(d);
         def.is_loft_defined()
             && def.code != Value::Null
-            && matches!(def.returned.base(), Type::Iterator(_, _))
+            && matches!(def.returned.base(), Type::Iterator(..))
     }
 
     fn rewrite_tuple_members(&self, v: &mut Value) {
@@ -283,6 +292,35 @@ impl RetainCx<'_> {
         }
     }
 
+    fn wrap_link_rhs(&self, v: &mut Value) {
+        match v {
+            Value::Span(b) => self.wrap_link_rhs(&mut b.1),
+            Value::If(_, t, e) => {
+                self.wrap_link_rhs(t);
+                self.wrap_link_rhs(e);
+            }
+            Value::Block(bl) => {
+                if let Some(last) = bl.operators.last_mut() {
+                    self.wrap_link_rhs(last);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last_mut() {
+                    self.wrap_link_rhs(last);
+                }
+            }
+            leaf => {
+                let shared = match leaf.unspan() {
+                    Value::Var(y) => self.is_handle_var(*y) || self.is_handle_link(*y),
+                    _ => self.kept(leaf),
+                };
+                if shared {
+                    self.wrap(leaf);
+                }
+            }
+        }
+    }
+
     fn rewrite(&self, v: &mut Value) {
         v.for_each_child_mut(&mut |c| self.rewrite(c));
         match v {
@@ -295,13 +333,18 @@ impl RetainCx<'_> {
             Value::Call(d, args) if self.is_generator(*d) => {
                 for a in args.iter_mut() {
                     let handle = match a.unspan() {
-                        Value::Var(x) => self.is_handle_var(*x),
+                        Value::Var(x) => self.is_handle_var(*x) || self.is_handle_link(*x),
                         _ => self.kept(a),
                     };
                     if handle {
                         self.wrap(a);
                     }
                 }
+            }
+            // A `&iterator<T>` write replaces the caller's handle slot (releasing the displaced
+            // hold once), while any variable or member on the RHS keeps its own hold too.
+            Value::Set(x, val) if self.is_handle_link(*x) && self.vars.link_write_releases(*x) => {
+                self.wrap_link_rhs(val);
             }
             // A LOCAL that will release (not a view, `skip_free`) and is bound from a parameter or
             // a view VARIABLE.  A member read into such a local is the parser's move out of the

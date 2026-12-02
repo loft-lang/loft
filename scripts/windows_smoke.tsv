@@ -7,6 +7,15 @@ bench/portal/analysis/gap-sweep/sweep.sh	--help
 bench/portal/analysis/invert/price_invert.py	--help
 bench/portal/analysis/l7/price_slope_l7.py	--help
 bench/portal/analysis/over-9x/pluginabi_check_request/price_decode_view.py	--help
+bench/portal/analysis/refusals/borrow_arg.py	--help
+bench/portal/analysis/refusals/dead_work.py	--help
+bench/portal/analysis/refusals/fill_circle_span.py	--help
+bench/portal/analysis/refusals/flow_layout_variants.py	--help
+bench/portal/analysis/refusals/mk_recptr.py	--help
+bench/portal/analysis/refusals/mk_refaddr.py	--help
+bench/portal/analysis/refusals/mk_sum.py	--help
+bench/portal/analysis/refusals/parts_fill_addr.py	--help
+bench/portal/analysis/refusals/slope_mkvar.py	--help
 bench/portal/analysis/x2/price_cbor_encode.py	--help
 bench/portal/analysis/x8/price_binary_read.py	--help
 bench/portal/c_profile.py	--help
@@ -19,6 +28,10 @@ doc/claude/plans/211-rule-phases/probes/run.py	--help
 doc/claude/plans/218-tanmatsu-stage-engine/kit/mkdrivers.py	--help
 doc/claude/plans/218-tanmatsu-stage-engine/kit/tlog.py	--help
 doc/claude/plans/223-drawing-api/probes/census.sh	doc/claude/plans/223-drawing-api
+doc/claude/plans/236-feature-crossings/probes/c10-shared-cursor/l1_forcopy_scan.py	--help
+doc/claude/plans/236-feature-crossings/probes/c4-declaration-order/gen.py	--help
+doc/claude/plans/237-record-keyed-holders/probes/shapes_compare.py	--help
+doc/claude/plans/237-record-keyed-holders/probes/stash_matrix.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/grammar_gen.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/ownership_fuzz.py	--help
 doc/claude/presentations/par/build_par_slides.sh	--help
@@ -74,6 +87,7 @@ scripts/nullable_road.py	--help
 scripts/op_census.py	--help
 scripts/own_sweep.py	--help
 scripts/parser_state.py	--help
+scripts/pass3_check.py	--help
 scripts/perf_check.py	--help
 scripts/perf_trend.py	--help
 scripts/pr_push.py	--help
@@ -173,3 +187,5 @@ tools/audience-demo/run-demo.sh	--help
 tools/indexer/fix_broken_links.py	--help
 tools/indexer/migrate.py	--help
 tools/indexer/rewrite_links.py	--help
+doc/claude/plans/237-record-keyed-holders/probes/shapes_compare.py	--help
+doc/claude/plans/237-record-keyed-holders/probes/stash_matrix.py	--help

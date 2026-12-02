@@ -2,21 +2,27 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @F30 — GENERATED from loft-lang/features#30 by tools/features/gen.loft — DO NOT EDIT.
 enum Shape {
-    Circle { radius: integer },
-    Square { side: integer }
+    Circle { label: text, radius: integer },
+    Square { label: text, side: integer },
+    Dot
+}
+
+fn radius_or_zero(s: Shape) -> integer {
+    if s is not Circle { radius } {
+        return 0;
+    }
+    radius                                    // bound after the diverging guard
 }
 
 fn describe(s: Shape) -> text {
-    if s is Circle { radius } {
-        return "circle of radius {radius}";
+    if s is Circle { label } | Square { label } {
+        return "{label} (r={radius_or_zero(s)})";
     }
-    if s is Square { side } {
-        return "square of side {side}";
-    }
-    "unknown"
+    "dot"
 }
 
 fn main() {
-    println(describe(Circle { radius: 5 }));  // circle of radius 5
-    println(describe(Square { side: 3 }));    // square of side 3
+    println(describe(Circle { label: "sun", radius: 5 }));   // sun (r=5)
+    println(describe(Square { label: "tile", side: 3 }));    // tile (r=0)
+    println(describe(Dot));                                  // dot
 }

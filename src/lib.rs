@@ -383,6 +383,7 @@ pub mod take_local;
 pub mod text_len;
 pub mod text_run;
 pub mod tuple_links;
+pub mod twins;
 pub mod use_analysis;
 pub mod value_record;
 mod variables;
@@ -528,6 +529,7 @@ pub mod store_guard;
 pub mod timeout;
 pub mod triggers;
 pub mod verify_self;
+pub mod walks;
 
 pub mod doc_catalogue;
 pub mod doc_construct;

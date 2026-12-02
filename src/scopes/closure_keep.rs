@@ -85,6 +85,10 @@ impl Scopes<'_> {
     /// kept), the record local lets go of it instead — the record is that holder's from here on
     /// — and the build mints a new one.  So do the literal backings the record's captures
     /// reach: the kept record still reads them, and the next pass's literal would refill them.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "detaches loop-rebuilt closure records across live fn-ref holders, backings, and captured fn slots in one pass"
+    )]
     pub(super) fn closure_keep_detach(
         &self,
         stmt: &Value,
@@ -150,7 +154,10 @@ impl Scopes<'_> {
         let except: Vec<u16> = target.into_iter().collect();
         let mut holders = self.closure_keep_live(&except);
         holders.extend_from_slice(links);
-        if holders.is_empty() && self.closure_keep.links.is_empty() {
+        if holders.is_empty()
+            && self.closure_keep.links.is_empty()
+            && k.captured_fn_slots.is_empty()
+        {
             return Vec::new();
         }
         let sentinel = || Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
@@ -172,16 +179,34 @@ impl Scopes<'_> {
             detach.push(v_set(r, sentinel()));
             let detach = Value::Insert(detach);
             // A holder naming the record is the whole condition; nobody naming it keeps it.
+            let mut body = Value::Null;
+            for (big, off) in k.captured_fn_slots.iter().filter(|(rec, _)| *rec != r) {
+                let slot = Value::Call(
+                    data.def_nr("OpGetDbRef"),
+                    vec![Value::Var(*big), off.clone()],
+                );
+                let check = v_if(
+                    Value::Call(data.def_nr("OpDistinctStore"), vec![Value::Var(r), slot]),
+                    body,
+                    detach.clone(),
+                );
+                body = v_if(
+                    Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(*big)]),
+                    check,
+                    Value::Null,
+                );
+            }
+            let unless = Self::closure_keep_unless_shared(
+                &Value::Var(r),
+                &holders,
+                &[],
+                body,
+                &detach,
+                data,
+            );
             out.push(v_if(
                 Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(r)]),
-                Self::closure_keep_unless_shared(
-                    &Value::Var(r),
-                    &holders,
-                    &[],
-                    Value::Null,
-                    &detach,
-                    data,
-                ),
+                unless,
                 Value::Null,
             ));
         }
@@ -309,6 +334,20 @@ impl Scopes<'_> {
                         Value::Null,
                         v_set(b, sentinel()),
                     ));
+                }
+            }
+            // `@FR-L-CapKeep`, loft#2131 — a capture the record adopted through its OWNER slot
+            // goes back to the frame's holder where the local still names that store: the local
+            // is read after this pass, so the cascade below must not take the store along.  The
+            // same hand-back a rebuild makes (`owner_slot_give_back`), at this record's other
+            // release.
+            if crate::keys::pass_end_owner_give_back() {
+                for (rec, _, x) in &self.closure_keep.captures {
+                    if *rec == r
+                        && let Some(give_back) = self.owner_slot_give_back(function, data, r, *x)
+                    {
+                        release.push(give_back);
+                    }
                 }
             }
             if let Some(hook) = drop_hook(function, r, data) {
@@ -458,6 +497,205 @@ impl Scopes<'_> {
         out
     }
 
+    /// The slot through which a record of `r`'s build site OWNS capture `x`'s store, as
+    /// `(owned, view)`: the owner slot `__own_x` where the local has an owner witness, else the
+    /// capture slot itself where the closure type adopts it (a `dbref`, not a borrowed share);
+    /// `None` for a capture the record only borrows.
+    fn owned_capture(
+        &self,
+        function: &Function,
+        data: &Data,
+        r: u16,
+        view: &Value,
+        x: u16,
+    ) -> Option<(Value, Value)> {
+        if let Some((own, _)) = self.owner_slot_handoff(function, data, r, x) {
+            return Some((Value::Int(i32::from(own)), view.clone()));
+        }
+        let Type::Reference(record, _) = function.tp(r).base() else {
+            return None;
+        };
+        let x = *self.var_mapping.get(&x).unwrap_or(&x);
+        let a = data.attr(*record, function.name(x));
+        if a == usize::MAX {
+            return None;
+        }
+        match data.attr_type(*record, a).base() {
+            Type::Reference(_, deps) if !deps.is_empty() && !deps.is_borrowed_share() => {
+                Some((view.clone(), view.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    /// The typed view `__kept_N` of the record of `r`'s build site the fn-ref `v` holds, minted
+    /// on first use: a never-freed temp null-initialised at the function's head (`lift_vars`),
+    /// so every test that reads it has a dominating bind.
+    fn kept_handle(&mut self, v: u16, r: u16, function: &mut Function) -> u16 {
+        if let Some(&h) = self.closure_keep.kept.get(&(v, r)) {
+            return h;
+        }
+        let tp = function.tp(r).base().without_deps();
+        self.lift_counter += 1;
+        let h = function.add_temp_var(&format!("__kept_{}", self.lift_counter), &tp);
+        function.set_skip_free(h);
+        self.var_scope.insert(h, 1);
+        self.var_order.push(h);
+        self.lift_vars.push(h);
+        self.closure_keep.kept.insert((v, r), h);
+        h
+    }
+
+    /// `@FR-L-CapKeep` — around the release of the value `disp` a rebind of the fn-ref `v`
+    /// displaced: `(handover, track)`.
+    ///
+    /// A record a fn-ref keeps from an earlier pass (`first = f`) owns the store its build
+    /// adopted through its OWNER slot; a later build over the same store (the local not rebound
+    /// in between) only borrows it.  When the fn-ref moves on to that newer record (`first = f`
+    /// on a later pass), the older record is not the LAST name of the store, so ahead of
+    /// its release (`handover`) it hands the store to the newer one instead of taking it along
+    /// in its cascade.  Decided by store identity: the displaced value is the record the
+    /// fn-ref held of `r`'s build site (its typed view `__kept_N`), the new value is `r`'s
+    /// current record, which owns nothing in that slot and views the very store the displaced
+    /// one owns.  After the release (`track`) the view names what `v` holds now.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one hand-over per displaced capture: the owner slot, each live taker's test, the release"
+    )]
+    fn closure_keep_handover(
+        &mut self,
+        v: u16,
+        disp: u16,
+        function: &mut Function,
+        data: &Data,
+    ) -> (Vec<Value>, Vec<Value>) {
+        let (mut handover, mut track) = (Vec::new(), Vec::new());
+        if !crate::keys::kept_record_handover() {
+            return (handover, track);
+        }
+        let mut records: Vec<u16> = self
+            .closure_keep
+            .captures
+            .iter()
+            .filter(|(rec, view, x)| {
+                self.closure_keep.kept_elsewhere(*rec)
+                    && self.owned_capture(function, data, *rec, view, *x).is_some()
+            })
+            .map(|(rec, _, _)| *rec)
+            .collect();
+        records.sort_unstable();
+        records.dedup();
+        let distinct = |a: Value, b: Value| Value::Call(data.def_nr("OpDistinctStore"), vec![a, b]);
+        let closure_of = |x: u16| Value::Call(data.def_nr("OpFnRefClosure"), vec![Value::Var(x)]);
+        let get =
+            |r: u16, off: Value| Value::Call(data.def_nr("OpGetDbRef"), vec![Value::Var(r), off]);
+        let live = |x: u16| {
+            v_if(
+                Value::Call(data.def_nr("OpRefIsNull"), vec![Value::Var(x)]),
+                Value::Boolean(false),
+                Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(x)]),
+            )
+        };
+        let mut holders: Vec<u16> = self.closure_keep.owning.iter().copied().collect();
+        holders.sort_unstable();
+        for r in records {
+            let h = self.kept_handle(v, r, function);
+            // The live records of r's site that may take the store over: r's current record,
+            // then the one each other fn-ref holds — the store goes to the first of them that
+            // views it with an empty owner slot, so it stays with a LIVE name.
+            let mut takers: Vec<u16> = vec![r];
+            for &t in &holders {
+                if t != v {
+                    let ht = self.kept_handle(t, r, function);
+                    takers.push(ht);
+                }
+            }
+            let mut moves = Vec::new();
+            let captures: Vec<(Value, Value)> = self
+                .closure_keep
+                .captures
+                .iter()
+                .filter(|(rec, _, _)| *rec == r)
+                .filter_map(|(_, view, x)| self.owned_capture(function, data, r, view, *x))
+                .collect();
+            for (own, view) in captures {
+                let let_go = || {
+                    Value::Call(
+                        data.def_nr("OpSetDbRef"),
+                        vec![
+                            Value::Var(h),
+                            own.clone(),
+                            Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new()),
+                        ],
+                    )
+                };
+                for &t in &takers {
+                    // Asked in turn, each while the displaced record still owns the slot: a
+                    // live taker viewing that store takes it where its own slot is empty, or
+                    // leaves it where that slot already owns this very store (a capture slot
+                    // that is its own owner); either way the displaced record lets go, so the
+                    // takers after it find nothing to take.  A taker owning another store, or
+                    // not viewing this one, passes.  One test per taker: the code grows with
+                    // the frame's fn-refs, never with their combinations.
+                    let take = Value::Insert(vec![
+                        Value::Call(
+                            data.def_nr("OpSetDbRef"),
+                            vec![Value::Var(t), own.clone(), get(h, own.clone())],
+                        ),
+                        let_go(),
+                    ]);
+                    let decide = v_if(
+                        Value::Call(data.def_nr("OpRefIsNull"), vec![get(h, own.clone())]),
+                        Value::Null,
+                        v_if(
+                            distinct(get(t, view.clone()), get(h, own.clone())),
+                            Value::Null,
+                            v_if(
+                                Value::Call(data.def_nr("OpRefIsNull"), vec![get(t, own.clone())]),
+                                take,
+                                v_if(
+                                    distinct(get(t, own.clone()), get(h, own.clone())),
+                                    Value::Null,
+                                    let_go(),
+                                ),
+                            ),
+                        ),
+                    );
+                    // Not the displaced record itself (another fn-ref may name it too).
+                    moves.push(v_if(
+                        live(t),
+                        v_if(distinct(Value::Var(t), Value::Var(h)), decide, Value::Null),
+                        Value::Null,
+                    ));
+                }
+            }
+            if !moves.is_empty() {
+                // Only where the displaced value is the record v held of r's site, and no
+                // other name of the frame still holds it (it is about to be released).
+                handover.push(v_if(
+                    live(h),
+                    v_if(
+                        distinct(closure_of(disp), Value::Var(h)),
+                        Value::Null,
+                        Value::Insert(moves),
+                    ),
+                    Value::Null,
+                ));
+            }
+            // The view names r's record wherever v holds it now, and nothing elsewhere.
+            track.push(v_if(
+                live(r),
+                v_if(
+                    distinct(closure_of(v), Value::Var(r)),
+                    v_set(h, Value::Null),
+                    v_set(h, Value::Var(r)),
+                ),
+                v_set(h, Value::Null),
+            ));
+        }
+        (handover, track)
+    }
+
     /// `@FR-L-CapKeep` at a REBIND of an owning fn-ref local: `(before, after)` the statement
     /// (loft#1636).  The displaced value is copied aside before, and released after only where
     /// no other name of the frame — the local's new value, another holder, a closure record —
@@ -499,7 +737,9 @@ impl Scopes<'_> {
         }
         release.push(call("OpFreeRef", tmp, data));
         let closure = Value::Call(data.def_nr("OpFnRefClosure"), vec![Value::Var(tmp)]);
-        let mut post = link_pre;
+        let (handover, track) = self.closure_keep_handover(v, tmp, function, data);
+        let mut post = handover;
+        post.extend(link_pre);
         post.push(Self::closure_keep_unless_shared(
             &closure,
             &holders,
@@ -510,6 +750,7 @@ impl Scopes<'_> {
         ));
         post.extend(link_post);
         post.push(v_set(tmp, Value::Null));
+        post.extend(track);
         Some((pre, post))
     }
 
@@ -646,16 +887,51 @@ pub(crate) struct ClosureKeep {
     /// fn-ref holding one's record stands down against it (`closure_keep_stand_down`).
     confined_records: Vec<u16>,
     pub(super) holders: Vec<u16>,
-    owning: HashSet<u16>,
+    pub(super) owning: HashSet<u16>,
     /// Every capture a build writes: `(record, offset, captured local)`.
     captures: Vec<(u16, Value, u16)>,
+    /// Every fn-ref closure half a build writes: `(record, offset)`.
+    captured_fn_slots: Vec<(u16, Value)>,
     /// The fn-ref locals each record's build is bound to directly (`f = fn() {…}`).
     targets: HashMap<u16, Vec<u16>>,
     /// The `&fn(…)` parameters: a record written through one is the CALLER's name for it.
     pub(super) links: Vec<u16>,
+    /// Per `(fn-ref local, record local)`, a typed VIEW of the record of that build site the
+    /// fn-ref holds, set at each of its rebinds: the fn-ref's own closure half carries no type,
+    /// so its next rebind reads the record it displaces through this (`closure_keep_handover`).
+    /// A record is not released while a name holds it, so the view never outlives it.
+    pub(super) kept: HashMap<(u16, u16), u16>,
 }
 
 impl ClosureKeep {
+    /// Whether a fn-ref OTHER than the record `r`'s build target may hold it (`first = f`), so
+    /// that two runs of the build coexist.  A record only ever bound to its own target is
+    /// displaced and released by the next build.
+    pub(crate) fn kept_elsewhere(&self, r: u16) -> bool {
+        let own = self.targets.get(&r);
+        self.holders
+            .iter()
+            .any(|h| own.is_none_or(|ts| !ts.contains(h)))
+    }
+
+    /// The locals captured by a record a fn-ref can keep from one run of its build to the next
+    /// (a gated frame): such records COEXIST, so each must borrow its capture and one owner
+    /// slot carry the store (`owner_witness_locals`).
+    pub(crate) fn kept_captures(&self) -> Vec<u16> {
+        if !self.gated {
+            return Vec::new();
+        }
+        let mut out: Vec<u16> = self
+            .captures
+            .iter()
+            .filter(|(r, _, _)| self.kept_elsewhere(*r))
+            .map(|(_, _, x)| *x)
+            .collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// Whether the frame decides at run time if the record `r` was delivered through a
     /// `&fn(…)` parameter, instead of taking every link write as a delivery.
     pub(crate) fn decides_link(&self, r: u16) -> bool {
@@ -842,21 +1118,35 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         return ClosureKeep::default();
     }
     let set_dbref = data.def_nr("OpSetDbRef");
+    let fn_closure = data.def_nr("OpFnRefClosure");
     let mut captures = Vec::new();
+    let mut captured_fn_slots = Vec::new();
     code.walk(&mut |n| {
         if let Value::Call(d, args) = n.unspan()
             && *d == set_dbref
-            && let (Some(Value::Var(r)), Some(off), Some(Value::Var(x))) = (
+            && let (Some(Value::Var(r)), Some(off), Some(third)) = (
                 args.first().map(Value::unspan),
                 args.get(1),
                 args.get(2).map(Value::unspan),
             )
             && out.records.contains(r)
         {
-            captures.push((*r, off.clone(), *x));
+            match third {
+                Value::Var(x) => captures.push((*r, off.clone(), *x)),
+                Value::Call(c, _)
+                    if *c == fn_closure
+                        && !crate::env_once!(crate::keys::env_set(
+                            "LOFT_NO_REBOUND_CAPTURED_FN_STAND_DOWN"
+                        )) =>
+                {
+                    captured_fn_slots.push((*r, off.clone()));
+                }
+                _ => {}
+            }
         }
     });
     out.captures = captures;
+    out.captured_fn_slots = captured_fn_slots;
     out.owning = out
         .holders
         .iter()

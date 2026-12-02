@@ -38,6 +38,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C129](DESIGN_DECISIONS_VALUES.md#c129--no-opt-in-to-the-processors-arithmetic-no-machine-dependent-scope-or-type) — No opt-in to the processor's arithmetic (no machine-dependent scope or type)
 - [C139](DESIGN_DECISIONS_VALUES.md#c139--a-tuple-is-a-record-foreign-data-is-value-const-and-never-presented-as-writable) — A tuple IS a record; foreign data is value-const and never presented as writable
 - [C143](DESIGN_DECISIONS_VALUES.md#c143--a-rendered-record-shows-its-null-fields) — A rendered record shows its null fields
+- [C177](DESIGN_DECISIONS_VALUES.md#c177--text-is-for-a-reader-or-for-a-reader-back-display-and-data-are-two-renderings) — Text is for a reader or for a reader-back: display (a type's own `to_text` at every depth) and data (`:j`, built-in, reads back)
 - [C156](DESIGN_DECISIONS_VALUES.md#c156--every-float-text-conversion-rounds-correctly-an-exact-tie-to-the-even-digit) — Every float-text conversion rounds correctly, an exact tie to the even digit
 - [C159](DESIGN_DECISIONS_VALUES.md#c159--a-field-that-would-contain-its-host-is-laid-out-out-of-line-with-an-inline-fields-values) — A field that would contain its host is laid out out of line, with an inline field's values
 - [C160](DESIGN_DECISIONS_VALUES.md#c160--e-discharges-a-τ-with-no-default-the-value-or-a-halt-that-names-it) — `e!` discharges a `τ?` with no default: the value, or a halt that names it
@@ -69,6 +70,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 ## Syntax, names and calls — [DESIGN_DECISIONS_SYNTAX.md](DESIGN_DECISIONS_SYNTAX.md)
 - [C132](DESIGN_DECISIONS_SYNTAX.md#c132--operators-are-defined-by-the-stdlib-only-a-user-fn-op-is-an-ordinary-function) — operators are defined by the stdlib only; a user `fn Op…` is an ordinary function
 - [C134](DESIGN_DECISIONS_SYNTAX.md#c134---is-always-structural-no-type-defines-its-own) — `==` is always structural; no type defines its own
+- [C176](DESIGN_DECISIONS_SYNTAX.md#c176--an-operator-definition-is-reached-only-through-its-form) — an `operator` definition is reached only through its form; `a <=> b` is `compare`'s
 
 - [C62](DESIGN_DECISIONS_SYNTAX.md#c62--no-type-annotations-in-x-shorthand-lambdas) — No type annotations in `|x|` shorthand lambdas
 - [C63](DESIGN_DECISIONS_SYNTAX.md#c63--no-nested-fn-definitions-inside-fn-bodies) — No nested `fn` definitions inside fn bodies
@@ -92,7 +94,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C161](DESIGN_DECISIONS_SYNTAX.md#c161--a-capture-of-a-pattern-group-binds-the-sub-slice-the-group-matched) — a capture of a pattern group binds the sub-slice the group matched
 - [C162](DESIGN_DECISIONS_SYNTAX.md#c162--a-guard-on-a-multi-pattern-arm-is-asked-of-each-listed-pattern-that-matches) — a guard on a multi-pattern arm is asked of each listed pattern that matches
 - [C163](DESIGN_DECISIONS_SYNTAX.md#c163--a-null-written-into-a-dense-slot-is-the-slot-types-default) — a null written into a dense slot is the slot type's default
-- [C168](DESIGN_DECISIONS_SYNTAX.md#c168--where-a-function-is-declared-changes-nothing-a-program-can-observe-its-internal-numbers-may-differ) — where a function is declared changes nothing a program can observe; its internal numbers may differ
+- [C168](DESIGN_DECISIONS_SYNTAX.md#c168--where-an-item-is-declared-changes-nothing-a-program-can-observe-its-internal-numbers-may-differ) — where an item is declared changes nothing a program can observe; its internal numbers may differ
 - [C174](DESIGN_DECISIONS_SYNTAX.md#c174--no-syntax-or-ast-macros-compile-time-metaprogramming-uses-types-reflection-and-generics) — no syntax or AST macros; compile-time metaprogramming uses types, reflection and generics
 - [C175](DESIGN_DECISIONS_SYNTAX.md#c175--interfaces-have-no-runtime-vtable-representation-compile-time-generics-may-grow-onto-existing-structures) — interfaces have no runtime vtable representation; compile-time generics may grow onto existing structures
 

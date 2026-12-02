@@ -91,6 +91,10 @@ def _fmt_comp(cv, cwhat):
 
 def check(f, loft, runner, cgen, std, tmp, env, timeout, *, cacheable_cgen=True, skip_cgen_on_hold=False):
     """(interpreter verdict, compiler verdict): `agree`/`pass` when the half holds, else what it read."""
+    # A listed program the suite this tree pins does not have (the list was re-pinned against a
+    # newer suite) fails as itself, named, rather than stopping the shard on its open.
+    if not os.path.isfile(f):
+        return "missing: not in the suite this tree pins", "missing"
     front_env = {**env, "LOFT_NO_TEXT_BORROW": "1", "LOFT_SCOPE_PORT": "1"}
     _, fv, what = run_image_survey.one(f, loft, runner, tmp, front_env, timeout, front_std=std)
     front = "agree" if fv == "agree" else f"{fv} {what[0] if what else ''}".strip()
@@ -168,7 +172,7 @@ def main():
     if o.discover and cand_args:
         sys.exit("--discover cannot be combined with candidate files")
     shard = parse_shard(o.shard) if o.shard else None
-    suite = os.path.realpath(os.environ.get("LOFT_SUITE_DIR", os.path.join(os.path.dirname(ROOT), "loft-suite")))
+    suite = os.path.realpath(run_image_survey.pinned_suite(ROOT))
     env = {**os.environ, "LOFT_NO_WARNINGS": "1"}
     if o.build_tool:
         out = os.path.abspath(o.out or scratch.run_dir("loft-lil-tool-"))

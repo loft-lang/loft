@@ -6,7 +6,10 @@
 //! `match_expr` (the expression, its arms and their bodies), `match_captures` (the bindings a
 //! pattern makes), `match_repetition` (slice repetition and alternation), `match_fields` (field
 //! sub-patterns, scalar and cursor matches, sub-rules) and `match_sequences` (vector, slice and
-//! tuple matches).  The types they share stay here.
+//! tuple matches).  The types they share stay here.  The other sibling parts: `arm_join` (the
+//! type a branch's arms join to), `condition_facts` (what a condition proves and where it
+//! holds), `method_calls` (which definition a method call reaches), `parallel` (`parallel { … }`
+//! and its capture checks) and `type_intrinsics` (`sizeof`, `type_name`, `type_of`).
 
 use crate::data::Deps;
 use crate::data::IntegerSpec;
@@ -363,7 +366,7 @@ use super::{
 /// See `parse_parallel` — each arm runs in an isolated worker (read-only heap
 /// clone + private stack), so only *reading* an enclosing local is sound.
 #[derive(Clone, Copy, PartialEq)]
-enum ParViolation {
+pub(super) enum ParViolation {
     /// Capturing a function parameter (read or write) — SIGSEGVs at teardown.
     Param,
     /// Writing or mutating an enclosing local — write is silently dropped
@@ -376,7 +379,7 @@ enum ParViolation {
 /// the node's first field); these are the in-place / element / field forms that
 /// hide the host inside a read-projection chain.  (See the plan-57 capture
 /// investigation for the exhaustive shape list.)
-fn is_mutating_op(name: &str) -> bool {
+pub(super) fn is_mutating_op(name: &str) -> bool {
     matches!(
         name,
         "OpSetInt"
@@ -424,7 +427,7 @@ fn tail_has_tuple_leaf(value: &Value, vars: &crate::variables::Function) -> bool
 }
 
 /// Check if the last meaningful expression in a block is divergent.
-fn is_block_divergent(ops: &[Value]) -> bool {
+pub(super) fn is_block_divergent(ops: &[Value]) -> bool {
     ops.iter()
         .rev()
         .any(|v| matches!(v, Value::Return(_) | Value::Break(_) | Value::Continue(_)))
@@ -463,7 +466,7 @@ pub(super) fn give_halt_a_value(code: &mut Value, value: Value, tp: &Type) {
 /// statement of this block: a value `if` whose arm returns gets its sibling's null pushed behind
 /// the `return` (`@FR-C-Never`), and counted as an arm that yields null it made the join `τ?`
 /// (loft#2682).
-fn behind_a_halt(data: &crate::data::Data, ops: &[Value]) -> bool {
+pub(super) fn behind_a_halt(data: &crate::data::Data, ops: &[Value]) -> bool {
     ops.len() > 1
         && ops[..ops.len() - 1].iter().any(|o| {
             is_halt_call(data, o)
@@ -481,12 +484,6 @@ fn behind_a_halt(data: &crate::data::Data, ops: &[Value]) -> bool {
 fn guard_cannot_fall_through(data: &crate::data::Data, ops: &[Value]) -> bool {
     is_block_divergent(ops) || ops.iter().any(|v| is_halt_call(data, v))
 }
-
-/// Where the parser's fact stacks stood before a condition's facts were assumed
-/// ([`Parser::assume_condition`]); [`Parser::forget_facts`] truncates them back to it.
-#[must_use]
-#[derive(Clone, Copy)]
-pub(crate) struct FactMark([usize; 6]);
 
 /// Collected match arm data for enum/struct-enum match expressions.
 pub(super) struct EnumArm {
@@ -653,7 +650,7 @@ fn null_paths(data: &crate::data::Data, code: &Value) -> Option<bool> {
 /// passes and left a `text?` match to native's mixed-arm join (E0308).  Spelled apart, each
 /// recogniser answers by the notion: no null arm, and an arm that yields a value, as the call
 /// will on pass 2.  Pass-1 IR is never emitted, so nothing downstream sees it.
-const FORWARD_CALL: &str = "forward_call";
+pub(super) const FORWARD_CALL: &str = "forward_call";
 
 /// Spell a placeholder arm apart from the `null` literal (`FORWARD_CALL`), where
 /// [`arm_body_is_null`] finds its bare `Value::Null`.
@@ -1074,7 +1071,9 @@ impl Parser {
                     || self.lexer.peek_token(","));
             self.lexer.revert(link);
             if looks_like_struct_body {
+                let prev_anon = std::mem::replace(&mut self.in_anonymous_object, true);
                 self.parse_object(r, val);
+                self.in_anonymous_object = prev_anon;
                 return Type::Reference(r, Deps::none());
             }
         }
@@ -1124,6 +1123,8 @@ impl Parser {
         let dz_base = self.divisor_nonzero.len();
         // …and the MATH family's sign proofs, on the same block discipline.
         let ms_base = self.math_sign_proven.len();
+        let vp_base = self.variant_proven.len();
+        let mut block_capture_aliases: Vec<(String, Option<u16>)> = Vec::new();
         // T1.7: track the start-position of the last expression for not-null diagnostics.
         let mut last_expr_peek = self.lexer.peek().clone();
         self.block_tail_null_literal = false;
@@ -1135,6 +1136,10 @@ impl Parser {
         // has, and a nested block must not inherit it.
         let mut pending_fit: Option<crate::parser::fit::FitFusion> = None;
         let mut fit_store_at = 0usize;
+        // `@FR-O-Borrow-Final` — where the block's last statement starts, and the count of
+        // unsettled calls before it: the tail's value reads through one when the count moved.
+        let mut tail_at = *self.lexer.pos();
+        let mut tail_mark = self.unsettled_calls;
         loop {
             let line = self.lexer.pos().line;
             if line > self.line {
@@ -1158,6 +1163,8 @@ impl Parser {
             }
             self.state_trace("stmt");
             let stmt_at = *self.lexer.pos();
+            tail_at = stmt_at;
+            tail_mark = self.unsettled_calls;
             // @C67 — loft has no `try { … } catch { … }`, and was refusing it as a bare
             // "Expect token ;" that named neither the decision nor the spelling to use.  Said
             // by name, then both blocks are skipped so nothing cascades.  Only `try` directly
@@ -1357,6 +1364,21 @@ impl Parser {
             self.stmt_if_pending = self.lexer.peek_token("if") || self.lexer.peek_token("match");
             let pending_before = self.pending_arm_mismatch.take();
             t = self.expression(&mut n);
+            if self.lexer.has_token("..") {
+                self.lexer.has_token("=");
+                if !self.lexer.peek_token(";") && !self.lexer.peek_token("}") {
+                    let mut discard_till = Value::Null;
+                    self.expression(&mut discard_till);
+                }
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a range is not a value — iterate it in a `for` loop or cast it to a \
+                         cursor with `(a..b) as iterator<integer>`"
+                    );
+                }
+            }
             last_fact = std::mem::take(&mut self.operand_fact); // @PLN187
             self.state_trace_value(&stmt_at, &t);
             self.state_trace_vars(&stmt_at);
@@ -1532,8 +1554,24 @@ impl Parser {
                     {
                         self.math_sign_proven.push((v, sg));
                     }
+                    // …and the VARIANT twin (`@FR-N-Guard` × `@FR-E-Is`): `if s is not Circle {
+                    // return … }` (or `if !(s is Circle) { return … }`) proves `s` is `Circle`
+                    // (or in `V₁ | … | Vₖ`) for the rest of this block.
+                    if let Some((subj, discs, false)) = self.variant_proof_from_condition(d) {
+                        self.variant_proven.push((subj, discs));
+                    }
                 }
             }
+            let guard_capture_binds =
+                if let Some((caps, binds)) = self.pending_guard_captures.take() {
+                    for (name, v_nr) in caps {
+                        let old = self.name_capture(&name, v_nr);
+                        block_capture_aliases.push((name, old));
+                    }
+                    binds
+                } else {
+                    Vec::new()
+                };
             // `@FR-N-Guard` — an `assert` proves its condition on the fall-through: a failed
             // assert halts, and it is checked in every build.  So it feeds the same four
             // families as the guard clause above, from the condition's THEN side.
@@ -1564,6 +1602,9 @@ impl Parser {
                     && !self.math_sign_proven.iter().any(|(slot, _)| *slot == v)
                 {
                     self.math_sign_proven.push((v, sg));
+                }
+                if let Some((subj, discs, true)) = self.variant_proof_from_condition(&test) {
+                    self.variant_proven.push((subj, discs));
                 }
             }
             if let Value::Insert(ls) = n {
@@ -1707,6 +1748,9 @@ impl Parser {
                         break;
                     }
                 }
+            }
+            if !guard_capture_binds.is_empty() {
+                l.extend(guard_capture_binds);
             }
         }
         self.lexer.token("}");
@@ -2173,13 +2217,27 @@ impl Parser {
             l.push(Value::Var(tmp));
             t = result.clone();
         }
+        // Only a body's own tail is a return site; a loop body's or an arm's last statement
+        // is not, and is read as part of the statement that holds it.
+        if context == "return from block" {
+            self.ret_site_reads(tail_at, tail_mark);
+        }
         t = self.block_result(context, result, &t, &mut l, &last_expr_peek.position);
+        self.ret_site_unsettled = false;
         // @PLN25/#585: drop any guard-clause fall-through narrowing this block introduced — the
         // proof does not escape the block (see `nn_base` above).
         self.narrowed_non_null.truncate(nn_base);
         self.index_bounded.truncate(ib_base);
         self.divisor_nonzero.truncate(dz_base);
         self.math_sign_proven.truncate(ms_base);
+        self.variant_proven.truncate(vp_base);
+        for (name, old) in block_capture_aliases.into_iter().rev() {
+            if let Some(old_nr) = old {
+                self.vars.set_name(&name, old_nr);
+            } else {
+                self.vars.remove_name(&name);
+            }
+        }
         // @PLN187 — a block's value carries its last expression's fact.
         if self.abstract_on() {
             self.operand_fact = last_fact.clone();
@@ -2617,8 +2675,8 @@ impl Parser {
             // a generator body, a program with no generator in it failed to compile.  A
             // generator body ending in such an `if` is still refused, at the body's own tail.
             let delivers_handle =
-                context != "return from block" && matches!(t.base(), Type::Iterator(_, _));
-            let is_generator = matches!(result, Type::Iterator(_, _)) && !delivers_handle;
+                context != "return from block" && matches!(t.base(), Type::Iterator(..));
+            let is_generator = matches!(result, Type::Iterator(..)) && !delivers_handle;
             if is_generator && !self.first_pass && !matches!(*t, Type::Void | Type::Never) {
                 let msg = "a generator's body produces values only through `yield`, so this \
                            tail value is discarded — `for v in <generator>() { yield v; }` \
@@ -6581,453 +6639,8 @@ impl Parser {
     //                '-' | '+' |
     //                '*' | '/' | '%'
     // <operators> ::= <single>  { '.' <field> | '[' <index> ']' } | <operators> <operator> <operators>
-    /// @PLN25 DN1 — does this branch value YIELD null at its tail? A bare `Value::Null`, or the
-    /// typed-null sentinel a bare `null` lowers to when coerced to a scalar (`OpConv*FromNull`).
-    /// Descends `Block`/`Insert`/`Span` to the tail. Used so an `if`/`match` whose branch is a
-    /// bare null widens the result to `Optional(τ)` under DN1 (the absorbed-branch-null fix).
-    ///
-    /// A `Return`/`Drop` wrapper is deliberately NOT descended: the question is what this
-    /// value hands to the JOIN, and a `return` hands it nothing — it leaves the function.
-    /// The `scopes`-side siblings (`is_null_terminal`, `return_has_null_arm`) ask the same
-    /// null question about a return EXPRESSION, where that wrapper is the subject rather
-    /// than an escape, and pass through it.
-    /// A lowered scalar `null` literal, `OpConv<τ>FromNull()`.  Deliberately NOT a reference's
-    /// `OpNullRefSentinel()` or an enum's `OpConvEnumFromNull(<type>)`: those also appear inside
-    /// LOWERED constructs (a comprehension's loop), and the walkers that ask this descend into
-    /// lowered code, so a `[for …]` arm read as a null arm.  The heap case asks the arm's TYPE
-    /// instead (`Type::Null` — only a literal `null` arm has it).
-    fn is_null_literal_call(&self, d: u32, args: &[Value]) -> bool {
-        if !args.is_empty() || (d as usize) >= self.data.definitions.len() {
-            return false;
-        }
-        let n = self.data.def(d).name();
-        n.starts_with("OpConv") && n.ends_with("FromNull")
-    }
-
-    /// Are the next tokens exactly `{ null }`?  Asked before an `if` arm is parsed, because
-    /// after it the arm is its sibling's typed null and no longer SAYS null — and on the first
-    /// pass a comprehension arm is a placeholder of the same shape, so no reading of the lowered
-    /// code separates the two.  The source does.
-    fn branch_yields_null(&self, v: &Value) -> bool {
-        match v.unspan() {
-            Value::Null => !self.first_pass,
-            Value::Block(bl) if bl.name == FORWARD_CALL => false,
-            // `@FR-C-Never` — a value behind a halt (`give_halt_a_value`) is never answered.
-            Value::Block(bl) if behind_a_halt(&self.data, &bl.operators) => false,
-            Value::Block(bl) => bl
-                .operators
-                .last()
-                .is_some_and(|o| self.branch_yields_null(o)),
-            Value::Insert(ops) => ops.last().is_some_and(|o| self.branch_yields_null(o)),
-            // A nested `if`/`else if` (and `match`, which lowers to nested `if`) yields null when
-            // ANY arm does — descend both so `else if c { 6 } else { null }` widens the outer if.
-            Value::If(_, then_b, else_b) => {
-                self.branch_yields_null(then_b) || self.branch_yields_null(else_b)
-            }
-            Value::Call(d, args) => self.is_null_literal_call(*d, args),
-            _ => false,
-        }
-    }
-
-    /// `@FR-N-Join` on pass 1 — does an arm the SOURCE wrote as `null` make the join `τ?`?
-    ///
-    /// On pass 1 a bare `Value::Null` is two things: the `null` literal, and the placeholder of
-    /// an expression pass 1 cannot type yet — a call to a function declared below the caller,
-    /// which leaves no IR until pass 2.  [`Self::branch_yields_null`] and
-    /// [`Self::arm_yields_direct_null`] therefore do not count a bare `Value::Null` on pass 1,
-    /// and the arm's own record of what was written (`block_tail_null_literal`, a `null`-typed
-    /// arm, `null_literal_arms`) answers instead.  Counting the placeholder joined `later(x)`
-    /// with `false` to `boolean?`, and pass 1 keeps the type of an inferred local: `ok = if c
-    /// { later(x) } else { false }` stayed `boolean?` and warned when returned as `boolean`
-    /// (loft#2305).
-    fn first_pass_null_arm(first_pass: bool, written_null: bool) -> bool {
-        first_pass && written_null
-    }
-
-    /// A `match` arm whose body is a bare `Value::Null` it was not WRITTEN as: on pass 1 the arm
-    /// of a call pass 1 cannot type yet (`first_pass_null_arm`), typed `Unknown` where a written
-    /// `null` arm is typed `Null`.  Taking the result type's null would make it a `null` arm.
-    pub(super) fn is_placeholder_arm(first_pass: bool, tp: &Type) -> bool {
-        first_pass && matches!(tp.base(), Type::Unknown(_))
-    }
-
-    /// A `match` arm that answers `null`: its body is the null and it is no placeholder.
-    pub(super) fn is_null_arm(first_pass: bool, code: &Value, tp: &Type) -> bool {
-        arm_body_is_null(code) && !Self::is_placeholder_arm(first_pass, tp)
-    }
-
-    /// @PLN25 DN1 — like [`Self::branch_yields_null`] but does NOT descend into a nested
-    /// `Value::If` (a lowered `match`/`if`). Used by the enum-`match` arm-widening: an arm
-    /// whose value is a DIRECT bare null (`=> null`, lowered to `OpConv*FromNull`, or a block
-    /// ending in one) must widen the match; but an arm whose value is a NESTED match carries
-    /// its own nullability in `a.tp` (folded into `result_type` by the arm-join), and
-    /// descending into its lowered chain would hit its synthesised unreachable
-    /// `OpConv*FromNull` default and falsely widen (p54).
-    ///
-    /// A `Return`/`Drop` wrapper is deliberately NOT descended: the question is what this
-    /// value hands to the JOIN, and a `return` hands it nothing — it leaves the function.
-    /// The `scopes`-side siblings (`is_null_terminal`, `return_has_null_arm`) ask the same
-    /// null question about a return EXPRESSION, where that wrapper is the subject rather
-    /// than an escape, and pass through it.
-    pub(super) fn arm_yields_direct_null(&self, v: &Value) -> bool {
-        match v.unspan() {
-            Value::Null => !self.first_pass,
-            Value::Block(bl) if bl.name == FORWARD_CALL => false,
-            Value::Block(bl) if behind_a_halt(&self.data, &bl.operators) => false,
-            Value::Block(bl) => bl
-                .operators
-                .last()
-                .is_some_and(|o| self.arm_yields_direct_null(o)),
-            Value::Insert(ops) => ops.last().is_some_and(|o| self.arm_yields_direct_null(o)),
-            Value::Call(d, args) => self.is_null_literal_call(*d, args),
-            _ => false,
-        }
-    }
-
-    /// `@FR-N-Join` for a `null` arm: does joining `null` with a value of type `tp` make the
-    /// result `tp?`?  The one home for the question, asked by every construct that can join a
-    /// `null` arm — an `if`, and a `match` over an enum, a scalar, a tuple or a vector.
-    ///
-    /// Every type with a `τ?` (`data::has_null`, `(N-Opt)`) — a scalar, a struct, a collection,
-    /// an enum.  It was the scalars only, on the premise *"heap types stay nullable"*: that a
-    /// struct or a collection already holds null without a `?`.  `(N-Opt)` says the opposite, and
-    /// the cost was concrete — `a = if c { null } else { [..] }` typed `a` non-null, so
-    /// `(Col-Insert-Absent)` did not apply and `a += [x]` was lost (loft#1714, `D-types-5`).
-    /// Measured before the change over the corpus, the libraries, the consumers and the
-    /// registry: the programs it reaches are functions declared `-> T` whose branch returns
-    /// `null`, which now warn as `(N-Store)` says.
-    pub(crate) fn null_arm_widens(tp: &Type) -> bool {
-        Self::is_non_null_scalar(tp)
-            || (crate::data::has_null(tp)
-                && !matches!(
-                    tp,
-                    Type::Optional(_)
-                        | Type::Void
-                        | Type::Null
-                        | Type::Never
-                        | Type::Unknown(_)
-                        | Type::RefVar(_)
-                ))
-    }
-
-    /// @PLN25 DN1 — widen a value's result type to `Optional(τ)` when its lowered `code` yields a
-    /// bare null and `tp` is a non-null scalar. Safe ONLY where there is no SYNTHESISED unreachable
-    /// `OpConv*FromNull` default (a scalar `match` whose `_` arm is user-written, an `if`); an enum
-    /// `match` must instead inspect its USER `arms` (its exhaustive default is a false positive).
-    pub(super) fn dn1_widen_branch_null(&self, tp: Type, code: &Value) -> Type {
-        if crate::keys::pln25_dn1_enabled()
-            && Self::is_non_null_scalar(&tp)
-            && self.branch_yields_null(code)
-        {
-            Type::optional(tp)
-        } else {
-            tp
-        }
-    }
 
     // @F27 — if / else as an expression
-    /// Are these the same projection, ignoring SOURCE POSITIONS?
-    ///
-    /// The proof is pushed from the CONDITION's parse and read at the field-read site, which
-    /// are different source positions, so the `Span` wrappers differ all the way down and a
-    /// plain `==` answers no for two spellings of one lookup.  Measured: the extractor fired
-    /// and the comparison never matched.
-    ///
-    /// Only `Call` is descended, which is all a projection chain is (`OpGetField` /
-    /// `OpGetRecord` / `OpGetVector` over a `Var`); everything else falls back to `==`.  That
-    /// makes the answer CONSERVATIVE by construction — a shape this cannot see through
-    /// compares unequal, and unequal means *do not narrow*, which costs a diagnostic on
-    /// correct code rather than silence on a null read.
-    pub(crate) fn same_projection(a: &Value, b: &Value) -> bool {
-        match (a.unspan(), b.unspan()) {
-            (Value::Call(da, aa), Value::Call(db, ba)) => {
-                da == db
-                    && aa.len() == ba.len()
-                    && aa.iter().zip(ba).all(|(x, y)| Self::same_projection(x, y))
-            }
-            (x, y) => x == y,
-        }
-    }
-
-    /// The PROJECTION a condition proves non-null, and on which side — the expression twin of
-    /// [`Self::narrowing_from_condition`], which answers for a NAME.
-    ///
-    /// `if !db.map[k] { … } else { … }` proves `db.map[k]` non-null in the ELSE arm, and there
-    /// is no variable to record it against.  That shape is why `(N-Prop)` could not land:
-    /// `@FR-Col-Lookup` makes the lookup `τ?`, `(N-Prop)` makes `.val` on it `τ?`, and the
-    /// guard cleared nothing because it cleared names.  Measured over the whole suite, it was
-    /// the ONLY shape that broke — the `?`, `??` and `if x != null` cures were all already
-    /// clean, so this is the last one.
-    ///
-    /// Deliberately narrow: the operand must be a CALL (a lookup or a field read), never a
-    /// bare `Var` — a name is [`Self::narrowing_from_condition`]'s to answer, and answering it
-    /// here as well would put one fact in two lists with two lifetimes.
-    pub(crate) fn projection_narrowing_from_condition(
-        &self,
-        test: &Value,
-    ) -> Option<(Value, bool)> {
-        let Value::Call(op, args) = test.unspan() else {
-            return None;
-        };
-        let name = self.data.def(*op).name();
-        let is_projection = |v: &Value| matches!(v.unspan(), Value::Call(_, _));
-        // `if !<proj>` — the negated truthy test, so the projection is non-null on the ELSE
-        // side.  This is the corpus idiom (`if !db.map[k] { -1 } else { db.map[k].val }`).
-        if name == "OpNot"
-            && args.len() == 1
-            && let Value::Call(inner_op, inner_args) = args[0].unspan()
-            && self
-                .data
-                .def(*inner_op)
-                .name()
-                .starts_with("OpConvBoolFrom")
-            && inner_args.len() == 1
-            && is_projection(&inner_args[0])
-        {
-            return Some((inner_args[0].unspan().clone(), false));
-        }
-        // `if <proj>` — the plain truthy test, non-null on the THEN side.
-        if name.starts_with("OpConvBoolFrom") && args.len() == 1 && is_projection(&args[0]) {
-            return Some((args[0].unspan().clone(), true));
-        }
-        // A heap projection tests through its own op, like the name case one door over.
-        if name == "OpNot"
-            && args.len() == 1
-            && let Value::Call(inner_op, inner_args) = args[0].unspan()
-            && matches!(
-                self.data.def(*inner_op).name(),
-                "OpRefIsNull" | "OpVectorIsNull"
-            )
-            && inner_args.len() == 1
-            && is_projection(&inner_args[0])
-        {
-            return Some((inner_args[0].unspan().clone(), true));
-        }
-        if matches!(name, "OpRefIsNull" | "OpVectorIsNull")
-            && args.len() == 1
-            && is_projection(&args[0])
-        {
-            return Some((args[0].unspan().clone(), false));
-        }
-        None
-    }
-
-    /// @PLN25 DN3 flow-narrowing — read a non-null proof out of a parsed `if` condition.
-    /// Returns `(var, non_null_in_then)`: `v != null` / `if v` (truthy) narrow `v` in the
-    /// THEN branch (`true`); `v == null` narrows `v` in the ELSE branch (`false`). The null
-    /// side of a comparison is any `OpConv*FromNull()` (the parser's typed-null lowering).
-    /// `@FR-N-Guard` — the condition an `assert` statement proves on its fall-through, in either
-    /// lowering [`Parser::parse_call_diagnostic`] gives it: a call to `n_assert`, or the
-    /// `"assert"` block that tests the condition before building a message.  `None` for any
-    /// other statement.
-    fn assert_condition<'v>(&self, n: &'v Value) -> Option<&'v Value> {
-        match n.unspan() {
-            Value::Call(d, args) if *d == self.data.def_nr("n_assert") => args.first(),
-            Value::Block(bl) if bl.name == "assert" => match bl.operators.as_slice() {
-                [only] => match only.unspan() {
-                    Value::If(test, _, _) => Some(test),
-                    _ => None,
-                },
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    /// `@FR-N-Guard` — every null fact a condition proves, [`Self::narrowing_from_condition`]'s
-    /// facts read through `&&` and `||`.  `a && b` lowers to `if a { b } else { false }`: where
-    /// it is TRUE both operands are, so it proves what each proves true
-    /// (`len(c) >= cap && t != null`).  `a || b` is `if a { true } else { b }`: where it is
-    /// FALSE both are, so it proves what each proves false (`t == null || u == null` guarding
-    /// a return).
-    pub(crate) fn narrowings_from_condition(&self, test: &Value) -> Vec<(u16, bool)> {
-        let Value::If(a, b, c) = test.unspan() else {
-            return self.narrowing_from_condition(test).into_iter().collect();
-        };
-        let (sides, polarity) = if matches!(c.unspan(), Value::Boolean(false)) {
-            ([a.as_ref(), b.as_ref()], true)
-        } else if matches!(b.unspan(), Value::Boolean(true)) {
-            ([a.as_ref(), c.as_ref()], false)
-        } else {
-            return Vec::new();
-        };
-        sides
-            .into_iter()
-            .flat_map(|side| self.narrowings_from_condition(side))
-            .filter(|&(_, p)| p == polarity)
-            .collect()
-    }
-
-    /// `@FR-N-Guard` — the null fact a condition proves: `Some((v, p))` says that where the
-    /// test evaluates to `p`, the variable `v` is present.  The fallback is `None`, because a
-    /// shape not named here (a compound condition, a comparison with anything but the null
-    /// literal) proves nothing, and the callers then narrow nothing.
-    pub(crate) fn narrowing_from_condition(&self, test: &Value) -> Option<(u16, bool)> {
-        // `if v` BEFORE the boolean conversion is materialised — the same truthy test as the
-        // `OpConvBoolFrom*` arm below, just earlier in the pipeline.  PASS 1 leaves the
-        // condition as a bare `Var`; only pass 2 wraps it, so reading `Call` alone made the
-        // two passes disagree about whether the guard narrows, and the parser keeps the FIRST
-        // answer for an inferred local.  `if hit { hit.val }` then typed `integer?` from pass
-        // 1 and `integer` from pass 2, and the `integer?` won — a rule reporting the very code
-        // its own diagnostic asks for.  Recognising the pre-conversion shape is what makes the
-        // proof pass-independent; a boolean var narrows to itself, so the extra arm costs
-        // nothing where the condition was never nullable.
-        if let Value::Var(v) = test.unspan() {
-            return Some((*v, true));
-        }
-        // A HEAP value tests against `null` through a dedicated op rather than a comparison
-        // with a null literal, so the scalar arm below never sees one: `s == null` on a
-        // struct or a vector is `OpRefIsNull(s)` / `OpVectorIsNull(s)`, and on a struct-enum
-        // that test with a second question behind it, which is not a call at all.  The bare
-        // test is the `== null` question, which proves the var non-null on the ELSE side.
-        if let Some(v) = self.heap_null_test(test) {
-            return Some((v, false));
-        }
-        // `a && b` / `a || b` prove one fact per operand ([`Self::narrowings_from_condition`]);
-        // a caller that takes a single fact gets the first.
-        if matches!(test.unspan(), Value::If(..)) {
-            return self.narrowings_from_condition(test).into_iter().next();
-        }
-        let Value::Call(op, args) = test.unspan() else {
-            return None;
-        };
-        let name = self.data.def(*op).name();
-        let is_null_conv = |a: &Value| {
-            matches!(a.unspan(), Value::Call(c, ca)
-                if ca.is_empty() && self.data.def(*c).name().ends_with("FromNull"))
-        };
-        // `v == null` / `v != null` (Var on either side of the null literal).
-        if (name.starts_with("OpEq") || name.starts_with("OpNe")) && args.len() == 2 {
-            let pair = match (args[0].unspan(), args[1].unspan()) {
-                (Value::Var(v), other) | (other, Value::Var(v)) if is_null_conv(other) => Some(*v),
-                _ => None,
-            };
-            if let Some(v) = pair {
-                return Some((v, name.starts_with("OpNe")));
-            }
-        }
-        // A NEGATED test proves what its operand proves, on the other side: "the test is `p`
-        // proves `v` present" is the same statement as "the negation is `!p` proves it".  So
-        // one arm reads every negation — `s != null` on a heap value (its null test under
-        // `OpNot`), `if !v` (#585, the guard clause `if !v { return }`: the fall-through is
-        // where `v` is truthy), and the plain enum's `c != null`, which lowers to the DOUBLE
-        // negation `OpNot(OpNot(OpConvBoolFromEnum(c)))` and which a reader of only the
-        // single-negation shapes left un-narrowed (X18, `@FR-N-Guard`).
-        if name == "OpNot"
-            && args.len() == 1
-            && let Some((v, polarity)) = self.narrowing_from_condition(&args[0])
-        {
-            return Some((v, !polarity));
-        }
-        // `if v` (truthy) — a bare nullable read converted to boolean → non-null in THEN.
-        if name.starts_with("OpConvBoolFrom")
-            && args.len() == 1
-            && let Value::Var(v) = args[0].unspan()
-        {
-            return Some((*v, true));
-        }
-        None
-    }
-
-    /// `@FR-N-Guard` — assume what `test` proves on its `side` (true: where it holds, false:
-    /// where it fails) for the code parsed next: a name proven present, a projection, a divisor
-    /// proven non-zero, a sign, a variant (where it holds only — the other side knows only
-    /// which variant it is NOT) and an index proven in bounds.  The mark it answers is what
-    /// [`Self::forget_facts`] takes back, at the end of the code that runs on that side.
-    pub(crate) fn assume_condition(&mut self, test: &Value, side: bool) -> FactMark {
-        let mark = self.fact_mark();
-        for (v, s) in self.narrowings_from_condition(test) {
-            if s == side {
-                self.narrowed_non_null.push(v);
-            }
-        }
-        if let Some((e, s)) = self.projection_narrowing_from_condition(test)
-            && s == side
-        {
-            self.narrowed_non_null_exprs.push(e);
-        }
-        if let Some((v, s)) = self.divisor_proof_from_condition(test)
-            && s == side
-        {
-            self.divisor_nonzero.push(v);
-        }
-        if let Some((v, sg, s)) = self.math_sign_proof_from_condition(test)
-            && s == side
-        {
-            self.math_sign_proven.push((v, sg));
-        }
-        if side && let Some(pair) = self.variant_proof_from_condition(test) {
-            self.variant_proven.push(pair);
-        }
-        let caps = std::collections::HashMap::new();
-        let pairs = if side {
-            crate::parser::operators::collect_guard_pairs(test, &self.data, &caps)
-        } else {
-            crate::parser::operators::collect_guard_pairs_negated(test, &self.data, &caps)
-        };
-        self.index_bounded.extend(pairs);
-        mark
-    }
-
-    /// A match arm's guard holds wherever its body runs (`@FR-P-Guard`: a false guard fails
-    /// the arm), so the body reads with what the guard proves, as the right operand of `&&`
-    /// does (`@FR-N-Guard`).  No guard assumes nothing.
-    pub(crate) fn assume_guard(&mut self, guard: Option<&Value>) -> FactMark {
-        match guard {
-            Some(g) => self.assume_condition(g, true),
-            None => self.fact_mark(),
-        }
-    }
-
-    /// `@FR-N-Guard` — what a `for` over a range proves in its body.  `for k in lo..n`, `lo` a
-    /// constant, runs the body only where `lo <= k < n`: with `lo >= 0` the end `n` is at least
-    /// 1, and with `lo >= 1` the counter `k` is too — `lo..=n` included — so each is a divisor
-    /// proven non-zero (`@FR-N-Div`).  The proof ends where the body writes the end, as a
-    /// guard's does.  `bounds` is the range's start and exclusive end as the range recorded
-    /// them (`last_range_from`, `last_range_till`); an inclusive computed end records none.
-    pub(crate) fn assume_range(
-        &mut self,
-        bounds: &(Option<Value>, Option<Value>),
-        counter: u16,
-    ) -> FactMark {
-        let mark = self.fact_mark();
-        let Some(lo) = bounds.0.as_ref().and_then(|f| self.const_int(f)) else {
-            return mark;
-        };
-        if lo >= 0
-            && let Some(Value::Var(n)) = bounds.1.as_ref().map(Value::unspan)
-            && !self.divisor_nonzero.contains(n)
-        {
-            self.divisor_nonzero.push(*n);
-        }
-        if lo >= 1 && counter != u16::MAX && !self.divisor_nonzero.contains(&counter) {
-            self.divisor_nonzero.push(counter);
-        }
-        mark
-    }
-
-    /// Where every fact stack stands now.
-    fn fact_mark(&self) -> FactMark {
-        FactMark([
-            self.narrowed_non_null.len(),
-            self.narrowed_non_null_exprs.len(),
-            self.divisor_nonzero.len(),
-            self.math_sign_proven.len(),
-            self.variant_proven.len(),
-            self.index_bounded.len(),
-        ])
-    }
-
-    /// Take back every fact assumed since `mark`.
-    pub(crate) fn forget_facts(&mut self, mark: FactMark) {
-        let FactMark([present, projections, divisors, signs, variants, indices]) = mark;
-        self.narrowed_non_null.truncate(present);
-        self.narrowed_non_null_exprs.truncate(projections);
-        self.divisor_nonzero.truncate(divisors);
-        self.math_sign_proven.truncate(signs);
-        self.variant_proven.truncate(variants);
-        self.index_bounded.truncate(indices);
-    }
 
     /// Deliver an indirect call THROUGH a `&fn(…)` link.
     ///
@@ -7071,58 +6684,6 @@ impl Parser {
         match tp {
             Type::RefVar(inner) => inner.base(),
             other => other.base(),
-        }
-    }
-
-    /// The variable a HEAP null test names, when `test` is one.
-    ///
-    /// A struct or a vector answers "is this absent?" through its own opcode — `OpRefIsNull`,
-    /// `OpVectorIsNull` — where a scalar compares against a `…FromNull` literal.  Callers that
-    /// read a null proof out of a condition need both spellings; this is the heap one, and it
-    /// answers only for a plain variable, which is the only place a proof can be recorded.
-    ///
-    /// A NULLABLE STRUCT held inline — a `vector<P?>` element, a `for` variable over one — is
-    /// the synthetic `__nullable<P>` enum (`Data::is_nullable_wrapper`), whose null test is its
-    /// discriminant: `OpEqInt(OpConvIntFromEnum(OpGetEnum(v, 0)), 0)`, the `== null` lowering
-    /// `coalesce_not_null` mirrors.  Unrecognised, `if e != null { s += e.a }` over such an
-    /// element proved nothing and `e.a` stayed `integer?`.  Only a wrapper qualifies: an
-    /// ordinary enum's discriminant test says nothing about null.
-    ///
-    /// A STRUCT-ENUM in a handle asks twice — `if OpRefIsNull(v) true else <its first word is
-    /// 0>` (`null_test`'s handle arms) — because a present value has a variant there and an
-    /// absent slot has none.  Whatever the else arm asks, the whole test is true wherever the
-    /// handle is null, so it names the same variable: unrecognised, `if e != null { f(e) }`
-    /// on an `E?` proved nothing and `f(e)` was reported as a nullable stored into a
-    /// non-null parameter, where the struct twin was not.
-    fn heap_null_test(&self, test: &Value) -> Option<u16> {
-        if let Value::If(handle, then, _) = test.unspan()
-            && matches!(then.unspan(), Value::Boolean(true))
-        {
-            return self.heap_null_test(handle);
-        }
-        let Value::Call(op, args) = test.unspan() else {
-            return None;
-        };
-        if self.data.def(*op).name() == "OpEqInt"
-            && let [lhs, Value::Int(0)] = args.as_slice()
-            && let Value::Call(conv, conv_args) = lhs.unspan()
-            && self.data.def(*conv).name() == "OpConvIntFromEnum"
-            && let [get] = conv_args.as_slice()
-            && let Value::Call(get_op, get_args) = get.unspan()
-            && self.data.def(*get_op).name() == "OpGetEnum"
-            && let [subject, Value::Int(0)] = get_args.as_slice()
-            && let Value::Var(v) = subject.unspan()
-            && self.data.is_nullable_wrapper(self.vars.tp(*v))
-        {
-            return Some(*v);
-        }
-        if args.len() != 1 || !matches!(self.data.def(*op).name(), "OpRefIsNull" | "OpVectorIsNull")
-        {
-            return None;
-        }
-        match args[0].unspan() {
-            Value::Var(v) => Some(*v),
-            _ => None,
         }
     }
 
@@ -7172,7 +6733,7 @@ impl Parser {
         let tp = if Self::is_untyped_empty_literal(code, tp) {
             slice_tp = Type::Vector(Box::new(Type::Unknown(0)), crate::data::Deps::none());
             &slice_tp
-        } else if let Type::Iterator(elm, _) = tp.base()
+        } else if let Type::Iterator(elm, ..) = tp.base()
             && Self::slice_shaped(code)
         {
             slice_tp = Type::Vector(elm.clone(), crate::data::Deps::none());
@@ -7251,180 +6812,6 @@ impl Parser {
         });
     }
 
-    /// `@FR-N-Domain`'s guard licence, MATH family — read a SIGN proof for a variable out of
-    /// a parsed `if` condition, with the branch it holds in.
-    ///
-    /// Only `<` and `<=` exist as ops; every spelling lowers into one of four shapes, and each
-    /// proves a sign on exactly one side:
-    ///
-    /// | written | lowered | proves | branch |
-    /// |---|---|---|---|
-    /// | `x > 0`  | `OpLt(0, x)` | `Pos`    | THEN |
-    /// | `x >= 0` | `OpLe(0, x)` | `NonNeg` | THEN |
-    /// | `x < 0`  | `OpLt(x, 0)` | `NonNeg` | ELSE |
-    /// | `x <= 0` | `OpLe(x, 0)` | `Pos`    | ELSE |
-    ///
-    /// ⚠ **NOT the truthy spellings**, for the reason `divisor_proof_from_condition` records
-    /// from measurement: `if x { … }` proves nothing about a sign, an arm for the divisor twin
-    /// was written and reverted the same hour, and eliding on it answered a silent null through
-    /// a non-null slot.  A comparison against a zero LITERAL is the whole admissible set.
-    pub(super) fn math_sign_proof_from_condition(
-        &self,
-        test: &Value,
-    ) -> Option<(u16, super::Sign, bool)> {
-        let Value::Call(op, args) = test.unspan() else {
-            return None;
-        };
-        let name = self.data.def(*op).name();
-        let strict = if name.starts_with("OpLt") {
-            true
-        } else if name.starts_with("OpLe") {
-            false
-        } else {
-            return None;
-        };
-        if args.len() != 2 {
-            return None;
-        }
-        let is_zero = |a: &Value| match a.unspan() {
-            Value::Int(0) | Value::Long(0) => true,
-            Value::Float(f) => *f == 0.0,
-            Value::Single(f) => *f == 0.0,
-            _ => false,
-        };
-        match (args[0].unspan(), args[1].unspan()) {
-            // `0 < x` / `0 <= x` — the proof holds in the THEN branch.
-            (zero, Value::Var(v)) if is_zero(zero) => Some((
-                *v,
-                if strict {
-                    super::Sign::Pos
-                } else {
-                    super::Sign::NonNeg
-                },
-                true,
-            )),
-            // `x < 0` / `x <= 0` — the proof is the NEGATION, so it holds in the ELSE branch.
-            (Value::Var(v), zero) if is_zero(zero) => Some((
-                *v,
-                if strict {
-                    super::Sign::NonNeg
-                } else {
-                    super::Sign::Pos
-                },
-                false,
-            )),
-            _ => None,
-        }
-    }
-
-    /// The `(subject, discriminant)` an `is` test proves: the lowering `parse_is_variant`
-    /// gives a struct-enum subject, `OpEqInt(OpConvIntFromEnum(OpGetEnum(s, 0)), disc)`.
-    pub(super) fn variant_proof_from_condition(&self, test: &Value) -> Option<(Value, i32)> {
-        let Value::Call(eq, args) = test.unspan() else {
-            return None;
-        };
-        if self.data.def(*eq).name() != "OpEqInt" || args.len() != 2 {
-            return None;
-        }
-        let Value::Int(disc) = args[1].unspan() else {
-            return None;
-        };
-        let Value::Call(conv, conv_args) = args[0].unspan() else {
-            return None;
-        };
-        if self.data.def(*conv).name() != "OpConvIntFromEnum" {
-            return None;
-        }
-        let Some(Value::Call(get, get_args)) = conv_args.first().map(Value::unspan) else {
-            return None;
-        };
-        if self.data.def(*get).name() != "OpGetEnum" {
-            return None;
-        }
-        get_args.first().map(|s| (s.unspan().clone(), *disc))
-    }
-
-    pub(super) fn divisor_proof_from_condition(&self, test: &Value) -> Option<(u16, bool)> {
-        let Value::Call(op, args) = test.unspan() else {
-            return None;
-        };
-        let name = self.data.def(*op).name();
-        // ⚠ NOT the truthy spellings.  `if d { … }` / `if !d { … }` prove a NULLABLE value
-        // present — which is why `narrowing_from_condition` reads them one door over — and they
-        // prove NOTHING about an integer being non-zero here: measured, `if 0 { … }` takes the
-        // THEN branch and `!0` is `false`, exactly as `!3` is.  An arm for them was written and
-        // reverted the same hour: it elided the `?` on `if !d { return -1; } … a / d`, where the
-        // guard never fires, so `f(10, 0)` answered a silent null through a non-null slot.  A
-        // widening that removes a diagnostic has to be measured on the cell the diagnostic was
-        // ABOUT, not only on the cells it was annoying in.
-        let then_branch = if name.starts_with("OpNe") {
-            true
-        } else if name.starts_with("OpEq") {
-            false
-        } else {
-            return None;
-        };
-        if args.len() != 2 {
-            return None;
-        }
-        let is_zero = |a: &Value| matches!(a.unspan(), Value::Int(0) | Value::Long(0));
-        match (args[0].unspan(), args[1].unspan()) {
-            (Value::Var(v), other) | (other, Value::Var(v)) if is_zero(other) => {
-                Some((*v, then_branch))
-            }
-            _ => None,
-        }
-    }
-
-    /// `@FR-L-Null-Which` — an arm whose value is a tagged nullable slot, read through its tag at
-    /// its LEAVES (`read_through_tag`): a block's last operator, both arms of a nested `if` (an
-    /// `else if` chain), so a condition is never evaluated twice and only places are re-read.  A
-    /// leaf already in the pointer's spelling (a `null`, a pointer) is left alone.  `tp` becomes
-    /// the pointer type where any leaf moved.
-    pub(super) fn read_arm_through_tag(&mut self, arm: &mut Value, tp: &mut Type) {
-        let slot = tp.clone();
-        let Some((_, pointer)) = self.tagged_pointer_type(&slot) else {
-            return;
-        };
-        self.read_leaves_through_tag(arm, &slot);
-        *tp = pointer;
-    }
-
-    fn read_leaves_through_tag(&mut self, v: &mut Value, slot: &Type) {
-        match v {
-            Value::Block(bl) => {
-                if let Some(last) = bl.operators.last_mut() {
-                    self.read_leaves_through_tag(last, slot);
-                }
-                if let Some((_, pointer)) = self.tagged_pointer_type(&bl.result) {
-                    bl.result = pointer;
-                }
-            }
-            Value::If(_, then_v, else_v) => {
-                self.read_leaves_through_tag(then_v, slot);
-                self.read_leaves_through_tag(else_v, slot);
-            }
-            Value::Null => {}
-            Value::Call(d, _) if self.data.def(*d).name() == "OpNullRefSentinel" => {}
-            other => {
-                let mut t = slot.clone();
-                self.read_through_tag(other, &mut t);
-            }
-        }
-    }
-
-    /// Do the two arm types of a join spell one `S?` two ways — a tagged slot beside the pointer
-    /// or a `null`?  Then the slot arm is read through its tag (`read_arm_through_tag`).
-    fn mixed_null_spellings(&self, slot: &Type, other: &Type, other_is_null: bool) -> bool {
-        let Some((_, pointer)) = self.tagged_pointer_type(slot) else {
-            return false;
-        };
-        other_is_null
-            || matches!(other.base(), Type::Null)
-            || (self.tagged_pointer_type(other).is_none()
-                && other.without_deps() == pointer.without_deps())
-    }
-
     pub(crate) fn parse_if(&mut self, code: &mut Value) -> Type {
         // loft#1382 — take statement position from the caller and CLEAR it, so a value-`if`
         // nested inside a statement one (`if c { v = if d { 1 } else { 2 } }`) does not
@@ -7435,6 +6822,7 @@ impl Parser {
         // same statement construct.
         let is_stmt = std::mem::replace(&mut self.stmt_if_pending, false);
         let outer_arms = std::mem::replace(&mut self.arms_of_statement_construct, is_stmt);
+        let outer_direct = std::mem::replace(&mut self.in_direct_stmt_if, is_stmt);
         // `@FR-E-Uncomp-Seen` — open the fused-fit window.  This is the one site that knows
         // STATEMENT position, which is what the adjacency rule is about: only an `if` that
         // IS the next statement stands where the preceding store's fit status is still
@@ -7443,6 +6831,7 @@ impl Parser {
         self.fit_in_condition = is_stmt && self.fit_armed.is_some();
         let r = self.parse_if_expecting(code, &Type::Unknown(0));
         self.fit_in_condition = false;
+        self.in_direct_stmt_if = outer_direct;
         self.arms_of_statement_construct = outer_arms;
         r
     }
@@ -7453,6 +6842,7 @@ impl Parser {
     /// at their tails exactly as a plain `else` block does (@FR-N-Decl, loft#1380).
     #[expect(clippy::too_many_lines, reason = "inherited")]
     fn parse_if_expecting(&mut self, code: &mut Value, expected: &Type) -> Type {
+        let is_direct_stmt_if = std::mem::replace(&mut self.in_direct_stmt_if, false);
         let mut test = Value::Null;
         // loft#986 — the `{` after this condition opens a BLOCK; an empty `{ }` must not
         // read as a struct literal here.
@@ -7468,6 +6858,9 @@ impl Parser {
         // the arms below, and an `else if` chain's own conditions, are past the pair.
         self.fit_in_condition = false;
         self.convert_condition_at(&mut test, &tp, Some(&cond_at));
+        let neg_captures = std::mem::take(&mut self.is_neg_captures);
+        let mut neg_bindings = std::mem::take(&mut self.is_neg_capture_bindings);
+        let neg_pos = self.is_neg_capture_pos.take();
         // `@FR-N-Guard`: the THEN branch reads with what the condition proves where it holds.
         let then_facts = self.assume_condition(&test, true);
         let is_aliases: Vec<(String, Option<u16>)> = std::mem::take(&mut self.is_capture_aliases);
@@ -7525,6 +6918,11 @@ impl Parser {
         // Where the else arm starts: a tuple arm pair that does not join is reported there.
         let else_pos = *self.lexer.pos();
         if had_else {
+            let mut neg_aliases: Vec<(String, Option<u16>)> = Vec::new();
+            for (name, v_nr) in &neg_captures {
+                let old = self.name_capture(name, *v_nr);
+                neg_aliases.push((name.clone(), old));
+            }
             self.vars.restore_write_state(&write_state);
             self.vars.clear_write_state();
             // A bare-`null` THEN arm has no type of its own — it adopts the sibling's,
@@ -7802,8 +7200,47 @@ impl Parser {
                 }
                 true_type = false_type.clone();
             }
+            if !neg_bindings.is_empty() {
+                if let Value::Block(bl) = &mut false_code {
+                    neg_bindings.append(&mut bl.operators);
+                    bl.operators = neg_bindings;
+                } else {
+                    neg_bindings.push(false_code);
+                    false_code = v_block(neg_bindings, false_type.clone(), "else_is_not");
+                }
+            }
+            for (name, old) in neg_aliases.into_iter().rev() {
+                if let Some(old_nr) = old {
+                    self.vars.set_name(&name, old_nr);
+                } else {
+                    self.vars.remove_name(&name);
+                }
+            }
         } else {
             self.vars.restore_write_state(&write_state);
+            if !neg_captures.is_empty() {
+                let diverges = matches!(&true_code, Value::Block(bl)
+                    if guard_cannot_fall_through(&self.data, &bl.operators))
+                    || matches!(true_type.base(), Type::Never);
+                if is_direct_stmt_if && diverges {
+                    self.pending_guard_captures = Some((neg_captures, neg_bindings));
+                } else if !self.first_pass {
+                    let names: Vec<&str> = neg_captures.iter().map(|(n, _)| n.as_str()).collect();
+                    let msg = crate::diagnostics::diagnostic_format(
+                        Level::Error,
+                        format_args!(
+                            "field capture `{{ {} }}` on `is not` requires an `else` branch or a \
+                             diverging body (`return`, `break`, `continue`, or `panic`)",
+                            names.join(", ")
+                        ),
+                    );
+                    if let Some(p) = neg_pos {
+                        self.lexer.pos_diagnostic(Level::Error, &p, &msg);
+                    } else {
+                        diagnostic!(self.lexer, Level::Error, "{msg}");
+                    }
+                }
+            }
             if !matches!(true_type, Type::Void | Type::Never) {
                 if !self.first_pass {
                     diagnostic!(
@@ -7926,399 +7363,6 @@ impl Parser {
         result_tp
     }
 
-    // <for> ::= <identifier> 'in' <expression> [ 'par' '(' <id> '=' <worker> ',' <threads> ')' ] '{' <block>
-    //
-    // The optional parallel clause `par(b=worker(a), N)` desugars to a parallel map
-    // followed by an index-based loop over the results.  Three worker call forms
-    // are supported — see `parse_parallel_for_loop` for details.
-    /// Set up iterator variables for a for-loop header and return
-    /// `(iter_var, pre_var, for_var, if_step, create_iter, iter_next)`.
-    /// `expr is VariantName` — generates a boolean discriminant check.
-    /// For plain enums: `OpConvIntFromEnum(expr) == disc`.
-    /// For struct-enums: `OpConvIntFromEnum(OpGetEnum(expr, 0)) == disc`.
-    // @F30 — is variant check (+ field capture)
-    #[expect(clippy::too_many_lines, reason = "inherited")]
-    pub(crate) fn parse_is_variant(
-        &mut self,
-        code: &mut Value,
-        subject_type: &Type,
-        variant_name: &str,
-    ) -> Type {
-        // `@FR-N-Chain` — a NULLABLE enum is TESTABLE.  `is` asks which variant a value
-        // carries, and *"none, it is absent"* is an answer to that question rather than a
-        // reason to refuse it: `Sh?` is `Optional(Enum(Sh, true))`, the same record behind a
-        // nullability marker (`@FR-L-Null`), so the variant test reads through the marker
-        // exactly as `match` does under `(N-Match)`.
-        //
-        // Without the peel an `Optional` subject fell to the `_` arm below, which answers
-        // `Boolean` WITHOUT consuming the `{ … }` payload — so the capture list was then read
-        // as a block and reported as *"Expect token ;"* at the first bound name: a message
-        // about punctuation for a program whose only fault was that its subject could be
-        // absent.  Reachable from a plain `s: Sh? = Box{…}` with no projection in sight, so it
-        // predates the chain widening that made the corpus meet it.
-        // A `&` subject is asked through its reference, as `match` asks it (loft#1526).
-        let subject_type = subject_type.peel_link();
-        let (e_nr, is_struct) = match subject_type {
-            Type::Enum(nr, true, _) => (*nr, true),
-            Type::Enum(nr, false, _) => (*nr, false),
-            // EnumValue variant type (e.g. `s = Circle { ... }` has type
-            // Reference(Circle_def_nr) where Circle's parent is Shape).
-            Type::Reference(d_nr, _)
-                if self.data.def_type(*d_nr) == DefType::EnumValue
-                    && matches!(
-                        self.data.def(self.data.def(*d_nr).parent).returned(),
-                        Type::Enum(_, true, _)
-                    ) =>
-            {
-                (self.data.def(*d_nr).parent(), true)
-            }
-            // Reference to an Enum itself (e.g. loop variable from
-            // vector<Shape> iteration gets Type::Reference(Shape_nr, _)).
-            Type::Reference(d_nr, _)
-                if self.data.def_type(*d_nr) == DefType::Enum
-                    && matches!(self.data.def(*d_nr).returned(), Type::Enum(_, true, _)) =>
-            {
-                (*d_nr, true)
-            }
-            _ => {
-                if !self.first_pass {
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "'is' requires an enum type, got {}",
-                        subject_type.source_name(&self.data)
-                    );
-                } else if matches!(subject_type, Type::Unknown(_)) {
-                    // A subject whose enum is declared further down is a forward stub on
-                    // pass 1, so nothing here can say which fields the variant has — but the
-                    // capture list is still in the stream, and left there it was read as the
-                    // body and reported as `Expect token ;` (loft#1790).  Step over it by its
-                    // shape; pass 2 knows the enum and binds it for real.
-                    if let Some(mut aliases) = self.bind_forward_capture_list(true) {
-                        self.is_capture_aliases.append(&mut aliases);
-                    }
-                }
-                return Type::Boolean;
-            }
-        };
-        // @PLN22 Phase 1 — resolve the variant against the subject enum via the
-        // variant_of chokepoint (the (enum, variant) scope key), not the bare
-        // global def_nr.  `is` is always enum-typed here (see the match above).
-        let variant_def_nr = self.data.variant_of(e_nr, variant_name);
-        if variant_def_nr != u32::MAX && self.data.def_type(variant_def_nr) == DefType::EnumValue {
-            self.check_visibility("variant", variant_def_nr, usize::MAX);
-        }
-        if variant_def_nr == u32::MAX || self.data.def_type(variant_def_nr) != DefType::EnumValue {
-            if !self.first_pass {
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "'{}' is not a variant of {}",
-                    variant_name,
-                    self.data.def(e_nr).name()
-                );
-            }
-            return Type::Boolean;
-        }
-        let disc: i32 = if is_struct {
-            let variant_attrs = self.data.def(variant_def_nr).attributes();
-            if let Some(first) = variant_attrs.first()
-                && let Value::Enum(nr, _) = first.value
-            {
-                i32::from(nr)
-            } else if let Some(a_nr) = self.data.def(e_nr).attr_names.get(variant_name) {
-                if let Value::Enum(nr, _) = self.data.def(e_nr).attributes()[*a_nr].value {
-                    i32::from(nr)
-                } else {
-                    0
-                }
-            } else {
-                0
-            }
-        } else if let Some(a_nr) = self.data.def(e_nr).attr_names.get(variant_name) {
-            if let Value::Enum(nr, _) = self.data.def(e_nr).attributes()[*a_nr].value {
-                i32::from(nr)
-            } else {
-                0
-            }
-        } else {
-            0
-        };
-        let subject_clone = code.clone();
-        let disc_expr = if is_struct {
-            let get_enum = self.cl("OpGetEnum", &[code.clone(), Value::Int(0)]);
-            self.cl("OpConvIntFromEnum", &[get_enum])
-        } else {
-            self.cl("OpConvIntFromEnum", std::slice::from_ref(code))
-        };
-        let disc_check = self.cl("OpEqInt", &[disc_expr, Value::Int(disc)]);
-        // loft#2168 — a UNIT variant has no fields, so it has no capture list: the `{` after
-        // its test opens the block that follows, however that block starts.  Asked of it, the
-        // capture reader took the block's first name for a field (`if t is A { v } …`) and
-        // sliced the attributes of a variant that has none — an internal compiler error on
-        // `if t is A { … }`.  A payload variant's `{` IS its capture list, as documented.
-        let has_fields = is_struct && self.data.def(variant_def_nr).attributes().len() > 1;
-        let is_field_capture = has_fields && self.lexer.peek_token("{") && {
-            let link = self.lexer.link();
-            self.lexer.token("{");
-            let first = self.lexer.has_identifier();
-            let is_capture = first.is_some()
-                && (self.lexer.peek_token(",")
-                    || self.lexer.peek_token("}")
-                    || self.is_capture_rename_attempt(variant_def_nr, first.as_deref()));
-            self.lexer.revert(link);
-            is_capture
-        };
-        if is_field_capture {
-            let mut condition: Vec<Value> = Vec::new();
-            let stable_subject = if matches!(subject_clone, Value::Var(_)) {
-                subject_clone
-            } else {
-                let tmp = self.create_unique("is_subj", subject_type);
-                if tmp != u16::MAX {
-                    self.vars.defined(tmp);
-                    condition.push(v_set(tmp, subject_clone));
-                }
-                Value::Var(tmp)
-            };
-            // The variant test reads the SAME value the captures read.  Built on the original
-            // expression, a subject that is not a place — a call, a literal — was evaluated
-            // twice: once into `_is_subj` for the captures and again for the test, so
-            // `if mk() is Vn { rs }` ran `mk()` twice on both backends.  A place (`w.st`) is
-            // free to repeat and keeps its own test, which is how the `variant-overwritten-
-            // binding` lint recognises the subject a later write gives another variant.
-            let stable_check = if Self::is_repeatable_place(&self.data, code) {
-                disc_check.clone()
-            } else {
-                let get_enum = self.cl("OpGetEnum", &[stable_subject.clone(), Value::Int(0)]);
-                let disc_expr = self.cl("OpConvIntFromEnum", &[get_enum]);
-                self.cl("OpEqInt", &[disc_expr, Value::Int(disc)])
-            };
-            self.lexer.token("{");
-            let mut seen_fields: HashSet<String> = HashSet::new();
-            while let Some(field_name) = self.lexer.has_identifier() {
-                if !self.first_pass && seen_fields.contains(&field_name) {
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "duplicate field binding '{}' in is-capture",
-                        field_name
-                    );
-                }
-                // `is Circle { radius: r }` — a `match` field pattern renames, an `is` capture
-                // does not (its list is `{ ident, … }`, told from a body by lookahead, and a
-                // body may open with the declaration `x: T`).  Consumed so the refusal is the
-                // only message, rather than the body parse's `Undefined type r`.
-                let mut rename: Option<String> = None;
-                if self.lexer.has_token(":") {
-                    let alias = self.lexer.has_identifier().unwrap_or_default();
-                    rename = Some(alias.clone());
-                    if !self.first_pass {
-                        let vn = self.data.def(variant_def_nr).name().to_string();
-                        diagnostic!(
-                            self.lexer,
-                            Level::Error,
-                            "an `is` capture binds a field under its own name — write `is {vn} \
-                             {{ {field_name} }}`; to bind it as `{alias}`, use `match`: \
-                             `{vn} {{ {field_name}: {alias} }} => …`"
-                        );
-                    }
-                }
-                seen_fields.insert(field_name.clone());
-                let attr_idx_and_type = {
-                    let variant_def = self.data.def(variant_def_nr);
-                    variant_def.attributes[1..]
-                        .iter()
-                        .enumerate()
-                        .find(|(_, a)| a.name == field_name)
-                        .map(|(i, a)| (i + 1, a.typedef.clone()))
-                };
-                match attr_idx_and_type {
-                    Some((attr_idx, field_type)) => {
-                        let field_read =
-                            self.get_field(variant_def_nr, attr_idx, stable_subject.clone());
-                        let v_nr = self.create_unique(&format!("mv_{field_name}"), &field_type);
-                        if v_nr != u16::MAX {
-                            self.vars.defined(v_nr);
-                            // loft#1160 — the field this binding projects, so a write spelled
-                            // through it takes the field path (see `mv_field_origin`).
-                            self.vars.mv_field_origin.insert(
-                                v_nr,
-                                (
-                                    field_read.clone(),
-                                    Type::Reference(variant_def_nr, Deps::none()),
-                                ),
-                            );
-                            // A HEAP capture binds a borrowed view into the subject's
-                            // record — scope cleanup must not emit OpFreeRef for it (see
-                            // the same note at parse_match_enum_field_bindings in this
-                            // file for the match-arm path).
-                            //
-                            // A TEXT payload is the exception, and it is the same
-                            // exception the match site already carries: `_mv_<f> =
-                            // OpGetText(subj, off)` is typed plain `text`, an OWNED copy
-                            // with its own allocation, so scope cleanup must free it.
-                            // `skip_free` there leaks that copy once per taken arm, which
-                            // is invisible to the store-leak gate (the buffer belongs to a
-                            // Rust `String`, not to a store record) and shows up only
-                            // under valgrind.  Freeing is safe in the NOT-taken arm for
-                            // the reason it is safe at the match site: the binding is
-                            // default-initialised to `""` at block entry, and
-                            // `OpFreeText("")` is a no-op that reads no garbage.
-                            // Registering the view is what gives a write spelled through
-                            // the binding its route back to the field, as `match` has.
-                            if matches!(field_type.base(), Type::Text(_)) {
-                                self.record_text_payload_view(v_nr, &field_read);
-                            } else {
-                                self.vars.set_skip_free(v_nr);
-                            }
-                            // ...and the borrow must be in the TYPE, which is the other half
-                            // of that note and was applied only to the `match` path.  #429
-                            // gave a HEAP payload binding a frame dep on its subject because
-                            // an empty dep list is the @FR-O-Proxy proxy for OWNED, and the
-                            // two backends then read the same bind differently: `--native`
-                            // deep-COPIES it and the interpreter aliases.  The `is` spelling
-                            // is the same bind and had no dep, so `if w.st is Holder { inner }
-                            // { w.st = Empty{…}; inner.a }` answered 1 natively and 0 on the
-                            // interpreter, with a leaked `Pay` record beside it — the same
-                            // divergence #429 closed for `match`, at the sibling site
-                            // (loft#1398).  Scalars carry no DbRef and need no dep, exactly as
-                            // there.
-                            // A nullable payload borrows as its dense twin does (`@FR-N-Shape`),
-                            // so the shape is asked of the base type, and the dep is added by
-                            // the one helper the `match` site uses.
-                            if matches!(
-                                field_type.base(),
-                                Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
-                            ) && let Some(src) = self.match_borrow_source(&stable_subject)
-                            {
-                                let bound_tp =
-                                    Self::element_view_of(&self.vars.tp(v_nr).clone(), src);
-                                self.vars.set_type(v_nr, bound_tp);
-                            }
-                            let bound = self.pattern_field_value(
-                                variant_def_nr,
-                                attr_idx,
-                                stable_subject.clone(),
-                            );
-                            self.is_capture_bindings.push(v_set(v_nr, bound));
-                            let old = self.name_capture(&field_name, v_nr);
-                            self.is_capture_aliases.push((field_name.clone(), old));
-                            // The refused rename's name reads the same capture, so the body's
-                            // use of it adds no second error.
-                            if let Some(alias) = rename.as_ref().filter(|a| !a.is_empty()) {
-                                let old = self.name_capture(alias, v_nr);
-                                self.is_capture_aliases.push((alias.clone(), old));
-                            }
-                        }
-                    }
-                    None => {
-                        if !self.first_pass {
-                            diagnostic!(
-                                self.lexer,
-                                Level::Error,
-                                "variant {} has no field '{}'",
-                                self.data.def(variant_def_nr).name(),
-                                field_name
-                            );
-                        }
-                    }
-                }
-                if !self.lexer.has_token(",") {
-                    break;
-                }
-            }
-            self.lexer.token("}");
-            // loft#1007 — a capture list is only ever followed by the BODY it binds for, and
-            // this is the one place that knows the braces just consumed were a capture rather
-            // than a block.  Without saying so here the caller reports `Expect token {` at the
-            // `else`, naming neither `is`, the capture, nor the variant — and the spelling that
-            // provokes it is the one a reader writes first, `v = if c is Circle { radius } else
-            // { 0 }`, because `{ radius }` reads as the then-branch.
-            // Reported on BOTH passes on purpose: this is a SYNTAX fault, and pass 1 is where
-            // it is met — a `!self.first_pass` gate made the message unreachable, because the
-            // generic `Expect token {` the caller raises on pass 1 is the error the run stops
-            // on and pass 2 never sees the file (slice 7's fallback-parser lesson, from the
-            // other side).
-            // A capture followed by `and` / `or` is a different mistake with a different cure:
-            // the author wanted the captured name in a CONDITION, and the block-has-to-follow
-            // sentence above would only send them to write the same thing again.  The capture
-            // binds for the body alone, so the condition has to move inside it — or into a
-            // `match` guard, which is the construct built for exactly this.
-            if ["and", "or", "&&", "||"]
-                .iter()
-                .any(|op| self.lexer.peek_token(op))
-            {
-                let variant = self.data.def(variant_def_nr).name().to_string();
-                // The subject as the author wrote it when it is a plain name; a call or a
-                // projection was stabilised into a compiler temp, whose name means nothing.
-                let subject = match stable_subject.unspan() {
-                    Value::Var(v) if !self.vars.name(*v).starts_with('_') => {
-                        self.vars.name(*v).to_string()
-                    }
-                    _ => "…".to_string(),
-                };
-                let names: Vec<&str> = seen_fields.iter().map(String::as_str).collect();
-                let captured = names.join(", ");
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "a field capture cannot be combined with a condition — `is {variant} \
-                     {{ {captured} }}` binds its fields for the body that follows it, and \
-                     nowhere else.  Nest the test, `if {subject} is {variant} {{ {captured} }} \
-                     {{ if … {{ … }} }}`, or use a `match` guard, `match {subject} {{ \
-                     {variant} {{ {captured} }} if … => …, _ => … }}`"
-                );
-            } else if !self.lexer.peek_token("{") {
-                let names: Vec<&str> = seen_fields.iter().map(String::as_str).collect();
-                let captured = names.join(", ");
-                let variant = self.data.def(variant_def_nr).name().to_string();
-                // A name the variant has no field of was never meant as a capture: the braces
-                // were the then-branch (`if t is Opt { t } else { … }`), and the test wants
-                // parentheses to end before them.
-                let not_fields: Vec<&str> = names
-                    .iter()
-                    .copied()
-                    .filter(|n| {
-                        !self.data.def(variant_def_nr).attributes[1..]
-                            .iter()
-                            .any(|a| a.name == *n)
-                    })
-                    .collect();
-                if not_fields.is_empty() {
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "`{{ {captured} }}` after `is {variant}` is the field-capture list, not \
-                         the body — a block has to follow it. Write `is {variant} {{ {captured} \
-                         }} {{ … }}`, repeating the name if the body is just that value, or use \
-                         `match`, which takes captures and IS an expression"
-                    );
-                } else {
-                    let missing = not_fields.join(", ");
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "`{{ {captured} }}` after `is {variant}` reads as a field-capture list, \
-                         and `{variant}` has no field `{missing}` — to make the braces the \
-                         then-branch, put the test in parentheses: `if (… is {variant}) {{ \
-                         {captured} }} else {{ … }}`"
-                    );
-                }
-                self.capture_took_body = Some(self.lexer.peek().position);
-            }
-            if condition.is_empty() {
-                *code = stable_check;
-            } else {
-                condition.push(stable_check);
-                *code = Value::Insert(condition);
-            }
-        } else {
-            *code = disc_check;
-        }
-        Type::Boolean
-    }
-
     pub(crate) fn for_type(&mut self, in_type: &Type) -> Type {
         // unwrap &vector<T> so the element type resolves correctly.
         if let Type::RefVar(inner) = in_type {
@@ -8359,7 +7403,11 @@ impl Parser {
             if let Type::Tuple(ref elems) = t {
                 let elems_clone = elems.clone();
                 let tuple_d = self.data.tuple_def(&mut self.lexer, &elems_clone);
-                t = Type::Reference(tuple_d, Deps::none());
+                // No record while a member is a forward stub (pass 1): the bare tuple stays,
+                // and pass 2 — with the member declared — builds the reference.
+                if tuple_d != u32::MAX {
+                    t = Type::Reference(tuple_d, Deps::none());
+                }
             }
             for d in dep {
                 t = t.depending(*d);
@@ -8389,7 +7437,7 @@ impl Parser {
             } else {
                 Type::Reference(*dnr, dep.clone())
             }
-        } else if let Type::Iterator(i_tp, _) = &in_type {
+        } else if let Type::Iterator(i_tp, ..) = &in_type {
             if **i_tp == Type::Null {
                 self.count_type()
             } else {
@@ -8399,7 +7447,9 @@ impl Parser {
             Type::Character
         } else if let Type::Reference(_, _) | Type::Integer(_) | Type::Enum(_, true, _) = in_type {
             // I13: check for custom iterator protocol before falling back.
-            let next_d_nr = self.data.find_fn(u16::MAX, "next", in_type);
+            let next_d_nr =
+                self.data
+                    .find_fn(u16::MAX, &crate::data::Data::op_key("next"), in_type);
             // Only an `operator next` drives `for` (`@FR-Op-Mark`); the refusal is the
             // iteration's (`parse_for_iter_setup`).
             if next_d_nr != u32::MAX && self.data.def(next_d_nr).operator_form() {
@@ -10608,595 +9658,6 @@ impl Parser {
 
     fn block_defines_var(l: &[Value], v: u16) -> bool {
         l.iter().any(|op| Self::stmt_defines_var(op, v))
-    }
-
-    /// What an `if`/`match` arm contributes to its branch JOIN: the deps it borrows from
-    /// OUTSIDE itself (loft#978).
-    ///
-    /// A dep naming a store the arm's own body MINTS is that arm's ownership marker, not
-    /// a borrow: `[]` lowers to `OpDatabase(__vdb_N, …)` and the value types as a dep on
-    /// `__vdb_N`, which is how it says *I own this store*. Joining that into a sibling's
-    /// type publishes it as something the joined value VIEWS, and the return machinery
-    /// then reads the result as a view of a local — a different delivery question, and
-    /// one with no answer here (`deliver`'s return went from `["__retbuf", "e"]` to an
-    /// unresolvable `["??"]`).
-    ///
-    /// Only the CONTRIBUTED side is filtered. The arm the result type is taken from
-    /// keeps its own marker, because that is what says which store the result owns.
-    /// Enforces @FR-O-Complete for the arm side: what an arm CONTRIBUTES to the
-    /// join's borrow set.  The join's own owned-vs-borrowed reconciliation lives in
-    /// [`Type::joined_deps`], which cites the same rule.
-    fn arm_join_type(&self, arm: &Value, tp: &Type) -> Type {
-        let Some(deps) = tp.borrow_deps() else {
-            return tp.clone();
-        };
-        if deps.is_empty() {
-            return tp.clone();
-        }
-        let minted = crate::use_analysis::minted_vars(&self.data, arm);
-        if minted.is_empty() {
-            return tp.clone();
-        }
-        let mut kept = deps.clone();
-        // A lambda arm mints its CLOSURE RECORD, and a fn-ref's dep on that record is not a
-        // borrow the join's owner takes over: it names the record the fn-ref holds, which the
-        // scope sweep reads to release the fn-ref and its record once (`fnref_stand_down`).
-        // Dropped here, a `match` of lambdas carried only its FIRST arm's record (that arm
-        // settles the type unfiltered), while the `if` twin, which filters nothing, carried
-        // both; the second arm's record was then released by its own variable and again
-        // through the fn-ref (`@FR-H-FreeTwice`, attic 1469 `both_local`).
-        // `LOFT_NO_MATCH_ARM_RECORD_DEP=1` drops it again.
-        let fn_ref = matches!(tp.base(), Type::Function(..))
-            && !crate::env_once!(std::env::var_os("LOFT_NO_MATCH_ARM_RECORD_DEP").is_some());
-        kept.retain(|v| {
-            !minted.contains(v) || (fn_ref && self.vars.name(*v).starts_with("___clos_"))
-        });
-        if kept.len() == deps.len() {
-            return tp.clone();
-        }
-        tp.rewrap_deps(&kept)
-    }
-
-    /// Fold one `match`/`if` arm into the branch JOIN — the deps it contributes
-    /// ([`arm_join_type`](Self::arm_join_type)) and its NULLABILITY.
-    ///
-    /// `joined_deps` keeps the shape of the type it is called on, which is the FIRST arm's, and
-    /// merges only the borrow set. That is right for the shape and wrong for the `?`:
-    /// `(N-Join)` says a join has type `⨆ᵢ τᵢ`, *made OPTIONAL iff some `τᵢ` is optional*, and
-    /// a later arm's `Optional` was being dropped rather than joined. `x: integer = match k
-    /// { 9 => { 1 }, _ => { maybe(k) } }` typed the join `integer`, so the destination's
-    /// `(N-Store)` teeth had nothing to bite and a declared non-null slot held null with no
-    /// diagnostic on either backend (loft#1103, `types.md` D-Null-Join).
-    ///
-    /// A `null` LITERAL in the same arm was always caught, by the DN1 walkers that match the
-    /// `OpConv*FromNull` node it lowers to. A nullable-TYPED value produces no null-shaped node
-    /// at all, so nothing asked about it. Asking the TYPE is the spelling-free form of that
-    /// question, which is why it belongs here rather than beside another walker.
-    ///
-    /// One home for the fact because there are SIX arm sites — the ordinary arm, the wildcard,
-    /// the struct and enum arms, the vector-match arm — and a per-site fix would answer the
-    /// same question six times and drift at the first one anybody forgets. `Void` / `Null` arms
-    /// are left alone: they carry no type of their own to contribute, and the DN1 walkers own
-    /// the bare-`null` arm.
-    /// Do a `match`'s settled result type and one arm's type agree?
-    ///
-    /// [`match_arm_types_unify`] modulo ownership, plus the one case the JOIN creates:
-    /// once an arm has widened the result to an enum ([`Self::join_arm_into`]), a later
-    /// arm naming one of that enum's VARIANTS agrees with it — `@FR-C-Var` licenses
-    /// `Reference(S) ⤳ Enum(E)` exactly there.  The arm keeps its own variant type on
-    /// purpose (`arm_joins_to_enum` returns before converting it, so the join can still
-    /// see the two differ), which is why the gate cannot read the arm's type alone.
-    /// Both sides are peeled (`@FR-N-Shape`): an optional enum result (`E?`) meets its
-    /// variant as `E` does, and whether the join is optional is `join_arm_into`'s question
-    /// (loft#2315).
-    pub(super) fn match_arms_unify(&self, result: &Type, arm: &Type) -> bool {
-        match_arm_types_unify(result, arm)
-            // `@FR-N-Join`: an optional result meets a present arm of its base — a block arm
-            // whose value is a local, which no expected type converted (loft#2493).
-            || (matches!(result, Type::Optional(_))
-                && !matches!(arm, Type::Optional(_))
-                && match_arm_types_unify(result.base(), arm))
-            || matches!(
-                (self.variant_parent_enum(arm), result.base()),
-                (Some(Type::Enum(a, _, _)), Type::Enum(b, _, _)) if a == *b
-            )
-    }
-
-    /// Does this ARM join to an enum rather than convert to what its siblings have
-    /// settled on so far?
-    ///
-    /// @FR-C-Var licenses `Reference(S) ⤳ Enum(E)` for each variant and nothing between
-    /// two of them, so wherever the siblings have settled on ONE variant, "does this arm
-    /// convert to that?" is the wrong question for two kinds of arm: another variant of
-    /// the same enum, and the ENUM itself.  Both join to the enum, which is wider than the
-    /// expected type, so `convert` is asked in the direction the rules do not license and
-    /// answers *"expected Circle, got Sh"* for a join that is admissible (loft#1117 for the
-    /// variant, loft#1390 for the enum — `match e { Circle{r} => Circle{r: r + 1}, _ => e }`,
-    /// where `_ => e` is the binding this very statement assigns).
-    ///
-    /// One home with the site that DECIDES the join ([`Self::joins_to_enum`], read by
-    /// `parse_if` and by [`Self::join_arm_into`]): an arm accepted here must be an arm the
-    /// join widens for, or a slot declared as one variant ends up holding another.
-    /// The SAME variant twice is not such a pair — that conversion is reflexive and takes
-    /// the ordinary path.
-    pub(super) fn arm_joins_to_enum(&self, arm: &Type, expected: &Type) -> bool {
-        self.variant_parent_enum(expected)
-            .is_some_and(|e| self.joins_to_enum(&e, expected, arm))
-    }
-
-    /// `@FR-I-Widen` / `(C-Num)` — the numeric JOIN of two arms when `narrow` widens to
-    /// `wide`: `integer ⊔ float = float`, `integer ⊔ single = single`, `single ⊔ float =
-    /// float`, optional when either arm is (`@FR-N-Join`).  `None` when nothing widens — the
-    /// same type, a pair `(C-Num)` does not relate, or `wide` the narrower of the two.
-    ///
-    /// The join is the least type containing both arms, so it cannot depend on which arm was
-    /// written first: `if c { 2.5 } else { 1 }` was `float` while `if c { 1 } else { 2.5 }`
-    /// was refused *"expected integer, got float on else"*, because only the else arm was
-    /// converted to its sibling and `float ⤳ integer` is no conversion (loft#1793).  The
-    /// sites that decide a join — `parse_if`, `join_arm_into` — ask this, and the arm tail
-    /// that meets a sibling keeps its own type where this answers (`block_result`).
-    pub(super) fn numeric_join(narrow: &Type, wide: &Type) -> Option<Type> {
-        let widens = matches!(
-            (narrow.base(), wide.base()),
-            (Type::Integer(_), Type::Float | Type::Single) | (Type::Single, Type::Float)
-        );
-        if !widens {
-            return None;
-        }
-        let joined = wide.base().clone();
-        Some(
-            if matches!(narrow, Type::Optional(_)) || matches!(wide, Type::Optional(_)) {
-                Type::optional(joined)
-            } else {
-                joined
-            },
-        )
-    }
-
-    /// `@FR-I-Join` — the type an arm is parsed EXPECTING, given the type its siblings answered
-    /// in.  An integer sibling's RANGE is that sibling's, not the construct's: an arithmetic
-    /// arm (`@FR-N-Arith`) answers a range narrower than its siblings, and expecting it of the
-    /// next arm refused `-1` beside `a * 100 + z`.  The arms join ([`Self::integer_arm_union`])
-    /// and the destination checks the joined range, so an integer expectation is the full
-    /// `integer`; every other type is expected as it is.
-    ///
-    /// A NAMED width (`u8`, `i16` — a `forced_size`) is the SIBLING's own declaration, not
-    /// the construct's: `if t { a } else { b }` over `a: u8`, `b: i8` joins to their union
-    /// (loft#2066).  It expects nothing of the next arm, so that arm keeps its own type — the
-    /// full `integer` would convert it at its tail and two `u8` arms would join to `integer`.
-    /// A destination that names a width checks the join at its own store, so
-    /// `c: u8 = if … { a } else { a + b }` is still refused there.
-    pub(super) fn arm_expectation(sibling: &Type) -> Type {
-        match sibling.base() {
-            Type::Integer(_) if matches!(sibling, Type::Optional(_)) => {
-                Type::optional(crate::data::I64.clone())
-            }
-            // A NAMED width is the sibling's own declaration: the next arm answers in its own
-            // type and the two join (loft#2066).
-            Type::Integer(sp) if sp.forced_size.is_some() => Type::Unknown(0),
-            Type::Integer(_) => crate::data::I64.clone(),
-            _ => sibling.clone(),
-        }
-    }
-
-    /// loft#2066, `@FR-I-Lit` with `@FR-I-Join` — an arm beside a NAMED-width sibling answers in
-    /// that width when every value it can take fits it (`int_range`: a constant, a narrower
-    /// width, a mask), as it did when the sibling was its expectation: `if t { a } else { 0 }`
-    /// over `a: u8` is a `u8`.  `None` for any other arm, which joins (`integer_arm_union`).
-    fn arm_fits_named_width(&self, sibling: &Type, arm: &Value, arm_tp: &Type) -> Option<Type> {
-        if matches!(sibling, Type::Optional(_)) || matches!(arm_tp, Type::Optional(_)) {
-            return None;
-        }
-        let (Type::Integer(sp), Type::Integer(_)) = (sibling.base(), arm_tp.base()) else {
-            return None;
-        };
-        sp.forced_size?;
-        if arm_tp == sibling {
-            return None;
-        }
-        let (lo, hi) = self.int_range(arm)?;
-        (lo >= i64::from(sp.min) && hi <= sp.max).then(|| sibling.clone())
-    }
-
-    /// `@FR-I-Join` — two integer arms join to the UNION of their ranges, optional when either
-    /// is (`@FR-N-Join`); `None` when either arm is not an integer, or the ranges are one.
-    pub(super) fn integer_arm_union(&self, a: &Type, b: &Type) -> Option<Type> {
-        let (Type::Integer(x), Type::Integer(y)) = (a.base(), b.base()) else {
-            return None;
-        };
-        if x == y {
-            return None;
-        }
-        // @PLN204 — under the 32-bit regime two 32-bit arms join to a 32-bit value: the
-        // union of their ranges without a forced width would read as the plain (64-bit)
-        // `integer` whenever it spans the whole `i32` range.  Only while that union stays
-        // inside i32 (`@FR-W-Op`'s "32-bit"): an `i32` arm and a `u32` arm are both four
-        // bytes, but their union needs 33 bits, and forced to four the C backend held it in
-        // an `int32_t` that cut the `u32` arm's value.
-        let (min, max) = (x.min.min(y.min), x.max.max(y.max));
-        let forced_size = if self.data.width32()
-            && x.is_width32()
-            && y.is_width32()
-            && max <= i64::from(i32::MAX)
-        {
-            std::num::NonZeroU8::new(4)
-        } else {
-            None
-        };
-        let base = Type::Integer(crate::data::IntegerSpec {
-            min,
-            max,
-            forced_size,
-            ..*x
-        });
-        Some(
-            if matches!(a, Type::Optional(_)) || matches!(b, Type::Optional(_)) {
-                Type::optional(base)
-            } else {
-                base
-            },
-        )
-    }
-
-    /// Do a then-arm and an else-arm join to `enum_tp` rather than to the then-arm's own
-    /// variant?
-    ///
-    /// True when the else arm is a DIFFERENT variant of the same enum, or the enum itself.
-    /// False for the same variant (nothing widened), and false for a `Void` / `Never` /
-    /// `Null` else arm — a diverging or valueless arm states no type to join with, and an
-    /// `else if` chain deliberately keeps its shape out of `false_type` (loft#936).
-    pub(super) fn joins_to_enum(
-        &self,
-        enum_tp: &Type,
-        true_type: &Type,
-        false_type: &Type,
-    ) -> bool {
-        let Type::Enum(e, _, _) = enum_tp else {
-            return false;
-        };
-        // Through `Rewritten`, as `variant_parent_enum` reads it, and through `?`
-        // (`@FR-N-Shape`).
-        let (then_tp, else_tp) = (true_type.unrewritten(), false_type.unrewritten());
-        match (then_tp.base(), else_tp.base()) {
-            // A sibling variant, and only a sibling: the arm's def must belong to THIS
-            // enum.  The acceptance sites read this predicate too (`arm_joins_to_enum`),
-            // so an unrelated struct reaching it would be waved past the conversion it
-            // has to fail rather than widened.
-            (Type::Reference(a, _), Type::Reference(b, _)) => {
-                a != b
-                    && matches!(self.data.def_type(*b), DefType::EnumValue)
-                    && self.data.def(*b).parent == *e
-            }
-            (_, Type::Enum(f, _, _)) => f == e,
-            _ => false,
-        }
-    }
-
-    /// Does `tp` name one VARIANT of a struct-enum?  [`Self::variant_parent_enum`]'s
-    /// question without building the answer, for the predicates asked of every arm.
-    fn names_variant(&self, tp: &Type) -> bool {
-        let mut tp = tp.base();
-        while let Type::Rewritten(inner) = tp {
-            tp = inner;
-        }
-        matches!(tp, Type::Reference(d, _)
-            if matches!(self.data.def_type(*d), DefType::EnumValue)
-                && self.data.def(*d).parent != u32::MAX)
-    }
-
-    /// The ENUM a variant type belongs to — `Some(Enum(E))` for a `Reference(S)` whose def
-    /// is one of `E`'s variants, `None` for anything else.
-    ///
-    /// @FR-C-Var is the rule: `Reference(S) ⤳ Enum(E)` when `S ∈ variants(E)`, and there is
-    /// no conversion between two SIBLING variants.  So wherever one variant's type would be
-    /// handed to a position that another variant may also fill, this is the type to hand
-    /// down instead.  The deps travel with it: which store the value borrows is not changed
-    /// by naming its type more widely.
-    ///
-    /// `Definition::parent` makes this O(1) — a variant records its enum — so it is cheap
-    /// enough to ask on every `if` that yields a record.
-    ///
-    /// Through `Rewritten`: the marker says a value is built in place (loft#943) and what it
-    /// IS stays the variant.  Pass 1 marks a variant literal this way and pass 2 does not, so
-    /// stopping at the marker made the two passes join `if c { Circle {…} } else { Sq {…} }`
-    /// differently — pass 1 accepted `Sq` AS a `Circle` (`@FR-T-Syn`, D-types-24).  A `τ?` is
-    /// NOT peeled here: whether the slot may be absent is the caller's to carry.
-    pub(super) fn variant_parent_enum(&self, tp: &Type) -> Option<Type> {
-        let mut tp = tp;
-        while let Type::Rewritten(inner) = tp {
-            tp = inner;
-        }
-        // `.base()` — `Sq?` is a variant of `Shape` as `Sq` is (`@FR-N-Shape`); whether the
-        // joined value may be absent is the join's own question, answered from its arms.
-        let Type::Reference(d, deps) = tp.base() else {
-            return None;
-        };
-        let def = self.data.def(*d);
-        if !matches!(self.data.def_type(*d), DefType::EnumValue) || def.parent == u32::MAX {
-            return None;
-        }
-        Some(Type::Enum(def.parent, true, deps.clone()))
-    }
-
-    /// A tuple type with every member that names a VARIANT widened to that variant's enum,
-    /// nested tuples included — `None` when no member does.  A vector ELEMENT is a record of
-    /// the enum whichever variant it holds (`[Circle {…}]` is a `vector<Shape>`), so an
-    /// inferred literal's tuple element takes the same type for its variant members
-    /// (`@FR-C-Var` through `@FR-C-Tuple`), and a later element or append naming another
-    /// variant then lands in the slot it would have as a bare element.
-    pub(super) fn widen_variant_members(&self, tp: &Type) -> Option<Type> {
-        let Type::Tuple(elems) = tp.base() else {
-            return None;
-        };
-        // Asked of every tuple element of every inferred literal, so answer "nothing to widen"
-        // without building anything.
-        if !elems
-            .iter()
-            .any(|e| self.names_variant(e.base()) || matches!(e.base(), Type::Tuple(_)))
-        {
-            return None;
-        }
-        let mut widened = false;
-        let out: Vec<Type> = elems
-            .iter()
-            .map(|e| {
-                if let Some(en) = self.variant_parent_enum(e.base()) {
-                    widened = true;
-                    if matches!(e, Type::Optional(_)) {
-                        Type::optional(en)
-                    } else {
-                        en
-                    }
-                } else if let Some(inner) = self.widen_variant_members(e) {
-                    widened = true;
-                    inner
-                } else {
-                    e.clone()
-                }
-            })
-            .collect();
-        widened.then_some(Type::Tuple(out))
-    }
-
-    /// Is a tuple arm type still OPEN to its siblings, so the first arm does not pin it?
-    ///
-    /// Two members leave it open.  A `null` member (loft#1682): `(null, integer)` is what a
-    /// tuple literal with a `null` element synthesises, and nothing converts a concrete member
-    /// to `null` — a bare `null` arm has long taken the carve-out that lets the sibling decide
-    /// (`parse_if`, `match_arm_expected`), and this is the same fact one level down, so
-    /// `if z { (null, 3) } else { (4, 5) }` joins to `(integer?, integer)` (`@FR-T-Chk`,
-    /// `@FR-I-Join`) exactly as the reversed order always has.  And a member naming one
-    /// VARIANT of an enum: a sibling naming another variant widens it to the enum
-    /// (`@FR-C-Var`), which converts nothing between two variants, so checking the sibling
-    /// against the first arm refused `if c { (Circle {…}, 1) } else { (Square {…}, 2) }` even
-    /// into a declared `(Shape, integer)`.  Either way the arms meet in `join_tuple_arms`.
-    pub(super) fn tuple_join_open(&self, tp: &Type) -> bool {
-        matches!(tp.base(), Type::Tuple(elems) if elems.iter().any(|e| {
-            matches!(e.base(), Type::Null) || self.names_variant(e.base()) || self.tuple_join_open(e)
-        }))
-    }
-
-    /// loft#1682 — the ELEMENT-WISE join of two tuple arm types: `null ⊔ τ = τ?`
-    /// (`@FR-I-Join`'s `?` rides the join), two nulls stay `null` for the destination to
-    /// settle, equal members keep their type, and two sibling variants join to their enum
-    /// (`@FR-C-Var`, as `parse_if` does for a whole arm).  `None` where the shapes differ
-    /// or a member pair joins to nothing, which keeps the refusal the caller would have made.
-    pub(super) fn join_tuple_arms(&self, a: &Type, b: &Type) -> Option<Type> {
-        let (Type::Tuple(ea), Type::Tuple(eb)) = (a.base(), b.base()) else {
-            return None;
-        };
-        if ea.len() != eb.len() {
-            return None;
-        }
-        let mut out = Vec::with_capacity(ea.len());
-        for (x, y) in ea.iter().zip(eb.iter()) {
-            // The null tests peel (`@FR-N-Shape`); the arms below keep the members as written,
-            // so a join answers with the spelling the arm gave it.
-            let j = match (x.base(), y.base()) {
-                (Type::Null, Type::Null) => Type::Null,
-                (Type::Null, _) => Type::optional(y.clone()),
-                (_, Type::Null) => Type::optional(x.clone()),
-                _ => match (x, y) {
-                    // The member test is `is_equal`, not `==`: a payload binding's `integer`
-                    // and a literal's carry different specs and are one type to the join,
-                    // which keeps the first arm's spelling as the whole-arm join does.  Not
-                    // the arms' `match_arm_types_unify` either — that is `is_same`, a KIND
-                    // test to which any two records are one type, so `(Circle, 1)` joined
-                    // `(Tri, 2)` or `(P, 2)` and the second arm was read at the first's offsets.
-                    (x, y) if x == y || x.is_equal(y) => x.clone(),
-                    // A nested tuple joins by the same rule, member by member.
-                    (x, y) if matches!((x.base(), y.base()), (Type::Tuple(_), Type::Tuple(_))) => {
-                        self.join_tuple_arms(x, y)?
-                    }
-                    // Through the `?` (`@FR-N-Shape`): a member a sibling left optional joins
-                    // by its base, and the join stays optional (`@FR-N-Join`).
-                    // The member is the enum already and the arm names one of its variants:
-                    // the enum is the join, unchanged (`@FR-C-Var`).
-                    (x, y)
-                        if matches!(
-                            (x.base(), self.variant_parent_enum(y.base())),
-                            (Type::Enum(a, true, _), Some(Type::Enum(b, _, _))) if *a == b
-                        ) =>
-                    {
-                        if matches!(y, Type::Optional(_)) && !matches!(x, Type::Optional(_)) {
-                            Type::optional(x.clone())
-                        } else {
-                            x.clone()
-                        }
-                    }
-                    (x, y) => match self.variant_parent_enum(x.base()) {
-                        Some(enum_tp) if self.joins_to_enum(&enum_tp, x.base(), y.base()) => {
-                            if matches!(x, Type::Optional(_)) || matches!(y, Type::Optional(_)) {
-                                Type::optional(enum_tp)
-                            } else {
-                                enum_tp
-                            }
-                        }
-                        _ => return None,
-                    },
-                },
-            };
-            out.push(j);
-        }
-        Some(Type::Tuple(out))
-    }
-
-    /// loft#1682 — convert an arm's TAIL value from the type it synthesised to the join the
-    /// arms settled on, the way a bare-`null` then arm is replaced by the join's null.  A
-    /// block converts its last statement (a divergent block has no tail) and records the
-    /// join as its result; a bare expression arm converts itself.
-    pub(super) fn convert_arm_tail(&mut self, code: &mut Value, from: &Type, to: &Type) {
-        if let Value::Block(bl) = code.unspan_mut() {
-            if let Some(p) = bl.operators.len().checked_sub(1)
-                && !is_block_divergent(&bl.operators)
-            {
-                let mut tail = std::mem::replace(&mut bl.operators[p], Value::Null);
-                self.convert(&mut tail, from, to);
-                bl.operators[p] = tail;
-            }
-            bl.result = to.clone();
-        } else {
-            self.convert(code, from, to);
-        }
-    }
-
-    /// loft#1682 — one match/if arm meeting a result the arms so far left UN-PINNED (a tuple
-    /// with a `null` member): the element-wise join, with this arm's tail converted to it.
-    /// `None` where the result is pinned already or the shapes do not join, and the caller
-    /// keeps its ordinary path.  Every match site asks this, and every site then reconverts
-    /// the arms it already assembled (`reconvert_null_tuple_arms`, or the inline loop over
-    /// its own arm structure): an earlier arm's `null` member is NOT lowered to the join's
-    /// sentinel by the delivery — measured, the first arm of `match z { 1 => (null, 3), _ =>
-    /// (4, 5) }` read `1` for its null member on the interpreter, silently, when only the
-    /// TYPE was joined.  Six sites parse a match arm against `match_arm_expected`; the
-    /// weakening there is what lets the sibling be parsed at all, and this is the other half.
-    pub(super) fn join_null_tuple_arm(
-        &mut self,
-        result_type: &Type,
-        arm_body: &mut Value,
-        arm_type: &mut Type,
-    ) -> Option<Type> {
-        // loft#1793 — the other OPEN join: an arm wider than the result so far (`match k { 1 =>
-        // 1, _ => 2.5 }`) makes the join its own type, and the arms already assembled convert
-        // to it exactly as they do for a tuple member (`arm_takes_join`).
-        if let Some(joined) = Self::numeric_join(result_type, arm_type) {
-            if !arm_type.is_equal(&joined) {
-                let orig = arm_type.clone();
-                self.convert_arm_tail(arm_body, &orig, &joined);
-            }
-            *arm_type = joined.clone();
-            return Some(joined);
-        }
-        if !self.tuple_join_open(result_type) {
-            return None;
-        }
-        // An OPEN result hands its arms no expected type (`match_arm_expected`), so the arm's
-        // own conversion never ran and cannot refuse it: an arm that does not join is refused
-        // HERE, the one place every match site asks.  Left to the sites, the scalar match has
-        // no second check at all and answered `(Tri {…}, 2)` at `(Circle, integer)`'s offsets;
-        // a text member corrupted the store.  The flag keeps a site's own gate quiet.
-        let Some(joined) = self.join_tuple_arms(result_type, arm_type) else {
-            if !self.first_pass
-                && !self.arm_convert_reported
-                && !matches!(
-                    arm_type.base(),
-                    Type::Void | Type::Never | Type::Null | Type::Unknown(_)
-                )
-            {
-                let want = result_type.source_name(&self.data);
-                let have = arm_type.source_name(&self.data);
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "expected {want}, got {have} on a match arm"
-                );
-                self.arm_convert_reported = true;
-            }
-            return None;
-        };
-        let orig = arm_type.clone();
-        self.convert_arm_tail(arm_body, &orig, &joined);
-        *arm_type = joined.clone();
-        Some(joined)
-    }
-
-    /// loft#1682 — the `EnumArm` half of the reconversion `join_null_tuple_arm` documents.
-    pub(super) fn reconvert_null_tuple_arms(&mut self, arms: &mut [EnumArm], joined: &Type) {
-        for prev in arms.iter_mut() {
-            if self.arm_takes_join(&prev.tp, joined) {
-                let prev_orig = prev.tp.clone();
-                self.convert_arm_tail(&mut prev.code, &prev_orig, joined);
-                prev.tp = joined.clone();
-            }
-        }
-    }
-
-    /// Does an arm assembled before the join was known still have to convert to it?  An arm
-    /// that left a tuple member open (loft#1682), or one narrower than a numeric join a later
-    /// arm widened to (loft#1793, `numeric_join`).
-    pub(super) fn arm_takes_join(&self, arm_tp: &Type, joined: &Type) -> bool {
-        self.tuple_join_open(arm_tp)
-            || Self::numeric_join(arm_tp, joined).is_some()
-            || self.arm_held_below(arm_tp, joined)
-    }
-
-    /// `@FR-I-Join` under `@FR-W-Op` — does an integer arm whose range lies inside i32 have to
-    /// convert to a join that reaches past it?  Under the 32-bit regime such an arm is a 32-bit
-    /// value (the C backend holds it in an `int32_t`), so an `i32` literal arm beside a `u32`
-    /// arm (`if t { 0 } else { px }`) cut the `u32` arm's value to fit the first arm's width.
-    /// Converted, every arm carries the join's width.  Outside the regime every integer is
-    /// 64-bit and no arm is narrower than its join.
-    pub(super) fn arm_held_below(&self, arm_tp: &Type, joined: &Type) -> bool {
-        if !self.data.width32() {
-            return false;
-        }
-        let (Type::Integer(a), Type::Integer(j)) = (arm_tp.base(), joined.base()) else {
-            return false;
-        };
-        let inside = |lo: i64, hi: i64| lo > i64::from(i32::MIN) && hi <= i64::from(i32::MAX);
-        inside(i64::from(a.min), a.max) && !inside(i64::from(j.min), j.max)
-    }
-
-    pub(super) fn join_arm_into(&self, so_far: &Type, arm: &Value, tp: &Type) -> Type {
-        let fitted = self.arm_fits_named_width(so_far, arm, tp);
-        let tp = fitted.as_ref().unwrap_or(tp);
-        let joined = so_far.joined_deps(&self.arm_join_type(arm, tp));
-        // `@FR-I-Join` — two integer arms join to the UNION of their ranges: `joined_deps`
-        // keeps the first arm's, which an arithmetic arm (`@FR-N-Arith`) makes narrower.
-        let joined = self.integer_arm_union(&joined, tp).unwrap_or(joined);
-        // loft#1540 — two functions join to the parameters BOTH declare `const` (see `parse_if`).
-        let joined = match (joined.function_consts(), tp.function_consts()) {
-            (Some(jc), Some(ac)) if jc.common(ac) != jc => {
-                joined.with_function_consts(jc.common(ac))
-            }
-            _ => joined,
-        };
-        // @FR-C-Var — when an arm joins to an ENUM the join is that enum, not the variant
-        // the earlier arms happened to name.  `parse_if` decides this for its two arms;
-        // every `match` arm site reaches it here, which is the one place both the settled
-        // type and the new arm are in hand.  Without it the result kept the FIRST arm's
-        // variant while later arms were accepted into it, so `v: Circle = match e {
-        // Circle{r} => …, Square{s} => Square{…} }` was admitted and read a `Square`'s
-        // bytes at `Circle`'s offsets — loft#980's class, which the `if` twin refuses.
-        // The deps are the joined ones: naming the type more widely does not change which
-        // store the value borrows.
-        let joined = match self.variant_parent_enum(so_far) {
-            Some(enum_tp) if self.joins_to_enum(&enum_tp, so_far, tp) => {
-                enum_tp.with_deps_of(&joined)
-            }
-            _ => joined,
-        };
-        if crate::keys::pln25_dn1_enabled()
-            && matches!(tp, Type::Optional(_))
-            && !matches!(joined, Type::Optional(_))
-            && !matches!(
-                joined,
-                Type::Void | Type::Null | Type::Never | Type::Unknown(_)
-            )
-        {
-            return Type::optional(joined);
-        }
-        joined
     }
 
     /// loft#918 — the variable a block hands back, when its tail is nothing but a
@@ -14546,6 +13007,21 @@ impl Parser {
         // the returned borrow as owned and freed the CALLER's store).
         if let Some(a) = self.data.def(self.context).attr_names.get(n) {
             let a = *a as u16;
+            // `@FR-O-Borrow-Final` — a return that borrows a parameter here was decided reading a
+            // return nobody had settled (a call to this function, or to one declared below): pass
+            // 2 may decide otherwise, after a caller lowered above read this one.  A copy into
+            // the buffer is sound whatever the callee answers, so both passes deliver that.
+            if let Some((buf_attr, buf_var)) = self.return_buffer()
+                && a != buf_attr
+                && !self.data.def(self.context).attributes()[a as usize].hidden
+                && self.ret_site_unsettled
+            {
+                return RetPromotion::Bind {
+                    buf_attr,
+                    buf_var,
+                    substitute: false,
+                };
+            }
             // #356: pass 2 re-finds a pass-1-promoted site work ref by name
             // here — the site STILL needs its value made explicit each pass.
             let chain_site = ctx.site == RetSite::MidReturn
@@ -15752,6 +14228,8 @@ impl Parser {
             // T1.7: save the position of the first token in the return expression,
             // used to report `not null` violations at the tuple literal site.
             let expr_start = self.lexer.peek().clone();
+            let ret_at = *self.lexer.pos();
+            let ret_mark = self.unsettled_calls;
             // @P365: a `return [ … ]` vector literal needs the function's return
             // type threaded in as the element-type hint — exactly as an assignment
             // threads its declared LHS type (parse_assign_op → parse_operators).
@@ -15777,6 +14255,7 @@ impl Parser {
             } else {
                 self.expression(&mut v)
             };
+            self.ret_site_reads(ret_at, ret_mark);
             self.check_returned("return");
             if r_type == Type::Void {
                 diagnostic!(
@@ -15803,7 +14282,7 @@ impl Parser {
             //
             // The message names `break` and NOT a bare `return;` because only `break` is a
             // working cure.
-            if !self.first_pass && matches!(r_type, Type::Iterator(_, _)) {
+            if !self.first_pass && matches!(r_type, Type::Iterator(..)) {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
@@ -16303,7 +14782,7 @@ impl Parser {
                 // OpCopyRecord, then return `__ref_1`.  Mirrors the
                 // Vector arm's OpAppendVector treatment.
             }
-        } else if !self.first_pass && matches!(r_type, Type::Iterator(_, _)) {
+        } else if !self.first_pass && matches!(r_type, Type::Iterator(..)) {
             // Enforces @FR-G-Return — the BARE spelling, which the rule names alongside the
             // valued one above, and which gets the same message.
             //
@@ -16884,6 +15363,9 @@ impl Parser {
             }
         }
         self.last_called = u32::MAX;
+        // The callee a pass-1 call names before it is dispatched: `u32::MAX` for a name no
+        // definition holds yet (`note_unsettled_call` reads it with the call's result).
+        let mut named = u32::MAX;
         if self.first_pass {
             // The definition name is built in a reused buffer: a call to a declared function, the
             // common case, allocates nothing here (the front-end allocation pins).
@@ -16891,7 +15373,8 @@ impl Parser {
             def.clear();
             def.push_str("n_");
             def.push_str(name);
-            self.last_forward_call = (self.data.def_nr(&def) == u32::MAX).then(|| def.clone());
+            named = self.data.def_nr(&def);
+            self.last_forward_call = (named == u32::MAX).then(|| def.clone());
             self.call_def_name = def;
         }
         // The untyped lambda refused above is the whole answer (`@FR-Disp-Hint`).
@@ -16909,6 +15392,9 @@ impl Parser {
             &arg_pos,
             name_pos,
         );
+        if self.first_pass {
+            self.note_unsettled_call(named, &list, &types, &ret);
+        }
         self.recall_vector_builtin(name, arg_aliases.first());
         self.check_call_arguments(val, &arg_aliases, &named_facts);
         // Plan-07 phase 1, step 1.13 — wrap user-typed Call / CallRef
@@ -16992,7 +15478,7 @@ impl Parser {
     /// forms (`map/filter/reduce/sort/parallel_for`), fn-ref calls, or normal calls.
     #[allow(clippy::too_many_arguments)]
     #[expect(clippy::too_many_lines, reason = "inherited")]
-    fn dispatch_call(
+    pub(crate) fn dispatch_call(
         &mut self,
         val: &mut Value,
         source: u16,
@@ -17033,7 +15519,7 @@ impl Parser {
             special,
             "map" | "filter" | "reduce" | "par_fold" | "parallel_for"
         ) && let Some(first) = types.first()
-            && let Type::Iterator(elm, _) = first.base()
+            && let Type::Iterator(elm, ..) = first.base()
             && list.first().is_some_and(Self::slice_shaped)
         {
             slice_list = list.to_vec();
@@ -17126,11 +15612,6 @@ impl Parser {
                 // answer what the author DECLARED where the descriptor can express
                 // it, so those two are named directly; everything else keeps the one
                 // derivation, because a second one would be a second thing to drift.
-                let kt = match &types[0] {
-                    Type::Boolean => self.database.name("boolean"),
-                    Type::Character => self.database.name("character"),
-                    other => self.get_type(&other.clone()),
-                };
                 let d_nr = self.data.def_nr("n_reflect_type");
                 let ti = self.data.def_nr("TypeInfo");
                 if d_nr == u32::MAX || ti == u32::MAX {
@@ -17141,6 +15622,20 @@ impl Parser {
                     );
                     return Type::Unknown(0);
                 }
+                if self.data.mentions_type_var(&types[0]) {
+                    let idx = self.pending_reflect_types.len();
+                    self.pending_reflect_types.push(types[0].clone());
+                    *val = Value::Call(
+                        d_nr,
+                        vec![
+                            Value::Int(Self::REFLECT_TYPE_PENDING),
+                            list[0].clone(),
+                            Value::Int(idx as i32),
+                        ],
+                    );
+                    return Type::Reference(ti, crate::data::Deps::none());
+                }
+                let kt = self.reflect_type_id(&types[0]);
                 *val = Value::Call(d_nr, vec![Value::Int(i32::from(kt))]);
                 return Type::Reference(ti, crate::data::Deps::none());
             }
@@ -17171,29 +15666,11 @@ impl Parser {
                     // underneath — the same reason `type_of` does this.
                     return answer;
                 }
-                // Inside a generic the body is parsed ONCE against its type
-                // variable, so there is no concrete type to read positions out
-                // of and every call would answer `OtherKind` — an empty row
-                // rather than an error, which is the silent under-delivery this
-                // API exists to avoid. Say so where the author can see it.
-                if let Some(tv) = self.generic_type_name(&types[0]) {
-                    // The spelling the header wrote, not the placeholder's key (`T#4` where
-                    // a prepared stdlib already holds a `T`).
-                    let tv = crate::data::Data::type_var_spelling(tv).to_string();
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "field_value cannot read a value of the type variable `{tv}` — a generic \
-                         body is parsed once, so the concrete type is not known here. Call it \
-                         where the type is known, and pass the values in."
-                    );
-                    return answer;
-                }
-                // Only a record has fields to read. Refusing here beats
-                // answering `OtherKind` at run time: the author wrote a type
-                // that can never have a field at any position, and that is a
-                // mistake the compiler can see.
-                if !matches!(types[0], Type::Reference(_, _)) {
+                // Only a record (or a type variable / open generic instance that may specialise
+                // to a record under `@FR-G-Mono`) has fields to read. Refusing non-record types
+                // here beats answering `OtherKind` at run time; for a type variable, the check is
+                // repeated per monomorph in `resolve_pending_reflection`.
+                if !matches!(types[0].peel_link(), Type::Reference(_, _)) {
                     diagnostic!(
                         self.lexer,
                         Level::Error,
@@ -17208,7 +15685,15 @@ impl Parser {
                 // So the two share a name and the argument's type picks the
                 // lowering, which is the same decision `types.len()` already
                 // makes one line up.
-                let path_form = matches!(&types[1], Type::Vector(_, _));
+                let path_stride: u8 = match &types[1] {
+                    Type::Vector(elm, _)
+                        if matches!(elm.base(), Type::Integer(_) | Type::Unknown(_)) =>
+                    {
+                        crate::data::Data::narrow_vector_element(elm).map_or(8, |(_, _, w)| w)
+                    }
+                    _ => 0,
+                };
+                let path_form = path_stride != 0;
                 if !path_form && !matches!(types[1], Type::Integer(_)) {
                     diagnostic!(
                         self.lexer,
@@ -17218,7 +15703,6 @@ impl Parser {
                     );
                     return answer;
                 }
-                let kt = self.get_type(&types[0].clone());
                 let fname = if path_form {
                     "n_reflect_field_path"
                 } else {
@@ -17233,9 +15717,33 @@ impl Parser {
                     );
                     return answer;
                 }
+                let stride_bits = if path_form {
+                    i32::from(path_stride) << 16
+                } else {
+                    0
+                };
+                if self.data.mentions_type_var(&types[0]) {
+                    let idx = self.pending_reflect_types.len();
+                    self.pending_reflect_types.push(types[0].clone());
+                    *val = Value::Call(
+                        d_nr,
+                        vec![
+                            list[0].clone(),
+                            list[1].clone(),
+                            Value::Int(Self::REFLECT_FIELD_PENDING),
+                            Value::Int((idx as i32) | (i32::from(path_stride) << 24)),
+                        ],
+                    );
+                    return Type::Reference(fv, crate::data::Deps::none());
+                }
+                let kt = self.get_type(&types[0].peel_link().clone());
                 *val = Value::Call(
                     d_nr,
-                    vec![list[0].clone(), list[1].clone(), Value::Int(i32::from(kt))],
+                    vec![
+                        list[0].clone(),
+                        list[1].clone(),
+                        Value::Int(stride_bits | i32::from(kt)),
+                    ],
                 );
                 return Type::Reference(fv, crate::data::Deps::none());
             }
@@ -17276,7 +15784,7 @@ impl Parser {
                 // returns a `String` where Rust expected a tuple.
                 // A nullable handle is one too — an element read with a computed index
                 // (`next(tasks[i])`, loft#1585) — and a null one advances to done.
-                if let Type::Iterator(inner, _) = types[0].base() {
+                if let Type::Iterator(inner, ..) = types[0].peel_link().base() {
                     let yield_tp = (**inner).clone();
                     let byte_size = i32::from(crate::variables::size(
                         &yield_tp,
@@ -17311,7 +15819,8 @@ impl Parser {
                         && !args.is_empty()
                     {
                         let members = members.clone();
-                        let handle = self.create_unique("next_gen", &types[0]);
+                        let handle_tp = types[0].peel_link().clone();
+                        let handle = self.create_unique("next_gen", &handle_tp);
                         self.vars.defined(handle);
                         // A view of the caller's handle: advancing it must not release it.
                         self.vars.set_skip_free(handle);
@@ -17348,7 +15857,49 @@ impl Parser {
                 }
             }
             // A nullable iterator is one too: a null handle answers true (`coroutine_exhausted`).
-            "exhausted" if types.len() == 1 && matches!(types[0].base(), Type::Iterator(_, _)) => {
+            // `@FR-I-Peek` — `peek(c)`: the item the next step gives, left in the cursor.  A
+            // record it answers is a view of the one the cursor keeps (the step that takes it
+            // hands it over); a text is a copy.
+            "peek"
+                if types.len() == 1
+                    && matches!(types[0].peel_link().base(), Type::Iterator(..)) =>
+            {
+                let Type::Iterator(inner, ..) = types[0].peel_link().base() else {
+                    return Type::Unknown(0);
+                };
+                let yield_tp = (**inner).clone();
+                if matches!(yield_tp.base(), Type::Tuple(_)) {
+                    if !self.first_pass {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "`peek` shows the end as null, and a tuple has no null of its own — \
+                             step with `next` and keep what it gave"
+                        );
+                    }
+                    return yield_tp;
+                }
+                let byte_size = i32::from(crate::variables::size(
+                    &yield_tp,
+                    &crate::data::Context::Argument,
+                ));
+                let channel_tag = crate::coroutine_layout::channel_tag(&yield_tp);
+                let value_size: i32 = (channel_tag << 8) | byte_size;
+                *val = Value::Call(
+                    self.data.def_nr("OpCursorPeek"),
+                    vec![list[0].clone(), Value::Int(value_size)],
+                );
+                return match (yield_tp.base(), list[0].unspan()) {
+                    (Type::Reference(..) | Type::Enum(_, true, _), Value::Var(v)) => {
+                        yield_tp.depending(*v)
+                    }
+                    _ => yield_tp,
+                };
+            }
+            "exhausted"
+                if types.len() == 1
+                    && matches!(types[0].peel_link().base(), Type::Iterator(..)) =>
+            {
                 self.state_route("call:exhausted");
                 // CO1.3c: exhausted(gen) on a coroutine iterator.
                 let op = self.data.def_nr("OpCoroutineExhausted");
@@ -17362,7 +15913,7 @@ impl Parser {
             "type_name" if types.len() == 1 => {
                 self.state_route("call:type_name");
                 if !self.first_pass {
-                    *val = Value::Text(self.data.display_type_name(&types[0]));
+                    *val = self.type_name_value(&types[0]);
                 }
                 return Type::Text(Deps::none());
             }
@@ -17664,6 +16215,20 @@ impl Parser {
             // Each block emits OpCreateStack → 12-byte DbRef, matching callee's &text param.
             // Order: visible params → work bufs → __closure (must match callee slot layout).
             // prepend v_set(wv, "") to clear the buffer so loop iterations start fresh.
+            // `@FR-I-Break` — a parameter the function type writes `iterator<T[#break]>` takes
+            // a flag right after the visible arguments, where the callee's signature put it.
+            let break_mark = self.break_checks.len();
+            for (i, pt) in param_types.iter().enumerate() {
+                if pt.declares_break() {
+                    let arg = converted.get(i).cloned();
+                    let written = match arg.as_ref().map(Value::unspan) {
+                        Some(Value::Var(v)) => self.vars.name(*v).to_string(),
+                        _ => format!("argument {}", i + 1),
+                    };
+                    let flag = self.break_flag_arg(arg.as_ref(), name, &written);
+                    converted.push(flag);
+                }
+            }
             self.push_fnref_text_buffers(&mut converted, &work_vars);
             // inject hidden __closure argument — the closure allocation
             // expression is generated inline so it runs at the call site, avoiding
@@ -17684,11 +16249,12 @@ impl Parser {
             // at runtime.  `get_field` produces the (d_nr,
             // closure_DbRef) tuple via the new fn_ref_field_read
             // gate added in P215 (parser/mod.rs::get_field).
-            let call_ir = if through_link {
+            let mut call_ir = if through_link {
                 self.call_through_fn_link(v_nr, &slot_tp, converted, ret_type.as_ref())
             } else {
                 Value::CallRef(v_nr, converted)
             };
+            self.wrap_break_checks(&mut call_ir, &ret_type, break_mark);
             // P215: detect "this name was captured from outer scope" by
             // checking `captured_names` (populated either in this turn
             // through Step 1 above, or in a prior pass).  `name_exists`
@@ -18160,14 +16726,19 @@ impl Parser {
         let for_var = self.create_unique("reduce_elm", &var_tp);
         self.vars.defined(for_var);
 
-        let it = Type::Iterator(Box::new(var_tp.clone()), Box::new(Type::Null));
+        let it = Type::Iterator(
+            Box::new(var_tp.clone()),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        );
         let loop_nr = self.vars.start_loop();
-        let iter_next = self.iterator(&mut create_iter_code, &in_type, &it, iter_var, None);
+        let (iter_next, walk_keep) =
+            self.iterator_by_key(&mut create_iter_code, &in_type, &it, iter_var, None);
         self.vars.loop_var(for_var);
         self.vars.finish_loop(loop_nr);
-        let for_next = v_set(for_var, iter_next);
+        let mut for_next = v_set(for_var, iter_next);
 
-        let coroutine_gen_var = if matches!(in_type.base(), Type::Iterator(_, _))
+        let coroutine_gen_var = if matches!(in_type.base(), Type::Iterator(..))
             && let Value::Set(_, rhs) = for_next.unspan()
             && let Value::Call(d, next_args) = rhs.unspan()
             && self.data.def(*d).name() == "OpCoroutineNext"
@@ -18178,6 +16749,26 @@ impl Parser {
             u16::MAX
         };
 
+        let step_var = if coroutine_gen_var == u16::MAX {
+            self.split_loop_item_view_unconditional(
+                for_var,
+                &var_tp,
+                &in_type,
+                &[&list[0]],
+                &mut for_next,
+            )
+        } else {
+            for_var
+        };
+        self.record_combinator_walk_replace(
+            &list[0],
+            &types[0],
+            &source_fill,
+            held,
+            for_var,
+            step_var,
+        );
+
         // loft#1000 / loft#2415 — match `build_comprehension_code`'s loop termination:
         // a vector ends on its length, a coroutine generator on `OpCoroutineExhausted`, a
         // slice/range iterator inside `for_next`, and every other source on `item_absent`
@@ -18187,8 +16778,8 @@ impl Parser {
             && matches!(in_type.base(), Type::Vector(_, _))
         {
             Value::Insert(self.vector_loop_break(&Value::Var(v), iter_var, false))
-        } else if !matches!(in_type.base(), Type::Iterator(_, _)) {
-            let test_for = self.item_absent(for_var, &var_tp);
+        } else if !matches!(in_type.base(), Type::Iterator(..)) {
+            let test_for = self.item_absent(step_var, &var_tp);
             v_if(
                 test_for,
                 v_block(vec![Value::Break(0)], Type::Void, "break"),
@@ -18267,7 +16858,12 @@ impl Parser {
             v_set(acc_var, fold_call)
         };
 
-        let loop_body = vec![for_next, break_if_null, fold_step];
+        // `@FR-I-Resume` — the fold may write the collection it walks: keep the key given.
+        let mut keep = self.walk_keep_reads(walk_keep, step_var, &mut for_next, &[&fold_step]);
+        if step_var != for_var {
+            keep.push(v_set(for_var, Value::Var(step_var)));
+        }
+        let loop_body = vec![for_next, break_if_null, Value::Insert(keep), fold_step];
 
         // `@FR-I-Reduce`, `@FR-B-Copy` (loft#2712) — seed `acc_var` in a store of its own so an
         // empty source or an in-place mutating fold never aliases or mutates the caller's `init`.
@@ -18416,864 +17012,6 @@ impl Parser {
         acc_type
     }
 
-    // <size> ::= ( <type> | <var> ) ')'
-    /// `sizeof(TYPE)` and `sizeof(expr)` — @F45, `LOFT_DATA.md` § Sizeof: the packed size a
-    /// type takes as a struct field or vector element, and for an expression the size of ITS
-    /// type.  Both spellings ask [`Self::packed_size`], so they cannot answer apart; only a
-    /// struct-enum VALUE is sized at runtime, by the variant it holds.
-    pub(crate) fn parse_size(&mut self, val: &mut Value) -> Type {
-        let mut found = false;
-        let lnk = self.lexer.link();
-        if self.paren_type_ahead() {
-            // `sizeof((integer, text))` — a tuple TYPE, which the expression parser would read
-            // as a tuple of null values (loft#1781).
-            found = true;
-            if let Some(tp) = self.parse_type_full(u32::MAX, false)
-                && !self.first_pass
-            {
-                *val = Value::Int(self.packed_size(&tp, u32::MAX));
-            }
-        } else if let Some(id) = self.lexer.has_identifier() {
-            // `sizeof(T)` inside a generic: `T` is the type variable, whose placeholder no source
-            // can spell (`T#1`), so the bare name resolved nowhere and was read as an unknown
-            // variable (loft#2054).
-            if self.vars.var(&id) == u16::MAX
-                && self.data.def_nr(&id) == u32::MAX
-                && self.data.is_type_var_spelling(&id)
-                && let Some(tp) = self.parse_type(u32::MAX, &id, false)
-            {
-                found = true;
-                if !self.first_pass {
-                    *val = self.sizeof_value(&tp, u32::MAX);
-                }
-            }
-            // Under the 32-bit regime `integer` names the `i32` def, whose `size(4)` applies.
-            let d_nr = if found {
-                u32::MAX
-            } else {
-                self.data.def_nr(self.width32_name(&id))
-            };
-            if d_nr != u32::MAX
-                && self.data.def_type(d_nr) != DefType::EnumValue
-                && !self.type_word_starts_a_value()
-            {
-                if !self.first_pass && self.data.def_type(d_nr) == DefType::Unknown {
-                    // Still unresolved after pass 2, so this is not a forward reference:
-                    // those resolve in `resolve_deferred_unknowns` and take the branch
-                    // below with a real size.  It is a typo.  Accepting it silently left
-                    // `*val` at its `Null` initialiser, so `sizeof(NoSuchType)` answered
-                    // `null` and that null flowed on as a value (loft#933).  Still marked
-                    // `found`, so the expression path below adds no cascade.
-                    found = true;
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "Undefined type {id} — sizeof needs a variable or a declared type"
-                    );
-                } else if let Some(tp) = self.parse_type(u32::MAX, &id, false) {
-                    found = true;
-                    if !self.first_pass {
-                        // `d_nr` is the def of the name the user typed — the alias `i32`, not
-                        // the `integer` it collapses to — so its forced `size(N)` applies.
-                        *val = self.sizeof_value(&tp, d_nr);
-                    }
-                }
-            }
-        }
-        if !found {
-            let mut drop = Value::Null;
-            self.lexer.revert(lnk);
-            let tp = self.expression(&mut drop);
-            if let Type::Enum(enum_nr, true, _) = *tp.base() {
-                found = true;
-                if !self.first_pass {
-                    // A struct-enum value: its size is its VARIANT's, known at runtime — a
-                    // nullable one's too, when a value is there (`hm[k].s`).  An ABSENT one
-                    // holds no variant, so F45's general rule answers: the size of its TYPE,
-                    // as `sizeof(Shape)` does, in every position (owner ruling, loft#1822).
-                    let absent = self.packed_size(&tp, u32::MAX);
-                    *val = self.variant_size(drop, enum_nr, absent);
-                }
-            } else if matches!(tp.base(), Type::Tuple(_)) || self.data.type_elm(&tp) != u32::MAX {
-                found = true;
-                if !self.first_pass {
-                    // The expression's TYPE, sized exactly as its spelling would be — a narrow
-                    // integer is its packed width, a collection its 4-byte field, a tuple its
-                    // stored `__tuple<…>` record.  Sized by `type_elm` instead, a `u8` read 8,
-                    // a `vector<Point>` its element's size and a keyed collection 0 (loft#1779).
-                    *val = self.sizeof_value(&tp, u32::MAX);
-                }
-            }
-        }
-        if !self.first_pass && !found {
-            diagnostic!(
-                self.lexer,
-                Level::Error,
-                "Expect a variable or type after sizeof"
-            );
-        }
-        self.lexer.token(")");
-        self.count_type()
-    }
-
-    /// `sizeof` of a struct-enum value: the size of the variant it holds (@F45).
-    ///
-    /// The variant is read from the value's DISCRIMINANT — the byte `is` and `match` test,
-    /// `OpGetEnum(v, 0)` — so the answer is right wherever the value sits.  Reading the record
-    /// header instead answered for a standalone record only: an element of a vector, a field
-    /// of a struct, of a hash entry or of a vector element sized its CONTAINER (4, 56, 40, 8)
-    /// (loft#1822).  The value is evaluated once, into the discriminant; each variant's size
-    /// is known here, so the answer is a chain over it; an absent value (discriminant 0, no
-    /// variant) answers `absent`, its type's size.
-    fn variant_size(&mut self, value: Value, enum_nr: u32, absent: i32) -> Value {
-        let d = self.create_unique("sizeof_disc", &self.count_type());
-        self.vars.defined(d);
-        let get_enum = self.cl("OpGetEnum", &[value, Value::Int(0)]);
-        let disc = self.cl("OpConvIntFromEnum", &[get_enum]);
-        let variants: Vec<u32> = self
-            .data
-            .children_of(enum_nr)
-            .filter(|&c| self.data.def_type(c) == DefType::EnumValue)
-            .collect();
-        let mut chain = Value::Int(absent);
-        for c in variants.into_iter().rev() {
-            let nr = match self.data.def(c).attributes().first().map(|a| &a.value) {
-                Some(Value::Enum(nr, _)) => i32::from(*nr),
-                _ => continue,
-            };
-            let size = i32::from(self.database.size(self.data.def(c).known_type()));
-            let test = self.cl("OpEqInt", &[Value::Var(d), Value::Int(nr)]);
-            chain = v_if(test, Value::Int(size), chain);
-        }
-        v_block(
-            vec![v_set(d, disc), chain],
-            self.count_type(),
-            "sizeof variant",
-        )
-    }
-
-    /// The packed size `tp` takes as a struct field or vector element — THE size `sizeof`
-    /// answers, for a type spelled and for an expression's type alike (@F45).  `alias` is the
-    /// def of a spelled type name (`i32`, `vector`), whose declared `size(N)` wins; an
-    /// expression passes `u32::MAX` and a collection then asks its kind's def the same way.
-    /// `@FR-G-Mono` — the value a `sizeof` of `tp` lowers to: its packed size, or, for a bare
-    /// type variable (a generic's `T`, store size 0 in the template), a marker each monomorph
-    /// sizes at the type it binds — the template's 0 survived instantiation (loft#2054).
-    fn sizeof_value(&mut self, tp: &Type, alias: u32) -> Value {
-        if let Type::Reference(d, _) = tp.base()
-            && self.data.is_type_var_placeholder(*d)
-        {
-            return Value::Call(
-                self.data.def_nr("OpSizeofRef"),
-                vec![Value::Int(Self::SIZEOF_PENDING), Value::Int(*d as i32)],
-            );
-        }
-        Value::Int(self.packed_size(tp, alias))
-    }
-
-    pub(super) fn packed_size(&mut self, tp: &Type, alias: u32) -> i32 {
-        if let Some(n) = self.data.forced_size(alias) {
-            return i32::from(n);
-        }
-        match tp.base() {
-            Type::Integer(spec) => {
-                if let Some(n) = spec.forced_size {
-                    return i32::from(n.get());
-                }
-                let packed = tp.size(false);
-                if packed > 0 {
-                    return i32::from(packed);
-                }
-            }
-            Type::Vector(..)
-            | Type::Sorted(..)
-            | Type::Index(..)
-            | Type::Hash(..)
-            | Type::Radix(..)
-            | Type::Trie(..) => {
-                // Every collection field is one 4-byte record pointer.  `vector`, `sorted`,
-                // `index` and `hash` declare it (`type vector size(4)`); `spatial` and `trie`
-                // are bare forward declarations, so they take the `vector` declaration's.
-                let own = self.data.forced_size(self.data.type_def_nr(tp));
-                if let Some(n) = own.or_else(|| self.data.forced_size(self.data.def_nr("vector"))) {
-                    return i32::from(n);
-                }
-            }
-            Type::Tuple(elems) => {
-                // `(L-Tuple)`: a stored tuple is the synthetic `__tuple<…>` struct, packed as a
-                // struct is.  Registered on both passes (idempotent), as a tuple type in any
-                // declaration registers it, so the first pass's layout covers it.
-                let elems = elems.clone();
-                let d = self.data.tuple_def(&mut self.lexer, &elems);
-                if d == u32::MAX {
-                    return 0;
-                }
-                crate::typedef::lay_out_late(&mut self.data, &mut self.database, d);
-                return i32::from(self.database.size(self.data.def(d).known_type()));
-            }
-            _ => {}
-        }
-        i32::from(
-            self.database
-                .size(self.data.def(self.data.type_elm(tp)).known_type()),
-        )
-    }
-
-    /// Does a parenthesised tuple TYPE follow — `(integer, text)` — rather than an expression?
-    /// True when the first element is a declared type and no variable in scope (the question
-    /// the bare-name branch of `sizeof` / `type_name` answers for an unparenthesised name), or
-    /// itself such a tuple, AND a `,` follows it inside the parentheses: `(Point)` and `(a)`
-    /// stay expressions.  The lexer is left where it was.
-    fn paren_type_ahead(&mut self) -> bool {
-        if !self.lexer.peek_token("(") {
-            return false;
-        }
-        let lnk = self.lexer.link();
-        self.lexer.has_token("(");
-        let first_is_type = if self.lexer.peek_token("(") {
-            self.paren_type_ahead()
-        } else {
-            self.lexer.has_identifier().is_some_and(|id| {
-                let d_nr = self.data.def_nr(&id);
-                self.vars.var(&id) == u16::MAX
-                    && d_nr != u32::MAX
-                    && matches!(
-                        self.data.def_type(d_nr),
-                        DefType::Type | DefType::Struct | DefType::Enum | DefType::Vector
-                    )
-            })
-        };
-        let mut comma = false;
-        if first_is_type {
-            let mut depth = 1;
-            loop {
-                if self.lexer.has_token("(") {
-                    depth += 1;
-                } else if self.lexer.has_token(")") {
-                    depth -= 1;
-                    if depth == 0 {
-                        break;
-                    }
-                } else if depth == 1 && self.lexer.has_token(",") {
-                    comma = true;
-                    break;
-                } else if self.lexer.peek().has == LexItem::None {
-                    break;
-                } else {
-                    self.lexer.cont();
-                }
-            }
-        }
-        self.lexer.revert(lnk);
-        first_is_type && comma
-    }
-
-    /// `type_name(expr)` — compile-time intrinsic that returns the static type
-    /// of `expr` as a text constant.  Works on both type names and expressions:
-    /// `type_name(integer)`, `type_name(my_var)`, `type_name(1 + 2)`.
-    /// After `sizeof(` / `type_name(` and a word naming a declared type: does the word start
-    /// an EXPRESSION instead — a struct literal `TPt { … }` or a qualified variant
-    /// `TSh::TCi { … }`?  Read as the bare type, the literal's `{` met `)` and the call was
-    /// refused (loft#2082); the expression path synthesises the same type (`@FR-T-Syn`).
-    fn type_word_starts_a_value(&self) -> bool {
-        self.lexer.peek_token("{") || self.lexer.peek_token("::")
-    }
-
-    pub(crate) fn parse_type_name(&mut self, val: &mut Value) -> Type {
-        // The call answers a text on both passes.  Pass 2 writes the name below; pass 1 cannot
-        // name every type yet, but left `*val` as the caller passed it, so a bind's place test
-        // (`is_copied_place`) read that instead and `c = type_name(T { … })` was marked
-        // `copy_bound` for a text literal no place holds.
-        if self.first_pass {
-            *val = Value::Text(String::new());
-        }
-        // Try parsing as a type name first (like sizeof does).
-        let mut found = false;
-        let lnk = self.lexer.link();
-        if self.paren_type_ahead() {
-            // `type_name((integer, text))` — a tuple TYPE; read as an expression it was a tuple
-            // of null values and rendered `(null, null)` (loft#1781).
-            found = true;
-            if let Some(tp) = self.parse_type_full(u32::MAX, false)
-                && !self.first_pass
-            {
-                *val = Value::Text(self.data.display_type_name(&tp));
-            }
-        } else if let Some(id) = self.lexer.has_identifier() {
-            let d_nr = self.data.def_nr(&id);
-            if d_nr != u32::MAX
-                && self.data.def_type(d_nr) != DefType::EnumValue
-                && !self.type_word_starts_a_value()
-            {
-                if !self.first_pass && self.data.def_type(d_nr) == DefType::Unknown {
-                    // Same unresolved-name case `parse_size` handles above, and it was
-                    // silent here for the same reason: `*val` kept its `Null` initialiser,
-                    // so `type_name(NoSuchType)` rendered `null` as if that were the name
-                    // of a type (loft#933).
-                    found = true;
-                    diagnostic!(
-                        self.lexer,
-                        Level::Error,
-                        "Undefined type {id} — type_name needs a variable or a declared type"
-                    );
-                } else if let Some(tp) = self.parse_type(u32::MAX, &id, false) {
-                    found = true;
-                    if !self.first_pass {
-                        *val = Value::Text(self.data.display_type_name(&tp));
-                    }
-                }
-            }
-        }
-        if !found {
-            let mut drop = Value::Null;
-            self.lexer.revert(lnk);
-            let tp = self.expression(&mut drop);
-            if !self.first_pass {
-                *val = Value::Text(self.data.display_type_name(&tp));
-            }
-        }
-        self.lexer.token(")");
-        Type::Text(Deps::none())
-    }
-
-    /// May a bare vector literal take its ELEMENT type from this expected type — `(T-Chk-Vec)`
-    /// (`@FR-T-Chk-Vec`): `[e₁ … eₙ] ⇐ vector<τ>` checks each `eᵢ ⇐ τ`, so a `vector<u8>`
-    /// parameter builds a 1-byte-stride literal (#432), a `vector<float>` one converts `[1, 2]`
-    /// member by member (`@FR-C-Num`), and a `vector<E>` one resolves `[North, South]` against
-    /// `E`.  A typed local already did all three through its own `var_tp`; an argument, a
-    /// function or lambda tail and a default reach the literal only through this channel, and
-    /// it admitted narrow integers alone — so `f([1, 2])` into a `vector<float>` was refused
-    /// while `v: vector<float> = [1, 2]` compiled.
-    ///
-    /// A NULLABLE element at any level (`vector<text?>`, `vector<P?>`,
-    /// `vector<vector<integer>?>`) seeds too: `@FR-N-Decl` — a declared slot is a commitment,
-    /// and an inferred literal stays dense, so the declared `?` is the one fact the literal
-    /// cannot infer.  Built dense and converted after, it cannot be: a `P?` element is stored as
-    /// `__nullable<P>` (`Data::is_nullable_wrapper`), a different layout, so `f(["a", null])`
-    /// was refused where the same literal in a declared local is accepted.
-    ///
-    /// The one element type that must NOT seed is one still naming a TYPE VARIABLE (a generic
-    /// `vector<T>` parameter): the literal cannot be built at an abstract element type, and
-    /// seeding it wrongly fails `min_of([3, 1, 2])`.  An unresolved placeholder does not seed
-    /// either — it is the parser's, not the author's.
-    pub(crate) fn seeds_vector_hint(&self, expected: &Type) -> bool {
-        match expected {
-            Type::Vector(elem, _) => {
-                !elem.is_unknown()
-                    && !elem.any_node(&mut |t| t.is_unknown())
-                    && !self.data.mentions_type_var(elem)
-            }
-            _ => false,
-        }
-    }
-
-    /// loft#703 — may a bare `[…]` argument take its CONTAINER from this parameter type?
-    ///
-    /// `seeds_vector_hint` above answers the narrower question — may the parameter give
-    /// the literal's ELEMENTS their type.  A keyed parameter is a
-    /// different question with no trade-off in it: `[K { … }]` infers `vector<K>`, which
-    /// is not a `hash<K[k]>` at any width, so the parameter type is the only thing that
-    /// can say what to build and passing one was simply impossible without it.
-    pub(crate) fn seeds_collection_hint(&self, expected: &Type) -> bool {
-        self.seeds_vector_hint(expected) || crate::parser::vectors::is_keyed(expected)
-    }
-
-    /// The definition a FREE call's arguments parse under: the free function `n_<name>` of
-    /// the source the call names (`source`, `u16::MAX` for a bare call), or — for the free
-    /// spelling of a method (`m(x, …)`, `@FR-F-Recv`) — the one method of that name at the
-    /// first argument's type, the candidate the dot spelling parses under (`Disp-Hint`).
-    /// `u32::MAX` when neither names one definition.
-    pub(crate) fn free_call_hint(&self, source: u16, name: &str, types: &[Type]) -> u32 {
-        let free = self.data.source_nr(source, &format!("n_{name}"));
-        if free != u32::MAX {
-            return free;
-        }
-        let Some(receiver) = types.first().filter(|t| !t.is_unknown()) else {
-            return u32::MAX;
-        };
-        if self.data.receiver_shared_in_set(name, receiver) {
-            return u32::MAX;
-        }
-        match self.data.candidates(u16::MAX, name, receiver).as_slice() {
-            [one] if self.data.def(*one).name().starts_with("t_") => *one,
-            _ => u32::MAX,
-        }
-    }
-
-    /// The `fn(…)` hint a vector special form gives its callback argument — `map`'s
-    /// `fn(T) -> U` with `U` left to the lambda (loft#945), `filter`/`any`/`all`/`count_if`'s
-    /// `fn(T) -> boolean`, `reduce`'s `fn(U, T) -> U` with the accumulator the INIT's type
-    /// (loft#1074) — and, the part no declared signature can say, the element parameter
-    /// `const` exactly when the collection is a const place (loft#1540: an element of a const
-    /// collection is read-only).  `None` for any other argument or name.
-    ///
-    /// One home for both spellings: the bare call asks it where no program definition
-    /// steers the argument, and a method call asks it where the method is a `#builtin`
-    /// declaration — whose lowering, and so whose argument hints, are the special form's.
-    pub(crate) fn special_form_callback_hint(
-        &self,
-        name: &str,
-        arg_idx: usize,
-        types: &[Type],
-        receiver: &Value,
-    ) -> Option<Type> {
-        // `map`, `filter` and `reduce` take every source their rule's loop walks
-        // (`combinator_source_elem`, loft#2658); the other callbacks here still take a vector.
-        let src = types.first()?.peel_link().base();
-        let elem = if let Type::Vector(boxed, _) = src {
-            (**boxed).clone()
-        } else if matches!(name, "map" | "filter" | "reduce") {
-            // A text is refused by the call (`refuse_combinator_source`); its lambda is still
-            // typed with the character a `for` would bind, so the refusal is the one message
-            // and not *"Cannot infer type for lambda parameter"* ahead of it.
-            match self.combinator_source_elem(src) {
-                Some(elem) => elem,
-                None if matches!(src, Type::Text(_)) => Type::Character,
-                None => return None,
-            }
-        } else {
-            return None;
-        };
-        let elem_const = self.const_view_place(receiver, true).is_some();
-        let elem_at =
-            |i: usize| crate::data::ConstParams::from_flags((0..=i).map(|k| k == i && elem_const));
-        match (name, arg_idx) {
-            ("map", 1) => Some(Type::Function(
-                vec![elem],
-                Box::new(Type::Unknown(0)),
-                Deps::none(),
-                elem_at(0),
-            )),
-            ("filter" | "any" | "all" | "count_if", 1) => Some(Type::Function(
-                vec![elem],
-                Box::new(Type::Boolean),
-                Deps::none(),
-                elem_at(0),
-            )),
-            ("reduce", 2) => {
-                // The init's VALUE type: a struct literal arrives `Rewritten`, the spelling of
-                // an inline constructor, and a callback parameter typed that way took no return
-                // buffer where the call reaches the declaration's body.  When the init is not
-                // typed yet (pass 1 forward field/call, or `[]`), leave the accumulator `Unknown`
-                // rather than guessing `elem` and locking a pass-1 local to the element type.
-                let acc = types
-                    .get(1)
-                    .filter(|t| !t.is_unknown())
-                    .map_or(Type::Unknown(0), |t| t.unrewritten().without_deps());
-                Some(Type::Function(
-                    vec![acc.clone(), elem],
-                    Box::new(acc),
-                    Deps::none(),
-                    elem_at(1),
-                ))
-            }
-            _ => None,
-        }
-    }
-
-    // <call> ::= [ <expression> { ',' <expression> } ] ')'
-    /// Parse a method call's `(arg, …)` and emit it, the definition FIXED by the caller (a
-    /// bound's stub, an enum variant's method).  See [`Self::parse_method_selecting`].
-    pub(crate) fn parse_method(&mut self, val: &mut Value, md_nr: u32, on: Type) -> Type {
-        self.parse_method_selecting(val, md_nr, on, &MethodSelect::Fixed(md_nr))
-    }
-
-    /// Which definition a method call reaches, decided once the argument types exist:
-    /// `Fixed` where the caller already knows it; `ByName` for `x.m(…)` on a concrete
-    /// receiver — [`crate::data::Data::select_method`] over `dispatch` (the receiver's type
-    /// with its nullability) and the argument types, or `fallback`, the attribute slot's
-    /// routine, when that names no `t_` method (a free `n_<name>` and the operator map are
-    /// not candidates on a receiver that carries the method).
-    fn select_method_def(&mut self, select: &MethodSelect, types: &[Type]) -> u32 {
-        match select {
-            MethodSelect::Fixed(d_nr) => *d_nr,
-            MethodSelect::ByName {
-                name,
-                dispatch,
-                fallback,
-            } => {
-                // Selection over the name's overload set first (`parser::dispatch`,
-                // @PLN162), with the receiver's `dispatch` type standing in for `types[0]`.
-                // `Disp-Ambiguous` is reported here: the bare spelling refuses it, and the
-                // method spelling used to take the slot's routine in silence.  The call still
-                // binds to the slot so nothing cascades; the diagnostic refuses the program.
-                // None applicable is NOT reported here: the slot's routine then refuses the
-                // argument itself, naming the parameter, as it always did.
-                let mut with_receiver: Vec<Type> = Vec::with_capacity(types.len().max(1));
-                with_receiver.push(dispatch.clone());
-                with_receiver.extend_from_slice(types.get(1..).unwrap_or(&[]));
-                let routed = self.data.routed_types(&with_receiver);
-                // A library type's set lives in its own source (`Data::receiver_overload_source`).
-                let set_source = self.data.receiver_overload_source(name, dispatch);
-                match self.select_overload(set_source, name, &routed) {
-                    crate::parser::dispatch::Selection::One(d) => {
-                        return self
-                            .dynamic_dispatcher(set_source, name, &routed, Some(d))
-                            .unwrap_or(d);
-                    }
-                    sel @ crate::parser::dispatch::Selection::Ambiguous(_) => {
-                        if !self.first_pass {
-                            self.report_selection(name, &routed, &sel, None);
-                        }
-                        if *fallback == u32::MAX {
-                            self.reported_dynamic_refusal = true;
-                        }
-                        return *fallback;
-                    }
-                    // `Disp-Exhaustive`, as the bare spelling asks it (`Parser::call`): no
-                    // definition takes the static types, but the set may cover every variant
-                    // tuple of the enum-held positions, and then its dispatcher IS the call.
-                    // Skipped here, `a.hits(b)` over a covering set fell to the slot's one
-                    // routine and was refused on argument 2 while `hits(a, b)` dispatched —
-                    // @FR-F-Recv's two spellings resolving apart (loft#1780).  A tuple the set
-                    // does not cover is reported by the dispatcher itself, and its flag is left
-                    // for `parse_method_selecting`, which ends the call there as the bare
-                    // spelling does rather than refusing the slot's routine on top of it.
-                    sel @ crate::parser::dispatch::Selection::NoneApplicable => {
-                        if let Some(dd) = self.dynamic_dispatcher(set_source, name, &routed, None) {
-                            return dd;
-                        }
-                        // The slot holds the SET itself (a `self` set that dispatches past its
-                        // receiver, with no enum-level definition): there is no routine to
-                        // fall back to, and the answer is the bare spelling's refusal.
-                        // Nor is there one when several members take this receiver: the
-                        // slot's routine is only the FIRST of them (`@FR-Disp-Exhaustive`).
-                        if !self.reported_dynamic_refusal
-                            && (*fallback == u32::MAX
-                                || self.data.def(*fallback).def_type == DefType::Dynamic
-                                || self.data.receiver_shared_in_set(name, dispatch))
-                        {
-                            if !self.first_pass {
-                                self.report_selection(name, &routed, &sel, None);
-                            }
-                            self.reported_dynamic_refusal = true;
-                        }
-                        return *fallback;
-                    }
-                    crate::parser::dispatch::Selection::NotDecidable => {}
-                }
-                let found = self.data.select_method(u16::MAX, name, dispatch, types);
-                if found != u32::MAX && self.data.def(found).name.starts_with("t_") {
-                    return found;
-                }
-                *fallback
-            }
-        }
-    }
-
-    /// loft#1539 — a method call that selected a generic METHOD template (`fn head<T>(self:
-    /// vector<T>)`, stored as `t_6vector_head`).  A template is not callable, so outside another
-    /// template the call names its monomorph, exactly as a bare call to a free generic does in
-    /// `parse_call`: the first pass predicts the return type so a receiving binding is typed
-    /// (`Ok`), the second instantiates.  `Err` carries the definition to call — the monomorph,
-    /// or the selection unchanged when it is not a template or cannot be instantiated, which
-    /// `call_nr` then reports as before.
-    fn generic_method_call(
-        &mut self,
-        val: &mut Value,
-        md_nr: u32,
-        list: &[Value],
-        types: &[Type],
-    ) -> Result<Type, u32> {
-        if md_nr == u32::MAX
-            || self.data.def_type(md_nr) != DefType::Generic
-            || self.callable_target(md_nr)
-        {
-            return Err(md_nr);
-        }
-        let name = Self::method_spelling(self.data.def(md_nr).name());
-        if self.first_pass {
-            // `@FR-G-Default` — even when the template's return type names a forward-referenced
-            // declaration (`predicted.is_unknown()`), keep that stub type on pass 1 rather than
-            // falling through to `call_nr(DefType::Generic)` ("Unknown definition …").
-            let predicted = self.predict_template_return(md_nr, &name, types);
-            return Ok(self.wrap_predicted_place_call(val, md_nr, list, types, predicted));
-        }
-        let inst = self.instantiate_template(md_nr, &name, types);
-        Err(if inst == u32::MAX { md_nr } else { inst })
-    }
-
-    /// @PLN165 arc E — a method call that selected a `#builtin` declaration (`v.reverse()`
-    /// reaching the stdlib's `reverse<T>(self: vector<T>)`) is the call its bare spelling is:
-    /// `reverse(v)`, lowered by the compiler's special form of the name, on both passes.  The
-    /// declaration gives the method spelling, its place in the name's set and its signature;
-    /// the lowering stays the one the bare call has always had, so the two spellings cannot
-    /// emit differently.  `None` for any other selection.
-    fn builtin_method_call(
-        &mut self,
-        val: &mut Value,
-        selected: u32,
-        list: &[Value],
-        types: &[Type],
-        named_args: &[(String, Value, Type)],
-        arg_pos: &[Position],
-    ) -> Option<Type> {
-        if selected == u32::MAX || !self.data.def(selected).builtin() {
-            return None;
-        }
-        let name = Self::method_spelling(self.data.def(selected).name());
-        let at = arg_pos
-            .first()
-            .copied()
-            .unwrap_or_else(|| *self.lexer.peek_pos());
-        Some(self.dispatch_call(
-            val,
-            u16::MAX,
-            &name,
-            list,
-            types,
-            named_args,
-            &at,
-            arg_pos,
-            &at,
-        ))
-    }
-
-    /// The method a `t_<LEN><type>_<method>` key names — the spelling a call wrote.  A key of
-    /// any other shape is answered whole.
-    pub(crate) fn method_spelling(key: &str) -> String {
-        if let Some((_, _, m)) = crate::data::Data::parse_iface_default_fn(key) {
-            return m.to_string();
-        }
-        crate::data::Data::split_key(key)
-            .filter(|k| k.kind == crate::data::KeyKind::Method)
-            .map_or_else(|| key.to_string(), |k| k.rest.to_string())
-    }
-
-    /// Parse a method call's `(arg, …)` and emit it.  `hint_nr` steers how the arguments
-    /// PARSE — `Disp-Hint` (@PLN162): the one candidate the name has at this receiver, or the
-    /// attribute slot's routine — an expected collection or interpolation type, a named
-    /// argument's parameter.  `select` names the definition the call REACHES, asked once the
-    /// argument types exist ([`Self::select_method_def`]).
-    pub(crate) fn parse_method_selecting(
-        &mut self,
-        val: &mut Value,
-        hint_nr: u32,
-        on: Type,
-        select: &MethodSelect,
-    ) -> Type {
-        // @PLN187 — a method's receiver and arguments are checked like a free call's: the
-        // receiver's fact (`method_receiver`, from `parse_part`) and each argument's, against
-        // the definition the call selects.
-        let name = std::mem::take(&mut self.postfix_member);
-        let receiver = std::mem::take(&mut self.method_receiver);
-        let outer = std::mem::replace(&mut self.method_facts, (vec![receiver], Vec::new()));
-        // loft#2409 — the arguments are read with expectations of their own; the caller's
-        // (an `if` arm's, a return's) is what it was once the call is read.
-        let ambient = self.expected.clone();
-        let tp = self.parse_method_selecting_inner(val, hint_nr, on, select, &name);
-        self.expected = ambient;
-        let (positional, named) = std::mem::replace(&mut self.method_facts, outer);
-        if self.abstract_on() {
-            self.recall_vector_builtin(&name, positional.first());
-            self.check_call_arguments(val, &positional, &named);
-            self.method_checked = true;
-        }
-        self.width32_call_result(val, tp)
-    }
-
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the empty and the filled argument list share one selection tail"
-    )]
-    fn parse_method_selecting_inner(
-        &mut self,
-        val: &mut Value,
-        hint_nr: u32,
-        on: Type,
-        select: &MethodSelect,
-        method: &str,
-    ) -> Type {
-        let mut list = vec![val.clone()];
-        let mut types = vec![on];
-        // arg_pos aligns with `list` by index; slot 0 is the receiver (its
-        // position is the method-name token, the best available caret).
-        let mut arg_pos: Vec<Position> = vec![*self.lexer.peek_pos()];
-        // @F17 — named arguments reach the METHOD spelling too.  `parse_call` and
-        // this loop are the language's two argument lists, and only the free one
-        // collected `name: value`, so `show(c, loud: true)` compiled while
-        // `c.show(loud: true)` was a parse error — the same function, the same
-        // argument, the same default.  The gap was only ever this parse loop:
-        // `call_with_named` already takes `is_method` and resolves names against the
-        // callee's own attributes, so both spellings now emit the same call.
-        // It is the dot spelling that needs this most, because `advice[trailing-
-        // boolean-parameters]` sends a method's author here ("give them defaults so
-        // callers pass only what they change") and only a named argument can change
-        // one that is not a prefix.
-        let mut named_args: Vec<(String, Value, Type)> = Vec::new();
-        let mut in_named = false;
-        if self.lexer.has_token(")") {
-            let selected = self.select_method_def(select, &types);
-            self.refuse_unpublished_method(selected, false);
-            if std::mem::take(&mut self.reported_dynamic_refusal) {
-                return if self.first_pass {
-                    Type::Unknown(0)
-                } else {
-                    Type::Never
-                };
-            }
-            if let Some(tp) =
-                self.builtin_method_call(val, selected, &list, &types, &named_args, &arg_pos)
-            {
-                return tp;
-            }
-            let md_nr = match self.generic_method_call(val, selected, &list, &types) {
-                Ok(predicted) => return predicted,
-                Err(md_nr) => md_nr,
-            };
-            return self.call_nr(val, md_nr, &list, &types, true, &arg_pos, None);
-        }
-        let mut reduce_fwd_init: Option<String> = None;
-        loop {
-            if let Some(arg_name) = self.lexer.peek_named_arg() {
-                in_named = true;
-                self.lexer.has_identifier(); // consume name
-                self.lexer.has_token(":"); // consume :
-                // #432 seeding, keyed by NAME rather than by position — a named
-                // vector-literal or format-string argument builds at its own
-                // parameter's type, not at the one this slot would have held.
-                self.expected = Type::Unknown(0);
-                if hint_nr != u32::MAX {
-                    let a = self.data.attr(hint_nr, &arg_name);
-                    if a != usize::MAX {
-                        let expected = self.callee_param_hint(hint_nr, a, &types);
-                        if let Some(h) = self.argument_hint(expected) {
-                            self.expected = h;
-                        }
-                    }
-                }
-                let mut p = Value::Null;
-                let t = self.expression(&mut p);
-                self.expected = Type::Unknown(0);
-                let fact = std::mem::take(&mut self.operand_fact);
-                self.method_facts.1.push((arg_name.clone(), fact));
-                named_args.push((arg_name, p, t));
-                // accept a trailing comma on the last named arg.
-                if !self.lexer.has_token(",") || self.lexer.peek_token(")") {
-                    break;
-                }
-                continue;
-            }
-            if in_named && !self.first_pass {
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "Positional argument after named argument"
-                );
-            }
-            // #432 — `list[0]` is the receiver (attribute 0), so `list.len()` is the
-            // attribute index of the explicit argument about to be parsed.  Seed a
-            // bare vector-literal argument's element width from that parameter type,
-            // matching the free-function path in `parse_call`.
-            // Same rule as the free-function path: the channel is this argument's,
-            // so a nested call does not inherit the enclosing one's expectation.
-            self.expected = Type::Unknown(0);
-            if hint_nr != u32::MAX && list.len() < self.data.attributes(hint_nr) {
-                let expected = self.callee_param_hint(hint_nr, list.len(), &types);
-                // @PLN124 — a format-string argument to a METHOD builds the
-                // parameter's type too (`db.run("… {id} …")`), which is the shape a
-                // library API actually presents.  A `fn(…)` parameter types a short
-                // lambda, as it does for the free spelling of the same call.
-                if let Some(h) = self.argument_hint(expected) {
-                    self.expected = h;
-                }
-            }
-            // @PLN165 arc E — a `#builtin` method's lowering is its special form, and so are
-            // its callback's hints: the element parameter is `const` when the receiver is a
-            // const collection (loft#1540), which no declared signature can say.  The bare
-            // spelling asks the same helper, so `v.filter(f)` and `filter(v, f)` type the
-            // lambda alike.
-            if hint_nr != u32::MAX
-                && self.data.def(hint_nr).builtin()
-                && let Some(receiver) = list.first()
-                && let Some(h) = self.special_form_callback_hint(
-                    &Self::method_spelling(self.data.def(hint_nr).name()),
-                    list.len(),
-                    &types,
-                    receiver,
-                )
-            {
-                self.expected = h;
-            }
-            let mut p = Value::Null;
-            self.state_trace("arg");
-            arg_pos.push(*self.lexer.peek_pos());
-            let before = self.method_facts.0.clone();
-            self.prepare_lambda_argument(method, list.len(), &before); // @PLN187
-            // `@FR-Disp-Hint` — as the bare spelling does (`parse_call`).
-            self.unhinted_set = match select {
-                MethodSelect::ByName { name, dispatch, .. }
-                    if !self.first_pass && hint_nr == u32::MAX =>
-                {
-                    self.unhinted_set_names(name, Some(dispatch))
-                }
-                _ => None,
-            };
-            let is_reduce_method = match select {
-                MethodSelect::ByName { name, .. } => name == "reduce",
-                MethodSelect::Fixed(d) => {
-                    *d != u32::MAX && Self::method_spelling(self.data.def(*d).name()) == "reduce"
-                }
-            };
-            let prev_fwd_init = std::mem::replace(
-                &mut self.pending_reduce_fwd_init,
-                if self.first_pass && is_reduce_method && list.len() == 2 {
-                    reduce_fwd_init.take()
-                } else {
-                    None
-                },
-            );
-            let t = self.expression(&mut p);
-            self.pending_reduce_fwd_init = prev_fwd_init;
-            if self.first_pass && is_reduce_method && list.len() == 1 && t.is_unknown() {
-                reduce_fwd_init = self.last_forward_call.take();
-            }
-            self.unhinted_set = None;
-            self.expected = Type::Unknown(0);
-            let fact = std::mem::take(&mut self.operand_fact);
-            self.method_facts.0.push(fact);
-            types.push(t);
-            list.push(p);
-            if !self.lexer.has_token(",") {
-                break;
-            }
-        }
-        self.lexer.token(")");
-        // @PLN187 — what the arguments called is not this call (a special form records none)
-        self.last_called = u32::MAX;
-        // The untyped lambda refused above is the whole answer (`@FR-Disp-Hint`).
-        if std::mem::take(&mut self.unhinted_set_refused) {
-            return Type::Never;
-        }
-        let selected = self.select_method_def(select, &types);
-        self.refuse_unpublished_method(selected, false);
-        // `Disp-Exhaustive` refused the call inside the selection (loft#1780): the refusal is
-        // the whole answer, as `Parser::call` makes it for the bare spelling.
-        if std::mem::take(&mut self.reported_dynamic_refusal) {
-            return if self.first_pass {
-                Type::Unknown(0)
-            } else {
-                Type::Never
-            };
-        }
-        if let Some(tp) =
-            self.builtin_method_call(val, selected, &list, &types, &named_args, &arg_pos)
-        {
-            return tp;
-        }
-        let md_nr = match self.generic_method_call(val, selected, &list, &types) {
-            Ok(predicted) => return predicted,
-            Err(md_nr) => md_nr,
-        };
-        if md_nr == u32::MAX {
-            // No callee to resolve names against — `call_with_named` would index a
-            // definition that is not there.  Hand it on unchanged; the missing method
-            // is what gets reported.
-            return self.call_nr(val, md_nr, &list, &types, true, &arg_pos, None);
-        }
-        self.call_with_named(val, md_nr, &list, &types, &named_args, true, &arg_pos, None)
-    }
-
     pub(crate) fn parse_parameters(&mut self) -> (Vec<Type>, Vec<Value>) {
         let mut list = vec![];
         let mut types = vec![];
@@ -19290,254 +17028,6 @@ impl Parser {
         }
         self.lexer.token(")");
         (types, list)
-    }
-
-    /// Parse `parallel { arm1; arm2; ... }`.
-    /// Each semicolon-separated expression in the block becomes one concurrent arm.
-    // @F33 — par(...) parallel for-loop
-    pub(crate) fn parse_parallel(&mut self, code: &mut Value) {
-        self.lexer.token("{");
-        // INVARIANT (load-bearing — the capture check below depends on it).
-        // Snapshot which vars are already DEFINED at the block's opening brace.
-        // The two-pass parser pre-populates the whole function's var table in
-        // pass 1, so var-nr ordering CANNOT separate an enclosing var from an
-        // arm-local one.  The signal that does is: **in this (non-first) pass,
-        // `is_defined` is set in source order**, so a var defined *before* the
-        // block reads defined here (enclosing) and one first defined *inside* an
-        // arm reads undefined (arm-local).  Params read defined (`become_argument`)
-        // ⇒ enclosing.  Two known exceptions read defined-at-entry despite being
-        // arm-local — for-loop vars (handled by the `was_loop_var` exclusion) and
-        // compiler temps (the `_`/`#` name exclusion); both live in `is_user_var`.
-        // If a future change sets `is_defined` out of this source order, the
-        // monotonicity `debug_assert!` in `note_mutation`/`note_param` and the
-        // `loft-suite/attic/scripts/171-parallel-armlocal-ok.loft` arm-local-compiles guard
-        // are the alarms.
-        let enclosing: Vec<bool> = (0..self.vars.count())
-            .map(|v| self.vars.is_defined(v))
-            .collect();
-        let mut arms = Vec::new();
-        while !self.lexer.peek_token("}") {
-            let mut arm = Value::Null;
-            self.expression(&mut arm);
-            if arm != Value::Null {
-                arms.push(arm);
-            }
-            self.lexer.has_token(";");
-        }
-        self.lexer.token("}");
-        if !self.first_pass {
-            if arms.is_empty() {
-                diagnostic!(
-                    self.lexer,
-                    Level::Warning,
-                    code = "empty-parallel-block",
-                    "Empty parallel block"
-                );
-                self.lexer.fix_last(crate::diagnostics::Fix {
-                    kind: crate::diagnostics::FixKind::Mechanical,
-                    title: "delete the empty `parallel` block".to_string(),
-                    condition: None,
-                    edit: None,
-                    concept: "par",
-                    concept_ref: "@F33",
-                });
-            }
-            self.reject_unsound_parallel_captures(&arms, &enclosing);
-        }
-        *code = Value::Parallel(arms);
-    }
-
-    /// Soundness floor for `parallel {}` (plan-57 Bug 2).  An arm runs in an
-    /// isolated worker — a read-only clone of the heap plus a private stack — so
-    /// only *reading* an enclosing local is sound (the value is copied in).
-    /// Everything else is the unbuilt/broken surface and must be a clean compile
-    /// error, not a silent no-op or a crash:
-    /// - **writing or mutating** an enclosing local — the write is dropped
-    ///   (scalar/text) or crashes on the read-only store clone (heap);
-    /// - **capturing a parameter** (read or write) — SIGSEGVs at teardown.
-    ///
-    /// Reads of enclosing locals (any position/type) stay legal — that is the
-    /// proven-sound P245 surface that test-81 guards.  Passing a captured heap value to a
-    /// function that writes through that parameter is a write too, and is refused alike
-    /// (`parser::callee_writes_param`).
-    fn reject_unsound_parallel_captures(&mut self, arms: &[Value], enclosing: &[bool]) {
-        let mut viol: Vec<(u16, ParViolation)> = Vec::new();
-        for arm in arms {
-            self.collect_parallel_violations(arm, enclosing, &mut viol);
-        }
-        let mut reported: Vec<u16> = Vec::new();
-        for (v, _) in &viol {
-            if reported.contains(v) {
-                continue;
-            }
-            reported.push(*v);
-            // A var flagged as both Param and Mutation reads clearest as Param.
-            let is_param = viol
-                .iter()
-                .any(|(v2, k)| v2 == v && *k == ParViolation::Param);
-            let name = self.vars.name(*v).to_string();
-            if is_param {
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "cannot capture function parameter '{name}' inside a parallel arm — \
-                     a parallel arm runs in an isolated worker with no safe access to the \
-                     parent frame; copy '{name}' into a local before the block, or pass it \
-                     to a function-call arm"
-                );
-            } else {
-                diagnostic!(
-                    self.lexer,
-                    Level::Error,
-                    "cannot write or mutate enclosing-scope variable '{name}' inside a \
-                     parallel arm — an arm runs in an isolated worker, so the write does not \
-                     propagate (and heap mutation crashes); a parallel arm may only READ \
-                     enclosing state, not write it"
-                );
-            }
-        }
-    }
-
-    /// Recursive walk collecting capture violations in one arm (see
-    /// `reject_unsound_parallel_captures`).  Reads of enclosing non-parameter
-    /// locals are sound and are never flagged.
-    fn collect_parallel_violations(
-        &self,
-        node: &Value,
-        encl: &[bool],
-        out: &mut Vec<(u16, ParViolation)>,
-    ) {
-        match node.unspan() {
-            // Direct assignment target (scalar `=`/`+=`, vector concat-reassign).
-            Value::Set(v, rhs) => {
-                self.note_mutation(*v, encl, out);
-                self.collect_parallel_violations(rhs, encl, out);
-            }
-            Value::TuplePut(v, _, rhs) => {
-                self.note_mutation(*v, encl, out);
-                self.collect_parallel_violations(rhs, encl, out);
-            }
-            // In-place / element / field mutation hides the host in args[0].
-            Value::Call(d, args) => {
-                if is_mutating_op(self.data.def(*d).name())
-                    && let Some(host) = args.first().and_then(Value::base_var)
-                {
-                    self.note_mutation(host, encl, out);
-                }
-                // `@FR-C-Arms` — the same write made by a CALLEE: an enclosing heap local handed
-                // to a parameter the function writes through (`at(c, 1)` bumping `c.calls`).
-                // The worker's store is read-only, so the interpreter panicked and C let the
-                // write land, where the direct `c.calls += 1` is refused.
-                if self.data.def(*d).is_loft_defined() {
-                    for (k, a) in args.iter().enumerate() {
-                        if let Some(host) = Value::base_var(a)
-                            && (self.vars.tp(host).heap_def_nr().is_some()
-                                || matches!(self.vars.tp(host).base(), Type::Vector(..))
-                                || crate::data::is_keyed(self.vars.tp(host)))
-                            && crate::parser::callee_writes_param(*d, &self.data, k)
-                        {
-                            self.note_mutation(host, encl, out);
-                        }
-                    }
-                }
-                for a in args {
-                    self.collect_parallel_violations(a, encl, out);
-                }
-            }
-            // CallRef's first field is the var holding the fn-ref — a capture if
-            // it is an enclosing parameter.
-            Value::CallRef(v, args) => {
-                self.note_param(*v, encl, out);
-                for a in args {
-                    self.collect_parallel_violations(a, encl, out);
-                }
-            }
-            // Any reference to a var: flagged only if it is a captured parameter.
-            Value::Var(v) | Value::TupleGet(v, _) | Value::FnRefDnr(v) => {
-                self.note_param(*v, encl, out);
-            }
-            Value::FnRef(_, v, _) => self.note_param(*v, encl, out),
-            // Container recursion.
-            Value::Insert(ls) | Value::Tuple(ls) | Value::Parallel(ls) => {
-                for x in ls {
-                    self.collect_parallel_violations(x, encl, out);
-                }
-            }
-            Value::Block(b) | Value::Loop(b) => {
-                for x in &b.operators {
-                    self.collect_parallel_violations(x, encl, out);
-                }
-            }
-            Value::Return(b) | Value::Drop(b) | Value::Yield(b) => {
-                self.collect_parallel_violations(b, encl, out);
-            }
-            Value::If(c, t, e) => {
-                self.collect_parallel_violations(c, encl, out);
-                self.collect_parallel_violations(t, encl, out);
-                self.collect_parallel_violations(e, encl, out);
-            }
-            Value::Iter(_, a, b, c) => {
-                self.collect_parallel_violations(a, encl, out);
-                self.collect_parallel_violations(b, encl, out);
-                self.collect_parallel_violations(c, encl, out);
-            }
-            _ => {}
-        }
-    }
-
-    /// True if `v` was already defined when the parallel block opened — i.e. it
-    /// is an enclosing-scope variable, not one declared inside an arm.
-    fn is_enclosing(v: u16, encl: &[bool]) -> bool {
-        (v as usize) < encl.len() && encl[v as usize]
-    }
-
-    /// Flag a write/mutation of an enclosing **user** local.  Compiler temps
-    /// (`__work`/`__vdb`) carry the codegen for reads/format-strings and are not
-    /// user captures.
-    fn note_mutation(&self, v: u16, encl: &[bool], out: &mut Vec<(u16, ParViolation)>) {
-        if Self::is_enclosing(v, encl) && self.is_user_var(v) {
-            self.assert_enclosing_invariant(v);
-            out.push((v, ParViolation::Mutation));
-        }
-    }
-
-    /// Flag a capture of an enclosing **parameter** (read or write both fault).
-    fn note_param(&self, v: u16, encl: &[bool], out: &mut Vec<(u16, ParViolation)>) {
-        if Self::is_enclosing(v, encl) && self.is_user_var(v) && self.vars.is_argument(v) {
-            self.assert_enclosing_invariant(v);
-            out.push((v, ParViolation::Param));
-        }
-    }
-
-    /// Guard the `parse_parallel` enclosing-snapshot invariant.  A var the
-    /// block-entry snapshot marked enclosing (`is_defined` was true at entry) must
-    /// still read defined now — `is_defined` is monotonic across the block parse.
-    /// If it does not, the snapshot has desynced from the var table and the
-    /// enclosing/arm-local split is unsound.  (This catches `is_defined` being
-    /// *cleared* mid-parse; it cannot catch it being *set* out of source order —
-    /// that failure is undetectable from `is_defined` alone, which is what the
-    /// `171-parallel-armlocal-ok.loft` compile guard exists for.)
-    fn assert_enclosing_invariant(&self, v: u16) {
-        debug_assert!(
-            self.vars.is_defined(v),
-            "parallel-capture invariant broken: enclosing var '{}' lost is_defined \
-             mid-parse — the block-entry snapshot no longer matches the var table \
-             (see parse_parallel)",
-            self.vars.name(v)
-        );
-    }
-
-    /// Whether `v` is a user variable that an arm could genuinely capture —
-    /// excludes the codegen artefacts that `is_defined` would otherwise misread
-    /// as enclosing:
-    ///   * compiler temps, named with a leading `_` (`__work`, `__vdb`,
-    ///     `_match_subj`, `_elm`, `_vector`) or a `#` (`i#index`, `i#next`);
-    ///   * for-loop iteration variables (`was_loop_var`) — the loop desugar
-    ///     marks them defined in pass 1, but the loop's own advance of its var
-    ///     must not read as an enclosing write.
-    fn is_user_var(&self, v: u16) -> bool {
-        let n = self.vars.name(v);
-        !n.starts_with('_') && !n.contains('#') && !self.vars.was_loop_var(v)
     }
 }
 

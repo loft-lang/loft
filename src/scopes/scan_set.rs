@@ -738,7 +738,7 @@ impl Scopes<'_> {
         // its flag says it owns.
         if transition_free.is_none()
             && was_in_scope
-            && matches!(function.tp(v).base(), Type::Iterator(_, _))
+            && matches!(function.tp(v).base(), Type::Iterator(..))
             && !function.is_skip_free(v)
             && !handle_moved
             && !value.reads_var(v)
@@ -905,19 +905,22 @@ impl Scopes<'_> {
             // vetoed (`drop_handoff_node`), so the work-ref still owns the drop, and without
             // the sentinel its scope-end cascade would run on the store freed here.  The
             // sentinel also makes a loop's next `OpDatabase` mint fresh instead of reusing
-            // the freed slot.  A backing this scan could not track (a join dropped it) keeps
-            // the bare free — losing the hook, never doubling it.
+            // the freed slot.  A value join names one work-ref per arm, and each is disarmed
+            // (loft#2726).  A backing this scan could not track — a STATEMENT join that
+            // dropped it — keeps the bare free, and with it the work-ref's second release.
             transition_free = Some(match self.construction_backing.get(&v) {
-                Some(&w) => {
-                    let mut ops = Vec::with_capacity(3);
+                Some(ws) => {
+                    let mut ops = Vec::with_capacity(2 + ws.len());
                     if let Some(hook) = drop_hook(function, v, data) {
                         ops.push(hook);
                     }
                     ops.push(call("OpFreeRef", v, data));
-                    ops.push(v_set(
-                        w,
-                        Value::Call(data.def_nr("OpNullRefSentinel"), vec![]),
-                    ));
+                    for &w in ws {
+                        ops.push(v_set(
+                            w,
+                            Value::Call(data.def_nr("OpNullRefSentinel"), vec![]),
+                        ));
+                    }
                     Value::Insert(ops)
                 }
                 None => call("OpFreeRef", v, data),
@@ -991,7 +994,7 @@ impl Scopes<'_> {
         }
         match delivered_work_ref(value, function, data) {
             Some(w) if w != v && !function.proxy_says_owned(v) => {
-                self.construction_backing.insert(v, w);
+                self.construction_backing.insert(v, vec![w]);
             }
             Some(w) if w != v => {
                 // …and where the construction READS the binding: the reuse rebuilds the
@@ -1010,6 +1013,24 @@ impl Scopes<'_> {
                     ));
                 }
                 self.construction_backing.remove(&v);
+            }
+            // loft#2726, `@FR-H-FreeTwice` — a value JOIN whose arms are constructions
+            // (`coll: Node = if c { NdNull } else { NdVar { … } }`) delivers the one arm's
+            // record that ran, and each arm's work-ref still names its own: every one is
+            // disarmed at the transition free, as for a single construction.  Left unknown,
+            // the bare free released the store and the arm's work-ref released it again at
+            // the scope end, which freed the next store minted under that number.
+            // `LOFT_NO_JOIN_BACKING_DISARM=1` records none.
+            None if crate::keys::join_backing_disarm() && !function.proxy_says_owned(v) => {
+                let ws: Vec<u16> = construction_work_refs(value, function, data)
+                    .into_iter()
+                    .filter(|&w| w != v)
+                    .collect();
+                if ws.is_empty() {
+                    self.construction_backing.remove(&v);
+                } else {
+                    self.construction_backing.insert(v, ws);
+                }
             }
             _ => {
                 self.construction_backing.remove(&v);
@@ -1627,12 +1648,18 @@ impl Scopes<'_> {
         // Asked once, here: the arm below clears the never-free mark this reads, because a
         // materialised binding is no longer a view.
         let keyed_view = keyed_payload_view(function, v);
+        let is_loop_view =
+            matches!(unspanned_value, Value::Var(src) if function.is_loop_step_view(*src));
         if (matches!(
             function.tp(v).base(),
             Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Vector(_, _)
         ) || keyed_view)
             && let Some(cause) = self.views_to_materialise.get(&v).copied()
-            && let Some(container) = base_container_var(unspanned_value, data)
+            && let Some(container) = if is_loop_view {
+                Some(cause.container)
+            } else {
+                base_container_var(unspanned_value, data)
+            }
             // Every dep this binding carries names the container being disturbed — a VIEW
             // test, not an ownership one, and deliberately not the empty-deps proxy: what
             // makes the binding a view here is the walk's answer plus `base_container_var`,
@@ -1644,9 +1671,12 @@ impl Scopes<'_> {
             // A dep may also name what the container itself VIEWS: a capture read out of a
             // `match` subject's temp (`_match_subj_N = o.items`) borrows `o`, the subject's
             // source, which is the container one view out (`@FR-P-Cap-View`).
-            && function.tp(v).depend().iter().all(|d| {
-                *d == container || function.tp(container).depend().contains(d)
-            })
+            // `@FR-I-Item`: a loop variable bound from `{id}#cur` may hold a parser dep on the
+            // loop's temp (`_vector_N` or `_hash_scratch_N`) rather than on `cause.container`.
+            && (is_loop_view
+                || function.tp(v).depend().iter().all(|d| {
+                    *d == container || function.tp(container).depend().contains(d)
+                }))
         {
             let vname = function.name(v).to_string();
             let deps: Vec<u16> = function.tp(v).depend().clone();
@@ -2452,37 +2482,8 @@ impl Scopes<'_> {
                 // with it, and this build hands it to the new record again.  Released with the
                 // record, the next pass read a freed store wherever the local was not
                 // reassigned between the builds.
-                if let Some((own, holders)) = self.owner_slot_handoff(function, data, *rec, *c) {
-                    let back = holders.back();
-                    let c_v = *self.var_mapping.get(c).unwrap_or(c);
-                    let held = Value::Call(
-                        data.def_nr("OpGetDbRef"),
-                        vec![Value::Var(*rec), Value::Int(i32::from(own))],
-                    );
-                    let live = v_if(
-                        Value::Call(data.def_nr("OpRefIsNull"), vec![Value::Var(*rec)]),
-                        Value::Boolean(false),
-                        Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(*rec)]),
-                    );
-                    let give_back = v_if(
-                        Value::Call(
-                            data.def_nr("OpDistinctStore"),
-                            vec![held.clone(), Value::Var(c_v)],
-                        ),
-                        Value::Null,
-                        Value::Insert(vec![
-                            v_set(back, held),
-                            Value::Call(
-                                data.def_nr("OpSetDbRef"),
-                                vec![
-                                    Value::Var(*rec),
-                                    Value::Int(i32::from(own)),
-                                    Value::Call(data.def_nr("OpNullRefSentinel"), vec![]),
-                                ],
-                            ),
-                        ]),
-                    );
-                    prefix.push(v_if(live, give_back, Value::Null));
+                if let Some(give_back) = self.owner_slot_give_back(function, data, *rec, *c) {
+                    prefix.push(give_back);
                 }
                 // `@FR-L-CapOwn` — the record gives up what it adopted through its own
                 // cascade, emitted here; the store free releases only the record.

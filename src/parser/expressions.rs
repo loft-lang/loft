@@ -1540,12 +1540,32 @@ impl Parser {
             // `yield` at any depth: the realised surface for a deeper yield is `yield from`
             // (`@FR-G-Delegate`), where the deeper frame is a generator of its own.
             let r_type = self.data.def(self.context).returned().clone();
-            if !matches!(r_type, Type::Iterator(_, _)) && !self.first_pass {
+            if !matches!(r_type, Type::Iterator(..)) && !self.first_pass {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
                     "yield is only allowed inside generator functions (return type must be iterator<T>)"
                 );
+            } else if let Type::Iterator(_, _, keeps) = &r_type
+                && !self.first_pass
+                && self.data.def(self.context).source != crate::data::STD_SOURCE
+            {
+                if keeps.has(crate::data::CursorKeeps::INDEX) {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a user generator has no underlying positioned source for `#index` — \
+                         only a cursor made by `as` over a vector, slice, or text keeps `#index`"
+                    );
+                }
+                if keeps.has(crate::data::CursorKeeps::REMOVE) {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a user generator has no underlying mutable collection for `#remove` — \
+                         only a cursor made by `as` over a mutable collection keeps `#remove`"
+                    );
+                }
             }
             if self.lexer.has_keyword("from") {
                 // CO1.4: yield from sub_gen — desugar to:
@@ -1569,7 +1589,7 @@ impl Parser {
                 // consumers of a generator cannot disagree about when one has ended.
                 let mut sub = Value::Null;
                 let sub_type = self.expression(&mut sub);
-                if let Type::Iterator(inner, _) = &sub_type {
+                if let Type::Iterator(inner, ..) = &sub_type {
                     let elem_tp = (**inner).clone();
                     let sub_var = self.create_unique("__yf_sub", &sub_type);
                     self.vars.defined(sub_var);
@@ -1626,7 +1646,7 @@ impl Parser {
                 // first was correct — that position reads its destination from `var_tp` and
                 // never needed the channel.
                 let saved_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
-                if let Type::Iterator(elem_tp, _) = &r_type {
+                if let Type::Iterator(elem_tp, ..) = &r_type {
                     let elem = (**elem_tp).clone();
                     self.seed_leaving_value_hint(&elem);
                 }
@@ -1654,7 +1674,7 @@ impl Parser {
                 if matches!(v_tp.base(), Type::RefVar(_)) {
                     self.un_ref(&mut v_tp, &mut v);
                 }
-                if let Type::Iterator(elem_tp, _) = r_type.base() {
+                if let Type::Iterator(elem_tp, ..) = r_type.base() {
                     let elem = (**elem_tp).clone();
                     let value_at = Some(&expr_start.position);
                     if v_tp == Type::Null {
@@ -1686,7 +1706,7 @@ impl Parser {
                 // yielded value is a full 20-byte fn-ref.  Capturing
                 // closures already arrive as a Block ending in
                 // `FnRef(d_nr, closure_var, _)`, so no rewrite needed.
-                if let Type::Iterator(elem_tp, _) = &r_type
+                if let Type::Iterator(elem_tp, ..) = &r_type
                     && matches!(**elem_tp, Type::Function(..))
                 {
                     let unspanned = v.unspan().clone();
@@ -1824,17 +1844,28 @@ impl Parser {
         // A reassignment inside the body drops the proof at the write (`narrowed_non_null` is
         // retained-against on assignment), which is what keeps the `cur = cur.next` step
         // honest: the proof covers the reads BEFORE the advance, and nothing after it.
-        let narrow_base = self.narrowed_non_null.len();
-        for (v, p) in self.narrowings_from_condition(&cond) {
-            if p {
-                self.narrowed_non_null.push(v);
+        if !self.is_neg_captures.is_empty() {
+            let names: Vec<String> = self.is_neg_captures.drain(..).map(|(n, _)| n).collect();
+            self.is_neg_capture_bindings.clear();
+            let pos = self.is_neg_capture_pos.take();
+            if !self.first_pass {
+                let msg = diagnostic_format(
+                    Level::Error,
+                    format_args!(
+                        "`is not … {{ {} }}` field capture is only supported in an `if` statement",
+                        names.join(", ")
+                    ),
+                );
+                if let Some(p) = pos {
+                    self.lexer.pos_diagnostic(Level::Error, &p, &msg);
+                } else {
+                    diagnostic!(self.lexer, Level::Error, "{msg}");
+                }
             }
         }
-        let proj_narrow = self.projection_narrowing_from_condition(&cond);
-        let proj_base = self.narrowed_non_null_exprs.len();
-        if let Some((ref e, true)) = proj_narrow {
-            self.narrowed_non_null_exprs.push(e.clone());
-        }
+        let while_facts = self.assume_condition(&cond, true);
+        let while_is_aliases = std::mem::take(&mut self.is_capture_aliases);
+        let mut while_is_bindings = std::mem::take(&mut self.is_capture_bindings);
         let not_cond = self.cl("OpNot", &[cond]);
         let break_if = v_if(
             not_cond,
@@ -1847,8 +1878,20 @@ impl Parser {
         let mut body = Value::Null;
         let loop_write_state = self.vars.save_and_clear_write_state();
         self.parse_block("while", &mut body, &Type::Void);
-        self.narrowed_non_null.truncate(narrow_base);
-        self.narrowed_non_null_exprs.truncate(proj_base);
+        if !while_is_bindings.is_empty()
+            && let Value::Block(bl) = &mut body
+        {
+            while_is_bindings.append(&mut bl.operators);
+            bl.operators = while_is_bindings;
+        }
+        for (name, old) in &while_is_aliases {
+            if let Some(old_nr) = old {
+                self.vars.set_name(name, *old_nr);
+            } else {
+                self.vars.remove_name(name);
+            }
+        }
+        self.forget_facts(while_facts);
         self.vars.restore_write_state(&loop_write_state);
         self.in_loop = in_loop;
         self.vars.finish_loop(loop_nr);
@@ -1964,6 +2007,10 @@ impl Parser {
     }
 
     /// Check for iteration-safety violation on `+=` to collections; emit diagnostics.
+    /// A `sorted` or an `index` is not refused: its walk resumes by key (`@FR-I-Resume`), so
+    /// a key appended past the walk's place is visited and one before it is not, and nothing
+    /// is visited twice.  A vector walks by position and the snapshot kinds (`hash`,
+    /// `spatial`, `trie`) would not see the append (`@FR-I-For`), so those keep the refusal.
     pub(crate) fn check_iter_safety(&mut self, to: &Value, f_type: &Type, op: &str) {
         // `@FR-B-Ref-Uniform`: a `&` collection parameter is the collection it links — the
         // shape is asked of the peeled type, or an append to a walked `&vector` went unrefused.
@@ -1973,8 +2020,6 @@ impl Parser {
                 f_type.peel_link(),
                 Type::Vector(_, _)
                     | Type::Hash(_, _, _)
-                    | Type::Sorted(_, _, _)
-                    | Type::Index(_, _, _)
                     | Type::Radix(_, _, _)
                     | Type::Trie(_, _, _)
             )
@@ -2009,28 +2054,20 @@ use a separate collection or add after the loop"
     /// guard, so every route that lowers a write is covered.  A write through a callee is not
     /// seen: the loop's answer is still the rule's, only the notice is missing.
     fn check_loop_source_write(&mut self, to: &Value, op: &str, f_type: &Type) {
-        // An append to a collection a loop walks is refused outright (`check_iter_safety`);
-        // only a REPLACING write is this notice's.
-        if op != "=" && matches!(f_type.peel_link(), Type::Vector(..)) {
+        // An append to a vector a loop walks is refused outright (`check_iter_safety`), and
+        // one to a `sorted` or an `index` is seen by the walk (`@FR-I-Resume`); only a
+        // REPLACING write is this notice's.
+        if op != "="
+            && (matches!(f_type.peel_link().base(), Type::Vector(..))
+                || crate::data::is_keyed(f_type.peel_link().base()))
+        {
             return;
         }
         let Some((place, innermost)) = self.vars.loop_source_written(to) else {
             return;
         };
         let root = lhs_base_var(&place, &self.data);
-        if root == u16::MAX {
-            return;
-        }
-        // loft#1695 — pass 1 notes that the loop's source place is REPLACED (`=`) in its
-        // body, so pass 2 binds a COLLECTION source as a copy (`Parser::parse_for`); an
-        // append (`v += …`) replaces nothing and keeps its own refusal (`check_iter_safety`).
-        // The notice is pass 2's alone.
-        if self.first_pass {
-            if op != "=" {
-                return;
-            }
-            self.loop_sources_replaced
-                .insert((self.context, self.vars.name(root).to_string()));
+        if root == u16::MAX || self.first_pass {
             return;
         }
         let name = self.vars.written_name(root).to_string();
@@ -5474,8 +5511,28 @@ use a separate collection or add after the loop"
             *code = Value::Null;
             return Type::Void;
         }
+        // A target of type `null` is no place: the literal `null`, or a type name read as a
+        // value (`Row = …`).  Saying so here keeps the generic refusals below from naming a
+        // "field of type null" the program does not have.
+        if matches!(f_type.base(), Type::Null) {
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "the left side of `{op}` is not a place: it is a value of type null, so \
+                     nothing can be stored into it — assign to a variable or a field"
+                );
+            }
+            if self.preset_rhs.take().is_none() {
+                let mut dropped = Value::Null;
+                let _ = self.parse_operators(f_type, &mut dropped, &mut parent_tp, 0);
+            }
+            *code = Value::Null;
+            return Type::Void;
+        }
         self.check_iter_safety(to, f_type, op);
         self.check_loop_source_write(to, op, f_type);
+        self.record_replace_write(to, op);
         // `@FR-H-RefHome`, `@FR-H-Removed` — a local vector a stored reference names into is
         // emptied IN PLACE when reassigned, as a field's `v = …` is: its records are removed,
         // so the reference reads null, where a fresh store would free them under it.
@@ -5924,10 +5981,14 @@ use a separate collection or add after the loop"
             *code = Value::Null;
         }
         // An ended LOOP variable views an element of the collection it walked, so building
-        // into it would write that element: it starts from nothing too.
-        let build_into = if ended_bind == Some(var_nr)
-            && (crate::data::is_scalar(self.vars.tp(var_nr).base())
-                || self.vars.was_loop_var(var_nr))
+        // into it would write that element: it starts from nothing too.  So does an
+        // `iterator<T>` (or `&iterator<T>`) target: a `[…]` or `S { … }` at the head of its
+        // RHS is an operand of `as iterator<…>` or a method call, never built into the cursor.
+        let cursor_target = matches!(place_tp.base(), Type::Iterator(..));
+        let build_into = if cursor_target
+            || (ended_bind == Some(var_nr)
+                && (crate::data::is_scalar(self.vars.tp(var_nr).base())
+                    || self.vars.was_loop_var(var_nr)))
         {
             if matches!(code.unspan(), Value::Var(v) if *v == var_nr) {
                 *code = Value::Null;
@@ -7044,7 +7105,7 @@ use a separate collection or add after the loop"
         if op == "="
             && !matches!(code, Value::Iter(..))
             && Self::slice_shaped(code)
-            && let Type::Iterator(elm, _) = s_type.base().clone()
+            && let Type::Iterator(elm, ..) = s_type.base().clone()
         {
             let want = Type::Vector(elm, Deps::none());
             let is_tp = s_type.clone();
@@ -7065,7 +7126,7 @@ use a separate collection or add after the loop"
         let materialisable_iter_shape = matches!(code,
             Value::Iter(_, _, n, _) if matches!(n.as_ref(), Value::Block(_)));
         // Recover the element type from either s_type or the iter's annotation.
-        let iter_elm_tp: Option<Type> = if let Type::Iterator(elm, _) = &s_type {
+        let iter_elm_tp: Option<Type> = if let Type::Iterator(elm, ..) = &s_type {
             Some((**elm).clone())
         } else if let Type::Vector(elm, _) = &s_type {
             // s_type was silently converted; pull element type from there.
@@ -7120,7 +7181,11 @@ use a separate collection or add after the loop"
                 *code = Value::Insert(vec![*init, keep]);
                 return Type::Void;
             }
-            let iter_tp = Type::Iterator(Box::new(elm_tp.clone()), Box::new(Type::Null));
+            let iter_tp = Type::Iterator(
+                Box::new(elm_tp.clone()),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            );
             let vec_tp = Type::Vector(Box::new(elm_tp.clone()), Deps::none());
             let tmp = self.create_unique("__p390_tmp", &vec_tp);
             self.vars.defined(tmp);
@@ -7157,7 +7222,11 @@ use a separate collection or add after the loop"
             && matches!(op, "=" | "+=")
         {
             // Rebuild a real Iterator type so materialize_iterator's destructure works.
-            let iter_tp = Type::Iterator(Box::new(elm_tp), Box::new(Type::Null));
+            let iter_tp = Type::Iterator(
+                Box::new(elm_tp),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            );
             self.materialize_iterator(code, &iter_tp, to, &lhs_parent_tp, var_nr, op);
             return Type::Void;
         }
@@ -7298,7 +7367,11 @@ use a separate collection or add after the loop"
             && !self.first_pass
             && self.is_field(to)
         {
-            let iter_tp = Type::Iterator(Box::new(elm_tp.clone()), Box::new(Type::Null));
+            let iter_tp = Type::Iterator(
+                Box::new(elm_tp.clone()),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            );
             let vec_tp = Type::Vector(Box::new(elm_tp.clone()), Deps::none());
             let tmp = self.create_unique("__p287_tmp", &vec_tp);
             self.vars.defined(tmp);
@@ -7873,6 +7946,11 @@ use a separate collection or add after the loop"
         // so gating the conversion on `!first_pass` left it permanently unreachable for
         // exactly the programs it exists to accept.  Pass-1 IR is rebuilt from source in
         // pass 2, so the coercions emitted here are discarded rather than duplicated.
+        // `@FR-I-Keep` — a cursor bound to a declared type that keeps more: made here when it
+        // is a fresh generator, refused otherwise (`convert_cursor_keeps`).
+        if op == "=" {
+            self.convert_cursor_keeps(code, &s_type, f_type);
+        }
         let s_type = if op == "="
             && matches!(f_type, Type::Tuple(_))
             && matches!(s_type, Type::Tuple(_))
@@ -8209,24 +8287,19 @@ use a separate collection or add after the loop"
                 }
             }
         }
-        // @FR-O-Latest, loft#1466 — a CALL RESULT's borrow list is the CALLEE's answer, and on
-        // pass 1 the callee has not been read yet.  What pass 1 publishes for it is a guess
-        // about the shape the body will take; where the body MATERIALISES its answer
-        // (`return_projects_into_local` picking `MaterializeView`, which a nullable element
-        // binding needs because the tagged-slot read is not emittable on pass 1) the guess is a
-        // borrow of a parameter where the truth is a store of the callee's own.  `is_equal`
-        // collapses deps, so `change_var_type`'s equality early-return keeps the guess: the
-        // caller's local reads `-> S?["q"]`, `owns_freeable_store` sees a non-empty list, no
-        // free is emitted, and the record the callee minted is orphaned once per call.
+        // @FR-O-Latest, `(O-Witness)` — on pass 2 a binding's borrow list is rebuilt from its
+        // first assignment from a CALL: what the pass's earlier assignments to it contributed is
+        // cleared there.  A dep list is one per binding, flow-insensitively, so without the
+        // clear a local that viewed a store before it took a call's result (`x: H = s.h ?? b;
+        // x.id = 7; x = mk(9)`) still read as that view at the rebind, and the store it
+        // displaced was dropped one rebind late (loft-suite `H-Move/1628`, both backends).
+        // First, and not last: replacing at every assignment drops what the binding's other
+        // assignments contributed — that form freed the caller's vector under a sibling
+        // `t = head_dense(qd)` (loft#1466's dense control, `USE AFTER FREE`).
         //
-        // Pass 2 re-derives every assignment, so its union is the whole answer and pass 1's is
-        // redundant — the binding's list is therefore CLEARED at its first pass-2 assignment
-        // and rebuilt from there.  First, and not last: a dep list is flow-INsensitive, one
-        // list per binding for every assignment to it, so replacing at the LAST assignment
-        // drops what the binding's other assignments contributed.  Measured rather than
-        // reasoned — the replace-at-every-assignment form freed the caller's vector out from
-        // under a sibling `t = head_dense(qd)` in the same function, and this file's own dense
-        // control read `USE AFTER FREE store #13 type=main_vector<S66>`.
+        // loft#1466 wrote it to drop the guess pass 1 published for a callee it had not read;
+        // pass 2 now starts every list empty (`@FR-O-Borrow-Final`), so no pass-1 entry is left
+        // for it to drop, and that cell passes without it.
         //
         // A CALL, and only a call, opens it: that is the producer whose deps are not the
         // caller's to know, the same bound loft#957 drew for the same reason.  Every other
@@ -12251,6 +12324,8 @@ use a separate collection or add after the loop"
                     self.narrowed_non_null.retain(|&x| x != var_nr);
                     self.divisor_nonzero.retain(|&x| x != var_nr);
                     self.math_sign_proven.retain(|(slot, _)| *slot != var_nr);
+                    self.variant_proven
+                        .retain(|(subj, _)| !ir_mentions_var(subj, var_nr));
                 }
                 if var_nr != u16::MAX && matches!(self.vars.tp(var_nr).base(), Type::Function(..)) {
                     let lambda = self.last_closure_lambda;
@@ -14827,7 +14902,7 @@ use a separate collection or add after the loop"
         var_nr: u16,
         op: &str,
     ) {
-        let Type::Iterator(elm_tp, _) = s_type.clone() else {
+        let Type::Iterator(elm_tp, ..) = s_type.clone() else {
             unreachable!()
         };
         let elm_tp = *elm_tp;

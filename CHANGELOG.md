@@ -53,12 +53,30 @@ session: `const game = new Game(); game.start(files); game.resume_frame()` in pl
 one page no longer share a session.  A page of your own that imports the old names needs these
 lines changed; the gallery and the documentation pages are.
 
+**A struct-enum variant prints its name wherever it is held.**  `c = NdInt { n: 7 }; "{c}"`
+printed `{n:7}`, while the same value in a `Node` local, field or parameter printed
+`NdInt {n:7}`.  It now prints `NdInt {n:7}` everywhere, so adding a type annotation or passing
+the value to a function no longer changes its text.  Output that relied on the bare `{n:7}` for a
+variant-typed value changes; `:j` is as it was.
+
+**An enum's own `operator to_text` is used.**  It was ignored without a word, and `"{c}"` printed
+the built-in text.  Now a plain enum or a struct-enum with its own `operator to_text` prints
+through it, as a struct's does: in a hole, by `as text`, as a field or element, with its spec.
+`:j` still writes the built-in form.
+
 **A format hole with a spec checks its name like any other hole.**  `"{qx:.6}"` is read exactly as
 `"{qx}"` is: a name nobody declared is reported as unknown, and a name bound inside a block that
 has ended is reported as out of scope.  Before, the `:` of the spec let such a hole slip past both
 checks.  If a program now reports "`qx` was bound inside a block that has ended", bind the name
 before the block (`qx = 0.0;` ahead of the `if`) or give the block a value
 (`qx = if … { … } else { … }`).
+
+**Walking a text slice gives byte offsets in the text, not in the slice.**  In `for c in t[a..b]`,
+`c#index` and `c#next` now report where `c` sits in `t` — just as `x#index` in `for x in v[a..b]`
+reports where `x` sits in `v` — so `t[c#index..c#next]` is always `"{c}"` and `t[c#index..]` is the
+rest of `t` from `c` onward.  Code that added the slice start back by hand (`t[a + c#index..]`) can
+now write `t[c#index..]` directly; code that wanted the 0-based character pass count uses
+`c#count`.
 
 **A text of one NUL character is a text, not `null`.**  Absence used to be spelled as the text
 `"\0"`, so a lone NUL — from input, `text_from_bytes([0])`, a slice of a longer text — read as
@@ -68,7 +86,25 @@ wrote `"\0"` to mean `null` writes `null`.  Stores saved by an earlier release k
 loading one reads them as before.  A store this release saves is refused by an earlier one, which
 cannot read its texts.
 
+**An empty `{ }` body on a value-returning function warns.**  `fn stub() -> integer { }` still
+returns the result type's default value (`0`, `""`, `false`) so quick prototypes run, and now emits
+`warning[empty-body-return]` so an unfinished stub is never silent.  Write the default return
+explicitly (`{ 0 }`, `{ "" }`) when that return is intended; empty `void` functions and bodyless
+interface method signatures do not warn.
+
 ### New
+
+**An enum variant you declare is no longer replaced by a library's type of the same name.**  A
+program with its own variant `Run { speed: 9 }` failed with "Unknown field Run.speed" when a library
+directory (`LOFT_LIB` or `--lib`) held a package with a `pub struct Run`: the package was loaded
+for the name although the program had declared it.  Now only a name the program does not declare
+can load a package.
+
+**A whole struct-enum value can be copied in one expression.**  `saved = Ty { ..st.expect }`
+copies whichever variant `st.expect` holds, as `Lib { ..st.lib }` copies a struct.  Take the copy
+before a call that may change the field, and putting it back afterwards restores the old value.
+`saved = st.expect` alone keeps following the field, and the `view-written-back` warning now
+suggests this copy instead of a helper function.
 
 **A function can return a place with `-> &T`.**  Write `fn first(s: State) -> &Enemy { s.enemies[0] }`
 when a helper or method should hand back an element or field inside one of its parameters rather
@@ -178,13 +214,133 @@ replaces it everywhere, including when another default method on the interface c
 `self.summary()`.  Mutually recursive defaults with none of the cycle's methods implemented are
 reported at compile time.
 
+**`x as text` is `"{x}"`.**  Any value turns into its text with `as text` — a number, an enum,
+a record, a vector, a nullable (`null` when absent), a value inside a generic bounded by
+`Printable` — exactly as the format hole writes it, a type's own `operator to_text` included.
+`t = n as text` and `t = "{n}"` are the same program.
+
+**An operator is reached through its form; `a <=> b` compares.**  An `operator` definition is
+no longer also a method: `a.plus(b)`, `plus(a, b)` and `x.to_text()` are refused, saying what to
+write (`a + b`, `x as text`), and the name is free again — a type may have `operator plus` and
+its own `fn plus`, and a program may define a free `plus`.  `a <=> b` gives the `Ordering` of
+two values (`(a.x <=> b.x).then(a.y <=> b.y)`) where `a.compare(b)` did.  ⚠ A program that
+called an operator by name stops compiling; the message names the form to write.  `next` keeps
+its call: `next(c)` / `c.next()` steps a cursor.
+
+**A cursor is a place.**  `for x in c` steps `c` itself — a function handed `c` inside the loop
+takes from the same stream, and after the loop `c` is where the loop left it.  ⚠ A loop over a
+cursor VARIABLE used to walk a copy; walk one explicitly with `d = c; for x in d`.  `next(c)`
+works on a type with `operator next` and on a generator, `g.next()` too.  An enum walks its
+variants: `for c in Color`, and a range of them, `for c in Green..`.  An `operator next` answering a non-null `boolean` is
+refused: it has no null to end a `for` with, and a cursor that advances is a plain `fn next`.
+
+**`c#break` ends the loop that walks the cursor `c`** — from inside that loop, or from any
+function handed `c`: the function returns at once and the caller's loop ends right after the
+call.  A handler that reads ahead can now stop the walk (`--` ends option parsing).
+
+**A cursor's type says what it keeps: `iterator<T[#count, #index, #last, #break, #remove]>`.**
+`g#count` counts the items anyone took from `g` since it was made to keep the count.  `#index`
+keeps the position of the item last taken on a cursor made with `as` from a vector, slice, `rev`
+or text (`it#index`, `x#index` in `for x in it`, and `it#next` / `c#next` on a text cursor so
+`t[start..it#next]` slices a `peek`-ended run cleanly).  `#remove` removes the item last taken
+immediately at `it#remove` (or `x#remove` in `for x in it`) on a mutable collection cursor.
+`#break` on a parameter lets a `pub` function, a lambda or a function value end the caller's loop.
+A function can also take `&iterator<T>` to rebind or step a caller's cursor slot.
+
+**`peek(c)` looks at the item the next step gives** and leaves it in the cursor for whoever
+steps next; a cursor typed `iterator<T[#last]>` answers `c#last`, and a loop over it `x#last`,
+without disturbing `c#index` or `c#next`.
+
+**`x as iterator<T>` makes a cursor of any source a `for` walks** — a vector, a slice `v[a..b]`,
+a text or text slice `t[a..b]`, a range `(a..b)` / `(a..=b)` / `(a..)` or `rev(…)`, a plain enum
+`Color as iterator<Color>`, a type with `operator next`, or a keyed collection's records in key
+order — so a function handed it takes its parts.  `Steps` is
+the bound for a generic over a cursor.
+
+**Display text and data text.**  A type's own `operator to_text` now renders it wherever a
+person reads it — as a vector's element, a struct's field, a variant's field — not only on its
+own.  ⚠ `"{x:j}"` is the data form and always the built-in JSON: it no longer calls
+`operator to_text` (it wrote the display text, which no reader could take back).  Write `:j`
+where text is stored or sent to be read again.
+
+**`x#last` in a loop**: true on the last element of a vector, a slice, a literal, a range, a
+text, a `sorted` or an `index` — `for w in words { s += w; if !w#last { s += ", "; } }`.
+
+**Interfaces refine base interfaces, companions appear in generic signatures, and reflection works inside generics.**
+Write `interface Sub: Base1 + Base2 { … }` to inherit required methods, default methods, operators
+and associated types from one or more base interfaces (diamond hierarchies deduplicate; cycles are
+refused).  An associated type (`type Item`) can now be named directly in a generic function's
+parameter, return and local types (`fn check<B: Bag>(b: B, x: B.Item) -> B.Item`).  Every struct
+and enum now satisfies `Printable` out of the box using structural formatting (and JSON formatting
+`"{x:j}"`), while `operator to_text` customises default `"{x}"` output.  Inside `<T>` generics,
+`type_of(x)`, `type_name(x)`, `field_value(x, pos)` and `for f in x#fields` all specialise per
+concrete type.
+
+**Shorthand field names in struct, variant and `..base` literals.**  When a variable in scope
+already has the field's name, write `Account { id, balance: 250 }`, `Shape::Circle { radius }` or
+`Account { name, ..a }` instead of repeating `id: id`.  Bare field names and `field: expr` entries
+mix in any order.
+
+**`is not`, multi-variant `|` tests, and early-exit guard narrowing.**  `is` now accepts `not`
+(`s is not Circle`), `|`-separated variant alternations (`s is Circle | Square`,
+`s is Ball { r } | Orb { r }` when every listed variant binds the same fields and types), and
+qualified variant names (`Shape::Circle`, `lib::Ping`).  When an `if s is not V { field } { return … }`
+guard always exits, `field` remains bound for the rest of the enclosing block and `s` is narrowed
+to the matching variants.
+
+**`map`, `filter` and `reduce` run on keyed collections and generators, and `reduce` folds into any type.**
+Pass a `vector`, any keyed collection (`hash`, `sorted`, `index`, `trie`, `spatial`), or an
+`iterator<T>` generator to `map`, `filter` or `reduce`, either as `xs.filter(p).map(f)` or
+`map(xs, f)`, and fold into any accumulator type (`xs.reduce("", |acc, x| { … })`).
+
 ### Bug fixes
+
+**A loop or cursor over a vector or slice follows its elements while the vector changes.**
+Removing, inserting or clearing elements in the loop body, in a helper, or through a `&` link used
+to skip the next element after a removal or visit the current element twice after an insert ahead of
+it.  Every vector and slice walk, comprehension, `map`, `filter`, `reduce`, and `as iterator<T>`
+cursor now keeps its place across insertions, removals, slices (`v[a..b]` moves its end too) and
+`clear`, while plain read-only loops pay zero overhead; reordering (`sort`, `reverse`) under an
+active walk is refused at compile time where visible and halted at run time through an opaque
+cursor.  The walk follows a change made through any other name for the same vector too: a `&`
+link to it (`bv = &buf`, `bi = &h.items`, `hr = &h`), or a second parameter given the same
+vector (`g(buf, buf)`, `g(h.items, h)`), which used to leave the loop variable on the element that
+shifted into its slot.  Walks inside `par` workers follow their elements the same way.
+
+**A loop variable keeps its value when its collection changes, and a walk keeps the collection it started with.**
+Removing, inserting or replacing records in a `vector`, slice, `sorted`, `index` or `hash` during a
+loop, comprehension or `filter` used to re-aim `x` at another record or read a freed store; `x` now
+materialises its own copy when read or written after a disturbance while staying an in-place view
+when undisturbed.  Replacing the walked variable or field (`h = other`, `b.nums = …`, or via a `&`
+call or function value) no longer switches the walk to the new collection or frees the old store
+under it, a cursor or generator that outlives its caller keeps its local vector source alive,
+`hash` and `trie` snapshot walks now visit keys whose value was replaced in place, and `#remove`
+works on vector slices (`for x in v[a..b] { x#remove; }`) and mutable collection cursors
+(`it#remove`).
+
+**A loop over a `sorted` or an `index` gives every key once while the collection changes.**
+Removing the record the loop stands on (`c[p.k] = null`), removing a record before it, or calling
+a function that adds records gave wrong answers with no error: an `index` loop stopped early, a
+`sorted` loop skipped or repeated items and lost most of what a call added, and a range
+`c["b".."g"]` could run past its end.  A loop now continues from the key it gave last, so it
+gives each key once, in order, including keys added after its place, and a range stops at its
+bound.  The same holds for a comprehension, `map`, `filter`, `reduce` and a generator walking the
+collection while another part of the program changes it.  And the loop's body may add records
+to that collection directly (`for p in c { c += [P { k: p.k * 10 }]; }`); a vector, a `hash`,
+a `spatial` and a `trie` still refuse it.
+
+**A type may be declared below a tuple that names it.**  `fn pair() -> (Pt, integer)` and
+`fn bump(t: &(Pt, integer))` were refused with *"move the declaration of `Pt` above"* when
+`struct Pt` came later in the file, and a generic `fn tag<T>(v: T) -> (T, Pt)` or a
+`for e in v` over a `vector<(Pt, integer)>` stopped the compiler with an internal error.  All
+four now work wherever `Pt` is declared: where an item is declared never changes what a
+program means.
 
 **A recursive function's result is freed when a `match` arm answers it.**  In
 `recv = match f(code) { NdCall { args } => f(args[0]!), _ => … }`, where `f` answers a recursive
 call from one of its own match arms, the result `recv` was never freed: one record left behind
-per call, on both backends, with no message.  It is freed now.  A function declared below the
-one that calls it this way still leaves one behind; that case is being worked on.
+per call, on both backends, with no message.  It is freed now, wherever `f` is declared: above
+the function that calls it this way or below it.
 
 **A compiled program that crashes says so.**  When a program built by `loft prog.loft` or
 `--ship` crashed, loft ended with exit code 1 and printed nothing.  It now names the crash (a
@@ -245,6 +401,17 @@ misaligns its return buffer on `--interpret`.
 `-> Self` on a `text` value inside a bounded generic (`fn call_clamp<T: Clampable>(x: T, hi: T) -> T`)
 previously panicked on `--interpret` and returned an empty `""` on `--native`; it now delivers the
 returned `text` on both backends.
+
+**Closures report collection limits clearly and keep captured stores alive.**  Putting capturing
+closures in an untyped vector literal (`[c1, c2]`) now reports the capturing-closure restriction
+directly instead of an internal `"Unknown type __closure_1"` error.  Returning a closure that
+captures a scalar-only struct or a mutated scalar variable no longer frees its backing store early
+on `--native`, and mutating a collection or field inside a closure now marks outer element views
+properly when they cross the call.
+
+**Compiled libraries that export interfaces or generics build and verify cleanly.**  Importing a
+package that declares `pub interface` or `pub` generic functions and structs now compiles its C
+library unit without rejecting interface method stubs or caller-instantiated generic helpers.
 
 ## 2026-11
 

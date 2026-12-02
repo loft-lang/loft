@@ -63,8 +63,15 @@ pub(crate) const PURE_NULLARY_OPS: [&str; 19] = [
 /// direction: a reader left out of this list only means a loop that keeps re-deriving its
 /// headers. Add to it when a loop that should hoist does not — never to make a loop hoist
 /// that a measurement said was slow.
-pub(crate) const READ_ONLY_COLLECTION_OPS: [&str; 39] = [
+pub(crate) const READ_ONLY_COLLECTION_OPS: [&str; 48] = [
     "OpVectorIsNull",
+    "OpWalkBegin",
+    "OpWalkVec",
+    "OpWalkStep",
+    "OpWalkIsLast",
+    "OpWalkReordered",
+    "OpCursorStageVecRemove",
+    "OpCursorStageKeyedRemove",
     // the reference's own identity — `store_nr`/`rec` tests that touch no store at all
     // (@PLN157 § V-c: the R1 guard put `OpRefIsNull` in every buffer-building body), and
     // the copy of one (@PLN164 B1b: the entry witness snapshots every promoted buffer);
@@ -76,9 +83,12 @@ pub(crate) const READ_ONLY_COLLECTION_OPS: [&str; 39] = [
     "OpRefAlias",
     "OpEqRef",
     "OpNeRef",
-    // element address + length: the vector reads themselves
+    // element address + length: the vector reads themselves, in both spellings — a vector an
+    // index keys reads its element record through `OpVectorRef[Nullable]` (`state::vec_ref`)
     "OpGetVector",
     "OpGetVectorNullable",
+    "OpVectorRef",
+    "OpVectorRefNullable",
     "OpLengthVector",
     // every other collection's element count and byte footprint: each template reads
     // through `&s.database.allocations`, a shared borrow, so it cannot write (`len(h)` in
@@ -906,7 +916,7 @@ pub(crate) fn blocks_header_hoist(
 ) -> bool {
     // The schema an in-place set's slot is read from: the caller's, else the one the walk's
     // facts carry — a caller that passes none still has its setters judged by their slot.
-    let schema = stores.or(fx.stores);
+    let schema = stores.or_else(|| fx.schema());
     // The sets into a record a sibling statement just created, which stale no header whatever
     // their slot holds (`loop_records::sets_into_new_records`).
     let young_sets = crate::opt::loop_records::sets_into_new_records(node, data);
@@ -1094,7 +1104,7 @@ impl Kind for StoresWritten {
     type Ctx = HoistOwned;
     const SCOPE: Scope = Scope::Writes;
     fn memo<'a>(&self, fx: &'a mut Facts<'_>) -> &'a mut HashMap<u32, bool> {
-        &mut fx.stores_written
+        fx.stores_written_mut()
     }
     fn unknown(&self) -> bool {
         true
@@ -1151,7 +1161,7 @@ impl Kind for InPlaceOnly {
     type Ctx = HoistOwned;
     const SCOPE: Scope = Scope::Writes;
     fn memo<'a>(&self, fx: &'a mut Facts<'_>) -> &'a mut HashMap<u32, bool> {
-        &mut fx.stores_written
+        fx.stores_written_mut()
     }
     fn key(&self, d: u32) -> u32 {
         d | IN_PLACE_KEY
@@ -1183,7 +1193,7 @@ impl Kind for InPlaceOnly {
                     !(native_op_is_store_free(callee)
                         || crate::opt::loop_records::in_place_set(
                             data,
-                            fx.stores,
+                            fx.schema(),
                             callee.name(),
                             args,
                             Some(def.variables()),

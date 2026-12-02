@@ -700,7 +700,7 @@ impl Kind for Writes<'_> {
     type Ctx = HoistOwned;
     const SCOPE: Scope = Scope::Writes;
     fn memo<'a>(&self, fx: &'a mut Facts<'_>) -> &'a mut HashMap<u32, Self::Fact> {
-        &mut fx.writes
+        fx.writes_mut()
     }
     fn unknown(&self) -> Self::Fact {
         None

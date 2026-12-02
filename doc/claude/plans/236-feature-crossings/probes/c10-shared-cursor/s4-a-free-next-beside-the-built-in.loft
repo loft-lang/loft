@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C10 probe — c10-shared-cursor.md.  Run: loft --interpret / --native <file>.
+// MEASURED: 5 — the built-in `next` is chosen by argument type
+// P2: is `next` free for a program's own function today?
+fn next(a: integer) -> integer { a + 1 }
+fn main() { println("{next(4)}"); }
