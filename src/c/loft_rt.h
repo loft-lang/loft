@@ -3921,6 +3921,12 @@ LOFT_HOT_INLINE int loft_grid_fits(loft_cx *cx, loft_vh h, int64_t rows, int64_t
 }
 LOFT_HOT_INLINE uint8_t *loft_vh_at_addr(loft_cx *cx, loft_vh h, uint32_t size, loft_int f) {
     LOFT_PROVED(f >= 0 && f < h.len, "R-Base counter: address");
+    /* A proven index means at least one element, so the vector has its bytes and the address
+     * is not null: said to the compiler, which then drops the null branch of the narrow reader
+     * (`loft_pa_*`) the address is handed to. */
+#if !defined(LOFT_VERIFY) && (defined(__GNUC__) || defined(__clang__))
+    if (!h.base) __builtin_unreachable();
+#endif
     return h.base + (size_t) f * size;
 }
 
@@ -9209,6 +9215,65 @@ LOFT_HOT_INLINE void loft_vh_set_u32_at_lt(loft_cx *cx, loft_vh h, uint32_t size
     }
     LOFT_VH_WRITABLE(h);
     loft_vh_store_u32(cx, h, size, f, fld, v);
+}
+
+/* The same held-header element writes for a 4-byte float (`OpSetSingle`), as the record's own
+ * setter (`loft_set_single`) writes it: the value's four bytes, a null being its NaN.  Without
+ * them a `single` element write built a record reference and went through the store lookup
+ * that a `float` element's write never makes. */
+LOFT_HOT_INLINE void loft_vh_store_single(loft_cx *cx, loft_vh h, uint32_t size, loft_int f, uint32_t fld, float v) {
+    memcpy(h.base + (size_t) f * size + fld, &v, 4);
+}
+LOFT_HOT_INLINE void loft_vh_put_single(loft_cx *cx, loft_vh h, uint32_t size, loft_int f, uint32_t fld, float v) {
+    LOFT_PROVED(f >= 0 && f < h.len, "a proven index: put single");
+    LOFT_VH_WRITABLE(h);
+    loft_vh_store_single(cx, h, size, f, fld, v);
+}
+LOFT_HOT_INLINE void loft_vh_set_single(loft_cx *cx, loft_vh h, uint32_t size, loft_int from, uint32_t fld, float v) {
+    loft_int f = loft_vh_index(cx, h, size, from);
+    if (f < 0) return;
+    LOFT_VH_WRITABLE(h);
+    loft_vh_store_single(cx, h, size, f, fld, v);
+}
+LOFT_HOT_INLINE void loft_vh_set_single_at(loft_cx *cx, loft_vh h, uint32_t size, loft_int from, uint32_t fld, float v,
+                                        const char *file, uint32_t line) {
+    loft_int f = LOFT_VH_WRAP(h, from);
+    if (LOFT_VH_OUT(h, f)) {
+        loft_index_miss(cx, from, h.len, file, line);
+        return;
+    }
+    LOFT_VH_WRITABLE(h);
+    loft_vh_store_single(cx, h, size, f, fld, v);
+}
+LOFT_HOT_INLINE void loft_vh_set_single_nn(loft_cx *cx, loft_vh h, uint32_t size, loft_int f, uint32_t fld, float v) {
+    if (LOFT_VH_OUT(h, f)) return;
+    LOFT_VH_WRITABLE(h);
+    loft_vh_store_single(cx, h, size, f, fld, v);
+}
+LOFT_HOT_INLINE void loft_vh_set_single_at_nn(loft_cx *cx, loft_vh h, uint32_t size, loft_int f, uint32_t fld, float v,
+                                           const char *file, uint32_t line) {
+    if (LOFT_VH_OUT(h, f)) {
+        loft_index_miss(cx, f, h.len, file, line);
+        return;
+    }
+    LOFT_VH_WRITABLE(h);
+    loft_vh_store_single(cx, h, size, f, fld, v);
+}
+LOFT_HOT_INLINE void loft_vh_set_single_lt(loft_cx *cx, loft_vh h, uint32_t size, loft_int from, uint32_t fld, float v) {
+    LOFT_VH_LT(h, from, f);
+    if (LOFT_UNLIKELY(f < 0)) return;
+    LOFT_VH_WRITABLE(h);
+    loft_vh_store_single(cx, h, size, f, fld, v);
+}
+LOFT_HOT_INLINE void loft_vh_set_single_at_lt(loft_cx *cx, loft_vh h, uint32_t size, loft_int from, uint32_t fld, float v,
+                                           const char *file, uint32_t line) {
+    LOFT_VH_LT(h, from, f);
+    if (LOFT_UNLIKELY(f < 0)) {
+        loft_index_miss(cx, from, h.len, file, line);
+        return;
+    }
+    LOFT_VH_WRITABLE(h);
+    loft_vh_store_single(cx, h, size, f, fld, v);
 }
 
 /* `t[i]` (`State::text_char_or_raise`): a byte index naming no byte of the text. */

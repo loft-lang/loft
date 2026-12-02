@@ -43,6 +43,7 @@
 14_stdlib_vector	record_append	record-build	stdlib	`v += [P {…}]`, 20k
 14_stdlib_vector	record_walk	record-field	stdlib	`for p in v` reading three fields
 14_stdlib_vector	record_update	record-field	stdlib	`v[i].x = …` over 20k
+14_stdlib_vector	single_scale	vector-write	stdlib	`dst[i] = src[i] * a + k` over 20k `single`s
 15_stdlib_keyed	hash_fill	keyed	stdlib	`hash<E[id]>` filled from empty, 5k integer keys
 15_stdlib_keyed	hash_find	keyed	stdlib	10k lookups, half of them misses
 15_stdlib_keyed	hash_update	keyed	stdlib	a lookup followed by a field write

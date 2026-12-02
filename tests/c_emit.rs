@@ -10011,3 +10011,76 @@ fn a_generic_loop_at_text_takes_no_step_copy() {
         "the instance at text copies each element into a step variable"
     );
 }
+
+/// A `single` element write goes through the held header as a `float` one does: at a range
+/// counter inside its vector the proven put (`loft_vh_put_single`), elsewhere the checked one
+/// (`loft_vh_set_single…`) — never a record reference and the store's own setter, which made
+/// `v[i] = v[i] * a + b` 2.3x slower in `single` than in `float`.  Values hand-computed:
+/// `[1,2,3,4] * 0.5 + 0.25` is `[0.75,1.25,1.75,2.25]`; the other-length loop writes indices
+/// 0 and 1 of a two-element vector and ignores 2 and 3.
+#[test]
+fn a_single_element_write_is_a_held_store() {
+    if !have_cc() {
+        eprintln!("skipped: no cc on PATH");
+        return;
+    }
+    let dir = scratch("single_store");
+    let file = dir.join("single.loft");
+    fa::write(
+        &file,
+        "fn scale(v: vector<single>, a: single, b: single) { for i in 0..len(v) { v[i] = v[i] * a + b; } }\n\
+         fn other(v: vector<single>, w: vector<single>) { for i in 0..len(w) { v[i] = 7.5f; } }\n\
+         fn main() {\n\
+           v: vector<single> = [1.0f, 2.0f, 3.0f, 4.0f]; scale(v, 0.5f, 0.25f);\n\
+           u: vector<single> = [1.0f, 2.0f]; w: vector<single> = [0.0f; 4]; other(u, w);\n\
+           println(\"{v} {u} {len(u)}\");\n\
+         }\n",
+    )
+    .expect("write program");
+    let c = dir.join("single.c");
+    let emitted = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .arg("--emit-c")
+        .arg(&c)
+        .arg(&file)
+        .output()
+        .expect("run loft --emit-c");
+    assert!(
+        emitted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emitted.stderr)
+    );
+    let text = fa::read_to_string(&c).expect("read the C");
+    assert!(
+        text.contains("loft_vh_put_single(cx, h"),
+        "the counter write is the proven held store"
+    );
+    assert!(
+        text.contains("loft_vh_set_single"),
+        "the other-length write is the checked held store"
+    );
+    assert!(
+        !text.contains("loft_set_single_at(cx, t"),
+        "no single element write goes through a record reference"
+    );
+    let exe = dir.join("single");
+    let cc = loft::platform::process::harness_command("cc")
+        .args(["-std=c11", "-O2"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&exe)
+        .arg("-lm")
+        .output()
+        .expect("run cc");
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let out = loft::platform::process::harness_command(&exe)
+        .output()
+        .expect("run");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "[0.75,1.25,1.75,2.25] [7.5,7.5] 2\n"
+    );
+}
