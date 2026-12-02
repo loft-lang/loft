@@ -295,7 +295,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-StartStep)` | `R-StartStep` interp |
 | `(R-State)` | not counted — condition: the hoist state the header rules share; counted under them |
 | `(R-StickySum)` | `R-StickySum` c |
-| `(R-Stream)` | not counted — unbuilt: the rule is stated, the pass is next |
+| `(R-Stream)` | `R-Stream` ir |
 | `(R-Switch)` | not counted — meta: every rewrite's switch and falsifier |
 | `(R-TableHandle)` | `R-TableHandle` c |
 | `(R-Tabulate)` | `R-Tabulate` c |
@@ -7284,14 +7284,22 @@ Guard `loft-suite/rules/rewrites/R-ForwardWalk/a-walk-over-a-field-reads-its-len
                  its own variables and `R`.  A `continue` ends the push's turn, of which
                  the push was the last statement.  Anything else keeps the vector.
                  `R` is still made, empty: the store records see the same stores.
-                 Switch `LOFT_NO_STREAM=1`.  Not built yet.
+                 Switch `LOFT_NO_STREAM=1`; `LOFT_TRACE_STREAM=1` names each walk fused or
+                 kept, and why.
 ```
 
 **In words.**  Each stage of a chain is its own loop over a fresh vector (`@FR-I-Map`,
 `@FR-I-Filter`, `@FR-I-Reduce`, `@FR-I-Comp`); the vector between two stages exists only to
 hand elements from one loop to the next.  The rule removes that hand-over and nothing else:
 the producer's turns, the walk's body and their effects stay what they were, in an order no
-local walk can tell apart.
+local walk can tell apart.  Site: `opt::stream::rewrite_program`, after the constructor
+literals and before `(R-ForwardWalk)`, bottom-up so a chain fuses stage by stage; it lays out
+the frame of each function it changes again.  Not reached yet: a walk in another function
+(`sum([for …])` walks its argument inside `sum`, by index), and a walk by index
+(`for i in 0..len(V) { V[i] }`).  Guard `tests/stream_fusion.rs` over
+`tests/scripts/a-vector-built-only-to-be-walked-once-is-not-built.loft`: every case answers the
+staged answer on every backend with the rule on and off, and the trace names exactly the walks
+fused and kept.
 
 ### A record element its loop proves in range is read plainly
 

@@ -88,6 +88,10 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     // that leaves a constructor's scalar fields as operator expressions.
     crate::ctor_literal::rewrite_program(data, database);
     laps.lap("ctor_literal");
+    // `@FR-R-Stream` — a vector built only to be walked once is not built: the walk runs at
+    // the push.  Before the forward walk, which reshapes the walks it matches.
+    crate::opt::stream::rewrite_program(data);
+    laps.lap("stream");
     // `@FR-R-ForwardWalk` — a vector walk the body cannot resize as a counted loop.
     crate::forward_walk::rewrite_program(data);
     laps.lap("forward_walk");

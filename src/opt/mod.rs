@@ -42,6 +42,7 @@ pub mod range;
 pub mod ranged_call;
 pub mod ret_adopt;
 pub mod store_text_borrow;
+pub mod stream;
 pub mod tabulate;
 pub mod tail_self;
 pub mod text_borrow;

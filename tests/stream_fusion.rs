@@ -1,0 +1,111 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//! `@FR-R-Stream` — a vector that a comprehension builds and one forward walk then reads, and
+//! that nothing else names, is not built.  The cases in
+//! `tests/scripts/a-vector-built-only-to-be-walked-once-is-not-built.loft` run on the
+//! interpreter, `--native` and `--ship`, with the rule on and off: every run answers the
+//! hand-computed staged answers (the rule never changes a value or an order of output), and the
+//! rule's trace names exactly the walks it fused and the ones it kept, with the reason.
+//!
+//! @falsified-at: c238e625da with `producer_not_local` answering `None` — the walk that breaks
+//!   over a printing producer was fused: it printed `q3 q1 q4 q1 q5` where the staged program
+//!   prints all ten (both tests failed), and the trace showed it fused.
+
+use loft::file_access as fa;
+
+const PROGRAM: &str = "tests/scripts/a-vector-built-only-to-be-walked-once-is-not-built.loft";
+
+const STAGED: &str = "f_for_filter 42\n\
+f_chain 270\n\
+f_map_map [12,6,15,6,18,30,9,21,18,12]\n\
+f_float 19.5\n\
+f_bool 4\n\
+f_scalar_read 147\n\
+f_continue 183\n\
+f_break_pure 27\n\
+f_sum 42\n\
+p3 p1 p4 p1 p5 p9 p2 p6 p5 p3 \n\
+f_producer_prints 39\n\
+w6 w2 w8 w2 w10 w18 w4 w12 w10 w6 \n\
+k_walk_prints 78\n\
+q3 q1 q4 q1 q5 q9 q2 q6 q5 q3 \n\
+k_break_producer_prints 9\n\
+k_walk_calls 18\n\
+k_index 198\n\
+k_walk_writes_read 3911\n\
+k_producer_writes 390\n\
+k_walk_reads_producer_set 390\n\
+r3 r1 r4 r1 r5 r9 r2 r6 r5 r3 \n\
+f_inner_break 18\n\
+k_record 39\n\
+k_text 20\n";
+
+/// The rule's verdict on every walk over a fresh comprehension, as its trace prints it.
+const VERDICTS: [&str; 18] = [
+    "n_f_bool loop8 fused",
+    "n_f_break_pure loop8 fused",
+    "n_f_chain loop11 fused",
+    "n_f_chain loop8 fused",
+    "n_f_continue loop8 fused",
+    "n_f_float loop8 fused",
+    "n_f_for_filter loop8 fused",
+    "n_f_inner_break loop9 fused",
+    "n_f_map_map loop7 fused",
+    "n_f_producer_prints loop9 fused",
+    "n_f_scalar_read loop8 fused",
+    "n_k_break_producer_prints loop9 declined: the walk breaks and the producer calls a function",
+    "n_k_index loop8 declined: the walk names the vector, its result or its index",
+    "n_k_producer_writes loop8 declined: the walk names a variable that is not a scalar",
+    "n_k_walk_calls loop8 declined: the walk calls a function",
+    "n_k_walk_prints loop8 declined: the walk calls a function",
+    "n_k_walk_reads_producer_set loop8 declined: the walk reads a variable the producer sets",
+    "n_k_walk_writes_read loop8 declined: the walk sets a variable the producer names",
+];
+
+fn run(mode: &str, stream_off: bool, trace: bool) -> (String, String) {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+    cmd.arg(mode)
+        .arg(root.join(PROGRAM))
+        .env("LOFT_TIMEOUT", "300");
+    if stream_off {
+        cmd.env("LOFT_NO_STREAM", "1");
+    }
+    if trace {
+        cmd.env("LOFT_TRACE_STREAM", "1");
+    }
+    let out = cmd.output().expect("run loft");
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+#[test]
+fn every_case_answers_the_staged_answer_on_every_backend() {
+    assert!(fa::exists(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(PROGRAM)
+    ));
+    let mut modes = vec!["--interpret"];
+    if loft::platform::c_runtime_posix_host() {
+        modes.extend(["--native", "--ship"]);
+    }
+    for mode in modes {
+        for off in [false, true] {
+            let (out, err) = run(mode, off, false);
+            assert_eq!(out, STAGED, "{mode} (stream off: {off})\n{err}");
+        }
+    }
+}
+
+#[test]
+fn the_rule_fuses_exactly_the_local_walks() {
+    let (_, err) = run("--interpret", false, true);
+    let mut seen: Vec<&str> = err
+        .lines()
+        .filter_map(|l| l.strip_prefix("stream: "))
+        .collect();
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen, VERDICTS.to_vec(), "the trace:\n{err}");
+}
