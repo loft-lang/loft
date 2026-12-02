@@ -2162,12 +2162,14 @@ pub(crate) fn callee_writes_param(fn_nr: u32, data: &Data, slot: usize) -> bool 
         .unwrap_or(true)
 }
 mod advice;
+mod arm_join;
 mod bounds;
 mod call_args;
 mod calls;
 mod closure_flow;
 mod closures;
 mod compare;
+mod condition_facts;
 mod contract;
 mod convert;
 mod generic_writes;
@@ -2181,9 +2183,11 @@ mod match_fields;
 mod match_repetition;
 mod match_sequences;
 mod members;
+mod method_calls;
 mod monomorph;
 mod nullable_slots;
 mod packages;
+mod parallel;
 mod passes;
 mod places;
 mod sandbox;
@@ -2192,6 +2196,7 @@ mod store_check;
 pub(super) mod store_else;
 pub(super) mod store_text;
 mod suggest;
+mod type_intrinsics;
 pub(super) mod vectors;
 mod visibility;
 mod width32;
