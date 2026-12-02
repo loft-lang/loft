@@ -5328,3 +5328,46 @@ structures (`x: Interface` stays refused, `@FR-G-Scope`), while keeping compile-
 interface generalisations open wherever they lower onto the structures loft already has.
 
 **Revisit trigger.** As the entry states.
+
+## C178 — Every loader walks what it loads, so no access tests a length; a write tests a lock only where a lock set at run time can reach it
+
+**Question.** #2631 gave the C two checks on every access through a held vector header: the
+room (`@FR-R-Header`: a length word that claims more than its record holds reads as past the
+end) and the lock (`@FR-H-WriteLocked`: a write to a locked store is refused).  The 2026.12.0
+performance pass measured their price.  Should every program pay it, and if not, how is a
+program's version chosen?
+
+**Evaluation (2026-12-02).** Ship tier, gcc -O3, `bench/portal/ab.py` pinned, the 2026.12
+candidate's C against the same C with the two checks removed and counter-indexed writes through
+the proven write: index_write 5,018 → 4,077 ns (2026.11: 4,066), record_walk 12,093 → 9,461
+(9,588), record_update 8,258 → 6,013 (6,207), lock 1,343,456 → 1,124,734 (1,204,503),
+entity_tick 102,601 → 94,481 (94,998), interp_fib / _mix / _collatz 0.79–0.86, sort level.  The
+checks cost more than their instructions: the extra live values spill floats and indexes to the
+stack.  Spelling the bound signed (`f < 0 || f >= len`, which a counted loop's proof folds)
+cost sort 10 %; one unsigned compare against the length costs counted loops, so counted loops
+take the proven accessors and every other access the unsigned compare.  A scan of the bench
+programs and the library checkouts: an unwalked loader only in the `assets` library; no
+`#lock`; `file_map` only in bench 18; collection constants only in bench 17.  Loop versioning
+— the check asked once per loop at run time, the body written twice — was priced first
+(record_walk 12,268 → 9,484 by hand) and set aside: the owner prefers a routine written twice
+and chosen when the program is built, like a generic, to any test at run time.
+
+**Decision (owner, 2026-12-02).** Decide the checks per unit when the program is built; write a
+separately built library's affected functions twice and let each call site choose by what it
+proves.  Document the risk — the completeness of the source lists — in the rules themselves.
+
+**Revisit trigger.** As the entry states.
+
+**Revised (owner, 2026-12-02).** The first form decided the checks per program: a program that
+reached `store_load` anywhere (or a lock source) kept every check.  Four example programs made
+the cost visible — one that loaded an unrelated settings file with `store_load` would run every
+vector loop up to ~30 % slower.  Rejected: a line far from the hot code must not change its
+speed.  Measured instead: the full `@FR-S-Sound` walk at load, `store_load` against
+`store_load_untrusted` on a 12 MB image (a million integers, 100,000 records with texts), the
+`--ship` build: 3,358 → 3,662 µs a load, 9 %.  The owner accepts a load up to 20 % slower for a
+quick program, so every loader walks, and the room check leaves every program.  On the lock side,
+probed on both backends: a direct write to a constant and a mapped file's bytes passed to a
+writing parameter are refused when the program is built, and a constant passed to a writing
+parameter is a copy — so `#lock` is the only lock a write meets at run time, and only writes its
+store can reach keep the test.
+

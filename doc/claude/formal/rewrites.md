@@ -230,7 +230,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-GuardFree)` | `R-GuardFree` c |
 | `(R-GuardedChain)` | `R-GuardedChain` c · `/operators` c · `/versions` c |
 | `(R-HandOver)` | `/rotate` c |
-| `(R-Header)` | `R-Header` c · `/apart` c · `/apart-param` c · `/grown` c · `/grown-held` c · `/kept-growth` c · `/kept-twin` c · `/narrow` c · `/rebind` c · `/text` c |
+| `(R-Header)` | `R-Header` c · `/apart` c · `/apart-param` c · `/grown` c · `/grown-held` c · `/kept-growth` c · `/kept-twin` c · `/narrow` c · `/rebind` c · `/text` c · THE ROOM held to the length: unbuilt (@C178) |
 | `(R-HostStore)` | `R-HostStore` ir |
 | `(R-HotInline)` | not counted — executor: #hot operators inlined into the lean loop |
 | `(R-InPlace)` | not counted — condition: the write test the header hoists ask; counted under them |
@@ -312,7 +312,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-View)` | `R-View` c |
 | `(R-WalkPlain)` | `R-WalkPlain` parse |
 | `(R-WorkBuffer)` | `R-WorkBuffer` parse · `/onward` parse · `/result` parse |
-| `(R-WorkPark)` | `R-WorkPark` c |
+| `(R-WorkPark)` | `R-WorkPark` c · `/bind` c |
 | `(R-WorkView)` | not counted — unbuilt: no code; the C's (R-TextBorrow) format clause covers the shape |
 | `(R-WorkerLean)` | not counted — executor: par workers on the lean loop |
 | `(R-Wrapper)` | `R-Wrapper` ir |
@@ -772,14 +772,14 @@ it unallocated); switch `LOFT_NO_DISTINCT_VERSION`; guards
                  one — has one
                  header (store, record, length) for the whole loop: the emitter
                  derives it once before the loop, and every element read, element
-                 write and len(P) in the body uses it (R-State).  THE ROOM: the header
-                 also holds the bytes P's record holds, and every element access through
-                 it — the checked ones, a proven index's, a fill's — is held to that room:
-                 a length word that claims more (a store loaded with store_load, never
-                 walked) reads as past the end there, and a write there lands nowhere,
-                 while len(P) still answers the word.  A vector the runtime wrote has the
-                 room for its length, so this changes no answer of a sound store
-                 (`tests/store_image_sound.rs`).  A rebind of P's root
+                 write and len(P) in the body uses it (R-State).  THE ROOM (@C178): a
+                 vector's length always lies inside its record — the runtime writes it so,
+                 and every loader walks an image before anything reads it (S-Sound) — so
+                 an element access through the header is held to the LENGTH alone and the
+                 header carries no room.  The safety of this rests on (S-Sound)'s every-load
+                 walk; its RISK is stated there.  Not built yet: the header still carries
+                 the room, and every access through it tests that room.
+                 A rebind of P's root
                  inside the body removes P; a nested loop's prelude skips a path an
                  outer one already holds.
                  THE HASH CLAUSE: a counted loop inserting records into one hash
@@ -1212,7 +1212,10 @@ the statement before the loop, its counter seeded at the start, the body assigni
 with `v` held for the loop, so its length is fixed there, every counter value lies in
 `[0, len(v))`, and an element read or field read of `v` at a counter takes no index test:
 `loft_vh_at_ref`, `loft_vh_at_int`, `loft_vh_at_float`, `loft_vh_at_addr`, each proving the
-index under `LOFT_VERIFY`.  A read of ANOTHER held vector at the same counter keeps its test,
+index under `LOFT_VERIFY`.  An element WRITE of `v` at the counter takes no index test either: the same proof
+covers it, and it is written as the proven write (`loft_vh_put_int`, `loft_vh_put_float`,
+`loft_vh_put_bool`), which keeps the lock test where `(H-WriteLocked-Static)` keeps it (@C178;
+not built yet — a counter write still goes through the checked setter).  A read of ANOTHER held vector at the same counter keeps its test,
 since nothing ties the counter to that vector's length.  zttext `locate` with the field clause
 of `(R-InRange)` and the held-element clause of `(R-RecPtr)`: 3.61× → 1.15× (clang), 1.26×
 (gcc).  Switch `LOFT_NO_COUNTER_IN_RANGE`.  Site: `FnWriter::counters_in_range`.  Guard
@@ -4437,7 +4440,10 @@ reads such a `main` as a possible leak, and it is a working set.
                  parked there at each release in place of the free.  A taken text is an
                  empty text, as a fresh one is; taking empties the slot, so a recursive
                  frame takes nothing.  Nothing is parked on a `par` worker, whose thread
-                 ends with its job.
+                 ends with its job.  THE BIND CLAUSE: a frame local that takes a work
+                 text's buffer at (R-BufferReturn)'s bind holds that room for the frame,
+                 and its release parks it in the work text's slot in place of the free —
+                 the local dies there, and a parked text is only taken back empty.
 ```
 
 **(R-FnRefBuffer), in words.**  zttext's layout takes its style
@@ -4480,6 +4486,14 @@ ends with the job and the job runs on its own store table.  Measured on `flow_la
 hand: the work park −6.8 % instructions; the frame clause 88.7 → 78.5 M instructions a run (gcc).
 Switches `LOFT_NO_FNREF_PARK`, `LOFT_NO_WORK_PARK`.  Sites: `FnWriter::loop_stmt`,
 `FnWriter::park_work_texts`, `loft_park_*` / `loft_wpark_*` in the C runtime.
+
+**The bind clause, in words.**  `(R-BufferReturn)`'s bind hands the work text's buffer to the
+local the call's result is assigned to — a move, cheaper than the copy it replaced — and the
+local's release freed it, so the slot got back an empty text and every call grew its result
+from nothing again: the crawler's `lit_float_body` (`out = out + "{v:.9}"`, hundreds of KB a
+call) ran 49 % slower than 2026.11, most of it `realloc` and the kernel's `mmap`.  The local now
+parks what it took.  Priced by hand on the C: copying out instead (2026.11's form) 5.64 → 3.89 M
+ns; keeping the move and parking at the release 5.64 → 3.54 M.  Census `R-WorkPark/bind`.
 
 ### A frame no registrant can reach carries no buffer guard
 

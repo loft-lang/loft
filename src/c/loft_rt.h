@@ -3827,6 +3827,9 @@ LOFT_HOT_INLINE loft_int loft_vh_lim(loft_vh h, uint32_t size) {
 #define LOFT_VH_LEN(h) loft_vh_lim((h), size)
 #define LOFT_VH_WRAP(h, from) ((from) < 0 ? (from) + LOFT_VH_LEN(h) : (from))
 #define LOFT_VH_OUT(h, f) LOFT_UNLIKELY((loft_uint) (f) >= (loft_uint) LOFT_VH_LEN(h))
+/* `@FR-R-Header`, THE ROOM, as one fact per held header: does it lack the room for its whole
+ * length?  The same at every step of its loop, and false for every vector the runtime wrote. */
+#define LOFT_VH_SHORT(h) LOFT_UNLIKELY((uint64_t) (h).len * size > (uint64_t) (h).room)
 LOFT_HOT_INLINE loft_int loft_vh_index(loft_cx *cx, loft_vh h, uint32_t size, loft_int from) {
     loft_int f = LOFT_VH_WRAP(h, from);
     return LOFT_VH_OUT(h, f) ? -1 : f;
@@ -3881,9 +3884,20 @@ LOFT_HOT_INLINE void loft_vh_set_float(loft_cx *cx, loft_vh h, uint32_t size, lo
 
 /* @FR-R-Version — a fast twin's element read and write at an index its precondition proved in
  * [0, len). */
+/* The proven index is inside the length word, so it can pass the room only on a short header;
+ * there the read runs out of line, held to the room as every access is.  Tested in the read,
+ * the room's null was a second value the read could give, and gcc turned the `?? 0` after it
+ * into a select chain (index_read +33 % against 2026.11). */
+LOFT_NOINLINE LOFT_COLD static int64_t loft_vh_at_int_short(loft_cx *cx, loft_vh h, uint32_t size, loft_int f,
+                                                            uint32_t fld) {
+    if (LOFT_VH_OUT(h, f)) return LOFT_NULL;
+    int64_t v;
+    memcpy(&v, h.base + (size_t) f * size + fld, 8);
+    return v;
+}
 LOFT_HOT_INLINE int64_t loft_vh_at_int(loft_cx *cx, loft_vh h, uint32_t size, loft_int f, uint32_t fld) {
     LOFT_PROVED(f >= 0 && f < h.len, "a proven index: int");
-    if (LOFT_VH_OUT(h, f)) return LOFT_NULL;
+    if (LOFT_VH_SHORT(h)) return loft_vh_at_int_short(cx, h, size, f, fld);
     int64_t v;
     memcpy(&v, h.base + (size_t) f * size + fld, 8);
     return v;

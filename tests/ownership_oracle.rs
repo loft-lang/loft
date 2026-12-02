@@ -551,19 +551,21 @@ fn store_facts_tell_each_store_in_the_sources_terms() {
     );
 }
 
-/// A generator's `next` with a literal fallback read as a temporary, for the findings' terms.
+/// A generator's `next` with a call fallback read as a temporary, for the findings' terms.
 const TERMS_PROG: &str = "struct P { k: text, v: integer }
 fn gen() -> iterator<P> { yield P { k: \"b\", v: 2 }; }
+fn mkp() -> P { P { k: \"m\", v: 9 } }
 fn main() {
   it = gen();
-  a = \"{(next(it) ?? P { k: \"-\", v: 0 }).k}\";
-  s = \"{(next(it) ?? P { k: \"-\", v: 0 }).k}\";
+  a = \"{(next(it) ?? mkp()).k}\";
+  s = \"{(next(it) ?? mkp()).k}\";
   println(\"{a}{s}\");
 }
 ";
 
 /// The lines the checker prints for `TERMS_PROG` with the lift's witness switched off (a
-/// double free of the fallback's store), and any extra env.
+/// double free of the fallback's store), and any extra env.  Since loft#2738 an advance is an
+/// owned `??` subject and is not lifted, so the advance-subject cure is switched off too.
 fn terms_findings(extra: &[(&str, &str)]) -> Vec<String> {
     let dir = std::env::temp_dir().join(format!("loft-store-terms-{}", std::process::id()));
     fa::create_dir_all(&dir).expect("temp dir");
@@ -574,6 +576,9 @@ fn terms_findings(extra: &[(&str, &str)]) -> Vec<String> {
         .arg(&prog)
         .env("LOFT_OWN_ORACLE", "check-records")
         .env("LOFT_NO_NCC_LITERAL_WITNESS", "1")
+        // An advance under `??` is an owned subject (loft#2738): the literal witness alone
+        // reopens nothing, so the subject's ownership is switched off too.
+        .env("LOFT_NO_NCC_ADVANCE_SUBJECT", "1")
         .env("LOFT_NO_CACHE", "1");
     for (k, v) in extra {
         cmd.env(k, v);
@@ -588,13 +593,14 @@ fn terms_findings(extra: &[(&str, &str)]) -> Vec<String> {
 
 /// A finding names the program's locals, calls, literals and lines, never the lowering's
 /// temps or ops (@PLN237 H5, `store_records::terms`): the double free of a `??` fallback's
-/// store reads as "the `P {…}` literal at line 5", not `__ref_p2_1` and `OpFreeRef`.
+/// store reads as "the `P` built at line 6", not `__ref_1` and `OpFreeRef`.
 /// `LOFT_STORE_EXPLAIN_ALL` keeps the lowering's text.
 ///
 /// @falsified-at: hand-measured by the run that wrote this test.
 ///   CHANNEL: the checker's `RED` / `SHAPE` lines on stderr.
-///   ARMED: LOFT_NO_NCC_LITERAL_WITNESS=1 (set by the test: the defect the findings report).
-///   WITNESS: with `terms::raw` answering true, the lines name `__ref_p2_1` and the test fails.
+///   ARMED: LOFT_NO_NCC_LITERAL_WITNESS=1 + LOFT_NO_NCC_ADVANCE_SUBJECT=1 (set by the test: the
+///   defect the findings report).
+///   WITNESS: with `terms::raw` answering true, the lines name `__ref_1` and the test fails.
 ///   HOLDS: the interpreter (the checker is the same on every backend).
 #[test]
 fn findings_name_the_programs_terms() {
@@ -611,14 +617,12 @@ fn findings_name_the_programs_terms() {
         );
     }
     assert!(
-        lines
-            .iter()
-            .any(|l| l.contains("the `P {…}` literal at line 5")),
-        "no finding names the literal: {lines:?}"
+        lines.iter().any(|l| l.contains("the `P` built at line 6")),
+        "no finding names the fallback's call: {lines:?}"
     );
     let raw = terms_findings(&[("LOFT_STORE_EXPLAIN_ALL", "1")]);
     assert!(
-        raw.iter().any(|l| l.contains("__ref_p2_")),
+        raw.iter().any(|l| l.contains("__ref_")),
         "LOFT_STORE_EXPLAIN_ALL lost the lowering's text: {raw:?}"
     );
 }

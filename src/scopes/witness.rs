@@ -958,10 +958,24 @@ pub(super) fn displaces_owned_through_fresh_callee(
         .all(|(i, a)| i == buf_idx || (!a.reads_var(v) && !a.reads_var(ov)))
 }
 
-/// The named locals a PROJECTION bound into `v` is rooted at — `v = b.f`, `v = b.f.g`,
-/// `v = b[i]` — for `@FR-O-Witness`: a witnessed local's view binds keep their bases alive.
-/// A parameter is the caller's and outlives the frame; a compiler temp releases its own store
-/// and hands it over where the local reads it ([`held_by_compiler_temp`]), so neither is one.
+/// The locals a VIEW bound into `v` is held by — for `@FR-O-Witness`: a witnessed local's view
+/// binds keep what they view alive.  Two kinds of holder:
+///
+/// - the named local a PROJECTION is rooted at (`v = b.f`, `v = b.f.g`, `v = b[i]`).  A
+///   parameter is the caller's and outlives the frame; a compiler temp releases its own store
+///   and hands it over where the local reads it ([`held_by_compiler_temp`]), so neither is one.
+/// - the VIEW a value block hands out (`v = match s { V { f } => f, … }`, `v = if c { b.f }
+///   else { … }`): each tail a branch can deliver is a projection (its named root, as above) or
+///   a local that is itself a view — a `match` capture `_mv_f_N`, whose deps lead to the subject
+///   temp `_match_subj_N` holding the call's answer.  Joined, the scope pass reserves that chain
+///   at `v`'s own binding scope (`scan_set`'s `@FR-O-Borrow` dep walk), as the parser's deps do
+///   for an un-witnessed local; left out, the subject is scoped to the `match` block and
+///   released at its end, before `v` is read.
+///
+/// The fallback — a tail of any other shape, or a local that owns its store (no deps) — joins
+/// nothing, and that is safe: such a tail is a mint the witness adopts, or a compiler temp that
+/// releases its store by its own rule.  A join can only RETAIN a store longer, never free one.
+/// `LOFT_NO_WITNESS_BLOCK_VIEW_BASE=1` reads only the bare projection bind, as before.
 pub(super) fn view_bind_bases(code: &Value, v: u16, function: &Function, data: &Data) -> Vec<u16> {
     let projections = data.op_sets().projections.clone();
     let root = |n: &Value| -> Option<u16> {
@@ -974,24 +988,74 @@ pub(super) fn view_bind_bases(code: &Value, v: u16, function: &Function, data: &
             }
         }
     };
+    let in_frame = |b: u16| b != v && (b as usize) < function.count() as usize;
+    let named_base = |b: u16| {
+        in_frame(b)
+            && !function.is_argument(b)
+            && !function.is_compiler_generated(b)
+            && function.tp(b).base().heap_def_nr().is_some()
+    };
+    // A local that VIEWS a store (its deps name a holder other than itself), and is not a
+    // compiler temp that hands its store over by its own rule.
+    let view_local = |b: u16| {
+        in_frame(b)
+            && !function.is_argument(b)
+            && function.tp(b).base().heap_def_nr().is_some()
+            && function.tp(b).depend().iter().any(|&d| d != b)
+            && !held_by_compiler_temp(&Value::Var(b), function, data)
+    };
+    let block_views = crate::keys::witness_block_view_base();
     let mut out: Vec<u16> = Vec::new();
     code.any_node(&mut |n| {
         if let Value::Set(t, val) = n.unspan()
             && *t == v
-            && matches!(val.unspan(), Value::Call(..))
-            && let Some(b) = root(val)
-            && b != v
-            && (b as usize) < function.count() as usize
-            && !function.is_argument(b)
-            && !function.is_compiler_generated(b)
-            && function.tp(b).base().heap_def_nr().is_some()
-            && !out.contains(&b)
         {
-            out.push(b);
+            let mut tails: Vec<&Value> = Vec::new();
+            match val.unspan() {
+                Value::Call(..) => tails.push(val),
+                Value::Block(_) | Value::Insert(_) | Value::If(..) if block_views => {
+                    value_tails(val, &mut tails);
+                }
+                _ => {}
+            }
+            for tail in tails {
+                let b = match tail.unspan() {
+                    Value::Call(..) => root(tail).filter(|&b| named_base(b)),
+                    Value::Var(b) => Some(*b).filter(|&b| view_local(b)),
+                    _ => None,
+                };
+                if let Some(b) = b
+                    && !out.contains(&b)
+                {
+                    out.push(b);
+                }
+            }
         }
         false
     });
     out
+}
+
+/// The expressions a value can deliver: through a block's (or insert's) last operator and both
+/// arms of a branch.  Any other node is its own tail.
+fn value_tails<'a>(value: &'a Value, out: &mut Vec<&'a Value>) {
+    match value.unspan() {
+        Value::Block(b) => {
+            if let Some(last) = b.operators.last() {
+                value_tails(last, out);
+            }
+        }
+        Value::Insert(ops) => {
+            if let Some(last) = ops.last() {
+                value_tails(last, out);
+            }
+        }
+        Value::If(_, a, b) => {
+            value_tails(a, out);
+            value_tails(b, out);
+        }
+        other => out.push(other),
+    }
 }
 
 /// The subject temp of a `??` value (`{#ncc __ncc_N = subject; if __ncc_N { __ncc_N } else { … } }`)

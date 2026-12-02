@@ -4422,7 +4422,7 @@ impl Parser {
     /// The spec of a `{x:spec}` hole whose type owns its spec, as the author wrote it — the
     /// characters from the token ahead (the first after the `:`) up to the `}` that closes the
     /// hole.  Reads the source line and consumes nothing.  A hole closes on its own line
-    /// (`@FR-F-Escape`), so the line holds the whole spec.  Where the lexer can no longer name
+    /// (`@FR-F-Escape`), so the line holds the whole spec.  Where the lexer cannot name
     /// the line, the tokens' own spellings stand in — exact for a word, a mark or a plain
     /// number.
     fn owned_spec_text(&mut self) -> String {
