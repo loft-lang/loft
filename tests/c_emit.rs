@@ -10011,3 +10011,63 @@ fn a_generic_loop_at_text_takes_no_step_copy() {
         "the instance at text copies each element into a step variable"
     );
 }
+
+/// `@FR-L-CapKeep`: the kept-record hand-over is emitted only for a closure built in a loop.
+/// Only such a site builds twice in one frame, so only its records coexist; for a site built
+/// once the displaced record and every taker are one record, and the hand-over is dead code
+/// that grew with the frame's fn-refs times their rebinds (a closure test's C doubled and its
+/// compile time rose tenfold).  `LOFT_NO_LOOP_ONLY_HANDOVER=1` emits it for every site: the
+/// falsifier.
+#[test]
+fn a_closure_built_outside_a_loop_takes_no_kept_record_handover() {
+    let dir = scratch("handover_loop_only");
+    let file = dir.join("keep.loft");
+    fa::write(
+        &file,
+        "struct E { a: integer }\n\
+         fn write_through(out: &fn() -> integer) {\n\
+           d: E = E { a: 88 };\n\
+           out = fn() -> integer { d.a };\n\
+         }\n\
+         fn main() {\n\
+           c: E = E { a: 99 };\n\
+           g: fn() -> integer = fn() -> integer { c.a };\n\
+           write_through(g);\n\
+           k: E = E { a: 7 };\n\
+           f: fn() -> integer = fn() -> integer { k.a };\n\
+           f = fn() -> integer { 100 + k.a };\n\
+           println(\"{g()} {f()}\");\n\
+         }\n",
+    )
+    .expect("write program");
+    let emit = |handover_everywhere: bool| {
+        let c = dir.join(if handover_everywhere {
+            "all.c"
+        } else {
+            "loop.c"
+        });
+        let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+        cmd.arg("--emit-c")
+            .arg(&c)
+            .arg(&file)
+            .env("LOFT_NO_CACHE", "1");
+        if handover_everywhere {
+            cmd.env("LOFT_NO_LOOP_ONLY_HANDOVER", "1");
+        }
+        let out = cmd.output().expect("run loft --emit-c");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        fa::read_to_string(&c).expect("read the unit")
+    };
+    assert!(
+        !emit(false).contains("__kept_"),
+        "a closure built once per frame takes the kept-record hand-over"
+    );
+    assert!(
+        emit(true).contains("__kept_"),
+        "the falsifier: with the hand-over at every site the frame names a kept view"
+    );
+}

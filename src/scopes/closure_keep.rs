@@ -578,7 +578,12 @@ impl Scopes<'_> {
             .captures
             .iter()
             .filter(|(rec, view, x)| {
-                self.closure_keep.kept_elsewhere(*rec)
+                // Only a site built in a loop has two records in one frame: for any other the
+                // displaced record and every taker are one record, and the hand-over is dead
+                // code — code that grew with the frame's fn-refs times their rebinds.
+                (self.closure_keep.loop_built.contains(rec)
+                    || crate::env_once!(std::env::var_os("LOFT_NO_LOOP_ONLY_HANDOVER").is_some()))
+                    && self.closure_keep.kept_elsewhere(*rec)
                     && self.owned_capture(function, data, *rec, view, *x).is_some()
             })
             .map(|(rec, _, _)| *rec)
@@ -901,6 +906,9 @@ pub(crate) struct ClosureKeep {
     /// so its next rebind reads the record it displaces through this (`closure_keep_handover`).
     /// A record is not released while a name holds it, so the view never outlives it.
     pub(super) kept: HashMap<(u16, u16), u16>,
+    /// The `___clos_N` locals whose build lies inside a loop: only such a site builds twice in
+    /// one frame, so only its records can coexist and need a hand-over (`closure_keep_handover`).
+    loop_built: HashSet<u16>,
 }
 
 impl ClosureKeep {
@@ -984,6 +992,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         built_in_loop: &mut bool,
         shared: &mut bool,
         foreign: &mut HashSet<u16>,
+        loop_built: &mut HashSet<u16>,
     ) {
         let inner = in_loop || matches!(node.unspan(), Value::Loop(_));
         match node.unspan() {
@@ -993,6 +1002,9 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
                     && matches!(args.first().map(Value::unspan), Some(Value::Var(r)) if keep.records.contains(r)) =>
             {
                 *built_in_loop = true;
+                if let Some(Value::Var(r)) = args.first().map(Value::unspan) {
+                    loop_built.insert(*r);
+                }
             }
             Value::Set(p, rhs)
                 if keep.links.contains(p)
@@ -1038,9 +1050,11 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
                 built_in_loop,
                 shared,
                 foreign,
+                loop_built,
             );
         });
     }
+    let mut loop_built: HashSet<u16> = HashSet::default();
     walk(
         code,
         false,
@@ -1050,7 +1064,9 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         &mut built_in_loop,
         &mut shared,
         &mut foreign,
+        &mut loop_built,
     );
+    out.loop_built = loop_built;
     let loop_or_shared =
         (built_in_loop && !out.records.is_empty()) || (shared && !out.holders.is_empty());
     // A fn-ref bound to two records needs two: the walk below is skipped for every other frame.
