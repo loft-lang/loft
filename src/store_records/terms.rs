@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
 
 //! `@PLN237` H5 — a finding in the program's terms.  The records and the graphs judge the
 //! lowered function, so their findings name its temps (`__ref_p2_1`, `__ncc_1`, `___clos_1`)
