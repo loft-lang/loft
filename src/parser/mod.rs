@@ -307,6 +307,18 @@ pub(crate) struct SliceCursorSpec {
     pub(crate) rev: bool,
 }
 
+#[derive(Clone)]
+pub(crate) struct RangeCursorSpec {
+    pub(crate) from: Value,
+    pub(crate) from_tp: Type,
+    pub(crate) till: Value,
+    pub(crate) till_tp: Type,
+    pub(crate) inclusive: bool,
+    pub(crate) open_end: bool,
+    pub(crate) rev: bool,
+    pub(crate) whole_enum: Option<(String, Type, bool)>,
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct Parser {
     pub todo_files: Vec<(String, u16)>,
@@ -1323,10 +1335,11 @@ pub struct Parser {
     /// (file, line, position), kept across the passes so the second parses it where the first
     /// did; and the types that lambda's source names while it is parsed.
     pub(crate) cursor_lambda_sites: HashSet<(String, u32, u32)>,
-    pub(crate) cursor_snippet: Option<(Type, Type)>,
+    pub(crate) cursor_snippet: Option<(Type, Type, Option<Type>)>,
     /// `@FR-I-Cursor` — raw slice operands recorded by `parse_vector_index` per `(function, ivar)`
     /// before negative-index clamping, so `v[a..b] as iterator<T>` calls `__cursor_slice`.
     pub(crate) slice_cursors: HashMap<(u32, u16), SliceCursorSpec>,
+    pub(crate) pending_range_cursor: Option<RangeCursorSpec>,
     pub(crate) text_slice_ends: HashMap<(u32, u16), u16>,
     pub(crate) last_slice_subject: Option<Value>,
     pub(crate) last_slice_bounds: Option<RawSliceBounds>,
@@ -2471,6 +2484,7 @@ impl Parser {
             cursor_lambda_sites: HashSet::new(),
             cursor_snippet: None,
             slice_cursors: HashMap::new(),
+            pending_range_cursor: None,
             text_slice_ends: HashMap::new(),
             last_slice_subject: None,
             last_slice_bounds: None,

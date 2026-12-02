@@ -1367,6 +1367,21 @@ impl Parser {
             self.stmt_if_pending = self.lexer.peek_token("if") || self.lexer.peek_token("match");
             let pending_before = self.pending_arm_mismatch.take();
             t = self.expression(&mut n);
+            if self.lexer.has_token("..") {
+                self.lexer.has_token("=");
+                if !self.lexer.peek_token(";") && !self.lexer.peek_token("}") {
+                    let mut discard_till = Value::Null;
+                    self.expression(&mut discard_till);
+                }
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a range is not a value — iterate it in a `for` loop or cast it to a \
+                         cursor with `(a..b) as iterator<integer>`"
+                    );
+                }
+            }
             last_fact = std::mem::take(&mut self.operand_fact); // @PLN187
             self.state_trace_value(&stmt_at, &t);
             self.state_trace_vars(&stmt_at);

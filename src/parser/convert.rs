@@ -427,8 +427,12 @@ impl Parser {
     ) -> Option<bool> {
         let rev_pending = std::mem::take(&mut self.rev_cursor_pending);
         let Type::Iterator(want, _, _) = to.base().clone() else {
+            self.pending_range_cursor = None;
             return None;
         };
+        if let Some(made) = self.range_cursor_cast(code, to, &want) {
+            return Some(made);
+        }
         if let Some(made) = self.keyed_cursor_cast(code, from, to, &want, rev_pending) {
             return Some(made);
         }
@@ -753,7 +757,9 @@ impl Parser {
         let mut lexer = crate::lexer::Lexer::default();
         lexer.parse_string(if rev { WALK_REV } else { WALK }, "<cursor>");
         let outer = std::mem::replace(&mut self.lexer, lexer);
-        let outer_types = self.cursor_snippet.replace((source.clone(), item.clone()));
+        let outer_types = self
+            .cursor_snippet
+            .replace((source.clone(), item.clone(), None));
         let mut made = Value::Null;
         self.parse_lambda(&mut made);
         self.cursor_snippet = outer_types;
@@ -779,6 +785,261 @@ impl Parser {
             && self.data.attr_type(d, 0).is_unknown()
         {
             self.data.set_attr_type(d, 0, source.clone());
+        }
+        d
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles whole-enum, variant-range, and integer-range cursor casts in one seam"
+    )]
+    fn range_cursor_cast(&mut self, code: &mut Value, to: &mut Type, want: &Type) -> Option<bool> {
+        let spec = self.pending_range_cursor.take()?;
+        let count_tp = self.count_type();
+        fn widen_unforced_int(tp: &Type, count_tp: &Type) -> Type {
+            match tp {
+                Type::Optional(inner) => Type::optional(widen_unforced_int(inner, count_tp)),
+                Type::RefVar(inner) | Type::Rewritten(inner) => widen_unforced_int(inner, count_tp),
+                Type::Integer(s) if s.forced_size.is_none() => count_tp.clone(),
+                other => other.clone(),
+            }
+        }
+        if let Some((enum_name, enum_tp, struct_enum)) = spec.whole_enum {
+            if struct_enum {
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a cursor walks the variants of an enum without fields, and `{enum_name}`'s \
+                         variants carry fields — `type_of(x).variants` lists their names"
+                    );
+                }
+                *code = Value::Null;
+                return Some(false);
+            }
+            let item = enum_tp.base().clone();
+            let snippet = if spec.rev {
+                format!(
+                    "(c: __cursor_source) -> iterator<__cursor_item> {{ for e in rev({enum_name}) {{ yield e; }} }}"
+                )
+            } else {
+                format!(
+                    "(c: __cursor_source) -> iterator<__cursor_item> {{ for e in {enum_name} {{ yield e; }} }}"
+                )
+            };
+            let dummy_src = crate::data::I64.clone();
+            let d = self.range_cursor_lambda(&snippet, &dummy_src, &item, None);
+            if !item.is_equal(want) && !want.is_unknown() {
+                if !self.first_pass {
+                    let i = item.source_name(&self.data);
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a `{enum_name}` walks `{i}`, so its cursor is `iterator<{i}>`"
+                    );
+                }
+                *code = Value::Null;
+                return Some(false);
+            }
+            if d == u32::MAX {
+                *code = Value::Null;
+                return Some(false);
+            }
+            *code = Value::Call(d, vec![Value::Int(0)]);
+            let made = Type::Iterator(
+                Box::new(item),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            );
+            self.convert_cursor_keeps(code, &made, to);
+            return Some(true);
+        }
+        if !self.first_pass
+            && (matches!(spec.from.unspan(), Value::Null)
+                || (!spec.open_end && matches!(spec.till.unspan(), Value::Null)))
+        {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "a range bound is `null`, so this cursor never yields an item"
+            );
+            *code = Value::Null;
+            return Some(false);
+        }
+        let p_from = widen_unforced_int(&spec.from_tp, &count_tp);
+        let p_till = (!spec.open_end).then(|| widen_unforced_int(&spec.till_tp, &count_tp));
+        let item = if let Type::Enum(e, struct_enum, _) = p_from.base() {
+            if *struct_enum {
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a cursor walks the variants of an enum without fields, and `{}`'s \
+                         variants carry fields — `type_of(x).variants` lists their names",
+                        p_from.base().source_name(&self.data)
+                    );
+                }
+                *code = Value::Null;
+                return Some(false);
+            }
+            if !spec.open_end
+                && !spec.till_tp.is_unknown()
+                && !matches!(spec.till_tp.base(), Type::Enum(t, _, _) if t == e)
+            {
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a range of `{}` ends at a `{}`: both ends are variants of one enum",
+                        p_from.base().source_name(&self.data),
+                        spec.till_tp.base().source_name(&self.data)
+                    );
+                }
+                *code = Value::Null;
+                return Some(false);
+            }
+            p_from.base().clone()
+        } else if matches!(p_from.base(), Type::Integer(_))
+            && (spec.open_end
+                || matches!(spec.till_tp.peel_link().base(), Type::Integer(_))
+                || spec.till_tp.is_unknown())
+        {
+            let base_from = p_from.base().clone();
+            let end_fits_start = !spec.open_end
+                && self.int_range(&spec.till).is_some_and(|(_, hi)| {
+                    let last = if spec.inclusive {
+                        hi
+                    } else {
+                        hi.saturating_sub(1)
+                    };
+                    matches!(&base_from, Type::Integer(s)
+                        if last <= s.max && last >= i64::from(s.min))
+                });
+            if spec.open_end || end_fits_start || spec.till_tp.is_unknown() {
+                base_from
+            } else if let Some(ref pt) = p_till {
+                self.integer_arm_union(&base_from, pt.base())
+                    .map_or(base_from, |joined| joined.base().clone())
+            } else {
+                base_from
+            }
+        } else if p_from.is_unknown() || (!spec.open_end && spec.till_tp.is_unknown()) {
+            want.clone()
+        } else {
+            if !self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "Cannot form a range cursor over `{}`",
+                    spec.from_tp.source_name(&self.data)
+                );
+            }
+            *code = Value::Null;
+            return Some(false);
+        };
+        let snippet = if spec.open_end {
+            "(a: __cursor_source) -> iterator<__cursor_item> { for e in a.. { yield e; } }"
+        } else if spec.rev && spec.inclusive {
+            "(a: __cursor_source, b: __cursor_till) -> iterator<__cursor_item> { for e in rev(a..=b) { yield e; } }"
+        } else if spec.rev {
+            "(a: __cursor_source, b: __cursor_till) -> iterator<__cursor_item> { for e in rev(a..b) { yield e; } }"
+        } else if spec.inclusive {
+            "(a: __cursor_source, b: __cursor_till) -> iterator<__cursor_item> { for e in a..=b { yield e; } }"
+        } else {
+            "(a: __cursor_source, b: __cursor_till) -> iterator<__cursor_item> { for e in a..b { yield e; } }"
+        };
+        let d = self.range_cursor_lambda(snippet, &p_from, &item, p_till.as_ref());
+        if !item.is_equal(want) && !want.is_unknown() && !item.is_unknown() {
+            if !self.first_pass {
+                let i = item.source_name(&self.data);
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "a range of `{i}` walks `{i}`, so its cursor is `iterator<{i}>`"
+                );
+            }
+            *code = Value::Null;
+            return Some(false);
+        }
+        if d == u32::MAX {
+            *code = Value::Null;
+            return Some(false);
+        }
+        let mut from_arg = spec.from;
+        if !self.first_pass {
+            self.convert(&mut from_arg, &spec.from_tp, &p_from);
+        }
+        let mut args = vec![from_arg];
+        if let Some(ref pt) = p_till {
+            let mut till_arg = spec.till;
+            if !self.first_pass {
+                self.convert(&mut till_arg, &spec.till_tp, pt);
+            }
+            args.push(till_arg);
+        }
+        *code = Value::Call(d, args);
+        let made = Type::Iterator(
+            Box::new(item),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        );
+        self.convert_cursor_keeps(code, &made, to);
+        Some(true)
+    }
+
+    fn range_cursor_lambda(
+        &mut self,
+        snippet: &str,
+        source: &Type,
+        item: &Type,
+        till: Option<&Type>,
+    ) -> u32 {
+        let mut lexer = crate::lexer::Lexer::default();
+        lexer.parse_string(snippet, "<range-cursor>");
+        let outer = std::mem::replace(&mut self.lexer, lexer);
+        let outer_types =
+            self.cursor_snippet
+                .replace((source.clone(), item.clone(), till.cloned()));
+        let mut made = Value::Null;
+        self.parse_lambda(&mut made);
+        self.cursor_snippet = outer_types;
+        let walked = std::mem::replace(&mut self.lexer, outer);
+        if walked.diagnostics().level() >= Level::Error && !self.first_pass {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "the cursor over `{}` could not be made",
+                source.source_name(&self.data)
+            );
+        }
+        let d = match made.unspan() {
+            Value::FnRef(d, _, _) => u32::try_from(*d).unwrap_or(u32::MAX),
+            Value::Int(d) => u32::try_from(*d).unwrap_or(u32::MAX),
+            _ => u32::MAX,
+        };
+        if d != u32::MAX && !self.first_pass {
+            if !source.is_unknown() && self.data.attr_type(d, 0).is_unknown() {
+                self.data.set_attr_type(d, 0, source.clone());
+            }
+            if let Some(t) = till
+                && !t.is_unknown()
+                && self.data.def(d).attributes.len() > 1
+                && self.data.attr_type(d, 1).is_unknown()
+            {
+                self.data.set_attr_type(d, 1, t.clone());
+            }
+            if !item.is_unknown()
+                && matches!(
+                    &self.data.definitions[d as usize].returned,
+                    Type::Iterator(inner, _, _) if inner.is_unknown()
+                )
+            {
+                self.data.definitions[d as usize].returned = Type::Iterator(
+                    Box::new(item.clone()),
+                    Box::new(Type::Null),
+                    crate::data::CursorKeeps::NONE,
+                );
+            }
         }
         d
     }

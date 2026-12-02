@@ -1116,6 +1116,47 @@ impl Parser {
                 *val = Value::Tuple(values);
                 self.settle_tuple_literal(facts);
                 Type::Tuple(types)
+            } else if self.lexer.has_token("..") {
+                let incl = self.lexer.has_token("=");
+                let open_end = !incl && self.lexer.peek_token(")");
+                let mut till = Value::Null;
+                let till_tp = if open_end {
+                    Type::Null
+                } else {
+                    self.expression(&mut till)
+                };
+                if seeding {
+                    self.expected = saved_expected;
+                }
+                self.lexer.token(")");
+                if !self.paren_as_iterator_follows() {
+                    if !self.first_pass {
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "a range is not a value — iterate it in a `for` loop or cast it to a \
+                             cursor with `(a..b) as iterator<integer>`"
+                        );
+                    }
+                    *val = Value::Null;
+                    return Type::Never;
+                }
+                let from_expr = std::mem::replace(val, Value::Null);
+                self.pending_range_cursor = Some(crate::parser::RangeCursorSpec {
+                    from: from_expr,
+                    from_tp: t.clone(),
+                    till,
+                    till_tp,
+                    inclusive: incl,
+                    open_end,
+                    rev: false,
+                    whole_enum: None,
+                });
+                Type::Iterator(
+                    Box::new(t.base().clone()),
+                    Box::new(Type::Null),
+                    crate::data::CursorKeeps::NONE,
+                )
             } else {
                 // @PLN187 — a parenthesised value is the value: its fact passes through.
                 if self.abstract_on() {
@@ -1393,6 +1434,31 @@ impl Parser {
             self.parse_intrinsic_call(val, "panic")
         } else if !self.vars.name_exists("rev") && self.rev_as_iterator_follows() {
             self.parse_rev_cursor_source(val)
+        } else if matches!(&self.lexer.peek().has, crate::lexer::LexItem::Identifier(n)
+            if !self.vars.name_exists(n)
+                && self.data.def_nr(n) != u32::MAX
+                && self.data.def_type(self.data.def_nr(n)) == crate::data::DefType::Enum)
+            && self.enum_as_iterator_follows()
+        {
+            let name = self.lexer.has_identifier().unwrap_or_default();
+            if let Some(tp @ Type::Enum(_, struct_enum, _)) =
+                self.parse_type_inner(u32::MAX, &name, false)
+            {
+                *val = Value::Int(0);
+                self.pending_range_cursor = Some(crate::parser::RangeCursorSpec {
+                    from: Value::Int(0),
+                    from_tp: crate::data::I64.clone(),
+                    till: Value::Null,
+                    till_tp: Type::Null,
+                    inclusive: true,
+                    open_end: true,
+                    rev: false,
+                    whole_enum: Some((name, tp.clone(), struct_enum)),
+                });
+                tp
+            } else {
+                Type::Unknown(0)
+            }
         } else if let Some((name, name_pos)) = self.lexer.has_identifier_pos() {
             // @PLN22 Phase 1 — when the receiver context (`parent_tp`) is not
             // itself an enum, supply the operand's expected enum so a bare
