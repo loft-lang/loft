@@ -90,7 +90,7 @@ row whose skill was deleted.
 | `loft-optimize` | 2026-11-30 | `9b4bfd893d` |
 | `loft-plan-workflow` | 2026-12-02 | `aba12afc99` |
 | `loft-test` | 2026-12-02 | `aba12afc99` |
-| `loft-write` | 2026-12-02 | `aba12afc99` |
+| `loft-write` | 2026-12-02 | `8aaa6531a9` |
 | `split-file` | 2026-12-02 | `0526fcd0e2` |
 
 ## Findings that outlive a single review
