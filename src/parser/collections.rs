@@ -10156,6 +10156,7 @@ impl Parser {
             || for_var == u16::MAX
             || is_coroutine_loop
             || var_tp.base().heap_def_nr().is_none()
+            || self.item_is_type_variable(var_tp)
             || matches!(self.vars.tp(for_var).base(), Type::RefVar(_))
             || matches!(in_type.peel_link().base(), Type::Iterator(_, s, _) if !matches!(s.base(), Type::Null))
         {
@@ -10176,6 +10177,14 @@ impl Parser {
         self.apply_loop_item_split(for_var, existing_step, src_exprs, for_next)
     }
 
+    /// A generic body's loop item typed by a type variable: its instances clone this body, so a
+    /// split made here reaches an instance at `text` or a scalar, whose step copy nothing frees.
+    /// Such an item is not split (the generic body walks as before the split existed).
+    fn item_is_type_variable(&self, var_tp: &Type) -> bool {
+        matches!(var_tp.base(), Type::Reference(d, _) | Type::Enum(d, _, _)
+            if self.data.is_type_var_placeholder(*d))
+    }
+
     /// [`Self::split_loop_item_view`] for a callback combinator (`any`/`all`/`count_if`) whose
     /// body is always a call.
     pub(crate) fn split_loop_item_view_unconditional(
@@ -10189,6 +10198,7 @@ impl Parser {
         if self.first_pass
             || for_var == u16::MAX
             || var_tp.base().heap_def_nr().is_none()
+            || self.item_is_type_variable(var_tp)
             || matches!(self.vars.tp(for_var).base(), Type::RefVar(_))
             || matches!(in_type.peel_link().base(), Type::Iterator(_, s, _) if !matches!(s.base(), Type::Null))
         {

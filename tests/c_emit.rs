@@ -9971,3 +9971,43 @@ fn the_native_live_tier_inlines_a_lambda_literal_into_its_function() {
         "LOFT_NO_INLINE_OPEN_LAMBDA=1 should keep the lambda calls"
     );
 }
+
+/// `@FR-I-Item`: a generic body's loop item typed by a type variable is not split.  The
+/// instances clone the body, so a split there reached an instance at `text` as a `__cur_` step
+/// copy of each element that nothing freed (16 bytes per walk under valgrind, interpreter and C
+/// alike).  The record instances walk as the generic body always did.
+#[test]
+fn a_generic_loop_at_text_takes_no_step_copy() {
+    let dir = scratch("generic_text_item");
+    let file = dir.join("keep.loft");
+    fa::write(
+        &file,
+        "fn keep<T>(v: vector<T>, f: fn(T) -> boolean) -> vector<T> { v.filter(f) }\n\
+         fn main() {\n\
+           t = [\"p\", \"qq\"];\n\
+           println(\"{keep(t, |x| { len(x) > 1 })}\");\n\
+         }\n",
+    )
+    .expect("write program");
+    let c = dir.join("keep.c");
+    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .arg("--emit-c")
+        .arg(&c)
+        .arg(&file)
+        .env("LOFT_NO_CACHE", "1")
+        .output()
+        .expect("run loft --emit-c");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = fa::read_to_string(&c).expect("read the unit");
+    let body_fn = reached_body(&text, "i_4text_n_keep");
+    let at = definition_of(&text, &body_fn).expect("the text instance is written");
+    let end = text[at..].find("\n}\n").map_or(text.len(), |e| at + e);
+    assert!(
+        !text[at..end].contains("__cur_"),
+        "the instance at text copies each element into a step variable"
+    );
+}
