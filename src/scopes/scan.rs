@@ -367,10 +367,17 @@ impl Scopes<'_> {
                     && super::backings::delivered_work_ref(value, function, data).is_some();
                 let mut bound = Vec::new();
                 Self::bound_ncc_temps(value, &mut bound);
+                // A first bind inside a nested block (an `if` arm, a loop body) owns its `??`'s
+                // stores there (loft#2743); at the function's own scope the head already is.
+                let owner =
+                    (first && self.scope > 1).then(|| *self.var_mapping.get(ov).unwrap_or(ov));
                 let fresh: Vec<u16> = bound
                     .into_iter()
-                    .filter(|t| self.ncc_bound.insert(*t))
+                    .filter(|t| !self.ncc_bound.contains_key(t))
                     .collect();
+                for t in &fresh {
+                    self.ncc_bound.insert(*t, owner);
+                }
                 let set = self.scan_set(*ov, value, function, data);
                 for t in fresh {
                     self.ncc_bound.remove(&t);
@@ -1206,11 +1213,23 @@ impl Scopes<'_> {
             return;
         };
         let t = *self.var_mapping.get(t0).unwrap_or(t0);
-        if self.ncc_bound.contains(t0)
-            || !function.name(t).starts_with("__ncc_")
+        // `@FR-H-Drop`, loft#2743 — a `??` a local's first bind in a nested block receives is
+        // that local's: its temps and holders take the same path, so they land in the local's
+        // scope and release at its end, in its turn.  Any other binding keeps the head's.
+        let owner = match self.ncc_bound.get(t0) {
+            None => None,
+            Some(Some(v))
+                if !crate::env_once!(std::env::var_os("LOFT_NO_NCC_BOUND_SCOPE").is_some()) =>
+            {
+                Some(*v)
+            }
+            Some(_) => return,
+        };
+        if !function.name(t).starts_with("__ncc_")
             || !matches!(function.tp(t), Type::Reference(_, _))
             || function.is_skip_free(t)
-            || (0..function.count()).any(|u| u != t && function.tp(u).depend().contains(&t))
+            || (0..function.count())
+                .any(|u| u != t && Some(u) != owner && function.tp(u).depend().contains(&t))
         {
             return;
         }
@@ -1255,7 +1274,39 @@ impl Scopes<'_> {
         }
     }
 
-    pub(super) fn ncc_in_binding_turn(&mut self, v: u16, value: &Value, function: &Function) {
+    /// `@FR-H-Drop` — a REBIND's `??` owners take the local's place in the sweep: just before
+    /// it, where it was declared, so they release in its turn, not in the temps' creation order
+    /// at the head (loft#2743).  Only the `??`'s compiler temps in the local's own scope: a
+    /// default that is a program local (`c = f() ?? c`) keeps its own place, and moved, it was
+    /// dropped from the sweep with its temp (a leak per run in `L-CapHeap/1085b`).
+    /// `LOFT_NO_NCC_REBIND_TURN=1` leaves every rebind's.
+    fn ncc_in_rebind_turn(&mut self, v: u16, owners: &[u16]) {
+        if crate::env_once!(std::env::var_os("LOFT_NO_NCC_REBIND_TURN").is_some()) {
+            return;
+        }
+        let home = self.var_scope.get(&v).copied();
+        let owners: Vec<u16> = owners
+            .iter()
+            .copied()
+            .filter(|o| self.var_order.contains(o) && self.var_scope.get(o).copied() == home)
+            .collect();
+        if owners.is_empty() || home.is_none() || !self.var_order.contains(&v) {
+            return;
+        }
+        self.var_order.retain(|x| !owners.contains(x));
+        if let Some(pos) = self.var_order.iter().position(|x| *x == v) {
+            self.var_order
+                .splice(pos..pos, owners.iter().rev().copied());
+        }
+    }
+
+    pub(super) fn ncc_in_binding_turn(
+        &mut self,
+        v: u16,
+        value: &Value,
+        function: &Function,
+        first: bool,
+    ) {
         fn turn(bl: &crate::data::Block, function: &Function, out: &mut Vec<u16>) {
             let Some(Value::Set(t, _)) = bl.operators.first().map(Value::unspan) else {
                 return;
@@ -1264,7 +1315,13 @@ impl Scopes<'_> {
                 return;
             }
             out.push(*t);
-            out.extend(Scopes::ncc_fallback_holders(bl));
+            // A holder is a compiler temp the `??` minted for its default; a default that is a
+            // program local (`?? d`, `c = f() ?? c`) is that local's, with its own turn.
+            out.extend(
+                Scopes::ncc_fallback_holders(bl)
+                    .into_iter()
+                    .filter(|h| function.name(*h).starts_with("__") && !function.is_skip_free(*h)),
+            );
             let mut arms = Vec::new();
             if let Some(last) = bl.operators.last() {
                 Scopes::ncc_tail_arms(last, &mut arms);
@@ -1280,14 +1337,38 @@ impl Scopes<'_> {
         if crate::env_once!(std::env::var_os("LOFT_NO_NCC_BINDING_TURN").is_some()) {
             return;
         }
-        let Value::Block(bl) = value.unspan() else {
-            return;
-        };
-        if bl.name != "ncc" {
+        // The `??` blocks the local receives: the value itself, or through `if` arms and block
+        // tails (`y = if c { f() ?? d } else { e }`, loft#2743).
+        fn tails<'a>(val: &'a Value, out: &mut Vec<&'a crate::data::Block>) {
+            match val.unspan() {
+                Value::Block(b) if b.name == "ncc" => out.push(b),
+                Value::Block(b) => {
+                    if let Some(last) = b.operators.last() {
+                        tails(last, out);
+                    }
+                }
+                Value::If(_, t, f) => {
+                    tails(t, out);
+                    tails(f, out);
+                }
+                Value::Insert(ops) => {
+                    if let Some(last) = ops.last() {
+                        tails(last, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut blocks = Vec::new();
+        tails(value, &mut blocks);
+        let mut owners = Vec::new();
+        for bl in &blocks {
+            turn(bl, function, &mut owners);
+        }
+        if !first {
+            self.ncc_in_rebind_turn(v, &owners);
             return;
         }
-        let mut owners = Vec::new();
-        turn(bl, function, &mut owners);
         if owners.is_empty() || self.var_order.last() != Some(&v) {
             return;
         }
@@ -1602,8 +1683,7 @@ impl Scopes<'_> {
         // result and the temps it borrows stayed behind, loft#2741); take every var it could
         // evaluate to (both arms of an `if`, etc.).
         let Some(result) = ops.iter().rev().find(|o| {
-            scope_free_op_var(o, data).is_none()
-                && super::owner_handover::released_record(o, data).is_none()
+            scope_free_op_var(o, data).is_none() && super::drops::scope_hook_var(o, data).is_none()
         }) else {
             return HashSet::default();
         };
@@ -1693,12 +1773,10 @@ fn drop_tail_frees(ops: &mut Vec<Value>, hoisted: &[u16], data: &Data) {
     ops.retain(|op| {
         scope_free_op_var(op, data).is_none_or(|v| !hoisted.contains(&v))
             && !(hooks
-                && super::owner_handover::released_record(op, data)
-                    .is_some_and(|v| hoisted.contains(&v)))
+                && super::drops::scope_hook_var(op, data).is_some_and(|v| hoisted.contains(&v)))
     });
     let tail = ops.iter_mut().rev().find(|o| {
-        scope_free_op_var(o, data).is_none()
-            && super::owner_handover::released_record(o, data).is_none()
+        scope_free_op_var(o, data).is_none() && super::drops::scope_hook_var(o, data).is_none()
     });
     if let Some(Value::Block(bl)) = tail {
         drop_tail_frees(&mut bl.operators, hoisted, data);

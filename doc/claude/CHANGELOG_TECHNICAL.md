@@ -10,7 +10,7 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
-### A `??` read inline is the statement's; a null answer is handed no placeholder
+### A `??` is its reader's: inline the statement's, bound the local's; a null answer is handed no placeholder
 
 - An owned record `??` subject that no binding receives (the value is formatted, passed, or
   has a field read off it) is the statement's, as an inline call's lift is
@@ -28,8 +28,27 @@ All notable changes to the loft language and interpreter.
   (`buffer_feeds_optional_answer`, `@FR-H-Drop`, loft#2742): on its null path the callee
   released the pool's placeholder and ran the hook on a record nobody built.
   `LOFT_NO_OPTIONAL_ANSWER_UNPOOLED=1` pools it again.
-- Open (loft#2743): a `??` bound inside an `if` arm or a loop body, or at a rebind, still
-  keeps its records to the function's end, as on main.
+- A `??` a local's FIRST bind in a nested block (an `if` arm, a loop body) receives is that
+  local's (`ncc_bound` carries the local): its temps and compiler holders take the statement
+  path, so the hoist lands them in the local's scope and they release at its end
+  (`@FR-H-Drop`, loft#2743).  `LOFT_NO_NCC_BOUND_SCOPE=1` keeps them at the head.
+- The binding turn finds the `??` blocks through `if` arms and block tails
+  (`y = if c { f() ?? d } else { e }`), and a REBIND's temps take the local's place in the sweep
+  (`Scopes::ncc_in_rebind_turn`).  `LOFT_NO_NCC_REBIND_TURN=1` leaves a rebind's at the head.
+  The turn's owners are the `??`'s compiler temps only: a default that is a program local
+  (`c = f() ?? c`) was taken for a holder and dropped from the sweep with the temp.
+- A scope-end hook is recognised in every form `drops::drop_hook` emits (`drops::scope_hook_var`:
+  the type's bare `OpDrop` as well as an `OpDropAll` cascade) where a value block's result and
+  tail frees are read.  Reading only `OpDropAll`, a `??` on a type that is its own hook read its
+  temp's guard as the block's result: the literal default's holder stayed behind and was freed
+  at the block's exit, and the temp's hook ran twice.  `LOFT_NO_OWN_HOOK_GUARD=1` reads only
+  the cascade.
+- The store records see that read after a free (the checker's half of loft#2743): a store only
+  a waiting block value names is kept (`Run::normalize`, `LOFT_RECORDS_NO_PENDING_VALUE`), the
+  graphs follow a `-> T?` call's null answer (`LOFT_RECORDS_SHAPES_NO_NULL_ANSWER`), and a
+  buffer-filling `-> T?` callee handed a null buffer may answer null
+  (`LOFT_RECORDS_NO_BUF_NULL_ANSWER`).  The two release-ORDER cures stay in
+  `tests/catches_records.baseline`: a hook run late is no store-lifetime fault.
 
 ### The release review's fixes: the receiver lint, the type-variable guard, the owned spec, the case table
 

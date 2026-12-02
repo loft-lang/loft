@@ -19,6 +19,8 @@ rules/closures/L-CapRebind/a-rebind-of-a-captured-local-leaves-the-record-the-st
 rules/closures/L-CapRebind/a-rebind-of-a-captured-local-leaves-the-record-the-store-its-build-named.loft	LOFT_NO_OWNER_WITNESS	STATIC
 rules/heap/H-Drop/2741-a-coalesce-read-inline-releases-at-its-statements-end.loft	LOFT_NO_NCC_STATEMENT_SCOPE	CLEAN
 rules/heap/H-Drop/2742-a-null-answer-runs-no-hook.loft	LOFT_NO_OPTIONAL_ANSWER_UNPOOLED	CLEAN
+rules/heap/H-Drop/2743-a-coalesce-a-local-receives-is-that-locals.loft	LOFT_NO_NCC_BOUND_SCOPE	CLEAN
+rules/heap/H-Drop/2743-a-coalesce-a-local-receives-is-that-locals.loft	LOFT_NO_NCC_REBIND_TURN	CLEAN
 rules/heap/H-Drop/a-coalesce-local-releases-in-reverse-binding-order.loft	LOFT_NO_NCC_BINDING_TURN	CLEAN
 rules/heap/H-Free/a-call-frees-the-record-it-made-for-an-argument-however-it-was-built.loft	LOFT_NO_SCALAR_VECTOR_EXEMPT	CLEAN
 rules/heap/H-Free/an-early-exit-frees-what-the-frame-owns-whoever-would-fill-it-later.loft	LOFT_NO_RET_SRC_OWNS	CLEAN

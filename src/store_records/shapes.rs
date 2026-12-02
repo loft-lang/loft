@@ -1230,6 +1230,11 @@ impl Run<'_> {
             .copied()
             .unwrap_or(u32::MAX);
         let summary = self.summaries.get(&d).copied();
+        // A `-> T?` callee may answer null instead, as the records read it (`Run::call`): a
+        // graph of its own, so the arms a null test of the answer opens are followed
+        // (`LOFT_RECORDS_SHAPES_NO_NULL_ANSWER=1` mints the record alone).
+        let may_null = matches!(self.data.def(d).returned(), crate::data::Type::Optional(_))
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_SHAPES_NO_NULL_ANSWER").is_some());
         let arg = |run: &Self, g: &Graph, i: u16| {
             args.get(i as usize)
                 .map_or(Tgt::Unknown, |a| match run.operand(g, a) {
@@ -1256,7 +1261,7 @@ impl Run<'_> {
                 _ if summary.is_some() => {}
                 _ => return vec![Tgt::Unknown],
             }
-            match summary {
+            let mut alts = match summary {
                 Some(super::Summary::Fresh) => vec![run.mint(g, site)],
                 Some(super::Summary::Arg(i)) => vec![arg(run, g, i)],
                 Some(super::Summary::Join(i)) => {
@@ -1288,7 +1293,11 @@ impl Run<'_> {
                     vec![buf, arg(run, g, a)]
                 }
                 _ => vec![Tgt::Unknown],
+            };
+            if may_null && !alts.contains(&Tgt::Null) && !alts.contains(&Tgt::Unknown) {
+                alts.push(Tgt::Null);
             }
+            alts
         });
     }
 

@@ -615,9 +615,7 @@ fn findings_name_the_programs_terms() {
         );
     }
     assert!(
-        lines
-            .iter()
-            .any(|l| l.contains("the `P` built at line 6")),
+        lines.iter().any(|l| l.contains("the `P` built at line 6")),
         "no finding names the fallback's record: {lines:?}"
     );
     let raw = terms_findings(&[("LOFT_STORE_EXPLAIN_ALL", "1")]);

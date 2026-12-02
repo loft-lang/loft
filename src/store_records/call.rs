@@ -1695,8 +1695,19 @@ impl Run<'_> {
             {
                 let site = self.site(node, Origin::Call(d));
                 let k = Self::fresh(&mut s, site);
+                // A `-> T?` callee may answer null instead (`if … { return null; } T { … }`),
+                // as `Fresh` says: the store is named only where the answer is present.
+                // `LOFT_RECORDS_NO_BUF_NULL_ANSWER=1` answers the store alone.
+                let mut pts: Pts = [Pt::Store(k)].into();
+                if matches!(def.returned(), crate::data::Type::Optional(_))
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_RECORDS_NO_BUF_NULL_ANSWER").is_some()
+                    )
+                {
+                    pts.insert(Pt::Null);
+                }
                 Val {
-                    pts: [Pt::Store(k)].into(),
+                    pts,
                     corr: [k].into(),
                 }
             }

@@ -188,7 +188,7 @@ pub(super) fn run_scan_phase(
         lift_vars: Vec::new(),
         ncc_lifts: Vec::new(),
         ncc_home: HashMap::default(),
-        ncc_bound: HashSet::default(),
+        ncc_bound: HashMap::default(),
         lift_texts: Vec::new(),
         ret_temp_counter: 0,
         paired_witness: HashMap::default(),

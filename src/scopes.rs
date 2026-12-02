@@ -250,7 +250,8 @@ struct Scopes<'s> {
     /// The temps of the `??` blocks a binding being scanned receives as its value (through `if`
     /// arms, block tails and a chain's fallback arms): those stay the binding's
     /// (`ncc_statement_scope`).
-    ncc_bound: HashSet<u16>,
+    /// With the local a FIRST bind in a nested scope declares, which owns them there (`Some`).
+    ncc_bound: HashMap<u16, Option<u16>>,
     /// Text temps minted mid-scan (the block-VALUE `__blk_N` hoists) whose
     /// `String` must be DECLARED at function scope on native — a block-local
     /// `String` behind the block's `Str` value is E0597 ("dropped while
