@@ -108,4 +108,39 @@ backend (`@C170`, `@PLN91`) shifted native library bindings strictly to `#c` dec
 and thin ANSI-C shims built by the C backend's own C compiler
 ([PACKAGES_C_BINDING.md](PACKAGES_C_BINDING.md), [THIRDPARTY.md](THIRDPARTY.md)).
 
+## Owner rulings behind Goal F, with their dates
+
+[GOALS_SURFACE.md](GOALS_SURFACE.md) states these rulings as rules; their dates were:
+
+- *F beyond the compiler — the engine takes the fastest path* (user-stated core value,
+  2026-06-10), with the engine-host transport stack (@PLN18 05a) as the worked model and
+  the bulk channel (05c) parked at the time.
+- *F extends to the OUTPUT, not just the syntax* (user-stated, 2026-07-31).
+- *The natural form is the canonical form — and so the optimised one* (owner, 2026-09-15).
+- *The plain spelling is the fast one*, and its clarification that the compiler and the
+  stdlib do the tricks — any optimisation is fair game as long as it is safe (owner,
+  2026-12-02; [GOALS_PERFORMANCE.md](GOALS_PERFORMANCE.md#the-plain-spelling-is-the-fast-one)).
+
+Goal G's model harness, the drawing library's `bench/`, was first measured in loft#1426.
+
+## Where GOALS.md's sections went — the split of 2026-12-02
+
+On 2026-12-02 GOALS.md became a short statement and its explanations moved, by subject,
+into their own documents.  A text reference of the form "GOALS.md § X" written before then
+resolves here:
+
+| GOALS.md § (before the split) | now in |
+|---|---|
+| Purpose — what loft is for; The deeper aim; The destination is BORING; Fixable end to end | [GOALS_PURPOSE.md](GOALS_PURPOSE.md) |
+| Legible cost (with *no gun to shoot yourself in the foot with* and *the plain spelling is the fast one*); Goal G | [GOALS_PERFORMANCE.md](GOALS_PERFORMANCE.md) |
+| Why a language, not a store bolted on; Minimum syntax, maximum value; The three designs | [GOALS_LANGUAGE.md](GOALS_LANGUAGE.md) |
+| North star; Stability trumps features; Goal A | [GOALS_SOUNDNESS.md](GOALS_SOUNDNESS.md) (each also stated in brief in GOALS.md) |
+| Goal B | [GOALS_RELEASE.md](GOALS_RELEASE.md) |
+| Goal C; The two floors; the foundation-goals paragraph | [GOALS_DOGFOOD.md](GOALS_DOGFOOD.md) |
+| Goal D; *The largest instance — the two backends* | [GOALS_PARITY.md](GOALS_PARITY.md) |
+| Goal E | [GOALS_MEMORY.md](GOALS_MEMORY.md) |
+| Goal F | [GOALS_SURFACE.md](GOALS_SURFACE.md) |
+| The three engines; The method mirrors the goals; Bugs hide things; Don't tolerate re-derivation patterns | [GOALS_METHOD.md](GOALS_METHOD.md) |
+| The goals at a glance; How the goals relate | GOALS.md itself |
+
 
