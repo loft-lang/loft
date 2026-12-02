@@ -6259,7 +6259,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             goals.push(in_t.clone());
         }
         aliases.retain(|v| {
-            !self.vars.is_inline_ref(*v) && self.type_may_hold(self.vars.tp(*v), &goals)
+            !self.vars.is_inline_ref(*v)
+                && crate::data::type_may_hold(&self.data, self.vars.tp(*v), &goals)
         });
         let compatible = |a: &Option<PlaceStep>, b: &Option<PlaceStep>| match (a, b) {
             (Some(PlaceStep::Field(x)), Some(PlaceStep::Field(y)))
@@ -6309,70 +6310,6 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 }),
             })
         })
-    }
-
-    /// Can a value of type `from` be, or hold inside it, a value shaped like one of `goals`
-    /// — through vector elements, tuple members, struct fields and enum variants?  Types
-    /// compare by SHAPE (a record by its definition, a number by its kind), so a narrowed
-    /// integer and its plain spelling are one.  An unresolved or opaque type answers `true`.
-    fn type_may_hold(&self, from: &Type, goals: &[Type]) -> bool {
-        fn shape_eq(a: &Type, b: &Type) -> bool {
-            match (a.base(), b.base()) {
-                (Type::Vector(x, _), Type::Vector(y, _)) => shape_eq(x, y),
-                (
-                    Type::Reference(x, _) | Type::Enum(x, true, _),
-                    Type::Reference(y, _) | Type::Enum(y, true, _),
-                ) => x == y,
-                (Type::Tuple(x), Type::Tuple(y)) => {
-                    x.len() == y.len() && x.iter().zip(y).all(|(p, q)| shape_eq(p, q))
-                }
-                (x, y) => std::mem::discriminant(x) == std::mem::discriminant(y),
-            }
-        }
-        let mut seen: Vec<u32> = Vec::new();
-        let mut work = vec![from.clone()];
-        while let Some(t) = work.pop() {
-            let t = match t {
-                // A wrapper says nothing about what its value can hold, so it is looked
-                // through — `τ?` included (`@FR-N-Shape`): a nullable view of the destination
-                // holds it as surely as a plain one, and a wrapper inside another is peeled
-                // on the next turn.
-                Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) => {
-                    work.push(*b);
-                    continue;
-                }
-                other => other,
-            };
-            if goals.iter().any(|g| shape_eq(&t, g)) {
-                return true;
-            }
-            match t.base() {
-                Type::Vector(e, _) => work.push((**e).clone()),
-                Type::Tuple(ms) => work.extend(ms.iter().cloned()),
-                Type::Reference(d, _)
-                | Type::Enum(d, true, _)
-                | Type::Sorted(d, _, _)
-                | Type::Index(d, _, _)
-                | Type::Hash(d, _, _)
-                | Type::Radix(d, _, _)
-                | Type::Trie(d, _, _) => {
-                    if seen.contains(d) {
-                        continue;
-                    }
-                    seen.push(*d);
-                    let mut defs = vec![*d];
-                    defs.extend(self.data.children_of(*d));
-                    for r in defs {
-                        for a in 0..self.data.attributes(r) {
-                            work.push(self.data.attr_type(r, a));
-                        }
-                    }
-                }
-                Type::Unknown(_) | Type::Function(..) | Type::Iterator(..) => return true,
-                _ => {}
-            }
-        }
-        false
     }
 
     /// § V-w — may this literal part be hoisted into a pre-build temp?  Primitives (a

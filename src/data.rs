@@ -6728,6 +6728,108 @@ pub fn holds_dbref(tp: &Type) -> bool {
     is_dbref(base) || matches!(base, Type::Tuple(elems) if elems.iter().any(holds_dbref))
 }
 
+/// Can a value of type `from` be, or hold inside it, a value shaped like one of `goals`
+/// — through vector elements, tuple members, struct fields and enum variants?  Types
+/// compare by SHAPE (a record by its definition, a number by its kind), so a narrowed
+/// integer and its plain spelling are one.  An unresolved or opaque type answers `true`:
+/// every caller asks to rule a sharing OUT, so the unknown answer is the one that keeps it.
+#[must_use]
+pub fn type_may_hold(data: &Data, from: &Type, goals: &[Type]) -> bool {
+    fn shape_eq(a: &Type, b: &Type) -> bool {
+        match (a.base(), b.base()) {
+            (Type::Vector(x, _), Type::Vector(y, _)) => shape_eq(x, y),
+            (
+                Type::Reference(x, _) | Type::Enum(x, true, _),
+                Type::Reference(y, _) | Type::Enum(y, true, _),
+            ) => x == y,
+            (Type::Tuple(x), Type::Tuple(y)) => {
+                x.len() == y.len() && x.iter().zip(y).all(|(p, q)| shape_eq(p, q))
+            }
+            (x, y) => std::mem::discriminant(x) == std::mem::discriminant(y),
+        }
+    }
+    let mut seen: Vec<u32> = Vec::new();
+    let mut work = vec![from.clone()];
+    while let Some(t) = work.pop() {
+        let t = match t {
+            // A wrapper says nothing about what its value can hold, so it is looked
+            // through — `τ?` included (`@FR-N-Shape`): a nullable view of the destination
+            // holds it as surely as a plain one, and a wrapper inside another is peeled
+            // on the next turn.
+            Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) => {
+                work.push(*b);
+                continue;
+            }
+            other => other,
+        };
+        if goals.iter().any(|g| shape_eq(&t, g)) {
+            return true;
+        }
+        match t.base() {
+            Type::Vector(e, _) => work.push((**e).clone()),
+            Type::Tuple(ms) => work.extend(ms.iter().cloned()),
+            Type::Reference(d, _)
+            | Type::Enum(d, true, _)
+            | Type::Sorted(d, _, _)
+            | Type::Index(d, _, _)
+            | Type::Hash(d, _, _)
+            | Type::Radix(d, _, _)
+            | Type::Trie(d, _, _) => {
+                if seen.contains(d) {
+                    continue;
+                }
+                seen.push(*d);
+                let mut defs = vec![*d];
+                defs.extend(data.children_of(*d));
+                for r in defs {
+                    for a in 0..data.attributes(r) {
+                        work.push(data.attr_type(r, a));
+                    }
+                }
+            }
+            Type::Unknown(_) | Type::Function(..) | Type::Iterator(..) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// `@FR-F-ParamHeap` — the declared heap parameters of `d_nr` that may name the SAME store as
+/// its parameter `p`.  One call may hand one place to two heap parameters (`both(a, a)`), or
+/// a container to one and its holder to another (`g(h.items, h)`), and `const` on either does
+/// not stop it (it restricts writes through that name only).  So two parameters whose types
+/// overlap — one is, or can hold inside it, the shape of the other ([`type_may_hold`]) — may.
+/// A write through one is then a write through the other (`@FR-I-Write`: the route never
+/// matters).  A hidden parameter is left out: a return buffer is a fresh destination the
+/// caller made (`@FR-F-Ret`), never one of its arguments.  Parameters lead the variable
+/// numbering, so `p` indexes the attribute list; one past it answers nothing.
+#[must_use]
+pub fn store_sharing_params(data: &Data, d_nr: u32, p: u16) -> Vec<u16> {
+    if d_nr as usize >= data.definitions.len() {
+        return Vec::new();
+    }
+    let attrs = &data.def(d_nr).attributes;
+    let heap = |t: &Type| holds_dbref(t) || matches!(t.base(), Type::RefVar(i) if holds_dbref(i));
+    let Some(own) = attrs
+        .get(usize::from(p))
+        .filter(|a| !a.hidden && heap(&a.typedef))
+    else {
+        return Vec::new();
+    };
+    attrs
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| {
+            *i != usize::from(p)
+                && !a.hidden
+                && heap(&a.typedef)
+                && (type_may_hold(data, &own.typedef, std::slice::from_ref(&a.typedef))
+                    || type_may_hold(data, &a.typedef, std::slice::from_ref(&own.typedef)))
+        })
+        .filter_map(|(i, _)| u16::try_from(i).ok())
+        .collect()
+}
+
 /// Is `tp` a SCALAR — a value that lives inline in its slot and owns no store?
 ///
 /// The one home for a membership test written at several sites and already drifted between

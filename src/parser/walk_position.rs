@@ -1058,7 +1058,9 @@ impl Parser {
             _ => {
                 let reordered = self.stmt_reordered_places(node, env);
                 for rp in reordered {
-                    if places_match_same_vec(&rp, src_places, &self.database) {
+                    if places_match_same_vec(&rp, src_places, &self.database)
+                        || self.shares_a_param_store(env.d_nr, &rp, src_places)
+                    {
                         if exits_after {
                             *has_terminal_reorder = true;
                         } else {
@@ -1108,6 +1110,23 @@ impl Parser {
     }
 
     /// Decide whether `R-WalkPlain` admits this walk (`None`) or declines it (`Some(reason)`).
+    /// `@FR-F-ParamHeap` × `@FR-I-Write` — does a write at `p` reach a walk over `src_places`
+    /// through a parameter store they share?  Two heap parameters may name one store
+    /// (`g(buf, buf)`, `g(h.items, h)`; [`crate::data::store_sharing_params`]), and where in the
+    /// other the shared store sits is not known, so a write rooted at one reaches a walk rooted
+    /// at the other whatever the steps — the safe direction.  [`ReplacePlace::replaces`] is
+    /// left alone: the replacement analysis reads it, and rebinding a parameter's NAME writes
+    /// nothing a sibling reaches.
+    fn shares_a_param_store(
+        &self,
+        d_nr: u32,
+        p: &ReplacePlace,
+        src_places: &[ReplacePlace],
+    ) -> bool {
+        let others = crate::data::store_sharing_params(&self.data, d_nr, p.root);
+        !others.is_empty() && src_places.iter().any(|sp| others.contains(&sp.root))
+    }
+
     fn walk_decline_reason(
         &self,
         loop_node: &Value,
@@ -1195,10 +1214,10 @@ impl Parser {
             }
         }
 
-        let moved = direct_moves
-            .iter()
-            .chain(call_moves.iter())
-            .any(|mp| mp_affects_walk(mp, src_places, &self.database));
+        let moved = direct_moves.iter().chain(call_moves.iter()).any(|mp| {
+            mp_affects_walk(mp, src_places, &self.database)
+                || self.shares_a_param_store(env.d_nr, mp, src_places)
+        });
         if moved {
             return Some("move");
         }
@@ -1663,10 +1682,10 @@ impl Parser {
             }
             _ if exits_after => {
                 let reordered = self.stmt_reordered_places(node, env);
-                if reordered
-                    .iter()
-                    .any(|rp| places_match_same_vec(rp, src_places, &self.database))
-                {
+                if reordered.iter().any(|rp| {
+                    places_match_same_vec(rp, src_places, &self.database)
+                        || self.shares_a_param_store(env.d_nr, rp, src_places)
+                }) {
                     let orig = std::mem::replace(node, Value::Null);
                     let end_call = Value::Call(env.op_ids.end, vec![Value::Var(walk_var)]);
                     *node = Value::Insert(vec![end_call, orig]);

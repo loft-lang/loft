@@ -370,6 +370,10 @@ pub(super) struct ViewWalk<'a> {
     /// valid, where a link to a field (`d = &cv.data`) loses its slot when `cv` is reassigned.
     /// The element views below it still end; only the link itself is spared.
     variable_links: HashSet<u16>,
+    /// `@FR-F-ParamHeap` — for each heap parameter, the other parameters that may name the same
+    /// store ([`crate::data::store_sharing_params`]): a removal or growth through one ends the
+    /// element views of the others, whatever name the write went through (`@FR-I-Write`).
+    param_aliases: HashMap<u16, Vec<u16>>,
     /// Views whose container has been disturbed since the bind, and by what. Being shaken is
     /// not yet a verdict — it becomes one at the next use.
     shaken: HashMap<u16, Disturbance>,
@@ -520,6 +524,14 @@ impl ViewWalk<'_> {
         } else {
             (HashMap::default(), HashMap::default())
         };
+        let d_nr = data.def_nr(&function.name);
+        let param_aliases: HashMap<u16, Vec<u16>> = (0..function.count())
+            .filter(|&v| function.is_argument(v))
+            .filter_map(|v| {
+                let others = crate::data::store_sharing_params(data, d_nr, v);
+                (!others.is_empty()).then_some((v, others))
+            })
+            .collect();
         let mut walk = ViewWalk {
             function,
             data,
@@ -530,6 +542,7 @@ impl ViewWalk<'_> {
             view_index: HashMap::default(),
             whole_container: HashMap::default(),
             variable_links: HashSet::default(),
+            param_aliases,
             shaken: HashMap::default(),
             out: HashMap::default(),
             cross_frame,
@@ -1999,6 +2012,45 @@ impl ViewWalk<'_> {
     /// cannot read exactly where they were.  Getting that direction backwards turns a
     /// conservative rule into a silent one, which is the defect this closes.
     fn shake_places_keyed(
+        &mut self,
+        places: &HashSet<(u16, u32)>,
+        cause: ViewCause,
+        via: Option<u32>,
+        removal_keys: &HashMap<(u16, u32), Vec<Value>>,
+        min_depth: u8,
+    ) {
+        self.shake_places_keyed_here(places, cause, via, removal_keys, min_depth);
+        // A removal, growth or re-key through a heap parameter is one through every parameter
+        // that may name the same store (`@FR-F-ParamHeap`, `g(buf, buf)`; `@FR-I-Write`: the
+        // route never matters), so it ends their element views too — every path that ends
+        // views comes through here.  Where in the other parameter the shared store sits is not
+        // known, so its whole place below the parameter itself is taken, the safe direction.
+        // A reassignment rebinds a NAME and writes nothing the sibling reaches.  Expanded once:
+        // the aliases' own aliases are the places already shaken.
+        if cause == ViewCause::Reassigned {
+            return;
+        }
+        let aliased: HashSet<(u16, u32)> = places
+            .iter()
+            .filter_map(|p| self.param_aliases.get(&p.0))
+            .flatten()
+            .map(|&q| (q, ANY_FIELD))
+            .filter(|q| !places.contains(q))
+            .collect();
+        if !aliased.is_empty() {
+            self.shake_places_keyed_here(
+                &aliased,
+                cause,
+                via,
+                &HashMap::default(),
+                min_depth.max(1),
+            );
+        }
+    }
+
+    /// [`Self::shake_places_keyed`] for `places` alone, without the parameters that may share
+    /// their store.
+    fn shake_places_keyed_here(
         &mut self,
         places: &HashSet<(u16, u32)>,
         cause: ViewCause,
