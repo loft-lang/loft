@@ -600,6 +600,9 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
       _ => {}
     }
   }
+  if !e.first_pass && (context == "if" || context == "else") && el_types::base(result) is TyVector && !(result is TyOptional) && !(t is TyOptional) && len(l) > 0 && match el_ir::unspan(l[-1]!) { NdBlock { block } => block[0].name == "iter_vec", _ => false } {
+    return ex(el_ir::v_block(l, result, "block"), t);
+  }
   ex(el_ir::v_block(l, t, "block"), t)
 }
 
@@ -2610,26 +2613,39 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       break;
     }
   }
-  if !e.first_pass && rcv >= 0 && rcv != rhs! && e.p.nodes[rcv] is SStructLit && el_ex_into::syntax_names(e, rcv, el_vars::name_of(vars, v)) {
+  if !e.first_pass && rcv >= 0 && rcv != rhs! && e.p.nodes[rcv] is SStructLit && !el_vars::is_compiler_generated(vars, v) && !vars.inline_refs.contains(v) && !vars.vars[v].skip_free && len(el_types::deps(el_vars::tp(vars, v))) == 0 && !el_vars::rebind_must_mint(vars, v) && !el_vars::viewed_in_pass_one(vars, v) {
     match e.p.nodes[rcv] {
-      SStructLit { name: rsn, fields: rfs } => {
+      SStructLit { name: rsn, fields: rfs, base: rbase } => {
         rsd = el::def_nr(e, rsn);
-        if rsd >= 0 {
+        vbase = el_types::without_deps(el_types::base(el_vars::tp(vars, v)));
+        if rbase == null && rsd >= 0 && (el_types::is_unknown(el_vars::tp(vars, v)) || vbase == ir::TyReference { n: rsd, dep: [] }) {
+          ref_mark = vars.work_ref;
+          p2_mark = vars.work_ref_p2;
           rdef = el::def(e, rsd);
           for rfi in rfs {
             match e.p.nodes[rfi] {
-              SFieldInit { name: rfn, e: rfe } => if rfe != null && el_ex_into::syntax_names(e, rfe!, el_vars::name_of(vars, v)) {
+              SFieldInit { name: rfn, e: rfe } => if rfe != null {
                 ra = attr_nr(rdef, rfn);
                 if ra >= 0 {
-                  rft = el_types::base(rdef.attributes[ra]!.typedef[0] ?? ir::TyVoid);
-                  if el_ex_call::scalar(rft) || rft is TyText {
+                  rft0 = rdef.attributes[ra]!.typedef[0] ?? ir::TyVoid;
+                  rft = el_types::base(rft0);
+                  if el_ex_into::syntax_names(e, rfe!, el_vars::name_of(vars, v)) && (el_ex_call::scalar(rft) || rft is TyText) {
                     el_vars::work_ref(vars, rft);
+                  } else if (el_types::is_collection(rft) || (rft0 is TyOptional && el_types::is_collection(rft) && !(rft is TyVector))) && (e.p.nodes[rfe!] is SVecLit) {
+                    match e.p.nodes[rfe!] {
+                      SVecLit { items: rits } => if len(rits) > 0 {
+                        relm = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [v] });
+                        el_vars::set_skip_free(vars, relm, "parse_vector_inner");
+                      },
+                      _ => {}
+                    }
                   }
                 }
               },
               _ => {}
             }
           }
+          el_ex_into::abandon_work_refs(vars, ref_mark, p2_mark);
         }
       },
       _ => {}

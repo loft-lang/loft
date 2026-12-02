@@ -2994,6 +2994,7 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
   }
   if body != null {
     for a in arguments {
+      lam_site = if starts_with(name, "__lambda_") { if len(short_names) > 0 || short { "parse_lambda_short_body" } else { "parse_lambda_body" } } else { "parse_function" };
       if e.first_pass {
         v = el_vars::add_variable(vars, a.name, a.typedef);
         el_vars::become_argument(vars, v);
@@ -3007,11 +3008,11 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
           el_vars::in_use(vars, v, false);
         }
         if a.constant {
-          el_vars::set_value_const(vars, v, if starts_with(name, "__lambda_") { "parse_lambda_body" } else { "parse_function" });
+          el_vars::set_value_const(vars, v, lam_site);
         }
       } else {
         if a.constant {
-          el_vars::set_value_const(vars, a#index, if starts_with(name, "__lambda_") { "parse_lambda_body" } else { "parse_function" });
+          el_vars::set_value_const(vars, a#index, lam_site);
         }
         match a.typedef {
           TyVector { inner } => {

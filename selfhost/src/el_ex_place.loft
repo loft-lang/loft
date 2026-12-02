@@ -860,7 +860,12 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     x = c;
   }
   if e.first_pass {
-    return ex(ir::NdNull, ir::TyVoid);
+    p1pl = el_ir::unspan(p.code);
+    p1wr = place_write(e, p1pl, ir::NdNull);
+    if p1wr == null && op == "=" && (struct_ref(e, el_types::base(pt)) >= 0 || el_types::struct_enum_def(el_types::base(pt)) >= 0) && (calls(e, p1pl, "OpGetField") || calls(e, p1pl, "OpGetVector") || calls(e, p1pl, "OpVectorRef")) {
+      p1wr = el_ir::cl(e, "OpCopyRecord", [ir::NdNull, p1pl, ir::NdInt { n: 0 }]);
+    }
+    return ex(p1wr ?? ir::NdNull, ir::TyVoid);
   }
   // A compound step into an integer slot is written as the slot's type, its composed value
   // guarded by the slot's range (`guard_compound_range`) rather than refused as a narrowing: a
@@ -1190,6 +1195,28 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target: integer
     kbit = el_ex_into::keyed_source(e, x, el_types::base(pt));
     knr = match kplace { NdCall { args: ka } => match ka[2] ?? ir::NdNull { NdInt { n: kn } => kn, _ => -1 }, _ => -1 };
     if kbit >= 0 && knr >= 0 {
+      if keyed_field_in_group(e, vars, kplace) {
+        if same_place_node(kplace, x.code) {
+          return ex(ir::NdInsert { items: [] }, ir::TyVoid);
+        }
+        gclears = el_ex_into::keyed_group_clear(e, vars, kplace);
+        gstage: vector<ir::Node> = [];
+        gsrc = x.code;
+        gowned_var = match el_ir::unspan(x.code) { NdVar { n: gsv } => len(el_types::deps(el_vars::tp(vars, gsv))) == 0, _ => false };
+        if !gowned_var {
+          gsrc_kt = el_schema::keyed_type(e, el_types::without_deps(el_types::base(x.tp)));
+          gtmp = el_vars::create_unique(vars, "_kfill_rhs", el_types::without_deps(el_types::base(x.tp)));
+          for gdep in el_types::deps(el_vars::tp(vars, gtmp)) {
+            el_vars::make_independent(vars, gtmp, gdep);
+          }
+          gstage = [el_ir::v_set(gtmp, ir::NdNull), el_ir::cl(e, "OpReplaceKeyed", [x.code, ir::NdVar { n: gtmp }, ir::NdInt { n: gsrc_kt + kbit }])];
+          gsrc = ir::NdVar { n: gtmp };
+        }
+        gfop = keyed_fill_op(e, vars, kplace, gsrc, keyed_src: true, tp_override: if gowned_var { knr + kbit } else { knr });
+        if gclears != null && gfop != null {
+          return ex(ir::NdInsert { items: gstage + gclears! + [gfop!] }, ir::TyVoid);
+        }
+      }
       return ex(el_ir::cl(e, "OpReplaceKeyed", [x.code, kplace, ir::NdInt { n: knr + kbit }]), ir::TyVoid);
     }
     refuse_known(e, x.tp, "a place assignment its type converts: {type_kind(x.tp)} to {type_kind(pt)}");
@@ -3180,6 +3207,24 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   vars.expect_node = rhs!;
   vars.expect = declared!;
   x = el_ex_assign::expression(e, vars, rhs!);
+  if vars.closure_made {
+    if v >= 0 && !vars.closure_bound.contains(v) {
+      vars.closure_bound += [v];
+      vars.closure_bound_d += [vars.closure_made_d];
+    } else if v >= 0 {
+      for dcb in vars.closure_bound {
+        if dcb == v && (vars.closure_bound_d[dcb#index] ?? -1) != vars.closure_made_d {
+          vars.closure_bound_d[dcb#index] = -1;
+        }
+      }
+    }
+    vars.closure_made = false;
+  }
+  if vars.last_closure_w >= 0 && v >= 0 {
+    vars.clos_fn += [v];
+    vars.clos_w += [vars.last_closure_w];
+    vars.last_closure_w = -1;
+  }
   vars.expect_node = outer_expect_node;
   vars.expect = outer_expect.tp;
   vars.assign_target = outer_target;
@@ -3380,21 +3425,39 @@ fn element_rooted(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
+fn keyed_field_in_group(e: el::El, vars: el_vars::Vars, kplace: ir::Node) -> boolean {
+  args = match kplace { NdCall { args: pa } => pa, _ => [] };
+  if len(args) != 3 {
+    return false;
+  }
+  off = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
+  rd = record_place_def(e, vars, args[0]!);
+  if off < 0 || rd < 0 || el::def(e, rd).known_type == el_schema::NO_TYPE {
+    return false;
+  }
+  for f in el_schema::struct_fields(e, el::def(e, rd).known_type) {
+    if f.position == off {
+      return len(f.other_indexes) > 0;
+    }
+  }
+  false
+}
+
 // `OpFillKeyed(parent, src, knr, struct_kt, field_nr)` for `kplace = OpGetField(parent, off, knr)`.
-fn keyed_fill_op(e: el::El, vars: el_vars::Vars, kplace: ir::Node, src: ir::Node) -> ir::Node? {
+fn keyed_fill_op(e: el::El, vars: el_vars::Vars, kplace: ir::Node, src: ir::Node, keyed_src: boolean = false, tp_override: integer = -1) -> ir::Node? {
   args = match kplace { NdCall { args: pa } => pa, _ => [] };
   if len(args) != 3 {
     return null;
   }
   off = match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 };
-  knr = match el_ir::unspan(args[2]!) { NdInt { n } => n, _ => -1 };
+  knr = if tp_override >= 0 { tp_override } else { match el_ir::unspan(args[2]!) { NdInt { n } => n, _ => -1 } };
   rd = record_place_def(e, vars, args[0]!);
   if off < 0 || knr < 0 || rd < 0 || el::def(e, rd).known_type == el_schema::NO_TYPE {
     return null;
   }
-  skt = el::def(e, rd).known_type;
+  skt = el::def(e, rd).known_type + if keyed_src { 32768 } else { 0 };
   fnr = -1;
-  for f in el_schema::struct_fields(e, skt) {
+  for f in el_schema::struct_fields(e, el::def(e, rd).known_type) {
     if f.position == off {
       fnr = f#index;
     }

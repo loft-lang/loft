@@ -960,7 +960,7 @@ pub fn copies_whole_vector(e: el::El, vars: el_vars::Vars, code: ir::Node) -> bo
     NdCall { def_nr, args } => {
       // (`is_const_view`, loft#1686: a top-level vector constant's view of the write-locked
       // constant store is read whole exactly like a bare variable — the bind copies.)
-      if el::def(e, def_nr).name == "OpConstRef" {
+      if el::def(e, def_nr).name == "OpConstRef" || (def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).returned_ref) {
         return true;
       }
       if el::def(e, def_nr).name != "OpGetField" {
@@ -3036,7 +3036,7 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
     if srow >= 0 {
       vr = el_schema::vector_type(e, srow);
       vrd = el::def_nr(e, "vector<{rn}>");
-      if t is TyVector && vrd >= 0 && el::def(e, vrd).known_type == el_schema::NO_TYPE {
+      if t is TyVector && vrd >= 0 && (e.b.types[vr].name == "vector<{rn}>" || el::def(e, vrd).known_type == el_schema::NO_TYPE) {
         e.b.data.definitions[vrd].known_type = vr;
       }
       if has_nullable_vec_elem(t) || el_types::holds_generator(e, t, []) {
@@ -3116,6 +3116,10 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
     el_schema::lay_out_late(e, md);
   }
   vk = vector_store(e, t, nm);
+  vd_own = el::def_nr(e, "vector<{nm}>");
+  if !e.first_pass && vk >= 0 && vd_own >= 0 && el::def(e, vd_own).known_type != el_schema::NO_TYPE && e.b.types[vk].name == "vector<{nm}>" {
+    e.b.data.definitions[vd_own].known_type = vk;
+  }
   // `Parser::vector_of`, on either pass: an element whose record already has its store type —
   // a library's, laid out when that library's file ended — has its `vector<T>` store type made
   // here, ahead of the `main_vector<T>` wrapper the schema lays out after the pass.

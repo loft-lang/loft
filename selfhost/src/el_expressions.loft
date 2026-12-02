@@ -774,10 +774,9 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       }
     }
   }
-  // A lambda with no buffer yet whose vector tail is a buffered call grows one (`Grow`).  Not
-  // for a `vector<T>?` result: Rust's ladder answers `AwaitReservedBuffer` there, the call left
-  // building into its own `__ref_N`.
-  if !place_ret && rb < 0 && e.first_pass && el_types::base(result) is TyVector && !(result is TyOptional) {
+  // A lambda with no buffer yet whose vector tail is a buffered call grows one (`Grow`).  For a
+  // `vector<T>?` result only a local tail takes `AwaitReservedBuffer` (`lambda_grow`'s `NdVar` arm).
+  if !place_ret && rb < 0 && e.first_pass && el_types::base(result) is TyVector {
     el_ex_deliver::lambda_grow(e, vars, code, result);
     lcq = el_ex_deliver::coalesce_param_tail(e, vars, el_ex_deliver::tail_syntax(e, vars.body));
     if lcq >= 0 {
@@ -883,7 +882,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       }
     }
     vmba = attr_nr(el::def(e, e.context), "__retbuf");
-    if vmba >= 0 && (el_convert::struct_enum(el_types::base(result)) || vm_binds) {
+    if vmba >= 0 && vm_binds {
       vmret = el::def(e, e.context).returned[0] ?? result;
       if !el_types::deps(vmret).contains(vmba) {
         e.b.data.definitions[e.context].returned = [el_types::with_deps(vmret, el_types::deps(vmret) + [vmba])];
@@ -3077,7 +3076,7 @@ pub fn cursor_arms_answer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolea
   match n {
     NdSpan { pos: _, inner } => cursor_arms_answer(e, vars, inner),
     NdIf { cond: _, t, f } => cursor_arms_answer(e, vars, t) && cursor_arms_answer(e, vars, f),
-    NdBlock { block } => block[0].name == "Object" || (len(block[0].operators) > 0 && cursor_arms_answer(e, vars, block[0].operators[-1])),
+    NdBlock { block } => block[0].name == "Object" || block[0].name == "EnumUnitLit" || (len(block[0].operators) > 0 && cursor_arms_answer(e, vars, block[0].operators[-1])),
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       if len(args) == 0 {
@@ -3733,7 +3732,7 @@ pub fn finish_body(e: el::El, vars: el_vars::Vars, body: ir::Node) -> ir::Node {
               // (Only read: the alias, typed as a view of the parameter's heap members.)
               vw: vector<ir::TypeT> = [];
               for pm in pel {
-                vw += [if is_scalar(el_types::base(pm)) || (el_types::base(pm) is TyTuple) { pm } else { el_types::with_deps(pm, [pp]) }];
+                vw += [if is_scalar(el_types::base(pm)) { pm } else { el_types::with_deps(pm, [pp]) }];
               }
               el_vars::set_var_type(vars, sh, ir::TyTuple { elems: vw });
             }

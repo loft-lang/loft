@@ -675,8 +675,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       e.b.data.definitions[d].variables = jf;
     }
   }
-  inst_ret_rec = el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyReference;
-  if !join_bind && (textual || record || inst_ret_rec) {
+  if !join_bind {
     derive_monomorph_deps(e, d, g);
   }
   // `instantiate_nested_generics`: retarget template calls in the body, trim retired hidden
@@ -742,8 +741,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   }
   code = el_ex_base::reconcile_monomorph_call_abis(e, f, code);
   e.b.data.definitions[d].code = [code];
-  inst_ret_rec = el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyReference;
-  if !join_bind && (textual || record || inst_ret_rec) {
+  if !join_bind {
     derive_monomorph_deps(e, d, g);
   }
   if !el::def(e, d).returned_ref {
@@ -4339,13 +4337,6 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   var_cast = match el_ir::unspan(x.code) { NdIf { t: vct } => el_ir::unspan(vct) is NdVar, NdNull => true, _ => false };
   if variant && e.first_pass && var_cast {
     return ex(ir::NdNull, res_base);
-  }
-  // (In a RECORD-answering lambda, whose `??` tail is materialised into its late buffer, the
-  // holder is the second pass's alone: it numbers after the default's buffers, as Rust's
-  // `__ncc_1` follows the literal's `__ref_p2_1`.  A lambda answering a scalar, a `??` nested
-  // in its expression, mints it on the first pass as any function does.)
-  if e.first_pass && !owned && starts_with(el::def(e, e.context).name, "n___lambda_") && el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyReference {
-    return ex(el_ir::v_block([ir::NdNull], res_base, "ncc"), res_base);
   }
   // Minted on both passes, as the Rust mints it, so it numbers before the second pass's buffers.
   held = el_vars::create_unique(vars, "_ncc", lhs);

@@ -367,6 +367,17 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         cv = el_vars::var(vars, c);
         oc: el::Capture? = if cv < 0 { outer_capture(e, c) } else { null };
         ct = if cv >= 0 { el_vars::tp(vars, cv) } else if oc != null { oc!.tp } else { ir::TyUnknown { n: 0 } };
+        chd = -1;
+        if cv >= 0 && !vars.vars[cv].argument {
+          for cb0 in vars.closure_bound {
+            if cb0 == cv {
+              chd = vars.closure_bound_d[cb0#index] ?? -1;
+            }
+          }
+        }
+        if chd < 0 && outer_capture(e, c) != null {
+          chd = outer_capture(e, c)!.held_d;
+        }
         // (A `&` record or vector shares its referent, as the value itself is shared, and a `&`
         // plain scalar is copied as the scalar is — `closure_attr_type` reads `peel_link`.)
         match ct {
@@ -428,7 +439,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         if !heap && !scalar_cap && !fn_cap && !tuple_cap {
           return refuse_lambda(e, vars, at, params, names, body, "a lambda that captures a local of its function: of this type {type_kind(ct)}", ret: if short { null } else { ret });
         }
-        caps += [el::Capture { name: c, tp: el_types::without_deps(ct) }];
+        caps += [el::Capture { name: c, tp: el_types::without_deps(ct), held_d: chd }];
       }
       shares = false;
       for c in caps {
@@ -667,6 +678,9 @@ fn build_closure_record(e: el::El, vars: el_vars::Vars, rec_nm: text, caps: vect
             held_d = vars.closure_bound_d[cb#index] ?? -1;
           }
         }
+      }
+      if held_d < 0 && c.held_d >= 0 {
+        held_d = c.held_d;
       }
       held_rec = if held_d >= 0 { el::def(e, held_d).closure_record } else { -1 };
       frd = if held_rec >= 0 && held_rec != el::NONE { held_rec } else { fn_record_def(e, el::pos_at(e, end + 1)) };
@@ -1041,10 +1055,25 @@ pub fn note_shared_vector(e: el::El, rec: integer, name: text, t: ir::TypeT) {
   e.shared_vecs += [el::SharedVec { rec: rec, name: name, tp: vt }];
 }
 
+fn type_elm(e: el::El, t: ir::TypeT) -> integer {
+  match t {
+    TyOptional { inner } => type_elm(e, inner),
+    TyRewritten { inner } => type_elm(e, inner),
+    TyRefVar { inner } => type_elm(e, inner),
+    TyVector { inner } => match inner { TyReference { n } => n, _ => type_def_nr(e, inner) },
+    TySorted { n: _ } => el::source_nr(e, 0, "reference"),
+    TyIndex { n: _ } => el::source_nr(e, 0, "reference"),
+    TyHash { n: _ } => el::source_nr(e, 0, "reference"),
+    TyRadix { n: _ } => el::source_nr(e, 0, "reference"),
+    TyTrie { n: _ } => el::source_nr(e, 0, "reference"),
+    _ => type_def_nr(e, t)
+  }
+}
+
 pub fn closure_attr_type(e: el::El, t: ir::TypeT) -> ir::TypeT {
   match el_types::base(t) {
     TyReference { n } => ir::TyReference { n: n, dep: [el_types::MARKER] },
-    TyVector { inner } => ir::TyReference { n: type_def_nr(e, inner), dep: [el_types::MARKER] },
+    TyVector { inner } => ir::TyReference { n: type_elm(e, inner), dep: [el_types::MARKER] },
     // A keyed collection's field names its element record, as a vector's does.
     TyHash { n: kh } => ir::TyReference { n: kh, dep: [el_types::MARKER] },
     TySorted { n: ks } => ir::TyReference { n: ks, dep: [el_types::MARKER] },
@@ -1422,6 +1451,9 @@ fn writes_rooted(e: el::El, n: integer, name: text, keyed_only: boolean = false)
 // Does the syntax under `n` call `name(…)`?  A captured function value called in a lambda is
 // loaded into its placeholder first (`captured_fn_ref_call`), a write the mutation walk sees.
 fn calls_name(e: el::El, n: integer, name: text) -> boolean {
+  if e.p.nodes[n] is SLambda {
+    return false;
+  }
   match e.p.nodes[n] {
     SCall { f: cf } => {
       if cf != null && match e.p.nodes[cf!] { SName { name: cn, member: cm } => cm == "" && cn == name, _ => false } {

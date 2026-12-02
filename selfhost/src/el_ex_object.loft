@@ -2117,7 +2117,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
       cw = vars.clos_w[cf#index] ?? -1;
     }
   }
-  if rt is TyVoid && cw >= 0 {
+  if rt is TyVoid && cw >= 0 && len(pts) > 0 {
     crd = match el_vars::tp(vars, cw) { TyReference { n: crn } => crn, _ => -1 };
     if crd >= 0 {
       back: vector<ir::Node> = [call];
@@ -3178,39 +3178,15 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
   wt = -1;
   if has_target {
     wt = store_target(e, vars, target);
+    for w in write_steps {
+      steps[w] = with_arg(steps[w]!, write_args[w#index]!, ir::NdVar { n: wt });
+    }
   }
   if e.first_pass {
     if narrow_at >= 0 {
       el_vars::set_defined(vars, el_vars::create_unique(vars, "store_value", ir::TyOptional { inner: ir::TyInteger { spec: wide_spec() } }));
     }
-    return code;
-  }
-  // A COMPOUND write to a vector element holds the element's place first (`__place_N`), read
-  // by the value and written through so index side effects run once.
-  vec_place = -1;
-  if has_target && calls(e, target, "OpGetVector") {
-    needs_place = false;
-    for ws in write_steps {
-      wargs = match el_ir::unspan(steps[ws]!) { NdCall { args: wa } => wa, _ => [] };
-      for wa1 in wargs {
-        if wa1#index != (write_args[ws#index] ?? -1) && call_under(e, wa1, "OpGetVector") {
-          needs_place = true;
-        }
-      }
-    }
-    if needs_place {
-      vec_place = el_vars::create_unique(vars, "_place", store_temp_type(e, vars, target));
-      el_vars::set_defined(vars, vec_place);
-      el_vars::set_skip_free(vars, vec_place, "parse_store_else");
-      psrc = borrow_source(target);
-      if psrc >= 0 {
-        el_vars::depend(vars, vec_place, psrc);
-      }
-      for ws in write_steps {
-        wi = write_args[ws#index] ?? -1;
-        steps[ws] = replace_other_args(steps[ws]!, wi, target, ir::NdVar { n: vec_place });
-      }
-    }
+    return ir::NdInsert { items: steps };
   }
   // The groups put in front of a step: (step, order, statements); the target's first.
   pre_at: vector<integer> = [];
@@ -3218,18 +3194,11 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
   absent = ir::NdNull;
   if has_target {
     tp = store_target_type(e, vars, target);
-    for w in write_steps {
-      steps[w] = with_arg(steps[w]!, write_args[w#index]!, ir::NdVar { n: wt });
-    }
     present = el_ir::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: wt }]);
     take_over = el_ir::v_if(el_ir::cl(e, "OpNot", [present]), ir::NdBoolean { b: true }, el_ir::cl(e, "n_get_store_lock", [ir::NdVar { n: wt }]));
     rd = match el_types::base(tp) { TyReference { n } => n, TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
-    bound = if vec_place >= 0 { ir::NdVar { n: vec_place } } else if target is NdVar && rd >= 0 { el_ir::cl(e, "OpGetField", [target, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, rd).known_type }]) } else { target };
-    head_ops: vector<ir::Node> = [];
-    if vec_place >= 0 {
-      head_ops += [el_ir::v_set(vec_place, target)];
-    }
-    head_ops += [el_ir::v_set(wt, bound), el_ir::v_if(take_over, el_ir::v_set(wt, el_ir::cl(e, "OpNullReported", [])), ir::NdNull)];
+    bound = if target is NdVar && rd >= 0 { el_ir::cl(e, "OpGetField", [target, ir::NdInt { n: 0 }, ir::NdInt { n: el::def(e, rd).known_type }]) } else { target };
+    head_ops: vector<ir::Node> = [el_ir::v_set(wt, bound), el_ir::v_if(take_over, el_ir::v_set(wt, el_ir::cl(e, "OpNullReported", [])), ir::NdNull)];
     pre_at += [write_steps[0]!];
     pre_ops += [head_ops];
     absent = el_ir::cl(e, "OpNot", [el_ir::cl(e, "OpConvBoolFromRef", [ir::NdVar { n: wt }])]);
@@ -3709,6 +3678,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   x = rx!;
+  orig_opt = x.tp is TyOptional || is_nullable_wrapper(e, x.tp);
   list: vector<ir::Node> = [x.code];
   types: vector<ir::TypeT> = [x.tp];
   // The method call's `hint_nr`: the definition whose parameters type the arguments before the
@@ -3812,7 +3782,11 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     return reverse_call(e, list, types);
   }
   if name == "insert" && len(list) == 3 {
-    return insert_call(e, vars, list, types);
+    ic = insert_call(e, vars, list, types);
+    if !e.first_pass && !(ic.code is NdNull) {
+      return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: ic.code }, ic.tp);
+    }
+    return ic;
   }
   if name == "sort" && sorts_itself(types) {
     return sort_call(e, list, types);
@@ -3883,7 +3857,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   // `@FR-N-Chain`: a method on a receiver that may be absent may answer absent too — unless a
   // guard proved the receiver present here (`(N-Guard)`).
   proven = match el_ir::unspan(x.code) { NdVar { n } => vars.present.contains(n), _ => !e.first_pass && vars.present_exprs.contains(bare(x.code)) };
-  if (x.tp is TyOptional || is_nullable_wrapper(e, x.tp)) && !proven && chain_lifts(e, c.tp) {
+  if (orig_opt || x.tp is TyOptional || is_nullable_wrapper(e, x.tp)) && !proven && chain_lifts(e, c.tp) {
     c.tp = ir::TyOptional { inner: c.tp };
   }
   if e.first_pass {

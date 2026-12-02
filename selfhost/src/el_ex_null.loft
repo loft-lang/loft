@@ -3936,6 +3936,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // The buffer is bound by it (`RetPromotion::Bind`): no later exit renames it.
   in_loop = lv >= 0 && (len(vars.active_loops) > 0 || vars.whiles > 0) && made_in_loop(e, vars, lv) && !el_ex_copy::views_local(vars, lv);
   if in_loop && unrenamed && e.first_pass {
+    el_trace::retpromo(e, vars, lv, "Bind");
     ba0 = attr_nr(el::def(e, d), "__retbuf");
     ret0 = el::def(e, d).returned[0];
     if ba0 >= 0 && !el_types::deps(ret0).contains(ba0) {
@@ -3944,6 +3945,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     return null;
   }
   if in_loop && unrenamed && !e.first_pass {
+    el_trace::retpromo(e, vars, lv, "Bind");
     lcopy = copy_into_buffer(e, vars, x, lv, rb, result);
     if lcopy != null {
       return ex(ir::NdReturn { inner: lcopy! }, ir::TyNever);

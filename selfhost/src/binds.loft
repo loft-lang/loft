@@ -892,6 +892,12 @@ pub fn projection_container_var(b: ir::Bundle, value: ir::Node) -> integer? {
       null
     },
     NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref {
+        rdeps = own::depend_of(returned(b.data.definitions[def_nr]!));
+        rp = rdeps[0] ?? 0;
+        ra = args[if rp >= 0 && rp < len(args) { rp } else { 0 }];
+        return if ra == null { null } else { own::var_of(ra!) ?? own::discharged_variable(ra!) ?? projection_container_var(b, ra!) };
+      }
       if !own::is_projection_op(b, def_nr) || len(args) == 0 {
         return null;
       }

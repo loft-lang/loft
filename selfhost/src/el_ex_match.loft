@@ -804,7 +804,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   // `type_null_arms`: an arm that answers a written `null` answers the result's null.
   rbase = el_types::base(result);
   if !(rbase is TyVoid) && !(rbase is TyNull) {
-    nl = el_convert::null_of(e, rbase);
+    nl = if el_convert::struct_enum(rbase) && !el_ex_base::is_nullable_wrapper(e, rbase) { el_ir::cl(e, "OpNullRefSentinel", []) } else { el_convert::null_of(e, rbase) };
     hn = el_ex_null::halt_null(e, result);
     for a in out {
       if nl != null && el_ir::is_null(a.code) {

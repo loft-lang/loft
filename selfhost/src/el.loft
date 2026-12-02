@@ -28,7 +28,8 @@ pub struct TypeVar {
 // A local of the enclosing function a lambda reads (`Parser::captured_names`): its name and type.
 pub struct Capture {
   pub name: text,
-  pub tp: ir::TypeT
+  pub tp: ir::TypeT,
+  pub held_d: integer = -1
 }
 
 // `closure_shared_vectors`: a closure record's attribute that shares a captured VECTOR (its

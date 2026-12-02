@@ -730,10 +730,12 @@ pub fn yield_owned_item(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::Typ
   if step is TyTuple {
     elems = match el_types::base(step) { TyTuple { elems: te } => te, _ => [] };
     cur = el_ir::unspan(v);
+    was_var = false;
     match cur {
       NdVar { n: tv } => {
         if tv >= 0 && tv < len(vars.vars) && (vars.vars[tv].argument || !el_vars::is_compiler_generated(vars, tv)) {
           cur = ir::NdTuple { items: [for tm in elems { ir::NdTupleGet { var: tv, idx: tm#index } }] };
+          was_var = true;
         }
       },
       _ => {}
@@ -741,6 +743,7 @@ pub fn yield_owned_item(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::Typ
     match cur {
       NdTuple { items } => {
         out: vector<ir::Node> = [];
+        changed = false;
         for it in items {
           mstep = elems[it#index] ?? ir::TyVoid;
           mtp = match el_types::base(tp) { TyTuple { elems: tpe } => tpe[it#index] ?? mstep, _ => mstep };
@@ -748,7 +751,13 @@ pub fn yield_owned_item(e: el::El, vars: el_vars::Vars, v: ir::Node, tp: ir::Typ
           if mo == null {
             return null;
           }
+          if mo! != it {
+            changed = true;
+          }
           out += [mo!];
+        }
+        if was_var && !changed {
+          return v;
         }
         return ir::NdTuple { items: out };
       },
@@ -2082,7 +2091,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       if made {
         // (A vector element's temp is typed as the body's vector, borrowing the destination's
         // store as a record element's does — not the body literal's own.)
-        if made_vec {
+        if made_vec && (!as_value || has_decl) {
           el_vars::set_var_type(vars, celm, el_types::with_deps(el_types::without_deps(el_types::base(b.tp)), [if had_store || as_value { v } else { db }]));
         } else {
           el_vars::set_var_type(vars, celm, ir::TyReference { n: if made_d >= 0 && (!(in_t is TyEnum) || has_decl) { made_d } else { 0 }, dep: [if had_store || as_value { v } else { db }] });
