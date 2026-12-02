@@ -10,6 +10,34 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### Vector walks: the table in the context, every name of the walked vector, and the item split's reach
+
+- The interpreter's table of active walks (`@FR-I-Position`, `src/walks.rs`) moved from
+  `stores[0].walks` — a store, which in a `par` worker is the starter's shared read-only store,
+  behind a `Mutex` and an `AtomicU32` — into the context: `Stores.allocations` is now
+  `database::Allocations`, the context's stores (it derefs to `Vec<Store>`) with its walk table
+  beside them (`@FR-C-Own`, `@FR-C-Shared`, `@FR-C-Adopt`).  The walk functions and the vector move
+  functions take `&mut Allocations` and split it into the table and the stores, so no lock; a
+  worker's `Stores` starts with an empty table.  The C runtime already kept it in `loft_cx`.
+- A write through another name for the walked vector reaches the walk (`@FR-I-Write`): the view
+  analysis (`scopes/view_walk.rs`) reads a `&` link in both spellings (`OpCreateStack`, and a
+  view-typed `Var` — `bv = &buf` lowers to `bv = buf` with `bv: vector<T>["buf"]`) as naming the
+  linked variable's whole place, spares the link itself from every event inside that variable
+  (`variable_links`) and ends the element views below it; a callee's write through a view
+  argument is read through that view, as the inline path reads it (loft#2733).  Two declared heap
+  parameters whose types overlap may name one store (`@FR-F-ParamHeap`,
+  `data::store_sharing_params`; `data::type_may_hold` moved out of `Parser`): R-WalkPlain's move
+  and reorder matchers and `shake_places_keyed` count a write through one as a write through the
+  other, a write to a whole collection reaching only a sibling that can hold its element
+  (loft#2735).
+- The I-Item split (`Parser::split_loop_item_view`) asks only what can write the walked
+  collection: a call through a non-`const` parameter that can hold a store (C124's `value_const`),
+  an operator with a heap or bytecode-constant operand, a write through a `&` local — and a call
+  only when one of its arguments can hold the walked collection's type (a variable by its type, a
+  function's result by its declared type, an operator's generic result always).  Each split
+  records its clause as a decline of `R-RecPtr/held` (`LOFT_DECLINE_CENSUS_FN`).  Rewrite census
+  on the C writer against `main`: no drop, 111 rows higher.
+
 ### Owned cross-call fact handle, unified twin registry, and @PLN211 closure (@PLN211)
 
 - `opt::facts::Facts` (`src/opt/facts.rs`) owns its unit-wide and stacked per-body memo slots

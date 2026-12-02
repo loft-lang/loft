@@ -560,7 +560,7 @@ pub fn inserted(db: &DbRef, at: i64, count: i64, elem_size: u32, alloc: &mut All
     }
 }
 
-/// The element at index `at` in `db` was removed.
+/// Called after the element at index `at` in `db` is removed: the walks over `db` step back.
 pub fn removed(db: &DbRef, at: i64, elem_size: u32, alloc: &mut Allocations) {
     if at < 0 || db.is_null() {
         return;
@@ -589,7 +589,7 @@ pub fn removed(db: &DbRef, at: i64, elem_size: u32, alloc: &mut Allocations) {
     }
 }
 
-/// Every element of `db` was removed (`clear`).  When `reset_rec` is true (`clear_vector_release`'s
+/// Called after every element of `db` is removed (`clear`).  When `reset_rec` is true (`clear_vector_release`'s
 /// 1-field root store reset), `vec_rec` is also zeroed so the subsequent `pre_alloc_vector` or
 /// first push re-binds it via [`allocated`].
 pub fn cleared_mode(db: &DbRef, alloc: &mut Allocations, reset_rec: bool) {
@@ -667,8 +667,8 @@ pub fn keep_range(db: &DbRef, lo: i64, kept: i64, alloc: &mut Allocations) {
     }
 }
 
-/// `@FR-R-Rotate` (`rotate_into` / `rotate_from_parts`): element 0 was removed and a replacement
-/// appended at `k - 1`.
+/// `@FR-R-Rotate` (`rotate_into` / `rotate_from_parts`): called after element 0 is removed and a
+/// replacement appended at `k - 1`.
 pub fn rotated_left_one(db: &DbRef, k: i64, alloc: &mut Allocations) {
     if k < 1 || db.is_null() {
         return;
