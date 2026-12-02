@@ -2354,30 +2354,44 @@ pub fn statement_end(e: el::El, from: integer) -> integer {
   at
 }
 
-// `Parser::vector_of` on the first pass: the store type `vector<T>` of an element that has one
-// already (a scalar), made where it is missing.  A record element is not laid out yet; its
-// placeholder `vector<integer>` exists.
-pub fn vector_of(e: el::El, t: ir::TypeT) {
-  kt = match t {
+// `Data::vector_element_type` for `Parser::vector_of`: derives the element's schema type without
+// laying out forward-referenced structs (`known_type == NO_TYPE` yields -1).
+fn vector_element_row(e: el::El, t: ir::TypeT) -> integer {
+  match t {
     TyFloat => el::def(e, el::source_nr(e, 0, "float")).known_type,
     TySingle => el::def(e, el::source_nr(e, 0, "single")).known_type,
     TyBoolean => el::def(e, el::source_nr(e, 0, "boolean")).known_type,
     TyCharacter => el::def(e, el::source_nr(e, 0, "character")).known_type,
     TyText { dep: _ } => el::def(e, el::source_nr(e, 0, "text")).known_type,
+    TyIterator { step: _ } => el::def(e, el::source_nr(e, 0, "iterator")).known_type,
+    TyFunction { args: _ } => el_schema::content_type(e, t),
     TyReference { n } => el::def(e, n).known_type,
-    TyEnum { n, is_ref } => if is_ref { el::def(e, n).known_type } else { -1 },
-    // A narrow integer (`i32`, `u8`) registers its content row and vector row here, on the first
-    // pass (`Data::vector_element_type`'s `narrow_vector_content`); a plain integer's are the
-    // library's already.
-    TyInteger { spec } => if el_types::narrow_width(spec) > 0 || el_types::int4(spec) || el_types::uint4(spec) { el_schema::content_type(e, t) } else { -1 },
-    // A vector element's content is the inner vector's own store type.
-    // (A narrow inner element — `vector<i32>` — has its own content and vector rows, made here
-    // ahead of the outer one; by name it would read the library's full-width `vector<integer>`.)
-    // (…and so does a vector inner element: the middle row of a three-deep vector is built
-    // from its content, `database.vector`, where its name finds nothing yet.)
-    TyVector { inner } => if el_types::elem_name(e, inner) == "" { -1 } else if inner is TyVector || match inner { TyInteger { spec: vis } => el_types::narrow_width(vis) > 0 || el_types::int4(vis) || el_types::uint4(vis), _ => false } { el_schema::content_type(e, t) } else { vector_store(e, inner, el_types::elem_name(e, inner)) },
+    TyEnum { n, is_ref } => if is_ref { el::def(e, n).known_type } else { el::def(e, n).known_type },
+    TyInteger { spec } => if el_types::narrow_width(spec) > 0 || el_types::int4(spec) || el_types::uint4(spec) { el_schema::content_type(e, t) } else { el::def(e, el::source_nr(e, 0, "integer")).known_type },
+    TyOptional { inner } => match inner {
+      TyInteger { spec: os } => if el_types::narrow_width(os) > 0 || el_types::int4(os) || el_types::uint4(os) { el_schema::content_type(e, t) } else { vector_element_row(e, inner) },
+      _ => vector_element_row(e, inner)
+    },
+    TyVector { inner } => {
+      ie = vector_element_row(e, inner);
+      if ie < 0 || ie == el_schema::NO_TYPE { -1 } else { el_schema::vector_type(e, ie) }
+    },
     _ => -1
+  }
+}
+
+// `Parser::vector_of` on the first pass: the store type `vector<T>` of an element that has one
+// already (a scalar), made where it is missing.  A record element is not laid out yet; its
+// placeholder `vector<integer>` exists.
+pub fn vector_of(e: el::El, t: ir::TypeT) {
+  kt = match t {
+    TyInteger { spec } => if el_types::narrow_width(spec) > 0 || el_types::int4(spec) || el_types::uint4(spec) { el_schema::content_type(e, t) } else { -1 },
+    TyEnum { n: _, is_ref } => if is_ref { vector_element_row(e, t) } else { -1 },
+    _ => vector_element_row(e, t)
   };
+  if (kt < 0 || kt == el_schema::NO_TYPE) && len(e.type_vars) == 0 && match t { TyVector { inner } => inner is TyVector, _ => false } {
+    kt = el::def(e, el::source_nr(e, 0, "vector")).known_type;
+  }
   if kt >= 0 && kt != el_schema::NO_TYPE {
     el_schema::vector_type(e, kt);
   }
@@ -2431,6 +2445,7 @@ pub fn elem_write(e: el::El, t: ir::TypeT, at: ir::Node, x: ir::Node) -> ir::Nod
         return el_ir::cl(e, "OpSetEnum", [at, ir::NdInt { n: 0 }, x]);
       }
     },
+    TyIterator { step: _ } => { return el_ir::cl(e, "OpSetDbRef", [at, ir::NdInt { n: 0 }, x]); },
     _ => {}
   }
   el_ir::cl(e, "OpSetText", [at, ir::NdInt { n: 0 }, x])
@@ -2606,6 +2621,9 @@ pub fn nested_item_type(e: el::El, vars: el_vars::Vars, n: integer, want: ir::Ty
   // (Integer items under an expected narrow element are that element: `parse_vector` converts
   // them to it, `[1001, 2002]` in a `vector<vector<i16>>` is a `vector<i16>` on either pass.)
   if first is TyInteger && match want { TyVector { inner: wi } => match wi { TyInteger { spec: ws } => el_types::narrow_width(ws) > 0 || el_types::int4(ws) || el_types::uint4(ws), _ => false }, _ => false } {
+    return want;
+  }
+  if match want { TyVector { inner: wi } => wi is TyOptional, _ => false } && !el_types::is_unknown(first) {
     return want;
   }
   if el_types::is_unknown(first) { want } else { ir::TyVector { inner: first, dep: [] } }
@@ -3090,7 +3108,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       // one too (`[[1], []]`): its element made and zeroed, nothing appended.
       nested += [it];
       if e.first_pass && elm >= 0 {
-        mint_nested_elms(e, vars, elm, it, match nested_want { TyVector { inner: _ } => nested_want, _ => ir::TyUnknown { n: 0 } });
+        mint_nested_elms(e, vars, elm, it, match el_types::base(nested_want) { TyVector { inner: _ } => el_types::base(nested_want), _ => ir::TyUnknown { n: 0 } });
       }
       xs += [ex(ir::NdNull, nested_item_type(e, vars, it, nested_want))];
       // (`parse_vector` of the inner literal registers its element's `vector<T>` and
@@ -3098,11 +3116,11 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       // library has not (`vector<i16>` beside the library's `vector<integer>`), and a vector
       // element's: the middle literal of a three-deep one.)
       ninner = match el_types::base(xs[-1]!.tp) { TyVector { inner: ni } => ni, _ => ir::TyVoid };
-      if e.first_pass && el_ex_place::vec_lit_len(e, it) > 0 && (ninner is TyVector || struct_ref(e, ninner) >= 0 || match ninner { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0, _ => false }) && el_schema::wants_vector_def(e, el_types::elem_name(e, ninner)) {
+      if e.first_pass && el_ex_place::vec_lit_len(e, it) > 0 && el_types::elem_name(e, ninner) != "" && (ninner is TyVector || struct_ref(e, ninner) >= 0 || match ninner { TyInteger { spec: nsp } => el_types::narrow_width(nsp) > 0, _ => false }) && el_schema::wants_vector_def(e, el_types::elem_name(e, ninner)) {
         ntok = match e.p.nodes[it] { SVecLit { at: nat } => nat, _ => 0 };
         // (A declared outer vector's own definitions stand first: Rust registers them where the
         // declaration is read, before the literal's items.)
-        if declared is TyVector && el_schema::wants_vector_def(e, el_types::elem_name(e, declared)) {
+        if declared is TyVector && el_types::elem_name(e, declared) != "" && el_schema::wants_vector_def(e, el_types::elem_name(e, declared)) {
           otok = match e.p.nodes[n] { SVecLit { at: oat } => oat, _ => 0 };
           vector_def(e, declared, el_types::elem_name(e, declared), otok, true);
         }
@@ -3119,16 +3137,36 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       // (`@FR-T-Chk-Var`: an item checked at a plain enum element resolves a bare variant name
       // in that enum — `[X, Z]` against `vector<B>` is `B::X`, though `A` declares an `X`.)
       keep_hint = vars.enum_hint;
+      keep_ln = vars.lambda_node;
+      keep_lh = ex(ir::NdNull, vars.lambda_hint);
+      item_want = if el_types::is_unknown(declared) { held_elem } else { declared };
       vars.enum_hint = match el_types::base(declared) { TyEnum { n: hn, is_ref } => if is_ref { -1 } else { hn }, _ => -1 };
+      if el_types::base(item_want) is TyFunction && e.p.nodes[it] is SLambda {
+        vars.lambda_node = it;
+        vars.lambda_hint = el_types::base(item_want);
+      }
       xs += [el_ex_assign::expression(e, vars, it)];
       vars.enum_hint = keep_hint;
+      vars.lambda_node = keep_ln;
+      vars.lambda_hint = keep_lh.tp;
     }
   }
   // (`unique_elm_var` over nested literals: the element temp is the nested vector's type,
   // borrowing the destination — `vv = [[11, 22], [33]]` makes `_elm_1: vector<integer>["vv"]`.)
-  if e.first_pass && elm >= 0 && len(nested) > 0 && len(items) > 0 && nested[0]! == items[0]! && len(xs) > 0 && el_types::base(xs[0]!.tp) is TyVector && match el_vars::tp(vars, elm) { TyReference { n: en } => en == 0, _ => false } {
-    edeps = match el_vars::tp(vars, elm) { TyReference { dep } => dep, _ => [] };
-    el_vars::set_var_type(vars, elm, el_types::with_deps(el_types::without_deps(el_types::base(xs[0]!.tp)), edeps));
+  if e.first_pass && elm >= 0 && len(nested) > 0 && match el_vars::tp(vars, elm) { TyReference { n: en } => en == 0, _ => false } {
+    nt_first = if el_types::base(nested_want) is TyVector { el_types::base(nested_want) } else {
+      nt0: ir::TypeT = ir::TyVoid;
+      for nx0 in xs {
+        if nt0 is TyVoid && el_types::base(nx0.tp) is TyVector {
+          nt0 = el_types::base(nx0.tp);
+        }
+      }
+      nt0
+    };
+    if nt_first is TyVector {
+      edeps = match el_vars::tp(vars, elm) { TyReference { dep } => dep, _ => [] };
+      el_vars::set_var_type(vars, elm, el_types::with_deps(el_types::without_deps(nt_first), edeps));
+    }
   }
   mixed = len(recs) > 0 && len(recs) != len(xs);
   // Mixed with items that are no literal, each element is made in order: carried for a plain
@@ -3505,7 +3543,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // `literal_walk`, on this pass as on the second), a plain enum's among them (`[Hue.Blue]`
   // handed to a generic's `vector<U>` binds `U` to `Hue`, as Rust's `parse_vector` types it),
   // and a tuple's (`[(1, "a")]` handed to `vector<T>` binds `T` to `(integer, text)`).
-  if rows == null && e.first_pass && (struct_ref(e, el_types::base(in_t)) >= 0 || el_convert::struct_enum(el_types::base(in_t)) || (in_t is TyOptional && el_types::base(in_t) is TyVector) || (value && (el_types::base(in_t) is TyVector || walkable_scalar(in_t) || el_types::base(in_t) is TyEnum || el_types::base(in_t) is TyTuple))) {
+  if rows == null && e.first_pass && (struct_ref(e, el_types::base(in_t)) >= 0 || el_convert::struct_enum(el_types::base(in_t)) || el_types::holds_generator(e, in_t, []) || el_ex_base::has_nullable_vec_elem(in_t) || (value && (el_types::base(in_t) is TyVector || walkable_scalar(in_t) || el_types::base(in_t) is TyEnum || el_types::base(in_t) is TyTuple))) {
     rcodes: vector<ir::Node> = [];
     for x in xs {
       rcodes += [x.code];
@@ -3611,7 +3649,8 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   struct_items = !e.first_pass && len(borrows) == 0 && len([for it in items if (e.p.nodes[it] is SStructLit) { it }]) > 0;
   // (A literal in value position — an argument — keeps the same order for its struct-literal
   // items: their fields are read before its store is minted.)
-  late_store = !append && !vars.vars[v].argument && ((!value && (has_store || fresh_entry)) || struct_items);
+  nested_items = !e.first_pass && !value && len(borrows) == 0 && len(nested) > 0;
+  late_store = !append && !vars.vars[v].argument && ((!value && (has_store || fresh_entry)) || struct_items || nested_items);
   // …and only that: an item that is no literal mints its copy's work ref where it is written,
   // after the store.  So the literals' fields are read first, then the store is minted, then
   // the items are written in order.
@@ -3652,7 +3691,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       size = if !e.first_pass && linked_record(e, in_t) { 4 } else { record_size(e, in_t) };
     }
     // A vector element is the four-byte handle of its own vector.
-    if in_t is TyVector {
+    if el_types::base(in_t) is TyVector {
       size = 4;
     }
     // (A type variable's element is reserved as the handle its placeholder is: twelve bytes;

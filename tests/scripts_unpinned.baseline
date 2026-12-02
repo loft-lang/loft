@@ -24,7 +24,6 @@ tests/scripts/2498-a-transient-record-is-no-member-of-itself.loft
 tests/scripts/39-diagnostics-passing.loft
 tests/scripts/432-untyped-vector-literal-arg.loft
 tests/scripts/75-native-stub.loft
-tests/scripts/923-nullable-vector-element-schema.loft
 tests/scripts/a-format-bound-text-is-a-view-of-its-work-text-on-c.loft
 tests/scripts/a-json-value-formats-as-its-json-on-every-backend.loft
 tests/scripts/a-lazy-reader-of-an-unbound-collection-answers-on-every-backend.loft

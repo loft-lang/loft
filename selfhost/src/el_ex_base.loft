@@ -914,7 +914,8 @@ pub fn bind_copy_leaf(e: el::El, n0: integer) -> integer {
 pub fn field_path(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdCall { def_nr, args } => {
-      if el::def(e, def_nr).name != "OpGetField" || len(args) != 3 {
+      nm = el::def(e, def_nr).name;
+      if (nm != "OpGetField" || len(args) != 3) && (nm != "OpGetDbRef" || len(args) != 2) {
         return false;
       }
       inner = el_ir::unspan(args[0]!);
@@ -924,16 +925,16 @@ pub fn field_path(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
-// An element read (`OpGetVector`) of a variable or of a field path: `rs[0]` under `rs[0].items`.
+// An element read (`OpGetVector`) of a variable or of a field/element path: `rs[0]` under `rs[0].items` or `c[0][0]`.
 pub fn element_of_path(e: el::El, n: ir::Node) -> boolean {
-  match n {
+  match el_ir::unspan(n) {
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       if (nm != "OpGetVector" && nm != "OpGetVectorNullable") || len(args) != 3 {
         return false;
       }
       base = el_ir::unspan(args[0]!);
-      base is NdVar || field_path(e, base)
+      base is NdVar || field_path(e, base) || element_of_path(e, base)
     },
     _ => false
   }
@@ -1188,6 +1189,9 @@ pub fn field_get(e: el::El, d: integer, a: integer, r: ir::Node) -> ir::Node? {
       i4 = match inner { TyInteger { spec: isp } => el_types::int4(isp), _ => false };
       fc4 = if i4 && !e.first_pass { el_schema::field_content(e, def.known_type, def.attributes[a]!.name) } else { -1 };
       vk = if e.first_pass { 0 } else if ak >= 0 { ak } else if fc4 >= 0 { fc4 } else { vector_store(e, inner, el_types::elem_name(e, inner)) };
+      if vk < 0 && !e.first_pass && def.known_type != el_schema::NO_TYPE {
+        vk = el_schema::field_content(e, def.known_type, def.attributes[a]!.name);
+      }
       if vk < 0 {
         el::refuse(e, "a field read of a vector the library has no rows for");
         return null;
@@ -2895,10 +2899,17 @@ pub struct VecRows {
   pub vec_known: integer
 }
 
+pub fn has_nullable_vec_elem(t: ir::TypeT) -> boolean {
+  match t {
+    TyOptional { inner } => el_types::base(inner) is TyVector,
+    TyVector { inner } => has_nullable_vec_elem(inner),
+    _ => false
+  }
+}
+
 // The element's name as Rust's `Type::name` spells it, for a type `elem_name` has no rows for: an
-// optional (`character?`, `vector<integer>?`) and a vector of one.  Registration only: the
-// vector stays refused.
-fn registration_name(e: el::El, t: ir::TypeT) -> text {
+// optional (`character?`, `vector<integer>?`) and a vector of one.
+pub fn registration_name(e: el::El, t: ir::TypeT) -> text {
   match t {
     TyOptional { inner } => {
       n = el_types::elem_name(e, inner);
@@ -2926,9 +2937,9 @@ pub fn stored_row(e: el::El, t: ir::TypeT) -> integer {
   match t {
     TyOptional { inner } => if el_types::base(inner) is TyVector { stored_row(e, el_types::base(inner)) } else { -1 },
     TyVector { inner } => {
-      // (A narrow element's vector is laid out at the fill, not here.)
+      // (A narrow element's vector is laid out after the first pass.)
       if match el_types::base(inner) { TyInteger { spec: _ } => el_types::elem_name(e, el_types::base(inner)) != "integer", _ => false } {
-        return -1;
+        return if e.first_pass { -1 } else { el_schema::content_type(e, t) };
       }
       kn = el_types::type_key_name(e, t);
       kd = if kn == "" { -1 } else { el::def_nr(e, kn) };
@@ -2940,9 +2951,12 @@ pub fn stored_row(e: el::El, t: ir::TypeT) -> integer {
     },
     // (A scalar has the library's row.)
     TyFloat => el_schema::content_type(e, t),
+    TySingle => el_schema::content_type(e, t),
     TyBoolean => el_schema::content_type(e, t),
     TyCharacter => el_schema::content_type(e, t),
     TyText { dep: _ } => el_schema::content_type(e, t),
+    TyIterator { step: _ } => el_schema::content_type(e, t),
+    TyReference { n } => if !e.first_pass && n >= 0 && el::def(e, n).known_type != el_schema::NO_TYPE { el::def(e, n).known_type } else { -1 },
     TyInteger { spec: _ } => if el_types::elem_name(e, t) == "integer" { el_schema::content_type(e, t) } else { -1 },
     _ => -1
   }
@@ -2967,14 +2981,14 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
     if inm == "" && !(ie is TyVoid) {
       inm = registration_name(e, ie);
     }
-    nested = match e.p.nodes[lit] { SVecLit { items } => [for x in items if match e.p.nodes[x] { SVecLit { items: xi } => len(xi) > 0, _ => false } { x }], _ => [] };
+    nested = if lit > 0 { match e.p.nodes[lit] { SVecLit { items } => [for x in items if match e.p.nodes[x] { SVecLit { items: xi } => len(xi) > 0, _ => false } { x }], _ => [] } } else { [] };
     inner_pos = if len(nested) > 0 { el::pos_at(e, closing_bracket(e, match e.p.nodes[nested[0]!] { SVecLit { at } => at, _ => 0 })) } else { el::pos_at(e, 0) };
     inner_first = !declared && inm != "" && len(nested) > 0;
     if inner_first && el_schema::wants_vector_def(e, inm) {
       el_schema::make_vector_def(e, ie, inm, inner_pos, true, narrow_early: false);
     }
     if rn != "" && el::def_nr(e, "vector<{rn}>") < 0 {
-      rtok = match e.p.nodes[lit] { SVecLit { at } => at, SComprehension { at } => at, _ => 0 };
+      rtok = if lit > 0 { match e.p.nodes[lit] { SVecLit { at } => at, SComprehension { at } => at, _ => 0 } } else { 0 };
       rat = closing_bracket(e, rtok);
       if rat == rtok + 1 || declared {
         rat = rtok - 1;
@@ -2988,14 +3002,17 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
     // already have their rows (the library's `vector<integer>`), Rust's `vector_of` makes each
     // row above at the literal — `vector<vector<integer>?>`'s, then its own vector's — and the
     // wrapper's fill names them (`check_vector`: `vector<vector<integer>>`).
+    if e.first_pass && (el_types::holds_generator(e, t, []) || has_nullable_vec_elem(t)) {
+      return null;
+    }
     srow = stored_row(e, t);
     if srow >= 0 {
       vr = el_schema::vector_type(e, srow);
       vrd = el::def_nr(e, "vector<{rn}>");
-      if !(t is TyOptional) && vrd >= 0 && el::def(e, vrd).known_type == el_schema::NO_TYPE {
+      if t is TyVector && vrd >= 0 && el::def(e, vrd).known_type == el_schema::NO_TYPE {
         e.b.data.definitions[vrd].known_type = vr;
       }
-      if t is TyOptional && match t { TyOptional { inner: ovi } => el_types::base(ovi) is TyVector, _ => false } {
+      if has_nullable_vec_elem(t) || el_types::holds_generator(e, t, []) {
         md0 = el::def_nr(e, "main_vector<{rn}>");
         if !e.first_pass && md0 >= 0 && el::def(e, md0).known_type == el_schema::NO_TYPE {
           el_schema::lay_out_late(e, md0);
@@ -3234,9 +3251,10 @@ pub fn elem_size(t: ir::TypeT) -> integer {
     TyText { dep: _ } => 4,
     TyBoolean => 1,
     TyCharacter => 4,
+    TyIterator { step: _ } => 12,
     TyEnum { n: _, is_ref } => if is_ref { -2 } else { 1 },
     // A nullable struct enum is its enum's record (null the zero tag).
-    TyOptional { inner } => match inner { TyEnum { is_ref } => if is_ref { -2 } else { -1 }, TyInteger { spec } => if el_types::narrow_width(spec) > 0 { el_types::nullable_width(spec) } else if el_types::int4(spec) || el_types::uint4(spec) { 4 } else { 8 }, TyFloat => 8, TyBoolean => 1, TyText { dep: _ } => 4, TyCharacter => 4, TyVector { inner: _ } => 4, _ => -1 },
+    TyOptional { inner } => match inner { TyEnum { is_ref } => if is_ref { -2 } else { -1 }, TyInteger { spec } => if el_types::narrow_width(spec) > 0 { el_types::nullable_width(spec) } else if el_types::int4(spec) || el_types::uint4(spec) { 4 } else { 8 }, TyFloat => 8, TySingle => 4, TyBoolean => 1, TyText { dep: _ } => 4, TyCharacter => 4, TyVector { inner: _ } => 4, _ => -1 },
     _ => -1
   }
 }
@@ -3332,9 +3350,10 @@ pub fn read_op(t: ir::TypeT) -> text {
     TyFloat => "OpGetFloat",
     TySingle => "OpGetSingle",
     TyCharacter => "OpGetCharacter",
+    TyIterator { step: _ } => "OpGetDbRef",
     TyEnum { n: _, is_ref } => if is_ref { "" } else { "OpGetEnum" },
     // A nullable plain integer element is read as the integer it is stored as.
-    TyOptional { inner } => match inner { TyInteger { spec } => if el_types::nullable_width(spec) == 1 { "OpGetByteNullable" } else if el_types::nullable_width(spec) == 2 { "OpGetShort" } else if el_types::int4(spec) { "OpGetInt4" } else if el_types::uint4(spec) { "OpGetInt4Raw" } else { "OpGetInt" }, TyFloat => "OpGetFloat", TyBoolean => "OpGetBoolean", TyText { dep: _ } => "OpGetText", TyCharacter => "OpGetCharacter", _ => "" },
+    TyOptional { inner } => match inner { TyInteger { spec } => if el_types::nullable_width(spec) == 1 { "OpGetByteNullable" } else if el_types::nullable_width(spec) == 2 { "OpGetShort" } else if el_types::int4(spec) { "OpGetInt4" } else if el_types::uint4(spec) { "OpGetInt4Raw" } else { "OpGetInt" }, TyFloat => "OpGetFloat", TySingle => "OpGetSingle", TyBoolean => "OpGetBoolean", TyText { dep: _ } => "OpGetText", TyCharacter => "OpGetCharacter", _ => "" },
     _ => ""
   }
 }
@@ -3379,6 +3398,9 @@ pub fn literal_matches_struct(e: el::El, n: integer, sref: integer) -> boolean {
 // The store type an element is read as in its slot (`OpGetField(…, 0, T)`): a struct enum's
 // own, a vector's inner vector's; -1 for an element read as it is.
 pub fn element_place_type(e: el::El, t: ir::TypeT) -> integer {
+  if e.first_pass {
+    return -1;
+  }
   sed = el_types::struct_enum_def(t);
   if sed >= 0 {
     return el::def(e, sed).known_type;
@@ -3386,7 +3408,7 @@ pub fn element_place_type(e: el::El, t: ir::TypeT) -> integer {
   bt = el_types::base(t);
   match bt {
     // (A narrow inner vector's place is its own row, `vector<int<…>>`, not the library's.)
-    TyVector { inner } => if el_types::elem_name(e, inner) == "" { -1 } else if el_types::narrow_vector(bt) { el_schema::content_type(e, bt) } else { vector_store(e, inner, el_types::elem_name(e, inner)) },
+    TyVector { inner } => if el_types::elem_name(e, inner) == "" { el_schema::content_type(e, bt) } else if el_types::narrow_vector(bt) { el_schema::content_type(e, bt) } else { vector_store(e, inner, el_types::elem_name(e, inner)) },
     _ => -1
   }
 }

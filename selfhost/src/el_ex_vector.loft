@@ -123,7 +123,7 @@ pub fn last_width_cast(e: el::El, n: integer) -> integer {
 pub fn append_row(e: el::El, elem: ir::TypeT) -> integer {
   match el_types::base(elem) {
     TyReference { n } => el::def(e, n).known_type,
-    _ => if el_types::elem_name(e, elem) == "" { -1 } else { el_schema::content_type(e, elem) }
+    _ => if el_ex_base::has_nullable_vec_elem(elem) { el_schema::content_type(e, el_types::base(elem)) } else if el_types::elem_name(e, elem) == "" { -1 } else { el_schema::content_type(e, elem) }
   }
 }
 
@@ -321,7 +321,7 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
   // (A FIELD of records is the same loop, the field read written out again as the subject.)
   // (…and a struct enum's: its record read through its handle, `OpGetField(…, 0, <enum>)`.)
   heap_elem = (sv >= 0 || (place && !(elem is TyText))) && (elem is TyText || (struct_ref(e, elem) >= 0 && !(elem is TyOptional) && el::def(e, struct_ref(e, elem)).def_type == el::DT_STRUCT && !starts_with(el::def(e, struct_ref(e, elem)).name, "__")) || (el_types::struct_enum_def(elem) >= 0 && !(elem is TyOptional)));
-  nested = sv >= 0 && held < 0 && el_types::base(elem) is TyVector && !(elem is TyOptional);
+  nested = sv >= 0 && held < 0 && el_types::base(elem) is TyVector;
   if (sv < 0 && !place) || (x.tp is TyOptional && !place) || !(is_scalar(elem) || heap_elem || nested) {
     el::refuse(e, "a slice of a vector that is no local of plain scalars");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -496,7 +496,7 @@ pub fn slice_read(e: el::El, vars: el_vars::Vars, st: SliceStart, rev: boolean =
   }
   // An element that is a vector is read through its handle (`OpGetField(…, 0, <its type>)`),
   // the read typed as the element is — with the element type's own borrow.
-  inner_vt = match el_types::base(st.elem) { TyVector { inner: vin } => if e.first_pass { -1 } else { vector_store(e, vin, el_types::elem_name(e, vin)) }, _ => -1 };
+  inner_vt = match el_types::base(st.elem) { TyVector { inner: vin } => if e.first_pass { -1 } else if el_types::elem_name(e, vin) == "" { el_schema::content_type(e, el_types::base(st.elem)) } else { vector_store(e, vin, el_types::elem_name(e, vin)) }, _ => -1 };
   if inner_vt >= 0 {
     size = 4;
   }
@@ -678,7 +678,7 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
   }
   nm = el_types::elem_name(e, elem);
   rows = vector_rows(e, elem, 0, true);
-  rec = if nm == "" { -1 } else { el_schema::schema_type(e, nm) };
+  rec = if el_ex_base::has_nullable_vec_elem(elem) { el_schema::content_type(e, el_types::base(elem)) } else if nm == "" { -1 } else { el_schema::schema_type(e, nm) };
   // (A narrow element is laid out as its width's row — `byte`, `short_raw<…>` — not by its name;
   // so is a four-byte one, `i32` / `u32` (`int<…>`), whose name is the eight-byte `integer`, and
   // a vector of narrow elements, `vector<u8>`.)
@@ -719,7 +719,7 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
   // (`Vector Index`), made through the local and written in — the local's elements, and the
   // element temp, borrowing the vector the slice reads.
   rsd = struct_ref(e, elem);
-  vec_elem = el_types::base(elem) is TyVector && !(elem is TyOptional);
+  vec_elem = el_types::base(elem) is TyVector;
   // (A struct enum's element is copied as a record is, through its handle.)
   esd = if rsd < 0 && !(elem is TyOptional) { el_types::struct_enum_def(elem) } else { -1 };
   if elem is TyText || rsd >= 0 || vec_elem || esd >= 0 {
@@ -784,11 +784,11 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
     // `_elm_N` of another site the name reuses (`add_variable(reuse)`) — its borrow the store's,
     // `depend` above.)
     if vec_elem || rsd >= 0 || esd >= 0 {
-      el_vars::set_var_type(vars, elm_v, if vec_elem || esd >= 0 { el_types::with_deps(el_types::without_deps(elem), [db]) } else { ir::TyReference { n: rsd, dep: [db] } });
+      el_vars::set_var_type(vars, elm_v, if vec_elem || esd >= 0 { el_types::with_deps(el_types::without_deps(el_types::base(elem)), [db]) } else { ir::TyReference { n: rsd, dep: [db] } });
     }
     at = ir::NdVar { n: elm_v };
     // (A vector element is copied into the new element itself, typed as the inner vector.)
-    inner_vt = match el_types::base(elem) { TyVector { inner: vin } => vector_store(e, vin, el_types::elem_name(e, vin)), _ => -1 };
+    inner_vt = match el_types::base(elem) { TyVector { inner: vin } => if el_types::elem_name(e, vin) == "" { el_schema::content_type(e, el_types::base(elem)) } else { vector_store(e, vin, el_types::elem_name(e, vin)) }, _ => -1 };
     // (A TYPE VARIABLE's element, `@FR-G-Mono`, is written in the shape `v += [x]` writes one —
     // `OpCopyRecord(src, elm, row | COPY_FRESH_DEST)` on the fresh element itself — which each
     // instance re-lowers at its bound type; a field read around the destination it would not
@@ -992,7 +992,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     }
   }
   // A vector element is its four-byte handle, read as the inner vector's place.
-  if inner is TyVector {
+  if el_types::base(inner) is TyVector {
     size = 4;
     record = true;
   }
@@ -1041,8 +1041,8 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
 // A keyed FIELD of a local record (`box.data += R { … }`): `v` is the owner, `fd` its record
 // and `fnr` the field's number — each record made through the owner and the field's position,
 // `OpNewRecord(box, <Box>, 0)`, as Rust spells a field append; the element borrows the owner.
-pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: integer = -1, fnr: integer = -1, link: integer = -1) -> vector<ir::Node>? {
-  ct = if fd >= 0 { el_types::base(el::def(e, fd).attributes[fnr]!.typedef[0] ?? ir::TyVoid) } else { el_types::base(el_vars::tp(vars, v)) };
+pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: integer = -1, fnr: integer = -1, link: integer = -1, ktype: ir::TypeT = ir::TyVoid, dest: ir::Node = ir::NdNull) -> vector<ir::Node>? {
+  ct = if !(ktype is TyVoid) { el_types::base(ktype) } else if fd >= 0 { el_types::base(el::def(e, fd).attributes[fnr]!.typedef[0] ?? ir::TyVoid) } else { el_types::base(el_vars::tp(vars, v)) };
   // (Through a link — `c: &hash<Row[id]>` — the collection the link names.)
   match ct {
     TyRefVar { inner: li } => { ct = el_types::base(li); },
@@ -1077,13 +1077,13 @@ pub fn keyed_items(e: el::El, vars: el_vars::Vars, v: integer, n: integer, fd: i
     if fd >= 0 && !bare_field && link < 0 {
       el_vars::set_skip_free(vars, elm, "parse_vector_inner");
     }
-    if starts_with(el_vars::name_of(vars, v), "__kvb_") {
+    if starts_with(el_vars::name_of(vars, v), "__kvb_") || !(dest is NdNull) {
       el_vars::mark_inline(vars, elm, "unique_elm_var");
     }
   }
   kt = if e.first_pass { 65535 } else if fd >= 0 { el::def(e, fd).known_type } else { el_schema::keyed_type(e, ct) };
   kpos = if fd >= 0 { fnr } else { 65535 };
-  w = ir::NdVar { n: v };
+  w = if !(dest is NdNull) { dest } else { ir::NdVar { n: v } };
   at = ir::NdVar { n: elm };
   ls: vector<ir::Node> = [];
   for it in items {
@@ -1828,7 +1828,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     // A link to a KEYED local is its view the same way (`a = &h`: `a: hash<…>["h"] = h`), the
     // writes through it the collection's (`@FR-B-Ref-Uniform`).  A link to a keyed FIELD of a
     // local (`a = &b.h`) the same, its uses the field's (`Vars.field_links`).
-    if keyed_kind(el_types::base(a.tp)) && !(a.tp is TyOptional) && (a.code is NdVar || calls(e, el_ir::unspan(a.code), "OpGetField") && place_root(e, el_ir::unspan(a.code)) >= 0 && el_ir::unspan(match el_ir::unspan(a.code) { NdCall { args: fga } => fga[0] ?? ir::NdNull, _ => ir::NdNull }) is NdVar) && len(el_types::deps(a.tp)) > 0 {
+    if keyed_kind(el_types::base(a.tp)) && (!(a.tp is TyOptional) || a.code is NdVar) && (a.code is NdVar || calls(e, el_ir::unspan(a.code), "OpGetField") && place_root(e, el_ir::unspan(a.code)) >= 0 && el_ir::unspan(match el_ir::unspan(a.code) { NdCall { args: fga } => fga[0] ?? ir::NdNull, _ => ir::NdNull }) is NdVar) && len(el_types::deps(a.tp)) > 0 {
       link_origin(e, vars, lv, a.code);
       return a;
     }

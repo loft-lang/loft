@@ -236,7 +236,17 @@ pub fn field_vector(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: 
     // A vector literal item of a vector-of-vectors field (`tp: [[n], [7, 8]]`): the inner vector
     // made on the parent as any element is, typed as that vector (borrowing what the element
     // temp borrows), emptied, sized and each item pushed into it.
-    in2 = match inner { TyVector { inner: vi } => vi, _ => ir::TyVoid };
+    in2 = match el_types::base(inner) { TyVector { inner: vi } => vi, _ => ir::TyVoid };
+    if !(in2 is TyVoid) && e.p.nodes[it] is SNull && inner is TyOptional && elm >= 0 {
+      el_vars::set_var_type(vars, elm, ir::TyVector { inner: in2, dep: el_types::deps(el_vars::tp(vars, elm)) });
+      if e.first_pass {
+        continue;
+      }
+      nat0 = ir::NdVar { n: elm };
+      xs += [ex(ir::NdInsert { items: [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])), el_ir::cl(e, "OpSetInt4", [nat0, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), el_ir::cl(e, "OpSetInt4", [nat0, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]), el_ir::cl(e, "OpFinishRecord", [r, nat0, ir::NdInt { n: kt }, ir::NdInt { n: fnr }])] }, ir::TyVoid)];
+      built += [true];
+      continue;
+    }
     if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && el_ex_pattern::push_op(in2) != "" && elm >= 0 {
       subs = match e.p.nodes[it] { SVecLit { items: si } => si, _ => [] };
       // (The inner literal takes an element temp of its own, as `parse_vector` gives every
@@ -2359,7 +2369,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   // a `__fn_ref_tmp`, then called through it (`fn_call_tmp`), as a function-valued field is.
   // (So is a call answering a function value, `pass(fn(x) { … })(2)`, `@FR-L-CapKeep`: the
   // answer held in a `__fn_ref_tmp` that owns nothing.)
-  if name == "" && f != null && (e.p.nodes[f!] is SIndex || e.p.nodes[f!] is SCall) {
+  if name == "" && f != null && (e.p.nodes[f!] is SIndex || e.p.nodes[f!] is SCall || e.p.nodes[f!] is STupleGet) {
     ix = el_ex_assign::expression(e, vars, f!);
     if el_types::base(ix.tp) is TyFunction {
       // (`owns_closure`: a closure factory's answer names a slot of the callee's frame — a

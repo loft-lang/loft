@@ -144,10 +144,6 @@ fn synth_cascades(e: el::El, h: Hook) {
       wanted = len(cascade_variants(e, t, h)) > 0;
     } else if d.def_type == el::DT_VECTOR {
       wanted = collection_element(e, t, h) >= 0;
-      if !wanted && generators && !h.forward && el_types::holds_generator(e, d.returned[0] ?? ir::TyVoid, []) {
-        wanted = true;
-        unfilled += [t];
-      }
     } else if d.def_type == el::DT_TYPE && generators && !h.forward && d.name == "iterator" {
       // The standard library's `type iterator`: its cascade frees the handle a slot holds.
       wanted = true;
@@ -450,8 +446,12 @@ fn element_def(e: el::El, t: ir::TypeT) -> integer {
   match el_types::base(t) {
     TyReference { n } => n,
     TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    TyIterator { step: _ } => el::source_nr(e, el::STD_SOURCE, "iterator"),
     TyVector { inner } => {
       nm = el_types::elem_name(e, inner);
+      if nm == "" {
+        nm = el_types::type_key_name(e, inner);
+      }
       if nm == "" { -1 } else { el::def_nr(e, "vector<{nm}>") }
     },
     _ => -1
@@ -730,7 +730,8 @@ fn vector_element(t: ir::TypeT) -> ir::TypeT {
 // present (`__dc_i<idx>`, `__dc_e<idx>`, the element a view that frees nothing).
 fn elements_loop(e: el::El, vars: el_vars::Vars, field: ir::Node, idx: integer, elem: ir::TypeT, tg: integer, start: ir::Node = ir::NdInt { n: 0 }) -> ir::Node {
   iv = el_vars::add_variable(vars, "__dc_i{idx}", el::def(e, el::def_nr(e, "integer")).returned[0] ?? ir::TyVoid);
-  ev = el_vars::add_variable(vars, "__dc_e{idx}", elem);
+  ev_tp = if el_types::base(elem) is TyIterator { ir::TyReference { n: el::source_nr(e, el::STD_SOURCE, "iterator"), dep: [] } } else { el_types::without_deps(elem) };
+  ev = el_vars::add_variable(vars, "__dc_e{idx}", ev_tp);
   el_vars::set_skip_free(vars, ev, "elements_loop_from");
   i = ir::NdVar { n: iv };
   past_end = el_ir::cl(e, "OpLeInt", [el_ir::cl(e, "OpLengthVector", [field]), i]);

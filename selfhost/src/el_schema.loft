@@ -912,6 +912,9 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
         return if ic < 0 { -1 } else { vector_type(e, ic) };
       }
       nm = el_types::elem_name(e, inner);
+      if nm == "" && inner is TyVector {
+        nm = el_types::type_key_name(e, inner);
+      }
       if nm == "" {
         return -1;
       }

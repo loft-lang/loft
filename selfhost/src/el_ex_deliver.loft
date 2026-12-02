@@ -1002,10 +1002,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
     buf = db[0];
     bl.result = [el_types::without_deps(el_types::base(result))];
   } else if local >= 0 || field_tail || tuple_tail >= 0 || cview || tsubj >= 0 {
-    nm = el_types::elem_name(e, elem);
-    // A record element's own row; any other's content type (a narrow integer is stored at its
-    // width, `byte` for `u8`, which its name does not say).
-    rec = match el_types::base(elem) { TyReference { n } => el::def(e, n).known_type, _ => if nm == "" { -1 } else { el_schema::content_type(e, elem) } };
+    rec = element_content(e, elem);
     if rec < 0 {
       el::refuse(e, "a function returning a vector of this element type: {type_kind(elem)}");
       return code;
@@ -2635,7 +2632,7 @@ pub fn element_content(e: el::El, elem: ir::TypeT) -> integer {
   nm = el_types::elem_name(e, elem);
   match el_types::base(elem) {
     TyReference { n } => el::def(e, n).known_type,
-    _ => if nm == "" { -1 } else { el_schema::content_type(e, elem) }
+    _ => if el_ex_base::has_nullable_vec_elem(elem) { el_schema::content_type(e, el_types::base(elem)) } else if nm == "" { -1 } else { el_schema::content_type(e, elem) }
   }
 }
 

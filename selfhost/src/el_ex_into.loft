@@ -369,7 +369,10 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     literal_route(e, n, "literal_into_place=apart(build_apart:release_before_call)");
     abandon_work_refs(vars, ref_mark, p2_mark);
     // Its own store is typed as the definition answers (`returned`): a variant's is its enum.
+    keep_declined0 = vars.hint_declined;
+    vars.hint_declined = true;
     o = el_ex_object::object_fresh(e, vars, d, fields, el_types::without_deps(el::def(e, d).returned[0] ?? ir::TyReference { n: d, dep: [] }));
+    vars.hint_declined = keep_declined0;
     link_handover(e, vars, vt, o);
     return ex(el_ir::v_set(v, o.code), ir::TyRewritten { inner: ir::TyReference { n: d, dep: [] } });
   }

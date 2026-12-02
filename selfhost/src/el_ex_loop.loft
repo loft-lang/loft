@@ -294,6 +294,9 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   // A vector walk's counter is `id#index` for a `_` binding too (`_#index`).
   idx = el_ex_pattern::loop_index(e, vars, id, named: true);
   lv = loop_var(vars, src_id, id, var_tp);
+  if el_types::base(var_tp) is TyIterator && !(el_types::base(in_type) is TyIterator) {
+    el_vars::set_skip_free(vars, lv, "parse_for_iter_setup");
+  }
   vars.active_loops += [lv];
   vars.active_values += [x.code];
   if rev {
@@ -1824,8 +1827,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     _ => -1
   };
   // (So is a vector element: its handle zeroed, the body's vector copied in, `OpCopyRecord`.)
-  made_vec = in_t is TyVector && el_types::elem_name(e, in_t) != "" && !(b.tp is TyOptional);
-  made = (in_t is TyText || made_d >= 0 || made_vec) && !(b.tp is TyOptional);
+  made_vec = el_types::base(in_t) is TyVector && (el_types::elem_name(e, in_t) != "" || el_ex_base::has_nullable_vec_elem(in_t)) && (!(b.tp is TyOptional) || in_t is TyOptional);
+  made = (in_t is TyText || made_d >= 0 || made_vec) && (!(b.tp is TyOptional) || (made_vec && in_t is TyOptional));
   // (So is a TUPLE element of plain scalars and texts: the body into `_comp_N`, each member
   // written at its offset in the element's `__tuple<…>` record, `tuple_elem_set`.)
   tup_elems = match in_t { TyTuple { elems: tues } => tues, _ => [] };
@@ -2037,7 +2040,15 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
         el::refuse(e, "a comprehension of vectors with no row for the element");
         return ex(ir::NdNull, ir::TyVoid);
       }
-      steps += [el_ir::v_set(comp, body_code), el_ir::v_set(celm, el_ir::cl(e, "OpNewRecord", [dest, ek, ir::NdInt { n: 65535 }])), el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, ir::NdVar { n: celm }, ir::NdInt { n: ivk }]), el_ir::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, ek, ir::NdInt { n: 65535 }])];
+      vcp = el_ir::cl(e, "OpCopyRecord", [ir::NdVar { n: comp }, ir::NdVar { n: celm }, ir::NdInt { n: ivk }]);
+      vwop = if in_t is TyOptional && b.tp is TyNull {
+        el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }])
+      } else if in_t is TyOptional && b.tp is TyOptional {
+        el_ir::v_if(el_ir::cl(e, "OpVectorIsNull", [ir::NdVar { n: comp }]), el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]), vcp)
+      } else {
+        vcp
+      };
+      steps += [el_ir::v_set(comp, body_code), el_ir::v_set(celm, el_ir::cl(e, "OpNewRecord", [dest, ek, ir::NdInt { n: 65535 }])), el_ir::cl(e, "OpSetInt4", [ir::NdVar { n: celm }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), vwop, el_ir::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, ek, ir::NdInt { n: 65535 }])];
     } else {
       steps += [el_ir::v_set(comp, body_code), el_ir::v_set(celm, el_ir::cl(e, "OpNewRecord", [dest, ek, ir::NdInt { n: 65535 }])), wr, el_ir::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, ek, ir::NdInt { n: 65535 }])];
     }
@@ -2057,7 +2068,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     if arg_vec_dest {
       if made {
         if made_vec {
-          el_vars::set_var_type(vars, celm, el_types::with_deps(el_types::without_deps(b.tp), [v]));
+          el_vars::set_var_type(vars, celm, el_types::with_deps(el_types::without_deps(el_types::base(b.tp)), [v]));
         } else {
           el_vars::set_var_type(vars, celm, ir::TyReference { n: if made_d >= 0 { made_d } else { 0 }, dep: [v] });
         }
@@ -2071,7 +2082,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
         // (A vector element's temp is typed as the body's vector, borrowing the destination's
         // store as a record element's does — not the body literal's own.)
         if made_vec {
-          el_vars::set_var_type(vars, celm, el_types::with_deps(el_types::without_deps(b.tp), [if had_store || as_value { v } else { db }]));
+          el_vars::set_var_type(vars, celm, el_types::with_deps(el_types::without_deps(el_types::base(b.tp)), [if had_store || as_value { v } else { db }]));
         } else {
           el_vars::set_var_type(vars, celm, ir::TyReference { n: if made_d >= 0 && (!(in_t is TyEnum) || has_decl) { made_d } else { 0 }, dep: [if had_store || as_value { v } else { db }] });
         }
