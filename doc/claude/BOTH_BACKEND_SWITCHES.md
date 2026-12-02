@@ -346,6 +346,12 @@ and a candidate the early `return` of another store frees, as its dense twin is 
 loft#2727); **`LOFT_NO_NULLABLE_JOIN_SOURCE=1`** asks its type bare, so the run that hands out
 another store leaves the one it minted owned by nobody.  Guards
 `loft-suite/rules/ownership/O-Buffer/2727-…`.
+A call to a generic given a nullable record field binds its type variable to `S?`, the
+author's spelling of the field's `__nullable<S>` storage (`@FR-L-Null`, `@FR-G-Mono`,
+loft#2729, `Parser::resolve_type_var`); **`LOFT_NO_NULLABLE_WRAPPER_BIND=1`** binds the
+wrapper again, so the call's answer is a wrapper record the caller never releases, and a `T?`
+template or a `Box<T>` built from it is refused.  Guards
+`loft-suite/rules/interfaces/G-Mono/2729-…`.
 A local that outlives a loop pass, rebound in it from a `??` that reads it
 (`for … { x = alt(x) ?? x }`), is witnessed, and on the run that takes the subject temp's store
 the temp hands it to the witness and is reset (`@FR-O-Witness`, loft#2699); <!-- doc-lint: ok -->

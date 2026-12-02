@@ -1393,6 +1393,23 @@ impl Parser {
         if let Type::RefVar(inner) = concrete_tp {
             return Self::resolve_type_var(data, template_tp, tv_nr, inner);
         }
+        // `@FR-L-Null` — the synthetic `__nullable<S>` a nullable record field is stored as is
+        // that field's STORAGE spelling of `S?`, and a type variable is bound to what the
+        // author wrote.  Bound to the wrapper, `copy(st.opt)` minted a `__nullable<S>`
+        // instance whose answer the caller read the payload of and never released — one
+        // store per call — where the twin `keep(x: S?)` is clean (`@FR-G-Mono`, loft#2729).
+        // `LOFT_NO_NULLABLE_WRAPPER_BIND=1` binds the wrapper again.
+        if matches!(concrete_tp, Type::Enum(_, true, _))
+            && data.is_nullable_wrapper(concrete_tp)
+            && let Some(payload) = data.nullable_struct_payload(concrete_tp)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_NULLABLE_WRAPPER_BIND").is_some())
+        {
+            let spelled = Type::Optional(Box::new(Type::Reference(
+                payload,
+                crate::data::Deps::none(),
+            )));
+            return Self::resolve_type_var(data, template_tp, tv_nr, &spelled);
+        }
         // @FR-F-ParamRef / @FR-G-Mono — a `&` parameter (`a: &T`, `v: &vector<T>`, `s: &T?`)
         // takes a place of the referent type, so the call argument arrives as `τ` while the
         // template parameter is `RefVar(…T…)`.  Peel the parameter's `&` link just like an
