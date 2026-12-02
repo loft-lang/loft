@@ -230,7 +230,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-GuardFree)` | `R-GuardFree` c |
 | `(R-GuardedChain)` | `R-GuardedChain` c · `/operators` c · `/versions` c |
 | `(R-HandOver)` | `/rotate` c |
-| `(R-Header)` | `R-Header` c · `/apart` c · `/apart-param` c · `/grown` c · `/grown-held` c · `/kept-growth` c · `/kept-twin` c · `/narrow` c · `/rebind` c · `/text` c · THE SOUND UNIT not counted — unbuilt (@C178) |
+| `(R-Header)` | `R-Header` c · `/apart` c · `/apart-param` c · `/grown` c · `/grown-held` c · `/kept-growth` c · `/kept-twin` c · `/narrow` c · `/rebind` c · `/text` c · THE ROOM held to the length: unbuilt (@C178) |
 | `(R-HostStore)` | `R-HostStore` ir |
 | `(R-HotInline)` | not counted — executor: #hot operators inlined into the lean loop |
 | `(R-InPlace)` | not counted — condition: the write test the header hoists ask; counted under them |
@@ -772,39 +772,13 @@ it unallocated); switch `LOFT_NO_DISTINCT_VERSION`; guards
                  one — has one
                  header (store, record, length) for the whole loop: the emitter
                  derives it once before the loop, and every element read, element
-                 write and len(P) in the body uses it (R-State).  THE ROOM: the header
-                 also holds the bytes P's record holds, and every element access through
-                 it — the checked ones, a proven index's, a fill's — is held to that room:
-                 a length word that claims more (a store loaded with store_load, never
-                 walked) reads as past the end there, and a write there lands nowhere,
-                 while len(P) still answers the word.  A vector the runtime wrote has the
-                 room for its length, so this changes no answer of a sound store
-                 (`tests/store_image_sound.rs`).
-                 THE SOUND UNIT (@C178): a unit that reaches no SOURCE OF AN UNWALKED
-                 STORE holds no header that claims more than its room — every vector
-                 in it was written by the runtime or walked (S-Sound) — so its
-                 accesses through a held header are written without the room.  The
-                 sources are the loaders that skip the walk: store_load,
-                 store_load_url_trusted, store_bind_lazy (with store_lazy_query and
-                 store_lazy_range), store_load_key, store_load_key_text,
-                 store_load_prefix, store_load_box, store_load_keys,
-                 store_load_keys_text and store_load_range.  store_load_untrusted,
-                 store_load_url and store_verify walk, and are no source.  A unit that
-                 reaches a source keeps the room on every access.  A function that a
-                 separately built unit exports (a hosted or precompiled library) is
-                 written twice, the sound instance and the checked one; a call site
-                 takes the sound instance only where its arguments' stores are proven
-                 to come from no source, and the checked one everywhere else.  The
-                 choice is made when the program is built, never by a test at run
-                 time.  THE RISK: the list of sources is the whole safety argument.
-                 An operation that can bind an unwalked image to a vector — a new
-                 loader, a mapped file, a native library's bytes — and is missing
-                 from the list lets a header that claims more than its room reach
-                 code written without the room, and that code reads and writes
-                 outside the store's memory: no wrong answer, a crash or a silent
-                 overwrite.  Every operation that can produce an unwalked store is
-                 classified here when it lands, before it ships.  Not built yet:
-                 every unit keeps the room (the applied-by table says so).
+                 write and len(P) in the body uses it (R-State).  THE ROOM (@C178): a
+                 vector's length always lies inside its record — the runtime writes it so,
+                 and every loader walks an image before anything reads it (S-Sound) — so
+                 an element access through the header is held to the LENGTH alone and the
+                 header carries no room.  The safety of this rests on (S-Sound)'s every-load
+                 walk; its RISK is stated there.  Not built yet: the header still carries
+                 the room, and every access through it tests that room.
                  A rebind of P's root
                  inside the body removes P; a nested loop's prelude skips a path an
                  outer one already holds.
@@ -1240,8 +1214,8 @@ with `v` held for the loop, so its length is fixed there, every counter value li
 `loft_vh_at_ref`, `loft_vh_at_int`, `loft_vh_at_float`, `loft_vh_at_addr`, each proving the
 index under `LOFT_VERIFY`.  An element WRITE of `v` at the counter takes no index test either: the same proof
 covers it, and it is written as the proven write (`loft_vh_put_int`, `loft_vh_put_float`,
-`loft_vh_put_bool`), which keeps the room and the lock where the unit keeps them (@C178; not
-built yet — a counter write still goes through the checked setter).  A read of ANOTHER held vector at the same counter keeps its test,
+`loft_vh_put_bool`), which keeps the lock test where `(H-WriteLocked-Static)` keeps it (@C178;
+not built yet — a counter write still goes through the checked setter).  A read of ANOTHER held vector at the same counter keeps its test,
 since nothing ties the counter to that vector's length.  zttext `locate` with the field clause
 of `(R-InRange)` and the held-element clause of `(R-RecPtr)`: 3.61× → 1.15× (clang), 1.26×
 (gcc).  Switch `LOFT_NO_COUNTER_IN_RANGE`.  Site: `FnWriter::counters_in_range`.  Guard
