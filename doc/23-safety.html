@@ -175,7 +175,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(ordered == <span class="st">"apple zebra "</span>, <span class="st">"the hash walks ascending key order: {ordered}"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(cat.by_key) == <span class="nm">2</span>, <span class="st">"…over the records the vector was given: {len(cat.by_key)}"</span>);</code></pre>
 <h2 id="mutation-guard-blocks-appending-during-iteration">Mutation guard blocks appending during iteration</h2>
-<p>The compiler prevents <code>v += [x]</code> inside <code>for e in v</code>. This protects against infinite loops. The guard also catches field access: <code>for e in db.items { db.items += [x]; }</code> is blocked too. Removing is the one mutation a loop may make: <code>e#remove</code> drops the current element, in a plain loop or in a filtered one.</p>
+<p>The compiler prevents <code>v += [x]</code> inside <code>for e in v</code>. This protects against infinite loops. The guard also catches field access: <code>for e in db.items { db.items += [x]; }</code> is blocked too. Other changes are allowed, and the loop follows the element it gave last through them: <code>e#remove</code> drops the current element, in a plain loop or in a filtered one; <code>v.remove(i)</code> and <code>v.clear()</code> skip nothing and give nothing twice; an append made through a function the vector is passed to is visited in its turn. Reordering it (<code>v.sort()</code>, <code>v.reverse()</code>) is refused unless a <code>break</code> or <code>return</code> follows directly.</p>
 <pre><code>  shrinking = [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>];
   <span class="kw">for</span> e <span class="kw">in</span> shrinking <span class="kw">if</span> e &gt; <span class="nm">1</span> { e#remove; }
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(shrinking) == <span class="nm">1</span>, <span class="st">"`e#remove` drops the elements the filter selected"</span>);</code></pre>
@@ -481,8 +481,12 @@ fn main() {
   // The compiler prevents `v += [x]` inside `for e in v`. This protects
   // against infinite loops. The guard also catches field access:
   // `for e in db.items { db.items += [x]; }` is blocked too.
-  // Removing is the one mutation a loop may make: `e#remove` drops the current
-  // element, in a plain loop or in a filtered one.
+  // Other changes are allowed, and the loop follows the element it gave last
+  // through them: `e#remove` drops the current element, in a plain loop or in a
+  // filtered one; `v.remove(i)` and `v.clear()` skip nothing and give nothing
+  // twice; an append made through a function the vector is passed to is visited
+  // in its turn. Reordering it (`v.sort()`, `v.reverse()`) is refused unless a
+  // `break` or `return` follows directly.
   shrinking = [1, 2, 3];
   for e in shrinking if e &gt; 1 { e#remove; }
   assert(len(shrinking) == 1, "`e#remove` drops the elements the filter selected");

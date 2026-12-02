@@ -122,14 +122,15 @@ Walkable   — the method `children() -&gt; vector&lt;Self&gt;`.  The standard l
 }</code></pre>
 <h2 id="your-own-types-under-a-bound">Your own types under a bound</h2>
 <p>The built-in bounds are not only for built-in types, and this is what they are for: a struct satisfies one by DEFINING the operation, with no declaration that it does.  An operator is an <code>operator</code> method — written with the keyword <code>operator</code> where a function has <code>fn</code> — named for what it does:</p>
-<pre><code>Ordered      operator compare(self: T, other: T) -&gt; Ordering   (`&lt;` `&lt;=` `&gt;` `&gt;=`)
+<pre><code>Ordered      operator compare(self: T, other: T) -&gt; Ordering   (`&lt;=&gt;` `&lt;` `&lt;=` `&gt;` `&gt;=`)
 Addable      operator plus(self: T, other: T) -&gt; T            (`+`)
 Subtractable operator minus(self: T, other: T) -&gt; T           (binary `-`)
 Numeric      operator times(self: T, other: T) -&gt; T           (`*`)
              operator negate(self: T) -&gt; T                    (unary `-`)
 Scalable     fn scale(self: T, factor: integer) -&gt; integer
-Printable    every struct, enum and collection has it structurally (`"{x}"` and `"{x:j}"`);
-             `operator to_text(self: T) -&gt; text` overrides default `"{x}"`
+Printable    every scalar, struct, enum and vector has it structurally (`"{x}"` and
+             `"{x:j}"`) — a `hash` or a `sorted` does not; `operator to_text(self: T)
+             -&gt; text` replaces the `"{x}"` and `x as text` form, never `"{x:j}"`
 Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 </code></pre>
 <p><code>compare</code> answers <code>Less</code>, <code>Equal</code> or <code>Greater</code>, and <code>a &lt;=&gt; b</code> is that answer; every built-in ordered type has one, so <code>self.cents &lt;=&gt; other.cents</code> is the whole body for one field. <code>Equatable</code> is met by every type: <code>==</code> always compares what two values hold — a struct field by field — and no type can redefine it; a comparison of your own is a named method.</p>
@@ -170,6 +171,8 @@ Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 }</code></pre>
 <h2 id="declaring-your-own-interface-and-default-methods">Declaring your own interface and default methods</h2>
 <p>An <code>interface</code> lists the methods a bound requires, using <code>Self</code> for the implementing type.  A <code>fn</code> member may also supply a default <code>{ … }</code> body written in terms of <code>self</code>'s other interface methods: a type that omits it inherits the default, and a type that defines its own replaces it.</p>
+<p>An interface may extend another: <code>interface Detailed: Summarizable</code> asks for everything <code>Summarizable</code> does, plus its own members.  It may also declare a companion TYPE that each implementing type chooses: <code>type Tag: Printable</code> is whatever that type's <code>tag</code> returns (an <code>integer</code> for <code>Note</code> below), and a generic names it <code>T.Tag</code> — so <code>check_tag(note, 8)</code> accepts an integer where a text is refused.  A type that lacks a member is refused at the call, naming it: "<code>Note</code> does not satisfy interface <code>Detailed</code>: missing tag".</p>
+<p>Even an unbounded <code>T</code> can be inspected: <code>type_of(x).name</code> and <code>for f in x#fields</code> read its type and walk its fields by name, while <code>x.field</code> stays refused (see Disallowed operations below).</p>
 <pre><code>interface <span class="en">Summarizable</span> {
   <span class="kw">fn</span> <span class="fn-call">title</span>(self: <span class="en">Self</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span>
   <span class="kw">fn</span> <span class="fn-call">summary</span>(self: <span class="en">Self</span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"[{self.title()}]"</span> }
@@ -401,14 +404,15 @@ fn test_combined_bounds() {
 // that it does.  An operator is an `operator` method — written with the keyword
 // `operator` where a function has `fn` — named for what it does:
 //
-//   Ordered      operator compare(self: T, other: T) -&gt; Ordering   (`&lt;` `&lt;=` `&gt;` `&gt;=`)
+//   Ordered      operator compare(self: T, other: T) -&gt; Ordering   (`&lt;=&gt;` `&lt;` `&lt;=` `&gt;` `&gt;=`)
 //   Addable      operator plus(self: T, other: T) -&gt; T            (`+`)
 //   Subtractable operator minus(self: T, other: T) -&gt; T           (binary `-`)
 //   Numeric      operator times(self: T, other: T) -&gt; T           (`*`)
 //                operator negate(self: T) -&gt; T                    (unary `-`)
 //   Scalable     fn scale(self: T, factor: integer) -&gt; integer
-//   Printable    every struct, enum and collection has it structurally (`"{x}"` and `"{x:j}"`);
-//                `operator to_text(self: T) -&gt; text` overrides default `"{x}"`
+//   Printable    every scalar, struct, enum and vector has it structurally (`"{x}"` and
+//                `"{x:j}"`) — a `hash` or a `sorted` does not; `operator to_text(self: T)
+//                -&gt; text` replaces the `"{x}"` and `x as text` form, never `"{x:j}"`
 //   Walkable     fn children(self: T) -&gt; vector&lt;T&gt;
 //
 // `compare` answers `Less`, `Equal` or `Greater`, and `a &lt;=&gt; b` is that answer; every
@@ -463,6 +467,18 @@ fn test_walkable() {
 // implementing type.  A `fn` member may also supply a default `{ … }` body
 // written in terms of `self`'s other interface methods: a type that omits it
 // inherits the default, and a type that defines its own replaces it.
+//
+// An interface may extend another: `interface Detailed: Summarizable` asks for
+// everything `Summarizable` does, plus its own members.  It may also declare a
+// companion TYPE that each implementing type chooses: `type Tag: Printable` is
+// whatever that type's `tag` returns (an `integer` for `Note` below), and a generic
+// names it `T.Tag` — so `check_tag(note, 8)` accepts an integer where a text is
+// refused.  A type that lacks a member is refused at the call, naming it: "'Note'
+// does not satisfy interface 'Detailed': missing tag".
+//
+// Even an unbounded `T` can be inspected: `type_of(x).name` and `for f in x#fields`
+// read its type and walk its fields by name, while `x.field` stays refused (see
+// Disallowed operations below).
 interface Summarizable {
   fn title(self: Self) -&gt; text
   fn summary(self: Self) -&gt; text { "[{self.title()}]" }
