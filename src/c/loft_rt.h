@@ -3881,23 +3881,9 @@ LOFT_HOT_INLINE void loft_vh_set_float(loft_cx *cx, loft_vh h, uint32_t size, lo
 
 /* @FR-R-Version — a fast twin's element read and write at an index its precondition proved in
  * [0, len). */
-/* `@FR-R-Header`, THE ROOM, on a proven index: the index is inside the length word, so it can
- * pass the room only when the header has no room for its whole length — a fact of the held
- * header, the same at every step of its loop.  Asked inline, it leaves the read one load; the
- * short header's access, held to the room as every access is, runs out of line.  Tested in
- * the read itself, the room's null was a second value the read could give, and the compiler
- * turned the `?? 0` after it into a select chain (index_read +33 %). */
-#define LOFT_VH_SHORT(h) LOFT_UNLIKELY((uint64_t) (h).len * size > (uint64_t) (h).room)
-LOFT_NOINLINE LOFT_COLD static int64_t loft_vh_at_int_short(loft_cx *cx, loft_vh h, uint32_t size, loft_int f,
-                                                            uint32_t fld) {
-    if (LOFT_VH_OUT(h, f)) return LOFT_NULL;
-    int64_t v;
-    memcpy(&v, h.base + (size_t) f * size + fld, 8);
-    return v;
-}
 LOFT_HOT_INLINE int64_t loft_vh_at_int(loft_cx *cx, loft_vh h, uint32_t size, loft_int f, uint32_t fld) {
     LOFT_PROVED(f >= 0 && f < h.len, "a proven index: int");
-    if (LOFT_VH_SHORT(h)) return loft_vh_at_int_short(cx, h, size, f, fld);
+    if (LOFT_VH_OUT(h, f)) return LOFT_NULL;
     int64_t v;
     memcpy(&v, h.base + (size_t) f * size + fld, 8);
     return v;
@@ -3935,18 +3921,9 @@ LOFT_HOT_INLINE double loft_vh_at_float(loft_cx *cx, loft_vh h, uint32_t size, l
     memcpy(&v, h.base + (size_t) f * size + fld, 8);
     return v;
 }
-/* The short header's element: past the room, no element (`LOFT_VH_SHORT`). */
-LOFT_NOINLINE LOFT_COLD static loft_ref loft_vh_at_ref_short(loft_cx *cx, loft_vh h, uint32_t size, loft_int f) {
-    if (LOFT_VH_OUT(h, f)) return loft_ref_null(cx);
-    loft_ref e = loft_ref_null(cx);
-    e.store_nr = h.store_nr;
-    e.rec = h.rec;
-    e.pos = (uint32_t) (8 + (uint64_t) f * size);
-    return e;
-}
 LOFT_HOT_INLINE loft_ref loft_vh_at_ref(loft_cx *cx, loft_vh h, uint32_t size, loft_int f) {
     LOFT_PROVED(f >= 0 && f < h.len, "R-Base counter: element");
-    if (LOFT_VH_SHORT(h)) return loft_vh_at_ref_short(cx, h, size, f);
+    if (LOFT_VH_OUT(h, f)) return loft_ref_null(cx);
     loft_ref e = loft_ref_null(cx);
     e.store_nr = h.store_nr;
     e.rec = h.rec;
@@ -3961,15 +3938,9 @@ LOFT_HOT_INLINE int loft_grid_fits(loft_cx *cx, loft_vh h, int64_t rows, int64_t
     int64_t p;
     return rows >= 0 && w >= 0 && !LOFT_MUL_OVF(rows, w, &p) && p <= h.len;
 }
-/* The short header's address: past the room, none (`LOFT_VH_SHORT`).  Tested inline, the
- * null address kept every field read after it testing for null (record_walk +20 %). */
-LOFT_NOINLINE LOFT_COLD static uint8_t *loft_vh_at_addr_short(loft_cx *cx, loft_vh h, uint32_t size, loft_int f) {
-    if (LOFT_VH_OUT(h, f)) return (uint8_t *) 0;
-    return h.base + (size_t) f * size;
-}
 LOFT_HOT_INLINE uint8_t *loft_vh_at_addr(loft_cx *cx, loft_vh h, uint32_t size, loft_int f) {
     LOFT_PROVED(f >= 0 && f < h.len, "R-Base counter: address");
-    if (LOFT_VH_SHORT(h)) return loft_vh_at_addr_short(cx, h, size, f);
+    if (LOFT_VH_OUT(h, f)) return (uint8_t *) 0;
     return h.base + (size_t) f * size;
 }
 
