@@ -999,9 +999,15 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
     if vf_raw {
       return E { code: cgen_version::access(name, held, size, fld, i, code, true), kind: K_VOID };
     }
+    put = if name == "OpSetInt" { "loft_vh_put_int" } else if name == "OpSetInt4Raw" { "loft_vh_put_u32" } else { "loft_vh_put_float" };
+    // `@FR-R-Base`'s counter clause for a WRITE (@C178): a counter of a range over the held
+    // vector's own length writes through the proven put, as a read does.
+    counted = counter_index(x, w, el.idx, held);
+    if counted != "" {
+      return E { code: "({held_proof(x, w, el.vec, held)}, {put}(cx, {held}, {size}, {counted}, {fld}, {code}))", kind: K_VOID };
+    }
     guard = guard_index(x, w, el.idx);
     if guard == 1 {
-      put = if name == "OpSetInt" { "loft_vh_put_int" } else if name == "OpSetInt4Raw" { "loft_vh_put_u32" } else { "loft_vh_put_float" };
       return E { code: "({held_proof(x, w, el.vec, held)}, {put}(cx, {held}, {size}, {i}, {fld}, {code}))", kind: K_VOID };
     }
     proof = held_proof(x, w, el.vec, held);

@@ -1214,7 +1214,8 @@ with `v` held for the loop, so its length is fixed there, every counter value li
 index under `LOFT_VERIFY`.  An element WRITE of `v` at the counter takes no index test either: the same proof
 covers it, and it is written as the proven write (`loft_vh_put_int`, `loft_vh_put_float`,
 `loft_vh_put_bool`), which keeps the lock test where `(H-WriteLocked-Static)` keeps it (@C178;
-not built yet — a counter write still goes through the checked setter).  A read of ANOTHER held vector at the same counter keeps its test,
+guard `tests/c_emit.rs` `a_counter_write_inside_its_vector_takes_no_index_test`).  A read or
+write of ANOTHER held vector at the same counter keeps its test,
 since nothing ties the counter to that vector's length.  zttext `locate` with the field clause
 of `(R-InRange)` and the held-element clause of `(R-RecPtr)`: 3.61× → 1.15× (clang), 1.26×
 (gcc).  Switch `LOFT_NO_COUNTER_IN_RANGE`.  Site: `FnWriter::counters_in_range`.  Guard

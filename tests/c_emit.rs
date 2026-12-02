@@ -9058,8 +9058,10 @@ fn a_u32_element_write_is_a_held_store_and_a_run_of_them_is_one_fill() {
         "the guarded run of one u32 is a fill:\n{}",
         body("n_span")
     );
+    // `ramp` writes at the counter of a range over the vector's own length: the held store,
+    // through the proven put (`@FR-R-Base`'s counter clause for a write, @C178).
     assert!(
-        body("n_ramp").contains("loft_vh_set_u32"),
+        body("n_ramp").contains("loft_vh_put_u32("),
         "a u32 element write is the held store:\n{}",
         body("n_ramp")
     );
@@ -9848,4 +9850,73 @@ fn a_local_bound_to_a_work_buffer_parks_it_at_its_release() {
         .output()
         .expect("run");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "5 14 3\n");
+}
+
+/// `@FR-R-Base`'s counter clause for a WRITE (@C178): in `for i in 0..len(v)` with `v` held for
+/// the loop, `v[i] = …` writes through the proven put, as `v[i]` reads through the proven read.
+/// A range over ANOTHER vector's length proves nothing about `v`, so that write keeps its test
+/// and ignores the indices past `v`'s end.  Each program's answer is hand-computed.
+#[test]
+fn a_counter_write_inside_its_vector_takes_no_index_test() {
+    if !have_cc() {
+        eprintln!("skipped: no cc on PATH");
+        return;
+    }
+    let dir = scratch("counter_write");
+    let cases = [
+        (
+            "own",
+            "fn main() { v = [9, 9, 9, 9]; for i in 0..len(v) { v[i] = i * 2 + 1; } println(\"{v}\"); }\n",
+            true,
+            "[1,3,5,7]\n",
+        ),
+        (
+            "other",
+            "fn main() { v = [1, 2]; w = [5, 5, 5, 5]; for i in 0..len(w) { v[i] = 7; } \
+             println(\"{v} {len(v)}\"); }\n",
+            false,
+            "[7,7] 2\n",
+        ),
+    ];
+    for (name, src, proven, want) in cases {
+        let file = dir.join(format!("{name}.loft"));
+        fa::write(&file, src).expect("write program");
+        let c = dir.join(format!("{name}.c"));
+        let emitted = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .arg("--emit-c")
+            .arg(&c)
+            .arg(&file)
+            .output()
+            .expect("run loft --emit-c");
+        assert!(
+            emitted.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&emitted.stderr)
+        );
+        let text = fa::read_to_string(&c).expect("read the C");
+        assert_eq!(
+            text.contains("loft_vh_put_int(cx, h"),
+            proven,
+            "{name}: the write is {}proven",
+            if proven { "" } else { "not " }
+        );
+        let exe = dir.join(name);
+        let cc = loft::platform::process::harness_command("cc")
+            .args(["-std=c11", "-O2"])
+            .arg(&c)
+            .arg("-o")
+            .arg(&exe)
+            .arg("-lm")
+            .output()
+            .expect("run cc");
+        assert!(
+            cc.status.success(),
+            "{}",
+            String::from_utf8_lossy(&cc.stderr)
+        );
+        let out = loft::platform::process::harness_command(&exe)
+            .output()
+            .expect("run");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), want, "{name}");
+    }
 }

@@ -3360,6 +3360,17 @@ impl FnWriter<'_> {
                     "OpSetInt4Raw" => ("loft_vh_set_u32", "loft_vh_put_u32", as_int(value)?),
                     _ => ("loft_vh_set_float", "loft_vh_put_float", as_float(value)?),
                 };
+                // `@FR-R-Base`'s counter clause for a WRITE (@C178): the counter of a range over
+                // the held vector's own length is inside it, as for a read, so the element is
+                // written by the proven put with no index test.
+                if let Some(i) = self.counter_index(idx, &held) {
+                    let proof = self.held_proof(vec, &held);
+                    crate::rewrite_census::fired("R-Base/counter", 1);
+                    return Ok(Some(E::new(
+                        format!("({proof}, {put}(cx, {held}, {size}, {i}, {fld}, {value}))"),
+                        K::Void,
+                    )));
+                }
                 let guard = self.guard_index(idx);
                 if guard == Some(true) {
                     let index = as_wint(index)?;
