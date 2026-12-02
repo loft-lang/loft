@@ -43,7 +43,7 @@ pub fn native_c(name: text) -> text? {
     "n_trie_prefix" => "loft_trie_prefix",
     "n_file_map" => "loft_file_map",
     "n_store_persist_copy" => "loft_image_write",
-    "n_store_load" | "n_store_load_untrusted" => "loft_image_load",
+    "n_store_load" => "loft_image_load",
     "n_store_load_url" => "loft_store_load_url",
     "n_store_load_url_trusted" => "loft_store_load_url_trusted",
     "n_store_memory" => "loft_store_memory",

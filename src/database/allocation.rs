@@ -5248,13 +5248,17 @@ impl Stores {
         new_store.legacy_nul = crate::schema_sidecar::nul_is_null_beside(path);
 
         let what = path.display().to_string();
+        // `@FR-S-Sound` at every load (@C178): store_load walks the image before it adopts
+        // it, so no number in a store a program holds lies — the accesses that read it
+        // trust its lengths.  A guard that does not hold is reported and the file read
+        // (`@FR-S-Guard`): the walk still holds.
         if !self.adopt_image(
             slot,
             new_store,
             Self::recorded_slot(path),
             &what,
             "store_load",
-            false,
+            true,
         ) {
             return false;
         }
@@ -6553,7 +6557,8 @@ impl Stores {
         new_store.set_created_at(preserved.2);
         new_store.last_op_at = preserved.3;
         new_store.pinned = preserved.4;
-        self.adopt_image(slot, new_store, None, "the image", "store_load", false)
+        // `@FR-S-Sound` at every load (@C178).
+        self.adopt_image(slot, new_store, None, "the image", "store_load", true)
     }
 
     /// [`Stores::load_bytes`] for an image whose sidecar recorded the slot it was written
@@ -6588,7 +6593,7 @@ impl Stores {
         new_store.last_op_at = preserved.3;
         new_store.pinned = preserved.4;
         new_store.legacy_nul = legacy_nul;
-        // The loaders that come through here read a file from elsewhere: they ask the walk.
+        // Every loader asks the walk (`@FR-S-Sound`, @C178).
         self.adopt_image(slot, new_store, recorded, what, builtin, true)
     }
 
@@ -6605,8 +6610,9 @@ impl Stores {
         checked: bool,
     ) -> bool {
         let previous = std::mem::replace(&mut self.allocations[slot as usize], image);
-        // `@FR-S-Sound` — a loader for a file from elsewhere asks the walk before anything
-        // follows a number the image holds, the rebase below included.
+        // `@FR-S-Sound` — the loader asks the walk before anything follows a number the
+        // image holds, the rebase below included.  Every loader does (@C178); `checked` is
+        // false only for an image this runtime produced itself (a layout conversion).
         let sound = if checked
             && !self.verify_image_ok(
                 &DbRef {
@@ -6809,47 +6815,6 @@ impl Stores {
             crate::schema_sidecar::LayoutIdentity::from_sidecar(sidecar).and_then(|id| id.slot);
         let legacy_nul = crate::schema_sidecar::nul_is_null(sidecar);
         self.load_bytes_from(slot, bytes, recorded, what, builtin, legacy_nul)
-    }
-
-    /// Load a store image from a local file that may be **untrusted** into `slot` —
-    /// the image-verified counterpart of [`Stores::load_path`].  Adopts the file via
-    /// `load_bytes_from`, running always-on structural and graph validation so a
-    /// crafted or corrupt file is rejected (`false`).
-    pub fn load_path_untrusted(&mut self, slot: u16, path: &std::path::Path) -> bool {
-        // A relative path is the program's, re-homed against its anchor (`resolve_path`).
-        let Some(resolved) = path.to_str().and_then(|p| self.image_path(p)) else {
-            return false;
-        };
-        let path = std::path::Path::new(&resolved);
-        if !Self::guard_holds(path, "store_load_untrusted", true) {
-            return false;
-        }
-        // An older layout converts in memory, as `store_load` does; the converter
-        // validates the image's structure before reading a record.
-        if self.layout_changed(slot, path) {
-            let done = self.load_upgraded(slot, path);
-            return Self::conversion_took(
-                done,
-                &path.display().to_string(),
-                "store_load_untrusted",
-            );
-        }
-        if !self.schema_gate_ok(slot, path, "store_load_untrusted") {
-            return false;
-        }
-        let bytes = match std::fs::read(path) {
-            Ok(b) => b,
-            Err(_) => return false,
-        };
-        let what = path.display().to_string();
-        self.load_bytes_from(
-            slot,
-            &bytes,
-            Self::recorded_slot(path),
-            &what,
-            "store_load_untrusted",
-            crate::schema_sidecar::nul_is_null_beside(path),
-        )
     }
 
     /// loft#700 — does the store at `path` have the layout this program will READ it

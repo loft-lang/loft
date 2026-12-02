@@ -34,6 +34,14 @@ takes `--runtime` or `--no-runtime`.
 
 ### May need a change in your code
 
+**`store_load` checks every file it reads, and `store_load_untrusted` is gone.**  `store_load`
+now checks a saved store's record numbers and lengths before it uses the file, as
+`store_load_untrusted` did, and refuses a damaged or edited file with a line saying what is
+wrong.  Replace `store_load_untrusted(r, path)` with `store_load(r, path)`.  A load can take
+a little longer (about a tenth on a large file); in return the program reading the data no
+longer pays for checks in its loops.  A `.guard` that does not match its file is still reported
+and the file read, as before.
+
 **A library's native part is C.**  A package whose `loft.toml` declares a native library of its
 own in Rust — `[library] native`, `[native] crate`, `[native.functions]` or `[native.wasm]` — is
 refused where it is used, at that line, with the cure: list the C sources under

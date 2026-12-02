@@ -56,7 +56,6 @@ N_SPATIAL_RANGE = 38;
 N_TRIE_PREFIX = 39;
 N_STORE_PERSIST_COPY = 40;
 N_STORE_LOAD = 41;
-N_STORE_LOAD_UNTRUSTED = 42;
 N_STORE_VERIFY = 43;
 N_UPGRADE_OWED_NEXT = 44;
 N_UPGRADE_OWED_FINISH = 45;
@@ -211,7 +210,6 @@ pub fn native_handler(name: text) -> integer {
     "n_trie_prefix" => N_TRIE_PREFIX,
     "n_store_persist_copy" => N_STORE_PERSIST_COPY,
     "n_store_load" => N_STORE_LOAD,
-    "n_store_load_untrusted" => N_STORE_LOAD_UNTRUSTED,
     "n_store_verify" => N_STORE_VERIFY,
     "n_store_upgrade_owed_next" => N_UPGRADE_OWED_NEXT,
     "n_store_upgrade_owed_finish" => N_UPGRADE_OWED_FINISH,
@@ -550,7 +548,7 @@ pub fn call_native(nh: integer, idx: integer, img: ir::RunImage, stk: integer, s
     return native_store_verify(nh, idx, img, stk, sp, io, tl, sidecar_ix, ptold, why);
   } else if nh == N_LOAD_KEY {
     return native_load_key(nh, idx, img, stk, sp, io, tl, sidecar_ix, ptold, why);
-  } else if nh == N_STORE_PERSIST_COPY || nh == N_STORE_LOAD || nh == N_STORE_LOAD_UNTRUSTED {
+  } else if nh == N_STORE_PERSIST_COPY || nh == N_STORE_LOAD {
     return native_store_persist_copy(nh, idx, img, stk, sp, io, tl, sidecar_ix, ptold, why);
   } else if nh == N_KEYED_ENTRY_INTS {
     return native_keyed_entry_ints(nh, idx, img, stk, sp, io, tl, sidecar_ix, ptold, why);
@@ -1645,7 +1643,7 @@ fn native_load_key(_nh: integer, idx: integer, img: ir::RunImage, stk: integer, 
   sp
 }
 
-// `call_native`'s branch for `nh == N_STORE_PERSIST_COPY || nh == N_STORE_LOAD || nh == N_STORE_LOAD_UNTRUSTED`.
+// `call_native`'s branch for `nh == N_STORE_PERSIST_COPY || nh == N_STORE_LOAD`.
 fn native_store_persist_copy(nh: integer, idx: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector<integer>, tl: vector<boolean>, sidecar_ix: vector<integer>, _ptold: vector<boolean>, why: vector<text>) -> integer {
   sp = sp0;
   // A store's image written or loaded with its root type's sidecar (`RunSidecar`), the one the
@@ -1672,7 +1670,7 @@ fn native_store_persist_copy(nh: integer, idx: integer, img: ir::RunImage, stk: 
     }
   }
   pcix = sidecar_ix[pci] ?? -1;
-  set_bool(stk, sp, if nh == N_STORE_PERSIST_COPY { crt::image_write(pcs, io[1] ?? 0, io[2] ?? 0, pcpath, pcix) } else { crt::image_load(pcs, io[1] ?? 0, io[2] ?? 0, pcpath, pcix, nh == N_STORE_LOAD_UNTRUSTED) });
+  set_bool(stk, sp, if nh == N_STORE_PERSIST_COPY { crt::image_write(pcs, io[1] ?? 0, io[2] ?? 0, pcpath, pcix) } else { crt::image_load(pcs, io[1] ?? 0, io[2] ?? 0, pcpath, pcix) });
   sp += 8;
   sp
 }

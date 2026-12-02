@@ -10096,7 +10096,7 @@ impl Parser {
     }
 
     /// @PLN196 step 8 — a `store_load` of a file written under an older layout converts it
-    /// (open question 3) — as do `store_load_untrusted` and the two URL loaders — and an
+    /// (open question 3) — as do the two URL loaders — and an
     /// added field whose default the program must compute is left owed
     /// (`Stores::owed_next`).  So every call of one of them is wrapped in
     /// `__upgrade_drain(call)`, which fills each owed field through its fill function
@@ -10105,9 +10105,8 @@ impl Parser {
     fn synth_upgrade_drain(&mut self) {
         // By name in every source: `swap_world` is declared by the `engine_host` library, which
         // `def_nr` (this source and the stdlib) does not search.
-        const LOADS: [&str; 5] = [
+        const LOADS: [&str; 4] = [
             "n_store_load",
-            "n_store_load_untrusted",
             "n_store_load_url",
             "n_store_load_url_trusted",
             "n_swap_world",
