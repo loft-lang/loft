@@ -1503,8 +1503,9 @@ impl FnWriter<'_> {
                     let head = &out[..at];
                     let open = head.rfind("loft_text_move(cx, &")?;
                     let local = &head[open + "loft_text_move(cx, &".len()..];
-                    (!local.is_empty() && local.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
-                        .then(|| local.to_string())
+                    (!local.is_empty()
+                        && local.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+                    .then(|| local.to_string())
                 })
                 .collect();
             for local in binds {
