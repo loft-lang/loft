@@ -1489,6 +1489,40 @@ impl FnWriter<'_> {
                 &format!("loft_wpark_put(cx, &{slot}, &{name});"),
             );
             n += 1;
+            // THE BIND CLAUSE: a frame local that takes this work text's buffer
+            // (`@FR-R-BufferReturn`'s bind, `loft_text_move(cx, &<local>, &<work>)`) holds that
+            // room for the frame, so its release parks it here in place of the free.  The local
+            // dies at that release and a parked text is only ever taken back empty: no value
+            // moves.  Without it each call starts the work text empty and regrows it from
+            // nothing (quadratic_out 5.64 → 3.54 M ns).  A parameter or a store link keeps its
+            // free; parking into a full slot frees, as for the work text itself.
+            let marker = format!(", &{name});");
+            let binds: Vec<String> = out
+                .match_indices(&marker)
+                .filter_map(|(at, _)| {
+                    let head = &out[..at];
+                    let open = head.rfind("loft_text_move(cx, &")?;
+                    let local = &head[open + "loft_text_move(cx, &".len()..];
+                    (!local.is_empty() && local.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+                        .then(|| local.to_string())
+                })
+                .collect();
+            for local in binds {
+                let own = (0..self.shapes.len()).any(|u| {
+                    !self.params[u]
+                        && !self.store_links[u]
+                        && self.shapes[u] == CType::Text
+                        && var_name(self.vars.name(u as u16), u as u16) == local
+                });
+                if !own || local == name {
+                    continue;
+                }
+                out = out.replace(
+                    &format!("loft_text_free(cx, &{local});"),
+                    &format!("loft_wpark_put(cx, &{slot}, &{local});"),
+                );
+                crate::rewrite_census::fired("R-WorkPark/bind", 1);
+            }
         }
         // @decline-owed: a work text that is a parameter or a store link; one whose declaration
         //   is not written exactly once in the function; a generator's body; at run time, a
