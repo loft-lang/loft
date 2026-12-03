@@ -84,7 +84,6 @@ pub fn native_c(name: text) -> text? {
     "n_directory" => "loft_directory",
     "n_user_directory" => "loft_user_directory",
     "n_program_directory" => "loft_program_directory",
-    "n_set_store_lock" => "loft_set_store_lock",
     "n_store_reclaim" => "loft_store_reclaim",
     "n_yield_frame" => "loft_yield_frame",
     "n_reflect_type" => "loft_reflect_type",

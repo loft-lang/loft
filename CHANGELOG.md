@@ -38,9 +38,23 @@ takes `--runtime` or `--no-runtime`.
 now checks a saved store's record numbers and lengths before it uses the file, as
 `store_load_untrusted` did, and refuses a damaged or edited file with a line saying what is
 wrong.  Replace `store_load_untrusted(r, path)` with `store_load(r, path)`.  Loading a large
-file takes longer (up to about half again; a small file is unchanged); in return the program
+file takes a little longer (about a fifth; a small file is unchanged); in return the program
 reading the data no longer pays for checks in its loops.  A `.guard` that does not match its
 file is still reported and the file read, as before.
+
+**`#lock` is removed.**  `x#lock = true` and reading `x#lock` no longer build; the message says
+what to write instead: declare the value `const` (a parameter `p: const T`, a local `const x =
+…`), and every write through it is refused when the program is built — wherever it would have
+happened — instead of stopping the program when it runs.  To change a copy, bind one
+(`w = x`).
+
+**A value you `expose` to a browser page must not be written until you `release` it.**  A
+compiled program no longer checks this: such a write goes through, and a push, insert, clear or
+text append may move the data the page is reading.  `--interpret` still stops at the write and
+says to `release` the value first or write a copy, and building a program warns
+(`exposed-write`) at each such write a function makes itself, libraries included.  In return,
+no write in a compiled program checks for a lock any more: a loop that updates record fields
+runs about a quarter faster.
 
 **Writing into a constant is an error when the program is built.**  `NAMES[0] = …`,
 `NAMES += […]` and the same inside a closure used to stop the program when the write ran; now
@@ -116,6 +130,15 @@ explicitly (`{ 0 }`, `{ "" }`) when that return is intended; empty `void` functi
 interface method signatures do not warn.
 
 ### New
+
+**A vector built only to be walked once is not built.**  `sum([for x in v if x % 3 == 0 { x * 2
+}])`, `v.filter(…).map(…).reduce(…)`, a `for` over a comprehension, and a call of your own
+function that walks its vector argument once (`total([for …])`, with the parameter declared
+`const`) now run as the plain loop they mean, with no vector in between: on a million
+numbers, the chain went from about 2.5 times the loop's time to the loop's time, and
+`sum([for …])` from 1.4 times to the same.  The answers, the output and its order are the
+same as before; a step that could show the difference (one that prints while the next one
+stops early, say) keeps its vector.
 
 **An enum variant you declare is no longer replaced by a library's type of the same name.**  A
 program with its own variant `Run { speed: 9 }` failed with "Unknown field Run.speed" when a library

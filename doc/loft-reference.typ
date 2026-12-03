@@ -4148,22 +4148,7 @@ Taking only what you name is the stronger position, because it makes you immune 
 
 = Store Locks
 
-Loft gives you two separate ways to protect a value from accidental changes:
-
-1. \*\*Compile-time const\*\*: mark a variable or parameter with 'const' and the
-
-```
- compiler refuses to compile the writes that word forbids. The check happens
- before the program even runs — zero runtime cost.
-```
-
-2. \*\*Runtime lock\*\*: the '\#lock' attribute on a reference lets you lock a
-
-```
- store at runtime so that any write attempt panics immediately, even across
- function boundaries. This is useful for debugging: turn it on when you
- suspect an unexpected mutation.
-```
+Loft protects a value from accidental changes with one word, 'const': mark a variable or parameter with it and the compiler refuses to compile the writes that word forbids.  The check happens before the program runs, so it costs nothing while it runs, and it reaches every write — through a field, an element, a function the value is handed to.
 
 ```rust
 struct Counter {
@@ -4254,57 +4239,9 @@ The same split applies to a struct.
   assert(read_value(cfg) == 42, "const passed to const param");
 ```
 
-=== Runtime store locks with \#lock
-
-`const` is checked once, when the program is compiled. A lock is checked on every write, while the program runs — so it catches a write the compiler cannot see coming, wherever in the program it happens.
-
-`\#lock` is an attribute on any reference variable: a struct, a vector, any value that lives in a store. A freshly created one starts unlocked.
+A value that must not change while some code runs is passed as a 'const' parameter, as `read\_value` takes it: the compiler then refuses every write in that code, and in the functions it hands the value on to, before the program runs.  A copy (`w = cfg`) is free to change.
 
 ```rust
-  d = Counter {value: 5 };
-  assert(!d#lock, "new store starts unlocked");
-  d#lock = true;
-  assert(d#lock, "store is locked after assignment");
-```
-
-Reading a locked store is still fine — only writes are blocked.
-
-```rust
-  assert(read_value(d) == 5, "locked store is still readable");
-```
-
-A write is not. `d.value = 6` panics here, and so does `increment(d)` — the guard is on the store, so it fires wherever the write is written. That is the point of the lock: the program stops at the write instead of carrying a value someone changed behind your back.
-
-Set it back to false to lift the guard.
-
-```rust
-  d#lock = false;
-  increment(d);
-  assert(d.value == 6, "unlocking lets the write through again");
-```
-
-=== When to use each approach
-
-- Use 'const' on parameters and locals to express your design intent
-
-```
-and get compile-time safety at zero cost.
-```
-
-- Use '\#lock = true' when you want a runtime tripwire: you suspect some
-
-```
-code path is mutating a value it should not touch, and you want the
-program to stop at that write rather than corrupt silently.
-```
-
-get\_store\_lock() is the function form of the \#lock attribute. Both return the same boolean.
-
-```rust
-  e = Counter {value: 99 };
-  assert(get_store_lock(e) == e#lock, "function form matches attribute before lock");
-  e#lock = true;
-  assert(get_store_lock(e) == e#lock, "function form matches attribute after lock");
 }
 ```
 

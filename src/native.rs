@@ -139,7 +139,6 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
     ("n_store_load_url_trusted", n_store_load_url_trusted),
     ("n_eprint", n_eprint),
     ("n_get_store_lock", n_get_store_lock),
-    ("n_set_store_lock", n_set_store_lock),
     ("n_protect_store_frees", n_protect_store_frees),
     ("n_unprotect_store_frees", n_unprotect_store_frees),
     ("n_yield_frame", n_yield_frame),
@@ -1595,24 +1594,11 @@ fn n_get_store_lock(stores: &mut Stores, stack: &mut DbRef) {
     stores.put(stack, locked);
 }
 
-/// Lock (or unlock) the store that owns the record pointed to by `r`.
-/// From loft, only `d#lock = true` is accepted by the parser; `false` is only
-/// reachable here if the variable is not marked `const`.
-fn n_set_store_lock(stores: &mut Stores, stack: &mut DbRef) {
-    let locked = stores.get::<bool>(stack);
-    let r = stores.get::<DbRef>(stack);
-    if locked {
-        stores.lock_store(&r);
-    } else {
-        stores.unlock_store(&r);
-    }
-}
-
 /// Soft "don't free" marker for the fn-call deep-copy bracket.
 /// Sets `free_protected = true` so `OpCopyRecord`'s `0x8000` source-free
 /// cannot free a caller's argument if the callee returned a borrowed view;
-/// writes and claims from the callee remain legal (unlike `lock_store`,
-/// which is the hard user-facing `d#lock` tripwire that blocks writes).
+/// writes and claims from the callee remain legal (unlike `lock_store`, which makes a store
+/// read-only).
 fn n_protect_store_frees(stores: &mut Stores, stack: &mut DbRef) {
     let r = stores.get::<DbRef>(stack);
     if r.rec != 0 && (r.store_nr as usize) < stores.allocations.len() {

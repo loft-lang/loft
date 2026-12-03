@@ -1,0 +1,69 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-R-Base`'s split clause: a counted loop that reads or writes ANOTHER held vector at its
+// counter runs the stretch where every such vector is long enough with no index test, then the
+// rest of its range as before.  Each line is hand-computed; tests/counter_split.rs runs it on the
+// interpreter, --native, --ship and the C verify build (which proves every untested index), and
+// checks that the five split loops are split and the growing one is not.
+//
+// @falsified-at: none — the program asserts nothing of its own: its control is
+//   tests/counter_split.rs, whose receipts name the sabotaged builds.
+fn twice(dst: vector<integer>, src: const vector<integer>) {
+  for i in 0..len(dst) { dst[i] = (src[i] ?? 0) * 2; }
+}
+fn twice_break(dst: vector<integer>, src: const vector<integer>) -> integer {
+  c = 0;
+  for i in 0..len(dst) {
+    if (src[i] ?? 0) > 2 { break; }
+    dst[i] = (src[i] ?? 0) * 2;
+    c += 1;
+  }
+  c
+}
+fn count_all(dst: vector<integer>, src: const vector<integer>) -> integer {
+  c = 0;
+  for i in 0..len(dst) { dst[i] = (src[i] ?? 0) * 2; c += 1; }
+  c
+}
+fn add(dst: vector<integer>, a: const vector<integer>, b: const vector<integer>) {
+  for i in 0..len(dst) { dst[i] = (a[i] ?? 0) + (b[i] ?? 0); }
+}
+fn write_other(v: vector<integer>, w: vector<integer>) {
+  for i in 0..len(v) { w[i] = i * 10; v[i] = w[i] ?? -1; }
+}
+fn grows(v: vector<integer>, w: vector<integer>) {
+  for i in 0..len(v) { w += [i]; v[i] = w[i] ?? 0; }
+}
+fn break_once(dst: vector<integer>, src: const vector<integer>) -> integer {
+  hits = 0;
+  for i in 0..len(dst) {
+    if i == 1 {
+      hits += 1;
+      break;
+    }
+    dst[i] = (src[i] ?? 0) * 2;
+  }
+  hits
+}
+fn main() {
+  // 1: equal lengths.
+  d1 = [0, 0, 0, 0, 0]; twice(d1, [1, 2, 3, 4, 5]); println("1 {d1}");
+  // 2: src shorter: past its end `?? 0`.
+  d2 = [9, 9, 9, 9, 9]; twice(d2, [1, 2, 3]); println("2 {d2}");
+  // 3: src longer.
+  d3 = [0, 0, 0]; twice(d3, [1, 2, 3, 4, 5]); println("3 {d3}");
+  // 4: a break in the first stretch ends both: two turns.
+  d4 = [0, 0, 0, 0, 0]; c4 = twice_break(d4, [1, 2, 3]); println("4 {d4} c={c4}");
+  // 5: src empty: the first stretch is empty, three turns after it.
+  e: vector<integer> = [];
+  d5 = [7, 7, 7]; c5 = count_all(d5, e); println("5 {d5} c={c5}");
+  // 6: two other vectors, b the shortest.
+  d6 = [0, 0, 0, 0]; add(d6, [1, 2, 3, 4, 5], [10, 20]); println("6 {d6}");
+  // 7: a write to a shorter vector: past its end it does nothing.
+  v7 = [0, 0, 0, 0]; w7 = [5, 5]; write_other(v7, w7); println("7 {w7} {v7}");
+  // 8: the body grows w: not split.
+  v8 = [9, 9, 9]; w8 = [1]; grows(v8, w8); println("8 {v8}");
+  // 9: a break at the second turn, inside the first stretch: reached once.
+  d9 = [0, 0, 0, 0, 0]; h9 = break_once(d9, [1, 2, 3]); println("9 {d9} hits={h9}");
+}

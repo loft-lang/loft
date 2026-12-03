@@ -309,7 +309,6 @@ pub fn is_release_statement(data: &Data, op: &crate::data::Value) -> bool {
                 || name == "OpDropFnRef"
                 || (name.starts_with("t_")
                     && (name.ends_with("_OpDrop") || name.ends_with("_OpDropAll")))
-                || name == "n_set_store_lock"
         }
         Value::If(_, t, e) => matches!(e.unspan(), Value::Null) && is_release_statement(data, t),
         Value::Insert(items) => {

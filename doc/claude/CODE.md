@@ -69,7 +69,14 @@ correctly on the same file.
 
 ## Clippy and Formatting
 
-- No clippy warnings. The crate root sets `#![warn(clippy::pedantic)]`.
+- No clippy warnings. The crate root sets `#![warn(clippy::pedantic)]`.  Before every push run
+  what `make clippy` runs — `cargo fmt -- --check`, `cargo clippy --tests -- -D warnings`,
+  `cargo check --no-default-features`; the suite passing says nothing about them.
+- A lint on new or changed code is fixed in the code's structure, never with an `#[expect]` or
+  `#[allow]` line: too many arguments → a struct for what travels together (a pass's shared
+  context); too many lines → the function split at the steps it already has; similar or
+  single-letter names → names that say what they hold.  Such a restructure changes no output,
+  so it is proved byte-identical before and after (the `loft-codegen` skill's Mode B).
 - `cognitive_complexity` (from `clippy::nursery`, not included in `pedantic`) is used selectively; suppress it per-function with `#[allow(clippy::cognitive_complexity)]` only for functions that are structurally complex by necessity (e.g. per-opcode match arms).
 - Use `#[allow(clippy::...)]` only when the linter false-positives; always include a comment explaining why.
 - Code is formatted with `rustfmt`. No manual formatting overrides.

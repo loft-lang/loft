@@ -1,0 +1,55 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-R-NullSelect`: in a straight counted loop a float's or a single's `x ?? d`, `x` the element
+// the turn reads at the counter, is a mask select — and answers what the branch answers, bit for
+// bit: a number kept, `-0.0` with its sign, a null default null.  A loop with an `if` of its own
+// and an iteration's chain keep the branch.  Each line is hand-computed; tests/null_select.rs runs
+// it on the interpreter, --native and --ship with the rule on and off, and counts the selects.
+//
+// @falsified-at: none — the program asserts nothing of its own: its control is
+//   tests/null_select.rs, whose receipt names the sabotaged build.
+
+// selected: 1.5, the default 7, -0.0 and 2.5, each doubled.
+fn scale_single(dst: vector<single>, src: const vector<single?>) {
+  for i in 0..len(dst) { dst[i] = (src[i] ?? 7.0f) * 2.0f; }
+}
+
+// selected: a variable default, a number or null.
+fn copy_float(dst: vector<float?>, src: const vector<float?>, d: float?) {
+  for i in 0..len(dst) { dst[i] = src[i] ?? d; }
+}
+
+// kept: the loop has an `if` of its own; only 3 is over 2.
+fn kept_if(dst: vector<float>, src: const vector<float?>) {
+  for i in 0..len(dst) {
+    x = src[i] ?? 1.0;
+    if x > 2.0 { dst[i] = x; }
+  }
+}
+
+// kept: an iteration's chain, the square root of 16.
+fn kept_chain(x: float) -> float {
+  g = x / 2.0;
+  for _ in 0..20 { g = (g + (x / g) ?? 1.0) / 2.0; }
+  g
+}
+
+fn main() {
+  s: vector<single?> = [1.5f, null, -0.0f, 2.5f];
+  d1: vector<single> = [0.0f, 0.0f, 0.0f, 0.0f];
+  scale_single(d1, s);
+  println("1 {d1}");
+  f: vector<float?> = [1.25, null, -3.0];
+  d2: vector<float?> = [9.0, 9.0, 9.0];
+  copy_float(d2, f, 0.5);
+  println("2 {d2}");
+  d3: vector<float?> = [9.0, 9.0, 9.0];
+  copy_float(d3, f, null);
+  println("3 {d3}");
+  d4: vector<float> = [0.0, 0.0, 0.0];
+  g: vector<float?> = [3.0, null, 1.0];
+  kept_if(d4, g);
+  println("4 {d4}");
+  println("5 {kept_chain(16.0)}");
+}

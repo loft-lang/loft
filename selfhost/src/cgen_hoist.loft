@@ -665,6 +665,11 @@ pub fn counters_in_range(x: Cx, w: W, lp: ir::Block) {
   }
 }
 
+// Is counter `var` proved inside the vector `held` describes?
+pub fn in_range_has(w: W, var: integer, held: text) -> boolean {
+  in_list(w.in_range, var, held)
+}
+
 fn in_list(list: vector<InRange>, var: integer, held: text) -> boolean {
   for r in list {
     if r.var == var && r.header == held {

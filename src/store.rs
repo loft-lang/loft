@@ -3476,8 +3476,8 @@ impl Store {
         self.lock_origin = origin;
     }
 
-    /// Unlock this store (only callable from Rust; loft code cannot unlock via d#lock = false
-    /// on a const variable).
+    /// Unlock this store (only callable from Rust: `release` unpins what `expose` pinned; a
+    /// constant's or foreign bytes' lock is never lifted from loft).
     pub fn unlock(&mut self) {
         if self.read_only != 0 && crate::log_config::lock_trace_enabled() {
             crate::loft_eprintln!("[locks] UNLOCK origin-was={:?}", self.lock_origin);

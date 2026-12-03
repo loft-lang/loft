@@ -2144,40 +2144,6 @@ use a separate collection or add after the loop"
         });
     }
 
-    /// Validate `d#lock = expr` assignment; returns true if handled (caller should return Void).
-    pub(crate) fn validate_lock_assign(&mut self, code: &Value, to: &Value) -> bool {
-        if self.first_pass {
-            return false;
-        }
-        let Value::Call(lock_nr, lock_args) = to.unspan() else {
-            return false;
-        };
-        if self.data.def(*lock_nr).name() != "n_get_store_lock" {
-            return false;
-        }
-        if !matches!(code, Value::Boolean(_)) {
-            diagnostic!(
-                self.lexer,
-                Level::Error,
-                "d#lock can only be assigned a constant boolean (true or false)"
-            );
-            return true;
-        }
-        if matches!(code, Value::Boolean(false))
-            && let Some(Value::Var(v_nr)) = lock_args.first()
-            && self.vars.is_const_any(*v_nr)
-        {
-            diagnostic!(
-                self.lexer,
-                Level::Error,
-                "Cannot unlock const variable '{}' via d#lock = false",
-                self.vars.name(*v_nr)
-            );
-            return true;
-        }
-        false
-    }
-
     /// Decides @FR-B-Copy vs @FR-B-View / @FR-B-View-Base for a whole-value vector bind:
     /// off an OWNED base a collection projection copies, off a BORROWED one it views.
     ///
@@ -9876,9 +9842,6 @@ use a separate collection or add after the loop"
         if !discharged && op == "=" && !self.first_pass {
             let holds_null = target_holds_null(store_tp, &lhs_parent_tp);
             self.guard_declared_range(code, store_tp, &s_type, holds_null);
-        }
-        if self.validate_lock_assign(code, to) {
-            return Type::Void;
         }
         // The const guard for `var_nr` is the one `guard_const_write` call above, asked
         // before any of these routes: the `Value::Insert` path (a struct constructor)

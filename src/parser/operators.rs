@@ -2212,10 +2212,6 @@ impl Parser {
             }
             "OpGetText" => self.cl("OpSetText", &[args[0].clone(), args[1].clone(), code]),
             "OpGetField" => code,
-            "n_get_store_lock" => {
-                // d#lock = val — validation enforced in parse_assign before this call.
-                self.cl("n_set_store_lock", &[args[0].clone(), code])
-            }
             "OpSizeFile" => {
                 // f#size = n: delegate to set_file_size which validates format and sign.
                 let fn_nr = self.data.def_nr("t_4File_set_file_size");

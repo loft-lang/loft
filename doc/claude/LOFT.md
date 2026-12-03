@@ -253,7 +253,7 @@ board.by_name["bob"].points += 1 else { missed += 1 };
 ```
 
 The same block runs when a narrow slot cannot hold the value (above) and when the store is
-locked (`#lock`), and never when the write landed — a stored `null` landed.  The block may
+read-only, and never when the write landed — a stored `null` landed.  The block may
 `break`, `continue` or `return` like any other.  A dropped write with no `else` logs one
 warning line (`index_out_of_bounds` for an index, `write_dropped` for a key or a null view,
 `range_defaulted` for a narrow slot)
