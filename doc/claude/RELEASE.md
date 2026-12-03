@@ -435,6 +435,11 @@ that again, so the gate is run as few times as the evidence needs:
 - **A leg red for load** (a speed bar in `browser-threads`, an Android emulator that lost its
   GPU) is re-run alone once the run has finished — `gh run rerun <run> --failed` — not
   re-dispatched.
+- **Read a big run's jobs 30 at a time.**  For a run of the gate's size GitHub answers the
+  jobs list with HTTP 502 at 100 per page — which is what `gh run view --json jobs` asks
+  for, so it fails every time on that run.  Page it: `gh api "repos/loft-lang/loft/actions/
+  runs/<run>/jobs?filter=latest&per_page=30&page=<n>"` for n = 1…7 (`filter=latest` reads a
+  re-run's attempt).  `release-checklist.py` pages at 30 already; `pr_watch.py` asks for 100.
 - **A cancelled run keeps the gate's concurrency group until it reads `completed`**, so the
   next dispatch waits behind it: confirm it (`gh run view <run> --json status`), and
   `gh api -X POST repos/loft-lang/loft/actions/runs/<run>/force-cancel` one that stays
