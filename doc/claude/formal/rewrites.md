@@ -4924,6 +4924,16 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  for the signature, every call and every variant; switch
                  `LOFT_NO_VR_PTR=1`; guard
                  `a-read-only-record-parameter-reads-the-callers-value-at-the-call.loft`.
+                 ARGUMENT ORDER CLAUSE: a tuple argument's fields are the values the
+                 callee would read — the record as it stands when the call is made,
+                 after every argument is evaluated, as the record form reads them in the
+                 callee.  So where another argument may write and every tuple argument
+                 only reads (variables and literals under the reading operators, no
+                 variable another argument assigns), the writers are evaluated first, in
+                 order and outside the call's own expression, and the fields read after
+                 them; a call no argument of which may write keeps its order.  A tuple
+                 argument with an effect of its own keeps its place among the arguments,
+                 so its effects stay in order.  Guard `tests/value_record_args.rs`.
 
   (R-DeferredCopy) (C) a record local bound by a COPY under (B-Copy) — a whole-value bind
                  from a variable that is itself a VIEW (`prog = callee_prog`) — that the

@@ -1007,6 +1007,103 @@ fn ranged_call(x: Cx, w: W, d: integer, args: vector<ir::Node>, inv: boolean) ->
 
 // A call of function `d` (`call`): its arguments evaluated in order, then the function or the
 // twin this site's facts admit.  A callee this writer does not carry is refused by name.
+// port: body.rs fn vr_args_after — are a call's tuple arguments read after its other
+// arguments?  When some other argument may write, every tuple argument only reads, and no other
+// argument assigns a variable a tuple argument names.
+fn vr_args_after(x: Cx, args: vector<ir::Node>, vr_tps: vector<integer>) -> boolean {
+  if len(vr_tps) == 0 {
+    return false;
+  }
+  writer = false;
+  for a in args {
+    if !is_tuple_param(vr_tps, a#index) && may_write(x.b, a) {
+      writer = true;
+    }
+  }
+  if !writer {
+    return false;
+  }
+  named: vector<integer> = [];
+  for tpi in vr_tps {
+    if tpi#index % 2 != 0 {
+      continue;
+    }
+    if tpi >= len(args) || !only_reads(x.b, args[tpi]!) {
+      return false;
+    }
+    vars_in(args[tpi]!, named);
+  }
+  for a in args {
+    if !is_tuple_param(vr_tps, a#index) && sets_any(a, named) {
+      return false;
+    }
+  }
+  true
+}
+
+// Is `v` a read only: variables and literals combined by the reading operators?
+fn only_reads(b: ir::Bundle, v: ir::Node) -> boolean {
+  match loop_shape::unspan(v) {
+    NdVar => true,
+    NdInt => true,
+    NdLong => true,
+    NdFloat => true,
+    NdSingle => true,
+    NdBoolean => true,
+    NdText => true,
+    NdNull => true,
+    NdCall { def_nr, args } => {
+      if !def_name(b, def_nr).starts_with("OpGet") {
+        return false;
+      }
+      for a in args {
+        if !only_reads(b, a) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+fn vars_in(v: ir::Node, out: &vector<integer>) {
+  found: vector<integer> = [];
+  opt_non_sentinel::walk(v, fn(n: ir::Node) {
+    match n {
+      NdVar { n: y } => { found += [y]; },
+      _ => {},
+    }
+  });
+  out += found;
+}
+
+fn sets_any(v: ir::Node, named: vector<integer>) -> boolean {
+  hit = [false];
+  opt_non_sentinel::walk(v, fn(n: ir::Node) {
+    match n {
+      NdSet { var: y, inner: _ } => { if named.contains(y) { hit[0] = true; } },
+      _ => {},
+    }
+  });
+  hit[0]!
+}
+
+// Each tuple parameter's struct into `xs`, by pointer where the callee takes it so.
+fn vr_write_args(x: Cx, w: W, args: vector<ir::Node>, vr_tps: vector<integer>, vr_ptr: vector<integer>, xs: vector<text>, ind: integer) {
+  for tpi in vr_tps {
+    if tpi#index % 2 == 0 && tpi < len(args) {
+      xs[tpi] = cgen_vr::arg(x, w, args[tpi]!, vr_tps[tpi#index + 1]!, ind);
+      if vr_ptr.contains(tpi) {
+        xs[tpi] = cgen_vr::arg_address(x, w, args, tpi, xs[tpi]!, vr_tps[tpi#index + 1]!, ind);
+      }
+      if w.why != "" {
+        return;
+      }
+    }
+  }
+}
+
 fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   // `@FR-R-AppendTwin`: the statement-level site's own call, taken before its arguments are.
   // `@FR-R-ValueRecord`: the forward mark of this call's own node, taken before its arguments.
@@ -1229,16 +1326,14 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     ret = cgen_types::return_ctype(def, places) ?? ret;
   }
   // `@FR-R-ValueRecord`: each tuple parameter's struct, by pointer where the callee takes it so.
+  // Its fields are read after the arguments that may write, when every tuple argument only reads
+  // (`vr_args_after`): read first, a later argument writing the record would be missed.
   vr_ptr = cgen_value::vr_ptr_params(x, d);
-  for tpi in vr_tps {
-    if tpi#index % 2 == 0 && tpi < len(args) {
-      xs[tpi] = cgen_vr::arg(x, w, args[tpi]!, vr_tps[tpi#index + 1]!, ind);
-      if vr_ptr.contains(tpi) {
-        xs[tpi] = cgen_vr::arg_address(x, w, args, tpi, xs[tpi]!, vr_tps[tpi#index + 1]!, ind);
-      }
-      if w.why != "" {
-        return none();
-      }
+  defer = vr_args_after(x, args, vr_tps);
+  if !defer {
+    vr_write_args(x, w, args, vr_tps, vr_ptr, xs, ind);
+    if w.why != "" {
+      return none();
     }
   }
   // `@FR-R-Transient`: the arguments handed transient values, each a pointer, the call going to
@@ -1263,7 +1358,9 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     }
     // Only the arguments this loop writes count (`value_args`' `rest`): a tuple, transient or
     // dropped argument, a bare null and a function literal are written elsewhere or not at all.
-    later_writes = false;
+    // `defer`: an argument that may write is evaluated here, in order, never inside the call's
+    // own expression — tuple arguments are read after it.
+    later_writes = defer && may_write(x.b, a);
     for j in i + 1..len(args) {
       plain_j = !linked[j]! && (trc.params >> j) & 1 == 0 && j != trc.dropped && j != vr_dropped && !is_tuple_param(vr_tps, j) && loop_shape::unspan(args[j]!) != NdNull && !(shapes[j]! == "fn" && function_literal(x.b, args[j]!) >= 0);
       if plain_j && may_write(x.b, args[j]!) {
@@ -1280,6 +1377,12 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     }
   }
   w.slice_carriers = w.slice_carriers[0..carriers];
+  if defer {
+    vr_write_args(x, w, args, vr_tps, vr_ptr, xs, ind);
+    if w.why != "" {
+      return none();
+    }
+  }
   // An IR tuple the callee takes by pointer (`Cx::vr_ptr_params`): its address.
   call_dropped = if vr_dropped >= 0 { vr_dropped } else { trc.dropped };
   for i in cgen_value::vr_ptr_params(x, d) {

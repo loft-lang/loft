@@ -8909,6 +8909,60 @@ impl FnWriter<'_> {
 
     /// May evaluating `v` write a variable?  A statement, a block or a call that is not a
     /// pure operator may; a conservative answer only costs a temporary.
+    /// Are a call's tuple arguments read after its other arguments ([`Self::call`])?  When some
+    /// other argument may write, every tuple argument only reads — variables and literals
+    /// combined by the reading operators — and no other argument assigns a variable a tuple
+    /// argument names.
+    fn vr_args_after(&self, args: &[Value], tuple_params: &[(usize, u16, bool)]) -> bool {
+        if tuple_params.is_empty() {
+            return false;
+        }
+        let is_tuple = |j: usize| tuple_params.iter().any(|(t, _, _)| *t == j);
+        let writer = args
+            .iter()
+            .enumerate()
+            .any(|(j, a)| !is_tuple(j) && self.may_write(a));
+        if !writer {
+            return false;
+        }
+        let mut named = Vec::new();
+        for &(i, _, _) in tuple_params {
+            let Some(a) = args.get(i) else {
+                return false;
+            };
+            if !self.only_reads(a) {
+                return false;
+            }
+            a.walk(&mut |n| {
+                if let Value::Var(v) = n {
+                    named.push(*v);
+                }
+            });
+        }
+        !args.iter().enumerate().any(|(j, a)| {
+            !is_tuple(j) && a.any_node(&mut |n| matches!(n, Value::Set(v, _) if named.contains(v)))
+        })
+    }
+
+    /// Is `v` a read only: variables and literals combined by the reading operators?
+    fn only_reads(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Var(_)
+            | Value::Int(_)
+            | Value::Long(_)
+            | Value::Float(_)
+            | Value::Single(_)
+            | Value::Boolean(_)
+            | Value::Text(_)
+            | Value::Null => true,
+            Value::Call(d, a) => {
+                self.cx.data.def(*d).name().starts_with("OpGet")
+                    && a.iter().all(|x| self.only_reads(x))
+            }
+            _ => false,
+        }
+    }
+
     fn may_write(&self, v: &Value) -> bool {
         match v.unspan() {
             Value::Var(_)
@@ -9074,15 +9128,33 @@ impl FnWriter<'_> {
             .into_iter()
             .map(|(i, key)| (i, key, ptr.contains(&i)))
             .collect();
-        let values = self.vr_args(args, values, dropped, &tuple_params, &mut xs, ind)?;
+        // `@FR-R-ValueRecord`: a tuple argument's fields are read where the callee would read
+        // them — after every argument is evaluated, as the interpreter reads a record argument
+        // in the callee.  Read first, a later argument that writes the record (a comprehension
+        // bumping one of its fields) would hand the callee the fields from before.  So when an
+        // argument may write and every tuple argument only reads, the writers are evaluated
+        // first, in order, and the fields read after them; a tuple argument with an effect of
+        // its own keeps its place, its effects in order.
+        let defer = self.vr_args_after(args, &tuple_params);
+        let values = if defer {
+            values
+                .into_iter()
+                .filter(|i| dropped != Some(*i) && !tuple_params.iter().any(|(t, _, _)| t == i))
+                .collect()
+        } else {
+            self.vr_args(args, values, dropped, &tuple_params, &mut xs, ind)?
+        };
         let (tr_name, values, tr_dropped) = self.tr_args(d, args, values, &mut xs, ind)?;
         let dropped = dropped.or(tr_dropped);
         // A callee that runs no store write reads a text argument as a text VALUE op
         // does (`@FR-F-ParamText`) — unless a store place goes to a `&` parameter, which its twin writes.
         let reads = places == 0 && cx.call_keeps_stores(d);
-        let r = self.value_args(args, &shapes, &values, &mut xs, reads, ind);
+        let r = self.value_args(args, &shapes, &values, &mut xs, reads, defer, ind);
         self.slice_carriers.truncate(carriers);
         r?;
+        if defer {
+            self.vr_args(args, Vec::new(), dropped, &tuple_params, &mut xs, ind)?;
+        }
         // An IR tuple the callee takes by pointer (`Cx::vr_ptr_params`): its address.
         for &i in ptr.iter() {
             if !tuple_params.iter().any(|(t, _, _)| *t == i) && dropped != Some(i) {
@@ -9486,6 +9558,7 @@ impl FnWriter<'_> {
         values: &[usize],
         xs: &mut [String],
         reads: bool,
+        hoist_writers: bool,
         ind: usize,
     ) -> Result<(), String> {
         let mut rest = Vec::new();
@@ -9506,7 +9579,10 @@ impl FnWriter<'_> {
         }
         let off = no_field_view();
         for (k, &i) in rest.iter().enumerate() {
-            let later_writes = rest[k + 1..].iter().any(|&j| self.may_write(&args[j]));
+            // `hoist_writers`: an argument that may write is evaluated here, in order, never
+            // inside the call's own expression — tuple arguments are read after it.
+            let later_writes = (hoist_writers && self.may_write(&args[i]))
+                || rest[k + 1..].iter().any(|&j| self.may_write(&args[j]));
             let e = if reads {
                 self.text_read(&args[i], later_writes, off, ind)?
             } else {
@@ -9611,7 +9687,15 @@ impl FnWriter<'_> {
                 .ok_or_else(|| format!("a function value returning {}", type_word(&ret)))?
         };
         let sig = cx.fn_sig(modes, ret);
-        self.value_args(&args[..shapes.len()], &shapes, &values, &mut xs, false, ind)?;
+        self.value_args(
+            &args[..shapes.len()],
+            &shapes,
+            &values,
+            &mut xs,
+            false,
+            false,
+            ind,
+        )?;
         let mut list = vec![self.var(v)];
         list.extend(xs);
         // `@FR-R-FnRefBuffer`: a kept binding hands its own store to the target.
