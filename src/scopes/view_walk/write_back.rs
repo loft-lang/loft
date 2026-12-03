@@ -1,5 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
+
 //! `@FR-R-WriteBack` (`@FR-B-Copy`) — a plain bind the function writes through, and then writes
 //! back whole into its own place, keeps the view it was before the copy rule where no read can
 //! tell the two apart: `e = ents[i]?; e.energy += 1; …; ents[i] = e`.  The binding is PENDING

@@ -349,7 +349,7 @@ pub(super) fn owner_witness_locals(
             // like any other: the build hands the witness to that slot.
             && (!function.is_captured(*t) || has_owner_slot(data, function, *t))
             && !function.was_loop_var(*t)
-            && !matches!(function.tp(*t), Type::RefVar(_))
+            && !matches!(function.tp(*t).base(), Type::RefVar(_))
             && function.tp(*t).base().heap_def_nr().is_some()
         {
             match witness_set_kind(val, *t, *t, function, data, d_nr, &mut |v| {
@@ -454,7 +454,7 @@ pub(super) fn owner_witness_locals(
                 && !function.is_argument(v)
                 && !function.name(v).starts_with("__")
                 && !function.was_loop_var(v)
-                && !matches!(function.tp(v), Type::RefVar(_))
+                && !matches!(function.tp(v).base(), Type::RefVar(_))
                 && function.tp(v).base().heap_def_nr().is_some()
                 && admits(v)
         })
@@ -556,7 +556,7 @@ pub(super) fn owner_witness_locals(
                         && !function.name(*v).starts_with("__")
                         && !function.was_loop_var(*v)
                         && (!function.is_captured(*v) || has_owner_slot(data, function, *v))
-                        && !matches!(function.tp(*v), Type::RefVar(_))
+                        && !matches!(function.tp(*v).base(), Type::RefVar(_))
                         && function.tp(*v).base().heap_def_nr().is_some()
                 })
                 .collect()
