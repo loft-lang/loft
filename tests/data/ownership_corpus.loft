@@ -9,11 +9,18 @@ enum Cell { Filled { items: vector<Tok> }, Empty }
 // collapsed by jo_arm_copy). The borrowed SOURCE binding survives on the final IR (P0.1).
 fn k1_borrowed_arm(e: Cell) -> vector<Tok> { match e { Filled { items } => items, Empty => [V{n:9}] } }
 
-// K2 — a whole-value vector bind COPIES (owns its store); a projection read is a VIEW.
+// K2 — a whole-value vector bind COPIES, unless nothing writes either side: then the copy
+// is elided and the bind is a VIEW of its source (`@FR-O-Borrow`); a projection read is a VIEW.
 fn k2_copy_vs_view(src: vector<Tok>) -> integer {
-  b = src;        // whole-value vector bind → COPY (owns its store)
+  b = src;        // nothing writes `b` or `src` → the copy is elided: a VIEW of src
   first = b[0];   // projection read → VIEW of b's element
   first.n
+}
+// K2 — the same bind, written afterwards: a real COPY, bound to the store it owns.
+fn k2_written_copy(src: vector<Tok>) -> integer {
+  b = src;        // `b` is written below → COPY (owns its store)
+  b += [V { n: 7 }];
+  len(b) - len(src)
 }
 
 // K4 — empty-arm slice match (return context): the `[]` arm takes its siblings' type, so it
@@ -36,6 +43,7 @@ fn main() {
   assert(len(k1_borrowed_arm(c)) == 3, "k1_borrowed_arm filled");
   assert(len(k1_borrowed_arm(Empty)) == 1, "k1_borrowed_arm empty");
   assert(k2_copy_vs_view(full) == 1, "k2 copy/view");
+  assert(k2_written_copy(full) == 1, "k2 written copy");
   assert(len(k4_emptyarm(full)) == 2, "k4 rest");
   assert(len(k4_emptyarm(empty)) == 0, "k4 empty arm");
   assert(k1_owned_or_borrow(full, 1, true).n == 2, "k1 join borrow path");

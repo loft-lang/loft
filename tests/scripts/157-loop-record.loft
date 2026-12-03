@@ -44,6 +44,65 @@ fn lr_ret_in_loop(v: vector<integer>) -> Lr {
   Lr { a: -1, b: -1, s: 0.0f, f: 0.0, flag: false }
 }
 
+// THE LITERAL CLAUSE — a literal's temporary (the store a literal in value position is built
+// in, declared outside the loop) keeps its store across the passes: its mint is taken only on
+// the first.  lt_kept_* are kept, lt_declined_* decline; each answer is hand-computed.
+fn lt_sum(x: const Lr) -> integer { x.a + x.b }
+fn lt_put(v: &vector<Lr>, x: const Lr) { v += [x]; }
+// kept: a literal handed to a callee; sum of i + 2i over 0..12 = 3 * 66.
+fn lt_kept_arg(c: integer) -> integer {
+  n = 0;
+  for i in 0..c { n += lt_sum(Lr { a: i, b: 2 * i, s: 0.0f, f: 0.0, flag: false }); }
+  n
+}
+// kept: a comprehension of literals walked once — the walk reads the record each pass builds.
+fn lt_kept_walk(c: integer) -> integer {
+  n = 0;
+  for r in [for i in 0..c { Lr { a: i, b: 1, s: 0.0f, f: 0.0, flag: true } }] { n += r.a + r.b; }
+  n
+}
+// kept: a comprehension of literals kept as a vector — each pass's record is copied into it;
+// the vector's elements stay distinct: a = 0..11 (66), b = 3a (198).
+fn lt_kept_vector(c: integer) -> integer {
+  rs = [for i in 0..c { Lr { a: i, b: 3 * i, s: 0.0f, f: 0.0, flag: false } }];
+  t = 0;
+  for r in rs { t += r.a + r.b; }
+  t * 100 + len(rs)
+}
+// kept: the callee appends a copy; the copies stay distinct: 0*3+0, then t*3 + 3i.
+fn lt_kept_appended(c: integer) -> integer {
+  v: vector<Lr> = [];
+  for i in 0..c { lt_put(v, Lr { a: i, b: 2 * i, s: 0.0f, f: 0.0, flag: false }); }
+  t = 0;
+  for r in v { t = t * 3 + r.a + r.b; }
+  t
+}
+// kept: an early return inside the loop frees the temporary and leaves; 0+1+2+3 = 6 > 5.
+fn lt_kept_return(c: integer) -> integer {
+  n = 0;
+  for i in 0..c {
+    n += lt_sum(Lr { a: i, b: 0, s: 0.0f, f: 0.0, flag: false });
+    if n > 5 { return n * 1000; }
+  }
+  n
+}
+// declined: handed to a callee whose return borrows it; the first pass's answer is kept past
+// the loop and reads that pass's 1 and 2.
+fn lt_declined_borrowed(c: integer) -> integer {
+  first = Lr { a: -1, b: -1, s: 0.0f, f: 0.0, flag: false };
+  for i in 0..c {
+    q = lr_same(Lr { a: i + 1, b: i + 2, s: 0.0f, f: 0.0, flag: false });
+    if i == 0 { first = q; }
+  }
+  first.a * 100 + first.b
+}
+// declined: a record holding a text; ten names of two characters, two of three.
+fn lt_declined_text(c: integer) -> integer {
+  n = 0;
+  for i in 0..c { n += len(LrT { name: "n{i}", n: i }.name); }
+  n
+}
+
 fn main() {
   // l1 — reads through the record per iteration: sum a * 10 + b over 12 = 660 + 66 = 726.
   l1 = 0;
@@ -159,6 +218,15 @@ fn main() {
   l18 = 0;
   for i in 0..12 { rv = LrV { xs: [i * 10] }; sv = lr_view_xs(rv); l18 += sv[0] ?? 0; }
   assert(l18 == 660, "l18: {l18}");
+
+  // The literal clause's cells.
+  assert(lt_kept_arg(12) == 198, "lt_kept_arg: {lt_kept_arg(12)}");
+  assert(lt_kept_walk(12) == 78, "lt_kept_walk: {lt_kept_walk(12)}");
+  assert(lt_kept_vector(12) == 26412, "lt_kept_vector: {lt_kept_vector(12)}");
+  assert(lt_kept_appended(4) == 54, "lt_kept_appended: {lt_kept_appended(4)}");
+  assert(lt_kept_return(12) == 6000, "lt_kept_return: {lt_kept_return(12)}");
+  assert(lt_declined_borrowed(12) == 102, "lt_declined_borrowed: {lt_declined_borrowed(12)}");
+  assert(lt_declined_text(12) == 26, "lt_declined_text: {lt_declined_text(12)}");
 
   println("ok");
 }

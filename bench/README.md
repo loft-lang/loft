@@ -290,6 +290,21 @@ rows pair with its row lines while the work runs elsewhere (the rows built first
 printed a line each): its regions hold under 5 % of its operators, where a paired bench's
 hold 41–72 % (calibration and warm-up runs fall outside them).
 
+## The pitfalls: `pitfalls/run.py`
+
+A pitfall is a natural spelling that costs much more than another spelling of the same
+thing, with nothing telling the programmer.  `bench/pitfalls/pitfalls.loft` holds one routine
+pair per open pitfall: `name` is the costly spelling and `name/form` the spelling that avoids
+it, answering the same checksum.  `pitfalls.py` is the Python twin of each costly spelling.
+
+```bash
+python3 bench/pitfalls/run.py            # ns per unit: interpreter, --ship, Python, and the ratios
+```
+
+The runner refuses to print when any two runs' checksums differ.  The rows it measures are
+listed in [PERFORMANCE.md § Open performance work](../doc/claude/PERFORMANCE.md#open-performance-work).
+It is a report you run by hand, never a gate.
+
 ## The row protocol
 
 Every lane of every bench prints one tab-separated row per routine, after a header:

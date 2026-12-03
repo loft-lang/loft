@@ -1397,6 +1397,23 @@ vector, a hidden return buffer (a caller may hand a call its own destination).
                  those fields named by field number (`OpNewRecord` / `OpFinishRecord`,
                  `e.v += [R {…}]`).  A partial literal keeps the plain mint — its prefill
                  would zero a kept vector's slot.
+                 THE LITERAL CLAUSE: a literal's TEMPORARY — the local a record literal in
+                 value position is built in (`f(P {…})`, `[for … { P {…} }]`), declared
+                 null outside every loop and freed after them — minted inside a loop keeps
+                 its store the same way: its mint is taken only where it holds no store.
+                 A later pass's mint makes the same store again in place, so the record is
+                 the same one at the same place either way, and the complete literal writes
+                 every field over it.  Admitted for a no-heap record whose every literal is
+                 complete (`@FR-R-CompleteWrite`), where every mention is the declaration,
+                 the literal (the mint, the field writes, its value), a free outside every
+                 loop or in a block that then returns, or the kept side of
+                 `OpFreeRefIfDistinct`; and where the literal's value goes only where no
+                 handle to it outlives the pass: a loft callee's parameter its return does
+                 not borrow (O-Borrow), or a local `c` that is copied out (`OpCopyRecord`),
+                 freed as the distinct side of `OpFreeRefIfDistinct(c, t)`, or viewed whole
+                 (`p = OpGetField(c, 0, tp)`, the `(R-Stream)` element) by a view only
+                 scalar fields are read through.  A native op taking the literal, a heap
+                 field, a capture and a nullable type decline.
 ```
 
 **In words.** The `(R-LoopBuffer)` shape for a record.  A record literal
@@ -7336,9 +7353,14 @@ Guard `loft-suite/rules/rewrites/R-ForwardWalk/a-walk-over-a-field-reads-its-len
                  rule names no combinator and applies wherever the shape is.  The shape:
                  - PRODUCER: `V = {comprehension}`, whose result `R` receives one push of a
                    scalar (`OpPushInt` and its kin), the LAST statement of a loop that lies
-                   in no other loop of the comprehension;
+                   in no other loop of the comprehension — or one RECORD APPEND of a built
+                   record `B` (`E = OpNewRecord(R, …)`, `OpCopyRecord(B, OpGetField(E, 0,
+                   tp), …)`, `OpFinishRecord(R, E, …)`), the loop's last three statements or
+                   those followed only by one free (`OpFreeRef`, `OpFreeRefIfDistinct`: of
+                   `B`, or of the copy `B` was lifted into);
                  - WALK: next, `V#index = -1` and the walk over `V`, its element read the
-                   same scalar kind (`OpGet<T>(OpGetVectorNullable(V, size, i), 0)`);
+                   same scalar kind (`OpGet<T>(OpGetVectorNullable(V, size, i), 0)`), or for
+                   a record append the element itself (`OpGetVectorNullable(V, size, i)`);
                  - `V`, `R` and the walk's index are named nowhere else: not in the walk's
                    body, not after it.
                  ORDER.  Staged, every producer turn runs before the first walk turn; here
@@ -7358,6 +7380,14 @@ Guard `loft-suite/rules/rewrites/R-ForwardWalk/a-walk-over-a-field-reads-its-len
                  `continue` ends the push's turn, of which the push was the last
                  statement.  Anything else keeps the vector.
                  `R` is still made, empty: the store records see the same stores.
+                 A RECORD element is bound to a VIEW of `B` — `OpGetField(B, 0, tp)`, the
+                 projection a record view is spelled in, its deps naming `B` (`@FR-O-Borrow`)
+                 — and the append's three statements go; the free stays, after the walk's
+                 body.  The walk reads `B` in the turn that built it, as the staged walk read
+                 the copy, and a local walk only reads: it keeps no element past its turn
+                 (binding one names a variable that is not a scalar), so the free cannot reach
+                 a record the walk still names.  A helper whose small record answer is handed
+                 over as its fields (`@FR-R-ValueRecord`) builds no `B`, and keeps its vector.
                  WALKER CLAUSE.  A walk inside a called function reaches the rule through
                  the call.  A function `f` is a WALKER of its parameter `p` when `p` is a
                  `const vector` of scalars that `f`'s body names in exactly one place, the
@@ -7396,7 +7426,10 @@ local walk can tell apart.  Site: `opt::stream::rewrite_program`, after the cons
 literals and before `(R-ForwardWalk)`, bottom-up so a chain fuses stage by stage; it lays out
 the frame of each function it changes again.  The walker clause brings a called function's
 walk to its call, so `sum([for …])` and a program's own `total([for …])` fuse as the loop they
-mean.  Not reached yet: a walk by index (`for i in 0..len(V) { V[i] }`).  Guard `tests/stream_fusion.rs` over
+mean.  A record element is read in place: the record each turn builds is the one the walk
+reads, so a comprehension of records costs its records and no vector or copy.  Not reached yet:
+a walk by index (`for i in 0..len(V) { V[i] }`), a text element, and a chain whose outer
+comprehension fills a buffer the function is handed.  Guard `tests/stream_fusion.rs` over
 `tests/scripts/a-vector-built-only-to-be-walked-once-is-not-built.loft`: every case answers the
 staged answer on every backend with the rule on and off, and the trace names exactly the walks
 fused and kept.

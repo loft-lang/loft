@@ -13,7 +13,7 @@ if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
 BINS = {f"loft{i}": b for i, b in enumerate(sys.argv[1:])}
 env = dict(os.environ, LOFT_STORES="warn", LOFT_NATIVE_LEAK_CHECK="1", LOFT_TIMEOUT="120")
 for f in sorted(glob.glob(P + "/*.loft")):
-    head = open(f).readline()[len("// EXPECT "):].rstrip("\n")
+    head = open(f, encoding="utf-8").readline()[len("// EXPECT "):].rstrip("\n")
     kind, want = head.split(": ", 1)
     row = []
     for b, exe in BINS.items():

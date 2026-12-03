@@ -8,6 +8,9 @@
 // @falsified-at: none — a conformance guard: it answers the same with the rule on or off; the
 //   rule's reach is pinned by tests/stream_fusion.rs's trace check, which is falsified.
 struct P { a: integer }
+struct N { name: text, a: integer }
+struct W { vs: vector<integer> }
+struct Q { a: integer, b: integer }
 
 V = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3];
 
@@ -160,10 +163,59 @@ fn k_walk_may_fault() -> integer {
   for x in [for i in 0..6 { i }] { t += (120 / x) ?? 0; }
   t
 }
-// kept: a record element is not a scalar.
-fn k_record(v: const vector<integer>) -> integer {
+// fused: a record element — the walk reads a view of the record each turn builds; 39.
+fn f_record(v: const vector<integer>) -> integer {
   t = 0;
   for p in [for y in v { P { a: y } }] { t += p.a; }
+  t
+}
+// fused: records copied from another vector, read in place; that vector is untouched: 39, 10.
+fn f_record_lifted(v: const vector<integer>) -> integer {
+  ps = [for y in v { P { a: y } }];
+  t = 0;
+  for p in [for q in ps { q }] { t += p.a; }
+  t * 100 + len(ps)
+}
+// fused: a record holding a text, its number read; 39.
+fn f_record_text_field(v: const vector<integer>) -> integer {
+  t = 0;
+  for e in [for y in v { N { name: "n{y}", a: y } }] { t += e.a; }
+  t
+}
+// fused: a record holding a vector of y elements, its length read; 39.
+fn f_record_vector_field(v: const vector<integer>) -> integer {
+  t = 0;
+  for e in [for y in v { W { vs: [for j in 0..y { j }] } }] { t += len(e.vs); }
+  t
+}
+// kept: the walk keeps the element past its turn; the last one, 3.
+fn k_record_kept(v: const vector<integer>) -> integer {
+  keep = P { a: -1 };
+  for p in [for y in v { P { a: y } }] { keep = p; }
+  keep.a
+}
+// kept: the walk breaks and the producer builds each record in a store; 3+1+4+1+5.
+fn k_record_break(v: const vector<integer>) -> integer {
+  t = 0;
+  for p in [for y in v { P { a: y } }] {
+    if p.a > 8 { break; }
+    t += p.a;
+  }
+  t
+}
+fn doubled(y: integer) -> P { P { a: y * 2 } }
+// fused: a helper's record answer, viewed as built; 78.
+fn f_record_helper(v: const vector<integer>) -> integer {
+  t = 0;
+  for p in [for y in v { doubled(y) }] { t += p.a; }
+  t
+}
+fn pair(y: integer) -> Q { Q { a: y, b: 1 } }
+// kept: a helper whose small record answer is handed over as its fields (`@FR-R-ValueRecord`)
+// builds no record to view — the fields are written into the element; 39 + 10.
+fn k_record_value_helper(v: const vector<integer>) -> integer {
+  t = 0;
+  for q in [for y in v { pair(y) }] { t += q.a + q.b; }
   t
 }
 // kept: a text element is not a scalar; ten texts of two characters.
@@ -330,7 +382,14 @@ fn main() {
   println("k_break_producer_appends_text {k_break_producer_appends_text()}");
   println("k_break_producer_counts {k_break_producer_counts()}");
   println("k_walk_may_fault {k_walk_may_fault()}");
-  println("k_record {k_record(V)}");
+  println("f_record {f_record(V)}");
+  println("f_record_lifted {f_record_lifted(V)}");
+  println("f_record_text_field {f_record_text_field(V)}");
+  println("f_record_vector_field {f_record_vector_field(V)}");
+  println("k_record_kept {k_record_kept(V)}");
+  println("k_record_break {k_record_break(V)}");
+  println("f_record_helper {f_record_helper(V)}");
+  println("k_record_value_helper {k_record_value_helper(V)}");
   println("k_text {k_text(V)}");
   println("f_user_reduce {f_user_reduce(V)}");
   println("f_walker_args {f_walker_args(V)}");

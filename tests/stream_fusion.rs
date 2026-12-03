@@ -25,6 +25,11 @@
 //!   sets only: a field the producer bumps, read before the walk or by a later argument, answered
 //!   `39` (staged `1039`); and a record argument was bound to a fresh local, a copy nothing freed
 //!   (`1 stores not freed … Ctr×1` with the rule on).
+//! @falsified-at: ae2a4c7b74, two sabotages of the RECORD clause.  With the record append never
+//!   recognised, the trace held none of the five `f_record…` verdicts and none of the three
+//!   `k_record…` declines.  With the element bound to the built record by a plain `p = B` (a
+//!   value copy into a store nothing frees) instead of the view `OpGetField(B, 0, tp)`, every
+//!   answer held and the run reported `50 stores not freed … P×30, N×10, W×10`.
 
 use loft::file_access as fa;
 
@@ -57,7 +62,14 @@ k_break_producer_writes_field 1 15\n\
 k_break_producer_appends_text 1 012345\n\
 k_break_producer_counts 1 6\n\
 k_walk_may_fault 274\n\
-k_record 39\n\
+f_record 39\n\
+f_record_lifted 3910\n\
+f_record_text_field 39\n\
+f_record_vector_field 39\n\
+k_record_kept 3\n\
+k_record_break 14\n\
+f_record_helper 78\n\
+k_record_value_helper 49\n\
 k_text 20\n\
 f_user_reduce 138\n\
 f_walker_args 103\n\
@@ -78,7 +90,7 @@ f_walker_prologue_reads_untouched 578\n\
 k_walker_record_not_a_variable 578\n";
 
 /// The rule's verdict on every walk over a fresh comprehension, as its trace prints it.
-const VERDICTS: [&str; 43] = [
+const VERDICTS: [&str; 51] = [
     "n_f_bool loop8 fused",
     "n_f_break_pure loop8 fused",
     "n_f_chain loop11 fused",
@@ -89,6 +101,11 @@ const VERDICTS: [&str; 43] = [
     "n_f_inner_break loop9 fused",
     "n_f_map_map loop7 fused",
     "n_f_producer_prints loop9 fused",
+    "n_f_record loop9 fused",
+    "n_f_record_helper loop7 fused",
+    "n_f_record_lifted loop13 fused",
+    "n_f_record_text_field loop10 fused",
+    "n_f_record_vector_field loop12 fused",
     "n_f_scalar_read loop8 fused",
     "n_f_sum loop1 fused",
     "n_f_sum walker i_7integer_n_sum fused",
@@ -105,6 +122,9 @@ const VERDICTS: [&str; 43] = [
     "n_k_break_producer_writes_field loop7 declined: the walk breaks and the producer writes a store or may fault",
     "n_k_index loop8 declined: the walk names the vector, its result or its index",
     "n_k_producer_writes loop8 declined: the walk names a variable that is not a scalar",
+    "n_k_record_break loop9 declined: the walk breaks and the producer writes a store or may fault",
+    "n_k_record_kept loop9 declined: the walk names a variable that is not a scalar",
+    "n_k_record_value_helper loop7 declined: the producer does not push once, last, in its outer loop",
     "n_k_walk_calls loop8 declined: the walk calls a function",
     "n_k_walk_may_fault loop7 declined: the walk may write a store or fault",
     "n_k_walk_prints loop8 declined: the walk calls a function",

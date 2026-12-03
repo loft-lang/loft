@@ -13,7 +13,7 @@ R-Apart/vector	c	6	0	0	0	26
 R-AppendTwin	c	3	0	0	0	37
 R-AppendTwin/loop-window	c	3	0	0	0	4
 R-AppendTwin/mint	c	3	0	0	0	5
-R-Base	c	60	0	0	0	1231
+R-Base	c	60	0	0	0	1218
 R-Base/counter	c	44	0	0	0	790
 R-Base/grid	c	2	0	0	0	102
 R-Base/guard	c	56	0	0	0	90
@@ -62,7 +62,7 @@ R-FormatAppend/c	c	3	0	0	0	7
 R-ForwardResult	ir	2	0	6	0	0
 R-ForwardWalk	parse	44	450	0	0	0
 R-Fuse	interp	61	0	0	16018	0
-R-Fuse/field	interp	42	0	0	1167	0
+R-Fuse/field	interp	42	0	0	1253	0
 R-Fuse/jump	interp	61	0	0	12605	0
 R-Fuse/tag	interp	11	0	0	142	0
 R-Fuse/text	interp	61	0	0	2429	0
@@ -71,7 +71,7 @@ R-GuardedChain	c	34	0	0	0	161
 R-GuardedChain/operators	c	34	0	0	0	586
 R-GuardedChain/versions	c	7	0	0	0	21
 R-HandOver/rotate	c	1	0	0	0	2
-R-Header	c	60	0	0	0	1252
+R-Header	c	60	0	0	0	1239
 R-Header/apart	c	18	0	0	0	199
 R-Header/apart-param	c	14	0	0	0	79
 R-Header/grown	c	2	0	0	0	26
@@ -179,7 +179,7 @@ R-ValueRecord/view	c	2	0	0	0	3
 R-VecCopy	ir	5	0	20	0	0
 R-Version	c	16	0	0	0	134
 R-Version/nest	c	11	0	0	0	44
-R-View	c	43	0	0	0	239
+R-View	c	43	0	0	0	260
 R-WalkPlain	parse	45	625	0	0	0
 R-WorkBuffer	parse	38	310	0	0	0
 R-WorkBuffer/onward	parse	26	779	0	0	0

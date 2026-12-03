@@ -41,6 +41,17 @@ numbers, the chain went from about 2.5 times the loop's time to the loop's time,
 same as before; a step that could show the difference (one that prints while the next one
 stops early, say) keeps its vector.
 
+A comprehension of records walked once is not built either: `for p in [for y in v { P { a: y }
+}] { t += p.a; }` reads each record as its turn builds it, and every turn builds it in the same
+place.  On 1000 records an element went from about 420 ns to 80 ns interpreted (Python: about
+45 ns) and from 21 ns to 1.3 ns compiled.  A comprehension of texts still builds its vector.
+
+**A record literal inside a loop reuses its storage.**  `total += cost(P { x: i, y: 2 })` in a
+loop, and a comprehension of records, now write each turn's record over the last one instead of
+setting up its storage again: compiled, the call in that loop went from about 15 ns a turn
+to 2 ns.  This holds for records
+of numbers, booleans and characters; a record holding a text or a vector is built as before.
+
 **A function answering a tuple from an `if` or `match` costs what a struct costs, compiled.**
 `fn f(i: integer) -> (text, integer) { if … { ("ab", i) } else { ("abc", i) } }`, read as
 `x = f(i); … x.0 … x.1` or destructured as `(s, n) = f(i)`, now builds its answer in the
@@ -55,6 +66,16 @@ message of plain reads and arithmetic was: a function the message calls qualifie
 reads and formats — no loop, no recursion, nothing printed or written outside itself, nothing
 that may report a fault.  A message calling anything else is built at every level, as before,
 so what a program prints and logs does not depend on the level.
+
+**A loop over a vector a record field holds is faster when interpreted.**
+`vis = s.vis` followed by `vis[i]` in a loop, where nothing changes `s`, no longer copies the
+vector and no longer reads `s.vis` again for every element: `vis` reads the field's vector in
+place.  An element read went from about 53 ns to 41 ns.
+
+**Reading a binary file value by value is about 12 times faster when interpreted.**
+`f#read(2) as i16` in a loop looked the file's path up on disk before every read, although the
+file was already open; it now does so once, when it opens the file.  On 20,000 two-byte reads
+a read went from about 930 ns to 80 ns.
 
 **Loading a checked image costs less.**  `store_load`'s check of a large file adds about a
 fifth to the load, where it added up to half again; a small file is unchanged.
