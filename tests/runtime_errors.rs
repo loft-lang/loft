@@ -883,6 +883,94 @@ fn i1058_the_call_stack_budget_is_the_same_on_both_backends() {
     );
 }
 
+/// The call chain and the cap hold whatever the function answers (`@FR-F-Rec`).  `--native`
+/// writes a function answering a text, a struct or a tuple as a TWIN — a text into its
+/// caller's buffer (`__wr`), a record into the caller's store (`__tr…r`) — and those twins
+/// pushed no frame: a halt inside one printed no chain (or skipped it, `mid` below), and
+/// a recursion through one was never counted, so a development build answered `x 20000`
+/// where the interpreter halted at the cap.  Axes: the result kind (integer and vector
+/// are the controls, which always kept their frame), the function's place in the chain
+/// (where the halt fires, or a frame in the middle), and the cap from both sides.
+/// @falsified-at: 7a8fcc3863 — by hand on the installed main (2026.11.20261130): the text,
+/// struct and tuple chains read empty on `--native` and `mid` was missing; the three
+/// recursions answered past the cap.
+#[test]
+fn a_frame_is_kept_whatever_the_function_answers() {
+    let kinds = [
+        ("int", "integer", "1", "x"),
+        ("vec", "vector<integer>", "[1]", "x"),
+        ("text", "text", "\"t\"", "x"),
+        ("rec", "Pk", "Pk { x: 1 }", "x.x"),
+        ("tup", "(text, integer)", "(\"t\", 1)", "x.0"),
+    ];
+    for (tag, ret, val, read) in kinds {
+        let (_out, err) = rendering_shared_by_both_backends(
+            &format!("frame_kind_{tag}"),
+            &format!(
+                "struct Pk {{ x: integer }}\n\
+                 fn greet(n: integer) -> {ret} {{ assert(n > 0, \"positive\"); {val} }}\n\
+                 fn main() {{ x = greet(0); println(\"{{{read}}}\"); }}\n"
+            ),
+        );
+        assert!(
+            err.contains("in fn greet() ← called from") && err.contains("fn main()"),
+            "({tag}) the halt names the function it fired in and its caller; got: {err}"
+        );
+    }
+    let (_out, err) = rendering_shared_by_both_backends(
+        "frame_kind_mid",
+        "fn inner(n: integer) { assert(n > 0, \"positive\"); }\n\
+         fn mid(n: integer) -> text { inner(n); \"m\" }\n\
+         fn main() { x = mid(0); println(\"{x}\"); }\n",
+    );
+    assert!(
+        err.contains("in fn inner() ← called from") && err.contains("fn mid()"),
+        "a text function in the middle keeps its frame; got: {err}"
+    );
+    let deep = [
+        ("text", "text", "\"\"", "\"{rec(n - 1)}x\"", "len(rec(N))"),
+        (
+            "tup",
+            "(text, integer)",
+            "(\"x\", 0)",
+            "{ (a, b) = rec(n - 1); (a, b + 1) }",
+            "rec(N).1",
+        ),
+        (
+            "rec",
+            "Pk",
+            "Pk { x: 0 }",
+            "{ p = rec(n - 1); Pk { x: p.x + 1 } }",
+            "rec(N).x",
+        ),
+    ];
+    for (tag, ret, base, step, read) in deep {
+        for (n, answers) in [(9998, true), (9999, false)] {
+            let (out, err) = rendering_shared_by_both_backends(
+                &format!("frame_depth_{tag}_{n}"),
+                &format!(
+                    "struct Pk {{ x: integer }}\n\
+                     fn rec(n: integer) -> {ret} {{ if n <= 0 {{ return {base}; }} {step} }}\n\
+                     fn main() {{ println(\"depth={{{}}}\"); }}\n",
+                    read.replace('N', &n.to_string())
+                ),
+            );
+            if answers {
+                assert!(
+                    out.contains(&format!("depth={n}")),
+                    "({tag}) a chain of exactly MAX_CALL_DEPTH answers; got: {out} {err}"
+                );
+            } else {
+                assert!(
+                    !out.contains("depth=")
+                        && err.contains("error: call stack overflow — exceeded 10000 stack frames"),
+                    "({tag}) one frame past the cap halts on both backends; got: {out} {err}"
+                );
+            }
+        }
+    }
+}
+
 /// An overflow inside a lazy-store DRIVER is contained, like every other fault there.
 ///
 /// `cr_stack_overflow` used to carry its own `in_lazy_driver` bypass (@PLN133 S8); it now

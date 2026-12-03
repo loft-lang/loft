@@ -685,28 +685,32 @@ fn write_twin(cx: &Cx, key: TrKey, name: &str) -> Result<(String, String, Option
     let (body, _) = FnWriter::new(cx, key.d, shapes, ret)
         .transient(tf)
         .write()?;
-    // A twin that holds texts for a halt (`LOFT_HOLD`) gives them back on its way out, as the
-    // ordinary function's wrapper does (`LOFT_HOLD_MARK` / `LOFT_HOLD_BACK`): left on the held
-    // list, a halt after the twin returns frees texts in a frame that has ended — a stack use
-    // after scope.
-    if body.contains("LOFT_HOLD(") {
-        let inner = format!("{name}__in");
-        let call = format!("{inner}({})", crate::c::cx_args(&call_args));
-        let wrapper = if rtype == "void" {
-            format!("    LOFT_HOLD_MARK(hm);\n    {call};\n    LOFT_HOLD_BACK(hm);\n")
-        } else {
-            format!(
-                "    LOFT_HOLD_MARK(hm);\n    {rtype} r = {call};\n    LOFT_HOLD_BACK(hm);\n    return r;\n"
-            )
-        };
-        let inner_sig = format!("static {rtype} {inner}({params})");
-        return Ok((
-            sig,
-            format!("{wrapper}}}\n\n{inner_sig} {{\n{body}"),
-            Some(inner_sig),
-        ));
-    }
-    Ok((sig, body, None))
+    // The twin is a call of the function, so it keeps the function's frame as the ordinary
+    // wrapper does (`crate::c::frame_push`): the chain a halt prints, and the call-depth cap
+    // of a development build.  A twin that holds texts for a halt (`LOFT_HOLD`) also gives them
+    // back on its way out (`LOFT_HOLD_MARK` / `LOFT_HOLD_BACK`): left on the held list, a halt
+    // after the twin returns frees texts in a frame that has ended — a stack use after scope.
+    let inner = format!("{name}__in");
+    let call = format!("{inner}({})", crate::c::cx_args(&call_args));
+    let (mark, back) = if body.contains("LOFT_HOLD(") {
+        ("    LOFT_HOLD_MARK(hm);\n", "    LOFT_HOLD_BACK(hm);\n")
+    } else {
+        ("", "")
+    };
+    let push = crate::c::frame_push(cx, key.d);
+    let wrapper = if rtype == "void" {
+        format!("{push}{mark}    {call};\n{back}    loft_frame_pop(cx);\n")
+    } else {
+        format!(
+            "{push}{mark}    {rtype} r = {call};\n{back}    loft_frame_pop(cx);\n    return r;\n"
+        )
+    };
+    let inner_sig = format!("static {rtype} {inner}({params})");
+    Ok((
+        sig,
+        format!("{wrapper}}}\n\n{inner_sig} {{\n{body}"),
+        Some(inner_sig),
+    ))
 }
 
 /// The site plan of ordinary function `d`: its one root local — bound from a call to a
@@ -1046,22 +1050,30 @@ impl Cx<'_> {
             .work_return(args[p])
             .decode_view(false)
             .write()?;
-        let Some(b) = dv_root else {
-            let _ = writeln!(self.gen_decls.borrow_mut(), "{sig};");
-            let _ = write!(self.gen_bodies.borrow_mut(), "\n{sig} {{\n{body}}}\n");
-            return Ok(());
-        };
+        // The twin is a call of the function: it keeps the function's frame, as the ordinary
+        // wrapper does (`crate::c::frame_push`) — the chain a halt prints, and the call-depth
+        // cap of a development build.
         let inner = format!("{name}__dvw");
         let inner_sig = format!("static inline void {inner}({params})");
         let call: Vec<&str> = params
             .split(", ")
             .map(|p| p.rsplit([' ', '*']).next().unwrap_or(""))
             .collect();
-        let frame = super::var_name(self.data.def(d).variables().name(b), b);
+        let push = crate::c::frame_push(self, d);
+        let (enter, leave) = match dv_root {
+            Some(b) => {
+                let frame = super::var_name(self.data.def(d).variables().name(b), b);
+                (
+                    format!("    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {frame};\n"),
+                    "    cx->dv_frame = dvo;\n",
+                )
+            }
+            None => (String::new(), ""),
+        };
         let _ = writeln!(self.gen_decls.borrow_mut(), "{inner_sig};\n{sig};");
         let _ = write!(
             self.gen_bodies.borrow_mut(),
-            "\n{inner_sig} {{\n{body}}}\n\n{sig} {{\n    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {frame};\n    {inner}({});\n    cx->dv_frame = dvo;\n}}\n",
+            "\n{inner_sig} {{\n{body}}}\n\n{sig} {{\n{push}{enter}    {inner}({});\n{leave}    loft_frame_pop(cx);\n}}\n",
             call.join(", ")
         );
         Ok(())

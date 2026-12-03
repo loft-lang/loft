@@ -5762,6 +5762,28 @@ fn strip_safepoints(body: &str) -> String {
     out
 }
 
+/// The statement that pushes the frame a call of loft function `d` keeps: the call chain a
+/// halt prints and, in a development build, the call-depth cap (`loft_frame_push`).  Every
+/// form a call of `d` can take keeps it — [`framed`]'s wrapper and each twin's (the work
+/// twin's `__wr`, the transient twin's `__tr…`): a twin that pushes none drops its function
+/// from the chain and recurses past the cap (`@FR-F-Rec`).  Its name as the interpreter
+/// spells it: a plain function by its source name, a method by its definition name
+/// (`t_4Tick_go`).
+pub(crate) fn frame_push(cx: &Cx, d: u32) -> String {
+    let def = cx.data.def(d);
+    let frame_name = if def.name().starts_with("n_") {
+        def.original_name()
+    } else {
+        def.name().to_string()
+    };
+    format!(
+        "    loft_frame_push(cx, {}, {}, {});\n",
+        body::c_string(&frame_name),
+        body::c_string(&cx.source_name(&def.position().file)),
+        def.position().line
+    )
+}
+
 /// [`framed`] for a function of no other variant: a positional twin of
 /// `@FR-R-DecodeView`'s structure clause.
 pub(crate) fn framed_plain(
@@ -5884,19 +5906,7 @@ fn framed(
         ),
         None => (String::new(), String::new()),
     };
-    // The frame's name as `--native`'s `cr_call_push` and the interpreter spell it: a plain
-    // function by its source name, a method by its definition name (`t_4Tick_go`).
-    let frame_name = if def.name().starts_with("n_") {
-        def.original_name()
-    } else {
-        def.name().to_string()
-    };
-    let push = format!(
-        "    loft_frame_push(cx, {}, {}, {});\n",
-        body::c_string(&frame_name),
-        body::c_string(&cx.source_name(&def.position().file)),
-        def.position().line
-    );
+    let push = frame_push(cx, d);
     // The body names the texts it holds (`LOFT_HOLD`); the frame drops them on its return.
     let push = format!("{push}    LOFT_HOLD_MARK(hm);\n");
     // What calls through function values handed back and no bind adopted is the frame's, freed
