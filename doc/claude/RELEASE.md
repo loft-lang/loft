@@ -248,6 +248,12 @@ find restarts the gate, and the release is delayed indefinitely.  The deferred f
 it lands in the first PR after the release, on the same branch as the rest of that work.  A big project always has bugs, and a release that waits for the
 last one never ships: shipping with the bugs found after the start is how anything ships.
 
+Fixing every issue known at the start is itself a privilege of loft's position: there is little
+outside pressure, so issues arrive more slowly than they can be fixed.  Big projects with many
+users release WITH known issues, because more arrive than they can fix.  When loft goes public
+and the influx outgrows the fixing, this rule is revisited: the release then states its known
+issues instead of clearing them.
+
 ### Closing plans when the release merges
 
 Plans live in [`loft-lang/plans`](https://github.com/loft-lang/plans); GitHub's
