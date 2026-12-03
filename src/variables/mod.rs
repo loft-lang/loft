@@ -691,6 +691,12 @@ pub struct Function {
     /// view means (loft#1665).  Carried like `tuphold_origin`: the scope pass reads it after
     /// parsing.
     pub text_payload_views: std::collections::HashSet<u16>,
+    /// The bindings a PATTERN made: a slice element (`[first, ..]`), a struct field or a
+    /// struct-enum payload field captured in a `match` arm.  A capture is a view of the
+    /// subject's place (`@FR-P-Cap-View`), not a bind, so the copy rule (`@FR-B-Copy`) leaves
+    /// it out (`scopes::view_walk`).  A slice capture keeps the author's name, so no naming
+    /// convention tells it from a bind.  Carried like `text_payload_views`.
+    pub pattern_captures: std::collections::HashSet<u16>,
     /// The locals a plain bind made a VIEW of a keyed collection PROJECTION (`g = n.inn.h`,
     /// `g = vs[0].h` — `(B-View-Depth)`, loft#1759).  The disturbance walk opens each like a
     /// keyed payload view, and where its container is disturbed while it is still used the
@@ -1032,6 +1038,7 @@ impl Function {
             loop_step_views: HashMap::new(),
             walk_replace: None,
             text_payload_views: std::collections::HashSet::new(),
+            pattern_captures: std::collections::HashSet::new(),
             keyed_views: std::collections::HashSet::new(),
             materialised_views: std::collections::HashSet::new(),
             group_write_views: HashMap::new(),
@@ -1298,6 +1305,7 @@ impl Function {
         self.walk_replace = other.walk_replace.take();
         self.text_payload_views
             .clone_from(&other.text_payload_views);
+        self.pattern_captures.clone_from(&other.pattern_captures);
         self.keyed_views.clone_from(&other.keyed_views);
         self.materialised_views
             .clone_from(&other.materialised_views);
@@ -1421,6 +1429,7 @@ impl Function {
             loop_step_views: other.loop_step_views.clone(),
             walk_replace: other.walk_replace.clone(),
             text_payload_views: other.text_payload_views.clone(),
+            pattern_captures: other.pattern_captures.clone(),
             keyed_views: other.keyed_views.clone(),
             materialised_views: other.materialised_views.clone(),
             group_write_views: other.group_write_views.clone(),

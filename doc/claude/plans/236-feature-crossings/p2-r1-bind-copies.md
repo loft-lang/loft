@@ -45,7 +45,9 @@ The advice `view-copied` is told of nothing: a copy is now what the bind means.
 4. **The cost** — a copy in a hot loop.  A view only READ, whose source nothing writes while it
    is live, stays a view (r17); the copy of a collection reuses one buffer per site.
 5. **A loop variable or capture caught by the new events** — `(I-Item)` and `(P-Cap-View)` are
-   restated to stand without `(B-View)`, and the walk leaves them out (r18).
+   restated to stand without `(B-View)`, and the walk leaves them out: a loop variable by
+   `was_loop_var`, a pattern capture by `Function::pattern_captures`, which every capture
+   binder marks (r18, r40, r41).
 
 ## The matrix
 

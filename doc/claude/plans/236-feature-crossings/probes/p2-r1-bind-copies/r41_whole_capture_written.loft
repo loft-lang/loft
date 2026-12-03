@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2-R1 probe — a bind COPIES, `&` links (owner ruling 2026-12-03); the EXPECT is the copy rule's answer.
+// a whole-subject capture written: a capture is a view, outside the copy rule  EXPECT: 34
+struct Rect { w: integer, h: integer }
+fn main() { r = Rect { w: 3, h: 4 }; match r { whole: Rect { w, h } => { whole.w = w * 10 + h; } } println("{r.w}"); }

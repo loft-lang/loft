@@ -1779,6 +1779,7 @@ impl ViewWalk<'_> {
             && !f.group_write_views.contains_key(&v)
             && !keyed_payload_view(f, v)
             && !f.was_loop_var(v)
+            && !f.pattern_captures.contains(&v)
             && !matches!(rhs.unspan(), Value::Var(src) if f.is_loop_step_view(*src))
     }
 
