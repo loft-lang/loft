@@ -418,7 +418,9 @@ entry for one tracked element.  An INSERT follows at compile time by a fix-up at
 refusal for a run-time halt when the linked element is the one removed, and a use behind
 a call the compiler cannot see pays a table read.  The nearly free step is the loop: a
 walk that moves its own vector is registered already, so its variable and `e#index` can
-read the place it follows (P3-D15).  The parts, the timings and the order recommended:
+read the place it follows (P3-D15).  Where the compiler proves the vector unaltered the
+code stays today's: for walks that proof holds for 2,553 of 2,607 in the self-hosted
+compiler, and for a link every program that compiles today is already proved.  The parts, the timings and the order recommended:
 [p3-field-links.md § A link that follows its
 element](p3-field-links.md#a-link-that-follows-its-element--how-hard-measured-2026-12-03).
 

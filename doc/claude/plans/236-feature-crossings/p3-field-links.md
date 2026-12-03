@@ -455,7 +455,7 @@ ruled, not built.**
 
 The owner's question: can a link into a vector behave like an iterator, so that an insert
 or a removal before it leaves it on the same record?  Three things were measured
-(`probes/p3-field-links/follow/`, 19 programs, `tuxedo-loft2` at `a441a9105`).
+(`probes/p3-field-links/follow/`, 19 programs and a census, `tuxedo-loft2` at `a441a9105`).
 
 **1. The language already does this for a walk — on `tuxedo-loft2`, not on `main`.**
 `(I-Position)`: *"the walk's place is the ELEMENT it gave last, and it follows that
@@ -479,7 +479,16 @@ a step against 1.0 ns.  That is the owner's objection to a run-time answer, in a
 The walk does not pay it by default: `(R-WalkPlain)` keeps the plain step wherever the
 compiler proves that no move can reach the walk — no moving operation in the body or in a
 function it calls, no call through a function value, no `yield`.  Run time is paid only
-where compile time cannot answer.
+where compile time cannot answer — the owner's own condition: where the vector is proved
+unaltered, the code is today's code.  How often the proof holds, counted with
+`follow/walk_census.sh`: in the self-hosted compiler (276 files, 247,627 lines of loft)
+**54 of 2,607** vector and slice walks are registered, 2.1 %; in the sources of the seven
+core libraries 2 of 26.  For a LINK the proof has less to cover — the statements between
+the bind and the last use, not a loop body — and the same code shows what is at stake:
+it binds no local link at all and declares 213 `&` parameters, so the links that matter
+are an element handed to a `&Rec` parameter.  Every one of them compiles today, which is
+the proof: `(B-Ref-Reshape)` refuses the rest.  The proof's one hole is a call through a
+function value, which the refusal does not see (D13) and the walk's rule does.
 
 **3. The fix-up without a table.**  A link held as its container and an index (X2) follows
 a move the compiler can see by arithmetic at the MOVE, not at the use: a removal at `j`
@@ -515,9 +524,9 @@ variable and `e#index` can read it — that ends the lost write of `(I-Item)` (`
 D15 (`v2`) at no price a registered walk does not already pay.  It needs one ruling: what
 the variable is after `v.remove(e#index)`.  (c) A removal under a LOCAL link stays
 refused (`l1`) until (b) has shown what the removed case should answer.  **Not measured:**
-how many walks of real code are registered; whether a cheaper registered step exists (the
-5.3 ns is this table's step, a call into the runtime with a bounds and a generation
-check, not a floor).  **The owner's call — not ruled, not built.**
+whether a cheaper registered step exists (the 5.3 ns is this table's step, a call into
+the runtime with a bounds and a generation check, not a floor); why each of the 54 walks
+is registered.  **The owner's call — not ruled, not built.**
 
 ## Gaps — refusals the rules do not give
 
