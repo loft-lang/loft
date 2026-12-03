@@ -103,12 +103,13 @@ cannot be is rewritten to copy, change and write back.
 | A callee writing the bound element through a `&vector` parameter reached the plain bind (`99 99` for `1 99`, both backends): `arg_root` did not read the link's spelling at a call, `Insert([Set(t, sc.els), OpCreateStack(t)])` | fixed | r43 (r44–r46 controls) |
 | With a callee's write a copy-rule event, no plain-bind cell of `164-callee-disturb` moved under `LOFT_NO_CALLEE_DISTURB` | the guard's k cells repeat its disturbances under a capture; six move, as the receipt says | `164-callee-disturb` k2–k16 |
 | The answer-changed sweep misses a site whose change does not reach stdout (a store image's size) or that the copy makes vacuous (a twin's write that reaches nothing) | `LOFT_NO_COPY_RULE` and `LOFT_TRACE_COPY_VERDICT` (BOTH_BACKEND_SWITCHES.md): every `observed` site is read | `store_persist_size_710`, `a-transient-twin-…` |
+| A plain projection bind handed to a `&` parameter that is given a whole value leaked one store on both backends: the bind is materialised, but loft#2145's snapshot (`view_rebind_locals`) still took it for a view, so the copy the write-back displaced was released by nothing | fixed: a materialised local is left out of the snapshot (`scopes::phase`) | suite `B-Ref-Write/2145-a-write-back-releases-only-what-the-binding-owned` |
+| A plain bind of a member with a drop hook, written through or read after its place is written, was COPIED and the hook ran twice on both backends (`D1 D1`): the refusal's walk did not run the copy rule's events | fixed: `(H-View-Drop)`'s refusal runs the walk a second time with the copy rule's set (`view_walk::copy_rule_locals`, the one set the materialise asks too) for the views no disturbance ended | suite `H-View-Drop/a-plain-bind-of-a-droppable-whose-copy-is-observed-is-refused` |
+| A local bound from a value branch (`x = if c { o.a } else { … }`, and a nullable field read, which lowers to a branch on its tag), materialised and then rebound, freed a store twice on both backends: the copy is taken into the arm's temp, which releases it, while the local was treated as owning it — its rebind released the displaced store, or the exit released the rebind's | fixed: such a local is witnessed (`scopes::witness`), and the materialise strip keeps a witnessed value-branch local's never-free mark (`Scopes::scan_set`); the checker reads CAUGHT with `LOFT_NO_BRANCH_COPY_WITNESS=1` | suite `B-Copy/a-value-branch-bind-rebound-releases-each-store-once`, `L-Null-Which/1367` |
 | The lost-write lint still reads a plain bind as a view: it blames the base (`th_es`) where the copy (`e`) is dropped, and misses a written `!` projection | P2-L1; `1864-…`, `a-field-written-into-a-copy-…` and `dead_code_lint.rs`'s s4a assert the copy rule's set and stay red until it lands | — |
 
 ## Owed with it
 
-- The rule text: `(B-View)` / `(H-View)` an optimisation, `(B-Copy)` the meaning, `(B-View-Base)`
-  and `(B-View-Depth)` folded in, `(I-Item)` / `(P-Cap-View)` restated, `(B-Disturb)`'s
-  "a view of an overwritten place re-reads" removed.
-- A `@C` entry, `freeze:broken`, a CHANGELOG entry.
+- `freeze:broken` on the PR that carries it (the rule text, @C179 and the CHANGELOG entry are
+  written).
 - P2-L1, in the same delivery.

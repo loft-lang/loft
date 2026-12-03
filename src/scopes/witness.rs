@@ -516,26 +516,25 @@ pub(super) fn owner_witness_locals(
     // the witness the exit released one store twice: the rebind's, or the arm temp's when the
     // rebind was copied into the store the local held (`@FR-B-Copy`, P2-R1 finding C-D2).
     // `LOFT_NO_BRANCH_COPY_WITNESS=1` leaves such a local unwitnessed.
-    let branch_copies: Vec<u16> = if materialised_views.is_empty()
-        || crate::keys::env_set("LOFT_NO_BRANCH_COPY_WITNESS")
-    {
-        Vec::new()
-    } else {
-        let multi = super::phase::multi_assigned_in(code);
-        branch_bound_locals(code)
-            .into_iter()
-            .filter(|v| {
-                materialised_views.contains_key(v)
-                    && multi.contains(v)
-                    && !function.is_argument(*v)
-                    && !function.name(*v).starts_with("__")
-                    && !function.was_loop_var(*v)
-                    && (!function.is_captured(*v) || has_owner_slot(data, function, *v))
-                    && !matches!(function.tp(*v), Type::RefVar(_))
-                    && function.tp(*v).base().heap_def_nr().is_some()
-            })
-            .collect()
-    };
+    let branch_copies: Vec<u16> =
+        if materialised_views.is_empty() || crate::keys::env_set("LOFT_NO_BRANCH_COPY_WITNESS") {
+            Vec::new()
+        } else {
+            let multi = super::phase::multi_assigned_in(code);
+            branch_bound_locals(code)
+                .into_iter()
+                .filter(|v| {
+                    materialised_views.contains_key(v)
+                        && multi.contains(v)
+                        && !function.is_argument(*v)
+                        && !function.name(*v).starts_with("__")
+                        && !function.was_loop_var(*v)
+                        && (!function.is_captured(*v) || has_owner_slot(data, function, *v))
+                        && !matches!(function.tp(*v), Type::RefVar(_))
+                        && function.tp(*v).base().heap_def_nr().is_some()
+                })
+                .collect()
+        };
     let mut out: Vec<u16> = minted
         .intersection(&viewed)
         .copied()
@@ -1164,20 +1163,23 @@ fn loop_coalesce_locals(code: &Value, function: &Function) -> Vec<u16> {
 /// lowers to the same `If` chain): the arms deliver into a temp of their own, so what the local
 /// holds after the bind is the arm's.  A block whose value is such a branch counts too.
 fn branch_bound_locals(code: &Value) -> HashSet<u16> {
-    fn is_branch(v: &Value) -> bool {
-        match v.unspan() {
-            Value::If(..) => true,
-            Value::Block(b) => b.operators.last().is_some_and(is_branch),
-            _ => false,
-        }
-    }
     let mut out: HashSet<u16> = HashSet::default();
     code.walk(&mut |n| {
         if let Value::Set(x, rhs) = n.unspan()
-            && is_branch(rhs)
+            && is_value_branch(rhs)
         {
             out.insert(*x);
         }
     });
     out
+}
+
+/// A value branch — an `If`, or a block whose value is one: what [`branch_bound_locals`] and the
+/// materialise strip (`Scopes::scan_set`) both ask of a bind's right-hand side.
+pub(super) fn is_value_branch(v: &Value) -> bool {
+    match v.unspan() {
+        Value::If(..) => true,
+        Value::Block(b) => b.operators.last().is_some_and(is_value_branch),
+        _ => false,
+    }
 }

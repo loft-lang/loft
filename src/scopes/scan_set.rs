@@ -1690,7 +1690,17 @@ impl Scopes<'_> {
             // stripping only the deps left it owning a store nothing released — one leaked
             // record per call on `--native`, measured.  Two facts, one statement: an owner
             // frees what it owns.
-            function.clear_skip_free(v);
+            // A VALUE-BRANCH bind the owner witness releases keeps its never-free mark: the copy
+            // was taken into the arm's temp, which frees it, so the local only names it, and the
+            // witness is the one thing that frees the local's other stores (`@FR-O-Witness`,
+            // `witness::owner_witness_locals`).  Cleared, its rebinds freed the store they
+            // displaced — the arm temp's — and the temp's exit free released it again.  Any other
+            // witnessed bind (a captured local's element copy) holds its copy itself.
+            if function.owner_witness(v).is_none()
+                || !super::witness::is_value_branch(unspanned_value)
+            {
+                function.clear_skip_free(v);
+            }
             // ...and the VECTOR arm below gives it back, for a different fact: there the
             // local names a buffer that owns the store, so the clear must precede the set or
             // the local frees the buffer's store at scope exit.
