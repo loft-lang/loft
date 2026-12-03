@@ -1211,6 +1211,8 @@ static int loft_rebase_refs(loft_cx *cx, const loft_sidecar *sc, uint16_t nr, lo
 
 static uint8_t loft_store_verify(loft_cx *cx, const loft_tdesc *T, uint32_t nt, loft_ref r);
 static uint8_t loft_store_verify_begun(loft_cx *cx, const loft_tdesc *T, uint32_t nt, loft_ref r);
+static uint8_t loft_store_verify_begun_as(loft_cx *cx, const loft_tdesc *T, uint32_t nt, loft_ref r, uint16_t tp);
+static uint8_t loft_store_verify_image(loft_cx *cx, const loft_tdesc *T, uint32_t nt, loft_ref r, uint16_t tp, long recorded);
 /* What a stored reference's store number is read against (`image_sound::Own`): -2 for a value
  * in use, whose own references carry its store's number; otherwise an image that is not
  * adopted yet, whose references still carry the slot it was written from — that slot, or -1
@@ -2249,19 +2251,39 @@ static uint8_t loft_store_verify(loft_cx *cx, const loft_tdesc *T, uint32_t nt, 
     return loft_store_verify_begun(cx, T, nt, r);
 }
 
+/* The walk over a store image already in slot `r.store_nr` as a `tp` of table `T` — a table
+ * other than the program's when the image was written under another layout (the store upgrade's
+ * old types) — its stored references naming `recorded`, the slot it was written from (-1: none).
+ * The walk's per-type field table is dropped after it: `T` may not outlive the call. */
+static uint8_t loft_store_verify_image(loft_cx *cx, const loft_tdesc *T, uint32_t nt, loft_ref r, uint16_t tp, long recorded) {
+    if (r.store_nr >= cx->nstores || tp == 0xFFFF || tp >= nt) return 0;
+    cx->vc_own = recorded >= 0 ? recorded : -1L;
+    loft_vc_begin(cx, &cx->stores[r.store_nr]);
+    uint8_t sound = loft_store_verify_begun_as(cx, T, nt, r, tp);
+    cx->vc_own = LOFT_VC_LIVE;
+    if (T != (const loft_tdesc *) loft_T) cx->vc_kind_of = 0;
+    return sound;
+}
+
 /* The walk itself, the claimed-block starts already in `cx->vc_starts` (`loft_vc_begin`, or the
  * frame check's pass at a load); it frees them. */
 static uint8_t loft_store_verify_begun(loft_cx *cx, const loft_tdesc *T, uint32_t nt, loft_ref r) {
     uint16_t tp = r.store_nr < cx->nstores ? LOFT_KNOWN(cx->stores[r.store_nr]) : 0xFFFF;
+    if (tp != 0xFFFF && tp < nt && r.pos > 8 && T[tp].kind == LOFT_T_STRUCT) {
+        for (uint16_t i = 0; i < T[tp].n; i++)
+            if (T[tp].fields[i].pos == r.pos - 8 && !T[tp].fields[i].hidden) {
+                tp = T[tp].fields[i].type;
+                break;
+            }
+    }
+    return loft_store_verify_begun_as(cx, T, nt, r, tp);
+}
+
+/* The walk over `r` as a `tp` of table `T` (`nt` rows), the claimed-block starts already in
+ * `cx->vc_starts`; it frees them. */
+static uint8_t loft_store_verify_begun_as(loft_cx *cx, const loft_tdesc *T, uint32_t nt, loft_ref r, uint16_t tp) {
     uint32_t problems = 1;
     if (tp != 0xFFFF && tp < nt) {
-        if (r.pos > 8 && T[tp].kind == LOFT_T_STRUCT) {
-            for (uint16_t i = 0; i < T[tp].n; i++)
-                if (T[tp].fields[i].pos == r.pos - 8 && !T[tp].fields[i].hidden) {
-                    tp = T[tp].fields[i].type;
-                    break;
-                }
-        }
         problems = 0;
         cx->vc_depth = 0;
         loft_vc_prepare(cx, T, nt);

@@ -903,3 +903,133 @@ fn a_stored_reference_is_walked_as_its_target_type() {
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+const OLD_WRITER: &str = r#"struct S { v: vector<integer>, n: integer }
+struct W { a: integer, items: vector<integer> }
+struct R { held: vector<S>, pick: reference<S>? }
+
+fn main() {
+  w = W { a: 5, items: [] };
+  for i in 0..4 { w.items += [100 + i]; }
+  println("wrote {store_persist_copy(w, "old.store")}");
+  r = R { held: [] };
+  r.held += [S { v: [7], n: 1 }];
+  r.pick = r.held[0];
+  println("wrote {store_persist_copy(r, "oldref.store")}");
+}
+"#;
+
+// Each reader type has one field more, so every load goes through the store upgrade: the old
+// image is read under its own layout and converted.
+const NEW_READER: &str = r#"struct S { v: vector<integer>, n: integer }
+struct W { a: integer, items: vector<integer>, b: integer }
+struct R { held: vector<S>, pick: reference<S>?, c: integer }
+
+fn main() {
+  p = env_variable("IMG") ?? "";
+  if (env_variable("MODE") ?? "") == "ref" {
+    r = R { held: [], c: 0 };
+    println("loaded {store_load(r, p)}");
+    return;
+  }
+  w = W { a: 0, items: [], b: 0 };
+  if !store_load(w, p) { println("loaded false"); return; }
+  s = 0;
+  for x in w.items { s += x; }
+  println("loaded true a {w.a} len {len(w.items)} sum {s} b {w.b}");
+}
+"#;
+
+/// `@FR-S-Sound` (@C178) — an image written under another layout is walked under that
+/// layout before the store upgrade converts it.
+///
+/// The converter adopted the old image without the walk and then took vector lengths and
+/// record numbers from it unchecked: the interpreter stopped on a store bound, the C build
+/// read outside the store.  `W`'s root payload is at byte 16: `a` (8 bytes), then `items`;
+/// `R`'s is `held`, then the reference (store, record, byte) at 20.
+///
+/// Expected, fixed in advance, on both backends: `W`'s image converts as
+/// `a 5 len 4 sum 406 b 0` (100 + … + 103, `b` its default); a vector length that claims
+/// 50000000 elements and a vector record past the image are refused, the walk saying which
+/// number.  `R`'s image passes the walk — its reference is read against the slot it was
+/// written from — and is then refused by the converter, which does not carry a reference to
+/// a vector's element (no `[cr-check]` line); with its reference's byte past its record the
+/// walk refuses it first.
+///
+/// @falsified-at: 5f1d247bee — `--interpret items_length` panicked at src/store.rs:4678 on a
+///   store bound instead of refusing; on `--native-c` the same image ended in SIGSEGV (run
+///   by hand, the test stops at the first cell).
+#[test]
+fn an_image_under_another_layout_is_walked_before_it_is_converted() {
+    let dir = std::env::temp_dir().join(format!("loft_image_upgrade_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch");
+    fa::write(dir.join("write.loft"), OLD_WRITER).expect("writer");
+    fa::write(dir.join("read.loft"), NEW_READER).expect("reader");
+    let (wrote, err) = loft(&dir, "--interpret", "write.loft", "", "");
+    assert_eq!(wrote, "wrote true\nwrote true", "{err}");
+    let image = fa::read(dir.join("old.store")).expect("the image");
+    let sidecar = fa::read(dir.join("old.store.dschema")).expect("its sidecar");
+    let items = u32_at(&image, 24) as usize;
+    let cells: [(&str, usize, u32, &str); 2] = [
+        (
+            "items_length",
+            items * 8 + 4,
+            50_000_000,
+            "says 50000000 elements",
+        ),
+        ("items_record", 24, 0x00F0_0000, "is not a record"),
+    ];
+    for (tag, byte, value, _) in cells {
+        let mut changed = image.clone();
+        changed[byte..byte + 4].copy_from_slice(&value.to_le_bytes());
+        fa::write(dir.join(format!("{tag}.store")), &changed).expect("an image");
+        fa::write(dir.join(format!("{tag}.store.dschema")), &sidecar).expect("a sidecar");
+    }
+    let mut broken = fa::read(dir.join("oldref.store")).expect("the reference image");
+    broken[28..32].copy_from_slice(&100_000u32.to_le_bytes());
+    fa::write(dir.join("ref_byte.store"), &broken).expect("an image");
+    let ref_sidecar = fa::read(dir.join("oldref.store.dschema")).expect("its sidecar");
+    fa::write(dir.join("ref_byte.store.dschema"), &ref_sidecar).expect("a sidecar");
+    let mut backends = vec!["--interpret"];
+    if loft::platform::c_runtime_posix_host() {
+        backends.push("--native-c");
+    }
+    for backend in backends {
+        let (out, err) = loft(&dir, backend, "read.loft", "old.store", "");
+        assert_eq!(
+            out, "loaded true a 5 len 4 sum 406 b 0",
+            "{backend}: the old image converts\n{err}"
+        );
+        for (tag, _, _, why) in cells {
+            let (out, err) = loft(&dir, backend, "read.loft", &format!("{tag}.store"), "");
+            assert_eq!(
+                out, "loaded false",
+                "{backend} {tag}: the image is refused\n{err}"
+            );
+            assert!(
+                err.contains("[cr-check]") && err.contains(why),
+                "{backend} {tag}: and the walk says which number ({why})\n{err}"
+            );
+        }
+        let (out, err) = loft(&dir, backend, "read.loft", "oldref.store", "ref");
+        assert_eq!(
+            out, "loaded false",
+            "{backend}: the converter refuses the reference\n{err}"
+        );
+        assert!(
+            !err.contains("[cr-check]") && err.contains("a reference names a record"),
+            "{backend}: the walk passed the sound reference\n{err}"
+        );
+        let (out, err) = loft(&dir, backend, "read.loft", "ref_byte.store", "ref");
+        assert_eq!(
+            out, "loaded false",
+            "{backend} ref_byte: the image is refused\n{err}"
+        );
+        assert!(
+            err.contains("[cr-check]") && err.contains("stored reference names byte 100000"),
+            "{backend} ref_byte: and the walk says which number\n{err}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
