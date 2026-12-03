@@ -53,8 +53,13 @@ pub(super) fn report_materialised_view(
     let vname = vname.as_str();
     if crate::env_once!(std::env::var_os("LOFT_TRACE_DISTURB").is_some()) {
         eprintln!(
-            "[materialise] {fname} `{vname}` out of `{cname}` ({cause:?}) bound at {}:{}:{}",
-            at.0, bound.0, bound.1
+            "[materialise] {fname} `{vname}` out of `{cname}` ({cause:?}) bound at {}:{}:{}, \
+             disturbed at line {}{}",
+            at.0,
+            bound.0,
+            bound.1,
+            at.1,
+            via.map_or(String::new(), |c| format!(" by `{c}`"))
         );
     }
     if !observable || vname.starts_with('_') || cname.starts_with('_') {
