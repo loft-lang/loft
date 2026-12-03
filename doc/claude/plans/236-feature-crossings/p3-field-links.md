@@ -16,7 +16,7 @@ stream; nothing here is fixed and nothing is filed.
   `--native --ship`, and the store records (`LOFT_OWN_ORACLE=check-records`) for every hand
   probe; `#width 32` for the 33 idiom probes; `--html` in headless Chromium for eight; a
   library in both import forms.
-- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 230 programs in nine series
+- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 245 programs in nine series
   and a library,
   run by `LOFT=<binary> probes/p3-field-links/run_probes.sh probes/p3-field-links/<series>`,
   and the generated link matrix, `link_matrix.py`, 600 cells.  A probe whose expectation
@@ -516,17 +516,71 @@ needs no table.  A REMOVAL trades today's compile-time refusal for a run-time ha
 path (the linked element was the one removed), and a use behind a call the compiler
 cannot see pays the table.
 
-**Recommended, in this order.**  (a) Growth and inserts follow at compile time: X2 with
-the fix-up, the second form across a call, the refusal kept where the callee is not
-known.  (b) The loop is where a following link is nearly free and most wanted: a walk
-that moves its own vector is already registered and already holds `item_at`, so the loop
-variable and `e#index` can read it — that ends the lost write of `(I-Item)` (`v1`) and
-D15 (`v2`) at no price a registered walk does not already pay.  It needs one ruling: what
-the variable is after `v.remove(e#index)`.  (c) A removal under a LOCAL link stays
-refused (`l1`) until (b) has shown what the removed case should answer.  **Not measured:**
-whether a cheaper registered step exists (the 5.3 ns is this table's step, a call into
-the runtime with a bounds and a generation check, not a floor); why each of the 54 walks
-is registered.  **The owner's call — not ruled, not built.**
+**The owner's direction (2026-12-03): a link follows its element, and where the vector
+is proved unaltered the code is today's.**  Taken into the plan as C13
+([README.md § C13](README.md#c13--a-link-follows-its-element-the-owners-direction)), in
+this order: growth and inserts at compile time (X2 with the fix-up, the second form
+across a call); then the loop, where a walk that moves its own vector is registered
+already, so its variable and `e#index` read the place it follows (`v1`, D15) at no price
+that walk does not already pay; then a removal under a local link (`l1`).  **Not
+measured:** whether a cheaper registered step exists (the 5.3 ns is this table's step, a
+call into the runtime with a bounds and a generation check, not a floor); why each of
+the 54 walks is registered.
+
+### The next decision: a link whose own element is removed (2026-12-03)
+
+Following answers every move but one: the element the link names is itself the one
+removed.  The compiler cannot rule the case out — the index of a removal is a run-time
+value — so the meaning has to be chosen.  Eight use-case programs, each run today
+(`follow/u1`–`u8`), and each alternative written by hand (`follow/g*`):
+
+| Use case | Today | G1 halt | G2 keeps the value | G3 refuse the removal | G4 absent |
+|---|---|---|---|---|---|
+| `u1` remove the later duplicates, then mark the current element | marks lost (`a:1 b:2`, an advice) | right | right | refused | a guard at every use, then right |
+| `u8` a write after ANOTHER element was removed | lost in every turn | right | right | refused | a guard, then right |
+| `u3` a call that may remove any element, the current one too; then count the strike | every count lost | **halts** in the turn the element removes itself | right; the count on the removed one goes to the kept value | refused | a guard, then right |
+| `u2` the element removes itself and is then read | right (`gone:two`) | **halts** | right | — (`e#remove`) | **nothing to read** |
+| `u4` remove the current element and insert it at the front | right | **halts** | right | refused | **nothing to insert** |
+| `u7` clear the vector, then read the variable | right (`last:two`) | **halts** | right | refused | **nothing to read** |
+| `u5` a callee removes the element its `&Rec` names, then writes it | refused | halts | the write goes to the kept value | refused | a guard in the callee |
+| `u6` a cursor's item removed by index, then `it#remove` | removes nothing | — | the same | — | the same |
+
+**G1 — halt at the next use.**  By hand: `g1`.  The test is at the move, and a use costs
+nothing.  It halts three programs that run today (`u2`, `u4`, `u7`) and turns `u3` into a
+crash that depends on the data.
+
+**G2 — the link keeps the value.**  `(I-Item)` and `(H-Materialise)` already say this of
+the loop variable; G2 keeps the rule and narrows its moment from ANY disturbance to the
+removal of that one element.  By hand it is right in three cells on both backends (`g2`:
+removed before, itself, after), with the following half as a link bound again at the
+move (`g2_link_reaimed_at_move`) and, across a call, one callee given the element or the
+kept value by its caller (`g2_param_given_either`).  The only column that breaks no
+program that runs today, and it turns the three lost writes right.  Where it stops: a
+write after the removal reaches the kept value and not the vector, which is what removal
+means but is silent; the link has two states.  Held as an address that is re-aimed at
+the move, a use costs nothing; held as a test at each use it costs 0.3 ns (`t3`, ship
+tier, a hundred million uses, medians of five: 172 ms plain, 199 ms tested).  One local
+link cannot go from an element to a variable today (`g2_one_link_two_places`), so the
+re-aimed form has no hand-written probe in a frame.
+
+**G3 — refuse a removal that can be the linked element.**  Inserts and growth follow, a
+removal stays refused (`l1`, `u5`).  No run time and no second state; but `u1`, `u3` and
+`u8` are the programs the direction is for, and a loop cannot be refused where it runs
+today, so the loop keeps `(I-Item)`'s copy and its lost writes.
+
+**G4 — the link becomes absent.**  By hand: `g4`, right in three cells.  Explicit, and
+a use is the programmer's own test.  It takes the value away from `u2`, `u4` and `u7`,
+which run today, and asks for a guard at every use after any removal.
+
+**Recommended: G2.**  It is the rule the language already has for the loop variable, it
+breaks nothing that runs, and the cursor already treats a removed item as gone without
+halting (`u6`).  Two sub-rulings come with it: whether the advice of today stays (it would
+fire wherever a removal is reachable, though no write is lost any more unless the
+element is the one removed), and what `e#index` reads once the element is gone (a
+cursor's `it#index` is null before its first item).  **Assumed, not measured:** that a
+view can be re-aimed by the mover on both backends (the table would hold where the link
+lives); what copying a large record out at its removal costs.  **The owner's call — not
+ruled, not built**: [README.md § C14](README.md#c14--a-link-whose-own-element-is-removed-the-owners-call).
 
 ## Gaps — refusals the rules do not give
 
@@ -770,13 +824,14 @@ each: [README.md § C11](README.md#c11--one-shape-per-place-no-kind-at-run-time-
    them and `(B-OutOfLine)` drops *"not observable"*.
 5. **A `&` parameter through a function value** — `(O-Opaque)` × `(F-ParamRef)` has no
    sentence and no cell; D2 is its first.
-6. **Is growth an event for a link to an element?**  `(B-Disturb)` lists GROWING for the
-   reason that elements move.  The candidate: an event ends an element link when it can
-   change which element the index or key picks, and growth at the end and a keyed add
-   cannot ([§ A link to an
-   element](#a-link-to-an-element--what-the-programmer-means-and-what-can-be-built)).
-   The owner's call; it decides whether P3-R1 breaks a running program.  The
-   alternatives, validated: [README.md § C12](README.md#c12--a-link-to-an-element-across-growth-the-owners-call).
+6. **Which events end a link to an element?**  `(B-Disturb)` lists GROWING, and with it
+   an insert and a removal, for the reason that elements move.  Under the owner's
+   direction (C13) a move is not an event for an element link — the link follows — and
+   the events that remain are a reorder, a replacement of the container, an overwrite of
+   the element and the removal of the element itself.  `(I-Position)` already says this
+   of a walk; `(B-Disturb)`, `(B-Ref-Reshape)` and `(I-Item)` owe the same text.  What the
+   last event means is C14
+   ([README.md § C14](README.md#c14--a-link-whose-own-element-is-removed-the-owners-call)).
 7. **A callee the call cannot see.**  `(O-Opaque)` says what a caller assumes of a
    function value's RETURN; what it assumes of the DISTURBANCES is not written (D13).
 

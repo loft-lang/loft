@@ -252,7 +252,9 @@ Seeded from P0 and P1; each pass adds its own.  `C` marks a rule candidate, `F` 
 | C9 | P5 | **Retire the method spelling of every operator definition — measured first (owner).**  `x.to_text()` is a third way to say `x as text`; `(Op-Name)` keeps the method spelling for every operator.  Measured over the stdlib, the self-hosted compiler, the eight library repos, the dogfood programs, tests, suite and docs (370 `operator` definitions; real-code calls by name): **true duplicates** — `plus`, `minus`, `times`, `divided_by`, `remainder`, `negate`, `to_<t>`, `to_text` — have 8 calls in real code (4 `to_text` in the stdlib's `assert_eq`/`assert_ne`, 4 `minus`/`negate` in `time`'s own tests) and ~48 in tests and the suite.  **Not duplicates** — `compare` answers an `Ordering`, which no operator spelling gives (the stdlib's `Release` and `time` build lexicographic orders with `.compare(…).then(…)`, on `integer` too), and `next` takes ONE item (`req = srv.next()` in the `server` library's examples ×10, `Lines` in `lib/process`), which `for` cannot | survey in the session's `scratchpad/opm/` | **taken** (owner, 2026-11-30): named definitions, reached only through their form, in a namespace of their own; `a <=> b` for the `Ordering`; a plain method for taking one item.  § C9 below |
 | C10 | P9 | **The shared cursor — the owner's paradigm.**  One cursor a loop walks and any function handed it takes parts of (`-abc`, `--file <name>`, a token stream, lines, bytes); every holder sees one position | 13 probes, both backends: works over coroutines end to end; `for` over a struct cursor walks a copy and answers wrong silently; no step form for a program's own cursor or in a generic; no lookahead; no source hands out a cursor ([c10-shared-cursor.md](c10-shared-cursor.md)) | **owner: go** (2026-11-30).  **L1 + L2 built**: a `for` over a cursor variable steps it in place, `next(c)` / `c.next()` step it (a type with `operator next`, a bound in a generic, a generator), a value-`const` cursor refused — `(I-Cursor)`; L1's measurement found no program relying on the copy.  Open: L3 `peek`, L4 `x as iterator<T>`, L6 the attributes, L7 `c#break` (owner: checked after every call, a kept `#break` in the type, not on a stored cursor) |
 | C11 | P3 | **One shape per place, no kind at run time — the owner's direction (2026-12-03).**  A link to a list or tree node is right from a field and wrong from every root, because a parameter tells a variable from a field by a tag read at run time, a local link has the kind fixed at compile time, and a record stored in line has neither.  Direction: fix the shape of the PLACE at compile time, by type, so a link has one kind and the tag goes | the tagged cell is read three times a loop turn in the emitted C; the head node written by hand is right in 500 of 500 matrix cells on both backends; 167 of the 171 failing root cells are at a place whose link holds no kind | **direction set; not built** — [§ C11](#c11--one-shape-per-place-no-kind-at-run-time-the-owners-direction) |
-| C12 | P3 | **A link to an element across the growth of its container — the owner's call.**  Today an address, so growth is refused; with P3-R1 the one call that runs through the stored-back copy (`f(v[i], v)`, the callee grows `v` and replaces the element) is refused too.  Four alternatives, validated: refuse; the compiler writes the index form; a wider `&Rec`; a link that follows its element (declined in @PLN130) | the index form by hand is right on both backends in every case tried and costs nothing measurable (487 ms against 505 by address, a hundred million accesses); the refusal would add an error to a running call; existing code with the shape: tests and probes of the rule only | **open** — recommended: the compiler writes the index form — [§ C12](#c12--a-link-to-an-element-across-growth-the-owners-call) |
+| C12 | P3 | **A link to an element across the growth of its container — the owner's call.**  Today an address, so growth is refused; with P3-R1 the one call that runs through the stored-back copy (`f(v[i], v)`, the callee grows `v` and replaces the element) is refused too.  Four alternatives, validated: refuse; the compiler writes the index form; a wider `&Rec`; a link that follows its element (declined in @PLN130) | the index form by hand is right on both backends in every case tried and costs nothing measurable (487 ms against 505 by address, a hundred million accesses); the refusal would add an error to a running call; existing code with the shape: tests and probes of the rule only | **answered by C13**: growth is a move the link follows; the index form (X2) is its compile-time half — [§ C12](#c12--a-link-to-an-element-across-growth-the-owners-call) |
+| C13 | P3 | **A link follows its element — the owner's direction (2026-12-03).**  An insert, a removal or growth before the element a link names leaves the link on that element, as a walk's place already is `(I-Position)`; where the compiler proves the vector unaltered, the code is today's | the walk's table holds in 10 probes; a registered step costs 5.3 ns against 1.0 ns, and 54 of 2,607 walks in the self-hosted compiler are registered; the fix-up at the move is right by hand in 6 cells; every link that compiles today is already proved | **direction set; not built** — [§ C13](#c13--a-link-follows-its-element-the-owners-direction) |
+| C14 | P3 | **A link whose own element is removed — the owner's call.**  The one move a following link cannot follow, and the compiler cannot rule it out.  Four alternatives over eight use cases: halt; the link keeps the value; refuse the removal; the link becomes absent | keeping the value is the only column that breaks no program running today and it turns three lost writes right; a halt stops three programs that run; by hand it is right in three cells on both backends; a state test at each use costs 0.3 ns, a re-aimed address nothing | **open** — recommended: the link keeps the value — [§ C14](#c14--a-link-whose-own-element-is-removed-the-owners-call) |
 | F1 | P2 | Classify OCAML_BAR A5: a generic recursive enum still needs `reference<Tree<T>>`, or `(T-Recursive)`'s out-of-line field now covers it | the bar row predates `T-Recursive` | P2 measures it |
 | F2 | P7 | Classify OCAML_BAR C6 (exhaustiveness through nesting, PARTIAL): `(M-Total)` defines totality through nested field patterns, so the PARTIAL is a defect or a deviation rather than a missing feature | the bar row, `(M-Total)` | **classified**: a rule wording defect, settled with C8 (the compiler was sound) |
 | F3 | P7 | Feature: nested exhaustiveness (OCaml's and Rust's pattern-matrix check) — accept arms that cover a variant together, and name the exact hole | measured 2026-11-30: of all the stdlib, self-hosted compiler, library and dogfood code, 4 matches nest a variant or literal sub-pattern, and none would drop its catch-all with nested coverage (2 nest a literal, 1 is a cursor match, 1 keeps `_` for other variants); no consumer note or issue asks for it | **not supported by evidence** — reopen on a consumer workaround or gotcha |
@@ -411,7 +413,7 @@ sort and a re-key stay refused in X1–X3.  The full table:
 [p3-field-links.md § The decision, its alternatives
 validated](p3-field-links.md#the-decision-its-alternatives-validated-2026-12-03).
 
-**X4, asked for by the owner afterwards and measured.**  The code is small: every
+**X4, asked for by the owner afterwards, measured, and taken as the direction (C13).**  The code is small: every
 operation that moves a vector's elements already reports to the walk table, which has an
 entry for one tracked element.  An INSERT follows at compile time by a fix-up at the move
 (no table, no removed case) and belongs with X2.  A REMOVAL trades the compile-time
@@ -423,6 +425,51 @@ code stays today's: for walks that proof holds for 2,553 of 2,607 in the self-ho
 compiler, and for a link every program that compiles today is already proved.  The parts, the timings and the order recommended:
 [p3-field-links.md § A link that follows its
 element](p3-field-links.md#a-link-that-follows-its-element--how-hard-measured-2026-12-03).
+
+## C13 — a link follows its element (the owner's direction)
+
+The direction is the owner's (2026-12-03): a link into a vector behaves as an iterator
+does — an insert or a removal before its element does not change which record it names —
+and **where the vector is proved unaltered, the code is today's code**.  The language
+has this for a walk on `tuxedo-loft2` (`(I-Position)`, the walk table, `(R-WalkPlain)`
+for the proof); C13 gives it to a link.  The measurements:
+[p3-field-links.md § A link that follows its
+element](p3-field-links.md#a-link-that-follows-its-element--how-hard-measured-2026-12-03).
+
+| Step | What changes | Closes | Its guard — red today, green when built |
+|---|---|---|---|
+| 0 | the walk probes run as a gate; `(I-Position)` reaches `main` with its table (the gathering stream's) | — | `follow/w1`–`w9`, `c1`, green on `tuxedo-loft2` and to stay so |
+| 1 | growth and an insert under a link in its own frame: the link is its container and an index, and the compiler emits the fix-up at the move.  Nothing at a use | the refusal of `e = &v[1]; v += [x]; e.n = 20`; C12 in a frame | `element-link/c1a`, `c8a`; by hand `follow/h1`, `element-link/s1`–`s3` |
+| 2 | across a call: a second form of the callee that takes the container and the index, chosen at the call site | C12 across a call; P3-R1 then breaks no running program | `alias/q22`, `element-link/c2a`, `s5` |
+| 3 | a call through a function value inside a link's window counts as a move, as it does for a walk | P3-D13 for an element | `element-link/f1`–`f4`, `s7` |
+| 4 | the loop variable and `e#index` read the place the walk follows; `(I-Item)` copies at the removal of that element only | P3-D15, and the writes `(I-Item)` loses today | `follow/v1`, `v2`, `u1`, `u3`, `u8` — needs C14 |
+| 5 | a removal under a local link, and under a `&Rec` parameter | the last refusal a move causes | `follow/l1`, `u5` — needs C14 |
+
+Steps 1–3 are compile-time and need no table.  Steps 4 and 5 reach the table only where
+the proof fails; step 4 adds no registration, since a walk that moves its own vector is
+registered today.  **Assumed, not measured** — each for the builder to probe before its
+step: the code a second form adds; a keyed element's lookup at each use; that a link's
+proof is the walk's analysis with a shorter window; what a use of a registered link
+costs.  A reorder stays refused or halted, as `(I-Position)` says of a walk.
+
+## C14 — a link whose own element is removed (the owner's call)
+
+The one move a following link cannot follow.  The index of a removal is a run-time
+value, so the compiler cannot tell a removal before the element from the removal of the
+element.  Eight use cases, each run today, against four alternatives each written by
+hand ([the table](p3-field-links.md#the-next-decision-a-link-whose-own-element-is-removed-2026-12-03)):
+
+| | Alternative | Validated | Where it stops |
+|---|---|---|---|
+| G1 | a halt at the next use | by hand (`follow/g1`); a use costs nothing | halts three programs that run today — the element removes itself and is read (`u2`), is moved to the front (`u4`), the vector is cleared (`u7`) — and a call that may remove any element becomes a crash that depends on the data (`u3`) |
+| G2 | the link keeps the value: `(I-Item)`'s rule, at the removal of that one element in place of any disturbance | right by hand in three cells on both backends (`g2`), across a call with one callee (`g2_param_given_either`); no use case halts or loses its value; three writes lost today turn right (`u1`, `u3`, `u8`) | a write after the removal reaches the kept value, silently; the link has two states — nothing at a use when the address is re-aimed at the move, 0.3 ns when tested at each use (`t3`).  The re-aimed form has no hand-written probe in a frame |
+| G3 | refuse a removal that can be the linked element; inserts and growth follow | no run time, one state | the loop cannot be refused where it runs today, so it keeps the copy and its lost writes: `u1`, `u3`, `u8` stay wrong |
+| G4 | the link becomes absent | right by hand in three cells (`g4`) | takes the value away from `u2`, `u4` and `u7`, which run today; a guard at every use after any removal |
+
+**Recommended: G2.**  It is the rule the loop variable has, narrowed to the one case
+that needs it; it breaks no running program; and the cursor already treats a removed
+item as gone without halting (`u6`).  With it come two sub-rulings: whether today's
+advice stays, and what `e#index` reads once the element is gone.
 
 ## P2 — the validation batches: what they found and what was ruled
 
@@ -605,7 +652,7 @@ variable, a holder's field, a keyed element's field, 171 of 400 cells.
 - **The step and the unlink differ by one `&`, and no lint can guard a list.**  A limit of
   the spelling the owner chose over Rust's types, to be stated where the feature is taught.
 
-Rules owed: seven — the first ruled (P3-R1); the third, fourth and fifth dissolve under C11; the sixth is C12; the seventh is `(O-Opaque)`'s sentence for a disturbance (P3-D13).  Features wanted: none.
+Rules owed: seven — the first ruled (P3-R1); the third, fourth and fifth dissolve under C11; the sixth is C13's text for `(B-Disturb)`, with C14 for its last event; the seventh is `(O-Opaque)`'s sentence for a disturbance (P3-D13).  Features wanted: none.
 
 ## P13 — "cannot" claims expire (XS–S)
 

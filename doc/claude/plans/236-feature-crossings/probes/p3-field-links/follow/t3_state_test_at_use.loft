@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link whose own element is removed: the use cases and the alternatives (README.md § C14).
+// Timing, ship tier: a use that first tests whether the link is in the vector or in its own copy, against a plain use.  The line before the last is the two times in ms.
+// EXPECT: 350000000 350000000
+struct Rec { n: integer, m: integer }
+fn plain(v: vector<Rec>, i: integer, rounds: integer) -> integer { s = 0; for k in 0..rounds { v[i].m += 1; s += v[i].n + (k & 1); } s }
+fn tested(v: vector<Rec>, i: integer, inside: boolean, keep: Rec, rounds: integer) -> integer {
+  s = 0; for k in 0..rounds { if inside { v[i].m += 1; s += v[i].n + (k & 1); } else { keep.m += 1; s += keep.n + (k & 1); } } s }
+fn main() {
+  v: vector<Rec> = []; for i in 0..1000 { v += [Rec { n: i % 7, m: 0 }]; }
+  keep = Rec { n: 0, m: 0 };
+  inside = len(v) > 5;
+  t0 = ticks(); a = plain(v, 500, 100000000); t1 = ticks(); b = tested(v, 500, inside, keep, 100000000); t2 = ticks();
+  println("plain {(t1 - t0) / 1000} tested {(t2 - t1) / 1000}");
+  println("{a} {b}");
+}

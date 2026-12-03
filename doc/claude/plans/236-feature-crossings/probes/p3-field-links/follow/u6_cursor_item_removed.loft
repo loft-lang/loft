@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link whose own element is removed: the use cases and the alternatives (README.md § C14).
+// The precedent in the walk table: the item a cursor gave last is removed by index; `it#remove` then removes nothing.
+// EXPECT: one:1 three:3 four:4
+struct Rec { n: integer, t: text }
+fn mk() -> vector<Rec> { [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }, Rec { n: 4, t: "four" }] }
+fn names(v: vector<Rec>) -> text { r = ""; for e in v { if r != "" { r += " "; } r += "{e.t}:{e.n}"; } r }
+fn main() { v = mk(); it = v as iterator<Rec>; a = it.next(); b = it.next(); v.remove(1); it#remove; println(names(v)); }
