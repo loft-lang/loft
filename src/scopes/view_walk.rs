@@ -378,8 +378,8 @@ pub(super) fn collect_views_to_materialise(
     database: &crate::database::Stores,
     disturbed: Option<&DisturbedParams>,
 ) -> (HashMap<u16, Disturbance>, Vec<WriteBack>) {
-    // `@FR-B-Copy` — a plain bind holds the value AT THE BIND, so the walk also answers the
-    // binds something writes through, and the ones whose place another route writes.
+    // `@FR-B-Copy`, @C179 — a plain bind holds the value AT THE BIND, so the walk also answers
+    // the binds something writes through, and the ones whose place another route writes.
     // A closure built here that writes one of its captures writes through that local when it
     // is called (`use_analysis::closure_written_captures`).
     // `LOFT_NO_CLOSURE_WRITE_THROUGH=1` leaves the closure's writes out.

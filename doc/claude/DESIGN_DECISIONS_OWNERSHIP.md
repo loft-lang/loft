@@ -64,7 +64,8 @@ emitted code).
 an addressable source — not a general operator.  A plain binding follows
 [@C86](#c86--whole-value-heap-binds-copy-aliasing-is-a-last-use-elision-the-rustc-rule): a
 whole-value heap bind COPIES (aliased only when the source is dead), a projection (`a = vv[0]`, `w =
-o.inner`) is a view, and in-place path mutation writes through.  `&` exists to write through to
+o.inner`) is a view, and in-place path mutation writes through.  (A projection bind copies now:
+[@C179](#c179--a-bind-copies-the-compiler-removes-the-copy-where-it-cannot-be-observed--is-the-link).)  `&` exists to write through to
 a parameter's content, and a stored `reference<T>` to reach a deep record inside another structure
 without re-walking its keys.  Neither is a construction every combination of expressions must
 accept: a combination beyond those uses may be refused, with the rewrite in the message, and no
@@ -114,7 +115,8 @@ being clipped (then fix that path).  Decided 2026-06-24 — [record](DESIGN_DECI
 **Decision.** `p = o` of a whole heap value (struct, vector, vector-typed field) is a copy, aliased
 only when the source is provably dead afterwards.  A struct-typed projection (`a = vv[0]`, `w =
 o.inner`) is a view, materialised (a reported copy) when its container is reshaped, re-keyed or
-reassigned.  `&` is the explicit live reference; reshaping a container under a live `&` is a compile
+reassigned — narrowed by [@C179](#c179--a-bind-copies-the-compiler-removes-the-copy-where-it-cannot-be-observed--is-the-link):
+a projection bind copies, and the view is the compiler's where the copy cannot be observed.  `&` is the explicit live reference; reshaping a container under a live `&` is a compile
 error.  **Why.** "Every variable is its own value" is the easiest rule to carry; a link is the
 compiler's invisible optimisation or the programmer's explicit `&`.
 
@@ -381,3 +383,31 @@ such a store would be defined by construction.  Decided 2026-10-24 — [record](
 `(H-FreeFooter)` in [formal/allocator.md](formal/allocator.md); guard
 `store::tests::a_delete_never_reads_an_unwritten_claim` in the Miri job.
 **Catalogue:** reads @C137 · `formal/heap.md` `(H-Claim)` · `formal/allocator.md` `(H-FreeFooter)`
+
+## C179 — A bind copies; the compiler removes the copy where it cannot be observed; `&` is the link
+
+**Decision.** A plain bind holds the source's value AT THE BIND, whatever the source is: a
+scalar, a whole value, a field, an element, a nested or index read, a place return, an arm of a
+value branch.  Nothing written afterwards — through the binding, or into the source place by any
+route — reaches the other side.  The compiler keeps a projection bind as a view of the place
+exactly where the copy cannot be observed: nothing writes through the binding, nothing writes
+its place, and its container is not disturbed, while it is used.  `&` binds the live link,
+which is the only spelling that writes through.  A loop variable, a pattern capture, a
+parameter and a closure's capture are not binds: they stay views of what they name.  This
+narrows [@C77](#c77--binding-ownership-heap-aliases-by-default--binds-a-live-reference) and
+[@C86](#c86--whole-value-heap-binds-copy-aliasing-is-a-last-use-elision-the-rustc-rule), which
+made a struct-typed projection a view by rule.  **Why.** One meaning for every bind is the rule
+a reader can carry: a projection that viewed by default made the same spelling copy or alias by
+the TYPE of the place, and a write through a binding reached a record the reader did not see
+named.  The view stays as the implementation, so a bind only read costs no copy.
+
+**Revisit when.** A copy the walk cannot remove dominates a real consumer's profile — which
+argues for widening what the walk proves unobservable, never for a view by rule again.  Decided
+2026-12-03 (the owner's ruling on @PLN236 finding 4,
+[p2-recursive-types.md](plans/236-feature-crossings/p2-recursive-types.md)); delivered with the
+lint that reports a copy written and dropped (@PLN236 P2-L1), under `freeze:broken`.
+**Holds at:** `@C179` — the copy rule's events in `scopes::view_walk::collect_views_to_materialise`
+(`src/scopes/view_walk.rs`), `(B-Copy)` and `(B-View)` in [formal/binding.md](formal/binding.md),
+`(H-Copy)` / `(H-View)` in [formal/heap.md](formal/heap.md); guard
+`tests/scripts/164-callee-disturb.loft` and the `loft-suite` cells under `binding/B-Copy`.
+**Catalogue:** narrows @C77 and @C86 · @F21 (references) · `formal/binding.md` `(B-Copy)`, `(B-View)`

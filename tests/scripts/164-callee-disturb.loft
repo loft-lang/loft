@@ -19,7 +19,7 @@
 // over-approximation: a callee that touches nothing, one that writes an unrelated field, one
 // that grows a SIBLING field and one that grows a container nobody views must all leave a `&`
 // link into the container legal, and the cells prove it by writing through the link and
-// reading the container back.  A plain bind is a copy (`@FR-B-Copy`), so a link is the only
+// reading the container back.  A plain bind is a copy (`@FR-B-Copy`, @C179), so a link is the only
 // binding whose write can show the place survived; an over-reaching walk refuses the program.
 //
 // Two kinds of view take the disturbance.  A plain bind (the c cells) is a copy

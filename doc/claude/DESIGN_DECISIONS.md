@@ -66,6 +66,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C145](DESIGN_DECISIONS_OWNERSHIP.md#c145--no-back-references-inside-a-store-what-a-reference-points-at-never-moves-under-it) — No back references inside a store: what a reference points at never moves under it
 - [C150](DESIGN_DECISIONS_OWNERSHIP.md#c150--a-collections-size-reports-its-representation-which-the-compiler-may-size) — A collection's size() reports its representation, which the compiler may size
 - [C154](DESIGN_DECISIONS_OWNERSHIP.md#c154--store-memory-is-not-filled-only-a-store-whose-bytes-leave-the-process-is-written-whole) — Store memory is not filled; only a store whose bytes leave the process is written whole
+- [C179](DESIGN_DECISIONS_OWNERSHIP.md#c179--a-bind-copies-the-compiler-removes-the-copy-where-it-cannot-be-observed--is-the-link) — A bind copies; the compiler removes the copy where it cannot be observed; `&` is the link
 
 ## Syntax, names and calls — [DESIGN_DECISIONS_SYNTAX.md](DESIGN_DECISIONS_SYNTAX.md)
 - [C132](DESIGN_DECISIONS_SYNTAX.md#c132--operators-are-defined-by-the-stdlib-only-a-user-fn-op-is-an-ordinary-function) — operators are defined by the stdlib only; a user `fn Op…` is an ordinary function

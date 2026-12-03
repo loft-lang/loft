@@ -12,6 +12,20 @@ invariants, internal phase numbers)?  See
 
 ---
 
+## 2027-01
+
+### May need a change in your code
+
+**A bind copies; `&` is the link.**  `c = o.inner`, `e = v[i]`, `e = v[i]?`, `a = vv[0]` and
+`e = first(s)` now give `c` its own value, as `d = v` always did: a write through `c` no longer
+reaches `o`, and a later write to `o.inner` no longer shows in `c`.  Write `c = &o.inner` where
+the program means the place itself.  Nothing is copied where nobody can tell — a binding only
+read stays as cheap as before.  Where `&` cannot be written (on `v[i]!`, a `??` chain or inside a
+`match` arm), change the copy and write it back: `e = v[i]!; e.n = 5; v[i] = e;`.  A loop
+variable, a `match` capture, a parameter and a closure's capture are unchanged: they still name
+the place they were given.  A program that read a write through a plain binding now reads the
+value at the bind; the `lost-write` warning names a copy that is written and then dropped.
+
 ## 2026-12
 
 ### May need a change in your setup
