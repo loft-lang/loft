@@ -215,9 +215,6 @@ const NOT_REACHED: &[&str] = &[
     "arg:named",
     "arith:overflow",
     "attr:#c",
-    // `#lock` is removed (@C179); F119's catalogue entry still names it until the features
-    // issue retires it.
-    "attr:#lock",
     "bind:copy",
     "decl:associated-type",
     "decl:bound",
