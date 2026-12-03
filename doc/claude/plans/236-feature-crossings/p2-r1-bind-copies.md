@@ -66,9 +66,21 @@ The advice `view-copied` is told of nothing: a copy is now what the bind means.
 ## What it reaches
 
 Every corpus site whose meaning changes is a `WrittenThrough` or `Written` materialisation, so
-`LOFT_TRACE_DISTURB=1` over the corpora lists them; each is read, and one that meant the alias is
-spelled `&`.  The regex scan's upper bound: 152 in `selfhost/`, 141 in the suite's `rules/`, 43
-in `tests/scripts`, 4 in `bench/`.
+`LOFT_TRACE_DISTURB=1` over the corpora lists them (`[copy-bind]` names each written-through bind
+and its line); each is read, and one that meant the alias is spelled `&`.  Measured on 44281d71f0
+(`loft check` of every `selfhost/` entry program, a fresh `XDG_CACHE_HOME` each):
+
+| Corpus | Binds the rule copies | Of which written through | Answers that changed |
+|---|---:|---:|---|
+| `selfhost/` | 224 | 154 | not measured — the try-gate's bundle is too large from this branch |
+| `tests/scripts` | 143 | — | 25 of the 47 programs that hold one |
+
+Of the written-through binds in `selfhost/`, 40 are bound from a `match` arm and 36 from a
+`!`-discharged element, and neither can be spelled `&` today (`&` is refused inside an arm and
+on `x[i]!`).  The two read so far meant the copy, or were not written at all: `bl = block[0]!;
+bl.name = …; items += [NdBlock { block: [bl] }]` builds a new block from the value, and
+`bl = match c { NdBlock { block } => block[0], … }` is counted written only because `bl.operators`
+is handed to a callee the walk cannot read.  So no site gets `&` by rule.
 
 ## Owed with it
 
