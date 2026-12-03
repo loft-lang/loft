@@ -289,6 +289,21 @@ vacuous.  `LOFT_TRACE_DISTURB=1` names each such bind (`[copy-bind]`), and
 `unobserved` copy cannot change an answer — its container is a local nothing reads after the
 write — and only an `observed` one needs reading, to be spelled `&` or kept as a copy.
 
+The copy rule meets a CAPTURED local at three switches, each the falsifier of a cell in
+`closures/L-CapHeap` or `closures/L-CapWrite`:
+
+- **`LOFT_NO_CLOSURE_WRITE_THROUGH=1`** (scope pass, BOTH backends) leaves out the writes a
+  closure makes to its captures (`use_analysis::closure_written_captures`): a bind only its
+  closure writes stays a view, and the closure's write reaches the source.
+- **`LOFT_NO_CAPTURED_ELEMENT_COPY=1`** (BOTH backends) answers no to
+  `Function::copies_captured_projection`: a projection bound into a captured local the walk
+  materialised stays the view the owner witness then reads it as — the view rule's values, no
+  store fault.
+- **`LOFT_NO_MATERIALISED_CAPTURE_WITNESS=1`** (scope pass, BOTH backends) leaves such a local
+  out of the capture witness (`scopes::witness`): a rebind before the build leaks what it
+  displaces, and a record kept across loop passes frees a store the frame's exit releases too.
+  `LOFT_STRICT_STORES=1` and `LOFT_OWN_ORACLE=check-records` report both.
+
 ## Lowering: branches, locals and counted loops
 
 **A value branch of calls witnesses every arm's buffer (@PLN157 § V-af, BOTH backends,
