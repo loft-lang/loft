@@ -84,7 +84,7 @@ fn the_standard_library_runs_as_its_c_unit_and_answers_as_interpreted() {
     let (out, err) = run(&dir, &cache, &[("LOFT_HOSTED_VERIFY", "1")]);
     assert_eq!(out, EXPECTED, "{err}");
     assert!(
-        err.contains("compiled stdlib: 17 function(s) dispatched"),
+        err.contains("compiled stdlib: 16 function(s) dispatched"),
         "{err}"
     );
     assert!(err.contains("compiled and interpreted alike"), "{err}");
@@ -122,7 +122,7 @@ fn the_standard_library_runs_as_its_c_unit_and_answers_as_interpreted() {
     let (again, err) = run(&dir, &cache, &[]);
     assert_eq!(again, EXPECTED, "{err}");
     assert!(
-        err.contains("compiled stdlib: 17 function(s) dispatched"),
+        err.contains("compiled stdlib: 16 function(s) dispatched"),
         "{err}"
     );
     let after = fa::metadata(&built)

@@ -97,6 +97,12 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     // as the operators it inlined to.
     crate::opt::quiet_log::rewrite_program(data);
     laps.lap("quiet_log");
+    // A reduction loop a loop kernel covers is one call of it (@PLN180 § Kernels), so both
+    // backends run the kernel and neither the loop.  After `(R-Stream)`, whose walker clause
+    // copies a function's walk into a call (so the walk is still a loop there), and before the
+    // forward walk reshapes the walks it matches.
+    crate::loop_kernel_rewrite::rewrite_program(data);
+    laps.lap("loop_kernel");
     // `@FR-R-ForwardWalk` — a vector walk the body cannot resize as a counted loop.
     crate::forward_walk::rewrite_program(data);
     laps.lap("forward_walk");

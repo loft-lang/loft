@@ -36,7 +36,6 @@ use scope_bound_append;
 use scope_buffer_detach;
 use scope_take_local;
 use scope_byte_copy;
-use scope_loop_kernel;
 use scope_view_walk;
 use scope_vec_copy;
 use scope_forward_result;
@@ -297,8 +296,6 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
     code = scope_compact::rewrite(b, code);
     // `(R-MoveLast)`'s local clause, after `(R-Compact)` (refused above where it would fire).
     code = scope_take_local::rewrite(b, code, ph.function);
-    // `(R-BoundedNest)`'s reduction is its loop kernel's call.
-    code = scope_loop_kernel::rewrite(b, code);
     // `@FR-R-ByteCopy` + `@FR-R-TextRun`.
     code = scope_byte_copy::rewrite(b, d, ph.function, code);
     // `@FR-R-RepeatRun`.

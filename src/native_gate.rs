@@ -567,8 +567,7 @@ pub fn export_set(data: &Data) -> HashSet<u32> {
         .into_iter()
         .filter(|&d| {
             let code = &data.def(d).code;
-            *code != Value::Null
-                && code.any_node(&mut |n| matches!(n, Value::Loop(_) | Value::Iter(..)))
+            *code != Value::Null && crate::loop_kernel_rewrite::loops_beyond_kernels(data, code)
         })
         .collect()
 }

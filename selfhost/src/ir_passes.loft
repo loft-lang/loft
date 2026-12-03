@@ -17,6 +17,7 @@ use ir_exp_pow;
 use ir_ctor_literal;
 use ir_stream;
 use ir_quiet_log;
+use scope_loop_kernel;
 use ir_forward_walk;
 use ir_same_read;
 use ir_self_replace;
@@ -65,6 +66,9 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   // `@FR-R-QuietLog` — a log call whose message has no effect formats it only when the record
   // would be written.
   ir_quiet_log::rewrite_program(b);
+  // (R-BoundedNest)'s reduction is its loop kernel's call: after `ir_stream`, whose walker clause
+  // copies a function's walk, and before the forward walk reshapes walks.
+  scope_loop_kernel::rewrite_program(b);
   // `@FR-R-ForwardWalk` — a vector walk the body cannot resize as a counted loop.
   ir_forward_walk::rewrite_program(b);
   // `@FR-R-SameRead` — a discharged read a statement spells twice, read once.
