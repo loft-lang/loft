@@ -254,7 +254,7 @@ Seeded from P0 and P1; each pass adds its own.  `C` marks a rule candidate, `F` 
 | C11 | P3 | **One shape per place, no kind at run time — the owner's direction (2026-12-03).**  A link to a list or tree node is right from a field and wrong from every root, because a parameter tells a variable from a field by a tag read at run time, a local link has the kind fixed at compile time, and a record stored in line has neither.  Direction: fix the shape of the PLACE at compile time, by type, so a link has one kind and the tag goes | the tagged cell is read three times a loop turn in the emitted C; the head node written by hand is right in 500 of 500 matrix cells on both backends; 167 of the 171 failing root cells are at a place whose link holds no kind | **direction set; not built** — [§ C11](#c11--one-shape-per-place-no-kind-at-run-time-the-owners-direction) |
 | C12 | P3 | **A link to an element across the growth of its container — the owner's call.**  Today an address, so growth is refused; with P3-R1 the one call that runs through the stored-back copy (`f(v[i], v)`, the callee grows `v` and replaces the element) is refused too.  Four alternatives, validated: refuse; the compiler writes the index form; a wider `&Rec`; a link that follows its element (declined in @PLN130) | the index form by hand is right on both backends in every case tried and costs nothing measurable (487 ms against 505 by address, a hundred million accesses); the refusal would add an error to a running call; existing code with the shape: tests and probes of the rule only | **answered by C13**: growth is a move the link follows; the index form (X2) is its compile-time half — [§ C12](#c12--a-link-to-an-element-across-growth-the-owners-call) |
 | C13 | P3 | **A link follows its element — the owner's direction (2026-12-03).**  An insert, a removal or growth before the element a link names leaves the link on that element, as a walk's place already is `(I-Position)`; where the compiler proves the vector unaltered, the code is today's | the walk's table holds in 10 probes; a registered step costs 5.3 ns against 1.0 ns, and 54 of 2,607 walks in the self-hosted compiler are registered; the fix-up at the move is right by hand in 6 cells; every link that compiles today is already proved | **direction set; not built** — [§ C13](#c13--a-link-follows-its-element-the-owners-direction) |
-| C14 | P3 | **A link whose own element is removed — ruled (owner, 2026-12-03): the variable names the removed object.**  It can be observed and changed; the changes land nowhere unless it is added again before its scope ends.  The alternatives weighed: a halt, refusing the removal, an absent link | the ruling is the only column that breaks no program running today and it turns three lost writes right; six of its seven probes are right today on both backends, the store records silent; a halt would stop three programs that run | **ruled; not built** — three sub-rulings open (one removed object or one a name; the advice; `e#index`) — [§ C14](#c14--a-link-whose-own-element-is-removed-ruled) |
+| C14 | P3 | **A link whose own element is removed — ruled (owner, 2026-12-03): the variable names the removed object.**  It can be observed and changed; the changes land nowhere unless it is added again before its scope ends.  The alternatives weighed: a halt, refusing the removal, an absent link | the ruling is the only column that breaks no program running today and it turns three lost writes right; its seven probes are right today on both backends, the store records silent; a halt would stop three programs that run | **ruled; not built** — [§ C14](#c14--a-link-whose-own-element-is-removed-ruled) |
 | C15 | P3 | **Two `&` arguments, one inside the other — ruled (owner, 2026-12-03): refused when the callee writes the outer whole.**  `zap(t.left, t.left.left)` is accepted today; when the callee ends the outer, a write through the inner is dropped, lands on another node or crashes (P3-D4).  A callee the call cannot see is taken to write it | the callee's fact exists and is transitive; in one frame the rule answers every shape (7 probes); the ruling costs two shapes that run right today; no call in 5,037 files hands nested tree places, and none outside a test hands any | **ruled; not built** — [§ C15](#c15--two--arguments-one-inside-the-other-ruled) |
 | F1 | P2 | Classify OCAML_BAR A5: a generic recursive enum still needs `reference<Tree<T>>`, or `(T-Recursive)`'s out-of-line field now covers it | the bar row predates `T-Recursive` | P2 measures it |
 | F2 | P7 | Classify OCAML_BAR C6 (exhaustiveness through nesting, PARTIAL): `(M-Total)` defines totality through nested field patterns, so the PARTIAL is a defect or a deviation rather than a missing feature | the bar row, `(M-Total)` | **classified**: a rule wording defect, settled with C8 (the compiler was sound) |
@@ -470,16 +470,18 @@ hand ([the table](p3-field-links.md#the-next-decision-a-link-whose-own-element-i
 **Ruled (owner, 2026-12-03): G2** — *"the variable points to the removed object.  So it
 can still be observed and even changed.  But those changes will not land anywhere
 unless it is added again to the underlying structure before it ran out of scope."*
-The guards, `follow/k1`–`k7`: six are right today on both backends, since `(I-Item)`
+The guards, `follow/k1`–`k7`: all are right today on both backends, since `(I-Item)`
 already keeps the value, and C13's step 4 must keep them so when it narrows the copy to
 this one case.  A change made after the adding-again does not land: an insert copies
 (`k3`).
 
-Three sub-rulings are open, each with a recommendation
-([the text](p3-field-links.md#the-next-decision-a-link-whose-own-element-is-removed-2026-12-03)):
-two names of one element stay ONE removed object (today each gets its own copy, `k7`);
-the `view-copied` advice goes, since no write is lost any more unless the element is the
-one removed; `e#index` keeps the position the element was removed at.
+The three sub-points are settled by the owner's measure (2026-12-03): the simplest rule
+that reads as logical, and **no promise about which change is visible through which
+name once the element is gone** — following every such case is arduous and is not this
+plan's aim.  Two names of one element each keep their own value after its removal, as
+the code does today (`k7`); the `view-copied` advice goes; `e#index` keeps the position
+the element was removed at
+([the text](p3-field-links.md#the-next-decision-a-link-whose-own-element-is-removed-2026-12-03)).
 
 ## C15 — two `&` arguments, one inside the other (ruled)
 

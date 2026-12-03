@@ -591,7 +591,7 @@ which run today, and asks for a guard at every use after any removal.
 **Ruled (owner, 2026-12-03): G2.**  *"On the element itself the variable points to the
 removed object.  So it can still be observed and even changed.  But those changes will
 not land anywhere unless it is added again to the underlying structure before it ran
-out of scope."*  Seven probes hold the ruling (`follow/k1`–`k7`), and six are right
+out of scope."*  Seven probes hold the ruling (`follow/k1`–`k7`), and all are right
 today on both backends with the store records silent, because `(I-Item)` already keeps
 the value: changed and added again, the change lands (`k1`, by calls `k4`, after
 `e#remove` with the walk going on `k5`); changed and not added, the variable reads its
@@ -600,23 +600,19 @@ land, since an insert copies (`k3`); a thousand removed objects with a text fiel
 with their scope (`k6`).  They are the guards C13's step 4 must keep green when it
 narrows the copy to this one case.
 
-Three sub-rulings are left:
+The three sub-points, settled by the owner's measure (2026-12-03) — the simplest rule
+that reads as logical, and no promise about which change is visible through which name
+once the element is gone, since chasing every such case is arduous:
 
-1. **One removed object, or one for each name?**  Before the removal `e` and
-   `b = v[e#index]` are one element: a write through one is read through the other.
-   Today the removal gives each its own copy (`k7`: `a three:30 b three:3`).  The
-   ruling's words — *the* removed object — read as one, and a removal that splits two
-   names is an aliasing change nothing in the program asked for.  **Recommended: one
-   object**, owned by the frame of the link bound first.  **Assumed, not measured:**
-   that the mover can re-aim every name of the element to it.
-2. **The advice.**  `view-copied` fires today wherever a removal is reachable.  Under the
-   ruling no write is lost unless the element is the one removed, so the advice has no
-   site the compiler can find.  **Recommended: drop it**, and say in the docs what a
-   write to a removed element is.
-3. **`e#index` once the element is gone.**  A cursor's `it#index` is null before its
-   first item; `e#index` is an `integer` today, and `v.remove(e#index)` is the common
-   way the element goes (`u4`, `k1`).  **Recommended: it keeps the position the element
-   was removed at**, which costs no change of type.
+1. **Two names of one element each keep their own value once it is removed.**  Before
+   the removal `e` and `b = v[e#index]` are one element; after it nothing links them
+   (`k7`: `a three:30 b three:3`).  This is what the code does today, and it needs no
+   shared object and no owner for one.
+2. **The advice goes.**  `view-copied` fires today wherever a removal is reachable; under
+   the ruling no write is lost unless the element is the one removed, so the compiler
+   has no site to name.  The docs say what a write to a removed element is.
+3. **`e#index` keeps the position the element was removed at**, which costs no change
+   of type.
 
 ### The next decision: two `&` arguments, one inside the other (2026-12-03)
 
