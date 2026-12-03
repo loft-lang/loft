@@ -199,6 +199,28 @@ names the element being visited, a capture names the part it matched, a write th
 reaches the collection or the subject — or an implementation of the new bind rule to the
 letter carries the copy into loops by inheritance.
 
+**Does the ruling solve the programmer's problem?  The reading half, yes; the writing half
+only with a diagnostic it does not have yet.**  After the ruling, the commonest use of a
+projection bind — take an element, change it — becomes a write into a copy.  Measured today on
+the form that already IS a copy, a call's answer ([probes/p2-recursive/lost-write/](probes/p2-recursive/lost-write/)):
+
+| Shape | Answer | Reported |
+|---|---|---|
+| `c = boss(w); c.hp = 1;` — written, never read (`c1`) | the write is lost | nothing |
+| `c = boss(w); c.hp -= 50; if c.hp < 60 { … }` — written, then read (`c2`) | lost | nothing |
+| `c = unit(w, 0); c.hp -= 5; println(c.hp)` (`c3`) | lost | nothing |
+| `c = unit(w, 1); c.hp += 1; c.hp *= 2;` (`c4`) | lost | `warning[lost-write]` |
+| the write inside a loop (`c5`) | lost | nothing |
+| the copy written back, `w.units[0] = c` (`c6`) | lands | nothing, rightly |
+| today's view, `c = w.units[0]; c.hp -= 5; …` (`c7`) | lands | — |
+
+`lost-write` reports one of the five losing shapes.  So as the rule stands alone, `c7` — which
+works today — turns into `c2`, silent.  That is the trap Go's `range` copy is known for.  What
+solves the programmer's problem is the pair: the bind copies, AND a write into a copy bound
+from a place is reported unless the copy leaves as a value (stored, returned, passed), with
+the cure in the message — `c = &w.units[0]` — so `loft fix` can apply it.  A gating warning by
+DIAGNOSTICS.md's test: ignoring it produces a wrong result.
+
 ## The docs check — LOFT.md § Recursive types
 
 | Claim | Probe | Class |

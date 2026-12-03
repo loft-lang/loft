@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — what the compiler says when a program writes into a copy (p2-recursive-types.md).
+struct U { hp: integer }
+struct W { units: vector<U>, boss: U }
+fn boss(w: W) -> U { w.boss }
+fn unit(w: W, i: integer) -> U { w.units[i] }
+fn main() { w = W { units: [U { hp: 10 }, U { hp: 20 }], boss: U { hp: 99 } }; c = boss(w); c.hp = 1; println("{w.boss.hp}"); }
