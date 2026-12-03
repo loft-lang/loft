@@ -485,6 +485,17 @@ a program relies on neither.  The `view-copied` advice goes; `e#index` keeps the
 position the element was removed at
 ([the text](p3-field-links.md#the-next-decision-a-link-whose-own-element-is-removed-2026-12-03)).
 
+**In the stability contract (owner, 2026-12-03): the choice is covered, the delivery is
+best effort.**  [COMPATIBILITY.md § What is
+covered](../../COMPATIBILITY.md#what-is-covered--language-errors-and-libs-and-the-data-underneath)
+states the three points a program may rely on — a name stands for the data, it follows
+its element, and a removed element's name keeps it — and that an answer falling short
+of them is not frozen: bringing it closer is never a regression.  Without that sentence
+the contract's own line on bug fixes would freeze today's answers, the lost writes of
+`follow/u1`, `u3` and `u8` among them, since each is the same on every run and backend.
+Owed by the builder with the first step of C13: the decision's `@C` tag and its guard
+under `tests/`.
+
 ## C15 — two `&` arguments, one inside the other (ruled)
 
 `zap(t.left, t.left.left)`: a callee is handed a place and a place inside it.  When it
