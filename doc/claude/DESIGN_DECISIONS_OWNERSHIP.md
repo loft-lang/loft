@@ -381,3 +381,19 @@ such a store would be defined by construction.  Decided 2026-10-24 — [record](
 `(H-FreeFooter)` in [formal/allocator.md](formal/allocator.md); guard
 `store::tests::a_delete_never_reads_an_unwritten_claim` in the Miri job.
 **Catalogue:** reads @C137 · `formal/heap.md` `(H-Claim)` · `formal/allocator.md` `(H-FreeFooter)`
+
+## C180 — a closure that outlives the owner of a parameter it captured takes that store over
+
+**Decision.** A closure shares a captured heap parameter (`(L-CapHeap)`), and a function returning
+such a closure borrows that parameter: its return names it, and at the call the result borrows the
+argument.  Where the result reaches a holder that outlives the argument's owner — a variable of an
+outer scope, a field, a return — the closure takes the argument's store over on that run: the
+owner's release is skipped, and the record's cascade releases the store once.  On a run where the
+closure does not outlive it, the owner releases as before.  **Why.** Copying the parameter when
+the closure escapes would give up the sharing `(L-CapHeap)` promises — a write to the argument
+after the call is seen inside the closure — and change what existing programs answer; leaving it
+as a borrow lets the closure read a store its owner has released.  Taking it over keeps both.
+
+**Revisit when.** Not stated.  Decided 2026-12-04 (owner, loft#2747).
+**Holds at:** `@C180` — `(L-CapOwn)` in [formal/closures.md](formal/closures.md).  Not built yet:
+the return's borrow of a captured parameter, the take-over at the call site, and its guard.
