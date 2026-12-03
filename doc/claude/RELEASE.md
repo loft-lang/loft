@@ -245,7 +245,8 @@ make one of the release's red steps green?*; when the answer is no, it waits.
 
 Without that boundary no work can run beside a release: every stream keeps finding things, each
 find restarts the gate, and the release is delayed indefinitely.  The deferred fix is not lost —
-it lands in the first PR after the release, on the same branch as the rest of that work.
+it lands in the first PR after the release, on the same branch as the rest of that work.  A big project always has bugs, and a release that waits for the
+last one never ships: shipping with the bugs found after the start is how anything ships.
 
 ### Closing plans when the release merges
 
