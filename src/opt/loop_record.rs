@@ -29,9 +29,7 @@
 //! with the loop buffers); `LOFT_TRACE_IR_LOOP_RECORD=1` names each record.
 use crate::data::{Data, DefType, Type, Value, v_block, v_if};
 use crate::database::{Parts, Stores};
-use crate::opt::loop_records::{
-    IN_PLACE_SET_OPS, LoopRecord, SCALAR_GETTERS, loop_records,
-};
+use crate::opt::loop_records::{IN_PLACE_SET_OPS, LoopRecord, SCALAR_GETTERS, loop_records};
 use std::collections::HashMap;
 
 fn enabled() -> bool {
@@ -510,25 +508,31 @@ impl<'a> Lit<'a> {
         }
     }
 
-    /// The literal of `t` at `n`: the mint and the field writes; the written values walk on.
-    fn literal(&mut self, n: &Value, t: u16, in_loop: bool) {
-        match n.unspan() {
-            Value::Block(b) if b.operators.len() == 1 => self.literal(&b.operators[0], t, in_loop),
-            Value::Block(b) => {
+    /// The literal of `temp` at `node`: the mint and the field writes; the written values walk
+    /// on.
+    fn literal(&mut self, node: &Value, temp: u16, in_loop: bool) {
+        match node.unspan() {
+            Value::Block(block) if block.operators.len() == 1 => {
+                self.literal(&block.operators[0], temp, in_loop);
+            }
+            Value::Block(block) => {
                 if in_loop {
-                    self.temps.insert(t, true);
+                    self.temps.insert(temp, true);
                 }
-                let last = b.operators.len() - 1;
-                for (i, op) in b.operators.iter().enumerate() {
-                    match op.unspan() {
-                        _ if i == 0 || i == last => {}
-                        Value::Call(f, a)
-                            if var_of(a.first()) == Some(t)
-                                && matches!(a.get(1).map(Value::unspan), Some(Value::Int(_)))
-                                && IN_PLACE_SET_OPS.contains(&self.name_of(*f)) =>
+                let last = block.operators.len() - 1;
+                for (at, stmt) in block.operators.iter().enumerate() {
+                    match stmt.unspan() {
+                        _ if at == 0 || at == last => {}
+                        Value::Call(op, args)
+                            if var_of(args.first()) == Some(temp)
+                                && matches!(
+                                    args.get(1).map(Value::unspan),
+                                    Some(Value::Int(_))
+                                )
+                                && IN_PLACE_SET_OPS.contains(&self.name_of(*op)) =>
                         {
-                            for x in a.iter().skip(2) {
-                                self.check(x, in_loop);
+                            for value in args.iter().skip(2) {
+                                self.check(value, in_loop);
                             }
                         }
                         other => self.check(other, in_loop),
@@ -539,61 +543,72 @@ impl<'a> Lit<'a> {
         }
     }
 
-    /// Every mention under `n`, judged by its parent.
-    fn check(&mut self, n: &Value, in_loop: bool) {
+    /// Every mention under `node`, judged by its parent.
+    fn check(&mut self, node: &Value, in_loop: bool) {
         let ops = self.ops;
-        match n.unspan() {
-            Value::Var(x) => {
-                if let Some(r) = self.root(*x) {
-                    self.declined.insert(r);
+        match node.unspan() {
+            Value::Var(var) => {
+                if let Some(temp) = self.root(*var) {
+                    self.declined.insert(temp);
                 }
             }
-            Value::Loop(_) => n.for_each_child(&mut |c| self.check(c, true)),
-            Value::Block(_) if literal_of(n, ops).is_some() => {
+            Value::Loop(_) => node.for_each_child(&mut |child| self.check(child, true)),
+            Value::Block(_) if literal_of(node, ops).is_some() => {
                 // A literal no accepted parent consumed.
-                let t = literal_of(n, ops).unwrap_or(u16::MAX);
-                if self.temps.contains_key(&t) {
-                    self.declined.insert(t);
-                    self.literal(n, t, in_loop);
+                let temp = literal_of(node, ops).unwrap_or(u16::MAX);
+                if self.temps.contains_key(&temp) {
+                    self.declined.insert(temp);
+                    self.literal(node, temp, in_loop);
                 } else {
-                    n.for_each_child(&mut |c| self.check(c, in_loop));
+                    node.for_each_child(&mut |child| self.check(child, in_loop));
                 }
             }
             // A free of a temporary in a block that then returns: no later pass follows it.
-            Value::Block(b) if matches!(b.operators.last().map(Value::unspan), Some(Value::Return(_))) => {
-                for op in &b.operators {
-                    match op.unspan() {
-                        Value::Call(f, a)
-                            if ops.frees.contains(f)
-                                && *f != ops.frees[1]
-                                && var_of(a.first()).is_some_and(|t| self.temps.contains_key(&t))
-                                && a.len() == 1 => {}
-                        _ => self.check(op, in_loop),
+            Value::Block(block)
+                if matches!(
+                    block.operators.last().map(Value::unspan),
+                    Some(Value::Return(_))
+                ) =>
+            {
+                for stmt in &block.operators {
+                    match stmt.unspan() {
+                        Value::Call(op, args)
+                            if ops.frees.contains(op)
+                                && *op != ops.frees[1]
+                                && var_of(args.first())
+                                    .is_some_and(|temp| self.temps.contains_key(&temp))
+                                && args.len() == 1 => {}
+                        _ => self.check(stmt, in_loop),
                     }
                 }
             }
-            Value::Set(x, rhs) if self.root(*x).is_some() => {
-                let r = self.root(*x).unwrap_or(u16::MAX);
-                let ok = if *x == r {
-                    matches!(rhs.unspan(), Value::Null) && !in_loop
-                } else if self.alias.contains_key(x) {
-                    literal_of(rhs, ops) == Some(r)
-                } else {
-                    matches!(rhs.unspan(), Value::Call(g, a) if *g == ops.get_field
-                        && var_of(a.first()).is_some_and(|c| self.alias.get(&c) == Some(&r))
-                        && int_of(a.get(1)) == Some(0))
-                };
-                if !ok {
-                    self.declined.insert(r);
-                }
-                if *x != r && self.alias.contains_key(x) && ok {
-                    self.literal(rhs, r, in_loop);
-                } else if !ok {
-                    self.check(rhs, in_loop);
-                }
-            }
-            Value::Call(op, a) => self.call(*op, a, in_loop),
-            _ => n.for_each_child(&mut |c| self.check(c, in_loop)),
+            Value::Set(var, rhs) if self.root(*var).is_some() => self.bind(*var, rhs, in_loop),
+            Value::Call(op, args) => self.call(*op, args, in_loop),
+            _ => node.for_each_child(&mut |child| self.check(child, in_loop)),
+        }
+    }
+
+    /// A binding of `var`, a temporary, a local bound to its literal or a view of that local.
+    fn bind(&mut self, var: u16, rhs: &Value, in_loop: bool) {
+        let ops = self.ops;
+        let temp = self.root(var).unwrap_or(u16::MAX);
+        let is_alias = self.alias.contains_key(&var);
+        let ok = if var == temp {
+            matches!(rhs.unspan(), Value::Null) && !in_loop
+        } else if is_alias {
+            literal_of(rhs, ops) == Some(temp)
+        } else {
+            matches!(rhs.unspan(), Value::Call(op, args) if *op == ops.get_field
+                && var_of(args.first()).is_some_and(|bound| self.alias.get(&bound) == Some(&temp))
+                && int_of(args.get(1)) == Some(0))
+        };
+        if !ok {
+            self.declined.insert(temp);
+        }
+        if var != temp && is_alias && ok {
+            self.literal(rhs, temp, in_loop);
+        } else if !ok {
+            self.check(rhs, in_loop);
         }
     }
 
@@ -628,7 +643,11 @@ impl<'a> Lit<'a> {
         let native = (op as usize) >= self.data.definitions.len()
             || matches!(self.data.def(op).code(), Value::Null)
             || !self.data.def(op).rust().is_empty();
-        let deps = if native { Vec::new() } else { self.data.def(op).returned().depend() };
+        let deps = if native {
+            Vec::new()
+        } else {
+            self.data.def(op).returned().depend()
+        };
         for (i, c) in a.iter().enumerate() {
             match literal_of(c, ops).filter(|t| self.temps.contains_key(t)) {
                 Some(t) => {
