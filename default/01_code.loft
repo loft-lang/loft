@@ -2026,6 +2026,11 @@ pub fn log_error(message: text, file: text, line: integer) io#append;
 /// Like log_info, at fatal severity.
 pub fn log_fatal(message: text, file: text, line: integer) io#append;
 #impure(host_io)
+// Whether a log record of `severity` (0 info, 1 warn, 2 error, 3 fatal) from `file` would be
+// written now: the test `(R-QuietLog)` puts before a log call whose message has no effect, so
+// a record below the level is not formatted.  Compiler-generated; loft source never names it.
+fn __log_on(severity: integer, file: text) -> boolean io#append;
+#impure(host_io)
 fn OpPrint(v1: text) io#append;
 #cold
 #rust"#[cfg(all(target_arch = \"wasm32\", not(target_os = \"wasi\"), not(feature = \"wasm\")))]\ncrate::loft_host_print(@v1.as_ptr(), @v1.len());\n#[cfg(all(not(feature = \"wasm\"), not(target_arch = \"wasm32\")))]\nstores.print_or_host(@v1);\n#[cfg(all(not(feature = \"wasm\"), target_arch = \"wasm32\", target_os = \"wasi\"))]\ncrate::host_print::host_print(@v1);\n#[cfg(feature = \"wasm\")]\nstores.print_or_host(@v1);"

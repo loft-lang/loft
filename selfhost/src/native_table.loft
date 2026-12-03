@@ -18,6 +18,7 @@ pub fn names() -> vector<text> {
     "n_exit",
     "n___ledger",
     "n___ledger_div",
+    "n___log_on",
     "n_log_info",
     "n_log_warn",
     "n_log_error",

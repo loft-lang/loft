@@ -93,6 +93,7 @@ pub fn native_c(name: text) -> text? {
     "n_reflect_field" => "loft_reflect_field",
     "n_reflect_field_path" => "loft_reflect_field_path",
     "n_get_store_lock" => "loft_get_store_lock",
+    "n___log_on" => "loft_log_on",
     "n_log_info" => "loft_log_info",
     "n_log_warn" => "loft_log_warn",
     "n_log_error" => "loft_log_error",

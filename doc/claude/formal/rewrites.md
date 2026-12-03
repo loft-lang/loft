@@ -268,6 +268,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-Push)` | `R-Push` c · `/read` c · `/sole` c |
 | `(R-PushFill)` | `R-PushFill` c · `/fill` ir · `/hash` c · `/held-run` c · `/run` c · `/run-header` c · `/several` ir · `/text` c |
 | `(R-PushRec)` | `R-PushRec` c · `/apart` c |
+| `(R-QuietLog)` | `R-QuietLog` ir |
 | `(R-Range)` | `R-Range` c · `/index` c |
 | `(R-RangedCall)` | `R-RangedCall` c · `/guard` c |
 | `(R-Rebind)` | `R-Rebind` ir |
@@ -295,6 +296,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-StartStep)` | `R-StartStep` interp |
 | `(R-State)` | not counted — condition: the hoist state the header rules share; counted under them |
 | `(R-StickySum)` | `R-StickySum` c |
+| `(R-Stream)` | `R-Stream` ir |
 | `(R-Switch)` | not counted — meta: every rewrite's switch and falsifier |
 | `(R-TableHandle)` | `R-TableHandle` c |
 | `(R-Tabulate)` | `R-Tabulate` c |
@@ -7261,6 +7263,84 @@ counted loop the local form gets: hex_world `get_cell` on the ship lane 3.23× �
 2.84× → 2.03× (gcc-16).  It declined at first on the routine's hidden `Cell` result buffer, a
 record parameter; the scalar-only exemption, shared with `(R-InRange)`, is what admits it.
 Guard `loft-suite/rules/rewrites/R-ForwardWalk/a-walk-over-a-field-reads-its-length-where-the-body-can-change-it.loft`.
+
+### A vector built only to be walked once is not built
+
+```
+  (R-Stream)     A vector that a comprehension builds and ONE forward walk then reads, and
+                 that nothing else names, is not built: the walk's body runs where each
+                 element would have been pushed, its element bound to the pushed value.
+                 `[for …]`, `map`, `filter` and `reduce` lower to such producers and walks,
+                 and so does `for x in` over any of them, so a chain runs as one loop; the
+                 rule names no combinator and applies wherever the shape is.  The shape:
+                 - PRODUCER: `V = {comprehension}`, whose result `R` receives one push of a
+                   scalar (`OpPushInt` and its kin), the LAST statement of a loop that lies
+                   in no other loop of the comprehension;
+                 - WALK: next, `V#index = -1` and the walk over `V`, its element read the
+                   same scalar kind (`OpGet<T>(OpGetVectorNullable(V, size, i), 0)`);
+                 - `V`, `R` and the walk's index are named nowhere else: not in the walk's
+                   body, not after it.
+                 ORDER.  Staged, every producer turn runs before the first walk turn; here
+                 producer turn k+1 runs after walk turn k.  No program can see the
+                 difference when the walk's body is LOCAL: it reads only the element,
+                 scalar variables the producer never sets and variables it sets itself;
+                 it sets only variables the producer never names; its one store write is
+                 a push into the result of a comprehension that encloses the pattern; and
+                 it calls only operators that neither write a store nor raise — reads,
+                 comparisons, the arithmetic that does not divide, the widening
+                 conversions, a division only by a non-zero literal — since a fault, too,
+                 would move to between producer turns.  A `break` the walk takes leaves
+                 the push's loop, skipping producer turns, so it is admitted only when the
+                 producer is local as well: it calls only such operators, and writes only
+                 `R`, its store and variables named nowhere outside it — judged by what
+                 each operator does, never by the shape of the place it writes.  A
+                 `continue` ends the push's turn, of which the push was the last
+                 statement.  Anything else keeps the vector.
+                 `R` is still made, empty: the store records see the same stores.
+                 Switch `LOFT_NO_STREAM=1`; `LOFT_TRACE_STREAM=1` names each walk fused or
+                 kept, and why.
+```
+
+**In words.**  Each stage of a chain is its own loop over a fresh vector (`@FR-I-Map`,
+`@FR-I-Filter`, `@FR-I-Reduce`, `@FR-I-Comp`); the vector between two stages exists only to
+hand elements from one loop to the next.  The rule removes that hand-over and nothing else:
+the producer's turns, the walk's body and their effects stay what they were, in an order no
+local walk can tell apart.  Site: `opt::stream::rewrite_program`, after the constructor
+literals and before `(R-ForwardWalk)`, bottom-up so a chain fuses stage by stage; it lays out
+the frame of each function it changes again.  Not reached yet: a walk in another function
+(`sum([for …])` walks its argument inside `sum`, by index), and a walk by index
+(`for i in 0..len(V) { V[i] }`).  Guard `tests/stream_fusion.rs` over
+`tests/scripts/a-vector-built-only-to-be-walked-once-is-not-built.loft`: every case answers the
+staged answer on every backend with the rule on and off, and the trace names exactly the walks
+fused and kept.
+
+### A log message without effect is formatted only when its record is written
+
+```
+  (R-QuietLog)   A log call `log_x(m, file, line)` whose message `m` has no effect runs as
+                 `if __log_on(severity, file) { log_x(m, file, line) }`: below the level,
+                 the message is not formatted.  `__log_on` answers the level test the call
+                 itself makes, at the same moment, with the same configuration reload.  A
+                 message has no effect when it is a `Formatted string` block that sets only
+                 the work text it answers and calls only operators that cannot raise and
+                 write nothing else: formatting and appending, reads, comparisons, the
+                 arithmetic that does not divide, the widening conversions, and a division
+                 or remainder only by a non-zero literal.  Skipping such a message cannot be
+                 seen: it prints nothing, writes nothing another statement reads, and
+                 reports no fault.  Any other message — one that calls a function, writes
+                 a variable, or may fault — is evaluated as before at every level, so the
+                 order and the reports a program shows do not depend on the configuration.
+                 Switch `LOFT_NO_QUIET_LOG=1`.
+```
+
+**In words.**  A log call below the level paid for building its message.  The level test is the
+logger's own (`Logger::enabled`, `loft_log_on`), asked before the message instead of after it;
+the record a written call makes is unchanged.  Site: `opt::quiet_log::rewrite_program`, after
+the leaf inlining, so a message calling a scalar helper is judged on the operators it inlined
+to.  Guard `tests/quiet_log.rs` over
+`tests/scripts/a-log-message-without-effect-is-formatted-only-when-written.loft`: the output
+and the log file are the same on every backend with the rule on and off, and only the two
+quiet calls test the level first.
 
 ### A record element its loop proves in range is read plainly
 

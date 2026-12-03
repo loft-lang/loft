@@ -2074,6 +2074,7 @@ pub(crate) fn native_c(name: &str) -> Option<&'static str> {
         "n_exit" => Some("loft_exit"),
         // The test ledger's instrumented operators (`loft_ledger.h`).
         "n___ledger" => Some("loft_ledger"),
+        "n___log_on" => Some("loft_log_on"),
         "n___ledger_div" => Some("loft_ledger_div"),
         "n_protect_store_frees" => Some("loft_protect"),
         "t_4text_to_lowercase" | "t_4text_to_uppercase" => Some("loft_unicode"),

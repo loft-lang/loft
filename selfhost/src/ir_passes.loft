@@ -15,6 +15,8 @@ use ir_capture_ownership;
 use ir_zero_count;
 use ir_exp_pow;
 use ir_ctor_literal;
+use ir_stream;
+use ir_quiet_log;
 use ir_forward_walk;
 use ir_same_read;
 use ir_self_replace;
@@ -35,7 +37,7 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   refused: vector<text> = [];
   // Transcribed passes are called here, in `close_program`'s order: sync_capture_ownership,
   // ledger_sites, arg_copy, value_record, leaf_inline, tail_self, zero_count, exp_pow,
-  // ctor_literal, forward_walk, same_read, self_replace, in_range, single_use, discharge_into,
+  // ctor_literal, stream, quiet_log, forward_walk, same_read, self_replace, in_range, single_use, discharge_into,
   // fill_loop, keyed_entry, elem_first, text_len, loop_buffer, complete_write, loop_record,
   // lift_reuse.
   // A closure record's borrowed capture laid out as the borrowed pointer shape.
@@ -57,6 +59,12 @@ pub fn close_program(b: ir::Bundle) -> vector<text> {
   ir_exp_pow::rewrite_program(b);
   // `@FR-R-CtorLiteral` — a constructor's call is its literal.
   ir_ctor_literal::rewrite_program(b);
+  // `@FR-R-Stream` — a vector built only to be walked once is not built: the walk runs at the
+  // push.  Before the forward walk, which reshapes the walks it matches.
+  ir_stream::rewrite_program(b);
+  // `@FR-R-QuietLog` — a log call whose message has no effect formats it only when the record
+  // would be written.
+  ir_quiet_log::rewrite_program(b);
   // `@FR-R-ForwardWalk` — a vector walk the body cannot resize as a counted loop.
   ir_forward_walk::rewrite_program(b);
   // `@FR-R-SameRead` — a discharged read a statement spells twice, read once.
