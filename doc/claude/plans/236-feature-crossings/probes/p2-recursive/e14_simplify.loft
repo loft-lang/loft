@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// neighbour: a rewriting recursion that REUSES parts (R-HostStore's simplify): Neg(Neg(e)) => e.  x has 3 Neg nodes, simp(x) has 1, both evaluate to 9.  EXPECT: 9 1 9 3
+enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Neg { e: Expr } }
+fn ev(x: Expr) -> integer { match x { Num { v } => v, Add { l, r } => ev(l) + ev(r), Neg { e } => 0 - ev(e) } }
+fn negs(x: Expr) -> integer { match x { Num { v: _ } => 0, Add { l, r } => negs(l) + negs(r), Neg { e } => 1 + negs(e) } }
+fn simp(x: Expr) -> Expr { match x { Neg { e: Neg { e } } => simp(e), Add { l, r } => Add { l: simp(l), r: simp(r) }, _ => x } }
+fn main() { x = Add { l: Add { l: Num { v: 2 }, r: Neg { e: Num { v: 3 } } }, r: Neg { e: Neg { e: Num { v: 10 } } } }; y = simp(x); println("{ev(y)} {negs(y)} {ev(x)} {negs(x)}"); }

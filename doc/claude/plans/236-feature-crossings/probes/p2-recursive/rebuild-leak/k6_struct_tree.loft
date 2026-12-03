@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// MEASURED on tuxedo-loft2 b455543ba: every cell whose match has no catch-all arm leaks each child call's store (both backends); LOFT_NO_HOST_STORE=1 cures it.
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn tsum(t: Tree?) -> integer { if t == null { 0 } else { tsum(t.left) + t.key + tsum(t.right) } }
+fn dbl(t: Tree?) -> Tree? { if t == null { null } else { Tree { key: t.key * 2, left: dbl(t.left), right: dbl(t.right) } } }
+fn main() { t = Tree { key: 4, left: Tree { key: 2 }, right: Tree { key: 6 } }; u = dbl(t); println("{tsum(u)} {tsum(t)}"); }

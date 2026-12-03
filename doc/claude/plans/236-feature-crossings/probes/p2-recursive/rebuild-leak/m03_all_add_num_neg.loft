@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// MEASURED on tuxedo-loft2 b455543ba: every cell whose match has no catch-all arm leaks each child call's store (both backends); LOFT_NO_HOST_STORE=1 cures it.
+enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Neg { e: Expr } }
+fn ev(x: Expr) -> integer { match x { Num { v } => v, Add { l, r } => ev(l) + ev(r), Neg { e } => 0 - ev(e) } }
+fn dbl(x: Expr) -> Expr { match x { Num { v } => Num { v: v * 2 }, Add { l, r } => Add { l: dbl(l), r: dbl(r) }, Neg { e } => Neg { e: dbl(e) } } }
+fn main() { x = Add { l: Num { v: 2 }, r: Neg { e: Num { v: 3 } } }; y = dbl(x); println("{ev(y)} {ev(x)}"); }

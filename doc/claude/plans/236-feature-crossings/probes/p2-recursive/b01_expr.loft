@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// neighbour: match over a recursive enum, nested sub-patterns.  (2 + -(3)) + -(-(10)) = 9; nested-pattern count of Neg{Num} = 1.  EXPECT: 9 1
+enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Neg { e: Expr } }
+fn ev(x: Expr) -> integer { match x { Num { v } => v, Add { l, r } => ev(l) + ev(r), Neg { e } => 0 - ev(e) } }
+fn negnum(x: Expr) -> integer { match x { Neg { e: Num { v: _ } } => 1, Add { l, r } => negnum(l) + negnum(r), _ => 0 } }
+fn main() { x = Add { l: Add { l: Num { v: 2 }, r: Neg { e: Num { v: 3 } } }, r: Neg { e: Neg { e: Num { v: 10 } } } }; println("{ev(x)} {negnum(x)}"); }

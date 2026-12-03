@@ -1,0 +1,5 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn main() { t = Tree { key: 4, left: Tree { key: 2 }, right: Tree { key: 6 } }; tmp = t.left; tmp.key = 20; a = t.left.key; t.left = t.right; t.right = tmp; println("{a} {t.left.key} {t.right.key}"); }

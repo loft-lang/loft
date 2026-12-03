@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// F1: a generic recursive enum, the value passed to a NON-generic function only.  EXPECT: 6
+enum Tr<T> { Leaf, Node { l: Tr<T>, v: T, r: Tr<T> } }
+fn total(t: Tr<integer>) -> integer { match t { Leaf => 0, Node { l, v, r } => total(l) + v + total(r) } }
+fn main() { t = Node { l: Node { l: Leaf, v: 1, r: Leaf }, v: 2, r: Node { l: Leaf, v: 3, r: Leaf } }; println("{total(t)}"); }
