@@ -508,11 +508,40 @@ pub(super) fn owner_witness_locals(
             captured_witnesses.insert(v);
         }
     }
+    // A materialised local owns the copy its bind took, so it is not mixed — except where that
+    // bind is a VALUE BRANCH: the copy is taken in the arm, into the arm's own temp (`__lift_`),
+    // which releases it, and the local only borrows it there.  Any other bind of the local then
+    // gives it a store the arm's temp does not hold — a mint, a parameter's copy, a literal
+    // delivered through its work-ref — so the local is mixed whatever that bind is, and without
+    // the witness the exit released one store twice: the rebind's, or the arm temp's when the
+    // rebind was copied into the store the local held (`@FR-B-Copy`, P2-R1 finding C-D2).
+    // `LOFT_NO_BRANCH_COPY_WITNESS=1` leaves such a local unwitnessed.
+    let branch_copies: Vec<u16> = if materialised_views.is_empty()
+        || crate::keys::env_set("LOFT_NO_BRANCH_COPY_WITNESS")
+    {
+        Vec::new()
+    } else {
+        let multi = super::phase::multi_assigned_in(code);
+        branch_bound_locals(code)
+            .into_iter()
+            .filter(|v| {
+                materialised_views.contains_key(v)
+                    && multi.contains(v)
+                    && !function.is_argument(*v)
+                    && !function.name(*v).starts_with("__")
+                    && !function.was_loop_var(*v)
+                    && (!function.is_captured(*v) || has_owner_slot(data, function, *v))
+                    && !matches!(function.tp(*v), Type::RefVar(_))
+                    && function.tp(*v).base().heap_def_nr().is_some()
+            })
+            .collect()
+    };
     let mut out: Vec<u16> = minted
         .intersection(&viewed)
         .copied()
         .filter(|v| !materialised_views.contains_key(v))
         .chain(captured_witnesses)
+        .chain(branch_copies)
         .collect();
     out.sort_unstable();
     out.dedup();
@@ -1128,5 +1157,27 @@ fn loop_coalesce_locals(code: &Value, function: &Function) -> Vec<u16> {
     let mut first = HashMap::default();
     let mut out = Vec::new();
     walk(code, function, 0, &mut first, &mut out);
+    out
+}
+
+/// The locals some statement binds from a value branch (`x = if c { a } else { b }`, a `match`
+/// lowers to the same `If` chain): the arms deliver into a temp of their own, so what the local
+/// holds after the bind is the arm's.  A block whose value is such a branch counts too.
+fn branch_bound_locals(code: &Value) -> HashSet<u16> {
+    fn is_branch(v: &Value) -> bool {
+        match v.unspan() {
+            Value::If(..) => true,
+            Value::Block(b) => b.operators.last().is_some_and(is_branch),
+            _ => false,
+        }
+    }
+    let mut out: HashSet<u16> = HashSet::default();
+    code.walk(&mut |n| {
+        if let Value::Set(x, rhs) = n.unspan()
+            && is_branch(rhs)
+        {
+            out.insert(*x);
+        }
+    });
     out
 }
