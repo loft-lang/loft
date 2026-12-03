@@ -357,6 +357,39 @@ structure, text included (owner): each source's unit, position and `#last` cost 
 evidence and the steps: [c10-shared-cursor.md](c10-shared-cursor.md); probes:
 [probes/c10-shared-cursor/](probes/c10-shared-cursor/).
 
+## P2 — the first validation batch: what it found and what was ruled
+
+A validation stream ran P2's first probes without changing loft
+([p2-recursive-types.md](p2-recursive-types.md), probes in
+[probes/p2-recursive/](probes/p2-recursive/)); measured on `tuxedo-loft2` at `b455543ba`.
+Recursive types held against every neighbour crossed, to 200,000 nodes.  What the batch left
+for this plan, in the order it is owed:
+
+| ID | Kind | What | Evidence | Owed |
+|---|---|---|---|---|
+| P2-R1 | **Ruling (owner, 2026-12-03)** | **A bind semantically copies; the compiler optimises the copy away where it cannot be observed.  `&` is the link.**  It covers every `=` bind — a projection (`c = o.inner`, `e = v[0]`) and a place return (`e = first(s)`, which supersedes @PLN232 Q2's record half).  A loop variable, a match capture, a parameter and a closure's capture are not binds and are unchanged | the three-line swap swaps scalars, locals and nullable children and silently does not swap non-null record fields or vector elements; a bind's meaning turns on a `?` declared elsewhere and on what is written below it | the rule: `(B-View)` / `(H-View)` become an optimisation, `(B-Copy)` the meaning; `(I-Item)` and `(P-Cap-View)` restated to stand without `(B-View)`; a `@C` entry; a `freeze:broken` change with its CHANGELOG entry.  Its reach, measured: 152 of 1,850 projection binds in `selfhost/` are written through later, and none there is spelled `&` |
+| P2-L1 | Defect (lint) | `never-read` counts a field write into a local as a READ of it: `c = U { hp: 1 }; c.hp = 2;` is dead code with no report, where the scalar twin reports `dead-assignment` and `never-read` | 8 probes (`lost-write/d*`) | fixed first: it is the whole safety net of P2-R1's writing half — "take an element, change it, drop it" is then reported at the bind, and no new diagnostic is needed |
+| P2-D1 | Defect (store lifetime) | a recursion that rebuilds every node, every `match` arm building a variant with no catch-all, leaks each child call's store; both backends; `LOFT_NO_HOST_STORE=1` cures it | 16-cell matrix (`rebuild-leak/`) | the compiler, the records and the checker (STORE_RECORDS.md) |
+| P2-D2 | Defect (`silent-wrong`) | a `-> S?` function with early `return`s and a tail self-call answers a default record for a miss, and 0 for a hit through a bound call; both backends; `LOFT_NO_NULLABLE_RETBUF=1` cures it | 11-cell matrix (`nullable-return/`) | fixed with its cells; see the design note below |
+| P2-G1 | Gap (generics family) | a generic enum's variant literal does not name its type argument for an un-annotated local (`o = Yes { v: 5 }; has(o)` is refused), where a generic struct literal does | 6 probes (`b02*`) | a rule saying which is meant; **classifies F1**: a generic recursive enum needs no `reference<…>`, so OCAML_BAR A5 is stale |
+| P2-W1 | Rule wording | `(B-View)` says the author is told when a binding materialises; the advice appears only once the view is written through | `a06`, `a06d` | settled by P2-R1: with the bind a copy there is nothing to announce |
+
+**Two design notes the defects point at** (for the owner; neither is built here):
+
+- **A missing record has no single representation at a function boundary.**  P2-D2 is right for
+  `-> integer?` and wrong for a record: a scalar's null is in the value, a record's travels
+  beside it, and each way of returning carries it itself.  25 switches lower returns and
+  tails, and loft#2483, #2486, #2490 and #2499 sit in the same crossing — an early return
+  meeting a record or nullable result.  The question is whether every return site can deliver
+  through one routine.
+- **Rewrites own lifetime decisions.**  P2-D1 exists only where `(R-HostStore)` fires, and 15
+  in-place and host-store switches move ownership the same way.  While "who frees this" is
+  answered by whichever rewrite matched, the class refills — the argument that moved the
+  lifetime rules into the IR (@PLN211), applied to the rewrites written since.
+
+Not crossed yet in P2: `par` context arguments, the family through a library, `--html`,
+interfaces, keyed collections of a recursive enum, and P0's three debts.
+
 ## P13 — "cannot" claims expire (XS–S)
 
 @PLN231 W1d made every refusal in VS_RUST.md cite an `@EXPECT_ERROR` cell.  Extend that to
