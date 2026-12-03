@@ -9869,28 +9869,8 @@ pub(crate) fn written_through_locals(body: &Value, data: &Data) -> HashSet<u16> 
     let mut memo: HashMap<u32, HashSet<u16>> = HashMap::default();
     body.any_node(&mut |n| {
         match n {
-            Value::Call(callee, args) => {
-                let def = data.def(*callee);
-                if def.name().starts_with("Op") {
-                    return false;
-                }
-                let params = callee_written_params(data, *callee, &mut memo, &mut Vec::new());
-                for (i, arg) in args.iter().enumerate() {
-                    if params.contains(&(i as u16))
-                        || *def.code() == Value::Null
-                        || matches!(
-                            def.attributes.get(i).map(|a| a.typedef.base()),
-                            Some(Type::RefVar(_))
-                        )
-                    {
-                        written.extend(arg_roots(data, arg));
-                    }
-                }
-            }
-            Value::CallRef(_, args) => {
-                for arg in args {
-                    written.extend(arg_roots(data, arg));
-                }
+            Value::Call(..) | Value::CallRef(..) => {
+                written.extend(call_written_roots(n, data, &mut memo));
             }
             Value::Return(inner) => {
                 if let Value::Var(v) = inner.unspan() {
@@ -9901,6 +9881,47 @@ pub(crate) fn written_through_locals(body: &Value, data: &Data) -> HashSet<u16> 
         }
         false
     });
+    written
+}
+
+/// The locals ONE call writes through, its own arguments only (a call nested in an argument is
+/// its own call): [`written_through_locals`]'s answer for a single `Call` or `CallRef` node, and
+/// the view walk's test of whether a call writes below this frame
+/// (`ViewWalk::call_disturbs_below`), so the two never disagree on which calls write.  An
+/// operator (`Op*`) answers none: its writes are the field writes `find_field_written_vars`
+/// reads.  Any other node answers none.
+pub(crate) fn call_written_roots(
+    n: &Value,
+    data: &Data,
+    memo: &mut HashMap<u32, HashSet<u16>>,
+) -> Vec<u16> {
+    let mut written = Vec::new();
+    match n {
+        Value::Call(callee, args) => {
+            let def = data.def(*callee);
+            if def.name().starts_with("Op") {
+                return written;
+            }
+            let params = callee_written_params(data, *callee, memo, &mut Vec::new());
+            for (i, arg) in args.iter().enumerate() {
+                if params.contains(&(i as u16))
+                    || *def.code() == Value::Null
+                    || matches!(
+                        def.attributes.get(i).map(|a| a.typedef.base()),
+                        Some(Type::RefVar(_))
+                    )
+                {
+                    written.extend(arg_roots(data, arg));
+                }
+            }
+        }
+        Value::CallRef(_, args) => {
+            for arg in args {
+                written.extend(arg_roots(data, arg));
+            }
+        }
+        _ => {}
+    }
     written
 }
 

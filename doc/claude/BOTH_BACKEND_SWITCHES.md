@@ -330,6 +330,13 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
 - **`LOFT_NO_BLOCK_TAIL_LIFT=1`** (scope pass, BOTH backends) leaves a plain block argument
   whose tail is a call inline (`vif({ mk(k) }, mk(1))`; `scopes::inline_returns`): the record
   the call made is owned by nothing, one store per evaluation (`@FR-H-Free`).
+- **`LOFT_NO_WRITE_ROOT_INDEX=1`** (scope pass, BOTH backends) counts every variable of a written
+  place as written, the locals of its index included (`parser::collect_write_roots`): a plain
+  bind read only to choose the element (`op` in `stack[base + op.a] = x`) then copies
+  (`@FR-B-Copy`).  The values hold either way; the copy is the cost.
+- **`LOFT_NO_WRITE_CALL_ORDER=1`** (scope pass, BOTH backends) leaves a call that writes through an
+  argument in the view walk's coarse order (`ViewWalk::call_writes_below`): a plain bind read
+  only into one of the call's scalar arguments counts as read after the write, and copies.
 
 ## Lowering: branches, locals and counted loops
 

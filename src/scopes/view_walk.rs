@@ -1593,7 +1593,9 @@ impl ViewWalk<'_> {
         let mut early: HashMap<u16, usize> = HashMap::default();
         stmt.walk(&mut |v| match v {
             Value::Loop(_) => has_loop = true,
-            Value::Call(d, args) if self.call_disturbs_below(*d, args) => {
+            Value::Call(d, args)
+                if self.call_disturbs_below(*d, args) || self.call_writes_below(v) =>
+            {
                 calls += 1;
                 for (i, arg) in args.iter().enumerate() {
                     if argument_cannot_carry_a_view(data, *d, i, arg) {
@@ -1607,7 +1609,7 @@ impl ViewWalk<'_> {
             }
             Value::CallRef(fv, args) => {
                 if let Some(&d) = self.fnref_targets.get(fv).filter(|&&d| d != u32::MAX) {
-                    if self.call_disturbs_below(d, args) {
+                    if self.call_disturbs_below(d, args) || self.call_writes_below(v) {
                         calls += 1;
                         for (i, arg) in args.iter().enumerate() {
                             if argument_cannot_carry_a_view(data, d, i, arg) {
@@ -1633,7 +1635,8 @@ impl ViewWalk<'_> {
     /// ([`DisturbedParams`]), a removal through a `&` argument (the cross-frame set), or a `&`
     /// argument the callee reassigns ([`reassigned_ref_params`]).  Over-answering only keeps a
     /// statement in [`Self::leaf`]'s coarse order; under-answering would let a disturbance go
-    /// uncounted, so every source is asked.
+    /// uncounted, so every source is asked.  A write through an argument, the copy rule's
+    /// event, is the other half ([`Self::call_writes_below`]): every caller asks both.
     fn call_disturbs_below(&self, d: u32, args: &[Value]) -> bool {
         self.disturbed.is_some_and(|m| m.contains_key(&d))
             || self.cross_frame.is_some_and(|m| m.contains_key(&d))
@@ -1642,6 +1645,21 @@ impl ViewWalk<'_> {
                     args.get(usize::from(*i))
                         .is_some_and(|a| matches!(peel_stack_ref(a, self.data), Value::Var(_)))
                 }))
+    }
+
+    /// `@FR-B-Copy` — does the call `n` write through one of its own arguments, the event
+    /// [`Self::shake_written_by_calls`] shakes the plain binds for?  The second half of the
+    /// predicate [`Self::call_disturbs_below`] states: a write through is a callee's shake too,
+    /// so its call takes loft#2349's order, the scalar reads its arguments complete before
+    /// the callee runs counted ahead of its write.  Left out, a plain bind read only in the
+    /// call's own arguments (`edge_set_mat(marks, e.qa, …)`) counted as read AFTER the write,
+    /// and was copied for nothing.  Off with the copy rule, which is the only reader of the
+    /// event; `LOFT_NO_WRITE_CALL_ORDER=1` leaves the call in the coarse order.
+    fn call_writes_below(&self, n: &Value) -> bool {
+        self.copy_rule.is_some()
+            && !crate::env_once!(std::env::var_os("LOFT_NO_WRITE_CALL_ORDER").is_some())
+            && !crate::use_analysis::call_written_roots(n, self.data, &mut HashMap::default())
+                .is_empty()
     }
 
     /// What a `Set` does to the walk's state once its VALUE has been accounted for — the last

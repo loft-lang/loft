@@ -1,0 +1,14 @@
+warning[never-read]: Variable f is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p2-r1-bind-copies/r36_cap_D.loft:9:69
+  |
+9 | fn t(base: Box) -> integer { x = mk(1); q = x.v; x = base.inner; f = fn() -> integer { x.v }; x.v = 9; base.inner.v + q * 0 }
+  |                                                                     ^
+
+warning[never-read]: Variable j is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p2-r1-bind-copies/r36_cap_D.loft:10:53
+   |
+10 | fn main() { b = bx(); for _i in 0..2 { r = t(b); j = mk(99); println("{r} {b.inner.v}"); } }
+   |                                                     ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+[strict-store] this runtime was built without the per-access check (the `strict-stores` feature): a use after free is not detected — run it from a development build

@@ -459,3 +459,151 @@ fn a_view_of_a_ref_parameter_materialises_when_it_is_reassigned_interpret() {
 fn a_view_of_a_ref_parameter_materialises_when_it_is_reassigned_native_c() {
     assert_ref_param_reassign("--native-c", STRICT_NATIVE);
 }
+
+/// `@FR-B-Copy` — a plain bind copies only where the copy can be told from a view: where
+/// something writes through the binding or its place, and the binding is read after the write.
+/// Two parts of that answer are pinned here, each by the functions that must keep their copy
+/// and the ones that must not, and by its switch bringing the spared copy back (so the
+/// guard measures).
+///
+/// WRITE ROOTS: a write into `stack[base + op.a]` writes `stack`; `base` and `op` only choose
+/// the element.  Counted as written, the interpreter bench's `op = ops[pc]` was copied once per
+/// instruction.  `m3` writes through its binding's own place, and keeps its copy.
+///
+/// CALL ORDER (loft#2349's order): a call's arguments are read before its callee writes, so a
+/// binding read only into a scalar argument of the call that writes its container is not read
+/// after the write.  `cb` reads `e.a` only into `bump`'s argument; the others read it after the
+/// write — the next statement (`ca`), a second call in the same statement (`cc`), the record
+/// handed to the callee (`cd`), the next turn of a loop (`ce`) — and keep the copy.  `cf`
+/// links (`&`), so the write reaches it.
+const SPARED: &str = r#"
+struct Op { code: integer, a: integer }
+struct It { n: integer }
+struct In { items: vector<It>, k: integer }
+struct O { inner: In }
+struct K { key: integer, n: integer }
+struct Ed { a: integer, b: integer }
+struct W { bd: vector<Ed> }
+fn m1(ops: vector<Op>) -> integer {
+  stack: vector<integer> = [0, 0, 0, 0];
+  base = 1;
+  for pc in 0..len(ops) { op = ops[pc]!; stack[base + op.a] = op.code; }
+  stack[1] * 1000 + stack[2] * 100 + stack[3] * 10 + ops[0]!.a
+}
+fn m2(w: vector<In>) -> integer {
+  v = [It { n: 1 }, It { n: 2 }, It { n: 3 }];
+  e = w[0]!;
+  v[e.k].n = 5;
+  v[0].n * 100 + v[1].n * 10 + v[2].n + w[0]!.k * 1000
+}
+fn m3(o: O) -> integer {
+  e = o.inner;
+  e.items[1].n = 3;
+  e.items[1].n * 10 + o.inner.items[1].n
+}
+fn m4(src: vector<K>) -> integer {
+  h: hash<K[key]> = [K { key: 1, n: 10 }, K { key: 2, n: 20 }];
+  e = src[0]!;
+  h[e.key].n = 2;
+  h[1].n * 100 + h[2].n + e.n * 1000
+}
+fn mk() -> W { W { bd: [Ed { a: 1, b: 2 }] } }
+fn bump(w: W, a: integer) { w.bd[0].a = 99 + a; }
+fn bump2(w: W, a: integer) -> integer { w.bd[0].a += 10; a }
+fn bumpr(w: W, x: Ed) -> integer { w.bd[0].a = 50; x.a }
+fn ca(w: W) -> integer { e = w.bd[0]!; bump(w, e.a); e.a }
+fn cb(w: W) -> integer { e = w.bd[0]!; bump(w, e.a); w.bd[0]!.a }
+fn cc(w: W) -> integer { e = w.bd[0]!; t = bump2(w, e.a) + bump2(w, e.a); t }
+fn cd(w: W) -> integer { e = w.bd[0]!; bumpr(w, e) }
+fn ce(w: W) -> integer { e = w.bd[0]!; s = 0; for _k in 0..2 { s += bump2(w, e.a); } s }
+fn cf(w: W) -> integer { e = &w.bd[0]; bump(w, e.a); e.a }
+fn main() {
+  ops = [Op { code: 7, a: 0 }, Op { code: 8, a: 1 }];
+  w = [In { items: [], k: 2 }];
+  o = O { inner: In { items: [It { n: 0 }, It { n: 9 }], k: 0 } };
+  src = [K { key: 2, n: 4 }];
+  print("{m1(ops)} {m2(w)} {m3(o)} {m4(src)}");
+  a = mk(); b = mk(); c = mk(); d = mk(); x = mk(); f = mk();
+  print(" {ca(a)} {a.bd[0]!.a} {cb(b)} {cc(c)} {c.bd[0]!.a} {cd(d)} {d.bd[0]!.a}");
+  print(" {ce(x)} {x.bd[0]!.a} {cf(f)}\n");
+}
+"#;
+
+/// Run [`SPARED`] in `mode` with `env` under the copy-bind trace: stdout and stderr, the run
+/// asserted clean.
+fn run_spared(mode: &str, env: &[(&str, &str)]) -> (String, String) {
+    let dir = std::env::temp_dir().join(format!("loft_copy_spared_{}", mode.trim_matches('-')));
+    loft::file_access::create_dir_all(&dir).expect("scratch dir");
+    let path = dir.join("copy_spared.loft");
+    loft::file_access::write(&path, SPARED).expect("write program");
+    let mut cmd = loft();
+    cmd.arg(mode)
+        .arg(&path)
+        .env("LOFT_TRACE_DISTURB", "1")
+        .env_remove("LOFT_NO_COPY_RULE")
+        .env_remove("LOFT_NO_WRITE_ROOT_INDEX")
+        .env_remove("LOFT_NO_WRITE_CALL_ORDER");
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().expect("spawn loft");
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        out.status.success(),
+        "[{mode}] the program must run clean\n{stdout}\n---\n{err}"
+    );
+    (stdout, err)
+}
+
+/// The values by hand — m1: stack[1] = 7, stack[2] = 8 → 7800; m2: v[2].n = 5 → 2125; m3: the
+/// copy's item is 3, `o`'s stays 9 → 39; m4: h[2].n = 2, e.n 4 → 5002.  `bump` writes 99 + a
+/// (100), `bump2` adds 10 and answers the a it was handed (1 + 1 = 2, the place 21), `bumpr`
+/// writes 50 and reads the copy it was handed (1); the link reads the write (100).
+fn assert_spared(mode: &str, env: &[(&str, &str)]) {
+    let (out, err) = run_spared(mode, env);
+    assert!(
+        out.contains("7800 2125 39 5002 1 100 100 2 21 1 50 2 21 100"),
+        "[{mode}] the program must answer its hand-computed values\n{out}"
+    );
+    for spared in ["m1", "m2", "m4", "cb"] {
+        assert!(
+            !err.contains(&format!("[materialise] {spared} ")),
+            "[{mode}] nothing reads `{spared}`'s binding after a write through it — no copy\n{err}"
+        );
+    }
+    for kept in ["m3", "ca", "cc", "cd", "ce"] {
+        assert!(
+            err.contains(&format!("[materialise] {kept} ")),
+            "[{mode}] `{kept}` reads its binding after a write through its place — the copy \
+             stays\n{err}"
+        );
+    }
+}
+
+#[test]
+fn a_bind_copies_only_where_a_write_reaches_a_later_read_interpret() {
+    assert_spared("--interpret", STRICT);
+}
+
+#[test]
+fn a_bind_copies_only_where_a_write_reaches_a_later_read_native_c() {
+    assert_spared("--native-c", STRICT_NATIVE);
+}
+
+/// Each switch brings back exactly the copies its part spares, so the guard above measures.
+#[test]
+fn each_switch_restores_the_copies_its_part_spares() {
+    let (_, roots) = run_spared("--interpret", &[("LOFT_NO_WRITE_ROOT_INDEX", "1")]);
+    for f in ["m1", "m2", "m4"] {
+        assert!(
+            roots.contains(&format!("[materialise] {f} ")),
+            "LOFT_NO_WRITE_ROOT_INDEX=1 counts an index's locals as written — `{f}` copies\n{roots}"
+        );
+    }
+    let (_, order) = run_spared("--interpret", &[("LOFT_NO_WRITE_CALL_ORDER", "1")]);
+    assert!(
+        order.contains("[materialise] cb "),
+        "LOFT_NO_WRITE_CALL_ORDER=1 reads `cb`'s argument after the write — `cb` copies\n{order}"
+    );
+}

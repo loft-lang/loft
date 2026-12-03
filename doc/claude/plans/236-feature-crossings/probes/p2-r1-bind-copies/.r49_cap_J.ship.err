@@ -1,0 +1,7 @@
+warning[dead-assignment]: Dead assignment — 'x' is overwritten before being read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p2-r1-bind-copies/r49_cap_J.loft:8:45
+  |
+8 | fn t(base: Box) -> integer { x = base.inner; x = base.other; f = fn() -> integer { x.v }; x.v = 9; base.inner.v * 100 + f() }
+  |                                             ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
