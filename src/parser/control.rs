@@ -6412,6 +6412,58 @@ impl Parser {
         self.rewrite_tail_tuple_with_work_ref(synthetic_d_nr, known_type, w, tail);
     }
 
+    /// `@FR-F-Ret`, @C155 — a tail leaf that is a CALL answering this same stored tuple
+    /// (`if n == 0 { (p, n) } else { tp(n - 1, p) }`) arrives unboxed: `{tuple_unbox __ref_b =
+    /// call(…, __ref_a); (__ref_b.0, …)}`, which the member copy below then writes into `w`.
+    /// The call delivers into a buffer of its own and the copy follows it, so a self-call
+    /// there is no tail (R-TailSelf left it a call — 10 000 frames — where the same call as
+    /// the body's tail jumps).  The call is handed `w` as its buffer instead, the one-buffer
+    /// chain `{ w = call(…, w); w }` the body tail takes (`chain_site_set_shape`): the callee
+    /// writes the members where the copy would have put them, and nothing follows the call.
+    ///
+    /// Only that exact leaf: a call whose LAST argument is its hidden `__retbuf` and whose
+    /// stored tuple is the one `w` holds.  Anything else answers `false` and keeps the copy —
+    /// a call that RETURNS a view of an argument (`returns_borrowed_view`) included, because
+    /// what comes back there is not `w`, and a different tuple type, whose members the copy
+    /// converts.
+    fn deliver_tuple_call_leaf(&mut self, synthetic_d_nr: u32, w: u16, tail: &mut Value) -> bool {
+        if self.first_pass {
+            return false;
+        }
+        let Value::Block(b) = tail.unspan() else {
+            return false;
+        };
+        if b.name != "tuple_unbox" || b.operators.len() != 2 {
+            return false;
+        }
+        let Some(Value::Set(_, call)) = b.operators.first().map(Value::unspan) else {
+            return false;
+        };
+        let Value::Call(d, args) = call.unspan() else {
+            return false;
+        };
+        let def = self.data.def(*d);
+        let takes_buffer = def
+            .attributes()
+            .last()
+            .is_some_and(|a| a.hidden && a.name == "__retbuf")
+            && args.len() == def.attributes().len();
+        if !takes_buffer
+            || def.returns_borrowed_view()
+            || !matches!(def.returned().base(), Type::Reference(td, _) if *td == synthetic_d_nr)
+        {
+            return false;
+        }
+        let (d, mut args) = (*d, args.clone());
+        *args.last_mut().expect("a buffer argument") = Value::Var(w);
+        *tail = crate::data::v_block(
+            vec![crate::data::v_set(w, Value::Call(d, args)), Value::Var(w)],
+            Type::Reference(synthetic_d_nr, Deps::frame1(w)),
+            "one_buffer_chain",
+        );
+        true
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn rewrite_tail_tuple_with_work_ref(
         &mut self,
@@ -6420,6 +6472,10 @@ impl Parser {
         w: u16,
         tail: &mut Value,
     ) {
+        // Before the walk: the leaf is itself a block, which the `Block` arm would enter.
+        if self.deliver_tuple_call_leaf(synthetic_d_nr, w, tail) {
+            return;
+        }
         match tail {
             Value::Span(b) => {
                 self.rewrite_tail_tuple_with_work_ref(synthetic_d_nr, known_type, w, &mut b.1);

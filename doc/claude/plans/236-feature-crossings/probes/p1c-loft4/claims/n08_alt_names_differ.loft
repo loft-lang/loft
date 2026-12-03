@@ -1,0 +1,7 @@
+// EXPECT err: Square
+enum Shape {
+    Circle { label: text, radius: integer },
+    Square { label: text, side: integer },
+    Dot
+}
+fn main() { c: Shape = Circle { label: "a", radius: 5 }; if c is Circle { radius } | Square { side } { println("x"); } }

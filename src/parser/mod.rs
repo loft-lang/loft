@@ -3351,10 +3351,12 @@ impl Parser {
             if !bare_calls.is_empty() {
                 let _ = self.trigger_map(auto_use_scan_file.as_str());
                 let mut catalog: Option<std::collections::HashMap<String, String>> = None;
+                // No second look at whether the name is defined: the scan filtered the stdlib's
+                // and the loaded files' names when this file was FIRST read, and its cache is
+                // what every later visit reads.  A look here sees the builder's own definition —
+                // on the visit after the load, and on all of pass 2, which then never loaded the
+                // package, so the builder was called with its pass-1 body (@PLN236 D7).
                 for f in bare_calls {
-                    if self.data.def_nr(&format!("n_{f}")) != u32::MAX {
-                        continue;
-                    }
                     let pkg = if let Some(p) = self.auto_use_builder_map.get(&f) {
                         Some(p.clone())
                     } else {

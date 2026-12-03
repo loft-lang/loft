@@ -1,0 +1,3 @@
+// EXPECT err: Circle
+enum S { Circle { label: integer, r: integer }, Dot }
+fn main() { s: S = Circle { label: 3, r: 4 }; d = Circle { r: 9, ..s }; println("{d.r}"); }

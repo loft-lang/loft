@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// neighbour: a loop that takes a list apart with match and front-pushes it (the moves of R-Demote / cur = tail).  l = 3,2,1 (front push of 1,2,3); rev = 1,2,3; l must stay 3,2,1 (cur = l is a copy).  EXPECT: 1 2 3 | 3 2 1
+enum List { End, Cons { head: integer, tail: List } }
+fn show(l: List) -> text { s = ""; cur = l; for _ in 0..10 { match cur { End => { break; }, Cons { head, tail } => { s += " {head}"; cur = tail; } } } s.trim() }
+fn rev(l: List) -> List { r = End; cur = l; for _ in 0..10 { match cur { End => { break; }, Cons { head, tail } => { r = Cons { head: head, tail: r }; cur = tail; } } } r }
+fn main() { l = End; for i in 1..4 { l = Cons { head: i, tail: l }; } r = rev(l); println("{show(r)} | {show(l)}"); }

@@ -271,6 +271,24 @@ touching a table.  The method is [STABILITY_METHOD.md § The slot
 matrix](STABILITY_METHOD.md#the-slot-matrix--the-walk-that-is-generated), the reference
 [SLOT_MATRIX.md](SLOT_MATRIX.md).
 
+### The return matrix — a new way of returning adds a row
+
+`scripts/return_matrix.py` (@PLN236) is generated the same way, for one question: does a
+function that answers `T?` answer the same value whichever way it hands it back?  Its cells
+are kind of result × where a hit's value comes from × way of returning, each read at two
+use sites, and the expected answer comes from a model written from the world's definition
+(`@FR-F-Ret`, `@FR-N-Road`).  Each program first prints the world with no function return
+involved; a run whose world differs from the model fails as a whole.
+
+- **A new way to leave a function**, or a new kind of value a function can answer, adds its
+  entry to `WAYS` or `KINDS` in the script, with the model of what it prints.
+- **A fix** removes its lines from `scripts/return_matrix.baseline` (`return_matrix.py gate
+  --update`, then read the diff).
+
+`return_matrix.py run --backend both` is the whole matrix (minutes, the C backend the slow
+half); `cell <kind.origin.way>` prints one cell's program and runs it alone; `selftest`
+proves a run can fail.
+
 ## Generated Test Files (`tests/generated/`)
 
 `Test::generate_code`, called from `Drop::drop`, writes these in every build profile, so a

@@ -1,0 +1,2 @@
+// EXPECT err: Ordered
+fn main() { x: Ordered = 3; println("{x}"); }

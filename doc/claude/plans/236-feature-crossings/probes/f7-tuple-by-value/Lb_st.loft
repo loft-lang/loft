@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 F7 probe — cost per call, 2·10⁷ calls (M3) (f7-tuple-by-value.md).
+struct P { s: text, n: integer }
+fn f(i: integer) -> P { if i % 2 == 0 { P { s: "ab", n: i } } else { P { s: "abc", n: i } } }
+fn main() { t = 0; for i in 0..20000000 { p = f(i); t += len(p.s) + p.n; } println("{t}"); }

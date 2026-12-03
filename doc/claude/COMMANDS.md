@@ -108,6 +108,10 @@ make rewrite-census                      # which REWRITES still fire where they 
                                          #   and writer, and so does a rule applied by another set of
                                          #   phases (`scripts/rule_phases.py`); seconds, exact, in `make ci`
                                          #   and on the PR.  `-bless` records a deliberate decline
+scripts/return_matrix.py run --backend both # THE RETURN MATRIX (@PLN236): each way of returning with
+                                         #   each kind of `T?` result, the answer from a model;
+                                         #   `cell <kind.origin.way>` one cell alone, `gate` against
+                                         #   `scripts/return_matrix.baseline`, `selftest` (TESTING.md)
 make slot-matrix [ARGS="--filler all"]     # THE SLOT MATRIX (@PLN221): each operand position of the
                                          #   syntax with a counted expression in it.  Bare, it runs
                                          #   every slot with its plain variable, which validates the

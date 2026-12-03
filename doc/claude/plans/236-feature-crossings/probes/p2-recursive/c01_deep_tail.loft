@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// neighbour: recursion depth (P8) x a deep list.  A tail self-call runs to any depth (R-TailSelf); the 200000-node list is then RELEASED at scope end — the drop cascade's own depth.  EXPECT: 200000
+enum List { End, Cons { head: integer, tail: List } }
+fn len(l: List, acc: integer) -> integer { match l { End => acc, Cons { head: _, tail } => len(tail, acc + 1) } }
+fn main() { l = End; for i in 0..200000 { l = Cons { head: i, tail: l }; } println("{len(l, 0)}"); }

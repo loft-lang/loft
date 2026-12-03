@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// neighbour: == over two 200000-deep lists — the equality walker's depth.  EXPECT: true false
+enum List { End, Cons { head: integer, tail: List } }
+fn build(n: integer, last: integer) -> List { l = End; for i in 0..n { l = Cons { head: if i == 0 { last } else { i }, tail: l }; } l }
+fn main() { a = build(200000, 0); b = build(200000, 0); c = build(200000, 1); println("{a == b} {a == c}"); }

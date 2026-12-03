@@ -1,0 +1,7 @@
+enum Shape {
+    Circle { label: text, radius: integer },
+    Square { label: text, side: integer },
+    Dot
+}
+fn f(s: Shape) -> integer { if s is Square | Dot { return 0; } c = s as Circle; c.radius }
+fn main() { s: Shape = Circle { label: "x", radius: 4 }; println("{f(s)}"); }

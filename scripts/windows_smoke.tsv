@@ -30,6 +30,8 @@ doc/claude/plans/218-tanmatsu-stage-engine/kit/tlog.py	--help
 doc/claude/plans/223-drawing-api/probes/census.sh	doc/claude/plans/223-drawing-api
 doc/claude/plans/236-feature-crossings/probes/c10-shared-cursor/l1_forcopy_scan.py	--help
 doc/claude/plans/236-feature-crossings/probes/c4-declaration-order/gen.py	--help
+doc/claude/plans/236-feature-crossings/probes/f7-tuple-by-value/run.sh	--help
+doc/claude/plans/236-feature-crossings/probes/p1c-loft4/run.py	--help
 doc/claude/plans/237-record-keyed-holders/probes/shapes_compare.py	--help
 doc/claude/plans/237-record-keyed-holders/probes/stash_matrix.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/grammar_gen.py	--help

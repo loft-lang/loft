@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// the swap over two inline SCALAR fields — a scalar bind copies (B-Copy), so the idiom swaps.  EXPECT: 2 1
+struct Q { a: integer, b: integer }
+fn main() { q = Q { a: 1, b: 2 }; tmp = q.a; q.a = q.b; q.b = tmp; println("{q.a} {q.b}"); }

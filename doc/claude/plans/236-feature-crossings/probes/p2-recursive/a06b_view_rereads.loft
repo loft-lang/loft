@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// (B-Disturb) OVERWRITING with a value that cannot be null: the view of the slot re-reads the new child.  EXPECT: 9
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn main() { t = Tree { key: 1, left: Tree { key: 2 } }; tmp = t.left; t.left = Tree { key: 9 }; println("{tmp.key}"); }

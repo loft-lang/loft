@@ -196,6 +196,14 @@ longer checks its index twice, and an index the compiler can prove is never nega
 the check for counting from the end.  An insertion sort went from almost seven times slower
 than Rust to under one and a half.
 
+**A function answering a tuple from an `if` or `match` costs what a struct costs, compiled.**
+`fn f(i: integer) -> (text, integer) { if … { ("ab", i) } else { ("abc", i) } }`, read as
+`x = f(i); … x.0 … x.1` or destructured as `(s, n) = f(i)`, now builds its answer in the
+caller's frame under `--native` and `--ship`, as an answer of a struct type already did,
+instead of in a store record copied out again.  Reading by `x.0` / `x.1` went from 37 ns a
+call to 3 ns; destructuring from 32 ns to 9 ns (the bound text is still copied).  The answers
+are the same.
+
 **A walk that steps through a helper keeps its arithmetic plain.**  In `(q, r) =
 hex_neighbor(q, r, d)` inside a counted loop, where every answer of the helper moves `q` and
 `r` by at most a fixed amount, the compiler now knows how far they can have moved and drops
@@ -333,6 +341,27 @@ struct or a tuple had no frame in a compiled development build: an `assert` or `
 it printed no `in fn … ← called from` lines (or left the function out of the middle of the
 chain), and a recursion through it was not counted, so it ran past the 10 000-call limit where
 the interpreter stops.  Both now behave as on the interpreter.  A `--ship` build is unchanged.
+
+**A `sorted`, `index`, `hash`, `spatial` or `trie` collection can be printed.**  `"{c}"` on one
+was refused ("Cannot format type sorted<B[key]>") unless it was a struct's field.  It now renders
+as the list of its records, in key order, as a vector does — `:j` and `:#` included — and it
+satisfies `Printable`, so `c as text` and a `<T: Printable>` generic take it.
+
+**A recursive function answering a tuple from an `if` or `match` arm runs to any depth.**
+`fn f(n, s) -> (text, integer) { if n == 0 { (s, n) } else { f(n - 1, s) } }` stopped at 10 000
+frames (or crashed under `--native`) for a tuple with a text, struct or vector member, while the
+same call as the body's last line ran to any depth.  The arm form now runs to any depth too.
+
+**A bare builder call loads its library on its own.**  A program that named a trigger-enabled
+library only through a declared builder (`b = bag(words)`, then `len(b)` or a `for` over it)
+halted with "Incorrect var … on n_bag"; one that also called a method of the result worked.  It
+now works either way, on both backends.
+
+**A generic enum's variant in a record update gets one refusal with a cure that compiles.**
+`P { a: 9, ..b }` on an `enum G<T>` suggested `x: P<integer> = …`, a type that does not exist; it
+now names `x: G<integer> = …`.  `b as P` read `Unknown cast from G<integer> to P` and, as an update
+base, set off four more errors; it now says once that a generic enum's variant has no type of its
+own and names the `match`.
 
 **`loft test --native` names an `exit(n)`.**  A test that called `exit(2)` was reported as
 `native run failed (exit 1)`; it now reads `exit(2)`, as on the interpreter.

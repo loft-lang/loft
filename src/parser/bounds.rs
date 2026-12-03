@@ -215,7 +215,8 @@ impl Parser {
     /// `(G-Sat-Print)`, `@FR-G-Sat-Print` — does `(F-Render)` format `concrete_nr` out of the
     /// box when it declares no `to_text` of its own: a concrete struct (excluding synthetic
     /// `__tuple<…>` and uninstantiated type-variable placeholders), an enum or variant, a
-    /// `vector`, or a generator handle (its kind)?
+    /// `vector` or a keyed collection (the list of its records), or a generator handle (its
+    /// kind)?
     pub(super) fn structurally_printable(&self, concrete_nr: u32) -> bool {
         if self.data.is_type_var_placeholder(concrete_nr) {
             return false;
@@ -226,7 +227,10 @@ impl Parser {
             DefType::Enum | DefType::EnumValue => true,
             // A generator handle renders as its kind (loft#1585): the bound follows the
             // formatter (`@C177`, one predicate).
-            _ => name == "vector" || name == "iterator",
+            _ => matches!(
+                name,
+                "vector" | "iterator" | "hash" | "sorted" | "index" | "spatial" | "trie"
+            ),
         }
     }
 

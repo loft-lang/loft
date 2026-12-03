@@ -7144,6 +7144,16 @@ impl Parser {
             if let Some((_, b)) = bound {
                 bindings.push((v, b));
             } else if refusal.is_none() {
+                // The binding's type is the TYPE the literal builds: a generic enum's variant
+                // has none of its own (`P<integer>` names nothing), so the cure names its enum.
+                let typed = if self.data.def_type(fields_of) == crate::data::DefType::EnumValue {
+                    self.data
+                        .def(self.data.def(fields_of).parent())
+                        .name()
+                        .to_string()
+                } else {
+                    name.clone()
+                };
                 let through_lambda = fields.iter().find(|(f, declared, _)| {
                     lambdas.contains(f) && self.data.type_mentions(declared, v)
                 });
@@ -7151,12 +7161,12 @@ impl Parser {
                     format!(
                         "`{name} {{ … }}` cannot tell what {spelled} is — the `|…|` lambda in \
                          `{f}` takes its types from the field; spell it `fn(…) -> <type> {{ … }}`, \
-                         or give the binding its type, `x: {name}<integer> = {name} {{ … }}`"
+                         or give the binding its type, `x: {typed}<integer> = {name} {{ … }}`"
                     )
                 } else {
                     format!(
                         "`{name} {{ … }}` cannot tell what {spelled} is — no field value names it; \
-                         give the binding its type, `x: {name}<integer> = {name} {{ … }}`"
+                         give the binding its type, `x: {typed}<integer> = {name} {{ … }}`"
                     )
                 });
             }

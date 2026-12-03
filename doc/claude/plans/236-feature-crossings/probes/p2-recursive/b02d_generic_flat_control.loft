@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// F1 control: the NON-recursive generic enum, same call shape — does inference fail there too?  EXPECT: 1
+enum Opt<T> { No, Yes { v: T } }
+fn has<T>(o: Opt<T>) -> integer { match o { No => 0, Yes { v: _ } => 1 } }
+fn main() { o = Yes { v: 5 }; println("{has(o)}"); }
