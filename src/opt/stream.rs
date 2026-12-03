@@ -177,10 +177,6 @@ fn names(v: &Value) -> (BTreeSet<u16>, BTreeSet<u16>) {
 
 /// The walk over `vec` at index `idx` the loop `lp` is: its element variable, the element read
 /// operator, and where its body starts in `lp.operators`.
-#[expect(
-    clippy::similar_names,
-    reason = "`elem` / `elm`: the IR's own names for the read element and the walk variable"
-)]
 fn match_walk(ops: &Ops, lp: &Block, vec: u16, idx: u16) -> Option<(u16, u32, usize)> {
     let st = statements(&lp.operators);
     if st.len() < 2 {
@@ -253,10 +249,6 @@ fn comprehension_result(ops: &Ops, comp: &Block) -> Option<(u16, u16)> {
 /// Where `r` is pushed in `comp`: the path of operator positions down to the one push, and its
 /// operator.  The push must be the last statement of a loop's own list, a loop that lies in no
 /// other loop of the comprehension.  `None` for no push, two, or a push anywhere else.
-#[expect(
-    clippy::similar_names,
-    reason = "`list` / `last`: the statement list and its last statement"
-)]
 fn push_site(ops: &Ops, comp: &Block, r: u16) -> Option<(Vec<usize>, u32)> {
     struct Found {
         path: Vec<usize>,
@@ -337,12 +329,6 @@ fn breaks_out(body: &[Value]) -> bool {
 }
 
 /// Why the walk body `body` is not LOCAL against the producer, or `None` when it is.
-#[expect(
-    clippy::too_many_arguments,
-    clippy::similar_names,
-    reason = "the walk's facts read from the pattern, each its own argument; `named` / `names` \
-              count one thing two ways"
-)]
 fn walk_not_local(
     data: &Data,
     ops: &Ops,
@@ -491,13 +477,6 @@ fn name_counts(code: &Value) -> HashMap<u16, usize> {
 }
 
 /// Fuse every pattern in `list` whose parts pass; answers how many.
-#[expect(
-    clippy::too_many_lines,
-    clippy::many_single_char_names,
-    clippy::similar_names,
-    reason = "one pass over a statement list, matching the pattern in order; positions are \
-              short names (`k`, `at`), `list` / `last` the list and its last statement"
-)]
 fn fuse_list(
     data: &Data,
     ops: &Ops,
