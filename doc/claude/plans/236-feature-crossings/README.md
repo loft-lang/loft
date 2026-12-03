@@ -532,7 +532,7 @@ variable, a holder's field, a keyed element's field, 171 of 400 cells.
   recommended and is withdrawn on the owner's objection — the emitted C reads the tagged
   cell three times a loop turn.  **Recommended instead: give the PLACE one shape per type
   at compile time** — a linked variable of a recursive type takes the field shape (the
-  head node written by hand is right in 500 of 500 cells), a holder's field of such a type
+  head node written by hand is right in 500 of 500 cells on both backends), a holder's field of such a type
   is stored out of line, a whole write through `&Rec` is written into the record — so a
   link has one kind and the parameter's tag can go.  It does not give P3-C1's element link.
 - **The step and the unlink differ by one `&`, and no lint can guard a list.**  A limit of
