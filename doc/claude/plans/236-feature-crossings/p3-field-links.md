@@ -16,7 +16,7 @@ stream; nothing here is fixed and nothing is filed.
   `--native --ship`, and the store records (`LOFT_OWN_ORACLE=check-records`) for every hand
   probe; `#width 32` for the 33 idiom probes; `--html` in headless Chromium for eight; a
   library in both import forms.
-- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 245 programs in nine series
+- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 252 programs in nine series
   and a library,
   run by `LOFT=<binary> probes/p3-field-links/run_probes.sh probes/p3-field-links/<series>`,
   and the generated link matrix, `link_matrix.py`, 600 cells.  A probe whose expectation
@@ -572,15 +572,35 @@ today, so the loop keeps `(I-Item)`'s copy and its lost writes.
 a use is the programmer's own test.  It takes the value away from `u2`, `u4` and `u7`,
 which run today, and asks for a guard at every use after any removal.
 
-**Recommended: G2.**  It is the rule the language already has for the loop variable, it
-breaks nothing that runs, and the cursor already treats a removed item as gone without
-halting (`u6`).  Two sub-rulings come with it: whether the advice of today stays (it would
-fire wherever a removal is reachable, though no write is lost any more unless the
-element is the one removed), and what `e#index` reads once the element is gone (a
-cursor's `it#index` is null before its first item).  **Assumed, not measured:** that a
-view can be re-aimed by the mover on both backends (the table would hold where the link
-lives); what copying a large record out at its removal costs.  **The owner's call — not
-ruled, not built**: [README.md § C14](README.md#c14--a-link-whose-own-element-is-removed-the-owners-call).
+**Ruled (owner, 2026-12-03): G2.**  *"On the element itself the variable points to the
+removed object.  So it can still be observed and even changed.  But those changes will
+not land anywhere unless it is added again to the underlying structure before it ran
+out of scope."*  Seven probes hold the ruling (`follow/k1`–`k7`), and six are right
+today on both backends with the store records silent, because `(I-Item)` already keeps
+the value: changed and added again, the change lands (`k1`, by calls `k4`, after
+`e#remove` with the walk going on `k5`); changed and not added, the variable reads its
+change and the vector has none of it (`k2`); a change made AFTER the adding does not
+land, since an insert copies (`k3`); a thousand removed objects with a text field end
+with their scope (`k6`).  They are the guards C13's step 4 must keep green when it
+narrows the copy to this one case.
+
+Three sub-rulings are left:
+
+1. **One removed object, or one for each name?**  Before the removal `e` and
+   `b = v[e#index]` are one element: a write through one is read through the other.
+   Today the removal gives each its own copy (`k7`: `a three:30 b three:3`).  The
+   ruling's words — *the* removed object — read as one, and a removal that splits two
+   names is an aliasing change nothing in the program asked for.  **Recommended: one
+   object**, owned by the frame of the link bound first.  **Assumed, not measured:**
+   that the mover can re-aim every name of the element to it.
+2. **The advice.**  `view-copied` fires today wherever a removal is reachable.  Under the
+   ruling no write is lost unless the element is the one removed, so the advice has no
+   site the compiler can find.  **Recommended: drop it**, and say in the docs what a
+   write to a removed element is.
+3. **`e#index` once the element is gone.**  A cursor's `it#index` is null before its
+   first item; `e#index` is an `integer` today, and `v.remove(e#index)` is the common
+   way the element goes (`u4`, `k1`).  **Recommended: it keeps the position the element
+   was removed at**, which costs no change of type.
 
 ## Gaps — refusals the rules do not give
 
@@ -831,7 +851,7 @@ each: [README.md § C11](README.md#c11--one-shape-per-place-no-kind-at-run-time-
    the element and the removal of the element itself.  `(I-Position)` already says this
    of a walk; `(B-Disturb)`, `(B-Ref-Reshape)` and `(I-Item)` owe the same text.  What the
    last event means is C14
-   ([README.md § C14](README.md#c14--a-link-whose-own-element-is-removed-the-owners-call)).
+   ([README.md § C14](README.md#c14--a-link-whose-own-element-is-removed-ruled)).
 7. **A callee the call cannot see.**  `(O-Opaque)` says what a caller assumes of a
    function value's RETURN; what it assumes of the DISTURBANCES is not written (D13).
 
