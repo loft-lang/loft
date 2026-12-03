@@ -41,10 +41,12 @@ pub struct CaptureAlias {
   pub nr: integer
 }
 
-// A place and the variant ordinal a test proved it holds.
+// A place and the variant ordinal(s) a test proved it holds (`then == true` where the test holds).
 pub struct Proven {
   pub place: ir::Node,
-  pub disc: integer
+  pub disc: integer,
+  pub discs: vector<integer> = [],
+  pub then: boolean = true
 }
 
 // `Parser::index_bounded`: an index local a test proved in range for the vector `vec` (its read,
@@ -173,6 +175,9 @@ pub struct Vars {
   pub capture_ok: boolean = false,
   pub is_bindings: vector<ir::Node>,
   pub is_aliases: vector<CaptureAlias>,
+  pub is_neg_bindings: vector<ir::Node> = [],
+  pub is_neg_captures: vector<CaptureAlias> = [],
+  pub block_aliases: vector<CaptureAlias> = [],
   // `Parser::variant_proven`: the places an `is` test proved hold one variant, in the arm.
   pub proven: vector<Proven>,
   // `Function::loops`' variables, innermost last: the loops still open

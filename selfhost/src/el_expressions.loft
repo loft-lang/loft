@@ -1001,6 +1001,10 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       built = if ncc_tail { el_ex_null::merge_view_call(e, vars, code) } else { null };
 
       view_answer = built != null;
+      if built == null && el::def(e, e.context).def_type == el::DT_GENERIC && el_types::names_type_var(e, result) {
+        built = code;
+        arms_answer = true;
+      }
       if built == null && !was_null_tail {
         built = el_ex_deliver::build_into_buffer(e, vars, code, rb, result);
       }

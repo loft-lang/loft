@@ -274,8 +274,8 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   }
   t = ir::TyVoid;
   l: vector<ir::Node> = [];
-  dz = len(vars.nonzero);
-  dp = len(vars.present);
+  bmark = el_ex_proof::fact_mark(vars);
+  ba_mark = len(vars.block_aliases);
   // `(C-Never)` (loft#2388): a statement whose value never arrives ends the block's reachable
   // part — the statements after it are read, not kept.
   unreachable_rest = false;
@@ -409,8 +409,12 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   if match e.p.nodes[stmts[-1]] { SStmt { semi } => semi, _ => true } {
     close_line(e, n);
   }
-  truncate_nonzero(vars, dz);
-  vars.present = vars.present[0..dp];
+  for bai in rev(ba_mark..len(vars.block_aliases)) {
+    bal = vars.block_aliases[bai]!;
+    el_vars::restore_name(vars, bal.name, bal.nr);
+  }
+  vars.block_aliases = vars.block_aliases[0..ba_mark];
+  forget_facts(vars, bmark);
   if len(l) > 0 && el_ir::is_line(l[-1]) {
     l = l[..-1];
   }
@@ -944,7 +948,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       tg = el_ex_tuple::tuple_get(e, vars, te, index);
       if e.first_pass || tg.code is NdNull || (tg.code is NdSpan) { tg } else { ex(ir::NdSpan { pos: el::pos_at(e, tat), inner: tg.code }, tg.tp) }
     },
-    SIs { e: ie, variant, caps, has_caps } => el_ex_name::is_expr(e, vars, ie, variant, caps, has_caps),
+    SIs { e: ie, variant, caps, has_caps, negated, arms } => el_ex_name::is_expr(e, vars, ie, variant, caps, has_caps, negated: negated, arms: arms),
     SLambda { at: _ } => el_ex_closure::lambda_expr(e, vars, n),
     SDestructure { places, e: de } => el_ex_object::destructure_assign(e, vars, places, de),
     SParallel { items } => el_ex_pattern::parallel_expr(e, vars, items),
@@ -1622,7 +1626,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           bv = if bn == "" { -1 } else { el_vars::var(vars, bn) };
           ud = el::def_nr(e, un);
           fresh = tn != "" && tn != bn && (known < 0 || (!el_vars::was_defined(vars, known) && !vars.vars[known].argument));
-          if fresh && bv >= 0 && ud >= 0 && el::def(e, ud).def_type == el::DT_STRUCT && struct_ref(e, el_types::base(el_vars::tp(vars, bv))) == ud && !(el_vars::tp(vars, bv) is TyOptional) {
+          if fresh && bv >= 0 && ud >= 0 && (el::def(e, ud).def_type == el::DT_STRUCT || (el::def(e, ud).def_type == el::DT_ENUM_VALUE && len(el::def(e, ud).attributes) > 0)) && struct_ref(e, el_types::base(el_vars::tp(vars, bv))) == ud && !(el_vars::tp(vars, bv) is TyOptional) {
             bound = assignment(e, vars, at, fixed, op, target, ub!);
             dv = el_vars::var(vars, tn);
             if dv < 0 {
