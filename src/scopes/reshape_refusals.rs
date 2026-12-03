@@ -596,11 +596,12 @@ fn def_reshape_refusals(
         // The copy rule's two events are a PLAIN bind's: a `&` link written through is what it
         // asked for, so it is refused only for the disturbances that end its place.
         let copy_event = matches!(d.cause, ViewCause::Written | ViewCause::WrittenThrough);
-        if !drops && (!amp || copy_event) || amp && copy_event {
+        if (!amp && !drops) || (amp && copy_event) {
             continue;
         }
-        let view_name = function.name(view);
-        let container = function.name(d.container);
+        // The names the author wrote: a second binding of one name carries a `#N` suffix.
+        let view_name = function.written_name(view);
+        let container = function.written_name(d.container);
         // A removal destroys the place for a DIFFERENT reason depending on the kind, and
         // this split only became necessary WITH loft#1460 — before it, only a `sorted`
         // reached this refusal and "renumbers" was right for the one kind that could see

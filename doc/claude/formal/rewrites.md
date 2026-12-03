@@ -298,7 +298,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-Push)` | `R-Push` c · `/read` c · `/sole` c |
 | `(R-PushFill)` | `R-PushFill` c · `/fill` ir · `/hash` c · `/held-run` c · `/run` c · `/run-header` c · `/several` ir · `/text` c |
 | `(R-PushRec)` | `R-PushRec` c · `/apart` c |
-| `(R-QuietLog)` | `R-QuietLog` ir |
+| `(R-QuietLog)` | counted; admitted on no bench program |
 | `(R-Range)` | `R-Range` c · `/index` c |
 | `(R-RangedCall)` | `R-RangedCall` c · `/guard` c |
 | `(R-Rebind)` | `R-Rebind` ir |
@@ -326,7 +326,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-StartStep)` | `R-StartStep` interp |
 | `(R-State)` | not counted — condition: the hoist state the header rules share; counted under them |
 | `(R-StickySum)` | `R-StickySum` c |
-| `(R-Stream)` | `R-Stream` ir |
+| `(R-Stream)` | counted; admitted on no bench program |
 | `(R-Switch)` | not counted — meta: every rewrite's switch and falsifier |
 | `(R-TableHandle)` | `R-TableHandle` c |
 | `(R-Tabulate)` | `R-Tabulate` c |

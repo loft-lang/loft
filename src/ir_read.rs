@@ -927,6 +927,22 @@ fn read_field_groups(stores: &Stores, parent: Record) -> Vec<LinkedFieldGroup> {
         .collect()
 }
 
+/// The variable flags `Function::from_snapshot` does not take: each store field with the setter
+/// that restores it once the function is built.  A flag stored and not listed here is lost on
+/// a cached run, so a new one is added to this table and to its writer together.
+const SIDE_FLAGS: [(u32, fn(&mut Function, u16)); 8] = [
+    (ds::VAR_ARM_CONSUMED, Function::set_arm_consumed),
+    (ds::VAR_WAS_LOOP_VAR, Function::served_as_loop_var),
+    (ds::VAR_PLACE_BUFFER, Function::mark_place_buffer),
+    (ds::VAR_REF_HOME, Function::mark_ref_home),
+    (ds::VAR_ITERATION_SOURCE, Function::set_iteration_source),
+    (ds::VAR_WALK_SCRATCH, Function::set_walk_scratch),
+    (ds::VAR_AMP_LINK, Function::set_amp_link),
+    (ds::VAR_MATERIALISED, |f, v| {
+        f.materialised_views.insert(v);
+    }),
+];
+
 /// Read the inlined `Function` (at `base`) of a `Definition` record: `name` /
 /// `file`, the nine codegen-read fields of each `Variable`, the `names` map
 /// (name → var_nr), and the `inline_ref_vars` set — all from the store, so the
@@ -938,41 +954,15 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
     let file = parent.field_str(stores, base + ds::FN_FILE).to_string();
     let vars_vec = parent.field_recvec(base + ds::FN_VARIABLES, ds::VARIABLE_STRIDE);
     let mut vars = Vec::with_capacity(vars_vec.len(stores) as usize);
-    let mut arm_consumed = Vec::new();
-    let mut loop_vars = Vec::new();
-    let mut place_buffers = Vec::new();
-    let mut ref_homes = Vec::new();
-    let mut iteration_sources = Vec::new();
-    let mut walk_scratches = Vec::new();
-    let mut amp_links = Vec::new();
-    let mut materialised = Vec::new();
+    let mut flagged: Vec<(usize, u16)> = Vec::new();
     let mut viewed: Vec<Vec<u16>> = Vec::new();
     let mut join_owners: Vec<Vec<u16>> = Vec::new();
     for i in 0..vars_vec.len(stores) {
         let vr = vars_vec.get(i, stores);
-        if vr.field_bool(stores, ds::VAR_ARM_CONSUMED) {
-            arm_consumed.push(i as u16);
-        }
-        if vr.field_bool(stores, ds::VAR_WAS_LOOP_VAR) {
-            loop_vars.push(i as u16);
-        }
-        if vr.field_bool(stores, ds::VAR_PLACE_BUFFER) {
-            place_buffers.push(i as u16);
-        }
-        if vr.field_bool(stores, ds::VAR_REF_HOME) {
-            ref_homes.push(i as u16);
-        }
-        if vr.field_bool(stores, ds::VAR_ITERATION_SOURCE) {
-            iteration_sources.push(i as u16);
-        }
-        if vr.field_bool(stores, ds::VAR_WALK_SCRATCH) {
-            walk_scratches.push(i as u16);
-        }
-        if vr.field_bool(stores, ds::VAR_AMP_LINK) {
-            amp_links.push(i as u16);
-        }
-        if vr.field_bool(stores, ds::VAR_MATERIALISED) {
-            materialised.push(i as u16);
+        for (k, (field, _)) in SIDE_FLAGS.iter().enumerate() {
+            if vr.field_bool(stores, *field) {
+                flagged.push((k, i as u16));
+            }
         }
         viewed.push(read_dep_list(stores, vr, ds::VAR_VIEWED));
         join_owners.push(read_dep_list(stores, vr, ds::VAR_JOIN_OWNERS));
@@ -1013,28 +1003,9 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
         .collect();
     let inline_refs = read_dep_list(stores, parent, base + ds::FN_INLINE_REFS);
     let mut f = Function::from_snapshot(&name, &file, vars, names, inline_refs);
-    for v in arm_consumed {
-        f.set_arm_consumed(v);
+    for (k, v) in flagged {
+        (SIDE_FLAGS[k].1)(&mut f, v);
     }
-    for v in loop_vars {
-        f.served_as_loop_var(v);
-    }
-    for v in place_buffers {
-        f.mark_place_buffer(v);
-    }
-    for v in ref_homes {
-        f.mark_ref_home(v);
-    }
-    for v in iteration_sources {
-        f.set_iteration_source(v);
-    }
-    for v in walk_scratches {
-        f.set_walk_scratch(v);
-    }
-    for v in amp_links {
-        f.set_amp_link(v);
-    }
-    f.materialised_views.extend(materialised);
     for (v, list) in viewed.into_iter().enumerate() {
         f.set_viewed(v as u16, list);
     }
