@@ -448,7 +448,6 @@ const SEARCH_INDEX=[
 {name:"cbor::decode",kind:"fn",url:"lib-cbor-api.html"},
 {name:"cbor::get",kind:"fn",url:"lib-cbor-api.html"},
 {name:"crypto",kind:"library",url:"lib-crypto.html"},
-{name:"crypto guide",kind:"guide",url:"lib-crypto-guide.html"},
 {name:"crypto::sha256",kind:"fn",url:"lib-crypto-api.html"},
 {name:"crypto::sha256_b64",kind:"fn",url:"lib-crypto-api.html"},
 {name:"crypto::hmac_sha256",kind:"fn",url:"lib-crypto-api.html"},

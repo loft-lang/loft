@@ -252,6 +252,7 @@ fn copy_bind_verdict(
     if function.is_argument(container) {
         return "observed:parameter";
     }
+    // @FR-O-Proxy asks oracle — a trace's verdict that drives no emission.
     if !function.tp(container).depend().is_empty() {
         return "observed:borrowed-container";
     }

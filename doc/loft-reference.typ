@@ -2503,13 +2503,16 @@ q is an independent COPY of element 0
   assert(q.x == 99, "the copy itself did change");
 ```
 
-A PLAIN struct answers the same two questions differently, so here they are side by side. Reading one out of an element gives a view, and writing the view reaches the element.
+A PLAIN struct binds the same way: reading one out of an element copies it, so the element keeps its stock. Write '&' to link the element instead, and a write through the link reaches it.
 
 ```rust
   shelf =[Product {name: "Pear", price: 90, stock: 10 }];
-  item = shelf[0];
+  snapshot = shelf[0];
+  snapshot.stock = 5;
+  assert(snapshot.stock == 5 and shelf[0].stock == 10, "binding a plain struct element copies it");
+  item = &shelf[0];
   item.stock = 7;
-  assert(shelf[0].stock == 7, "a plain struct element read is a view");
+  assert(shelf[0].stock == 7, "'&' links the element");
 ```
 
 Binding the whole value copies it, so the original keeps its own stock.
@@ -2533,7 +2536,7 @@ The same field expression, in the two positions: bound it copies, passed it does
   assert(cx8.v[0] == 99, "passing the same field shares it");
 ```
 
-Write '&' to get a live link where a bind would otherwise copy.
+'&' on a name links the record that name holds.
 
 ```rust
   linked = &item;
@@ -2546,9 +2549,9 @@ A '-\> &Product' helper reaches the element inside 'shelf' directly.
 ```rust
   first_product(shelf).stock = 12;
   assert(shelf[0].stock == 12, "writing through a -> &Product call updates shelf[0]");
-  viewed = first_product(shelf);
-  viewed.stock -= 2;
-  assert(shelf[0].stock == 10, "a plain bind of -> &Product views the element");
+  copied = first_product(shelf);
+  copied.stock -= 2;
+  assert(copied.stock == 10 and shelf[0].stock == 12, "a plain bind of -> &Product copies the element");
   linked_first = &first_product(shelf);
   linked_first.stock = 6;
   assert(shelf[0].stock == 6, "'&' on a -> &Product call links the element");
