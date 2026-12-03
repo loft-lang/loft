@@ -183,15 +183,21 @@ scan: an upper bound, types unknown), the places that WRITE THROUGH an un-`&`'d 
   `freeze:broken` change, and `lost-write` is the net under it: a write into a copy that is
   then dropped is what that lint reports.
 
-**What the ruling still has to say** — the same view is given by four other forms, and they
-are not `=` binds:
+**What the ruling covers** (owner, 2026-12-03):
 
-| Form | Today | Under "a bind copies" |
+| Form | Today | Under the ruling |
 |---|---|---|
-| a loop variable, `for e in v { e.hp -= 1 }` (`I-Item`) | a view: the write reaches the element | the owner's call — the idiom is the documented way to update every element |
-| a match capture of an interior place (`P-Cap-View`) | a view | the owner's call |
-| a plain bind of a `-> &T` call, `e = first(s)` (@PLN232 Q2, ruled 2026-11-27: *a view for a record*) | a view | contradicts the ruling as it stands; `e = &first(s)` links |
-| a parameter and a closure's capture (`F-ParamHeap`, `L-CapHeap`) | shared with the caller, the source | not binds; unchanged unless the owner says otherwise |
+| a plain bind of a projection, `c = o.inner`, `e = v[0]` | a view | a copy; `&` links |
+| a plain bind of a place return, `e = first(s)` | a view for a record (@PLN232 Q2, ruled 2026-11-27) — measured `9 9` on both backends (`a08b_place_bind`) | **a copy, and `e = &first(s)` is the link** — `2 9`.  This supersedes Q2's record half; the call in a place position (`first(s).hp = 3`, an argument) is unchanged |
+| a loop variable, a match capture | names the element or the part it matched | **not binds, so not covered**: unchanged |
+| a parameter, a closure's capture | shared with the caller, the source | not binds; unchanged |
+
+**An edit the rule text owes.**  `(I-Item)` and `(P-Cap-View)` define the loop variable and the
+match capture BY REFERENCE to `(B-View)` (*"such a view … materialises on the same terms"*).
+When `(B-View)` becomes an optimisation they are restated to stand alone — the loop variable
+names the element being visited, a capture names the part it matched, a write through either
+reaches the collection or the subject — or an implementation of the new bind rule to the
+letter carries the copy into loops by inheritance.
 
 ## The docs check — LOFT.md § Recursive types
 
