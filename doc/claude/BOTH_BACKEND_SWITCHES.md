@@ -289,6 +289,12 @@ vacuous.  `LOFT_TRACE_DISTURB=1` names each such bind (`[copy-bind]`), and
 `unobserved` copy cannot change an answer — its container is a local nothing reads after the
 write — and only an `observed` one needs reading, to be spelled `&` or kept as a copy.
 
+**`LOFT_NO_LINK_SPLIT=1`** (`@FR-B-Scope`, parser, BOTH backends) keeps ONE variable for a
+name bound `&` in one scope and plainly in a later one, so the `&` mark rides from one binding
+to the other: a plain bind writes through the ended link, and a `&` makes the earlier plain bind
+a copy into an unbound variable.  It is the falsifier of
+`binding/B-Scope/a-link-and-a-plain-bind-of-one-name-in-ended-scopes-are-two-bindings`.
+
 The copy rule meets a CAPTURED local at three switches, each the falsifier of a cell in
 `closures/L-CapHeap` or `closures/L-CapWrite`:
 
