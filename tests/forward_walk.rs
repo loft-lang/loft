@@ -25,6 +25,10 @@ const WALKS: &[(&str, &str, bool)] = &[
     ("n_handed_on", "x", false),
     // `b` is a `&` parameter: the caller passes the walked vector as it (`both(w, w)`).
     ("n_both", "x", false),
+    // A comprehension's walk over its source.
+    ("n_comp_walk", "x", true),
+    ("n_comp_handed_on", "x", false),
+    ("n_comp_both", "x", false),
 ];
 
 fn loft(env: &[(&str, &str)]) -> (String, String, bool) {

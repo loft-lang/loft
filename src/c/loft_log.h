@@ -440,7 +440,7 @@ static int loft_log_level_of(loft_cx *cx, char *shown, const char **rel_out) {
 
 /* `@FR-R-QuietLog` — `__log_on(severity, file)`: would `loft_log_record` write a record of
  * `sev` from `file` now?  The same reload and the same level test, nothing written. */
-static uint8_t loft_log_on(loft_cx *cx, int64_t sev, loft_str file) {
+static uint8_t loft_log_on(loft_cx *cx, loft_int sev, loft_str file) {
     char *shown;
     const char *rel;
     int level;

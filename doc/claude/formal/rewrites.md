@@ -7236,6 +7236,11 @@ falsifier).
                  used — with the walk's own handle held to element reads.  A record
                  parameter whose type holds scalars only (no vector, text or reference at
                  any depth) is not one that may be `d`: it owns no vector to resize.
+                 COMPREHENSION CLAUSE: a comprehension's walk over its source, `[for p in v
+                 …]`, is the same walk — the handle, `p#index = -1` and the loop among the
+                 comprehension's own statements — under the same body check, and is counted
+                 the same way; it carries no reverse-step test, since a comprehension cannot
+                 `#remove`.  A walk `(R-Stream)` fused into it is part of its body.
 ```
 
 **In words.** Site: `forward_walk::rewrite_program`, after the scope pass, re-laying out the
