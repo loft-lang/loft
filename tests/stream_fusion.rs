@@ -114,7 +114,7 @@ const VERDICTS: [&str; 43] = [
     "n_k_walker_arg_after_reads_counter walker n_after declined: an argument after the comprehension could see it move",
     "n_k_walker_arg_after_reads_field walker n_after declined: an argument after the comprehension could see it move",
     "n_k_walker_hands_on walker n_hand declined: the vector parameter is not a walk's source",
-    "n_k_walker_index walker n_idx_sum declined: the vector parameter is not a walk's source",
+    "n_k_walker_index walker n_idx_sum declined: the vector parameter is named more than once",
     "n_k_walker_not_const walker n_plain declined: the vector parameter is not `const`",
     "n_k_walker_prologue_prints walker n_loud declined: the walker does work before its walk",
     "n_k_walker_prologue_reads_field walker n_pre_reads declined: the walker reads stored data before its walk, which the producer writes",
