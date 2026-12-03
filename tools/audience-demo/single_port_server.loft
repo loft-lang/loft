@@ -312,7 +312,7 @@ fn broadcast(world: World, msg: text) {
 // (not reassign) so a repeat request just extends the list — advance_replays
 // reads each cell's CURRENT value at send time, so re-replay is consistent.
 fn queue_replay(world: World, cid: integer) {
-  p = world.players[cid];
+  p = &world.players[cid];
   if p == null { return; }
   for cell in world.cells { p.replay_keys += [cell.ck]; }
 }
@@ -358,7 +358,7 @@ fn handle_message(world: World, cid: integer, msg_id: integer, payload: text) {
     }
     world.cells += [Cell{ck: k, x: x as i32? ?? 0, y: y as i32? ?? 0, color: c as u8? ?? 0,
                          birth_tick: world.tick as u32? ?? 0}];
-    p = world.players[cid];
+    p = &world.players[cid];
     if p != null {
       p.lx = x;
       p.ly = y;

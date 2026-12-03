@@ -744,7 +744,8 @@ fn test() {
     p170_bs += [P170Bag {}];
     p170_x = p170_bs[len(p170_bs) - 1] ?? P170Bag {};
     p170_mutate_bag(p170_x, 1);
-    assert(len(p170_bs[0].items) == 1, \"mutated through alias\");
+    // `@FR-B-Copy`: the reassign took the element's value, so the call writes that copy.
+    assert(len(p170_x.items) == 1 && len(p170_bs[0].items) == 0, \"the reassign bound the element's copy\");
 }"
     )
     .warning("Dead assignment — 'p170_x' is overwritten before being read at p170_struct_placeholder_then_vec_elem_reassign:5:25")
@@ -826,7 +827,8 @@ fn test() {
     p170c_x = P170CBag { val: 0 };
     p170c_x = p170c_v[0];
     p170c_bump(p170c_x);
-    assert(p170c_v[0].val == 6, \"bumped first elem\");
+    // `@FR-B-Copy`: the reassign took the element's value (5, not the placeholder's 0).
+    assert(p170c_x.val == 6 && p170c_v[0].val == 5, \"bumped the element's copy\");
 }"
     )
     .warning("Dead assignment — 'p170c_x' is overwritten before being read at p170_placeholder_conditional_then_reassign:5:35")
