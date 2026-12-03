@@ -38,7 +38,7 @@ takes `--runtime` or `--no-runtime`.
 now checks a saved store's record numbers and lengths before it uses the file, as
 `store_load_untrusted` did, and refuses a damaged or edited file with a line saying what is
 wrong.  Replace `store_load_untrusted(r, path)` with `store_load(r, path)`.  Loading a large
-file takes longer (up to about half again; a small file is unchanged); in return the program
+file takes a little longer (about a fifth; a small file is unchanged); in return the program
 reading the data no longer pays for checks in its loops.  A `.guard` that does not match its
 file is still reported and the file read, as before.
 

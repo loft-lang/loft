@@ -1470,6 +1470,31 @@ static void loft_vc_prepare(loft_cx *cx, const loft_tdesc *T, uint32_t nt) {
         cx->vc_kind[i] = !loft_vc_holds_numbers(cx, T, nt, (uint16_t) i) ? LOFT_VC_NONE
                          : T[i].kind == LOFT_T_TEXT                    ? LOFT_VC_TEXT
                                                                        : LOFT_VC_WALK;
+    /* Each struct's fields that hold something to read, in order, so a record visits only
+     * those: a record of numbers and one text checks the text and nothing else. */
+    size_t total = 0;
+    for (uint32_t i = 0; i < nt; i++)
+        if (T[i].kind == LOFT_T_STRUCT) total += T[i].n;
+    free(cx->vc_fields);
+    free(cx->vc_field_at);
+    cx->vc_fields = (loft_vc_field *) malloc((total ? total : 1) * sizeof *cx->vc_fields);
+    cx->vc_field_at = (uint32_t *) malloc(((size_t) nt + 1) * sizeof *cx->vc_field_at);
+    if (!cx->vc_fields || !cx->vc_field_at) { fputs("loft: out of memory\n", stderr); abort(); }
+    uint32_t at = 0;
+    for (uint32_t i = 0; i < nt; i++) {
+        cx->vc_field_at[i] = at;
+        if (T[i].kind != LOFT_T_STRUCT) continue;
+        for (uint16_t f = 0; f < T[i].n; f++) {
+            uint16_t ft = T[i].fields[f].type;
+            uint8_t k = ft < nt ? cx->vc_kind[ft] : LOFT_VC_WALK;
+            if (k == LOFT_VC_NONE) continue;
+            cx->vc_fields[at].pos = T[i].fields[f].pos;
+            cx->vc_fields[at].type = ft;
+            cx->vc_fields[at].kind = k;
+            at++;
+        }
+    }
+    cx->vc_field_at[nt] = at;
     cx->vc_kind_of = T;
     cx->vc_kind_n = nt;
 }
@@ -1495,21 +1520,20 @@ static void loft_vc_text(loft_cx *cx, loft_store_t *s, uint32_t rec, uint32_t po
 
 static void loft_validate_claims(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_t tp, loft_ref r, uint32_t *problems);
 
-/* The fields of struct `d` at `r`, the record already found to hold the whole struct — so every
- * field it lays out lies inside the store: a text field is checked in place, anything that
- * holds a number is walked, the rest hold none. */
-static void loft_vc_fields(loft_cx *cx, const loft_tdesc *T, uint32_t nt, const loft_tdesc *d, loft_ref r, uint32_t *problems) {
+/* The fields of struct type `tp` at `r` that hold something to read (`loft_vc_prepare`'s
+ * list), the record already found to hold the whole struct — so every field it lays out lies
+ * inside the store: a text field is checked in place, anything else that holds a number is
+ * walked. */
+static void loft_vc_fields(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_t tp, loft_ref r, uint32_t *problems) {
     loft_store_t *s = &cx->stores[r.store_nr];
-    for (uint16_t i = 0; i < d->n; i++) {
-        uint16_t ft = d->fields[i].type;
-        uint8_t k = LOFT_VC_KIND(ft);
-        if (k == LOFT_VC_NONE) continue;
-        if (k == LOFT_VC_TEXT) {
-            loft_vc_text(cx, s, r.rec, r.pos + d->fields[i].pos, problems);
+    const loft_vc_field *f = cx->vc_fields + cx->vc_field_at[tp], *end = cx->vc_fields + cx->vc_field_at[tp + 1];
+    for (; f < end; f++) {
+        if (f->kind == LOFT_VC_TEXT) {
+            loft_vc_text(cx, s, r.rec, r.pos + f->pos, problems);
             continue;
         }
-        loft_ref f = { r.store_nr, r.rec, r.pos + d->fields[i].pos, 0 };
-        loft_validate_claims(cx, T, nt, ft, f, problems);
+        loft_ref e = { r.store_nr, r.rec, r.pos + f->pos, 0 };
+        loft_validate_claims(cx, T, nt, f->type, e, problems);
     }
 }
 
@@ -1959,7 +1983,7 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
         loft_vc_text(cx, s, r.rec, r.pos, problems);
         return;
     case LOFT_T_STRUCT:
-        loft_vc_fields(cx, T, nt, d, r, problems);
+        loft_vc_fields(cx, T, nt, tp, r, problems);
         return;
     case LOFT_T_VECTOR: {
         uint32_t cur = loft_u32(cx, s, r.rec, r.pos);
@@ -1982,10 +2006,10 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
             for (uint32_t i = 0; i < len && *problems <= 8; i++) loft_vc_text(cx, s, cur, 8 + size * i, problems);
             return;
         }
-        if (T[d->elem].kind == LOFT_T_STRUCT) {
+        if (d->elem < nt && T[d->elem].kind == LOFT_T_STRUCT) {
             for (uint32_t i = 0; i < len && *problems <= 8; i++) {
                 loft_ref e = { r.store_nr, cur, 8 + size * i, 0 };
-                loft_vc_fields(cx, T, nt, &T[d->elem], e, problems);
+                loft_vc_fields(cx, T, nt, d->elem, e, problems);
             }
             return;
         }

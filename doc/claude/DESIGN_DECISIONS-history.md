@@ -5393,3 +5393,10 @@ load no longer walks the chain a second time for them.  Counted on the walk (20 
 instructions a record before, 195 after the table.  Left: the remaining per-field loop (a
 per-struct list of the fields that hold a number), the free-list rebuild's own chain pass.
 
+**Within the bound (2026-12-03).**  Each struct's fields that hold something to read are listed
+once beside the type table (`loft_vc_prepare`'s `vc_fields`), so a record visits only those —
+a record of numbers and one text checks the text alone.  The same image and program: the walk
+about 450 µs a load, the 12 MB load 2,830 µs against 2,380 µs with no walk, +19 % — inside the
+owner's 20 %; the 8 KB load unchanged.  Falsified on the emitted C: with text fields left off
+the list, a record's text with a lying length and one that is not UTF-8 both loaded.
+
