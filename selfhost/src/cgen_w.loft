@@ -462,6 +462,10 @@ struct W {
   // `loop_call_at`, innermost last.
   loop_calls: vector<integer>,
   loop_call_at: vector<integer>,
+  // Per open loop, the variables whose `??` is written as a mask select there (`select_vars`),
+  // flattened the same way: each loop's start in `select_at`, innermost last.
+  select_vars: vector<integer>,
+  select_at: vector<integer>,
   // `@FR-R-Version`: a fast twin is being written (`vf`); the marker kind and site number of
   // the call `expr` is writing; the sites the enclosing loops' preludes decided (`v_site`),
   // each one's flag and the held inputs it read; the flags a plain copy holds true.

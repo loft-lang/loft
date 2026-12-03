@@ -8592,8 +8592,11 @@ fn functions_containing(text: &str, needle: &str) -> std::collections::BTreeSet<
 /// A not-null test's else keeps `LOFT_COLD_PATH()` (a predicted jump) where the fallback is a
 /// float, and drops it where an integer falls back to a literal (`v[i] ?? 0`), which the
 /// compiler then turns into a select: hex_form `boundary_loops` −36 % (clang), −9 % (gcc);
-/// a float discharge without the marker cost bench 11 `par` 23–49 %.  Values hand-computed:
-/// 10 + 20 + 30 + 0 (index 3 past the end) = 60, and 1.5 + 0.0 = 1.5.
+/// a float discharge without the marker cost bench 11 `par` 23–49 %.  In a STRAIGHT loop over
+/// the element the turn reads, `@FR-R-NullSelect` writes the float's discharge as a mask select
+/// instead (`fsum`); one in a loop with an `if` of its own keeps the marker (`fpick`).  Values
+/// hand-computed: 10 + 20 + 30 + 0 (index 3 past the end) = 60, 1.5 + 0.0 = 1.5, and of 1.5 and
+/// 0.0 only 1.5 is over 1.
 #[test]
 fn an_integer_literal_fallback_is_unmarked_and_a_float_one_keeps_its_cold_path() {
     if !have_cc() {
@@ -8606,7 +8609,9 @@ fn an_integer_literal_fallback_is_unmarked_and_a_float_one_keeps_its_cold_path()
         &file,
         "fn isum(v: vector<integer>) -> integer { s = 0; for i in 0..4 { s += v[i] ?? 0; } s }\n\
          fn fsum(v: vector<float>) -> float { s = 0.0; for i in 0..2 { s += v[i] ?? 0.0; } s }\n\
-         fn main() { println(\"{isum([10, 20, 30])} {fsum([1.5])}\"); }\n",
+         fn fpick(v: vector<float>) -> float { s = 0.0; \
+         for i in 0..2 { x = v[i] ?? 0.0; if x > 1.0 { s += x; } } s }\n\
+         fn main() { println(\"{isum([10, 20, 30])} {fsum([1.5])} {fpick([1.5])}\"); }\n",
     )
     .expect("write program");
     let c = dir.join("cold.c");
@@ -8644,9 +8649,14 @@ fn an_integer_literal_fallback_is_unmarked_and_a_float_one_keeps_its_cold_path()
         body("n_isum")
     );
     assert!(
-        body("n_fsum").contains("LOFT_COLD_PATH"),
-        "a float `?? 0.0` keeps its cold path:\n{}",
+        body("n_fsum").contains("loft_nn_or_float(") && !body("n_fsum").contains("LOFT_COLD_PATH"),
+        "a float `?? 0.0` in a straight loop is a select:\n{}",
         body("n_fsum")
+    );
+    assert!(
+        body("n_fpick").contains("LOFT_COLD_PATH"),
+        "a float `?? 0.0` in a loop with an `if` keeps its cold path:\n{}",
+        body("n_fpick")
     );
     let exe = dir.join("cold");
     let cc = loft::platform::process::harness_command("cc")
@@ -8665,7 +8675,7 @@ fn an_integer_literal_fallback_is_unmarked_and_a_float_one_keeps_its_cold_path()
     let out = loft::platform::process::harness_command(&exe)
         .output()
         .expect("run");
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "60 1.5\n");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "60 1.5 1.5\n");
 }
 
 /// `@FR-R-Version` over narrow elements: a leaf that reads a `u32` and a `u8` element and

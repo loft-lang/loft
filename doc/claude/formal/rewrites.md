@@ -184,7 +184,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-AppendTwin)` | `R-AppendTwin` c · `/loop-window` c · `/mint` c |
 | `(R-Base)` | `R-Base` c · `/counter` c · `/grid` c · `/guard` c · `/length-local` c · `/split` c · `/wrap-select` c |
 | `(R-BoundAppend)` | `R-BoundAppend` parse |
-| `(R-BoundedNest)` | `/kernel` ir |
+| `(R-BoundedNest)` | counted; admitted on no bench program |
 | `(R-BufferReturn)` | `R-BufferReturn` c · `/bind` c |
 | `(R-ByteCopy)` | `R-ByteCopy` ir |
 | `(R-CSplit)` | `R-CSplit` c |
@@ -256,6 +256,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-MoveLast)` | `R-MoveLast` ir · `/host` ir · `/local` ir |
 | `(R-NoThreads)` | `R-NoThreads` c |
 | `(R-NonSentinelParam)` | `R-NonSentinelParam` c · `/twin` c |
+| `(R-NullSelect)` | `R-NullSelect` c |
 | `(R-OpPriority)` | not counted — executor: opcode numbering by priority |
 | `(R-OperandSpan)` | not counted — executor: fixed-width operands bounds-checked once |
 | `(R-PathRelease)` | not counted — unbuilt: designed, not built |
@@ -267,7 +268,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-Push)` | `R-Push` c · `/read` c · `/sole` c |
 | `(R-PushFill)` | `R-PushFill` c · `/fill` ir · `/hash` c · `/held-run` c · `/run` c · `/run-header` c · `/several` ir · `/text` c |
 | `(R-PushRec)` | `R-PushRec` c · `/apart` c |
-| `(R-QuietLog)` | `R-QuietLog` ir |
+| `(R-QuietLog)` | counted; admitted on no bench program |
 | `(R-Range)` | `R-Range` c · `/index` c |
 | `(R-RangedCall)` | `R-RangedCall` c · `/guard` c |
 | `(R-Rebind)` | `R-Rebind` ir |
@@ -295,7 +296,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-StartStep)` | `R-StartStep` interp |
 | `(R-State)` | not counted — condition: the hoist state the header rules share; counted under them |
 | `(R-StickySum)` | `R-StickySum` c |
-| `(R-Stream)` | `R-Stream` ir · `/walker` ir |
+| `(R-Stream)` | counted; admitted on no bench program |
 | `(R-Switch)` | not counted — meta: every rewrite's switch and falsifier |
 | `(R-TableHandle)` | `R-TableHandle` c |
 | `(R-Tabulate)` | `R-Tabulate` c |
@@ -1242,6 +1243,36 @@ address in range is never null, so the read's own null test folds as well.  Swit
 `LOFT_NO_COUNTER_SPLIT`.  Site: `FnWriter::split_copies` (the port's `cgen_loop::split_copies`).
 Census row `R-Base/split`.  Guard `tests/counter_split.rs` over
 `tests/scripts/a-loop-over-a-shorter-vector-splits-its-range.loft`.
+
+```
+  (R-NullSelect) In a counted loop whose body is STRAIGHT — after its iterator nothing but
+                 assignments and operators: no inner loop, no `break`, `continue`,
+                 `return` or `yield`, no call of a function or through a function
+                 value, and no `if` but the discharges this rule writes — a float's or a
+                 single's `x ?? d` (`if x != null { x } else { d }`, `d` a literal or a
+                 variable) whose `x` is the element the turn reads at the loop's counter
+                 (`v[i]`, `v[i].f`) is written as a MASK select: `x` where `x == x`, `d`
+                 where it is not (the float null is NaN), the bits chosen whole.  Each
+                 answer is the branch's, bit for bit — a `-0.0` and an infinity are
+                 numbers and kept, a null default stays null — and both sides are
+                 evaluated, which a literal or a variable may be.  The branch the
+                 discharge otherwise is (`(R-Cold)`'s `LOFT_COLD_PATH()`) is the control
+                 flow that keeps such a loop from being vectorised; without it the C
+                 compiler vectorises the loop.  A discharge of a value the loop computes —
+                 an iteration's step, a function's answer — keeps its branch: there the
+                 select lengthens the chain each turn waits on and no vector loop gains
+                 (bench 11 `par` 1.48× slower with every float discharge a select).
+```
+
+Mask, not `? :`: under gcc's default `-ftrapping-math` a conditional of floats is not
+if-converted, nor is one of their integer bits; a 64-bit integer compare has no SSE2 vector
+form, so the mask is the float comparison `x == x` widened to all ones and applied to the
+bits (`loft_nn_or_float`, `loft_nn_or_f32` in `loft_rt.h`).  bench 14 `single_scale` (with
+`(R-Base)`'s split): 0.282× (ab.py, 0.278–0.284), gcc vectorising it with 16-byte vectors and
+clang at width 4; bench 16's 24 such discharges and every other routine of 14 unchanged.
+Switch `LOFT_NO_NULL_SELECT`.  Site: `FnWriter::null_select`, the loop's admission
+`FnWriter::select_vars` (the port's `cgen_loop` twin).  Census row `R-NullSelect`.  Guard
+`tests/null_select.rs` over `tests/scripts/a-number-discharged-in-a-straight-loop-is-a-select.loft`.
 
 **The length-local form.**  The end may also be a copy of a local `n` that holds `len(v)` for
 the rest of the function: `n = len(v)` its one assignment, and nothing that can run after it —
@@ -5247,7 +5278,8 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  (`LOFT_NOINLINE` in the C) on the cold half is load-bearing, not a
                  hint: without it the compiler folds the halves back together.  So
                  is `#[cold]` (`LOFT_COLD`, `LOFT_COLD_PATH()`): it is the branch weight
-                 that keeps the fast path's test a plain branch — without it LLVM
+                 that keeps the fast path's test a plain branch (except a discharge
+                 `(R-NullSelect)` writes as a select in a straight loop) — without it LLVM
                  may turn that test into flag arithmetic paid on every element,
                  and which form it picks then moves with unrelated code nearby.
                  FOLD CLAUSE: an off-fast-path answer computable from what the

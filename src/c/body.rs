@@ -125,6 +125,53 @@ fn copy_into_sub(data: &crate::data::Data, n: &Value, r: u16) -> bool {
         && crate::opt::body_writes::sub_record(data, &a[1]).is_some_and(|(root, _, _)| root == r))
 }
 
+/// Is `v` a number read from a vector's element at one of `counters` —
+/// `OpGet…(OpGetVector…(v, size, counter), field)`?
+fn element_at_counter(data: &crate::data::Data, v: &Value, counters: &[u16]) -> bool {
+    let Value::Call(get, args) = v.unspan() else {
+        return false;
+    };
+    if !matches!(data.def(*get).name(), "OpGetFloat" | "OpGetSingle") {
+        return false;
+    }
+    let Some(Value::Call(elem, at)) = args.first().map(Value::unspan) else {
+        return false;
+    };
+    matches!(
+        data.def(*elem).name(),
+        "OpGetVector" | "OpGetVectorNullable"
+    ) && matches!(at.get(2).map(Value::unspan), Some(Value::Var(i)) if counters.contains(i))
+}
+
+/// `if x != null { x } else { d }` over a float or a single `x` with `d` a literal or a
+/// variable — a number's `x ?? d` — answers `x` and whether it is a single; anything else `None`.
+fn null_default(
+    data: &crate::data::Data,
+    cond: &Value,
+    t: &Value,
+    e: &Value,
+) -> Option<(u16, bool)> {
+    let Value::Call(op, args) = cond.unspan() else {
+        return None;
+    };
+    let single = match data.def(*op).name() {
+        "OpConvBoolFromSingle" => true,
+        "OpConvBoolFromFloat" => false,
+        _ => return None,
+    };
+    let [arg] = args.as_slice() else {
+        return None;
+    };
+    let (Value::Var(x), Value::Var(y)) = (arg.unspan(), t.unspan()) else {
+        return None;
+    };
+    let cheap = matches!(
+        e.unspan(),
+        Value::Float(_) | Value::Single(_) | Value::Var(_)
+    );
+    (x == y && cheap).then_some((*x, single))
+}
+
 /// How [`FnWriter::value_args`] evaluates a call's ordinary arguments.
 #[derive(Clone, Copy)]
 struct ArgOrder {
@@ -218,6 +265,9 @@ pub(crate) struct FnWriter<'a> {
     /// Per open loop, the functions its body calls: `@FR-R-Inline`'s twin clause makes them
     /// roots of `Cx::hot_helpers` when the loop calls an `__inv` twin.
     loop_calls: Vec<std::collections::BTreeSet<u32>>,
+    /// Per enclosing loop: the variables whose `??` is written as a mask select there
+    /// (`select_vars`, `null_select`); empty for a loop that is not straight.
+    straight_loops: Vec<Vec<u16>>,
     /// `@FR-R-Header`'s growth half: the held headers derived again after every statement
     /// that grows their vector (`refresh_grown_header`), and the paths the verdict just
     /// admitted under it, which `hold_vectors` binds.
@@ -982,6 +1032,7 @@ impl<'a> FnWriter<'a> {
             labels: 0,
             headers: Vec::new(),
             loop_calls: Vec::new(),
+            straight_loops: Vec::new(),
             grown_headers: std::collections::HashSet::new(),
             pending_grown: Vec::new(),
             kh_passed: std::collections::HashSet::new(),
@@ -5919,6 +5970,8 @@ impl FnWriter<'_> {
             });
         }
         self.loop_calls.push(calls);
+        let selects = self.select_vars(b);
+        self.straight_loops.push(selects);
         self.hold_invariants(b, ind)?;
         let mints = self.hold_vectors(b, ind)?;
         self.hold_versions(b, ind)?;
@@ -5963,6 +6016,7 @@ impl FnWriter<'_> {
         self.grid_facts.truncate(grid_at);
         self.headers.pop();
         self.loop_calls.pop();
+        self.straight_loops.pop();
         self.push_heads.pop();
         self.scalars.pop();
         self.invariants.pop();
@@ -10242,6 +10296,10 @@ impl FnWriter<'_> {
         if let Some(want) = self.version_decided(cond) {
             return self.assign(if want { t } else { e }, target, c, ind);
         }
+        if let Some(select) = self.null_select(cond, t, e, ind)? {
+            self.line(ind, &format!("{target} = {select};"));
+            return Ok(());
+        }
         let null_test = self.null_test(cond);
         let cond_v = cond;
         // Only the test is evaluated before the `if`; each arm's work — its call temporaries
@@ -10259,6 +10317,96 @@ impl FnWriter<'_> {
         self.assign(e, target, c, ind + 1)?;
         self.line(ind, "}");
         Ok(())
+    }
+
+    /// `@FR-R-NullSelect`: in a STRAIGHT counted loop ([`Self::select_vars`]) a float's or a
+    /// single's `x ?? d` — `if x != null { x } else { d }`, `d` a literal or a variable, `x` the
+    /// element the turn reads at the loop's counter — is the mask select `loft_nn_or_float` /
+    /// `loft_nn_or_f32`: no branch, so the loop is one the C compiler can vectorise.  Anywhere
+    /// else the discharge stays the branch `LOFT_COLD_PATH()` keeps.
+    /// `LOFT_NO_NULL_SELECT=1` keeps the branch everywhere.
+    fn null_select(
+        &mut self,
+        cond: &Value,
+        t: &Value,
+        e: &Value,
+        ind: usize,
+    ) -> Result<Option<String>, String> {
+        if crate::env_once!(std::env::var("LOFT_NO_NULL_SELECT").is_ok_and(|v| v != "0")) {
+            return Ok(None);
+        }
+        let Some((x, single)) = null_default(self.cx.data, cond, t, e) else {
+            return Ok(None);
+        };
+        if !self
+            .straight_loops
+            .last()
+            .is_some_and(|vars| vars.contains(&x))
+        {
+            return Ok(None);
+        }
+        let d = self.expr(e, ind)?;
+        crate::rewrite_census::fired("R-NullSelect", 1);
+        Ok(Some(if single {
+            format!("loft_nn_or_f32({}, {})", self.var(x), as_single(d)?)
+        } else {
+            format!("loft_nn_or_float({}, {})", self.var(x), as_float(d)?)
+        }))
+    }
+
+    /// The variables whose `??` [`Self::null_select`] writes as a select in loop `b`: none unless
+    /// `b` is a counted range whose body is STRAIGHT — after its iterator nothing but
+    /// assignments and operators: no loop, no `break`, `continue`, `return` or `yield`, no call
+    /// of a function or through a function value, and no `if` but a number's `??`
+    /// ([`null_default`]) — and then each variable such a `??` tests that is set from the
+    /// element the turn reads at the counter (`OpGet…(OpGetVector…(v, size, counter), field)`).
+    /// A value the loop computes — a step of an iteration, a function's answer — keeps its
+    /// branch: there a select lengthens the chain each turn waits on, and no vector loop gains.
+    fn select_vars(&self, b: &Block) -> Vec<u16> {
+        let data = self.cx.data;
+        let Ok(rc) = crate::loop_shape::range_counters(b, data) else {
+            return Vec::new();
+        };
+        let counters = [rc.index, rc.loop_var];
+        let body = &b.operators[1..];
+        let crooked = body.iter().any(|op| {
+            op.any_node(&mut |n| match n {
+                Value::Loop(_)
+                | Value::Break(_)
+                | Value::Continue(_)
+                | Value::Return(_)
+                | Value::Yield(_)
+                | Value::CallRef(..) => true,
+                Value::Call(d, _) => !data.def(*d).name().starts_with("Op"),
+                Value::If(c, t, e) => null_default(data, c, t, e).is_none(),
+                _ => false,
+            })
+        });
+        if crooked {
+            return Vec::new();
+        }
+        let mut tested = Vec::new();
+        for op in body {
+            op.walk(&mut |n| {
+                if let Value::If(c, t, e) = n
+                    && let Some((x, _)) = null_default(data, c, t, e)
+                {
+                    tested.push(x);
+                }
+            });
+        }
+        let mut read = Vec::new();
+        for op in body {
+            op.walk(&mut |n| {
+                if let Value::Set(x, rhs) = n
+                    && tested.contains(x)
+                    && element_at_counter(data, rhs, &counters)
+                {
+                    read.push(*x);
+                }
+            });
+        }
+        read
     }
 
     /// An integer's `?? <literal>` — a not-null test of an integer whose else gives a literal —

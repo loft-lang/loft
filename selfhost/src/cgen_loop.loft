@@ -1853,9 +1853,54 @@ fn loop_stmt_inner(x: Cx, w: W, lp: ir::Block, ind: integer) {
   loop_copy(x, w, lp, ind);
 }
 
+// port: body.rs fn select_vars — the variables whose `??` loop `lp` writes as a select: none
+// unless `lp` is a counted range whose body is straight, then each such `??`'s variable set
+// from the element the turn reads at the counter.
+fn select_vars(x: Cx, lp: ir::Block) -> vector<integer> {
+  rc = loop_shape::range_counters(lp, x.b.data.definitions) ?? return [];
+  counters = [rc.index, rc.loop_var];
+  body = ir::NdInsert { items: lp.operators[1..len(lp.operators)] };
+  crooked = [false];
+  tested: vector<integer> = [];
+  opt_non_sentinel::walk(body, fn(n: ir::Node) {
+    match n {
+      NdLoop => { crooked[0] = true; },
+      NdBreak => { crooked[0] = true; },
+      NdContinue => { crooked[0] = true; },
+      NdReturn => { crooked[0] = true; },
+      NdYield => { crooked[0] = true; },
+      NdCallRef => { crooked[0] = true; },
+      NdCall { def_nr, args: _ } => { if !cgen_fn::def_name(x.b, def_nr).starts_with("Op") { crooked[0] = true; } },
+      NdIf { cond, t, f } => {
+        v = cgen_fn::null_default(x.b, cond, t, f, [false]);
+        if v < 0 { crooked[0] = true; } else { tested += [v]; }
+      },
+      _ => {},
+    }
+  });
+  if crooked[0]! {
+    return [];
+  }
+  read: vector<integer> = [];
+  opt_non_sentinel::walk(body, fn(n: ir::Node) {
+    match n {
+      NdSet { var, inner } => {
+        if tested.contains(var) && cgen_fn::element_at_counter(x.b, inner, counters) {
+          read += [var];
+        }
+      },
+      _ => {},
+    }
+  });
+  read
+}
+
 // `loop_copy`: one copy of loop `lp` with what it holds — the file cursor, the invariants, the
 // vector and push headers, the windows, the fill — and their release after it.
 fn loop_copy(x: Cx, w: W, lp: ir::Block, ind: integer) {
+  // The variables whose `??` this loop writes as a select (`select_vars`).
+  w.select_at += [len(w.select_vars)];
+  w.select_vars += select_vars(x, lp);
   // The functions the loop's body calls (`loop_calls`).
   w.loop_call_at += [len(w.loop_calls)];
   walk_all(lp.operators, fn(n: ir::Node) {
@@ -1920,6 +1965,9 @@ fn loop_copy(x: Cx, w: W, lp: ir::Block, ind: integer) {
   at = w.loop_call_at[len(w.loop_call_at) - 1]!;
   w.loop_calls = w.loop_calls[0..at];
   w.loop_call_at = w.loop_call_at[0..len(w.loop_call_at) - 1];
+  sel = w.select_at[len(w.select_at) - 1]!;
+  w.select_vars = w.select_vars[0..sel];
+  w.select_at = w.select_at[0..len(w.select_at) - 1];
 }
 
 // `distinct_version` (`@FR-R-Alias`'s versioned clause): when loop `lp` grows this function's

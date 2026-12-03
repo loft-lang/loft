@@ -3221,6 +3221,31 @@ LOFT_HOT_INLINE double loft_pa_f64(loft_cx *cx, const uint8_t *p, uint32_t off) 
     memcpy(&v, p + off, 8);
     return v;
 }
+/* `@FR-R-NullSelect` — a number's `x ?? d` as a MASK select: `x` where it is a number (`x == x`
+ * is false only for NaN, the float null), `d` where it is null, bit for bit.  No branch, so a
+ * loop of such discharges is one the C compiler vectorises: a branch's `? :` is not if-converted
+ * under gcc's default -ftrapping-math, and a 64-bit integer compare has no SSE2 vector form, so
+ * the mask is built from the float comparison and applied on the integer bits. */
+LOFT_HOT_INLINE loft_float loft_nn_or_float(loft_float x, loft_float d) {
+    loft_uint xb, db, r;
+    loft_uint keep = (loft_uint) 0 - (loft_uint) (x == x);
+    loft_float t;
+    memcpy(&xb, &x, sizeof x);
+    memcpy(&db, &d, sizeof d);
+    r = (xb & keep) | (db & ~keep);
+    memcpy(&t, &r, sizeof t);
+    return t;
+}
+LOFT_HOT_INLINE float loft_nn_or_f32(float x, float d) {
+    uint32_t xb, db, r;
+    uint32_t keep = (uint32_t) 0 - (uint32_t) (x == x);
+    float t;
+    memcpy(&xb, &x, 4);
+    memcpy(&db, &d, 4);
+    r = (xb & keep) | (db & ~keep);
+    memcpy(&t, &r, 4);
+    return t;
+}
 LOFT_HOT_INLINE float loft_pa_f32(loft_cx *cx, const uint8_t *p, uint32_t off) {
     float v;
     if (!p) return (float) NAN;
