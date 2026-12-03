@@ -559,6 +559,19 @@ impl<'a> Lit<'a> {
                     n.for_each_child(&mut |c| self.check(c, in_loop));
                 }
             }
+            // A free of a temporary in a block that then returns: no later pass follows it.
+            Value::Block(b) if matches!(b.operators.last().map(Value::unspan), Some(Value::Return(_))) => {
+                for op in &b.operators {
+                    match op.unspan() {
+                        Value::Call(f, a)
+                            if ops.frees.contains(f)
+                                && *f != ops.frees[1]
+                                && var_of(a.first()).is_some_and(|t| self.temps.contains_key(&t))
+                                && a.len() == 1 => {}
+                        _ => self.check(op, in_loop),
+                    }
+                }
+            }
             Value::Set(x, rhs) if self.root(*x).is_some() => {
                 let r = self.root(*x).unwrap_or(u16::MAX);
                 let ok = if *x == r {

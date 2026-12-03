@@ -325,3 +325,33 @@ fn test_c8() { t = 0; for k in 0..7 { t += c8(k).v; } assert(t == 1 + 3 + 5 + 12
 
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// THE LITERAL CLAUSE: a literal's temporary minted inside a loop keeps its store — the
+/// `lt_kept_*` cells are kept, each once, and the `lt_declined_*` cells (a callee whose return
+/// borrows the literal, a record holding a text) are not; the values are the cells' own.
+#[test]
+fn a_literal_temporary_in_a_loop_keeps_its_store() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join(CELLS);
+    let out = loft(
+        &["--interpret", src.to_str().unwrap()],
+        &[("LOFT_TRACE_IR_LOOP_RECORD", "1"), ("LOFT_NO_CACHE", "1")],
+    );
+    let trace = String::from_utf8_lossy(&out.stderr);
+    let mut kept: Vec<&str> = trace
+        .lines()
+        .filter(|l| l.ends_with("kept across the passes (literal)"))
+        .filter_map(|l| l.split_whitespace().nth(1)?.strip_prefix("fn=n_lt_"))
+        .collect();
+    kept.sort_unstable();
+    assert_eq!(
+        kept,
+        [
+            "kept_appended",
+            "kept_arg",
+            "kept_return",
+            "kept_vector",
+            "kept_walk"
+        ],
+        "the literal clause's verdicts:\n{trace}"
+    );
+}
