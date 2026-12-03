@@ -416,8 +416,8 @@ cells that write a literal into such a slot — and its boundary is:
 | how the value arrives | a literal | the same value through a variable first (`o06`) |
 | what the library declares | a `pub` field of type `P?`, in a struct or a variant | `P?` only in a struct that is not `pub` (`o08`), in a signature, or nowhere |
 
-Both builds, both import spellings, a file library and a package; a compile error, so
-every backend.  No library in the local clone of the core libraries has a `pub` field of
+Both builds, both import spellings, a file library and a package, a browser build and a
+`#width 32` file; a compile error, so every backend.  No library in the local clone of the core libraries has a `pub` field of
 an optional record today; the other published libraries were not read.
 
 ### D19 — under `par`, a write through a `&T?` slot parameter of a helper is not refused; the C backend writes the parent's data
@@ -886,29 +886,34 @@ one file — 171 of 600, and 139 of 300 on the three start places of the second 
 Eight cells change HOW they fail: a literal written whole through a link at depth 0 into
 an in-line slot (`insert`, `replace` from a holder's field, a keyed element's field, a
 variant's field and a `vector<L?>` element) is refused with D18's message where the
-one-file form runs out of memory or answers wrong.  Interpreter; the C backend run is
-not in this text yet.
+one-file form runs out of memory, crashes or answers wrong; the `fill` and `fill2` cells
+of the same four starts, refused in one file for another reason, give D18's message too.
+The interpreter and the C backend are alike in every cell, of both matrices.
 
 **The matrix in a browser** (`link_matrix_cfg.py html`: each cell built with `--html` and
 its page loaded in headless Chromium by `html_run.js`): the same 171 of 600 cells, each
-failing as on the interpreter — 61 refused, 91 wrong answers, 19 that stop.  The three start places of the second
-batch in a browser: not in this text yet.
+failing as on the interpreter — 61 refused, 91 wrong answers, 19 that stop.  The three
+start places of the second batch: the same 139 of 300, one cell changing how it fails (`velemq.link.0.replace`, a
+crash on the interpreter and a wrong answer in the browser).
 
 **A link under `par` into what the workers share** (`uncrossed/p04`–`p28`, 25 programs,
 three configurations and the store records): the loop element and the context arguments
 are the parent's, read-only by rule.  Eighteen are right — every read through a link, every
-refusal of a write in the worker's body, a copy written.  Seven are D19.
+refusal of a write in the worker's body, a copy written.  Seven are D19.  In a browser
+and as `#width 32` files each of the 25 answers the same; in the browser the seven run and
+write the parent's data, as on the C backend.
 
 **C11 through a place return** (`uncrossed/r01`–`r03`): a link bound to a place return
 that names an IN-LINE `L?` field, then stepped, is not refused where the direct link
 (`cur = &h.head; cur = &cur.next`) is: a store freed twice from a local holder, a corrupt
 reference from a parameter, on all three configurations; the store records report both.
 Without the step it reads right.  It is C11's refusal missed on one more road, and D6's
-neighbour (there the field is a child and the fault needs a whole write).
+neighbour (there the field is a child and the fault needs a whole write).  The same in a
+browser and at 32 bits.
 
 ## What is still not crossed
 
-Of this family's list, nothing.  Not run: the eight D18 probes and the 25 `par` probes in
-a browser and as `#width 32` files; the two-child matrix through a library.  Owed from
+Of this family's list, nothing.  Not run: the two-child matrix through a library and in a
+browser.  Owed from
 P0 as before: the rows in RULE_CROSSINGS.md and the slot matrix, which follow the fixes
 and are the gathering stream's.
