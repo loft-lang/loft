@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// axis: declaration order (C4) — the type and helpers BELOW their use.  EXPECT: 28
+fn main() { println("{tsum(mk())}"); }
+fn tsum(t: Tree?) -> integer { if t == null { 0 } else { tsum(t.left) + t.key + tsum(t.right) } }
+fn mk() -> Tree { Tree { key: 4, left: Tree { key: 2, left: Tree { key: 1 }, right: Tree { key: 3 } }, right: Tree { key: 6, left: Tree { key: 5 }, right: Tree { key: 7 } } } }
+struct Tree { key: integer, left: Tree?, right: Tree? }

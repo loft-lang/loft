@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// the three-line swap over two ELEMENTS of a vector of records.  (B-Disturb): v[0] = r overwrites a record that holds the place; the view of the slot re-reads.  By the rule: EXPECT: 2 2
+struct P { v: integer }
+fn main() { v = [P { v: 1 }, P { v: 2 }]; tmp = v[0]; v[0] = v[1]; v[1] = tmp; println("{v[0].v} {v[1].v}"); }
