@@ -153,6 +153,46 @@ lines swap or do not by whether the field's type carries a `?`.  Two things for 
   (`a06d_swap_written_through`).  Either the sentence says "when a write through it stops
   reaching the container", or the advice is owed for reads whose answer the copy changes.
 
+### The owner's ruling on finding 4, and what it reaches (2026-12-03)
+
+**Ruling: a bind semantically COPIES; the compiler optimises the copy away where it cannot be
+observed.**  That makes `(B-View)` / `(H-View)` — today *"the one place aliasing is the
+default"* — an optimisation instead of a meaning: the swap swaps in every row above, a bind
+reads the same whatever is written below it, and `&` is the one way to alias.
+
+Measured before it is written into the rules (`probes/p2-recursive/view_scan.py`, a regex
+scan: an upper bound, types unknown), the places that WRITE THROUGH an un-`&`'d view today:
+
+| Corpus | projection binds | later written through | collection loops | loop variable written through |
+|---|---:|---:|---:|---:|
+| `selfhost/` (the largest loft program) | 1,850 | 152, in 38 files | 7,766 | 14, in 11 files |
+| the language suite's `rules/` | 913 | 141, in 55 files | 2,669 | 36, in 25 files |
+| `tests/scripts` | 374 | 43 | 1,263 | 18 |
+| `bench/` | 50 | 4 | 77 | 1 |
+| `default/`, `lib/` | 24 | 0 | 57 | 0 |
+
+- About one projection bind in twelve is written through.  Some of those mean the alias and
+  some never did: `bl = block[0]; bl.result = […]; code = NdBlock { block: [bl] }` builds a new
+  block from the changed value, which is the copy reading.  So each site is read, not
+  rewritten by rule.
+- **`selfhost/` holds no `x = &a.b` at all.**  Nobody writes the explicit link for a
+  projection today, because the plain bind already aliases.
+- Of the suite's hits, 114 are under `binding/`, `heap/` and `ownership/`: cells written to
+  assert the alias, whose expectations change with the rule.
+- It changes a documented surface (`c = o.i; c.v = 9` ⇒ `o.i.v == 9`, heap.md), so it is a
+  `freeze:broken` change, and `lost-write` is the net under it: a write into a copy that is
+  then dropped is what that lint reports.
+
+**What the ruling still has to say** — the same view is given by four other forms, and they
+are not `=` binds:
+
+| Form | Today | Under "a bind copies" |
+|---|---|---|
+| a loop variable, `for e in v { e.hp -= 1 }` (`I-Item`) | a view: the write reaches the element | the owner's call — the idiom is the documented way to update every element |
+| a match capture of an interior place (`P-Cap-View`) | a view | the owner's call |
+| a plain bind of a `-> &T` call, `e = first(s)` (@PLN232 Q2, ruled 2026-11-27: *a view for a record*) | a view | contradicts the ruling as it stands; `e = &first(s)` links |
+| a parameter and a closure's capture (`F-ParamHeap`, `L-CapHeap`) | shared with the caller, the source | not binds; unchanged unless the owner says otherwise |
+
 ## The docs check — LOFT.md § Recursive types
 
 | Claim | Probe | Class |
