@@ -164,6 +164,7 @@ hex_edge	passable	call	library:hex_edge	the movement loop's innermost query: fou
 hex_edge	edges_cut	call	library:hex_edge	every boundary edge pays a 6-deep helper chain
 hex_field	edgeset_count	call	library:hex_field	a triple loop through `edge_mat` -> `eg_index` -> `eg_dir_from`, which linear-scans six neighbours
 hex_field	trace	vector-read	library:hex_field	the loop stitcher rescans ALL edges to find each next one: O(n^2) reads over five parallel vectors
+hex_field	trace_edges	vector-build	library:hex_field	six parallel integer vectors pushed per boundary edge, then copied rotated into six more
 hex_world	get_cell	keyed	library:hex_world	a linear scan of the chunk list comparing two fields, then a record returned BY VALUE
 hex_terrain	terrain_fbm	float-kernel	library:hex_terrain	per octave four integer hashes and a smoothstep lerp: the densest per-op kernel in the tree
 17_consumer_moros_dryopea	resolve_move	call	consumer:moros	per-frame physics: a chain of small functions passing small records by value
@@ -197,6 +198,9 @@ hex_body	rig_world_frame3	float-kernel	library:hex_body	TWELVE parallel float ve
 hex_body	bone_shape_has	call	library:hex_body	the whole chain re-walked on EVERY point query
 hex_body	rig_read	text-scan	library:hex_body	every word helper re-splits the line: a 12-field bone line is split ~15 times
 hex_draw	surface_fitted_spread	alloc-temp	library:hex_draw	FOUR full window sweeps, each returning a fresh five-vector run, for a result that needs one
+hex_draw	cells_built	record-build	library:hex_draw	one boundary walk, then a record of five vectors built from it: wall surfaces, merged runs, mitred corners
+hex_draw	cells_outlines	record-build	library:hex_draw	one outline record per boundary loop, each walls and corners built from its walk
+hex_draw	cells_openings	record-field	library:hex_draw	per wall-run edge a record read out of the boundary and its four fields handed to an edge-set lookup
 hex_fit	draft_fit_p	alloc-temp	library:hex_fit	each of up to 24 trials allocates a fresh edge set, element by element into two vectors
 hex_form	form_write	text-build	library:hex_form	interpolation and `+=` per side, called once per proposal in the recovery enumeration
 hex_form	form_read	text-scan	library:hex_form	every word helper re-splits the line: a 12-field line is split a dozen times
@@ -204,12 +208,16 @@ hex_form	side_edges	record-build	library:hex_form	a window sweep appending into 
 hex_form	boundary_loops	vector-read	library:hex_form	label propagation rescans all ORDERED pairs of boundary edges to a fixpoint
 hex_place	combine_cut	call	library:hex_place	a fresh set allocated and swept, then four reads and a write per boundary edge
 hex_place	field_union	vector-build	library:hex_place	a set allocated by a push loop, then written one cell at a time through an accessor
+hex_place	cells_turn	float-kernel	library:hex_place	a point-in-polygon float test per cell of the reach, then the turned offsets written into a fresh set
+hex_place	marked_turn	record-build	library:hex_place	cells_turn plus the walls built twice and the openings read and placed again
+hex_place	seat_blend	float-kernel	library:hex_place	per cell round the footprint a nearest-centre search: a float distance loop over two vectors
 hex_recover	forms_upto	call	library:hex_recover	six nested loops x a deep predicate chain x `form_write` x a LINEAR text dedup; the source itself calls it "th
 hex_recover	index_build	keyed	library:hex_recover	a hash probe + insert per candidate, keyed on a freshly built text
 hex_recover	field_digest	vector-write	library:hex_recover	twelve insertion sorts writing a growing vector in place
 hex_roof	roof_match	float-kernel	library:hex_roof	up to four fits; the ridge climb drives thousands of full-footprint sqrt sweeps
 hex_roof	roof_cone	float-kernel	library:hex_roof	one sqrt plus two accessor calls per cell: the cleanest one-op-per-cell float lane
 hex_shape	wall_chain_walk	vector-read	library:hex_shape	triple-nested rescans of the endpoint table, two O(n) helpers inside
+hex_shape	parts_fill	int-loop	library:hex_shape	per window cell two integer dot products and an exact sign test per part
 hex_terrain	terrain_surface_at	float-kernel	library:hex_terrain	per sample a weight vector ALLOCATED, a 3x4 kernel-tap loop, and hundreds of hashed-noise evaluations
 hex_terrain	terrain_hydrology	vector-read	library:hex_terrain	a SELECTION-scan priority flood, O(n^2) by its own comment, over seven parallel vectors
 hex_terrain	terrain_relief_pass	record-field	library:hex_terrain	the second pass reads a type through a NULLABLE record per cell
