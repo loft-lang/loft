@@ -524,7 +524,14 @@ variable, a holder's field, a keyed element's field, 171 of 400 cells.
   missing from the link, as it is from the place return.  Proposed: the link matrix as a
   gate (600 cells, 1 min 44 s on the interpreter); the four rule sentences of § Rules owed;
   then a link value that carries its kind at run time, and an in-line record handed to `&`
-  by its address.
+  by its address.  **Investigated** ([the four
+  alternatives](p3-field-links.md#the-first-design-note-investigated-where-a-link-keeps-the-kind-of-its-place)):
+  a parameter already carries the kind at run time and a local link has it fixed at compile
+  time, which accounts for 167 of the 171 failing root cells; a compile-time kind cannot
+  exist for the build loop, one layout leaves the variable and the in-line record, so the
+  choice is to state the layout or to hide it.  Recommended: the run-time kind for every
+  link, with refusals at once for the two silent rows (P3-D1, P3-D2); the tag measures
+  free from a child start.
 - **The step and the unlink differ by one `&`, and no lint can guard a list.**  A limit of
   the spelling the owner chose over Rust's types, to be stated where the feature is taught.
 
