@@ -334,6 +334,11 @@ it printed no `in fn … ← called from` lines (or left the function out of the
 chain), and a recursion through it was not counted, so it ran past the 10 000-call limit where
 the interpreter stops.  Both now behave as on the interpreter.  A `--ship` build is unchanged.
 
+**A `sorted`, `index`, `hash`, `spatial` or `trie` collection can be printed.**  `"{c}"` on one
+was refused ("Cannot format type sorted<B[key]>") unless it was a struct's field.  It now renders
+as the list of its records, in key order, as a vector does — `:j` and `:#` included — and it
+satisfies `Printable`, so `c as text` and a `<T: Printable>` generic take it.
+
 **A recursive function answering a tuple from an `if` or `match` arm runs to any depth.**
 `fn f(n, s) -> (text, integer) { if n == 0 { (s, n) } else { f(n - 1, s) } }` stopped at 10 000
 frames (or crashed under `--native`) for a tuple with a text, struct or vector member, while the

@@ -3880,9 +3880,14 @@ use #count instead"
                 Type::Integer(_) => {
                     matches!(state.radix, 2 | 8 | 10 | 16) || state.radix == hex_upper
                 }
-                Type::Vector(_, _) | Type::Reference(_, _) | Type::Enum(_, _, _) => {
-                    matches!(state.radix, 10 | -1)
-                }
+                Type::Vector(_, _)
+                | Type::Reference(_, _)
+                | Type::Enum(_, _, _)
+                | Type::Sorted(..)
+                | Type::Index(..)
+                | Type::Hash(..)
+                | Type::Radix(..)
+                | Type::Trie(..) => matches!(state.radix, 10 | -1),
                 _ => state.radix == 10,
             };
             if matches!(tp, Type::Integer(_)) && !radix_ok {
@@ -4038,6 +4043,29 @@ use #count instead"
             }
             Type::Iterator(vtp, ..) => {
                 self.append_iter(list, append, append_value, vtp.as_ref(), format, state);
+            }
+            // `@FR-F-Render`, `@FR-Op-Conv` (@PLN236 C6) — every value that is not a text
+            // formats, a keyed collection included: as the list of its records in its own order
+            // (a hash in key order), which is how it already rendered as a struct's field.  The
+            // row is the collection's, so the runtime walks it as the field path does
+            // (`write_list`).
+            Type::Sorted(..)
+            | Type::Index(..)
+            | Type::Hash(..)
+            | Type::Radix(..)
+            | Type::Trie(..)
+                if self.database.keyed_type(&self.data, &tp) != u16::MAX =>
+            {
+                let keyed = self.database.keyed_type(&self.data, &tp);
+                list.push(self.cl(
+                    &(start.to_owned() + "Database"),
+                    &[
+                        var,
+                        format.clone(),
+                        Value::Int(i32::from(keyed)),
+                        Value::Int(state.db_format()),
+                    ],
+                ));
             }
             // A record-backed `&(…)` names a `__tuple<…>` RECORD (`(T-Ref-Rep)`), and
             // `@FR-B-Ref-Uniform` makes it formatted exactly as the tuple it stands for — which
