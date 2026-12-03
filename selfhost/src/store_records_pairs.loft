@@ -1,0 +1,901 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN237 — `src/store_records/pairs.rs` transcribed: the variable-record / slot-local pair
+// relation `(Place, Place) -> vector<Combo>`.
+
+use ir;
+use binds;
+use store_records_types::*;
+use store_records_state::*;
+
+pub fn involves(p: Place, v: integer) -> boolean {
+  p.v == v
+}
+
+pub fn exact_pt(p: Pt) -> boolean {
+  p.kind != PT_UNKNOWN && !(p.kind == PT_STORE && skey_older(p.sk))
+}
+
+fn is_outer_pt(p: Pt) -> boolean {
+  p.kind == PT_NULL || p.kind == PT_PARAM || p.kind == PT_SLOT
+}
+
+pub fn may_distinct(c: Combo) -> boolean {
+  !(pt_eq(c.a, c.b) && (c.same || exact_pt(c.a)))
+}
+
+pub fn may_same(c: Combo) -> boolean {
+  pt_eq(c.a, c.b)
+    || c.a.kind == PT_UNKNOWN
+    || c.b.kind == PT_UNKNOWN
+    || (is_outer_pt(c.a) && is_outer_pt(c.b))
+}
+
+pub fn combo_cmp(x: Combo, y: Combo) -> integer {
+  cr = pt_cmp(x.rec, y.rec);
+  if cr != 0 { return cr; }
+  ca = pt_cmp(x.a, y.a);
+  if ca != 0 { return ca; }
+  cb = pt_cmp(x.b, y.b);
+  if cb != 0 { return cb; }
+  if x.same == y.same { 0 } else if !x.same && y.same { -1 } else { 1 }
+}
+
+pub fn combos_has(cs: vector<Combo>, x: Combo) -> boolean {
+  for c in cs {
+    if combo_cmp(c, x) == 0 {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn combos_add(cs: vector<Combo>, x: Combo) -> vector<Combo> {
+  out: vector<Combo> = [];
+  placed = false;
+  for c in cs {
+    cmp = combo_cmp(x, c);
+    if cmp == 0 {
+      return cs;
+    }
+    if !placed && cmp < 0 {
+      out += [x];
+      placed = true;
+    }
+    out += [c];
+  }
+  if !placed {
+    out += [x];
+  }
+  out
+}
+
+pub fn combos_eq(a: vector<Combo>, b: vector<Combo>) -> boolean {
+  if len(a) != len(b) {
+    return false;
+  }
+  for i in 0..len(a) {
+    if combo_cmp(a[i]!, b[i]!) != 0 {
+      return false;
+    }
+  }
+  true
+}
+
+pub fn pair_key_cmp(p1: Place, q1: Place, p2: Place, q2: Place) -> integer {
+  cp = place_cmp(p1, p2);
+  if cp != 0 { return cp; }
+  place_cmp(q1, q2)
+}
+
+pub fn rel_raw_get(rel: vector<PairEntry>, p: Place, q: Place) -> vector<Combo>? {
+  for e in rel {
+    c = pair_key_cmp(p, q, e.p, e.q);
+    if c == 0 {
+      return e.combos;
+    }
+    if c > 0 {
+      continue;
+    }
+    return null;
+  }
+  null
+}
+
+pub fn rel_raw_has(rel: vector<PairEntry>, p: Place, q: Place) -> boolean {
+  rel_raw_get(rel, p, q) != null
+}
+
+pub fn rel_raw_put(rel: vector<PairEntry>, p: Place, q: Place, cs: vector<Combo>) -> vector<PairEntry> {
+  out: vector<PairEntry> = [];
+  placed = false;
+  for e in rel {
+    c = pair_key_cmp(p, q, e.p, e.q);
+    if c == 0 {
+      if !placed {
+        out += [PairEntry { p: p, q: q, combos: cs }];
+        placed = true;
+      }
+    } else {
+      if !placed && c < 0 {
+        out += [PairEntry { p: p, q: q, combos: cs }];
+        placed = true;
+      }
+      out += [e];
+    }
+  }
+  if !placed {
+    out += [PairEntry { p: p, q: q, combos: cs }];
+  }
+  out
+}
+
+pub fn pairs_has(pairs: vector<PlacePair>, p: Place, q: Place) -> boolean {
+  for e in pairs {
+    if place_eq(e.p, p) && place_eq(e.q, q) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn pairs_add(pairs: vector<PlacePair>, p: Place, q: Place) -> vector<PlacePair> {
+  out: vector<PlacePair> = [];
+  placed = false;
+  for e in pairs {
+    c = pair_key_cmp(p, q, e.p, e.q);
+    if c == 0 {
+      return pairs;
+    }
+    if !placed && c < 0 {
+      out += [PlacePair { p: p, q: q }];
+      placed = true;
+    }
+    out += [e];
+  }
+  if !placed {
+    out += [PlacePair { p: p, q: q }];
+  }
+  out
+}
+
+struct RecVal {
+  rec: Pt,
+  val: Pt,
+}
+
+fn rval_cmp(x: RecVal, y: RecVal) -> integer {
+  cr = pt_cmp(x.rec, y.rec);
+  if cr != 0 { return cr; }
+  pt_cmp(x.val, y.val)
+}
+
+fn rvals_add(s: vector<RecVal>, x: RecVal) -> vector<RecVal> {
+  out: vector<RecVal> = [];
+  placed = false;
+  for e in s {
+    c = rval_cmp(x, e);
+    if c == 0 {
+      return s;
+    }
+    if !placed && c < 0 {
+      out += [x];
+      placed = true;
+    }
+    out += [e];
+  }
+  if !placed {
+    out += [x];
+  }
+  out
+}
+
+fn rvals_has(s: vector<RecVal>, x: RecVal) -> boolean {
+  for e in s {
+    if rval_cmp(e, x) == 0 {
+      return true;
+    }
+  }
+  false
+}
+
+fn place_values(st: State, p: Place) -> vector<RecVal> {
+  out: vector<RecVal> = [];
+  if p.kind == PL_VAR {
+    for q in state_pts(st, p.v) {
+      out = rvals_add(out, RecVal { rec: pt_null(), val: q });
+    }
+    return out;
+  }
+  for rec in state_pts(st, p.v) {
+    if rec.kind == PT_STORE {
+      sm = slot_map_get(st.slots, rec.sk);
+      sv = if sm != null { slot_val_get(sm!, p.off) } else { null };
+      if sv != null && len(sv!.pts) > 0 {
+        for q in sv!.pts {
+          out = rvals_add(out, RecVal { rec: rec, val: q });
+        }
+      } else {
+        out = rvals_add(out, RecVal { rec: rec, val: pt_null() });
+      }
+    } else if rec.kind == PT_NULL {
+      out = rvals_add(out, RecVal { rec: pt_null(), val: pt_null() });
+    } else {
+      out = rvals_add(out, RecVal { rec: rec, val: pt_unknown() });
+    }
+  }
+  out
+}
+
+fn product(st: State, p: Place, q: Place) -> vector<Combo> {
+  second = place_values(st, q);
+  out: vector<Combo> = [];
+  for rv in place_values(st, p) {
+    for sv in second {
+      out = combos_add(out, Combo { rec: rv.rec, a: rv.val, b: sv.val, same: false });
+    }
+  }
+  out
+}
+
+pub fn rel_get(st: State, p: Place, q: Place) -> vector<Combo> {
+  stored = rel_raw_get(st.rel, p, q);
+  if stored == null {
+    return product(st, p, q);
+  }
+  first = place_values(st, p);
+  second: vector<Pt> = [];
+  for sv in place_values(st, q) {
+    second = pts_add(second, sv.val);
+  }
+  kept: vector<Combo> = [];
+  for c in stored! {
+    first_ok = rvals_has(first, RecVal { rec: c.rec, val: c.a });
+    if !first_ok && p.kind == PL_SLOT && c.a.kind == PT_NULL {
+      for fv in first {
+        if pt_eq(fv.rec, c.rec) {
+          first_ok = true;
+        }
+      }
+    }
+    if first_ok && pts_has(second, c.b) {
+      kept = combos_add(kept, c);
+    }
+  }
+  if len(kept) == 0 {
+    return product(st, p, q);
+  }
+  kept
+}
+
+pub fn forget_var(st: State, v: integer) {
+  if len(st.rel) == 0 {
+    return;
+  }
+  next: vector<PairEntry> = [];
+  for e in st.rel {
+    if !involves(e.p, v) && !involves(e.q, v) {
+      next += [e];
+    }
+  }
+  st.rel = next;
+}
+
+pub fn forget_store(st: State, sk: integer) {
+  if len(st.rel) == 0 {
+    return;
+  }
+  p = pt_store(sk);
+  next: vector<PairEntry> = [];
+  for e in st.rel {
+    hit = false;
+    for c in e.combos {
+      if pt_eq(c.rec, p) || pt_eq(c.a, p) || pt_eq(c.b, p) {
+        hit = true;
+      }
+    }
+    if !hit {
+      next += [e];
+    }
+  }
+  st.rel = next;
+}
+
+pub fn rename_rel(st: State, cur: integer, old: integer) {
+  if len(st.rel) == 0 {
+    return;
+  }
+  cp = pt_store(cur);
+  op = pt_store(old);
+  next: vector<PairEntry> = [];
+  for e in st.rel {
+    hit = false;
+    for c in e.combos {
+      if pt_eq(c.rec, cp) || pt_eq(c.a, cp) || pt_eq(c.b, cp) {
+        hit = true;
+      }
+    }
+    if !hit {
+      next += [e];
+    } else {
+      ncs: vector<Combo> = [];
+      for c in e.combos {
+        same = (pt_eq(c.a, c.b) && c.same) || (pt_eq(c.a, cp) && pt_eq(c.b, cp));
+        nr = if pt_eq(c.rec, cp) { op } else { c.rec };
+        na = if pt_eq(c.a, cp) { op } else { c.a };
+        nb = if pt_eq(c.b, cp) { op } else { c.b };
+        ncs = combos_add(ncs, Combo { rec: nr, a: na, b: nb, same: same });
+      }
+      next += [PairEntry { p: e.p, q: e.q, combos: ncs }];
+    }
+  }
+  st.rel = next;
+}
+
+pub fn join_rel(a: State, b: State) -> vector<PairEntry> {
+  keys: vector<PlacePair> = [];
+  for e in a.rel {
+    keys = pairs_add(keys, e.p, e.q);
+  }
+  for e in b.rel {
+    keys = pairs_add(keys, e.p, e.q);
+  }
+  out: vector<PairEntry> = [];
+  for k in keys {
+    cs = rel_get(a, k.p, k.q);
+    for c in rel_get(b, k.p, k.q) {
+      cs = combos_add(cs, c);
+    }
+    out = rel_raw_put(out, k.p, k.q, cs);
+  }
+  out
+}
+
+pub fn place_of(r: Run, v: ir::Node) -> Place? {
+  match binds::unspan_node(v) {
+    NdVar { n: x } => place_var(x),
+    NdCall { def_nr, args } => {
+      if def_nr == r.ops.get_dbref && len(args) >= 2 {
+        rv = first_var(args, 0);
+        off = const_offset(args, 1);
+        if rv != null && off != null {
+          return place_slot(rv!, off!);
+        }
+      }
+      null
+    }
+    _ => null,
+  }
+}
+
+pub fn pair_places(r: Run, body: ir::Node) -> vector<PlacePair> {
+  out: vector<PlacePair> = [];
+  if pairs_off() {
+    return out;
+  }
+  written: vector<PlacePair> = [];
+  walk_written_slots(r, body, written);
+  out = walk_distinct_pairs(r, body, out);
+  for w in written {
+    compared = false;
+    for e in out {
+      if place_eq(e.p, w.p) {
+        compared = true;
+      }
+    }
+    if compared {
+      out = pairs_add(out, w.p, w.q);
+    }
+  }
+  out
+}
+
+fn walk_written_slots(r: Run, n: ir::Node, out: vector<PlacePair>) {
+  match n {
+    NdSpan { pos: _, inner } => { walk_written_slots(r, inner, out); }
+    NdCall { def_nr, args } => {
+      if def_nr == r.ops.set_dbref && len(args) >= 3 {
+        rv = first_var(args, 0);
+        off = const_offset(args, 1);
+        uv = first_var(args, 2);
+        if rv != null && off != null && uv != null {
+          out += [PlacePair { p: place_slot(rv!, off!), q: place_var(uv!) }];
+        }
+      }
+      for a in args { walk_written_slots(r, a, out); }
+    }
+    NdCallRef { var: _, args } => { for a in args { walk_written_slots(r, a, out); } }
+    NdBlock { block } => { for op in block[0]!.operators { walk_written_slots(r, op, out); } }
+    NdLoop { block } => { for op in block[0]!.operators { walk_written_slots(r, op, out); } }
+    NdInsert { items } => { for it in items { walk_written_slots(r, it, out); } }
+    NdTuple { items } => { for it in items { walk_written_slots(r, it, out); } }
+    NdSet { var: _, inner } => { walk_written_slots(r, inner, out); }
+    NdReturn { inner } => { walk_written_slots(r, inner, out); }
+    NdDrop { inner } => { walk_written_slots(r, inner, out); }
+    NdYield { inner } => { walk_written_slots(r, inner, out); }
+    NdIf { cond, t, f } => {
+      walk_written_slots(r, cond, out);
+      walk_written_slots(r, t, out);
+      walk_written_slots(r, f, out);
+    }
+    NdIter { var: _, create, next, init } => {
+      walk_written_slots(r, create, out);
+      walk_written_slots(r, next, out);
+      walk_written_slots(r, init, out);
+    }
+    NdTuplePut { var: _, idx: _, inner } => { walk_written_slots(r, inner, out); }
+    NdParallel { arms } => { for a in arms { walk_written_slots(r, a, out); } }
+    _ => {}
+  }
+}
+
+fn walk_distinct_pairs(r: Run, n: ir::Node, cur: vector<PlacePair>) -> vector<PlacePair> {
+  out = cur;
+  match n {
+    NdSpan { pos: _, inner } => { out = walk_distinct_pairs(r, inner, out); }
+    NdCall { def_nr, args } => {
+      if def_nr == r.ops.distinct && len(args) >= 2 {
+        p = place_of(r, args[0]!);
+        q = place_of(r, args[1]!);
+        if p != null && q != null && !place_eq(p!, q!) {
+          if p!.kind == PL_SLOT && q!.kind == PL_SLOT {
+            // Ignored
+          } else if p!.kind == PL_VAR && q!.kind == PL_SLOT {
+            out = pairs_add(out, q!, p!);
+          } else {
+            out = pairs_add(out, p!, q!);
+          }
+        }
+      }
+      for a in args { out = walk_distinct_pairs(r, a, out); }
+    }
+    NdCallRef { var: _, args } => { for a in args { out = walk_distinct_pairs(r, a, out); } }
+    NdBlock { block } => { for op in block[0]!.operators { out = walk_distinct_pairs(r, op, out); } }
+    NdLoop { block } => { for op in block[0]!.operators { out = walk_distinct_pairs(r, op, out); } }
+    NdInsert { items } => { for it in items { out = walk_distinct_pairs(r, it, out); } }
+    NdTuple { items } => { for it in items { out = walk_distinct_pairs(r, it, out); } }
+    NdSet { var: _, inner } => { out = walk_distinct_pairs(r, inner, out); }
+    NdReturn { inner } => { out = walk_distinct_pairs(r, inner, out); }
+    NdDrop { inner } => { out = walk_distinct_pairs(r, inner, out); }
+    NdYield { inner } => { out = walk_distinct_pairs(r, inner, out); }
+    NdIf { cond, t, f } => {
+      out = walk_distinct_pairs(r, cond, out);
+      out = walk_distinct_pairs(r, t, out);
+      out = walk_distinct_pairs(r, f, out);
+    }
+    NdIter { var: _, create, next, init } => {
+      out = walk_distinct_pairs(r, create, out);
+      out = walk_distinct_pairs(r, next, out);
+      out = walk_distinct_pairs(r, init, out);
+    }
+    NdTuplePut { var: _, idx: _, inner } => { out = walk_distinct_pairs(r, inner, out); }
+    NdParallel { arms } => { for a in arms { out = walk_distinct_pairs(r, a, out); } }
+    _ => {}
+  }
+  out
+}
+
+fn oriented(r: Run, st: State, from_pl: Place, other_pl: Place) -> vector<Combo>? {
+  if pairs_has(r.pairs, from_pl, other_pl) || rel_raw_has(st.rel, from_pl, other_pl) {
+    return rel_get(st, from_pl, other_pl);
+  }
+  if from_pl.kind == PL_VAR && other_pl.kind == PL_VAR
+      && (pairs_has(r.pairs, other_pl, from_pl) || rel_raw_has(st.rel, other_pl, from_pl)) {
+    flipped: vector<Combo> = [];
+    for c in rel_get(st, other_pl, from_pl) {
+      flipped = combos_add(flipped, Combo { rec: c.rec, a: c.b, b: c.a, same: c.same });
+    }
+    return flipped;
+  }
+  null
+}
+
+pub fn pairs_bound(r: Run, st: State, x: integer, val: ir::Node) -> integer? {
+  if len(r.pairs) == 0 {
+    return null;
+  }
+  u_node = binds::unspan_node(val);
+  src: Place? = match u_node {
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(r.b.data.definitions) && r.b.data.definitions[def_nr]!.name == "OpRefAlias" {
+        fv = first_var(args, 0);
+        if fv != null { place_var(fv!) } else { null }
+      } else {
+        place_of(r, u_node)
+      }
+    }
+    _ => place_of(r, u_node),
+  };
+  if src == null || place_eq(src!, place_var(x)) || involves(src!, x) {
+    return null;
+  }
+  if src!.kind == PL_SLOT {
+    return pairs_bound_from_slot(r, st, x, src!);
+  }
+  u = src!.v;
+  px = place_var(x);
+  pu = place_var(u);
+  mine: vector<PlacePair> = [];
+  for kp in r.pairs {
+    if place_eq(kp.p, px) || place_eq(kp.q, px) {
+      mine += [kp];
+    }
+  }
+  for key in mine {
+    x_first = place_eq(key.p, px);
+    other = if x_first { key.q } else { key.p };
+    combos: vector<Combo>? = null;
+    if place_eq(other, pu) {
+      ident: vector<Combo> = [];
+      for bp in state_pts(st, x) {
+        ident = combos_add(ident, Combo { rec: pt_null(), a: bp, b: bp, same: true });
+      }
+      combos = ident;
+    } else if x_first {
+      combos = oriented(r, st, pu, other);
+    } else {
+      combos = oriented(r, st, other, pu);
+    }
+    if combos != null {
+      st.rel = rel_raw_put(st.rel, key.p, key.q, combos!);
+    }
+  }
+  null
+}
+
+fn pairs_bound_from_slot(r: Run, st: State, x: integer, slot: Place) -> integer? {
+  twin: integer? = null;
+  px = place_var(x);
+  mine: vector<PlacePair> = [];
+  for kp in r.pairs {
+    if place_eq(kp.p, px) || place_eq(kp.q, px) {
+      mine += [kp];
+    }
+  }
+  for key in mine {
+    x_first = place_eq(key.p, px);
+    other = if x_first { key.q } else { key.p };
+    if other.kind != PL_VAR {
+      continue;
+    }
+    q = other.v;
+    raw = oriented(r, st, slot, other);
+    if raw == null {
+      continue;
+    }
+    cs: vector<Combo> = [];
+    for c in raw! {
+      if x_first {
+        cs = combos_add(cs, Combo { rec: pt_null(), a: c.a, b: c.b, same: c.same });
+      } else {
+        cs = combos_add(cs, Combo { rec: pt_null(), a: c.b, b: c.a, same: c.same });
+      }
+    }
+    all_one = len(cs) > 0;
+    for c in cs {
+      if !(pt_eq(c.a, c.b) && (c.same || exact_pt(c.a))) {
+        all_one = false;
+      }
+    }
+    if all_one {
+      twin = q;
+    }
+    st.rel = rel_raw_put(st.rel, key.p, key.q, cs);
+  }
+  twin
+}
+
+pub fn pairs_slot_written(r: Run, st: State, r_var: integer, off: integer?, src: integer?, is_null: boolean) {
+  if len(r.pairs) == 0 {
+    return;
+  }
+  mine: vector<PlacePair> = [];
+  for kp in r.pairs {
+    if kp.p.kind == PL_SLOT && kp.p.v == r_var && (off == null || kp.p.off == off!) {
+      mine += [kp];
+    }
+  }
+  next_entries: vector<PairEntry> = [];
+  if off != null {
+    for key in mine {
+      base = rel_get(st, key.p, key.q);
+      cs: vector<Combo>? = null;
+      if is_null {
+        built: vector<Combo> = [];
+        for bc in base {
+          built = combos_add(built, Combo { rec: bc.rec, a: pt_null(), b: bc.b, same: false });
+        }
+        cs = built;
+      } else if src != null && place_eq(key.q, place_var(src!)) {
+        built: vector<Combo> = [];
+        for bc in base {
+          built = combos_add(built, Combo { rec: bc.rec, a: bc.b, b: bc.b, same: true });
+        }
+        cs = built;
+      } else if src != null {
+        by_u = oriented(r, st, place_var(src!), key.q);
+        if by_u != null {
+          built: vector<Combo> = [];
+          for bc in base {
+            for uc in by_u! {
+              if pt_eq(uc.b, bc.b) {
+                built = combos_add(built, Combo { rec: bc.rec, a: uc.a, b: bc.b, same: uc.same });
+              }
+            }
+          }
+          cs = built;
+        }
+      }
+      if cs != null && len(cs!) > 0 {
+        next_entries += [PairEntry { p: key.p, q: key.q, combos: cs! }];
+      }
+    }
+  }
+  kept: vector<PairEntry> = [];
+  for e in st.rel {
+    hit_p = e.p.kind == PL_SLOT && e.p.v == r_var && (off == null || e.p.off == off!);
+    hit_q = e.q.kind == PL_SLOT && e.q.v == r_var && (off == null || e.q.off == off!);
+    if !hit_p && !hit_q {
+      kept += [e];
+    }
+  }
+  st.rel = kept;
+  for ne in next_entries {
+    st.rel = rel_raw_put(st.rel, ne.p, ne.q, ne.combos);
+  }
+}
+
+fn narrow_place(st: State, p: Place, to: vector<Pt>) -> boolean {
+  if p.kind == PL_VAR {
+    if !pts_eq(to, state_pts(st, p.v)) {
+      narrow(st, p.v, to);
+    }
+    return true;
+  }
+  held = held_by_record(st, p.v, p.off);
+  all_in = true;
+  for h in held {
+    if !pts_has(to, h) {
+      all_in = false;
+    }
+  }
+  if !all_in {
+    narrow_slot_to(st, p.v, p.off, to);
+  }
+  true
+}
+
+fn refine_pair_arm(st: State, kp: Place, kq: Place, want_same: boolean) -> State? {
+  cs: vector<Combo> = [];
+  for c in rel_get(st, kp, kq) {
+    keep = if want_same { may_same(c) } else { may_distinct(c) };
+    if keep {
+      nsame = c.same || (want_same && pt_eq(c.a, c.b));
+      cs = combos_add(cs, Combo { rec: c.rec, a: c.a, b: c.b, same: nsame });
+    }
+  }
+  if len(cs) == 0 {
+    return null;
+  }
+  s2 = clone_state(st);
+  to_a: vector<Pt> = [];
+  to_b: vector<Pt> = [];
+  for c in cs {
+    to_a = pts_add(to_a, c.a);
+    to_b = pts_add(to_b, c.b);
+  }
+  if !narrow_place(s2, kp, to_a) || !narrow_place(s2, kq, to_b) {
+    return null;
+  }
+  s2.rel = rel_raw_put(s2.rel, kp, kq, cs);
+  s2
+}
+
+fn same_slot_holds(r: Run, st: State, kp: Place, kq: Place) {
+  if kp.kind != PL_SLOT || kq.kind != PL_VAR || env_on("LOFT_RECORDS_NO_SAME_SLOT_HOLDS") {
+    return;
+  }
+  r_var = kp.v;
+  off = kp.off;
+  q = kq.v;
+  recs = stores_of(state_pts(st, r_var));
+  via_slot: vector<integer> = [];
+  elsewhere: vector<integer> = [];
+  for rk in recs {
+    frees = cascade_frees(r, rk);
+    sm = slot_map_get(st.slots, rk);
+    if sm != null {
+      for sv in sm! {
+        if sv.off == off {
+          for sk in stores_of(sv.val.pts) {
+            via_slot = iset_add(via_slot, sk);
+          }
+        } else if frees == null || iset_has(frees!, sv.off) {
+          for sk in stores_of(sv.val.pts) {
+            elsewhere = iset_add(elsewhere, sk);
+          }
+        }
+      }
+    }
+  }
+  next_stores: vector<SInfo> = [];
+  for info in st.stores {
+    if !sinfo_has(info, ST_LIVE) || !iset_has(via_slot, info.sk) || iset_has(elsewhere, info.sk) {
+      next_stores += [info];
+      continue;
+    }
+    ni = info;
+    if iset_has(ni.live, r_var) {
+      ni.live = iset_add(ni.live, q);
+    }
+    nalts: vector<AltSet> = [];
+    for a in ni.alts {
+      if iset_has(a.vars, r_var) {
+        nalts += [AltSet { vars: iset_add(a.vars, q) }];
+      } else {
+        nalts += [a];
+      }
+    }
+    ni.alts = normal_alts(nalts, ni.live);
+    next_stores += [ni];
+  }
+  st.stores = next_stores;
+}
+
+pub fn pair_arm_distinct(r: Run, args: vector<ir::Node>, dist_st: State?) -> State? {
+  if dist_st == null || len(args) < 2 {
+    return dist_st;
+  }
+  p = place_of(r, args[0]!);
+  q = place_of(r, args[1]!);
+  if p == null || q == null {
+    return dist_st;
+  }
+  if pairs_has(r.pairs, p!, q!) {
+    return refine_pair_arm(dist_st!, p!, q!, false);
+  }
+  if pairs_has(r.pairs, q!, p!) {
+    return refine_pair_arm(dist_st!, q!, p!, false);
+  }
+  dist_st
+}
+
+pub fn pair_arm_same(r: Run, args: vector<ir::Node>, same_st: State?) -> State? {
+  if same_st == null || len(args) < 2 {
+    return same_st;
+  }
+  p = place_of(r, args[0]!);
+  q = place_of(r, args[1]!);
+  if p == null || q == null {
+    return same_st;
+  }
+  kp = p!;
+  kq = q!;
+  if pairs_has(r.pairs, kp, kq) {
+    // keep order
+  } else if pairs_has(r.pairs, kq, kp) {
+    kp = q!;
+    kq = p!;
+  } else {
+    return same_st;
+  }
+  out = refine_pair_arm(same_st!, kp, kq, true);
+  if out != null {
+    same_slot_holds(r, out!, kp, kq);
+  }
+  out
+}
+
+// Answers `(q << 1) | (if q_named { 1 } else { 0 })`, or `null`.
+pub fn pair_slot_end(r: Run, st: State, w: integer, sk: integer) -> integer? {
+  kp = pt_store(sk);
+  mine = state_pts(st, w);
+  found_key: PlacePair? = null;
+  for cand in r.pairs {
+    if cand.p.kind == PL_SLOT && cand.p.v == w && cand.q.kind == PL_VAR {
+      holds_kp = false;
+      for rec in mine {
+        if rec.kind == PT_STORE {
+          sm = slot_map_get(st.slots, rec.sk);
+          sv = if sm != null { slot_val_get(sm!, cand.p.off) } else { null };
+          if sv != null && pts_has(sv!.pts, kp) {
+            holds_kp = true;
+          }
+        }
+      }
+      if holds_kp && found_key == null {
+        found_key = cand;
+      }
+    }
+  }
+  if found_key == null {
+    return null;
+  }
+  off = found_key!.p.off;
+  q = found_key!.q.v;
+  if !rel_raw_has(st.rel, found_key!.p, found_key!.q) || iset_has(info_of(st, sk).live, w) {
+    return null;
+  }
+  other_record = false;
+  for sm_e in st.slots {
+    own_rec = pts_has(mine, pt_store(sm_e.sk));
+    frees = if own_rec { cascade_frees(r, sm_e.sk) } else { null };
+    for sv in sm_e.slots {
+      if !pts_has(sv.val.pts, kp) || (own_rec && sv.off == off) {
+        continue;
+      }
+      if !own_rec {
+        if sinfo_has(info_of(st, sm_e.sk), ST_LIVE) {
+          other_record = true;
+        }
+      } else if frees == null || iset_has(frees!, sv.off) {
+        return null;
+      }
+    }
+  }
+  combos = rel_get(st, found_key!.p, found_key!.q);
+  any_other = false;
+  for c in combos {
+    if !pt_eq(c.a, kp) {
+      any_other = true;
+    }
+  }
+  if !any_other {
+    return null;
+  }
+  q_in_slot = true;
+  for c in combos {
+    if pt_eq(c.b, kp) && !(pt_eq(c.a, kp) && (c.same || exact_pt(kp))) {
+      q_in_slot = false;
+    }
+  }
+  named_elsewhere = other_record;
+  if !named_elsewhere {
+    for c in combos {
+      if !pt_eq(c.a, kp) && pt_eq(c.b, kp) {
+        named_elsewhere = true;
+      }
+    }
+  }
+  if !named_elsewhere {
+    for ve in st.vars {
+      if ve.v != q && ve.v != w && pts_has(ve.pts, kp) {
+        follows = false;
+        if q_in_slot {
+          vq_cs = oriented(r, st, place_var(ve.v), place_var(q));
+          if vq_cs != null {
+            all_follow = true;
+            for vc in vq_cs! {
+              if pt_eq(vc.a, kp) && !(pt_eq(vc.b, kp) && (vc.same || exact_pt(kp))) {
+                all_follow = false;
+              }
+            }
+            follows = all_follow;
+          }
+        }
+        if !follows {
+          named_elsewhere = true;
+        }
+      }
+    }
+  }
+  if !named_elsewhere {
+    for fc in st.field_captures {
+      if pts_has(fc.pts, kp) {
+        named_elsewhere = true;
+      }
+    }
+  }
+  if !named_elsewhere {
+    return null;
+  }
+  q_named = false;
+  for c in combos {
+    if pt_eq(c.a, kp) && pt_eq(c.b, kp) {
+      q_named = true;
+    }
+  }
+  (q << 1) | (if q_named { 1 } else { 0 })
+}

@@ -1156,6 +1156,11 @@ pub fn choice_var_arm(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function,
         && own::heap_def_nr(tp(f, w)) != null
         // A `??`'s temp (`__ncc_N`) owns the store its subject answered, freed where the `??`
         // runs again and at the exit: a whole variable here too.
+        // A `?? return` chain's temp (`_ncr_N`) that took an OWNED answer moves to the binding
+        // (`@FR-O-Move`, loft#2552); one that views a projection keeps its deps and copies.
+        && (!own::var_name(f, w).starts_with("_ncr_")
+          || len(own::tp_depend(f, w)) > 0
+          || env_variable("LOFT_NO_NCR_ARM_MOVE") != null)
         && (!own::var_name(f, w).starts_with("__")
           || (own::var_name(f, w).starts_with("__ncc_") && !ncc_choice_join_off())) {
       if var != null && var! != w {
@@ -1316,6 +1321,10 @@ fn fnref_return_borrows_closure(d: ir::Definition) -> boolean {
 // struct return borrowing its closure).  `defs` is the calling function's `own::function_defs`:
 // a `CallRef` resolves through `fnref_target_of(defs.rhs[v])`.
 fn callee_of(b: ir::Bundle, defs: own::Defs, value: ir::Node) -> integer? {
+  pc = own::place_ref_call_inner(value);
+  if pc != null {
+    return callee_of(b, defs, pc!);
+  }
   match value {
     NdSpan { pos: _, inner } => callee_of(b, defs, inner),
     NdCall { def_nr, args: _ } => def_nr,

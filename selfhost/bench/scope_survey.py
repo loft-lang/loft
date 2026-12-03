@@ -55,21 +55,37 @@ def shape(line):
     return re.sub(r"\b[a-z][a-z0-9]*(?=\(\d+\))", "v", line)
 
 
-def one(loft, defs, scoped, std, path, tmp, env, i):
+def state_facts(stderr_text):
+    """{fn_name: [store_fact_lines]} extracted from `[state] fn=<name> store=...` / `stores=...`."""
+    out = collections.defaultdict(list)
+    for l in stderr_text.splitlines():
+        if not l.startswith("[state] fn="):
+            continue
+        rest = l[len("[state] fn="):]
+        fn_name, _, tail = rest.partition(" ")
+        if tail.startswith("store=") or tail.startswith("stores="):
+            out[fn_name].append(tail)
+    return out
+
+
+def one(loft, defs, scoped, std, path, tmp, env, i, check_facts=False):
     """(verdict, {definition: (verdict, first differing pair or reason)})."""
     with open(path, encoding="utf-8", errors="replace") as fh:
         text = fh.read()
     if "@EXPECT_ERROR" in text:
         return "noimage", {}
     libs = elab_gate.lib_dirs(text, path)
-    if verdict_cache.enabled():
+    use_cache = verdict_cache.enabled() and not check_facts
+    if use_cache:
         cv, cfns = verdict_cache.get_scope_verdict(ROOT, loft, env, path, libs)
         if cv is not None and cfns is not None:
             return cv, cfns
     lib_args = [a for d in libs for a in ("--lib", d)]
     pre, post = os.path.join(tmp, f"p{i}.pre"), os.path.join(tmp, f"p{i}.post")
+    run_env = dict(env, LOFT_REPORT_STATE="1") if check_facts else env
+    o_stderr = ""
     try:
-        if verdict_cache.enabled():
+        if use_cache:
             ok_oc, pre_pair, o_stdout = verdict_cache.scoped_oracle(ROOT, loft, defs, path, libs, std, env)
             if not ok_oc:
                 return "noimage", {}
@@ -80,10 +96,11 @@ def one(loft, defs, scoped, std, path, tmp, env, i):
                                    capture_output=True, timeout=180)
                 if r.returncode != 0 or not os.path.exists(out):
                     return "noimage", {}
-            o = subprocess.run([defs, post, "program", std], env=env, capture_output=True, text=True,
+            o = subprocess.run([defs, post, "program", std], env=run_env, capture_output=True, text=True,
                                errors="replace", timeout=300)
             o_stdout = o.stdout
-        m = subprocess.run([scoped, pre, std], env=env, capture_output=True, text=True,
+            o_stderr = o.stderr
+        m = subprocess.run([scoped, pre, std], env=run_env, capture_output=True, text=True,
                            errors="replace", timeout=300)
     except subprocess.TimeoutExpired:
         return "differ", {"(program)": ("differ", "timed out")}
@@ -102,6 +119,8 @@ def one(loft, defs, scoped, std, path, tmp, env, i):
             unscoped[name] = why
     mine = own_definitions([l for l in lines if not l.startswith("unscoped: ")])
     want = own_definitions(o_stdout.splitlines())
+    want_facts = state_facts(o_stderr) if check_facts else {}
+    mine_facts = state_facts(m.stderr) if check_facts else {}
     fns = {}
     reuse_refused = next((r for r in unscoped.values() if "pure_reuse" in r), None)
     for name in sorted(set(mine) | set(want)):
@@ -120,6 +139,14 @@ def one(loft, defs, scoped, std, path, tmp, env, i):
         elif base in unscoped:
             fns[name] = ("unscoped", unscoped[base])
         elif mine.get(name) == want.get(name):
+            if check_facts:
+                wf = want_facts.get(base, [])
+                mf = mine_facts.get(base, [])
+                if wf != mf:
+                    k = next((k for k in range(min(len(wf), len(mf))) if wf[k] != mf[k]), min(len(wf), len(mf)))
+                    fns[name] = ("differ", (f"[state] {wf[k]}" if k < len(wf) else "[state] (end)",
+                                            f"[state] {mf[k]}" if k < len(mf) else "[state] (end)"))
+                    continue
             fns[name] = ("agree", "")
         else:
             a, b = want.get(name, []), mine.get(name, [])
@@ -128,7 +155,8 @@ def one(loft, defs, scoped, std, path, tmp, env, i):
                                     b[k].strip() if k < len(b) else "(end)"))
     vs = {v for v, _ in fns.values()}
     verdict = "differ" if "differ" in vs else "unscoped" if "unscoped" in vs else "agree"
-    verdict_cache.set_scope_verdict(ROOT, loft, env, path, libs, verdict, fns)
+    if use_cache:
+        verdict_cache.set_scope_verdict(ROOT, loft, env, path, libs, verdict, fns)
     return verdict, fns
 
 
@@ -142,6 +170,7 @@ def main():
     ap.add_argument("--check", metavar="BASELINE", help="exit 1 when a definition that agreed no longer does")
     ap.add_argument("--write-baseline", metavar="BASELINE", help="write the `scope` blocks of BASELINE")
     ap.add_argument("--verdicts", metavar="FILE", help="write every definition's verdict and reason, one per line")
+    ap.add_argument("--facts", action="store_true", help="also compare @PLN237 [state] store_facts per agreeing definition")
     o = ap.parse_args()
     if (o.check or o.write_baseline) and (o.files or o.part):
         sys.exit("--check and --write-baseline read the whole corpus: drop the files and --part")
@@ -168,7 +197,7 @@ def main():
     reasons = collections.Counter()
     shapes = collections.defaultdict(list)
     with cf.ThreadPoolExecutor(o.jobs) as ex:
-        futs = {ex.submit(one, loft, defs, scoped, std, f, tmp, env, i): f for i, (_, f) in enumerate(todo)}
+        futs = {ex.submit(one, loft, defs, scoped, std, f, tmp, env, i, o.facts): f for i, (_, f) in enumerate(todo)}
         for fut in cf.as_completed(futs):
             f = futs[fut]
             verdict, fns = fut.result()

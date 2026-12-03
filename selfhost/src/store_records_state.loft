@@ -1,0 +1,1930 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN237 — Core `State`, `SInfo`, `Summary`, `SrOps`, and `Run` operations for `store_records*.loft`.
+
+use ir;
+use own;
+use binds;
+use scope_fn;
+use store_records_types::*;
+
+// ── Environment switches ──
+
+pub fn env_on(name: text) -> boolean {
+  len(env_variable(name)) > 0
+}
+
+pub fn no_generation_align() -> boolean {
+  env_on("LOFT_RECORDS_NO_GENERATION_ALIGN")
+}
+
+pub fn no_stale_names() -> boolean {
+  env_on("LOFT_RECORDS_NO_STALE_NAMES")
+}
+
+pub fn slot_holders_off() -> boolean {
+  env_on("LOFT_NO_SLOT_HOLDERS")
+}
+
+pub fn field_record_holds() -> boolean {
+  !env_on("LOFT_RECORDS_NO_FIELD_RECORD_HOLDS")
+}
+
+pub fn copy_alias() -> boolean {
+  !env_on("LOFT_RECORDS_NO_COPY_ALIAS")
+}
+
+pub fn slot_null() -> boolean {
+  !env_on("LOFT_RECORDS_NO_SLOT_NULL")
+}
+
+pub fn live_some_uncaptured() -> boolean {
+  !env_on("LOFT_RECORDS_NO_LIVE_SOME_UNCAPTURED")
+}
+
+pub fn slot_sole_holder() -> boolean {
+  !env_on("LOFT_RECORDS_NO_SLOT_SOLE_HOLDER")
+}
+
+pub fn identity_test_no_use() -> boolean {
+  !env_on("LOFT_RECORDS_NO_IDENTITY_TEST_NO_USE")
+}
+
+pub fn lease_on() -> boolean {
+  !env_on("LOFT_RECORDS_NO_LEASE")
+}
+
+pub fn cover_on() -> boolean {
+  !env_on("LOFT_RECORDS_NO_COVER")
+}
+
+pub fn guarded_rest_reports() -> boolean {
+  !env_on("LOFT_RECORDS_NO_GUARDED_REST_REPORTS")
+}
+
+pub fn keep_drop_cascade() -> boolean {
+  !env_on("LOFT_RECORDS_NO_KEEP_DROP_CASCADE")
+}
+
+pub fn buf_arg_summary() -> boolean {
+  !env_on("LOFT_RECORDS_NO_BUF_ARG")
+}
+
+pub fn set_dbref_value_use() -> boolean {
+  env_on("LOFT_RECORDS_SET_DBREF_VALUE_USE")
+}
+
+pub fn bracket_every_bind() -> boolean {
+  env_on("LOFT_RECORDS_BRACKET_EVERY_BIND")
+}
+
+pub fn pairs_off() -> boolean {
+  env_on("LOFT_RECORDS_NO_PAIRS")
+}
+
+pub fn shapes_env_on() -> boolean {
+  !env_on("LOFT_RECORDS_NO_SHAPES") || env_on("LOFT_STORE_FACTS")
+}
+
+pub fn peeled_passes() -> integer {
+  raw = env_variable("LOFT_RECORDS_PEEL");
+  if len(raw) == 0 {
+    return 3;
+  }
+  n = raw as integer ?? 3;
+  if n < 1 { 1 } else { n }
+}
+
+// ── Operator table (`SrOps`) ──
+
+pub fn ops_of(b: ir::Bundle) -> SrOps {
+  uncond: vector<integer> = [];
+  for nm in ["OpFreeRef", "OpFreeRefTag", "OpFreeRecordIn"] {
+    nr = scope_fn::def_nr(b, nm);
+    if nr >= 0 {
+      uncond = iset_add(uncond, nr);
+    }
+  }
+  cond: vector<integer> = [];
+  for nm in ["OpFreeRefIfDistinct", "OpFreeRefOrHandUp"] {
+    nr = scope_fn::def_nr(b, nm);
+    if nr >= 0 {
+      cond = iset_add(cond, nr);
+    }
+  }
+  SrOps {
+    database: scope_fn::def_nr(b, "OpDatabase"),
+    database_np: scope_fn::def_nr(b, "OpDatabaseNP"),
+    copy_record: scope_fn::def_nr(b, "OpCopyRecord"),
+    coro_retain: scope_fn::def_nr(b, "OpCoroutineRetain"),
+    free_ref: scope_fn::def_nr(b, "OpFreeRef"),
+    free_if_distinct: scope_fn::def_nr(b, "OpFreeRefIfDistinct"),
+    set_dbref: scope_fn::def_nr(b, "OpSetDbRef"),
+    ref_is_null: scope_fn::def_nr(b, "OpRefIsNull"),
+    vector_is_null: scope_fn::def_nr(b, "OpVectorIsNull"),
+    distinct: scope_fn::def_nr(b, "OpDistinctStore"),
+    fnref_closure: scope_fn::def_nr(b, "OpFnRefClosure"),
+    get_dbref: scope_fn::def_nr(b, "OpGetDbRef"),
+    ref_present: scope_fn::def_nr(b, "OpConvBoolFromRef"),
+    place: scope_fn::def_nr(b, "OpPlaceRecord"),
+    evacuate: scope_fn::def_nr(b, "OpEvacuate"),
+    get_field: scope_fn::def_nr(b, "OpGetField"),
+    free_in: scope_fn::def_nr(b, "OpFreeRecordIn"),
+    store_live: scope_fn::def_nr(b, "OpStoreLive"),
+    op_not: scope_fn::def_nr(b, "OpNot"),
+    coro_exhausted: scope_fn::def_nr(b, "OpCoroutineExhausted"),
+    unconditional: uncond,
+    conditional: cond,
+    text_free: scope_fn::def_nr(b, "OpFreeText"),
+    own_ops: own::ops_of(b)
+  }
+}
+
+// `OpSets::freed_source`: `(src_idx, dst_idx)` when `COPY_FREE_SOURCE` (`0x8000`) is set.
+pub fn freed_source(r: Run, d: integer, args: vector<ir::Node>) -> integer? {
+  if d < 0 || d >= len(r.b.data.definitions) || len(args) < 3 {
+    return null;
+  }
+  nm = r.b.data.definitions[d]!.name;
+  src = -1;
+  dst = -1;
+  if nm == "OpCopyRecord" || nm == "OpReplaceKeyed" {
+    src = 0;
+    dst = 1;
+  } else if nm == "OpSetChildRec" {
+    src = 1;
+    dst = 0;
+  } else {
+    return null;
+  }
+  tp = match binds::unspan_node(args[2]!) {
+    NdInt { n } => n,
+    _ => 0,
+  };
+  if (tp & 32768) == 0 {
+    return null;
+  }
+  pair_u16(src, dst)
+}
+
+// ── Small AST / variable inspection helpers ──
+
+pub fn first_var(args: vector<ir::Node>, idx: integer) -> integer? {
+  if idx < 0 || idx >= len(args) {
+    return null;
+  }
+  match binds::unspan_node(args[idx]!) {
+    NdVar { n } => n,
+    _ => null,
+  }
+}
+
+pub fn const_offset(args: vector<ir::Node>, idx: integer) -> integer? {
+  if idx < 0 || idx >= len(args) {
+    return null;
+  }
+  match binds::unspan_node(args[idx]!) {
+    NdInt { n } => n,
+    _ => null,
+  }
+}
+
+pub fn const_offset_node(n: ir::Node) -> integer? {
+  match binds::unspan_node(n) {
+    NdInt { n: v } => v,
+    _ => null,
+  }
+}
+
+pub fn root_var(n: ir::Node?, get_field: integer) -> integer? {
+  if n == null {
+    return null;
+  }
+  cur = binds::unspan_node(n!);
+  while true {
+    match cur {
+      NdVar { n: v } => return v,
+      NdCall { def_nr, args } => {
+        if def_nr == get_field && len(args) > 0 {
+          cur = binds::unspan_node(args[0]!);
+        } else {
+          return null;
+        }
+      }
+      _ => return null,
+    }
+  }
+  null
+}
+
+pub fn tail_var(n: ir::Node) -> integer? {
+  match binds::unspan_node(n) {
+    NdVar { n: v } => v,
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) == 0 { null } else { tail_var(ops[len(ops) - 1]!) }
+    }
+    NdInsert { items } => {
+      if len(items) == 0 { null } else { tail_var(items[len(items) - 1]!) }
+    }
+    _ => null,
+  }
+}
+
+pub fn var_name(r: Run, v: integer) -> text {
+  if v == FREED_NAME {
+    return "a freed name";
+  }
+  if v == COPY_SRC_NAME {
+    return "the copy's source";
+  }
+  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  if v >= MEMBER_BASE {
+    t = (v & (MEMBER_BASE - 1)) >> 4;
+    i = v & 15;
+    tname = if t >= 0 && t < len(vars) { vars[t]!.name } else { "#{t}" };
+    return "{tname}.{i}";
+  }
+  if v >= 0 && v < len(vars) {
+    return vars[v]!.name;
+  }
+  "#{v}"
+}
+
+pub fn is_scalar_tp(t: ir::TypeT) -> boolean {
+  match binds::base(t) {
+    TyInteger { spec: _ } => true,
+    TyFloat => true,
+    TySingle => true,
+    TyBoolean => true,
+    TyCharacter => true,
+    TyEnum { n: _, is_ref, dep: _ } => !is_ref,
+    TyVoid => true,
+    TyNull => true,
+    _ => false,
+  }
+}
+
+pub fn is_closure_record(r: Run, w: integer) -> boolean {
+  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  w >= 0 && w < len(vars) && vars[w]!.name.starts_with("___clos_")
+}
+
+// ── `Summary` join ──
+
+pub fn summary_join(a: Summary, b: Summary) -> Summary {
+  if a.kind == SUM_BOTTOM {
+    return b;
+  }
+  if b.kind == SUM_BOTTOM {
+    return a;
+  }
+  if sum_eq(a, b) {
+    return a;
+  }
+  if a.kind == SUM_ARG && b.kind == SUM_ARG {
+    if a.a >= 0 && a.a < 32 && b.a >= 0 && b.a < 32 {
+      return Summary { kind: SUM_ARGS, a: (1 << a.a) | (1 << b.a), b: 0 };
+    }
+    return sum_unknown();
+  }
+  if a.kind == SUM_ARGS && b.kind == SUM_ARG {
+    if b.a >= 0 && b.a < 32 {
+      return Summary { kind: SUM_ARGS, a: a.a | (1 << b.a), b: 0 };
+    }
+    return sum_unknown();
+  }
+  if a.kind == SUM_ARG && b.kind == SUM_ARGS {
+    if a.a >= 0 && a.a < 32 {
+      return Summary { kind: SUM_ARGS, a: b.a | (1 << a.a), b: 0 };
+    }
+    return sum_unknown();
+  }
+  if a.kind == SUM_ARGS && b.kind == SUM_ARGS {
+    return Summary { kind: SUM_ARGS, a: a.a | b.a, b: 0 };
+  }
+  if (a.kind == SUM_BUF && b.kind == SUM_ARG && a.a == b.a)
+      || (a.kind == SUM_ARG && b.kind == SUM_BUF && a.a == b.a) {
+    return Summary { kind: SUM_BUF, a: a.a, b: 0 };
+  }
+  if a.kind == SUM_FRESH && (b.kind == SUM_ARG || b.kind == SUM_BUF || b.kind == SUM_JOIN) {
+    return Summary { kind: SUM_JOIN, a: b.a, b: 0 };
+  }
+  if b.kind == SUM_FRESH && (a.kind == SUM_ARG || a.kind == SUM_BUF || a.kind == SUM_JOIN) {
+    return Summary { kind: SUM_JOIN, a: a.a, b: 0 };
+  }
+  if a.kind == SUM_JOIN && (b.kind == SUM_ARG || b.kind == SUM_BUF) && a.a == b.a {
+    return a;
+  }
+  if b.kind == SUM_JOIN && (a.kind == SUM_ARG || a.kind == SUM_BUF) && a.a == b.a {
+    return b;
+  }
+  if buf_arg_summary() {
+    if a.kind == SUM_BUF && b.kind == SUM_ARG && a.a != b.a {
+      return Summary { kind: SUM_BUF_ARG, a: a.a, b: b.a };
+    }
+    if a.kind == SUM_ARG && b.kind == SUM_BUF && a.a != b.a {
+      return Summary { kind: SUM_BUF_ARG, a: b.a, b: a.a };
+    }
+    if a.kind == SUM_BUF_ARG && b.kind == SUM_BUF && a.a == b.a {
+      return a;
+    }
+    if b.kind == SUM_BUF_ARG && a.kind == SUM_BUF && b.a == a.a {
+      return b;
+    }
+    if a.kind == SUM_BUF_ARG && b.kind == SUM_ARG && a.b == b.a {
+      return a;
+    }
+    if b.kind == SUM_BUF_ARG && a.kind == SUM_ARG && b.b == a.a {
+      return b;
+    }
+  }
+  if a.kind == SUM_FRESH && (b.kind == SUM_SLOT || b.kind == SUM_JOIN_SLOT) {
+    return Summary { kind: SUM_JOIN_SLOT, a: b.a, b: b.b };
+  }
+  if b.kind == SUM_FRESH && (a.kind == SUM_SLOT || a.kind == SUM_JOIN_SLOT) {
+    return Summary { kind: SUM_JOIN_SLOT, a: a.a, b: a.b };
+  }
+  if a.kind == SUM_JOIN_SLOT && b.kind == SUM_SLOT && a.a == b.a && a.b == b.b {
+    return a;
+  }
+  if b.kind == SUM_JOIN_SLOT && a.kind == SUM_SLOT && a.a == b.a && a.b == b.b {
+    return b;
+  }
+  sum_unknown()
+}
+
+// ── Sorted map helpers on `State` ──
+
+pub fn vpts_get(m: vector<VarPts>, v: integer) -> vector<Pt>? {
+  for e in m {
+    if e.v == v {
+      return e.pts;
+    }
+    if e.v > v {
+      return null;
+    }
+  }
+  null
+}
+
+pub fn vpts_has(m: vector<VarPts>, v: integer) -> boolean {
+  vpts_get(m, v) != null
+}
+
+pub fn vpts_put(m: vector<VarPts>, v: integer, pts: vector<Pt>) -> vector<VarPts> {
+  out: vector<VarPts> = [];
+  placed = false;
+  for e in m {
+    if e.v == v {
+      if !placed {
+        out += [VarPts { v: v, pts: pts }];
+        placed = true;
+      }
+    } else {
+      if !placed && v < e.v {
+        out += [VarPts { v: v, pts: pts }];
+        placed = true;
+      }
+      out += [e];
+    }
+  }
+  if !placed {
+    out += [VarPts { v: v, pts: pts }];
+  }
+  out
+}
+
+pub fn vpts_rem(m: vector<VarPts>, v: integer) -> vector<VarPts> {
+  out: vector<VarPts> = [];
+  for e in m {
+    if e.v != v {
+      out += [e];
+    }
+  }
+  out
+}
+
+pub fn state_pts(st: State, v: integer) -> vector<Pt> {
+  vpts_get(st.vars, v) ?? [pt_null()]
+}
+
+pub fn info_get(stores: vector<SInfo>, sk: integer) -> SInfo? {
+  for e in stores {
+    if e.sk == sk {
+      return e;
+    }
+    if e.sk > sk {
+      return null;
+    }
+  }
+  null
+}
+
+pub fn info_of(st: State, sk: integer) -> SInfo {
+  info_get(st.stores, sk) ?? sinfo_empty(sk)
+}
+
+pub fn stores_put(stores: vector<SInfo>, info: SInfo) -> vector<SInfo> {
+  out: vector<SInfo> = [];
+  placed = false;
+  for e in stores {
+    if e.sk == info.sk {
+      if !placed {
+        out += [info];
+        placed = true;
+      }
+    } else {
+      if !placed && info.sk < e.sk {
+        out += [info];
+        placed = true;
+      }
+      out += [e];
+    }
+  }
+  if !placed {
+    out += [info];
+  }
+  out
+}
+
+pub fn stores_rem(stores: vector<SInfo>, sk: integer) -> vector<SInfo> {
+  out: vector<SInfo> = [];
+  for e in stores {
+    if e.sk != sk {
+      out += [e];
+    }
+  }
+  out
+}
+
+pub fn slot_map_get(m: vector<StoreSlots>, sk: integer) -> vector<SlotVal>? {
+  for e in m {
+    if e.sk == sk {
+      return e.slots;
+    }
+    if e.sk > sk {
+      return null;
+    }
+  }
+  null
+}
+
+pub fn slot_val_get(slots: vector<SlotVal>, off: integer) -> Val? {
+  for s in slots {
+    if s.off == off {
+      return s.val;
+    }
+    if s.off > off {
+      return null;
+    }
+  }
+  null
+}
+
+pub fn slot_val_put(slots: vector<SlotVal>, off: integer, val: Val) -> vector<SlotVal> {
+  out: vector<SlotVal> = [];
+  placed = false;
+  for s in slots {
+    if s.off == off {
+      if !placed {
+        out += [SlotVal { off: off, val: val }];
+        placed = true;
+      }
+    } else {
+      if !placed && off < s.off {
+        out += [SlotVal { off: off, val: val }];
+        placed = true;
+      }
+      out += [s];
+    }
+  }
+  if !placed {
+    out += [SlotVal { off: off, val: val }];
+  }
+  out
+}
+
+pub fn store_slots_put(m: vector<StoreSlots>, sk: integer, slots: vector<SlotVal>) -> vector<StoreSlots> {
+  out: vector<StoreSlots> = [];
+  placed = false;
+  for e in m {
+    if e.sk == sk {
+      if !placed {
+        out += [StoreSlots { sk: sk, slots: slots }];
+        placed = true;
+      }
+    } else {
+      if !placed && sk < e.sk {
+        out += [StoreSlots { sk: sk, slots: slots }];
+        placed = true;
+      }
+      out += [e];
+    }
+  }
+  if !placed {
+    out += [StoreSlots { sk: sk, slots: slots }];
+  }
+  out
+}
+
+pub fn store_slots_rem(m: vector<StoreSlots>, sk: integer) -> vector<StoreSlots> {
+  out: vector<StoreSlots> = [];
+  for e in m {
+    if e.sk != sk {
+      out += [e];
+    }
+  }
+  out
+}
+
+pub fn flag_get(flags: vector<FlagEntry>, v: integer) -> boolean? {
+  for e in flags {
+    if e.v == v {
+      return e.val;
+    }
+    if e.v > v {
+      return null;
+    }
+  }
+  null
+}
+
+pub fn flag_put(flags: vector<FlagEntry>, v: integer, val: boolean) -> vector<FlagEntry> {
+  out: vector<FlagEntry> = [];
+  placed = false;
+  for e in flags {
+    if e.v == v {
+      if !placed {
+        out += [FlagEntry { v: v, val: val }];
+        placed = true;
+      }
+    } else {
+      if !placed && v < e.v {
+        out += [FlagEntry { v: v, val: val }];
+        placed = true;
+      }
+      out += [e];
+    }
+  }
+  if !placed {
+    out += [FlagEntry { v: v, val: val }];
+  }
+  out
+}
+
+pub fn flag_rem(flags: vector<FlagEntry>, v: integer) -> vector<FlagEntry> {
+  out: vector<FlagEntry> = [];
+  for e in flags {
+    if e.v != v {
+      out += [e];
+    }
+  }
+  out
+}
+
+pub fn mint_get(mints: vector<MintEntry>, site: integer) -> integer {
+  for e in mints {
+    if e.site == site {
+      return e.count;
+    }
+    if e.site > site {
+      return 0;
+    }
+  }
+  0
+}
+
+pub fn mint_put(mints: vector<MintEntry>, site: integer, count: integer) -> vector<MintEntry> {
+  out: vector<MintEntry> = [];
+  placed = false;
+  for e in mints {
+    if e.site == site {
+      if !placed {
+        out += [MintEntry { site: site, count: count }];
+        placed = true;
+      }
+    } else {
+      if !placed && site < e.site {
+        out += [MintEntry { site: site, count: count }];
+        placed = true;
+      }
+      out += [e];
+    }
+  }
+  if !placed {
+    out += [MintEntry { site: site, count: count }];
+  }
+  out
+}
+
+pub fn lease_get(m: vector<LeaseEntry>, sk: integer) -> integer? {
+  for e in m {
+    if e.sk == sk {
+      return e.copy_var;
+    }
+    if e.sk > sk {
+      return null;
+    }
+  }
+  null
+}
+
+pub fn lease_put(m: vector<LeaseEntry>, sk: integer, copy_var: integer) -> vector<LeaseEntry> {
+  out: vector<LeaseEntry> = [];
+  placed = false;
+  for e in m {
+    if e.sk == sk {
+      if !placed {
+        out += [LeaseEntry { sk: sk, copy_var: copy_var }];
+        placed = true;
+      }
+    } else {
+      if !placed && sk < e.sk {
+        out += [LeaseEntry { sk: sk, copy_var: copy_var }];
+        placed = true;
+      }
+      out += [e];
+    }
+  }
+  if !placed {
+    out += [LeaseEntry { sk: sk, copy_var: copy_var }];
+  }
+  out
+}
+
+pub fn lease_rem(m: vector<LeaseEntry>, sk: integer) -> vector<LeaseEntry> {
+  out: vector<LeaseEntry> = [];
+  for e in m {
+    if e.sk != sk {
+      out += [e];
+    }
+  }
+  out
+}
+
+// ── Holder & alternative set helpers ──
+
+pub fn alt_cmp(a: AltSet, b: AltSet) -> integer {
+  na = len(a.vars);
+  nb = len(b.vars);
+  lim = if na < nb { na } else { nb };
+  for i in 0..lim {
+    if a.vars[i]! != b.vars[i]! {
+      return if a.vars[i]! < b.vars[i]! { -1 } else { 1 };
+    }
+  }
+  if na == nb { 0 } else if na < nb { -1 } else { 1 }
+}
+
+pub fn normal_alts(alts: vector<AltSet>, live: vector<integer>) -> vector<AltSet> {
+  uniq: vector<AltSet> = [];
+  for a in alts {
+    placed = false;
+    next_u: vector<AltSet> = [];
+    dup = false;
+    for u in uniq {
+      c = alt_cmp(a, u);
+      if c == 0 {
+        dup = true;
+      }
+      if !placed && c < 0 {
+        next_u += [a];
+        placed = true;
+      }
+      next_u += [u];
+    }
+    if !dup {
+      if !placed {
+        next_u += [a];
+      }
+      uniq = next_u;
+    }
+  }
+  keep: vector<AltSet> = [];
+  for a in uniq {
+    superset = false;
+    for b in uniq {
+      if alt_cmp(a, b) != 0 && iset_subset(b.vars, a.vars) {
+        superset = true;
+      }
+    }
+    if !superset {
+      keep += [a];
+    }
+  }
+  if len(keep) < 2 || len(keep) > 6 {
+    return [];
+  }
+  for a in keep {
+    if iset_eq(a.vars, live) {
+      return [];
+    }
+  }
+  keep
+}
+
+pub fn holder_alts(x: SInfo) -> vector<AltSet>? {
+  if len(x.alts) > 0 {
+    return x.alts;
+  }
+  if len(x.live) == 0 {
+    return null;
+  }
+  [AltSet { vars: x.live }]
+}
+
+pub fn forget_holder(info: SInfo, v: integer) -> SInfo {
+  out = info;
+  out.live = iset_rem(out.live, v);
+  nalts: vector<AltSet> = [];
+  any_empty = false;
+  for a in out.alts {
+    nv = iset_rem(a.vars, v);
+    if len(nv) == 0 {
+      any_empty = true;
+    }
+    nalts += [AltSet { vars: nv }];
+  }
+  out.alts = if any_empty { [] } else { nalts };
+  out
+}
+
+pub fn rule_out_holder(info: SInfo, x: integer) -> SInfo {
+  out = info;
+  if !sinfo_has(out, ST_LIVE) {
+    return out;
+  }
+  if iset_has(out.live, x) {
+    out.status = out.status & ~ST_LIVE;
+    out.live = [];
+    out.alts = [];
+    return out;
+  }
+  if len(out.alts) == 0 {
+    return out;
+  }
+  kept: vector<AltSet> = [];
+  for a in out.alts {
+    if !iset_has(a.vars, x) {
+      kept += [a];
+    }
+  }
+  if len(kept) == 0 {
+    out.status = out.status & ~ST_LIVE;
+    out.live = [];
+    out.alts = [];
+  } else {
+    inter = kept[0]!.vars;
+    for i in 1..len(kept) {
+      inter = iset_inter(inter, kept[i]!.vars);
+    }
+    out.live = inter;
+    out.alts = normal_alts(kept, inter);
+  }
+  out
+}
+
+pub fn rule_out_everywhere(st: State, x: integer) {
+  next: vector<SInfo> = [];
+  for info in st.stores {
+    in_alt = false;
+    for a in info.alts {
+      if iset_has(a.vars, x) {
+        in_alt = true;
+      }
+    }
+    if iset_has(info.live, x) || in_alt {
+      ni = rule_out_holder(info, x);
+      if ni.status == 0 {
+        ni.status = ST_ABSENT;
+      }
+      next += [ni];
+    } else {
+      next += [info];
+    }
+  }
+  st.stores = next;
+}
+
+pub fn stale_on_end(st: State, sk: integer, info: SInfo) -> vector<integer>? {
+  holders: vector<integer> = [];
+  p_sk = pt_store(sk);
+  for e in st.vars {
+    if pts_has(e.pts, p_sk) {
+      holders = iset_add(holders, e.v);
+    }
+  }
+  if sinfo_has(info, ST_ENDED) {
+    if !info.has_stale {
+      return null;
+    }
+    return iset_union(info.stale, holders);
+  }
+  holders
+}
+
+pub fn maybe_stale(info: SInfo, v: integer) -> boolean {
+  v >= OLD_NAME || no_stale_names() || !info.has_stale || iset_has(info.stale, v)
+}
+
+pub fn uncover_all(st: State, pts: vector<Pt>) {
+  for p in pts {
+    if p.kind == PT_STORE {
+      got = info_get(st.stores, p.sk);
+      if got != null {
+        ni = got!;
+        ni.has_cover = false;
+        ni.cover = [];
+        st.stores = stores_put(st.stores, ni);
+      }
+    }
+  }
+}
+
+// ── `Run` recording & basic state reads/writes ──
+
+pub fn add_site(r: Run, nid: integer, origin_kind: integer, origin_nr: integer) -> integer {
+  if nid >= 0 && nid < len(r.site_of) {
+    existing = r.site_of[nid]!;
+    if existing >= 0 {
+      return existing;
+    }
+  }
+  s = len(r.sites);
+  r.sites += [SiteRec {
+    origin_kind: origin_kind,
+    origin_nr: origin_nr,
+    line: r.line,
+    holders: [],
+    uses: [],
+    ends: [],
+    has_advances: false,
+    advances: 0,
+    closure_tp: -1
+  }];
+  if nid >= 0 && nid < len(r.site_of) {
+    r.site_of[nid] = s;
+  }
+  s
+}
+
+pub fn add_finding(r: Run, kind: text, site: integer, detail: text) {
+  for f in r.findings {
+    if f.kind == kind && f.site == site && f.detail == detail {
+      return;
+    }
+  }
+  r.findings += [Finding { kind: kind, site: site, detail: detail, line: r.line }];
+}
+
+pub fn ended_note(r: Run, sk: integer) -> text {
+  for e in r.end_lines {
+    if e.sk == sk {
+      if e.line == 0 {
+        return " (ended by {e.by})";
+      }
+      return " (ended at line {e.line} by {e.by})";
+    }
+  }
+  ""
+}
+
+pub fn record_end_line(r: Run, sk: integer, by: text) {
+  for e in r.end_lines {
+    if e.sk == sk {
+      return;
+    }
+  }
+  r.end_lines += [EndLine { sk: sk, line: r.line, by: by }];
+}
+
+pub fn members_of(st: State, t: integer) -> vector<VarPts> {
+  out: vector<VarPts> = [];
+  lo = member_key(t, 0);
+  if lo == null {
+    return out;
+  }
+  hi = lo! | 15;
+  for e in st.vars {
+    if e.v >= lo! && e.v <= hi {
+      out += [e];
+    }
+  }
+  out
+}
+
+pub fn named_var(st: State, n: ir::Node) -> integer? {
+  match binds::unspan_node(n) {
+    NdVar { n: x } => x,
+    NdTupleGet { var, idx } => {
+      mk = member_key(var, idx);
+      if mk != null && vpts_has(st.vars, mk!) { mk } else { null }
+    }
+    _ => null,
+  }
+}
+
+pub fn read_var(st: State, v: integer) -> Val {
+  pts = state_pts(st, v);
+  single = len(pts) == 1;
+  corr: vector<integer> = [];
+  for sk in stores_of(pts) {
+    info = info_of(st, sk);
+    if iset_has(info.live, v) || (single && !(sinfo_has(info, ST_ENDED) && sinfo_has(info, ST_LIVE))) {
+      corr = iset_add(corr, sk);
+    }
+  }
+  Val { pts: pts, corr: corr }
+}
+
+// ── Cascade offsets of a closure record site ──
+
+pub fn drop_all_offsets(b: ir::Bundle, code: ir::Node, free_ref: integer, get_dbref: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  walk_drop_offsets(b, code, free_ref, get_dbref, out);
+  res: vector<integer> = [];
+  for o in out {
+    res = iset_add(res, o);
+  }
+  res
+}
+
+fn walk_drop_offsets(b: ir::Bundle, n: ir::Node, free_ref: integer, get_dbref: integer, out: vector<integer>) {
+  match n {
+    NdSpan { pos: _, inner } => { walk_drop_offsets(b, inner, free_ref, get_dbref, out); }
+    NdCall { def_nr, args } => {
+      nm = if def_nr >= 0 && def_nr < len(b.data.definitions) { b.data.definitions[def_nr]!.name } else { "" };
+      if (def_nr == free_ref || nm.ends_with("_OpDrop") || nm.ends_with("_OpDropAll")) && len(args) > 0 {
+        match binds::unspan_node(args[0]!) {
+          NdCall { def_nr: gd, args: ga } => {
+            if gd == get_dbref && len(ga) >= 2 {
+              off = const_offset(ga, 1);
+              if off != null {
+                out += [off!];
+              }
+            }
+          }
+          _ => {}
+        }
+      }
+      for a in args { walk_drop_offsets(b, a, free_ref, get_dbref, out); }
+    }
+    NdCallRef { var: _, args } => { for a in args { walk_drop_offsets(b, a, free_ref, get_dbref, out); } }
+    NdBlock { block } => { for op in block[0]!.operators { walk_drop_offsets(b, op, free_ref, get_dbref, out); } }
+    NdLoop { block } => { for op in block[0]!.operators { walk_drop_offsets(b, op, free_ref, get_dbref, out); } }
+    NdInsert { items } => { for it in items { walk_drop_offsets(b, it, free_ref, get_dbref, out); } }
+    NdTuple { items } => { for it in items { walk_drop_offsets(b, it, free_ref, get_dbref, out); } }
+    NdSet { var: _, inner } => { walk_drop_offsets(b, inner, free_ref, get_dbref, out); }
+    NdReturn { inner } => { walk_drop_offsets(b, inner, free_ref, get_dbref, out); }
+    NdDrop { inner } => { walk_drop_offsets(b, inner, free_ref, get_dbref, out); }
+    NdYield { inner } => { walk_drop_offsets(b, inner, free_ref, get_dbref, out); }
+    NdIf { cond, t, f } => {
+      walk_drop_offsets(b, cond, free_ref, get_dbref, out);
+      walk_drop_offsets(b, t, free_ref, get_dbref, out);
+      walk_drop_offsets(b, f, free_ref, get_dbref, out);
+    }
+    NdIter { var: _, create, next, init } => {
+      walk_drop_offsets(b, create, free_ref, get_dbref, out);
+      walk_drop_offsets(b, next, free_ref, get_dbref, out);
+      walk_drop_offsets(b, init, free_ref, get_dbref, out);
+    }
+    NdTuplePut { var: _, idx: _, inner } => { walk_drop_offsets(b, inner, free_ref, get_dbref, out); }
+    NdParallel { arms } => { for a in arms { walk_drop_offsets(b, a, free_ref, get_dbref, out); } }
+    _ => {}
+  }
+}
+
+// `Run::cascade_frees(k)` (`ends.rs:465-509`): `null` when `k`'s site holds no `__closure_`
+// variable (or two closure types disagree), `[]` when its `_OpDropAll` was retired or absent,
+// else the sorted capture slot offsets its `_OpDropAll` frees.
+pub fn cascade_frees(r: Run, sk: integer) -> vector<integer>? {
+  site = skey_site(sk);
+  if site < 0 || site >= len(r.sites) {
+    return null;
+  }
+  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  has_out = false;
+  out: vector<integer> = [];
+  for v in r.sites[site]!.holders {
+    if v < 0 || v >= len(vars) {
+      continue;
+    }
+    cd = match binds::base(vars[v]!.type_def[0] ?? ir::TyVoid) {
+      TyReference { n, dep: _ } => n,
+      _ => -1,
+    };
+    if cd < 0 || cd >= len(r.b.data.definitions) {
+      continue;
+    }
+    nm = r.b.data.definitions[cd]!.name;
+    if !nm.starts_with("__closure_") {
+      continue;
+    }
+    drop_nm = "t_{len(nm)}{nm}_OpDropAll";
+    dd = scope_fn::def_nr(r.b, drop_nm);
+    offs: vector<integer> = if dd >= 0 && len(r.b.data.definitions[dd]!.code) > 0 {
+      drop_all_offsets(r.b, r.b.data.definitions[dd]!.code[0]!, r.ops.free_ref, r.ops.get_dbref)
+    } else {
+      []
+    };
+    if has_out && !iset_eq(out, offs) {
+      return null;
+    }
+    has_out = true;
+    out = offs;
+  }
+  if has_out {
+    return out;
+  }
+  rec_tp = closure_site_known_type(r, site);
+  if rec_tp < 0 {
+    return null;
+  }
+  for d in r.b.data.definitions {
+    if d.known_type == rec_tp && d.name.starts_with("__closure_") {
+      drop_nm = "t_{len(d.name)}{d.name}_OpDropAll";
+      dd = scope_fn::def_nr(r.b, drop_nm);
+      if dd < 0 || len(r.b.data.definitions[dd]!.code) == 0 {
+        return [];
+      }
+      return drop_all_offsets(r.b, r.b.data.definitions[dd]!.code[0]!, r.ops.free_ref, r.ops.get_dbref);
+    }
+  }
+  null
+}
+
+fn closure_site_known_type(r: Run, site: integer) -> integer {
+  if site >= 0 && site < len(r.sites) {
+    r.sites[site]!.closure_tp
+  } else {
+    -1
+  }
+}
+
+// ── Record slots & narrowing (`held_by_record`, `narrow`, `narrow_slot`) ──
+
+pub fn is_record_var(st: State, w: integer) -> boolean {
+  for sk in stores_of(state_pts(st, w)) {
+    if slot_map_get(st.slots, sk) != null {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn held_by_record(st: State, w: integer, off: integer?) -> vector<Pt> {
+  out: vector<Pt> = [];
+  fc = vpts_get(st.field_captures, w);
+  if fc != null {
+    for q in fc! {
+      if q.kind == PT_STORE {
+        out = pts_add(out, q);
+      }
+    }
+  }
+  for sk in stores_of(state_pts(st, w)) {
+    sm = slot_map_get(st.slots, sk);
+    if sm != null {
+      for sv in sm! {
+        if off == null || sv.off == off! {
+          for q in sv.val.pts {
+            if q.kind == PT_STORE {
+              out = pts_add(out, q);
+            }
+          }
+        }
+      }
+    }
+  }
+  out
+}
+
+pub fn narrow(st: State, x: integer, to: vector<Pt>) {
+  before = state_pts(st, x);
+  gone: vector<integer> = [];
+  for sk in stores_of(before) {
+    if !pts_has(to, pt_store(sk)) {
+      gone += [sk];
+    }
+  }
+  for sk in gone {
+    got = info_get(st.stores, sk);
+    if got != null {
+      ni = rule_out_holder(got!, x);
+      if ni.status == 0 {
+        ni.status = ST_ABSENT;
+      }
+      st.stores = stores_put(st.stores, ni);
+    }
+  }
+  if len(to) == 1 && pts_has(to, pt_null()) {
+    st.vars = vpts_rem(st.vars, x);
+    rule_out_everywhere(st, x);
+  } else {
+    st.vars = vpts_put(st.vars, x, to);
+    if len(to) == 1 && to[0]!.kind == PT_STORE {
+      sk = to[0]!.sk;
+      got = info_get(st.stores, sk);
+      if got != null && sinfo_has(got!, ST_LIVE) {
+        ni = got!;
+        ni.live = iset_add(ni.live, x);
+        nalts: vector<AltSet> = [];
+        for a in ni.alts {
+          nalts += [AltSet { vars: iset_add(a.vars, x) }];
+        }
+        ni.alts = normal_alts(nalts, ni.live);
+        st.stores = stores_put(st.stores, ni);
+      }
+    }
+  }
+}
+
+pub fn narrow_slot_to(st: State, r_var: integer, off: integer, allowed: vector<Pt>) {
+  for rk in stores_of(state_pts(st, r_var)) {
+    sm = slot_map_get(st.slots, rk);
+    if sm == null {
+      continue;
+    }
+    sv = slot_val_get(sm!, off);
+    if sv == null {
+      continue;
+    }
+    kept: vector<Pt> = [];
+    for q in sv!.pts {
+      if pts_has(allowed, q) {
+        kept = pts_add(kept, q);
+      }
+    }
+    for sk in stores_of(sv!.pts) {
+      if !pts_has(kept, pt_store(sk)) && iset_has(sv!.corr, sk) {
+        got = info_get(st.stores, sk);
+        if got != null && sinfo_has(got!, ST_LIVE) {
+          ni = got!;
+          if len(stores_of(state_pts(st, r_var))) == 1 {
+            ni.status = ni.status & ~ST_LIVE;
+            ni.live = [];
+            ni.alts = [];
+            if ni.status == 0 {
+              ni.status = ST_ABSENT;
+            }
+          }
+          st.stores = stores_put(st.stores, ni);
+        }
+      }
+    }
+    ncorr: vector<integer> = [];
+    for c in sv!.corr {
+      if pts_has(kept, pt_store(c)) {
+        ncorr = iset_add(ncorr, c);
+      }
+    }
+    nsm = slot_val_put(sm!, off, Val { pts: kept, corr: ncorr });
+    st.slots = store_slots_put(st.slots, rk, nsm);
+  }
+}
+
+// ── Deep-copying `State` (`clone_state`) ──
+
+pub fn clone_graph(g: Graph) -> Graph {
+  names: vector<VarTgt> = if len(g.names) == 0 { [] } else { [for e in g.names { VarTgt { v: e.v, tgt: e.tgt } }] };
+  args: vector<ArgTgt> = if len(g.args) == 0 { [] } else { [for e in g.args { ArgTgt { nid: e.nid, tgt: e.tgt } }] };
+  nodes: vector<GraphNode> = [];
+  for nd in g.nodes {
+    slots: vector<SlotTgt> = if len(nd.slots) == 0 { [] } else { [for s in nd.slots { SlotTgt { off: s.off, tgt: s.tgt } }] };
+    nodes += [GraphNode { site: nd.site, freed: nd.freed, slots: slots, param: nd.param }];
+  }
+  holds: vector<WalkHold> = if len(g.holds) == 0 { [] } else { [for h in g.holds { WalkHold { k: h.k, c: h.c, tgt: h.tgt, replaced: h.replaced } }] };
+  born: vector<BornMeta> = if len(g.born) == 0 { [] } else { [for b in g.born { BornMeta { node: b.node, serial: b.serial, line: b.line } }] };
+  fmeta: vector<FromMeta> = if len(g.from_meta) == 0 { [] } else { [for fm in g.from_meta { FromMeta { node: fm.node, off: fm.off, name: fm.name } }] };
+  path: vector<PathStep> = if len(g.path) == 0 { [] } else { [for ps in g.path { PathStep { line: ps.line, main: ps.main, msg: ps.msg } }] };
+  left: vector<LeftMeta> = if len(g.left) == 0 { [] } else { [for lf in g.left { LeftMeta { node: lf.node, v: lf.v, rebind: lf.rebind } }] };
+  kmeta: vector<KindMeta> = if len(g.kind_meta) == 0 { [] } else { [for km in g.kind_meta { KindMeta { v: km.v, hold: km.hold } }] };
+  rmeta: vector<ReplacedMeta> = if len(g.replaced_meta) == 0 { [] } else { [for rm in g.replaced_meta { ReplacedMeta { k: rm.k, line: rm.line, cause: rm.cause } }] };
+  Graph {
+    names: names,
+    args: args,
+    nodes: nodes,
+    holds: holds,
+    born: born,
+    from_meta: fmeta,
+    path: path,
+    left: left,
+    kind_meta: kmeta,
+    replaced_meta: rmeta
+  }
+}
+
+pub fn clone_shapes(sh: Shapes) -> Shapes {
+  gs: vector<Graph> = [for g in sh.gs { clone_graph(g) }];
+  Shapes { mode: sh.mode, gs: gs }
+}
+
+pub fn clone_sinfo(i: SInfo) -> SInfo {
+  alts: vector<AltSet> = [for a in i.alts { AltSet { vars: [for v in a.vars { v }] } }];
+  SInfo {
+    sk: i.sk,
+    status: i.status,
+    live: [for v in i.live { v }],
+    alts: alts,
+    ended: [for v in i.ended { v }],
+    has_stale: i.has_stale,
+    stale: [for v in i.stale { v }],
+    handed_by: [for v in i.handed_by { v }],
+    live_some: [for v in i.live_some { v }],
+    has_cover: i.has_cover,
+    cover: [for v in i.cover { v }],
+    live_null: [for v in i.live_null { v }],
+    captured_by: [for v in i.captured_by { v }]
+  }
+}
+
+pub fn clone_state(s: State) -> State {
+  vars: vector<VarPts> = [for e in s.vars { VarPts { v: e.v, pts: [for p in e.pts { p }] } }];
+  stores: vector<SInfo> = [for i in s.stores { clone_sinfo(i) }];
+  slots: vector<StoreSlots> = [];
+  for sm in s.slots {
+    svs: vector<SlotVal> = [for sv in sm.slots { SlotVal { off: sv.off, val: Val { pts: [for p in sv.val.pts { p }], corr: [for c in sv.val.corr { c }] } } }];
+    slots += [StoreSlots { sk: sm.sk, slots: svs }];
+  }
+  slot_src: vector<StoreSlotSrcs> = [];
+  for ss in s.slot_src {
+    srcs: vector<SlotSrc> = [for sr in ss.srcs { SlotSrc { off: sr.off, src: sr.src } }];
+    slot_src += [StoreSlotSrcs { sk: ss.sk, srcs: srcs }];
+  }
+  fc: vector<VarPts> = [for e in s.field_captures { VarPts { v: e.v, pts: [for p in e.pts { p }] } }];
+  flags: vector<FlagEntry> = [for fl in s.flags { FlagEntry { v: fl.v, val: fl.val } }];
+  points: vector<VarPts> = [for e in s.points { VarPts { v: e.v, pts: [for p in e.pts { p }] } }];
+  mints: vector<MintEntry> = [for m in s.mints { MintEntry { site: m.site, count: m.count } }];
+  lc: vector<LeaseEntry> = [for le in s.lease_copied { LeaseEntry { sk: le.sk, copy_var: le.copy_var } }];
+  rel: vector<PairEntry> = [];
+  for pe in s.rel {
+    cs: vector<Combo> = [for c in pe.combos { Combo { rec: c.rec, a: c.a, b: c.b, same: c.same } }];
+    rel += [PairEntry { p: pe.p, q: pe.q, combos: cs }];
+  }
+  State {
+    vars: vars,
+    stores: stores,
+    slots: slots,
+    slot_src: slot_src,
+    field_captures: fc,
+    flags: flags,
+    points: points,
+    nonnull: [for x in s.nonnull { x }],
+    mints: mints,
+    copies: [for x in s.copies { x }],
+    records: [for x in s.records { x }],
+    placed: [for x in s.placed { x }],
+    dropped: [for x in s.dropped { x }],
+    dropped_unless: [for x in s.dropped_unless { x }],
+    dropped_must: [for x in s.dropped_must { x }],
+    lease_copied: lc,
+    tagged: [for x in s.tagged { x }],
+    rel: rel,
+    shapes: clone_shapes(s.shapes)
+  }
+}
+
+pub fn empty_state(shapes: Shapes) -> State {
+  State {
+    vars: [],
+    stores: [],
+    slots: [],
+    slot_src: [],
+    field_captures: [],
+    flags: [],
+    points: [],
+    nonnull: [],
+    mints: [],
+    copies: [],
+    records: [],
+    placed: [],
+    dropped: [],
+    dropped_unless: [],
+    dropped_must: [],
+    lease_copied: [],
+    tagged: [],
+    rel: [],
+    shapes: shapes
+  }
+}
+
+// ── Shared `bind_lowering::first_arm` & walk helpers ──
+
+pub struct FirstArmDec {
+  pub arm: text,
+  pub rec: integer,
+  pub base: integer,
+  pub src: integer,
+}
+
+fn fa_dec(arm: text, rec: integer, base: integer, src: integer) -> FirstArmDec {
+  FirstArmDec { arm: arm, rec: rec, base: base, src: src }
+}
+
+pub fn first_arm_of(r: Run, v: integer, value: ir::Node) -> FirstArmDec {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  if v < 0 || v >= len(f.variables) {
+    return fa_dec("F13", -1, -1, -1);
+  }
+  vrec = f.variables[v]!;
+  tp = vrec.type_def[0] ?? ir::TyVoid;
+  bs = binds::base(tp);
+  u = binds::unspan_node(value);
+  raw_null = value is NdNull;
+  u_null = u is NdNull;
+  if bs is TyText {
+    return fa_dec("first-text", -1, -1, -1);
+  }
+  rec_like_bs = match bs {
+    TyReference { n: _, dep: _ } => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    _ => false,
+  };
+  if rec_like_bs && raw_null {
+    return fa_dec("F1", -1, -1, -1);
+  }
+  if (bs is TyIterator) && raw_null {
+    return fa_dec("first-iter-null", -1, -1, -1);
+  }
+  match tp {
+    TyReference { n: rec_d, dep: _ } => {
+      match u {
+        NdCall { def_nr, args: _ } => {
+          if def_nr == r.ops.copy_record {
+            return fa_dec("F2", rec_d, -1, -1);
+          }
+        }
+        _ => {}
+      }
+    }
+    _ => {}
+  }
+  hd = own::heap_def_nr(bs);
+  if hd != null {
+    match value {
+      NdVar { n: src } => {
+        sd = own::record_copy_source(r.b, f, v, src);
+        if sd != null && own::copies_as(r.b, hd!, sd!) {
+          return fa_dec("F3", hd!, -1, src);
+        }
+      }
+      _ => {}
+    }
+  }
+  unwitnessed = binds::has_no_deps(tp) && binds::owner_witness(f, v) == null;
+  if hd != null && unwitnessed && binds::projection_container_var(r.b, value) != null {
+    return fa_dec("F4", hd!, -1, -1);
+  }
+  match tp {
+    TyReference { n: rec_d, dep: _ } => {
+      if (value is NdTupleGet) && unwitnessed {
+        return fa_dec("F5", rec_d, -1, -1);
+      }
+    }
+    _ => {}
+  }
+  if (u is NdCallRef) && rec_like_bs {
+    jb = own::named_join_base(own::ownership_of(r.b, r.ops.own_ops, r.d_nr, value));
+    rec_nr = match bs {
+      TyReference { n, dep: _ } => n,
+      TyEnum { n, is_ref: _, dep: _ } => n,
+      _ => -1,
+    };
+    if jb != null && rec_nr >= 0 {
+      return fa_dec("F6", rec_nr, jb!, -1);
+    }
+  }
+  is_ret_ref_callref = match u {
+    NdCallRef { var: fv, args: _ } => {
+      if fv >= 0 && fv < len(f.variables) {
+        match binds::base(f.variables[fv]!.type_def[0] ?? ir::TyVoid) {
+          TyFunction { args: _, result: _, dep: _, consts } => (consts & 1) != 0,
+          _ => false,
+        }
+      } else {
+        false
+      }
+    }
+    _ => false,
+  };
+  callee = binds::callee_of(r.b, r.defs, value);
+  if (is_ret_ref_callref || (callee != null && r.b.data.definitions[callee!]!.returned_ref))
+      && !binds::has_no_deps(tp) {
+    return fa_dec("F13", -1, -1, -1);
+  }
+  shape = binds::first_bind_shape(tp);
+  shape_rec = match shape {
+    TyReference { n, dep: _ } => n,
+    TyEnum { n, is_ref, dep: _ } => if is_ref { n } else { -1 },
+    _ => -1,
+  };
+  if is_ret_ref_callref && binds::has_no_deps(tp) && shape_rec >= 0 {
+    return fa_dec("F9c", shape_rec, -1, -1);
+  }
+  opaque = binds::opaque_callref_bind(r.b, r.defs, tp, value);
+  if opaque != null {
+    return fa_dec("F8", opaque!, -1, -1);
+  }
+  if shape_rec >= 0 && callee != null && binds::is_loft_defined(r.b.data.definitions[callee!]!) {
+    jrec = binds::join_record(shape);
+    jb = own::named_join_base(own::ownership_of(r.b, r.ops.own_ops, r.d_nr, value));
+    if jrec != null && !vrec.view_elided && jb != null {
+      return fa_dec("F9a", jrec!, jb!, -1);
+    }
+    cdef = r.b.data.definitions[callee!]!;
+    if cdef.returned_ref || binds::return_adopts_fresh_store(cdef) || vrec.view_elided
+        || binds::adopts_minted_at_bind(r.b, r.ops.own_ops, f, v, value) {
+      return fa_dec("F9b", -1, -1, -1);
+    }
+    return fa_dec("F9c", shape_rec, -1, -1);
+  }
+  jrec2 = binds::join_record(shape);
+  if jrec2 != null && !(shape is TyOptional) && unwitnessed && !vrec.view_elided {
+    cj = binds::choice_var_arm(r.b, r.ops.own_ops, r.d_nr, f, value, v);
+    if cj != null {
+      return fa_dec("F9a", jrec2!, cj!, -1);
+    }
+  }
+  if u_null && (tp is TyOptional) && (bs is TyVector) {
+    return fa_dec("F10", -1, -1, -1);
+  }
+  if u_null && (tp is TyVector) {
+    return fa_dec("F11", -1, -1, -1);
+  }
+  if u_null && binds::owns_keyed_store(tp) {
+    return fa_dec("F12", -1, -1, -1);
+  }
+  if u_null && (bs is TyTuple) {
+    return fa_dec("first-tuple-null", -1, -1, -1);
+  }
+  if tp is TyFunction {
+    return fa_dec("first-fn", -1, -1, -1);
+  }
+  if tp is TyRefVar {
+    match u {
+      NdVar { n: sv } => {
+        if sv >= 0 && sv < len(f.variables) && ((f.variables[sv]!.type_def[0] ?? ir::TyVoid) is TyRefVar) {
+          return fa_dec("first-refvar", -1, -1, -1);
+        }
+      }
+      _ => {}
+    }
+  }
+  fa_dec("F13", -1, -1, -1)
+}
+
+pub fn vector_null_mints(f: ir::Function, v: integer) -> boolean {
+  if v < 0 || v >= len(f.variables) {
+    return false;
+  }
+  vr = f.variables[v]!;
+  vec_dep = match vr.type_def[0] ?? ir::TyVoid {
+    TyVector { inner: _, dep } => len(dep),
+    _ => -1,
+  };
+  vec_dep == 0 && !(vr.skip_free || binds::is_inline_ref(f, v) || vr.lazy_buffer)
+}
+
+pub struct SrReBind {
+  pub arm: text,
+  pub free: text,
+  pub pre_witness: integer,
+  pub reads_v: boolean,
+  pub alias_v: boolean,
+  pub entry_w: integer?,
+  pub owned_ref: boolean,
+  pub witnessed: boolean,
+  pub buffer_w: integer?,
+  pub rec: integer,
+  pub base: integer,
+  pub src: integer,
+  pub exchange: boolean,
+}
+
+pub fn sr_re_bind(r: Run, v: integer, value: ir::Node) -> SrReBind {
+  rb0 = bgen_set::re_bind_of(r.b, r.ops.own_ops, r.defs, r.d_nr, v, value);
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  vr = f.variables[v]!;
+  nullable_local = binds::nullable_local(f, v);
+  reads_view = binds::rhs_reads_a_view_of(f, value, v);
+  stash_for_null_only = rb0.owned_ref && nullable_local && !rb0.reads_v && !rb0.new_record && !reads_view;
+  frees_displaced = rb0.owned_ref && (!vr.argument || rb0.entry_w != null);
+  pre_cand = binds::projection_container_var(r.b, value) ?? (rb0.buffer_w ?? -1);
+  first = if rb0.free == "pre" {
+    rb0.pre_witness < 0 || (rb0.buffer_w != null && rb0.pre_witness == rb0.buffer_w!)
+  } else if rb0.free == "stash" && stash_for_null_only && frees_displaced && !rb0.s1 {
+    pre_cand < 0 || (rb0.buffer_w != null && pre_cand == rb0.buffer_w!)
+  } else {
+    false
+  };
+  free = rb0.free;
+  exchange = false;
+  if first && rb0.arm == "R2b" && rb0.entry_w == null && rb0.owned_ref && !rb0.witnessed
+      && !env_on("LOFT_NO_SWAP_REBIND")
+      && binds::call_return_frees_source(r.b, r.ops.own_ops, r.d_nr, r.defs, value) {
+    free = "none";
+    exchange = true;
+  }
+  SrReBind {
+    arm: rb0.arm,
+    free: free,
+    pre_witness: rb0.pre_witness,
+    reads_v: rb0.reads_v,
+    alias_v: rb0.alias_v,
+    entry_w: rb0.entry_w,
+    owned_ref: rb0.owned_ref,
+    witnessed: rb0.witnessed,
+    buffer_w: rb0.buffer_w,
+    rec: rb0.rec,
+    base: rb0.base,
+    src: rb0.src,
+    exchange: exchange
+  }
+}
+
+pub fn rb_copies_into_fresh(rb: SrReBind) -> boolean {
+  (rb.witnessed && rb.reads_v)
+    || (rb.free == "stash" && (rb.alias_v || (!rb.reads_v && !env_on("LOFT_NO_STASH_FRESH"))))
+}
+
+pub fn rb_protects_old(rb: SrReBind, v_is_ref_arg: boolean) -> boolean {
+  rb.reads_v && v_is_ref_arg
+    && (rb.witnessed || (rb_copies_into_fresh(rb) && !env_on("LOFT_NO_FRESH_PROTECTS_OLD")))
+}
+
+pub fn rb_displaces_owned(rb: SrReBind) -> boolean {
+  rb.exchange || rb.free == "pre"
+}
+
+pub fn any_drop_hook_of(b: ir::Bundle) -> boolean {
+  for d in b.data.definitions {
+    if d.def_type == 1 && d.name.ends_with("_OpDrop") {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn is_walk_hold_var(f: ir::Function, x: integer) -> boolean {
+  if x < 0 || x >= len(f.variables) {
+    return false;
+  }
+  vr = f.variables[x]!;
+  vr.iteration_source || vr.walk_scratch
+}
+
+pub fn has_walk_replaced(b: ir::Bundle, d: integer, p: integer) -> boolean {
+  wr = b.data.walk_replaced;
+  i = 0;
+  while i + 1 < len(wr) {
+    if wr[i]! == d && wr[i + 1]! == p {
+      return true;
+    }
+    i += 2;
+  }
+  false
+}
+
+pub fn is_projection_call(b: ir::Bundle, d: integer) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  nm = b.data.definitions[d]!.name;
+  nm == "OpGetVector"
+    || nm == "OpGetField"
+    || nm == "OpVectorRef"
+    || nm == "OpGetRecord"
+    || nm == "OpRefFromChildRec"
+    || nm == "OpGetVectorNullable"
+    || nm == "OpVectorRefNullable"
+}
+
+// ── Callee `&` write-back queries (`call.rs:1966..2209`) ──
+
+pub const WB_NONE = 0;
+pub const WB_ALWAYS = 1;
+pub const WB_MAYBE = 2;
+pub const WB_NULL_ALWAYS = 3;
+pub const WB_NULL_MAYBE = 4;
+
+pub fn is_slot_cell(b: ir::Bundle, d_nr: integer, w: integer) -> boolean {
+  if d_nr < 0 || d_nr >= len(b.data.definitions) || len(b.data.definitions[d_nr]!.code) == 0 {
+    return false;
+  }
+  walk_is_slot_cell(b, b.data.definitions[d_nr]!.code[0]!, w)
+}
+
+fn walk_is_slot_cell(b: ir::Bundle, n: ir::Node, w: integer) -> boolean {
+  match n {
+    NdSpan { pos: _, inner } => { return walk_is_slot_cell(b, inner, w); }
+    NdSet { var, inner } => {
+      if var == w {
+        match binds::unspan_node(inner) {
+          NdCall { def_nr, args: _ } => {
+            if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.name == "OpSlotTag" {
+              return true;
+            }
+          }
+          _ => {}
+        }
+      }
+      return walk_is_slot_cell(b, inner, w);
+    }
+    NdCall { def_nr: _, args } => { for a in args { if walk_is_slot_cell(b, a, w) { return true; } } }
+    NdCallRef { var: _, args } => { for a in args { if walk_is_slot_cell(b, a, w) { return true; } } }
+    NdBlock { block } => { for op in block[0]!.operators { if walk_is_slot_cell(b, op, w) { return true; } } }
+    NdLoop { block } => { for op in block[0]!.operators { if walk_is_slot_cell(b, op, w) { return true; } } }
+    NdInsert { items } => { for it in items { if walk_is_slot_cell(b, it, w) { return true; } } }
+    NdTuple { items } => { for it in items { if walk_is_slot_cell(b, it, w) { return true; } } }
+    NdReturn { inner } => { return walk_is_slot_cell(b, inner, w); }
+    NdDrop { inner } => { return walk_is_slot_cell(b, inner, w); }
+    NdYield { inner } => { return walk_is_slot_cell(b, inner, w); }
+    NdIf { cond, t, f } => {
+      return walk_is_slot_cell(b, cond, w) || walk_is_slot_cell(b, t, w) || walk_is_slot_cell(b, f, w);
+    }
+    NdIter { var: _, create, next, init } => {
+      return walk_is_slot_cell(b, create, w) || walk_is_slot_cell(b, next, w) || walk_is_slot_cell(b, init, w);
+    }
+    NdTuplePut { var: _, idx: _, inner } => { return walk_is_slot_cell(b, inner, w); }
+    NdParallel { arms } => { for a in arms { if walk_is_slot_cell(b, a, w) { return true; } } }
+    _ => {}
+  }
+  false
+}
+
+fn is_null_write_rhs(b: ir::Bundle, rhs: ir::Node) -> boolean {
+  match binds::unspan_node(rhs) {
+    NdNull => true,
+    NdCall { def_nr, args } => {
+      if len(args) == 0 && def_nr >= 0 && def_nr < len(b.data.definitions) {
+        nm = b.data.definitions[def_nr]!.name;
+        nm == "OpNullRefSentinel" || nm == "OpConvRefFromNull"
+      } else {
+        false
+      }
+    }
+    _ => false,
+  }
+}
+
+fn fresh_write_target(b: ir::Bundle, d: integer, p: integer) -> boolean {
+  f = b.data.definitions[d]!.variables;
+  if p < 0 || p >= len(f.variables) || !f.variables[p]!.argument {
+    return false;
+  }
+  inner = match binds::base(f.variables[p]!.type_def[0] ?? ir::TyVoid) {
+    TyRefVar { inner: t } => t,
+    _ => return false,
+  };
+  ib = binds::base(inner);
+  own::heap_def_nr(inner) != null
+    || (ib is TyVector)
+    || (match ib { TyEnum { n: _, is_ref, dep: _ } => is_ref, _ => false })
+    || (ib is TyIterator)
+    || binds::is_keyed(ib)
+}
+
+fn fresh_write_or_forward(b: ir::Bundle, own_ops: own::Ops, d: integer, p: integer, op: ir::Node, depth: integer, null_rhs: boolean) -> boolean {
+  u = binds::unspan_node(op);
+  match u {
+    NdSet { var, inner } => {
+      if var == p {
+        skip_op = match binds::unspan_node(inner) {
+          NdCall { def_nr: c, args: _ } => {
+            if c >= 0 && c < len(b.data.definitions) {
+              cnm = b.data.definitions[c]!.name;
+              cnm == "OpCreateStack" || cnm == "OpVarRef"
+            } else {
+              false
+            }
+          }
+          _ => false,
+        };
+        if !skip_op {
+          is_nl = is_null_write_rhs(b, inner);
+          if null_rhs {
+            if is_nl {
+              return true;
+            }
+          } else if !is_nl && (own::ownership_of(b, own_ops, d, inner) is Owned) {
+            return true;
+          }
+        }
+      }
+    }
+    NdCall { def_nr: callee, args } => {
+      if callee >= 0 && callee < len(b.data.definitions) {
+        cdef = b.data.definitions[callee]!;
+        if len(cdef.code) > 0 && !(binds::unspan_node(cdef.code[0]!) is NdNull) && !cdef.name.starts_with("Op") {
+          for a in args {
+            if (first_var([a], 0) ?? -1) == p {
+              inner_wb = write_back_of_depth(b, own_ops, callee, a#index, depth + 1);
+              if null_rhs {
+                if inner_wb == WB_NULL_ALWAYS || inner_wb == WB_NULL_MAYBE {
+                  return true;
+                }
+              } else if inner_wb == WB_ALWAYS || inner_wb == WB_MAYBE {
+                return true;
+              }
+            }
+          }
+        }
+      }
+    }
+    _ => {}
+  }
+  false
+}
+
+fn any_fresh_write_node(b: ir::Bundle, own_ops: own::Ops, d: integer, p: integer, n: ir::Node, depth: integer, null_rhs: boolean) -> boolean {
+  if fresh_write_or_forward(b, own_ops, d, p, n, depth, null_rhs) {
+    return true;
+  }
+  match n {
+    NdSpan { pos: _, inner } => { return any_fresh_write_node(b, own_ops, d, p, inner, depth, null_rhs); }
+    NdCall { def_nr: _, args } => { for a in args { if any_fresh_write_node(b, own_ops, d, p, a, depth, null_rhs) { return true; } } }
+    NdCallRef { var: _, args } => { for a in args { if any_fresh_write_node(b, own_ops, d, p, a, depth, null_rhs) { return true; } } }
+    NdBlock { block } => { for op in block[0]!.operators { if any_fresh_write_node(b, own_ops, d, p, op, depth, null_rhs) { return true; } } }
+    NdLoop { block } => { for op in block[0]!.operators { if any_fresh_write_node(b, own_ops, d, p, op, depth, null_rhs) { return true; } } }
+    NdInsert { items } => { for it in items { if any_fresh_write_node(b, own_ops, d, p, it, depth, null_rhs) { return true; } } }
+    NdTuple { items } => { for it in items { if any_fresh_write_node(b, own_ops, d, p, it, depth, null_rhs) { return true; } } }
+    NdSet { var: _, inner } => { return any_fresh_write_node(b, own_ops, d, p, inner, depth, null_rhs); }
+    NdReturn { inner } => { return any_fresh_write_node(b, own_ops, d, p, inner, depth, null_rhs); }
+    NdDrop { inner } => { return any_fresh_write_node(b, own_ops, d, p, inner, depth, null_rhs); }
+    NdYield { inner } => { return any_fresh_write_node(b, own_ops, d, p, inner, depth, null_rhs); }
+    NdIf { cond, t, f } => {
+      return any_fresh_write_node(b, own_ops, d, p, cond, depth, null_rhs)
+        || any_fresh_write_node(b, own_ops, d, p, t, depth, null_rhs)
+        || any_fresh_write_node(b, own_ops, d, p, f, depth, null_rhs);
+    }
+    NdIter { var: _, create, next, init } => {
+      return any_fresh_write_node(b, own_ops, d, p, create, depth, null_rhs)
+        || any_fresh_write_node(b, own_ops, d, p, next, depth, null_rhs)
+        || any_fresh_write_node(b, own_ops, d, p, init, depth, null_rhs);
+    }
+    NdTuplePut { var: _, idx: _, inner } => { return any_fresh_write_node(b, own_ops, d, p, inner, depth, null_rhs); }
+    NdParallel { arms } => { for a in arms { if any_fresh_write_node(b, own_ops, d, p, a, depth, null_rhs) { return true; } } }
+    _ => {}
+  }
+  false
+}
+
+fn top_write_back_depth(b: ir::Bundle, own_ops: own::Ops, d: integer, i: integer, depth: integer) -> integer {
+  def = b.data.definitions[d]!;
+  if i < 0 || i >= len(def.attributes) || len(def.code) == 0 {
+    return WB_NONE;
+  }
+  p = i;
+  if !fresh_write_target(b, d, p) {
+    return WB_NONE;
+  }
+  ops = match binds::unspan_node(def.code[0]!) {
+    NdBlock { block } => block[0]!.operators,
+    _ => return WB_NONE,
+  };
+  saw_null = false;
+  for op in ops {
+    u = binds::unspan_node(op);
+    match u {
+      NdSet { var, inner } => {
+        if var == p {
+          skip_op = match binds::unspan_node(inner) {
+            NdCall { def_nr: c, args: _ } => {
+              if c >= 0 && c < len(b.data.definitions) {
+                cnm = b.data.definitions[c]!.name;
+                cnm == "OpCreateStack" || cnm == "OpVarRef"
+              } else {
+                false
+              }
+            }
+            _ => false,
+          };
+          if !skip_op {
+            if is_null_write_rhs(b, inner) {
+              saw_null = true;
+              continue;
+            }
+            if own::ownership_of(b, own_ops, d, inner) is Owned {
+              return WB_ALWAYS;
+            }
+          }
+        }
+      }
+      NdCall { def_nr: callee, args } => {
+        if callee >= 0 && callee < len(b.data.definitions) {
+          cdef = b.data.definitions[callee]!;
+          if len(cdef.code) > 0 && !(binds::unspan_node(cdef.code[0]!) is NdNull) && !cdef.name.starts_with("Op") {
+            for a in args {
+              if (first_var([a], 0) ?? -1) == p {
+                wb = write_back_of_depth(b, own_ops, callee, a#index, depth + 1);
+                if wb == WB_ALWAYS {
+                  return WB_ALWAYS;
+                }
+                if wb == WB_NULL_ALWAYS {
+                  saw_null = true;
+                }
+              }
+            }
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+  if saw_null { WB_NULL_ALWAYS } else { WB_NONE }
+}
+
+pub fn write_back_of_depth(b: ir::Bundle, own_ops: own::Ops, d: integer, i: integer, depth: integer) -> integer {
+  if depth >= 8 || d < 0 || d >= len(b.data.definitions) {
+    return WB_NONE;
+  }
+  top = top_write_back_depth(b, own_ops, d, i, depth);
+  if top != WB_NONE {
+    return top;
+  }
+  if env_on("LOFT_RECORDS_NO_BRANCH_WRITE_BACK") {
+    return WB_NONE;
+  }
+  def = b.data.definitions[d]!;
+  if i < 0 || i >= len(def.attributes) || len(def.code) == 0 || !fresh_write_target(b, d, i) {
+    return WB_NONE;
+  }
+  if any_fresh_write_node(b, own_ops, d, i, def.code[0]!, depth, false) {
+    return WB_MAYBE;
+  }
+  if any_fresh_write_node(b, own_ops, d, i, def.code[0]!, depth, true) {
+    return WB_NULL_MAYBE;
+  }
+  WB_NONE
+}
+
+pub fn write_back_of(b: ir::Bundle, own_ops: own::Ops, d: integer, i: integer) -> integer {
+  write_back_of_depth(b, own_ops, d, i, 0)
+}
+
+pub fn may_write_back(b: ir::Bundle, own_ops: own::Ops, d: integer, i: integer) -> boolean {
+  write_back_of(b, own_ops, d, i) != WB_NONE
+}
+
+pub fn replaces_keyed_in_place(b: ir::Bundle, d: integer, i: integer, depth: integer) -> boolean {
+  if depth > 6 || d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  def = b.data.definitions[d]!;
+  if i < 0 || i >= len(def.attributes) || len(def.code) == 0 || i >= len(def.variables.variables) {
+    return false;
+  }
+  inner = match binds::base(def.variables.variables[i]!.type_def[0] ?? ir::TyVoid) {
+    TyRefVar { inner: t } => t,
+    _ => return false,
+  };
+  if !binds::is_keyed(binds::base(inner)) {
+    return false;
+  }
+  walk_replaces_keyed(b, def.code[0]!, i, depth)
+}
+
+fn walk_replaces_keyed(b: ir::Bundle, n: ir::Node, p: integer, depth: integer) -> boolean {
+  match n {
+    NdSpan { pos: _, inner } => { return walk_replaces_keyed(b, inner, p, depth); }
+    NdCall { def_nr: callee, args } => {
+      if callee >= 0 && callee < len(b.data.definitions) {
+        nm = b.data.definitions[callee]!.name;
+        if nm == "OpReplaceKeyed" && len(args) >= 2
+            && (first_var(args, 1) ?? -1) == p && (first_var(args, 0) ?? -1) != p {
+          return true;
+        }
+        if !nm.starts_with("Op") {
+          for a in args {
+            if (first_var([a], 0) ?? -1) == p && replaces_keyed_in_place(b, callee, a#index, depth + 1) {
+              return true;
+            }
+          }
+        }
+      }
+      for a in args { if walk_replaces_keyed(b, a, p, depth) { return true; } }
+    }
+    NdCallRef { var: _, args } => { for a in args { if walk_replaces_keyed(b, a, p, depth) { return true; } } }
+    NdBlock { block } => { for op in block[0]!.operators { if walk_replaces_keyed(b, op, p, depth) { return true; } } }
+    NdLoop { block } => { for op in block[0]!.operators { if walk_replaces_keyed(b, op, p, depth) { return true; } } }
+    NdInsert { items } => { for it in items { if walk_replaces_keyed(b, it, p, depth) { return true; } } }
+    NdTuple { items } => { for it in items { if walk_replaces_keyed(b, it, p, depth) { return true; } } }
+    NdSet { var: _, inner } => { return walk_replaces_keyed(b, inner, p, depth); }
+    NdReturn { inner } => { return walk_replaces_keyed(b, inner, p, depth); }
+    NdDrop { inner } => { return walk_replaces_keyed(b, inner, p, depth); }
+    NdYield { inner } => { return walk_replaces_keyed(b, inner, p, depth); }
+    NdIf { cond, t, f } => {
+      return walk_replaces_keyed(b, cond, p, depth) || walk_replaces_keyed(b, t, p, depth) || walk_replaces_keyed(b, f, p, depth);
+    }
+    NdIter { var: _, create, next, init } => {
+      return walk_replaces_keyed(b, create, p, depth) || walk_replaces_keyed(b, next, p, depth) || walk_replaces_keyed(b, init, p, depth);
+    }
+    NdTuplePut { var: _, idx: _, inner } => { return walk_replaces_keyed(b, inner, p, depth); }
+    NdParallel { arms } => { for a in arms { if walk_replaces_keyed(b, a, p, depth) { return true; } } }
+    _ => {}
+  }
+  false
+}

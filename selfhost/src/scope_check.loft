@@ -61,6 +61,7 @@ use scope_exit_record;
 use scope_handles;
 use scope_capture_builds;
 use scope_rebound_captures;
+use store_records;
 
 // port: scopes.rs fn check — every function not laid out yet (`d#index >= from`, after the
 // standard library's definitions, which arrive scoped), each laid out or refused by name.
@@ -389,6 +390,7 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
   for i in scope_text_replace::admit(b, from, settled) {
     refused += ["{b.data.definitions[i]!.name}: text_replace::admit: a text field assigned through a parameter a refused caller decides"];
   }
+  store_records::populate_store_facts(b, from, settled);
   refused
 }
 

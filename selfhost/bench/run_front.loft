@@ -34,6 +34,7 @@ use el_contract;
 use ir;
 use scope;
 use scope_check;
+use store_records;
 use ir_passes;
 use state;
 use fill_run;
@@ -80,6 +81,10 @@ fn run_scoped(a: vector<text>) {
     println("unscoped: {r}");
   }
   print(report::defs_report(b!, upto));
+  if env_variable("LOFT_REPORT_STATE") == "1" {
+    eprintln(report::state_report(b!, upto));
+  }
+  store_records::observe(b!, upto);
 }
 
 fn run_elab_stdlib(files: vector<text>) {
@@ -329,11 +334,15 @@ fn main() {
     }
     exit(6);
   }
+  store_records::observe(b, upto);
   // `LOFT_FRONT_REPORT=1`: the program's definitions as the loft path leaves them for the
   // writer, reported as `compare/defs.loft` reports Rust's `--emit-image`, and no run — the
   // whole path's IR against Rust's, where the per-stage gates each see only Rust's input.
   if env_variable("LOFT_FRONT_REPORT") == "1" {
     print(report::defs_report(b, upto));
+    if env_variable("LOFT_REPORT_STATE") == "1" {
+      eprintln(report::state_report(b, upto));
+    }
     exit(0);
   }
   img!.natives = native_table::of(b);
