@@ -20,7 +20,7 @@ fn main() {
   store_bind_lazy(people, target);
 
   // One record arrives by KEY first, so the query below meets one it has seen.
-  g = people[42];
+  g = &people[42];
   println("key={g.name} resident={people.len()}");
 
   n = store_lazy_query(people, "name LIKE 'ada%' OR id = 42");
@@ -28,7 +28,7 @@ fn main() {
   println("err=[{store_lazy_error(people)}]");
 
   // The record the query saw again must be the SAME one, never a second copy.
-  g2 = people[42];
+  g2 = &people[42];
   println("identity={&g == &g2} name={g2.name}");
   println("brought_in={people[1].name},{people[2].name}");
 

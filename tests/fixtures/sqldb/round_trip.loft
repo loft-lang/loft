@@ -264,7 +264,7 @@ fn read_back(conn: text, label: text) {
   w = RtWorld { };
   if !store_bind_lazy(w.by_id, conn) { println("FAIL {label} bind"); return }
 
-  hit = w.by_id[42];
+  hit = &w.by_id[42];
   if hit == null { println("FAIL {label} no row 42: {store_lazy_error(w.by_id)}"); return }
   println("{label} value={hit.nm} float={hit.score} flag={hit.flag}");
 
@@ -277,7 +277,7 @@ fn read_back(conn: text, label: text) {
   // Identity, not equality: the second lookup must answer the SAME record, and
   // must not go to the database again. A cache that copied would pass a value
   // check and fail this one.
-  again = w.by_id[42];
+  again = &w.by_id[42];
   if again == null { println("FAIL {label} lost row 42"); return }
   again.nm = "GRACE";
   println("{label} identity={hit.nm == "GRACE"} resident={len(w.by_id)}");

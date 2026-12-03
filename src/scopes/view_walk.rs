@@ -388,8 +388,39 @@ pub(super) fn copy_rule_locals(code: &Value, data: &Data) -> Option<HashSet<u16>
         if !crate::keys::env_set("LOFT_NO_CLOSURE_WRITE_THROUGH") {
             w.extend(crate::use_analysis::closure_written_captures(code, data));
         }
+        identity_compared_locals(code, data, &mut w);
         w
     })
+}
+
+/// `@FR-B-Copy` — the locals an identity comparison reads (`&a == &b`, `OpEqRef`/`OpNeRef`):
+/// two plain binds are two copies, so the answer is whether they are the SAME copy, and a bind
+/// kept as a view of its place would answer for the place instead.  The comparison observes the
+/// copy as a write through it would, so the bind takes it.  A test against null
+/// (`a != null`, the sentinel on the other side) asks presence, which a view answers as the
+/// copy does: it does not count.
+fn identity_compared_locals(code: &Value, data: &Data, out: &mut HashSet<u16>) {
+    let (eq, ne) = (data.def_nr("OpEqRef"), data.def_nr("OpNeRef"));
+    let sentinel = data.def_nr("OpNullRefSentinel");
+    let is_null = |x: &Value| match x.unspan() {
+        Value::Null => true,
+        Value::Call(d, a) => *d == sentinel && a.is_empty(),
+        _ => false,
+    };
+    code.walk(&mut |n| {
+        if let Value::Call(d, args) = n.unspan()
+            && (*d == eq || *d == ne)
+            && let [l, r] = &args[..]
+            && !is_null(l)
+            && !is_null(r)
+        {
+            for side in [l, r] {
+                if let Value::Var(v) = side.unspan() {
+                    out.insert(*v);
+                }
+            }
+        }
+    });
 }
 
 pub(super) fn collect_views_to_materialise(
