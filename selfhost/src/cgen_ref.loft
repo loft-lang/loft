@@ -244,6 +244,9 @@ fn ref_ops_1(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     pair = [args[0], args[2]];
     r = cgen_fn::arg(x, w, pair, 0, ind);
     val = cgen_fn::arg(x, w, pair, 1, ind);
+    if name == "OpSetInt4" && val.kind == K_INT32 {
+      return set_at(w, "loft_set_int4_32_at", [as_ref(w, r), "{fld}", val.code]);
+    }
     f = if name == "OpSetInt" { "loft_set_int_at" } else if name == "OpSetInt4" { "loft_set_int4_at" } else { "loft_set_int4_raw_at" };
     return set_at(w, f, [as_ref(w, r), "{fld}", as_int(w, val)]);
   }
@@ -252,10 +255,11 @@ fn ref_ops_1(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     r = cgen_fn::expr(x, w, args[0], ind);
     return E { code: "loft_field(cx, {as_ref(w, r)}, {fld})", kind: K_REF };
   }
-  if name == "OpGetDbRef" && count == 2 {
+  if (name == "OpGetDbRef" || name == "OpGetRef") && count == 2 {
     fld = cgen_fn::literal(w, args[1], "field") ?? return none();
     r = cgen_fn::expr(x, w, args[0], ind);
-    return E { code: "loft_get_dbref(cx, {as_ref(w, r)}, {fld})", kind: K_REF };
+    h = if name == "OpGetRef" { "ref" } else { "dbref" };
+    return E { code: "loft_get_{h}(cx, {as_ref(w, r)}, {fld})", kind: K_REF };
   }
   if name == "OpSetDbRef" && count == 3 {
     fld = cgen_fn::literal(w, args[1], "field") ?? return none();

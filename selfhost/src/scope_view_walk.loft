@@ -935,9 +935,12 @@ fn link_set_repoints(b: ir::Bundle, f: ir::Function, var: integer, value: ir::No
       }
       nm = d!.name;
       ret_base = scope_fn::base(d!.returned[0] ?? ir::TyVoid);
-      ret_ref = (ret_base is TyReference) || (d!.returned_ref && (ret_base is TyRefVar));
       store_text = f.variables[var] != null && f.variables[var]!.store_text_link;
-      nm == "OpCreateStack" || nm == "OpVarRef" || (scalar_link && ret_ref) || store_text
+      nm == "OpCreateStack" || nm == "OpVarRef" || (d!.returned_ref && (ret_base is TyRefVar)) || (scalar_link && (ret_base is TyReference)) || store_text
+    },
+    NdCallRef { var: fv } => match scope_fn::base(scope_fn::tp(f, fv)) {
+      TyFunction { result, consts } => ((consts >> 32) & 1) != 0 && (scope_fn::base(result) is TyRefVar),
+      _ => false
     },
     _ => false
   }

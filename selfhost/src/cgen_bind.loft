@@ -412,10 +412,36 @@ pub fn ref_set(x: Cx, w: W, var: integer, value: ir::Node, first: boolean, ind: 
     flush(w, ind);
     return;
   }
-  // `call_copy` (`@FR-B-RefType-Return`: skipped for `-> &Record` place-returning calls).
-  if (first || arm == "R2b" || arm == "R1") && record >= 0 && callee != null && binds::is_loft_defined(b.data.definitions[callee!]!) && !(b.data.definitions[callee!]!.returned_ref || binds::return_adopts_fresh_store(b.data.definitions[callee!]!) || v.view_elided || binds::adopts_minted_at_bind(b, x.ops, f, var, value)) {
+  // `call_copy` (`@FR-B-RefType-Return`: copies when stripped deps or non-skip-free local takes a `-> &Record` place).
+  call_copy_ok = false;
+  call_copy_frees = false;
+  if (first || arm == "R2b" || arm == "R1") && record >= 0 {
+    fn_ret_ref = fv >= 0 && match binds::base(f.variables[fv]!.type_def[0] ?? ir::TyVoid) {
+      TyFunction { args: _, result: _, dep: _, consts } => ((consts >> 32) & 1) != 0,
+      _ => false,
+    };
+    if fn_ret_ref {
+      if !((first && len(own::tp_depend(f, var)) > 0) || own::is_skip_free(f, var)) {
+        call_copy_ok = true;
+        call_copy_frees = false;
+      }
+    } else if callee != null && binds::is_loft_defined(b.data.definitions[callee!]!) {
+      cdef = b.data.definitions[callee!]!;
+      if cdef.returned_ref {
+        elem_copy_first = first && len(own::tp_depend(f, var)) == 0 && binds::owner_witness(f, var) == null && !own::is_skip_free(f, var) && binds::projection_container_var(b, value) != null;
+        if !(own::is_skip_free(f, var) || (first && (len(own::tp_depend(f, var)) > 0 || elem_copy_first))) {
+          call_copy_ok = true;
+          call_copy_frees = false;
+        }
+      } else if !(binds::return_adopts_fresh_store(cdef) || v.view_elided || binds::adopts_minted_at_bind(b, x.ops, f, var, value)) {
+        call_copy_ok = true;
+        call_copy_frees = binds::call_return_frees_source(b, x.ops, d, w.defs, value);
+      }
+    }
+  }
+  if call_copy_ok {
     bytes = b.data.definitions[record]!.known_type;
-    frees = binds::call_return_frees_source(b, x.ops, d, w.defs, value);
+    frees = call_copy_frees;
     e = cgen_fn::expr(x, w, value, ind);
     r = temp(w, "ref");
     line(w, ind, "{r} = {as_ref(w, e)};");

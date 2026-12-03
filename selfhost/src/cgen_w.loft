@@ -47,6 +47,7 @@ K_VIEW = 9;
 K_REF = 10;
 K_FN = 11;
 K_TUP = 12;
+K_PTR = 13;
 
 // A C expression and the shape of its value (`E`).
 struct E {
@@ -540,7 +541,7 @@ fn held_value(w: W, t: text, shape: text) -> E {
   if shape == "void" {
     return E { code: "(void) 0", kind: K_VOID };
   }
-  E { code: t, kind: kind_of(shape), tup: if is_tuple(shape) { shape } else { "" } }
+  E { code: t, kind: kind_of(shape), tup: if is_tuple(shape) || is_ptr(shape) { shape } else { "" } }
 }
 
 // Free the owned text temporaries the statement just finished made (`flush`).
@@ -708,6 +709,15 @@ fn is_tuple(shape: text) -> boolean {
   shape.starts_with("tuple(")
 }
 
+// Is `shape` a stack-backed pointer's — `ptr(<shape>)`, as `cgen_types::return_ctype` spells it?
+fn is_ptr(shape: text) -> boolean {
+  shape.starts_with("ptr(") && shape.ends_with(")")
+}
+
+fn ptr_target(shape: text) -> text {
+  shape[4..shape.size() - 1]
+}
+
 // A tuple shape's members, in order (`Cx::tuple_shapes`).
 fn tuple_members(shape: text) -> vector<text> {
   out: vector<text> = [];
@@ -839,6 +849,8 @@ fn tuple_code(x: Cx, shape: text) -> text {
     } else if m.starts_with("tr") && m != "trvec" {
       ident = type_ident(x, m[2..m.size()] as integer ?? -1);
       out += "R{ident.size()}{ident}";
+    } else if is_ptr(m) {
+      out += "p";
     } else {
       out += if m == "int" { "l" } else if m == "int32" { "i" } else if m == "bool" { "b" } else if m == "text" { "t" } else if m == "ref" { "r" } else if m == "enum" { "e" } else if m == "float" { "d" } else if m == "single" { "f" } else if m == "char" { "c" } else if m == "fn" { "n" } else if m == "trvec" { "v" } else { "z" };
     }
@@ -921,6 +933,9 @@ fn held(shape: text) -> text {
     "uint32_t"
   } else if shape == "text" {
     "loft_text"
+  } else if is_ptr(shape) {
+    inner_h = held(ptr_target(shape));
+    if inner_h == "" { "" } else { "{inner_h} *" }
   } else if shape == "trvec" {
     "loft_ta_vec *"
   } else if shape.starts_with("tr") {
@@ -1002,6 +1017,9 @@ fn kind_of(shape: text) -> integer {
   if is_tuple(shape) {
     return K_TUP;
   }
+  if is_ptr(shape) {
+    return K_PTR;
+  }
   if shape == "int" {
     K_INT
   } else if shape == "int32" {
@@ -1077,6 +1095,8 @@ fn kind_name(k: integer) -> text {
     "Ref"
   } else if k == K_FN {
     "Fn"
+  } else if k == K_PTR {
+    "Ptr"
   } else {
     "Void"
   }
@@ -1299,6 +1319,15 @@ fn as_shape(w: W, e: E, shape: text) -> text {
       return "";
     }
     e.code
+  } else if is_ptr(shape) {
+    if e.kind == K_PTR && e.tup == shape {
+      return e.code;
+    }
+    if e.code == "loft_ref_null(cx)" {
+      return "0";
+    }
+    refuse(w, "expected pointer, got {kind_name(e.kind)}");
+    ""
   } else {
     refuse(w, "a value of shape {shape}");
     ""
