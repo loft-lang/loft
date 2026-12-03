@@ -16,7 +16,7 @@ stream; nothing here is fixed and nothing is filed.
   `--native --ship`, and the store records (`LOFT_OWN_ORACLE=check-records`) for every hand
   probe; `#width 32` for the 33 idiom probes; `--html` in headless Chromium for eight; a
   library in both import forms.
-- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 252 programs in nine series
+- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 278 programs in ten series
   and a library,
   run by `LOFT=<binary> probes/p3-field-links/run_probes.sh probes/p3-field-links/<series>`,
   and the generated link matrix, `link_matrix.py`, 600 cells.  A probe whose expectation
@@ -355,6 +355,22 @@ a copy and an advice tells the author (`follow/v1`) — and the walk's own place
 three answers.  Only on `tuxedo-loft2`: `main` has no `(I-Position)`.  The table already
 holds the answer (`item_at`, which `it#remove` reads: `follow/c1`).
 
+### D16 — a nullable root variable set to null under a link to its field (silent; the checker sees it)
+
+```loft
+t: Tree? = mk();
+n = &t.left;
+t = null;                  // not refused
+println("{n.key ?? -1}");  // -2401053088876216593
+```
+
+Giving the variable a new RECORD under the link is refused (`nested/r03`: *"cannot give
+`t` a new value while `n` references a place inside it"*); giving it `null` is not
+(`nested/r01`, `r02`).  A read through the link answers an arbitrary number and a write
+goes to a released record; strict stores and the store records report it (`RED=1`), the
+C backend without them says nothing.  Both builds.  `(B-Disturb)`'s REASSIGNING names the
+event; the refusal misses the null.
+
 ## A link to an element — what the programmer means, and what can be built
 
 Asked by the owner of the call the ruling would start to refuse (`q22`: a callee handed
@@ -602,6 +618,74 @@ Three sub-rulings are left:
    way the element goes (`u4`, `k1`).  **Recommended: it keeps the position the element
    was removed at**, which costs no change of type.
 
+### The next decision: two `&` arguments, one inside the other (2026-12-03)
+
+D4's question.  `zap(t.left, t.left.left)` hands a callee a place and a place inside it;
+when the callee ends the outer, a write through the inner is dropped, lands on another
+node, or crashes.  The rule has no sentence for the pair (rule owed 2).  Twenty-six
+probes (`nested/`) and a census (`nested/pair_census.py`).
+
+**What the frame already answers.**  With the outer written in the frame and the inner a
+local link, `(B-Ref-Reshape)` gives the wanted answer in every shape tried — by liveness,
+not by existence: field writes through both run (`b01`); the inner ended and the outer
+written runs (`b06`); the inner used first and the outer ended last runs (`b07`, and with
+two links `c07`); the outer ended and the inner written after is refused (`b04`, two
+links `c04`, the outer replaced by its child `b13`).  The callee's side of it exists too
+and is transitive: one link in the caller and the ancestor ended by a callee is refused,
+two calls down as well (`a15`, `a16`).  The hole is one step: a WHOLE write through one
+`&` parameter is not an end of the places inside the argument it was given.
+
+| Use case | Today | N1 by shape | N2 the callee writes the outer whole | N3 the frame's rule through the call | N4 the ended node lives on |
+|---|---|---|---|---|---|
+| `a01` field writes through both; `a03` swap the payloads | right | **refused** | right | right | right |
+| `a06` the inner ended, the outer field-written | right | **refused** | right | right | right |
+| `a07` the inner used first, the outer ended last | right | **refused** | **refused** | right | right |
+| `a04` the outer ended, the inner written after (D4); `a11` two calls down | the write dropped, silently | refused | refused | refused | the write goes to the removed node; `5` |
+| `a13` the outer replaced by the inner's value, the inner written after | lands on the node that moved up, silently | refused | refused | refused | goes to the removed node; `3` |
+| `a12` the outer the root variable | a panic; a crash or a silent answer on the C backend | refused | refused | refused | as `a04` |
+| `a09` D4 through a function value | the write dropped, silently | refused | refused: no summary | refused: no summary | needs run time |
+| `a10` field writes through a function value | right | **refused** | **refused**: no summary | **refused**: no summary | right |
+
+**N1 — refuse by the shape of the arguments**, the same place twice excepted
+(`(B-Ref-Alias)` says that is one place).  Needs nothing from the callee and answers a
+function value alike.  It refuses four shapes that run right today, and differs from the
+vector twin, which accepts a container beside its element when the callee does not
+disturb it.
+
+**N2 — refuse when the callee writes the outer whole, anywhere in its body.**  One fact a
+parameter, and the fact exists (`a15`, `a16`).  It refuses `a07`, which runs right today
+and which the frame accepts.
+
+**N3 — the frame's rule seen through the call**: the call is refused exactly when the
+callee's body would be refused had it bound the inner link itself.  One rule, not two;
+every row answers as the frame does.  It needs a fact for each ordered PAIR of `&`
+parameters, computed when the callee is compiled.  A callee the call cannot see has
+none, and the pair is refused there — `a10` is the one shape that runs right today and
+would stop.  That is rule owed 7.
+
+**N4 — C14's meaning for a node**: the ended subtree lives on as a removed object until
+the link's scope ends, and nothing is refused.  A node is stored out of line, so a link's
+address stays good while the subtree is not released.  **Not validated**: there is no
+move to write it by hand with, and across a call the callee releases inside, so it needs
+a second form of the callee or run time.  It also drops the refusal the frame gives
+today (`b04`), and COMPATIBILITY.md lets an error be dropped later and never added back.
+
+**What exists in real code.**  5,037 `.loft` files — the self-hosted compiler, `lib/`,
+`default/`, `tests/`, the core libraries, the suite: 68 functions with two or more `&`
+parameters and 1,185 calls to them.  22 sites hand the same place twice, each a test of
+`(B-Ref-Alias)`; 6 hand nested places, each a vector beside its element in the suite's
+attic; none is a tree, and none is outside a test.  A `&` parameter that is only read is
+an error (`a02`), so both of a nested pair are always written; the lift of a child into
+its parent's place takes the child as a plain parameter and runs (`a02b`).
+
+**Recommended: N3.**  It is the rule the frame has, applied where it cannot see today;
+it stops no shape that runs right except the benign pair behind a function value; and it
+leaves N4 open, since an error can be dropped later.  D14 and D16 are holes in the same
+refusal and close with it or beside it.  **Assumed, not measured:** that the callee's
+liveness pass can run with a parameter taken as a link inside another; what the pair
+facts cost to compute.  **The owner's call — not ruled, not built**:
+[README.md § C15](README.md#c15--two--arguments-one-inside-the-other-the-owners-call).
+
 ## Gaps — refusals the rules do not give
 
 | ID | Refused | Taken | Message |
@@ -833,8 +917,8 @@ each: [README.md § C11](README.md#c11--one-shape-per-place-no-kind-at-run-time-
    Owed: the sentence in `(F-ParamRef)` and its `@C` entry.
 2. **Two `&` arguments, one inside the other.**  `(B-Ref-Reshape)` names `f(v[i], v)`;
    the pair of two `&` places is not written, and the vector twin is already refused
-   (D4).  One sentence: an argument whose place lies inside another `&` argument's place
-   is refused when the callee writes the outer one whole.
+   (D4).  Four alternatives, validated, the frame's own rule through the call
+   recommended: [README.md § C15](README.md#c15--two--arguments-one-inside-the-other-the-owners-call).
 3. **`(B-OutOfLine)`'s refusal clause.**  It names *"a whole variable"*; the
    implementation applies it to a holder's field under the same words, and the `&`
    parameter is exempt from it (G3).  It says which places it covers, or it goes when a

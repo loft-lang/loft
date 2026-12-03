@@ -255,6 +255,7 @@ Seeded from P0 and P1; each pass adds its own.  `C` marks a rule candidate, `F` 
 | C12 | P3 | **A link to an element across the growth of its container — the owner's call.**  Today an address, so growth is refused; with P3-R1 the one call that runs through the stored-back copy (`f(v[i], v)`, the callee grows `v` and replaces the element) is refused too.  Four alternatives, validated: refuse; the compiler writes the index form; a wider `&Rec`; a link that follows its element (declined in @PLN130) | the index form by hand is right on both backends in every case tried and costs nothing measurable (487 ms against 505 by address, a hundred million accesses); the refusal would add an error to a running call; existing code with the shape: tests and probes of the rule only | **answered by C13**: growth is a move the link follows; the index form (X2) is its compile-time half — [§ C12](#c12--a-link-to-an-element-across-growth-the-owners-call) |
 | C13 | P3 | **A link follows its element — the owner's direction (2026-12-03).**  An insert, a removal or growth before the element a link names leaves the link on that element, as a walk's place already is `(I-Position)`; where the compiler proves the vector unaltered, the code is today's | the walk's table holds in 10 probes; a registered step costs 5.3 ns against 1.0 ns, and 54 of 2,607 walks in the self-hosted compiler are registered; the fix-up at the move is right by hand in 6 cells; every link that compiles today is already proved | **direction set; not built** — [§ C13](#c13--a-link-follows-its-element-the-owners-direction) |
 | C14 | P3 | **A link whose own element is removed — ruled (owner, 2026-12-03): the variable names the removed object.**  It can be observed and changed; the changes land nowhere unless it is added again before its scope ends.  The alternatives weighed: a halt, refusing the removal, an absent link | the ruling is the only column that breaks no program running today and it turns three lost writes right; six of its seven probes are right today on both backends, the store records silent; a halt would stop three programs that run | **ruled; not built** — three sub-rulings open (one removed object or one a name; the advice; `e#index`) — [§ C14](#c14--a-link-whose-own-element-is-removed-ruled) |
+| C15 | P3 | **Two `&` arguments, one inside the other — the owner's call.**  `zap(t.left, t.left.left)` is accepted; when the callee ends the outer, a write through the inner is dropped, lands on another node or crashes (P3-D4).  Four alternatives: refuse by shape; refuse when the callee writes the outer whole; the frame's own rule through the call; the ended node lives on as C14's removed object | in one frame the rule answers every shape as wanted (7 probes); the callee's summary exists and is transitive; by shape refuses four shapes that run right today; no call in 5,037 files hands nested tree places, and none outside a test hands any | **open** — recommended: the frame's rule through the call — [§ C15](#c15--two--arguments-one-inside-the-other-the-owners-call) |
 | F1 | P2 | Classify OCAML_BAR A5: a generic recursive enum still needs `reference<Tree<T>>`, or `(T-Recursive)`'s out-of-line field now covers it | the bar row predates `T-Recursive` | P2 measures it |
 | F2 | P7 | Classify OCAML_BAR C6 (exhaustiveness through nesting, PARTIAL): `(M-Total)` defines totality through nested field patterns, so the PARTIAL is a defect or a deviation rather than a missing feature | the bar row, `(M-Total)` | **classified**: a rule wording defect, settled with C8 (the compiler was sound) |
 | F3 | P7 | Feature: nested exhaustiveness (OCaml's and Rust's pattern-matrix check) — accept arms that cover a variant together, and name the exact hole | measured 2026-11-30: of all the stdlib, self-hosted compiler, library and dogfood code, 4 matches nest a variant or literal sub-pattern, and none would drop its catch-all with nested coverage (2 nest a literal, 1 is a cursor match, 1 keeps `_` for other variants); no consumer note or issue asks for it | **not supported by evidence** — reopen on a consumer workaround or gotcha |
@@ -480,6 +481,31 @@ two names of one element stay ONE removed object (today each gets its own copy, 
 the `view-copied` advice goes, since no write is lost any more unless the element is the
 one removed; `e#index` keeps the position the element was removed at.
 
+## C15 — two `&` arguments, one inside the other (the owner's call)
+
+`zap(t.left, t.left.left)`: a callee is handed a place and a place inside it.  When it
+ends the outer, a write through the inner is dropped, lands on the node that moved up,
+or crashes (P3-D4; `nested/a04`, `a09`, `a11`–`a13`).  In ONE frame the rule already
+answers every shape as wanted, by liveness: field writes through both run, the inner
+used first and the outer ended last runs, the outer ended and the inner written after
+is refused (`nested/b*`, `c*`).  The hole is one step — a whole write through a `&`
+parameter is not an end of the places inside its argument
+([the use cases](p3-field-links.md#the-next-decision-two--arguments-one-inside-the-other-2026-12-03)).
+
+| | Alternative | Validated | Where it stops |
+|---|---|---|---|
+| N1 | refuse by the shape of the arguments, the same place twice excepted | needs nothing from the callee; the same through a function value; no real code has the shape (below) | refuses four shapes that run right today (`a01`, `a03`, `a06`, `a07`); differs from the vector twin, which accepts a pair the callee does not disturb |
+| N2 | refuse when the callee writes the outer whole anywhere | the fact exists and is transitive (`a15`, `a16`) | refuses `a07` — the inner used first, the outer ended last — which runs right and which the frame accepts (`b07`) |
+| N3 | the frame's rule through the call: refused exactly when the callee's body would be refused had it bound the inner link itself | every use case answers as the frame does: the four right ones run, `a04`, `a11`, `a12`, `a13` are refused | a fact for each ordered pair of `&` parameters; a callee the call cannot see has none, so the pair is refused there, and `a10` (right today) stops — rule owed 7 |
+| N4 | C14's meaning for a node: the ended subtree lives on as a removed object | a node is stored out of line, so the link's address stays good; the answers tabled | **not validated** — no hand-written form; across a call it needs a second form of the callee or run time; it drops the refusal the frame gives today, which cannot be added back |
+
+**Recommended: N3.**  One rule, not two; it stops nothing that runs right but the benign
+pair behind a function value; and N4 stays open, since an error can be dropped later and
+never added.  The census: in 5,037 files, 68 functions take two or more `&` parameters
+and are called 1,185 times; 22 sites hand the same place twice and 6 a vector beside its
+element, all of them tests; none hands nested tree places.  P3-D14 and P3-D16 are holes
+in the same refusal.
+
 ## P2 — the validation batches: what they found and what was ruled
 
 A validation stream ran P2's probes in two batches without changing loft
@@ -629,6 +655,7 @@ variable, a holder's field, a keyed element's field, 171 of 400 cells.
 | P3-D13 | Defect (`silent-wrong`; a crash) | a function value, a lambda or a function parameter hides the callee's disturbance from `(B-Ref-Reshape)`: the pair `g(v[1], v)` is accepted where the call by name is refused — the write is lost after a growth, lands on another element after a removal, and with `&Rec` reads a corrupt reference | `element-link/f1`–`f4`, `s7` | the compiler; `(O-Opaque)`'s sentence for a disturbance (rule owed 7) |
 | P3-D14 | Defect (a crash) | an ancestor of a live link into a tree ends, and the link's next use is a WHOLE write: not refused, a corrupt reference — in the frame, in a callee by name, through a function value.  A field write or a read as the next use is refused | `element-link/f7`–`f10` | the compiler: the whole write is a use of the link's field address |
 | P3-D15 | Defect (silent) | after a move in the body of a walk, `v[e#index]` names the element that followed `e`: `(I-Index)`'s own consequence fails, while the walk's place follows and the loop variable is copied with an advice.  `tuxedo-loft2` only | `follow/v2`, `v1`, `w1` | the parser: `e#index` reads the frame's copy, not the walk's `item_at` |
+| P3-D16 | Defect (`silent-wrong`; the checker sees it) | a nullable root variable set to NULL under a link to its field is not refused, where a new record is: a read through the link answers an arbitrary number, a write goes to a released record.  Both builds | `nested/r01`–`r03` | the compiler: the refusal of REASSIGNING misses the null |
 | P3-G1 | Gap (refusal) | nothing BELOW a nullable record field stored in line can be linked or handed to `&` — `cur = &b.root.right`, `inc(x.a.n)` — where a non-null field, a child and a view bound first are taken | 32 matrix cells, `link-root/k18`–`k32` | fixed, or `(B-Ref-Lvalue)` lists it |
 | P3-G2 | Gap (refusal) | a keyed element's field is not accepted by a `&` parameter, where a local link binds it | 25 matrix cells | the same |
 | P3-G3 | Gap (a rule to revisit) | `(B-OutOfLine)` refuses a whole write through a local link that went from a variable to a field; the `&` parameter makes that write | `link-root/k05`, `k15`, `k16`, `a02v` | the first design note below |
@@ -662,7 +689,7 @@ variable, a holder's field, a keyed element's field, 171 of 400 cells.
 - **The step and the unlink differ by one `&`, and no lint can guard a list.**  A limit of
   the spelling the owner chose over Rust's types, to be stated where the feature is taught.
 
-Rules owed: seven — the first ruled (P3-R1); the third, fourth and fifth dissolve under C11; the sixth is C13's text for `(B-Disturb)`, with C14 for its last event; the seventh is `(O-Opaque)`'s sentence for a disturbance (P3-D13).  Features wanted: none.
+Rules owed: seven — the first ruled (P3-R1); the second is C15; the third, fourth and fifth dissolve under C11; the sixth is C13's text for `(B-Disturb)`, with C14 for its last event; the seventh is `(O-Opaque)`'s sentence for a disturbance (P3-D13).  Features wanted: none.
 
 ## P13 — "cannot" claims expire (XS–S)
 
