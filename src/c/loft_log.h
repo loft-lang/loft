@@ -244,10 +244,13 @@ static char *loft_log_source_base(loft_cx *cx) {
 }
 
 static void loft_log_init(loft_cx *cx) {
-    const char *env = getenv("LOFT_LOG_CONF");
+    const char *env;
     char *text, *conf_dir;
     if (loft_lg.ready) return;
     loft_lg.ready = 1;
+    /* Read once, here: asked before the test above, it scanned the environment on every
+     * log call (most of a call's cost with logging off). */
+    env = getenv("LOFT_LOG_CONF");
     if (env && *env) {
         loft_lg.conf = loft_log_dup(cx, env, strlen(env));
     } else {
@@ -409,6 +412,9 @@ static void loft_log_record(loft_cx *cx, int sev, loft_str message, loft_str fil
     loft_text out = { 0, 0, 0 };
     loft_log_init(cx);
     loft_log_reload(cx);
+    /* With no per-file level the level is the default one, so a record below it is dropped
+     * before the displayed path is made — the level loop below answers the same. */
+    if (loft_lg.nlevels == 0 && sev < loft_lg.level) return;
     shown = loft_log_dup(cx, file.p, file.len);
     base = loft_lg.base;
     bn = base ? strlen(base) : 0;

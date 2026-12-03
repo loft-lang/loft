@@ -251,6 +251,12 @@ impl Logger {
     ///
     /// Panics if the internal rate-limit map entry is missing after insertion (indicates a bug).
     pub fn log(&mut self, sev: Severity, loft_file: &str, line: u32, msg: &str) {
+        // With no per-file level the level is the default one, so a record below it is
+        // dropped before the displayed path — which only the per-file match and the record
+        // read — is built (`effective_level` answers the same).
+        if self.config.file_levels.is_empty() && sev < self.config.default_level {
+            return;
+        }
         // Relativised ONCE, here, because three things downstream have to agree about what
         // this file is called: the `[levels]` override match, the rate-limit key, and the
         // record itself.  While the record carried an absolute path, a `[levels]` prefix
