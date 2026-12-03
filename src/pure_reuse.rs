@@ -125,7 +125,7 @@ fn own_writes(name: &str) -> Option<[Option<usize>; 2]> {
 
 /// The variable a store place is rooted at: a variable, a field or element of one, or the
 /// last value of a block.  `None` for anything else — the caller declines.
-fn root(v: &Value, data: &Data) -> Option<u16> {
+pub(crate) fn root(v: &Value, data: &Data) -> Option<u16> {
     match v.unspan() {
         Value::Var(x) => Some(*x),
         Value::Call(d, args)

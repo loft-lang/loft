@@ -95,20 +95,48 @@ impl Callees {
     }
 }
 
-/// The effect-free functions that are total over quiet callees: the least fixed point, so a
-/// function joins once everything it calls is in, and a recursive one never does.
+/// The functions a message may call: each writes only its own locals and the buffers it answers
+/// into, never through a parameter, has no loop and no call through a reference, and calls only
+/// quiet callees — the least fixed point, so a function joins once everything it calls is in,
+/// and a recursive one never does.
 fn quiet_functions(data: &Data) -> HashSet<u32> {
-    let free = crate::pure_reuse::effect_free(data);
-    let mut cands: Vec<u32> = free.iter().copied().collect();
-    cands.sort_unstable();
+    let cands: Vec<u32> = (0..data.definitions())
+        .filter(|&d| {
+            let def = data.def(d);
+            def.def_type == DefType::Function && !matches!(def.code(), Value::Null)
+        })
+        .collect();
     crate::fixpoint::solve(&cands, crate::fixpoint::Fixpoint::Least, |f, quiet| {
-        !data.def(f).code().any_node(&mut |n| match n {
+        let def = data.def(f);
+        // The parameters a caller hands in; the hidden ones are buffers the call itself owns.
+        let params: Vec<u16> = def
+            .attributes()
+            .iter()
+            .filter(|a| !a.hidden)
+            .map(|a| def.variables().var(&a.name))
+            .collect();
+        let own =
+            |v: &Value| crate::pure_reuse::root(v, data).is_some_and(|r| !params.contains(&r));
+        !def.code().any_node(&mut |n| match n {
             Value::Loop(_) | Value::CallRef(..) | Value::Yield(_) | Value::Parallel(_) => true,
+            Value::Set(x, _) => params.contains(x),
             Value::Call(d, args) => {
-                (*d as usize) >= data.definitions.len()
-                    || !(quiet_op(data, *d, args)
-                        || data.def(*d).purity == Purity::Pure
-                        || quiet.contains(d))
+                if (*d as usize) >= data.definitions.len() {
+                    return true;
+                }
+                let callee = data.def(*d);
+                let name = callee.name();
+                let callable = quiet_op(data, *d, args)
+                    || callee.purity == Purity::Pure
+                    || name.starts_with("OpFree")
+                    || quiet.contains(d);
+                let target_own = crate::pure_reuse::text_write_target(name)
+                    .is_none_or(|t| args.get(t).is_some_and(&own));
+                let buffers_own =
+                    callee.attributes().iter().zip(args).all(|(a, v)| {
+                        !a.hidden || buffer_var(v).is_some_and(|x| !params.contains(&x))
+                    });
+                !(callable && target_own && buffers_own)
             }
             _ => false,
         })
