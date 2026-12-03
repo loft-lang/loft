@@ -380,8 +380,16 @@ pub(super) fn collect_views_to_materialise(
 ) -> (HashMap<u16, Disturbance>, Vec<WriteBack>) {
     // `@FR-B-Copy` — a plain bind holds the value AT THE BIND, so the walk also answers the
     // binds something writes through, and the ones whose place another route writes.
-    let copy_rule =
-        crate::keys::copy_rule().then(|| crate::use_analysis::written_through_locals(code, data));
+    // A closure built here that writes one of its captures writes through that local when it
+    // is called (`use_analysis::closure_written_captures`).
+    // `LOFT_NO_CLOSURE_WRITE_THROUGH=1` leaves the closure's writes out.
+    let copy_rule = crate::keys::copy_rule().then(|| {
+        let mut w = crate::use_analysis::written_through_locals(code, data);
+        if !crate::keys::env_set("LOFT_NO_CLOSURE_WRITE_THROUGH") {
+            w.extend(crate::use_analysis::closure_written_captures(code, data));
+        }
+        w
+    });
     let (mut out, _, write_backs) = ViewWalk::run_seeded(
         code,
         function,
