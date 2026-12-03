@@ -678,7 +678,9 @@ program runs, wherever it would have happened.  No program, library or game used
 **Risk.** A new way for a store to become read-only at run time would meet writes that are no
 longer tested.  A release build that writes an exposed value — a field, or a push, insert, clear
 or text append that may move its bytes — hands the host stale or changed data, unreported; the
-interpreter and the verify build report it (tests/locked_writes.rs, one cell per kind).  Each read-only source is listed here, and its refusal is a build-time guard
+interpreter and the verify build report it (tests/locked_writes.rs, one cell per kind), and the
+build warns at each such write a function makes itself (`exposed-write`), so a library that
+misuses `expose` hears it from its own build.  Each read-only source is listed here, and its refusal is a build-time guard
 (tests/locked_writes.rs, tests/constant_writes.rs, the `par` worker cells); the verify build's
 assertion catches a write the compiler let through.
 Records: C178 (the cost this removes), (H-WriteLocked); (R-NoLocks), retired.

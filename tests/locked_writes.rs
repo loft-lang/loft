@@ -11,7 +11,9 @@
 //! PROGRAM's contract (@C179): a release build does not test it, so a write lands (and one that
 //! grows or clears a vector or a text may move bytes the host reads); the interpreter and the C
 //! verify build (`-DLOFT_VERIFY`) refuse it with the cure.  One cell per kind of write: a field,
-//! a push, an insert, a clear and a text append.
+//! a push, an insert, a clear and a text append.  When the program is built, the `exposed-write`
+//! warning names each such write a function makes itself, so a library that misuses `expose`
+//! hears it from its own build.
 //!
 //! @falsified-at: c8ccf70527 — the build before the removal: `d#lock = true` and `v#lock`
 //!   compiled, so both removal cells ran.
@@ -19,6 +21,8 @@
 //!   stopped at each write into the exposed value, so the release cell read no answer line.  The
 //!   verify cell's unit built WITHOUT `-DLOFT_VERIFY` wrote all five (the release cell's lines),
 //!   so its refusal comes from the verify build alone.
+//! @falsified-at: ded989348c — the build before the `exposed-write` lint: the warned cell read
+//!   no warning line where it asks for six.
 
 use loft::file_access as fa;
 
@@ -214,4 +218,55 @@ fn a_write_into_an_exposed_value_is_refused_in_the_verify_build() {
             ),
         );
     }
+}
+
+/// `exposed-write`, the build-time half of the contract: every write the function itself makes
+/// between `expose` and `release` is warned at its line — the five kinds above and a call whose
+/// callee writes the parameter — and the statements that write nothing exposed are not: a read
+/// through a `const` parameter, a write before `expose`, into a copy, after `release`, and after
+/// a rebind to a new value.
+#[test]
+fn a_write_into_an_exposed_value_is_warned_when_built() {
+    let flagged = "struct D { n: integer, t: text, v: vector<integer> }\n\
+                   fn touch(x: D) { x.n = 3; }\n\
+                   fn look(x: const D) -> integer { x.n }\n\
+                   fn main() {\n  d = D { n: 1, t: \"ab\", v: [1, 2] };\n  expose(7, d);\n  \
+                   d.n = 5;\n  d.v += [3];\n  d.v.insert(0, 9);\n  d.v.clear();\n  d.t += \"cd\";\n  \
+                   touch(d);\n  k = look(d);\n  release(7, d);\n  println(\"{d.n} {k}\");\n}\n";
+    let (_, stderr, _) = run("warned", flagged, "--interpret");
+    let lines: Vec<u32> = stderr
+        .lines()
+        .filter(|l| l.trim_start().starts_with("--> "))
+        .filter_map(|l| {
+            l.rsplit("warned.loft:")
+                .next()?
+                .split(':')
+                .next()?
+                .parse()
+                .ok()
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        vec![7, 8, 9, 10, 11, 12],
+        "the warned lines; stderr:\n{stderr}"
+    );
+    assert_eq!(
+        stderr.matches("warning[exposed-write]").count(),
+        6,
+        "one warning per write; stderr:\n{stderr}"
+    );
+    let silent = "struct D { n: integer, v: vector<integer> }\n\
+                  fn look(x: const D) -> integer { x.n }\n\
+                  fn fresh(x: const D) -> D { D { n: x.n + 1, v: [] } }\n\
+                  fn main() {\n  d = D { n: 1, v: [1] };\n  d.n = 2;\n  expose(1, d);\n  \
+                  k = look(d);\n  w = d;\n  w.n = 9;\n  release(1, d);\n  d.n = 3;\n  \
+                  e = D { n: 1, v: [] };\n  expose(2, e);\n  e = fresh(e);\n  e.n = 7;\n  \
+                  println(\"{d.n} {k} {w.n} {e.n}\");\n}\n";
+    let (stdout, stderr, code) = run("silent", silent, "--interpret");
+    assert!(
+        !stderr.contains("exposed-write"),
+        "no warning; stderr:\n{stderr}"
+    );
+    assert_eq!((stdout.as_str(), code), ("3 2 9 7\n", 0), "{stderr}");
 }

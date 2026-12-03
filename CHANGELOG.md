@@ -51,8 +51,10 @@ happened — instead of stopping the program when it runs.  To change a copy, bi
 **A value you `expose` to a browser page must not be written until you `release` it.**  A
 compiled program no longer checks this: such a write goes through, and a push, insert, clear or
 text append may move the data the page is reading.  `--interpret` still stops at the write and
-says to `release` the value first or write a copy.  In return, no write in a compiled program
-checks for a lock any more: a loop that updates record fields runs about a quarter faster.
+says to `release` the value first or write a copy, and building a program warns
+(`exposed-write`) at each such write a function makes itself, libraries included.  In return,
+no write in a compiled program checks for a lock any more: a loop that updates record fields
+runs about a quarter faster.
 
 **Writing into a constant is an error when the program is built.**  `NAMES[0] = …`,
 `NAMES += […]` and the same inside a closure used to stop the program when the write ran; now

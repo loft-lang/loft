@@ -3860,6 +3860,7 @@ impl Parser {
             }
             self.literal_body_constant();
             self.refuse_unmarked_foreign_return();
+            self.warn_exposed_writes();
             // #314 — pass-1 sibling of the pass-2 flip above: now that
             // the whole body is parsed, `scalars_to_box` is final;
             // reject any mutated scalar that more than one closure
@@ -8394,6 +8395,7 @@ impl Parser {
         }
         self.literal_body_constant();
         self.refuse_unmarked_foreign_return();
+        self.warn_exposed_writes();
         if self.first_pass {
             self.finalize_capture_storage(tmpl_nr);
             self.add_capture_owner_slots(tmpl_nr);
