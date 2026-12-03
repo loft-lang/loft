@@ -466,6 +466,8 @@ pub mod serve;
 pub mod startup_cache;
 #[cfg(any(feature = "registry", feature = "remote-store"))]
 pub(crate) mod tls;
+#[cfg(any(feature = "registry", feature = "remote-store"))]
+pub use tls::provider as tls_provider;
 pub mod wasm_debug;
 // The natives behind the web library in a browser page, and the byte helpers it shares with the
 // in-browser interpreter; on a host they are the `net` component (`src/c/components/net.c`).

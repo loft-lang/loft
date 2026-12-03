@@ -171,14 +171,12 @@ fn start_tls_server() -> u16 {
     let key =
         PrivateKeyDer::from_pem_file(format!("{TLS_FIXTURES}server.key")).expect("server.key");
     let cfg = Arc::new(
-        rustls::ServerConfig::builder_with_provider(
-            rustls::crypto::ring::default_provider().into(),
-        )
-        .with_safe_default_protocol_versions()
-        .expect("ring supports the default versions")
-        .with_no_client_auth()
-        .with_single_cert(certs, key)
-        .expect("the fixture certificate and key match"),
+        rustls::ServerConfig::builder_with_provider(loft::tls_provider().into())
+            .with_safe_default_protocol_versions()
+            .expect("ring supports the default versions")
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .expect("the fixture certificate and key match"),
     );
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
     let port = listener.local_addr().expect("local address").port();

@@ -282,13 +282,11 @@ fn tls_client(port: u16) -> rustls::StreamOwned<rustls::ClientConnection, TcpStr
     for c in rustls::pki_types::CertificateDer::pem_slice_iter(pem("ca.pem").as_bytes()) {
         roots.add(c.expect("the CA")).expect("a usable CA");
     }
-    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .expect("versions")
-    .with_root_certificates(roots)
-    .with_no_client_auth();
+    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(loft::tls_provider()))
+        .with_safe_default_protocol_versions()
+        .expect("versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     let name =
         rustls::pki_types::ServerName::IpAddress(std::net::IpAddr::from([127, 0, 0, 1]).into());
     let mut conn = rustls::ClientConnection::new(Arc::new(cfg), name).expect("a session");
