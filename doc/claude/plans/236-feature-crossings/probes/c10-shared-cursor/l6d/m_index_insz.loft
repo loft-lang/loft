@@ -1,0 +1,11 @@
+struct P { k: text, v: integer }
+struct Db { c: index<P[k]> }
+fn keys(db: Db) -> iterator<text> { for p in db.c { yield p.k; } }
+fn main() {
+  db = Db { c: [P { k: "b", v: 2 }, P { k: "d", v: 4 }, P { k: "f", v: 6 }] };
+  it = keys(db);
+  s = "{next(it) ?? "-"}";
+  db.c += [P { k: "z", v: 9 }];
+  for k in it { s += " {k}"; }
+  println(s);
+}

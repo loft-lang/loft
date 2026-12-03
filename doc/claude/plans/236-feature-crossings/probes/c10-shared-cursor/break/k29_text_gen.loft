@@ -1,0 +1,6 @@
+// EXPECT: aa bb | cc
+struct Cd { n: integer }
+operator next(self: Cd) -> integer? { if self.n <= 0 { return null; } v = self.n; self.n = v - 1; v }
+fn words() -> iterator<text> { for w in ["aa", "bb", "cc"] { yield w; } }
+fn stopw(g: iterator<text>, w: text) { if w == "bb" { g#break; } }
+fn main() { g = words(); s = ""; for w in g { s += " {w}"; stopw(g, w); } s += " |"; for w in g { s += " {w}"; } println(s.trim()); }

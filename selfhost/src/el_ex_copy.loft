@@ -38,7 +38,7 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
   // (`leaving_branch`: a branch or a block — not a literal's `Object` — that holds a `return` is
   // copied arm by arm too, the exit building into the buffer itself.)
   ln = el_ir::unspan(n);
-  leaving = (ln is NdIf || match ln { NdBlock { block: lb } => lb[0].name != "Object", _ => false }) && returns_in([ln]) > 0;
+  leaving = (ln is NdIf || ln is NdInsert || match ln { NdBlock { block: lb } => lb[0].name != "Object" && lb[0].name != "EnumUnitLit", _ => false }) && returns_in([ln]) > 0;
   if leaving || el_expressions::branch_yields_null(e, n) || branch_has_nullable_leaf(e, vars, n) {
     match n {
       NdSpan { pos, inner } => {
@@ -47,6 +47,18 @@ pub fn copy_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, td: i
           return null;
         }
         return ir::NdSpan { pos: pos, inner: ci! };
+      },
+      NdInsert { items } => {
+        if len(items) == 0 {
+          return n;
+        }
+        cil = copy_arms(e, vars, items[-1]!, rb, td, owned, may_alias: may_alias);
+        if cil == null {
+          return null;
+        }
+        ni = items;
+        ni[len(ni) - 1] = cil!;
+        return ir::NdInsert { items: ni };
       },
       NdIf { cond, t, f } => {
         // (`@FR-N-Road`, tested unless proven present: a then arm that IS the local its
@@ -256,20 +268,19 @@ pub fn branch_view_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: bo
       b = branch_view_leaves(e, vars, f, bound);
       if a < 0 || b < 0 { -1 } else { a + b }
     },
+    NdInsert { items } => if len(items) == 0 { -1 } else { branch_view_leaves(e, vars, items[-1]!, bound) },
     NdBlock { block } => {
       nm = block[0].name;
       // A record literal: built in a work ref of its own, copied with the rest.
-      if nm == "join-arm-owner" || nm == "Object" {
+      if nm == "join-arm-owner" || nm == "Object" || nm == "EnumUnitLit" {
         return 0;
       }
       if (nm != "block" && nm != "match_arm") || len(block[0].operators) == 0 {
         return -1;
       }
-      // An arm that can leave the function is copied arm by arm.
-      for op in block[0].operators {
-        if el_ir::unspan(op) is NdReturn {
-          return -1;
-        }
+      // An arm ending in `return` leaves the function and hands nothing to the join.
+      if el_ir::unspan(el_ir::last(block[0].operators)) is NdReturn {
+        return -1;
       }
       branch_view_leaves(e, vars, el_ir::last(block[0].operators), bound)
     },
@@ -299,8 +310,9 @@ pub fn branch_view_leaves(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: bo
       nm = el::def(e, def_nr).name;
       if starts_with(nm, "n_") || starts_with(nm, "t_") || (len(args) == 0 && nm == "OpNullRefSentinel") { 0 } else { -1 }
     },
-    // The first pass's `null` arm, before it answers the sentinel.
+    // The first pass's `null` or unit-variant arm, before it answers its sentinel or record.
     NdNull => 0,
+    NdEnum { ord: _, tp: _ } => if e.first_pass { 0 } else { -1 },
     _ => -1
   }
 }
@@ -959,7 +971,7 @@ pub fn buffer_returns(ops: vector<ir::Node>, buf: integer) -> integer {
   for op in ops {
     match el_ir::unspan(op) {
       NdReturn { inner } => {
-        if el_ir::unspan(inner) == ir::NdVar { n: buf } {
+        if el_ir::unspan(inner) == ir::NdVar { n: buf } || (el_ir::unspan(inner) is NdIf && arms_all_var(inner, buf)) {
           r += 1;
         }
       },
@@ -968,6 +980,16 @@ pub fn buffer_returns(ops: vector<ir::Node>, buf: integer) -> integer {
     r += buffer_returns(el_ir::children(op), buf);
   }
   r
+}
+
+fn arms_all_var(n: ir::Node, v: integer) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf { t, f } => arms_all_var(t, v) && arms_all_var(f, v),
+    NdBlock { block } => len(block[0].operators) > 0 && arms_all_var(block[0].operators[-1]!, v),
+    NdInsert { items } => len(items) > 0 && arms_all_var(items[-1]!, v),
+    NdVar { n: vn } => vn == v,
+    _ => false
+  }
 }
 
 // The constant views in `ops` a `return` statement already copied into `buf`

@@ -1,0 +1,3 @@
+fn p<T: Printable>(x: T) -> text { "{x}" }
+fn gen() -> iterator<integer> { yield 1; }
+fn main() { println(p(gen())); }

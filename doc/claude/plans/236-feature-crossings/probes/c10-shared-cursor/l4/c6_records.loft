@@ -1,0 +1,3 @@
+// EXPECT: p q
+struct P { n: text }
+fn main() { s = ""; for p in [P { n: "p" }, P { n: "q" }] as iterator<P> { s += " {p.n}"; } println(s.trim()); }

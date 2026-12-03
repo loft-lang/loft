@@ -1,8 +1,7 @@
 diff --git a/src/parser/collections.rs b/src/parser/collections.rs
-index 630f1138d6..50789c72f5 100644
 --- a/src/parser/collections.rs
 +++ b/src/parser/collections.rs
-@@ -7951,9 +7951,8 @@ use #count instead"
+@@ -8512,9 +8512,8 @@ use #count instead"
              return true;
          };
          // The special form calls a function it names at compile time (`Value::Int(d)`); a
@@ -15,10 +14,9 @@ index 630f1138d6..50789c72f5 100644
          if !constant_fn && self.builtin_selected(source, "reduce", types).is_some() {
              return false;
 diff --git a/src/parser/control.rs b/src/parser/control.rs
-index fdec1ac87e..a3b5f4eb72 100644
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -17845,62 +17845,6 @@ impl Parser {
+@@ -16389,62 +16389,6 @@ impl Parser {
      // - Worker's first parameter must be a reference to T (type checked by name).
      // - Return type must be a primitive: integer, long, float, or boolean.
      // - Extra arg count must match the worker's extra parameters (args[1..]).
@@ -81,7 +79,7 @@ index fdec1ac87e..a3b5f4eb72 100644
      /// Compiler special-case for `reduce(v: vector<T>, init: U, f: fn(U, T) -> U) -> U`.
      /// Generates inline bytecode equivalent to a left-fold over the vector.
      /// Does a value of this type live in a STORE (or a text buffer) rather than in the
-@@ -17928,14 +17872,7 @@ impl Parser {
+@@ -16472,14 +16416,7 @@ impl Parser {
      pub(crate) fn parse_reduce(&mut self, val: &mut Value, list: &[Value], types: &[Type]) -> Type {
          self.state_route("parse_reduce");
          if self.first_pass {
@@ -97,7 +95,7 @@ index fdec1ac87e..a3b5f4eb72 100644
                  types[1].clone()
              } else {
                  Type::Unknown(0)
-@@ -18037,19 +17974,8 @@ impl Parser {
+@@ -16581,19 +16518,8 @@ impl Parser {
          // answers what it accumulates.  The accumulator IS the fold's first parameter, so the
          // initial value is converted into it rather than the other way round; unchecked, a
          // float init folded through an integer function read the float's bits as an integer.
@@ -119,7 +117,7 @@ index fdec1ac87e..a3b5f4eb72 100644
          // Still unresolved: neither the init nor the signature said what this folds into.
          // Refuse and name the hole — a variable with no type reaches codegen as `Never`,
          // which is an internal compiler error on `--native` and an empty read on the
-@@ -18092,11 +18018,7 @@ impl Parser {
+@@ -16636,11 +16562,7 @@ impl Parser {
              diagnostic!(
                  self.lexer,
                  Level::Error,

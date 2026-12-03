@@ -1,8 +1,7 @@
 diff --git a/src/parser/control.rs b/src/parser/control.rs
-index a8649124a..a61b4718d 100644
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -18427,34 +18427,22 @@ impl Parser {
+@@ -12515,34 +12515,22 @@ impl Parser {
          };
      }
  
@@ -44,7 +43,7 @@ index a8649124a..a61b4718d 100644
              Value::Call(_, _) => {
                  let block_tp = match ret {
                      Type::Reference(td, _) => Type::Reference(*td, Deps::frame1(w)),
-@@ -19452,7 +19440,7 @@ impl Parser {
+@@ -13727,7 +13715,7 @@ impl Parser {
                              && !signature_only
                              && let Some(tail) = body.last_mut()
                          {
@@ -53,7 +52,7 @@ index a8649124a..a61b4718d 100644
                          }
                      }
                      RetPromotion::Rename {
-@@ -19485,7 +19473,7 @@ impl Parser {
+@@ -13760,7 +13748,7 @@ impl Parser {
                          // their NRVO / unify wiring untouched (wrapping there
                          // broke if-arm emission).
                          if chain_site && let Some(tail) = body.last_mut() {
@@ -62,7 +61,7 @@ index a8649124a..a61b4718d 100644
                          }
                      }
                      RetPromotion::Bind {
-@@ -19504,7 +19492,7 @@ impl Parser {
+@@ -13783,7 +13771,7 @@ impl Parser {
                              // A bare-call site tail needs its value made
                              // explicit (see `chain_site_set_shape`).
                              if let Some(tail) = body.last_mut() {
@@ -71,11 +70,10 @@ index a8649124a..a61b4718d 100644
                              }
                          } else if let Some(tail) = body.last_mut() {
                              // Named local: keep its own store; deliver a COPY
-diff --git a/src/scopes/free_vars.rs bsrc/scopes/free_vars.rs
-index a2d6b6c8a..b0536fd4d 100644
+diff --git a/src/scopes/free_vars.rs b/src/scopes/free_vars.rs
 --- a/src/scopes/free_vars.rs
-+++ bsrc/scopes/free_vars.rs
-@@ -1419,19 +1419,6 @@ impl Scopes<'_> {
++++ b/src/scopes/free_vars.rs
+@@ -1627,19 +1627,6 @@ impl Scopes<'_> {
              // in program order is a reassignment whatever the first did.
              return vec![v_set(tmp, Value::Null), sunk];
          }

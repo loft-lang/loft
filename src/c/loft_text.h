@@ -105,8 +105,10 @@ static void loft_reserve(loft_cx *cx, loft_text *t, size_t extra) {
 /* Not `LOFT_COLD`: the first push into an empty text lands here, so a text built fresh per call
  * — a format's scratch copy (`loft_pad_rendered`), a result built from `""` — takes this path
  * every time.  A cold function is compiled for size, and gcc then copies with `rep movsb`, whose
- * start-up dominates a copy of a few bytes. */
-static void loft_push_slow(loft_cx *cx, loft_text *t, const char *p, size_t n) {
+ * start-up dominates a copy of a few bytes (trim_lower +25 % marked cold, measured).
+ * `LOFT_NOINLINE`: it stays one function however many `loft_push` sites inline it, so adding a
+ * site does not move gcc's inlining elsewhere (`loft_replace` +17 % when it did). */
+LOFT_NOINLINE static void loft_push_slow(loft_cx *cx, loft_text *t, const char *p, size_t n) {
     if (n == 0) return;
     if (t->p && p >= t->p && p < t->p + t->cap) {
         /* Appending a part of itself: the buffer may move, so copy the part first. */
@@ -224,7 +226,11 @@ LOFT_TEXT_INLINE void loft_text_concat(loft_cx *cx, loft_text *t, loft_str s) {
         loft_text_set_null(cx, t);
         return;
     }
-    loft_text_append(cx, t, s);
+    /* `loft_text_append`'s own body, inline: a text `+=` with room is a copy and a length bump,
+     * no call.  A call in a loop costs more than itself since the runtime state moved into the
+     * context (@PLN226): `cx` is passed to every call, so after one gcc reloads everything it
+     * derived from `cx->stores` (join +76 % against 2026.11 with the call, -5 % without). */
+    loft_push(cx, t, s.p, s.len);
 }
 
 LOFT_TEXT_INLINE void loft_text_set(loft_cx *cx, loft_text *t, loft_str s) {

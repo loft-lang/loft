@@ -294,7 +294,8 @@ fn main() {
   // named fields are written as assignments (each reads the BASE, never the half-written
   // copy), and '..base' is the last entry. The base must be a Product and present. A
   // variant updates the same way when the base is known to be that variant: a local of the
-  // variant's type, or '..(s as Circle)' inside 'if s is Circle'.
+  // variant's type, or '..(s as Circle)' inside 'if s is Circle'. The field shorthand
+  // works here too: with a local 'price', 'Product { price, ..apple }' is the same copy.
   price = 90;
   sale = Product { price, ..apple };
   assert(sale.price == 90 && sale.name == "Apple" && sale.stock == 49, "the copy with price written: {sale.price} {sale.name} {sale.stock}");

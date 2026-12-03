@@ -142,8 +142,8 @@ pub use par_safety::sub_rule_is_pure;
 pub use par_writes::worker_calls_parent_write_deep;
 pub(crate) use phase::{collect_fnref_captures, collect_fnref_targets, multi_assigned_in};
 use phase::{hidden_return_buffer_var, run_scan_phase};
-pub(crate) use places::value_view_places_depth;
 pub use places::{ParamPlace, call_arg_place, compose_param_place, same_place};
+pub(crate) use places::{named_place_depth, value_view_places_depth};
 pub use reshape_refusals::{ReshapeRefusal, reshape_refusals};
 pub(crate) use returns::return_has_null_arm;
 pub use stored_refs::{
@@ -241,6 +241,17 @@ struct Scopes<'s> {
     /// `OpFreeRef(__lift_N)` at function exit reads a slot that was never
     /// allocated along every execution path.
     lift_vars: Vec<u16>,
+    /// The subject temps of inline owned `??` values (`Scopes::ncc_statement_scope`): the
+    /// statement's, as a lift is, so a value block's hoist moves them as it moves a lift.
+    ncc_lifts: Vec<u16>,
+    /// The scope each of `ncc_lifts` belongs to: the statement's, which its bind inside the
+    /// `??` block is one deeper than.  The buffer pairing reads it (`pair_call_buffers`).
+    ncc_home: HashMap<u16, u16>,
+    /// The temps of the `??` blocks a binding being scanned receives as its value (through `if`
+    /// arms, block tails and a chain's fallback arms): those stay the binding's
+    /// (`ncc_statement_scope`).
+    /// With the local a FIRST bind in a nested scope declares, which owns them there (`Some`).
+    ncc_bound: HashMap<u16, Option<u16>>,
     /// Text temps minted mid-scan (the block-VALUE `__blk_N` hoists) whose
     /// `String` must be DECLARED at function scope on native — a block-local
     /// `String` behind the block's `Str` value is E0597 ("dropped while
@@ -560,13 +571,15 @@ struct Scopes<'s> {
     /// the latest assignment, and a view whose BASE was rebuilt names a different record).
     view_backing: HashMap<u16, (u16, (u16, u16))>,
     /// loft#1510 / `formal/heap-history.md` D-heap-4 — a local whose LATEST assignment delivered a
-    /// CONSTRUCTION's work-ref record (`construction_work_ref`), mapped to that work-ref.
-    /// Read by the owned→view transition free: releasing the store by identity there must
-    /// run the type's cascade first and then disarm the work-ref, whose own scope-end drop
-    /// covers the record on the paths where no transition fires.  Same intersect-merge
-    /// discipline as [`Self::owned_refs`]; an entry that does not survive a join falls back
-    /// to the bare free (losing the hook, never doubling it).
-    construction_backing: HashMap<u16, u16>,
+    /// CONSTRUCTION's work-ref record, mapped to every work-ref that may hold it: one for a
+    /// construction bound directly, one per arm for a value join (`construction_work_refs` —
+    /// the arm that did not run left its work-ref holding nothing).  Read by the owned→view
+    /// transition free: releasing the store by identity there must run the type's cascade
+    /// first and then disarm each work-ref, whose own scope-end free would otherwise release
+    /// the store a second time — once the number is reused, someone else's (loft#2726,
+    /// `@FR-H-FreeTwice`).  Same intersect-merge discipline as [`Self::owned_refs`]; an entry
+    /// that does not survive a STATEMENT join falls back to the bare free.
+    construction_backing: HashMap<u16, Vec<u16>>,
     /// loft#1607 / `formal/heap-history.md` D-heap-38 — a VECTOR local's latest bind on THIS path, mapped
     /// to the backing that bind filled (`w = OpGetField(__vdb_N, …)`).  The variable's type names
     /// one backing, the LAST bind's (`@FR-O-Latest`), which is the wrong one for an arm that bound

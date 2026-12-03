@@ -53,7 +53,7 @@ pub fn synth_upgrade_drain(e: el::El) {
 // The loaders the drain follows, by name in every source (`swap_world` is the `engine_host`
 // library's).
 fn is_loader(nm: text) -> boolean {
-  nm == "n_store_load" || nm == "n_store_load_untrusted" || nm == "n_store_load_url" || nm == "n_store_load_url_trusted" || nm == "n_swap_world"
+  nm == "n_store_load" || nm == "n_store_load_url" || nm == "n_store_load_url_trusted" || nm == "n_swap_world"
 }
 
 // `calls_unwrapped`: does `n` call a loader outside a drain call?

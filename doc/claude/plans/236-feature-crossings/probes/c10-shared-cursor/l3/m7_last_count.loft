@@ -1,0 +1,5 @@
+// EXPECT: 3 | 1
+fn gen() -> iterator<integer> { for i in 1..4 { yield i; } }
+struct P { n: text }
+fn recs() -> iterator<P> { for s in ["p", "q"] { yield P { n: s }; } }
+fn main() { g = gen() as iterator<integer[#count, #last]>; s = 0; for x in g { if x#last { s = x; } } h = gen() as iterator<integer[#count, #last]>; l = h#last; println("{s} | {h#count + 1}"); }

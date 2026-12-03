@@ -17,6 +17,7 @@ it differs from the Rust front end.  One switch, `LOFT_STATE_TRACE=1`; one reade
 | the IR it wrote for one function | `elab_trace.py PROG --ir NAME` |
 | … against the Rust front end's IR | `elab_trace.py PROG --ir NAME --side diff` |
 | the same over the whole corpus | `elab_gate.py --pass1` (below) |
+| what each store does after the scope pass: who owns it, who views it, where it ends and why | `defs` with `LOFT_REPORT_STATE=1` on a `LOFT_EMIT_SCOPED` image (§ What a store does) |
 
 `--fn main` finds `n_main`; a method is `t_<LEN><Type>_<name>`; a lambda is
 `n___lambda_<function>_<n>`.  The reader builds the elaborator once into `target/elab-trace/`
@@ -112,6 +113,24 @@ backends): [hoisted-defaults.md](hoisted-defaults.md), [record-return.md](record
 [keyed-field-write.md](keyed-field-write.md),
 [linked-group-literal.md](linked-group-literal.md);
 the probes are in [probes/](probes/).
+
+## What a store does
+
+The image written right after the scope pass (`LOFT_EMIT_SCOPED`) carries, per function,
+what each store does, and the `[state]` report prints it after the variables:
+
+```
+[state] fn=n_viewed store=new@17 owners=b views=v elided=c ends=20:end(b)
+```
+
+The debug data states loft's MEANING, not the lowering's (owner): stores are named by the
+source line that makes them, holders by source names, ends by their cause in source terms
+(`end(x)`, `rebind(x)`, `with(record@L)`, `temp`), and who holds a store by the formal
+rules' categories — `owners=` (`@FR-B-Copy`), `views=` (`@FR-B-View`, `@FR-I-Item`, a `&`),
+`elided=` a copy the rules require that the lowering shares.  No lowering temp (`__own_x`,
+`__fkeep_N`, `___clos_N`) appears.  The full vocabulary is STORE_RECORDS.md § The graph set
+beside the records.  Two front ends whose scope passes lower differently agree here where
+they mean the same; agreement says the port matches Rust, not that either is right.
 
 ## What the trace does not show
 

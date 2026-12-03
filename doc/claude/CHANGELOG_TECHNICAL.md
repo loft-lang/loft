@@ -10,6 +10,127 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A `??` is its reader's: inline the statement's, bound the local's; a null answer is handed no placeholder
+
+- An owned record `??` subject that no binding receives (the value is formatted, passed, or
+  has a field read off it) is the statement's, as an inline call's lift is
+  (`Scopes::ncc_statement_scope`, `@FR-H-Drop`, `@FR-G-Own`, loft#2741): the head registration
+  of its `__ncc_N` temp is forgotten, the `??` block's bind becomes its first, and the value-block
+  hoist hands it — and each default's holder — to the enclosing block, which releases it at the
+  statement's end.  The temp's scope is kept in `Scopes::ncc_home` for the buffer pairing.  A
+  `??` a binding receives (`Scopes::ncc_bound`: through `if` arms, block tails and a chain's
+  inner `??`, which the local's deps do not name) keeps the head's temp and the binding turn,
+  which now also orders a rebind.  `LOFT_NO_NCC_STATEMENT_SCOPE=1` keeps every head temp.
+- A value block's result is found past the guarded drop hooks at its tail as well as the frees
+  (`result_borrow_roots`, `drop_tail_frees`), and a hoisted temp's hook moves out with its
+  free.  `LOFT_NO_HOIST_DROP_HOOK=1` leaves the hook in the block.
+- The record-buffer pool declines a buffer handed to a call answering an optional record
+  (`buffer_feeds_optional_answer`, `@FR-H-Drop`, loft#2742): on its null path the callee
+  released the pool's placeholder and ran the hook on a record nobody built.
+  `LOFT_NO_OPTIONAL_ANSWER_UNPOOLED=1` pools it again.
+- A `??` a local's FIRST bind in a nested block (an `if` arm, a loop body) receives is that
+  local's (`ncc_bound` carries the local): its temps and compiler holders take the statement
+  path, so the hoist lands them in the local's scope and they release at its end
+  (`@FR-H-Drop`, loft#2743).  `LOFT_NO_NCC_BOUND_SCOPE=1` keeps them at the head.
+- The binding turn finds the `??` blocks through `if` arms and block tails
+  (`y = if c { f() ?? d } else { e }`), and a REBIND's temps take the local's place in the sweep
+  (`Scopes::ncc_in_rebind_turn`).  `LOFT_NO_NCC_REBIND_TURN=1` leaves a rebind's at the head.
+  The turn's owners are the `??`'s compiler temps only: a default that is a program local
+  (`c = f() ?? c`) was taken for a holder and dropped from the sweep with the temp.
+- A scope-end hook is recognised in every form `drops::drop_hook` emits (`drops::scope_hook_var`:
+  the type's bare `OpDrop` as well as an `OpDropAll` cascade) where a value block's result and
+  tail frees are read.  Reading only `OpDropAll`, a `??` on a type that is its own hook read its
+  temp's guard as the block's result: the literal default's holder stayed behind and was freed
+  at the block's exit, and the temp's hook ran twice.  `LOFT_NO_OWN_HOOK_GUARD=1` reads only
+  the cascade.
+- The store records see that read after a free (the checker's half of loft#2743): a store only
+  a waiting block value names is kept (`Run::normalize`, `LOFT_RECORDS_NO_PENDING_VALUE`), the
+  graphs follow a `-> T?` call's null answer (`LOFT_RECORDS_SHAPES_NO_NULL_ANSWER`), and a
+  buffer-filling `-> T?` callee handed a null buffer may answer null
+  (`LOFT_RECORDS_NO_BUF_NULL_ANSWER`).  The two release-ORDER cures stay in
+  `tests/catches_records.baseline`: a hook run late is no store-lifetime fault.
+
+### The release review's fixes: the receiver lint, the type-variable guard, the owned spec, the case table
+
+- `never-read` exempts a parameter named `self` (`Variables::test_used`): its name makes the
+  function a method, so the lint's cures (drop it, `_self`) do not exist.
+- `@FR-N-Guard` reads the type-variable spelling of a null test: on `T?` / `C.Item?` the test is
+  a `TV_NULLTEST_EQ` / `_NE` or `TV_NULLCHECK` marker block the monomorph lowers later, and
+  `Parser::narrowing_from_condition` (`parser/condition_facts.rs`) now proves its operand present
+  from it.  The monomorphs' IR and C are unchanged; only the false N-Store warning goes.
+- `@FR-F-Spec`: a hole's spec reaches a type's own `to_text` only when it declares a
+  `spec: text` parameter; its front (fill, alignment, width) is split off by
+  `Parser::field_shape` and pads the result, the rest is read from the source line
+  (`Lexer::source_line`, `Parser::owned_spec_text`) so `0.00` keeps its spelling.  A format
+  hole's subject temp is named by its site (`Variables::site_temp`, generalising
+  `match_subject`), where a pass-1 counter gave pass 2 another hole's temp.
+- `@FR-Path-Case`: `LOFT_PATH_FOLD` and the lowercase table come with a reached FUNCTION of
+  `02_files.loft`, not with an operator declared there (an `Op…`, a type's own `#` operator) —
+  in both C writers (`c::mod`, `selfhost/src/cgen_unit.loft`).  Every unit with a loop or a
+  formatted record carried the ~80 KB of table before.
+- The not-a-place refusal (`parse_assign_op_inner`) takes only the literal `null` as its target;
+  a local bound to a bare `null` is typed null until its next bind widens it (`@FR-N-Join`).
+- `@FR-O-Borrow-Final`: a pass-1 bind whose value pass 1 could not type and that is a read it
+  could not follow (`Null`, or a value still reading a record local — not a call, not a
+  `CallRef`) marks the local `Variable::unresolved_pass1_read`, and `viewed_in_pass_one` answers
+  yes for it, so `parse_object` builds the literal in a fresh store instead of in place.  Two
+  modules that use each other left `lt = rw!.elem` untyped on pass 1 with no dependency: the
+  in-place rebuild freed a store twice under an owner witness (the self-hosted elaborator's
+  `format_for`) and overwrote the viewed record without one.  `LOFT_NO_UNRESOLVED_PASS1_VIEW=1`.
+- `@FR-O-Witness`: `scopes::witness::view_bind_bases` looks through block, insert and `if` tails,
+  so a witnessed local bound to a value block's view (a `match` capture of a call's result, an
+  arm's projection of a loop-local record) keeps that view's holder alive at the local's scope,
+  as an un-witnessed local's dependency walk does; the match subject was freed at the block's
+  end (the elaborator's `el_drop`, `ts[0] is null`).  `LOFT_NO_WITNESS_BLOCK_VIEW_BASE=1`.
+
+### An advance is an owned answer: `??` subject, inline lift, binding turn, and the store records
+
+- `next(g)` under `??` takes the view model (`every_tail_is_an_owned_call`, `@FR-G-Own`): the
+  subject temp owns the advanced record and the bound local views it, as for an owned call
+  (loft#2738, loft#2739).  `LOFT_NO_NCC_ADVANCE_SUBJECT=1` reads it as a borrowed subject again.
+- An advance read inline (`next(g).k`) is lifted like an owned call's answer
+  (`inline_struct_return`'s advance leg): the lift releases the record after the read
+  (loft#2740).  `LOFT_NO_ADVANCE_LIFT=1` leaves it unlifted.
+- A `??` local's owners (its subject temp, fallback holders, nested `??` arms) move into the
+  local's binding turn in `var_order` (`Scopes::ncc_in_binding_turn`), so the hooks at the
+  scope's end run in reverse binding order (`@FR-H-Drop`).  `LOFT_NO_NCC_BINDING_TURN=1` keeps
+  them at the hoisted null-inits.
+- The store records read an advance of a record as a fresh store or null (`Origin::Call`,
+  `SiteRec::advances`); `OpCoroutineExhausted(g)` narrows what an advance of `g` answered to null
+  on its true arm.  `LOFT_RECORDS_NO_ADVANCE_MINT=1` reads it as before (no store).  The shape
+  graphs split a bind of a call's fresh answer the records say may be null into a graph where it
+  is the store and one where it is null (`shapes_bind`), so a test of it reaches both arms and
+  the veto no longer clears a re-free on the absent one.
+  `LOFT_RECORDS_SHAPES_NO_NULL_ANSWER=1` binds the store alone.
+
+### Vector walks: the table in the context, every name of the walked vector, and the item split's reach
+
+- The interpreter's table of active walks (`@FR-I-Position`, `src/walks.rs`) moved from
+  `stores[0].walks` — a store, which in a `par` worker is the starter's shared read-only store,
+  behind a `Mutex` and an `AtomicU32` — into the context: `Stores.allocations` is now
+  `database::Allocations`, the context's stores (it derefs to `Vec<Store>`) with its walk table
+  beside them (`@FR-C-Own`, `@FR-C-Shared`, `@FR-C-Adopt`).  The walk functions and the vector move
+  functions take `&mut Allocations` and split it into the table and the stores, so no lock; a
+  worker's `Stores` starts with an empty table.  The C runtime already kept it in `loft_cx`.
+- A write through another name for the walked vector reaches the walk (`@FR-I-Write`): the view
+  analysis (`scopes/view_walk.rs`) reads a `&` link in both spellings (`OpCreateStack`, and a
+  view-typed `Var` — `bv = &buf` lowers to `bv = buf` with `bv: vector<T>["buf"]`) as naming the
+  linked variable's whole place, spares the link itself from every event inside that variable
+  (`variable_links`) and ends the element views below it; a callee's write through a view
+  argument is read through that view, as the inline path reads it (loft#2733).  Two declared heap
+  parameters whose types overlap may name one store (`@FR-F-ParamHeap`,
+  `data::store_sharing_params`; `data::type_may_hold` moved out of `Parser`): R-WalkPlain's move
+  and reorder matchers and `shake_places_keyed` count a write through one as a write through the
+  other, a write to a whole collection reaching only a sibling that can hold its element
+  (loft#2735).
+- The I-Item split (`Parser::split_loop_item_view`) asks only what can write the walked
+  collection: a call through a non-`const` parameter that can hold a store (C124's `value_const`),
+  an operator with a heap or bytecode-constant operand, a write through a `&` local — and a call
+  only when one of its arguments can hold the walked collection's type (a variable by its type, a
+  function's result by its declared type, an operator's generic result always).  Each split
+  records its clause as a decline of `R-RecPtr/held` (`LOFT_DECLINE_CENSUS_FN`).  Rewrite census
+  on the C writer against `main`: no drop, 111 rows higher.
+
 ### Owned cross-call fact handle, unified twin registry, and @PLN211 closure (@PLN211)
 
 - `opt::facts::Facts` (`src/opt/facts.rs`) owns its unit-wide and stacked per-body memo slots

@@ -310,8 +310,9 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-VecCopy)` | `R-VecCopy` ir |
 | `(R-Version)` | `R-Version` c · `/nest` c |
 | `(R-View)` | `R-View` c |
+| `(R-WalkPlain)` | `R-WalkPlain` parse |
 | `(R-WorkBuffer)` | `R-WorkBuffer` parse · `/onward` parse · `/result` parse |
-| `(R-WorkPark)` | `R-WorkPark` c |
+| `(R-WorkPark)` | `R-WorkPark` c · `/bind` c |
 | `(R-WorkView)` | not counted — unbuilt: no code; the C's (R-TextBorrow) format clause covers the shape |
 | `(R-WorkerLean)` | not counted — executor: par workers on the lean loop |
 | `(R-Wrapper)` | `R-Wrapper` ir |
@@ -771,14 +772,13 @@ it unallocated); switch `LOFT_NO_DISTINCT_VERSION`; guards
                  one — has one
                  header (store, record, length) for the whole loop: the emitter
                  derives it once before the loop, and every element read, element
-                 write and len(P) in the body uses it (R-State).  THE ROOM: the header
-                 also holds the bytes P's record holds, and every element access through
-                 it — the checked ones, a proven index's, a fill's — is held to that room:
-                 a length word that claims more (a store loaded with store_load, never
-                 walked) reads as past the end there, and a write there lands nowhere,
-                 while len(P) still answers the word.  A vector the runtime wrote has the
-                 room for its length, so this changes no answer of a sound store
-                 (`tests/store_image_sound.rs`).  A rebind of P's root
+                 write and len(P) in the body uses it (R-State).  THE ROOM (@C178): a
+                 vector's length always lies inside its record — the runtime writes it so,
+                 and every loader walks an image before anything reads it (S-Sound) — so
+                 an element access through the header is held to the LENGTH alone and the
+                 header carries no room.  The safety of this rests on (S-Sound)'s every-load
+                 walk; its RISK is stated there.
+                 A rebind of P's root
                  inside the body removes P; a nested loop's prelude skips a path an
                  outer one already holds.
                  THE HASH CLAUSE: a counted loop inserting records into one hash
@@ -1211,7 +1211,11 @@ the statement before the loop, its counter seeded at the start, the body assigni
 with `v` held for the loop, so its length is fixed there, every counter value lies in
 `[0, len(v))`, and an element read or field read of `v` at a counter takes no index test:
 `loft_vh_at_ref`, `loft_vh_at_int`, `loft_vh_at_float`, `loft_vh_at_addr`, each proving the
-index under `LOFT_VERIFY`.  A read of ANOTHER held vector at the same counter keeps its test,
+index under `LOFT_VERIFY`.  An element WRITE of `v` at the counter takes no index test either: the same proof
+covers it, and it is written as the proven write (`loft_vh_put_int`, `loft_vh_put_float`,
+`loft_vh_put_bool`), which keeps the lock test where `(H-WriteLocked-Static)` keeps it (@C178;
+guard `tests/c_emit.rs` `a_counter_write_inside_its_vector_takes_no_index_test`).  A read or
+write of ANOTHER held vector at the same counter keeps its test,
 since nothing ties the counter to that vector's length.  zttext `locate` with the field clause
 of `(R-InRange)` and the held-element clause of `(R-RecPtr)`: 3.61× → 1.15× (clang), 1.26×
 (gcc).  Switch `LOFT_NO_COUNTER_IN_RANGE`.  Site: `FnWriter::counters_in_range`.  Guard
@@ -3848,9 +3852,10 @@ nothing a value can read sees an unfiled entry, so evaluating them before the pr
 changes no value.  A held view of the old entry is not a witness either, because a view
 taken while its collection grows is copied out (the advice says so).  Hash iteration runs
 in key order through a sorted snapshot, so where the entry sits is not observable.  Where a
-snapshot of the collection is LIVE, a replace takes the displaced record out of it and an
-overwrite would not.  So `Stores::keyed_entry_long` takes the general path there at run
-time, and also where the collection has no table yet: it claims, writes the key and files
+snapshot of the collection is LIVE, `Stores::keyed_entry_long` takes the general path at run
+time so `(I-Snapshot)` updates `live_scratches` (`replace_in_scratches`) and any rehash updates
+every live snapshot, and also where the collection has no table yet: it claims, writes the key
+and files
 the record through `record_finish` first, which a hash may do because it places an entry
 by its key alone.  The heap-free condition is what makes an overwrite release nothing: a
 replaced text or vector would otherwise be stranded.  A miss pays one walk and the arena
@@ -4435,7 +4440,10 @@ reads such a `main` as a possible leak, and it is a working set.
                  parked there at each release in place of the free.  A taken text is an
                  empty text, as a fresh one is; taking empties the slot, so a recursive
                  frame takes nothing.  Nothing is parked on a `par` worker, whose thread
-                 ends with its job.
+                 ends with its job.  THE BIND CLAUSE: a frame local that takes a work
+                 text's buffer at (R-BufferReturn)'s bind holds that room for the frame,
+                 and its release parks it in the work text's slot in place of the free —
+                 the local dies there, and a parked text is only taken back empty.
 ```
 
 **(R-FnRefBuffer), in words.**  zttext's layout takes its style
@@ -4478,6 +4486,14 @@ ends with the job and the job runs on its own store table.  Measured on `flow_la
 hand: the work park −6.8 % instructions; the frame clause 88.7 → 78.5 M instructions a run (gcc).
 Switches `LOFT_NO_FNREF_PARK`, `LOFT_NO_WORK_PARK`.  Sites: `FnWriter::loop_stmt`,
 `FnWriter::park_work_texts`, `loft_park_*` / `loft_wpark_*` in the C runtime.
+
+**The bind clause, in words.**  `(R-BufferReturn)`'s bind hands the work text's buffer to the
+local the call's result is assigned to — a move, cheaper than the copy it replaced — and the
+local's release freed it, so the slot got back an empty text and every call grew its result
+from nothing again: the crawler's `lit_float_body` (`out = out + "{v:.9}"`, hundreds of KB a
+call) ran 49 % slower than 2026.11, most of it `realloc` and the kernel's `mmap`.  The local now
+parks what it took.  Priced by hand on the C: copying out instead (2026.11's form) 5.64 → 3.89 M
+ns; keeping the move and parking at the release 5.64 → 3.54 M.  Census `R-WorkPark/bind`.
 
 ### A frame no registrant can reach carries no buffer guard
 
@@ -5125,9 +5141,14 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  PREMISES: a cut falls only on a statement boundary of the body's top
                  level — never inside a loop, an `if`, a `match` or a block's value; a
                  `goto` and its label share a part; the hold list (`LOFT_HOLD`) stays in
-                 the function.  A body the pass cannot read for certain stays whole: a
-                 `setjmp`, a preprocessor conditional, a block comment over lines, a
-                 label it cannot place.
+                 the function; no cut falls inside a preprocessor conditional — one
+                 inside a statement moves with it, a top-level `#if … #endif` region
+                 that only acts moves as one unit, and a local a region declares is
+                 declared under the region's condition wherever it is written.  A body
+                 the pass cannot read for certain stays whole: a `setjmp`, a directive
+                 other than a conditional or `#line`, a region with an `#else` or one
+                 that both declares and acts, a block comment over lines, a label it
+                 cannot place.
                  TIERS: every semantics build.  A shipped unit (`--ship`, an ESP app)
                  keeps every function whole, so its C is the C it is without the rule
                  (`functions_whole`), unless `LOFT_C_SPLIT_SHIP=1` asks for the parts.
@@ -6629,9 +6650,16 @@ two operands a correct fold may not regroup (below).
                  `open_world` program, not in one compiled for a run that observes
                  function entries (`Data::observes_entries`: `loft test`'s coverage), and
                  not into a generator or a `parallel` body.
+  (R-InlineLeaf) + In an `open_world` program a LAMBDA LITERAL is still inlined where the
+                 native live tier built it (`Data::inline_open_lambdas`): it is written in
+                 the one function that calls it, so an edit replaces both and the copy is
+                 never stale.  Never in a debugger session, which keeps the lambda's lines.
 ```
 
-**In words.** Applies in: the IR phase, both backends (native already inlined through LLVM).
+**In words.** Applies in: the IR phase, both backends.  The lambda clause is why `v.map(|x| e)`
+costs its comprehension on `--native` too: there a call keeps a stack frame, which the inlined
+body does not push, so a fault inside the lambda names the function that wrote it.
+`LOFT_NO_INLINE_OPEN_LAMBDA=1` keeps those calls.
 **Regrouping is not exact**: every integer operator tests its result for the sentinel, so
 `(a ^ x) ^ b` and `(a ^ b) ^ x` disagree when an intermediate is `i64::MIN` — the fold takes
 `1 * 73856093` and `7 * 83492791`, not their xor across `i * 19349663`.  Coverage counts a function <!-- doc-lint: ok -->
@@ -8393,6 +8421,30 @@ copy, which it folds away.  Switch `LOFT_NO_REF_PARAM_COPY`; its guard is every 
 sweep runs, since every function with a reference parameter takes the copy (a copy that drops a
 field fails the corpus at once).  Site: `ref_params_copied` in `src/c/tidy.rs`, `LOFT_REF_IN`
 in `src/c/loft_rt.h`.
+
+### A vector or slice walk no element move can reach keeps its plain step
+
+```
+  (R-WalkPlain)  a walk over a vector or vector slice whose body and filter contain no `yield`,
+                 no unresolved `CallRef`, no element-moving operation (`insert`, `remove`,
+                 `clear`, `keep_range`, `prepend`, `rotate`, or a `Col-Group` sibling removal —
+                 except the walk's own inline `x#remove` on a whole-vector walk without `x#last`,
+                 which rewinds its own counter in place), and no outer-holder growth on an
+                 enclosing vector of holders, keeps its plain counter step without registering in
+                 the active-walk table (`OpWalkBegin` / `OpWalkStep` / `OpWalkEnd`).
+```
+
+**In words.**  `(I-Position)` requires a vector or slice walk to follow element shifts and halt
+on an opaque reorder, which costs a walk-table slot and per-step lookup only when the body can
+suspend (`yield`), call an opaque function value (`CallRef`), move elements of the walked vector
+(inline or through any direct/monomorphised/forward-declared callee, `@FR-F-Order`), or grow an
+enclosing vector of holders (`holders[0].items`).  When none of those is reachable after pass 2,
+the plain counter step answers identically with zero frame-slot or runtime overhead, leaving
+`(R-Header)`, `(R-ForwardWalk)` and `(R-Base)` untouched.  Switch `LOFT_NO_WALK_PLAIN=1`
+registers every vector and slice walk (`both-backend` switch A/B); guard
+`loft-suite/rules/rewrites/R-WalkPlain/a-walk-no-move-can-reach-keeps-its-plain-step.loft`.
+Sites: `Parser::register_moved_vector_walks` in `src/parser/walk_position.rs`,
+`Parser::after_pass2` in `src/parser/passes.rs`.
 
 ### Proposed clauses on existing rules
 

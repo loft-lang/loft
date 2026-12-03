@@ -1,0 +1,6 @@
+// EXPECT: 5 6
+struct M { a: integer }
+operator to_text(self: M) -> text { "M{self.a}" }
+struct W { m: M, n: integer }
+struct Deep { ws: vector<W> }
+fn main() { w = W { m: M { a: 5 }, n: 6 }; t = "{w:j}"; b = t as W ?? W { m: M { a: 0 }, n: 0 }; println("{b.m.a} {b.n}"); }

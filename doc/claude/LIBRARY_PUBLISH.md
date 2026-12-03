@@ -350,8 +350,8 @@ repo, **out of the loft tree**, so no stale artifacts accrue in loft:
    build does not start cold (`loft cache status` first if you want the figure).
    The loft tree is pristine; no stale artifacts remain.
 
-The principle is the project's anti-stale-artifact rule (GOALS.md § "the method
-mirrors the goals"): one source of truth for where the code lives (the chunk
+The principle is the project's anti-stale-artifact rule ([GOALS_METHOD.md § The method
+mirrors the goals](GOALS_METHOD.md#the-method-mirrors-the-goals)): one source of truth for where the code lives (the chunk
 repo), isolated + disposable build artifacts (out-of-tree checkout, own
 `target/`), and a clean teardown — so the shared medium (the build) can't drift
 out of sync and lie.

@@ -1483,7 +1483,7 @@ fn callee_inputs_inner(
         return None;
     };
     // `.base()`: the shape question sees through a `τ?` result (`@FR-N-Shape`).
-    if !def.rust().is_empty() || matches!(def.returned().base(), Type::Iterator(_, _)) {
+    if !def.rust().is_empty() || matches!(def.returned().base(), Type::Iterator(..)) {
         return None;
     }
     if fx.fresh_guard(|fx| call_writes_store(d_nr, data, fx, None))
@@ -6203,6 +6203,7 @@ mod store_free_sentinel {
         "OpReserveFrame",
         "OpStaticCall",
         "OpInitCreateStack",
+        "OpWalkEndFrame",
         // Literals: `Value::Int` and friends in the IR, an op only in bytecode.
         "OpConstInt",
         "OpConstShort",
@@ -6257,6 +6258,8 @@ mod store_free_sentinel {
         "OpCallRefStore",
         "OpCoroutineCreate",
         "OpCoroutineNext",
+        "OpCursorPeek",
+        "OpCursorSetPos",
         "OpCoroutineReturn",
         "OpCoroutineYield",
     ];

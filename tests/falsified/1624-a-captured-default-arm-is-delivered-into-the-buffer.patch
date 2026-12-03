@@ -1,8 +1,7 @@
-diff --git b/src/parser/control.rs a/src/parser/control.rs
-index 0e33362d1..40017ed53 100644
---- b/src/parser/control.rs
-+++ a/src/parser/control.rs
-@@ -15186,25 +15186,6 @@ impl Parser {
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -12211,25 +12211,6 @@ impl Parser {
                  *op = Value::Insert(vec![clear, append, Value::Var(w)]);
                  true
              }

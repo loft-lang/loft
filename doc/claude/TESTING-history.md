@@ -1111,7 +1111,7 @@ proves nothing about absence (the window may be narrow), and a dirty one is only
 louder hint you should have reasoned it out.  Stress is a backstop against your
 reasoning being *incomplete* — never the source of the answer.  (It is the same
 "trust the statistics" gloss the project distrusts elsewhere — cf. the store
-refcount in [GOALS.md § Goal E](GOALS.md#goal-e--predictable-memory-the-programmers-model-is-the-truth):
+refcount in [GOALS_MEMORY.md § Goal E](GOALS_MEMORY.md#goal-e--predictable-memory-the-programmers-model-is-the-truth):
 opaque machinery papering over a deterministic truth you could reason to.)
 
 So the ladder is: **reason the mechanic small → state the soundness claim →

@@ -1,0 +1,5 @@
+// EXPECT: {d:<1>,n:2}
+struct D { v: integer }
+operator to_text(self: D, spec: text) -> text { if spec == "" { "<{self.v}>" } else { "[{spec}]" } }
+struct H { d: D, n: integer }
+fn main() { h = H { d: D { v: 1 }, n: 2 }; println("{h}"); }

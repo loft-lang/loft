@@ -484,7 +484,7 @@ fn collect_type_defs(t: &Type, out: &mut Vec<u32>) {
         Type::Vector(b, _) | Type::Optional(b) | Type::RefVar(b) | Type::Rewritten(b) => {
             collect_type_defs(b, out);
         }
-        Type::Iterator(a, b) => {
+        Type::Iterator(a, b, _) => {
             collect_type_defs(a, out);
             collect_type_defs(b, out);
         }

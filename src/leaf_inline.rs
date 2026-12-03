@@ -1155,7 +1155,18 @@ fn reduce_in(
 /// inlined.
 #[expect(clippy::too_many_lines, reason = "inherited")]
 pub fn rewrite_program(data: &mut Data) -> usize {
-    if off_all() || data.open_world || data.observes_entries || profiled() {
+    if off_all()
+        || (data.open_world && !data.inline_open_lambdas)
+        || data.observes_entries
+        || profiled()
+    {
+        return 0;
+    }
+    // An open program keeps every call a later parse may re-target; only a lambda literal,
+    // edited together with the one function that calls it, is inlined there.
+    // `LOFT_NO_INLINE_OPEN_LAMBDA=1` keeps those calls too.
+    let lambdas_only = data.open_world;
+    if lambdas_only && crate::env_once!(std::env::var_os("LOFT_NO_INLINE_OPEN_LAMBDA").is_some()) {
         return 0;
     }
     // The analysis memos are about one program, and this pass is the first to ask them.
@@ -1163,6 +1174,9 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let mut leaves: HashMap<u32, Leaf> = HashMap::new();
     for d in 0..data.definitions() {
         if data.def(d).def_type != DefType::Function {
+            continue;
+        }
+        if lambdas_only && !data.def(d).name().starts_with("n___lambda_") {
             continue;
         }
         match admit(data, d) {

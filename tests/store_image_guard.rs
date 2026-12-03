@@ -8,17 +8,18 @@
 //!
 //! Each backend writes an image of a struct holding a text and a vector of three records
 //! (10 + 20 + 30 = 60) — and no guard; each backend then loads these, as files beside it, with
-//! `store_load` and with `store_load_untrusted`:
+//! `store_load`, which reads a file whose guard does not hold with a warning (the walk still
+//! holds the image to its numbers, `@FR-S-Sound`):
 //!
-//! | the files | `store_load` | `store_load_untrusted` |
-//! |---|---|---|
-//! | the image and its guard | sum 60 | sum 60 |
-//! | the 20 changed to 21, guard left | sum 61, and a warning | refused |
-//! | the same, guard removed | sum 61 | sum 61 |
-//! | the guard naming another image | sum 60, and a warning | refused |
-//! | the guard naming another sidecar | sum 60, and a warning | refused |
-//! | the guard with a line a later writer added | sum 60 | sum 60 |
-//! | no guard at all | sum 60 | sum 60 |
+//! | the files | `store_load` |
+//! |---|---|
+//! | the image and its guard | sum 60 |
+//! | the 20 changed to 21, guard left | sum 61, and a warning |
+//! | the same, guard removed | sum 61 |
+//! | the guard naming another image | sum 60, and a warning |
+//! | the guard naming another sidecar | sum 60, and a warning |
+//! | the guard with a line a later writer added | sum 60 |
+//! | no guard at all | sum 60 |
 //!
 //! The changed 20 is a VALUE: no number in the image points anywhere it should not, so the
 //! soundness walk (`@FR-S-Sound`) has nothing to say and only the guard can.  A save over a
@@ -46,7 +47,7 @@ struct W { name: text, items: vector<R> }
 fn main() {
   l = W { name: "", items: [] };
   p = env_variable("IMG") ?? "";
-  ok = if (env_variable("LOADER") ?? "") == "untrusted" { store_load_untrusted(l, p) } else { store_load(l, p) };
+  ok = store_load(l, p);
   s = 0;
   for r in l.items { s += r.v; }
   println("loaded {ok} name [{l.name}] len {len(l.items)} sum {s}");
@@ -172,17 +173,6 @@ fn the_guard_says_whether_a_store_is_the_one_that_was_written() {
                     says.is_empty(),
                     err.is_empty(),
                     "{at}: and nothing else\n{err}"
-                );
-                let (out, err) = loft(&dir, reader, "read.loft", &file, "untrusted");
-                let want = if says.is_empty() {
-                    sum(*read)
-                } else {
-                    "loaded false name [] len 0 sum 0".to_string()
-                };
-                assert_eq!(out, want, "{at}: store_load_untrusted\n{err}");
-                assert!(
-                    err.contains(says),
-                    "{at}: store_load_untrusted says `{says}`\n{err}"
                 );
             }
         }

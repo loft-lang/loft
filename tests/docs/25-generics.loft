@@ -140,14 +140,15 @@ fn test_combined_bounds() {
 // that it does.  An operator is an `operator` method — written with the keyword
 // `operator` where a function has `fn` — named for what it does:
 //
-//   Ordered      operator compare(self: T, other: T) -> Ordering   (`<` `<=` `>` `>=`)
+//   Ordered      operator compare(self: T, other: T) -> Ordering   (`<=>` `<` `<=` `>` `>=`)
 //   Addable      operator plus(self: T, other: T) -> T            (`+`)
 //   Subtractable operator minus(self: T, other: T) -> T           (binary `-`)
 //   Numeric      operator times(self: T, other: T) -> T           (`*`)
 //                operator negate(self: T) -> T                    (unary `-`)
 //   Scalable     fn scale(self: T, factor: integer) -> integer
-//   Printable    every struct, enum and collection has it structurally (`"{x}"` and `"{x:j}"`);
-//                `operator to_text(self: T) -> text` overrides default `"{x}"`
+//   Printable    every scalar, struct, enum and vector has it structurally (`"{x}"` and
+//                `"{x:j}"`) — a `hash` or a `sorted` does not; `operator to_text(self: T)
+//                -> text` replaces the `"{x}"` and `x as text` form, never `"{x:j}"`
 //   Walkable     fn children(self: T) -> vector<T>
 //
 // `compare` answers `Less`, `Equal` or `Greater`, and `a <=> b` is that answer; every
@@ -202,6 +203,18 @@ fn test_walkable() {
 // implementing type.  A `fn` member may also supply a default `{ … }` body
 // written in terms of `self`'s other interface methods: a type that omits it
 // inherits the default, and a type that defines its own replaces it.
+//
+// An interface may extend another: `interface Detailed: Summarizable` asks for
+// everything `Summarizable` does, plus its own members.  It may also declare a
+// companion TYPE that each implementing type chooses: `type Tag: Printable` is
+// whatever that type's `tag` returns (an `integer` for `Note` below), and a generic
+// names it `T.Tag` — so `check_tag(note, 8)` accepts an integer where a text is
+// refused.  A type that lacks a member is refused at the call, naming it: "'Note'
+// does not satisfy interface 'Detailed': missing tag".
+//
+// Even an unbounded `T` can be inspected: `type_of(x).name` and `for f in x#fields`
+// read its type and walk its fields by name, while `x.field` stays refused (see
+// Disallowed operations below).
 interface Summarizable {
   fn title(self: Self) -> text
   fn summary(self: Self) -> text { "[{self.title()}]" }

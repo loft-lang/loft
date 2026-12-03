@@ -40,7 +40,12 @@ impl Run<'_> {
             }
         }
         let pts = Self::pts(st, v);
-        let label = format!("{how}({})", self.var_name(v));
+        // A stash (`u16::MAX`, `Run::stashed_free`) has no local of its own: the cause alone.
+        let label = if v == u16::MAX {
+            how.to_string()
+        } else {
+            format!("{how}({})", self.var_name(v))
+        };
         for k in Self::stores_of(&pts) {
             if only.is_some_and(|o| !o.contains(&k)) {
                 continue;
@@ -320,6 +325,10 @@ impl Run<'_> {
     /// value's stores from here on — replacing what it held where `w` names one record and
     /// the offset is known (a null empties it: the code generator's give-up of a capture
     /// before a return, `@FR-L-CapOne`).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a slot write's three cases (owner slot, view slot, closure record) on one state"
+    )]
     pub(super) fn hold(
         &self,
         st: &mut State,
@@ -391,14 +400,16 @@ impl Run<'_> {
                 // it is live: a path on which `w` names no record does not hold it there.
                 // Only an adopting OWNER slot (`__own_x` or a slot `k`'s `_OpDropAll` frees)
                 // takes its store over; a borrowed or view capture does not.
-                let owner_slot = src.is_some_and(|x| {
+                let owner_src = src.is_some_and(|x| {
                     self.data
                         .def(self.d_nr)
                         .variables
                         .name(x)
                         .starts_with("__own_")
-                }) || (!held.pts.contains(&Pt::Null)
-                    && self.cascade_frees(k).is_some_and(|offs| offs.contains(&at)));
+                });
+                let owner_slot = owner_src
+                    || (!held.pts.contains(&Pt::Null)
+                        && self.cascade_frees(k).is_some_and(|offs| offs.contains(&at)));
                 if self.is_closure_record(w)
                     && owner_slot
                     && let [only] = Self::stores_of(&held.pts)[..]
@@ -409,6 +420,30 @@ impl Run<'_> {
                     info.live.insert(w);
                     for a in &mut info.alts {
                         a.insert(w);
+                    }
+                } else if self.is_closure_record(w)
+                    && owner_src
+                    && !slot_holders_off()
+                    && let Some(u) = src
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_RECORDS_NO_SLOT_COPIES_HOLDERS").is_some()
+                    )
+                {
+                    // The slot names what the witness `u` names, as a plain copy `x = u` does: a
+                    // holder set or alternative holding `u` holds the record too.
+                    // `LOFT_RECORDS_NO_SLOT_COPIES_HOLDERS=1` leaves the record out.
+                    for (k, info) in &mut st.stores {
+                        if !info.has(LIVE) || !held.pts.contains(&Pt::Store(*k)) {
+                            continue;
+                        }
+                        if info.live.contains(&u) {
+                            info.live.insert(w);
+                        }
+                        for a in &mut info.alts {
+                            if a.contains(&u) {
+                                a.insert(w);
+                            }
+                        }
                     }
                 }
             }
@@ -430,7 +465,8 @@ impl Run<'_> {
     pub(super) fn cascade_frees(&self, k: SKey) -> Option<BTreeSet<i32>> {
         let function = &self.data.def(self.d_nr).variables;
         let mut out: Option<BTreeSet<i32>> = None;
-        for &v in &self.sites[k.site as usize].holders {
+        let site = self.sites.get(k.site as usize)?;
+        for &v in &site.holders {
             if v >= function.count() {
                 continue;
             }
@@ -476,7 +512,9 @@ impl Run<'_> {
     /// (`OpDropFnRef`), named after the fn-ref `name`.  A slot store already ended on every
     /// path is ended twice.  When `may_skip` is true (`f` may have been nulled by stand-down
     /// because another live record's slot still holds `k`), the cascade leaves `LIVE` set alongside
-    /// `ENDED` for that surviving record's cascade to finish.
+    /// `ENDED` for that surviving record's cascade to finish.  `ended_here` holds the stores
+    /// this drop already ended through another record the fn-ref may name: one cascade runs,
+    /// so those are not ended (or reported) again.
     pub(super) fn end_record_slots(
         &mut self,
         st: &mut State,
@@ -484,6 +522,7 @@ impl Run<'_> {
         offs: &BTreeSet<i32>,
         name: &str,
         may_skip: bool,
+        ended_here: &mut BTreeSet<SKey>,
     ) {
         let slot_targets = |st: &State, v: &super::Val| -> Vec<SKey> {
             let ks = Self::stores_of(&v.pts);
@@ -525,6 +564,9 @@ impl Run<'_> {
         }
         let label = format!("its cascade({name})");
         for h in held {
+            if !ended_here.insert(h) {
+                continue;
+            }
             self.sites[h.site as usize].ends.insert(label.clone());
             let info = info_of(st, h);
             if info.has(ENDED) && !info.has(LIVE) {
@@ -897,8 +939,11 @@ impl Run<'_> {
         }
     }
 
-    /// Every store that may still be live at an exit is a leak.
-    pub(super) fn exit(&mut self, st: &State, how: &str) {
+    /// Every store that may still be live at an exit is a leak; the graphs judge the same exit
+    /// (`shapes_exit`).
+    pub(super) fn exit(&mut self, st: &mut State, how: &str) {
+        self.shapes_exit(st);
+        let st: &State = st;
         if self.traced {
             self.trace(&Value::Text(format!("exit: {how}")), st);
         }
@@ -953,8 +998,14 @@ impl Run<'_> {
 
     /// Drop what no later step can observe: a store that cannot be live any more once no
     /// variable (or outer closure record's `<fn>__clos` slot) names it.
-    pub(super) fn normalize(st: &mut State) {
+    pub(super) fn normalize(&self, st: &mut State) {
         let mut named: BTreeSet<SKey> = st.vars.values().flat_map(Self::stores_of).collect();
+        // A store only a waiting block value names is reachable through the local that value
+        // is bound to: an ended one kept, a bind of it reads as an alias made after its end
+        // (`LOFT_RECORDS_NO_PENDING_VALUE=1` drops it as before).
+        if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PENDING_VALUE").is_some()) {
+            named.extend(self.pending.iter().flat_map(Self::stores_of));
+        }
         let mut queue: Vec<SKey> = named.iter().copied().collect();
         let mut i = 0;
         while i < queue.len() {

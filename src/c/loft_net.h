@@ -352,7 +352,7 @@ static int loft_image_load_url(loft_cx *cx, loft_ref r, loft_str url, const char
         return 0;
     }
 #endif
-    int ok = loft_image_adopt(cx, r, b.p, b.n, 1, sc, recorded, u, who);
+    int ok = loft_image_adopt(cx, r, b.p, b.n, sc, recorded, u, who);
     if (ok) cx->stores[r.store_nr].legacy_nul = (uint8_t) legacy_nul;
     free(u);
     if (ok && trie_v1) loft_trie_refile(cx, sc->types, sc->tp, r.store_nr);

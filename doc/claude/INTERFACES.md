@@ -755,8 +755,10 @@ exactly as a concrete `a == b` on it is; a tuple element by element, nested tupl
 Every type that `(F-Render)` formats out of the box — scalars, `text`, structs without a plain
 `fn to_text`, enums, variants, and `vector<T>` — as well as any type defining
 `operator to_text(self: T) -> text` or `operator to_text(self: T, spec: text) -> text` satisfies
-`Printable` (`(G-Sat-Print)`), formatting structurally or as `:j` JSON in `"{x}"` / `"{x:j}"` /
-`x as text` unless overridden by `operator to_text`.
+`Printable` (`(G-Sat-Print)`).  The bound and the formatter ask the same question, so a type the
+bound admits always renders; a function value is neither.  In `"{x}"` and `x as text` (DISPLAY) a
+type's own `operator to_text` renders it at every depth; `"{x:j}"` (DATA) is the built-in JSON
+form and never calls it, so it reads back (@C177, `formal/formatting.md` `(F-Mode)`).
 
 **Stdlib functions converted from native to bounded-generic loft** (depends on I8):
 

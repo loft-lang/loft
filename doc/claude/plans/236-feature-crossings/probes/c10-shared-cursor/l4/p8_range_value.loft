@@ -1,0 +1,3 @@
+// EXPECT: 0 1 2
+fn walk(r: iterator<integer>) -> text { s = ""; for i in r { s += " {i}"; } s }
+fn main() { r = 0..3; println(walk(r).trim()); }

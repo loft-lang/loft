@@ -3437,7 +3437,7 @@ impl Parser {
         // SHARED (`(F-Param*)`), so a generator that advances a caller's cursor takes the record
         // (`fn tokens(c: Cursor)`, writing `c.pos`) — which lives in a store and cannot dangle.
         if !self.first_pass
-            && matches!(result.base(), Type::Iterator(_, _))
+            && matches!(result.base(), Type::Iterator(..))
             && let Some(a) = arguments
                 .iter()
                 .find(|a| matches!(a.typedef.base(), Type::RefVar(_)))
@@ -3716,6 +3716,13 @@ impl Parser {
             // (implemented in Rust, never promoted — their ABI must not
             // change), generic templates (specialisations never promote,
             // I9-var), lambdas (separate parse path, no earlier callers).
+            // `@FR-I-Break` — a parameter written `iterator<T[#break]>` declares the function
+            // may end the loop walking it: its hidden flag comes from the signature, right after
+            // the visible parameters (a call through a function value hands it there), so a
+            // `pub` function, a lambda and a function value can break once it says so.
+            if self.first_pass {
+                self.declare_break_flags();
+            }
             if self.first_pass
                 && generic_return_promotable
                 && matches!(
@@ -3934,7 +3941,10 @@ impl Parser {
             // large ones, so it is never left a call silently, and the warning gates a
             // library's CI.  The predicate is the pass's own (`tail_frame::admit_frame`), so
             // what is warned is exactly what the pass leaves a call.
-            if !self.data.definitions[ctx].is_operator() && !crate::tail_frame::off() {
+            if !self.data.definitions[ctx].is_operator()
+                && !crate::tail_frame::off()
+                && crate::keys::tail_warn_enabled()
+            {
                 let def = &self.data.definitions[ctx];
                 // At the call the refusal names, or — for a reason the whole frame carries —
                 // the first tail call.
@@ -4803,6 +4813,93 @@ impl Parser {
         true
     }
 
+    /// `@FR-I-Break` — the hidden `__brk_<p>` of each parameter of the current definition
+    /// whose type declares `#break` (idempotent: a flag already made is left alone).
+    pub(crate) fn declare_break_flags(&mut self) {
+        let params: Vec<String> = self
+            .data
+            .def(self.context)
+            .attributes()
+            .iter()
+            .filter(|a| !a.hidden && a.typedef.declares_break())
+            .map(|a| a.name.clone())
+            .collect();
+        for p in params {
+            let flag_name = format!("__brk_{p}");
+            let flag_tp = Type::RefVar(Box::new(Type::Boolean));
+            if self.data.attr(self.context, &flag_name) == usize::MAX {
+                let a = self.data.add_attribute(
+                    &mut self.lexer,
+                    self.context,
+                    &flag_name,
+                    flag_tp.clone(),
+                );
+                self.data.definitions[self.context as usize].attributes[a].hidden = true;
+            } else if self.vars.var(&flag_name) != u16::MAX {
+                continue;
+            }
+            // A lambda's variable table is made again on each pass; its attributes are not.
+            let v = self.create_var(&flag_name, &flag_tp);
+            if v != u16::MAX {
+                self.vars.become_argument(v);
+                self.var_usages(v, false);
+                self.vars.mark_used(v);
+            }
+        }
+    }
+
+    /// `@FR-I-Keep` — the attributes a cursor's type lists after its element type,
+    /// `iterator<T[#count, #last, #break]>`, at the `[` (none when there is no `[`).
+    pub(crate) fn parse_cursor_keeps(&mut self) -> crate::data::CursorKeeps {
+        let mut keeps = crate::data::CursorKeeps::NONE;
+        if !self.lexer.has_token("[") {
+            return keeps;
+        }
+        loop {
+            if self.lexer.has_token("]") {
+                break;
+            }
+            let hash = self.lexer.has_token("#");
+            let name = if self.lexer.has_token("break") {
+                Some("break".to_string())
+            } else {
+                self.lexer.has_identifier()
+            };
+            let bit = name.as_deref().and_then(|n| {
+                crate::data::CursorKeeps::NAMES
+                    .iter()
+                    .find(|(k, _)| *k == n)
+                    .map(|(_, b)| *b)
+            });
+            if let (true, Some(b)) = (hash, bit) {
+                keeps = keeps.with(b);
+            } else {
+                let written = name.map_or_else(String::new, |n| {
+                    format!("`{}{n}` ", if hash { "#" } else { "" })
+                });
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "{written}is not an attribute a cursor keeps — write `#count`, `#index`, \
+                     `#last`, `#remove` or `#break` between the brackets"
+                );
+                while !self.lexer.peek_token("]")
+                    && !self.lexer.peek_token(">")
+                    && self.lexer.peek().has != crate::lexer::LexItem::None
+                {
+                    self.lexer.cont();
+                }
+                self.lexer.has_token("]");
+                break;
+            }
+            if !self.lexer.has_token(",") {
+                self.lexer.token("]");
+                break;
+            }
+        }
+        keeps
+    }
+
     pub(crate) fn parse_fn_type(&mut self, d_nr: u32) -> Type {
         let mut r_type = Type::Void;
         let mut args = Vec::new();
@@ -5076,6 +5173,19 @@ impl Parser {
         // @PLN187 — this level's fact, set by the alias arm or `sub_type`'s vector; a
         // nested level takes its own before returning here.
         self.own_fact = None;
+        // `@FR-I-Resume` — the types a keyed collection's cursor lambda names (`cursor_lambda`).
+        if let Some((source, item, till)) = &self.cursor_snippet {
+            match type_name {
+                "__cursor_source" => return Some(source.clone()),
+                "__cursor_item" => return Some(item.clone()),
+                "__cursor_till" => {
+                    if let Some(t) = till {
+                        return Some(t.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
         let t = self.parse_type_inner(on_d, type_name, returned);
         self.type_fact = self.own_fact.take().unwrap_or_default();
         let t = t?;
@@ -5533,7 +5643,7 @@ impl Parser {
             returned_not_null = true;
         }
         if returned_ref {
-            if !self.first_pass && matches!(tp.base(), Type::Iterator(_, _)) {
+            if !self.first_pass && matches!(tp.base(), Type::Iterator(..)) {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
@@ -5752,8 +5862,9 @@ impl Parser {
                     Type::Vector(Box::new(tp), crate::data::Deps::none())
                 }
                 "iterator" => {
+                    let keeps = self.parse_cursor_keeps();
                     self.lexer.closing_angle();
-                    Type::Iterator(Box::new(tp), Box::new(Type::Null))
+                    Type::Iterator(Box::new(tp), Box::new(Type::Null), keeps)
                 }
                 _ => {
                     diagnostic!(
@@ -5793,8 +5904,9 @@ impl Parser {
                     Type::Vector(Box::new(tp), crate::data::Deps::none())
                 }
                 "iterator" => {
+                    let keeps = self.parse_cursor_keeps();
                     self.lexer.closing_angle();
-                    Type::Iterator(Box::new(tp), Box::new(Type::Null))
+                    Type::Iterator(Box::new(tp), Box::new(Type::Null), keeps)
                 }
                 _ => {
                     diagnostic!(
@@ -6139,6 +6251,7 @@ impl Parser {
                     "iterator" => {
                         // CO1.3c: comma and second type are optional for generators.
                         // iterator<T> = generator yield type; iterator<T, I> = collection iterator.
+                        let keeps = self.parse_cursor_keeps();
                         let mut it_tp = Type::Null;
                         if self.lexer.has_token(",") {
                             if let Some(iter) = self.lexer.has_identifier() {
@@ -6157,7 +6270,7 @@ impl Parser {
                             }
                         }
                         self.lexer.closing_angle();
-                        Type::Iterator(Box::new(tp), Box::new(it_tp))
+                        Type::Iterator(Box::new(tp), Box::new(it_tp), keeps)
                     }
                     _ => {
                         diagnostic!(
@@ -7959,7 +8072,7 @@ impl Parser {
         let ret = def.returned().clone();
         if matches!(
             ret.base(),
-            Type::Void | Type::Never | Type::Unknown(_) | Type::Iterator(_, _)
+            Type::Void | Type::Never | Type::Unknown(_) | Type::Iterator(..)
         ) {
             return;
         }
@@ -9983,7 +10096,7 @@ impl Parser {
     }
 
     /// @PLN196 step 8 — a `store_load` of a file written under an older layout converts it
-    /// (open question 3) — as do `store_load_untrusted` and the two URL loaders — and an
+    /// (open question 3) — as do the two URL loaders — and an
     /// added field whose default the program must compute is left owed
     /// (`Stores::owed_next`).  So every call of one of them is wrapped in
     /// `__upgrade_drain(call)`, which fills each owed field through its fill function
@@ -9992,9 +10105,8 @@ impl Parser {
     fn synth_upgrade_drain(&mut self) {
         // By name in every source: `swap_world` is declared by the `engine_host` library, which
         // `def_nr` (this source and the stdlib) does not search.
-        const LOADS: [&str; 5] = [
+        const LOADS: [&str; 4] = [
             "n_store_load",
-            "n_store_load_untrusted",
             "n_store_load_url",
             "n_store_load_url_trusted",
             "n_swap_world",
@@ -10350,7 +10462,7 @@ impl Parser {
             }
             // A generator handle (loft#1585) is released through a reference to its SLOT, the
             // way an inline record is, so `t_8iterator_OpDropAll` reads the handle out of it.
-            Type::Iterator(_, _) => {
+            Type::Iterator(..) => {
                 let it = self.data.iterator_def();
                 (it != u32::MAX).then(|| (it, Type::Reference(it, crate::data::Deps::none())))
             }
@@ -10729,12 +10841,12 @@ impl Parser {
     /// reaches one is refused (`(H-Copy-Refuse)`) — so the copy cascade never walks one.
     fn cascade_element_for(&self, hook: Hook, elm: Type) -> Option<(Type, u32)> {
         match elm.base() {
-            Type::Iterator(_, _) | Type::Tuple(_) if hook == Hook::Copy => None,
+            Type::Iterator(..) | Type::Tuple(_) if hook == Hook::Copy => None,
             Type::Reference(ed, _) | Type::Enum(ed, true, _) => {
                 let ed = *ed;
                 Some((elm, ed))
             }
-            Type::Iterator(_, _) => {
+            Type::Iterator(..) => {
                 let it = self.data.iterator_def();
                 (it != u32::MAX).then(|| (Type::Reference(it, crate::data::Deps::none()), it))
             }
@@ -10743,11 +10855,9 @@ impl Parser {
             // holding a RECORD with a hook is left out — that record lives in a store of its
             // own, which the call that minted it releases, hook and all.
             Type::Tuple(elems)
-                if elems
-                    .iter()
-                    .any(|e| matches!(e.base(), Type::Iterator(_, _)))
+                if elems.iter().any(|e| matches!(e.base(), Type::Iterator(..)))
                     && elems.iter().all(|e| {
-                        matches!(e.base(), Type::Iterator(_, _))
+                        matches!(e.base(), Type::Iterator(..))
                             || !self.data.type_owns_droppable_anywhere(e)
                     }) =>
             {

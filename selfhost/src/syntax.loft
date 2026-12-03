@@ -1811,7 +1811,7 @@ fn index_body(p: Syntax) -> integer? {
   match p {
     ["rev", LParen, e: range_expr, RParen] => add(p, SIterWrap { at: at, kind: "rev", e: e }),
     [LParen, (lo: expr)+(Comma), RParen, DotDot, LParen, (hi: expr)+(Comma), RParen] =>
-      add(p, SIndex { at: at, e: null, keys: lo, range: true, inclusive: false, hi: hi, limit: null, spatial: true }),
+      add(p, SIndex { at: at, e: null, keys: lo, range: true, inclusive: false, hi: hi, limit: null, spatial: len(lo) > 1 || len(hi) > 1 }),
     [LParen, (lo: expr)+(Comma), RParen, DotDot, Colon, n: expr] =>
       add(p, SIndex { at: at, e: null, keys: lo, range: true, inclusive: false, hi: [], limit: n, spatial: true }),
     [(ks: range_key)*(Comma), (t: index_tail)?] => {

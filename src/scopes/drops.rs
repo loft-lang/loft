@@ -688,6 +688,34 @@ pub(super) fn drop_hook(function: &Function, v: u16, data: &Data) -> Option<Valu
     ))
 }
 
+/// The variable whose scope-end hook `op` is — the guard [`drop_hook`] emits,
+/// `if OpConvBoolFromRef(w) <cascade>(w) else null`, whatever the cascade: the type's bare
+/// `OpDrop` when no member is droppable, its `OpDropAll` otherwise (`Data::is_drop_function`).
+pub(super) fn scope_hook_var(op: &Value, data: &Data) -> Option<u16> {
+    let Value::If(cond, then, other) = op.unspan() else {
+        return None;
+    };
+    let (Value::Call(live, largs), Value::Call(hook, hargs), Value::Null) =
+        (cond.unspan(), then.unspan(), other.unspan())
+    else {
+        return None;
+    };
+    let (Some(Value::Var(w)), Some(Value::Var(x))) = (
+        largs.first().map(Value::unspan),
+        hargs.first().map(Value::unspan),
+    ) else {
+        return None;
+    };
+    // `LOFT_NO_OWN_HOOK_GUARD=1` reads only the `OpDropAll` cascade, as before.
+    let cascade_only = crate::env_once!(std::env::var_os("LOFT_NO_OWN_HOOK_GUARD").is_some());
+    let hook_ok = if cascade_only {
+        data.def(*hook).name().ends_with("_OpDropAll")
+    } else {
+        data.is_drop_function(*hook)
+    };
+    (data.def(*live).name() == "OpConvBoolFromRef" && w == x && hook_ok).then_some(*w)
+}
+
 /// `@FR-H-Drop` / D-heap-13 — the local a return BUFFER delivered its collection to: the one
 /// whose type borrows `buffer` and is a collection itself.  `(H-Move)` places a fresh call
 /// result where it is produced, so that local is the owner whose scope end the hook belongs to.

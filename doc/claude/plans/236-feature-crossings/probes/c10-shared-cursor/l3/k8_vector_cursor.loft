@@ -1,0 +1,6 @@
+// EXPECT: b | b c
+fn gen() -> iterator<integer> { for i in 1..4 { yield i; } }
+fn words() -> iterator<text> { for w in ["aa", "bb", "cc"] { yield w; } }
+struct P { n: text }
+fn recs() -> iterator<P> { for s in ["p", "q"] { yield P { n: s }; } }
+fn main() { it = ["a", "b", "c"] as iterator<text>; x = next(it); p = peek(it) ?? ""; s = ""; for w in it { s += " {w}"; } println("{p} |{s}"); }

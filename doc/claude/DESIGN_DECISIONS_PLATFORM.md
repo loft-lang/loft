@@ -618,3 +618,43 @@ Decided 2026-11-25 (owner).
 `src/test_runner.rs` and `src/repl.rs`, and `src/develop.rs`; [PACKAGES.md § Resolution
 order](PACKAGES.md#resolution-order) and § Developing a library you use; guards
 `tests/lib_flag_override.rs` and `tests/loft_develop.rs`.
+
+## C178 — Every loader walks what it loads, so no access tests a length; a write tests a lock only where a lock set at run time can reach it
+
+**Decision.** Every loader runs `@FR-S-Sound`'s walk on what it binds before anything reads it —
+`store_load` (the one local loader: `store_load_untrusted` is removed), both URL loaders, and the lazy and paged loaders for each
+record they bring in — and refuses an image that fails.  So no vector's length ever claims more
+than its record holds, and an access through a held header is held to the length alone
+(`@FR-R-Header` THE ROOM); the room check is gone from every program.  A constant and data the
+program does not own are never written (refused when the program is built; a constant handed to
+a writing parameter is a copy), so a write through a held header tests the lock only where its
+store can be one a `#lock = true` reaches (`@FR-H-WriteLocked-Static`).  An element write at a
+counter proven in `[0, len)` is the proven write (`@FR-R-Base`'s counter clause).  Nothing is
+decided per program: no line elsewhere in a program changes the code a loop is written with.
+**Why.** The checks guarded only bytes loaded without the walk and stores locked at run time,
+yet every access in every program paid for them.  Paying instead at the load — once, in
+proportion to the data, by the code that loads — keeps the program itself quick: a program
+feels quick by its loops, not by its loads.  A switch over the whole program (one `store_load`
+anywhere making every loop slower) was proposed and rejected for exactly that.
+**Risk.** The every-load walk is the whole argument for the room.  A way for bytes from outside
+to enter a store without the walk — a new loader, a mapped file, a native library's bytes —
+lets a length that lies reach code that trusts it: reads and writes outside the store's memory,
+a crash or a silent overwrite rather than a wrong value.  Each such entry point runs the walk
+before anything reads what it bound, and its guard loads a changed image and expects the
+refusal.  On the lock side, a new way for a store to become read-only at run time joins
+`#lock`, or a refused write becomes a silent successful one.
+**Revisit when.** A source of outside bytes cannot be walked before it is read.  The walk's
+cost at load is open work: the owner's bound is a load up to 20 % slower, which a large image
+does not meet yet (the record has the numbers), accepted for now while the walk is made cheaper.
+Decided 2026-12-02 (owner) — [record](DESIGN_DECISIONS-history.md#c178--every-loader-walks-what-it-loads-so-no-access-tests-a-length-a-write-tests-a-lock-only-where-a-lock-set-at-run-time-can-reach-it).
+**Holds at:** `@C178` — [structures.md](formal/structures.md) `(S-Sound)` (the walk at every
+load, and the risk), [rewrites.md](formal/rewrites.md) `(R-Header)` THE ROOM and `(R-Base)`'s
+counter clause, [heap.md](formal/heap.md) `(H-WriteLocked-Static)`; guard
+`tests/store_image_sound.rs` (a changed image refused by `store_load` on every backend).  Built:
+every loader walks, `store_load_untrusted` is gone; a held header carries no room and no access
+tests one (`src/c/loft_rt.h` `LOFT_VH_LEN`); an element write at a range counter inside its
+held vector takes no index test (`loft_vh_put_*`).  Not built yet: every write through a held
+header still tests the lock.  Owed: the lock test only on writes into a store a `#lock` can
+reach — decided per store, never by a construct elsewhere in the program — a `#lock`ed store's
+write still refused, a guard that every loader the standard library defines walks, and a
+cheaper walk.

@@ -130,7 +130,22 @@ pub fn record_item_copy(e: el::El, vars: el_vars::Vars, elm: integer, rd: intege
   }
   // Any other item — a field, an element, a call that takes no buffer — is copied into the
   // fresh element, its store freed after when it is a call that gives it away.
-  [el_ir::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: kt + (if gives_away_its_store(e, x.code) { 32768 } else { 0 }) + 16384 }])]
+  give = gives_away_its_store(e, x.code);
+  out: vector<ir::Node> = [el_ir::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: kt + (if give { 32768 } else { 0 }) + 16384 }])];
+  // `@FR-H-FreeTwice` (`vectors.rs::object_work_ref`): when `OpCopyRecord` frees the source
+  // store of a record literal's `Object` block, disarm its work-ref so exit free skips it.
+  if give && !e.first_pass {
+    ow = match el_ir::unspan(x.code) {
+      NdBlock { block: ob } => if ob[0].name == "Object" && len(ob[0].operators) > 0 {
+        match el_ir::unspan(ob[0].operators[-1]!) { NdVar { n: ownr } => if el_vars::is_compiler_generated(vars, ownr) { ownr } else { -1 }, _ => -1 }
+      } else { -1 },
+      _ => -1
+    };
+    if ow >= 0 {
+      out += [el_ir::v_set(ow, el_ir::cl(e, "OpNullRefSentinel", []))];
+    }
+  }
+  out
 }
 
 // `call_gives_away_its_store` (with `is_struct_returning_call`): on the second pass, a call of
@@ -165,7 +180,7 @@ pub fn fields_placeable(e: el::El, rd: integer, depth: integer) -> boolean {
   }
   for a in el::def(e, rd).attributes {
     t = el_types::base(a.typedef[0] ?? ir::TyVoid);
-    ok = a.constant || t is TyFunction || el_ex_call::scalar(t) || t is TyText || (struct_ref(e, t) >= 0 && fields_placeable(e, struct_ref(e, t), depth + 1));
+    ok = a.constant || t is TyRoutine || el_ex_call::scalar(t) || t is TyText || (struct_ref(e, t) >= 0 && fields_placeable(e, struct_ref(e, t), depth + 1));
     if !ok {
       return false;
     }
@@ -318,7 +333,17 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
     // stack slot linked where it lies, `OpCreateStack(t.i)`; through a `&(…)` link only a wide
     // scalar is.)
     by_val_tuple = match place { NdTupleGet { var: btv } => el_types::base(el_vars::tp(vars, btv)) is TyTuple, _ => false };
-    if same && (!narrow || by_val_tuple) && el_convert::plain_scalar(el_types::base(inner)) && place is NdTupleGet {
+    tuple_same = !el_types::is_unknown(at) && el_types::is_equal(e, el_types::without_deps(inner), el_types::without_deps(at));
+    if tuple_same && (!narrow || by_val_tuple) && (el_convert::plain_scalar(el_types::base(inner)) || (by_val_tuple && el_types::base(inner) is TyText)) && place is NdTupleGet {
+      match place {
+        NdTupleGet { var: btv0, idx: bti0 } => {
+          if e.first_pass && vars.vars[btv0].argument && match el_types::base(el_vars::tp(vars, btv0)) { TyTuple { elems: btes } => len([for btm in btes if el_types::base(btm) is TyText { 1 }]) > 0, _ => false } {
+            btv0 = el_vars::promote_tuple_param(vars, btv0);
+          }
+          return el_ir::cl(e, "OpCreateStack", [ir::NdTupleGet { var: btv0, idx: bti0 }]);
+        },
+        _ => {}
+      }
       return el_ir::cl(e, "OpCreateStack", [place]);
     }
     if same && !narrow && el_convert::plain_scalar(el_types::base(inner)) && !(place is NdTupleGet) {

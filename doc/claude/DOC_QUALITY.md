@@ -41,7 +41,7 @@ Two reader groups must always be able to follow the text:
 - **Always — no exception:** code comments, and any **user-facing** or
   **on-ramp** documentation (install guide, first-program walkthrough, library
   usage). This is where these two reader groups actually land, and it is exactly
-  [Goal B — "legible on contact"](GOALS.md#goal-b--release--legibility). A clean
+  [Goal B — "legible on contact"](GOALS_RELEASE.md#goal-b--release--legibility). A clean
   on-ramp that only a senior native speaker can read fails Goal B.
 - **Maintainer-facing design docs** (most of `doc/claude/`, e.g. `GOALS.md`,
   `PERFORMANCE.md`) are written for a reader already deep in the project. They
@@ -279,7 +279,7 @@ Three places where a comment reaches the wrong audience and rots:
   the answer, not our backlog. Reserve the full explanation for the moment something
   IS wrong, where it is wanted rather than endured. The test:
   *would a user who does not care about loft notice this line?* If yes, and nothing is
-  wrong, remove it. ([GOALS.md § The destination is BORING](GOALS.md))
+  wrong, remove it. ([GOALS_PURPOSE.md § The destination is BORING](GOALS_PURPOSE.md#the-destination-is-boring--a-tool-you-notice-only-when-it-is-missing))
 
 ---
 

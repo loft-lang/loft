@@ -1,8 +1,7 @@
-diff --git b/src/parser/control.rs a/src/parser/control.rs
-index 4bc3ac1f8..f2a1da84d 100644
---- b/src/parser/control.rs
-+++ a/src/parser/control.rs
-@@ -1899,44 +1899,6 @@ impl Parser {
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -2590,44 +2590,6 @@ impl Parser {
              let w = self.materialize_view_value(td, &mut l[last]);
              return self.vars.tp(w).clone();
          }
@@ -47,11 +46,10 @@ index 4bc3ac1f8..f2a1da84d 100644
          // #416 — set when the vector match/if tail below was materialised into the
          // return buffer; gates the type-keyed vector arm (which is reached only in
          // the IMPLICIT-tail `t = Vector` case) so it doesn't re-process / re-promote
-diff --git b/src/parser/expressions.rs a/src/parser/expressions.rs
-index bd0dda9e2..94d52e939 100644
---- b/src/parser/expressions.rs
-+++ a/src/parser/expressions.rs
-@@ -1867,89 +1867,6 @@ use a separate collection or add after the loop"
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -2785,89 +2785,6 @@ use a separate collection or add after the loop"
          }
      }
  

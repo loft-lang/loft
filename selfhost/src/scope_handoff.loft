@@ -263,9 +263,7 @@ fn arm_container_copies(s: scope_scan::Scopes, b: ir::Bundle, a: ir::Node, f: ir
       src = -1;
       if def_nr == s.ops.copy_record && len(args) >= 3 {
         h = copy_record_handoff(s, b, args, f);
-        if h == -2 {
-          scope_scan::refuse(s, "handoff::tuple_member_backing: a tuple member copied into a container (tuphold_origin)");
-        } else if h >= 0 && opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, h)) {
+        if h >= 0 && opt_vr_leaves::owns_droppable(b, scope_fn::tp(f, h)) {
           src = h;
         }
       } else {
@@ -468,19 +466,11 @@ pub fn drop_handoff_walk(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: i
 }
 
 // port: handoff.rs fn copy_record_handoff — the variable whose RELEASE a whole-value
-// `OpCopyRecord(src, dst, tp)` hands over: -1 for none, -2 where the answer reads a tuple
-// member's backing (`tuple_member_backing`, not in the image).
+// `OpCopyRecord(src, dst, tp)` hands over: -1 for none.
 pub fn copy_record_handoff(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f: ir::Function) -> integer {
-  src = scope_scan::drop_bearing_source(args[0]!, f);
+  src = scope_scan::drop_bearing_source(s, args[0]!, f);
   dst = match scope_fn::unspan(args[1]!) { NdVar { n } => n, _ => -1 };
   to_buffer = dst >= 0 && (scope_fn::name(f, dst).starts_with("__ref") || scope_fn::name(f, dst) == "__retbuf" || scope_drops::is_promoted_ret_buffer(s, b, f, dst));
-  // A tuple member's backing is read only where the answer depends on it: a buffer whose
-  // record has a cascade (`copy_carries_drop`), or a copy that moves its source.
-  if src == -2 {
-    rec = own::heap_def_nr(scope_fn::tp(f, dst));
-    buffer_drops = to_buffer && rec != null && opt_names::drop_cascade_nr(b, rec!) != opt_names::NONE;
-    return if buffer_drops || copy_record_moves_source(b, args, f) { -2 } else { -1 };
-  }
   if src >= 0 && to_buffer {
     from = src;
     deps = scope_fn::deps(f, src);
@@ -518,9 +508,7 @@ pub fn drop_handoff_node(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, f: i
         scope_scan::set_add(out, g);
       } else if def_nr == s.ops.copy_record && len(args) >= 3 {
         stopped = copy_record_handoff(s, b, args, f);
-        if stopped == -2 {
-          scope_scan::refuse(s, "handoff::tuple_member_backing: a tuple member copied and handed off (tuphold_origin)");
-        } else if stopped >= 0 && !scope_fn::has(s.per_path_pairs, pair(scope_fn::NONE, stopped)) {
+        if stopped >= 0 && !scope_fn::has(s.per_path_pairs, pair(scope_fn::NONE, stopped)) {
           scope_scan::set_add(out, stopped);
         }
       }
@@ -558,9 +546,7 @@ pub fn arm_handoff_flags(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, ar
   g = handle_handoff(s, d_nr, args, f);
   if d_nr == s.ops.copy_record && len(args) >= 3 {
     h = copy_record_handoff(s, b, args, f);
-    if h == -2 {
-      scope_scan::refuse(s, "handoff::tuple_member_backing: a tuple member copied into a container (tuphold_origin)");
-    } else if h >= 0 {
+    if h >= 0 {
       stopped = [h];
     } else {
       // A collection copied into a vector-of-vectors element (loft#1597).

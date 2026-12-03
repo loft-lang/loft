@@ -1,0 +1,5 @@
+fn main() {
+  it = (0..20) as iterator<integer>;
+  a = next(it) ?? -1;
+  println("rg a={a}");
+}

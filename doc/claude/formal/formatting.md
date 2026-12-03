@@ -104,6 +104,16 @@ against.
 ### Rendering per type — the default form, and null
 
 ```
+  (F-Mode)    a value becomes text in one of TWO modes, chosen by the spelling and never by the
+              type (@C177):
+                DISPLAY  `"{x}"`, `x as text`, every display spec (width, alignment, a radix, a
+                         type's own named spec)  — a type with its own `operator to_text` renders
+                         by it at EVERY depth: the value, a vector's element, a struct's field,
+                         a variant's field, a tuple member; a type without one by (F-Render).
+                DATA     the `:j` spec (`:#j` pretty)  — (F-Render) at every depth; an override
+                         is never called, the value itself included.
+              Only DATA text reads back (`text as T`).  A type that has no `operator to_text`
+              and holds none writes the same text in both modes.
   (F-Render)  ⟦v⟧ (no spec) renders by the value's type:
                 integer / long      decimal digits            null (i64::MIN)  → "null"
                 float / single      shortest round-trip form (F-Float-Text)  null (NaN) → "null"
@@ -111,8 +121,14 @@ against.
                 text                the characters as-is      null (no text)    → "null"
                 character           the single codepoint      null (0)         → ""  (nothing)
                 enum                the variant name          null (0xFF disc) → "null"
+                struct-enum         "V {field:value,…}"  — the variant's name, then its fields
                 vector              "[e₀,e₁,…]"  (compact, elements rendered by F-Render)
                 struct              "{field:value,…}"  (compact loft form; the `:j` spec → JSON)
+              A struct-enum value renders by the value, never by the type it is held as: a
+              variant held as itself (`c = NdInt { n: 7 }`, a `-> NdInt` result) renders as it
+              does held as its enum (`NdInt {n:7}`), and it takes its enum's own
+              `operator to_text` (F-Mode) — so a widening, a call or an annotation never
+              changes what a value reads as (loft#2730).
 
   (F-Render-Fields)  a struct renders EVERY field it declares, in declaration order — a null
                 field as `null`, and under `:j` as JSON `null` (@C143).  Nested records and the
@@ -128,7 +144,16 @@ is a compact `{field:value}` form, and the `:j` spec switches it to JSON with qu
 `{r:128,g:0,b:128}` vs `{"r":128,"g":0,"b":128}`).  A field holding null is shown, not dropped:
 `Point { x: 3, y: null, label: null }` renders `{x:3,y:null,label:null}`, and under `:j`
 `{"x":3,"y":null,"label":null}`, so a rendering says what the record holds and the JSON form
-reads back to the same value.  Inside a record or a vector a null of every type is the word
+reads back to the same value.
+
+**Display text and data text are different promises (F-Mode).**  Text a PERSON reads — `"{x}"`,
+`println`, `x as text` — shows a type the way its author chose, through its own
+`operator to_text`, wherever the value sits: a `DateTime` field prints as its author formats a date, not as
+`{ms:1796…}`.  Text a PROGRAM reads back — the `:j` form — is the built-in rendering, always:
+an author's `to_text` is written for people, and nothing checks that it can be parsed, so a
+serializer that called it would write text no reader can take back.  Write `:j` wherever text is
+stored or sent to be read again; for a type with no `to_text` of its own (and none inside it) the
+two forms are the same text.  Inside a record or a vector a null of every type is the word
 `null` — a null character too, since an empty spelling there would not read back.
 
 > **A TUPLE has no row here, and its absence is a DECISION rather than a gap.**
@@ -250,6 +275,13 @@ the literal it was written as, which is why `2.675` with two decimals is `2.67`.
              asks for no padding — the renderers reach one by subtracting a sign or a
              radix marker they emitted first.
              The flags may be written in any ORDER (`+<8.3` and `<+8.3` are the same spec).
+             A type with an `operator to_text(self, spec: text)` OWNS the rest of its spec:
+             the field-shaping front — a fill before an alignment, `<` `>` `^`, a width
+             (digits not starting with `0`) — pads what the operator returns, and the rest
+             reaches the operator as written: `{dt:>12date}` is `to_text(dt, "date")`
+             right-aligned in 12, `{m:0.00}` is `to_text(m, "0.00")`.  A rest of `j` or `#j`
+             is the DATA form (F-Mode).  A `to_text(self)` owns no spec: its hole takes the
+             grammar above, a width pads its text, and any other part is refused (F-Spec-Exec).
   (F-Spec-Zero)  the `0N` pad fills the NUMBER, so anything the renderer emitted ahead of
                  the digits stays in front of the zeros: `{-1:04}` is `-001` and
                  `{255:#06x}` is `0x00ff`.  Every OTHER pad character shapes the rendering

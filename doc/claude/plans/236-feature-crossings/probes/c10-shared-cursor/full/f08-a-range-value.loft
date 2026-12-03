@@ -1,0 +1,5 @@
+fn main() {
+  r = 0..20;
+  n = 0; for i in r { n += i; }
+  println("rv {n}");
+}

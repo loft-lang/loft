@@ -1,0 +1,3 @@
+// EXPECT: 1:a 2:a 3: | 4 — a lambda that owes a text, with captures
+fn gen() -> iterator<integer> { for i in 1..6 { yield i; } }
+fn main() { g = gen(); tag = "a"; f = fn(k: iterator<integer[#break]>, x: integer) -> text { if x == 3 { k#break; } tag }; s = ""; for x in g { s += " {x}:"; s += f(g, x); } s += " |"; for y in g { s += " {y}"; break; } println(s.trim()); }

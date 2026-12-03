@@ -1,0 +1,4 @@
+// EXPECT: a b
+struct K { k: text }
+fn walk<T>(h: hash<T[k]>) -> iterator<T> { for e in h { yield e; } }
+fn main() { h: hash<K[k]> = [K { k: "b" }, K { k: "a" }]; s = ""; for e in walk(h) { s += " {e.k}"; } println(s.trim()); }

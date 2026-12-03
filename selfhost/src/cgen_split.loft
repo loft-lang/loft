@@ -278,8 +278,43 @@ fn depth_of(bare: text) -> integer {
   d
 }
 
+// `directive_step` answers this for a directive the pass does not follow (`#define`, `#pragma`, …).
+NO_STEP = 99;
+
+// `directive_step`: what a directive line does to the conditional nesting: 1 opens (`#if`,
+// `#ifdef`, `#ifndef`), -1 closes (`#endif`), 0 neither (`#else`, `#elif`, `#line`); `NO_STEP`
+// for any other directive, whose effect this pass does not follow.
+fn directive_step(t: text) -> integer {
+  word = t[1..t.size()].trim_start();
+  e = 0;
+  for _ in 0..word.size() {
+    if !ident_char(word.byte_at(e)) {
+      break;
+    }
+    e += 1;
+  }
+  w = word[0..e];
+  if w == "if" || w == "ifdef" || w == "ifndef" {
+    1
+  } else if w == "endif" {
+    -1
+  } else if w == "else" || w == "elif" || w == "line" {
+    0
+  } else {
+    NO_STEP
+  }
+}
+
+fn is_line_marker(bare: text) -> boolean {
+  bare.trim_start().starts_with("#line")
+}
+
 // `statements`: the body's top-level statements by brace and parenthesis depth; `ok` false for a
-// body this pass cannot read.
+// body this pass cannot read.  A conditional directive inside a statement is part of that
+// statement, and a conditional that opens where a statement would start is one statement up to
+// its `#endif` (a REGION, `region`): no statement ends inside an open conditional, so no part
+// boundary can.  `ok` is false too for a body whose conditionals or brackets do not balance, or
+// with a directive this pass does not follow.
 fn statements(lines: vector<text>, ok: &boolean) -> vector<Stmt> {
   out: vector<Stmt> = [];
   ok = true;
@@ -287,6 +322,8 @@ fn statements(lines: vector<text>, ok: &boolean) -> vector<Stmt> {
   co: vector<text> = [];
   cb: vector<text> = [];
   depth = 0;
+  cond = 0;
+  in_region = false;
   for l in lines {
     bare = strip(l);
     if bare == null {
@@ -294,38 +331,129 @@ fn statements(lines: vector<text>, ok: &boolean) -> vector<Stmt> {
       return out;
     }
     t = bare!.trim();
-    if t.starts_with("#") && !t.starts_with("#line") {
-      ok = false;
-      return out;
+    is_dir = t.starts_with("#");
+    step = 0;
+    if is_dir {
+      step = directive_step(t);
+      if step == NO_STEP {
+        ok = false;
+        return out;
+      }
     }
-    if !has_cur && depth == 0 && t.starts_with("else") && len(out) > 0 {
+    if !has_cur && depth == 0 && cond == 0 && t.starts_with("else") && len(out) > 0 {
       prev = out[len(out) - 1]!;
       co = [for x in prev.orig { x }];
       cb = [for x in prev.bare { x }];
       out = [for x in out[0..len(out) - 1] { x }];
       has_cur = true;
     }
+    // A region opens where a statement would start: nothing gathered yet but `#line`s.
+    if is_dir && step == 1 {
+      markers_only = true;
+      if has_cur {
+        for b in cb {
+          if !is_line_marker(b) {
+            markers_only = false;
+          }
+        }
+      }
+      if markers_only {
+        in_region = true;
+      }
+    }
     if !has_cur {
       co = [];
       cb = [];
       has_cur = true;
     }
-    depth += depth_of(bare!);
+    if is_dir {
+      cond += step;
+    } else {
+      depth += depth_of(bare!);
+    }
     co += [l];
     cb += [bare!];
-    if depth < 0 {
+    if depth < 0 || cond < 0 {
       ok = false;
       return out;
     }
-    if depth == 0 && !t.starts_with("#") && (t.ends_with(";") || t.ends_with("}}")) {
+    ends = if in_region {
+      is_dir && step == -1 && cond == 0 && depth == 0
+    } else {
+      !is_dir && cond == 0 && depth == 0 && (t.ends_with(";") || t.ends_with("}}"))
+    };
+    if ends {
+      in_region = false;
       out += [Stmt { orig: co, bare: cb }];
       has_cur = false;
     }
+  }
+  if cond != 0 {
+    ok = false;
+    return out;
   }
   if has_cur {
     out += [Stmt { orig: co, bare: cb }];
   }
   out
+}
+
+// A REGION's three pieces (`region`): its head (any `#line`s, then the opening directive), the
+// statements between, and its closing `#endif`.
+struct Region {
+  ok: boolean,
+  head: vector<text>,
+  inner: vector<Stmt>,
+  close: text,
+}
+
+// `region`: `s` as a region when it is one conditional with no `#else` or `#elif` of its own;
+// `ok` false for a statement that is no region, or one with an alternative.
+fn region(s: Stmt) -> Region {
+  no = Region { ok: false, head: [], inner: [], close: "" };
+  k = -1;
+  for b in s.bare {
+    if k < 0 && !is_line_marker(b) {
+      k = b#index;
+    }
+  }
+  if k < 0 {
+    return no;
+  }
+  n = len(s.orig);
+  open = s.bare[k]!.trim();
+  if n < k + 2 || !open.starts_with("#") || directive_step(open) != 1 {
+    return no;
+  }
+  lo = k + 1;
+  hi = n - 1;
+  cond = 0;
+  for q in lo..hi {
+    t = s.bare[q]!.trim();
+    if t.starts_with("#") {
+      step = directive_step(t);
+      if step == NO_STEP || (cond == 0 && step == 0 && !is_line_marker(t)) {
+        return no;
+      }
+      cond += step;
+    }
+  }
+  iok = false;
+  inner = statements([for q in lo..hi { s.orig[q]! }], iok);
+  if !iok {
+    return no;
+  }
+  Region { ok: true, head: [for q in 0..lo { s.orig[q]! }], inner: inner, close: s.orig[hi]! }
+}
+
+// `directive_led`: does `st` open with a directive past its `#line`s?
+fn directive_led(st: Stmt) -> boolean {
+  for b in st.bare {
+    if !is_line_marker(b) {
+      return b.trim_start().starts_with("#");
+    }
+  }
+  false
 }
 
 // `split_top`: `s` cut at every top-level `sep` (outside brackets), as `[start, end, …]`.
@@ -653,6 +781,20 @@ fn put(names: hash<Nm[k]>, k: text, v: text) {
   names += [Nm { k: k, v: v }];
 }
 
+// `declare`: member `m`'s declaration line, under the directives of the region it came from.
+fn declare(m: text, decl: text, gname: vector<text>, ghead: vector<text>, gclose: vector<text>) -> text {
+  gi = -1;
+  for g in gname {
+    if g == m {
+      gi = g#index;
+    }
+  }
+  if gi < 0 {
+    return "    {decl};\n";
+  }
+  "{ghead[gi]!}\n    {decl};\n{gclose[gi]!}\n"
+}
+
 // One unit of statements no goto crosses: its range, cost, and whether it may move to a part.
 struct Unit {
   first: integer,
@@ -725,8 +867,84 @@ pub fn split_body(storage: text, ret: text, name: text, params: text, body: text
   }
   slot_from: vector<text> = [];
   slot_to: vector<text> = [];
+  // A local declared inside a conditional region: the directives its declaration keeps,
+  // wherever it is written (the frame struct or the one part that uses it).
+  guard_name: vector<text> = [];
+  guard_head: vector<text> = [];
+  guard_close: vector<text> = [];
   for s in stmts0 {
     c = cost0[s#index]!;
+    // A conditional region: one that only acts moves as one unit, its condition with it; one
+    // that only declares gives its locals to the frame under the same condition.
+    if directive_led(s) {
+      rg = region(s);
+      if !rg.ok {
+        return "";
+      }
+      for st in rg.inner {
+        if directive_led(st) {
+          return "";
+        }
+      }
+      rdecls: vector<Decl> = [];
+      any_decl = false;
+      all_decl = true;
+      for st in rg.inner {
+        rok = false;
+        rds = declaration(st.orig.join("\n"), bare_text(st), rok);
+        if rok {
+          any_decl = true;
+          for d in rds {
+            rdecls += [d];
+          }
+        } else {
+          all_decl = false;
+        }
+      }
+      if !any_decl {
+        for st in rg.inner {
+          rt = bare_text(st).trim_start();
+          if rt.starts_with("static ") || rt.starts_with("LOFT_REF_IN(") {
+            return "";
+          }
+        }
+        stmts += [s];
+        cost += [c];
+        continue;
+      }
+      if !all_decl {
+        return "";
+      }
+      guard_lines: vector<text> = [for l in rg.head if !is_line_marker(l) { l }];
+      guard = guard_lines.join("\n");
+      rassigns: vector<text> = [];
+      for d in rdecls {
+        guard_name += [d.name];
+        guard_head += [guard];
+        guard_close += [rg.close];
+        mnames += [d.name];
+        mdecls += [d.member];
+        put(names, d.name, "loft_fr->{d.name}");
+        if d.assign != "" {
+          rassigns += [d.assign];
+        }
+      }
+      if len(rassigns) > 0 {
+        rorig: vector<text> = [for l in rg.head { l }];
+        rorig += ["    {rassigns.join(" ")}", rg.close];
+        rbare: vector<text> = [];
+        for l in rorig {
+          lb = strip(l);
+          if lb == null {
+            return "";
+          }
+          rbare += [lb!];
+        }
+        stmts += [Stmt { orig: rorig, bare: rbare }];
+        cost += [c];
+      }
+      continue;
+    }
     bt = bare_text(s);
     t = bt.trim();
     if t.starts_with("LOFT_REF_IN(") {
@@ -964,6 +1182,7 @@ pub fn split_body(storage: text, ret: text, name: text, params: text, body: text
   }
   own: hash<Own[k]> = [];
   frame_members: vector<text> = [];
+  frame_lines: vector<text> = [];
   part_locals: vector<vector<text>> = [for _ in parts { [] }];
   for m in mnames {
     op = -1;
@@ -977,9 +1196,10 @@ pub fn split_body(storage: text, ret: text, name: text, params: text, body: text
       if own[m] == null {
         own += [Own { k: m, p: op }];
       }
-      part_locals[op] += [mdecls[m#index]!];
+      part_locals[op] += [declare(m, mdecls[m#index]!, guard_name, guard_head, guard_close)];
     } else {
       frame_members += [mdecls[m#index]!];
+      frame_lines += [declare(m, mdecls[m#index]!, guard_name, guard_head, guard_close)];
     }
   }
   frame = "{name}__frame";
@@ -992,8 +1212,8 @@ pub fn split_body(storage: text, ret: text, name: text, params: text, body: text
     out += "{rewrite(st, sb!, names, own, -1)}\n";
   }
   out += "struct {frame} {{\n";
-  for m in frame_members {
-    out += "    {m};\n";
+  for m in frame_lines {
+    out += m;
   }
   returns: vector<boolean> = [];
   for p in parts {
@@ -1029,7 +1249,7 @@ pub fn split_body(storage: text, ret: text, name: text, params: text, body: text
       out += "    loft_cx *const cx = loft_fr->cx;\n    (void) cx;\n";
     }
     for d in part_locals[pi]! {
-      out += "    {d};\n";
+      out += d;
     }
     for u in p {
       for q in units[u]!.first..units[u]!.last + 1 {

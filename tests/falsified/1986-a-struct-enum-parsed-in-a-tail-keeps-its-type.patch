@@ -1,17 +1,7 @@
-diff --git a/src/parser/control.rs b/src/parser/control.rs
---- a/src/parser/control.rs
-+++ b/src/parser/control.rs
-@@ -4333,7 +4333,8 @@ impl Parser {
-             Type::Reference(td, Deps::frame1(buf_var)),
-             "fwd_copy_409_ref",
-         );
--        self.set_delivered_reference_return(td, buf_attr);
-+        self.data.definitions[self.context as usize].returned =
-+            Type::Reference(td, Deps::attrs(vec![buf_attr]));
-     }
- 
-     /// The signature of a function whose record answer is delivered through its return
-@@ -5884,19 +5885,7 @@ impl Parser {
+diff --git a/src/parser/condition_facts.rs b/src/parser/condition_facts.rs
+--- a/src/parser/condition_facts.rs
++++ b/src/parser/condition_facts.rs
+@@ -333,19 +333,7 @@ impl Parser {
      /// `coalesce_not_null` mirrors.  Unrecognised, `if e != null { s += e.a }` over such an
      /// element proved nothing and `e.a` stayed `integer?`.  Only a wrapper qualifies: an
      /// ordinary enum's discriminant test says nothing about null.
@@ -31,10 +21,23 @@ diff --git a/src/parser/control.rs b/src/parser/control.rs
          let Value::Call(op, args) = test.unspan() else {
              return None;
          };
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -5496,7 +5496,8 @@ impl Parser {
+             Type::Reference(td, Deps::frame1(buf_var)),
+             "fwd_copy_409_ref",
+         );
+-        self.set_delivered_reference_return(td, buf_attr);
++        self.data.definitions[self.context as usize].returned =
++            Type::Reference(td, Deps::attrs(vec![buf_attr]));
+     }
+ 
+     /// The signature of a function whose record answer is delivered through its return
 diff --git a/src/parser/objects.rs b/src/parser/objects.rs
 --- a/src/parser/objects.rs
 +++ b/src/parser/objects.rs
-@@ -3520,14 +3520,7 @@ impl Parser {
+@@ -3662,14 +3662,7 @@ impl Parser {
                  );
              }
          }

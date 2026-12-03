@@ -658,7 +658,7 @@ mod tests {
         use crate::vector::{vector_append, vector_finish};
 
         let size = 4u32;
-        let mut stores = vec![Store::new_in_use(64)];
+        let mut stores = crate::database::Allocations::from(vec![Store::new_in_use(64)]);
         let container = stores[0].claim(2);
         stores[0].set_u32_raw(container, 8, 0); // empty-vector pointer cell
         let db = DbRef {

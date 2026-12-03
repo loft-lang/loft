@@ -755,14 +755,100 @@ fn implicit_checked_narrow(e: el::El, vars: el_vars::Vars, code: ir::Node, src: 
   dn4_cast(e, vars, guarded, el_types::base(src), el_types::base(inner))
 }
 
+fn ends_in_halt_call(e: el::El, n: ir::Node) -> boolean {
+  cur = el_ir::unspan(n);
+  while true {
+    match cur {
+      NdBlock { block } => {
+        if len(block[0].operators) == 0 {
+          return false;
+        }
+        cur = el_ir::unspan(block[0].operators[-1]!);
+      },
+      NdCall { def_nr } => { return el::def(e, def_nr).name == "n_exit" || el::def(e, def_nr).name == "n_panic"; },
+      _ => { return false; }
+    }
+  }
+  false
+}
+
+fn null_leaves_count(e: el::El, code: ir::Node) -> integer {
+  match code {
+    NdNull => 1,
+    NdSpan { inner } => null_leaves_count(e, inner),
+    NdIf { t, f } => {
+      lt = null_leaves_count(e, t);
+      lf = if lt >= 0 { null_leaves_count(e, f) } else { -1 };
+      if lt < 0 || lf < 0 { -1 } else { lt + lf }
+    },
+    NdBlock { block } => if len(block[0].operators) == 0 { -1 } else { null_leaves_count(e, block[0].operators[-1]!) },
+    NdInsert { items } => if len(items) == 0 { -1 } else { null_leaves_count(e, items[-1]!) },
+    NdReturn { inner: _ } => 0,
+    NdBreak { n: _ } => 0,
+    NdContinue { n: _ } => 0,
+    _ => if ends_in_halt_call(e, code) { 0 } else { -1 }
+  }
+}
+
+fn retype_null_leaves(code: ir::Node, nl: ir::Node, should: ir::TypeT) -> ir::Node {
+  match code {
+    NdNull => nl,
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: retype_null_leaves(inner, nl, should) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: retype_null_leaves(t, nl, should), f: retype_null_leaves(f, nl, should) },
+    NdBlock { block } => {
+      bl = block[0];
+      if len(bl.operators) > 0 {
+        last = bl.operators[-1]!;
+        ulast = el_ir::unspan(last);
+        yields = !(ulast is NdReturn || ulast is NdBreak || ulast is NdContinue);
+        bl.operators[len(bl.operators) - 1] = retype_null_leaves(last, nl, should);
+        if yields && el_types::base(bl.result[0] ?? ir::TyVoid) is TyNull {
+          bl.result = [should];
+        }
+      }
+      ir::NdBlock { block: [bl] }
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        out = items;
+        out[len(out) - 1] = retype_null_leaves(out[-1]!, nl, should);
+        return ir::NdInsert { items: out };
+      }
+      code
+    },
+    _ => code
+  }
+}
+
+// port: convert.rs convert_null_leaves (`@FR-N-Intro`, `@FR-C-Never`)
+pub fn convert_null_leaves(e: el::El, code: ir::Node, nl: ir::Node, should: ir::TypeT) -> ir::Node? {
+  if null_leaves_count(e, code) <= 0 {
+    return null;
+  }
+  retype_null_leaves(code, nl, should)
+}
+
 // `convert` at a store, with the nullable arms (`@FR-N-Intro`): a bare `null` into a nullable
 // slot is the base's null, a value into one converts to the base; a nullable value into a
 // non-null slot is the unwrap `@FR-N-Store` refuses (null).  Otherwise as `convert`, a text taken
 // as it is.
 pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT) -> ir::Node? {
+  if !e.first_pass && src is TyNull && !(el_ir::unspan(code) is NdNull) {
+    sb = el_types::base(should);
+    lnl = if sb is TyVector || struct_enum(sb) { null_of(e, ir::TyReference { n: 0, dep: [] }) } else { null_of(e, el_types::without_deps(sb)) };
+    if lnl != null {
+      cnl = convert_null_leaves(e, code, lnl!, should);
+      if cnl != null {
+        return cnl;
+      }
+    }
+  }
   match should {
     TyOptional { inner } => {
       if src is TyNull {
+        if e.first_pass && el_types::is_unknown(inner) {
+          return code;
+        }
         if sentinel_value(inner) || plain_enum(inner) {
           return null_of(e, inner);
         }

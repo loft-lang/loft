@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @F34 — Coroutines / generators
 //
 // Coroutine runtime types (CO1.1).
 // Loaded after 04_stacktrace.loft.
@@ -19,3 +20,87 @@ pub enum CoroutineStatus {
 // (`dispatch_call`, for an `iterator<T>` argument).  It is not declared here as a function
 // over `reference`: that declaration answered `true` for any struct and refused a program's
 // own `exhausted` for its own iterator type.
+
+// ---  Cursors  ---
+
+/// A type a `for` steps and `next(x)` takes one item from: it declares `operator next`, which
+/// answers its item or `null` at the end.  A generic over a cursor bounds on it:
+///
+/// ```loft
+/// fn firsts<C: Steps>(c: C) -> iterator<C.Item> { for x in c { yield x; } }
+/// ```
+///
+/// **Any source a `for` walks becomes a cursor with `as iterator<T>`** — a vector, a slice,
+/// a range, a plain enum, a text (`iterator<character>`), a `sorted`, `index`, `hash`,
+/// `spatial` or `trie` — and gives the same items in the same order.  A cursor is one place
+/// every holder shares: `next(it)` takes one item, `peek(it)` answers the next item and leaves
+/// it there, and a `for x in it` goes on from where `next` left it.  What else a cursor
+/// answers is written in its type: `iterator<T[#index]>` (`it#index`, the position of the item
+/// last taken), `[#count]` (`it#count`, items taken so far), `[#remove]` (`it#remove` removes
+/// the item last taken from the collection), `[#last]` (`it#last` in a loop over it), and a
+/// parameter `c: iterator<T[#break]>` may end its caller's loop over `c` with `c#break`.
+///
+/// ```loft
+/// v = [10, 20, 30];
+/// it = v as iterator<integer[#index]>;
+/// first = next(it);        // 10, it#index is 0
+/// ahead = peek(it);        // 20, still in the cursor
+/// for x in it { … }        // 20, then 30
+/// ```
+// @FR-I-Cursor @FR-I-Peek @FR-I-Keep
+pub interface Steps {
+  type Item;
+  operator next(self: Self) -> Self.Item?;
+}
+
+// `@FR-I-Cursor` (L4) — `x as iterator<T>`: a cursor over every source a `for` walks, which
+// steps the same items in the same order, because it IS that `for`.  The compiler calls these
+// for the cast; they are not a program's API.
+fn __cursor_vector<T>(v: const vector<T>) -> iterator<T> {
+  for e in v { OpCursorSetPos(e#index, e#index + 1); yield e; }
+}
+
+fn __cursor_vector_rev<T>(v: const vector<T>) -> iterator<T> {
+  for e in rev(v) { OpCursorSetPos(e#index, e#index - 1); yield e; }
+}
+
+fn __cursor_slice<T>(
+  v: const vector<T>,
+  from: integer?,
+  till: integer?,
+  inclusive: boolean,
+  open_end: boolean,
+  rev_dir: boolean
+) -> iterator<T> {
+  if from != null && (open_end || till != null) {
+    n = len(v);
+    f0 = from ?? 0;
+    lo = if f0 < 0 { n + f0 } else { f0 };
+    if lo < 0 { lo = 0; }
+    if lo > n { lo = n; }
+    hi = if open_end {
+      n
+    } else {
+      t0 = till ?? 0;
+      t1 = (if t0 < 0 { n + t0 } else { t0 }) + (if inclusive { 1 } else { 0 });
+      if t1 < 0 { 0 } else if t1 > n { n } else { t1 }
+    };
+    if rev_dir {
+      for e in rev(v[lo..hi]) { OpCursorSetPos(e#index, e#index - 1); yield e; }
+    } else {
+      for e in v[lo..hi] { OpCursorSetPos(e#index, e#index + 1); yield e; }
+    }
+  }
+}
+
+fn __cursor_text(t: const text) -> iterator<character> {
+  for c in t { OpCursorSetPos(c#index, c#next); yield c; }
+}
+
+fn __cursor_text_slice(t: const text, from: i32, till: i32) -> iterator<character> {
+  for c in t[from..till] { OpCursorSetPos(c#index, c#next); yield c; }
+}
+
+fn __cursor_steps<T: Steps>(c: T) -> iterator<T.Item> {
+  for x in c { yield x; }
+}

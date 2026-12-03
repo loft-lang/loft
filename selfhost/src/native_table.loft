@@ -100,7 +100,6 @@ pub fn names() -> vector<text> {
     "n_store_load_range",
     "n_store_load_url",
     "n_store_load_url_trusted",
-    "n_store_load_untrusted",
     "n_eprint",
     "n_get_store_lock",
     "n_set_store_lock",

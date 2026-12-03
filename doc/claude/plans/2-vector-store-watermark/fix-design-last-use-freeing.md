@@ -13,7 +13,7 @@ reach, because they have no narrower lexical scope to relocate a slot into:
   (`v=[a]; v=[b]; v=[c]`, probe 14): each overwritten store dead at the next assignment,
   freed at scope exit. Measured peak 5 ON==OFF — block-confinement is inert here.
 
-Both are [Goal E](../../GOALS.md#goal-e--predictable-memory-the-programmers-model-is-the-truth):
+Both are [Goal E](../../GOALS_MEMORY.md#goal-e--predictable-memory-the-programmers-model-is-the-truth):
 the model says a value dies at its last use; the runtime holds it to scope exit.
 
 ## The mechanism — a guard at the definition point, not at scope exit

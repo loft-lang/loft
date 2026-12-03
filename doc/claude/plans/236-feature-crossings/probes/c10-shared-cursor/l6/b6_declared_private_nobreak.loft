@@ -1,0 +1,4 @@
+// EXPECT: 1 2 3 4 5 — declared #break, never breaks: the loop runs to its end
+fn gen() -> iterator<integer> { for i in 1..6 { yield i; } }
+fn look(g: iterator<integer[#break]>, x: integer) { if x == 99 { g#break; } }
+fn main() { g = gen(); s = ""; for x in g { s += " {x}"; look(g, x); } println(s.trim()); }

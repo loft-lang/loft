@@ -44,6 +44,11 @@ switches, [RUN_BOUNDS.md](../../../doc/claude/RUN_BOUNDS.md)):
   `LOFT_MEMORY_LIMIT` names the type and splits one store from many.
 - *What does the frame hold at line N?* `loft debug prog.loft:N`, scripted with `--rpc`
   (§ The agent debug surface below).
+- *Did a rewrite give this wrong answer?* Switch it off: every rewrite has a `LOFT_NO_*`
+  switch, the before-half of an A/B on one binary — [NATIVE_SWITCHES.md](../../../doc/claude/NATIVE_SWITCHES.md)
+  for the C backend's (the interpreter is their oracle),
+  [BOTH_BACKEND_SWITCHES.md](../../../doc/claude/BOTH_BACKEND_SWITCHES.md) for the scope
+  pass's and lowering's, where the two backends agreeing is no evidence.
 - *What did the parser resolve at compile time?* `LOFT_TRACE=<category>` (§ Parser tracing
   below).
 - *Does this expression, or this statement, evaluate its operand once, in order, to the
@@ -185,10 +190,14 @@ printf '%s\n' \
    **serially** (`cargo test --release --test <bin> <name> -- --test-threads=1`) before trusting it.
 5. **Cached library C units (`native-auto/`).** Hosted C library units are content-keyed, including
    the `LOFT_CC` compiler path; if a custom wrapper script changed in place without its path or
-   reported version moving, rebuild with a fresh cache or `--no-cache`.
+   reported version moving, drop the cache with `loft cache prune --all`.
+6. **Another tree's stdlib.** Thousands of tests failing in ~0.02 s each, quoting
+   `default/01_code.loft`, means the binaries loaded another checkout's `default/` — a binary
+   finds its stdlib from where it SITS, so a worktree sharing another checkout's
+   `CARGO_TARGET_DIR` tests the wrong stdlib (RUNNING_TESTS.md § Thousands of failures).
 
 Pattern: a sudden wave of native-compile/link failures right after a rebase / dep /
-toolchain change is almost always 2–5, not a regression. Rebuild fully + re-run
+toolchain change is almost always 2–6, not a regression. Rebuild fully + re-run
 serially before believing them.
 
 ## Parser tracing (`LOFT_TRACE`)

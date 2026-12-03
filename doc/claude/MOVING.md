@@ -26,7 +26,7 @@ one org:
 - uniform permissions (org teams) across loft + libs + consumers.
 
 **Why now, not "ahead of need".** This is not speculative collaboration tooling.
-It clears the **structure floor** ([GOALS.md § The two floors](GOALS.md)) that the
+It clears the **structure floor** ([GOALS_DOGFOOD.md § The two floors](GOALS_DOGFOOD.md#the-two-floors--what-the-game-work-stands-on)) that the
 dogfood consumers are *already stalled behind* — moros / dryopea / bumper wait on
 the cross-project library structure settling. So the move is on the critical path
 to *resuming* the user-driven loop, not a bet on contributors who haven't arrived:

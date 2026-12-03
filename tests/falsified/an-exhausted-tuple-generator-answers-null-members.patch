@@ -1,8 +1,7 @@
-diff --git b/src/parser/control.rs a/src/parser/control.rs
-index 819f2dd8b..c1361adff 100644
---- b/src/parser/control.rs
-+++ a/src/parser/control.rs
-@@ -20413,42 +20413,6 @@ impl Parser {
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -15793,42 +15793,6 @@ impl Parser {
                      if let Some(kinds) = &tkinds {
                          args.extend(kinds.iter().map(|k| Value::Int(k.code())));
                      }

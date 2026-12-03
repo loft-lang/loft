@@ -161,6 +161,73 @@ it needs and lowers the shape differently.  Each fix is measured by the
 census: the row's count falls, and a program whose functions pass 3 no longer changes leaves the
 list.
 
+**Closed so far** (each measured by diffing the emitted IR with pass 3 off and on):
+
+- A return read through a call nobody settled — the function itself, or one declared below
+  (a name with no definition whose call pass 1 left untyped; a method such as `len(v)` is
+  none) — copies into the buffer on both passes, when the call is handed a reference that is
+  not a parameter.
+- A closure factory publishes its callee-frame note on pass 1 as a placeholder
+  (`Deps::callee_frame_seen`), and a caller reads the note in that one form: a caller reads only
+  whether the fn-ref owns a closure record, never the callee's frame number.
+
+Two cures were built and removed, because they changed answers (the curated cargo set, which
+the language suite does not run): copying where a vector-returning function's return site holds
+a vector pass 1 left unbacked (`return [lit]; … a`), which nested a copy inside the copy a vector
+return site already makes and appended the buffer to itself (`[4,5,6,4,5,6]`); and counting a
+parameter passed in another position (`twin(n, b, a)`), which turned `pick`'s borrow into a
+copy.  Neither changed an answer between the passes, only the IR.  The census counts 28
+programs that read a protocol pass 2 then changes (`index/return_drift.tsv`); the 7 whose code
+pass 3 changes are those two classes, and no answer differs in any of them.  **Open**: the
+self-hosted C generator (`selfhost/front/cgen.loft`).  There pass 3 still changes code, and a
+move between "fresh" and "its own buffer" does change a caller: `proven_params` places its
+`__ref_2` for `flags = candidate_params(b, d)` differently.  Its four remaining stale reads
+include two text returns.
+
+**Validating pass 2 beyond the return protocols.**  `scripts/pass3_check.py` forces pass 3 on
+every program (`LOFT_PASS2_REPEAT=always`) and compares, inside one process, each function's end
+state from the state trace (its return and every variable's type and dependencies, for the
+functions both passes lowered) and the diagnostics.  Positive control: 2660b with
+`LOFT_NO_UNSETTLED_COPY=1` names `probe`'s `recv`.  Over the corpus it finds what the protocol
+census cannot see: end states differ in 40 programs and diagnostics in 75, and no protocol
+differs.  The classes, each still to fix:
+
+Most of the first findings were pass 3 reading what pass 2 left in per-parse tables, not pass-2
+defects: `text_link_kinds` (every first bind read as a second of the other kind, reversing the
+`text-link-kind` error), `amp_vector_locals` (the earlier `v = [..]` lost its backing) and
+`complexity` (charged twice).  Each is now cleared in `reparse_main` with the other per-parse
+tables; each is written on pass 2 only, so the clear changes nothing before pass 2.  So are
+pass 2's progress tables (`referenced_assigned`, `demote_declined`, `positionless_loops`,
+`field_read_counts`), pass 2's scope records (`bound_in_block`, pass 1's lookahead entries
+kept) and the `&` link partners (`amp_vector_link_partners`).  Corpus after them: pass 3 adds no
+diagnostic and changes no protocol, and end states differ in 2 programs, neither in code:
+
+- `heal` (F-Order structs-below) — fixed: pass 2 abandoned a first construction of
+  `Unit { hp: 99, ..u }` on meeting its `..u`, because pass 1 skips a literal of a type it cannot
+  name yet and so never recorded it as an update (`update_literals`).  Pass 1's skip now records
+  a spread that starts an entry of the literal (not a range's `..`), and the construction shape
+  check accepts `Name { ..base }`, which did not parse for a type declared below.
+- 2702: the protection of a plain parameter handed to a `&` callee declared below is the same
+  ops on both passes; pass 2 adds it after the body as the late-callee witness `__prb_x`, pass 3
+  during the body as `__ref_1`, because by then the callee is known.  Not a defect.
+
+**The self-hosted C generator** (`pass3_check.py --lib selfhost/src --lib selfhost/crt/src
+--mem 8 --timeout 900 selfhost/front/cgen.loft`): pass 3 changes the code of 5 of its 3252
+functions.  None of the five was a pass-2 defect: pass 3 began each body with
+the variable table, return and attributes pass 2 began it with, but with pass 2's BODY where pass
+2 had read pass 1's, and `parse_code` reads that body as its lookahead (`(N-Index)`'s length
+locals: `k = len(mine); mine[k - 1]` trusted or not).  `BodyStart` now restores the body too,
+and pass 3 changes the code of none of the 3252.  The six "borrow-set" callers the stale-read
+report names are no use-after-free: the frees are placed from the final protocols (traced with
+`LOFT_TRACE_DB=1` on a reduction, `pick(x: Cx) -> Cx { x }` above `struct Cx`).  Pass 1 cannot
+type a parameter whose type is declared in a file it reaches later (`x=unknown(4844)`), so such
+a return reads as fresh on pass 1 and as a borrow on pass 2; no code changes with it.  A diagnostic pass 3 DROPS is counted apart as a replay gap: pass 3 does not
+create again what pass 2 created once (`instantiate_template` returns an existing instance before
+its bound check), so it is no pass-2 defect.
+
+Pass 3 is itself not a perfect replay: a definition pass 2 creates is lowered once, and per-parser
+tables pass 2 fills stay filled.  So a difference is a lead to read, not yet a verdict.
+
 ## Documentation
 
 - `formal/ownership.md`: the rule (Q2); `OPEN:` and the D-own entry for loft#2660's class.

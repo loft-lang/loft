@@ -12,7 +12,6 @@ computed	unreached: a field expression run at every read of the field; it sees o
 default	unreached: a field expression run when a record is built without the field; it sees only the record
 init	unreached: a field expression run once when a record is built; it sees only the record
 virtual	unreached: the older spelling of `computed`
-next	unreached: `f#next = e` moves a file's position and takes an expression; the prelude has no file
 read	unreached: `f#read(n)` takes a byte count; the prelude has no file
 format	unreached: `f#format = e` takes a value; the prelude has no file
 lock	unreached: `d#lock = e` takes a boolean; a locked store would stop the cell's own writes
@@ -22,6 +21,7 @@ panic	unreached: `panic(e)` takes a message and ends the program, so the cell ca
 continue	none: starts the next step of a loop; it carries no value
 count	none: `p#count`, a number the loop keeps for its variable
 first	none: `p#first`, a fact the loop keeps for its variable
+last	none: `p#last`, a fact the loop answers for its variable where it is read
 errors	none: `s#errors` reads what a parse left on a variable
 exists	none: `f#exists` reads a fact about a file variable
 fields	none: `s#fields` walks a type's fields at compile time

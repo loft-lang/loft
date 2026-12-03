@@ -1,0 +1,4 @@
+// EXPECT: 1 2 | 3
+fn gen() -> iterator<integer> { for i in 1..6 { yield i; } }
+pub fn stop(g: iterator<integer[#break]>, x: integer) { if x == 2 { g#break; } }
+fn main() { g = gen(); s = ""; for x in g { s += " {x}"; stop(g, x); } s += " |"; for y in g { s += " {y}"; break; } println(s.trim()); }

@@ -538,7 +538,7 @@ named condition removes the entry. Each class has one home and a guard.
   (`Windows`: the `cfg_attr` ignores whose guard is the resource cap the platform lacks).
   `make release-checklist`'s `A-ignores` reads the same file. A reason that only says WHY
   (`heavy`, `a measurement`) fails the guard until it also says where the test runs.
-- **Suite skip lists** — `wrap.rs::{SUITE_SKIP, WASM_SKIP, LIB_PKGS_SKIP, LIB_TESTS_SKIP}`,
+- **Suite skip lists** — `wrap.rs::{SUITE_SKIP, LIB_PKGS_SKIP, LIB_TESTS_SKIP}`,
   `native.rs::{NATIVE_SKIP, SCRIPTS_NATIVE_SKIP, LIB_PKGS_NATIVE_SKIP, LIB_TESTS_NATIVE_SKIP}`,
   `html_wasm.rs::{LIB_PKGS_WASM_SKIP, LIB_TESTS_WASM_SKIP, LIB_PKGS_NODE_SKIP,
   LIB_PKGS_WASMTIME_SKIP}`. An entry carries the open issue that explains it and the

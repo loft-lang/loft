@@ -148,7 +148,11 @@ pub fn complete_definition(_lexer: &mut Lexer, data: &mut Data, d_nr: u32) {
         "iterator" => {
             data.set_returned(
                 d_nr,
-                Type::Iterator(Box::new(Type::Unknown(0)), Box::new(Type::Null)),
+                Type::Iterator(
+                    Box::new(Type::Unknown(0)),
+                    Box::new(Type::Null),
+                    crate::data::CursorKeeps::NONE,
+                ),
             );
         }
         "keys_definition" => {
@@ -173,9 +177,19 @@ pub(crate) fn nullable_vector_elem(
     lexer: &mut Lexer,
     struct_d: u32,
 ) -> Option<u32> {
-    if !synth_nullable_target(data, struct_d)
-        || data.def(struct_d).source == crate::data::STD_SOURCE
+    // A generic instance is registered under source 0 whatever its template's source, so its
+    // origin is its TEMPLATE's: read as the stdlib's, `vector<Idx<Tag>?>` stayed dense and a
+    // stored null read back as a present record (`@FR-N-Shape`).  `LOFT_NO_INSTANCE_ELEM_ORIGIN=1`
+    // reads the instance's own source again.
+    let def = data.def(struct_d);
+    let origin = if def.instance_of != u32::MAX
+        && !crate::env_once!(std::env::var_os("LOFT_NO_INSTANCE_ELEM_ORIGIN").is_some())
     {
+        data.def(def.instance_of).source
+    } else {
+        def.source
+    };
+    if !synth_nullable_target(data, struct_d) || origin == crate::data::STD_SOURCE {
         return None;
     }
     Some(data.nullable_enum_for(lexer, struct_d))

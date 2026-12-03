@@ -292,6 +292,9 @@ pub(crate) struct FnWriter<'a> {
     /// A loop window opened as a local copy of the caller's window, with the window it gives
     /// itself back to at the loop's exit.
     window_parents: std::collections::HashMap<String, String>,
+    /// The loop windows whose prelude decided `pr_<window>`: did the vector have NO record
+    /// when the loop began?  (`Self::window_record_flag`.)
+    window_flags: std::collections::HashSet<String>,
     ap_site: Option<(u32, usize)>,
     ap_memo: std::collections::HashMap<u32, bool>,
     /// `@FR-R-AppendTwin`'s loop clause: the buffers a loop around their append sites holds
@@ -1003,6 +1006,7 @@ impl<'a> FnWriter<'a> {
             ap_views: std::collections::HashSet::new(),
             apw: None,
             window_parents: std::collections::HashMap::new(),
+            window_flags: std::collections::HashSet::new(),
             ap_site: None,
             ap_memo: std::collections::HashMap::new(),
             ap_loop_windows: Vec::new(),
@@ -1485,6 +1489,41 @@ impl FnWriter<'_> {
                 &format!("loft_wpark_put(cx, &{slot}, &{name});"),
             );
             n += 1;
+            // THE BIND CLAUSE: a frame local that takes this work text's buffer
+            // (`@FR-R-BufferReturn`'s bind, `loft_text_move(cx, &<local>, &<work>)`) holds that
+            // room for the frame, so its release parks it here in place of the free.  The local
+            // dies at that release and a parked text is only ever taken back empty: no value
+            // moves.  Without it each call starts the work text empty and regrows it from
+            // nothing (quadratic_out 5.64 → 3.54 M ns).  A parameter or a store link keeps its
+            // free; parking into a full slot frees, as for the work text itself.
+            let marker = format!(", &{name});");
+            let binds: Vec<String> = out
+                .match_indices(&marker)
+                .filter_map(|(at, _)| {
+                    let head = &out[..at];
+                    let open = head.rfind("loft_text_move(cx, &")?;
+                    let local = &head[open + "loft_text_move(cx, &".len()..];
+                    (!local.is_empty()
+                        && local.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+                    .then(|| local.to_string())
+                })
+                .collect();
+            for local in binds {
+                let own = (0..self.shapes.len()).any(|u| {
+                    !self.params[u]
+                        && !self.store_links[u]
+                        && self.shapes[u] == CType::Text
+                        && var_name(self.vars.name(u as u16), u as u16) == local
+                });
+                if !own || local == name {
+                    continue;
+                }
+                out = out.replace(
+                    &format!("loft_text_free(cx, &{local});"),
+                    &format!("loft_wpark_put(cx, &{slot}, &{local});"),
+                );
+                crate::rewrite_census::fired("R-WorkPark/bind", 1);
+            }
         }
         // @decline-owed: a work text that is a parameter or a store link; one whose declaration
         //   is not written exactly once in the function; a generator's body; at run time, a
@@ -1883,7 +1922,7 @@ impl FnWriter<'_> {
                 let e = self.nested(|w| w.expr(&expr, ind))?;
                 let h = format!("h{}", self.decls.len() + 1);
                 self.decls
-                    .push(format!("loft_vh {h} = {{ 0xFFFF, 0, 0, 0, 0, 0 }};"));
+                    .push(format!("loft_vh {h} = {{ 0xFFFF, 0, 0, 0, 0 }};"));
                 self.line(ind, &format!("{h} = loft_vh_of(cx, {});", as_ref(e)?));
                 if self.pending_grown.contains(&path) {
                     self.grown_headers.insert(h.clone());
@@ -2589,6 +2628,7 @@ impl FnWriter<'_> {
                 .push(format!("loft_win {w} = {{ 0, 0, 0, 0, 0xFFFF }};"));
             self.line(ind, &format!("{w} = {parent};"));
             self.window_parents.insert(w.clone(), parent);
+            self.window_record_flag(&w, ind);
             self.windows.push((p.path, w, pv, p.size));
             return Ok(true);
         }
@@ -2619,6 +2659,7 @@ impl FnWriter<'_> {
             ),
         );
         self.line(ind, &format!("{w} = loft_win_of(cx, {pv}, {});", p.size));
+        self.window_record_flag(&w, ind);
         self.windows.push((p.path, w, pv, p.size));
         Ok(true)
     }
@@ -2669,6 +2710,19 @@ impl FnWriter<'_> {
     /// `hoist::deep_window_ok` admits it — the root exclusive, nothing else in the body naming
     /// it or writing a store, no exit but the loop's own end — pushes through a window opened
     /// with no reservation: a push that does not fit takes the window's growth arm.
+    /// `@FR-Col-Capacity` through a loop window: a pre-allocation acts only while the vector
+    /// has no record, and a loop window admits pushes alone, so a vector with a record when
+    /// the loop begins keeps one through it (growth moves the record, never drops it).  The
+    /// prelude asks once, `pr_<window>`, and each pre-allocation in the body runs only under
+    /// it: invariant, so the compiler takes the test out of the loop and the window stays in
+    /// registers (bench 14 `push` +62 % with the call in every pass, the address of the window
+    /// taken).  A flag set runs every pre-allocation as before, which itself tests the record.
+    fn window_record_flag(&mut self, w: &str, ind: usize) {
+        self.decls.push(format!("int pr_{w} = 0;"));
+        self.line(ind, &format!("pr_{w} = {w}.rec == 0;"));
+        self.window_flags.insert(w.to_string());
+    }
+
     fn deep_window(&mut self, lp: &Block, ind: usize) -> Result<bool, String> {
         let env_on = |k: &str| std::env::var(k).is_ok_and(|v| v != "0");
         if env_on("LOFT_NO_DEEP_WINDOW") || self.lean() {
@@ -2722,6 +2776,7 @@ impl FnWriter<'_> {
         self.line(ind, &format!("{pv} = {};", as_ref(v)?));
         self.flush(ind);
         self.line(ind, &format!("{w} = loft_win_of(cx, {pv}, {size});"));
+        self.window_record_flag(&w, ind);
         crate::rewrite_census::fired("R-PushFill", 1);
         self.windows.push((path, w, pv, size));
         Ok(true)
@@ -2858,10 +2913,13 @@ impl FnWriter<'_> {
             };
             let count = Self::literal(count, "count")?;
             let size = Self::literal(size, "element size")?;
-            return Ok(Some(E::new(
-                format!("loft_win_prealloc(cx, &{w}, {pv}, {count}, {size})"),
-                K::Void,
-            )));
+            let call = format!("loft_win_prealloc(cx, &{w}, {pv}, {count}, {size})");
+            let call = if self.window_flags.contains(&w) {
+                format!("(LOFT_UNLIKELY(pr_{w}) ? {call} : (void) 0)")
+            } else {
+                call
+            };
+            return Ok(Some(E::new(call, K::Void)));
         }
         if matches!(name, "OpNewRecord" | "OpNewRecordNP" | "OpFinishRecord")
             && let Some(t) =
@@ -3302,6 +3360,17 @@ impl FnWriter<'_> {
                     "OpSetInt4Raw" => ("loft_vh_set_u32", "loft_vh_put_u32", as_int(value)?),
                     _ => ("loft_vh_set_float", "loft_vh_put_float", as_float(value)?),
                 };
+                // `@FR-R-Base`'s counter clause for a WRITE (@C178): the counter of a range over
+                // the held vector's own length is inside it, as for a read, so the element is
+                // written by the proven put with no index test.
+                if let Some(i) = self.counter_index(idx, &held) {
+                    let proof = self.held_proof(vec, &held);
+                    crate::rewrite_census::fired("R-Base/counter", 1);
+                    return Ok(Some(E::new(
+                        format!("({proof}, {put}(cx, {held}, {size}, {i}, {fld}, {value}))"),
+                        K::Void,
+                    )));
+                }
                 let guard = self.guard_index(idx);
                 if guard == Some(true) {
                     let index = as_wint(index)?;
@@ -3860,7 +3929,7 @@ impl FnWriter<'_> {
         });
         let h = format!("h{}", self.decls.len() + 1);
         self.decls
-            .push(format!("loft_vh {h} = {{ 0xFFFF, 0, 0, 0, 0, 0 }};"));
+            .push(format!("loft_vh {h} = {{ 0xFFFF, 0, 0, 0, 0 }};"));
         let base = if let Some((src, base)) = held {
             self.line(ind, &format!("{h} = {src};"));
             base
@@ -6625,8 +6694,16 @@ impl FnWriter<'_> {
         // does — and its slot may hold a VIEW into another store when its declaration runs again
         // in a loop; the bytecode's `OpInitRef` resets it there, so the copy mints a fresh store
         // instead of clearing the viewed one (the hash the view was into, measured).
+        // Any FIRST bind owns nothing in its slot either: a local first bound in a loop whose
+        // value moved on to another name (`again = _ncr_3`, freed through `again` at the pass's
+        // end) still names that released store, and the allocator hands its number to another
+        // live value — swapped or copied into, that value is taken over and later freed twice.
+        // The bytecode's first bind mints a fresh store whatever its slot holds.  A slot a free
+        // already nulled makes this a no-op.  `LOFT_C_FIRST_KEEPS_SLOT=1` keeps the slot.
         let witnessed = self.vars.owner_witness(var).is_some();
-        if (first && witnessed) || (!first && !self.vars.owns_displaced_store(var, x, self.cx.data))
+        let first_resets = !crate::env_once!(std::env::var_os("LOFT_C_FIRST_KEEPS_SLOT").is_some());
+        if (first && (witnessed || first_resets))
+            || (!first && !self.vars.owns_displaced_store(var, x, self.cx.data))
         {
             self.line(ind, &format!("{name} = loft_ref_null(cx);"));
         }
@@ -6663,6 +6740,7 @@ impl FnWriter<'_> {
             Type::Reference(..)
                 | Type::Vector(..)
                 | Type::Enum(_, true, _)
+                | Type::Iterator(..)
                 | Type::Hash(..)
                 | Type::Sorted(..)
                 | Type::Index(..)
@@ -6681,12 +6759,17 @@ impl FnWriter<'_> {
         // Not through a link to a plain parameter, whose store is the caller's
         // (`@FR-F-ParamRebind`, `link_write_releases`).
         let releases = self.vars.link_write_releases(var);
+        let iter_displaces = matches!(inner.base(), Type::Iterator(..)) && releases;
         let displaces = (owned
             || matches!(inner.base(), Type::Reference(..) | Type::Enum(_, true, _)))
             && releases;
-        let e = self.expr(x, ind)?;
         let r = self.temp(CType::Ref);
-        self.line(ind, &format!("{r} = {};", as_ref(e)?));
+        if matches!(x.unspan(), Value::Null) {
+            self.null_into(&r, CType::Ref, ind);
+        } else {
+            let e = self.expr(x, ind)?;
+            self.line(ind, &format!("{r} = {};", as_ref(e)?));
+        }
         // @PLN219 `@FR-F-ParamRef` — a slot cell: the field write when it names a field (an
         // owned value given up there), the write-back otherwise.  A field-naming cell is the
         // same before and after, so the displaced-store release below finds nothing to free.
@@ -6726,7 +6809,12 @@ impl FnWriter<'_> {
             return Ok(());
         }
         let name = self.var(var);
-        if displaces {
+        if iter_displaces {
+            let old = self.temp(CType::Ref);
+            self.line(ind, &format!("{old} = {name};"));
+            self.line(ind, &format!("{name} = {r};"));
+            self.line(ind, &format!("loft_free_ref(cx, {old});"));
+        } else if displaces {
             let old = self.temp(CType::Ref);
             self.line(ind, &format!("{old} = {name};"));
             self.line(ind, &format!("{name} = {r};"));
@@ -7065,8 +7153,7 @@ impl FnWriter<'_> {
                 x,
                 first,
             );
-            crate::bind_lowering::trace_row(
-                "LOFT_TRACE_BIND_C",
+            self.cx.trace_bind_row(
                 self.cx.data.def(self.d).name(),
                 self.vars.name(var),
                 first,
@@ -8258,7 +8345,9 @@ impl FnWriter<'_> {
             | Type::Hash(..)
             | Type::Index(..)
             | Type::Radix(..)
-            | Type::Trie(..) => "OpNullRefSentinel",
+            | Type::Trie(..)
+            | Type::Enum(_, true, _)
+            | Type::Iterator(..) => "OpNullRefSentinel",
             _ => return None,
         };
         let nr = self.cx.data.def_nr(op);
@@ -9432,6 +9521,10 @@ impl FnWriter<'_> {
 
     /// A call through function value `v`: its signature's dispatcher.  A text result's work
     /// buffers the IR appends after the visible arguments are the dispatcher's to make.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass over the dispatcher's parameters: each one's mode, its `#break` flag, its hidden work buffer"
+    )]
     fn call_ref(&mut self, v: u16, args: &[Value], ind: usize) -> Result<E, String> {
         let crate::data::Type::Function(params, ret, ..) = self.vars.tp(v).base().clone() else {
             return Err("a call through a value that is not a function".into());
@@ -9452,6 +9545,15 @@ impl FnWriter<'_> {
             })
             .collect::<Option<Vec<_>>>()
             .ok_or("a function value with a parameter of no C shape")?;
+        // `@FR-I-Break` — each parameter the type writes `#break` takes the caller's flag, a
+        // `&boolean` the IR appends right after the visible arguments.
+        let mut sig_params = sig_params;
+        sig_params.extend(
+            params
+                .iter()
+                .filter(|p| p.declares_break())
+                .map(|_| (CType::Bool, true)),
+        );
         let shapes: Vec<CType> = sig_params.iter().map(|(c, _)| *c).collect();
         if args.len() < shapes.len() {
             return Err("a call through a function value with arguments left out".into());
@@ -9461,9 +9563,11 @@ impl FnWriter<'_> {
         // Each parameter's mode: a value (0), a link to a variable (1), a store place (2) —
         // the last reaches each function through its place twin (`spell_twin`).
         let mut modes = Vec::with_capacity(shapes.len());
+        let flag_tp = crate::data::Type::RefVar(Box::new(crate::data::Type::Boolean));
         for (i, (c, link)) in sig_params.iter().enumerate() {
+            let param = params.get(i).unwrap_or(&flag_tp);
             if *link {
-                if let Some(p) = self.place_arg(&args[i], &params[i], ind)? {
+                if let Some(p) = self.place_arg(&args[i], param, ind)? {
                     xs[i] = p;
                     modes.push((*c, 2));
                 } else {
@@ -12233,6 +12337,7 @@ impl FnWriter<'_> {
         ))
     }
 
+    #[expect(clippy::too_many_lines, reason = "one arm per slot operator")]
     fn slot_operator(&mut self, name: &str, args: &[Value], ind: usize) -> Result<E, String> {
         match (name, args) {
             ("OpGetBoolean", [r, fld]) => {
@@ -12308,6 +12413,25 @@ impl FnWriter<'_> {
                         as_int(till)?
                     ),
                     K::View,
+                ))
+            }
+            ("OpTextSliceStart" | "OpTextSliceEnd", [_, _, _]) => {
+                let es = self.args(args, ind)?;
+                let [t, from, till] =
+                    <[E; 3]>::try_from(es).map_err(|_| format!("{name} without three operands"))?;
+                let fn_name = if name == "OpTextSliceStart" {
+                    "loft_text_slice_start"
+                } else {
+                    "loft_text_slice_end"
+                };
+                Ok(E::new(
+                    format!(
+                        "{fn_name}(cx, {}, (loft_int) ({}), (loft_int) ({}))",
+                        as_view(t)?,
+                        as_int(from)?,
+                        as_int(till)?
+                    ),
+                    K::Int,
                 ))
             }
             ("OpConvCharacterFromNull", []) => Ok(E::new("((uint32_t) 0)", K::Char)),
@@ -12564,6 +12688,8 @@ const OP_INT: &[&str] = &[
     "OpLengthVector",
     "OpLengthText",
     "OpSizeText",
+    "OpTextSliceStart",
+    "OpTextSliceEnd",
     "OpMinSingleInt",
     "OpBitNotSingleInt",
     "OpSizeStruct",
@@ -12599,6 +12725,9 @@ const OP_INT: &[&str] = &[
     "OpRemIntNullable",
     "OpCastIntFromText",
     "OpCastLongFromText",
+    "OpWalkBegin",
+    "OpWalkStep",
+    "OpWalkItemAt",
 ];
 const OP_BOOL: &[&str] = &[
     "OpEqInt",
@@ -12631,6 +12760,7 @@ const OP_BOOL: &[&str] = &[
     "OpNeContent",
     "OpEqRef",
     "OpNeRef",
+    "OpWalkIsLast",
 ];
 const OP_REF: &[&str] = &[
     "OpPlaceRecord",
@@ -12651,6 +12781,7 @@ const OP_REF: &[&str] = &[
     "OpChildRec",
     "OpCopyClosure",
     "OpCoroutineRetain",
+    "OpWalkVec",
 ];
 const OP_ENUM: &[&str] = &[
     "OpGetEnum",

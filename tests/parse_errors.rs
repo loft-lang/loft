@@ -651,7 +651,20 @@ fn unknown_sizeof() {
 
 #[test]
 fn index_non_indexable() {
-    code!("fn test() { v = 5; v[1]; }").error("Indexing a non vector — keyed collections (hash/sorted/index/spatial) have no generic-constructor expression; name the key via a type annotation and initialise from a vector literal: `h: hash<Row[id]> = [Row { id: 1 }];` (a struct field `struct Db { h: hash<Row[id]> }` works too) at index_non_indexable:1:23");
+    code!("fn test() { v = 5; v[1]; }").error(
+        "a value of type integer cannot be indexed: `[…]` belongs to vector, text and the keyed \
+         collections at index_non_indexable:1:23",
+    );
+}
+
+/// A target of type `null` is no place to store into: one error that says so, not a refusal
+/// naming a "field of type null" the program does not have.
+#[test]
+fn assign_to_null_is_not_a_place() {
+    code!("fn test() { null = \"x\"; }").error(
+        "the left side of `=` is not a place: it is a value of type null, so nothing can be \
+         stored into it — assign to a variable or a field at assign_to_null_is_not_a_place:1:23",
+    );
 }
 
 #[test]
@@ -796,7 +809,6 @@ fn a_nullable_variant_method_beside_an_enum_level_one_is_ambiguous() {
     code!(
         "enum En {\n    Fi { n: integer },\n    Cr { n: integer }\n}\nfn kd(self: Fi?) -> integer { 1 }\nfn kd(self: En) -> integer { self.n }\nfn test() { f: En = Fi { n: 1 }; f.kd(); }"
     )
-    .warning("Parameter self is never read at a_nullable_variant_method_beside_an_enum_level_one_is_ambiguous:5:30")
     .error("`kd(En)` is ambiguous at (Fi) — that variant is taken by kd(Fi?) and kd(En) and nothing ranks them; give the call the arguments that pick one, or drop one definition at a_nullable_variant_method_beside_an_enum_level_one_is_ambiguous:7:41");
 }
 
@@ -1519,7 +1531,7 @@ fn an_optional_enum_variant_payload_may_hold_its_enum() {
         "enum CycE { Leaf, Branch { n: CycE? } }
 fn test() {
     e = Branch { n: null };
-    assert(\"{e}\" == \"{{n:null}}\", \"an absent child renders null\");
+    assert(\"{e}\" == \"Branch {{n:null}}\", \"an absent child renders null\");
 }"
     );
 }
@@ -1732,7 +1744,7 @@ fn generator_remove_rejected() {
         "fn gen() -> iterator<integer> { yield 1; yield 2; }
          fn test() { for n in gen() { n#remove; } }"
     )
-    .error("'n#remove' is only valid on a loop iteration variable (e.g. 'for n in collection { n#remove }') at generator_remove_rejected:2:48");
+    .error("`n#remove` removes from the collection the cursor walks, and `iterator<integer>` keeps no `#remove` — make it by `as` over a mutable collection, or declare a parameter `iterator<…[#remove]>` at generator_remove_rejected:2:48");
 }
 
 // ── Fix #91 — Circular init detection ────────────────────────────────────────
@@ -3593,6 +3605,25 @@ fn test() {
     .warning(
         "Variable unused is never read at genuinely_unread_local_and_parameter_still_warn:3:13",
     );
+}
+
+// A method's receiver is not an unread parameter: the name `self` is what makes the function
+// a method, so neither cure (drop it, name it `_self`) exists.  A dispatch default that answers
+// without its receiver is silent; an unread parameter BESIDE `self` still warns.
+#[test]
+fn an_unread_receiver_does_not_warn() {
+    code!(
+        "enum Shape { Circle { r: float }, Dot { n: integer } }
+fn area(self: Circle) -> float { self.r }
+fn area(self: Shape) -> float { 0.5 }
+fn bump(self: Shape, by: integer) -> integer { 1 }
+fn test() {
+    s: Shape = Dot { n: 1 };
+    c: Shape = Circle { r: 2.0 };
+    assert(s.area() == 0.5 && c.area() == 2.0 && s.bump(3) == 1, \"dispatch\");
+}"
+    )
+    .warning("Parameter by is never read at an_unread_receiver_does_not_warn:4:47");
 }
 
 // formal/binding.md B-Ref-Reshape — removing from a container while a reference into it is
@@ -6070,21 +6101,21 @@ fn a_plain_plus_does_not_make_plus_work() {
         .error("`Du` has a method `plus`, but `+` reaches only one written with `operator`: declare it `operator plus(self: Du, other: Du) -> Du` at a_plain_plus_does_not_make_plus_work:3:41");
 }
 
-/// A refused cast names its target with the type's arguments (`iterator<text>`), not only the
+/// A refused cast names its target with the type's arguments (`vector<text>`), not only the
 /// first identifier of it.
 #[test]
 fn a_refused_cast_names_the_whole_target_type() {
-    code!("fn test() { v = [\"a\"]; it = v as iterator<text>; _ = it; }")
-        .error("Unknown cast from vector<text> to iterator<text> at a_refused_cast_names_the_whole_target_type:1:49");
+    code!("fn test() { x = 1; v = x as vector<text>; _ = v; }")
+        .error("Unknown cast from integer to vector<text> at a_refused_cast_names_the_whole_target_type:1:42");
 }
 
 /// An unknown loop attribute is named as written — the variable and the attribute — and the
 /// list offers only attributes that exist: it once named the variable as the attribute
-/// (`'#x'`) and offered a `#last` no loop has.
+/// (`'#x'`), and `#last` is one of them (`@FR-I-Last`).
 #[test]
 fn an_unknown_loop_attribute_is_named_as_written() {
-    code!("fn test() { s = \"\"; for x in [1, 2] { l = x#last; s += \"{l}\"; } }")
-        .error("Unknown loop attribute 'x#last'; use #index, #count, #first, #remove, or #break at an_unknown_loop_attribute_is_named_as_written:1:50");
+    code!("fn test() { s = \"\"; for x in [1, 2] { l = x#size; s += \"{l}\"; } }")
+        .error("Unknown loop attribute 'x#size'; use #index, #count, #first, #last, #remove, or #break at an_unknown_loop_attribute_is_named_as_written:1:50");
 }
 
 /// `@FR-Op-Name`, @C176 — an `operator` definition is reached only through its form: a call of

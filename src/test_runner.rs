@@ -1778,7 +1778,7 @@ pub(crate) fn run_tests(
                 // Single vector<…> parameter — entry point when @ARGS provides argv.
                 let attrs = &def.attributes;
                 // Skip generator functions (return iterator<T>) — they're not tests.
-                if matches!(def.returned, crate::data::Type::Iterator(_, _)) {
+                if matches!(def.returned, crate::data::Type::Iterator(..)) {
                     continue;
                 }
                 let callable = attrs.is_empty()

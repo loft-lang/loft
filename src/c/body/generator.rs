@@ -81,6 +81,10 @@ impl FnWriter<'_> {
     }
 
     /// The generator operators, or `None` for another.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per generator operator, each a few lines of C"
+    )]
     pub(super) fn gen_operator(
         &mut self,
         name: &str,
@@ -91,11 +95,59 @@ impl FnWriter<'_> {
             // The next value: the iterator's element type, its null when the generator has
             // run to its end.
             // A tuple's transport kinds follow the size: only `--native`'s channel reads them.
+            // `@FR-I-Peek` — the item the next step gives, left in the generator: a text comes
+            // back as a copy the caller owns, anything else by value.
+            ("OpCursorPeek", [g, _, ..]) => {
+                let tp = self
+                    .held_type(g)
+                    .ok_or("a peek at a value of no known type")?;
+                let Type::Iterator(elem, ..) = tp.base() else {
+                    return Err("a peek at a value that is not an iterator".into());
+                };
+                let c = self
+                    .cx
+                    .ctype(elem)
+                    .filter(|c| *c != CType::Void)
+                    .ok_or("a peek at a generator of nothing")?;
+                let g = if let Value::Var(v) = g.unspan() {
+                    self.var(*v)
+                } else {
+                    let e = self.expr(g, ind)?;
+                    as_ref(e)?
+                };
+                let t = self.temp(c);
+                if c == CType::Text {
+                    self.line(
+                        ind,
+                        &format!("loft_text_set(cx, &{t}, loft_null_text(cx));"),
+                    );
+                    self.line(
+                        ind,
+                        &format!("loft_gen_peek(cx, {g}, &{t}, (uint32_t) sizeof {t}, 1);"),
+                    );
+                    return Ok(Some(self.held(t, CType::Text)));
+                }
+                let mut leaves = Vec::new();
+                if let CType::Tuple(id) = c {
+                    self.tuple_text_leaves(&t, id, &mut leaves);
+                }
+                if !leaves.is_empty() {
+                    return Err("a peek at a generator of tuples holding text".into());
+                }
+                self.null_into(&t, c, ind);
+                // A store reference the take would own is released with an untaken stash.
+                let kind = if c == CType::Ref { 2 } else { 0 };
+                self.line(
+                    ind,
+                    &format!("loft_gen_peek(cx, {g}, &{t}, (uint32_t) sizeof {t}, {kind});"),
+                );
+                Ok(Some(E::new(t, super::kind_of(c))))
+            }
             ("OpCoroutineNext", [g, _, ..]) => {
                 let tp = self
                     .held_type(g)
                     .ok_or("a generator step on a value of no known type")?;
-                let Type::Iterator(elem, _) = tp.base() else {
+                let Type::Iterator(elem, ..) = tp.base() else {
                     return Err("a generator step on a value that is not an iterator".into());
                 };
                 let c = self
@@ -145,11 +197,105 @@ impl FnWriter<'_> {
                     K::Ref,
                 )))
             }
+            // `@FR-I-Keep` — a generator made to keep its count, and `it#count`.
+            ("OpCursorKeepCount", [g]) => {
+                let g = self.expr(g, ind)?;
+                Ok(Some(E::new(
+                    format!("loft_cursor_keep_count(cx, {})", as_ref(g)?),
+                    K::Ref,
+                )))
+            }
+            ("OpCursorCount", [g]) => {
+                let g = self.expr(g, ind)?;
+                Ok(Some(E::new(
+                    format!("loft_cursor_count(cx, {})", as_ref(g)?),
+                    K::Int,
+                )))
+            }
+            ("OpCursorSetPos", [idx, nxt]) => {
+                let idx = self.expr(idx, ind)?;
+                let nxt = self.expr(nxt, ind)?;
+                self.line(
+                    ind,
+                    &format!(
+                        "loft_cursor_set_pos(cx, {}, {});",
+                        super::as_int(idx)?,
+                        super::as_int(nxt)?
+                    ),
+                );
+                Ok(Some(E::new("", K::Void)))
+            }
+            ("OpCursorIndex", [g]) => {
+                let g = self.expr(g, ind)?;
+                Ok(Some(E::new(
+                    format!("loft_cursor_index(cx, {})", as_ref(g)?),
+                    K::Int,
+                )))
+            }
+            ("OpCursorNextPos", [g]) => {
+                let g = self.expr(g, ind)?;
+                Ok(Some(E::new(
+                    format!("loft_cursor_next_pos(cx, {})", as_ref(g)?),
+                    K::Int,
+                )))
+            }
             ("OpCoroutineExhausted", [g]) => {
                 let g = self.expr(g, ind)?;
                 Ok(Some(E::new(
                     format!("loft_gen_exhausted(cx, {})", as_ref(g)?),
                     K::Bool,
+                )))
+            }
+            // `@FR-I-Position` — registered vector and slice walk ops.
+            ("OpWalkBegin", [v, lo, hi, flags, site]) => {
+                let flags = Self::literal(flags, "walk flags")?;
+                let site = Self::literal(site, "walk site")?;
+                let v = self.expr(v, ind)?;
+                let lo = self.expr(lo, ind)?;
+                let hi = self.expr(hi, ind)?;
+                Ok(Some(E::new(
+                    format!(
+                        "loft_walk_begin(cx, {}, {}, {}, {flags}u, {site}u)",
+                        as_ref(v)?,
+                        super::as_int(lo)?,
+                        super::as_int(hi)?,
+                    ),
+                    K::Int,
+                )))
+            }
+            ("OpWalkVec", [v, w]) => {
+                let v = self.expr(v, ind)?;
+                let w = self.expr(w, ind)?;
+                Ok(Some(E::new(
+                    format!("loft_walk_vec(cx, {}, {})", as_ref(v)?, super::as_int(w)?),
+                    K::Ref,
+                )))
+            }
+            ("OpWalkStep", [v, w]) => {
+                let v = self.expr(v, ind)?;
+                let w = self.expr(w, ind)?;
+                Ok(Some(E::new(
+                    format!("loft_walk_step(cx, {}, {})", as_ref(v)?, super::as_int(w)?),
+                    K::Int,
+                )))
+            }
+            ("OpWalkIsLast", [v, w]) => {
+                let v = self.expr(v, ind)?;
+                let w = self.expr(w, ind)?;
+                Ok(Some(E::new(
+                    format!(
+                        "loft_walk_is_last(cx, {}, {})",
+                        as_ref(v)?,
+                        super::as_int(w)?
+                    ),
+                    K::Bool,
+                )))
+            }
+            ("OpWalkItemAt", [w]) => {
+                let w = self.expr(w, ind)?;
+                Ok(Some(E::new(
+                    format!("loft_walk_item_at(cx, {})", super::as_int(w)?),
+                    K::Int,
                 )))
             }
             _ => Ok(None),
@@ -344,7 +490,7 @@ impl FnWriter<'_> {
             .filter(|&v| {
                 let var = v as u16;
                 let tp = self.vars.tp(var);
-                let generator = matches!(tp.base(), crate::data::Type::Iterator(_, _));
+                let generator = matches!(tp.base(), crate::data::Type::Iterator(..));
                 !self.links[v]
                     && self.shapes[v] == CType::Ref
                     && (!self.params[v] || generator)

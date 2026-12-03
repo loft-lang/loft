@@ -251,7 +251,7 @@ migration** — change a game's structs/enums while it runs, preserving as much
 existing data as possible.  That is a key reason loft is a *language* (not a
 store bolted onto an existing one); the purpose statement + the
 migration-survival matrix are canonical in
-[GOALS.md § Why a language, not a store bolted onto an existing one](../../GOALS.md#why-a-language-not-a-store-bolted-onto-an-existing-one).
+[GOALS_LANGUAGE.md § Why a language, not a store bolted onto an existing one](../../GOALS_LANGUAGE.md#why-a-language-not-a-store-bolted-onto-an-existing-one).
 Every fix in this section serves "maximize what survives a schema change":
 leniency is the *feature* (it lets the schema change while old data reads); the
 only thing forbidden is silent *wrong* data (a fail-soft), never silent

@@ -818,6 +818,25 @@ static uint32_t loft_bt_step_record(loft_cx *cx, loft_ref data, const loft_key *
     return found;
 }
 
+/* btree::step_by_key (`@FR-I-Resume`): the record after (`back`: before) `rec`, the one a walk gave
+ * last with key `at`.  The walk stands on `rec`'s slot only while the hint names a live slot
+ * holding `rec` AND that record's key is still `at` (a removed record's number may be another's
+ * now); otherwise it seeks the first key strictly above `at` (below, `back`) and never reads `rec`. */
+static uint32_t loft_bt_step_by_key(loft_cx *cx, loft_ref data, const loft_key *keys, int nk, uint32_t rec,
+                                    const loft_kv *at, int nat, int back) {
+    uint32_t a = loft_bt_arena_of(cx, data);
+    if (a == 0) return 0;
+    loft_store_t *s = loft_store_of(cx, data);
+    uint32_t here = loft_bt_hinted(cx, s, data.store_nr, a, rec);
+    uint32_t to = here != 0 && loft_key_cmp_val(cx, at, nat, s, rec, 8, keys) == 0
+                      ? loft_bt_step(cx, s, a, here, back)
+                      : loft_bt_find(cx, data, back, keys, nk, at, nat);
+    if (to == 0) return 0;
+    uint32_t found = loft_bt_rec(cx, s, a, to / LOFT_BT_FANOUT, to % LOFT_BT_FANOUT);
+    loft_bt_remember(cx, data.store_nr, a, found, to);
+    return found;
+}
+
 /* btree::end_record: the record at an end position, remembered as a walk's first hint. */
 static uint32_t loft_bt_end_record(loft_cx *cx, loft_ref data, uint32_t pos) {
     uint32_t found = loft_bt_record(cx, data, pos);

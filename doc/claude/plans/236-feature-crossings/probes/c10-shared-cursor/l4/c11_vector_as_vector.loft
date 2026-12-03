@@ -1,0 +1,2 @@
+// EXPECT: [1,2] 3
+fn main() { v = [1, 2] as vector<integer>; w = [1, 2, 3]; n = len(w); println("{v} {n}"); }

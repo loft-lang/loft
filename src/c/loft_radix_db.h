@@ -275,15 +275,19 @@ static uint32_t *loft_rx_prefix(loft_cx *cx, loft_ref c, const loft_key *keys, l
 
 /* ── the Stores routines over a spatial or a trie (src/database) ── */
 
-/* Stores::unlink on a spatial or a trie: out of every walk over it, then out of the tree. */
-static int loft_rx_unlink(loft_cx *cx, loft_ref c, loft_ref e, const loft_key *keys, int nk, int text) {
+static int loft_rx_unlink_tree(loft_cx *cx, loft_ref c, loft_ref e, const loft_key *keys, int nk, int text) {
     uint32_t t = loft_rx_tree(cx, c);
-    loft_forget_in_scratches(cx, c, e);
     if (t != 0 && text && e.rec != 0 && loft_rx_null_rec(cx, loft_store_of(cx, c), t) == e.rec) {
         loft_set_u32(cx, loft_store_of(cx, c), t, LOFT_RX_SLOT, 0);
         return 1;
     }
     return t != 0 && loft_rx_remove(cx, loft_store_of(cx, c), t, e.rec, keys, nk, text);
+}
+
+/* Stores::unlink on a spatial or a trie: out of every walk over it, then out of the tree. */
+static int loft_rx_unlink(loft_cx *cx, loft_ref c, loft_ref e, const loft_key *keys, int nk, int text) {
+    loft_forget_in_scratches(cx, c, e);
+    return loft_rx_unlink_tree(cx, c, e, keys, nk, text);
 }
 
 /* Stores::remove_owned: unlinked, then its claims and its record released; a `view` member
@@ -309,7 +313,7 @@ static loft_ref loft_rx_insert_record(loft_cx *cx, const loft_tdesc *T, uint16_t
         loft_kv key = loft_key_get(cx, loft_store_of(cx, rec), rec.rec, 8, &keys[0]);
         loft_ref existing = loft_rx_find(cx, c, keys, nk, 1, &key, 1);
         if (existing.rec != 0 && existing.rec != rec.rec) {
-            (void) loft_rx_unlink(cx, c, existing, keys, nk, 1);
+            (void) loft_rx_unlink_tree(cx, c, existing, keys, nk, 1);
             if (!secondary) {
                 loft_remove_claims(cx, T, elem, existing);
                 loft_st_delete(cx, loft_store_of(cx, c), existing.rec);
@@ -318,6 +322,7 @@ static loft_ref loft_rx_insert_record(loft_cx *cx, const loft_tdesc *T, uint16_t
         }
     }
     loft_rx_add(cx, c, rec.rec, keys, nk, text);
+    if (displaced.rec != 0) loft_replace_in_scratches(cx, c, displaced, rec);
     return displaced;
 }
 

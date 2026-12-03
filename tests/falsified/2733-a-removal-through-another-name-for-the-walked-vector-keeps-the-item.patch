@@ -1,0 +1,129 @@
+diff --git b/src/scopes/view_walk.rs a/src/scopes/view_walk.rs
+index 54c9517081..8000cdfb24 100644
+--- b/src/scopes/view_walk.rs
++++ a/src/scopes/view_walk.rs
+@@ -364,12 +364,6 @@ pub(super) struct ViewWalk<'a> {
+     /// which does end its place.  Keyed on the resolved root, such a binding would be spared
+     /// from the one disturbance that genuinely reaches it.
+     whole_container: HashMap<u16, (u16, u32)>,
+-    /// The links that name a whole LOCAL VARIABLE (`bv = &buf`, `hr = &h`;
+-    /// [`Self::inherit_linked_view`]).  Such a link reads the variable's slot, so even a
+-    /// reassignment of the variable — which writes a new value INTO that slot — leaves it
+-    /// valid, where a link to a field (`d = &cv.data`) loses its slot when `cv` is reassigned.
+-    /// The element views below it still end; only the link itself is spared.
+-    variable_links: HashSet<u16>,
+     /// Views whose container has been disturbed since the bind, and by what. Being shaken is
+     /// not yet a verdict — it becomes one at the next use.
+     shaken: HashMap<u16, Disturbance>,
+@@ -529,7 +523,6 @@ impl ViewWalk<'_> {
+             view_depth: seeds.iter().map(|(v, _, _)| (*v, 1)).collect(),
+             view_index: HashMap::default(),
+             whole_container: HashMap::default(),
+-            variable_links: HashSet::default(),
+             shaken: HashMap::default(),
+             out: HashMap::default(),
+             cross_frame,
+@@ -1354,12 +1347,6 @@ impl ViewWalk<'_> {
+             .map(|(v, _, _)| (*v, self.shaken.get(v).copied()))
+             .collect();
+         self.shake_places_deeper(place, at.depth, at.index, cause, via);
+-        // A callee's write through an argument that is itself an open view (`bi = &h.items;
+-        // shrink(bi)`) is a write at the place that view names, as the inline path reads it
+-        // ([`Self::shake_deeper_through_views`]): the route never matters (`@FR-I-Write`).
+-        if let Some((root, depth)) = self.through_views(place, at.depth) {
+-            self.shake_places_deeper(root, depth, None, cause, via);
+-        }
+         for (view, prior) in before {
+             match prior {
+                 Some(d) => {
+@@ -1508,7 +1495,6 @@ impl ViewWalk<'_> {
+             // Re-read per bind, exactly as `view_keys` is: a slot rebound from an element
+             // read must not keep an earlier bind's whole-container answer (loft#1543).
+             self.whole_container.remove(v);
+-            self.variable_links.remove(v);
+             self.view_depth.remove(v);
+             self.view_index.remove(v);
+             // Through `base()`: a nullable `S?` view is the same storage behind a
+@@ -1701,41 +1687,20 @@ impl ViewWalk<'_> {
+     /// from another open link (`Set(p, OpVarRef/OpCreateStack(Var(src)))`, including
+     /// `p = &r.cell_mut(0)` via `_plink_N` and `p = &b`) inherits every container place `src`
+     /// currently holds open.
+-    ///
+-    /// A link has two spellings, and both are read here: `OpVarRef` / `OpCreateStack(Var(src))`
+-    /// (`hr = &h` on a record), and a bare `Var(src)` whose type says it views `src`
+-    /// (`bv = &buf` on a vector lowers to `bv = buf` with `bv: vector<T>["buf"]`, sharing the
+-    /// store).  A link to a heap local that has no open place of its own names that local's
+-    /// WHOLE place, at depth 0 — a reference TO the container, as `d = &cv.data` is — so a
+-    /// removal or growth written through either name ends the element views below it
+-    /// (`@FR-I-Write`: the route never matters).  Missing, `for s in bv { shrink(buf) }` kept
+-    /// `s` on the slot the removal shifted into (loft#2725's class, through a link).
+     fn inherit_linked_view(&mut self, v: u16, idx: usize, rhs: &Value) {
+-        let src = match rhs.unspan() {
+-            Value::Call(d, args)
+-                if matches!(self.data.def(*d).name(), "OpVarRef" | "OpCreateStack") =>
+-            {
+-                let Some(Value::Var(src)) = args.first().map(Value::unspan) else {
+-                    return;
+-                };
+-                *src
+-            }
+-            Value::Var(src)
+-                if self
+-                    .function
+-                    .tp(v)
+-                    .heap_dep()
+-                    .is_some_and(|deps| deps.contains(src)) =>
+-            {
+-                *src
+-            }
+-            _ => return,
++        let Value::Call(d, args) = rhs.unspan() else {
++            return;
++        };
++        if !matches!(self.data.def(*d).name(), "OpVarRef" | "OpCreateStack") {
++            return;
++        }
++        let Some(Value::Var(src)) = args.first().map(Value::unspan) else {
++            return;
+         };
+-        let src = &src;
+         if *src == v {
+             return;
+         }
+-        let mut copied: Vec<(u16, u32)> = self
++        let copied: Vec<(u16, u32)> = self
+             .open
+             .iter()
+             .flatten()
+@@ -1743,14 +1708,7 @@ impl ViewWalk<'_> {
+             .map(|(_, c, f)| (*c, *f))
+             .collect();
+         if copied.is_empty() {
+-            if !crate::data::holds_dbref(self.function.tp(*src))
+-                || self.function.is_compiler_generated(*src)
+-            {
+-                return;
+-            }
+-            copied.push((*src, ANY_FIELD));
+-            self.whole_container.insert(v, (*src, ANY_FIELD));
+-            self.variable_links.insert(v);
++            return;
+         }
+         for (container, field) in copied {
+             if !self.open[idx].contains(&(v, container, field)) {
+@@ -1978,15 +1936,6 @@ impl ViewWalk<'_> {
+     /// binding that names one field of it.  Sparing less is the safe direction: it costs a
+     /// materialise, where the other costs a program its meaning.
+     fn names_container_itself(&self, view: u16, place: (u16, u32), cause: ViewCause) -> bool {
+-        // A link to a whole local variable reads that variable's slot: no event inside the
+-        // variable — its reassignment, a growth or removal of one of its fields — moves the
+-        // slot, so the link is spared whatever the cause and whichever field is named.
+-        if self.variable_links.contains(&view) {
+-            return self
+-                .whole_container
+-                .get(&view)
+-                .is_some_and(|w| w.0 == place.0);
+-        }
+         cause != ViewCause::Reassigned && self.whole_container.get(&view) == Some(&place)
+     }
+ 

@@ -26,14 +26,14 @@ prevent.
 
 **Reach a strength even when it isn't what you'd use loft for.** The entries here
 are *not* the author's intended use cases. loft is built as a foundation for
-lavition and games ([GOALS.md § Purpose](GOALS.md#purpose--what-loft-is-for)) —
+lavition and games ([GOALS_PURPOSE.md § Purpose](GOALS_PURPOSE.md#purpose--what-loft-is-for)) —
 yet **scripting** (point 9: embeddable + sandboxed) is a genuine strong point that
 *falls out of the architecture* (the integrated store + host embedding),
 and it earns real development not because anyone here writes scripts, but because
 it **is** a strength and the work is to **reach** it — to make the promise actually
 hold. A strong point is worth reaching by the plain fact that it is strong: it
 wins a person who is **not you**, and that is reason enough. This is the same
-[GOALS.md § Purpose](GOALS.md#purpose--what-loft-is-for) rule — *adoption is a
+[GOALS_PURPOSE.md § Purpose](GOALS_PURPOSE.md#purpose--what-loft-is-for) rule — *adoption is a
 result, not a steering input* — turned into a build rule: you don't chase users,
 but when the architecture hands you a real strength, you finish it so the people
 who *do* want it aren't turned away at the door. A strength is reached, not
@@ -88,14 +88,14 @@ value **is** a self-describing record against it (`DbRef`, name-keyed), and
 serialization is just reading the record. Language types, runtime values, heap
 layout, and wire form are **one** representation — no object-relational seam to
 glue or to drift. See [DATABASE.md](DATABASE.md) and
-[GOALS.md § Why a language, not a store bolted on](GOALS.md#why-a-language-not-a-store-bolted-onto-an-existing-one).
+[GOALS_LANGUAGE.md § Why a language, not a store bolted on](GOALS_LANGUAGE.md#why-a-language-not-a-store-bolted-onto-an-existing-one).
 
 **Who it wins.** Builders of data-heavy apps — servers, CRUD tools, ETL — who are
 tired of keeping app objects and database rows in sync by hand.
 
 **The turn-off.** They build the *app*, not just the store, and the libraries that
 make a server or a CRUD tool pleasant **do not meet the bar yet**
-([GOALS.md § goals at a glance](GOALS.md#the-goals-at-a-glance)). The substrate is
+([GOALS.md § The goals](GOALS.md#the-goals)). The substrate is
 coherent; the product layer on top is unfinished, so the coherence they were
 promised stops at the library boundary.
 
@@ -139,7 +139,7 @@ scope ends.** Write a vector in a block, it's freed at the block's end — full
 stop. The cleverness (last-use, slot-vs-heap) stays in the implementation: no
 hidden reference counter decides death — the scope does. The stated aim is to
 **surpass Rust on safe-AND-predictable**
-([GOALS.md § Goal E](GOALS.md#goal-e--predictable-memory-the-programmers-model-is-the-truth)).
+([GOALS_MEMORY.md § Goal E](GOALS_MEMORY.md#goal-e--predictable-memory-the-programmers-model-is-the-truth)).
 History: [STRONG_POINTS-history.md](STRONG_POINTS-history.md).
 
 **Who it wins.** People who want a memory model small enough to hold entirely in
@@ -172,7 +172,7 @@ all over the *common path*; loft has **one integer type and no special index typ
 so idiomatic code needs **zero `as`**. No syntax exists to feed the compiler's
 analysis. When the compiler can't prove what it wants, it takes the cost itself;
 warnings are the only channel back, and they're free to ignore
-([GOALS.md § Goal F](GOALS.md#goal-f--friction-free-surface-the-language-serves-the-programmer-not-the-compiler)).
+([GOALS_SURFACE.md § Goal F](GOALS_SURFACE.md#goal-f--friction-free-surface-the-language-serves-the-programmer-not-the-compiler)).
 
 **Who it wins.** Refugees from Rust's borrow-checker ceremony who want the safety
 without filling in proof obligations.
@@ -206,7 +206,7 @@ Miri on the interpreter, `stack_align_guard`, fuzzing) plus the compile-time
 store-lifetime checker ([STORE_RECORDS.md](STORE_RECORDS.md)). Pure-loft code has
 memory safety by construction, and `[c]` library shims are kept thin, inventoried
 ([THIRDPARTY.md](THIRDPARTY.md)), and swept under the same sanitizers
-([GOALS.md § Goal A](GOALS.md#goal-a--soundness-no-silent-corruption)).
+([GOALS_SOUNDNESS.md § Goal A](GOALS_SOUNDNESS.md#goal-a--soundness-no-silent-corruption)).
 
 **Who it wins.** People betting a product or a business on a floor that does not
 silently corrupt their data — the AS/400 "software that does not fail for software
@@ -248,7 +248,7 @@ project's single largest re-derivation and a recurring class.
 
 **Raise it higher.** Hold the differential sweep at **zero divergence** — run one
 shared program set on interpret/native/wasm and require identical output *and*
-diagnostics ([Goal D](GOALS.md#goal-d--cross-platform--cross-backend-parity)).
+diagnostics ([Goal D](GOALS_PARITY.md#goal-d--cross-platform--cross-backend-parity)).
 Every shared fact reified into one truth (one store, one schema, one IR) is one
 fewer place the backends can disagree. *Check:* the differential run reports zero
 differences; per-backend-green alone does not count.
@@ -343,7 +343,7 @@ the value in a browser — [playground](https://loft-lang.org/loft/playground.ht
 [gallery](https://loft-lang.org/loft/gallery.html), a playable game — with no
 install. Most libraries are pure loft (with small `[c]` shims only where they reach
 the OS or a C library) and **every doc page runs
-as a test** ([GOALS.md § Goal B](GOALS.md#goal-b--release--legibility)).
+as a test** ([GOALS_RELEASE.md § Goal B](GOALS_RELEASE.md#goal-b--release--legibility)).
 
 **Who it wins.** The newcomer who just discovered loft and is deciding, in the first
 ten minutes, whether it's real.

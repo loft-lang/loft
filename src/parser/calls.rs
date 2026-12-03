@@ -360,6 +360,9 @@ impl Parser {
                 ret
             }
         } else if self.first_pass && !self.default {
+            // `@FR-I-Break` — a cursor parameter handed to a callee declared later: the
+            // edge is kept by name for `close_cursor_breaks`.
+            self.note_cursor_hand_on(&format!("n_{name}"), list);
             // @PLN219 — a callee declared later is unknown here, so a field link handed to it
             // keeps its field in case the parameter is a slot (`Self::slot_cell_argument`).
             for a in list {
@@ -772,7 +775,7 @@ impl Parser {
         name_pos: &Position,
     ) -> Option<Type> {
         let first = types.first()?;
-        let Type::Iterator(elm, _) = first.base() else {
+        let Type::Iterator(elm, ..) = first.base() else {
             return None;
         };
         let want = Type::Vector(elm.clone(), Deps::none());
@@ -1469,6 +1472,7 @@ impl Parser {
         }
         let mut pres = std::mem::take(&mut self.pending_arg_pres);
         let posts = std::mem::take(&mut self.pending_arg_posts);
+        let break_mark = self.break_checks.len();
         self.add_defaults(d_nr, &mut actual, &mut all_types);
         if !self.first_pass {
             self.copy_store_text_args(d_nr, &mut actual);
@@ -1628,7 +1632,59 @@ impl Parser {
                 }
             }
         }
+        // `@FR-I-Keep` — a generator whose return type keeps its count is made here: count
+        // from its first item.
+        if let Type::Iterator(_, _, keeps) = self.data.def(d_nr).returned().base()
+            && keeps.has(crate::data::CursorKeeps::COUNT)
+            && matches!(self.data.def_type(d_nr), DefType::Function)
+        {
+            let made = std::mem::replace(code, Value::Null);
+            *code = self.cl("OpCursorKeepCount", &[made]);
+        }
+        self.wrap_break_checks(code, &tp, break_mark);
         tp
+    }
+
+    /// `@FR-I-Break` — a callee that can end the loop walking a cursor it was handed (the
+    /// flags `break_checks` gained since `mark`): clear each fresh flag before the call and leave
+    /// that loop right after it when set — or, for this function's own flag, return at once, as
+    /// `c#break` here would.  The call's value is then never read; a void call needs no
+    /// temporary.
+    pub(crate) fn wrap_break_checks(&mut self, code: &mut Value, tp: &Type, mark: usize) {
+        let checks: Vec<(u16, u16)> = self.break_checks.drain(mark..).collect();
+        if checks.is_empty() {
+            return;
+        }
+        let call = std::mem::replace(code, Value::Null);
+        let mut ops: Vec<Value> = checks
+            .iter()
+            .filter(|&&(_, lv)| lv != u16::MAX)
+            .map(|&(f, _)| crate::data::v_set(f, Value::Boolean(false)))
+            .collect();
+        let keep = !matches!(tp.base(), Type::Void | Type::Never);
+        let tmp = keep.then(|| self.create_unique("__brk_call", tp));
+        ops.push(match tmp {
+            Some(t) => crate::data::v_set(t, call),
+            None => call,
+        });
+        for &(f, lv) in &checks {
+            let leave = if lv == u16::MAX {
+                let ret = self.data.def(self.context).returned().clone();
+                let answer = if matches!(ret.base(), Type::Void) {
+                    Value::Null
+                } else {
+                    self.null(&ret)
+                };
+                Value::Return(Box::new(answer))
+            } else {
+                Value::Break(lv)
+            };
+            ops.push(crate::data::v_if(Value::Var(f), leave, Value::Null));
+        }
+        if let Some(t) = tmp {
+            ops.push(Value::Var(t));
+        }
+        *code = crate::data::v_block(ops, tp.clone(), "cursor break check");
     }
 
     /// `@FR-B-RefType-Return` — Phase C: bind a `-> &scalar` or `-> &text` call into a synthetic

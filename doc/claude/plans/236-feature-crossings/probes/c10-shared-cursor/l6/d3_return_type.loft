@@ -1,0 +1,4 @@
+// EXPECT: 2 3
+fn gen() -> iterator<integer> { for i in 1..6 { yield i; } }
+fn cgen() -> iterator<integer[#count]> { for i in 1..6 { yield i; } }
+fn main() { g = cgen(); a = next(g); b = next(g); s = "{g#count}"; c = next(g); println("{s} {g#count}"); }

@@ -607,8 +607,8 @@ fn c_sidecar_add(tp: integer, hash: integer, walks: integer, before: text, blen:
 #c "loft_crt_sidecar_add" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t)"
 fn c_image_write(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer) -> integer;
 #c "loft_crt_image_write" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
-fn c_image_load(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer, untrusted: integer) -> integer;
-#c "loft_crt_image_load" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t, int64_t)"
+fn c_image_load(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer) -> integer;
+#c "loft_crt_image_load" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
 fn c_store_verify(s: integer, r: integer, p: integer) -> integer;
 #c "loft_crt_store_verify" "int64_t(int64_t, int64_t, int64_t)"
 fn c_array_remove(store: integer, rec: integer, pos: integer, r_store: integer, r_rec: integer, r_pos: integer, elem: integer, view: integer);
@@ -1203,8 +1203,8 @@ pub fn image_write(s: integer, r: integer, p: integer, path: text, sc: integer) 
 }
 
 // `store_load(r, path)` with sidecar `sc`: whether the image was loaded.
-pub fn image_load(s: integer, r: integer, p: integer, path: text, sc: integer, untrusted: boolean) -> boolean {
-  c_image_load(s, r, p, path, path.size(), sc, if untrusted { 1 } else { 0 }) != 0
+pub fn image_load(s: integer, r: integer, p: integer, path: text, sc: integer) -> boolean {
+  c_image_load(s, r, p, path, path.size(), sc) != 0
 }
 
 // `store_verify(r)`: whether the store's record graph is sound.
@@ -2540,6 +2540,12 @@ fn c_keyed_iterate(store: integer, rec: integer, pos: integer, on: integer, arg:
 fn c_keyed_step(out: vector<integer>, state: integer, store: integer, rec: integer, pos: integer, on: integer, arg: integer) -> integer;
 #c "loft_crt_keyed_step" "int64_t(int64_t*, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 
+fn c_keyed_step_key(out: vector<integer>, state: integer, store: integer, rec: integer, pos: integer, on: integer, arg: integer, nat: integer, nend: integer) -> integer;
+#c "loft_crt_keyed_step_key" "int64_t(int64_t*, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+
+fn c_keyed_walk_last(state: integer, store: integer, rec: integer, pos: integer, on: integer, arg: integer, nat: integer, nend: integer) -> integer;
+#c "loft_crt_keyed_walk_last" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+
 // `OpNewRecord` in a sorted (staged past its end) or an ordered or index (a record of its own).
 pub fn keyed_new(out: vector<integer>, store: integer, rec: integer, pos: integer, kind: integer, size: integer) {
   c_keyed_new(out, store, rec, pos, kind, size);
@@ -2573,6 +2579,18 @@ pub fn keyed_iterate(store: integer, rec: integer, pos: integer, on: integer, ar
 // `OpStep` of such a walk: the element into `out[0..3]`, the next state into `out[3]`.
 pub fn keyed_step(out: vector<integer>, state: integer, store: integer, rec: integer, pos: integer, on: integer, arg: integer) {
   c_keyed_step(out, state, store, rec, pos, on, arg);
+}
+
+// `OpStepKey` of such a walk (`@FR-I-Resume`): as `keyed_step`, resuming by the kept key — the top
+// `nat` + `nend` key parts the kept key and the end bound.
+pub fn keyed_step_key(out: vector<integer>, state: integer, store: integer, rec: integer, pos: integer, on: integer, arg: integer, nat: integer, nend: integer) {
+  c_keyed_step_key(out, state, store, rec, pos, on, arg, nat, nend);
+}
+
+// `OpWalkLast` of such a walk (`@FR-I-Last`): whether its next step gives nothing, the walk left
+// where it is.
+pub fn keyed_walk_last(state: integer, store: integer, rec: integer, pos: integer, on: integer, arg: integer, nat: integer, nend: integer) -> boolean {
+  c_keyed_walk_last(state, store, rec, pos, on, arg, nat, nend) != 0
 }
 
 fn c_index_len(store: integer, rec: integer, pos: integer, which: integer) -> integer;

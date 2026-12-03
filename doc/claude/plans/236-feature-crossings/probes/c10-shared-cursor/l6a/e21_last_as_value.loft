@@ -1,0 +1,2 @@
+// EXPECT: false false true
+fn main() { s = ""; for x in [7, 8, 9] { b = x#last; s += " {b}"; } println(s.trim()); }

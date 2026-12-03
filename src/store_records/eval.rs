@@ -11,6 +11,58 @@ use super::*;
 impl Run<'_> {
     /// Run `v` from `st`: the state it ends in and its value; `None` when no path falls
     /// through (a `break`, `continue` or `return`).
+    pub(super) fn eval(&mut self, v: &Value, st: State) -> Option<(State, Val)> {
+        let mut out = self.eval_node(v, st);
+        // A span's node runs through `eval` again (`eval_node`), which applies what follows.
+        if matches!(v, Value::Span(..)) {
+            return out;
+        }
+        if let (Value::Call(_, args) | Value::CallRef(_, args) | Value::Tuple(args), Some((s, _))) =
+            (v, &mut out)
+        {
+            self.shapes_args_done(s, args);
+        }
+        // A node whose value the graphs do not follow leaves their value register unknown,
+        // not the value of the last node inside it (`shapes.rs`, `RESULT`).
+        // A tuple member read answers the member's value; a put binds the member.
+        match v {
+            Value::TupleGet(t, i) => {
+                let (t, i) = (*t, *i);
+                return out.map(|(mut s, val)| {
+                    self.shapes_value(&mut s, |run, g| {
+                        vec![run.operand(g, &Value::TupleGet(t, i))]
+                    });
+                    (s, val)
+                });
+            }
+            Value::TuplePut(t, i, _) => {
+                let (t, i) = (*t, *i);
+                return out.map(|(mut s, val)| {
+                    self.shapes_tuple_put(&mut s, t, i);
+                    self.shapes_value(&mut s, |_, _| vec![super::shapes::Tgt::Unknown]);
+                    (s, val)
+                });
+            }
+            _ => {}
+        }
+        if matches!(
+            v,
+            Value::CallRef(..)
+                | Value::Tuple(..)
+                | Value::Loop(..)
+                | Value::Yield(..)
+                | Value::Iter(..)
+                | Value::Drop(..)
+        ) {
+            return out.map(|(mut s, val)| {
+                self.shapes_value(&mut s, |_, _| vec![super::shapes::Tgt::Unknown]);
+                (s, val)
+            });
+        }
+        out
+    }
+
+    /// [`Self::eval`]'s one step per IR shape.
     #[expect(
         clippy::too_many_lines,
         reason = "one arm per IR shape the records follow"
@@ -19,7 +71,7 @@ impl Run<'_> {
         clippy::many_single_char_names,
         reason = "one arm per Value variant, each binding its fields by the IR's own short names"
     )]
-    pub(super) fn eval(&mut self, v: &Value, st: State) -> Option<(State, Val)> {
+    fn eval_node(&mut self, v: &Value, st: State) -> Option<(State, Val)> {
         self.steps += 1;
         if self.steps > STEP_BUDGET {
             self.imprecise = true;
@@ -36,10 +88,19 @@ impl Run<'_> {
                 self.in_field_reset -= 1;
                 out
             }
-            Value::Block(b) => self.seq(&b.operators, st),
+            Value::Block(b) => {
+                let out = self.seq(&b.operators, st);
+                out.map(|(mut s, val)| {
+                    self.shapes_scope_ends(&mut s, b.scope);
+                    (s, val)
+                })
+            }
             Value::Insert(ops) => self.seq(ops, st),
             Value::Loop(b) => self.run_loop(&b.operators, st),
             Value::Var(x) => {
+                let mut st = st;
+                let x0 = *x;
+                self.shapes_value(&mut st, |_, g| vec![g.get_pub(x0)]);
                 let mut val = Self::read(&st, *x);
                 // A tuple carries its members: handed on, copied or returned, they go with it.
                 for (_, p) in Self::members(&st, *x) {
@@ -49,6 +110,18 @@ impl Run<'_> {
             }
             Value::Set(x, val) => {
                 let mut st = st;
+                let mints_before = if st.shapes.active() {
+                    st.mints.0.clone()
+                } else {
+                    BTreeMap::new()
+                };
+                // What `x` named before the bind: a stashed free of a parameter's store is
+                // judged on it (`shapes_bind`).
+                let alone_before = if st.shapes.active() {
+                    super::shapes::param_alone(&Self::pts(&st, *x))
+                } else {
+                    None
+                };
                 if let Value::Boolean(c) = val.unspan() {
                     st.flags.insert(*x, *c);
                     return Some((st, Val::null()));
@@ -60,42 +133,6 @@ impl Run<'_> {
                 {
                     Self::give_back_field_captures(&mut st, *x);
                 }
-                // The bases `x` will be a view pair of: a tail of the value projecting `w`, or
-                // `w` itself (a branch arm answering its `?? return` chain's `_ncr_N`, loft#2550),
-                // where `w` is null before the value runs and no other tail's path sets it — so
-                // where the value is not that tail, `w` is still null.
-                // `LOFT_RECORDS_NO_VAR_TAIL_VIEW=1` reads only a projection's root.
-                let var_tails =
-                    !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VAR_TAIL_VIEW").is_some());
-                let view_bases: Vec<u16> = if views_enabled() {
-                    let mut tails = Vec::new();
-                    value_tails(self.data, val, &mut tails);
-                    let mut out = Vec::new();
-                    for (i, (_, t)) in tails.iter().enumerate() {
-                        let root = match t.unspan() {
-                            Value::Call(op, pargs)
-                                if crate::use_analysis::is_projection_op(self.data, *op) =>
-                            {
-                                pargs.first().map(|a| Self::projection_root(self.data, a))
-                            }
-                            Value::Var(_) if var_tails => Some(*t),
-                            _ => None,
-                        };
-                        if let Some(Value::Var(w)) = root.map(Value::unspan)
-                            && w != x
-                            && Self::pts(&st, *w).iter().all(|p| *p == Pt::Null)
-                            && !tails
-                                .iter()
-                                .enumerate()
-                                .any(|(j, (arm, _))| j != i && sets_var(arm, *w))
-                        {
-                            out.push(*w);
-                        }
-                    }
-                    out
-                } else {
-                    Vec::new()
-                };
                 let copied = self.copied_from(val);
                 // `x = f(…, x)` answering `x`'s own store (a value operator writing its result
                 // into the buffer `x` hands it): `x` still names, and must-holds, what it did.
@@ -110,20 +147,20 @@ impl Run<'_> {
                 };
                 let child_rec = matches!(val.unspan(), Value::Call(n, _)
                     if self.data.def(*n).name() == "OpChildRec");
-                // `(G-Hold)`: a local bound to a retained handle holds a hold of its own
-                // (`bind_retained`); every other bind is `assign`'s.
-                let (mut st, out) = match val.unspan() {
-                    Value::Call(d, args) if self.data.def(*d).name() == "OpCoroutineRetain" => {
-                        self.bind_retained(v, *x, *d, args, st)?
-                    }
-                    _ => self.assign(v, *x, val, st)?,
-                };
+                let (mut st, out) = self.assign(v, *x, val, st)?;
                 if child_rec {
                     st.nonnull.insert(*x);
                 }
                 st.placed.retain(|(r, _)| r != x);
                 if let Value::Call(op, a) = val.unspan()
-                    && *op == self.ops.place
+                    && (*op == self.ops.place
+                        || matches!(
+                            self.data.def(*op).name(),
+                            "n_hash_sorted"
+                                | "n_radix_sorted"
+                                | "n_spatial_range"
+                                | "n_trie_prefix"
+                        ))
                     && let Some(h) = Self::first_var(a, 0)
                     && h != *x
                     && !crate::env_once!(
@@ -148,13 +185,6 @@ impl Run<'_> {
                     st.copies.insert((q.min(*x), q.max(*x)));
                 }
                 let copied = copied.or(twin);
-                if views_enabled() {
-                    for w in view_bases {
-                        if w != *x {
-                            st.views.insert((*x, w));
-                        }
-                    }
-                }
                 if let Some(src) = copied
                     && src != *x
                 {
@@ -181,13 +211,31 @@ impl Run<'_> {
                         }
                     }
                 }
+                self.shapes_bind(&mut st, v, *x, val, &mints_before, alone_before);
+                self.shapes_walk_bind(&mut st, *x, val);
                 Some((st, out))
             }
             Value::If(cond, then_v, else_v) => {
                 let (s, _) = self.eval(cond, st)?;
-                let (then_st, else_st) = self.decide(cond, s);
-                let then_st = then_st.map(|s| self.pairs_settle(s));
-                let else_st = else_st.map(|s| self.pairs_settle(s));
+                let arms = s
+                    .shapes
+                    .active()
+                    .then(|| self.shapes_split(cond, &s.shapes));
+                let pre = arms.is_some().then(|| s.clone());
+                let (mut then_st, mut else_st) = self.decide(cond, s);
+                // The arms the records rule out where a graph runs (`shapes_shadow`).
+                let mut shadow = Vec::new();
+                if let (Some([t, f]), Some(pre)) = (arms, pre) {
+                    for (arm, (all, sure), body) in
+                        [(&mut then_st, t, &**then_v), (&mut else_st, f, &**else_v)]
+                    {
+                        match arm {
+                            Some(s) => s.shapes = super::shapes::cleared(all),
+                            None if sure.has_graphs() => shadow.push((body, sure, pre.clone())),
+                            None => {}
+                        }
+                    }
+                }
                 let guard = self.distinct_guard(cond);
                 if let Some(g) = guard {
                     self.distinct_guards.push(g);
@@ -198,11 +246,17 @@ impl Run<'_> {
                 }
                 let else_out = else_st.and_then(|s| self.eval(else_v, s));
                 let mut out = join_out(then_out, else_out)?;
-                Self::normalize(&mut out.0);
+                for (body, sh, mut pre) in shadow {
+                    pre.shapes = sh;
+                    let more = self.shapes_shadow(body, pre);
+                    out.0.shapes = super::shapes::join(&out.0.shapes, &more);
+                }
+                self.normalize(&mut out.0);
                 Some(out)
             }
             Value::Return(val) => {
                 let (mut s, value) = self.eval(val, st)?;
+                self.shapes_return(&mut s);
                 if let Value::Var(x) = val.unspan() {
                     self.use_var(&s, *x, "the return");
                 }
@@ -214,7 +268,7 @@ impl Run<'_> {
                 self.returned_after_drop(&s, &value, x);
                 self.leaving(&s, &value, x);
                 Self::hand_on_var(&mut s, x, &value);
-                self.exit(&s, "a return");
+                self.exit(&mut s, "a return");
                 None
             }
             Value::Break(n) => {
@@ -238,9 +292,19 @@ impl Run<'_> {
                 None
             }
             Value::Drop(x) => self.eval(x, st).map(|(s, _)| (s, Val::null())),
-            Value::Call(d, args) => self.call(v, *d, args, st),
+            Value::Call(d, args) => {
+                self.shapes_pre_free(&st, *d, args);
+                let (mut s, val) = self.call(v, *d, args, st)?;
+                self.shapes_call(&mut s, v, *d, args);
+                // A release after a block's value leaves the value as it was (its last statement that is not a free).
+                if !self.is_void_release(v) {
+                    self.shapes_answer(&mut s, v, *d, args);
+                }
+                Some((s, val))
+            }
             Value::CallRef(g, args) => {
-                let (s, _) = self.args(args, st)?;
+                let (mut s, _) = self.args(args, st)?;
+                self.shapes_call_ref(&mut s, *g);
                 // A call through a closure reads what its record captured.
                 if let Some(w) = self.fn_record.get(g).copied() {
                     let held: Vec<SKey> = Self::stores_of(&Self::held_by_record(&s, w, None));
@@ -265,6 +329,9 @@ impl Run<'_> {
             }
             // A fn-ref holds its closure record.
             Value::FnRef(_, w, _) if *w != u16::MAX => {
+                let mut st = st;
+                let w0 = *w;
+                self.shapes_value(&mut st, |_, g| vec![g.get_pub(w0)]);
                 let val = Self::read(&st, *w);
                 Some((st, val))
             }
@@ -307,6 +374,7 @@ impl Run<'_> {
                                 self.bind(&mut s, k, value);
                             }
                         }
+                        self.shapes_tuple_members(&mut s, t, xs);
                     }
                     None => {
                         for value in &vals {
@@ -347,7 +415,7 @@ impl Run<'_> {
             // (`coroutine_layout::yield_handed_temps`, the one home both code generators read).
             Value::Yield(y)
                 if matches!(self.data.def(self.d_nr).returned().base(),
-                    crate::data::Type::Iterator(inner, _)
+                    crate::data::Type::Iterator(inner, ..)
                         if crate::coroutine_layout::yield_handed_over(inner)) =>
             {
                 let (mut s, value) = self.eval(y, st)?;
@@ -366,7 +434,20 @@ impl Run<'_> {
                 self.imprecise = true;
                 Some((st, Val::unknown()))
             }
-            _ => Some((st, Val::null())),
+            // A literal, a statement's line, a plain fn: the value register is null for a
+            // null, unknown otherwise (`shapes.rs`).
+            _ => {
+                let mut st = st;
+                let null = matches!(v, Value::Null | Value::FnRef(..));
+                self.shapes_value(&mut st, |_, _| {
+                    vec![if null {
+                        super::shapes::Tgt::Null
+                    } else {
+                        super::shapes::Tgt::Unknown
+                    }]
+                });
+                Some((st, Val::null()))
+            }
         }
     }
 
@@ -530,29 +611,6 @@ impl Run<'_> {
         }
     }
 
-    /// `(G-Hold)`: a local bound to a retained handle (`x = OpCoroutineRetain(g)`) holds the
-    /// frame on a hold of its own, which its free gives back — not the store `g` names (a
-    /// `match` over an iterator parameter, `scopes::handles`).  A retain handed straight to a
-    /// call is the callee's hold, read as its argument.
-    fn bind_retained(
-        &mut self,
-        node: &Value,
-        x: u16,
-        d: u32,
-        args: &[Value],
-        st: State,
-    ) -> Option<(State, Val)> {
-        let (mut s, _) = self.args(args, st)?;
-        let site = self.site(node, Origin::Call(d));
-        let k = Self::fresh(&mut s, site);
-        let value = Val {
-            pts: [Pt::Store(k)].into(),
-            corr: [k].into(),
-        };
-        self.bind(&mut s, x, &value);
-        Some((s, Val::null()))
-    }
-
     /// `x = val`, as the code generator lowers it: the arm `bind_lowering` decides, with its
     /// store meaning — a bind, a copy into a store of `x`'s own, a copy-or-adopt, a move —
     /// and, for a reassignment, the free of the store `x` displaces.
@@ -611,6 +669,8 @@ impl Run<'_> {
                 let k = member_key(x, i as u16).expect("checked above");
                 self.bind(&mut s, k, value);
             }
+            self.shapes_tuple_members(&mut s, x, xs);
+            self.shapes_args_done(&mut s, xs);
             return Some((s, Val::null()));
         }
         if self
@@ -783,6 +843,15 @@ impl Run<'_> {
             return Val::unknown();
         }
         let def = self.data.def(d);
+        if matches!(
+            def.name(),
+            "n_hash_sorted" | "n_radix_sorted" | "n_spatial_range" | "n_trie_prefix"
+        ) {
+            return vals.first().map_or_else(Val::unknown, |v| Val {
+                pts: v.pts.clone(),
+                corr: BTreeSet::new(),
+            });
+        }
         let deps = def.returned().depend();
         let viewed: Vec<usize> = deps
             .iter()
@@ -882,6 +951,7 @@ impl Run<'_> {
                 crate::data::Type::Vector(..)
                     | crate::data::Type::Reference(..)
                     | crate::data::Type::Enum(_, true, _)
+                    | crate::data::Type::Iterator(..)
             )
             || crate::data::is_keyed(inner.base()))
         {
@@ -952,6 +1022,7 @@ impl Run<'_> {
             crate::data::Type::Vector(..)
                 | crate::data::Type::Reference(..)
                 | crate::data::Type::Enum(_, true, _)
+                | crate::data::Type::Iterator(..)
         ) || crate::data::is_keyed(inner.base());
         let releases = ((store_kind && owned) || inner.heap_def_nr().is_some())
             && function.link_write_releases(x)
@@ -1063,7 +1134,8 @@ impl Run<'_> {
             // frees the store under its owner.  The generator copies such a place
             // (`Parser::amp_rhs_is_place`); a value still naming a parameter here is the defect.
             if matches!(function.tp(x).base(), crate::data::Type::RefVar(inner)
-                    if inner.heap_def_nr().is_some())
+                    if inner.heap_def_nr().is_some()
+                        || matches!(inner.base(), crate::data::Type::Iterator(..)))
                 && let Some(Pt::Param(p)) = value
                     .pts
                     .iter()
@@ -1192,6 +1264,8 @@ impl Run<'_> {
         if let DisplacedFree::Pre { witness } = rb.free
             && rb.arm != ReArm::KeyedNull
         {
+            let witnesses: Vec<u16> = witness.into_iter().chain(rb.entry_w).collect();
+            self.shapes_displaced(&mut st, x, &witnesses);
             let keep = witness
                 .into_iter()
                 .chain(rb.entry_w)
@@ -1304,15 +1378,7 @@ impl Run<'_> {
             && let Some(Pt::Param(p)) = old.iter().next()
             && !bound.pts.contains(&Pt::Param(*p))
             && !bound.pts.iter().any(|q| matches!(q, Pt::Unknown))
-            && self.params.iter().position(|q| *q == *p).is_some_and(|i| {
-                self.data
-                    .def(self.d_nr)
-                    .attributes()
-                    .get(i)
-                    .is_some_and(|a| {
-                        !a.hidden && !matches!(a.typedef, crate::data::Type::RefVar(_))
-                    })
-            })
+            && self.visible_param(*p)
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_STASHED_PARAM_END").is_some())
         {
             let name = self.var_name(x);
@@ -1455,9 +1521,18 @@ impl Run<'_> {
 
     pub(super) fn seq(&mut self, ops: &[Value], st: State) -> Option<(State, Val)> {
         let mut cur = (st, Val::null());
+        let level = self.shapes_level_enter();
         for op in ops {
             let value = cur.1;
-            cur = self.eval(op, cur.0)?;
+            self.shapes_keep_value(&mut cur.0, level);
+            self.pending.push(value.pts.clone());
+            let next = self.eval(op, cur.0);
+            self.pending.pop();
+            let Some(next) = next else {
+                self.shapes_level_leave(None, level);
+                return None;
+            };
+            cur = next;
             if self.traced {
                 self.trace(op, &cur.0);
             }
@@ -1467,8 +1542,27 @@ impl Run<'_> {
             if self.is_void_call(op) || self.is_void_release(op) {
                 cur.1 = value;
             }
+            if self.statement_like(op) {
+                self.shapes_restore_value(&mut cur.0, level);
+            }
         }
+        self.shapes_level_leave(Some(&mut cur.0), level);
         Some(cur)
+    }
+
+    /// A statement that answers no value: a bind, a void call, a release, an inserted
+    /// statement, or a test whose arms are such statements.  The graphs keep the block's
+    /// value across it (`shapes.rs`, the value register).
+    pub(super) fn statement_like(&self, op: &Value) -> bool {
+        match op.unspan() {
+            Value::Set(..) | Value::Insert(_) | Value::Line(_) => true,
+            Value::Call(..) => self.is_void_call(op) || self.is_void_release(op),
+            Value::If(_, t, e) => {
+                self.statement_like(t)
+                    && (self.statement_like(e) || matches!(e.unspan(), Value::Null))
+            }
+            _ => false,
+        }
     }
 
     /// `LOFT_STORE_TRACE=<fn substring>`: each statement of a matching function, with what
@@ -1488,12 +1582,6 @@ impl Run<'_> {
                 })
                 .collect();
             let _ = write!(o, " {}={{{}}}", self.var_name(*v), pts.join(","));
-        }
-        if !st.views.is_empty() {
-            o.push_str("\n    views:");
-            for (x, w) in &st.views {
-                let _ = write!(o, " {}~{}", self.var_name(*x), self.var_name(*w));
-            }
         }
         o.push_str("\n    stores:");
         for (k, i) in &st.stores {
@@ -1570,6 +1658,9 @@ impl Run<'_> {
                 let _ = write!(o, " ({},{})[{}]", place(p), place(q), combos.join(" "));
             }
         }
+        if st.shapes.active() {
+            let _ = write!(o, "\n    {}", self.shapes_show(&st.shapes));
+        }
         eprintln!("[store-trace] {o}");
     }
 
@@ -1611,7 +1702,7 @@ impl Run<'_> {
         let Some(mut head) = head else {
             return exits.map(|s| (s, Val::null()));
         };
-        Self::normalize(&mut head);
+        self.normalize(&mut head);
         for pass in 0..LOOP_PASSES {
             self.loops.push((None, None));
             let out = self.seq(body, head.clone());
@@ -1620,7 +1711,7 @@ impl Run<'_> {
             let again = join_opt(join_opt(Some(head.clone()), out.map(|(s, _)| s)), cont)
                 .expect("the head state is a path");
             let mut again = again;
-            Self::normalize(&mut again);
+            self.normalize(&mut again);
             if again == head || self.imprecise {
                 break;
             }
@@ -1783,7 +1874,8 @@ impl Run<'_> {
         let mut s = st;
         let mut vals = Vec::with_capacity(args.len());
         for a in args {
-            let (s2, value) = self.eval(a, s)?;
+            let (mut s2, value) = self.eval(a, s)?;
+            self.shapes_arg(&mut s2, a);
             if let Value::Var(x) = a.unspan() {
                 self.use_var(&s2, *x, "a call");
             } else if matches!(a.unspan(), Value::Block(_))

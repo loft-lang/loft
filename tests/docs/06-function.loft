@@ -54,8 +54,10 @@ fn add(a:  & integer, b: integer, c: integer = 0) {
 // This is handy for guard clauses: handle the special cases first, then write the
 // normal path without extra nesting.
 // Every path through a non-empty '-> T' function must produce a 'T'. An empty braced
-// stub ('fn blank() -> integer { }') returns 'T''s default value for quick prototyping
-// and emits 'warning[empty-body-return]' so an unfinished stub is never silent.
+// stub ('fn blank() -> integer { }') returns the default value of 'T' (0, "", 0.0) for
+// quick prototyping and emits 'warning[empty-body-return]' so an unfinished stub is never
+// silent. A body with statements but a path that produces nothing
+// ('if n > 0 { return n; }' and then the end) is refused: "expected integer, got void".
 
 fn classify(n: integer) -> text {
   if n < 0 {

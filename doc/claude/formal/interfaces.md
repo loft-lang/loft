@@ -80,12 +80,15 @@ copy. Operator requirements stay signature-only `operator` members (formal/opera
             No `impl` declaration is written or needed — having the methods IS satisfying.
   (G-Sat-Eq) every type satisfies `Equatable`: one with no `OpEq` of its own is compared by
             (E-Eq)'s content `==` in the monomorph, one with an `OpEq` by that.
-  (G-Sat-Print) every type (F-Render) formats out of the box (a scalar, `text`, a struct with no
-            plain `fn to_text`, an enum, a variant, a `vector`) and any type with
-            `operator to_text(self: C, spec: text) -> text` satisfies `Printable`: one with no
-            `operator to_text` of its own is formatted by (F-Render) in the monomorph (`"{x}"`,
-            `"{x:j}"`, `x as text`), one with `operator to_text` by that, under
-            both default and 32-bit integer/float widths (types.md (W-Name)).
+  (G-Sat-Print) `Printable` is satisfied by exactly the types a format hole can render: every
+            type (F-Render) formats (a scalar, `text`, a struct with no plain `fn to_text`, an
+            enum, a variant, a `vector`) and any type with `operator to_text(self: C[, spec:
+            text]) -> text`; the bound and the formatter ask the one predicate, so a type the
+            bound admits always renders (a function value satisfies neither).  In the monomorph
+            the mode is the spelling's (formatting.md (F-Mode)): DISPLAY (`"{x}"`, `x as text`)
+            renders by the type's `operator to_text` where it has one, at every depth; DATA
+            (`"{x:j}"`) by (F-Render), never the override — under both default and 32-bit
+            integer/float widths (types.md (W-Name)).
 ```
 
 **In words.** A type satisfies an interface when every required (bodyless) method exists for it with
@@ -157,7 +160,8 @@ step feeding one shared IR to both backends, generics behave identically under `
              A tuple of the template's variables (`vector<(T, U)>`) is an open instance of the
              anonymous tuple template, closed the same way to the tuple of their bindings.
              A literal takes its instance from the type expected of it (an annotation, a
-             parameter), or else binds each variable from the field values that name it; a
+             parameter, the field or the element it is written into, `τ?` as `τ`), or else
+             binds each variable from the field values that name it; a
              variable bound nowhere — or only by `null` — is refused naming it.  A call binds a
              variable through an instance's arguments as through any other former, and through
              a callback's RETURN when no argument binds it earlier (`map_grid<T, U>(g, f: fn(T) ->

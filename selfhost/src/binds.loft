@@ -586,6 +586,9 @@ pub fn hidden_return_buffer_attr(d: ir::Definition) -> integer? {
 // src/data.rs:5387 fn return_adopts_fresh_store — an empty return dep, or the lone `["??"]`
 // one-buffer marker (`u16::MAX`).
 pub fn return_adopts_fresh_store(d: ir::Definition) -> boolean {
+  if d.returned_ref {
+    return false;
+  }
   deps = own::depend_of(returned(d));
   if len(deps) == 0 {
     return true;

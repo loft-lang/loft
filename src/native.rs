@@ -136,7 +136,6 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
         all(target_arch = "wasm32", not(target_os = "wasi"), not(feature = "wasm"))
     ))]
     ("n_store_load_url_trusted", n_store_load_url_trusted),
-    ("n_store_load_untrusted", n_store_load_untrusted),
     ("n_eprint", n_eprint),
     ("n_get_store_lock", n_get_store_lock),
     ("n_set_store_lock", n_set_store_lock),
@@ -1483,17 +1482,6 @@ fn n_store_load_url_trusted(stores: &mut Stores, stack: &mut DbRef) {
     let v_url = stores.get::<Str>(stack);
     let v_ref = stores.get::<DbRef>(stack);
     let ok = stores.load_url(v_ref.store_nr, v_url.str());
-    stores.put(stack, ok);
-}
-
-/// Interpreter handler for `store_load_untrusted` — heap-load a store image from
-/// a local file that may be untrusted, structurally validated before adoption
-/// (rejects crafted or corrupt images instead of hanging or over-reading).  Args
-/// pop in reverse: path, local.
-fn n_store_load_untrusted(stores: &mut Stores, stack: &mut DbRef) {
-    let v_path = stores.get::<Str>(stack);
-    let v_ref = stores.get::<DbRef>(stack);
-    let ok = stores.load_path_untrusted(v_ref.store_nr, std::path::Path::new(v_path.str()));
     stores.put(stack, ok);
 }
 

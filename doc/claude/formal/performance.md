@@ -130,7 +130,7 @@ whose performance claim is unfalsifiable.
 fast language, and the fix that makes ONE routine fast by rewriting it in Rust removes
 the pressure that makes the LANGUAGE fast while leaving every other routine slow.  And
 the libraries double as the project's teaching corpus — an open-source distribution whose
-libraries a reader can actually comprehend (GOALS.md § B — the teaching corpus) — so the
+libraries a reader can actually comprehend ([GOALS_RELEASE.md](../GOALS_RELEASE.md) § Goal B — the teaching corpus) — so the
 industry-wide pattern this rule refuses is the "fast pass": readable code shadowed by an
 optimized twin nobody can follow.  The reference twin exists to MEASURE, never to ship.
 `(Perf-Teach)` is the same doctrine one level up, for a rewrite in LOFT: the natural

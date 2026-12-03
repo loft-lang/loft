@@ -1,0 +1,4 @@
+// EXPECT: 0 | 1
+fn gen() -> iterator<integer> { for i in 1..6 { yield i; } }
+fn take(it: iterator<integer[#count]>) -> text { a = "{it#count}"; v = next(it); "{a} | {it#count}" }
+fn main() { println(take(gen())); }

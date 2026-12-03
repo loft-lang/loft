@@ -787,7 +787,7 @@ surface*: when someone who **shares the sensibility** sees the list, they grasp
 **what kind of project this is — at a glance.**  It is the builder's counterpart to
 a game playable in the browser — legible-on-contact for the right people, never a
 funnel.  (The project is built for its own sake on a long horizon — see
-[GOALS.md § Goal F "Grounding"](GOALS.md); adoption is a *consequence*, not a goal.
+[GOALS_SURFACE.md § Goal F "Grounding"](GOALS_SURFACE.md); adoption is a *consequence*, not a goal.
 This view exists so the people who *would* resonate **can**, not to convert anyone
 who wouldn't.)
 

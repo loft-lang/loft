@@ -247,7 +247,7 @@ impl Parser {
                 && *d == op
                 && args.len() >= 2
                 && let Value::Var(g) = args[0].unspan()
-                && let Type::Iterator(inner, _) = self.data.def(d_nr).variables.tp(*g).base()
+                && let Type::Iterator(inner, ..) = self.data.def(d_nr).variables.tp(*g).base()
             {
                 let (value_size, kinds) = crate::coroutine_layout::next_operands(inner);
                 let stale = matches!(&args[1], Value::Int(n) if *n != value_size)
@@ -1455,7 +1455,7 @@ impl Parser {
                         | Type::Index(_, _, _)
                         | Type::Radix(_, _, _)
                         | Type::Trie(_, _, _)
-                        | Type::Iterator(_, _)
+                        | Type::Iterator(..)
                         | Type::Function(..)
                         | Type::Routine(_)
                         | Type::RefVar(_)

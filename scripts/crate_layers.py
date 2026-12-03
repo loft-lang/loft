@@ -80,8 +80,8 @@ LAYERS: list[tuple[str, list[str]]] = [
         "stdlib_sources", "store", "store_budget", "store_census", "store_guard", "store_trace",
         "take_local", "text_calls", "text_null", "text_run", "timeout", "tls", "trace", "trie_db",
         "triggers", "tuple_links", "twins", "type_schema", "variables", "vec_copy", "vector",
-        "verify_self", "wasm", "wasm_assets", "web_browser", "web_bytes", "wrapper_inline",
-        "ws_handshake",
+        "verify_self", "walks", "wasm", "wasm_assets", "web_browser", "web_bytes",
+        "wrapper_inline", "ws_handshake",
     ]),
     ("front", [
         "bind_lowering", "const_fn", "const_literal", "copy_manifest", "copy_view",
@@ -143,17 +143,17 @@ BUDGET: dict[tuple[str, str], int] = {
 # ratchet that only falls.  A module leaves the set only when nothing in the set names it.
 RUNTIME: list[str] = [
     "arena", "base64", "btree", "c_libs", "cache", "calc", "call_frames", "cargo_layout",
-    "coroutine_host", "crash_report", "database", "debug_token", "diagnostic_render", "diagnostics",
-    "engine_host", "fault_log", "file_access", "fxhash", "git_query", "hash", "host_abi",
-    "host_print", "integrity", "json", "keys", "ledger", "lexer", "limits", "live_control",
-    "live_rebuild", "lockfile", "log_config", "logger", "loop_kernels", "mmap_file", "narrow",
-    "native", "native_bind", "net", "net_profile", "op_census", "ops", "page_metrics",
-    "paged_reader", "par_pool", "placement", "platform", "png_store", "process_run", "radix_db",
-    "radix_tree", "resolution_scope", "rewrite_census", "runtime_error",
-    "schema_sidecar", "siphash", "source_name", "stack_verify", "store", "store_budget", "store_census",
-    "store_guard", "store_trace", "text_null", "timeout", "tls", "trie_db", "vector", "wasm",
-    "wasm_assets",
-    "web_browser", "web_bytes", "ws_handshake",
+    "coroutine_host", "crash_report", "database", "debug_token", "diagnostic_render",
+    "diagnostics", "engine_host", "fault_log", "file_access", "fxhash", "git_query", "hash",
+    "host_abi", "host_print", "integrity", "json", "keys", "ledger", "lexer", "limits",
+    "live_control", "live_rebuild", "lockfile", "log_config", "logger", "loop_kernels",
+    "mmap_file", "narrow", "native", "native_bind", "net", "net_profile", "op_census", "ops",
+    "page_metrics", "paged_reader", "par_pool", "placement", "platform", "png_store",
+    "process_run", "radix_db", "radix_tree", "resolution_scope", "rewrite_census",
+    "runtime_error", "schema_sidecar", "siphash", "source_name", "stack_verify", "store",
+    "store_budget", "store_census", "store_guard", "store_trace", "text_null", "timeout", "tls",
+    "trie_db", "vector", "walks", "wasm", "wasm_assets", "web_browser", "web_bytes",
+    "ws_handshake",
 ]
 
 # References from a RUNTIME module to a module outside it, while R2 of @PLN191 cuts them.
