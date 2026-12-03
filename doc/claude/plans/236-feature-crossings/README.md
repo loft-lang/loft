@@ -13,7 +13,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 |---|---|
 | P0 — Does the method find what the standing walks miss? | ✅ yes — of @PLN231's 30 pass defects the slot matrix reached 0 and the walk had queued 6 and built 0 ([p0-premise.md](p0-premise.md)) |
 | P1 — The inventory: families, their rules, their idioms | ✅ 11 families, 50 rules, 35 of them naming two or fewer neighbours; `exit`, `contains` and library auto-loading have no rule ([p1-inventory.md](p1-inventory.md)) |
-| P1c — The catalogue pass: every `@F` issue our families touch, its claims against the language | 🟡 ~160 claims checked; docs and 10 catalogue issues fixed; defects D1–D7 fixed; C6–C8 settled; loft4's five issues run (2 stale claims, 1 candidate); @F53 waits for D4 on main ([p1c-catalogue.md](p1c-catalogue.md)) |
+| P1c — The catalogue pass: every `@F` issue our families touch, its claims against the language | ✅ ~190 claims checked; docs and 12 catalogue issues fixed; defects D1–D7 fixed; C6–C8 and F8 settled.  Waits on merges only: @F53's depth sentence (D4 on main), and @F26's `{x:j}` and keyed `Printable` claims (C11, F6) ([p1c-catalogue.md](p1c-catalogue.md)) |
 | The families of the whole language — every rule assigned once, each family's examination so far | 🟡 20 surface families, none locked; the rings are a proposal for the owner ([families.md](families.md)) |
 | P2–P12 — One crossing pass per family, zero open before the next | ⬜ next: P2, opening with P0's three debts |
 | P13 — Every "cannot" in the user docs is a failing-when-lifted cell | ⬜ not started |
