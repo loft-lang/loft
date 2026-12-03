@@ -1746,6 +1746,7 @@ impl Scopes<'_> {
                 via.as_deref(),
                 disturbance_site(data, self.d_nr, &cause),
                 self.copy_is_observable(v),
+                function.var_source(v),
             );
         }
         // Companion to the !adopts_fresh_store (deep-copy) branch above for the
@@ -1833,6 +1834,7 @@ impl Scopes<'_> {
                     via.as_deref(),
                     disturbance_site(data, self.d_nr, &cause),
                     self.copy_is_observable(v),
+                    function.var_source(v),
                 );
             }
             rewritten_arms = rw;

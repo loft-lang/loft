@@ -1771,6 +1771,7 @@ impl ViewWalk<'_> {
             && !f.text_payload_views.contains(&v)
             && !f.group_write_views.contains_key(&v)
             && !keyed_payload_view(f, v)
+            && !f.was_loop_var(v)
             && !matches!(rhs.unspan(), Value::Var(src) if f.is_loop_step_view(*src))
     }
 
@@ -1794,6 +1795,22 @@ impl ViewWalk<'_> {
             return;
         };
         self.plain_binds.insert(v);
+        if written_through.contains(&v)
+            && crate::env_once!(std::env::var_os("LOFT_TRACE_DISTURB").is_some())
+        {
+            let d_nr = self.data.def_nr(&self.function.name);
+            let (fname, file) = if d_nr == u32::MAX {
+                (self.function.name.clone(), String::new())
+            } else {
+                let def = self.data.def(d_nr);
+                (def.original_name().clone(), def.position.file.to_string())
+            };
+            eprintln!(
+                "[copy-bind] {fname} `{}` written through, bound at {file}:{}",
+                self.function.name(v),
+                self.line
+            );
+        }
         if written_through.contains(&v) {
             let d = self.copy_disturbance(ViewCause::WrittenThrough, container);
             record_cause(&mut self.out, v, d);
