@@ -49,6 +49,11 @@ struct Ops {
     length_vector: u32,
     get_vector_nullable: u32,
     get_field: u32,
+    new_record: u32,
+    copy_record: u32,
+    finish_record: u32,
+    free_if_distinct: u32,
+    free_ref: u32,
     pairs: Vec<(u32, u32)>,
 }
 
@@ -62,6 +67,11 @@ impl Ops {
             length_vector: data.def_nr("OpLengthVector"),
             get_vector_nullable: data.def_nr("OpGetVectorNullable"),
             get_field: data.def_nr("OpGetField"),
+            new_record: data.def_nr("OpNewRecord"),
+            copy_record: data.def_nr("OpCopyRecord"),
+            finish_record: data.def_nr("OpFinishRecord"),
+            free_if_distinct: data.def_nr("OpFreeRefIfDistinct"),
+            free_ref: data.def_nr("OpFreeRef"),
             pairs: vec![
                 pair("OpPushInt", "OpGetInt"),
                 pair("OpPushFloat", "OpGetFloat"),
@@ -218,10 +228,16 @@ fn match_walk(ops: &Ops, lp: &Block, vec: u16, idx: u16) -> Option<(u16, u32, us
     let Value::Call(get, gargs) = nb.operators[*read_at].unspan() else {
         return None;
     };
-    if gargs.len() != 2 || int(&gargs[1])? != 0 || !ops.pairs.iter().any(|(_, g)| g == get) {
-        return None;
-    }
-    let vec_read = call(&gargs[0], ops.get_vector_nullable)?;
+    // A record element is the vector's own record, read bare (`OpGetVectorNullable`); a scalar
+    // one is read out of it (`OpGet<T>(…, 0)`).
+    let vec_read = if *get == ops.get_vector_nullable {
+        gargs
+    } else {
+        if gargs.len() != 2 || int(&gargs[1])? != 0 || !ops.pairs.iter().any(|(_, g)| g == get) {
+            return None;
+        }
+        call(&gargs[0], ops.get_vector_nullable)?
+    };
     if var(&vec_read[0])? != vec || var(&vec_read[2])? != idx {
         return None;
     }
@@ -258,14 +274,66 @@ fn comprehension_result(ops: &Ops, comp: &Block) -> Option<(u16, u16)> {
     None
 }
 
-/// Where `r` is pushed in `comp`: the path of operator positions down to the one push, and its
-/// operator.  The push must be the last statement of a loop's own list, a loop that lies in no
-/// other loop of the comprehension.  `None` for no push, two, or a push anywhere else.
-fn push_site(ops: &Ops, comp: &Block, r: u16) -> Option<(Vec<usize>, u32)> {
+/// How the producer pushes: a scalar push operator, or a RECORD append — `E = OpNewRecord(R, …)`,
+/// `OpCopyRecord(B, OpGetField(E, …), …)` and `OpFinishRecord(R, E, …)` copying the built record
+/// `B` into the vector, the three statements ending at list position `finish_at`.
+#[derive(Clone, Copy)]
+enum Push {
+    Scalar(u32),
+    Record {
+        built: u16,
+        finish_at: usize,
+        tp: i32,
+    },
+}
+
+/// The record append at statement `k` of `list` (whose statement positions are `st`): the
+/// built record, the finish's position and the record's type, when the append is the list's
+/// last three statements, or those followed only by a free (`OpFreeRef`,
+/// `OpFreeRefIfDistinct`) — the built record's or the copy it was lifted into, which the walk's
+/// body, reading only, runs before.
+fn record_push(ops: &Ops, list: &[Value], st: &[usize], k: usize, r: u16) -> Option<Push> {
+    let Value::Set(elm, new) = list[st[k]].unspan() else {
+        return None;
+    };
+    if call(new, ops.new_record)?.first().and_then(var)? != r {
+        return None;
+    }
+    let copy = call(&list[*st.get(k + 1)?], ops.copy_record)?;
+    let built = var(copy.first()?)?;
+    let place = call(copy.get(1)?, ops.get_field)?;
+    if var(place.first()?)? != *elm {
+        return None;
+    }
+    let tp = int(place.get(2)?)?;
+    let finish_at = *st.get(k + 2)?;
+    let fin = call(&list[finish_at], ops.finish_record)?;
+    if var(fin.first()?)? != r || var(fin.get(1)?)? != *elm {
+        return None;
+    }
+    let ends = match &st[k + 3..] {
+        [] => true,
+        [f] => {
+            call(&list[*f], ops.free_if_distinct).is_some()
+                || call(&list[*f], ops.free_ref).is_some()
+        }
+        _ => false,
+    };
+    ends.then_some(Push::Record {
+        built,
+        finish_at,
+        tp,
+    })
+}
+
+/// Where `r` is pushed in `comp`: the path of operator positions down to the one push, and how.
+/// The push must end a loop's own list — a scalar push its last statement, a record append its
+/// last three, before only the free of the built record — a loop that lies in no other loop of
+/// the comprehension.  `None` for no push, two, or a push anywhere else.
+fn push_site(ops: &Ops, comp: &Block, r: u16) -> Option<(Vec<usize>, Push)> {
     struct Found {
         path: Vec<usize>,
-        op: u32,
-        ok: bool,
+        push: Option<Push>,
     }
     fn find(
         ops: &Ops,
@@ -276,15 +344,31 @@ fn push_site(ops: &Ops, comp: &Block, r: u16) -> Option<(Vec<usize>, u32)> {
         path: &mut Vec<usize>,
         out: &mut Vec<Found>,
     ) {
-        let final_at = statements(list).last().copied();
+        let st = statements(list);
+        let final_at = st.last().copied();
+        let in_loop = depth == 1 && loop_list;
         for (i, v) in list.iter().enumerate() {
             path.push(i);
             match v.unspan() {
                 Value::Call(d, a) if ops.is_push(*d) && a.first().and_then(var) == Some(r) => {
                     out.push(Found {
                         path: path.clone(),
-                        op: *d,
-                        ok: depth == 1 && loop_list && final_at == Some(i),
+                        push: (in_loop && final_at == Some(i)).then_some(Push::Scalar(*d)),
+                    });
+                }
+                Value::Set(_, new)
+                    if call(new, ops.new_record)
+                        .and_then(|a| a.first().and_then(var))
+                        .is_some_and(|t| t == r) =>
+                {
+                    let k = st.iter().position(|x| *x == i).expect("a statement");
+                    out.push(Found {
+                        path: path.clone(),
+                        push: if in_loop {
+                            record_push(ops, list, &st, k, r)
+                        } else {
+                            None
+                        },
                     });
                 }
                 Value::Loop(b) => find(ops, &b.operators, r, depth + 1, true, path, out),
@@ -302,7 +386,7 @@ fn push_site(ops: &Ops, comp: &Block, r: u16) -> Option<(Vec<usize>, u32)> {
     let mut out = Vec::new();
     find(ops, &comp.operators, r, 0, false, &mut Vec::new(), &mut out);
     match out.as_slice() {
-        [f] if f.ok => Some((f.path.clone(), f.op)),
+        [f] => Some((f.path.clone(), f.push?)),
         _ => None,
     }
 }
@@ -561,7 +645,7 @@ fn admit(
     list: &[Value],
     pat: &Pattern,
     fresh: &[u16],
-) -> Result<Vec<usize>, &'static str> {
+) -> Result<(Vec<usize>, Push), &'static str> {
     let (Value::Set(_, prod), Value::Loop(lp)) =
         (list[pat.set_at].unspan(), list[pat.loop_at].unspan())
     else {
@@ -572,22 +656,31 @@ fn admit(
     };
     let (result, store) = comprehension_result(pass.ops, comp)
         .ok_or("the producer's result is not a fresh vector")?;
-    let (path, push_op) = push_site(pass.ops, comp, result)
+    let (path, push) = push_site(pass.ops, comp, result)
         .ok_or("the producer does not push once, last, in its outer loop")?;
-    if !pass
-        .ops
-        .pairs
-        .iter()
-        .any(|(p, g)| *p == push_op && *g == pat.get)
-    {
+    let same_kind = match push {
+        Push::Scalar(op) => pass
+            .ops
+            .pairs
+            .iter()
+            .any(|(p, g)| *p == op && *g == pat.get),
+        Push::Record { .. } => pat.get == pass.ops.get_vector_nullable,
+    };
+    if !same_kind {
         return Err("the walk reads another kind than the producer pushes");
     }
-    // The result named only where the comprehension makes, fills and answers it.
+    // The result named only where the comprehension makes, fills and answers it: a record
+    // append names it twice, at the new element and at the finish.
     let mut result_names = 0;
     for v in &comp.operators {
         v.walk(&mut |x| result_names += usize::from(x.names_var_here(result)));
     }
-    if result_names != 3 {
+    let fills = if matches!(push, Push::Record { .. }) {
+        2
+    } else {
+        1
+    };
+    if result_names != 2 + fills {
         return Err("the producer's result is named elsewhere");
     }
     let named_after = list[pat.loop_at + 1..]
@@ -610,12 +703,15 @@ fn admit(
     {
         return Err(why);
     }
-    Ok(path)
+    Ok((path, push))
 }
 
 /// Fuse admitted pattern `pat`: the walk's body replaces the push at `path`, the element bound
-/// to the pushed value, and the index and the walk go.
-fn fuse(list: &mut Vec<Value>, pat: &Pattern, path: &[usize]) {
+/// to the pushed value — for a record append, to a VIEW of the built record (`OpGetField(B, 0,
+/// tp)`, the projection a record view is spelled in, so binding it copies nothing), the
+/// append's three statements replaced and the built record's free kept after the body — and
+/// the index and the walk go.
+fn fuse(ops: &Ops, list: &mut Vec<Value>, pat: &Pattern, path: &[usize], push: Push) {
     let Value::Loop(lp) = list[pat.loop_at].unspan() else {
         unreachable!("pattern_at matched the walk's loop")
     };
@@ -628,19 +724,34 @@ fn fuse(list: &mut Vec<Value>, pat: &Pattern, path: &[usize]) {
     };
     let push_list = list_at(comp, path).expect("push_site's path leads to the push");
     let push_at = *path.last().expect("a push path is never empty");
-    let Value::Call(_, args) = push_list[push_at].unspan_mut() else {
-        unreachable!("push_site found a push call")
+    let (pushed, end) = match push {
+        Push::Scalar(_) => {
+            let Value::Call(_, args) = push_list[push_at].unspan_mut() else {
+                unreachable!("push_site found a push call")
+            };
+            (std::mem::replace(&mut args[1], Value::Null), push_at)
+        }
+        Push::Record {
+            built,
+            finish_at,
+            tp,
+        } => (
+            Value::Call(
+                ops.get_field,
+                vec![Value::Var(built), Value::Int(0), Value::Int(tp)],
+            ),
+            finish_at,
+        ),
     };
-    let pushed = std::mem::replace(&mut args[1], Value::Null);
     let mut with = vec![Value::Set(pat.element, Box::new(pushed))];
     with.extend(body);
-    push_list.splice(push_at..=push_at, with);
+    push_list.splice(push_at..=end, with);
     list.remove(pat.loop_at);
     list.remove(pat.start_at);
 }
 
 /// Fuse every pattern in `list` that `admit` passes; answers how many.
-fn fuse_list(pass: &Pass, vars: &Function, list: &mut Vec<Value>, fresh: &[u16]) -> usize {
+fn fuse_list(pass: &Pass, vars: &mut Function, list: &mut Vec<Value>, fresh: &[u16]) -> usize {
     let mut fused = 0;
     let mut from = 0;
     loop {
@@ -659,8 +770,13 @@ fn fuse_list(pass: &Pass, vars: &Function, list: &mut Vec<Value>, fresh: &[u16])
         let fname = pass.fname;
         let scope = pat.scope;
         match admit(pass, vars, list, &pat, fresh) {
-            Ok(path) => {
-                fuse(list, &pat, &path);
+            Ok((path, push)) => {
+                if let Push::Record { built, .. } = push {
+                    // The element views the built record now, not the vector's.
+                    vars.make_independent(pat.element, pat.vec);
+                    vars.depend(pat.element, built);
+                }
+                fuse(pass.ops, list, &pat, &path, push);
                 fused += 1;
                 if trace() {
                     eprintln!("stream: {fname} loop{scope} fused");
