@@ -4187,6 +4187,20 @@ A comprehension of records walked once went from 30× the direct walk to 7× int
 from 9.7× Python to 2.9×; shipped from 50× to 41×.  What is left is the record each turn
 builds and frees, which the walk now reads in place.  Texts are unchanged.
 
+After `(R-LoopRecord)`'s literal clause (the literal's store kept across the turns), the same
+day @ 07728cbbba, two runs agreeing (the second shown):
+
+| routine | interp | ship | python | int/ship | int/py |
+|---|---:|---:|---:|---:|---:|
+| fusion_records | 78.3 | 1.3 | 46.3 | 62× | 1.7× |
+| fusion_records/direct | 15.9 | 0.4 | – | 40× | – |
+
+Shipped, a record element went from 16.4 ns to 1.3 ns, the cost of the plain loop that builds
+the same record into one local (about 1 ns): each turn had made the literal's store again —
+re-initialise, claim, zero — where the literal now writes its fields over the kept record.
+Interpreted, 135 ns to 78 ns.  `bytes_slice` read 77 ns shipped on the first run and 42 ns on
+the second: noise, its routine builds no record.
+
 ## Dispatch loop: costs measured before the lean loop's current form
 
 Moved from PERFORMANCE.md § Dispatch loop.  Testing the five rare events (a runtime error, a

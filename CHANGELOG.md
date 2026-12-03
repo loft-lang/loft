@@ -42,9 +42,15 @@ same as before; a step that could show the difference (one that prints while the
 stops early, say) keeps its vector.
 
 A comprehension of records walked once is not built either: `for p in [for y in v { P { a: y }
-}] { t += p.a; }` reads each record as its turn builds it.  On 1000 records an element went
-from about 420 ns to 135 ns interpreted (Python: about 45 ns) and from 21 ns to 16 ns compiled.
-A comprehension of texts still builds its vector.
+}] { t += p.a; }` reads each record as its turn builds it, and every turn builds it in the same
+place.  On 1000 records an element went from about 420 ns to 80 ns interpreted (Python: about
+45 ns) and from 21 ns to 1.3 ns compiled.  A comprehension of texts still builds its vector.
+
+**A record literal inside a loop reuses its storage.**  `total += cost(P { x: i, y: 2 })` in a
+loop, and a comprehension of records, now write each turn's record over the last one instead of
+setting up its storage again: compiled, the call in that loop went from about 15 ns a turn
+to 2 ns.  This holds for records
+of numbers, booleans and characters; a record holding a text or a vector is built as before.
 
 **A function answering a tuple from an `if` or `match` costs what a struct costs, compiled.**
 `fn f(i: integer) -> (text, integer) { if … { ("ab", i) } else { ("abc", i) } }`, read as
