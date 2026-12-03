@@ -56,6 +56,11 @@ reads and formats — no loop, no recursion, nothing printed or written outside 
 that may report a fault.  A message calling anything else is built at every level, as before,
 so what a program prints and logs does not depend on the level.
 
+**Reading a binary file value by value is about 12 times faster when interpreted.**
+`f#read(2) as i16` in a loop looked the file's path up on disk before every read, although the
+file was already open; it now does so once, when it opens the file.  On 20,000 two-byte reads
+a read went from about 930 ns to 80 ns.
+
 **Loading a checked image costs less.**  `store_load`'s check of a large file adds about a
 fifth to the load, where it added up to half again; a small file is unchanged.
 
