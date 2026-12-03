@@ -196,6 +196,14 @@ longer checks its index twice, and an index the compiler can prove is never nega
 the check for counting from the end.  An insertion sort went from almost seven times slower
 than Rust to under one and a half.
 
+**A function answering a tuple from an `if` or `match` costs what a struct costs, compiled.**
+`fn f(i: integer) -> (text, integer) { if … { ("ab", i) } else { ("abc", i) } }`, read as
+`x = f(i); … x.0 … x.1` or destructured as `(s, n) = f(i)`, now builds its answer in the
+caller's frame under `--native` and `--ship`, as an answer of a struct type already did,
+instead of in a store record copied out again.  Reading by `x.0` / `x.1` went from 37 ns a
+call to 3 ns; destructuring from 32 ns to 9 ns (the bound text is still copied).  The answers
+are the same.
+
 **A walk that steps through a helper keeps its arithmetic plain.**  In `(q, r) =
 hex_neighbor(q, r, d)` inside a counted loop, where every answer of the helper moves `q` and
 `r` by at most a fixed amount, the compiler now knows how far they can have moved and drops

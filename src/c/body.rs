@@ -1422,7 +1422,8 @@ impl FnWriter<'_> {
             );
         }
         self.declare_temps(&mut out);
-        for d in &self.decls {
+        // An empty entry is a slot reserved by a choice that then declined (`tr_choice_of_two`).
+        for d in self.decls.iter().filter(|d| !d.is_empty()) {
             let _ = writeln!(out, "    {d}");
         }
         let arms = (!self.arm_fns.is_empty()).then(|| self.arm_functions(&out));

@@ -123,8 +123,14 @@ twin (`__wr`, the caller's buffer) is the existing handover to copy.
 
 ## What it leaves for the owner
 
-1. **R-Transient for tuple returns** — the two declines above.  No change to how tuples are
-   carried; on `--ship` the tuple would cost what the struct costs (32 → ~2 ns here).
+1. **R-Transient for tuple returns** — DONE: the two declines above are taken
+   (`tr_choice_of_two` in `src/c/body/transient.rs`: a choice between two transient records
+   answers a pointer to the taken arm's record; and an `OpFreeRefIfDistinct` witness is no
+   read of a root).  `--ship`, the same loop: read by projection 37 → 3.0 ns, destructured
+   32 → 8.6 ns — the rest is the destructure binding `s` as an owned text (a copy and a free
+   per iteration), which a struct field bound to a local (`s = p.s`) pays too.  Guards: the
+   suite cell `rewrites/R-Transient/a-tuple-answered-by-a-choice-reads-as-built.loft` (values
+   and leaks, both backends) and `tests/transient_tuple.rs` (the form, by function).
 2. **By-value heap tuple returns** — a design (`design-protocol`): the payoff is M1 and M2 and
    at most ~2× on the interpreter; the risk is M5's handover, on both backends and in the
    store checker.  Worth deciding only for ALL tuple returns, since a partial one keeps the

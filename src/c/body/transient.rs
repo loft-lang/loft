@@ -850,9 +850,13 @@ fn lives(
                     return;
                 }
                 Value::Call(d, args) if self.free_op(*d) => {
-                    // A free names its root without reading it.
-                    for (i, a) in args.iter().enumerate() {
-                        if i == 0 && matches!(a.unspan(), Value::Var(_)) {
+                    // A free names its root without reading it, and so does the WITNESS of an
+                    // `OpFreeRefIfDistinct` — a store compared, never read; against a transient
+                    // root the two are always distinct (`tr_operator`).  A destructured tuple's
+                    // record is a function-scope temporary whose only mention after its block is
+                    // that witness, at the function's exit.
+                    for a in args {
+                        if matches!(a.unspan(), Value::Var(_)) {
                             continue;
                         }
                         self.go(a);
@@ -1323,7 +1327,7 @@ impl FnWriter<'_> {
                 } else if let Some(tp) = default_object(self.cx, yes) {
                     (no, tp, false)
                 } else {
-                    return Err("a choice between two transient values".into());
+                    return self.tr_choice_of_two(cond, yes, no, ind);
                 };
                 let g = self.cx.tr_group(tp);
                 let tmp = format!("trp{}", self.decls.len() + 1);
@@ -1473,6 +1477,45 @@ impl FnWriter<'_> {
         match self.tr_place(v, ind)? {
             Place::Rec(lv, _) | Place::Vec(lv, _) => Ok(format!("&{lv}")),
         }
+    }
+
+    /// `@FR-R-Transient` — a choice between two transient RECORDS, `if c { a } else { b }` where
+    /// each arm builds or names one: a function answering a record from an `if` or `match` arm,
+    /// a tuple return above all (`rewrite_tail_tuple_with_work_ref` builds the record in each
+    /// arm and the `if` answers it).  Each arm's statements run in its own branch and the
+    /// choice is a pointer to the record the taken arm built, so nothing is copied and nothing
+    /// is built for the arm not taken.  Both arms must be records of ONE group — the pointer has
+    /// one C type; a vector choice, or two groups, declines as before.
+    fn tr_choice_of_two(
+        &mut self,
+        cond: &Value,
+        yes: &Value,
+        no: &Value,
+        ind: usize,
+    ) -> Result<Place, String> {
+        // The slot is reserved before the arms are written: an arm that is itself a choice (a
+        // `match` lowers to nested `if`s) declares its own temporary meanwhile.
+        let slot = self.decls.len();
+        self.decls.push(String::new());
+        let tmp = format!("trc{}", slot + 1);
+        let test = super::as_cond(self.expr(cond, ind)?)?;
+        self.line(ind, &format!("if ({}) {{", super::bare(&test)));
+        let Place::Rec(y, gy) = self.tr_place(yes, ind + 1)? else {
+            return Err("a choice between two transient vectors".into());
+        };
+        self.line(ind + 1, &format!("{tmp} = &{y};"));
+        self.line(ind, "} else {");
+        let Place::Rec(n, gn) = self.tr_place(no, ind + 1)? else {
+            return Err("a choice between two transient vectors".into());
+        };
+        if gy != gn {
+            return Err("a choice between transient records of two types".into());
+        }
+        self.line(ind + 1, &format!("{tmp} = &{n};"));
+        self.line(ind, "}");
+        let gi = self.cx.type_ident(gy);
+        self.decls[slot] = format!("lt_{gi} *{tmp} = 0;");
+        Ok(Place::Rec(format!("(*{tmp})"), gy))
     }
 
     /// The null a getter of `m` answers through a missing record.
