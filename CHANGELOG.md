@@ -323,6 +323,20 @@ Pass a `vector`, any keyed collection (`hash`, `sorted`, `index`, `trie`, `spati
 
 ### Bug fixes
 
+**A store with an `else` that does not fit its slot logs nothing.**  `h: u8 = 250; h += 10
+else { … }` ran the arm and also wrote a `range_defaulted` line to the log; with an `else`, the
+arm is the whole answer, as it already was for an index past the end or an absent key.  Without
+an `else` the line is written as before.
+
+**`--native` keeps every function in the call chain.**  A function answering a text, a
+struct or a tuple had no frame in a compiled development build: an `assert` or `panic` inside
+it printed no `in fn … ← called from` lines (or left the function out of the middle of the
+chain), and a recursion through it was not counted, so it ran past the 10 000-call limit where
+the interpreter stops.  Both now behave as on the interpreter.  A `--ship` build is unchanged.
+
+**`loft test --native` names an `exit(n)`.**  A test that called `exit(2)` was reported as
+`native run failed (exit 1)`; it now reads `exit(2)`, as on the interpreter.
+
 **`next` read inline is the consumer's.**  `next(g).k` leaked the advanced record, one per
 evaluation; `(next(it) ?? o.m).k` ran `o.m`'s drop hook a second time; and
 `(next(a) ?? next(b) ?? mk(5)).k` freed the default twice.  Each now releases what it read
