@@ -643,7 +643,7 @@ fn rewrite(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, fresh: vector<
     NdLoop { block } => ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, fuse_list(b, ops, f, block[0]!.operators, inner_fresh, fname, c, counts))] },
     _ => v2
   };
-  walker_call(b, ops, f, v3, fresh, fname, c, scope)
+  walker_call(b, ops, f, v3, fresh, fname, c, counts, scope)
 }
 
 // Every node of `n`, in order, handed to `seen` — the walks below ask one question each.
@@ -723,6 +723,25 @@ fn walker_param(b: ir::Bundle, fnr: integer, why: &text) -> integer {
   -1
 }
 
+// port: stream.rs fn reads_store — does `v` read a store (an element, a field, a length)?
+fn reads_store(b: ir::Bundle, v: ir::Node) -> boolean {
+  match v {
+    NdCall { def_nr } => {
+      name = ir_pass_tree::def_name(b, def_nr);
+      if name.starts_with("OpGet") || name.starts_with("OpLength") {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for k in scope_fn::children(v) {
+    if reads_store(b, k) {
+      return true;
+    }
+  }
+  false
+}
+
 // Does `v` call only operators that neither write a store nor raise?
 fn quiet(b: ir::Bundle, v: ir::Node) -> boolean {
   match v {
@@ -747,19 +766,22 @@ fn quiet(b: ir::Bundle, v: ir::Node) -> boolean {
 
 // port: stream.rs fn prologue_not_quiet — why the statements of a walker before its walk could
 // be seen running before the producer, or "".
-fn prologue_not_quiet(b: ir::Bundle, stmts: vector<ir::Node>, p: integer) -> text {
+fn prologue_not_quiet(b: ir::Bundle, stmts: vector<ir::Node>, p: integer, prod_local: boolean) -> text {
   for s in stmts {
     sn = Seen { calls_self: false, yields: false, early_return: false, sources: 0 };
     see(s, -2, p, true, sn);
     if sn.sources > 0 {
       return match scope_fn::unspan(s) {
-        NdBlock { block } => prologue_not_quiet(b, block[0]!.operators, p),
+        NdBlock { block } => prologue_not_quiet(b, block[0]!.operators, p, prod_local),
         NdSet => "",
         _ => "the walker reaches its walk through an expression"
       };
     }
     if !quiet(b, s) {
       return "the walker does work before its walk";
+    }
+    if !prod_local && reads_store(b, s) {
+      return "the walker reads stored data before its walk, which the producer writes";
     }
   }
   ""
@@ -841,6 +863,20 @@ fn typed_null(b: ir::Bundle, t: ir::TypeT) -> ir::Node {
   ir::NdCall { def_nr: lower::find(b, op) ?? -1, args: [] }
 }
 
+// Does `n` assign variable `x` anywhere?
+fn sets_var(n: ir::Node, x: integer) -> boolean {
+  match n {
+    NdSet { var } => if var == x { return true; },
+    _ => {}
+  }
+  for k in scope_fn::children(n) {
+    if sets_var(k, x) {
+      return true;
+    }
+  }
+  false
+}
+
 // Is `t` named once in `n`, by the one set that binds it to a comprehension?
 fn walk_fused(n: ir::Node, t: integer) -> boolean {
   count_names(n, t) == 1 && comp_sets(n, t) == 1
@@ -860,7 +896,7 @@ fn comp_sets(n: ir::Node, t: integer) -> integer {
 // port: stream.rs fn walker_call — the WALKER clause at `v`: a call of a walker whose argument
 // for the walked parameter is a comprehension becomes the walker's body over fresh locals, when
 // the walk then fuses.
-fn walker_call(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, fresh: vector<integer>, fname: text, c: Count, scope: integer) -> ir::Node {
+fn walker_call(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, fresh: vector<integer>, fname: text, c: Count, counts: vector<integer>, scope: integer) -> ir::Node {
   fnr = -1;
   args: vector<ir::Node> = [];
   match scope_fn::unspan(v) {
@@ -898,45 +934,75 @@ fn walker_call(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, fresh: vec
     NdBlock { block } => body = block[0]!.operators,
     _ => {}
   }
-  pro = prologue_not_quiet(b, body, p);
+  // The parts that move to before the producer see what they read unchanged only when the
+  // producer writes nothing outside itself, or when they read no stored data and no variable
+  // the producer names.
+  producer = args[at]!;
+  prod_local = false;
+  match scope_fn::unspan(producer) {
+    NdBlock { block } => {
+      res = comprehension_result(ops, block[0]!);
+      if res != null {
+        prod_local = producer_not_local(b, ops, producer, res![0]!, res![1]!, counts) == "";
+      }
+    },
+    _ => {}
+  }
+  pro = prologue_not_quiet(b, body, p, prod_local);
   if pro != "" {
     walker_decline(fname, def.name, pro);
     return v;
   }
   p_named: vector<integer> = [];
   p_set: vector<integer> = [];
-  collect(args[at]!, p_named, p_set);
+  collect(producer, p_named, p_set);
   for a in args {
     if a#index <= at {
       continue;
     }
-    reads_set = false;
-    for x in p_set {
+    reads_named = false;
+    for x in p_named {
       if count_names(a, x) > 0 {
-        reads_set = true;
+        reads_named = true;
       }
     }
-    if !quiet(b, a) || reads_set {
+    if !quiet(b, a) || (!prod_local && (reads_named || reads_store(b, a))) {
       walker_decline(fname, def.name, "an argument after the comprehension could see it move");
       return v;
     }
   }
+  // A parameter that is not a scalar names the caller's value: its argument must be a plain
+  // variable the producer does not name, read in place, and the walker never assigns it.
+  callee = def.variables;
+  map: vector<integer> = [for _ in 0..len(callee.variables) { -1 }];
+  in_place: vector<integer> = [];
+  for a in args {
+    x = a#index;
+    if x == p || ir_tail_frame::is_scalar(scope_fn::tp(callee, x)) {
+      continue;
+    }
+    assigned = sets_var(def.code[0]!, x);
+    ok = match scope_fn::unspan(a) { NdVar { n } => !p_named.contains(n) && !assigned, _ => false };
+    if !ok {
+      walker_decline(fname, def.name, "a record or text argument is not a plain variable the producer leaves alone");
+      return v;
+    }
+    map[x] = match scope_fn::unspan(a) { NdVar { n } => n, _ => -1 };
+    in_place += [x];
+  }
   // The copy, over fresh caller locals.
   saved = len(f.variables);
   saved_n = c.n;
-  callee = def.variables;
-  map: vector<integer> = [];
   for x in 0..len(callee.variables) {
-    if x == p {
-      map += [-1];
+    if x == p || in_place.contains(x) {
       continue;
     }
-    map += [ir_pass_tree::add_unique(f, "iw_{scope_fn::name(callee, x)}", scope_fn::tp(callee, x), scope)];
+    map[x] = ir_pass_tree::add_unique(f, "iw_{scope_fn::name(callee, x)}", scope_fn::tp(callee, x), scope);
   }
   // A bare `null` argument takes its parameter's typed null.
   out: vector<ir::Node> = [];
   for a in args {
-    if a#index == at {
+    if a#index == at || in_place.contains(a#index) {
       continue;
     }
     arg = a;

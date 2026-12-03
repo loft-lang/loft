@@ -7296,7 +7296,12 @@ Guard `loft-suite/rules/rewrites/R-ForwardWalk/a-walk-over-a-field-reads-its-len
                  is then admitted, and only when no program can see the producer move from
                  before `f`'s first statement to its walk: the statements of `f` before the
                  walk and the arguments after `A` call only the operators a local walk may
-                 call, and read no variable the producer sets.  The clause names no
+                 call, and — unless the producer is local (it writes nothing outside
+                 itself) — read no stored data and no variable the producer names.  A
+                 parameter that is not a scalar names the caller's value, as the call's
+                 does: its argument is read in place, so it must be a plain variable the
+                 producer does not name and `f` never assigns; a copy would be a store
+                 the scope pass never frees.  The clause names no
                  function: `sum` and a program's own reduction reach it alike (`sum_by`'s
                  walk calls its key function, so its walk is not local and it keeps its
                  vector).  A declined copy is dropped whole: the call and the caller's

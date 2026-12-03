@@ -650,7 +650,7 @@ fn rewrite(
     if own.is_some() {
         fresh.pop();
     }
-    n + walker_call(data, ops, vars, v, fresh, fname, scope)
+    n + walker_call(data, ops, vars, v, fresh, fname, counts, scope)
 }
 
 /// `p` when `f` is a WALKER of its parameter `p`: a `const vector` of scalars its body names in
@@ -717,8 +717,14 @@ fn walker_param(data: &Data, f: u32) -> Result<u16, &'static str> {
 
 /// Why the statements of a walker before its walk could be seen running before the producer
 /// instead of after it, or `None`: each calls only operators that neither write a store nor
-/// raise (`stmts` are `f`'s own, so the variables they set are its locals).
-fn prologue_not_quiet(data: &Data, stmts: &[Value], p: u16) -> Option<&'static str> {
+/// raise (`stmts` are `f`'s own, so the variables they set are its locals), and reads no
+/// stored data unless the producer writes nothing outside itself (`prod_local`).
+fn prologue_not_quiet(
+    data: &Data,
+    stmts: &[Value],
+    p: u16,
+    prod_local: bool,
+) -> Option<&'static str> {
     for s in stmts {
         let mut walk_here = false;
         s.walk(&mut |n| {
@@ -730,7 +736,7 @@ fn prologue_not_quiet(data: &Data, stmts: &[Value], p: u16) -> Option<&'static s
         });
         if walk_here {
             return match s.unspan() {
-                Value::Block(b) => prologue_not_quiet(data, &b.operators, p),
+                Value::Block(b) => prologue_not_quiet(data, &b.operators, p, prod_local),
                 Value::Set(..) => None,
                 _ => Some("the walker reaches its walk through an expression"),
             };
@@ -738,8 +744,21 @@ fn prologue_not_quiet(data: &Data, stmts: &[Value], p: u16) -> Option<&'static s
         if !quiet(data, s) {
             return Some("the walker does work before its walk");
         }
+        if !prod_local && reads_store(data, s) {
+            return Some("the walker reads stored data before its walk, which the producer writes");
+        }
     }
     None
+}
+
+/// Does `v` read a store (an element, a field, a length)?
+fn reads_store(data: &Data, v: &Value) -> bool {
+    v.any_node(&mut |n| {
+        matches!(n, Value::Call(d, _) if {
+            let name = data.def(*d).name();
+            name.starts_with("OpGet") || name.starts_with("OpLength")
+        })
+    })
 }
 
 /// Does `v` call only operators that neither write a store nor raise?
@@ -793,6 +812,7 @@ fn walker_call(
     v: &mut Value,
     fresh: &mut Vec<u16>,
     fname: &str,
+    counts: &HashMap<u16, usize>,
     scope: u16,
 ) -> usize {
     let Value::Call(f, args) = v.unspan() else {
@@ -829,37 +849,75 @@ fn walker_call(
     let Value::Block(body) = def.code().unspan() else {
         return 0;
     };
-    if let Some(why) = prologue_not_quiet(data, &body.operators, p) {
+    // The parts that move to before the producer — the walker's statements before its walk and
+    // the arguments after the comprehension — see what they read unchanged only when the
+    // producer writes nothing outside itself, or when they read no stored data and no variable
+    // the producer names.
+    let producer = &args[at];
+    let prod_local = match producer.unspan() {
+        Value::Block(comp) => comprehension_result(ops, comp).is_some_and(|(r, store)| {
+            producer_not_local(data, ops, producer, r, store, counts).is_none()
+        }),
+        _ => false,
+    };
+    if let Some(why) = prologue_not_quiet(data, &body.operators, p, prod_local) {
         decline(why);
         return 0;
     }
-    let (_, p_set) = names(&args[at]);
+    let (p_named, _) = names(producer);
     for a in &args[at + 1..] {
-        let mut reads_set = false;
-        a.walk(&mut |n| reads_set |= n.var_named_here().is_some_and(|x| p_set.contains(&x)));
-        if !quiet(data, a) || reads_set {
+        let mut reads_named = false;
+        a.walk(&mut |n| reads_named |= n.var_named_here().is_some_and(|x| p_named.contains(&x)));
+        if !quiet(data, a) || (!prod_local && (reads_named || reads_store(data, a))) {
             decline("an argument after the comprehension could see it move");
             return 0;
         }
     }
-    // The copy, over fresh caller locals.
-    let saved = vars.clone();
+    // A parameter that is not a scalar names the caller's value, as the call's does: its
+    // argument must be a plain variable, read in place — bound to a fresh local it would be a
+    // copy, made after the scope pass and so never freed.  In place it must still be the value
+    // the call was handed: the producer does not name it, and the walker never assigns it.
     let callee = &def.variables;
     let mut map = HashMap::new();
+    for (x, a) in args.iter().enumerate() {
+        let x = x as u16;
+        if x == p || crate::data::is_scalar(callee.tp(x)) {
+            continue;
+        }
+        let assigned = def
+            .code()
+            .any_node(&mut |n| matches!(n, Value::Set(y, _) if *y == x));
+        match var(a) {
+            Some(v) if !p_named.contains(&v) && !assigned => {
+                map.insert(x, v);
+            }
+            _ => {
+                decline(
+                    "a record or text argument is not a plain variable the producer leaves alone",
+                );
+                return 0;
+            }
+        }
+    }
+    // The copy, over fresh caller locals.
+    let saved = vars.clone();
     for x in 0..callee.count() {
-        if x == p {
+        if x == p || map.contains_key(&x) {
             continue;
         }
         let t = vars.add_unique(&format!("iw_{}", callee.name(x)), callee.tp(x), scope);
         map.insert(x, t);
     }
+    let in_place: Vec<u16> = (0..args.len() as u16)
+        .filter(|x| *x != p && !crate::data::is_scalar(callee.tp(*x)))
+        .collect();
     let mut args = args.clone();
     let comp = std::mem::replace(&mut args[at], Value::Null);
     // A bare `null` argument takes its parameter's typed null: bound by an assignment, a bare
     // `null` writes nothing on the interpreter, where a call fills the parameter's sentinel.
     let mut ops_out = Vec::new();
     for (x, a) in args.into_iter().enumerate() {
-        if x == at {
+        if x == at || in_place.contains(&(x as u16)) {
             continue;
         }
         let a = if matches!(a.unspan(), Value::Null) {

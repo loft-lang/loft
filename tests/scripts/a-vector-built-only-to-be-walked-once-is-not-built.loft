@@ -264,6 +264,48 @@ fn k_walker_walk_prints(v: const vector<integer>) -> integer {
   loud_walk([for y in v { y + 1 }])
 }
 
+// ── The walker clause's order: what moves before the producer must not see it move ──
+
+struct Ctr { n: integer }
+fn pre_reads(c: const Ctr, v: const vector<integer>) -> integer {
+  t = c.n * 100;
+  for x in v { t += x; }
+  t
+}
+fn after(v: const vector<integer>, k: integer) -> integer {
+  t = k * 100;
+  for x in v { t += x; }
+  t
+}
+// kept: the walker reads a field before its walk, and the producer bumps it; staged, the ten
+// bumps come first: 10 x 100 + 39.
+fn k_walker_prologue_reads_field(v: const vector<integer>) -> integer {
+  c = Ctr { n: 0 };
+  pre_reads(c, [for y in v { c.n += 1; y }])
+}
+// kept: the argument after the vector reads a field the producer bumps; 10 x 100 + 39.
+fn k_walker_arg_after_reads_field(v: const vector<integer>) -> integer {
+  c = Ctr { n: 0 };
+  after([for y in v { c.n += 1; y }], c.n)
+}
+// kept: the argument after the vector reads a counter the producer bumps; 10 x 100 + 39.
+fn k_walker_arg_after_reads_counter(v: const vector<integer>) -> integer {
+  n = 0;
+  after([for y in v { n += 1; y }], n)
+}
+// fused: the walker reads a field before its walk, and the producer writes nothing outside
+// itself; 5 x 100 + 2 x 39.
+fn f_walker_prologue_reads_untouched(v: const vector<integer>) -> integer {
+  c = Ctr { n: 5 };
+  pre_reads(c, [for y in v { y * 2 }])
+}
+
+// kept: the record argument is built where it is passed, not a variable read in place;
+// 5 x 100 + 2 x 39.
+fn k_walker_record_not_a_variable(v: const vector<integer>) -> integer {
+  pre_reads(Ctr { n: 5 }, [for y in v { y * 2 }])
+}
+
 fn main() {
   println("f_for_filter {f_for_filter(V)}");
   println("f_chain {f_chain(V)}");
@@ -299,4 +341,9 @@ fn main() {
   println("k_walker_prologue_prints {k_walker_prologue_prints(V)}");
   println("k_walker_arg_after_calls {k_walker_arg_after_calls(V)}");
   println("k_walker_walk_prints {k_walker_walk_prints(V)}");
+  println("k_walker_prologue_reads_field {k_walker_prologue_reads_field(V)}");
+  println("k_walker_arg_after_reads_field {k_walker_arg_after_reads_field(V)}");
+  println("k_walker_arg_after_reads_counter {k_walker_arg_after_reads_counter(V)}");
+  println("f_walker_prologue_reads_untouched {f_walker_prologue_reads_untouched(V)}");
+  println("k_walker_record_not_a_variable {k_walker_record_not_a_variable(V)}");
 }

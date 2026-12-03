@@ -21,6 +21,10 @@
 //!   walker's statements before its walk, and the arguments after the comprehension — `loud`
 //!   printed `L` and `noisy` printed `N` before the producer's ten prints, where the staged
 //!   program prints them after.
+//! @falsified-at: ed11cfa6f4 — the walker's moved parts were judged by the variables the producer
+//!   sets only: a field the producer bumps, read before the walk or by a later argument, answered
+//!   `39` (staged `1039`); and a record argument was bound to a fresh local, a copy nothing freed
+//!   (`1 stores not freed … Ctr×1` with the rule on).
 
 use loft::file_access as fa;
 
@@ -66,10 +70,15 @@ k_walker_prologue_prints 39\n\
 q3 q1 q4 q1 q5 q9 q2 q6 q5 q3 N\n\
 k_walker_arg_after_calls 103\n\
 w4 w2 w5 w2 w6 w10 w3 w7 w6 w4 \n\
-k_walker_walk_prints 49\n";
+k_walker_walk_prints 49\n\
+k_walker_prologue_reads_field 1039\n\
+k_walker_arg_after_reads_field 1039\n\
+k_walker_arg_after_reads_counter 1039\n\
+f_walker_prologue_reads_untouched 578\n\
+k_walker_record_not_a_variable 578\n";
 
 /// The rule's verdict on every walk over a fresh comprehension, as its trace prints it.
-const VERDICTS: [&str; 37] = [
+const VERDICTS: [&str; 43] = [
     "n_f_bool loop8 fused",
     "n_f_break_pure loop8 fused",
     "n_f_chain loop11 fused",
@@ -87,6 +96,8 @@ const VERDICTS: [&str; 37] = [
     "n_f_user_reduce walker n_total_sq fused",
     "n_f_walker_args loop1 fused",
     "n_f_walker_args walker n_scaled fused",
+    "n_f_walker_prologue_reads_untouched loop1 fused",
+    "n_f_walker_prologue_reads_untouched walker n_pre_reads fused",
     "n_k_break_producer_appends_text loop7 declined: the walk breaks and the producer writes a store or may fault",
     "n_k_break_producer_counts loop7 declined: the walk breaks and the producer sets a variable named outside it",
     "n_k_break_producer_prints loop9 declined: the walk breaks and the producer calls a function",
@@ -100,10 +111,14 @@ const VERDICTS: [&str; 37] = [
     "n_k_walk_reads_producer_set loop8 declined: the walk reads a variable the producer sets",
     "n_k_walk_writes_read loop8 declined: the walk sets a variable the producer names",
     "n_k_walker_arg_after_calls walker n_scaled declined: an argument after the comprehension could see it move",
+    "n_k_walker_arg_after_reads_counter walker n_after declined: an argument after the comprehension could see it move",
+    "n_k_walker_arg_after_reads_field walker n_after declined: an argument after the comprehension could see it move",
     "n_k_walker_hands_on walker n_hand declined: the vector parameter is not a walk's source",
     "n_k_walker_index walker n_idx_sum declined: the vector parameter is not a walk's source",
     "n_k_walker_not_const walker n_plain declined: the vector parameter is not `const`",
     "n_k_walker_prologue_prints walker n_loud declined: the walker does work before its walk",
+    "n_k_walker_prologue_reads_field walker n_pre_reads declined: the walker reads stored data before its walk, which the producer writes",
+    "n_k_walker_record_not_a_variable walker n_pre_reads declined: a record or text argument is not a plain variable the producer leaves alone",
     "n_k_walker_twice walker n_twice declined: the vector parameter is named more than once",
     "n_k_walker_walk_prints loop1 declined: the walk calls a function",
     "n_k_walker_walk_prints walker n_loud_walk declined: the walker's walk does not fuse",
@@ -142,6 +157,12 @@ fn every_case_answers_the_staged_answer_on_every_backend() {
         for off in [false, true] {
             let (out, err) = run(mode, off, false);
             assert_eq!(out, STAGED, "{mode} (stream off: {off})\n{err}");
+            // A fused walker reads its record arguments in place: a copy would be a store
+            // nothing frees.
+            assert!(
+                !err.contains("not freed"),
+                "{mode} (stream off: {off}) leaks\n{err}"
+            );
         }
     }
 }
