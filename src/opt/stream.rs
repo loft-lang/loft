@@ -22,7 +22,7 @@
 
 use crate::data::{Block, Data, DefType, Value};
 use crate::variables::Function;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 fn off() -> bool {
     crate::env_once!(std::env::var("LOFT_NO_STREAM").is_ok_and(|v| v != "0"))
@@ -69,6 +69,52 @@ impl Ops {
     fn is_push(&self, d: u32) -> bool {
         self.pairs.iter().any(|(p, _)| *p == d)
     }
+}
+
+/// The operators that neither write a store nor raise: reads, comparisons, the arithmetic that
+/// does not divide, the widening conversions.  Matched by family; `OpNew…` (a record made) is
+/// none of them although it shares `OpNe`'s first letters.
+const PURE: [&str; 21] = [
+    "OpGet",
+    "OpLength",
+    "OpEq",
+    "OpNe",
+    "OpLt",
+    "OpLe",
+    "OpGt",
+    "OpGe",
+    "OpAdd",
+    "OpMin",
+    "OpMul",
+    "OpNeg",
+    "OpAbs",
+    "OpNot",
+    "OpAnd",
+    "OpOr",
+    "OpXor",
+    "OpConvFloatFrom",
+    "OpConvLongFromInt",
+    "OpConvBoolFrom",
+    "OpConvTextFrom",
+];
+
+fn nonzero_literal(v: &Value) -> bool {
+    match v.unspan() {
+        Value::Int(k) => *k != 0,
+        Value::Long(k) => *k != 0,
+        Value::Float(k) => *k != 0.0,
+        Value::Single(k) => *k != 0.0,
+        _ => false,
+    }
+}
+
+/// Does the operator `name` over `args` neither write a store nor raise?  A division or a
+/// remainder only by a non-zero literal.
+fn pure_op(name: &str, args: &[Value]) -> bool {
+    if name.starts_with("OpDiv") || name.starts_with("OpRem") {
+        return args.get(1).is_some_and(nonzero_literal);
+    }
+    !name.starts_with("OpNew") && PURE.iter().any(|p| name.starts_with(p))
 }
 
 fn int(v: &Value) -> Option<i32> {
@@ -308,12 +354,15 @@ fn walk_not_local(
                     set.insert(*x);
                 }
                 Value::Call(d, a) => {
-                    if !data.def(*d).name().starts_with("Op") {
+                    let name = data.def(*d).name();
+                    if !name.starts_with("Op") {
                         why.get_or_insert("the walk calls a function");
                     } else if ops.is_push(*d)
                         && let Some(t) = a.first().and_then(var)
                     {
                         pushed.insert(t);
+                    } else if !pure_op(name, a) {
+                        why.get_or_insert("the walk may write a store or fault");
                     }
                 }
                 Value::CallRef(..) => {
@@ -370,38 +419,61 @@ fn walk_not_local(
     None
 }
 
-/// Why the producer `comp` is not LOCAL (needed when the walk can break out), or `None`.
+/// Why the producer `prod` is not LOCAL (needed when the walk can break out, which skips its
+/// later turns), or `None`.  Local: it calls only operators that neither write nor raise, and
+/// writes only its result `r`, its store, and variables named nowhere outside it (`counts`
+/// holds each variable's namings in the whole function).
 fn producer_not_local(
     data: &Data,
-    comp: &Block,
+    ops: &Ops,
+    prod: &Value,
     r: u16,
     store: u16,
-    vars: &Function,
+    counts: &HashMap<u16, usize>,
 ) -> Option<&'static str> {
+    let mut inside: HashMap<u16, usize> = HashMap::new();
+    prod.walk(&mut |n| {
+        if let Some(x) = n.var_named_here() {
+            *inside.entry(x).or_insert(0) += 1;
+        }
+    });
+    let own = |x: u16| x == r || x == store || inside.get(&x) == counts.get(&x);
     let mut why = None;
-    for v in &comp.operators {
-        v.walk(&mut |n| match n {
-            Value::Call(d, a) => {
-                let name = data.def(*d).name();
-                if !name.starts_with("Op") {
-                    why.get_or_insert("the walk breaks and the producer calls a function");
-                } else if let Some(t) = a.first().and_then(var)
-                    && t != r
-                    && t != store
-                    && !crate::data::is_scalar(vars.tp(t))
-                    && !name.starts_with("OpGet")
-                    && !name.starts_with("OpLength")
-                {
-                    why.get_or_insert("the walk breaks and the producer writes a store");
+    prod.walk(&mut |n| match n {
+        Value::Set(x, _) if !own(*x) => {
+            why.get_or_insert("the walk breaks and the producer sets a variable named outside it");
+        }
+        Value::Call(d, a) => {
+            let name = data.def(*d).name();
+            if !name.starts_with("Op") {
+                why.get_or_insert("the walk breaks and the producer calls a function");
+            } else if !pure_op(name, a) {
+                let target = a.first().and_then(var);
+                let pushes_r = ops.is_push(*d) && target == Some(r);
+                if !pushes_r && !target.is_some_and(own) {
+                    why.get_or_insert(
+                        "the walk breaks and the producer writes a store or may fault",
+                    );
                 }
             }
-            Value::CallRef(..) => {
-                why.get_or_insert("the walk breaks and the producer calls through a reference");
-            }
-            _ => {}
-        });
-    }
+        }
+        Value::CallRef(..) => {
+            why.get_or_insert("the walk breaks and the producer calls through a reference");
+        }
+        _ => {}
+    });
     why
+}
+
+/// How many times each variable is named in `code`.
+fn name_counts(code: &Value) -> HashMap<u16, usize> {
+    let mut out = HashMap::new();
+    code.walk(&mut |n| {
+        if let Some(x) = n.var_named_here() {
+            *out.entry(x).or_insert(0) += 1;
+        }
+    });
+    out
 }
 
 /// Fuse every pattern in `list` whose parts pass; answers how many.
@@ -412,6 +484,7 @@ fn fuse_list(
     list: &mut Vec<Value>,
     fresh: &[u16],
     fname: &str,
+    counts: &HashMap<u16, usize>,
 ) -> usize {
     let mut fused = 0;
     let mut at = 0;
@@ -494,7 +567,7 @@ fn fuse_list(
             continue;
         }
         if breaks_out(body)
-            && let Some(why) = producer_not_local(data, comp, r, store, vars)
+            && let Some(why) = producer_not_local(data, ops, prod, r, store, counts)
         {
             decline(why);
             continue;
@@ -537,6 +610,7 @@ fn rewrite(
     v: &mut Value,
     fresh: &mut Vec<u16>,
     fname: &str,
+    counts: &HashMap<u16, usize>,
 ) -> usize {
     let mut n = 0;
     let own = match v.unspan() {
@@ -546,7 +620,7 @@ fn rewrite(
     if let Some(r) = own {
         fresh.push(r);
     }
-    v.for_each_child_mut(&mut |c| n += rewrite(data, ops, vars, c, fresh, fname));
+    v.for_each_child_mut(&mut |c| n += rewrite(data, ops, vars, c, fresh, fname, counts));
     let list = match v {
         Value::Block(b) | Value::Loop(b) => Some(&mut b.operators),
         Value::Span(s) => match &mut s.1 {
@@ -556,7 +630,7 @@ fn rewrite(
         _ => None,
     };
     if let Some(list) = list {
-        n += fuse_list(data, ops, vars, list, fresh, fname);
+        n += fuse_list(data, ops, vars, list, fresh, fname, counts);
     }
     if own.is_some() {
         fresh.pop();
@@ -585,7 +659,16 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         let fname = def.name().to_string();
         let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
         let vars = data.definitions[d as usize].variables.clone();
-        let n = rewrite(data, &ops, &vars, &mut code, &mut Vec::new(), &fname);
+        let names = name_counts(&code);
+        let n = rewrite(
+            data,
+            &ops,
+            &vars,
+            &mut code,
+            &mut Vec::new(),
+            &fname,
+            &names,
+        );
         data.definitions[d as usize].code = code;
         if n > 0 {
             data.definitions[d as usize].variables.reset_intervals();

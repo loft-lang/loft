@@ -125,6 +125,41 @@ fn f_inner_break(v: const vector<integer>) -> integer {
   println("");
   t
 }
+// kept: the walk breaks and the producer writes an element of `w`; staged, every turn writes.
+fn k_break_producer_writes_element() -> text {
+  w = [0, 0, 0, 0, 0, 0];
+  s = 0;
+  for x in [for i in 0..6 { w[i] = i + 10; i }] { if x == 2 { break; } s += x; }
+  "{s} {w}"
+}
+// kept: the walk breaks and the producer writes a record field; staged, q.n = 0+1+2+3+4+5.
+fn k_break_producer_writes_field() -> text {
+  q = P { a: 0 };
+  s = 0;
+  for x in [for i in 0..6 { q.a = q.a + i; i }] { if x == 2 { break; } s += x; }
+  "{s} {q.a}"
+}
+// kept: the walk breaks and the producer appends to a text; staged, all six digits.
+fn k_break_producer_appends_text() -> text {
+  t = "";
+  s = 0;
+  for x in [for i in 0..6 { t += "{i}"; i }] { if x == 2 { break; } s += x; }
+  "{s} {t}"
+}
+// kept: the walk breaks and the producer counts in an outer variable; staged, c = 6.
+fn k_break_producer_counts() -> text {
+  c = 0;
+  s = 0;
+  for x in [for i in 0..6 { c += 1; i }] { if x == 2 { break; } s += x; }
+  "{s} {c}"
+}
+// kept: the walk divides by its element, which may fault; 120/1 + 120/2 + … + 120/5, the
+// element 0 answering null (added as nothing).
+fn k_walk_may_fault() -> integer {
+  t = 0;
+  for x in [for i in 0..6 { i }] { t += (120 / x) ?? 0; }
+  t
+}
 // kept: a record element is not a scalar.
 fn k_record(v: const vector<integer>) -> integer {
   t = 0;
@@ -157,6 +192,11 @@ fn main() {
   println("k_producer_writes {k_producer_writes(V)}");
   println("k_walk_reads_producer_set {k_walk_reads_producer_set(V)}");
   println("f_inner_break {f_inner_break(V)}");
+  println("k_break_producer_writes_element {k_break_producer_writes_element()}");
+  println("k_break_producer_writes_field {k_break_producer_writes_field()}");
+  println("k_break_producer_appends_text {k_break_producer_appends_text()}");
+  println("k_break_producer_counts {k_break_producer_counts()}");
+  println("k_walk_may_fault {k_walk_may_fault()}");
   println("k_record {k_record(V)}");
   println("k_text {k_text(V)}");
 }

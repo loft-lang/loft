@@ -16,6 +16,37 @@ use ir_tail_frame;
 
 COMPREHENSION = "Vector comprehension";
 
+// The operators that neither write a store nor raise (`stream.rs`'s `PURE`), matched by family;
+// `OpNew…` is none of them.
+PURE = ["OpGet", "OpLength", "OpEq", "OpNe", "OpLt", "OpLe", "OpGt", "OpGe", "OpAdd", "OpMin", "OpMul", "OpNeg", "OpAbs", "OpNot", "OpAnd", "OpOr", "OpXor", "OpConvFloatFrom", "OpConvLongFromInt", "OpConvBoolFrom", "OpConvTextFrom"];
+
+fn nonzero_literal(v: ir::Node) -> boolean {
+  match scope_fn::unspan(v) {
+    NdInt { n } => n != 0,
+    // `i64::MIN`, which loft reads as null, is not zero either.
+    NdLong { n } => if n == null { true } else { n! != 0 },
+    NdFloat { f } => f != 0.0,
+    NdSingle { f } => f != 0.0f,
+    _ => false
+  }
+}
+
+// port: stream.rs fn pure_op — the operator neither writes a store nor raises.
+fn pure_op(name: text, args: vector<ir::Node>) -> boolean {
+  if name.starts_with("OpDiv") || name.starts_with("OpRem") {
+    return len(args) > 1 && nonzero_literal(args[1]!);
+  }
+  if name.starts_with("OpNew") {
+    return false;
+  }
+  for p in PURE {
+    if name.starts_with(p) {
+      return true;
+    }
+  }
+  false
+}
+
 struct Ops {
   add_int: integer,
   le_int: integer,
@@ -309,13 +340,16 @@ fn walk_calls(b: ir::Bundle, ops: Ops, n: ir::Node, pushed: &vector<integer>) ->
   why = "";
   match n {
     NdCall { def_nr, args } => {
-      if !ir_pass_tree::def_name(b, def_nr).starts_with("Op") {
+      name = ir_pass_tree::def_name(b, def_nr);
+      t = if len(args) > 0 { ir_pass_tree::var_of(args[0]!) } else { null };
+      if !name.starts_with("Op") {
         why = "the walk calls a function";
-      } else if is_push(ops, def_nr) && len(args) > 0 {
-        t = ir_pass_tree::var_of(args[0]!);
-        if t != null && !pushed.contains(t!) {
+      } else if is_push(ops, def_nr) && t != null {
+        if !pushed.contains(t!) {
           pushed += [t!];
         }
+      } else if !pure_op(name, args) {
+        why = "the walk may write a store or fault";
       }
     },
     NdCallRef => why = "the walk calls through a function reference",
@@ -393,18 +427,35 @@ fn walk_not_local(b: ir::Bundle, ops: Ops, f: ir::Function, body: vector<ir::Nod
   ""
 }
 
-// port: stream.rs fn producer_not_local — why the producer is not LOCAL (a walk that breaks).
-fn producer_not_local(b: ir::Bundle, n: ir::Node, r: integer, store: integer, f: ir::Function) -> text {
+// Every variable `n` names, counted into `counts` (indexed by variable number).
+fn count_all(n: ir::Node, counts: &vector<integer>) {
+  x = named_here(n);
+  if x >= 0 {
+    while len(counts) <= x {
+      counts += [0];
+    }
+    counts[x] = counts[x]! + 1;
+  }
+  for c in scope_fn::children(n) {
+    count_all(c, counts);
+  }
+}
+
+fn producer_effect(b: ir::Bundle, ops: Ops, n: ir::Node, r: integer, store: integer, inside: vector<integer>, counts: vector<integer>) -> text {
   why = "";
   match n {
+    NdSet { var, inner: _ } => if !own(var, r, store, inside, counts) {
+      why = "the walk breaks and the producer sets a variable named outside it";
+    },
     NdCall { def_nr, args } => {
       name = ir_pass_tree::def_name(b, def_nr);
       if !name.starts_with("Op") {
         why = "the walk breaks and the producer calls a function";
-      } else if len(args) > 0 {
-        t = ir_pass_tree::var_of(args[0]!);
-        if t != null && t! != r && t! != store && !ir_tail_frame::is_scalar(scope_fn::tp(f, t!)) && !name.starts_with("OpGet") && !name.starts_with("OpLength") {
-          why = "the walk breaks and the producer writes a store";
+      } else if !pure_op(name, args) {
+        t = if len(args) > 0 { ir_pass_tree::var_of(args[0]!) } else { null };
+        pushes_r = is_push(ops, def_nr) && t != null && t! == r;
+        if !pushes_r && (t == null || !own(t!, r, store, inside, counts)) {
+          why = "the walk breaks and the producer writes a store or may fault";
         }
       }
     },
@@ -412,7 +463,7 @@ fn producer_not_local(b: ir::Bundle, n: ir::Node, r: integer, store: integer, f:
     _ => {}
   }
   for c in scope_fn::children(n) {
-    w = producer_not_local(b, c, r, store, f);
+    w = producer_effect(b, ops, c, r, store, inside, counts);
     if why == "" {
       why = w;
     }
@@ -420,8 +471,22 @@ fn producer_not_local(b: ir::Bundle, n: ir::Node, r: integer, store: integer, f:
   why
 }
 
+// The producer's own variable: its result, its store, or one named nowhere outside it.
+fn own(x: integer, r: integer, store: integer, inside: vector<integer>, counts: vector<integer>) -> boolean {
+  x == r || x == store || (inside[x] ?? 0) == (counts[x] ?? 0)
+}
+
+// port: stream.rs fn producer_not_local — why the producer is not LOCAL (a walk that breaks):
+// it calls only operators that neither write nor raise, and writes only `r`, its store and
+// variables named nowhere outside it.
+fn producer_not_local(b: ir::Bundle, ops: Ops, prod: ir::Node, r: integer, store: integer, counts: vector<integer>) -> text {
+  inside: vector<integer> = [];
+  count_all(prod, inside);
+  producer_effect(b, ops, prod, r, store, inside, counts)
+}
+
 // port: stream.rs fn fuse_list — every pattern in `list` whose parts pass, fused.
-fn fuse_list(b: ir::Bundle, ops: Ops, f: ir::Function, list: vector<ir::Node>, fresh: vector<integer>, fname: text, c: Count) -> vector<ir::Node> {
+fn fuse_list(b: ir::Bundle, ops: Ops, f: ir::Function, list: vector<ir::Node>, fresh: vector<integer>, fname: text, c: Count, counts: vector<integer>) -> vector<ir::Node> {
   at = 0;
   while true {
     st = statements(list);
@@ -515,11 +580,7 @@ fn fuse_list(b: ir::Bundle, ops: Ops, f: ir::Function, list: vector<ir::Node>, f
         }
       }
       if brk {
-        for o in comp.operators {
-          if why == "" {
-            why = producer_not_local(b, o, r, store, f);
-          }
-        }
+        why = producer_not_local(b, ops, prod, r, store, counts);
       }
     }
     if why != "" {
@@ -556,7 +617,7 @@ fn fuse_list(b: ir::Bundle, ops: Ops, f: ir::Function, list: vector<ir::Node>, f
 
 // port: stream.rs fn rewrite — bottom-up, so a chain fuses stage by stage; `fresh` the results
 // of the comprehensions enclosing the node.
-fn rewrite(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, fresh: vector<integer>, fname: text, c: Count) -> ir::Node {
+fn rewrite(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, fresh: vector<integer>, fname: text, c: Count, counts: vector<integer>) -> ir::Node {
   inner_fresh = fresh;
   match scope_fn::unspan(v) {
     NdBlock { block } => if block[0]!.name == COMPREHENSION {
@@ -571,10 +632,10 @@ fn rewrite(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, fresh: vector<
   if len(kids) == 0 {
     return v;
   }
-  v2 = ir_pass_tree::with_children(v, [for k in kids { rewrite(b, ops, f, k, inner_fresh, fname, c) }]);
+  v2 = ir_pass_tree::with_children(v, [for k in kids { rewrite(b, ops, f, k, inner_fresh, fname, c, counts) }]);
   match v2 {
-    NdBlock { block } => ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, fuse_list(b, ops, f, block[0]!.operators, inner_fresh, fname, c))] },
-    NdLoop { block } => ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, fuse_list(b, ops, f, block[0]!.operators, inner_fresh, fname, c))] },
+    NdBlock { block } => ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, fuse_list(b, ops, f, block[0]!.operators, inner_fresh, fname, c, counts))] },
+    NdLoop { block } => ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, fuse_list(b, ops, f, block[0]!.operators, inner_fresh, fname, c, counts))] },
     _ => v2
   }
 }
@@ -603,7 +664,9 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     }
     d_nr = d#index;
     c = Count { n: 0 };
-    code = rewrite(b, ops, d.variables, d.code[0]!, [], d.name, c);
+    counts: vector<integer> = [];
+    count_all(d.code[0]!, counts);
+    code = rewrite(b, ops, d.variables, d.code[0]!, [], d.name, c, counts);
     if c.n > 0 {
       b.data.definitions[d_nr].code = [code];
       ir_pass_tree::relayout(b, d_nr);

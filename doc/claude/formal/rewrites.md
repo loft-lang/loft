@@ -7278,11 +7278,16 @@ Guard `loft-suite/rules/rewrites/R-ForwardWalk/a-walk-over-a-field-reads-its-len
                  scalar variables the producer never sets and variables it sets itself;
                  it sets only variables the producer never names; its one store write is
                  a push into the result of a comprehension that encloses the pattern; and
-                 it calls nothing but operators.  A `break` the walk takes leaves the
-                 push's loop, skipping producer turns, so it is admitted only when the
-                 producer is local in the same sense: no call but operators, no write but
-                 its own variables and `R`.  A `continue` ends the push's turn, of which
-                 the push was the last statement.  Anything else keeps the vector.
+                 it calls only operators that neither write a store nor raise — reads,
+                 comparisons, the arithmetic that does not divide, the widening
+                 conversions, a division only by a non-zero literal — since a fault, too,
+                 would move to between producer turns.  A `break` the walk takes leaves
+                 the push's loop, skipping producer turns, so it is admitted only when the
+                 producer is local as well: it calls only such operators, and writes only
+                 `R`, its store and variables named nowhere outside it — judged by what
+                 each operator does, never by the shape of the place it writes.  A
+                 `continue` ends the push's turn, of which the push was the last
+                 statement.  Anything else keeps the vector.
                  `R` is still made, empty: the store records see the same stores.
                  Switch `LOFT_NO_STREAM=1`; `LOFT_TRACE_STREAM=1` names each walk fused or
                  kept, and why.

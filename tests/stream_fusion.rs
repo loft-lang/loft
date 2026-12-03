@@ -10,6 +10,10 @@
 //! @falsified-at: c238e625da with `producer_not_local` answering `None` — the walk that breaks
 //!   over a printing producer was fused: it printed `q3 q1 q4 q1 q5` where the staged program
 //!   prints all ten (both tests failed), and the trace showed it fused.
+//! @falsified-at: 143c36cffa, whose producer check read a write's target by its first
+//!   argument's shape — the walk that breaks over a producer writing `w[i]` answered
+//!   `1 [10,11,12,0,0,0]` (staged `1 [10,11,12,13,14,15]`), one over a producer counting in an
+//!   outer variable `1 3` (staged `1 6`); both fused in the trace.
 
 use loft::file_access as fa;
 
@@ -37,11 +41,16 @@ k_producer_writes 390\n\
 k_walk_reads_producer_set 390\n\
 r3 r1 r4 r1 r5 r9 r2 r6 r5 r3 \n\
 f_inner_break 18\n\
+k_break_producer_writes_element 1 [10,11,12,13,14,15]\n\
+k_break_producer_writes_field 1 15\n\
+k_break_producer_appends_text 1 012345\n\
+k_break_producer_counts 1 6\n\
+k_walk_may_fault 274\n\
 k_record 39\n\
 k_text 20\n";
 
 /// The rule's verdict on every walk over a fresh comprehension, as its trace prints it.
-const VERDICTS: [&str; 18] = [
+const VERDICTS: [&str; 23] = [
     "n_f_bool loop8 fused",
     "n_f_break_pure loop8 fused",
     "n_f_chain loop11 fused",
@@ -53,10 +62,15 @@ const VERDICTS: [&str; 18] = [
     "n_f_map_map loop7 fused",
     "n_f_producer_prints loop9 fused",
     "n_f_scalar_read loop8 fused",
+    "n_k_break_producer_appends_text loop7 declined: the walk breaks and the producer writes a store or may fault",
+    "n_k_break_producer_counts loop7 declined: the walk breaks and the producer sets a variable named outside it",
     "n_k_break_producer_prints loop9 declined: the walk breaks and the producer calls a function",
+    "n_k_break_producer_writes_element loop7 declined: the walk breaks and the producer writes a store or may fault",
+    "n_k_break_producer_writes_field loop7 declined: the walk breaks and the producer writes a store or may fault",
     "n_k_index loop8 declined: the walk names the vector, its result or its index",
     "n_k_producer_writes loop8 declined: the walk names a variable that is not a scalar",
     "n_k_walk_calls loop8 declined: the walk calls a function",
+    "n_k_walk_may_fault loop7 declined: the walk may write a store or fault",
     "n_k_walk_prints loop8 declined: the walk calls a function",
     "n_k_walk_reads_producer_set loop8 declined: the walk reads a variable the producer sets",
     "n_k_walk_writes_read loop8 declined: the walk sets a variable the producer names",
@@ -72,7 +86,8 @@ fn run(mode: &str, stream_off: bool, trace: bool) -> (String, String) {
         cmd.env("LOFT_NO_STREAM", "1");
     }
     if trace {
-        cmd.env("LOFT_TRACE_STREAM", "1");
+        // A cached image skips the passes, and with them the trace.
+        cmd.env("LOFT_TRACE_STREAM", "1").env("LOFT_NO_CACHE", "1");
     }
     let out = cmd.output().expect("run loft");
     (
