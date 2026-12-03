@@ -4619,9 +4619,15 @@ impl FnWriter<'_> {
         if crate::env_once!(std::env::var("LOFT_NO_RECPTR_HELD").is_ok_and(|v| v != "0")) {
             return None;
         }
-        let Value::Set(_, value) = op.unspan() else {
+        let Value::Set(bound, value) = op.unspan() else {
             return None;
         };
+        // `@FR-B-Copy` — the element's address is the binding's only while the binding IS the
+        // element: a bind the scope pass gave its own copy (`Function::materialised_views`)
+        // lives at the copy's address, and a write into the element must not reach it.
+        if self.vars.materialised_views.contains(bound) {
+            return None;
+        }
         let data = self.cx.data;
         let read = |node: &Value| -> Option<(String, i64, String, bool)> {
             let Value::Call(def_nr, args) = node.unspan() else {

@@ -269,8 +269,20 @@ pub(super) fn collect_views_to_materialise(
     database: &crate::database::Stores,
     disturbed: Option<&DisturbedParams>,
 ) -> (HashMap<u16, Disturbance>, Vec<WriteBack>) {
-    let (mut out, write_backs) =
-        ViewWalk::run(code, function, data, None, disturbed, Some(database), 0);
+    // `@FR-B-Copy` — a plain bind holds the value AT THE BIND, so the walk also answers the
+    // binds something writes through, and the ones whose place another route writes.
+    let copy_rule = crate::use_analysis::written_through_locals(code, data);
+    let (mut out, _, write_backs) = ViewWalk::run_seeded(
+        code,
+        function,
+        data,
+        None,
+        disturbed,
+        Some(database),
+        0,
+        &[],
+        Some(copy_rule),
+    );
     out.retain(|v, _| {
         !function.name(*v).starts_with("_plink")
             && !function.name(*v).starts_with("__vplace")
@@ -440,6 +452,13 @@ pub(super) struct ViewWalk<'a> {
     /// allocate nothing.
     fnref_targets: HashMap<u16, u32>,
     fnref_captures: HashMap<u16, Vec<(i32, u16)>>,
+    /// `@FR-B-Copy` — the locals something writes THROUGH
+    /// ([`crate::use_analysis::written_through_locals`]), present only when the walk answers
+    /// the materialise question.  A plain bind among them takes its copy at the bind.
+    copy_rule: Option<HashSet<u16>>,
+    /// The open views made by a plain `=` bind ([`Self::is_plain_bind`]): the bindings the copy
+    /// rule covers.  A loop variable, a capture, a link and a compiler temp are not among them.
+    plain_binds: HashSet<u16>,
 }
 
 /// One write [`ViewWalk::place_writes`] found: the place, its depth, its literal root index,
@@ -508,6 +527,7 @@ impl ViewWalk<'_> {
             database,
             start_line,
             &[],
+            None,
         );
         (out, write_backs)
     }
@@ -518,7 +538,10 @@ impl ViewWalk<'_> {
     /// (`@FR-B-Ref-Reshape`: a plain parameter aliases the caller's element as a `&` one
     /// does).  Answers the views used after a disturbance, the seeds a disturbance reached at
     /// all, used or not, and the write-backs the walk saw.
-    #[expect(clippy::too_many_arguments, reason = "run's arguments plus the seeds")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "run's arguments plus the seeds and the copy rule"
+    )]
     pub(super) fn run_seeded<'a>(
         code: &Value,
         function: &'a Function,
@@ -528,6 +551,7 @@ impl ViewWalk<'_> {
         database: Option<&'a crate::database::Stores>,
         start_line: u32,
         seeds: &[(u16, u16, u32)],
+        copy_rule: Option<HashSet<u16>>,
     ) -> (HashMap<u16, Disturbance>, HashSet<u16>, Vec<WriteBack>) {
         let has_fnref =
             (0..function.count()).any(|v| matches!(function.tp(v).base(), Type::Function(..)));
@@ -575,6 +599,8 @@ impl ViewWalk<'_> {
             value_clears: HashSet::default(),
             fnref_targets,
             fnref_captures,
+            copy_rule,
+            plain_binds: HashSet::default(),
         };
         walk.walk_block(std::slice::from_ref(code));
         let reached = seeds
@@ -941,7 +967,7 @@ impl ViewWalk<'_> {
                     // A write THROUGH the view itself (`e.n = 41; v[0] = e`) is what the view
                     // was taken for: the write-back then puts back what it wrote, which is
                     // already there.  Only a write by another route loses it.
-                    c == root.0 && place.0 != v && !self.written.contains_key(&v) && {
+                    c == root.0 && place.0 != v && {
                         let dv = self.view_depth.get(&v).copied().unwrap_or(0);
                         let distinct = matches!((self.view_index.get(&v), index), (Some(a), Some(b)) if *a != b);
                         // Same record level: the two byte ranges.  A write deeper than the
@@ -957,9 +983,14 @@ impl ViewWalk<'_> {
                 .map(|&(v, _, _)| v)
                 .collect();
             for v in hit {
-                self.written.insert(v, self.line);
+                self.written.entry(v).or_insert(self.line);
+                if self.plain_binds.contains(&v) {
+                    let d = self.copy_disturbance(ViewCause::Written, root.0);
+                    record_cause(&mut self.shaken, v, d);
+                }
             }
         }
+        self.shake_written_by_calls(stmt);
     }
 
     /// Every place `stmt` writes into, at any depth inside it: a whole record copied in
@@ -1721,7 +1752,112 @@ impl ViewWalk<'_> {
                 if let Some(i) = index {
                     self.view_index.insert(*v, i);
                 }
+                self.note_plain_bind(*v, rhs);
             }
+        }
+    }
+
+    /// `@FR-B-Copy` — is `Set(v, rhs)` a plain bind the copy rule covers?  An author's `=` of a
+    /// projection or a place return.  Not a `&` link, a loop variable (`@FR-I-Item`), a match
+    /// capture (`@FR-P-Cap-View`) or anything the lowering bound for itself.
+    fn is_plain_bind(&self, v: u16, rhs: &Value) -> bool {
+        let f = self.function;
+        !f.name(v).starts_with('_')
+            && !f.is_compiler_generated(v)
+            && !matches!(f.tp(v).base(), Type::RefVar(_))
+            && !is_place_link(f, v)
+            && !f.is_amp_link(v)
+            && !f.is_amp_container_link(v)
+            && !f.text_payload_views.contains(&v)
+            && !f.group_write_views.contains_key(&v)
+            && !keyed_payload_view(f, v)
+            && !matches!(rhs.unspan(), Value::Var(src) if f.is_loop_step_view(*src))
+    }
+
+    /// Record a plain bind that was just opened as a view; one the function writes through takes
+    /// its copy at once (`ViewCause::WrittenThrough`).
+    fn note_plain_bind(&mut self, v: u16, rhs: &Value) {
+        self.plain_binds.remove(&v);
+        let Some(written_through) = &self.copy_rule else {
+            return;
+        };
+        if !self.is_plain_bind(v, rhs) {
+            return;
+        }
+        let Some(container) = self
+            .open
+            .iter()
+            .flatten()
+            .find(|(view, _, _)| *view == v)
+            .map(|(_, c, _)| *c)
+        else {
+            return;
+        };
+        self.plain_binds.insert(v);
+        if written_through.contains(&v) {
+            let d = self.copy_disturbance(ViewCause::WrittenThrough, container);
+            record_cause(&mut self.out, v, d);
+        }
+    }
+
+    /// The record of a copy-rule event at the statement being walked.
+    fn copy_disturbance(&self, cause: ViewCause, container: u16) -> Disturbance {
+        Disturbance {
+            cause,
+            line: self.line,
+            via: None,
+            container,
+            replaced: false,
+            rebuilt_part: false,
+            provisional: self.loop_edge,
+        }
+    }
+
+    /// `@FR-B-Copy` — shake the plain binds whose place `stmt` writes by a CALL: a callee that
+    /// writes through a parameter rooted at the bind's container, or one this walk cannot read
+    /// ([`crate::use_analysis::written_through_locals`] errs toward written).  Coarse — any
+    /// place of the container — which costs at most a copy.
+    fn shake_written_by_calls(&mut self, stmt: &Value) {
+        if self.copy_rule.is_none() || self.plain_binds.is_empty() {
+            return;
+        }
+        let mut roots: HashSet<u16> = HashSet::default();
+        stmt.walk(&mut |n| match n {
+            Value::Call(d, _) if !self.data.def(*d).name().starts_with("Op") => {
+                roots.extend(crate::use_analysis::written_through_locals(n, self.data));
+            }
+            Value::CallRef(..) => {
+                roots.extend(crate::use_analysis::written_through_locals(n, self.data));
+            }
+            _ => {}
+        });
+        if roots.is_empty() {
+            return;
+        }
+        // A root that is itself an open view names its containers too.
+        let mut containers = roots.clone();
+        for &(view, c, _) in self.open.iter().flatten() {
+            if roots.contains(&view) {
+                containers.insert(c);
+            }
+        }
+        for &r in &roots {
+            if let Some(others) = self.param_aliases.get(&r) {
+                containers.extend(others.iter().copied());
+            }
+        }
+        let hit: Vec<(u16, u16)> = self
+            .open
+            .iter()
+            .flatten()
+            .filter(|(view, c, _)| {
+                self.plain_binds.contains(view) && !roots.contains(view) && containers.contains(c)
+            })
+            .map(|(view, c, _)| (*view, *c))
+            .collect();
+        for (view, c) in hit {
+            let d = self.copy_disturbance(ViewCause::Written, c);
+            record_cause(&mut self.shaken, view, d);
         }
     }
 

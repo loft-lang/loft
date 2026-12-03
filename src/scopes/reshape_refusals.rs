@@ -481,6 +481,7 @@ fn param_dead_at_disturbance(
             Some(database),
             cdef.position.line,
             seeds,
+            None,
         )
     };
     let (plain, _, _) = walk(&[]);
@@ -640,7 +641,7 @@ fn def_reshape_refusals(
                      `{container}` leaves that place with nothing to point at"
                 ),
             ),
-            ViewCause::Overwritten => (
+            ViewCause::Overwritten | ViewCause::Written | ViewCause::WrittenThrough => (
                 format!("overwrite the part of `{container}` that holds `{view_name}`"),
                 format!(
                     "the write releases what the old value owned, so a write through \

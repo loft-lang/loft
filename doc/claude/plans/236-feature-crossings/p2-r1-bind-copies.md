@@ -1,0 +1,79 @@
+# P2-R1 — a bind copies; `&` links
+
+The owner's ruling (2026-12-03, [p2-recursive-types.md § The owner's ruling on finding
+4](p2-recursive-types.md#the-owners-ruling-on-finding-4-and-what-it-reaches-2026-12-03)): **a
+bind semantically COPIES; the compiler optimises the copy away where it cannot be observed.
+`&` is the link.**  It lands together with P2-L1, the lint that reports a copy written and
+dropped (owner, 2026-12-03): neither goes to the merger without the other.
+
+## The invariant
+
+**A binding made by `=` holds the source's value AT THE BIND.**  Nothing written after it —
+through the binding, or into the source place by any route — is seen by the other side.  The
+view stays as the implementation exactly where no such write exists while the binding is live.
+
+The forms it covers: a plain bind of a projection (`c = o.inner`, `e = v[i]`, `a = vv[0]`,
+`c = o.inner.deep`, `c = b.xs` off a loop variable) and of a place return (`e = first(s)`).
+Not covered, because they are not binds: a loop variable, a match capture, a parameter, a
+closure's capture.
+
+## The one site
+
+`ViewWalk` (`src/scopes/view_walk.rs`) already decides when a view becomes a copy:
+`collect_views_to_materialise` answers the views a disturbance (`(B-Disturb)`) reaches while
+they are live, and `scan_set` strips the deps (a record) or refills a buffer (a collection) for
+each.  The rule adds two events to that one answer, and nothing beside it:
+
+| Cause | When | Today |
+|---|---|---|
+| `WrittenThrough` | a write reaches the binding — a field or element write rooted at it, a callee that writes that parameter, a `&` argument, a call through a function value, a native (`use_analysis::written_through_locals`, which counts what it cannot see into as a write) | the write lands in the source |
+| `Written` | the place the binding names, or a place inside it, is written by another route while the binding is live, and the binding is used after — a field set, a record copied in, a growth or removal, in this frame (`track_write_backs`' `written`) or by a callee writing a parameter rooted at the container | the binding re-reads the new value |
+
+The advice `view-copied` is told of nothing: a copy is now what the bind means.
+
+## Failure paths
+
+1. **A write into the place the walk does not see** — through another parameter that shares the
+   store (`param_aliases`), a link, a closure, a callee.  The binding then reads the new value:
+   silent.  The walk errs toward WRITTEN for every call it cannot read; the matrix cells r07 and
+   r09 hold the callee and the link.
+2. **A write through the binding the walk does not see** — the binding handed to a callee, a
+   lambda, a `&`.  `written_through_locals` errs toward written (r08).
+3. **A member that cannot be copied** (a droppable without `OpCopy`, a generator handle):
+   `(H-View-Drop)` refuses a disturbance of its container while such a view is used; the two
+   new events are refused the same way, and `&` is the spelling.
+4. **The cost** — a copy in a hot loop.  A view only READ, whose source nothing writes while it
+   is live, stays a view (r17); the copy of a collection reuses one buffer per site.
+5. **A loop variable or capture caught by the new events** — `(I-Item)` and `(P-Cap-View)` are
+   restated to stand without `(B-View)`, and the walk leaves them out (r18).
+
+## The matrix
+
+`probes/p2-r1-bind-copies/` — one program per shape, the EXPECT the copy rule's answer, run with
+`probes/p2-recursive/run_probes.sh` on interp, native and ship.
+
+| Cell | Shape | Before the rule |
+|---|---|---|
+| r01 / r05 / r10b / r11 | a field, element, nested or vector-of-vectors view written through | the write reached the source (`9 9`) |
+| r02 / r06 / r10 / r12 / r26 | the source written (field, element, nested, inner vector, whole slot) | the binding re-read it |
+| r03 / r04 | the three-line swap of fields / elements | `2 2` — no swap |
+| r07 / r08 / r09 | a callee writes the source / the binding; a link writes the source | the write crossed |
+| r13 / r14 | a nested vector appended to; a vector field off a loop variable written | the write crossed |
+| r15 | a place return bound plainly | a view (`9 9`) |
+| r21 / r22 / r24 | a bind in a loop with the source written; a conditional write; a nullable child | crossed |
+| r17 / r18 / r20 / r23 / r25 | controls: read-only, loop variable, `&` projection, written back, put in a literal | pass |
+
+## What it reaches
+
+Every corpus site whose meaning changes is a `WrittenThrough` or `Written` materialisation, so
+`LOFT_TRACE_DISTURB=1` over the corpora lists them; each is read, and one that meant the alias is
+spelled `&`.  The regex scan's upper bound: 152 in `selfhost/`, 141 in the suite's `rules/`, 43
+in `tests/scripts`, 4 in `bench/`.
+
+## Owed with it
+
+- The rule text: `(B-View)` / `(H-View)` an optimisation, `(B-Copy)` the meaning, `(B-View-Base)`
+  and `(B-View-Depth)` folded in, `(I-Item)` / `(P-Cap-View)` restated, `(B-Disturb)`'s
+  "a view of an overwritten place re-reads" removed.
+- A `@C` entry, `freeze:broken`, a CHANGELOG entry.
+- P2-L1, in the same delivery.

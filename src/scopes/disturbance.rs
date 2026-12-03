@@ -56,6 +56,9 @@ pub(super) fn report_materialised_view(
         return;
     }
     match cause {
+        // A plain bind copies (`@FR-B-Copy`): the copy is what the program says, so there is
+        // nothing to tell the author.
+        ViewCause::Written | ViewCause::WrittenThrough => {}
         ViewCause::Reshaped => {
             crate::copy_manifest::note_materialised_view(data, vname, cname, fname, via, at);
         }
@@ -841,6 +844,12 @@ pub enum ViewCause {
     /// A whole record is written into a place, which releases what the old value owned
     /// (@FR-B-Disturb's fifth event, loft#2391).
     Overwritten,
+    /// `@FR-B-Copy` — the place a plain bind names is written by another route while the
+    /// binding is live: the binding holds the value AT THE BIND, so it takes its copy there.
+    Written,
+    /// `@FR-B-Copy` — something writes THROUGH a plain bind: the write lands in the binding's
+    /// own copy, never in the place it was read from.
+    WrittenThrough,
 }
 
 /// One disturbance of a container, as the walk saw it.
