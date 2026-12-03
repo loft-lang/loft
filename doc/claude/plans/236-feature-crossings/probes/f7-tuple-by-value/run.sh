@@ -6,6 +6,7 @@
 #   M4: each own_* probe at N = 10^5 and 10^6; the answer and the PROGRAM's peak RSS (a native
 #       build is made with --out and run alone: timing `loft --native` reads the C compiler).
 # Usage: run.sh [loft-binary]   (perf wants a release build; the installed main is one)
+case "${1:-}" in -h|--help) sed -n '4,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0;; esac
 L=${1:-loft}
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)

@@ -7,6 +7,9 @@ Every probe runs on each given loft binary, interpreter and --native, with the l
 """
 import subprocess, sys, os, glob
 P = os.path.dirname(os.path.abspath(__file__)) + "/claims"
+if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+    print(__doc__.strip())
+    sys.exit(0)
 BINS = {f"loft{i}": b for i, b in enumerate(sys.argv[1:])}
 env = dict(os.environ, LOFT_STORES="warn", LOFT_NATIVE_LEAK_CHECK="1", LOFT_TIMEOUT="120")
 for f in sorted(glob.glob(P + "/*.loft")):
