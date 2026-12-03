@@ -9907,13 +9907,22 @@ pub(crate) fn written_through_locals(body: &Value, data: &Data) -> HashSet<u16> 
     written
 }
 
-/// The variable an argument is a place of: the variable itself, or the root of a projection
-/// chain on it.
+/// The variable an argument is a place of: the variable itself, the root of a projection
+/// chain on it, or what a `&` argument links (`OpCreateStack(Var(x))` / `OpVarRef(Var(x))`, the
+/// link's spelling at a call: `poke(sc.els)` to a `&vector` parameter hands
+/// `OpCreateStack(__ref_1)` with `__ref_1 = sc.els`).  Any other shape answers `None`: it is a
+/// value the call computes, not a place of a local.
 fn arg_root(data: &Data, arg: &Value) -> Option<u16> {
     match arg.unspan() {
         Value::Var(v) => Some(*v),
         Value::Call(op, items) if is_projection_op(data, *op) => {
             items.first().and_then(|a| arg_root(data, a))
+        }
+        Value::Call(op, items)
+            if items.len() == 1
+                && matches!(data.def(*op).name(), "OpCreateStack" | "OpVarRef") =>
+        {
+            arg_root(data, &items[0])
         }
         _ => None,
     }

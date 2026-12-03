@@ -400,10 +400,10 @@ struct Table  { data: hash<Entry[key]> }
 ```loft
 t = Table { data: [] };
 t.data += [Entry { key: "x", value: 1 }];
-e = t.data["x"];
+e = &t.data["x"];
 if e == null { seen = "not found"; }
 else { e.value += 1; }
-assert((t.data["x"].value ?? -1) == 2 and seen == "", "found, and written through the view");
+assert((t.data["x"].value ?? -1) == 2 and seen == "", "found, and written through the link");
 t.data["x"] = null;   // remove entry
 t.data += [Entry { key: "b", value: 2 }, Entry { key: "a", value: 1 }];
 for row in t.data { seen += row.key; }  // iterates in key order (@C151)

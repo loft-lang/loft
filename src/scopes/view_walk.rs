@@ -169,8 +169,8 @@ fn reshaped_via_call(stmt: &Value, data: &Data, removed: &RemovedParams) -> Hash
     out
 }
 
-/// Record `d` for `view`: a confirmed copy-rule event outranks a disturbance, and
-/// [`ViewCause::Reshaped`] is kept over the other disturbances.
+/// Record `d` for `view`: a confirmed copy-rule event outranks every disturbance, recorded
+/// before it or after, and [`ViewCause::Reshaped`] is kept over the other disturbances.
 fn record_cause(map: &mut HashMap<u16, Disturbance>, view: u16, d: Disturbance) {
     let slot = map.entry(view).or_insert(d);
     let copy_rule = |c: ViewCause| matches!(c, ViewCause::Written | ViewCause::WrittenThrough);
@@ -180,6 +180,9 @@ fn record_cause(map: &mut HashMap<u16, Disturbance>, view: u16, d: Disturbance) 
         // that reads its container; kept, the disturbance would leave a later split over
         // another container a view its own write goes through.
         (_, 0) if copy_rule(d.cause) && !copy_rule(slot.cause) => *slot = d,
+        // …and it is kept: a disturbance recorded after it (a removal, below) would report a
+        // copy the bind already means.
+        (0, _) if copy_rule(slot.cause) => {}
         // A loop-head record confirmed by the statement that disturbs (`Disturbance::provisional`).
         (p, 0) if p > 0 => *slot = d,
         // A confirmed record is never demoted, and an outer loop's record outlives an inner one's.
@@ -997,7 +1000,6 @@ impl ViewWalk<'_> {
                 }
             }
         }
-        self.shake_written_by_calls(stmt);
     }
 
     /// Every place `stmt` writes into, at any depth inside it: a whole record copied in
@@ -1241,6 +1243,9 @@ impl ViewWalk<'_> {
             }
         }
         self.disturb_via_calls(stmt);
+        // A callee's write is a callee's shake: on loft#2349's path it lands after the reads
+        // an argument completes before the call, as a growth one frame down does.
+        self.shake_written_by_calls(stmt);
         let established = established_stores(stmt, self.function, self.data, Establish::Callees);
         self.shake(&established, ViewCause::Reassigned, None);
     }
@@ -1869,6 +1874,12 @@ impl ViewWalk<'_> {
         for &r in &roots {
             if let Some(others) = self.param_aliases.get(&r) {
                 containers.extend(others.iter().copied());
+            }
+            // A temporary the lowering bound to a place (`__ref_1 = sc.els`, handed to a `&`
+            // parameter as `OpCreateStack(__ref_1)`) is no open view, and its type's deps name
+            // the container it borrows.
+            if self.function.is_compiler_generated(r) {
+                containers.extend(self.function.tp(r).depend());
             }
         }
         let hit: Vec<(u16, u16)> = self
