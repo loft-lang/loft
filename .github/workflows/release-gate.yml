@@ -127,7 +127,9 @@ jobs:
   consumers:
     name: consumer-main-health.yml
     uses: ./.github/workflows/consumer-main-health.yml
-    secrets: inherit
+    # The one secret it uses, not every secret this workflow holds: it runs package code.
+    secrets:
+      CONSUMER_TOKEN: ${{ secrets.CONSUMER_TOKEN }}
 
   # The one line the release reads.  A called workflow's result is `success` only when
   # every job in it succeeded, so a red advisory job inside `ci.yml` is a red `ci` here

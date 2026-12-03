@@ -392,7 +392,9 @@ jobs:
   consumers:
     name: consumer-main-health.yml
     uses: ./.github/workflows/consumer-main-health.yml
-    secrets: inherit
+    # The one secret it uses, not every secret this workflow holds: it runs package code.
+    secrets:
+      CONSUMER_TOKEN: ${{ secrets.CONSUMER_TOKEN }}
 
   crates-io:
     # @windows-exempt: platform-free — publishes the crate
