@@ -203,7 +203,8 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   match el_types::base(x.tp) {
     TyReference { n: rn } => {
       nm = el::def(e, rn).name;
-      nd = el::def_nr(e, "t_{len(nm)}{nm}_next");
+      nd0 = el::def_nr(e, "t_{len(nm)}{nm}_#next");
+      nd = if nd0 >= 0 { nd0 } else { el::def_nr(e, "t_{len(nm)}{nm}_next") };
       if nd >= 0 && !(x.tp is TyOptional) {
         if !el::def(e, nd).operator_form {
           el::refuse(e, "a `for` over a type whose `next` is no `operator`");

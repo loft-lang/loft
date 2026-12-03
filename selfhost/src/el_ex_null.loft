@@ -1242,8 +1242,9 @@ pub fn operator_member(e: el::El, form: text, lt: ir::TypeT, rt: ir::TypeT) -> i
   // chosen among as `a.compare(b)` would choose (`@FR-Disp-Select`); none applying, or no set,
   // leaves the receiver's own key.  Two applying is no operator.
   lrec = match el_types::base(el_types::unrewritten(lt)) { TyReference { n: _ } => true, TyEnum { n: _ } => true, _ => false };
+  opk = el::op_key(form);
   key = if form == "" || el_types::is_unknown(lt) || !lrec { -1 } else { find_op_method(e, form, el_types::unrewritten(lt)) };
-  set = if key >= 0 { el::def_nr(e, form) } else { -1 };
+  set = if key >= 0 { el::def_nr(e, opk) } else { -1 };
   if set >= 0 && el::def(e, set).def_type == el::DT_DYNAMIC {
     ch = el_dispatch::select_static(e, set, el_dispatch::routed([el_types::unrewritten(lt), el_types::unrewritten(rt)]));
     if ch == -2 {
@@ -1267,14 +1268,15 @@ pub fn find_op_method(e: el::El, form: text, tp: ir::TypeT) -> integer {
     return -1;
   }
   td = el::def(e, tn);
+  opk = el::op_key(form);
   holder = len(td.bounds) > 0 && el_types::type_var(e, ir::TyReference { n: tn, dep: [] }) >= 0;
   base = if td.instance_of >= 0 { el::def(e, td.instance_of).name } else if holder { "{td.name}#g" } else { td.name };
   sig = if tp is TyOptional { "{base}?" } else { base };
-  d = el::def_nr(e, "t_{len(sig)}{sig}_{form}");
+  d = el::def_nr(e, "t_{len(sig)}{sig}_{opk}");
   if d >= 0 || sig == base {
     return d;
   }
-  el::def_nr(e, "t_{len(base)}{base}_{form}")
+  el::def_nr(e, "t_{len(base)}{base}_{opk}")
 }
 
 pub fn operator_of(e: el::El, form: text, lt: ir::TypeT, arity: integer) -> integer {
@@ -1619,6 +1621,10 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex) -> Ex 
       _ => {}
     }
   }
+  // `@FR-Op-Order` (@PLN236 C9): `a <=> b` is ONE call of the left operand's `operator compare`.
+  if op == "<=>" {
+    return three_way_compare(e, vars, a, b);
+  }
   // `@FR-Op-Order`, before the swap below: `a > b` is `a.compare(b) == Greater` — the LEFT
   // operand's `operator compare` with both operands in source order (`@FR-Op-Left`).
   if op == "<" || op == "<=" || op == ">" || op == ">=" {
@@ -1760,6 +1766,39 @@ pub fn order_through_compare(e: el::El, vars: el_vars::Vars, op: text, cmp: inte
   variant = if op == "<" || op == ">=" { "Less" } else { "Greater" };
   read = el_ir::cl(e, "OpConvIntFromEnum", [r!.code]);
   ex(el_ir::cl(e, if equal { "OpEqInt" } else { "OpNeInt" }, [read, ir::NdInt { n: ordering_discriminant(e, variant) }]), ir::TyBoolean)
+}
+
+pub fn three_way_compare(e: el::El, vars: el_vars::Vars, a: Ex, b: Ex) -> Ex {
+  od = el::def_nr(e, "Ordering");
+  answer = if od >= 0 { ir::TyEnum { n: od, is_ref: false, dep: [] } } else { ir::TyUnknown { n: 0 } };
+  if el_types::is_unknown(a.tp) || el_types::is_unknown(b.tp) {
+    return ex(ir::NdNull, answer);
+  }
+  tv = el_types::type_var(e, el_types::base(a.tp));
+  if tv >= 0 {
+    stub = el::def_nr(e, el_ex_base::bound_stub_name(el::def(e, tv).name, el::op_key("compare"), 2));
+    if stub >= 0 {
+      r = el_ex_call::call_args(e, vars, stub, [a.code, b.code], [a.tp, b.tp]);
+      if r != null {
+        return if el_types::is_unknown(r!.tp) { ex(r!.code, answer) } else { r! };
+      }
+    }
+  }
+  cmp = operator_member(e, "compare", a.tp, b.tp);
+  if cmp < 0 {
+    cmp = find_op_method(e, "compare", el_types::unrewritten(a.tp));
+  }
+  if cmp < 0 {
+    if !e.first_pass {
+      el::refuse(e, "operator <=>: no operator compare");
+    }
+    return ex(ir::NdNull, answer);
+  }
+  r = el_ex_call::call_args(e, vars, cmp, [a.code, b.code], [a.tp, b.tp]);
+  if r == null {
+    return ex(ir::NdNull, answer);
+  }
+  if el_types::is_unknown(r!.tp) { ex(r!.code, answer) } else { r! }
 }
 
 // `Data::ordering_discriminant`: the stored discriminant of one `Ordering` variant, read from

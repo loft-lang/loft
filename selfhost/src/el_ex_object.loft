@@ -4650,7 +4650,12 @@ pub fn predict_template_return(e: el::El, d: integer, types: vector<ir::TypeT>, 
   for t in fb_types {
     r = substitute(r, fb_vars[t#index] ?? -1, t);
   }
-  if el::def(e, d).returned_ref { r } else { el_ex_tuple::tuple_return_rewrite(e, r, from_tv, if at >= 0 { el::pos_at(e, el::past_call(e, at)) } else if e.at >= 0 { el::pos_at(e, el::past_call(e, e.at)) } else { ir::Position { ..el::def(e, d).position } }) }
+  if el::def(e, d).returned_ref {
+    return r;
+  }
+  pos = if at >= 0 { el::pos_at(e, el::past_call(e, at)) } else if e.at >= 0 { el::pos_at(e, el::past_call(e, e.at)) } else { ir::Position { ..el::def(e, d).position } };
+  rw = el_ex_tuple::tuple_return_rewrite(e, r, from_tv, pos);
+  rw
 }
 
 // `Function::subst_type`: the variable table's twin of `substitute`, which keeps the

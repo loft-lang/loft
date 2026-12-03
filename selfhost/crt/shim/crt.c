@@ -3594,3 +3594,162 @@ int64_t loft_crt_kernel_fetch(const char *m, int64_t ml, const char *u, int64_t 
     loft_cx *cx = &loft_main_cx;
     return loft_kernel_http_fetch(cx, loft_crt_str(cx, m, ml), loft_crt_str(cx, u, ul), loft_crt_str(cx, b, bl), loft_crt_str(cx, h, hl));
 }
+
+/* ── `@FR-I-Position` / `@FR-I-Keep` / `@FR-I-Remove`: registered walks, slice bounds, and cursor state ── */
+static loft_gen_head loft_crt_dummy_head = { 0, 0 };
+
+static loft_gen_slot *loft_crt_gen_slot(loft_cx *cx, int64_t c_rec) {
+    if (c_rec <= 0) return 0;
+    loft_ref g = { 0xFFFE, (uint32_t) c_rec, 0, 0 };
+    return loft_gen_of(cx, g);
+}
+
+int64_t loft_crt_live_walks(void) {
+    return (int64_t) loft_main_cx.nlive_walks;
+}
+
+int64_t loft_crt_walk_begin(int64_t store, int64_t rec, int64_t pos, int64_t lo, int64_t lo_null,
+                            int64_t hi, int64_t hi_null, int64_t flags, int64_t site,
+                            int64_t depth, int64_t c_rec) {
+    loft_cx *cx = &loft_main_cx;
+    loft_gen_slot *gs = loft_crt_gen_slot(cx, c_rec);
+    cx->walk_depth = (uint32_t) depth;
+    cx->active_gen_uid = gs ? gs->uid : 0;
+    loft_int l = lo_null ? LOFT_INT_NULL : loft_int_of(lo);
+    loft_int h = hi_null ? LOFT_INT_NULL : loft_int_of(hi);
+    int64_t w = (int64_t) loft_int_wide(loft_walk_begin(cx, loft_crt_ref(cx, store, rec, pos), l, h, (uint8_t) flags, (uint16_t) site));
+    cx->active_gen_uid = 0;
+    return w;
+}
+
+int64_t loft_crt_walk_vec(int64_t *out, int64_t no, int64_t store, int64_t rec, int64_t pos, int64_t walk) {
+    loft_cx *cx = &loft_main_cx;
+    loft_ref r = loft_walk_vec(cx, loft_crt_ref(cx, store, rec, pos), loft_int_of(walk));
+    loft_crt_put_ref(cx, out, no, r);
+    return 0;
+}
+
+int64_t loft_crt_walk_step(int64_t store, int64_t rec, int64_t pos, int64_t walk) {
+    loft_cx *cx = &loft_main_cx;
+    return (int64_t) loft_int_wide(loft_walk_step(cx, loft_crt_ref(cx, store, rec, pos), loft_int_of(walk)));
+}
+
+int64_t loft_crt_walk_is_last(int64_t store, int64_t rec, int64_t pos, int64_t walk) {
+    loft_cx *cx = &loft_main_cx;
+    return (int64_t) loft_walk_is_last(cx, loft_crt_ref(cx, store, rec, pos), loft_int_of(walk));
+}
+
+int64_t loft_crt_walk_item_at(int64_t walk) {
+    loft_cx *cx = &loft_main_cx;
+    return (int64_t) loft_int_wide(loft_walk_item_at(cx, loft_int_of(walk)));
+}
+
+void loft_crt_walk_end(int64_t walk) {
+    loft_cx *cx = &loft_main_cx;
+    loft_walk_end(cx, loft_int_of(walk));
+}
+
+void loft_crt_walk_end_frame(int64_t depth) {
+    loft_walk_end_frame(&loft_main_cx, (uint32_t) depth);
+}
+
+void loft_crt_walk_reordered(int64_t store, int64_t rec, int64_t pos) {
+    loft_cx *cx = &loft_main_cx;
+    loft_walk_reordered(cx, loft_crt_ref(cx, store, rec, pos));
+}
+
+int64_t loft_crt_text_slice_bound(const char *s, int64_t bytes, int64_t from, int64_t till, int64_t is_end) {
+    loft_cx *cx = &loft_main_cx;
+    if (bytes < 0) return 0;
+    loft_str v = loft_crt_str(cx, s, bytes);
+    return is_end ? (int64_t) loft_int_wide(loft_text_slice_end(cx, v, (loft_int) from, (loft_int) till))
+                  : (int64_t) loft_int_wide(loft_text_slice_start(cx, v, (loft_int) from, (loft_int) till));
+}
+
+int64_t loft_crt_view_slice_bound(int64_t store, int64_t at, int64_t from, int64_t till, int64_t is_end) {
+    loft_cx *cx = &loft_main_cx;
+    loft_str v = *(const loft_str *) loft_crt_slot_at(cx, store, at);
+    if (loft_str_is_null(cx, v)) return 0;
+    return is_end ? (int64_t) loft_int_wide(loft_text_slice_end(cx, v, (loft_int) from, (loft_int) till))
+                  : (int64_t) loft_int_wide(loft_text_slice_start(cx, v, (loft_int) from, (loft_int) till));
+}
+
+int64_t loft_crt_coro_op(int64_t which, int64_t c_rec, int64_t a, int64_t b) {
+    loft_cx *cx = &loft_main_cx;
+    if (which == 0) {
+        loft_ref r = loft_gen_new(cx, &loft_crt_dummy_head, 0, 0);
+        return (int64_t) r.rec;
+    }
+    loft_gen_slot *s = loft_crt_gen_slot(cx, c_rec);
+    if (!s) return (which == 7 || which == 8) ? LOFT_NULL : 0;
+    switch (which) {
+    case 1:
+        if (s->counted) s->taken++;
+        s->taken_idx = s->pending_idx;
+        s->taken_nxt = s->pending_nxt;
+        s->pending_idx = LOFT_INT_NULL;
+        s->pending_nxt = LOFT_INT_NULL;
+        loft_gen_clear_rem(cx, &s->taken_rem);
+        s->taken_rem = s->pending_rem;
+        memset(&s->pending_rem, 0, sizeof s->pending_rem);
+        return 0;
+    case 2:
+        loft_walk_end_coro(cx, s->uid);
+        s->taken_idx = LOFT_INT_NULL;
+        s->taken_nxt = LOFT_INT_NULL;
+        loft_gen_clear_rem(cx, &s->taken_rem);
+        return 0;
+    case 3:
+        loft_walk_end_coro(cx, s->uid);
+        loft_walk_end_coro_items(cx, s->uid);
+        loft_gen_clear_rem(cx, &s->pending_rem);
+        loft_gen_clear_rem(cx, &s->taken_rem);
+        s->frame = 0;
+        return 0;
+    case 4:
+        s->counted = 1;
+        return 0;
+    case 5:
+        return (int64_t) loft_int_wide(s->taken);
+    case 6:
+        s->pending_idx = a == LOFT_NULL ? LOFT_INT_NULL : loft_int_of(a);
+        s->pending_nxt = b == LOFT_NULL ? LOFT_INT_NULL : loft_int_of(b);
+        return 0;
+    case 7:
+        return (int64_t) loft_int_wide(s->taken_idx);
+    case 8:
+        return (int64_t) loft_int_wide(s->taken_nxt);
+    case 9: {
+        loft_ref g = { 0xFFFE, (uint32_t) c_rec, 0, 0 };
+        loft_cursor_remove(cx, g);
+        return 0;
+    }
+    default:
+        return 0;
+    }
+}
+
+void loft_crt_coro_stage_rem(int64_t c_rec, int64_t ckind, int64_t tp, int64_t cs, int64_t cr, int64_t cp,
+                             int64_t es, int64_t er, int64_t ep) {
+    loft_cx *cx = &loft_main_cx;
+    loft_gen_slot *s = loft_crt_gen_slot(cx, c_rec);
+    if (!s || !loft_crt_keyed(cx, tp)) return;
+    uint64_t prev = cx->active_gen_uid;
+    cx->active_gen_uid = s->uid;
+    if (ckind < 0) {
+        const loft_tdesc *T = &loft_crt_types[tp];
+        uint8_t vk = T->linked ? 3 : (T->owns_heap ? 2 : 1);
+        uint32_t sz = T->linked ? 4 : T->size;
+        loft_cursor_stage_vec_rem(cx, vk == 1 ? 0 : loft_crt_types, (uint16_t) tp, sz, vk,
+                                  loft_crt_ref(cx, cs, cr, cp), loft_int_of(es));
+    } else {
+        const loft_tdesc *T = &loft_crt_types[tp];
+        uint16_t etp = T->elem;
+        if (loft_crt_keyed(cx, etp)) {
+            loft_cursor_stage_keyed_rem(cx, loft_crt_types, etp, (uint8_t) ckind, T->keys, T->nk,
+                                        loft_crt_types[etp].size, loft_crt_ref(cx, cs, cr, cp),
+                                        loft_crt_ref(cx, es, er, ep));
+        }
+    }
+    cx->active_gen_uid = prev;
+}

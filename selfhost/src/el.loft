@@ -988,6 +988,16 @@ pub fn set_returned(el: El, d: integer, tp: ir::TypeT) {
   el.b.data.definitions[d].returned = [tp];
 }
 
+// `Data::is_operator_form_name` / `Data::op_key` (`@FR-Op-Name`, @C176): an `operator` definition
+// is registered and looked up under `#<form>` so the bare name stays free for user functions.
+pub fn is_operator_form_name(name: text) -> boolean {
+  name == "compare" || name == "plus" || name == "minus" || name == "times" || name == "divided_by" || name == "remainder" || name == "negate" || name == "next" || name.starts_with("to_")
+}
+
+pub fn op_key(form: text) -> text {
+  if form.starts_with("#") || !is_operator_form_name(form) { form } else { "#{form}" }
+}
+
 // `typedef::complete_definition`: the builtin types the standard library declares by name.
 pub fn complete_definition(el: El, d: integer) {
   nm = def(el, d).name;

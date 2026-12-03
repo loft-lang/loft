@@ -2268,7 +2268,7 @@ fn parse_interface(e: el::El, at: integer, name: text, members: vector<integer>,
         }
       },
       SIFn { kind, name: method, params, ret, ret_amp, ret_const, body, end: mend } => {
-        member = if kind == "op" { "Op{op_rename(method)}" } else { method };
+        member = if kind == "op" { "Op{op_rename(method)}" } else if kind == "operator" { el::op_key(method) } else { method };
         if e.first_pass && d >= 0 {
           // The member's signature: its parameters as declared (`self: Self` among them) and
           // its result, `void` where it writes no `->` (loft#734).
@@ -2332,7 +2332,7 @@ fn parse_interface(e: el::El, at: integer, name: text, members: vector<integer>,
             e.b.data.definitions[sn].returned_const = ret_const;
             el::set_returned(e, sn, rt);
           }
-          sym = symbolic_member(member, len(params));
+          sym = symbolic_member(method, len(params));
           if kind == "operator" && sym != "" {
             alias = "__iface_{d}#{len(params)}_{sym}";
             if el::def_nr(e, alias) < 0 {
@@ -2345,7 +2345,7 @@ fn parse_interface(e: el::El, at: integer, name: text, members: vector<integer>,
               e.b.data.definitions[an].parent = d;
               // `operator compare` answers its order as a boolean `<`; the others answer what
               // the member does.
-              el::set_returned(e, an, if member == "compare" { ir::TyBoolean } else { rt });
+              el::set_returned(e, an, if method == "compare" { ir::TyBoolean } else { rt });
             }
           }
         }
@@ -2699,7 +2699,8 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
 // The plain path: no type variables, no operator form, no annotation, no `both`.
 // A first `self` parameter makes it a method, keyed by its receiver (`Data::fn_key`).  Answers
 // the definition's key, or "" where the declaration was refused before one was known.
-pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer>, ret: integer?, body: integer?, is_op: boolean = false, tvars: vector<integer> = [], ret_const: boolean = false, annots: vector<integer> = [], short_names: vector<text> = [], hint: ir::TypeT = ir::TyVoid, short: boolean = false, ret_amp: boolean = false, pre_args: vector<Argument> = []) -> text {
+pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<integer>, ret: integer?, body: integer?, is_op: boolean = false, tvars: vector<integer> = [], ret_const: boolean = false, annots: vector<integer> = [], short_names: vector<text> = [], hint: ir::TypeT = ir::TyVoid, short: boolean = false, ret_amp: boolean = false, pre_args: vector<Argument> = []) -> text {
+  name = if is_op { el::op_key(name_in) } else { name_in };
   // A capability (`fs#read`) and a `-> const` result are checks at the call and the return; the
   // definition's image is the plain one, so both are read past.  An `operator` form is the
   // method of its name, marked (`operator_form`) so the form it backs reaches it.

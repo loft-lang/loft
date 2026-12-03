@@ -317,7 +317,8 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
     f = b.data.definitions[d_nr].variables;
     iv = scope::intervals(code, f, iops);
     scope::assign_slots(f, iv, scope::range_aliases(code, f, iops), scope::local_start(f));
-    b.data.definitions[d_nr].code = [scope::zero_var_size(code)];
+    zcode = scope::zero_var_size(code);
+    b.data.definitions[d_nr].code = [zcode];
     settled[d_nr] = true;
   }
   // `@FR-O-Owner` — a literal buffer whose store a local owner takes over is detached, now that
@@ -390,7 +391,9 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
   for i in scope_text_replace::admit(b, from, settled) {
     refused += ["{b.data.definitions[i]!.name}: text_replace::admit: a text field assigned through a parameter a refused caller decides"];
   }
-  store_records::populate_store_facts(b, from, settled);
+  if (env_variable("LOFT_REPORT_STATE") ?? "") == "1" {
+    store_records::populate_store_facts(b, from, settled);
+  }
   refused
 }
 

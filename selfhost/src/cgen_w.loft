@@ -278,12 +278,12 @@ struct W {
   line: integer,
   shapes: vector<text>,
   ret: text,
-  body: text,
-  // How much of `body`, and how many `temps`, have had their tuple structs numbered
+  lines: vector<text>,
+  // How many `lines`, and how many `temps`, have had their tuple structs numbered
   // (`number_pending`).
   numbered: integer,
   numbered_temps: integer,
-  // The body length and temporaries at the first refusal (`refuse`).
+  // The line count and temporaries at the first refusal (`refuse`).
   why_body: integer,
   why_temps: integer,
   temps: vector<Temp>,
@@ -447,6 +447,7 @@ struct W {
   ap_memo: opt_append_twin::Memo,
   ap_site: integer,
   window_parents: vector<text>,
+  window_flags: vector<text>,
   // `@FR-R-Destination`: a `__d` twin's shape (`rb` -1 elsewhere), and the callee whose next
   // call is the caller half's rewritten call (-1 for none).
   ds: opt_destination::Shape,
@@ -639,7 +640,7 @@ fn refuse(w: W, why: text) {
   if w.why == "" {
     w.why = why;
     // Where the Rust writer stopped (its first `Err`): what it named up to here it numbered.
-    w.why_body = w.body.size();
+    w.why_body = len(w.lines);
     w.why_temps = len(w.temps);
   }
 }
@@ -651,9 +652,14 @@ pub fn number_refused(x: Cx, w: W) {
       tuple_id(x, t.shape);
     }
   }
-  n = if w.why_body < w.body.size() { w.why_body } else { w.body.size() };
+  n = if w.why_body < len(w.lines) { w.why_body } else { len(w.lines) };
   from = if w.numbered < n { w.numbered } else { n };
-  resolve_tuples(x, w.body[from..n]);
+  for i in from..n {
+    ln = w.lines[i]!;
+    if ln.contains("loft_tup@") || ln.contains("lt_@") {
+      resolve_tuples(x, ln);
+    }
+  }
 }
 
 fn none() -> E {
@@ -782,9 +788,14 @@ pub fn number_pending(x: Cx, w: W) {
     }
   }
   w.numbered_temps = len(w.temps);
-  n = w.body.size();
+  n = len(w.lines);
   from = if w.numbered < n { w.numbered } else { n };
-  resolve_tuples(x, w.body[from..n]);
+  for i in from..n {
+    ln = w.lines[i]!;
+    if ln.contains("loft_tup@") || ln.contains("lt_@") {
+      resolve_tuples(x, ln);
+    }
+  }
   w.numbered = n;
 }
 
@@ -1077,10 +1088,14 @@ fn c_long(n: integer?) -> text {
 }
 
 fn line(w: W, ind: integer, s: text) {
-  for _ in 0..ind {
-    w.body += "    ";
-  }
-  w.body += "{s}\n";
+  pad = if ind == 0 { "" } else if ind == 1 { "    " } else if ind == 2 { "        " } else if ind == 3 { "            " } else if ind == 4 { "                " } else {
+    p = "";
+    for _ in 0..ind {
+      p += "    ";
+    }
+    p
+  };
+  w.lines += ["{pad}{s}\n"];
 }
 
 // Name C expression `code` of `shape` as an operand a rewrite hands the operators (`raw`).

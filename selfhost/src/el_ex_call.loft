@@ -4789,7 +4789,8 @@ fn custom_format(e: el::El, t: ir::TypeT) -> boolean {
       if el::def(e, n).def_type != el::DT_STRUCT {
         return false;
       }
-      tts = el::def_nr(e, "t_{len(el::def(e, n).name)}{el::def(e, n).name}_to_text");
+      tts0 = el::def_nr(e, "t_{len(el::def(e, n).name)}{el::def(e, n).name}_#to_text");
+      tts = if tts0 >= 0 { tts0 } else { el::def_nr(e, "t_{len(el::def(e, n).name)}{el::def(e, n).name}_to_text") };
       tts >= 0 && el::def(e, tts).operator_form
     },
     _ => false

@@ -1454,7 +1454,8 @@ pub fn hand_over_owned_captures(b: ir::Bundle, from: integer, settled: vector<bo
     for h in holds {
       scope_scan::set_add(caps, h.cap);
     }
-    b.data.definitions[i].code = [insert_handovers(b, d.code[0]!, holds, caps, ops)];
+    nc = insert_handovers(b, d.code[0]!, holds, caps, ops);
+    b.data.definitions[i].code = [nc];
   }
 }
 

@@ -147,5 +147,6 @@ pub fn detach_owned_buffers(b: ir::Bundle, d_nr: integer) {
   if len(owned) == 0 {
     return;
   }
-  b.data.definitions[d_nr].code = [detach_walk(b, code, f, freed, owned, sentinel)];
+  nc = detach_walk(b, code, f, freed, owned, sentinel);
+  b.data.definitions[d_nr].code = [nc];
 }

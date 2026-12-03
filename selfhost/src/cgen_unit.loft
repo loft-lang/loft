@@ -101,6 +101,10 @@ pub fn wrapper(x: Cx, d: integer, wr: Written, dv_frame: text) -> text {
     push += "    size_t fm = cx->nfnrefs;\n";
     release = "    if (cx->nfnrefs != fm) loft_fnref_release(cx, fm);\n";
   }
+  if wr.text.contains("loft_walk_begin(") {
+    push += "    uint32_t wm = ++cx->walk_depth;\n";
+    release += "    if (cx->nlive_walks) loft_walk_end_frame(cx, wm);\n    cx->walk_depth--;\n";
+  }
   call = "{wr.name}__fr({arg_names(wr.list).join(", ")})";
   // `@FR-R-DecodeView`: the frame a root's spans read, named for the call and given back after.
   dv_enter = if dv_frame == "" { "" } else { "    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {dv_frame};\n" };
