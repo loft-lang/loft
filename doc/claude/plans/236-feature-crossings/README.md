@@ -398,7 +398,7 @@ and writes a field of the element it was handed; the callee that grows it and RE
 the element runs today, through the stored-back copy that P3-R1 removes.  What a
 programmer means, read off 47 programs: growth cannot change which element an index or a
 key picks, so nothing happened to the element
-([the use cases](p3-field-links.md#a-link-to-an-element--what-the-programmer-means-and-what-can-be-built)).
+([the use cases](p3-element-links.md#a-link-to-an-element--what-the-programmer-means-and-what-can-be-built)).
 
 | | Alternative | Validated | Where it stops |
 |---|---|---|---|
@@ -412,7 +412,7 @@ known.  It is chosen at the call site at compile time, only a growth under a liv
 element link pays, and P3-R1 then breaks no running program.  A removal, an insert, a
 sort and a re-key stay refused in X1–X3.  The full table:
 [p3-field-links.md § The decision, its alternatives
-validated](p3-field-links.md#the-decision-its-alternatives-validated-2026-12-03).
+validated](p3-element-links.md#the-decision-its-alternatives-validated-2026-12-03).
 
 **X4, asked for by the owner afterwards, measured, and taken as the direction (C13).**  The code is small: every
 operation that moves a vector's elements already reports to the walk table, which has an
@@ -425,7 +425,7 @@ read the place it follows (P3-D15).  Where the compiler proves the vector unalte
 code stays today's: for walks that proof holds for 2,553 of 2,607 in the self-hosted
 compiler, and for a link every program that compiles today is already proved.  The parts, the timings and the order recommended:
 [p3-field-links.md § A link that follows its
-element](p3-field-links.md#a-link-that-follows-its-element--how-hard-measured-2026-12-03).
+element](p3-element-links.md#a-link-that-follows-its-element--how-hard-measured-2026-12-03).
 
 ## C13 — a link follows its element (the owner's direction)
 
@@ -435,7 +435,7 @@ and **where the vector is proved unaltered, the code is today's code**.  The lan
 has this for a walk on `tuxedo-loft2` (`(I-Position)`, the walk table, `(R-WalkPlain)`
 for the proof); C13 gives it to a link.  The measurements:
 [p3-field-links.md § A link that follows its
-element](p3-field-links.md#a-link-that-follows-its-element--how-hard-measured-2026-12-03).
+element](p3-element-links.md#a-link-that-follows-its-element--how-hard-measured-2026-12-03).
 
 | Step | What changes | Closes | Its guard — red today, green when built |
 |---|---|---|---|
@@ -458,7 +458,7 @@ costs.  A reorder stays refused or halted, as `(I-Position)` says of a walk.
 The one move a following link cannot follow.  The index of a removal is a run-time
 value, so the compiler cannot tell a removal before the element from the removal of the
 element.  Eight use cases, each run today, against four alternatives each written by
-hand ([the table](p3-field-links.md#the-next-decision-a-link-whose-own-element-is-removed-2026-12-03)):
+hand ([the table](p3-element-links.md#the-next-decision-a-link-whose-own-element-is-removed-2026-12-03)):
 
 | | Alternative | Validated | Where it stops |
 |---|---|---|---|
@@ -483,7 +483,7 @@ are one element while it is in the vector; after its removal they may each keep 
 own value, as the code does today (`k7`), or stay one where that costs no machinery, and
 a program relies on neither.  The `view-copied` advice goes; `e#index` keeps the
 position the element was removed at
-([the text](p3-field-links.md#the-next-decision-a-link-whose-own-element-is-removed-2026-12-03)).
+([the text](p3-element-links.md#the-next-decision-a-link-whose-own-element-is-removed-2026-12-03)).
 
 **In the stability contract (owner, 2026-12-03): the choice is covered, the delivery is
 best effort.**  [COMPATIBILITY.md § What is
@@ -657,7 +657,7 @@ variable, a holder's field, a keyed element's field, 171 of 400 cells.
 |---|---|---|---|---|
 | P3-R1 | **Ruling (owner, 2026-12-03)** | **A write through a `&` parameter lands when the callee makes it, whatever place the argument names.**  The stored-back copy of P3-D5 is a defect, not a second meaning | six of nine argument kinds are live today; the copy loses an update (`alias/q08`) and stores into the wrong element after a removal (`q23`) | the sentence in `(F-ParamRef)` and a `@C` entry; the build of P3-D5; **a `freeze:broken` change**: a call that hands over an element with its vector, where the callee grows the vector and replaces the element, runs today and is refused under it (`q22`).  Reach: 51 call sites in 7 suite cells of 2,776 programs read, none in `lib/` or `tests/`; consumers and published libraries not measured ([the ruling](p3-field-links.md#the-owners-ruling-on-d5-and-what-it-reaches-2026-12-03)).  The break is avoidable under P3-C1 |
 | P3-R2 | **Ruling (owner, 2026-12-03)** | **A link follows its element, and one whose element is removed names the removed object**: observable, changeable, its changes landing nowhere unless it is added again before its scope ends.  Where the vector is proved unaltered the code is today's | `follow/`: 10 walk probes, 8 use cases, 7 probes of the ruling; 54 of 2,607 walks registered in the self-hosted compiler | C13 (the build order), C14 (the sub-rulings) |
-| P3-C1 | **Candidate (for the owner; not ruled) — carried as C12** | **A link to an element names the element its index or key picks, and an event ends it only when it can change which element that is**: growth at the end and a keyed add disturb nothing; a removal, an insert, a sort and a re-key stay refused.  Today the link is an address, so growth is refused for an allocator fact — and after the same growth a callee may replace the element and may not write one field of it | `element-link/`, 47 programs: ten events under the three meanings (address, position, identity); the index kept by hand answers right in every configuration | the owner's call on `(B-Disturb)`'s GROWING event; the build is the fourth kind of the link value of the first design note; with it P3-R1 breaks no running program ([the use cases](p3-field-links.md#a-link-to-an-element--what-the-programmer-means-and-what-can-be-built)) |
+| P3-C1 | **Candidate (for the owner; not ruled) — carried as C12** | **A link to an element names the element its index or key picks, and an event ends it only when it can change which element that is**: growth at the end and a keyed add disturb nothing; a removal, an insert, a sort and a re-key stay refused.  Today the link is an address, so growth is refused for an allocator fact — and after the same growth a callee may replace the element and may not write one field of it | `element-link/`, 47 programs: ten events under the three meanings (address, position, identity); the index kept by hand answers right in every configuration | the owner's call on `(B-Disturb)`'s GROWING event; the build is the fourth kind of the link value of the first design note; with it P3-R1 breaks no running program ([the use cases](p3-element-links.md#a-link-to-an-element--what-the-programmer-means-and-what-can-be-built)) |
 | P3-D1 | Defect (`silent-wrong`) | re-pointing a local link that was bound to a VARIABLE writes the variable: `cur = &head; cur = &cur.next;` leaves `head` without its first node | 5 matrix cells, `link-root/k17` | the compiler; `(B-Ref-Repoint)` already rules it |
 | P3-D2 | Defect (`silent-wrong`, store lifetime) | a `&Record` parameter called through a function value or a lambda and given a record stored in line reads it absent and loses every write; with a non-null field it frees a store twice; recursion is not needed | 80 matrix cells, `alias/q15`–`q17` | the compiler; P2-D6's channel meeting P2-D7's slot |
 | P3-D3 | Defect (`silent-wrong`, store lifetime) | a loop of write-then-step through a `&` parameter, started at a variable or a holder's field, writes the first node twice; six elements read a freed store; the store records are silent | 4 matrix cells, `link-root/k23`–`k28` | the compiler, the records and the checker |
