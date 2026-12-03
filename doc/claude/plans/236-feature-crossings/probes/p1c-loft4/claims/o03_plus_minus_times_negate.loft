@@ -1,0 +1,11 @@
+// EXPECT out: 7 -1 12 -3
+struct V { n: integer }
+operator plus(self: V, other: V) -> V { V { n: self.n + other.n } }
+operator minus(self: V, other: V) -> V { V { n: self.n - other.n } }
+operator times(self: V, other: V) -> V { V { n: self.n * other.n } }
+operator negate(self: V) -> V { V { n: 0 - self.n } }
+fn add<T: Addable>(a: T, b: T) -> T { a + b }
+fn sub<T: Subtractable>(a: T, b: T) -> T { a - b }
+fn mul<T: Numeric>(a: T, b: T) -> T { a * b }
+fn neg<T: Numeric>(a: T) -> T { -a }
+fn main() { a = V { n: 3 }; b = V { n: 4 }; println("{add(a, b).n} {sub(a, b).n} {mul(a, b).n} {neg(a).n}"); }

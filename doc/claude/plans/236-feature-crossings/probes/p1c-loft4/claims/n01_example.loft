@@ -1,0 +1,23 @@
+// EXPECT out: sun (r=5)|tile (r=0)|dot
+enum Shape {
+    Circle { label: text, radius: integer },
+    Square { label: text, side: integer },
+    Dot
+}
+fn radius_or_zero(s: Shape) -> integer {
+    if s is not Circle { radius } {
+        return 0;
+    }
+    radius
+}
+fn describe(s: Shape) -> text {
+    if s is Circle { label } | Square { label } {
+        return "{label} (r={radius_or_zero(s)})";
+    }
+    "dot"
+}
+fn main() {
+    println(describe(Circle { label: "sun", radius: 5 }));
+    println(describe(Square { label: "tile", side: 3 }));
+    println(describe(Dot));
+}

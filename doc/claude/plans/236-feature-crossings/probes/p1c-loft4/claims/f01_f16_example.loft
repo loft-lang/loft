@@ -1,0 +1,12 @@
+// EXPECT out: Hello, world|Hi, Ada|square(6) = 36
+pub fn square(n: integer) -> integer {
+    n * n
+}
+fn greet(name: text, greeting: text = "Hello") -> text {
+    "{greeting}, {name}"
+}
+fn main() {
+    println(greet("world"));
+    println(greet("Ada", "Hi"));
+    println("square(6) = {square(6)}");
+}

@@ -1,0 +1,3 @@
+// EXPECT err: 'text' does not satisfy interface 'Addable': missing `operator plus`
+fn total<T: Addable>(a: T, b: T) -> T { a + b }
+fn main() { println(total("a", "b")); }

@@ -40,7 +40,24 @@ About 160 claims.  Most hold.  The rest:
 | D6 | a narrow-slot store with `else` still logs `range_defaulted`, against `(E-Report)` | both | `a4/w8/w8_narrow_else_log.loft` | `3fc54ce3b8` — `tests/runtime_logging.rs::a_narrow_store_with_an_else_reports_nothing` |
 | D7 | a bare library builder call whose result meets only stdlib operations is an internal compiler error (`Incorrect var w#index[65535]`) | both | `a4/bn/fx/app/q.loft` | `d912adceb2` — `tests/builder_trigger.rs::a_bare_builder_alone_loads_the_library` |
 
-- **The owner's calls** — § Candidates C6, C7, C8.
+- **The owner's calls** — § Candidates C6, C7, C8, all settled.
+
+## loft4's issues — our families' claims
+
+@F12, @F14, @F16, @F26 and @F30 were the `tuxedo-loft4` stream's to bring up to date first; all
+five were edited by 2026-11-30, so their claims about our families were run on 2026-12-03, each
+probe's answer written before it ran, on `main` 0526fcd0e2 (2026.11.20261201) and on
+`tuxedo-loft2`, interpreter and `--native`, with the leak checks on.  Probes and runner:
+[probes/p1c-loft4/](probes/p1c-loft4/) (`run.py <loft> …`).  The issues stay loft4's to edit;
+the updates below go to that stream.
+
+| Issue | Family | Claims run | Measured | Stale or missing | Update |
+|---|---|---|---|---|---|
+| @F12 | P4 record update | 10 — the example; the copy keeps its base and leaks nothing (a text and a vector field); a `const` field refused; `..base` last; a base of another type and a nullable base refused; a variant base as a local and as `..(s as Circle)` inside `if s is Circle`; an enum-typed base refused; shorthand inside an update | all hold | missing: a field holding its own type (P2) | none |
+| @F14 | P2 recursive types | the example | holds | missing: a variant holding its own type (`Cons { next: List? }`) (P2) | none |
+| @F16 | P8 recursion depth | the example; an ignored result is silent | both hold | missing: a tail self-call runs to any depth (P8) | none |
+| @F26 | P5 user operators | 9 — the example; `operator compare` gives `<` `>` `<=` `>=`; `plus` / `minus` / `times` / `negate` under `Addable` / `Subtractable` / `Numeric`; `text` not `Addable`; `to_text` and `"{x:j}"`; collections `Printable`; the scalars satisfy all four; an interface is no type; a sub-interface with a default body | 6 hold.  The refusal is quoted short: it ends *"missing `operator plus(self: text, other: text) -> text`"*.  `"{x:j}"` beside `operator to_text` prints `to_text`'s answer on main, the JSON the issue promises on this branch (C11, 4f5f286475); a `hash` is not `Printable` on main, is here (F6, 0cf1d49f1e) | the quoted message | loft4: the quote.  The other two become true when C11 and F6 reach main |
+| @F30 | P6 presence and narrowing | 11 — the example; the boolean forms; `as Circle?`; a bare cast warns; no warning in four narrowed positions; the expression form's message; the two working spellings; alternations binding different names or types refused; a capture's shadow handed back | 9 hold.  (a) "or after ruling out every other variant" does not hold: `if s is Square \| Dot { return … }`, its `else`, two guards, `\|\|` and nested `is not` all still warn; (N-Guard) narrows to the NAMED set only, so the sentence promises more than the rule — candidate F8.  (b) the `match` spelling `match c { Circle { radius } => radius, Square { side } => side }` is refused (`missing: Dot`) where its comment says `5` | (a), (b) | loft4: (a) drop the clause unless F8 builds it; (b) add `Dot => 0` |
 
 ## The retroactive check of P0
 
