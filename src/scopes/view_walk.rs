@@ -371,6 +371,24 @@ fn copy_bind_verdict(
 ///
 /// `@FR-H-ShortRef` — a short-term view holds still only while its container takes no growth,
 /// removal or reordering; across one, this is where the view gets its own copy.
+/// `@FR-B-Copy`, @C179 — the locals something writes THROUGH, which the copy rule's walk asks
+/// about: a plain bind holds the value AT THE BIND, so the walk answers the binds something
+/// writes through, and the ones whose place another route writes.  A closure built here that
+/// writes one of its captures writes through that local when it is called
+/// (`use_analysis::closure_written_captures`); `LOFT_NO_CLOSURE_WRITE_THROUGH=1` leaves the
+/// closure's writes out.  `None` when the copy rule is switched off (`LOFT_NO_COPY_RULE=1`).
+/// The materialise and the droppable refusal (`reshape_refusals`) both ask it, so the two see
+/// one set.
+pub(super) fn copy_rule_locals(code: &Value, data: &Data) -> Option<HashSet<u16>> {
+    crate::keys::copy_rule().then(|| {
+        let mut w = crate::use_analysis::written_through_locals(code, data);
+        if !crate::keys::env_set("LOFT_NO_CLOSURE_WRITE_THROUGH") {
+            w.extend(crate::use_analysis::closure_written_captures(code, data));
+        }
+        w
+    })
+}
+
 pub(super) fn collect_views_to_materialise(
     code: &Value,
     function: &Function,
@@ -378,18 +396,7 @@ pub(super) fn collect_views_to_materialise(
     database: &crate::database::Stores,
     disturbed: Option<&DisturbedParams>,
 ) -> (HashMap<u16, Disturbance>, Vec<WriteBack>) {
-    // `@FR-B-Copy`, @C179 — a plain bind holds the value AT THE BIND, so the walk also answers
-    // the binds something writes through, and the ones whose place another route writes.
-    // A closure built here that writes one of its captures writes through that local when it
-    // is called (`use_analysis::closure_written_captures`).
-    // `LOFT_NO_CLOSURE_WRITE_THROUGH=1` leaves the closure's writes out.
-    let copy_rule = crate::keys::copy_rule().then(|| {
-        let mut w = crate::use_analysis::written_through_locals(code, data);
-        if !crate::keys::env_set("LOFT_NO_CLOSURE_WRITE_THROUGH") {
-            w.extend(crate::use_analysis::closure_written_captures(code, data));
-        }
-        w
-    });
+    let copy_rule = copy_rule_locals(code, data);
     let (mut out, _, write_backs) = ViewWalk::run_seeded(
         code,
         function,
@@ -630,30 +637,8 @@ impl ViewWalk<'_> {
     /// `start_line` seeds the line tracking with the definition's own: a block emits a
     /// `Value::Line` marker only where the line CHANGES, so a body whose first statement is on
     /// the signature's line carries no marker at all and would otherwise report line 0.
-    pub(super) fn run<'a>(
-        code: &Value,
-        function: &'a Function,
-        data: &'a Data,
-        cross_frame: Option<&'a RemovedParams>,
-        disturbed: Option<&'a DisturbedParams>,
-        database: Option<&'a crate::database::Stores>,
-        start_line: u32,
-    ) -> (HashMap<u16, Disturbance>, Vec<WriteBack>) {
-        let (out, _, write_backs) = Self::run_seeded(
-            code,
-            function,
-            data,
-            cross_frame,
-            disturbed,
-            database,
-            start_line,
-            &[],
-            None,
-        );
-        (out, write_backs)
-    }
-
-    /// [`Self::run`] with `seeds` open from the start: each `(view, container, field)` a
+    ///
+    /// `seeds` are open from the start: each `(view, container, field)` a
     /// variable that already views a place inside `container` when the body begins — a
     /// callee's element PARAMETER whose caller handed it an element of another parameter
     /// (`@FR-B-Ref-Reshape`: a plain parameter aliases the caller's element as a `&` one

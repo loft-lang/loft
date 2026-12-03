@@ -390,7 +390,13 @@ pub(super) fn run_scan_phase(
     }
     // loft#2145 — the view locals a `&` callee may rebind, and the snapshot of the store each
     // views.  Minted before the scan: `scan_args` protects the snapshot at every such call.
-    for v in view_rebind_locals(orig_code, &function, data, &scopes.owner_witness) {
+    for v in view_rebind_locals(
+        orig_code,
+        &function,
+        data,
+        &scopes.owner_witness,
+        &scopes.views_to_materialise,
+    ) {
         let name = format!("__vrb_{}", function.name(v));
         let tp = function.tp(v).without_deps();
         let w = function.add_temp_var(&name, &tp);
@@ -1152,11 +1158,15 @@ pub(super) fn hidden_return_buffer_var(d_nr: u32, function: &Function, data: &Da
 /// release placed before a second one would be the only safe spelling of a rebind, and a
 /// local bound once never needs it.  A local the owner witness already carries has its own
 /// release protocol and is left to it; an argument is loft#1287's, a compiler temp is a slot.
+/// A MATERIALISED one is no view: it owns the copy its bind took (`@FR-B-Copy`), and the
+/// snapshot would mark that copy as the container's, so the store a write-back displaces from
+/// it was released by nothing.
 fn view_rebind_locals(
     code: &Value,
     function: &Function,
     data: &Data,
     owner_witness: &HashMap<u16, u16>,
+    materialised: &HashMap<u16, crate::scopes::disturbance::Disturbance>,
 ) -> Vec<u16> {
     let rebound = super::buffers::amp_rebound_locals(std::slice::from_ref(code), data);
     if rebound.is_empty() {
@@ -1176,6 +1186,7 @@ fn view_rebind_locals(
             !function.is_argument(v)
                 && !function.is_compiler_generated(v)
                 && !owner_witness.contains_key(&v)
+                && !materialised.contains_key(&v)
                 && matches!(
                     function.tp(v).base(),
                     Type::Reference(_, _) | Type::Enum(_, true, _)
