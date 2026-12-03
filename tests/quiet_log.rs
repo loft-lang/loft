@@ -7,7 +7,7 @@
 //! and the log file holds the same records (a message that may fault keeps its report).  The
 //! IR shows exactly the two quiet calls tested first.
 //!
-//! @falsified-at: 2164496ef6 with `quiet` answering true for every message — the message that
+//! @falsified-at: a4ebe97e6f with `quiet` answering true for every message — the message that
 //!   prints was skipped below the level (the output lost `tag0 tag1 tag2`), and five calls
 //!   tested the level first where two may.
 

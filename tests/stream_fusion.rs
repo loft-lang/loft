@@ -7,7 +7,7 @@
 //! hand-computed staged answers (the rule never changes a value or an order of output), and the
 //! rule's trace names exactly the walks it fused and the ones it kept, with the reason.
 //!
-//! @falsified-at: c238e625da with `producer_not_local` answering `None` — the walk that breaks
+//! @falsified-at: 143c36cffa with `producer_not_local` answering `None` — the walk that breaks
 //!   over a printing producer was fused: it printed `q3 q1 q4 q1 q5` where the staged program
 //!   prints all ten (both tests failed), and the trace showed it fused.
 //! @falsified-at: 143c36cffa, whose producer check read a write's target by its first
