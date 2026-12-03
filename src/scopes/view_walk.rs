@@ -194,6 +194,100 @@ fn record_cause(map: &mut HashMap<u16, Disturbance>, view: u16, d: Disturbance) 
     }
 }
 
+/// `LOFT_TRACE_COPY_VERDICT=1` — one `[copy-verdict]` line per bind the copy rule copies, saying
+/// whether the copy can change what the program computes: the triage of a corpus migrating to
+/// `@FR-B-Copy`, where only an `observed` site needs reading.
+fn trace_copy_verdicts(
+    code: &Value,
+    function: &Function,
+    data: &Data,
+    out: &HashMap<u16, Disturbance>,
+) {
+    let d_nr = data.def_nr(&function.name);
+    let fname = if d_nr == u32::MAX {
+        function.name.clone()
+    } else {
+        data.def(d_nr).original_name().clone()
+    };
+    let mut rows: Vec<String> = out
+        .iter()
+        .filter(|(v, d)| {
+            matches!(d.cause, ViewCause::Written | ViewCause::WrittenThrough)
+                && !function.name(**v).starts_with('_')
+        })
+        .map(|(v, d)| {
+            format!(
+                "[copy-verdict] {fname} `{}` out of `{}` ({:?}): {}",
+                crate::variables::author_spelling(function.name(*v)),
+                function.name(d.container),
+                d.cause,
+                copy_bind_verdict(code, function, *v, d.container, d.cause)
+            )
+        })
+        .collect();
+    rows.sort();
+    for r in rows {
+        eprintln!("{r}");
+    }
+}
+
+/// `@FR-B-Copy` — can the copy bind `view` takes out of `container` be told from the view it
+/// replaced?  `unobserved` only where nothing can: the container is a local of this frame that
+/// borrows nothing, and no node after the bind (or anywhere in a loop around it) names it, so the
+/// write that went into the copy would have gone into a place nobody reads.  Everything else is
+/// `observed:<why>`: a `Written` event (the binding is read after its source changed), a
+/// parameter or a borrowing container (a caller reads the place), a later mention.  Conservative
+/// by construction — a mention that only writes the container back still reads `observed` — so
+/// an `unobserved` verdict is the claim to trust and an `observed` one is a site to read.
+fn copy_bind_verdict(
+    code: &Value,
+    function: &Function,
+    view: u16,
+    container: u16,
+    cause: ViewCause,
+) -> &'static str {
+    if cause == ViewCause::Written {
+        return "observed:source-written";
+    }
+    if function.is_argument(container) {
+        return "observed:parameter";
+    }
+    if !function.tp(container).depend().is_empty() {
+        return "observed:borrowed-container";
+    }
+    let mut nodes: Vec<&Value> = Vec::new();
+    code.walk(&mut |n| nodes.push(n));
+    let size = |n: &Value| {
+        let mut k = 0usize;
+        n.walk(&mut |_| k += 1);
+        k
+    };
+    let Some(bind) = nodes
+        .iter()
+        .position(|n| matches!(n, Value::Set(v, _) if *v == view))
+    else {
+        return "observed:no-bind-found";
+    };
+    let bind_end = bind + size(nodes[bind]);
+    // The first node of the outermost loop around the bind: a mention before the bind inside
+    // it is read on the next turn.
+    let mut from = bind;
+    for (i, n) in nodes.iter().enumerate().take(bind) {
+        if matches!(n, Value::Loop(_)) && i + size(n) > bind {
+            from = from.min(i);
+        }
+    }
+    let after = nodes
+        .iter()
+        .enumerate()
+        .any(|(i, n)| (i >= bind_end || (i >= from && i < bind)) && n.names_var_here(container));
+    if after {
+        if from < bind { "observed:in-loop" } else { "observed:read-after" }
+    } else {
+        "unobserved"
+    }
+}
+
 /// @PLN130 F2 + F8 — every VIEW binding that is live across a disturbance of its container.
 ///
 /// This is @FR-B-View's materialise clause: a struct-typed projection aliases without `&`, and
@@ -281,7 +375,8 @@ pub(super) fn collect_views_to_materialise(
 ) -> (HashMap<u16, Disturbance>, Vec<WriteBack>) {
     // `@FR-B-Copy` — a plain bind holds the value AT THE BIND, so the walk also answers the
     // binds something writes through, and the ones whose place another route writes.
-    let copy_rule = crate::use_analysis::written_through_locals(code, data);
+    let copy_rule = crate::keys::copy_rule()
+        .then(|| crate::use_analysis::written_through_locals(code, data));
     let (mut out, _, write_backs) = ViewWalk::run_seeded(
         code,
         function,
@@ -291,13 +386,16 @@ pub(super) fn collect_views_to_materialise(
         Some(database),
         0,
         &[],
-        Some(copy_rule),
+        copy_rule,
     );
     out.retain(|v, _| {
         !function.name(*v).starts_with("_plink")
             && !function.name(*v).starts_with("__vplace")
             && !function.name(*v).starts_with("__ref_")
     });
+    if crate::env_once!(std::env::var_os("LOFT_TRACE_COPY_VERDICT").is_some()) {
+        trace_copy_verdicts(code, function, data, &out);
+    }
     if !out.is_empty() && crate::env_once!(std::env::var_os("LOFT_DEBUG_F8").is_some()) {
         let mut names: Vec<String> = out
             .iter()

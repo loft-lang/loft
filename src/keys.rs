@@ -5310,6 +5310,17 @@ pub fn kept_element_copy() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_KEPT_ELEMENT_COPY"))
 }
 
+/// `@FR-B-Copy` — does a plain bind copy (the copy rule's two events, `WrittenThrough` and
+/// `Written`, in the scope pass's view walk)?  **DEFAULT ON**; `LOFT_NO_COPY_RULE=1` leaves a
+/// plain bind of a projection the view it was before the rule, on both backends: the falsifier of
+/// every guard the rule owns, and the A/B a corpus runs to find the programs whose answer the
+/// rule changes.
+#[must_use]
+pub fn copy_rule() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_COPY_RULE"))
+}
+
 /// Is `LOFT_POISON_CLAIM` set: is a hosted unit built to fill its claims as the interpreter does
 /// (what `LOFT_HOSTED_VERIFY` compares by)?
 #[must_use]
