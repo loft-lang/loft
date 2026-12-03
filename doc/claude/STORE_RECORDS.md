@@ -935,6 +935,23 @@ variables (`report::state_report`, `LOFT_REPORT_STATE=1`, the `defs` tool) as
 
 ## Open work
 
+- **Three defects owed their records and checker half** (§ Every new defect; the compiler half
+  is in, 4b3943ca45):
+  - *A renamed return buffer's lifted tail* — cell `O-Oracle/a-rewritten-enum-tail-in-a-renamed-
+    return-buffer-is-lifted-and-freed`.  `own_sweep.py --cell` reads **MISS** (leak).  Owed: a
+    `LOFT_NO_*` switch on the cure (inline returns asking for the buffer by position, not by the
+    name `__retbuf`), the record of the lift the inline-return pass makes for a callee whose
+    buffer was renamed, and `@catches:` on the cell reading CAUGHT.
+  - *A first bind's stale slot on the C backend* — cell `H-FreeTwice/a-temporary-first-bound-in-
+    a-loop-takes-no-store-it-moved-on`, cure switch `LOFT_C_FIRST_KEEPS_SLOT=1`.  The sweep reads
+    CLEAN: the double free exists only in the C writer's assumption that a first bind's slot is
+    its own, which the IR the records read does not carry.  Owed: decide its home — a record of
+    a local whose value moved on to another name (the slot names a store it no longer owns), or
+    a lowering-census row for a first bind the C writer lowers into its held store.
+  - *`Optional(Unknown)` in the pass-1 view mark* (`reads_a_record_local`, `@FR-O-Borrow-Final`)
+    — fixed from the self-host porter's report; no program here fails without the fix.  Owed:
+    the porter's failing shape as a suite cell, then its checker reading.
+
 - **The graphs beside the running program.**  At a line `loft debug` stops at, the frame's
   real heap should match one graph of that line's state; none matching is a fault of the
   graphs, named there.  It would test the graphs against the run rather than the suite's
