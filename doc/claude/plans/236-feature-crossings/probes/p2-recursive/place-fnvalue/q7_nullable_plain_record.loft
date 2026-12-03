@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — a place return through a function value (p2-recursive-types.md).
+// EXPECT: 7 9 2
+struct I { a: integer }
+struct P { x: integer, inner: I? }
+fn pin(p: P) -> &I? { p.inner }
+fn main() { p = P { x: 2, inner: I { a: 7 } }; f = pin; r = f(p).a ?? -1; f(p).a = 9; println("{r} {p.inner.a ?? -1} {p.x}"); }

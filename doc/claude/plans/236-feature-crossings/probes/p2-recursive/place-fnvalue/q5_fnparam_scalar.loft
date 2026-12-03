@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
+// EXPECT: 9 9
+struct P { x: integer, y: integer }
+fn px(p: P) -> &integer { p.x }
+fn poke(p: P, pick: fn(P) -> &integer, v: integer) { pick(p) = v; }
+fn main() { p = P { x: 1, y: 2 }; poke(p, px, 9); f = px; println("{p.x} {f(p)}"); }

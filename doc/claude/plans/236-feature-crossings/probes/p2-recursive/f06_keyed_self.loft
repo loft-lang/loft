@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
+// EXPECT: 15 ab 8 true
+struct Node { name: text, val: integer, kids: hash<Node[name]> }
+fn total(n: Node) -> integer { t = n.val; for k in n.kids { t += total(k); } t }
+fn main() { r = Node { name: "r", val: 1 }; r.kids += [Node { name: "b", val: 2 }, Node { name: "a", val: 4 }];
+  r.kids["a"].kids += [Node { name: "z", val: 8 }];
+  names = ""; for k in r.kids { names += k.name; }
+  println("{total(r)} {names} {r.kids["a"].kids["z"].val ?? -1} {r.kids["q"] == null}"); }

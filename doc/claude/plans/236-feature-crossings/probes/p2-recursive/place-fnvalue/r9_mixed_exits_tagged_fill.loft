@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — one function type, two representations of its place (p2-recursive-types.md).
+// EXPECT: 7 true 9 true
+struct Tree { key: integer, left: Tree?, right: Tree? }
+struct Holder { n: integer, t: Tree, u: Tree? }
+fn pick(h: Holder, deep: boolean) -> &Tree? { if deep { h.t.right } else { h.u } }
+fn main() { a = Holder { n: 1, t: Tree { key: 4 } }; pick(a, false) = Tree { key: 7 }; pick(a, true) = Tree { key: 9 };
+  b = Holder { n: 1, t: Tree { key: 4, right: Tree { key: 6 } }, u: Tree { key: 8 } }; pick(b, false) = null; pick(b, true) = null;
+  println("{a.u.key ?? -1} {b.u == null} {a.t.right.key ?? -1} {b.t.right == null}"); }
