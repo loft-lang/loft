@@ -839,6 +839,10 @@ fn main() {
 /// with no room for its 16-byte target is refused with that reason; and a ring of 6000
 /// references, longer than the walk's nesting limit, loads (`sum 17997000`, 0 + … + 5999):
 /// a target is walked once, after the value that names it.
+///
+/// @falsified-at: a66fe8d98d — `--interpret onto_numbers` loaded the image and panicked at
+///   src/store.rs:4678 on a store bound (`rec=15728640`) instead of refusing it; the same
+///   image on `--native-c` ended in SIGSEGV (run by hand, the test stops at the first cell).
 #[test]
 fn a_stored_reference_is_walked_as_its_target_type() {
     let dir = std::env::temp_dir().join(format!("loft_image_ref_{}", std::process::id()));
