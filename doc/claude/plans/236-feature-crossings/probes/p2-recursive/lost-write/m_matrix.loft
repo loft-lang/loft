@@ -1,0 +1,41 @@
+// @PLN236 P2-L1 — the lint matrix: one function per cell, the expected verdict in its comment (measured 2026-12-03 on tuxedo-loft2).
+struct In { x: integer }
+struct U { hp: integer, v: vector<integer>, inn: In }
+struct W { units: vector<U>, boss: U }
+fn mk() -> U { U { hp: 1, v: [1], inn: In { x: 1 } } }
+fn take(u: U) -> integer { u.hp }
+// source axis — WARN expected for an owning local, SILENT for one whose write lands elsewhere
+fn s_lit() { lit_set = U { hp: 1, v: [], inn: In { x: 0 } }; lit_set.hp = 2; }                 // WARN lit_set
+fn s_call() { call_set = mk(); call_set.hp = 2; }                                             // WARN call_set
+fn s_view(w: &W) { view_set = w.units[0]; view_set.hp = 7; }                                  // SILENT (lands in w)
+fn s_fview(w: &W) { fview_set = w.boss; fview_set.hp = 8; }                                   // SILENT (lands in w)
+fn s_link(w: &W) { link_set = &w.boss; link_set.hp = 9; }                                     // SILENT (a link)
+fn s_param(par_set: U) { par_set.hp = 3; }                                                    // ? param — measured below
+fn s_loopvar(w: &W) { for lv_set in w.units { lv_set.hp = 4; } }                              // SILENT (loop var names element)
+// write-kind axis, owning source
+fn k_comp() { comp_set = mk(); comp_set.hp += 1; }                                            // WARN comp_set
+fn k_nested() { nest_set = mk(); nest_set.inn.x = 5; }                                        // WARN nest_set
+fn k_elem() { elem_set = mk(); elem_set.v[0] = 5; }                                           // WARN elem_set
+fn k_append() { app_set = mk(); app_set.v += [5]; }                                           // WARN app_set
+fn k_twice() { twice_set = mk(); twice_set.hp = 2; twice_set.hp = 3; }                        // WARN twice_set
+// after axis, owning source — all SILENT
+fn a_read() -> integer { rd = mk(); rd.hp = 2; rd.hp }                                        // SILENT
+fn a_back(w: &W) { bk = mk(); bk.hp = 2; w.units[0] = bk; }                                    // SILENT
+fn a_pass() -> integer { ps = mk(); ps.hp = 2; take(ps) }                                     // SILENT
+fn a_ret() -> U { rt = mk(); rt.hp = 2; rt }                                                  // SILENT
+fn a_fmt() -> text { fm = mk(); fm.hp = 2; "{fm.hp}" }                                        // SILENT
+fn a_loop() { for i in 0..2 { lp_set = mk(); lp_set.hp = i; } }                               // WARN lp_set
+fn a_loopread() -> integer { t = 0; for i in 0..2 { lr = mk(); lr.hp = i; t += lr.hp; } t }   // SILENT
+fn a_cond(b: boolean) -> integer { cd = mk(); if b { cd.hp = 5; } cd.hp }                     // SILENT
+fn a_readbefore() -> integer { rb = mk(); n = rb.hp; rb.hp = 9; n }                           // SILENT (read before)
+// scalar control
+fn z_scalar() { zs = 1; zs = 5; }                                                             // WARN zs (dead + never-read)
+fn main() {
+  w = W { units: [mk(), mk()], boss: mk() };
+  s_lit(); s_call(); s_view(w); s_fview(w); s_link(w);
+  u = mk(); s_param(u); s_loopvar(w);
+  k_comp(); k_nested(); k_elem(); k_append(); k_twice();
+  bw = W { units: [mk()], boss: mk() }; a_back(bw);
+  println("{w.units[0].hp} {w.boss.hp} {u.hp} {w.units[1].hp} {bw.units[0].hp} {a_read()} {a_pass()} {a_ret().hp} {a_fmt()} {a_loopread()} {a_cond(true)} {a_readbefore()}");
+  a_loop(); z_scalar();
+}
