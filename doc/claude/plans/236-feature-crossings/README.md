@@ -402,14 +402,25 @@ key picks, so nothing happened to the element
 | X1 | refuse, and with P3-R1 refuse the call that runs today | existing code with the shape is tests and probes of the rule only (48 calls in 23 of 6,021 programs) | adds an error to a running call, where COMPATIBILITY.md asks first for a rewrite to correct function; the index kept by hand is silently wrong after a removal and after a callee re-binds its container (`element-link/s6`); the refusal does not reach a function value (P3-D13) |
 | X2 | the compiler writes the index form: in a frame the saved index, across a call a second form of the callee taking the container and the index | by hand it is right on both backends for a field write, a read-back, a thousand appends, a nested path, a keyed element, a second callee (`s1`–`s5`, `c1b`, `c8b`); by index 487 ms, by address 505 ms, a `&Rec` parameter 660 ms for a hundred million accesses at the ship tier | no second form for a callee the call cannot see, no index for an element named by a place return: refused there.  Not measured: the code a second form adds, a keyed lookup at each use |
 | X3 | every `&Rec` is the container's place and an offset | no hand-written form; the `&Rec` parameter is already the slowest access | every link pays |
-| X4 | the link follows its element | — | declined by the maker in @PLN130 F9 |
+| X4 | the link follows its element, as a walk's place does `(I-Position)` | the walk's table exists on `tuxedo-loft2` and holds in 10 probes; a registered step costs 5.3 ns against 1.0 ns; the fix-up by hand is right in 6 cells (`follow/`) | a removal of the linked element itself has no answer for a `&Rec`; a use pays the table where the compiler cannot see the move |
 
 **Recommended: X2**, with the refusal kept where no index exists or the callee is not
 known.  It is chosen at the call site at compile time, only a growth under a live
 element link pays, and P3-R1 then breaks no running program.  A removal, an insert, a
-sort and a re-key stay refused in every column.  The full table:
+sort and a re-key stay refused in X1–X3.  The full table:
 [p3-field-links.md § The decision, its alternatives
 validated](p3-field-links.md#the-decision-its-alternatives-validated-2026-12-03).
+
+**X4, asked for by the owner afterwards and measured.**  The code is small: every
+operation that moves a vector's elements already reports to the walk table, which has an
+entry for one tracked element.  An INSERT follows at compile time by a fix-up at the move
+(no table, no removed case) and belongs with X2.  A REMOVAL trades the compile-time
+refusal for a run-time halt when the linked element is the one removed, and a use behind
+a call the compiler cannot see pays a table read.  The nearly free step is the loop: a
+walk that moves its own vector is registered already, so its variable and `e#index` can
+read the place it follows (P3-D15).  The parts, the timings and the order recommended:
+[p3-field-links.md § A link that follows its
+element](p3-field-links.md#a-link-that-follows-its-element--how-hard-measured-2026-12-03).
 
 ## P2 — the validation batches: what they found and what was ruled
 
@@ -558,6 +569,7 @@ variable, a holder's field, a keyed element's field, 171 of 400 cells.
 | P3-D12 | Defect (`silent-wrong`, store lifetime) | a whole write through `&Rec` to a VARIABLE swaps the variable's handle: a plain parameter of the same variable reads the old record (`both(r, r)` answers `two:2`), a closure reading it reads a freed one or frees a store twice | `kind/r1`, `r2` | `(F-ParamHeap)` or `(B-Ref-Reshape)`'s refusal; goes with the write-into of the first design note |
 | P3-D13 | Defect (`silent-wrong`; a crash) | a function value, a lambda or a function parameter hides the callee's disturbance from `(B-Ref-Reshape)`: the pair `g(v[1], v)` is accepted where the call by name is refused — the write is lost after a growth, lands on another element after a removal, and with `&Rec` reads a corrupt reference | `element-link/f1`–`f4`, `s7` | the compiler; `(O-Opaque)`'s sentence for a disturbance (rule owed 7) |
 | P3-D14 | Defect (a crash) | an ancestor of a live link into a tree ends, and the link's next use is a WHOLE write: not refused, a corrupt reference — in the frame, in a callee by name, through a function value.  A field write or a read as the next use is refused | `element-link/f7`–`f10` | the compiler: the whole write is a use of the link's field address |
+| P3-D15 | Defect (silent) | after a move in the body of a walk, `v[e#index]` names the element that followed `e`: `(I-Index)`'s own consequence fails, while the walk's place follows and the loop variable is copied with an advice.  `tuxedo-loft2` only | `follow/v2`, `v1`, `w1` | the parser: `e#index` reads the frame's copy, not the walk's `item_at` |
 | P3-G1 | Gap (refusal) | nothing BELOW a nullable record field stored in line can be linked or handed to `&` — `cur = &b.root.right`, `inc(x.a.n)` — where a non-null field, a child and a view bound first are taken | 32 matrix cells, `link-root/k18`–`k32` | fixed, or `(B-Ref-Lvalue)` lists it |
 | P3-G2 | Gap (refusal) | a keyed element's field is not accepted by a `&` parameter, where a local link binds it | 25 matrix cells | the same |
 | P3-G3 | Gap (a rule to revisit) | `(B-OutOfLine)` refuses a whole write through a local link that went from a variable to a field; the `&` parameter makes that write | `link-root/k05`, `k15`, `k16`, `a02v` | the first design note below |

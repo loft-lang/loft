@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link that follows its element, as a walk does (p3-field-links.md § A link that follows its element).
+// The control: the INNER vector grows under a view the function value hides (P3-D13), and the write is lost.  The meaning wanted is two:20.
+// EXPECT: two:2 1004
+struct Rec { n: integer, t: text }
+fn mk() -> vector<Rec> { [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }, Rec { n: 4, t: "four" }] }
+fn names(v: vector<Rec>) -> text { r = ""; for e in v { if r != "" { r += " "; } r += "{e.t}:{e.n}"; } r }
+struct Team { name: text, parts: vector<Rec> }
+struct Club { teams: vector<Team>, m: integer }
+fn club() -> Club { Club { m: 0, teams: [Team { name: "a", parts: mk() }, Team { name: "b", parts: mk() }] } }
+fn grow_inner(e: Rec, c: Club) { for k in 0..1000 { c.teams[1].parts += [Rec { n: k, t: "x" }]; } e.n = 20; }
+fn main() { c = club(); g = grow_inner; g(c.teams[1].parts[1], c); println("{c.teams[1].parts[1].t}:{c.teams[1].parts[1].n} {len(c.teams[1].parts)}"); }

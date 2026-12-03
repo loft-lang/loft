@@ -16,7 +16,7 @@ stream; nothing here is fixed and nothing is filed.
   `--native --ship`, and the store records (`LOFT_OWN_ORACLE=check-records`) for every hand
   probe; `#width 32` for the 33 idiom probes; `--html` in headless Chromium for eight; a
   library in both import forms.
-- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 211 programs in eight series
+- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 230 programs in nine series
   and a library,
   run by `LOFT=<binary> probes/p3-field-links/run_probes.sh probes/p3-field-links/<series>`,
   and the generated link matrix, `link_matrix.py`, 600 cells.  A probe whose expectation
@@ -343,6 +343,18 @@ its field address `_slot_n_1` — and the whole write, which is a USE of the add
 reads as a new value for `n`.  `main` says so by accident: its advice names
 `_slot_n_1` before it fails.
 
+### D15 — `v[e#index]` names another element after a move in the body (silent)
+
+`(I-Index)` says `x#index` is the position `x` was read at, *"so `v[x#index]` reads `x`"*.
+`(I-Position)` lets the body move the elements of the vector it walks, and the walk
+follows.  The index does not: after `v.remove(0)` in the body, `v[e#index].n = 20` writes
+the element that FOLLOWED `e` (`follow/v2`: `two:2 three:20 four:4`), on both backends, and
+nothing says so.  The loop variable beside it is covered — `(I-Item)` keeps its value in
+a copy and an advice tells the author (`follow/v1`) — and the walk's own place is right
+(`follow/w1`), so one loop holds three names for the element it stands on and they give
+three answers.  Only on `tuxedo-loft2`: `main` has no `(I-Position)`.  The table already
+holds the answer (`item_at`, which `it#remove` reads: `follow/c1`).
+
 ## A link to an element — what the programmer means, and what can be built
 
 Asked by the owner of the call the ruling would start to refuse (`q22`: a callee handed
@@ -419,22 +431,93 @@ store-back.  With an element link left an address, `q22` is refused.
 
 The first sketch of the build was a link value carrying its kind at run time; the owner
 ruled run-time kinds out (they block optimisation), so the alternatives are compile-time
-ones.  An earlier plan settled the neighbouring question: @PLN130 F9 considered a link
+ones.  An earlier plan met the neighbouring question: @PLN130 F9 considered a link
 that FOLLOWS its element across a removal and the maker declined it (run-time arithmetic
-for each link).  Nothing here reopens that — a removal stays refused in every column.
+for each link).  The owner asked for it again after this table was written, and the
+language has since built exactly that for a walk: X4 is measured in
+[the next section](#a-link-that-follows-its-element--how-hard-measured-2026-12-03).
+In X1–X3 a removal stays refused.
 
 | | A link to an element, and its container grows | Validated | Where it stops |
 |---|---|---|---|
 | X1 | **Refused**, as today for a field write and a local link — and, with P3-R1, for `q22` too.  The programmer keeps the index by hand | existing code that hands an element over beside its container: 48 calls in 23 of 6,021 programs, every one a test or probe of this rule; none in `lib/`, `default/` or the core libraries | it ADDS an error to a call that runs (`q22`, `c2a`), where COMPATIBILITY.md asks first for *"a rewrite to correct function, not an error"*.  The index by hand has two silent traps: a removal (`c4b`–`c6b`), and a callee that gives its container parameter a new value, after which the index picks from that (`s6`: `one:1 two:2 three:3`, where the link form answers `TWO:20`).  And the refusal does not reach a function value at all (D13) |
 | X2 | **The compiler writes the index form.**  In a frame, a use of the link after the growth is the element at the index saved at the bind.  Across a call, the callee is compiled in a second form that takes the container and the index in place of the element, chosen at the call site where the pair is passed | the form written by hand is right on both backends in every case tried: a field write and a read-back after one append and after a thousand (`s1`, `s2`), a nested path with one index a level (`s3`), a keyed element by its key (`s4`), handed on to a second callee that grows again (`s5`), in a frame and in a loop (`c1b`, `c8b`).  Cost at the ship tier, a hundred million accesses (medians of six): by address 505 ms, by index in the callee 487 ms, by index in the frame 484 ms, a local link 483 ms, a `&Rec` parameter 660 ms — the index costs nothing measurable | a callee that is not known where the pair is passed (a function parameter) has no second form: refused there.  An element named by a place return has no index to keep (`s8`): refused, as today.  The second form holds the container under a name of its own (`s6`), and the index is the VALUE at the bind (`s9`, D10).  **Not measured:** the code a second form adds; a keyed element's lookup at each use |
 | X3 | **A wider `&Rec` for every link**: the container's place and an offset | not buildable by hand.  A bound from the same timing: the `&Rec` parameter is already the slowest form, 660 ms against 505 | every `&Rec` pays, the ones that never meet a growth included |
-| X4 | The link follows its element (identity) | — | declined by the maker in @PLN130 F9; listed so it is not raised again |
+| X4 | The link follows its element (identity), as a walk's place does `(I-Position)` | the mechanism exists and holds in 10 walk and cursor probes; a registered step costs 5.3 ns against 1.0 ns; the fix-up written by hand is right in 6 cells (`follow/`) | a removal of the linked element itself has no answer for a `&Rec`; a use pays where the compiler cannot see the move — the next section |
 
 **Recommended: X2**, with X1's refusal where no index exists or the callee is unknown.
 It is the rewrite the compatibility rule asks for before an error, it is decided at the
 call site at compile time, only a call that grows a container under a live element link
 pays for it, and the ruling then breaks no running program.  **The owner's call — not
 ruled, not built.**
+
+### A link that follows its element — how hard, measured (2026-12-03)
+
+The owner's question: can a link into a vector behave like an iterator, so that an insert
+or a removal before it leaves it on the same record?  Three things were measured
+(`probes/p3-field-links/follow/`, 19 programs, `tuxedo-loft2` at `a441a9105`).
+
+**1. The language already does this for a walk — on `tuxedo-loft2`, not on `main`.**
+`(I-Position)`: *"the walk's place is the ELEMENT it gave last, and it follows that
+element while v changes, whoever changes it"*.  A removal or an insert before the place,
+made in the body, in a function the body calls or through a function value, skips nothing
+and repeats nothing (`w1`–`w7`); a cursor is the same walk, and `it#remove` after a
+removal before it removes the item it gave last (`c1`); a reorder is refused where the
+compiler sees the walk and halts the program where it does not (`w8`, `w9`).  On `main`
+the same programs skip an element (`w1`: `one three four`), do not end (`w2`) or write the
+wrong element.  The mechanism is a table of running walks in each context
+(`src/walks.rs`): every operation that moves a vector's elements reports to it — insert,
+remove, clear, keep-range, prepend, rotate, the record a growing vector moves to, a holder
+that moves when an outer vector grows — and each entry holds the current index of the
+element given last (`item_at`).  It has an entry kind for ONE tracked element already
+(`begin_item`), which the cursor uses.
+
+**2. Its price, and the language's own answer to the price.**  Ship tier, a hundred
+million steps, medians of five (`t1`, `t2`): a plain walk 103 ms over integers and 103 ms
+over records; the same walk registered (`LOFT_NO_WALK_PLAIN=1`) 534 ms and 545 ms — 5.3 ns
+a step against 1.0 ns.  That is the owner's objection to a run-time answer, in a number.
+The walk does not pay it by default: `(R-WalkPlain)` keeps the plain step wherever the
+compiler proves that no move can reach the walk — no moving operation in the body or in a
+function it calls, no call through a function value, no `yield`.  Run time is paid only
+where compile time cannot answer.
+
+**3. The fix-up without a table.**  A link held as its container and an index (X2) follows
+a move the compiler can see by arithmetic at the MOVE, not at the use: a removal at `j`
+takes one off when `j < i`, an insert at `j` adds one when `j <= i`.  Written by hand it
+is right on both backends in five cells — a removal before and after, an insert before,
+at and after (`h1`) — and behind a function value when the mover hands the shift back
+(`h2`).  An inner element does not move when an OUTER vector grows (`n1`), so a nested
+link needs the fix-up only at its own level.
+
+| Part | Exists | To build | Hard? |
+|---|---|---|---|
+| Every mover reports its move | yes, both backends, for the walk | nothing | no |
+| One tracked element | yes (`begin_item`, `item_at`) | a link registers at its bind and ends at its last use; a frame's entries already end with the frame | small |
+| Which links register | the analysis exists twice: `(B-Ref-Reshape)` finds a move under a live link, `(R-WalkPlain)` finds a move that can reach a walk | a link is registered exactly where it is REFUSED today, and stays an address everywhere else.  No program that compiles today changes or slows | small; and the walk's clause for a function value closes D13 for an element in the same step |
+| A move the frame sees | the index form (X2) | the fix-up emitted at the move: one compare and one add, nothing at the use | small |
+| A use of a registered link | — | the element at `item_at`: a table read for each use.  **Assumed** near the walk's 4 ns from the step timing; not measured for a link | the price |
+| The linked element ITSELF is removed | the walk does not give it; the cursor's `item_at` is `-1` | a `&Rec` has no absent state, and the index of a removal is a run-time value, so the compiler cannot tell "before" from "at": every removal under a following link carries a test and a halt, or the link's type becomes `&Rec?` | **the design question** |
+| A `&Rec` parameter | an address | a callee that moves elements needs the second form of X2; a kind chosen at run time is ruled out (C11) | as X2 |
+| A reorder | refused or halted for a walk | the same rule, word for word | no |
+
+So the code is small, because the hard half — every mover reporting, on both backends —
+is built.  What it costs is a decision in two places.  An INSERT (and growth) has no
+removed case: following it is the fix-up of part 3 where the frame sees the move, and
+needs no table.  A REMOVAL trades today's compile-time refusal for a run-time halt on one
+path (the linked element was the one removed), and a use behind a call the compiler
+cannot see pays the table.
+
+**Recommended, in this order.**  (a) Growth and inserts follow at compile time: X2 with
+the fix-up, the second form across a call, the refusal kept where the callee is not
+known.  (b) The loop is where a following link is nearly free and most wanted: a walk
+that moves its own vector is already registered and already holds `item_at`, so the loop
+variable and `e#index` can read it — that ends the lost write of `(I-Item)` (`v1`) and
+D15 (`v2`) at no price a registered walk does not already pay.  It needs one ruling: what
+the variable is after `v.remove(e#index)`.  (c) A removal under a LOCAL link stays
+refused (`l1`) until (b) has shown what the removed case should answer.  **Not measured:**
+how many walks of real code are registered; whether a cheaper registered step exists (the
+5.3 ns is this table's step, a call into the runtime with a bounds and a generation
+check, not a floor).  **The owner's call — not ruled, not built.**
 
 ## Gaps — refusals the rules do not give
 
