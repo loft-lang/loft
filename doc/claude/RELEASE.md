@@ -398,7 +398,9 @@ that again, so the gate is run as few times as the evidence needs:
   dispatching `ci.yml` beside it runs those jobs twice on the same runners and halves both.
   Dispatch the gate alone.
 - **Before dispatching, run here the legs that find late reds** on the candidate's release
-  build: `./scripts/find_problems.sh --changed` (the repo guards, e.g. `par_contexts`),
+  build: `./scripts/find_problems.sh --changed <sha the last gate ran on>` (the repo guards
+  the fixes since that run touch, e.g. `par_contexts`; with a clean tree a bare `--changed`
+  compares against HEAD and runs nothing),
   `cargo test --release --test wrap loft_suite_whole_corpus -- --ignored`,
   `python3 scripts/bind_census.py --loft target/release/loft --suite ../loft-suite --writer c
   --check`, and `scripts/valgrind-sweep.sh`.  Each answers in minutes what the gate answers in
