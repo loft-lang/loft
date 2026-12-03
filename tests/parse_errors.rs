@@ -6750,3 +6750,21 @@ fn c174_macro_and_derive_syntax_are_not_part_of_loft() {
     )
     .error("Syntax error: unexpected '[' at c174_macro_and_derive_syntax_are_not_part_of_loft:1:3");
 }
+
+/// `@FR-C-Var`, loft#2441 — a field the variants lay out at different offsets reads through the
+/// tag-switching getter, which names no single place: a `&` link to it is refused as a write
+/// is, for that reason, never as "a temporary".  A field one variant declares IS a place and
+/// links (suite `B-Ref-Lvalue/a-field-of-a-variant-not-proven-held-is-a-place-a-link-names`).
+#[test]
+fn a_link_to_a_field_at_different_offsets_names_the_offsets() {
+    code!(
+        "enum Odd { KA { n: integer, s: text }, KB { m: integer, n: integer } }
+fn test() { o: Odd = KB { m: 1, n: 2 }; x = &o.n; x = 9; }"
+    )
+    .error(
+        "this field sits at a different offset in each variant that declares it, so a `&` link \
+         through the enum cannot name one place — declare it FIRST in every variant, so they lay \
+         it out at one offset, or link it where the variant is known (`if e is V { x = &e.f; … }`) \
+         at a_link_to_a_field_at_different_offsets_names_the_offsets:2:50",
+    );
+}

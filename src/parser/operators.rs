@@ -2473,6 +2473,20 @@ impl Parser {
                 {
                     self.refuse_tuple_value_link();
                     self.amp_pending = false;
+                } else if matches!(code.unspan(), Value::Block(bl) if bl.name == Self::VARIANT_FIELD)
+                {
+                    // `@FR-C-Var`, loft#2441 — the tag-switching read of a field the variants lay
+                    // out at different offsets names no single place, so it takes no link, as it
+                    // takes no write; say that, not "a temporary".
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "this field sits at a different offset in each variant that declares it, \
+                         so a `&` link through the enum cannot name one place — declare it \
+                         FIRST in every variant, so they lay it out at one offset, or link it \
+                         where the variant is known (`if e is V {{ x = &e.f; … }}`)"
+                    );
+                    self.amp_pending = false;
                 } else if !Self::is_amp_place(code, &self.data) {
                     // #1 — a valid binding RHS still needs a PLACE operand.
                     diagnostic!(
