@@ -22,17 +22,24 @@
 // reading the container back.  A plain bind is a copy (`@FR-B-Copy`), so a link is the only
 // binding whose write can show the place survived; an over-reaching walk refuses the program.
 //
+// Two kinds of view take the disturbance.  A plain bind (the c cells) is a copy
+// (`@FR-B-Copy`), and a callee that writes its container is one of the copy rule's own events,
+// so those pairs hold by the copy rule as well.  A match capture (the k cells) is a view outside
+// the copy rule (`@FR-P-Cap-View`), so only the disturbance copies it.
+//
 // `LOFT_POISON=1`, `LOFT_POISON_CLAIM=1`, `LOFT_STRICT_STORES=1` and
-// `LOFT_NATIVE_LEAK_CHECK=1`: all sixteen pairs are clean under every one of them, on both
+// `LOFT_NATIVE_LEAK_CHECK=1`: all twenty-four pairs are clean under every one of them, on both
 // backends.
 //
-// @falsified-at: hand-measured (2026-09-16) — with `LOFT_NO_CALLEE_DISTURB=1`, which restores
-// the per-frame answer this unit replaces, SEVEN cells move and they are the same seven on
-// `--interpret` and on `--native`: c2, c3, c4, c11 and c12 read `4294967401` against the
-// inline `3` (the view still names the address its elements left when the container outgrew
-// its allocation), c5 reads `1` against `2` (a text handle read out of a moved record) and c6
-// reads `40` against `30` (the element that shifted in).  The ASSERT channel moves, with and
-// without the falsifiers.
+// @falsified-at: hand-measured (2026-12-03) — with `LOFT_NO_CALLEE_DISTURB=1`, which restores
+// the per-frame answer this unit replaces, and the exact allocator (`LOFT_NO_LAZY_FREE=1`), SIX
+// cells move and they are the same six on `--interpret` and on `--native`, all of them
+// captures: k2, k3, k4 and k11 read `4294967401` against the inline `3` (the view still names
+// the address its elements left when the container outgrew its allocation), k5 reads `1`
+// against `2` (a text handle read out of a moved record) and k6 reads `40` against `30` (the
+// element that shifted in).  On the default allocator k6 alone moves: `(H-LazyFree)` keeps the
+// old bytes readable.  No c cell moves: the copy rule copies those binds without the
+// disturbance.  The ASSERT channel moves, with and without the falsifiers.
 //
 // Every CONTROL is unmoved by the switch, which is what says the switch measures the
 // disturbance and not the materialise as a whole.  So are c1 and c7, and deliberately: c1's
@@ -43,7 +50,7 @@
 // it is the honest shape of the cost: the materialise it now takes is a behaviour CHANGE with
 // no wrong answer behind it, taken because `(B-Disturb)` ends the place a removal renumbers
 // whatever happened to sit where, and because the same program written inline has answered
-// that way since @PLN130 F2.  c15 is unmoved too — a write through a stale view lands in the
+// that way since @PLN130 F2.  k15 is unmoved too — a write through a stale view lands in the
 // vacated slot, which reads the same as a write into the copy.
 
 struct El { nm: text = "", a: integer = 0, b: integer = 0 }
@@ -287,6 +294,32 @@ fn c_rm_write_callee() -> integer {
   (sc.els[1]?.a) * 100 + e.a
 }
 
+// k2–k6, k11, k15, k16 — the same disturbances under a match CAPTURE.  A capture is a view of the
+// subject's place (`@FR-P-Cap-View`), outside the copy rule, so the disturbance alone is what
+// copies it: these are the cells the switch moves.
+fn k_grow_inline(n: integer) -> integer {
+  sc = mk(); match sc.els { [e, ..] => { for _i in 0..n { sc.els += [El { nm: "g", a: 999, b: 999 }]; } e.a + e.b }, _ => -1 }
+}
+fn k_grow_callee(n: integer) -> integer { sc = mk(); match sc.els { [e, ..] => { grow_field(sc, n); e.a + e.b }, _ => -1 } }
+fn k_vec_callee(n: integer) -> integer { sc = mk(); match sc.els { [e, ..] => { grow_vec(sc.els, n); e.a + e.b }, _ => -1 } }
+fn k_deep_callee(n: integer) -> integer { sc = mk(); match sc.els { [e, ..] => { grow_deep(sc, n); e.a + e.b }, _ => -1 } }
+fn k_text_inline(n: integer) -> integer {
+  sc = mk(); match sc.els { [e, ..] => { for _i in 0..n { sc.els += [El { nm: "g", a: 999, b: 999 }]; } len(e.nm) }, _ => -1 }
+}
+fn k_text_callee(n: integer) -> integer { sc = mk(); match sc.els { [e, ..] => { grow_field(sc, n); len(e.nm) }, _ => -1 } }
+fn k_rm_moves_inline() -> integer { sc = mk(); match sc.els { [_, _, e, ..] => { sc.els.remove(0); e.a }, _ => -1 } }
+fn k_rm_moves_callee() -> integer { sc = mk(); match sc.els { [_, _, e, ..] => { remove_first(sc); e.a }, _ => -1 } }
+fn k_param_inline(sc: Sc, n: integer) -> integer {
+  match sc.els { [e, ..] => { for _i in 0..n { sc.els += [El { nm: "g", a: 999, b: 999 }]; } e.a + e.b }, _ => -1 }
+}
+fn k_param_callee(sc: Sc, n: integer) -> integer { match sc.els { [e, ..] => { grow_field(sc, n); e.a + e.b }, _ => -1 } }
+fn k_write_inline(n: integer) -> integer {
+  sc = mk(); match sc.els { [e, ..] => { for _i in 0..n { sc.els += [El { nm: "g", a: 999, b: 999 }]; } e.a = 50; (sc.els[0]?.a) * 100 + e.a }, _ => -1 }
+}
+fn k_write_callee(n: integer) -> integer { sc = mk(); match sc.els { [e, ..] => { grow_field(sc, n); e.a = 50; (sc.els[0]?.a) * 100 + e.a }, _ => -1 } }
+fn k_rm_write_inline() -> integer { sc = mk(); match sc.els { [_, _, e, ..] => { sc.els.remove(0); e.a = 70; (sc.els[1]?.a) * 100 + e.a }, _ => -1 } }
+fn k_rm_write_callee() -> integer { sc = mk(); match sc.els { [_, _, e, ..] => { remove_first(sc); e.a = 70; (sc.els[1]?.a) * 100 + e.a }, _ => -1 } }
+
 fn main() {
   // The disturbance cells: the view reads what it held AT THE BIND.
   pair("c1 grow, no realloc", c_grow_inline(2), c_grow_callee(2), 3);
@@ -301,6 +334,16 @@ fn main() {
   pair("c15 write stays in copy", c_write_inline(200), c_write_callee(200), 150);
   pair("c16 write after a removal", c_rm_write_inline(), c_rm_write_callee(), 3070);
 
+  // The same disturbances under a capture, which only the disturbance copies.
+  pair("k2 grow, realloc", k_grow_inline(200), k_grow_callee(200), 3);
+  pair("k3 grow via &vector", k_grow_inline(200), k_vec_callee(200), 3);
+  pair("k4 grow two frames down", k_grow_inline(200), k_deep_callee(200), 3);
+  pair("k5 text field read", k_text_inline(200), k_text_callee(200), 2);
+  pair("k6 remove, view moves", k_rm_moves_inline(), k_rm_moves_callee(), 30);
+  pair("k11 base is a parameter", k_param_inline(mk(), 200), k_param_callee(mk(), 200), 3);
+  pair("k15 write stays in copy", k_write_inline(200), k_write_callee(200), 150);
+  pair("k16 write after a removal", k_rm_write_inline(), k_rm_write_callee(), 3070);
+
   // The controls: nothing of this frame's is disturbed, so the view still ALIASES and every
   // write through it reaches the container.
   pair("c8 callee touches nothing", c_alias_inline(), c_alias_callee(), 60);
@@ -309,5 +352,5 @@ fn main() {
   pair("c13 sibling field grown", c_sibling_inline(200), c_sibling_callee(200), 62);
   pair("c14 container nobody views", c_unrelated_inline(200), c_unrelated_callee(200), 63);
 
-  println("164-callee-disturb: 16 pairs, inline and callee agree");
+  println("164-callee-disturb: 24 pairs, inline and callee agree");
 }

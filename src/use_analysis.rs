@@ -9910,8 +9910,9 @@ pub(crate) fn written_through_locals(body: &Value, data: &Data) -> HashSet<u16> 
 /// The variable an argument is a place of: the variable itself, the root of a projection
 /// chain on it, or what a `&` argument links (`OpCreateStack(Var(x))` / `OpVarRef(Var(x))`, the
 /// link's spelling at a call: `poke(sc.els)` to a `&vector` parameter hands
-/// `OpCreateStack(__ref_1)` with `__ref_1 = sc.els`).  Any other shape answers `None`: it is a
-/// value the call computes, not a place of a local.
+/// `OpCreateStack(__ref_1)` with `__ref_1 = sc.els`, in an `Insert` that binds the temporary).
+/// Any other shape answers `None`: a value the call computes, not a place of a local, which
+/// leaves the bind a view only where nothing the walk can see writes it.
 fn arg_root(data: &Data, arg: &Value) -> Option<u16> {
     match arg.unspan() {
         Value::Var(v) => Some(*v),
@@ -9919,10 +9920,19 @@ fn arg_root(data: &Data, arg: &Value) -> Option<u16> {
             items.first().and_then(|a| arg_root(data, a))
         }
         Value::Call(op, items)
-            if items.len() == 1
-                && matches!(data.def(*op).name(), "OpCreateStack" | "OpVarRef") =>
+            if items.len() == 1 && matches!(data.def(*op).name(), "OpCreateStack" | "OpVarRef") =>
         {
             arg_root(data, &items[0])
+        }
+        // The scope pass meets the link's temporary still in its sequence:
+        // `Insert([Set(t, sc.els), OpCreateStack(t)])` is a place of `sc`.
+        Value::Insert(items) => {
+            let t = arg_root(data, items.last()?)?;
+            let bound = items.iter().find_map(|it| match it.unspan() {
+                Value::Set(v, val) if *v == t => arg_root(data, val),
+                _ => None,
+            });
+            Some(bound.unwrap_or(t))
         }
         _ => None,
     }

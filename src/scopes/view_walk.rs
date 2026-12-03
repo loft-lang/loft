@@ -1875,12 +1875,6 @@ impl ViewWalk<'_> {
             if let Some(others) = self.param_aliases.get(&r) {
                 containers.extend(others.iter().copied());
             }
-            // A temporary the lowering bound to a place (`__ref_1 = sc.els`, handed to a `&`
-            // parameter as `OpCreateStack(__ref_1)`) is no open view, and its type's deps name
-            // the container it borrows.
-            if self.function.is_compiler_generated(r) {
-                containers.extend(self.function.tp(r).depend());
-            }
         }
         let hit: Vec<(u16, u16)> = self
             .open

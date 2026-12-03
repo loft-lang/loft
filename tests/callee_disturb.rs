@@ -26,7 +26,10 @@ fn guard() -> PathBuf {
 fn loft() -> Command {
     let mut cmd =
         loft::platform::process::harness_command(PathBuf::from(env!("CARGO_BIN_EXE_loft")));
+    // Every test here reads what the COMPILE says (the trace, the advice), and a cache hit
+    // skips the compile: a cache another build wrote answered with that build's analysis.
     cmd.env("LOFT_TIMEOUT", "240")
+        .env("LOFT_NO_CACHE", "1")
         .env_remove("LOFT_NO_CALLEE_DISTURB");
     cmd
 }
@@ -68,7 +71,7 @@ fn the_pairs_agree_on_both_backends_under_every_falsifier() {
     let (ok, out, err) = run("--interpret", STRICT);
     assert!(ok, "the guard failed on --interpret:\n{err}");
     assert!(
-        out.contains("16 pairs, inline and callee agree"),
+        out.contains("24 pairs, inline and callee agree"),
         "the guard did not reach its last pair:\n{out}"
     );
     let (native_ok, native, native_err) = run("--native", STRICT_NATIVE);
@@ -94,30 +97,31 @@ fn the_switch_restores_the_defect_the_guard_catches() {
         let (exact_ok, _, exact_err) = run(mode, OFF_EXACT);
         assert!(
             !exact_ok
-                && exact_err.contains("c2 grow, realloc: callee ")
-                && !exact_err.contains("c2 grow, realloc: callee 3, want 3"),
-            "{mode} must fail on c2 with the stale read the unit removes:\n{exact_err}"
+                && exact_err.contains("k2 grow, realloc: callee ")
+                && !exact_err.contains("k2 grow, realloc: callee 3, want 3"),
+            "{mode} must fail on k2 with the stale read the unit removes:\n{exact_err}"
         );
     }
 }
 
 /// `(B-View)` promises the author is TOLD.  For a disturbance one frame down that promise needs
-/// the callee's NAME: nothing in `c_grow_callee` appends to `sc`, so a reader given only
+/// the callee's NAME: nothing in `k_grow_callee` appends to `sc`, so a reader given only
 /// *"`sc` grows"* goes looking for a statement that is not there — the same failure the `Grown`
-/// sentence was split off to avoid.
+/// sentence was split off to avoid.  The notice is for a CAPTURE (the k cells): a plain bind is
+/// a copy (`@FR-B-Copy`), so its copy is what the program says and there is nothing to tell.
 #[test]
 fn the_advice_names_the_callee_the_disturbance_came_through() {
     let (_, _, err) = run("--interpret", &[]);
     assert!(
         err.contains(
-            "in `c_write_callee`, `e` was copied out of `sc` because `sc` grows inside the call \
+            "in `k_write_callee`, `e` was copied out of `sc` because `sc` grows inside the call \
              to `grow_field` while `e` is in use"
         ),
         "a growth one frame down must name its callee:\n{err}"
     );
     assert!(
         err.contains(
-            "in `c_rm_write_callee`, `e` was copied out of `sc` because `sc` is modified inside \
+            "in `k_rm_write_callee`, `e` was copied out of `sc` because `sc` is modified inside \
              the call to `remove_first` while `e` is in use"
         ),
         "a removal one frame down must name its callee:\n{err}"
@@ -125,16 +129,29 @@ fn the_advice_names_the_callee_the_disturbance_came_through() {
     // The INLINE twin keeps the sentence it always had: no call, no clause.
     assert!(
         err.contains(
-            "in `c_write_inline`, `e` was copied out of `sc` because `sc` grows while `e` is in use"
+            "in `k_write_inline`, `e` was copied out of `sc` because `sc` grows while `e` is in use"
         ),
         "an inline growth must not gain a callee clause:\n{err}"
     );
     // A view only READ after its copy reads the same bytes as the place would have: the copy
     // changes nothing the program computes, so it draws no advice.
-    for read_only in ["c_grow_callee", "c_rm_moves_callee", "c_grow_inline"] {
+    for read_only in ["k_grow_callee", "k_rm_moves_callee", "k_grow_inline"] {
         assert!(
             !err.contains(&format!("in `{read_only}`")),
             "`{read_only}` only reads its copied view, so it must draw no copy notice:\n{err}"
+        );
+    }
+    // A plain bind written after the disturbance copies because the bind means a copy: no
+    // notice, inline or one frame down.
+    for plain in [
+        "c_write_inline",
+        "c_write_callee",
+        "c_rm_write_inline",
+        "c_rm_write_callee",
+    ] {
+        assert!(
+            !err.contains(&format!("in `{plain}`")),
+            "`{plain}` is a plain bind, which copies by the rule, so it must draw no notice:\n{err}"
         );
     }
     // Every control must be silent: an advice line there would be asserting that writes stop
@@ -221,6 +238,9 @@ fn the_summary_admits_the_disturbing_callees_and_no_others() {
             "n_grow_field",
             "n_grow_sibling",
             "n_grow_vec",
+            // The capture twins of `c_param_*`, the same facts about their bodies.
+            "n_k_param_callee",
+            "n_k_param_inline",
             // `sc.els = [x]` REBUILDS the field: the views inside it end, as on a growth
             // (`(B-Disturb)`), so the rebuild is a disturbance of the caller's container.
             "n_rebuild_field",
@@ -369,9 +389,10 @@ fn p_inline(s: &S) -> integer { xs = s.nodes[0].xs; s = fresh(); len(s.nodes) * 
 fn p_loop(s: &S) -> integer { xs = s.nodes[0].xs; t = 0; for _ in 0..2 { t += reset(s) + xs[0]; } t }
 fn c_dead(s: &S) -> integer { xs = s.nodes[0].xs; a = xs[0] * 10 + xs[1]; r = reset(s); r + a }
 fn p_write(s: &S) -> integer { xs = s.nodes[0].xs; r = reset(s); xs += [5]; r + len(xs) }
+fn k_write(s: &S) -> integer { match s.nodes[0] { N { xs } => { r = reset(s); xs += [5]; r + len(xs) } } }
 fn main() {
-  s1 = mk(); s2 = mk(); s3 = mk(); s4 = mk(); s5 = mk();
-  print("{p_callee(s1)} {p_inline(s2)} {p_loop(s3)} {c_dead(s4)} {s1.nodes[0].xs} {p_write(s5)}\n");
+  s1 = mk(); s2 = mk(); s3 = mk(); s4 = mk(); s5 = mk(); s6 = mk();
+  print("{p_callee(s1)} {p_inline(s2)} {p_loop(s3)} {c_dead(s4)} {s1.nodes[0].xs} {p_write(s5)} {k_write(s6)}\n");
 }
 "#;
 
@@ -396,18 +417,24 @@ fn assert_ref_param_reassign(mode: &str, env: &[(&str, &str)]) {
         "[{mode}] the program must run clean\n{stdout}\n---\n{err}"
     );
     // reset leaves one node (100); each view holds the record as it was at its bind, and
-    // `p_write`'s append lands in its copy: [1, 2, 5].
+    // `p_write`'s and `k_write`'s appends land in their copies: [1, 2, 5].
     assert!(
-        stdout.contains("112 112 202 112 [9] 103"),
+        stdout.contains("112 112 202 112 [9] 103 103"),
         "[{mode}] the program must answer its hand-computed values\n{stdout}"
     );
+    // The notice is for a capture, which only the reassignment copies (`@FR-P-Cap-View`); the
+    // plain bind `p_write` copies because a bind means a copy (`@FR-B-Copy`), and is not told.
     assert!(
         err.contains(
-            "in `p_write`, `xs` was copied out of `s` because `s` is reassigned while `xs` is in \
+            "in `k_write`, `xs` was copied out of `s` because `s` is reassigned while `xs` is in \
              use"
         ),
-        "[{mode}] `p_write` writes through its view after `s` is reassigned — the copy is owed \
+        "[{mode}] `k_write` writes through its capture after `s` is reassigned — the copy is owed \
          and the author is told\n{err}"
+    );
+    assert!(
+        !err.contains("in `p_write`,"),
+        "[{mode}] `p_write` is a plain bind, which copies by the rule — no notice\n{err}"
     );
     // The copy is owed in these too (the values above prove it), but nothing writes through
     // the view, so the copy changes nothing the program computes and draws no advice.
