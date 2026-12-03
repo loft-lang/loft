@@ -248,7 +248,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-LiteralAppend)` | `R-LiteralAppend` ir |
 | `(R-LiteralWalk)` | `R-LiteralWalk` parse |
 | `(R-LoopBuffer)` | `R-LoopBuffer` ir |
-| `(R-LoopRecord)` | `R-LoopRecord` ir · `/refill` ir · `/literal` ir |
+| `(R-LoopRecord)` | `R-LoopRecord` ir · `/refill` ir |
 | `(R-LoopSlot)` | `R-LoopSlot` interp |
 | `(R-MaskRange)` | `R-MaskRange` parse |
 | `(R-Mint)` | `R-Mint` c |
