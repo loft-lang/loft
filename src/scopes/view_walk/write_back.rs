@@ -40,6 +40,9 @@ pub(super) struct PendingBack {
     /// The container and every local bound to it whole since (`_vector_1 = v` before a `for`
     /// walks `v`): a read through any of them is a read of the container.
     aliases: Vec<u16>,
+    /// Every local bound to one ELEMENT of the container since (a `for` loop's variable, its
+    /// value the tail of the block the `Set` walks): its field reads are reads of the container.
+    elements: Vec<u16>,
 }
 
 /// The place `n` names — `(spelling, shape, variables read)` — for a variable, a vector element
@@ -101,6 +104,7 @@ impl ViewWalk<'_> {
                 loop_level: self.loop_level,
                 fields: Some(HashSet::default()),
                 aliases: vec![container],
+                elements: Vec::new(),
             },
         );
         true
@@ -250,6 +254,42 @@ impl ViewWalk<'_> {
         }
     }
 
+    /// A `Set(target, rhs)` whose value is a block or a branch, before the walk reads its
+    /// statements one by one: a tail of `rhs` that projects an element out of a pending
+    /// binding's container (or an alias of it) is bound to `target`, so the tail itself reads
+    /// no field, and `target` is one of that container's elements from here on.
+    pub(super) fn note_tail_binds(&mut self, target: u16, rhs: &Value) {
+        if self.pending_backs.is_empty() {
+            return;
+        }
+        let mut tails: Vec<&Value> = Vec::new();
+        collect_tails(rhs, &mut tails);
+        let projections = self.data.op_sets().projections.clone();
+        for tail in tails {
+            let Value::Call(op, args) = tail else {
+                continue;
+            };
+            if !projections.contains(op) {
+                continue;
+            }
+            let Some(Value::Var(base)) = args.first().map(Value::unspan) else {
+                continue;
+            };
+            let mut hit = false;
+            for p in self.pending_backs.values_mut() {
+                if p.aliases.contains(base) {
+                    hit = true;
+                    if !p.elements.contains(&target) {
+                        p.elements.push(target);
+                    }
+                }
+            }
+            if hit {
+                self.tail_binds.insert(std::ptr::from_ref(tail));
+            }
+        }
+    }
+
     /// Does `stmt` write through `v`?  `Some(Some(offsets))` for scalar field sets on `v`
     /// itself, `Some(None)` for any other write through it (a nested place, a callee, a
     /// growth), `None` for no write.
@@ -318,6 +358,7 @@ impl ViewWalk<'_> {
     /// one?
     fn of_container(&self, w: u16, p: &PendingBack) -> bool {
         p.aliases.contains(&w)
+            || p.elements.contains(&w)
             || self
                 .open
                 .iter()
@@ -330,6 +371,9 @@ impl ViewWalk<'_> {
     /// like the bind's place up to its indices?
     fn element_like(&self, base: &Value, v: u16, p: &PendingBack) -> bool {
         match base.unspan() {
+            Value::Var(w) if p.elements.contains(w) => {
+                self.function.tp(*w).base() == self.function.tp(v).base()
+            }
             Value::Var(w) => {
                 *w != v
                     && !p.aliases.contains(w)
@@ -381,6 +425,10 @@ impl ViewWalk<'_> {
                 {
                     reads.insert(*off);
                     account(base, &mut accounted);
+                } else if projections.contains(op)
+                    && self.tail_binds.contains(&std::ptr::from_ref(n))
+                {
+                    account(&args[0], &mut accounted);
                 } else if name == "OpLengthVector"
                     && let [arg] = &args[..]
                     && matches!(arg.unspan(), Value::Var(c) if p.aliases.contains(c))
@@ -431,4 +479,25 @@ struct Exits {
     returns: bool,
     loops: bool,
     targets: Vec<i32>,
+}
+
+/// The values `n` can end in: itself, a block's last statement, each arm of an `if`, unspanned.
+fn collect_tails<'v>(n: &'v Value, out: &mut Vec<&'v Value>) {
+    match n.unspan() {
+        Value::Block(bl) => {
+            if let Some(last) = bl.operators.last() {
+                collect_tails(last, out);
+            }
+        }
+        Value::Insert(ops) => {
+            if let Some(last) = ops.last() {
+                collect_tails(last, out);
+            }
+        }
+        Value::If(_, t, e) => {
+            collect_tails(t, out);
+            collect_tails(e, out);
+        }
+        other => out.push(other),
+    }
 }

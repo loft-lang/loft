@@ -596,6 +596,9 @@ pub(super) struct ViewWalk<'a> {
     pending_backs: HashMap<u16, PendingBack>,
     written_back: HashMap<u16, u16>,
     backs_here: HashSet<u16>,
+    /// The tail projections a `Set` binds to its target (`write_back::note_tail_binds`), by
+    /// node identity: the tree is not changed while it is walked.
+    tail_binds: HashSet<*const Value>,
 }
 
 /// One write [`ViewWalk::place_writes`] found: the place, its depth, its literal root index,
@@ -719,6 +722,7 @@ impl ViewWalk<'_> {
             pending_backs: HashMap::default(),
             written_back: HashMap::default(),
             backs_here: HashSet::default(),
+            tail_binds: HashSet::default(),
         };
         walk.walk_block(std::slice::from_ref(code));
         walk.end_backs();
@@ -839,6 +843,7 @@ impl ViewWalk<'_> {
                         self.bound_at.entry(p).or_insert(depth);
                     }
                 }
+                self.note_tail_binds(*target, rhs);
                 self.walk_stmt(rhs);
                 self.step_backs(&Value::Set(*target, Box::new(Value::Null)));
                 // The TARGET's own establishment comes after its value, because that is when
