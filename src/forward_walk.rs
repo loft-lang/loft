@@ -113,15 +113,28 @@ fn plain(ops: &[Value]) -> Vec<&Value> {
 /// The walk a `For block` lowers `for p in v` to, forward, over a vector local or parameter —
 /// or `None` for any other shape.
 fn match_walk(ops: &Ops, block: &Block) -> Option<(Walk, usize)> {
-    if block.name != "For block" {
+    // A `for` is its own block of exactly the three statements; a comprehension's walk over
+    // its source is the same three among the comprehension's own (its result made before
+    // them, answered after), its loop the comprehension's.
+    let comprehension = block.name == "Vector comprehension";
+    if block.name != "For block" && !comprehension {
         return None;
     }
-    let st = plain(&block.operators);
+    let all = plain(&block.operators);
+    let st: &[&Value] = if comprehension {
+        let k = all.iter().position(|o| matches!(o, Value::Loop(_)))?;
+        if k < 2 {
+            return None;
+        }
+        &all[k - 2..=k]
+    } else {
+        &all
+    };
     let [
         Value::Set(vec_t, src),
         Value::Set(idx, start),
         Value::Loop(lp),
-    ] = st.as_slice()
+    ] = st
     else {
         return None;
     };
@@ -133,7 +146,12 @@ fn match_walk(ops: &Ops, block: &Block) -> Option<(Walk, usize)> {
         }
         _ => return None,
     };
-    if int(start)? != -1 || lp.name != "For loop" {
+    let loop_name = if comprehension {
+        lp.name.starts_with("For comprehension")
+    } else {
+        lp.name == "For loop"
+    };
+    if int(start)? != -1 || !loop_name {
         return None;
     }
     let body = plain(&lp.operators);
@@ -175,11 +193,18 @@ fn match_walk(ops: &Ops, block: &Block) -> Option<(Walk, usize)> {
     if var(&len_args[0])? != *vec_t || var(&end[1])? != *idx {
         return None;
     }
-    let below = call(break_test(body[2])?, ops.lt_int)?;
-    if var(&below[0])? != *idx || int(&below[1])? != 0 {
-        return None;
-    }
-    let first_body = lp.operators.iter().position(|o| std::ptr::eq(o, body[2]))? + 1;
+    // A `for` also tests the index below zero, which only its reverse step can make true; a
+    // comprehension, whose body cannot remove from its source, has no such test.
+    let last = if comprehension {
+        body[1]
+    } else {
+        let below = call(break_test(body[2])?, ops.lt_int)?;
+        if var(&below[0])? != *idx || int(&below[1])? != 0 {
+            return None;
+        }
+        body[2]
+    };
+    let first_body = lp.operators.iter().position(|o| std::ptr::eq(o, last))? + 1;
     Some((
         Walk {
             vec_t: *vec_t,
@@ -408,7 +433,9 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         }
         let walks = def
             .code()
-            .any_node(&mut |n| matches!(n, Value::Block(b) if b.name == "For block"));
+            .any_node(&mut |n| {
+                matches!(n, Value::Block(b) if b.name == "For block" || b.name == "Vector comprehension")
+            });
         if !walks {
             continue;
         }

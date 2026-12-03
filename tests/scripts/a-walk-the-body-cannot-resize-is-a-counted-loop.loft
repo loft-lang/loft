@@ -18,6 +18,8 @@
 // @falsified-at: none — it guards a rewrite no earlier build has.  Falsified by planted defects,
 //   2026-10-02: the `&`-parameter clause dropped (`both(w, w)` answers 2 rounds for 5, wrong and
 //   silent); the read-only clause dropped (`tests/forward_walk.rs` sees `handed_on` rewritten).
+//   The comprehension clause's declines dropped: `comp_both(u, u)` answers `[1,2]` and leaves
+//   `len(u) == 4`, wrong and silent.
 
 struct P {
   x: float,
@@ -105,6 +107,23 @@ fn both(a: const vector<integer>, b: &vector<integer>) -> integer {
   n
 }
 
+// A comprehension's walk over its source counts as a `for` does: the same three statements
+// among the comprehension's own, and no reverse step, since a comprehension cannot `#remove`.
+fn comp_walk(v: const vector<integer>) -> vector<integer> {
+  [for x in v if x % 2 == 0 { x * 3 }]
+}
+
+// The same two refusals inside a comprehension: the vector handed to a function, and a `&`
+// parameter the caller passed the walked vector as, appended to while the walk reads it.
+fn comp_handed_on(v: const vector<integer>) -> vector<integer> {
+  [for x in v { x * count_of(v) }]
+}
+
+fn comp_both(a: const vector<integer>, b: &vector<integer>) -> vector<integer> {
+  n = 0;
+  [for x in a { if n < 3 { b += [x]; } n += 1; x }]
+}
+
 fn test_walks_that_count() {
   v = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
   assert(sum_walk(v) == 55, "sum {sum_walk(v)}");
@@ -117,6 +136,7 @@ fn test_walks_that_count() {
   assert(sum_walk(e) == 0, "empty {sum_walk(e)}");
   assert(into_another(v) == 11010, "into another {into_another(v)}");
   assert(nested_walk([1, 2, 3], [4, 5]) == 54, "nested {nested_walk([1, 2, 3], [4, 5])}");
+  assert("{comp_walk([1, 2, 3, 4, 5, 6])}" == "[6,12,18]", "comprehension {comp_walk([1, 2, 3, 4, 5, 6])}");
 }
 
 fn test_walks_that_must_keep_reading_the_length() {
@@ -125,6 +145,10 @@ fn test_walks_that_must_keep_reading_the_length() {
   w = [1, 2];
   n = both(w, w);
   assert(n == 5 && len(w) == 5, "one vector as both parameters {n} {len(w)}");
+  assert("{comp_handed_on([1, 2, 3])}" == "[3,6,9]", "comprehension handed on {comp_handed_on([1, 2, 3])}");
+  u = [1, 2];
+  r = comp_both(u, u);
+  assert("{r}" == "[1,2,1,2,1]" && len(u) == 5, "comprehension over both parameters {r} {len(u)}");
 }
 
 fn main() {
