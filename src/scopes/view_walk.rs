@@ -169,10 +169,17 @@ fn reshaped_via_call(stmt: &Value, data: &Data, removed: &RemovedParams) -> Hash
     out
 }
 
-/// Record `d` for `view`, keeping [`ViewCause::Reshaped`] when both apply.
+/// Record `d` for `view`: a confirmed copy-rule event outranks a disturbance, and
+/// [`ViewCause::Reshaped`] is kept over the other disturbances.
 fn record_cause(map: &mut HashMap<u16, Disturbance>, view: u16, d: Disturbance) {
     let slot = map.entry(view).or_insert(d);
+    let copy_rule = |c: ViewCause| matches!(c, ViewCause::Written | ViewCause::WrittenThrough);
     match (slot.provisional, d.provisional) {
+        // `@FR-B-Copy` — a confirmed copy-rule event is judged of the NAME and reaches every
+        // split of it (`Scopes::split_variable`), where a disturbance reaches only the split
+        // that reads its container; kept, the disturbance would leave a later split over
+        // another container a view its own write goes through.
+        (_, 0) if copy_rule(d.cause) && !copy_rule(slot.cause) => *slot = d,
         // A loop-head record confirmed by the statement that disturbs (`Disturbance::provisional`).
         (p, 0) if p > 0 => *slot = d,
         // A confirmed record is never demoted, and an outer loop's record outlives an inner one's.

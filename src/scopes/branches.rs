@@ -7,6 +7,7 @@
 
 use super::Scopes;
 use super::backings::bind_backing_of;
+use super::disturbance::ViewCause;
 use crate::data::{Data, Type, Value, v_set};
 use crate::fxhash::FxHashMap as HashMap;
 use crate::variables::Function;
@@ -127,10 +128,12 @@ impl Scopes<'_> {
     /// ordered for `ov` (`(B-View)`'s materialise clause, `@FR-B-Disturb`) is the split's too:
     /// two loops binding `e` to elements of `a` and then of `b`, where `b` grows, are one `e`
     /// to the walk, and the copy landed on the first loop's bind only — the second kept a plain
-    /// view and read its fields after the growth moved them.  Only a split whose bind (`binds`,
-    /// its right-hand sides) READS the disturbed container takes the copy: a later `e = w[i]?`
-    /// over another container stays the view it was written as, so a write through it still
-    /// lands (`(B-View)`).  The shared buffer is safe because the two scopes never overlap.
+    /// view and read its fields after the growth moved them.  A disturbance (`(B-Disturb)`)
+    /// reaches only the split whose bind (`binds`, its right-hand sides) READS the disturbed
+    /// container: a later `e = w[i]?` over another container is not at risk.  A copy-rule event
+    /// (`ViewCause::Written` / `WrittenThrough`) is judged of the NAME, so it reaches every
+    /// split: each plain bind holds a copy (`@FR-B-Copy`), and a split that needed none only
+    /// pays for one.  The shared buffer is safe because the two scopes never overlap.
     pub(super) fn split_variable(
         &mut self,
         function: &mut Function,
@@ -139,7 +142,8 @@ impl Scopes<'_> {
     ) -> u16 {
         let nv = function.copy_variable(ov);
         if let Some(cause) = self.views_to_materialise.get(&ov).copied()
-            && binds.iter().any(|b| reads_var(b, cause.container))
+            && (matches!(cause.cause, ViewCause::Written | ViewCause::WrittenThrough)
+                || binds.iter().any(|b| reads_var(b, cause.container)))
         {
             self.views_to_materialise.insert(nv, cause);
             if let Some(&buffer) = self.materialise_buffers.get(&ov) {

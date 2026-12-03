@@ -1060,10 +1060,10 @@ fn an_append_to_an_unread_copy_is_a_lost_write_native() {
     assert_append_to_a_copy("--native");
 }
 
-/// loft#1864 — a copy written through a VIEW bound off it, and read only through such views,
-/// is a copy nothing reads.  Pins the EXACT set of locals warned, so the silent cells — a view
-/// read for its value, a write-back into the source, a `&` bind, a read after the write, a
-/// borrowed base — are half the claim, as in the 1840 fixture.
+/// loft#1864 — a copy written, and read only to write it back into another copy, is a copy
+/// nothing reads; a binding written and never read loses its own write (`@FR-B-Copy`).  Pins
+/// the EXACT set of locals warned, so the silent cells — a write-back into the source, a `&`
+/// bind, a read after the write — are half the claim, as in the 1840 fixture.
 fn assert_copy_through_its_view(backend: &str) {
     let (stdout, diag, code) = run_env(
         backend,
@@ -1088,9 +1088,9 @@ fn assert_copy_through_its_view(backend: &str) {
     assert_eq!(
         warned,
         [
-            "cw_es", "ln_es", "nv_es", "rmw_es", "th_es", "vr_es", "vv_es"
+            "bb_es", "cw_es", "ln_es", "nv_es", "rmw_es", "th_e", "tv_a", "vr_es", "vv_s"
         ],
-        "[{backend}] the copies written only through their own views, and nothing else\n{diag}"
+        "[{backend}] the copies written and never read, and nothing else\n{diag}"
     );
 }
 
@@ -1106,9 +1106,9 @@ fn a_copy_written_through_its_own_view_is_a_lost_write_native() {
 
 /// R-3 (`@FR-B-Copy`, `@FR-F-Ret`) — a FIELD written into a copy and never read is a lost write
 /// even when another field of the copy is read.  Pins the EXACT set of locals warned, so the
-/// silent cells — a field read back, the copy used whole, a `&` bind, a direct projection, a
-/// literal's own fields, a group's sibling member, a read in the next loop pass — are half the
-/// claim, as in the 1840 and 1864 fixtures.
+/// silent cells — a field read back, the copy used whole, a `&` bind, a literal's own fields, a
+/// group's sibling member, a read in the next loop pass — are half the claim, as in the 1840
+/// and 1864 fixtures.  A direct projection (`pj_v = f.vars[0]!`) is a copy and warns.
 fn assert_field_of_a_copy(backend: &str) {
     let (stdout, diag, code) = run_env(
         backend,
@@ -1132,7 +1132,7 @@ fn assert_field_of_a_copy(backend: &str) {
     warned.sort_unstable();
     assert_eq!(
         warned,
-        ["ap_v", "cl_v", "fc_v", "ne_v", "tx_v", "vs_m"],
+        ["ap_v", "cl_v", "fc_v", "ne_v", "pj_v", "tx_v", "vs_m"],
         "[{backend}] the fields written into copies and never read, and nothing else\n{diag}"
     );
 }

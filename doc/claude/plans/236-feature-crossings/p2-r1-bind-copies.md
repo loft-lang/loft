@@ -82,6 +82,18 @@ bl.name = …; items += [NdBlock { block: [bl] }]` builds a new block from the v
 `bl = match c { NdBlock { block } => block[0], … }` is counted written only because `bl.operators`
 is handed to a callee the walk cannot read.  So no site gets `&` by rule.
 
+## Found while migrating
+
+The corpus sites are read one by one; each that meant the alias is spelled `&`, and each that
+cannot be is rewritten to copy, change and write back.
+
+| Finding | State | Cell |
+|---|---|---|
+| A name bound in two scopes is two variables after the scan's split (`Scopes::split_variable`); a disturbance reaches only the split that reads its container, and the walk kept ONE cause per name, so a later split over another container stayed a view its own write went through | fixed: a copy-rule event reaches every split and outranks a disturbance in `record_cause` | r27, r28 |
+| One name bound plain in one scope and `&` in another shares its link-ness across the split: the interpreter reads a freed store under `LOFT_STRICT_STORES` (s1, s2, s5, s6) and a plain bind writes through the earlier link (s4, `50 101` for `50 51`); the same on main, both backends; the store checker misses the straight-line shape (s5) | open, before R1 goes to the merger | r29 |
+| `&` cannot name a downcast (`x = &v[i] as Block`), beside `x[i]!` and a `match` capture | `lib/code.loft`'s four emitter sites copy, change and write back | `1340-the-emitter-records-where-each-block-opens` |
+| The lost-write lint still reads a plain bind as a view: it blames the base (`th_es`) where the copy (`e`) is dropped, and misses a written `!` projection | P2-L1; `1864-…` and `a-field-written-into-a-copy-…` assert the copy rule's set and stay red until it lands | — |
+
 ## Owed with it
 
 - The rule text: `(B-View)` / `(H-View)` an optimisation, `(B-Copy)` the meaning, `(B-View-Base)`

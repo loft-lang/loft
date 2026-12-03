@@ -73,12 +73,12 @@ fn n3() {
   assert(ta == 42 && tb == 301 && tp == 707, "n3");
 }
 
-// n4 — a VIEW of the sub-record is written while the parent's path is read: nothing may
+// n4 — a `&` link to the sub-record is written while the parent's path is read: nothing may
 // be cached across the write.
 fn n4() {
   vs = verts(4);
   t = 0.0;
-  for v in vs { before = v.pos.x; p = v.pos; p.x = 9.0 + before; t += v.pos.x * 2.0 - before; }
+  for v in vs { before = v.pos.x; p = &v.pos; p.x = 9.0 + before; t += v.pos.x * 2.0 - before; }
   println("n4 {t}");
   assert(t == 78.0, "n4");
 }
@@ -94,12 +94,12 @@ fn n5() {
   assert(t == 33.0f && k == 15, "n5");
 }
 
-// n6 — a NULL view: reads answer the sentinel, the write is dropped.
+// n6 — a NULL `&` link: reads answer the sentinel, the write is dropped.
 fn n6() {
   vs = verts(3);
   hit = 0; miss = 0;
   for i in 0..5 {
-    e = vs[i];
+    e = &vs[i];
     e.pos.x = 50.0;
     if e.pos.x == 50.0 { hit += 1; } else { miss += 1; }
   }
@@ -140,12 +140,12 @@ fn n11() {
   assert(t == 30.0 && u == 22.0, "n11");
 }
 
-// n12 — the view binds by explicit index, and a callee takes it.
+// n12 — the `&` link binds by explicit index, and a callee takes it.
 fn n12_score(v: const Vertex) -> float { v.pos.z + v.nrm.z }
 fn n12() {
   vs = verts(5);
   t = 0.0;
-  for i in 0..len(vs) { v = vs[i]?; v.pos.z = v.pos.z + 1.0; t += v.pos.z + n12_score(v); }
+  for i in 0..len(vs) { v = &vs[i]; v.pos.z = v.pos.z + 1.0; t += v.pos.z + n12_score(v); }
   println("n12 {t}");
   assert(t == 30.0, "n12");
 }
