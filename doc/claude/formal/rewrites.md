@@ -254,7 +254,6 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-Mint)` | `R-Mint` c |
 | `(R-MoveChild)` | `R-MoveChild` parse |
 | `(R-MoveLast)` | `R-MoveLast` ir · `/host` ir · `/local` ir |
-| `(R-NoLocks)` | `R-NoLocks` c |
 | `(R-NoThreads)` | `R-NoThreads` c |
 | `(R-NonSentinelParam)` | `R-NonSentinelParam` c · `/twin` c |
 | `(R-OpPriority)` | not counted — executor: opcode numbering by priority |
@@ -4980,18 +4979,6 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  `LOFT_NO_DEFERRED_COPY=1`; trace `LOFT_TRACE_DEFERRED_COPY=1`; design
                  `bench/portal/analysis/deferred-copy.md`; guard
                  `loft-suite/rules/binding/B-Copy/a-deferred-copy-keeps-the-value-it-was-bound-to-whatever-the-source-does.loft`.
-
-  (R-NoLocks)    a C unit that reaches neither way a store becomes read-only — a mapped
-                 file (`n_file_map`), a constant store — is compiled with `LOFT_NO_LOCKS`, and its locked-write
-                 report keeps no production discard: every path through it ends the run.
-                 No write in such a unit can meet a locked store, so (H-WriteLocked)'s
-                 discard is unreachable there and nothing observable changes; what moves
-                 is the compiler's view of every write's lock test, which no longer
-                 returns into the code after it through an opaque logger, so the values
-                 that code holds stay in registers across the write.  Measured
-                 2026-10-31 (gcc): random `indices` 0.458×, `get` 0.871× — exactly what
-                 the (H-WriteLocked) production clause (@C80) had cost them, 2.16× and
-                 1.14×.  Switch `LOFT_NO_LOCK_FACT=1`.
 
   (R-HostStore)  a write-back `t.f = g(t.f, …)` (`write_back_call`) whose callee answers, on
                  every return, only its argument handed the field's child or its return

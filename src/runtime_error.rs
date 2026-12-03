@@ -224,7 +224,8 @@ impl RuntimeErrorKind {
                 "cast value cannot be represented in the target type".to_string()
             }
             RuntimeErrorKind::WriteToLockedStore { .. } => {
-                "write to a locked store — unlock it with `#lock = false` before writing"
+                "write to a value exposed to the host — it is read-only until \
+                 `release(tag, value)`; release it first, or write a copy (`w = v`)"
                     .to_string()
             }
             RuntimeErrorKind::StackOverflow => format!(
@@ -651,8 +652,8 @@ pub fn register_run_logger(logger: &std::sync::Arc<std::sync::Mutex<crate::logge
 /// store — the ONE home for it, so the halting report and the production log line cannot
 /// give different advice for the same write.  A constant cannot be unlocked and bytes the
 /// runtime does not own (a mapped file, a library's buffer) are read-only by contract: for
-/// both the cure is a copy, never `#lock = false`, which is the cure only for the author's
-/// own lock.
+/// both the cure is a copy, never `release`, which is the cure only for a value `expose`
+/// pinned.
 #[must_use]
 pub fn locked_write_advice(origin: &str) -> String {
     if origin == crate::store::Store::CONST_STORE_ORIGIN {
@@ -685,7 +686,7 @@ pub fn discard_locked_write_in_production(rec: u32, fld: u32, origin: &str) -> b
         && let Ok(mut lg) = logger.lock()
     {
         // The kind's severity and label, with the advice the store's origin calls for: a
-        // mapped file told to `#lock = false` would be told a cure that does not exist.
+        // mapped file told to `release` it would be told a cure that does not exist.
         let kind = RuntimeErrorKind::WriteToLockedStore { rec, fld };
         let msg = format!("[{}] {}", kind.label(), locked_write_advice(origin));
         lg.log(crate::logger::Severity::Error, "", 0, &msg);

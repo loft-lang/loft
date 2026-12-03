@@ -16,7 +16,6 @@
 01_fibonacci	-	c	R-Inline	2
 01_fibonacci	-	c	R-InlineLeaf	8
 01_fibonacci	-	c	R-LoopSlot	2
-01_fibonacci	-	c	R-NoLocks	1
 01_fibonacci	-	c	R-NoThreads	1
 01_fibonacci	-	c	R-NonSentinelParam	5
 01_fibonacci	-	c	R-Range	2
@@ -43,7 +42,6 @@
 02_sum_loop	-	c	R-Inline	1
 02_sum_loop	-	c	R-InlineLeaf	8
 02_sum_loop	-	c	R-LoopSlot	3
-02_sum_loop	-	c	R-NoLocks	1
 02_sum_loop	-	c	R-NoThreads	1
 02_sum_loop	-	c	R-NonSentinelParam	7
 02_sum_loop	-	c	R-Range	2
@@ -71,7 +69,6 @@
 03_sieve	-	c	R-Inline	1
 03_sieve	-	c	R-InlineLeaf	8
 03_sieve	-	c	R-LoopSlot	4
-03_sieve	-	c	R-NoLocks	1
 03_sieve	-	c	R-NoThreads	1
 03_sieve	-	c	R-NonSentinelParam	8
 03_sieve	-	c	R-Range	11
@@ -101,7 +98,6 @@
 04_collatz	-	c	R-Inline	1
 04_collatz	-	c	R-InlineLeaf	8
 04_collatz	-	c	R-LoopSlot	4
-04_collatz	-	c	R-NoLocks	1
 04_collatz	-	c	R-NoThreads	1
 04_collatz	-	c	R-NonSentinelParam	7
 04_collatz	-	c	R-NonSentinelParam/twin	1
@@ -132,7 +128,6 @@
 05_mandelbrot	-	c	R-Inline	1
 05_mandelbrot	-	c	R-InlineLeaf	8
 05_mandelbrot	-	c	R-LoopSlot	5
-05_mandelbrot	-	c	R-NoLocks	1
 05_mandelbrot	-	c	R-NoThreads	1
 05_mandelbrot	-	c	R-NonSentinelParam	5
 05_mandelbrot	-	c	R-Range	5
@@ -162,7 +157,6 @@
 06_newton_sqrt	-	c	R-Inline	1
 06_newton_sqrt	-	c	R-InlineLeaf	8
 06_newton_sqrt	-	c	R-LoopSlot	4
-06_newton_sqrt	-	c	R-NoLocks	1
 06_newton_sqrt	-	c	R-NoThreads	1
 06_newton_sqrt	-	c	R-NonSentinelParam	7
 06_newton_sqrt	-	c	R-Range	6
@@ -190,7 +184,6 @@
 07_string_build	-	c	R-Inline	2
 07_string_build	-	c	R-InlineLeaf	8
 07_string_build	-	c	R-LoopSlot	3
-07_string_build	-	c	R-NoLocks	1
 07_string_build	-	c	R-NoThreads	1
 07_string_build	-	c	R-NonSentinelParam	7
 07_string_build	-	c	R-Range	2
@@ -221,7 +214,6 @@
 08_word_count	-	c	R-InlineLeaf	8
 08_word_count	-	c	R-KeyedEntry	1
 08_word_count	-	c	R-LoopSlot	3
-08_word_count	-	c	R-NoLocks	1
 08_word_count	-	c	R-NoThreads	1
 08_word_count	-	c	R-NonSentinelParam	7
 08_word_count	-	c	R-Range	5
@@ -254,7 +246,6 @@
 09_matrix_mul	-	c	R-InlineLeaf	8
 09_matrix_mul	-	c	R-Inputs	1
 09_matrix_mul	-	c	R-LoopSlot	5
-09_matrix_mul	-	c	R-NoLocks	1
 09_matrix_mul	-	c	R-NoThreads	1
 09_matrix_mul	-	c	R-NonSentinelParam	6
 09_matrix_mul	-	c	R-Range	6
@@ -287,7 +278,6 @@
 10_sort	-	c	R-Inline	1
 10_sort	-	c	R-InlineLeaf	8
 10_sort	-	c	R-LoopSlot	6
-10_sort	-	c	R-NoLocks	1
 10_sort	-	c	R-NoThreads	1
 10_sort	-	c	R-NonSentinelParam	7
 10_sort	-	c	R-Range	20
@@ -319,7 +309,6 @@
 11_par	-	c	R-InlineLeaf	8
 11_par	-	c	R-LoopSlot	4
 11_par	-	c	R-Mint	2
-11_par	-	c	R-NoLocks	1
 11_par	-	c	R-NonSentinelParam	3
 11_par	-	c	R-Range	3
 11_par	-	c	R-RecPtr	1
@@ -363,7 +352,6 @@
 12_drawing	-	c	R-Invariant/hoist	14
 12_drawing	-	c	R-LoopSlot	21
 12_drawing	-	c	R-MaskRange	4
-12_drawing	-	c	R-NoLocks	1
 12_drawing	-	c	R-NoThreads	1
 12_drawing	-	c	R-NonSentinelParam	25
 12_drawing	-	c	R-Push	3
@@ -413,7 +401,6 @@
 13_stdlib_text	-	c	R-LazySplit	4
 13_stdlib_text	-	c	R-LoopSlot	17
 13_stdlib_text	-	c	R-Mint	6
-13_stdlib_text	-	c	R-NoLocks	1
 13_stdlib_text	-	c	R-NoThreads	1
 13_stdlib_text	-	c	R-NonSentinelParam	12
 13_stdlib_text	-	c	R-Range	46
@@ -459,7 +446,6 @@
 14_stdlib_vector	-	c	R-Inputs	10
 14_stdlib_vector	-	c	R-LoopSlot	29
 14_stdlib_vector	-	c	R-Mint	6
-14_stdlib_vector	-	c	R-NoLocks	1
 14_stdlib_vector	-	c	R-NoThreads	1
 14_stdlib_vector	-	c	R-NonSentinelParam	20
 14_stdlib_vector	-	c	R-Range	74
@@ -506,7 +492,6 @@
 15_stdlib_keyed	-	c	R-KeyedEntry	2
 15_stdlib_keyed	-	c	R-LoopSlot	23
 15_stdlib_keyed	-	c	R-Mint	2
-15_stdlib_keyed	-	c	R-NoLocks	1
 15_stdlib_keyed	-	c	R-NoThreads	1
 15_stdlib_keyed	-	c	R-NonSentinelParam	23
 15_stdlib_keyed	-	c	R-Range	102
@@ -560,7 +545,6 @@
 16_consumer_shapes	-	c	R-KeyedEntry	1
 16_consumer_shapes	-	c	R-LoopSlot	48
 16_consumer_shapes	-	c	R-Mint	34
-16_consumer_shapes	-	c	R-NoLocks	1
 16_consumer_shapes	-	c	R-NoThreads	1
 16_consumer_shapes	-	c	R-NonSentinelParam	22
 16_consumer_shapes	-	c	R-Peel	4
@@ -767,7 +751,6 @@
 19_stdlib_par	-	c	R-InlineLeaf	9
 19_stdlib_par	-	c	R-LoopSlot	17
 19_stdlib_par	-	c	R-Mint	3
-19_stdlib_par	-	c	R-NoLocks	1
 19_stdlib_par	-	c	R-NonSentinelParam	12
 19_stdlib_par	-	c	R-PushFill	2
 19_stdlib_par	-	c	R-Range	32
@@ -817,7 +800,6 @@
 20_interpreter	-	c	R-Inline	4
 20_interpreter	-	c	R-InlineLeaf	8
 20_interpreter	-	c	R-LoopSlot	7
-20_interpreter	-	c	R-NoLocks	1
 20_interpreter	-	c	R-NoThreads	1
 20_interpreter	-	c	R-NonSentinelParam	11
 20_interpreter	-	c	R-PushFill/run	2
@@ -865,7 +847,6 @@
 21_tree	-	c	R-Invariant/hoist	14
 21_tree	-	c	R-LoopSlot	16
 21_tree	-	c	R-MoveChild	2
-21_tree	-	c	R-NoLocks	1
 21_tree	-	c	R-NoThreads	1
 21_tree	-	c	R-NonSentinelParam	21
 21_tree	-	c	R-Range	91
@@ -902,7 +883,6 @@
 22_expr	-	c	R-Inline	7
 22_expr	-	c	R-InlineLeaf	9
 22_expr	-	c	R-LoopSlot	5
-22_expr	-	c	R-NoLocks	1
 22_expr	-	c	R-NoThreads	1
 22_expr	-	c	R-NonSentinelParam	10
 22_expr	-	c	R-NonSentinelParam/twin	4
@@ -938,7 +918,6 @@
 23_lru	-	c	R-Invariant	2
 23_lru	-	c	R-Invariant/hoist	2
 23_lru	-	c	R-LoopSlot	3
-23_lru	-	c	R-NoLocks	1
 23_lru	-	c	R-NoThreads	1
 23_lru	-	c	R-NonSentinelParam	8
 23_lru	-	c	R-Range	14
@@ -988,7 +967,6 @@ arguments	276986c27	c	R-LoopSlot	16
 arguments	276986c27	c	R-MaskRange	2
 arguments	276986c27	c	R-Mint	13
 arguments	276986c27	c	R-MoveLast/host	1
-arguments	276986c27	c	R-NoLocks	1
 arguments	276986c27	c	R-NoThreads	1
 arguments	276986c27	c	R-NonSentinelParam	7
 arguments	276986c27	c	R-PushRec	2
@@ -1132,7 +1110,6 @@ cbor	276986c27	c	R-LoopSlot	28
 cbor	276986c27	c	R-MaskRange	5
 cbor	276986c27	c	R-Mint	2
 cbor	276986c27	c	R-MoveLast	3
-cbor	276986c27	c	R-NoLocks	1
 cbor	276986c27	c	R-NoThreads	1
 cbor	276986c27	c	R-NonSentinelParam	12
 cbor	276986c27	c	R-NonSentinelParam/twin	7
@@ -1199,7 +1176,6 @@ crypto	276986c27	c	R-Invariant/hoist	4
 crypto	276986c27	c	R-LoopBuffer	1
 crypto	276986c27	c	R-LoopSlot	19
 crypto	276986c27	c	R-Mint	2
-crypto	276986c27	c	R-NoLocks	1
 crypto	276986c27	c	R-NoThreads	1
 crypto	276986c27	c	R-NonSentinelParam	11
 crypto	276986c27	c	R-Push	1
@@ -1287,7 +1263,6 @@ drawing	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5	c	R-LoopS
 drawing	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5	c	R-MaskRange	8
 drawing	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5	c	R-Mint	53
 drawing	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5	c	R-MoveLast	3
-drawing	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5	c	R-NoLocks	1
 drawing	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5	c	R-NoThreads	1
 drawing	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5	c	R-NonSentinelParam	71
 drawing	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5	c	R-NonSentinelParam/twin	2
@@ -1360,7 +1335,6 @@ fixstep	6554fcd90	c	R-Invariant	1
 fixstep	6554fcd90	c	R-Invariant/hoist	1
 fixstep	6554fcd90	c	R-LoopSlot	18
 fixstep	6554fcd90	c	R-Mint	4
-fixstep	6554fcd90	c	R-NoLocks	1
 fixstep	6554fcd90	c	R-NoThreads	1
 fixstep	6554fcd90	c	R-NonSentinelParam	15
 fixstep	6554fcd90	c	R-PushFill	1
@@ -1411,7 +1385,6 @@ game_protocol	ab1806d13	c	R-Inline/helper	1
 game_protocol	ab1806d13	c	R-InlineLeaf	8
 game_protocol	ab1806d13	c	R-Inputs	1
 game_protocol	ab1806d13	c	R-LoopSlot	5
-game_protocol	ab1806d13	c	R-NoLocks	1
 game_protocol	ab1806d13	c	R-NoThreads	1
 game_protocol	ab1806d13	c	R-NonSentinelParam	5
 game_protocol	ab1806d13	c	R-Range	9
@@ -1469,7 +1442,6 @@ glb	525567521+mesh3d@0.1.5	c	R-Invariant/hoist	6
 glb	525567521+mesh3d@0.1.5	c	R-LiftReuse	103
 glb	525567521+mesh3d@0.1.5	c	R-LiteralWalk	2
 glb	525567521+mesh3d@0.1.5	c	R-LoopSlot	35
-glb	525567521+mesh3d@0.1.5	c	R-NoLocks	1
 glb	525567521+mesh3d@0.1.5	c	R-NoThreads	1
 glb	525567521+mesh3d@0.1.5	c	R-NonSentinelParam	25
 glb	525567521+mesh3d@0.1.5	c	R-Push	4
@@ -1546,7 +1518,6 @@ graphics	30b80cb99+glb@0.1.8+imaging@0.5.2+mesh3d@0.1.5	c	R-LoopRecord	1
 graphics	30b80cb99+glb@0.1.8+imaging@0.5.2+mesh3d@0.1.5	c	R-LoopSlot	134
 graphics	30b80cb99+glb@0.1.8+imaging@0.5.2+mesh3d@0.1.5	c	R-MaskRange	7
 graphics	30b80cb99+glb@0.1.8+imaging@0.5.2+mesh3d@0.1.5	c	R-Mint	4
-graphics	30b80cb99+glb@0.1.8+imaging@0.5.2+mesh3d@0.1.5	c	R-NoLocks	1
 graphics	30b80cb99+glb@0.1.8+imaging@0.5.2+mesh3d@0.1.5	c	R-NoThreads	1
 graphics	30b80cb99+glb@0.1.8+imaging@0.5.2+mesh3d@0.1.5	c	R-NonSentinelParam	52
 graphics	30b80cb99+glb@0.1.8+imaging@0.5.2+mesh3d@0.1.5	c	R-NonSentinelParam/twin	2
@@ -1625,7 +1596,6 @@ gridmesh	30b80cb99	c	R-KeyedEntry	4
 gridmesh	30b80cb99	c	R-LoopBuffer	1
 gridmesh	30b80cb99	c	R-LoopSlot	26
 gridmesh	30b80cb99	c	R-MaskRange	18
-gridmesh	30b80cb99	c	R-NoLocks	1
 gridmesh	30b80cb99	c	R-NoThreads	1
 gridmesh	30b80cb99	c	R-NonSentinelParam	17
 gridmesh	30b80cb99	c	R-NonSentinelParam/twin	4
@@ -1694,7 +1664,6 @@ hex_body	da81b94ad	c	R-Invariant	2
 hex_body	da81b94ad	c	R-Invariant/hoist	2
 hex_body	da81b94ad	c	R-LoopSlot	22
 hex_body	da81b94ad	c	R-Mint	2
-hex_body	da81b94ad	c	R-NoLocks	1
 hex_body	da81b94ad	c	R-NoThreads	1
 hex_body	da81b94ad	c	R-NonSentinelParam	32
 hex_body	da81b94ad	c	R-Peel	1
@@ -1776,7 +1745,6 @@ hex_draw	da81b94ad	c	R-LiftReuse	1
 hex_draw	da81b94ad	c	R-LoopBuffer	43
 hex_draw	da81b94ad	c	R-LoopSlot	414
 hex_draw	da81b94ad	c	R-Mint	18
-hex_draw	da81b94ad	c	R-NoLocks	1
 hex_draw	da81b94ad	c	R-NoThreads	1
 hex_draw	da81b94ad	c	R-NonSentinelParam	90
 hex_draw	da81b94ad	c	R-NonSentinelParam/twin	13
@@ -1842,7 +1810,6 @@ hex_edge	da81b94ad	c	R-InlineLeaf	101
 hex_edge	da81b94ad	c	R-Inputs	52
 hex_edge	da81b94ad	c	R-LoopBuffer	8
 hex_edge	da81b94ad	c	R-LoopSlot	131
-hex_edge	da81b94ad	c	R-NoLocks	1
 hex_edge	da81b94ad	c	R-NoThreads	1
 hex_edge	da81b94ad	c	R-NonSentinelParam	29
 hex_edge	da81b94ad	c	R-Peel	5
@@ -1911,7 +1878,6 @@ hex_field	da81b94ad	c	R-Invariant	32
 hex_field	da81b94ad	c	R-Invariant/hoist	31
 hex_field	da81b94ad	c	R-LoopBuffer	10
 hex_field	da81b94ad	c	R-LoopSlot	135
-hex_field	da81b94ad	c	R-NoLocks	1
 hex_field	da81b94ad	c	R-NoThreads	1
 hex_field	da81b94ad	c	R-NonSentinelParam	27
 hex_field	da81b94ad	c	R-Peel	16
@@ -1986,7 +1952,6 @@ hex_fit	da81b94ad	c	R-LiteralWalk	2
 hex_fit	da81b94ad	c	R-LoopBuffer	54
 hex_fit	da81b94ad	c	R-LoopRecord/refill	3
 hex_fit	da81b94ad	c	R-LoopSlot	566
-hex_fit	da81b94ad	c	R-NoLocks	1
 hex_fit	da81b94ad	c	R-NoThreads	1
 hex_fit	da81b94ad	c	R-NonSentinelParam	112
 hex_fit	da81b94ad	c	R-Peel	5
@@ -2058,7 +2023,6 @@ hex_form	da81b94ad	c	R-Inputs	34
 hex_form	da81b94ad	c	R-LoopBuffer	28
 hex_form	da81b94ad	c	R-LoopSlot	173
 hex_form	da81b94ad	c	R-Mint	7
-hex_form	da81b94ad	c	R-NoLocks	1
 hex_form	da81b94ad	c	R-NoThreads	1
 hex_form	da81b94ad	c	R-NonSentinelParam	51
 hex_form	da81b94ad	c	R-NonSentinelParam/twin	16
@@ -2120,7 +2084,6 @@ hex_grid	da81b94ad	c	R-Inline/helper	1
 hex_grid	da81b94ad	c	R-InlineLeaf	15
 hex_grid	da81b94ad	c	R-Inputs	1
 hex_grid	da81b94ad	c	R-LoopSlot	7
-hex_grid	da81b94ad	c	R-NoLocks	1
 hex_grid	da81b94ad	c	R-NoThreads	1
 hex_grid	da81b94ad	c	R-NonSentinelParam	7
 hex_grid	da81b94ad	c	R-PushFill/run	2
@@ -2183,7 +2146,6 @@ hex_place	da81b94ad	c	R-LiteralWalk	1
 hex_place	da81b94ad	c	R-LoopBuffer	55
 hex_place	da81b94ad	c	R-LoopSlot	509
 hex_place	da81b94ad	c	R-Mint	29
-hex_place	da81b94ad	c	R-NoLocks	1
 hex_place	da81b94ad	c	R-NoThreads	1
 hex_place	da81b94ad	c	R-NonSentinelParam	121
 hex_place	da81b94ad	c	R-NonSentinelParam/twin	13
@@ -2264,7 +2226,6 @@ hex_recover	da81b94ad	c	R-LoopBuffer	29
 hex_recover	da81b94ad	c	R-LoopRecord/refill	3
 hex_recover	da81b94ad	c	R-LoopSlot	218
 hex_recover	da81b94ad	c	R-Mint	5
-hex_recover	da81b94ad	c	R-NoLocks	1
 hex_recover	da81b94ad	c	R-NoThreads	1
 hex_recover	da81b94ad	c	R-NonSentinelParam	45
 hex_recover	da81b94ad	c	R-NonSentinelParam/twin	6
@@ -2339,7 +2300,6 @@ hex_roof	da81b94ad	c	R-Invariant	1
 hex_roof	da81b94ad	c	R-Invariant/hoist	1
 hex_roof	da81b94ad	c	R-LoopBuffer	8
 hex_roof	da81b94ad	c	R-LoopSlot	249
-hex_roof	da81b94ad	c	R-NoLocks	1
 hex_roof	da81b94ad	c	R-NoThreads	1
 hex_roof	da81b94ad	c	R-NonSentinelParam	56
 hex_roof	da81b94ad	c	R-Peel	5
@@ -2402,7 +2362,6 @@ hex_shape	da81b94ad	c	R-Invariant/hoist	12
 hex_shape	da81b94ad	c	R-LiteralWalk	1
 hex_shape	da81b94ad	c	R-LoopBuffer	36
 hex_shape	da81b94ad	c	R-LoopSlot	258
-hex_shape	da81b94ad	c	R-NoLocks	1
 hex_shape	da81b94ad	c	R-NoThreads	1
 hex_shape	da81b94ad	c	R-NonSentinelParam	76
 hex_shape	da81b94ad	c	R-NonSentinelParam/twin	9
@@ -2473,7 +2432,6 @@ hex_terrain	da81b94ad	c	R-Invariant	23
 hex_terrain	da81b94ad	c	R-Invariant/hoist	23
 hex_terrain	da81b94ad	c	R-LoopBuffer	11
 hex_terrain	da81b94ad	c	R-LoopSlot	63
-hex_terrain	da81b94ad	c	R-NoLocks	1
 hex_terrain	da81b94ad	c	R-NoThreads	1
 hex_terrain	da81b94ad	c	R-NonSentinelParam	33
 hex_terrain	da81b94ad	c	R-NonSentinelParam/twin	7
@@ -2538,7 +2496,6 @@ hex_way	da81b94ad	c	R-Invariant	4
 hex_way	da81b94ad	c	R-Invariant/hoist	4
 hex_way	da81b94ad	c	R-LoopBuffer	8
 hex_way	da81b94ad	c	R-LoopSlot	151
-hex_way	da81b94ad	c	R-NoLocks	1
 hex_way	da81b94ad	c	R-NoThreads	1
 hex_way	da81b94ad	c	R-NonSentinelParam	44
 hex_way	da81b94ad	c	R-Peel	6
@@ -2597,7 +2554,6 @@ hex_world	da81b94ad+regex@0.3.2	c	R-Invariant	6
 hex_world	da81b94ad+regex@0.3.2	c	R-Invariant/hoist	6
 hex_world	da81b94ad+regex@0.3.2	c	R-LoopSlot	25
 hex_world	da81b94ad+regex@0.3.2	c	R-Mint	2
-hex_world	da81b94ad+regex@0.3.2	c	R-NoLocks	1
 hex_world	da81b94ad+regex@0.3.2	c	R-NoThreads	1
 hex_world	da81b94ad+regex@0.3.2	c	R-NonSentinelParam	6
 hex_world	da81b94ad+regex@0.3.2	c	R-PushFill/run	1
@@ -2638,7 +2594,6 @@ html	cce32e415	c	R-Header	1
 html	cce32e415	c	R-Inline	2
 html	cce32e415	c	R-InlineLeaf	8
 html	cce32e415	c	R-LoopSlot	6
-html	cce32e415	c	R-NoLocks	1
 html	cce32e415	c	R-NoThreads	1
 html	cce32e415	c	R-NonSentinelParam	7
 html	cce32e415	c	R-Peel	1
@@ -2686,7 +2641,6 @@ markdown	cce32e415	c	R-InlineLeaf	13
 markdown	cce32e415	c	R-LoopBuffer	1
 markdown	cce32e415	c	R-LoopSlot	20
 markdown	cce32e415	c	R-Mint	14
-markdown	cce32e415	c	R-NoLocks	1
 markdown	cce32e415	c	R-NoThreads	1
 markdown	cce32e415	c	R-NonSentinelParam	12
 markdown	cce32e415	c	R-Peel	6
@@ -2740,7 +2694,6 @@ mesh3d	525567521	c	R-Invariant/hoist	10
 mesh3d	525567521	c	R-LiftReuse	103
 mesh3d	525567521	c	R-LiteralWalk	2
 mesh3d	525567521	c	R-LoopSlot	20
-mesh3d	525567521	c	R-NoLocks	1
 mesh3d	525567521	c	R-NoThreads	1
 mesh3d	525567521	c	R-NonSentinelParam	21
 mesh3d	525567521	c	R-Peel	2
@@ -2876,7 +2829,6 @@ random	276986c27	c	R-Header	2
 random	276986c27	c	R-Inline	2
 random	276986c27	c	R-InlineLeaf	8
 random	276986c27	c	R-LoopSlot	13
-random	276986c27	c	R-NoLocks	1
 random	276986c27	c	R-NoThreads	1
 random	276986c27	c	R-NonSentinelParam	15
 random	276986c27	c	R-Range	21
@@ -2963,7 +2915,6 @@ shapes	30b80cb99	c	R-Invariant	1
 shapes	30b80cb99	c	R-Invariant/hoist	1
 shapes	30b80cb99	c	R-LoopSlot	13
 shapes	30b80cb99	c	R-Mint	2
-shapes	30b80cb99	c	R-NoLocks	1
 shapes	30b80cb99	c	R-NoThreads	1
 shapes	30b80cb99	c	R-NonSentinelParam	4
 shapes	30b80cb99	c	R-PushFill/run	1
@@ -3006,7 +2957,6 @@ ssh	ab1806d13	c	R-GuardFree	6
 ssh	ab1806d13	c	R-Inline	2
 ssh	ab1806d13	c	R-InlineLeaf	8
 ssh	ab1806d13	c	R-LoopSlot	6
-ssh	ab1806d13	c	R-NoLocks	1
 ssh	ab1806d13	c	R-NoThreads	1
 ssh	ab1806d13	c	R-NonSentinelParam	6
 ssh	ab1806d13	c	R-Range	13
@@ -3071,7 +3021,6 @@ stage	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5+tween@0.1.2
 stage	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5+tween@0.1.2	c	R-LoopSlot	157
 stage	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5+tween@0.1.2	c	R-MaskRange	1
 stage	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5+tween@0.1.2	c	R-Mint	13
-stage	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5+tween@0.1.2	c	R-NoLocks	1
 stage	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5+tween@0.1.2	c	R-NoThreads	1
 stage	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5+tween@0.1.2	c	R-NonSentinelParam	84
 stage	30b80cb99+glb@0.1.8+graphics@0.12.0+imaging@0.5.2+mesh3d@0.1.5+tween@0.1.2	c	R-NonSentinelParam/twin	4
@@ -3220,7 +3169,6 @@ time	6554fcd90	c	R-InlineLeaf	16
 time	6554fcd90	c	R-Invariant	1
 time	6554fcd90	c	R-Invariant/hoist	1
 time	6554fcd90	c	R-LoopSlot	16
-time	6554fcd90	c	R-NoLocks	1
 time	6554fcd90	c	R-NoThreads	1
 time	6554fcd90	c	R-NonSentinelParam	9
 time	6554fcd90	c	R-NonSentinelParam/twin	7
@@ -3271,7 +3219,6 @@ tween	30b80cb99	c	R-Inline/helper	6
 tween	30b80cb99	c	R-InlineLeaf	22
 tween	30b80cb99	c	R-Inputs	3
 tween	30b80cb99	c	R-LoopSlot	17
-tween	30b80cb99	c	R-NoLocks	1
 tween	30b80cb99	c	R-NoThreads	1
 tween	30b80cb99	c	R-NonSentinelParam	7
 tween	30b80cb99	c	R-NonSentinelParam/twin	2
@@ -3326,7 +3273,6 @@ web	ab1806d13	c	R-InlineLeaf	8
 web	ab1806d13	c	R-Invariant	4
 web	ab1806d13	c	R-Invariant/hoist	4
 web	ab1806d13	c	R-LoopSlot	10
-web	ab1806d13	c	R-NoLocks	1
 web	ab1806d13	c	R-NoThreads	1
 web	ab1806d13	c	R-NonSentinelParam	9
 web	ab1806d13	c	R-Range	35
@@ -3392,7 +3338,6 @@ zttext	276986c27	c	R-LoopBuffer	3
 zttext	276986c27	c	R-LoopSlot	89
 zttext	276986c27	c	R-Mint	48
 zttext	276986c27	c	R-MoveLast/local	1
-zttext	276986c27	c	R-NoLocks	1
 zttext	276986c27	c	R-NoThreads	1
 zttext	276986c27	c	R-NonSentinelParam	27
 zttext	276986c27	c	R-NonSentinelParam/twin	2

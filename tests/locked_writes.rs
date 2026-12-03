@@ -7,8 +7,18 @@
 //! declare the value `const` instead — and a `const` value's every write is refused when the
 //! program is built.
 //!
+//! A value `expose` hands a host is pinned until `release`, and not writing it meanwhile is the
+//! PROGRAM's contract (@C179): a release build does not test it, so a write lands (and one that
+//! grows or clears a vector or a text may move bytes the host reads); the interpreter and the C
+//! verify build (`-DLOFT_VERIFY`) refuse it with the cure.  One cell per kind of write: a field,
+//! a push, an insert, a clear and a text append.
+//!
 //! @falsified-at: c8ccf70527 — the build before the removal: `d#lock = true` and `v#lock`
 //!   compiled, so both removal cells ran.
+//! @falsified-at: 94e5b5d561 — the build before the release write test was retired: `--native`
+//!   stopped at each write into the exposed value, so the release cell read no answer line.  The
+//!   verify cell's unit built WITHOUT `-DLOFT_VERIFY` wrote all five (the release cell's lines),
+//!   so its refusal comes from the verify build alone.
 
 use loft::file_access as fa;
 
@@ -102,4 +112,106 @@ fn read_only_data_is_refused_when_built_interpreted() {
 #[test]
 fn read_only_data_is_refused_when_built_native() {
     refused_when_built("--native");
+}
+
+/// The five writes into an exposed value, each with the line a release build prints after it
+/// (hand-computed from `D { n: 1, t: "ab", v: [1, 2] }`).
+const EXPOSED: [(&str, &str, &str); 5] = [
+    ("field", "d.n = 5", "5 ab [1,2]"),
+    ("push", "d.v += [3]", "1 ab [1,2,3]"),
+    ("insert", "d.v.insert(0, 9)", "1 ab [9,1,2]"),
+    ("clear", "d.v.clear()", "1 ab []"),
+    ("text", "d.t += \"cd\"", "1 abcd [1,2]"),
+];
+
+fn exposed_program(write: &str) -> String {
+    format!(
+        "struct D {{ n: integer, t: text, v: vector<integer> }}\nfn main() {{\n  \
+         d = D {{ n: 1, t: \"ab\", v: [1, 2] }};\n  expose(7, d);\n  println(\"RAN\");\n  \
+         {write};\n  println(\"{{d.n}} {{d.t}} {{d.v}}\");\n  release(7, d);\n}}\n"
+    )
+}
+
+const CURE: &str = "exposed to the host — it is read-only until `release(tag, value)`";
+
+fn refused(what: &str, (stdout, stderr, code): (String, String, i32)) {
+    assert_ne!(code, 0, "{what}: the write is refused; stdout {stdout:?}");
+    assert_eq!(stdout, "RAN\n", "{what}: it ran, and stopped at the write");
+    assert!(stderr.contains(CURE), "{what}: the cure; stderr:\n{stderr}");
+}
+
+#[test]
+fn a_write_into_an_exposed_value_is_refused_interpreted() {
+    for (name, write, _) in EXPOSED {
+        refused(
+            &format!("interpret {name}"),
+            run(&format!("x_{name}"), &exposed_program(write), "--interpret"),
+        );
+    }
+}
+
+#[test]
+fn a_write_into_an_exposed_value_lands_in_a_release_build() {
+    if !loft::platform::c_runtime_posix_host() {
+        return;
+    }
+    for (name, write, after) in EXPOSED {
+        let (stdout, stderr, code) = run(&format!("x_{name}"), &exposed_program(write), "--native");
+        assert_eq!(code, 0, "native {name}: {stderr}");
+        assert_eq!(stdout, format!("RAN\n{after}\n"), "native {name}: {stderr}");
+    }
+}
+
+/// The verify build keeps the test: emitted C, built with `-DLOFT_VERIFY`.
+#[test]
+fn a_write_into_an_exposed_value_is_refused_in_the_verify_build() {
+    if !loft::platform::c_runtime_posix_host() {
+        return;
+    }
+    for (name, write, _) in EXPOSED {
+        let dir = std::env::temp_dir().join(format!("loft_locked_v_{name}_{}", std::process::id()));
+        let _ = fa::remove_dir_all(&dir);
+        fa::create_dir_all(&dir).expect("create tempdir");
+        let src = dir.join("p.loft");
+        fa::write(&src, exposed_program(write)).expect("write script");
+        let c = dir.join("p.c");
+        let emit = loft::platform::process::harness_command(loft_bin())
+            .arg("--emit-c")
+            .arg(&c)
+            .arg(&src)
+            .output()
+            .expect("invoke loft --emit-c");
+        assert!(
+            emit.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&emit.stderr)
+        );
+        let exe = dir.join("p");
+        let cc = loft::platform::process::harness_command("cc")
+            .args(["-std=c11", "-O1", "-w", "-DLOFT_VERIFY"])
+            .arg(&c)
+            .arg("-o")
+            .arg(&exe)
+            .arg("-lm")
+            .output()
+            .expect("run cc");
+        assert!(
+            cc.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&cc.stderr)
+        );
+        let out = loft::platform::process::harness_command(&exe)
+            .current_dir(&dir)
+            .output()
+            .expect("run the verify build");
+        let _ = fa::remove_dir_all(&dir);
+        refused(
+            &format!("verify {name}"),
+            (
+                String::from_utf8_lossy(&out.stdout).into_owned(),
+                String::from_utf8_lossy(&out.stderr).into_owned(),
+                out.status.code().unwrap_or(-1),
+            ),
+        );
+    }
 }

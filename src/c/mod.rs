@@ -3261,23 +3261,6 @@ fn unit_defines(
         cx.unicode_case(false);
         out.push_str("#define LOFT_PATH_FOLD 1\n");
     }
-    // `@FR-R-NoLocks`: a store is read-only only through a mapped file
-    // (`file_map`) or a constant store; a unit that reaches none of them meets no locked write.
-    let locks = reaches_std("n_file_map")
-        || cx
-            .consts
-            .borrow()
-            .iter()
-            .any(|&d| data.def(d).const_ref.is_some());
-    if !locks && !crate::env_once!(std::env::var("LOFT_NO_LOCK_FACT").is_ok_and(|v| v != "0")) {
-        out.push_str("#define LOFT_NO_LOCKS 1\n");
-        // The unit is the site: credited to the C writer, no function.
-        let _census_unit = crate::rewrite_census::InBody::enter("c", "");
-        // @no-decline: match only: the pattern is a unit that reaches no lock source (`#lock =
-        //   …`, a mapped file, a constant store); a unit that reaches one is not the pattern,
-        //   and no test follows the match
-        crate::rewrite_census::fired("R-NoLocks", 1);
-    }
     // `@FR-R-NoThreads`: a unit with no `par` loop on threads and no engine kernel (whose HTTP
     // workers are threads) runs loft code on one thread: it starts no thread and links none.
     let engine = reached

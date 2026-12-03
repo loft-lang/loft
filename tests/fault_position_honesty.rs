@@ -66,7 +66,7 @@ fn at_line(out: &str) -> Option<&str> {
 ///
 /// loft#1405 changed what this probe's fault SAYS — a write to a store the program pinned now
 /// reaches the author as a loft fault instead of the store layer's `assert!`, so the text
-/// moved from "Write to read-only store" to the rendered `locked store` error.  The
+/// moved from "Write to read-only store" to the rendered exposed-value error.  The
 /// property under test is unchanged and still the point: that fault carries
 /// `position: None`, so a pc no span covers must still be given no line at all.
 #[test]
@@ -85,7 +85,7 @@ fn an_uncovered_fault_does_not_borrow_an_earlier_statements_line() {
          }\n",
     );
     assert!(
-        out.contains("locked store"),
+        out.contains("exposed to the host"),
         "the probe must still reach the store-lock fault:\n{out}"
     );
     assert!(
@@ -110,7 +110,7 @@ fn an_uncovered_fault_never_names_a_file_the_program_never_used() {
          }\n",
     );
     assert!(
-        out.contains("locked store"),
+        out.contains("exposed to the host"),
         "the probe must still reach the store-lock fault:\n{out}"
     );
     assert!(

@@ -46,6 +46,51 @@ fn run(backend: &str, src: &str, tag: &str) -> (i32, String, String) {
     )
 }
 
+/// `src` built through the C backend with `-DLOFT_VERIFY`, the build that keeps the checks a
+/// release build drops (@C179: a write into an exposed value is tested only there); answers
+/// (exit code, stdout, stderr).
+fn run_verify(src: &str, tag: &str) -> (i32, String, String) {
+    let dir = std::env::temp_dir().join(format!("loft_panic_{}_{tag}", std::process::id()));
+    fa::create_dir_all(&dir).expect("mkdir");
+    let path = dir.join("p.loft");
+    fa::write(&path, src).expect("write");
+    let c = dir.join("p.c");
+    let emit = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .arg("--emit-c")
+        .arg(&c)
+        .arg(&path)
+        .output()
+        .expect("spawn loft --emit-c");
+    assert!(
+        emit.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let exe = dir.join("p");
+    let cc = loft::platform::process::harness_command("cc")
+        .args(["-std=c11", "-O1", "-w", "-DLOFT_VERIFY"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&exe)
+        .arg("-lm")
+        .output()
+        .expect("run cc");
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let out = loft::platform::process::harness_command(&exe)
+        .output()
+        .expect("run the verify build");
+    let _ = fa::remove_dir_all(&dir);
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
 const SRC: &str = "fn main() {\n  println(\"before\");\n  panic(\"halt-marker\");\n  \
                    println(\"AFTER-PANIC\");\n}\n";
 
@@ -119,8 +164,10 @@ fn panic_halts_reports_and_exits_nonzero_on_both_backends() {
 /// `assert` was NOT part of the same defect — it is special-cased in the generator and
 /// always halted on native.  Pinned here so a future consolidation of the two builtins
 /// cannot quietly regress the one that worked while fixing the one that did not.
-/// loft#1405 — a write to a store the AUTHOR locked reaches them as a loft fault, not as
-/// an internal assert.
+/// loft#1405 — a write to a value the program exposed reaches its author as a loft fault, not
+/// as an internal assert, wherever it is tested: on the interpreter and in the C verify build.
+/// A release C build does not test it (@C179: not writing an exposed value is the program's
+/// contract — `tests/locked_writes.rs` pins that the release build writes).
 ///
 /// `Store::read_only` is one flag for three different things — the const store, a worker
 /// borrow, and a store the program pinned (`expose`) — and only the last is a mistake an author
@@ -146,9 +193,9 @@ fn a_write_to_a_user_locked_store_is_a_loft_fault_on_both_backends() {
                expose(1, d);\n  d.val = 99;\n  println(\"AFTER-WRITE\");\n}\n";
     let mut legs = vec![("--interpret", run("--interpret", src, "li"))];
     if have_rustc() {
-        legs.push(("--native", run("--native", src, "ln")));
+        legs.push(("verify", run_verify(src, "lv")));
     } else {
-        println!("a_write_to_a_user_locked_store...: --native leg skipped (no rustc)");
+        println!("a_write_to_a_user_locked_store...: verify leg skipped (no cc)");
     }
 
     let mut rendered: Vec<String> = Vec::new();
@@ -178,8 +225,8 @@ fn a_write_to_a_user_locked_store_is_a_loft_fault_on_both_backends() {
         );
         // 3. It SAYS why, in loft's own voice and never in Rust's.
         assert!(
-            stderr.contains("locked store"),
-            "[{backend}] the fault does not name the locked store.\nstderr: {stderr:?}"
+            stderr.contains("exposed to the host") && stderr.contains("release(tag, value)"),
+            "[{backend}] the fault does not name the exposed value and its cure.\nstderr: {stderr:?}"
         );
         assert!(
             !stderr.contains("src/store.rs") && !stderr.contains("RUST_BACKTRACE"),
