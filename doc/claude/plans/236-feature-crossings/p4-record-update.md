@@ -15,7 +15,7 @@ families and the configurations) is not run.
 - [The reading](#the-reading)
 - [The use cases](#the-use-cases)
 - [What exists](#what-exists)
-- [The alternatives, validated](#the-alternatives-validated)
+- [The alternatives, validated](#the-alternatives-validated) — ruled: in place where the answers are the same
 - [Found on the way](#found-on-the-way)
 - [Not crossed](#not-crossed)
 
@@ -114,8 +114,18 @@ recursion's result); that a named field which is a CHILD read from the base
 (`t = Tree { left: t.right, right: t.left, ..t }`, right today in `p2-recursive/a07`) has
 an in-place form — by hand a temporary bound to a child is a view, not a value, so no
 hand form was written; why the self-update pays two copies (not read from the emitted
-code).  **The owner's call — not ruled, not built**:
-[README.md § C17](README.md#c17--a-record-update-whose-base-ends-there-the-owners-call).
+code).
+
+**Ruled (owner, 2026-12-03): U3 and U4** — where the alternatives give the same answers,
+the code is the fast one.  The cells that could have told a copy from an in-place write,
+probed before the ruling was recorded: a closure holding the base reads the new record
+either way (`x02`); a named field that leaves early leaves nothing half written, since the
+fields are computed first (`x03`); and ONE cell does differ — a named field whose
+expression writes the base (`u = Unit { hp: bump(u), ..u }`, `x01`): the base is read
+before the fields run, so the write is not in the result today and would be in an in-place
+one.  That case keeps the copy; the compiler has the fact (which callee writes which
+parameter).  The rule and its two conditions:
+[README.md § C17](README.md#c17--a-record-update-whose-base-ends-there-ruled).  Not built.
 
 ## Found on the way
 
@@ -123,6 +133,7 @@ code).  **The owner's call — not ruled, not built**:
 |---|---|---|---|---|
 | P4-D1 | Defect (a resource never released; `main` too, both backends) | a type with a scope-end hook, updated from itself: the hook runs AT the update, on the record still in use, and not at the scope's end (`drop 1 uses 0`, then `end 1`); in a loop it never runs.  A field write on the same record runs it once, at the end (`d03`), which is what LOFT_DATA.md § Scope end gives: a whole copy moves the value, and its owner's death releases it | `cost/d01`, `d02`; the store checker reports the straight-line form (`store-copied-lease … released without its drop hook`) and is silent on the loop | the compiler; the checker's miss on the loop is its own row |
 | P4-L1 | Docs | LOFT_DATA.md § Structs says the base keeps its value; for a type with a hook the update moves it and a read of the base is refused | `cost/d04`, `d05` | the sentence, with the hook rule it follows from |
+| P4-G1 | Gap | a `&` parameter is refused as the base of an update (*"the base after `..` must be a `Unit` … got &Unit"*), so a function that changes its caller's record cannot use the form; under the ruling it is the in-place case itself | `cost/g01` | the compiler; `(E-Record)` names no such exception |
 | P4-N1 | Cost | the self-update pays two copies of the record, a fresh update one | `cost/t01`: 82 ms against 38 ms | the builder; it goes with U3 |
 | P4-N2 | The bar | OCAML_BAR E1 and E2 read "not measured": measured here — the kept old list and the kept old tree are copied whole; the by-index form shares | `cost/t09`, `t12`, `e12` | the tier's verdict is C17's |
 

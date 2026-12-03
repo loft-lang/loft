@@ -257,7 +257,7 @@ Seeded from P0 and P1; each pass adds its own.  `C` marks a rule candidate, `F` 
 | C14 | P3 | **A link whose own element is removed — ruled (owner, 2026-12-03): the variable names the removed object.**  It can be observed and changed; the changes land nowhere unless it is added again before its scope ends.  The alternatives weighed: a halt, refusing the removal, an absent link | the ruling is the only column that breaks no program running today and it turns three lost writes right; its seven probes are right today on both backends, the store records silent; a halt would stop three programs that run | **ruled; not built** — [§ C14](#c14--a-link-whose-own-element-is-removed-ruled) |
 | C15 | P3 | **Two `&` arguments, one inside the other — ruled (owner, 2026-12-03): refused when the callee writes the outer whole.**  `zap(t.left, t.left.left)` is accepted today; when the callee ends the outer, a write through the inner is dropped, lands on another node or crashes (P3-D4).  A callee the call cannot see is taken to write it | the callee's fact exists and is transitive; in one frame the rule answers every shape (7 probes); the ruling costs two shapes that run right today; no call in 5,037 files hands nested tree places, and none outside a test hands any | **ruled; not built** — [§ C15](#c15--two--arguments-one-inside-the-other-ruled) |
 | C16 | P3 | **The step and the unlink on a list differ by one `&` — recommended: removal gets its own word.**  `slot = &slot.next` walks, `slot = slot.next` removes; on a list the slip is silent and is the same loop as an intended program (a search walk one `&` short is "remove the leading run").  Four alternatives: the docs; an advice on two shapes; a warning on every unlink in a loop; removal gets its own word, `slot#remove` | four slips silent on both backends, each deleting nodes; 40 loops move a link in 5,037 files, all tests; the call form of an intended unlink is right in five shapes; `slot#remove` is free on a link | **recommendation recorded** (2026-12-03): `slot#remove` on a list link, then `slot = slot.f` in a loop on a list warns as on a tree; the advice on the two shapes at once — [§ C16](#c16--the-step-and-the-unlink-on-a-list-recommended); not built |
-| C17 | P4 | **A record update whose base ends there — the owner's call.**  `T { f: e, ..base }` is a copy by rule.  Three idioms end their base at the update and pay the copy for nothing: the self-update (two copies), the reducer `s = step(s)` (one a step), the persistent insert (the tree at every insert — quadratic).  Six alternatives: by design; an advice; in place in a frame; in place across a call; shared nodes counted at run time; the update consumes its base | 12 use cases right on three configurations and 5 in-place forms by hand answering the same; 2,797 ms against 1 ms for 4,000 keys; 116 updates in 7,012 files, 14 in working code, 13 of them keeping their base; a hook type already moves its base | **open** — recommended: in place in a frame, the cost said in the docs at once; across a call when a callee has a second form — [§ C17](#c17--a-record-update-whose-base-ends-there-the-owners-call) |
+| C17 | P4 | **A record update whose base ends there — ruled (owner, 2026-12-03): where the answers are the same, the code is the fast one.**  `T { f: e, ..base }` is a copy by rule.  Three idioms end their base at the update and pay the copy for nothing: the self-update (two copies), the reducer `s = step(s)` (one a step), the persistent insert (the tree at every insert — quadratic).  Six alternatives: by design; an advice; in place in a frame; in place across a call; shared nodes counted at run time; the update consumes its base | 12 use cases right on three configurations and 5 in-place forms by hand answering the same; 2,797 ms against 1 ms for 4,000 keys; 116 updates in 7,012 files, 14 in working code, 13 of them keeping their base; a hook type already moves its base | **ruled** (owner, 2026-12-03): in place in a frame and across a call, wherever the compiler proves the base ends at the update and no named field writes it; the copy otherwise — [§ C17](#c17--a-record-update-whose-base-ends-there-ruled); not built |
 | F1 | P2 | Classify OCAML_BAR A5: a generic recursive enum still needs `reference<Tree<T>>`, or `(T-Recursive)`'s out-of-line field now covers it | the bar row predates `T-Recursive` | P2 measures it |
 | F2 | P7 | Classify OCAML_BAR C6 (exhaustiveness through nesting, PARTIAL): `(M-Total)` defines totality through nested field patterns, so the PARTIAL is a defect or a deviation rather than a missing feature | the bar row, `(M-Total)` | **classified**: a rule wording defect, settled with C8 (the compiler was sound) |
 | F3 | P7 | Feature: nested exhaustiveness (OCaml's and Rust's pattern-matrix check) — accept arms that cover a variant together, and name the exact hole | measured 2026-11-30: of all the stdlib, self-hosted compiler, library and dogfood code, 4 matches nest a variant or literal sub-pattern, and none would drop its catch-all with nested coverage (2 nest a literal, 1 is a cursor match, 1 keeps `_` for other variants); no consumer note or issue asks for it | **not supported by evidence** — reopen on a consumer workaround or gotcha |
@@ -559,7 +559,7 @@ tells that slip from an intention.  Owed with step 2: the decision's `@C` tag, a
 `(I-Remove)`'s sentence for a link.  **Assumed, not measured:** that `slot#remove` on a link
 is the call form's code and no more.
 
-## C17 — a record update whose base ends there (the owner's call)
+## C17 — a record update whose base ends there (ruled)
 
 `d = Unit { hp: 0, ..u }` is `d = u; d.hp = 0;`: a copy, then the named fields.  That is
 the meaning wanted where the base lives on — a variant of a template, a snapshot — and it
@@ -585,10 +585,23 @@ Every answer is right; nothing says what it costs.
 | U5 | shared nodes counted at run time, OCaml's answer | not validated; by hand the by-index form gives sharing with no count | run time on every node |
 | U6 | the update consumes its base, Rust's meaning — and loft's already for a type with a hook (`d04`) | — | refuses 5 of the 12 use cases and 13 of the 14 updates in working code |
 
-**Recommended: U3, and U1's sentence at once; U4 is the same rule one call further and
-waits for the second form of a callee.**  One line: an update whose base ends at the update
-is written in place, and where the compiler cannot prove that, the code is today's.  No
-answer changes, so the contract neither gains nor loses a line.  What was assumed and not
+**Ruled (owner, 2026-12-03): U3 and U4** — *"Do the alternatives have equal semantics?  If
+so I want performant code."*  U1 to U4 give one answer for every program; they differ in
+time, and in a hook count that is wrong today (P4-D1).  U5 gives the same answers at a
+run-time price and U6 gives other answers, so both are out.  The rule: **an update whose
+base ends at the update is written in place; where the compiler cannot prove that, the
+code is today's copy.**  The proof has two parts, and each has a cell:
+
+| The update is written in place when | Else | Its cell |
+|---|---|---|
+| the base ends there: the target of the statement is the base (U3), or the function's result is stored back into the argument it was built from (U4) | the copy | `cost/u06`, `u07`, `u09`, `u10`, `u12` keep their answers |
+| no named field's expression WRITES the base — the base is read before the fields run, so such a write is not in the result today and would be in an in-place one | the copy | `cost/x01` |
+
+The named fields are computed before any is written, so a field that reads the base reads
+the old record (`cost/u08`) and one that leaves early leaves nothing half written
+(`cost/x03`); a view, a link and a closure holding the base read the same either way
+(`cost/u02`, `u11`, `x02`).  U3 is built first; U4 needs the second form of a callee.
+U1's sentence in the docs stays owed, for the copies that are meant.  What was assumed and not
 measured, the defect met on the way (P4-D1: a hook type updated from itself never runs its
 hook at the scope's end) and what is not crossed: [p4-record-update.md](p4-record-update.md).
 
