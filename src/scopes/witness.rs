@@ -403,6 +403,17 @@ pub(super) fn owner_witness_locals(
     // the stdlib and most programs have no closure in most functions (the front end's pinned
     // allocation count, tests/frontend_counts.rs).
     let any_capture = (0..function.count()).any(|v| function.is_captured(v));
+    // `@FR-B-Copy`, `@FR-L-CapHeap` — a CAPTURED local the copy rule materialised is admitted
+    // too, where every other materialised local is not.  Materialised, every bind of it mints a
+    // store, and the reason this witness exists holds unchanged: what a rebind displaces before
+    // a build is the frame's, what the local holds at the build is the record's, and only
+    // store identity tells them apart.  Left out, its rebinds kept the capture's per-BINDING
+    // veto (`Function::owns_its_binding`) and leaked what they displaced, and a record kept
+    // across loop passes freed the store the frame's exit free released too (P2-R1 r33–r53).
+    // `LOFT_NO_MATERIALISED_CAPTURE_WITNESS=1` leaves such a local unwitnessed.
+    let admit_materialised = !crate::keys::env_set("LOFT_NO_MATERIALISED_CAPTURE_WITNESS");
+    let admits = |v: u16| admit_materialised || !materialised_views.contains_key(&v);
+    let mut captured_witnesses: HashSet<u16> = HashSet::default();
     let multi = if any_capture {
         super::phase::multi_assigned_in(code)
     } else {
@@ -419,7 +430,7 @@ pub(super) fn owner_witness_locals(
                 && !function.was_loop_var(v)
                 && !matches!(function.tp(v), Type::RefVar(_))
                 && function.tp(v).base().heap_def_nr().is_some()
-                && !materialised_views.contains_key(&v)
+                && admits(v)
         })
         .collect();
     // loft#2699, `@FR-O-Witness` — a local that outlives a loop pass and is rebound in it from a
@@ -443,8 +454,7 @@ pub(super) fn owner_witness_locals(
         }
     }
     for v in reassigned_captures {
-        minted.insert(v);
-        viewed.insert(v);
+        captured_witnesses.insert(v);
     }
     // `@FR-L-CapKeep`, `@FR-L-CapOne` — a local captured by a record a fn-ref can keep from one
     // loop pass to the next (`first = f`): the records of two passes coexist, and among records
@@ -467,10 +477,9 @@ pub(super) fn owner_witness_locals(
                 && !function.was_loop_var(v)
                 && !matches!(function.tp(v).base(), Type::RefVar(_))
                 && function.tp(v).base().heap_def_nr().is_some()
-                && !materialised_views.contains_key(&v)
+                && admits(v)
             {
-                minted.insert(v);
-                viewed.insert(v);
+                captured_witnesses.insert(v);
             }
         }
     }
@@ -494,18 +503,19 @@ pub(super) fn owner_witness_locals(
             // keeps one store (values right on both backends) until the release the record
             // owes is decided per SLOT rather than per local.
             && function.tp(v).base().heap_def_nr().is_some()
-            && !materialised_views.contains_key(&v)
+            && admits(v)
         {
-            minted.insert(v);
-            viewed.insert(v);
+            captured_witnesses.insert(v);
         }
     }
     let mut out: Vec<u16> = minted
         .intersection(&viewed)
         .copied()
         .filter(|v| !materialised_views.contains_key(v))
+        .chain(captured_witnesses)
         .collect();
     out.sort_unstable();
+    out.dedup();
     out
 }
 
@@ -693,6 +703,17 @@ pub(super) fn witness_set_kind(
     let reads = value.reads_var(v) || value.reads_var(ov);
     if held_by_compiler_temp(value, function, data) {
         return WitnessSet::Other;
+    }
+    // `@FR-B-Copy` — a projection bound into a CAPTURED local the copy rule materialised is
+    // copied into a fresh store at the bind by both backends (`bind_lowering::re_arm`'s captured
+    // arm, the C writer's `element_copy`): a mint the witness takes over.  Read as the view it
+    // spells, the witness released the store it held and never took the copy.
+    if !reads
+        && function.is_captured(v)
+        && function.is_materialised(v)
+        && crate::use_analysis::projection_container_var(data, value).is_some()
+    {
+        return WitnessSet::Mint;
     }
     let mints = match value.unspan() {
         Value::Var(src) => {

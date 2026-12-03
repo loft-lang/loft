@@ -249,9 +249,12 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
     // (@FR-O-Witness, loft#1336): its deps are empty only because a later copy stripped them.
     // Through `heap_def_nr` and `base()`, so a struct-enum or nullable element view
     // materialises too (loft#1693, loft#1456).
+    // A witnessed CAPTURE the copy rule materialised copies too: its witness exists because it
+    // is captured (`scopes::witness`), and its deps are empty because the walk stripped them.
     if let Some(rec) = tp.base().heap_def_nr()
         && tp.depend().is_empty()
-        && function.owner_witness(v).is_none()
+        && (function.owner_witness(v).is_none()
+            || (function.is_captured(v) && function.is_materialised(v)))
         && crate::use_analysis::projection_container_var(data, value).is_some()
     {
         return FirstArm::ElementCopy { d_nr: rec };
@@ -1171,10 +1174,12 @@ fn re_arm(
     // projection rebind still copies: the capture shares the store the local names AT THE
     // BUILD, and a bind's value is independent of who frees.  The copy lands in a fresh store
     // and frees nothing, as the C writer's `element_copy` does (`@FR-O-NoDiverge`); bound
-    // plainly, the local aliased the container and the record's cascade released it.
+    // plainly, the local aliased the container and the record's cascade released it.  A
+    // WITNESSED capture copies too: the copy rule's materialised capture is witnessed
+    // (`scopes::witness`), and the witness releases what the rebind displaces by identity.
     // `LOFT_NO_CAPTURED_ELEMENT_COPY=1` keeps the plain bind.
     let captured_copies = function.is_captured(v)
-        && !rb.witnessed
+        && function.is_materialised(v)
         && tp.depend().is_empty()
         && !function.is_skip_free(v)
         && !crate::keys::env_set("LOFT_NO_CAPTURED_ELEMENT_COPY");

@@ -282,7 +282,11 @@ fn copy_bind_verdict(
         .enumerate()
         .any(|(i, n)| (i >= bind_end || (i >= from && i < bind)) && n.names_var_here(container));
     if after {
-        if from < bind { "observed:in-loop" } else { "observed:read-after" }
+        if from < bind {
+            "observed:in-loop"
+        } else {
+            "observed:read-after"
+        }
     } else {
         "unobserved"
     }
@@ -375,8 +379,8 @@ pub(super) fn collect_views_to_materialise(
 ) -> (HashMap<u16, Disturbance>, Vec<WriteBack>) {
     // `@FR-B-Copy` — a plain bind holds the value AT THE BIND, so the walk also answers the
     // binds something writes through, and the ones whose place another route writes.
-    let copy_rule = crate::keys::copy_rule()
-        .then(|| crate::use_analysis::written_through_locals(code, data));
+    let copy_rule =
+        crate::keys::copy_rule().then(|| crate::use_analysis::written_through_locals(code, data));
     let (mut out, _, write_backs) = ViewWalk::run_seeded(
         code,
         function,

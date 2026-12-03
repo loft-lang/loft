@@ -321,6 +321,9 @@ pub(crate) const VAR_REF_HOME: u32 = 74;
 pub(crate) const VAR_ITERATION_SOURCE: u32 = 75;
 pub(crate) const VAR_WALK_SCRATCH: u32 = 76;
 pub(crate) const VAR_AMP_LINK: u32 = 77;
+/// `Function::is_materialised`, per variable: the copy arms of both backends and the scope
+/// pass's owner witness read it.
+pub(crate) const VAR_MATERIALISED: u32 = 78;
 
 /// `Function` field offsets, relative to a `Function` base (it is inlined in
 /// `Definition`, never stored in a vector).
@@ -1814,6 +1817,7 @@ mod tests {
         assert_eq!(pos(ids.variable, "iteration_source"), VAR_ITERATION_SOURCE);
         assert_eq!(pos(ids.variable, "walk_scratch"), VAR_WALK_SCRATCH);
         assert_eq!(pos(ids.variable, "amp_link"), VAR_AMP_LINK);
+        assert_eq!(pos(ids.variable, "materialised"), VAR_MATERIALISED);
         assert_eq!(pos(ids.variable, "viewed"), VAR_VIEWED);
         assert_eq!(pos(ids.variable, "join_owners"), VAR_JOIN_OWNERS);
 

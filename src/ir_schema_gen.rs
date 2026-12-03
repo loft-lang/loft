@@ -716,6 +716,7 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t77, "iteration_source", t4);
     db.field(t77, "walk_scratch", t4);
     db.field(t77, "amp_link", t4);
+    db.field(t77, "materialised", t4);
     let vec_viewed = db.vector(t0);
     db.field(t77, "viewed", vec_viewed);
     let vec_join_owners = db.vector(t0);

@@ -945,6 +945,7 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
     let mut iteration_sources = Vec::new();
     let mut walk_scratches = Vec::new();
     let mut amp_links = Vec::new();
+    let mut materialised = Vec::new();
     let mut viewed: Vec<Vec<u16>> = Vec::new();
     let mut join_owners: Vec<Vec<u16>> = Vec::new();
     for i in 0..vars_vec.len(stores) {
@@ -969,6 +970,9 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
         }
         if vr.field_bool(stores, ds::VAR_AMP_LINK) {
             amp_links.push(i as u16);
+        }
+        if vr.field_bool(stores, ds::VAR_MATERIALISED) {
+            materialised.push(i as u16);
         }
         viewed.push(read_dep_list(stores, vr, ds::VAR_VIEWED));
         join_owners.push(read_dep_list(stores, vr, ds::VAR_JOIN_OWNERS));
@@ -1030,6 +1034,7 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
     for v in amp_links {
         f.set_amp_link(v);
     }
+    f.materialised_views.extend(materialised);
     for (v, list) in viewed.into_iter().enumerate() {
         f.set_viewed(v as u16, list);
     }

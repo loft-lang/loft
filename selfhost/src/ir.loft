@@ -237,6 +237,9 @@ struct Variable {
   iteration_source: boolean,
   walk_scratch: boolean,
   amp_link: boolean,
+  // `@FR-B-Copy` — the view walk materialised it: its projection binds copy
+  // (`Function::is_materialised`): read by both backends' copy arms and the owner witness
+  materialised: boolean,
   // @PLN91 — the deps each earlier bind of it ended with (`Variable::viewed`, the parse's
   // record of what a rebind on one path leaves live on another): read by the scope pass
   viewed: vector<integer>,

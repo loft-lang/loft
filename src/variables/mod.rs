@@ -5094,6 +5094,15 @@ impl Function {
         v.iteration_source || v.walk_scratch
     }
 
+    /// `@FR-B-Copy` — did the view walk MATERIALISE `var_nr`: does the copy rule copy its
+    /// projection binds (`scopes::view_walk::collect_views_to_materialise`)?  Kept through the
+    /// IR cache, so the copy arms both backends lower and the owner witness the scope pass
+    /// built read one fact on every run.
+    #[must_use]
+    pub fn is_materialised(&self, var_nr: u16) -> bool {
+        self.materialised_views.contains(&var_nr)
+    }
+
     pub fn set_amp_link(&mut self, var_nr: u16) {
         self.variables[var_nr as usize].amp_link = true;
     }
