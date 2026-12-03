@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
+// EXPECT: 9 2
+struct I { a: integer }
+struct P { x: integer, inner: I }
+fn pin(p: P) -> &I { p.inner }
+fn poke(p: P, pick: fn(P) -> &I, v: integer) { pick(p).a = v; }
+fn main() { p = P { x: 2, inner: I { a: 1 } }; poke(p, pin, 9); println("{p.inner.a} {p.x}"); }

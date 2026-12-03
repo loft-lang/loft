@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — what accepts a local typed as a variant (p2-recursive-types.md).
+// EXPECT: 1 9
+enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Neg { e: Expr } }
+fn ev(x: Expr) -> integer { match x { Num { v } => v, Add { l, r } => ev(l) + ev(r), Neg { e } => 0 - ev(e) } }
+fn maybe(k: integer) -> Expr? { if k > 0 { return Num { v: 9 }; } null }
+fn main() { a = Num { v: 1 }; e = maybe(0) ?? a; g = maybe(1) ?? a; println("{ev(e)} {ev(g)}"); }

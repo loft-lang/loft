@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
+// EXPECT: 3 6 2 1 9
+struct L { v: integer, next: L? }
+fn llen(l: L?) -> integer { if l == null { return 0; } 1 + llen(l.next) }
+fn lsum(l: L?) -> integer { if l == null { return 0; } l.v + lsum(l.next) }
+operator plus(self: L, o: L) -> L { n = self.next; if n == null { return L { v: self.v, next: o }; } L { v: self.v, next: n + o } }
+fn main() { x = L { v: 1, next: L { v: 2 } }; y = L { v: 3 }; z = x + y; y.v = 9; println("{llen(z)} {lsum(z)} {llen(x)} {llen(y)} {y.v}"); }

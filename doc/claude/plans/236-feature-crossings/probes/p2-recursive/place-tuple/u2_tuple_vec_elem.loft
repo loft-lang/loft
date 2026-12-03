@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
+// EXPECT: 5 2
+fn first(v: vector<(integer, integer)>) -> &(integer, integer) { v[0] }
+fn main() { v = [(1, 2), (3, 4)]; first(v).0 = 5; println("{v[0].0} {v[0].1}"); }
