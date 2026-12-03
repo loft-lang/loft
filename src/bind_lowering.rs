@@ -1166,6 +1166,29 @@ fn re_arm(
     {
         return ReArm::Join { d_nr: rec, base };
     }
+    // `@FR-B-Copy`, `@FR-L-CapHeap` — a CAPTURED local owns nothing by the proxy
+    // (`Function::owns_its_binding`), since a closure may share what it displaces, yet its
+    // projection rebind still copies: the capture shares the store the local names AT THE
+    // BUILD, and a bind's value is independent of who frees.  The copy lands in a fresh store
+    // and frees nothing, as the C writer's `element_copy` does (`@FR-O-NoDiverge`); bound
+    // plainly, the local aliased the container and the record's cascade released it.
+    // `LOFT_NO_CAPTURED_ELEMENT_COPY=1` keeps the plain bind.
+    let captured_copies = function.is_captured(v)
+        && !rb.witnessed
+        && tp.depend().is_empty()
+        && !function.is_skip_free(v)
+        && !crate::keys::env_set("LOFT_NO_CAPTURED_ELEMENT_COPY");
+    if captured_copies
+        && !rb.owned_ref
+        && !rb.buffer_kept
+        && !rb.s1_substituted
+        && !rb.rhs_reads_v
+        && !rb.rhs_is_new_record
+        && let Some(rec) = tp.base().heap_def_nr()
+        && crate::use_analysis::projection_container_var(data, value).is_some()
+    {
+        return ReArm::ElementCopy { d_nr: rec };
+    }
     if !((rb.owned_ref || rb.witnessed || rb.buffer_kept) && !rb.s1_substituted) {
         return ReArm::Plain;
     }

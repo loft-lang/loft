@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2-R1 probe — a bind COPIES, `&` links (owner ruling 2026-12-03); the EXPECT is the copy rule's answer.
+// a captured local bound to one projection, then REBOUND to another, written  EXPECT: 4009 40 50
+struct In { v: integer }
+struct Box { inner: In, other: In }
+fn bx() -> Box { Box { inner: In { v: 40 }, other: In { v: 50 } } }
+fn t(base: Box) -> integer { x = base.inner; x = base.other; f = fn() -> integer { x.v }; x.v = 9; base.inner.v * 100 + f() }
+fn main() { b = bx(); for _i in 0..2 { r = t(b); println("{r} {b.inner.v} {b.other.v}"); } }
