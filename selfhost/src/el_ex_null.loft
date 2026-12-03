@@ -1913,8 +1913,12 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
   vars.capture_ok = false;
   bindings = vars.is_bindings;
   aliases = vars.is_aliases;
+  neg_bindings = vars.is_neg_bindings;
+  neg_captures = vars.is_neg_captures;
   vars.is_bindings = [];
   vars.is_aliases = [];
+  vars.is_neg_bindings = [];
+  vars.is_neg_captures = [];
   // A template's first pass types an operator over its variable as the variable (`call_op`);
   // the second resolves it to the bound's stub.
   if !(e.first_pass && generic_holder(e, c.tp) >= 0) {
@@ -1960,17 +1964,24 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
   if el_types::base(expected) is TyVector && el_ex_pattern::syntax_tail_empty(e, then) {
     t = el_ex_pattern::empty_arm(e, vars, t, expected, ir::TyVoid, syn: then);
   }
+  // `@FR-C-Never` — a then arm that ends in a halt answers nothing, as a jump does.
+  if t.tp is TyVoid && ends_in_halt(e, t.code) {
+    t = ex(t.code, ir::TyNever);
+  }
   if other == null && t.tp is TyNever {
     // A then arm that only jumps, with nothing after it: a statement — after which the test
     // failed, for the rest of the block (`(N-Guard)`).
     if !pp.then {
       el_ex_proof::push_present(vars, pp.v);
     }
+    for nc in neg_captures {
+      vars.block_aliases += [el_vars::CaptureAlias { name: nc.name, nr: el_vars::var(vars, nc.name) }];
+      el_vars::set_name(vars, nc.name, nc.nr);
+    }
+    if len(neg_bindings) > 0 {
+      return ex(ir::NdInsert { items: [el_ir::v_if(c.code, t.code, ir::NdNull)] + neg_bindings }, ir::TyVoid);
+    }
     return ex(el_ir::v_if(c.code, t.code, ir::NdNull), ir::TyVoid);
-  }
-  // `@FR-C-Never` — a then arm that ends in a halt answers nothing, as a jump does.
-  if other != null && t.tp is TyVoid && ends_in_halt(e, t.code) {
-    t = ex(t.code, ir::TyNever);
   }
   // A `null` then arm has no type of its own: the `else` is read first, against nothing, and
   // the null arm then answers the else's null, typed as the else (`true_type = false_type`,
@@ -1988,6 +1999,11 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
   }
   // …and the else with what it proves where it fails.
   facts = el_ex_proof::assume_condition(e, vars, c.code, false);
+  neg_aliases: vector<el_vars::CaptureAlias> = [];
+  for nc2 in neg_captures {
+    neg_aliases += [el_vars::CaptureAlias { name: nc2.name, nr: el_vars::var(vars, nc2.name) }];
+    el_vars::set_name(vars, nc2.name, nc2.nr);
+  }
   // An untyped `[]` then arm gives the `else` nothing to be read against (`true_type`
   // unknown, as a `null` arm's).
   then_empty = el_ex_pattern::syntax_tail_empty(e, then) && !(el_types::base(expected) is TyVector);
@@ -2013,6 +2029,23 @@ pub fn if_expr(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, oth
     vars.expect = kt;
     fb
   };
+  if len(neg_bindings) > 0 {
+    match f.code {
+      NdBlock { block: nbl } => {
+        nb0 = nbl[0]!;
+        nb0.operators = neg_bindings + nb0.operators;
+        f.code = ir::NdBlock { block: [nb0] };
+      },
+      _ => {
+        f.code = el_ir::v_block(neg_bindings + [f.code], f.tp, "else_cap");
+      }
+    }
+  }
+  for nal in rev(0..len(neg_aliases)) {
+    na0 = neg_aliases[nal]!;
+    el_vars::restore_name(vars, na0.name, na0.nr);
+  }
+  forget_facts(vars, facts);
   // `arm_expectation` taken (`parse_block`'s `result` at the tail): beside a plain `integer` then
   // arm the else block is read as the full integer, so a narrower integer tail — a `u32`, a `u8`
   // — is converted to it (a widening: no code) and the block typed so.

@@ -874,7 +874,7 @@ fn store_type(e: el::El, t: ir::TypeT, field: boolean) -> integer {
       if el_types::int4(spec) || el_types::uint4(spec) {
         return int_part(e, spec, el::NONE, false);
       }
-      if spec.forced_size != 0 {
+      if spec.forced_size != 0 && spec.forced_size != 8 {
         return -1;
       }
       schema_type(e, "integer")

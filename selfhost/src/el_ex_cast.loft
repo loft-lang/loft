@@ -269,7 +269,7 @@ fn variant_cast(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, ae: intege
   place = el_ir::unspan(x.code);
   proven = checked;
   for pv in vars.proven {
-    if pv.disc == disc && el_ex_base::same_expression(pv.place, place) {
+    if (pv.disc == disc || (len(pv.discs) == 1 && pv.discs[0]! == disc)) && el_ex_base::same_expression(pv.place, place) {
       proven = true;
     }
   }
