@@ -9,16 +9,17 @@
 //! text and the buffers its calls answer into, and calls only QUIET callees: the operators that
 //! cannot raise and write nothing else (the formatting and appending operators, reads,
 //! comparisons, the arithmetic that does not divide, the widening conversions — and a division
-//! or remainder only by a non-zero literal), a function declared `#pure`, and a function that
-//! is effect-free (`pure_reuse::effect_free`: it writes only stores it made) and total — its
-//! body has no loop, no call through a reference and calls only quiet callees, a least fixed
-//! point, so a recursive function is never one.  Skipping such a message is unobservable: it
-//! prints nothing, writes nothing anyone reads, reports no fault and always finishes.  Any
-//! other message is evaluated as before, whatever the level.
+//! or remainder only by a non-zero literal), and a function — the program's or the standard
+//! library's — that writes only its own locals and the buffers it answers into, has no loop and
+//! no call through a reference, and calls only quiet callees: a least fixed point, so a
+//! recursive function is never one.  A `#pure` declaration is not enough: it promises the value
+//! is the only RESULT, and a fault the body reports (a division by zero) is not one.  Skipping
+//! such a message is unobservable: it prints nothing, writes nothing anyone reads, reports no
+//! fault and always finishes.  Any other message is evaluated as before, whatever the level.
 //!
 //! `LOFT_NO_QUIET_LOG=1` keeps every call as written.
 
-use crate::data::{Data, DefType, Purity, Value};
+use crate::data::{Data, DefType, Value};
 use crate::fxhash::FxHashSet as HashSet;
 
 fn off() -> bool {
@@ -26,7 +27,7 @@ fn off() -> bool {
 }
 
 /// The operators a message may call: none raises and none writes past the message's own text.
-const QUIET: [&str; 26] = [
+const QUIET: [&str; 27] = [
     "OpFormat",
     "OpAppendText",
     "OpAppendStack",
@@ -34,6 +35,7 @@ const QUIET: [&str; 26] = [
     "OpAppendCharacter",
     "OpGet",
     "OpLength",
+    "OpSize",
     "OpEq",
     "OpNe",
     "OpLt",
@@ -87,7 +89,6 @@ impl Callees {
             return false;
         }
         quiet_op(data, d, args)
-            || data.def(d).purity == Purity::Pure
             || self
                 .quiet
                 .get_or_insert_with(|| quiet_functions(data))
@@ -126,10 +127,8 @@ fn quiet_functions(data: &Data) -> HashSet<u32> {
                 }
                 let callee = data.def(*d);
                 let name = callee.name();
-                let callable = quiet_op(data, *d, args)
-                    || callee.purity == Purity::Pure
-                    || name.starts_with("OpFree")
-                    || quiet.contains(d);
+                let callable =
+                    quiet_op(data, *d, args) || name.starts_with("OpFree") || quiet.contains(d);
                 let target_own = crate::pure_reuse::text_write_target(name)
                     .is_none_or(|t| args.get(t).is_some_and(&own));
                 let buffers_own =
@@ -177,14 +176,20 @@ fn quiet(data: &Data, callees: &mut Callees, msg: &Value) -> bool {
     else {
         return false;
     };
+    // The buffers the message's calls answer into: every hidden argument — a result buffer or
+    // a text work buffer, each minted for this one call.
     let mut own = vec![*work];
     msg.any_node(&mut |n| {
         if let Value::Call(d, args) = n
             && (*d as usize) < data.definitions.len()
-            && let Some(k) = data.def(*d).hidden_return_buffer_attr()
-            && let Some(x) = args.get(k).and_then(buffer_var)
         {
-            own.push(x);
+            let hidden = data
+                .def(*d)
+                .attributes()
+                .iter()
+                .zip(args)
+                .filter(|(a, _)| a.hidden);
+            own.extend(hidden.filter_map(|(_, v)| buffer_var(v)));
         }
         false
     });

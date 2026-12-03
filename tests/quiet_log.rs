@@ -4,8 +4,9 @@
 //! would be written.  `tests/scripts/a-log-message-without-effect-is-formatted-only-when-written.loft`
 //! runs under a `log.conf` at level `warn` on the interpreter, `--native` and `--ship`, with the
 //! rule on and off: the program prints the same (a message that prints runs at every level),
-//! and the log file holds the same records (a message that may fault keeps its report).  The
-//! IR shows exactly the two quiet calls tested first.
+//! and the log file holds the same records (a message that may fault keeps its report, also
+//! through a `#pure` callee).  The IR shows exactly the four quiet calls tested first: two of
+//! operators, two calling a quiet helper and the text's `len` and `size`.
 //!
 //! @falsified-at: a4ebe97e6f with `quiet` answering true for every message — the message that
 //!   prints was skipped below the level (the output lost `tag0 tag1 tag2`), and five calls
@@ -18,14 +19,16 @@ const PROGRAM: &str =
 
 const OUT: &str = "tag0 tag10 tag1 tag11 tag2 tag12 \ndone\n";
 
-const RECORDS: [&str; 7] = [
-    "WARN   p.loft:25  quiet warn 0 7",
-    "WARN   p.loft:28  loud warn 10",
-    "WARN   p.loft:25  quiet warn 1 8",
-    "WARN   p.loft:28  loud warn 11",
-    "WARN   p.loft:25  quiet warn 2 9",
-    "WARN   p.loft:28  loud warn 12",
-    "WARN   p.loft:31  [divide_by_zero] divide by zero",
+const RECORDS: [&str; 9] = [
+    "WARN   p.loft:27  quiet warn 0 7",
+    "WARN   p.loft:30  loud warn 10",
+    "WARN   p.loft:27  quiet warn 1 8",
+    "WARN   p.loft:30  loud warn 11",
+    "WARN   p.loft:27  quiet warn 2 9",
+    "WARN   p.loft:30  loud warn 12",
+    "WARN   p.loft:33  [divide_by_zero] divide by zero",
+    "WARN   p.loft:36  helper warn orc:7 3",
+    "WARN   p.loft:55  [divide_by_zero] divide by zero",
 ];
 
 /// Run the program from a fresh directory holding it and a `warn`-level `log.conf`; answers
@@ -96,5 +99,5 @@ fn only_the_quiet_calls_test_the_level_first() {
         false,
         &[("LOFT_LOG", "fn:n_main"), ("LOFT_NO_CACHE", "1")],
     );
-    assert_eq!(err.matches("n___log_on(").count(), 2, "the IR:\n{err}");
+    assert_eq!(err.matches("n___log_on(").count(), 4, "the IR:\n{err}");
 }

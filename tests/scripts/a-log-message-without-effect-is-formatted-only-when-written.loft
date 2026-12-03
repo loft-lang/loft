@@ -5,7 +5,9 @@
 // level `warn` (tests/quiet_log.rs): the info records are below it, the warn records written.
 // The program prints the same and writes the same records with the rule on and off: a quiet
 // message's skip is unobservable, and a message that prints (`tag`) or may fault (`/ z`) runs
-// whatever the level.
+// whatever the level.  A message may call a function that is itself quiet (`describe`, the
+// text's `len` and `size`); one that loops (`total`), recurses (`depth`) or may fault — even
+// declared `#pure` (`fmod`), which promises only that its value is its result — runs.
 // @falsified-at: none — a conformance guard: it answers the same with the rule on or off; the
 //   rule's reach is pinned by tests/quiet_log.rs, which is falsified.
 struct P { name: text, hp: integer }
@@ -29,6 +31,27 @@ fn main() {
   }
   // loud: a division by a variable may fault, and the fault is reported whatever the level
   log_info("divides {7 / z}");
+  // quiet: a helper that formats, and the text's length and size
+  log_info("helper {describe(p)} {len(p.name)} {p.name.size()}");
+  log_warn("helper warn {describe(p)} {p.name.size()}");
+  // loud: a helper that loops, one that recurses, and a `#pure` one that may divide by zero
+  log_info("looped {total(v)} {depth(3)}");
+  log_info("pure divides {fmod(7, z)}");
   println("");
   println("done");
 }
+
+fn describe(p: const P) -> text { "{p.name}:{p.hp}" }
+
+fn total(v: const vector<integer>) -> integer {
+  t = 0;
+  for x in v { t += x; }
+  t
+}
+
+fn depth(n: integer) -> integer { if n <= 0 { 0 } else { depth(n - 1) + 1 } }
+
+fn fmod(a: integer, b: integer) -> integer? {
+  a % b
+}
+#pure
