@@ -234,6 +234,19 @@ fixes and the occasional feature (not planned to be many, but not ruled out). No
 point releases; a point release off the monthly beat is for a genuine binary fix that cannot wait, not
 a routine tool.
 
+### A release's scope is fixed when it starts
+
+A release fixes **the issues known when it starts**, and then starts: its branch takes those
+fixes, and after that only fixes that turn a **red step it already has** green — a gate leg, a
+PR check, a checklist row.  An issue that pops up later — found by a probe, by a sibling stream,
+by a consumer, however serious, and a defect `main` already carries included — is **deferred**
+to the next cycle's branch.  The question before anything joins the release branch is *does it
+make one of the release's red steps green?*; when the answer is no, it waits.
+
+Without that boundary no work can run beside a release: every stream keeps finding things, each
+find restarts the gate, and the release is delayed indefinitely.  The deferred fix is not lost —
+it lands in the first PR after the release, on the same branch as the rest of that work.
+
 ### Closing plans when the release merges
 
 Plans live in [`loft-lang/plans`](https://github.com/loft-lang/plans); GitHub's
