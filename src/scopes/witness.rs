@@ -322,6 +322,15 @@ pub(super) fn owner_witness_locals(
     let mut defs: Option<crate::use_analysis::Defs> = None;
     let mut minted: HashSet<u16> = HashSet::default();
     let mut viewed: HashSet<u16> = HashSet::default();
+    // The locals with a bind that views storage the copy rule does NOT copy: a call that answers
+    // a borrow — a stored reference read (`s = a.next`), a place-returning call.  The materialise
+    // copies a projection, a whole local and a value branch's arm; a call's result reaches the
+    // local as it is.
+    let mut viewed_uncopied: HashSet<u16> = HashSet::default();
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one recursive walk, its three answer sets"
+    )]
     fn walk(
         node: &Value,
         function: &Function,
@@ -330,6 +339,7 @@ pub(super) fn owner_witness_locals(
         defs: &mut Option<crate::use_analysis::Defs>,
         minted: &mut HashSet<u16>,
         viewed: &mut HashSet<u16>,
+        viewed_uncopied: &mut HashSet<u16>,
     ) {
         if let Value::Set(t, val) = node.unspan()
             && (*t as usize) < function.count() as usize
@@ -370,12 +380,27 @@ pub(super) fn owner_witness_locals(
                     // is not a VIEW and does not make the ownership mixed on its own.
                     if is_view_of_storage(val, function, data, d_nr) {
                         viewed.insert(*t);
+                        if matches!(val.unspan(), Value::Call(..))
+                            && crate::use_analysis::projection_container_var(data, val).is_none()
+                        {
+                            viewed_uncopied.insert(*t);
+                        }
                     }
                 }
             }
         }
-        node.unspan()
-            .for_each_child(&mut |c| walk(c, function, data, d_nr, defs, minted, viewed));
+        node.unspan().for_each_child(&mut |c| {
+            walk(
+                c,
+                function,
+                data,
+                d_nr,
+                defs,
+                minted,
+                viewed,
+                viewed_uncopied,
+            );
+        });
     }
     walk(
         code,
@@ -385,6 +410,7 @@ pub(super) fn owner_witness_locals(
         &mut defs,
         &mut minted,
         &mut viewed,
+        &mut viewed_uncopied,
     );
     // @FR-O-Latest / @FR-O-Witness — a CAPTURED local reassigned after its build has mixed
     // ownership too, and between the same two parties the witness exists for: the closure
@@ -535,10 +561,16 @@ pub(super) fn owner_witness_locals(
                 })
                 .collect()
         };
+    // A materialised local is mixed after all where another bind hands it a borrow the copy
+    // does not reach — a stored reference read (`s: Node? = a; s.value = 11; s = a.next`): the
+    // first bind's copy is the local's, the second names a record another binding owns, so the
+    // release has to go by store identity (loft#1336's case, under `@FR-B-Copy`, P2-R1 finding
+    // C-D3).  `LOFT_NO_UNCOPIED_BIND_WITNESS=1` leaves such a local unwitnessed.
+    let uncopied = !crate::keys::env_set("LOFT_NO_UNCOPIED_BIND_WITNESS");
     let mut out: Vec<u16> = minted
         .intersection(&viewed)
         .copied()
-        .filter(|v| !materialised_views.contains_key(v))
+        .filter(|v| !materialised_views.contains_key(v) || uncopied && viewed_uncopied.contains(v))
         .chain(captured_witnesses)
         .chain(branch_copies)
         .collect();

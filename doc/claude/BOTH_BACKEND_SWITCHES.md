@@ -313,6 +313,10 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
   bound from a value branch, and bound again, out of the owner witness (`scopes::witness`): the
   copy belongs to the arm's temp, and a rebind frees it or the exit frees the rebind's store a
   second time.  `LOFT_STRICT_STORES=1` and `LOFT_OWN_ORACLE=check-records` report it.
+- **`LOFT_NO_UNCOPIED_BIND_WITNESS=1`** (scope pass, BOTH backends) leaves a materialised local
+  that another bind hands a borrow the copy does not reach (a stored reference read,
+  `s = a.next`) out of the owner witness (`scopes::witness`): the local frees the record it
+  borrows.  `LOFT_STRICT_STORES=1` and `LOFT_OWN_ORACLE=check-records` report it.
 
 ## Lowering: branches, locals and counted loops
 

@@ -1690,14 +1690,14 @@ impl Scopes<'_> {
             // stripping only the deps left it owning a store nothing released — one leaked
             // record per call on `--native`, measured.  Two facts, one statement: an owner
             // frees what it owns.
-            // A VALUE-BRANCH bind the owner witness releases keeps its never-free mark: the copy
-            // was taken into the arm's temp, which frees it, so the local only names it, and the
-            // witness is the one thing that frees the local's other stores (`@FR-O-Witness`,
-            // `witness::owner_witness_locals`).  Cleared, its rebinds freed the store they
-            // displaced — the arm temp's — and the temp's exit free released it again.  Any other
-            // witnessed bind (a captured local's element copy) holds its copy itself.
+            // A witnessed local keeps its never-free mark: the witness is the one thing that
+            // frees its stores (`@FR-O-Witness`, `witness::owner_witness_locals`).  Cleared, a
+            // VALUE-BRANCH bind's rebind freed the store it displaced — the arm temp's, which the
+            // temp's exit free released again — and a local rebound to a stored reference read
+            // freed the record it borrowed.  A CAPTURED local's element copy is the exception
+            // outside a value branch: it holds its copy itself, and the capture's record takes it.
             if function.owner_witness(v).is_none()
-                || !super::witness::is_value_branch(unspanned_value)
+                || function.is_captured(v) && !super::witness::is_value_branch(unspanned_value)
             {
                 function.clear_skip_free(v);
             }
