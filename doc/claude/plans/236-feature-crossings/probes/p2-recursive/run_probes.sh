@@ -1,6 +1,8 @@
 #!/bin/bash
 # run_probes.sh DIR [pattern] — every probe on the configurations of the crossing pass.
 # The last stdout line is compared with the text after "EXPECT: " in the probe's header.
+# `records` is the static store checker's verdict (LOFT_OWN_ORACLE=check-records): the count
+# of RED findings, `ok` for none — a store fault it reports needs no run to be seen.
 L=${LOFT:-loft}; D=$1; PAT=${2:-*}
 ulimit -v 8000000
 cfg() { # name, then the command prefix
@@ -10,7 +12,7 @@ cfg() { # name, then the command prefix
     ship)   LOFT_TIMEOUT=300 $L --native --ship "$2" ;;
   esac
 }
-printf '%-22s %-10s %-10s %-10s  %s\n' probe interp native ship expect
+printf '%-22s %-10s %-10s %-10s %-8s  %s\n' probe interp native ship records expect
 for f in $D/$PAT.loft; do
   n=$(basename $f .loft); exp=$(grep -m1 -oE 'EXPECT: .*' $f | sed 's/^EXPECT: //')
   row=""
@@ -21,5 +23,7 @@ for f in $D/$PAT.loft; do
     if [ "$last" = "$exp" ] && [ $rc -eq 0 ]; then v=ok; elif [ $rc -ne 0 ]; then v="rc=$rc"; else v="DIFF"; fi
     row="$row $(printf '%-10s' "$v")"
   done
-  printf '%-22s%s  %s\n' "$n" "$row" "$exp"
+  red=$(LOFT_OWN_ORACLE=check-records LOFT_NO_CACHE=1 LOFT_TIMEOUT=120 $L --interpret "$f" 2>&1 >/dev/null | grep -c '^RED ')
+  [ "$red" = 0 ] && red=ok || red="RED=$red"
+  printf '%-22s%s %-8s  %s\n' "$n" "$row" "$red" "$exp"
 done

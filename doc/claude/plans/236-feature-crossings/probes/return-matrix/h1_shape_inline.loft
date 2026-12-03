@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — a hand-written row of the return matrix (return-matrix.md), @FR-F-Ret.
+// MEASURED on main 0526fcd0e and tuxedo-loft2 b455543ba, interpreter: answers `true false` — the call used with no local is not null where the bound local is.
+// EXPECT: true true
+enum Shape { Dot { r: integer }, Box { w: integer, h: integer } }
+struct Cell { key: integer, shape: Shape, next: Cell? }
+fn find(c: Cell?, k: integer) -> Shape? { if c == null { return null; } if c.key == k { return c.shape; } find(c.next, k) }
+fn main() { l = Cell { key: 3, shape: Box { w: 3, h: 2 }, next: Cell { key: 5, shape: Dot { r: 0 } } }; m = find(l, 99); println("{m == null} {find(l, 99) == null}"); }

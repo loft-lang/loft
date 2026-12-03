@@ -360,6 +360,83 @@ structure, text included (owner): each source's unit, position and `#last` cost 
 evidence and the steps: [c10-shared-cursor.md](c10-shared-cursor.md); probes:
 [probes/c10-shared-cursor/](probes/c10-shared-cursor/).
 
+## P2 — the first validation batch: what it found and what was ruled
+
+A validation stream ran P2's first probes without changing loft
+([p2-recursive-types.md](p2-recursive-types.md), probes in
+[probes/p2-recursive/](probes/p2-recursive/)); measured on `tuxedo-loft2` at `b455543ba`.
+Recursive types held against every neighbour crossed, to 200,000 nodes.  What the batch left
+for this plan, in the order it is owed:
+
+| ID | Kind | What | Evidence | Owed |
+|---|---|---|---|---|
+| P2-R1 | **Ruling (owner, 2026-12-03)** | **A bind semantically copies; the compiler optimises the copy away where it cannot be observed.  `&` is the link.**  It covers every `=` bind — a projection (`c = o.inner`, `e = v[0]`) and a place return (`e = first(s)`, which supersedes @PLN232 Q2's record half).  A loop variable, a match capture, a parameter and a closure's capture are not binds and are unchanged | the three-line swap swaps scalars, locals and nullable children and silently does not swap non-null record fields or vector elements; a bind's meaning turns on a `?` declared elsewhere and on what is written below it | the rule: `(B-View)` / `(H-View)` become an optimisation, `(B-Copy)` the meaning; `(I-Item)` and `(P-Cap-View)` restated to stand without `(B-View)`; a `@C` entry; a `freeze:broken` change with its CHANGELOG entry.  Its reach, measured: 152 of 1,850 projection binds in `selfhost/` are written through later, and none there is spelled `&` |
+| P2-L1 | Defect (lint) | `never-read` counts a field write into a local as a READ of it: `c = U { hp: 1 }; c.hp = 2;` is dead code with no report, where the scalar twin reports `dead-assignment` and `never-read` | 8 probes (`lost-write/d*`) | fixed first: it is the whole safety net of P2-R1's writing half — "take an element, change it, drop it" is then reported at the bind, and no new diagnostic is needed |
+| P2-D1 | Defect (store lifetime) | a recursion that rebuilds every node, every `match` arm building a variant with no catch-all, leaks each child call's store; both backends; `LOFT_NO_HOST_RESULT=1` cures it; the store records report it | 18-cell matrix (`rebuild-leak/`) | the compiler: the result clause of `(R-HostStore)` places a call inside its literal in the caller's buffer and drops the lift after the adopt |
+| P2-D2 | Defect (`silent-wrong`) | a `-> S?` function that answers a VIEW of its argument through a call in its tail answers a record of defaults for a miss; any record kind, recursive or not, with or without recursion (return matrix RM-1, which widened the first boundary); both backends | 11-cell matrix (`nullable-return/`), 8 cells of the return matrix | fixed with its cells; see the design note below |
+| P2-D3 | Defect (`silent-wrong`) | `f(…) == null` on the call in place is false for an enum-with-fields result that is null when bound; both backends (RM-2) | 4 cells, `return-matrix/h1` | the inline use site's null test for this kind |
+| P2-D4 | Defect (store lifetime) | `f(…).field ?? d` on the call in place frees a store twice when the record holds a text and a vector; both backends; the store records report it (RM-3) | 22 cells, `return-matrix/h2`, `h5` | the compiler; the checker's half is paid |
+| P2-D5 | Defect (store lifetime) | a fresh `vector<integer>?` through `??` leaks, and its recursive form frees a store twice on the interpreter where the C backend answers right (RM-4) | 3 cells, `return-matrix/h3`, `h6` | the compiler; a backend disagreement to close |
+| P2-G1 | Gap (generics family) | a generic enum's variant literal does not name its type argument for an un-annotated local (`o = Yes { v: 5 }; has(o)` is refused), where a generic struct literal does | 6 probes (`b02*`) | a rule saying which is meant; **classifies F1**: a generic recursive enum needs no `reference<…>`, so OCAML_BAR A5 is stale |
+| P2-W1 | Rule wording | `(B-View)` says the author is told when a binding materialises; the advice appears only once the view is written through | `a06`, `a06d` | settled by P2-R1: with the bind a copy there is nothing to announce |
+
+**Two design notes the defects point at** (for the owner; neither is built here):
+
+- **Every way of returning is written per kind of result** (corrected after reading the emitted
+  code; the first reading, *"a missing record has no single representation at a function
+  boundary"*, was too clean).  A buffered function hands back one of three things by path — a
+  null reference, the parameter itself, or the caller's buffer — and P2-D2's path fills the
+  buffer from the inner call's answer and returns the buffer without asking whether that answer
+  was null (`OpCopyRecord(__lift, __retbuf); return __retbuf`).  `(N-Road)` already says a
+  whole-record copy tests its source, so P2-D2 is one site of 22 of that block kind deviating
+  from a rule that exists.  loft#2483, #2486, #2490 and #2499 do NOT share its mechanism (a
+  text's null, a returned view's lifetime, a small record's conversion, a dropped arm); what
+  they share is the CROSSING — a way of returning meeting a kind of result, each pair written
+  on its own.  Measured: 124 places construct a return, the return buffer is named 598 times
+  in 79 files of the compiler and in 56 files of the C writer and the self-hosted port.
+  **Proposed, in rising cost:**
+  1. **A generated return matrix** — BUILT: `scripts/return_matrix.py`, 314 cells, the
+     answer from a model, both backends and the store records
+     ([return-matrix.md](return-matrix.md)).  Its first run, on `main` and on `tuxedo-loft2`
+     alike: 36 cells not ok in four groups, P2-D2 to P2-D5 above.  Building it added two
+     axes the proposal lacked — where a hit's value comes from, and whether the caller binds
+     the answer — and every group turns on one of them.  Not wired into a gate: its
+     `gate` command and `scripts/return_matrix.baseline` are there for the gathering stream.
+  2. **A static check on the emitted IR** (days, outside the compiler, the shape of the
+     store-records checker): in a function with a nullable buffered result, a `return` of the
+     buffer follows a fill whose source is tested or proven present.  It makes an omission
+     loud at every such site, present and future.
+  3. **One delivery routine for every return** (1–2 weeks, plus its mirror in the self-hosted
+     port, proven by byte-identical emitted code) — only if step 1 keeps finding defects at
+     different sites.
+  **Not proposed:** carrying absence in the buffer itself.  It touches every one of the 598
+  mentions, the image format on both implementations and the view-return optimisation, and
+  would have prevented one of the four issues above.
+- **A rewrite that moves a store's owner is checked by its own proof, and by nothing else
+  on the way to a build.**  P2-D1 read off the emitted code
+  ([p2-recursive-types.md § Defect 1](p2-recursive-types.md)): the result clause of
+  `(R-HostStore)` runs inside the scope pass after the frees are placed, removes the one
+  holder of a child's store on the premise that the field adopted the record by number, and
+  leaves the frees as they were.  Whether the premise holds is a fact of the buffer a caller
+  passed, which the clause's admission test does not read.  The rule one level up is already
+  written and already built: after every rewrite, each store has one owner on every path,
+  and the store records check exactly that, statically — over the 18 cells they report
+  every function of the leaking form, one a clean run does not reach among them, and no
+  other.  What is missing is where they run: `own_sweep.py` on
+  the suite's cells, on demand, where no gate names it and no cell had this shape.
+  **Proposed, for the builder's stream:** (1) the records run on every function a rewrite
+  that names a free operator changed, in the debug build and the test runner, a `RED` there
+  an internal error — the cost of that on the suite is not measured here; (2) such a
+  rewrite's admission states the ownership premise it rests on in the trace
+  (`LOFT_TRACE_HOST_STORE` says `admitted`, not why the adopt is by number), which
+  REWRITE_REASONS.md already asks of a rule that gave grief; (3) the crossing pass feeds the
+  records every probe it runs, as `run_probes.sh` now can.  Two rewrites run after the frees
+  are placed (`host_store`, `host_result`); eight modules outside the scope pass name a free
+  operator, and only these two were read.
+
+Not crossed yet in P2: `par` context arguments, the family through a library, `--html`,
+interfaces, keyed collections of a recursive enum, and P0's three debts.
+
 ## P13 — "cannot" claims expire (XS–S)
 
 @PLN231 W1d made every refusal in VS_RUST.md cite an `@EXPECT_ERROR` cell.  Extend that to

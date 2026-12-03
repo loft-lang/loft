@@ -60,7 +60,7 @@ tree of 8 nodes, 7 stores (`Num×3, Neg×3, Add×1`).  Both backends: the interp
 strict stores (exit 1), and the test runner's leak check on the interpreter and on `--native`
 (`rebuild-leak/t_rebuild.loft`).
 
-**The boundary** ([probes/p2-recursive/rebuild-leak/](probes/p2-recursive/rebuild-leak/), 16 cells):
+**The boundary** ([probes/p2-recursive/rebuild-leak/](probes/p2-recursive/rebuild-leak/), 18 cells):
 
 | Shape | Leaks |
 |---|---|
@@ -71,11 +71,44 @@ strict stores (exit 1), and the test runner's leak check on the interpreter and 
 | the struct form `Tree { key: …, left: dbl(t.left), right: dbl(t.right) }` (`k6`) | no |
 | binding the result or not at the call (`m03` against `k5`) | no difference |
 
-**Bisect:** `LOFT_NO_HOST_STORE=1` cures it; `LOFT_NO_DEMOTE`, `LOFT_NO_IN_PLACE_LITERAL` and
-`LOFT_NO_MOVE_CHILD` do not.  So it sits in `(R-HostStore)`, the rewrite that builds a
-recursion's result in the field it is written to, where every arm of the match is admitted.
-A store-lifetime defect: by STORE_RECORDS.md it is owed in the compiler, the records and the
-checker.  `e14_simplify`, the shape the rule was written for, is clean.
+**Bisect:** `LOFT_NO_HOST_RESULT=1` cures it, and so does `LOFT_NO_HOST_STORE=1`, which
+switches the same pass off whole; `LOFT_NO_DEMOTE`, `LOFT_NO_IN_PLACE_LITERAL` and
+`LOFT_NO_MOVE_CHILD` do not.  It sits in the RESULT clause of `(R-HostStore)`
+(`host_result::rewrite_program`); `LOFT_TRACE_HOST_STORE=1` prints `result clause: n_dbl
+admitted` for every leaking cell and `declined` for the catch-all cells, and the literal
+clause declines all of them.
+
+**The mechanism, read off the emitted code** (`loft introspect`, the rewrite on and off):
+
+| | Rewrite off | Rewrite on |
+|---|---|---|
+| the node | `OpDatabase(node)` in a buffer of this frame | `node = OpStoreBufOnly(__retbuf); OpDatabase(node)` |
+| the child call | `lift = dbl(e, __ref_3)` — a buffer of this frame | `lift = dbl(e, OpStoreBufOnly(__retbuf))` — the caller's buffer handed on |
+| into the field | `OpSetChildRec(field, lift)` — a copy | `OpAdoptChildRec(field, lift)` — by number if the stores are one, else a copy |
+| the lift afterwards | `lift = null`; its store is `__ref_3`'s | `lift = null`; its store is nobody's |
+| the frees at the close | `OpFreeRefIfDistinct(__ref_3, node)` | the same line, and `__ref_3` was never used |
+
+The clause was written for `a = simplify(l); b = simplify(r); Add { l: a, r: b }`: the first
+result bound names the store, every later call and the literal are placed in it, and the
+field takes its child by number.  Here the literal is allocated first and its children are
+calls inside it, so no result is bound before the first call; it is handed the caller's
+buffer, which is a store buffer only when a caller passed one.  `main` passes a plain
+buffer, `OpStoreBufOnly` answers null for it, the child claims a store of its own, the adopt
+falls to its copy branch (`adopt_child_rec`: `value.store_nr != field.store_nr`), and the
+lift is nulled on the premise that the field now owns the record.  The second child of an
+`Add` is handed `OpStoreBuf(__lift_1)` after `__lift_1` was nulled.
+
+Predicted from that and measured: one leaked store per child call
+(`r1_lifted_three_children`: three calls, three stores), none for the same tree with the
+results bound first, which the same clause admits (`r2_bound_first_same_tree`).
+
+**The static checker sees it.**  With `LOFT_OWN_ORACLE=check-records` the store records
+report it at compile time: `RED n_dbl: store-leak … dbl(…)'s answer is rebound while it
+holds the only reference`.  Over the 18 cells they report every function of the leaking form
+and no other — `k7` among them, whose leaf value runs no child call, so the run is clean and
+the function is not.  By
+STORE_RECORDS.md's three places, the checker's is already paid; the compiler's is owed.
+`e14_simplify`, the shape the clause was written for, is clean.
 
 ## Defect 2 — a `-> S?` search answers a default record for a miss (silent)
 
@@ -152,6 +185,85 @@ lines swap or do not by whether the field's type carries a `?`.  Two things for 
   only READ; `advice[view-copied]` appears once the view is written through
   (`a06d_swap_written_through`).  Either the sentence says "when a write through it stops
   reaching the container", or the advice is owed for reads whose answer the copy changes.
+
+### The owner's ruling on finding 4, and what it reaches (2026-12-03)
+
+**Ruling: a bind semantically COPIES; the compiler optimises the copy away where it cannot be
+observed.**  That makes `(B-View)` / `(H-View)` — today *"the one place aliasing is the
+default"* — an optimisation instead of a meaning: the swap swaps in every row above, a bind
+reads the same whatever is written below it, and `&` is the one way to alias.
+
+Measured before it is written into the rules (`probes/p2-recursive/view_scan.py`, a regex
+scan: an upper bound, types unknown), the places that WRITE THROUGH an un-`&`'d view today:
+
+| Corpus | projection binds | later written through | collection loops | loop variable written through |
+|---|---:|---:|---:|---:|
+| `selfhost/` (the largest loft program) | 1,850 | 152, in 38 files | 7,766 | 14, in 11 files |
+| the language suite's `rules/` | 913 | 141, in 55 files | 2,669 | 36, in 25 files |
+| `tests/scripts` | 374 | 43 | 1,263 | 18 |
+| `bench/` | 50 | 4 | 77 | 1 |
+| `default/`, `lib/` | 24 | 0 | 57 | 0 |
+
+- About one projection bind in twelve is written through.  Some of those mean the alias and
+  some never did: `bl = block[0]; bl.result = […]; code = NdBlock { block: [bl] }` builds a new
+  block from the changed value, which is the copy reading.  So each site is read, not
+  rewritten by rule.
+- **`selfhost/` holds no `x = &a.b` at all.**  Nobody writes the explicit link for a
+  projection today, because the plain bind already aliases.
+- Of the suite's hits, 114 are under `binding/`, `heap/` and `ownership/`: cells written to
+  assert the alias, whose expectations change with the rule.
+- It changes a documented surface (`c = o.i; c.v = 9` ⇒ `o.i.v == 9`, heap.md), so it is a
+  `freeze:broken` change, and `lost-write` is the net under it: a write into a copy that is
+  then dropped is what that lint reports.
+
+**What the ruling covers** (owner, 2026-12-03):
+
+| Form | Today | Under the ruling |
+|---|---|---|
+| a plain bind of a projection, `c = o.inner`, `e = v[0]` | a view | a copy; `&` links |
+| a plain bind of a place return, `e = first(s)` | a view for a record (@PLN232 Q2, ruled 2026-11-27) — measured `9 9` on both backends (`a08b_place_bind`) | **a copy, and `e = &first(s)` is the link** — `2 9`.  This supersedes Q2's record half; the call in a place position (`first(s).hp = 3`, an argument) is unchanged |
+| a loop variable, a match capture | names the element or the part it matched | **not binds, so not covered**: unchanged |
+| a parameter, a closure's capture | shared with the caller, the source | not binds; unchanged |
+
+**An edit the rule text owes.**  `(I-Item)` and `(P-Cap-View)` define the loop variable and the
+match capture BY REFERENCE to `(B-View)` (*"such a view … materialises on the same terms"*).
+When `(B-View)` becomes an optimisation they are restated to stand alone — the loop variable
+names the element being visited, a capture names the part it matched, a write through either
+reaches the collection or the subject — or an implementation of the new bind rule to the
+letter carries the copy into loops by inheritance.
+
+**Does the ruling solve the programmer's problem?  The reading half, yes; the writing half
+once `never-read` stops counting a field write as a read.**  After the ruling, the commonest use of a
+projection bind — take an element, change it — becomes a write into a copy.  Measured today on
+the form that already IS a copy, a call's answer ([probes/p2-recursive/lost-write/](probes/p2-recursive/lost-write/)):
+
+| Shape | Answer | Reported |
+|---|---|---|
+| `c = boss(w); c.hp = 1;` — written, never read (`c1`) | the write is lost | nothing |
+| `c = boss(w); c.hp -= 50; if c.hp < 60 { … }` — written, then read (`c2`) | lost | nothing |
+| `c = unit(w, 0); c.hp -= 5; println(c.hp)` (`c3`) | lost | nothing |
+| `c = unit(w, 1); c.hp += 1; c.hp *= 2;` (`c4`) | lost | `warning[lost-write]` |
+| the write inside a loop (`c5`) | lost | nothing |
+| the copy written back, `w.units[0] = c` (`c6`) | lands | nothing, rightly |
+| today's view, `c = w.units[0]; c.hp -= 5; …` (`c7`) | lands | — |
+
+**The diagnostic exists; it stops one step short (owner, 2026-12-03).**  A local that is never
+read and never written into anything does nothing, and updating one of its fields does not
+change that.  `never-read` already says so for the bare bind, and a field write silences it:
+
+| Program | Reported |
+|---|---|
+| `c = boss(w);` · `c = U { hp: 1 };` · `c = w.units[0];` — bound, unused (`d1`, `d3`, `d7`) | `warning[never-read]` |
+| the same with `c.hp = 1;` after it (`d2`, `d4`), or in a loop (`d8`) | **nothing** |
+| the scalar twin, `n = w.boss.hp; n = 5;` (`d6`) | `dead-assignment` and `never-read` |
+
+So a field write into a local counts as a READ of it today, where a scalar's rewrite does not.
+That is a defect of the lint as it stands — `c = U { hp: 1 }; c.hp = 2;` is dead code with no
+report — and it is the whole of the writing half's safety net once a bind copies: with a field
+write no longer counted as a use, `never-read` reports `c1`, `c5` and every "take an element,
+change it, drop it" site, and no new diagnostic is needed.  What is left is the copy that IS
+read after its write (`c2`, `c3`): a program that uses its copy, which is what the rule says it
+is.
 
 ## The docs check — LOFT.md § Recursive types
 
