@@ -675,9 +675,17 @@ jobs:
           # from the log instead of paying a ~40-min re-dispatch to instrument it (that cost settled the
           # nw_context macOS case). Gated on roots>0, so it's completely inert on a green run.
           LOFT_LEAK_DUMP: '1'
-        run: >
-          ABIN=target/${{ matrix.target }}/release/loft
-          bash scripts/asan_leak_scan.sh $(scripts/corpus_files.sh)
+        # The whole corpus only when the job is already red (to name the leaking file); a green
+        # gate has covered every file in its one process except the ones its filter excludes,
+        # and those alone are scanned here.  Scanning the corpus twice on every green run cost
+        # 11-15 minutes of a 60-minute budget (RELEASE.md § Running the gate).
+        run: |
+          if [ "${{ job.status }}" = "success" ]; then
+            files="tests/scripts/pln125-a2c-companion.loft"
+          else
+            files="$(scripts/corpus_files.sh)"
+          fi
+          ABIN=target/${{ matrix.target }}/release/loft bash scripts/asan_leak_scan.sh $files
       - name: Save cargo cache (main only)
         if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4

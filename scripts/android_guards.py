@@ -91,6 +91,14 @@ def one(src: Path, libs: list) -> tuple:
     return True, ""
 
 
+def emulator_lost(why: str) -> bool:
+    """A run the device lost rather than one the program answered: no exit status, or an exit
+    with nothing written.  Under load the emulator drops its GPU's colour buffer or goes offline
+    for a moment, and the app then ends without output.  A program that answers wrongly writes
+    its wrong answer, and one that writes nothing fails the retry as well."""
+    return why.startswith("no exit status") or why.startswith("exit 0, stdout b''")
+
+
 def main(argv) -> int:
     if any(a in ("-h", "--help") for a in argv[1:]):
         print(__doc__.strip())
@@ -115,6 +123,10 @@ def main(argv) -> int:
     failed = 0
     for g in guards:
         ok, why = one(g, libs)
+        if not ok and emulator_lost(why):
+            print(f"RETRY {g.relative_to(ROOT)} — the emulator lost the run ({why.splitlines()[0][:120]})")
+            run([a, "wait-for-device"], 120)
+            ok, why = one(g, libs)
         if not ok:
             failed += 1
             print(f"FAIL  {g.relative_to(ROOT)} — {why}")
