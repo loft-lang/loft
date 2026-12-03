@@ -722,6 +722,18 @@ design of each is in the record; the delivered items are listed below the table.
 | **`out += f(…)` for a text `f`** — `(R-AppendTwin)` has no text clause (zttext `materialise`) | C | the rule's clauses name vector buffers only | the same section |
 | **A keyed removal shifts its bucket run back** — `lru_mixed` | both | `loft_h_remove_at` shifts; `(Col-RemoveKeyed)` asks only that every other key stays reachable.  A tombstone removal changes the table in both runtimes and in the image: the owner's decision | the same section |
 | **Pixels are `vector<integer>`, 8 bytes each** — graphics `canvas`, `clear` | both | `u32` cannot hold opaque white (`(N-Reserve)` keeps its top code), so the width is a language question, not a rewrite | the same section |
+| **Pitfall: a comprehension of records or texts walked once is built** — `for p in [for … { P {…} }]` | both | `(R-Stream)` takes scalar elements only; no bench program, consumer or library has the shape.  Write the walk over the source | `fusion_records`, `fusion_text` |
+| **Pitfall: a log message calling a helper that answers a record is formatted below the level** | both | `(R-QuietLog)` counts the store the helper claims as an effect, by design.  A helper answering a scalar or a text is skipped | `log_record` |
+| **Pitfall: a small accessor taking a record, called per element** — crawler `build_vis` | interpreter | `(R-InlineLeaf)` admits scalar leaves; inlining gains only with loop-invariant field reads and a range proof on top.  Deferred to the C backend, which libraries ship on | `accessor` |
+| **Pitfall: `text_from_bytes(b[lo..hi])` builds the slice** | interpreter | the C build reads the range in place; the interpreter copies it.  `text_from_byte_range(b, lo, hi)` reads in place on both | `bytes_slice` |
+| **Pitfall: a small text wrapper costs a call** — `contains`, `size` | interpreter | `(R-InlineLeaf)` admits no text; a fifth of the call's cost | `contains` |
+
+A **pitfall** row's last column names its routine pair in `bench/pitfalls/`: `python3
+bench/pitfalls/run.py` times the costly spelling against the one that avoids it, on the
+interpreter, `--ship` and Python ([bench/README.md § The pitfalls](../../bench/README.md#the-pitfalls-pitfallsrunpy));
+the readings are in [PERFORMANCE-history.md § Pitfall readings](PERFORMANCE-history.md#pitfall-readings).
+Writing a binary file value by value is not a pitfall: a program that needs the speed maps the
+file and writes it with one system call.
 
 **Delivered, for reference:** P1 (operand fusion — [INTERPRETER_PERFORMANCE.md § Operand fusion](INTERPRETER_PERFORMANCE.md#operand-fusion--superinstructions)), N4 (`cr_call_push` suppressed on `#pure` leaves), N6 (no compiler
 probe on a cache hit), F1 (the front end's hot spots), F2 (the allocation gate's two pins), BUILD1 (no lib/bin double compile),
