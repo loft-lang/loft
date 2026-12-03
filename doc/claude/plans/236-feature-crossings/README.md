@@ -376,12 +376,35 @@ for this plan, in the order it is owed:
 
 **Two design notes the defects point at** (for the owner; neither is built here):
 
-- **A missing record has no single representation at a function boundary.**  P2-D2 is right for
-  `-> integer?` and wrong for a record: a scalar's null is in the value, a record's travels
-  beside it, and each way of returning carries it itself.  25 switches lower returns and
-  tails, and loft#2483, #2486, #2490 and #2499 sit in the same crossing — an early return
-  meeting a record or nullable result.  The question is whether every return site can deliver
-  through one routine.
+- **Every way of returning is written per kind of result** (corrected after reading the emitted
+  code; the first reading, *"a missing record has no single representation at a function
+  boundary"*, was too clean).  A buffered function hands back one of three things by path — a
+  null reference, the parameter itself, or the caller's buffer — and P2-D2's path fills the
+  buffer from the inner call's answer and returns the buffer without asking whether that answer
+  was null (`OpCopyRecord(__lift, __retbuf); return __retbuf`).  `(N-Road)` already says a
+  whole-record copy tests its source, so P2-D2 is one site of 22 of that block kind deviating
+  from a rule that exists.  loft#2483, #2486, #2490 and #2499 do NOT share its mechanism (a
+  text's null, a returned view's lifetime, a small record's conversion, a dropped arm); what
+  they share is the CROSSING — a way of returning meeting a kind of result, each pair written
+  on its own.  Measured: 124 places construct a return, the return buffer is named 598 times
+  in 79 files of the compiler and in 56 files of the C writer and the self-hosted port.
+  **Proposed, in rising cost:**
+  1. **A generated return matrix** (tests only, 1–2 days): the ways of returning (tail
+     expression, early `return`, tail self-call, bound then returned, `if` arms, `match` arms,
+     a `??` chain) × the kinds of result (nullable scalar, text, vector, record, small record,
+     record enum, recursive record) × hit and miss, both backends, the answer from a model.
+     About a hundred programs; the 11 hand cells of `nullable-return/` are its first rows.
+     Neither the slot matrix nor `nullable_road.py` has a way-of-returning axis.
+  2. **A static check on the emitted IR** (days, outside the compiler, the shape of the
+     store-records checker): in a function with a nullable buffered result, a `return` of the
+     buffer follows a fill whose source is tested or proven present.  It makes an omission
+     loud at every such site, present and future.
+  3. **One delivery routine for every return** (1–2 weeks, plus its mirror in the self-hosted
+     port, proven by byte-identical emitted code) — only if step 1 keeps finding defects at
+     different sites.
+  **Not proposed:** carrying absence in the buffer itself.  It touches every one of the 598
+  mentions, the image format on both implementations and the view-return optimisation, and
+  would have prevented one of the four issues above.
 - **Rewrites own lifetime decisions.**  P2-D1 exists only where `(R-HostStore)` fires, and 15
   in-place and host-store switches move ownership the same way.  While "who frees this" is
   answered by whichever rewrite matched, the class refills — the argument that moved the
