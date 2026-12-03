@@ -207,8 +207,7 @@ fn s4a_aliases_stay_silent() {
     // deliberate lost write: `mut_elem` binds `xs = g.c` and `e = xs[i]`, writes `e.v = 99`
     // and returns the untouched source — their own comment: the write "hits the discarded
     // snapshot".  Both binds copy (`@FR-B-Copy`), and the one written and never read is `e`, so
-    // that is the report; every alias in the scripts stays silent.  P2-L1's spec: the lint
-    // still blames `xs`, the copy `e` was taken from.
+    // that is the report; every alias in the scripts stays silent.
     let aliases = [
         ("tests/scripts/434-pln87-scalar-reference.loft", 0), // & scalar reference
         ("tests/scripts/25-index-elision-borrower.loft", 1),  // e = v[i] element view

@@ -112,13 +112,12 @@ fn n_vstruct_read(showln: fn(text)) {
 }
 
 // verdict: silent (N-ref-alias) — the LOAD-BEARING guard the value-struct fix must NOT break: a
-// plain reference struct ALIASES, so the write propagates to the source and is real work even
-// though the alias local `al` is never read. `al` has the SAME (reads=0, write_targets=1) signal
-// as a value-struct copy — distinguished ONLY by ownership (value struct = owned copy → warn;
-// reference struct = alias → silent).
+// `&` link ALIASES, so the write propagates to the source and is real work even though the
+// alias local `al` is never read. `al` has the SAME (reads=0, write_targets=1) signal as a copy
+// — distinguished ONLY by ownership (a plain bind copies, `@FR-B-Copy` → warn; a link → silent).
 fn n_ref_alias(showln: fn(text)) {
   rv = RefVec { cells: [RefCell { rn: 7 }] };
-  al = rv.cells[0]; // reference-struct element ALIAS (not a copy)
+  al = &rv.cells[0]; // element LINK (a plain bind would copy)
   al.rn = 42;       // writes THROUGH the alias → reaches rv
   showln("N-refals rv.cells[0].rn = {rv.cells[0].rn}  (42 → alias write persisted)");
 }

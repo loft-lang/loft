@@ -8869,7 +8869,10 @@ impl FieldUses<'_> {
             }
             Value::Set(to, rhs) if *to == self.v => {
                 self.visit(rhs);
-                self.copied = copies_a_place(self.data, self.func, rhs, self.v);
+                // A bind the scope pass materialised copies whatever its right side's shape
+                // (`v = f.vars[0]!` is a null-checked block) — `Function::holds_a_copy`.
+                self.copied = copies_a_place(self.data, self.func, rhs, self.v)
+                    || self.func.is_materialised(self.v);
                 return;
             }
             Value::Call(op, _) if releases_first_arg(self.data, *op) => return,
