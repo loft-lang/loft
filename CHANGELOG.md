@@ -41,6 +41,11 @@ numbers, the chain went from about 2.5 times the loop's time to the loop's time,
 same as before; a step that could show the difference (one that prints while the next one
 stops early, say) keeps its vector.
 
+A comprehension of records walked once is not built either: `for p in [for y in v { P { a: y }
+}] { t += p.a; }` reads each record as its turn builds it.  On 1000 records an element went
+from about 420 ns to 135 ns interpreted (Python: about 45 ns) and from 21 ns to 16 ns compiled.
+A comprehension of texts still builds its vector.
+
 **A function answering a tuple from an `if` or `match` costs what a struct costs, compiled.**
 `fn f(i: integer) -> (text, integer) { if … { ("ab", i) } else { ("abc", i) } }`, read as
 `x = f(i); … x.0 … x.1` or destructured as `(s, n) = f(i)`, now builds its answer in the

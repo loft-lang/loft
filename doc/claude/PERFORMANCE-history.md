@@ -4173,6 +4173,20 @@ on text runs at Python's speed interpreted and is not a pitfall.  The binary-wri
 dropped the same day: per-value writes are unbuffered by design, and a program that needs the
 speed maps the file (owner).
 
+After the `(R-Stream)` record clause, the same day @ fdb289e2f0, one run on a box reading
+about a fifth slower across the unchanged rows (`text_index` 27.0, `accessor` 170.7,
+`contains` 177.5 interpreted):
+
+| routine | interp | ship | python | int/ship | int/py |
+|---|---:|---:|---:|---:|---:|
+| fusion_records | 134.8 | 16.4 | 47.2 | 8× | 2.9× |
+| fusion_records/direct | 18.4 | 0.4 | – | 44× | – |
+| fusion_text | 317.0 | 28.2 | 40.1 | 11× | 7.9× |
+
+A comprehension of records walked once went from 30× the direct walk to 7× interpreted, and
+from 9.7× Python to 2.9×; shipped from 50× to 41×.  What is left is the record each turn
+builds and frees, which the walk now reads in place.  Texts are unchanged.
+
 ## Dispatch loop: costs measured before the lean loop's current form
 
 Moved from PERFORMANCE.md § Dispatch loop.  Testing the five rare events (a runtime error, a
