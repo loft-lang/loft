@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @PLN91 — `src/opt/quiet_log.rs` transcribed (`@FR-R-QuietLog`): a log call whose message has
-// no effect — a `Formatted string` block that sets only its own work text and calls only quiet
-// operators — runs only when its record would be written:
+// no effect — a `Formatted string` block that sets only its own work text and the buffers its
+// calls answer into, and calls only quiet operators and quiet functions (each writes only its own
+// locals and buffers, has no loop and no call through a reference, and calls only quiet callees:
+// a least fixed point) — runs only when its record would be written:
 // `log_x(m, file, line)` becomes `if __log_on(severity, file) { log_x(m, file, line) }`.
 // `LOFT_NO_QUIET_LOG=1` keeps every call as written.
 
@@ -11,10 +13,15 @@ use ir;
 use scope_fn;
 use lower;
 use ir_pass_tree;
+use scope_pure;
 
-QUIET = ["OpFormat", "OpAppendText", "OpAppendCharacter", "OpGet", "OpLength", "OpEq", "OpNe", "OpLt", "OpLe", "OpGt", "OpGe", "OpAddInt", "OpAddLong", "OpAddFloat", "OpAddSingle", "OpMinInt", "OpMulInt", "OpMulLong", "OpMulFloat", "OpMulSingle", "OpNot", "OpConvTextFrom", "OpConvFloatFrom", "OpConvBoolFrom"];
+QUIET = ["OpFormat", "OpAppendText", "OpAppendStack", "OpCreateStack", "OpAppendCharacter", "OpGet", "OpLength", "OpSize", "OpEq", "OpNe", "OpLt", "OpLe", "OpGt", "OpGe", "OpAddInt", "OpAddLong", "OpAddFloat", "OpAddSingle", "OpMinInt", "OpMulInt", "OpMulLong", "OpMulFloat", "OpMulSingle", "OpNot", "OpConvTextFrom", "OpConvFloatFrom", "OpConvBoolFrom"];
 
 struct Count { n: integer }
+
+// port: quiet_log.rs struct Callees — the quiet functions, computed the first time a message
+// calls a function.
+struct Callees { done: boolean, quiet: vector<boolean> }
 
 fn nonzero_literal(v: ir::Node) -> boolean {
   match scope_fn::unspan(v) {
@@ -27,29 +34,161 @@ fn nonzero_literal(v: ir::Node) -> boolean {
   }
 }
 
-// Does `n` hold anything a quiet message may not: a set of another variable than `work`, a call
-// that is not a quiet operator, a call through a reference, a return, a yield, a `par`.
-fn loud(b: ir::Bundle, n: ir::Node, work: integer) -> boolean {
+// port: quiet_log.rs fn quiet_op — an operator that cannot raise and writes nothing past its
+// own operand.
+fn quiet_op(b: ir::Bundle, def_nr: integer, args: vector<ir::Node>) -> boolean {
+  name = ir_pass_tree::def_name(b, def_nr);
+  if name.starts_with("OpDiv") || name.starts_with("OpRem") {
+    return len(args) >= 2 && nonzero_literal(args[1]!);
+  }
+  for q in QUIET {
+    if name.starts_with(q) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: quiet_log.rs fn buffer_var — the variable a buffer argument names, -1 for none.
+fn buffer_var(v: ir::Node) -> integer {
+  match scope_fn::unspan(v) {
+    NdVar { n } => n,
+    NdBlock { block } => {
+      r = -1;
+      for o in block[0].operators {
+        if !(o is NdLine) {
+          r = buffer_var(o);
+        }
+      }
+      r
+    },
+    NdCall { def_nr: _, args } => if len(args) == 1 { buffer_var(args[0]!) } else { -1 },
+    _ => -1
+  }
+}
+
+// The parameters a caller hands in; the hidden ones are buffers the call itself owns.
+fn visible_params(d: ir::Definition) -> vector<integer> {
+  out: vector<integer> = [];
+  for a in d.attributes {
+    if a.hidden {
+      continue;
+    }
+    for n in d.variables.names {
+      if n.name == a.name {
+        out += [n.nr];
+        break;
+      }
+    }
+  }
+  out
+}
+
+// Does a function body hold anything a quiet function may not.
+fn body_loud(b: ir::Bundle, n: ir::Node, params: vector<integer>, quiet: vector<boolean>) -> boolean {
   match n {
-    NdSet { var, inner: _ } => if var != work { return true; },
+    NdLoop => return true,
+    NdCallRef => return true,
+    NdYield => return true,
+    NdParallel => return true,
+    NdSet { var, inner: _ } => if params.contains(var) { return true; },
     NdCall { def_nr, args } => {
+      if def_nr < 0 || def_nr >= len(b.data.definitions) {
+        return true;
+      }
       name = ir_pass_tree::def_name(b, def_nr);
-      if name.starts_with("OpDiv") || name.starts_with("OpRem") {
-        if len(args) < 2 || !nonzero_literal(args[1]!) {
-          return true;
-        }
-      } else {
-        known = false;
-        for q in QUIET {
-          if name.starts_with(q) {
-            known = true;
-          }
-        }
-        if !known {
+      if !(quiet_op(b, def_nr, args) || name.starts_with("OpFree") || (quiet[def_nr] ?? false)) {
+        return true;
+      }
+      t = scope_pure::text_write_target(name);
+      if t >= 0 {
+        r = if t < len(args) { scope_pure::root(b, args[t]!) } else { -1 };
+        if r < 0 || params.contains(r) {
           return true;
         }
       }
+      for a in b.data.definitions[def_nr]!.attributes {
+        k = a#index;
+        if a.hidden && k < len(args) {
+          x = buffer_var(args[k]!);
+          if x < 0 || params.contains(x) {
+            return true;
+          }
+        }
+      }
     },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if body_loud(b, c, params, quiet) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: quiet_log.rs fn quiet_functions — the least fixed point: a function joins once everything
+// it calls is in, so a recursive one never does.
+fn quiet_functions(b: ir::Bundle) -> vector<boolean> {
+  quiet: vector<boolean> = [for _ in b.data.definitions { false }];
+  changed = true;
+  while changed {
+    changed = false;
+    for d in b.data.definitions {
+      i = d#index;
+      if !(quiet[i] ?? false) && ir_pass_tree::has_body(d) && !body_loud(b, d.code[0]!, visible_params(d), quiet) {
+        quiet[i] = true;
+        changed = true;
+      }
+    }
+  }
+  quiet
+}
+
+// port: quiet_log.rs Callees::quiet
+fn callee_quiet(b: ir::Bundle, cs: Callees, def_nr: integer, args: vector<ir::Node>) -> boolean {
+  if def_nr < 0 || def_nr >= len(b.data.definitions) {
+    return false;
+  }
+  if quiet_op(b, def_nr, args) {
+    return true;
+  }
+  if !cs.done {
+    cs.quiet = quiet_functions(b);
+    cs.done = true;
+  }
+  cs.quiet[def_nr] ?? false
+}
+
+// The buffers the message's calls answer into: every hidden argument.
+fn buffers(b: ir::Bundle, n: ir::Node, own: vector<integer>) {
+  match n {
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) {
+        for a in b.data.definitions[def_nr]!.attributes {
+          k = a#index;
+          if a.hidden && k < len(args) {
+            x = buffer_var(args[k]!);
+            if x >= 0 {
+              own += [x];
+            }
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    buffers(b, c, own);
+  }
+}
+
+// Does `n` hold anything a quiet message may not: a set of a variable that is not its own, a
+// call that is not quiet, a call through a reference, a return, a yield, a `par`.
+fn loud(b: ir::Bundle, cs: Callees, n: ir::Node, own: vector<integer>) -> boolean {
+  match n {
+    NdSet { var, inner: _ } => if !own.contains(var) { return true; },
+    NdCall { def_nr, args } => if !callee_quiet(b, cs, def_nr, args) { return true; },
     NdCallRef => return true,
     NdReturn => return true,
     NdYield => return true,
@@ -58,7 +197,7 @@ fn loud(b: ir::Bundle, n: ir::Node, work: integer) -> boolean {
     _ => {}
   }
   for c in scope_fn::children(n) {
-    if loud(b, c, work) {
+    if loud(b, cs, c, own) {
       return true;
     }
   }
@@ -66,7 +205,7 @@ fn loud(b: ir::Bundle, n: ir::Node, work: integer) -> boolean {
 }
 
 // port: quiet_log.rs fn quiet — a message without effect.
-fn quiet(b: ir::Bundle, msg: ir::Node) -> boolean {
+fn quiet(b: ir::Bundle, cs: Callees, msg: ir::Node) -> boolean {
   bl = match scope_fn::unspan(msg) { NdBlock { block } => block[0]!, _ => return false };
   if bl.name != "Formatted string" {
     return false;
@@ -81,12 +220,14 @@ fn quiet(b: ir::Bundle, msg: ir::Node) -> boolean {
   if work < 0 {
     return false;
   }
-  !loud(b, msg, work)
+  own = [work];
+  buffers(b, msg, own);
+  !loud(b, cs, msg, own)
 }
 
-fn rewrite(b: ir::Bundle, logs: vector<integer>, log_on: integer, v: ir::Node, c: Count) -> ir::Node {
+fn rewrite(b: ir::Bundle, cs: Callees, logs: vector<integer>, log_on: integer, v: ir::Node, c: Count) -> ir::Node {
   kids = scope_fn::children(v);
-  v2 = if len(kids) == 0 { v } else { ir_pass_tree::with_children(v, [for k in kids { rewrite(b, logs, log_on, k, c) }]) };
+  v2 = if len(kids) == 0 { v } else { ir_pass_tree::with_children(v, [for k in kids { rewrite(b, cs, logs, log_on, k, c) }]) };
   d = ir_pass_tree::call_def(v2);
   sev = -1;
   for l in logs {
@@ -98,7 +239,7 @@ fn rewrite(b: ir::Bundle, logs: vector<integer>, log_on: integer, v: ir::Node, c
     return v2;
   }
   args = ir_pass_tree::args_of(v2);
-  if len(args) != 3 || !quiet(b, args[0]!) {
+  if len(args) != 3 || !quiet(b, cs, args[0]!) {
     return v2;
   }
   c.n += 1;
@@ -130,13 +271,14 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
   }
   logs = [for n in ["n_log_info", "n_log_warn", "n_log_error", "n_log_fatal"] { lower::find(b, n) ?? -1 }];
   total = 0;
+  cs = Callees { done: false, quiet: [] };
   for d in b.data.definitions {
     if !ir_pass_tree::has_body(d) || !has_log(d.code[0]!, logs) {
       continue;
     }
     d_nr = d#index;
     c = Count { n: 0 };
-    code = rewrite(b, logs, log_on, d.code[0]!, c);
+    code = rewrite(b, cs, logs, log_on, d.code[0]!, c);
     if c.n > 0 {
       b.data.definitions[d_nr].code = [code];
       ir_pass_tree::relayout(b, d_nr);
