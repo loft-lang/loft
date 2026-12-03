@@ -1219,7 +1219,28 @@ impl Run<'_> {
             .unwrap_or_default()
     }
 
+    /// Is `d` a generator: a loft function with a body answering a handle?  Its call answers a
+    /// frame of its own (`@FR-G-Hold`).
+    fn is_generator(&self, d: u32) -> bool {
+        let def = self.data.def(d);
+        def.is_loft_defined()
+            && !matches!(def.code.unspan(), Value::Null)
+            && matches!(def.returned.base(), crate::data::Type::Iterator(..))
+    }
+
     fn find(&mut self, kind: &'static str, site: u32, detail: String) {
+        // A generator's frame is followed to its releases — two, or a read after one — but not
+        // through a hand-on into a field, an element, a tuple or another generator, whose
+        // cascade releases it: a frame still live at an exit is no leak the records can judge.
+        if kind == "leak"
+            && let Some(SiteRec {
+                origin: Some(Origin::Call(d)),
+                ..
+            }) = self.sites.get(site as usize)
+            && self.is_generator(*d)
+        {
+            return;
+        }
         let line = self.line;
         self.findings
             .entry(Finding { kind, site, detail })

@@ -673,6 +673,27 @@ impl Run<'_> {
             self.shapes_args_done(&mut s, xs);
             return Some((s, Val::null()));
         }
+        // A tuple local bound from anything else (a call's answer): what its members named
+        // before is gone, and what they name now the records do not follow.  A member kept
+        // naming the store an earlier bind put there reads a later `OpFreeRef(t.i)` as its
+        // second end (`u = pair(i)` on the next pass, the member still naming the frame the
+        // last pass's literal bound and freed).
+        let unknown = Val::unknown();
+        let members: Vec<u16> = if matches!(function.tp(x).base(), crate::data::Type::Tuple(_)) {
+            (0..16)
+                .filter_map(|i| member_key(x, i))
+                .filter(|k| st.vars.get(k).is_some_and(|p| *p != unknown.pts))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if !members.is_empty() {
+            let mut st = st;
+            for k in &members {
+                self.bind(&mut st, *k, &unknown);
+            }
+            return self.assign(node, x, val, st);
+        }
         if self
             .first_sets
             .contains(&(std::ptr::from_ref(node) as usize))

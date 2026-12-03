@@ -1462,6 +1462,24 @@ impl Run<'_> {
                 },
             ));
         }
+        // `@FR-G-Hold` — a generator call answers a handle that holds a frame of its own: the
+        // one hold the call hands over, which the handle's holder releases (`OpFreeRef`) or
+        // hands on.  The type says no heap, so it read as no store, and two holders of one hold
+        // releasing it each were invisible (loft#2748: `held = g` with no retain of its own).
+        // `LOFT_RECORDS_NO_GENERATOR_FRAME=1` reads it so.
+        if self.is_generator(d)
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_GENERATOR_FRAME").is_some())
+        {
+            let site = self.site(node, Origin::Call(d));
+            let k = Self::fresh(&mut s, site);
+            return Some((
+                s,
+                Val {
+                    pts: [Pt::Store(k)].into(),
+                    corr: [k].into(),
+                },
+            ));
+        }
         let bodied = !matches!(def.code.unspan(), Value::Null) && !def.name().starts_with("Op");
         if def.returned().heap_dep().is_none() && !fn_answer {
             if bodied {

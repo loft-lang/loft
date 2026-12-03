@@ -610,7 +610,9 @@ statement finds the arm's released store — null on the interpreter, a crash na
 hold for a generator handle a second holder takes while its source keeps one
 (`scopes::handles::retain_shared_handles`, `OpCoroutineRetain`): the second holder's free
 releases the source's frame.  The store records read that free as the caller's store
-released (`wrong-end`; a `match` over an iterator parameter, `tests/scripts/35p-…`).
+released (`wrong-end`; a `match` over an iterator parameter, `tests/scripts/35p-…`), and a
+local bound from another local (`held = g`) as the frame released twice or read after its
+release (`re-free`, `use-after-end`; suite `G-Hold/2748-…`).
 **`LOFT_NO_INLINE_GEN_LIFT=1`** (`@FR-G-Hold`, default-ON, scope pass, BOTH backends) leaves an
 inline generator or cursor handle argument (`step(gen())`, `step(held().v as iterator<T>)`, or a
 tuple member `(gen(), 1)`) unlifted in `scopes::args::scan_args`, so an unexhausted coroutine

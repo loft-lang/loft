@@ -53,6 +53,11 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   of its own (read from the callee's records, never from the caller's `deps`).
 - **Call, join** — a callee whose answer is a fresh store on some runs and a view of an
   argument on others; the record carries the condition its end is guarded by.
+- **Call, generator frame** — a call to a generator: its handle holds a frame of its own, the
+  one hold the call hands over (`@FR-G-Hold`).  The records follow the frame to its releases —
+  two releases, or a read after one, is a finding — but not through a hand-on into a field, an
+  element, a tuple or another generator, whose cascade releases it; so a frame still live at an
+  exit is not read as a leak.  `LOFT_RECORDS_NO_GENERATOR_FRAME=1` reads the call as no store.
 - **Copy** — a deep copy into a new store.
 - **Foreign** — a parameter's store, a constant or a global: held here, never ended here.
   A free of a foreign store is a fault.
