@@ -1,5 +1,7 @@
 # @PLN184 D4 — each script's cheapest invocation, run nightly on windows-latest (.github/workflows/windows-scripts.yml).
 # A script not listed is counted by src/platform_census.rs (only falls).  Format: <script><TAB><arguments>
+bench/pitfalls/pitfalls.py	--help
+bench/pitfalls/run.py	--help
 bench/portal/ab.py	--help
 bench/portal/analysis/gap-sweep/mechanisms.py	--help
 bench/portal/analysis/gap-sweep/summary.py	--help
@@ -193,5 +195,3 @@ tools/audience-demo/run-demo.sh	--help
 tools/indexer/fix_broken_links.py	--help
 tools/indexer/migrate.py	--help
 tools/indexer/rewrite_links.py	--help
-doc/claude/plans/237-record-keyed-holders/probes/shapes_compare.py	--help
-doc/claude/plans/237-record-keyed-holders/probes/stash_matrix.py	--help

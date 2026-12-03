@@ -4,6 +4,7 @@
 """The Python twin of pitfalls.loft: the same routines on the same data, the same checksums,
 printing `name<TAB>ps per unit<TAB>checksum`.  A log row formats its message as Python does
 (an f-string is built before `logging` drops it) — the cost the loft rule skips."""
+import argparse
 import logging
 import time
 
@@ -91,4 +92,6 @@ def main():
     t, c = timed(lambda: log_record(1000), reps); row("log_record", reps * 1000, t, c)
 
 
-main()
+if __name__ == "__main__":
+    argparse.ArgumentParser(description=__doc__.split("\n\n", maxsplit=1)[0]).parse_args()
+    main()
