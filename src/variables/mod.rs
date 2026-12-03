@@ -5067,6 +5067,11 @@ impl Function {
         self.variables[var_nr as usize].walk_scratch = true;
     }
 
+    #[must_use]
+    pub fn is_walk_scratch(&self, var_nr: u16) -> bool {
+        self.variables[var_nr as usize].walk_scratch
+    }
+
     /// `@FR-I-Replace`, `@FR-I-Item` — `var_nr` is a walk's hold on its collection: the local
     /// a `for` (or a comprehension) binds its source to before the first step and reads at
     /// every step — a vector walk's source temp, a held ordered source, a keyed walk's scratch.

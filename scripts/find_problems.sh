@@ -251,14 +251,18 @@ rebuild_one() {
 }
 
 # @PLN159 phase I — what the current selection needs beyond the dev build.
-# Sets NEED_RELEASE (a selected binary spawns `target/release/loft`).  The full and the
-# curated run need it.  A `--subject` / `--changed` selection skips by READING the selected
-# sources, not by guessing from the subject's name.
+# Sets NEED_RELEASE (a selected binary spawns `target/release/loft`) and NEED_LIB_TESTS (whether
+# the selection runs crate-internal `--lib` unit tests, which `subject:*` and `changed:*` filter
+# out by naming `tests/*.rs` integration binaries).  The full and the curated run need both.
+# A `--subject` / `--changed` selection checks `NEED_RELEASE` by READING the selected sources,
+# not by guessing from the subject's name.
 NEED_RELEASE=1
+NEED_LIB_TESTS=1
 selection_needs() {
   NEED_RELEASE=1
+  NEED_LIB_TESTS=1
   case "${SELECT_LABEL:-curated}" in
-    subject:*|changed:*) ;;
+    subject:*|changed:*) NEED_LIB_TESTS=0 ;;
     *) return 0 ;;
   esac
   local b src
@@ -371,13 +375,15 @@ rebuild_native_cdylibs() {
   #    command in a worktree, the library too): a 14 GiB box fell to 0.5 GB available and
   #    the run was killed.  Built here, the runner meets only the binary's test build and
   #    the small integration tests.  Same command shape as the runner, so the same unit.
-  if cargo nextest --version >/dev/null 2>&1; then
+  if [[ "$NEED_LIB_TESTS" == 1 ]] && cargo nextest --version >/dev/null 2>&1; then
     echo "== build the library's unit tests ==" >> "$log"
     local tf="$timing_dir/$idx"
     timing_files+=("$tf")
     idx=$(( idx + 1 ))
     rebuild_one "library unit tests" "$repo_root" \
       "cd '$repo_root' && cargo nextest run --no-run --lib" "$log" "$tf"
+  elif [[ "$NEED_LIB_TESTS" == 0 ]]; then
+    printf '  %-44s %s\n' "library unit tests" "skipped — selection targets integration binaries only" >&2
   fi
 
   # Collect timings — one file per scheduled job.  Concatenate in
@@ -870,9 +876,9 @@ cat "$TIMINGS_FILE"
 echo "wrote problems summary to $OUT"
 wc -l "$OUT"
 # The exit status says what the run found, so a caller that judges it — `ci-run.sh recheck`'s
-# `changed` step — cannot report a pass over a failure: 1 when the summary names a failed test
-# or the hard cap ended the run before everything ran.  (The runner's own status is swallowed
-# above so the summary is always written.)
-if [ "$(sed -n 2p "$OUT")" != "(none)" ] || grep -aq "^HARD CAP: " "$LOG"; then
+# `changed` step — cannot report a pass over a failure: 1 when any failure block in the summary
+# is non-empty or the hard cap ended the run before everything ran.  (The runner's own status is
+# swallowed above so the summary is always written.)
+if awk '/^=== (Test binaries that reported FAILED|SIGSEGV \/ signal crashes|cargo-level target failures|panic! \/ thread panics)/ { if (getline > 0 && $0 != "(none)") bad = 1 } END { exit (bad ? 0 : 1) }' "$OUT" || grep -aq "^HARD CAP: " "$LOG"; then
   exit 1
 fi

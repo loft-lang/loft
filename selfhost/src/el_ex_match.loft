@@ -260,17 +260,16 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   if el_trace::on() {
     el_trace::route(e, "match_subject={subject_shape(e, vars, subject, x.code, x.tp)}");
   }
-  st = x.tp;
-  match st {
-    TyRefVar { inner } => { st = inner; },
-    _ => {}
-  }
+  st1 = match x.tp {
+    TyRefVar { inner } => inner,
+    _ => x.tp
+  };
   // `@PLN25`: a `τ?` scalar subject matches as its base (`peel_link` starts at `base()`), its
   // null reaching the `_` arm.
-  match st {
-    TyOptional { inner } => if el_convert::plain_scalar(inner) || inner is TyText || el_convert::plain_enum(inner) { st = inner; },
-    _ => {}
-  }
+  st = match st1 {
+    TyOptional { inner } => if el_convert::plain_scalar(inner) || inner is TyText || el_convert::plain_enum(inner) { inner } else { st1 },
+    _ => st1
+  };
   scalar_subject = el_convert::plain_scalar(st) || st is TyText;
   enum_subject = el_convert::plain_enum(st);
   cs = cursor_shape(e, match st { TyRefVar { inner: cri } => cri, _ => st });
@@ -804,7 +803,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
   // `type_null_arms`: an arm that answers a written `null` answers the result's null.
   rbase = el_types::base(result);
   if !(rbase is TyVoid) && !(rbase is TyNull) {
-    nl = el_convert::null_of(e, rbase);
+    nl = if el_convert::struct_enum(rbase) && !el_ex_base::is_nullable_wrapper(e, rbase) { el_ir::cl(e, "OpNullRefSentinel", []) } else { el_convert::null_of(e, rbase) };
     hn = el_ex_null::halt_null(e, result);
     for a in out {
       if nl != null && el_ir::is_null(a.code) {

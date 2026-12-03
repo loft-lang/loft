@@ -126,7 +126,8 @@ pub fn rewrite_program(b: ir::Bundle) {
     c = Count { n: 0 };
     drop_in(b, ops, replace, field, c);
     if c.n > 0 {
-      b.data.definitions[d#index].code = [replace_body(code, ops)];
+      nc = replace_body(code, ops);
+      b.data.definitions[d#index].code = [nc];
     }
   }
 }

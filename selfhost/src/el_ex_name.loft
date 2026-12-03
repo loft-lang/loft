@@ -424,7 +424,7 @@ pub fn capture_test(e: el::El, vars: el_vars::Vars, x: Ex, vd: integer, test: ir
     // A text payload is bound as its own copy of the characters (`record_text_payload_view`
     // is the scope pass's note); a scalar owns nothing.
     if !is_text {
-      el_vars::set_skip_free(vars, v, "parse_is_variant");
+      el_vars::set_skip_free(vars, v, "bind_single_is_captures");
     }
     if read == null {
       el::refuse(e, "an `is` capture of a field this port reads no value of");

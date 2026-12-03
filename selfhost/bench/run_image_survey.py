@@ -203,7 +203,8 @@ def one(f, loft, runner, tmp, env, timeout, written=False, test=None, libargs=()
                 verdict, what = "fault", ["timeout"]
             elif rc2 not in (0, rc):
                 m = re.search(r"stopped: (.*)", err2)
-                verdict, what = "fault", [(m.group(1) if m else f"exit {rc2}")[:90]]
+                msg = re.sub(r"^/[^\s:]+/[^/\s:]+\.loft:?\s*", "", m.group(1)) if m else f"exit {rc2}"
+                verdict, what = "fault", [msg[:90]]
             elif got != want:
                 if STORE_REPORT.sub("", got) == STORE_REPORT.sub("", want):
                     verdict, what = "stores", [""]

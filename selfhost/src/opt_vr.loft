@@ -17,6 +17,7 @@ use cgen_types;
 use el_ir;
 use own;
 use types;
+use opt_names;
 use opt_writes;
 use opt_vr_layout;
 use opt_vr_fnref;
@@ -334,6 +335,11 @@ fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: b
   for t in s.targets {
     if t && !s.grouped[t#index]! {
       s.arms[t#index] = true;
+    }
+  }
+  for ov in opt_names::render_overrides(b) {
+    if ov.fn_nr >= 0 && ov.fn_nr < len(s.arms) {
+      s.arms[ov.fn_nr] = true;
     }
   }
   for a in s.arms {

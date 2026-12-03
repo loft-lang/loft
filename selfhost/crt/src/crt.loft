@@ -2690,3 +2690,96 @@ fn c_kernel_fetch(m: text, ml: integer, u: text, ul: integer, b: text, bl: integ
 pub fn kernel_fetch(m: text, u: text, b: text, h: text) -> integer {
   c_kernel_fetch(m, m.size(), u, u.size(), b, b.size(), h, h.size())
 }
+
+// ── `@FR-I-Position` / `@FR-I-Keep` / `@FR-I-Remove`: registered walks, slice bounds, cursor state ──
+
+fn c_live_walks() -> integer;
+#c "loft_crt_live_walks" "int64_t()"
+
+fn c_walk_begin(store: integer, rec: integer, pos: integer, lo: integer, lo_null: boolean, hi: integer, hi_null: boolean, flags: integer, site: integer, depth: integer, c_rec: integer) -> integer;
+#c "loft_crt_walk_begin" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+
+fn c_walk_vec(out: vector<integer>, store: integer, rec: integer, pos: integer, walk: integer) -> integer;
+#c "loft_crt_walk_vec" "int64_t(int64_t*, int64_t, int64_t, int64_t, int64_t, int64_t)"
+
+fn c_walk_step(store: integer, rec: integer, pos: integer, walk: integer) -> integer;
+#c "loft_crt_walk_step" "int64_t(int64_t, int64_t, int64_t, int64_t)"
+
+fn c_walk_is_last(store: integer, rec: integer, pos: integer, walk: integer) -> integer;
+#c "loft_crt_walk_is_last" "int64_t(int64_t, int64_t, int64_t, int64_t)"
+
+fn c_walk_item_at(walk: integer) -> integer;
+#c "loft_crt_walk_item_at" "int64_t(int64_t)"
+
+fn c_walk_end(walk: integer);
+#c "loft_crt_walk_end" "void(int64_t)"
+
+fn c_walk_end_frame(depth: integer);
+#c "loft_crt_walk_end_frame" "void(int64_t)"
+
+fn c_walk_reordered(store: integer, rec: integer, pos: integer);
+#c "loft_crt_walk_reordered" "void(int64_t, int64_t, int64_t)"
+
+fn c_text_slice_bound(s: text, bytes: integer, from: integer, till: integer, is_end: boolean) -> integer;
+#c "loft_crt_text_slice_bound" "int64_t(const char*, int64_t, int64_t, int64_t, int64_t)"
+
+fn c_view_slice_bound(store: integer, at: integer, from: integer, till: integer, is_end: boolean) -> integer;
+#c "loft_crt_view_slice_bound" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t)"
+
+fn c_coro_op(which: integer, c_rec: integer, a: integer, b: integer) -> integer;
+#c "loft_crt_coro_op" "int64_t(int64_t, int64_t, int64_t, int64_t)"
+
+fn c_coro_stage_rem(c_rec: integer, ckind: integer, tp: integer, cs: integer, cr: integer, cp: integer, es: integer, er: integer, ep: integer);
+#c "loft_crt_coro_stage_rem" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+
+pub fn live_walks() -> integer {
+  c_live_walks()
+}
+
+pub fn walk_begin(store: integer, rec: integer, pos: integer, lo: integer?, hi: integer?, flags: integer, site: integer, depth: integer, c_rec: integer) -> integer? {
+  c_walk_begin(store, rec, pos, lo ?? 0, lo == null, hi ?? 0, hi == null, flags, site, depth, c_rec)
+}
+
+pub fn walk_vec(out: vector<integer>, store: integer, rec: integer, pos: integer, walk: integer) {
+  c_walk_vec(out, store, rec, pos, walk);
+}
+
+pub fn walk_step(store: integer, rec: integer, pos: integer, walk: integer) -> integer? {
+  c_walk_step(store, rec, pos, walk)
+}
+
+pub fn walk_is_last(store: integer, rec: integer, pos: integer, walk: integer) -> boolean {
+  c_walk_is_last(store, rec, pos, walk) != 0
+}
+
+pub fn walk_item_at(walk: integer) -> integer? {
+  c_walk_item_at(walk)
+}
+
+pub fn walk_end(walk: integer) {
+  c_walk_end(walk);
+}
+
+pub fn walk_end_frame(depth: integer) {
+  c_walk_end_frame(depth);
+}
+
+pub fn walk_reordered(store: integer, rec: integer, pos: integer) {
+  c_walk_reordered(store, rec, pos);
+}
+
+pub fn text_slice_bound(s: text?, from: integer?, till: integer?, is_end: boolean) -> integer {
+  c_text_slice_bound(s ?? "", bytes_of(s), from ?? 0, till ?? 0, is_end)
+}
+
+pub fn view_slice_bound(store: integer, at: integer, from: integer?, till: integer?, is_end: boolean) -> integer {
+  c_view_slice_bound(store, at, from ?? 0, till ?? 0, is_end)
+}
+
+pub fn coro_op(which: integer, c_rec: integer, a: integer?, b: integer?) -> integer? {
+  c_coro_op(which, c_rec, a, b)
+}
+
+pub fn coro_stage_rem(c_rec: integer, ckind: integer, tp: integer, cs: integer, cr: integer, cp: integer, es: integer, er: integer, ep: integer) {
+  c_coro_stage_rem(c_rec, ckind, tp, cs, cr, cp, es, er, ep);
+}

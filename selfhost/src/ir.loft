@@ -233,6 +233,10 @@ struct Variable {
   // scope pass, so the loft port reads them from the image
   place_buffer: boolean,
   ref_home: boolean,
+  // @PLN237 — a walk's hold on its collection (`Function::is_walk_hold`) and a `&` link
+  iteration_source: boolean,
+  walk_scratch: boolean,
+  amp_link: boolean,
   // @PLN91 — the deps each earlier bind of it ended with (`Variable::viewed`, the parse's
   // record of what a rebind on one path leaves live on another): read by the scope pass
   viewed: vector<integer>,
@@ -364,6 +368,9 @@ struct Data {
   // (src/data.rs::Data.source_labels), as `UseName`s: what a library artifact names that
   // source's types and functions by, which the source number cannot be.
   source_labels: vector<UseName>,
+  // @PLN237 H4 — `(callee_def_nr, param_idx)` pairs where a callee replaces its `&` collection
+  // parameter (`Data::walk_replaced`), read by the store checker
+  walk_replaced: vector<integer>,
 }
 
 // ---- Database type schema (src/database) ------------------------------------

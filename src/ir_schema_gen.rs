@@ -713,6 +713,9 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t77, "was_loop_var", t4);
     db.field(t77, "place_buffer", t4);
     db.field(t77, "ref_home", t4);
+    db.field(t77, "iteration_source", t4);
+    db.field(t77, "walk_scratch", t4);
+    db.field(t77, "amp_link", t4);
     let vec_viewed = db.vector(t0);
     db.field(t77, "viewed", vec_viewed);
     let vec_join_owners = db.vector(t0);
@@ -817,6 +820,8 @@ pub fn register_ir_schema(db: &mut Stores) -> IrSchemaIds {
     db.field(t84, "type_var_bounds", vec_type_var_bounds);
     let vec_source_labels = db.vector(t82);
     db.field(t84, "source_labels", vec_source_labels);
+    let vec_walk_replaced = db.vector(t0);
+    db.field(t84, "walk_replaced", vec_walk_replaced);
     let t136 = db.vector(t80);
     let _ = t136; // may be unused
     let t137 = db.vector(t81);

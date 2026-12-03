@@ -13,7 +13,7 @@ pub enum Tok {
   // punctuation, one per src/lexer.rs TOKENS entry (`//` is the comment marker, never a token)
   Colon, Scope, Dot, DotDot, Comma, LBrace, RBrace, LParen, RParen, LBracket, RBracket, Semi,
   Bang, Ne, Plus, PlusEq, Minus, MinusEq, Star, StarStar, StarEq, Slash, SlashEq, Percent, PercentEq,
-  Assign, EqEq, Lt, Le, Gt, Ge, Amp, AndAnd, Pipe, OrOr, Arrow, FatArrow,
+  Assign, EqEq, Lt, Le, Gt, Ge, Spaceship, Amp, AndAnd, Pipe, OrOr, Arrow, FatArrow,
   Caret, Shl, Shr, Dollar, Hash, Quest, QuestQuest, At, Tilde,
   // the second half of a `>>` / `>=` the syntax layer splits into `Gt` and this; never lexed
   GtGlued, AssignGlued,
@@ -169,6 +169,7 @@ pub fn spell(t: Tok) -> text {
     Le => "<=",
     Gt => ">",
     Ge => ">=",
+    Spaceship => "<=>",
     Amp => "&",
     AndAnd => "&&",
     Pipe => "|",
@@ -236,10 +237,10 @@ pub fn lex(source: text) -> Toks {
   at = 0;
   while at < len(b) {
     k = b[at] ?? 88;
-    r.line += [uint(b, at + 1, 4)];
-    r.col += [uint(b, at + 5, 4)];
-    r.eline += [uint(b, at + 9, 4)];
-    r.ecol += [uint(b, at + 13, 4)];
+    cur_line = uint(b, at + 1, 4);
+    cur_col = uint(b, at + 5, 4);
+    cur_eline = uint(b, at + 9, 4);
+    cur_ecol = uint(b, at + 13, 4);
     at += 17;
     t = if k < 76 {
       fixed(k)
@@ -274,7 +275,17 @@ pub fn lex(source: text) -> Toks {
     } else {
       End
     };
-    r.src += [t];
+    if t is Gt && len(r.src) > 0 && (r.src[len(r.src) - 1] ?? Bad) is Le && r.line[len(r.line) - 1]! == cur_line && r.ecol[len(r.ecol) - 1]! == cur_col {
+      r.src[len(r.src) - 1] = Spaceship;
+      r.eline[len(r.eline) - 1] = cur_eline;
+      r.ecol[len(r.ecol) - 1] = cur_ecol;
+    } else {
+      r.line += [cur_line];
+      r.col += [cur_col];
+      r.eline += [cur_eline];
+      r.ecol += [cur_ecol];
+      r.src += [t];
+    }
     if k == 88 {
       break;
     }

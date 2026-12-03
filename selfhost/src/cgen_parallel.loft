@@ -127,9 +127,11 @@ pub fn parallel_block(x: Cx, w: W, arms: vector<ir::Node>, ind: integer) {
   // What the enclosing body holds when the block starts: an arm reads only these.
   temps_before = len(w.temps);
   decls_before = len(w.decls);
-  saved_body = w.body;
+  saved_lines = w.lines;
+  saved_numbered = w.numbered;
   saved_pending = w.pending;
-  w.body = "";
+  w.lines = [];
+  w.numbered = 0;
   w.pending = [];
   texts: vector<text> = [];
   for a in arms {
@@ -138,10 +140,12 @@ pub fn parallel_block(x: Cx, w: W, arms: vector<ir::Node>, ind: integer) {
       break;
     }
     flush(w, 1);
-    texts += [w.body];
-    w.body = "";
+    texts += [w.lines.join("")];
+    w.lines = [];
+    w.numbered = 0;
   }
-  w.body = saved_body;
+  w.lines = saved_lines;
+  w.numbered = saved_numbered;
   w.pending = saved_pending;
   if w.why != "" {
     return;

@@ -543,7 +543,7 @@ fn ncc_join_is_witnessed(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node) ->
 }
 
 // port: inline_returns.rs fn ncc_tail_arms
-fn ncc_tail_arms(val: ir::Node, out: vector<ir::Node>) {
+pub fn ncc_tail_arms(val: ir::Node, out: vector<ir::Node>) {
   u = scope_fn::unspan(val);
   match u {
     NdIf { t, f } => {
@@ -689,7 +689,8 @@ fn ncc_local_arm_bases(s: scope_scan::Scopes, b: ir::Bundle, ops: vector<ir::Nod
           jops = block[0].operators;
           if len(jops) > 0 {
             lw = match scope_fn::unspan(jops[len(jops) - 1]!) { NdVar { n } => n, _ => -1 };
-            if lw >= 0 && (block[0].name == "join-arm-owner" || (lw < scope_fn::count(f) && binds::owns_literal_backing_store(scope_fn::name(f, lw)))) {
+            is_lit_buf = (block[0].name == "Object" || block[0].name == "EnumUnitLit") && lw >= 0 && lw < scope_fn::count(f) && scope_fn::is_compiler_generated(f, lw) && scope_fn::name(f, lw).starts_with("__ref_") && !scope_fn::is_skip_free(f, lw);
+            if lw >= 0 && (block[0].name == "join-arm-owner" || (lw < scope_fn::count(f) && (binds::owns_literal_backing_store(scope_fn::name(f, lw)) || is_lit_buf))) {
               w = lw;
             }
           }
@@ -716,29 +717,31 @@ fn ncc_local_arm_bases(s: scope_scan::Scopes, b: ir::Bundle, ops: vector<ir::Nod
   null
 }
 
-// port: inline_returns.rs fn ncc_literal_accumulators
-pub fn ncc_literal_accumulators(ops: vector<ir::Node>, f: ir::Function) -> vector<integer> {
+// port: inline_returns.rs fn ncc_fallback_holders
+pub fn ncc_fallback_holders(ops: vector<ir::Node>) -> vector<integer> {
   out: vector<integer> = [];
   k = len(ops);
   if k == 0 {
     return out;
   }
+  subject = match scope_fn::unspan(ops[0]!) {
+    NdSet { var: v } => v,
+    _ => -1
+  };
   arms: vector<ir::Node> = [];
   ncc_tail_arms(ops[k - 1]!, arms);
   for a in arms {
-    match a {
+    v = match scope_fn::unspan(a) {
+      NdVar { n } => n,
       NdBlock { block } => {
         bops = block[0].operators;
-        if len(bops) > 0 {
-          match scope_fn::unspan(bops[len(bops) - 1]!) {
-            NdVar { n } => if binds::owns_literal_backing_store(scope_fn::name(f, n)) {
-              out += [n];
-            },
-            _ => {}
-          }
-        }
+        if len(bops) > 0 { match scope_fn::unspan(bops[len(bops) - 1]!) { NdVar { n } => n, _ => -1 } } else { -1 }
       },
-      _ => {}
+      NdInsert { items } => if len(items) > 0 { match scope_fn::unspan(items[len(items) - 1]!) { NdVar { n } => n, _ => -1 } } else { -1 },
+      _ => -1
+    };
+    if v >= 0 && v != subject {
+      out += [v];
     }
   }
   out
@@ -758,6 +761,27 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   };
   if place_ret {
     return null;
+  }
+  // `@FR-G-Own` — an ADVANCE's record is the consumer's, fresh (loft#2740).
+  match scope_fn::unspan(val) {
+    NdCall { def_nr: fn_nr0, args: cargs0 } => {
+      if fn_nr0 >= 0 && fn_nr0 < len(b.data.definitions) && b.data.definitions[fn_nr0]!.name == "OpCoroutineNext" && !env_set("LOFT_NO_ADVANCE_LIFT") && len(cargs0) > 0 {
+        cv = match scope_fn::unspan(cargs0[0]!) { NdVar { n } => n, _ => -1 };
+        if cv >= 0 && cv < scope_fn::count(f) {
+          match scope_fn::base(scope_fn::tp(f, cv)) {
+            TyIterator { inner: step } => {
+              sopt = step is TyOptional;
+              speel = peeled(step);
+              if is_record_type(speel) {
+                return reopt(sopt, with_deps(speel, []));
+              }
+            },
+            _ => {}
+          }
+        }
+      }
+    },
+    _ => {}
   }
   cr = callref_owned_return(s, b, val, f, outer_call);
   if cr != null {
@@ -804,6 +828,16 @@ pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node,
   if bname == "ncc" && !subject_owned {
     match bpeel {
       TyReference { n, dep } => if (len(dep) == 0 && !subject_is_call_ref) || ncc_join_is_witnessed(s, b, val) {
+        if !env_set("LOFT_NO_LIFT_JOIN_WITNESS") && !env_set("LOFT_NO_NCC_REF_ARM_WITNESS") {
+          bases0 = ncc_local_arm_bases(s, b, bops, f);
+          if bases0 != null && len(bases0!) > 0 {
+            s.pending_join_witness = bases0![0]!;
+            s.pending_extra_witnesses.clear();
+            for x in bases0![1..] {
+              s.pending_extra_witnesses += [x];
+            }
+          }
+        }
         return reopt(bopt, ir::TyReference { n: n, dep: [] });
       },
       _ => {}

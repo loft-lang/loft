@@ -41,7 +41,7 @@ PINNERS = ["tests/*.rs", "tests/common", "tests/golden", "tests/fixtures", "test
            "Cargo.toml", "loft.toml"]
 # A survey baseline lists every corpus program the survey measured — written FROM the scripts,
 # as a receipt is, so it pins none of them.
-NOT_PINNERS = [":(exclude,glob)**/*.baseline.tsv"]
+NOT_PINNERS = [":(exclude,glob)**/*.baseline.tsv", ":(exclude,glob)**/*.fails.tsv"]
 NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]*\.loft"
 SELF_PIN = re.compile(r"^//\s*@ARGS\b.*--(lib|project)\b", re.M)
 

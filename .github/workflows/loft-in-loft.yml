@@ -1,19 +1,19 @@
-name: Loft in loft (the listed programs)
+name: Loft in loft (the plain corpus)
 
-# @PLN91 — the programs the loft-written toolchain carries (`selfhost/bench/loft_in_loft.list`),
-# each checked through both halves: the whole loft interpreter path (elaborator, scope pass, IR
+# @PLN91 — every plain corpus program not listed in `selfhost/bench/loft_in_loft.fails.tsv`,
+# checked through both halves: the whole loft interpreter path (elaborator, scope pass, IR
 # passes, bytecode writer, runner) runs it as `loft --interpret` does, and the C generator in loft
-# writes the Rust writer's unit for it, which runs alike.  A listed program that stops passing
-# fails its shard, naming the half (`selfhost/bench/lil_check.py`).  Advisory: never a required
-# check until the owner makes it one.
+# writes the Rust writer's unit for it, which runs alike.  An unlisted program that fails (or a
+# listed holdout that regresses to a wrong answer) fails its shard, naming the half
+# (`selfhost/bench/lil_check.py`).  Advisory: never a required check until the owner makes it one.
 #
 # Two stages so the ~20 min of tool compilation (`run_front` and `cgen --ship`, each 5–9 GB in cc1)
 # happens once in parallel across two 15 GB runners instead of serially or repeated per shard, and
-# four lightweight shards then sweep ~220 programs each in ~6–8 min without installing Rust.
+# four lightweight shards then sweep ~310 programs each in ~6–8 min without installing Rust.
 #
 # A diff can break it — the compiler (`src/`, `default/`) moves what the port must reproduce, and
 # the port (`selfhost/`) is what runs — so it runs on the pull requests that touch those, and on
-# main.  Re-pin the list with `python3 selfhost/bench/lil_check.py --discover --write`.
+# main.  Re-pin the holdouts with `python3 selfhost/bench/lil_check.py --write`.
 
 on:
   pull_request:
@@ -89,7 +89,7 @@ jobs:
 
   listed:
     # @windows-exempt: the loft-written toolchain's own gate; the C backend's Windows legs cover the platform
-    name: loft in loft — listed (${{ matrix.shard }}/4)
+    name: loft in loft — corpus (${{ matrix.shard }}/4)
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -108,7 +108,7 @@ jobs:
           path: target/lil-bin
       - name: Mark binaries executable
         run: chmod +x target/lil-bin/loft target/lil-bin/run_front target/lil-bin/cgen
-      - name: Listed programs (shard ${{ matrix.shard }}/4) through both halves
+      - name: Corpus programs (shard ${{ matrix.shard }}/4) through both halves
         run: |
           set -o pipefail
           LOFT_LIL_RUNNER="$PWD/target/lil-bin/run_front" \

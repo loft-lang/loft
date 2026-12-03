@@ -1,0 +1,2179 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN237 — Top-level store-records & heap-graph analysis, `Terms` source-term rewriting,
+// `@FR-B-Scope` out-of-scope check, `populate_store_facts`, and `observe` (`LOFT_STORE_TABLE`,
+// `LOFT_STORE_FACTS`, `LOFT_OWN_ORACLE=check-records`, `LOFT_LIFETIME_CHECK`).
+
+use ir;
+use own;
+use binds;
+use store_records_types::*;
+use store_records_state::*;
+use store_records_pairs;
+use store_records_story;
+use store_records_shapes;
+use store_records_ends::*;
+use store_records_eval::*;
+
+// ── `Terms` (`src/store_records/terms.rs`) ──
+
+struct LinePhrase {
+  line: integer,
+  phrase: text,
+}
+
+struct TempTerms {
+  name: text,
+  entries: vector<LinePhrase>,
+}
+
+struct Terms {
+  temps: vector<TempTerms>,
+}
+
+struct SeenVar {
+  v: integer,
+  line: integer,
+}
+
+fn terms_raw() -> boolean {
+  env_on("LOFT_STORE_EXPLAIN_ALL")
+}
+
+fn is_source_var(f: ir::Function, v: integer) -> boolean {
+  if v < 0 || v >= len(f.variables) {
+    return false;
+  }
+  vr = f.variables[v]!;
+  !binds::is_compiler_generated(f, v) && vr.name.find("#") == null
+}
+
+fn type_source_name(b: ir::Bundle, tp: ir::TypeT) -> text {
+  match tp {
+    TyInteger { spec } => {
+      if spec.forced_size == 8 {
+        "long"
+      } else if spec.min == -2147483647 && (spec.max == 2147483647 || spec.max == 4294967295) {
+        "integer"
+      } else if spec.min == 0 && spec.max == 256 {
+        "byte"
+      } else {
+        "integer({spec.min}, {spec.max})"
+      }
+    }
+    TyBoolean => "boolean",
+    TyFloat => "float",
+    TySingle => "single",
+    TyCharacter => "character",
+    TyText { dep: _ } => "text",
+    TyVoid => "void",
+    TyNull => "null",
+    TyReference { n, dep: _ } => if n >= 0 && n < len(b.data.definitions) { b.data.definitions[n]!.name } else { "reference" },
+    TyEnum { n, is_ref: _, dep: _ } => if n >= 0 && n < len(b.data.definitions) { b.data.definitions[n]!.name } else { "enum" },
+    TyVector { inner, dep: _ } => "vector<{type_source_name(b, inner)}>",
+    TyOptional { inner } => "{type_source_name(b, inner)}?",
+    TyRefVar { inner } => "&{type_source_name(b, inner)}",
+    TyIterator { step } => "iterator<{type_source_name(b, step)}>",
+    TySorted { n, keys, dep: _ } => {
+      nm = if n >= 0 && n < len(b.data.definitions) { b.data.definitions[n]!.name } else { "?" };
+      ks = "";
+      for k in keys {
+        if !k#first { ks += ", "; }
+        ks += if k.asc { k.name } else { "-{k.name}" };
+      }
+      "sorted<{nm}[{ks}]>"
+    }
+    TyIndex { n, keys, dep: _ } => {
+      nm = if n >= 0 && n < len(b.data.definitions) { b.data.definitions[n]!.name } else { "?" };
+      ks = "";
+      for k in keys {
+        if !k#first { ks += ", "; }
+        ks += if k.asc { k.name } else { "-{k.name}" };
+      }
+      "index<{nm}[{ks}]>"
+    }
+    TyHash { n, names, dep: _ } => {
+      nm = if n >= 0 && n < len(b.data.definitions) { b.data.definitions[n]!.name } else { "?" };
+      ks = "";
+      for k in names {
+        if !k#first { ks += ", "; }
+        ks += k;
+      }
+      "hash<{nm}[{ks}]>"
+    }
+    TyRadix { n, names, dep: _ } => {
+      nm = if n >= 0 && n < len(b.data.definitions) { b.data.definitions[n]!.name } else { "?" };
+      ks = "";
+      for k in names {
+        if !k#first { ks += ", "; }
+        ks += k;
+      }
+      "radix<{nm}[{ks}]>"
+    }
+    TyTrie { n, key, dep: _ } => {
+      nm = if n >= 0 && n < len(b.data.definitions) { b.data.definitions[n]!.name } else { "?" };
+      "trie<{nm}[{key}]>"
+    }
+    TyTuple { elems } => {
+      es = "";
+      for e in elems {
+        if !e#first { es += ", "; }
+        es += type_source_name(b, e);
+      }
+      "({es})"
+    }
+    _ => "value",
+  }
+}
+
+fn seen_get(xs: vector<SeenVar>, v: integer) -> integer? {
+  for x in xs {
+    if x.v == v { return x.line; }
+  }
+  null
+}
+
+fn seen_insert_first(xs: vector<SeenVar>, v: integer, line: integer) -> vector<SeenVar> {
+  if seen_get(xs, v) != null {
+    return xs;
+  }
+  xs + [SeenVar { v: v, line: line }]
+}
+
+fn terms_has(ts: vector<TempTerms>, nm: text) -> boolean {
+  for t in ts {
+    if t.name == nm { return true; }
+  }
+  false
+}
+
+fn terms_add(ts: vector<TempTerms>, f: ir::Function, v: integer, line: integer, phrase: text) -> vector<TempTerms> {
+  if v < 0 || v >= len(f.variables) || is_source_var(f, v) {
+    return ts;
+  }
+  nm = f.variables[v]!.name;
+  out: vector<TempTerms> = [];
+  found = false;
+  for t in ts {
+    if t.name == nm {
+      found = true;
+      // Insert keeping `entries` sorted by `line` ascending (stable for equal lines).
+      nents: vector<LinePhrase> = [];
+      placed = false;
+      for e in t.entries {
+        if !placed && line < e.line {
+          nents += [LinePhrase { line: line, phrase: phrase }];
+          placed = true;
+        }
+        nents += [e];
+      }
+      if !placed {
+        nents += [LinePhrase { line: line, phrase: phrase }];
+      }
+      out += [TempTerms { name: nm, entries: nents }];
+    } else {
+      out += [t];
+    }
+  }
+  if !found {
+    out += [TempTerms { name: nm, entries: [LinePhrase { line: line, phrase: phrase }] }];
+  }
+  out
+}
+
+fn describe_temp_val(b: ir::Bundle, f: ir::Function, t: integer, val: ir::Node, depth: integer) -> text? {
+  if t < 0 || t >= len(f.variables) {
+    return null;
+  }
+  nm = f.variables[t]!.name;
+  if nm.find("ret_tail") != null || nm.find("ret_join") != null {
+    return "the returned value";
+  }
+  u = binds::unspan_node(val);
+  match u {
+    NdVar { n: y } => {
+      if is_source_var(f, y) {
+        return "`{f.variables[y]!.name}`";
+      }
+      null
+    }
+    NdCall { def_nr: d, args } => {
+      fnm = if d >= 0 && d < len(b.data.definitions) { b.data.definitions[d]!.name } else { "" };
+      if fnm == "OpCoroutineNext" {
+        iv = first_var(args, 0);
+        of_s = if iv != null && is_source_var(f, iv!) { " of `{f.variables[iv!]!.name}`" } else { "" };
+        return "the next item{of_s}";
+      }
+      if fnm.starts_with("n_") {
+        user = fnm[2..len(fnm)];
+        return "`{user}(…)`'s answer";
+      }
+      if is_projection_call(b, d) && len(args) > 0 {
+        root = args[0]!;
+        climbing = true;
+        while climbing {
+          climbing = false;
+          match binds::unspan_node(root) {
+            NdCall { def_nr: pd, args: pa } => {
+              if is_projection_call(b, pd) && len(pa) > 0 {
+                root = pa[0]!;
+                climbing = true;
+              }
+            }
+            _ => {}
+          }
+        }
+        match binds::unspan_node(root) {
+          NdVar { n: rv } => {
+            if is_source_var(f, rv) {
+              return "a part of `{f.variables[rv]!.name}`";
+            }
+          }
+          _ => {}
+        }
+      }
+      null
+    }
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "ncc" && depth < 3 && len(bl.operators) > 0 {
+        match binds::unspan_node(bl.operators[0]!) {
+          NdSet { var: nv, inner: sv } => {
+            subj = describe_temp_val(b, f, nv, sv, depth + 1);
+            if subj != null {
+              return "{subj!} or its fallback";
+            }
+          }
+          _ => {}
+        }
+        return null;
+      }
+      if depth < 3 && len(bl.operators) > 0 {
+        return describe_temp_val(b, f, t, bl.operators[len(bl.operators) - 1]!, depth + 1);
+      }
+      null
+    }
+    NdInsert { items: ops } => {
+      if depth < 3 && len(ops) > 0 {
+        return describe_temp_val(b, f, t, ops[len(ops) - 1]!, depth + 1);
+      }
+      null
+    }
+    _ => null,
+  }
+}
+
+struct TermsWalk {
+  line: integer,
+  temps: vector<TempTerms>,
+  made: vector<SeenVar>,
+  seen: vector<SeenVar>,
+}
+
+fn walk_terms_node(b: ir::Bundle, f: ir::Function, n: ir::Node, tw: TermsWalk) {
+  match n {
+    NdLine { n: l } => { tw.line = l; }
+    NdVar { n: tv } => { tw.seen = seen_insert_first(tw.seen, tv, tw.line); }
+    NdCall { def_nr: d, args } => {
+      if d >= 0 && d < len(b.data.definitions) && b.data.definitions[d]!.name == "OpDatabase" {
+        tv = first_var(args, 0);
+        if tv != null {
+          tw.made = seen_insert_first(tw.made, tv!, tw.line);
+        }
+      }
+    }
+    NdSet { var: tv, inner: val } => {
+      if !is_source_var(f, tv) {
+        desc = describe_temp_val(b, f, tv, val, 0);
+        if desc != null {
+          tw.temps = terms_add(tw.temps, f, tv, tw.line, desc!);
+        }
+      } else {
+        match binds::unspan_node(val) {
+          NdBlock { block } => {
+            bl = block[0]!;
+            if bl.name.starts_with("fn_ref_with_closure") {
+              clos_v: integer? = null;
+              for op in bl.operators {
+                if clos_v == null {
+                  match binds::unspan_node(op) {
+                    NdCall { def_nr: cd, args: ca } => {
+                      if cd >= 0 && cd < len(b.data.definitions) && b.data.definitions[cd]!.name == "OpDatabase" {
+                        clos_v = first_var(ca, 0);
+                      }
+                    }
+                    _ => {}
+                  }
+                }
+              }
+              if clos_v != null {
+                tw.temps = terms_add(tw.temps, f, clos_v!, tw.line, "`{f.variables[tv]!.name}`'s closure");
+              }
+            }
+          }
+          _ => {}
+        }
+      }
+    }
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "Object" && len(bl.operators) > 0 {
+        tv = first_var([bl.operators[len(bl.operators) - 1]!], 0);
+        if tv != null && tv! >= 0 && tv! < len(f.variables) {
+          tp_nm = type_source_name(b, f.variables[tv!]!.type_def[0] ?? ir::TyVoid);
+          tw.temps = terms_add(tw.temps, f, tv!, tw.line, "the `{tp_nm} {{…}}` literal at line {tw.line}");
+        }
+      }
+    }
+    _ => {}
+  }
+  match n {
+    NdSpan { pos: _, inner } => { walk_terms_node(b, f, inner, tw); }
+    NdCall { def_nr: _, args } => { for a in args { walk_terms_node(b, f, a, tw); } }
+    NdCallRef { var: _, args } => { for a in args { walk_terms_node(b, f, a, tw); } }
+    NdBlock { block } => { for op in block[0]!.operators { walk_terms_node(b, f, op, tw); } }
+    NdLoop { block } => { for op in block[0]!.operators { walk_terms_node(b, f, op, tw); } }
+    NdInsert { items } => { for it in items { walk_terms_node(b, f, it, tw); } }
+    NdTuple { items } => { for it in items { walk_terms_node(b, f, it, tw); } }
+    NdSet { var: _, inner } => { walk_terms_node(b, f, inner, tw); }
+    NdReturn { inner } => { walk_terms_node(b, f, inner, tw); }
+    NdDrop { inner } => { walk_terms_node(b, f, inner, tw); }
+    NdYield { inner } => { walk_terms_node(b, f, inner, tw); }
+    NdIf { cond, t, f: e } => {
+      walk_terms_node(b, f, cond, tw);
+      walk_terms_node(b, f, t, tw);
+      walk_terms_node(b, f, e, tw);
+    }
+    NdIter { var: _, create, next, init } => {
+      walk_terms_node(b, f, create, tw);
+      walk_terms_node(b, f, next, tw);
+      walk_terms_node(b, f, init, tw);
+    }
+    NdTuplePut { var: _, idx: _, inner } => { walk_terms_node(b, f, inner, tw); }
+    NdParallel { arms } => { for a in arms { walk_terms_node(b, f, a, tw); } }
+    _ => {}
+  }
+}
+
+fn terms_of(b: ir::Bundle, d_nr: integer) -> Terms {
+  def = b.data.definitions[d_nr]!;
+  f = def.variables;
+  temps: vector<TempTerms> = [];
+  for t in 0..len(f.variables) {
+    if is_source_var(f, t) {
+      continue;
+    }
+    nm = f.variables[t]!.name;
+    if nm.starts_with("__own_") {
+      x = nm[6..len(nm)];
+      temps = terms_add(temps, f, t, 0, "`{x}`");
+      continue;
+    }
+    dep_s = -1;
+    for s in 0..len(f.variables) {
+      if dep_s < 0 && is_source_var(f, s) {
+        deps = own::tp_depend(f, s);
+        if own::has(deps, t) {
+          dep_s = s;
+        }
+      }
+    }
+    if dep_s >= 0 {
+      temps = terms_add(temps, f, t, 0, "`{f.variables[dep_s]!.name}`");
+    }
+  }
+  tw = TermsWalk {
+    line: def.position.line,
+    temps: temps,
+    made: [],
+    seen: []
+  };
+  if len(def.code) > 0 {
+    walk_terms_node(b, f, def.code[0]!, tw);
+  }
+  temps = tw.temps;
+  for t in 0..len(f.variables) {
+    nm = f.variables[t]!.name;
+    if is_source_var(f, t) || terms_has(temps, nm) {
+      continue;
+    }
+    made_l = seen_get(tw.made, t);
+    seen_l = seen_get(tw.seen, t);
+    phrase = if nm.find("ret_tail") != null || nm.find("ret_join") != null {
+      "the returned value"
+    } else if made_l != null {
+      tp_nm = type_source_name(b, f.variables[t]!.type_def[0] ?? ir::TyVoid);
+      if tp_nm.starts_with("__closure") {
+        "a closure built at line {made_l!}"
+      } else {
+        "the `{tp_nm}` built at line {made_l!}"
+      }
+    } else if seen_l != null {
+      "a value made at line {seen_l!}"
+    } else {
+      ""
+    };
+    if phrase != "" {
+      temps = terms_add(temps, f, t, 0, phrase);
+    }
+  }
+  Terms { temps: temps }
+}
+
+fn terms_phrase(terms: Terms, name: text, line: integer) -> text? {
+  for t in terms.temps {
+    if t.name == name {
+      if len(t.entries) == 0 {
+        return null;
+      }
+      for i in rev(0..len(t.entries)) {
+        if t.entries[i]!.line <= line {
+          return t.entries[i]!.phrase;
+        }
+      }
+      return t.entries[0]!.phrase;
+    }
+  }
+  null
+}
+
+fn replace_all_str(s: text, pat: text, rep: text) -> text {
+  if len(pat) == 0 {
+    return s;
+  }
+  out = "";
+  rest = s;
+  while len(rest) > 0 {
+    pos = rest.find(pat);
+    if pos == null {
+      out += rest;
+      return out;
+    }
+    i = pos!;
+    out += rest[0..i];
+    out += rep;
+    rest = rest[i + len(pat)..len(rest)];
+  }
+  out
+}
+
+fn call_forms_str(s: text, op: text, words: text) -> text {
+  out = "";
+  rest = s;
+  backticked = op.starts_with("`");
+  while len(rest) > 0 {
+    pos = rest.find(op);
+    if pos == null {
+      out += rest;
+      return out;
+    }
+    i = pos!;
+    out += rest[0..i];
+    after = rest[i + len(op)..len(rest)];
+    cl = after.find(")");
+    if cl == null {
+      out += rest[i..len(rest)];
+      return out;
+    }
+    c = cl!;
+    out += words;
+    out += after[0..c];
+    out += "`";
+    tail = after[c + 1..len(after)];
+    rest = if backticked && tail.starts_with("`") {
+      tail[1..len(tail)]
+    } else {
+      tail
+    };
+  }
+  out
+}
+
+fn is_alnum_ascii(s: text) -> boolean {
+  for ch in s {
+    ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
+    if !ok {
+      return false;
+    }
+  }
+  true
+}
+
+fn op_reads_str(s: text) -> text {
+  out = "";
+  rest = s;
+  while len(rest) > 0 {
+    pos = rest.find("`Op");
+    if pos == null {
+      out += rest;
+      return out;
+    }
+    i = pos!;
+    after = rest[i + 1..len(rest)];
+    ep = after.find("` on ");
+    if ep != null && is_alnum_ascii(after[0..ep!]) {
+      out += rest[0..i];
+      out += "a read of ";
+      rest = after[ep! + 5..len(after)];
+    } else {
+      out += rest[0..i + 1];
+      rest = after;
+    }
+  }
+  out
+}
+
+fn rename_terms_str(terms: Terms, s: text, line: integer) -> text {
+  out = "";
+  rest = s;
+  while len(rest) > 0 {
+    pos = rest.find("`");
+    if pos == null {
+      out += rest;
+      return out;
+    }
+    i = pos!;
+    after = rest[i + 1..len(rest)];
+    ep = after.find("`");
+    if ep == null {
+      out += rest;
+      return out;
+    }
+    e = ep!;
+    name = after[0..e];
+    out += rest[0..i];
+    ph = terms_phrase(terms, name, line);
+    if ph != null {
+      out += ph!;
+    } else {
+      out += "`{name}`";
+    }
+    rest = after[e + 1..len(after)];
+  }
+  out
+}
+
+fn one_holder_each_str(s: text) -> text {
+  pos = s.find("held by ");
+  if pos == null {
+    return s;
+  }
+  cut = pos! + 8;
+  head = s[0..cut];
+  list = s[cut..len(s)];
+  seen: vector<text> = [];
+  rest = list;
+  while len(rest) > 0 {
+    sep = rest.find(", ");
+    item = if sep != null { rest[0..sep!] } else { rest };
+    dup = false;
+    for x in seen {
+      if x == item { dup = true; }
+    }
+    if !dup {
+      seen += [item];
+    }
+    if sep != null {
+      rest = rest[sep! + 2..len(rest)];
+    } else {
+      rest = "";
+    }
+  }
+  joined = "";
+  for x in seen {
+    if !x#first { joined += ", "; }
+    joined += x;
+  }
+  "{head}{joined}"
+}
+
+fn terms_say(terms: Terms, text_in: text, line: integer) -> text {
+  if terms_raw() {
+    return text_in;
+  }
+  s = text_in;
+  s = replace_all_str(s, "is freed by OpFreeRefIfDistinct", "is freed by a guarded free");
+  s = replace_all_str(s, "is freed by OpFreeRef", "is freed");
+  s = replace_all_str(s, "is freed by the displaced free", "is freed by its rebind");
+  s = replace_all_str(s, "OpFreeRef releases it", "a free releases it");
+  s = replace_all_str(s, "by the stashed free)", "by a rebind)");
+  s = replace_all_str(s, "the displaced free of ", "the rebind of ");
+  s = replace_all_str(s, "the stashed free of ", "the rebind of ");
+  s = replace_all_str(s, "the cascade of ", "the release of the captures of ");
+
+  s = call_forms_str(s, "`OpFreeRef(", "freeing `");
+  s = call_forms_str(s, "OpFreeRefIfDistinct(", "the guarded free of `");
+  s = call_forms_str(s, "OpFreeRef(", "freeing `");
+  s = call_forms_str(s, "the displaced free(", "the rebind of `");
+  s = call_forms_str(s, "the stashed free(", "the rebind of `");
+  s = call_forms_str(s, "the re-mint OpDatabase(", "making `");
+  s = call_forms_str(s, "the write-back through its `&` argument(", "the call writing back `");
+
+  s = op_reads_str(s);
+  one_holder_each_str(rename_terms_str(terms, s, line))
+}
+
+// ── Pre-scans for `run_fn` (`src/store_records.rs:1420..1671`) ──
+
+fn mark_retain_leaves(sub_size: vector<integer>, rhs: ir::Node, rhs_nid: integer, retain_op: integer, out: vector<boolean>) {
+  u = binds::unspan_node(rhs);
+  u_nid = unspan_nid(rhs, rhs_nid);
+  match u {
+    NdIf { cond: _, t, f } => {
+      cnids = child_nids(sub_size, u_nid, 3);
+      mark_retain_leaves(sub_size, t, cnids[1]!, retain_op, out);
+      mark_retain_leaves(sub_size, f, cnids[2]!, retain_op, out);
+    }
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) > 0 {
+        op_nids = child_nids(sub_size, u_nid, len(ops));
+        mark_retain_leaves(sub_size, ops[len(ops) - 1]!, op_nids[len(ops) - 1]!, retain_op, out);
+      }
+    }
+    NdInsert { items: ops } => {
+      if len(ops) > 0 {
+        op_nids = child_nids(sub_size, u_nid, len(ops));
+        mark_retain_leaves(sub_size, ops[len(ops) - 1]!, op_nids[len(ops) - 1]!, retain_op, out);
+      }
+    }
+    NdCall { def_nr: op, args: _ } => {
+      if op == retain_op && u_nid >= 0 && u_nid < len(out) {
+        out[u_nid] = true;
+      }
+    }
+    _ => {}
+  }
+}
+
+struct PrescanState {
+  seen: vector<integer>,
+  owned_reassigned: vector<integer>,
+}
+
+fn walk_body_prescan(r: Run, n: ir::Node, nid: integer, ps: PrescanState) {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  match n {
+    NdSet { var: x, inner: val } => {
+      mark_retain_leaves(r.sub_size, val, nid + 1, r.ops.coro_retain, r.retain_binds);
+      if !iset_has(ps.seen, x) {
+        ps.seen = iset_add(ps.seen, x);
+        r.first_sets[nid] = true;
+      } else {
+        rb = sr_re_bind(r, x, val);
+        if rb_displaces_owned(rb) {
+          ps.owned_reassigned = iset_add(ps.owned_reassigned, x);
+        }
+      }
+    }
+    NdCall { def_nr: op, args } => {
+      xv = first_var(args, 0);
+      if (op == r.ops.free_ref || op == r.ops.free_if_distinct) && xv != null {
+        x = xv!;
+        if iset_has(ps.owned_reassigned, x)
+            || (x >= 0 && x < len(f.variables) && f.variables[x]!.name.starts_with("__lift_"))
+            || (op == r.ops.free_ref && !env_on("LOFT_NO_FREE_RESET")) {
+          r.resets[nid] = true;
+          if op == r.ops.free_ref && binds::is_compiler_generated(f, x) {
+            r.freed_temps = iset_add(r.freed_temps, x);
+          }
+        }
+      }
+      if op == r.ops.free_if_distinct
+          && xv != null
+          && first_var(args, 1) != null
+          && !env_on("LOFT_NO_GUARDED_FREE_RESET") {
+        r.cond_resets[nid] = true;
+      }
+    }
+    _ => {}
+  }
+  match n {
+    NdSpan { pos: _, inner } => { walk_body_prescan(r, inner, nid + 1, ps); }
+    NdCall { def_nr: _, args } => {
+      knids = child_nids(r.sub_size, nid, len(args));
+      for i in 0..len(args) { walk_body_prescan(r, args[i]!, knids[i]!, ps); }
+    }
+    NdCallRef { var: _, args } => {
+      knids = child_nids(r.sub_size, nid, len(args));
+      for i in 0..len(args) { walk_body_prescan(r, args[i]!, knids[i]!, ps); }
+    }
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      knids = child_nids(r.sub_size, nid, len(ops));
+      for i in 0..len(ops) { walk_body_prescan(r, ops[i]!, knids[i]!, ps); }
+    }
+    NdLoop { block } => {
+      ops = block[0]!.operators;
+      knids = child_nids(r.sub_size, nid, len(ops));
+      for i in 0..len(ops) { walk_body_prescan(r, ops[i]!, knids[i]!, ps); }
+    }
+    NdInsert { items } => {
+      knids = child_nids(r.sub_size, nid, len(items));
+      for i in 0..len(items) { walk_body_prescan(r, items[i]!, knids[i]!, ps); }
+    }
+    NdTuple { items } => {
+      knids = child_nids(r.sub_size, nid, len(items));
+      for i in 0..len(items) { walk_body_prescan(r, items[i]!, knids[i]!, ps); }
+    }
+    NdSet { var: _, inner } => { walk_body_prescan(r, inner, nid + 1, ps); }
+    NdReturn { inner } => { walk_body_prescan(r, inner, nid + 1, ps); }
+    NdDrop { inner } => { walk_body_prescan(r, inner, nid + 1, ps); }
+    NdYield { inner } => { walk_body_prescan(r, inner, nid + 1, ps); }
+    NdIf { cond, t, f: e } => {
+      knids = child_nids(r.sub_size, nid, 3);
+      walk_body_prescan(r, cond, knids[0]!, ps);
+      walk_body_prescan(r, t, knids[1]!, ps);
+      walk_body_prescan(r, e, knids[2]!, ps);
+    }
+    NdIter { var: _, create, next, init } => {
+      knids = child_nids(r.sub_size, nid, 3);
+      walk_body_prescan(r, create, knids[0]!, ps);
+      walk_body_prescan(r, next, knids[1]!, ps);
+      walk_body_prescan(r, init, knids[2]!, ps);
+    }
+    NdTuplePut { var: _, idx: _, inner } => { walk_body_prescan(r, inner, nid + 1, ps); }
+    NdParallel { arms } => {
+      knids = child_nids(r.sub_size, nid, len(arms));
+      for i in 0..len(arms) { walk_body_prescan(r, arms[i]!, knids[i]!, ps); }
+    }
+    _ => {}
+  }
+}
+
+fn standdown_guard_var(r: Run, f: ir::Function, c: ir::Node) -> integer? {
+  match binds::unspan_node(c) {
+    NdCall { def_nr: op, args: a } => {
+      if op == r.ops.distinct && len(a) > 0 {
+        match binds::unspan_node(a[0]!) {
+          NdCall { def_nr: cl, args: ba } => {
+            fv = first_var(ba, 0);
+            if cl == r.ops.fnref_closure && fv != null {
+              v = fv!;
+              if !(keep_drop_cascade() && v >= 0 && v < len(f.variables) && f.variables[v]!.name.starts_with("__fkeep_")) {
+                return v;
+              }
+            }
+          }
+          _ => {}
+        }
+      }
+      null
+    }
+    _ => null,
+  }
+}
+
+fn walk_standdown_drops(r: Run, f: ir::Function, drop_op: integer, node: ir::Node, nid: integer, guarded: vector<integer>) {
+  u = binds::unspan_node(node);
+  u_nid = unspan_nid(node, nid);
+  match u {
+    NdIf { cond: c, t, f: e } => {
+      cnids = child_nids(r.sub_size, u_nid, 3);
+      walk_standdown_drops(r, f, drop_op, c, cnids[0]!, guarded);
+      gv = standdown_guard_var(r, f, c);
+      if gv != null {
+        walk_standdown_drops(r, f, drop_op, t, cnids[1]!, iset_add(guarded, gv!));
+      } else {
+        walk_standdown_drops(r, f, drop_op, t, cnids[1]!, guarded);
+      }
+      walk_standdown_drops(r, f, drop_op, e, cnids[2]!, guarded);
+    }
+    NdCall { def_nr: op, args: a } => {
+      fv = first_var(a, 0);
+      if op == drop_op && fv != null && iset_has(guarded, fv!) {
+        if nid >= 0 && nid < len(r.standdown_drops) {
+          r.standdown_drops[nid] = true;
+        }
+        if u_nid >= 0 && u_nid < len(r.standdown_drops) {
+          r.standdown_drops[u_nid] = true;
+        }
+      } else {
+        anids = child_nids(r.sub_size, u_nid, len(a));
+        for i in 0..len(a) {
+          walk_standdown_drops(r, f, drop_op, a[i]!, anids[i]!, guarded);
+        }
+      }
+    }
+    NdCallRef { var: _, args } => {
+      knids = child_nids(r.sub_size, u_nid, len(args));
+      for i in 0..len(args) { walk_standdown_drops(r, f, drop_op, args[i]!, knids[i]!, guarded); }
+    }
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      knids = child_nids(r.sub_size, u_nid, len(ops));
+      for i in 0..len(ops) { walk_standdown_drops(r, f, drop_op, ops[i]!, knids[i]!, guarded); }
+    }
+    NdLoop { block } => {
+      ops = block[0]!.operators;
+      knids = child_nids(r.sub_size, u_nid, len(ops));
+      for i in 0..len(ops) { walk_standdown_drops(r, f, drop_op, ops[i]!, knids[i]!, guarded); }
+    }
+    NdInsert { items } => {
+      knids = child_nids(r.sub_size, u_nid, len(items));
+      for i in 0..len(items) { walk_standdown_drops(r, f, drop_op, items[i]!, knids[i]!, guarded); }
+    }
+    NdTuple { items } => {
+      knids = child_nids(r.sub_size, u_nid, len(items));
+      for i in 0..len(items) { walk_standdown_drops(r, f, drop_op, items[i]!, knids[i]!, guarded); }
+    }
+    NdSet { var: _, inner } => { walk_standdown_drops(r, f, drop_op, inner, u_nid + 1, guarded); }
+    NdReturn { inner } => { walk_standdown_drops(r, f, drop_op, inner, u_nid + 1, guarded); }
+    NdDrop { inner } => { walk_standdown_drops(r, f, drop_op, inner, u_nid + 1, guarded); }
+    NdYield { inner } => { walk_standdown_drops(r, f, drop_op, inner, u_nid + 1, guarded); }
+    NdIter { var: _, create, next, init } => {
+      knids = child_nids(r.sub_size, u_nid, 3);
+      walk_standdown_drops(r, f, drop_op, create, knids[0]!, guarded);
+      walk_standdown_drops(r, f, drop_op, next, knids[1]!, guarded);
+      walk_standdown_drops(r, f, drop_op, init, knids[2]!, guarded);
+    }
+    NdTuplePut { var: _, idx: _, inner } => { walk_standdown_drops(r, f, drop_op, inner, u_nid + 1, guarded); }
+    NdParallel { arms } => {
+      knids = child_nids(r.sub_size, u_nid, len(arms));
+      for i in 0..len(arms) { walk_standdown_drops(r, f, drop_op, arms[i]!, knids[i]!, guarded); }
+    }
+    _ => {}
+  }
+}
+
+fn walk_released_records(r: Run, f: ir::Function, n: ir::Node) {
+  match n {
+    NdSpan { pos: _, inner } => { walk_released_records(r, f, inner); }
+    NdCall { def_nr: op, args: a } => {
+      vv = first_var(a, 0);
+      if op == r.ops.free_ref && vv != null && vv! >= 0 && vv! < len(f.variables)
+          && f.variables[vv!]!.name.starts_with("___clos_") {
+        r.released_records = iset_add(r.released_records, vv!);
+      }
+      for x in a { walk_released_records(r, f, x); }
+    }
+    NdCallRef { var: _, args } => { for x in args { walk_released_records(r, f, x); } }
+    NdBlock { block } => { for op in block[0]!.operators { walk_released_records(r, f, op); } }
+    NdLoop { block } => { for op in block[0]!.operators { walk_released_records(r, f, op); } }
+    NdInsert { items } => { for it in items { walk_released_records(r, f, it); } }
+    NdTuple { items } => { for it in items { walk_released_records(r, f, it); } }
+    NdSet { var: _, inner } => { walk_released_records(r, f, inner); }
+    NdReturn { inner } => { walk_released_records(r, f, inner); }
+    NdDrop { inner } => { walk_released_records(r, f, inner); }
+    NdYield { inner } => { walk_released_records(r, f, inner); }
+    NdIf { cond, t, f: e } => {
+      walk_released_records(r, f, cond);
+      walk_released_records(r, f, t);
+      walk_released_records(r, f, e);
+    }
+    NdIter { var: _, create, next, init } => {
+      walk_released_records(r, f, create);
+      walk_released_records(r, f, next);
+      walk_released_records(r, f, init);
+    }
+    NdTuplePut { var: _, idx: _, inner } => { walk_released_records(r, f, inner); }
+    NdParallel { arms } => { for x in arms { walk_released_records(r, f, x); } }
+    _ => {}
+  }
+}
+
+fn walk_fnref_in_rhs(r: Run, g_var: integer, m: ir::Node) {
+  match m {
+    NdFnRef { def_nr: _, var: w, t: _ } => {
+      if w >= 0 && w != VMAX {
+        next_fr: vector<FnRecEntry> = [for e in r.fn_record if e.fn_var != g_var { e }];
+        next_fr += [FnRecEntry { fn_var: g_var, rec_var: w }];
+        r.fn_record = next_fr;
+      }
+    }
+    NdSpan { pos: _, inner } => { walk_fnref_in_rhs(r, g_var, inner); }
+    NdCall { def_nr: _, args } => { for x in args { walk_fnref_in_rhs(r, g_var, x); } }
+    NdCallRef { var: _, args } => { for x in args { walk_fnref_in_rhs(r, g_var, x); } }
+    NdBlock { block } => { for op in block[0]!.operators { walk_fnref_in_rhs(r, g_var, op); } }
+    NdLoop { block } => { for op in block[0]!.operators { walk_fnref_in_rhs(r, g_var, op); } }
+    NdInsert { items } => { for it in items { walk_fnref_in_rhs(r, g_var, it); } }
+    NdTuple { items } => { for it in items { walk_fnref_in_rhs(r, g_var, it); } }
+    NdSet { var: _, inner } => { walk_fnref_in_rhs(r, g_var, inner); }
+    NdReturn { inner } => { walk_fnref_in_rhs(r, g_var, inner); }
+    NdDrop { inner } => { walk_fnref_in_rhs(r, g_var, inner); }
+    NdYield { inner } => { walk_fnref_in_rhs(r, g_var, inner); }
+    NdIf { cond, t, f: e } => {
+      walk_fnref_in_rhs(r, g_var, cond);
+      walk_fnref_in_rhs(r, g_var, t);
+      walk_fnref_in_rhs(r, g_var, e);
+    }
+    NdIter { var: _, create, next, init } => {
+      walk_fnref_in_rhs(r, g_var, create);
+      walk_fnref_in_rhs(r, g_var, next);
+      walk_fnref_in_rhs(r, g_var, init);
+    }
+    NdTuplePut { var: _, idx: _, inner } => { walk_fnref_in_rhs(r, g_var, inner); }
+    NdParallel { arms } => { for x in arms { walk_fnref_in_rhs(r, g_var, x); } }
+    _ => {}
+  }
+}
+
+fn walk_closure_records(r: Run, f: ir::Function, child_rec_op: integer, n: ir::Node) {
+  match n {
+    NdSpan { pos: _, inner } => { walk_closure_records(r, f, child_rec_op, inner); }
+    NdSet { var: g, inner: rhs } => {
+      if g >= 0 && g < len(f.variables) && f.variables[g]!.name.starts_with("___clos_") {
+        match binds::unspan_node(rhs) {
+          NdCall { def_nr: d, args: _ } => {
+            if d == child_rec_op {
+              r.leaving = iset_add(r.leaving, g);
+            }
+          }
+          _ => {}
+        }
+      }
+      walk_fnref_in_rhs(r, g, rhs);
+      walk_closure_records(r, f, child_rec_op, rhs);
+    }
+    NdCall { def_nr: _, args } => { for x in args { walk_closure_records(r, f, child_rec_op, x); } }
+    NdCallRef { var: _, args } => { for x in args { walk_closure_records(r, f, child_rec_op, x); } }
+    NdBlock { block } => { for op in block[0]!.operators { walk_closure_records(r, f, child_rec_op, op); } }
+    NdLoop { block } => { for op in block[0]!.operators { walk_closure_records(r, f, child_rec_op, op); } }
+    NdInsert { items } => { for it in items { walk_closure_records(r, f, child_rec_op, it); } }
+    NdTuple { items } => { for it in items { walk_closure_records(r, f, child_rec_op, it); } }
+    NdReturn { inner } => { walk_closure_records(r, f, child_rec_op, inner); }
+    NdDrop { inner } => { walk_closure_records(r, f, child_rec_op, inner); }
+    NdYield { inner } => { walk_closure_records(r, f, child_rec_op, inner); }
+    NdIf { cond, t, f: e } => {
+      walk_closure_records(r, f, child_rec_op, cond);
+      walk_closure_records(r, f, child_rec_op, t);
+      walk_closure_records(r, f, child_rec_op, e);
+    }
+    NdIter { var: _, create, next, init } => {
+      walk_closure_records(r, f, child_rec_op, create);
+      walk_closure_records(r, f, child_rec_op, next);
+      walk_closure_records(r, f, child_rec_op, init);
+    }
+    NdTuplePut { var: _, idx: _, inner } => { walk_closure_records(r, f, child_rec_op, inner); }
+    NdParallel { arms } => { for x in arms { walk_closure_records(r, f, child_rec_op, x); } }
+    _ => {}
+  }
+}
+
+fn def_nr_by_name(b: ir::Bundle, nm: text) -> integer {
+  for d in b.data.definitions {
+    if d.name == nm {
+      return d#index;
+    }
+  }
+  -1
+}
+
+fn fn_is_traced(name: text) -> boolean {
+  tr = env_variable("LOFT_STORE_TRACE");
+  len(tr) > 0 && name.find(tr) != null
+}
+
+fn fn_is_explained(name: text) -> boolean {
+  ex = env_variable("LOFT_STORE_EXPLAIN");
+  len(ex) > 0 && name.find(ex) != null
+}
+
+fn run_fn(
+  b: ir::Bundle,
+  ops: SrOps,
+  summaries: vector<Summary>,
+  has_summary: vector<boolean>,
+  d_nr: integer,
+  facts_enabled: boolean,
+  shapes_enabled: boolean
+) -> Run {
+  def = b.data.definitions[d_nr]!;
+  defs = own::function_defs(b, d_nr, ops.own_ops);
+  f = def.variables;
+  params: vector<integer> = [];
+  records: vector<integer> = [];
+  for vr in f.variables {
+    if vr.argument {
+      params += [vr#index];
+    }
+    if vr.name.starts_with("___clos_") {
+      records = iset_add(records, vr#index);
+    }
+  }
+  body = def.code[0]!;
+  sub_size: vector<integer> = [];
+  total_nodes = measure_tree(body, sub_size);
+
+  st = State {
+    vars: [],
+    stores: [],
+    slots: [],
+    slot_src: [],
+    field_captures: [],
+    flags: [],
+    points: [],
+    nonnull: [],
+    mints: [],
+    copies: [],
+    records: records,
+    placed: [],
+    dropped: [],
+    dropped_unless: [],
+    dropped_must: [],
+    lease_copied: [],
+    tagged: [],
+    rel: [],
+    shapes: store_records_shapes::shapes_start(def, shapes_enabled)
+  };
+  for p in params {
+    st.vars = vpts_put(st.vars, p, [pt_param(p)]);
+  }
+
+  r = Run {
+    b: b,
+    ops: ops,
+    defs: defs,
+    summaries: summaries,
+    has_summary: has_summary,
+    d_nr: d_nr,
+    sub_size: sub_size,
+    site_of: [for _ in 0..total_nodes { -1 }],
+    sites: [],
+    findings: [],
+    line: 0,
+    pending: [],
+    end_lines: [],
+    reminted: [],
+    distinct_guards: [],
+    answer: sum_bottom(),
+    imprecise: false,
+    traced: fn_is_traced(def.name),
+    facts_enabled: facts_enabled,
+    shapes_enabled: shapes_enabled,
+    in_field_reset: 0,
+    steps: 0,
+    loops: [],
+    params: params,
+    first_sets: [for _ in 0..total_nodes { false }],
+    moved_away: [],
+    has_tuple_target: false,
+    tuple_target: 0,
+    resets: [for _ in 0..total_nodes { false }],
+    cond_resets: [for _ in 0..total_nodes { false }],
+    retain_binds: [for _ in 0..total_nodes { false }],
+    standdown_drops: [for _ in 0..total_nodes { false }],
+    released_records: [],
+    fn_record: [],
+    leaving: [],
+    protected: [],
+    has_call_bracket: false,
+    bracket_nid: -1,
+    bracket_stores: [],
+    freed_temps: [],
+    par_sources: [],
+    member_tuple: false,
+    pairs: [],
+    shape: ShapeRun {
+      findings: [],
+      top: false,
+      max_gs: 0,
+      shadowed: 0,
+      explain: fn_is_explained(def.name),
+      has_subject: false,
+      subject: "",
+      events: [],
+      forgot: false,
+      free_params: [],
+      level: 0,
+      has_top_at: false,
+      top_line: 0,
+      top_shadow: false,
+      in_shadow: false,
+      witnesses: [],
+      serial: 0,
+      lost: [],
+      exit_live: [],
+      exit_unsure: [],
+      seen: [],
+      stories: [],
+      minted: []
+    }
+  };
+
+  r.pairs = store_records_pairs::pair_places(r, body);
+  seen_init: vector<integer> = [];
+  for p in params {
+    seen_init = iset_add(seen_init, p);
+  }
+  ps = PrescanState { seen: seen_init, owned_reassigned: [] };
+  walk_body_prescan(r, body, 0, ps);
+  drop_fnref_op = def_nr_by_name(b, "OpDropFnRef");
+  child_rec_op = def_nr_by_name(b, "OpChildRec");
+  walk_standdown_drops(r, f, drop_fnref_op, body, 0, []);
+  walk_released_records(r, f, body);
+  walk_closure_records(r, f, child_rec_op, body);
+
+  ev = eval_expr(r, body, 0, st);
+  if ev != null {
+    s = ev!.st;
+    value = ev!.val;
+    r.answer = summary_join(r.answer, summary_of(r, value.pts));
+    check_leaving(r, s, value, tail_var(body));
+    hand_on(s, value);
+    check_exit(r, s, "the end of the function");
+  }
+  r
+}
+
+// ── Call-graph reachability & Tarjan's SCC (`src/store_records.rs:1672..1751`) ──
+
+pub fn is_analysed_fn(b: ir::Bundle, d: integer) -> boolean {
+  if d < 0 || d >= len(b.data.definitions) {
+    return false;
+  }
+  def = b.data.definitions[d]!;
+  def.def_type == 1
+    && len(def.code) > 0
+    && !(binds::unspan_node(def.code[0]!) is NdNull)
+    && !def.name.starts_with("Op")
+}
+
+fn walk_callees(b: ir::Bundle, n: ir::Node, out: vector<integer>) -> vector<integer> {
+  res = out;
+  match n {
+    NdSpan { pos: _, inner } => { res = walk_callees(b, inner, res); }
+    NdCall { def_nr: c, args } => {
+      if is_analysed_fn(b, c) {
+        res = iset_add(res, c);
+      }
+      for a in args { res = walk_callees(b, a, res); }
+    }
+    NdCallRef { var: _, args } => { for a in args { res = walk_callees(b, a, res); } }
+    NdBlock { block } => { for op in block[0]!.operators { res = walk_callees(b, op, res); } }
+    NdLoop { block } => { for op in block[0]!.operators { res = walk_callees(b, op, res); } }
+    NdInsert { items } => { for it in items { res = walk_callees(b, it, res); } }
+    NdTuple { items } => { for it in items { res = walk_callees(b, it, res); } }
+    NdSet { var: _, inner } => { res = walk_callees(b, inner, res); }
+    NdReturn { inner } => { res = walk_callees(b, inner, res); }
+    NdDrop { inner } => { res = walk_callees(b, inner, res); }
+    NdYield { inner } => { res = walk_callees(b, inner, res); }
+    NdIf { cond, t, f } => {
+      res = walk_callees(b, cond, res);
+      res = walk_callees(b, t, res);
+      res = walk_callees(b, f, res);
+    }
+    NdIter { var: _, create, next, init } => {
+      res = walk_callees(b, create, res);
+      res = walk_callees(b, next, res);
+      res = walk_callees(b, init, res);
+    }
+    NdTuplePut { var: _, idx: _, inner } => { res = walk_callees(b, inner, res); }
+    NdParallel { arms } => { for a in arms { res = walk_callees(b, a, res); } }
+    _ => {}
+  }
+  res
+}
+
+fn callees_of(b: ir::Bundle, d: integer) -> vector<integer> {
+  if !is_analysed_fn(b, d) {
+    return [];
+  }
+  walk_callees(b, b.data.definitions[d]!.code[0]!, [])
+}
+
+fn reachable_closure(b: ir::Bundle, roots: vector<integer>) -> vector<integer> {
+  seen: vector<boolean> = [for _ in 0..len(b.data.definitions) { false }];
+  queue: vector<integer> = [];
+  for d in roots {
+    if is_analysed_fn(b, d) && !seen[d]! {
+      seen[d] = true;
+      queue += [d];
+    }
+  }
+  qi = 0;
+  while qi < len(queue) {
+    cur = queue[qi]!;
+    qi += 1;
+    for c in callees_of(b, cur) {
+      if !seen[c]! {
+        seen[c] = true;
+        queue += [c];
+      }
+    }
+  }
+  out: vector<integer> = [];
+  for d in 0..len(b.data.definitions) {
+    if seen[d]! {
+      out += [d];
+    }
+  }
+  out
+}
+
+struct CompList {
+  fns: vector<integer>,
+}
+
+struct TarjanWork {
+  v: integer,
+  edge_i: integer,
+}
+
+fn tarjan_components(b: ir::Bundle, fns: vector<integer>) -> vector<CompList> {
+  n_defs = len(b.data.definitions);
+  in_set: vector<boolean> = [for _ in 0..n_defs { false }];
+  for d in fns {
+    in_set[d] = true;
+  }
+  edges: vector<CompList> = [for d in 0..n_defs {
+    if in_set[d]! {
+      cs = [for c in callees_of(b, d) if in_set[c]! { c }];
+      CompList { fns: cs }
+    } else {
+      CompList { fns: [] }
+    }
+  }];
+  idx_of: vector<integer> = [for _ in 0..n_defs { -1 }];
+  low_of: vector<integer> = [for _ in 0..n_defs { -1 }];
+  on_stack: vector<boolean> = [for _ in 0..n_defs { false }];
+  stack: vector<integer> = [];
+  out: vector<CompList> = [];
+  next_idx = 0;
+
+  for root in fns {
+    if idx_of[root]! >= 0 {
+      continue;
+    }
+    work: vector<TarjanWork> = [TarjanWork { v: root, edge_i: 0 }];
+    idx_of[root] = next_idx;
+    low_of[root] = next_idx;
+    next_idx += 1;
+    stack += [root];
+    on_stack[root] = true;
+
+    while len(work) > 0 {
+      top_pos = len(work) - 1;
+      wf = work[top_pos]!;
+      v = wf.v;
+      succ = edges[v]!.fns;
+      if wf.edge_i < len(succ) {
+        w = succ[wf.edge_i]!;
+        work[top_pos] = TarjanWork { v: v, edge_i: wf.edge_i + 1 };
+        if idx_of[w]! >= 0 {
+          if on_stack[w]! && idx_of[w]! < low_of[v]! {
+            low_of[v] = idx_of[w]!;
+          }
+        } else {
+          idx_of[w] = next_idx;
+          low_of[w] = next_idx;
+          next_idx += 1;
+          stack += [w];
+          on_stack[w] = true;
+          work += [TarjanWork { v: w, edge_i: 0 }];
+        }
+        continue;
+      }
+      work = work[0..top_pos];
+      vi = idx_of[v]!;
+      vl = low_of[v]!;
+      if len(work) > 0 {
+        pv = work[len(work) - 1]!.v;
+        if vl < low_of[pv]! {
+          low_of[pv] = vl;
+        }
+      }
+      if vi == vl {
+        comp: vector<integer> = [];
+        popping = true;
+        while popping && len(stack) > 0 {
+          w = stack[len(stack) - 1]!;
+          stack = stack[0..len(stack) - 1];
+          on_stack[w] = false;
+          comp += [w];
+          if w == v {
+            popping = false;
+          }
+        }
+        out += [CompList { fns: comp }];
+      }
+    }
+  }
+  out
+}
+
+// ── Formatting findings, `ShapeOut`, `facts_text` (`src/store_records.rs:1767..2118`) ──
+
+struct ShapeOut {
+  lines: vector<text>,
+  facts: vector<text>,
+  top: boolean,
+  has_top_at: boolean,
+  top_line: integer,
+  top_shadow: boolean,
+  vetoed: vector<text>,
+  max_gs: integer,
+  shadowed: integer,
+}
+
+struct FnAnalysis {
+  d_nr: integer,
+  lines: vector<text>,
+  imprecise: boolean,
+  shape: ShapeOut,
+}
+
+fn line_note(line: integer) -> text {
+  if line == 0 { "" } else { " (line {line})" }
+}
+
+fn site_label(r: Run, site: integer) -> text {
+  if site < 0 || site >= len(r.sites) {
+    return "";
+  }
+  rec = r.sites[site]!;
+  if !terms_raw() {
+    at = if rec.line == 0 { "" } else { " at line {rec.line}" };
+    if rec.origin_kind == OR_MINT || rec.origin_kind == OR_MINT_INTO {
+      return "[the store made{at}] ";
+    }
+    if rec.origin_kind == OR_COPY {
+      return "[a copy made{at}] ";
+    }
+    if rec.origin_kind == OR_PLACE {
+      return "[the record placed{at}] ";
+    }
+    if rec.origin_kind == OR_CALL {
+      fnm = if rec.origin_nr >= 0 && rec.origin_nr < len(r.b.data.definitions) {
+        r.b.data.definitions[rec.origin_nr]!.name
+      } else {
+        "?"
+      };
+      if fnm.starts_with("n_") {
+        fnm = fnm[2..len(fnm)];
+      }
+      return "[the store `{fnm}(…)` answers{at}] ";
+    }
+    return "";
+  }
+  if rec.origin_kind == OR_MINT || rec.origin_kind == OR_MINT_INTO {
+    return "[store #{site}, minted] ";
+  }
+  if rec.origin_kind == OR_COPY {
+    return "[store #{site}, copied] ";
+  }
+  if rec.origin_kind == OR_PLACE {
+    return "[store #{site}, placed] ";
+  }
+  if rec.origin_kind == OR_CALL {
+    fnm = if rec.origin_nr >= 0 && rec.origin_nr < len(r.b.data.definitions) {
+      r.b.data.definitions[rec.origin_nr]!.name
+    } else {
+      "?"
+    };
+    return "[store #{site}, answered by {fnm}] ";
+  }
+  ""
+}
+
+fn finding_cmp(a: Finding, b: Finding) -> integer {
+  if a.kind < b.kind { return -1; }
+  if a.kind > b.kind { return 1; }
+  if a.site < b.site { return -1; }
+  if a.site > b.site { return 1; }
+  if a.detail < b.detail { return -1; }
+  if a.detail > b.detail { return 1; }
+  0
+}
+
+fn sorted_findings(fs: vector<Finding>) -> vector<Finding> {
+  out: vector<Finding> = [];
+  for f in fs {
+    placed = false;
+    next: vector<Finding> = [];
+    for x in out {
+      if !placed && finding_cmp(f, x) < 0 {
+        next += [f];
+        placed = true;
+      }
+      next += [x];
+    }
+    if !placed {
+      next += [f];
+    }
+    out = next;
+  }
+  out
+}
+
+fn sorted_shape_findings(fs: vector<ShapeFinding>) -> vector<ShapeFinding> {
+  out: vector<ShapeFinding> = [];
+  for f in fs {
+    placed = false;
+    next: vector<ShapeFinding> = [];
+    for x in out {
+      lt = f.kind < x.kind || (f.kind == x.kind && f.line < x.line);
+      if !placed && lt {
+        next += [f];
+        placed = true;
+      }
+      next += [x];
+    }
+    if !placed {
+      next += [f];
+    }
+    out = next;
+  }
+  out
+}
+
+fn first_backtick_subject(detail: text) -> text {
+  p1 = detail.find("`");
+  if p1 == null {
+    return "";
+  }
+  after = detail[p1! + 1..len(detail)];
+  p2 = after.find("`");
+  if p2 == null {
+    return "";
+  }
+  after[0..p2!]
+}
+
+fn shape_out_of(r: Run) -> ShapeOut {
+  sfs = sorted_shape_findings(r.shape.findings);
+  lines: vector<text> = [];
+  if len(sfs) > 0 {
+    terms = terms_of(r.b, r.d_nr);
+    for sf in sfs {
+      witness = store_records_story::witness_get(r, sf.kind, sf.line);
+      detail = terms_say(terms, sf.detail, sf.line);
+      lines += ["store-{sf.kind} {detail}{line_note(sf.line)}{witness}"];
+    }
+  }
+  facts: vector<text> = if r.facts_enabled {
+    store_records_story::story_lines(r)
+  } else {
+    []
+  };
+  ShapeOut {
+    lines: lines,
+    facts: facts,
+    top: r.shape.top,
+    has_top_at: r.shape.has_top_at,
+    top_line: r.shape.top_line,
+    top_shadow: r.shape.top_shadow,
+    vetoed: [],
+    max_gs: r.shape.max_gs,
+    shadowed: r.shape.shadowed
+  }
+}
+
+fn facts_text(imprecise: boolean, shape: ShapeOut) -> text {
+  if shape.top {
+    ln = if shape.has_top_at { shape.top_line } else { 0 };
+    return "stores=gave-up line={ln}";
+  }
+  if imprecise {
+    return "stores=unknown";
+  }
+  out = "";
+  for l in shape.facts {
+    if !l#first { out += "\n"; }
+    out += l;
+  }
+  out
+}
+
+struct AnalyseBundleOut {
+  ops: SrOps,
+  summaries: vector<Summary>,
+  has_summary: vector<boolean>,
+  results: vector<FnAnalysis>,
+}
+
+fn analyse_targets(b: ir::Bundle, targets: vector<integer>, want_facts: boolean) -> AnalyseBundleOut {
+  n_defs = len(b.data.definitions);
+  ops = ops_of(b);
+  is_target: vector<boolean> = [for _ in 0..n_defs { false }];
+  for d in targets {
+    if d >= 0 && d < n_defs && is_analysed_fn(b, d) {
+      is_target[d] = true;
+    }
+  }
+  fns = reachable_closure(b, [for d in 0..n_defs if is_target[d]! { d }]);
+  summaries: vector<Summary> = [for _ in 0..n_defs { sum_bottom() }];
+  has_summary: vector<boolean> = [for _ in 0..n_defs { false }];
+  for d in fns {
+    has_summary[d] = true;
+  }
+  shapes_gl = shapes_env_on();
+  by_fn: vector<FnAnalysis?> = [for _ in 0..n_defs { null }];
+
+  for comp in tarjan_components(b, fns) {
+    for _ in 0..8 {
+      changed = false;
+      for d in comp.fns {
+        tgt = is_target[d]!;
+        sh_on = tgt && (shapes_gl || want_facts);
+        fc_on = tgt && want_facts;
+        r = run_fn(b, ops, summaries, has_summary, d, fc_on, sh_on);
+        if tgt {
+          sh = shape_out_of(r);
+          lines: vector<text> = [];
+          fs = sorted_findings(r.findings);
+          if len(fs) > 0 {
+            terms = terms_of(b, d);
+            for f in fs {
+              detail = terms_say(terms, f.detail, f.line);
+              txt = "store-{f.kind} {site_label(r, f.site)}{detail}{line_note(f.line)}";
+              subj = first_backtick_subject(f.detail);
+              vetoed = if f.kind == "leak" {
+                store_records_story::vetoes_leak(r, f.site)
+              } else {
+                store_records_story::vetoes_finding(r, f.kind, subj, f.line)
+              };
+              if f.kind == "leak" && r.shape.explain {
+                why = store_records_story::leak_kept_by(r, f.site);
+                if why != null {
+                  eprintln("    leak of site {f.site} kept: {why!}");
+                }
+              }
+              if sh_on && vetoed {
+                sh.vetoed += [txt];
+              } else {
+                lines += [txt];
+              }
+            }
+          }
+          by_fn[d] = FnAnalysis {
+            d_nr: d,
+            lines: lines,
+            imprecise: r.imprecise,
+            shape: sh
+          };
+        }
+        next_sum = if r.imprecise {
+          sum_unknown()
+        } else {
+          summary_join(summaries[d]!, r.answer)
+        };
+        if !sum_eq(next_sum, summaries[d]!) {
+          summaries[d] = next_sum;
+          changed = true;
+        }
+      }
+      if !changed {
+        break;
+      }
+    }
+  }
+
+  results: vector<FnAnalysis> = [];
+  for d in 0..n_defs {
+    if by_fn[d] != null {
+      results += [by_fn[d]!];
+    }
+  }
+  AnalyseBundleOut {
+    ops: ops,
+    summaries: summaries,
+    has_summary: has_summary,
+    results: results
+  }
+}
+
+// ── `@FR-B-Scope` out-of-scope check (`src/scope_check.rs`) ──
+
+struct ScopeFinding {
+  d_nr: integer,
+  var_nr: integer,
+  var_scope: integer,
+  use_scope: integer,
+  line: integer,
+}
+
+struct ScopeWalk {
+  releases: vector<integer>,
+  yielded: vector<integer>,
+  line: integer,
+  open: vector<integer>,
+  found: vector<ScopeFinding>,
+}
+
+fn type_holds_no_store(tp: ir::TypeT) -> boolean {
+  match binds::base(tp) {
+    TyInteger { spec: _ } => true,
+    TyBoolean => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyEnum { n: _, is_ref, dep: _ } => !is_ref,
+    TyTuple { elems } => {
+      for e in elems {
+        if !type_holds_no_store(e) {
+          return false;
+        }
+      }
+      true
+    }
+    _ => false,
+  }
+}
+
+fn is_scope_constant(b: ir::Bundle, val: ir::Node) -> boolean {
+  match binds::unspan_node(val) {
+    NdNull => true,
+    NdInt { n: _ } => true,
+    NdEnum { ord: _, tp: _ } => true,
+    NdBoolean { b: _ } => true,
+    NdFloat { f: _ } => true,
+    NdLong { n: _ } => true,
+    NdSingle { f: _ } => true,
+    NdText { s: _ } => true,
+    NdTuple { items } => {
+      for it in items {
+        if !is_scope_constant(b, it) {
+          return false;
+        }
+      }
+      true
+    }
+    NdCall { def_nr: op, args } => {
+      if len(args) != 0 || op < 0 || op >= len(b.data.definitions) {
+        return false;
+      }
+      nm = b.data.definitions[op]!.name;
+      nm.starts_with("OpConv") && nm.ends_with("FromNull")
+    }
+    _ => false,
+  }
+}
+
+fn collect_yield_scopes(n: ir::Node, out: vector<integer>) -> vector<integer> {
+  res = out;
+  match binds::unspan_node(n) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      res += [bl.scope];
+      if len(bl.operators) > 0 {
+        res = collect_yield_scopes(bl.operators[len(bl.operators) - 1]!, res);
+      }
+    }
+    NdIf { cond: _, t, f } => {
+      res = collect_yield_scopes(t, res);
+      res = collect_yield_scopes(f, res);
+    }
+    _ => {}
+  }
+  res
+}
+
+fn scope_use_of(f: ir::Function, d_nr: integer, v: integer, sw: ScopeWalk) {
+  if v < 0 || v >= len(f.variables) {
+    return;
+  }
+  vr = f.variables[v]!;
+  if vr.argument || type_holds_no_store(vr.type_def[0] ?? ir::TyVoid) || iset_has(sw.yielded, v) {
+    return;
+  }
+  s = vr.scope;
+  if s < 0 || s == VMAX {
+    return;
+  }
+  for os in sw.open {
+    if os == s {
+      return;
+    }
+  }
+  for ex in sw.found {
+    if ex.var_nr == v {
+      return;
+    }
+  }
+  use_sc = if len(sw.open) > 0 { sw.open[len(sw.open) - 1]! } else { VMAX };
+  sw.found += [ScopeFinding {
+    d_nr: d_nr,
+    var_nr: v,
+    var_scope: s,
+    use_scope: use_sc,
+    line: sw.line
+  }];
+}
+
+fn walk_scope_node(b: ir::Bundle, f: ir::Function, d_nr: integer, n: ir::Node, sw: ScopeWalk) {
+  match n {
+    NdVar { n: v } => { scope_use_of(f, d_nr, v, sw); }
+    NdTupleGet { var: v, idx: _ } => { scope_use_of(f, d_nr, v, sw); }
+    NdFnRefDnr { n: v } => { scope_use_of(f, d_nr, v, sw); }
+    NdFnRef { def_nr: _, var: v, t: _ } => { scope_use_of(f, d_nr, v, sw); }
+    NdSet { var: v, inner: val } => {
+      walk_scope_node(b, f, d_nr, val, sw);
+      if !is_scope_constant(b, val) {
+        scope_use_of(f, d_nr, v, sw);
+      }
+    }
+    NdTuplePut { var: v, idx: _, inner: val } => {
+      walk_scope_node(b, f, d_nr, val, sw);
+      scope_use_of(f, d_nr, v, sw);
+    }
+    NdCall { def_nr: op, args } => {
+      if iset_has(sw.releases, op) && first_var(args, 0) != null {
+        for i in 1..len(args) {
+          walk_scope_node(b, f, d_nr, args[i]!, sw);
+        }
+      } else {
+        for a in args {
+          walk_scope_node(b, f, d_nr, a, sw);
+        }
+      }
+    }
+    NdCallRef { var: v, args } => {
+      scope_use_of(f, d_nr, v, sw);
+      for a in args {
+        walk_scope_node(b, f, d_nr, a, sw);
+      }
+    }
+    NdIter { var: v, create, next, init } => {
+      scope_use_of(f, d_nr, v, sw);
+      walk_scope_node(b, f, d_nr, create, sw);
+      walk_scope_node(b, f, d_nr, next, sw);
+      walk_scope_node(b, f, d_nr, init, sw);
+    }
+    NdBlock { block } => {
+      bl = block[0]!;
+      sw.open += [bl.scope];
+      for op in bl.operators {
+        walk_scope_node(b, f, d_nr, op, sw);
+      }
+      sw.open = sw.open[0..len(sw.open) - 1];
+      if len(bl.operators) > 0 {
+        wv = first_var([bl.operators[len(bl.operators) - 1]!], 0);
+        if wv != null {
+          sw.yielded = iset_add(sw.yielded, wv!);
+        }
+      }
+    }
+    NdLoop { block } => {
+      bl = block[0]!;
+      sw.open += [bl.scope];
+      for op in bl.operators {
+        walk_scope_node(b, f, d_nr, op, sw);
+      }
+      sw.open = sw.open[0..len(sw.open) - 1];
+      if len(bl.operators) > 0 {
+        wv = first_var([bl.operators[len(bl.operators) - 1]!], 0);
+        if wv != null {
+          sw.yielded = iset_add(sw.yielded, wv!);
+        }
+      }
+    }
+    NdIf { cond: c, t, f: e } => {
+      walk_scope_node(b, f, d_nr, c, sw);
+      cond_sc = collect_yield_scopes(c, []);
+      depth = len(sw.open);
+      sw.open += cond_sc;
+      walk_scope_node(b, f, d_nr, t, sw);
+      sw.open = sw.open[0..depth];
+      walk_scope_node(b, f, d_nr, e, sw);
+    }
+    NdInsert { items: args } => {
+      for a in args { walk_scope_node(b, f, d_nr, a, sw); }
+    }
+    NdTuple { items: args } => {
+      for a in args { walk_scope_node(b, f, d_nr, a, sw); }
+    }
+    NdParallel { arms: args } => {
+      for a in args { walk_scope_node(b, f, d_nr, a, sw); }
+    }
+    NdReturn { inner: v } => { walk_scope_node(b, f, d_nr, v, sw); }
+    NdDrop { inner: v } => { walk_scope_node(b, f, d_nr, v, sw); }
+    NdYield { inner: v } => { walk_scope_node(b, f, d_nr, v, sw); }
+    NdSpan { pos: _, inner: v } => { walk_scope_node(b, f, d_nr, v, sw); }
+    NdLine { n: l } => { sw.line = l; }
+    _ => {}
+  }
+}
+
+fn scope_check_findings(b: ir::Bundle, targets: vector<integer>) -> vector<ScopeFinding> {
+  releases: vector<integer> = [];
+  for d in b.data.definitions {
+    if d.name.starts_with("OpFree") {
+      releases = iset_add(releases, d#index);
+    }
+  }
+  out: vector<ScopeFinding> = [];
+  for d_nr in targets {
+    if d_nr < 0 || d_nr >= len(b.data.definitions) {
+      continue;
+    }
+    def = b.data.definitions[d_nr]!;
+    if def.def_type != 1 || len(def.code) == 0 || (binds::unspan_node(def.code[0]!) is NdNull) {
+      continue;
+    }
+    sw = ScopeWalk {
+      releases: releases,
+      yielded: [],
+      line: 0,
+      open: [0],
+      found: []
+    };
+    walk_scope_node(b, def.variables, d_nr, def.code[0]!, sw);
+    out += sw.found;
+  }
+  out
+}
+
+// ── Public entry points: `populate_store_facts` & `observe` ──
+
+pub fn populate_store_facts(b: ir::Bundle, from: integer, settled: vector<boolean>) {
+  if env_on("LOFT_NO_STORE_FACTS") {
+    return;
+  }
+  targets: vector<integer> = [];
+  for d in from..len(b.data.definitions) {
+    if (settled[d] ?? false) && is_analysed_fn(b, d) {
+      targets += [d];
+    }
+  }
+  if len(targets) == 0 {
+    return;
+  }
+  ab = analyse_targets(b, targets, true);
+  for fa in ab.results {
+    b.data.definitions[fa.d_nr]!.store_facts = facts_text(fa.imprecise, fa.shape);
+  }
+}
+
+fn summary_debug(sum: Summary) -> text {
+  if sum.kind == SUM_BOTTOM { return "Bottom"; }
+  if sum.kind == SUM_FRESH { return "Fresh"; }
+  if sum.kind == SUM_ARG { return "Arg({sum.a})"; }
+  if sum.kind == SUM_JOIN { return "Join({sum.a})"; }
+  if sum.kind == SUM_ARGS { return "Args({sum.a})"; }
+  if sum.kind == SUM_BUF { return "Buf({sum.a})"; }
+  if sum.kind == SUM_SLOT { return "Slot({sum.a}, {sum.b})"; }
+  if sum.kind == SUM_JOIN_SLOT { return "JoinSlot({sum.a}, {sum.b})"; }
+  if sum.kind == SUM_BUF_ARG { return "BufArg({sum.a}, {sum.b})"; }
+  "Unknown"
+}
+
+fn print_records_table(r: Run, name: text, sum: Summary) {
+  imp = if r.imprecise { " (imprecise: no findings)" } else { "" };
+  eprintln("[stores] fn {name}: answers {summary_debug(sum)}{imp}");
+  for i in 0..len(r.sites) {
+    sr = r.sites[i]!;
+    hs = "";
+    for hv in sr.holders {
+      if !hv#first { hs += ", "; }
+      hs += var_name(r, hv);
+    }
+    us = "";
+    for u in sr.uses {
+      if !u#first { us += ", "; }
+      us += u;
+    }
+    es = "";
+    for e in sr.ends {
+      if !e#first { es += ", "; }
+      es += e;
+    }
+    lbl = site_label(r, i);
+    if lbl.ends_with(" ") {
+      lbl = lbl[0..len(lbl) - 1];
+    }
+    eprintln("[stores]   #{i} {lbl} holders=[{hs}] uses=[{us}] ends=[{es}]");
+  }
+  for f in sorted_findings(r.findings) {
+    eprintln("[stores]   {f.kind} {site_label(r, f.site)}{f.detail}{line_note(f.line)}");
+  }
+}
+
+struct LifetimeRow {
+  file: text,
+  function: text,
+  line: integer,
+  kind: text,
+  rule: text,
+  reason: text,
+}
+
+fn rule_of_kind(kind: text) -> text {
+  if kind == "leak" { return "@FR-O-Complete"; }
+  if kind == "re-free" { return "@FR-H-FreeTwice"; }
+  if kind == "use-after-end" { return "@FR-H-Read"; }
+  if kind == "out-of-scope" { return "@FR-B-Scope"; }
+  if kind == "copied-lease" { return "@FR-H-Lease"; }
+  "@FR-O-Borrow"
+}
+
+fn is_all_digits(s: text) -> boolean {
+  if len(s) == 0 {
+    return false;
+  }
+  for ch in s {
+    if ch < '0' || ch > '9' {
+      return false;
+    }
+  }
+  true
+}
+
+fn parse_record_row(b: ir::Bundle, d_nr: integer, finding: text) -> LifetimeRow {
+  rest = if finding.starts_with("store-") { finding[6..len(finding)] } else { finding };
+  sp = rest.find(" ");
+  kind = if sp != null { rest[0..sp!] } else { rest };
+  body = if sp != null { rest[sp! + 1..len(rest)] } else { "" };
+  line = 0;
+  reason = body;
+  // Match `rest.rsplit_once(" (line ")` with trailing `)`.
+  if body.ends_with(")") {
+    rpos = body.rfind(" (line ");
+    if rpos != null {
+      num_s = body[rpos! + 7..len(body) - 1];
+      if is_all_digits(num_s) {
+        line = num_s as integer ?? 0;
+        reason = body[0..rpos!];
+      }
+    }
+  }
+  def = b.data.definitions[d_nr]!;
+  LifetimeRow {
+    file: def.variables.file,
+    function: def.name,
+    line: line,
+    kind: kind,
+    rule: rule_of_kind(kind),
+    reason: replace_all_str(reason, "\t", " ")
+  }
+}
+
+fn row_cmp(a: LifetimeRow, b: LifetimeRow) -> integer {
+  if a.file < b.file { return -1; }
+  if a.file > b.file { return 1; }
+  if a.function < b.function { return -1; }
+  if a.function > b.function { return 1; }
+  if a.line < b.line { return -1; }
+  if a.line > b.line { return 1; }
+  if a.kind < b.kind { return -1; }
+  if a.kind > b.kind { return 1; }
+  if a.rule < b.rule { return -1; }
+  if a.rule > b.rule { return 1; }
+  if a.reason < b.reason { return -1; }
+  if a.reason > b.reason { return 1; }
+  0
+}
+
+fn insert_row_sorted_dedup(rows: vector<LifetimeRow>, r: LifetimeRow) -> vector<LifetimeRow> {
+  out: vector<LifetimeRow> = [];
+  placed = false;
+  for x in rows {
+    c = row_cmp(r, x);
+    if c == 0 {
+      return rows;
+    }
+    if !placed && c < 0 {
+      out += [r];
+      placed = true;
+    }
+    out += [x];
+  }
+  if !placed {
+    out += [r];
+  }
+  out
+}
+
+struct KindCount {
+  kind: text,
+  count: integer,
+}
+
+fn add_kind_count(ks: vector<KindCount>, kind: text) -> vector<KindCount> {
+  out: vector<KindCount> = [];
+  placed = false;
+  for k in ks {
+    if k.kind == kind {
+      out += [KindCount { kind: kind, count: k.count + 1 }];
+      placed = true;
+    } else if !placed && kind < k.kind {
+      out += [KindCount { kind: kind, count: 1 }, k];
+      placed = true;
+    } else {
+      out += [k];
+    }
+  }
+  if !placed {
+    out += [KindCount { kind: kind, count: 1 }];
+  }
+  out
+}
+
+fn run_lifetime_check(b: ir::Bundle, out_dest: text, ab: AnalyseBundleOut, scope_fs: vector<ScopeFinding>) {
+  rows: vector<LifetimeRow> = [];
+  for fa in ab.results {
+    if !fa.imprecise {
+      for l in fa.lines {
+        rows = insert_row_sorted_dedup(rows, parse_record_row(b, fa.d_nr, l));
+      }
+      if !fa.shape.top {
+        for sl in fa.shape.lines {
+          nl = sl.find("\n");
+          first = if nl != null { sl[0..nl!] } else { sl };
+          sp = first.find(" ");
+          kd = if sp != null { first[0..sp!] } else { first };
+          dt = if sp != null { first[sp! + 1..len(first)] } else { "" };
+          rows = insert_row_sorted_dedup(rows, parse_record_row(b, fa.d_nr, "{kd} (heap graphs) {dt}"));
+        }
+      }
+    }
+  }
+  for sf in scope_fs {
+    def = b.data.definitions[sf.d_nr]!;
+    vnm = def.variables.variables[sf.var_nr]!.name;
+    rows = insert_row_sorted_dedup(rows, LifetimeRow {
+      file: def.variables.file,
+      function: def.name,
+      line: sf.line,
+      kind: "out-of-scope",
+      rule: "@FR-B-Scope",
+      reason: "`{vnm}` is used outside its scope: declared in scope {sf.var_scope}, used in scope {sf.use_scope}, after that scope's end released its value"
+    });
+  }
+
+  report = "";
+  kinds: vector<KindCount> = [];
+  fn_keys: vector<text> = [];
+  for r in rows {
+    site = if r.line == 0 { "-" } else { "line {r.line}" };
+    report += "{r.file}\t{r.function}\t{r.rule}\t{r.kind}\t{site}\t{r.reason}\n";
+    kinds = add_kind_count(kinds, r.kind);
+    fk = "{r.file}\t{r.function}";
+    seen_fk = false;
+    for x in fn_keys {
+      if x == fk { seen_fk = true; }
+    }
+    if !seen_fk {
+      fn_keys += [fk];
+    }
+  }
+  if len(rows) == 0 {
+    report += "# no problems\n";
+  } else {
+    per = "";
+    for kc in kinds {
+      if !kc#first { per += ", "; }
+      per += "{kc.kind}={kc.count}";
+    }
+    report += "# {len(rows)} problem(s) in {len(fn_keys)} function(s) ({per})\n";
+  }
+  if out_dest == "-" {
+    eprint(report);
+  } else {
+    f = file(out_dest);
+    f.write(report);
+  }
+}
+
+pub fn observe(b: ir::Bundle, from: integer) {
+  table_env = env_variable("LOFT_STORE_TABLE");
+  facts_env = env_variable("LOFT_STORE_FACTS");
+  oracle_env = env_variable("LOFT_OWN_ORACLE");
+  life_env = env_variable("LOFT_LIFETIME_CHECK");
+  has_table = len(table_env) > 0;
+  has_facts = len(facts_env) > 0;
+  check = oracle_env == "check-records";
+  has_life = len(life_env) > 0;
+  if !has_table && !has_facts && !check && !has_life {
+    return;
+  }
+  // When `LOFT_STORE_ONLY_PROGRAM=1` is set, restrict to `d >= from`; by default match Rust
+  // (`0..len(definitions)`).
+  lo = if env_on("LOFT_STORE_ONLY_PROGRAM") { from } else { 0 };
+  targets: vector<integer> = [];
+  for d in lo..len(b.data.definitions) {
+    if is_analysed_fn(b, d) {
+      if (check || has_life)
+          || (has_table && b.data.definitions[d]!.name.find(table_env) != null)
+          || (has_facts && b.data.definitions[d]!.name.find(facts_env) != null) {
+        targets += [d];
+      }
+    }
+  }
+  ab = analyse_targets(b, targets, has_facts);
+
+  if has_table || has_facts || check {
+    reds = 0;
+    shape_reds = 0;
+    shape_top = 0;
+    shape_max = 0;
+    shadowed = 0;
+    vetoed = 0;
+    sh_on = shapes_env_on();
+    for fa in ab.results {
+      d = fa.d_nr;
+      nm = b.data.definitions[d]!.name;
+      shown = has_table && nm.find(table_env) != null;
+      f_shown = has_facts && nm.find(facts_env) != null;
+      if !shown && !f_shown && !check {
+        continue;
+      }
+      if shown {
+        r = run_fn(b, ab.ops, ab.summaries, ab.has_summary, d, false, false);
+        print_records_table(r, nm, ab.summaries[d]!);
+      }
+      if check && !fa.imprecise {
+        for l in fa.lines {
+          eprintln("RED {nm}: {l}");
+          reds += 1;
+        }
+      }
+      if f_shown {
+        ft = facts_text(fa.imprecise, fa.shape);
+        if len(ft) > 0 {
+          for l in ft.split('\n') {
+            eprintln("STATE {nm}: {l}");
+          }
+        }
+      }
+      if check {
+        if fa.shape.max_gs > shape_max {
+          shape_max = fa.shape.max_gs;
+        }
+        shadowed += fa.shape.shadowed;
+        if !fa.imprecise {
+          for vl in fa.shape.vetoed {
+            eprintln("VETO {nm}: {vl}");
+            vetoed += 1;
+          }
+        }
+        if fa.shape.top || fa.imprecise {
+          if fa.shape.top {
+            shape_top += 1;
+          }
+          if fa.shape.has_top_at {
+            sh_note = if fa.shape.top_shadow { " (in an arm the records rule out)" } else { "" };
+            eprintln("SHAPE {nm}: gave up at line {fa.shape.top_line}{sh_note}: more graphs than the cap");
+          }
+        } else {
+          for sl in fa.shape.lines {
+            eprintln("SHAPE {nm}: {sl}");
+            shape_reds += 1;
+          }
+        }
+      }
+    }
+    if check {
+      eprintln("STORE-RECORDS: {reds} RED finding(s)");
+      if sh_on {
+        eprintln("STORE-SHAPES: {shape_reds} finding(s); gave up in {shape_top} function(s); at most {shape_max} graph(s); {shadowed} arm(s) the records rule out and a graph runs; {vetoed} records finding(s) vetoed");
+      }
+      all_fn_nrs: vector<integer> = [for d in lo..len(b.data.definitions) { d }];
+      sfs = scope_check_findings(b, all_fn_nrs);
+      for sf in sfs {
+        def = b.data.definitions[sf.d_nr]!;
+        vnm = def.variables.variables[sf.var_nr]!.name;
+        eprintln("RED {def.name}: store-out-of-scope {vnm} (v{sf.var_nr}) of scope {sf.var_scope} used in scope {sf.use_scope} (@FR-B-Scope)");
+      }
+      eprintln("SCOPE-CHECK: {len(sfs)} RED finding(s)");
+    }
+  }
+
+  if has_life {
+    all_fn_nrs: vector<integer> = [for d in lo..len(b.data.definitions) { d }];
+    sfs = scope_check_findings(b, all_fn_nrs);
+    run_lifetime_check(b, life_env, ab, sfs);
+  }
+}
