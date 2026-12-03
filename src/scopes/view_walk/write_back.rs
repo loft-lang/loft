@@ -286,7 +286,7 @@ impl ViewWalk<'_> {
         collect_tails(rhs, &mut tails);
         let projections = self.data.op_sets().projections.clone();
         for tail in tails {
-            let Value::Call(op, args) = tail else {
+            let Value::Call(op, args) = tail.unspan() else {
                 continue;
             };
             if !projections.contains(op) {

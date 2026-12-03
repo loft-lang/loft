@@ -9904,7 +9904,7 @@ pub(crate) fn call_written_roots(
     memo: &mut HashMap<u32, HashSet<u16>>,
 ) -> Vec<u16> {
     let mut written = Vec::new();
-    match n {
+    match n.unspan() {
         Value::Call(callee, args) => {
             let def = data.def(*callee);
             if def.name().starts_with("Op") {
