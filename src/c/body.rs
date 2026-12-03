@@ -125,6 +125,17 @@ fn copy_into_sub(data: &crate::data::Data, n: &Value, r: u16) -> bool {
         && crate::opt::body_writes::sub_record(data, &a[1]).is_some_and(|(root, _, _)| root == r))
 }
 
+/// How [`FnWriter::value_args`] evaluates a call's ordinary arguments.
+#[derive(Clone, Copy)]
+struct ArgOrder {
+    /// The callee runs no store write, so a text argument is read in place, as a text value
+    /// op reads it (`@FR-F-ParamText`).
+    reads: bool,
+    /// Tuple arguments are read after these (`@FR-R-ValueRecord`'s argument order clause): an
+    /// argument that may write is evaluated in order, never inside the call's own expression.
+    hoist_writers: bool,
+}
+
 /// `LOFT_NO_FIELD_VIEW=1`: every text field operand is copied (`text_reads`).
 fn no_field_view() -> bool {
     crate::env_once!(std::env::var("LOFT_NO_FIELD_VIEW").is_ok_and(|v| v != "0"))
@@ -9262,7 +9273,11 @@ impl FnWriter<'_> {
         // A callee that runs no store write reads a text argument as a text VALUE op
         // does (`@FR-F-ParamText`) — unless a store place goes to a `&` parameter, which its twin writes.
         let reads = places == 0 && cx.call_keeps_stores(d);
-        let r = self.value_args(args, &shapes, &values, &mut xs, reads, defer, ind);
+        let order = ArgOrder {
+            reads,
+            hoist_writers: defer,
+        };
+        let r = self.value_args(args, &shapes, &values, &mut xs, order, ind);
         self.slice_carriers.truncate(carriers);
         r?;
         if defer {
@@ -9670,8 +9685,7 @@ impl FnWriter<'_> {
         shapes: &[CType],
         values: &[usize],
         xs: &mut [String],
-        reads: bool,
-        hoist_writers: bool,
+        order: ArgOrder,
         ind: usize,
     ) -> Result<(), String> {
         let mut rest = Vec::new();
@@ -9694,9 +9708,9 @@ impl FnWriter<'_> {
         for (k, &i) in rest.iter().enumerate() {
             // `hoist_writers`: an argument that may write is evaluated here, in order, never
             // inside the call's own expression — tuple arguments are read after it.
-            let later_writes = (hoist_writers && self.may_write(&args[i]))
+            let later_writes = (order.hoist_writers && self.may_write(&args[i]))
                 || rest[k + 1..].iter().any(|&j| self.may_write(&args[j]));
-            let e = if reads {
+            let e = if order.reads {
                 self.text_read(&args[i], later_writes, off, ind)?
             } else {
                 self.arg_with(&args[i], later_writes, ind)?
@@ -9800,15 +9814,11 @@ impl FnWriter<'_> {
                 .ok_or_else(|| format!("a function value returning {}", type_word(&ret)))?
         };
         let sig = cx.fn_sig(modes, ret);
-        self.value_args(
-            &args[..shapes.len()],
-            &shapes,
-            &values,
-            &mut xs,
-            false,
-            false,
-            ind,
-        )?;
+        let order = ArgOrder {
+            reads: false,
+            hoist_writers: false,
+        };
+        self.value_args(&args[..shapes.len()], &shapes, &values, &mut xs, order, ind)?;
         let mut list = vec![self.var(v)];
         list.extend(xs);
         // `@FR-R-FnRefBuffer`: a kept binding hands its own store to the target.

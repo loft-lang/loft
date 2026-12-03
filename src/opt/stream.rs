@@ -166,8 +166,14 @@ fn statements(ops: &[Value]) -> Vec<usize> {
         .collect()
 }
 
+/// The variables a producer names and the ones it sets.
+struct Producer {
+    named: BTreeSet<u16>,
+    set: BTreeSet<u16>,
+}
+
 /// Every variable `v` names, and every variable it sets.
-fn names(v: &Value) -> (BTreeSet<u16>, BTreeSet<u16>) {
+fn names(v: &Value) -> Producer {
     let mut named = BTreeSet::new();
     let mut set = BTreeSet::new();
     v.walk(&mut |n| {
@@ -178,7 +184,7 @@ fn names(v: &Value) -> (BTreeSet<u16>, BTreeSet<u16>) {
             set.insert(*x);
         }
     });
-    (named, set)
+    Producer { named, set }
 }
 
 /// The walk over `vec` at index `idx` the loop `lp` is: its element variable, the element read
@@ -188,7 +194,7 @@ fn match_walk(ops: &Ops, lp: &Block, vec: u16, idx: u16) -> Option<(u16, u32, us
     if st.len() < 2 {
         return None;
     }
-    let Value::Set(elm, next) = lp.operators[st[0]].unspan() else {
+    let Value::Set(element, next) = lp.operators[st[0]].unspan() else {
         return None;
     };
     let Value::Block(nb) = next.unspan() else {
@@ -215,8 +221,8 @@ fn match_walk(ops: &Ops, lp: &Block, vec: u16, idx: u16) -> Option<(u16, u32, us
     if gargs.len() != 2 || int(&gargs[1])? != 0 || !ops.pairs.iter().any(|(_, g)| g == get) {
         return None;
     }
-    let elem = call(&gargs[0], ops.get_vector_nullable)?;
-    if var(&elem[0])? != vec || var(&elem[2])? != idx {
+    let vec_read = call(&gargs[0], ops.get_vector_nullable)?;
+    if var(&vec_read[0])? != vec || var(&vec_read[2])? != idx {
         return None;
     }
     let end = call(break_test(&lp.operators[st[1]])?, ops.le_int)?;
@@ -233,7 +239,7 @@ fn match_walk(ops: &Ops, lp: &Block, vec: u16, idx: u16) -> Option<(u16, u32, us
     {
         last = at;
     }
-    Some((*elm, *get, last + 1))
+    Some((*element, *get, last + 1))
 }
 
 /// The comprehension `comp`'s result variable and the store it is made in: the first statement
@@ -270,7 +276,7 @@ fn push_site(ops: &Ops, comp: &Block, r: u16) -> Option<(Vec<usize>, u32)> {
         path: &mut Vec<usize>,
         out: &mut Vec<Found>,
     ) {
-        let last = statements(list).last().copied();
+        let final_at = statements(list).last().copied();
         for (i, v) in list.iter().enumerate() {
             path.push(i);
             match v.unspan() {
@@ -278,7 +284,7 @@ fn push_site(ops: &Ops, comp: &Block, r: u16) -> Option<(Vec<usize>, u32)> {
                     out.push(Found {
                         path: path.clone(),
                         op: *d,
-                        ok: depth == 1 && loop_list && last == Some(i),
+                        ok: depth == 1 && loop_list && final_at == Some(i),
                     });
                 }
                 Value::Loop(b) => find(ops, &b.operators, r, depth + 1, true, path, out),
@@ -334,39 +340,55 @@ fn breaks_out(body: &[Value]) -> bool {
     body.iter().any(|v| walk(v, 0))
 }
 
-/// Why the walk body `body` is not LOCAL against the producer, or `None` when it is.
+/// What every step of the pass reads for one function: the definitions, the operator numbers,
+/// the function's name (for the trace and the census) and how many times its code names each
+/// variable.
+#[derive(Clone, Copy)]
+struct Pass<'a> {
+    data: &'a Data,
+    ops: &'a Ops,
+    fname: &'a str,
+    counts: &'a HashMap<u16, usize>,
+}
+
+/// A walk a pattern may fuse: its body, its element variable, the variables it may not name
+/// (the vector, its index and the producer's result) and the results of the comprehensions
+/// enclosing the pattern, which it may push into.
+struct Walk<'b> {
+    body: &'b [Value],
+    element: u16,
+    hidden: [u16; 3],
+    fresh: &'b [u16],
+}
+
+/// Why the walk is not LOCAL against the producer, or `None` when it is.
 fn walk_not_local(
-    data: &Data,
-    ops: &Ops,
+    pass: &Pass,
     vars: &Function,
-    body: &[Value],
-    elm: u16,
-    hidden: &[u16],
-    fresh: &[u16],
-    producer: (&BTreeSet<u16>, &BTreeSet<u16>),
+    walk: &Walk,
+    producer: &Producer,
 ) -> Option<&'static str> {
-    let (p_named, p_set) = producer;
-    let mut named = BTreeSet::new();
-    let mut set = BTreeSet::new();
-    let mut pushed = BTreeSet::new();
+    let mut body_named = BTreeSet::new();
+    let mut body_set = BTreeSet::new();
+    let mut push_targets = BTreeSet::new();
     let mut why = None;
-    for v in body {
+    for v in walk.body {
         v.walk(&mut |n| {
             if let Some(x) = n.var_named_here() {
-                named.insert(x);
+                body_named.insert(x);
             }
             match n {
                 Value::Set(x, _) => {
-                    set.insert(*x);
+                    body_set.insert(*x);
                 }
                 Value::Call(d, a) => {
-                    let name = data.def(*d).name();
+                    let name = pass.data.def(*d).name();
                     if !name.starts_with("Op") {
                         why.get_or_insert("the walk calls a function");
-                    } else if ops.is_push(*d)
+                    } else if pass.ops.is_push(*d)
                         && let Some(t) = a.first().and_then(var)
                     {
-                        pushed.insert(t);
+                        push_targets.insert(t);
                     } else if !pure_op(name, a) {
                         why.get_or_insert("the walk may write a store or fault");
                     }
@@ -384,29 +406,17 @@ fn walk_not_local(
     if why.is_some() {
         return why;
     }
-    for x in &named {
-        if *x == elm {
+    for x in &body_named {
+        if *x == walk.element {
             continue;
         }
-        if hidden.contains(x) {
+        if walk.hidden.contains(x) {
             return Some("the walk names the vector, its result or its index");
         }
-        if fresh.contains(x) && pushed.contains(x) && !p_named.contains(x) {
+        if walk.fresh.contains(x) && push_targets.contains(x) && !producer.named.contains(x) {
             // A push target: the result of a comprehension enclosing the pattern.  Every naming
             // of it must be a push's target.
-            let (mut names, mut pushes) = (0, 0);
-            for v in body {
-                v.walk(&mut |n| {
-                    names += usize::from(n.names_var_here(*x));
-                    if let Value::Call(d, a) = n
-                        && ops.is_push(*d)
-                        && a.first().and_then(var) == Some(*x)
-                    {
-                        pushes += 1;
-                    }
-                });
-            }
-            if names != pushes {
+            if push_target_read(pass, walk.body, *x) {
                 return Some("the walk reads the result it pushes into");
             }
             continue;
@@ -414,49 +424,59 @@ fn walk_not_local(
         if !crate::data::is_scalar(vars.tp(*x)) {
             return Some("the walk names a variable that is not a scalar");
         }
-        if set.contains(x) {
-            if p_named.contains(x) {
+        if body_set.contains(x) {
+            if producer.named.contains(x) {
                 return Some("the walk sets a variable the producer names");
             }
-        } else if p_set.contains(x) {
+        } else if producer.set.contains(x) {
             return Some("the walk reads a variable the producer sets");
         }
     }
     None
 }
 
+/// Does `body` name the push target `target` anywhere but as a push's target?
+fn push_target_read(pass: &Pass, body: &[Value], target: u16) -> bool {
+    let (mut mentions, mut push_count) = (0, 0);
+    for v in body {
+        v.walk(&mut |n| {
+            mentions += usize::from(n.names_var_here(target));
+            if let Value::Call(d, a) = n
+                && pass.ops.is_push(*d)
+                && a.first().and_then(var) == Some(target)
+            {
+                push_count += 1;
+            }
+        });
+    }
+    mentions != push_count
+}
+
 /// Why the producer `prod` is not LOCAL (needed when the walk can break out, which skips its
 /// later turns), or `None`.  Local: it calls only operators that neither write nor raise, and
-/// writes only its result `r`, its store, and variables named nowhere outside it (`counts`
-/// holds each variable's namings in the whole function).
-fn producer_not_local(
-    data: &Data,
-    ops: &Ops,
-    prod: &Value,
-    r: u16,
-    store: u16,
-    counts: &HashMap<u16, usize>,
-) -> Option<&'static str> {
+/// writes only its result `result`, its store, and variables named nowhere outside it
+/// (`pass.counts` holds each variable's namings in the whole function).
+fn producer_not_local(pass: &Pass, prod: &Value, result: u16, store: u16) -> Option<&'static str> {
     let mut inside: HashMap<u16, usize> = HashMap::new();
     prod.walk(&mut |n| {
         if let Some(x) = n.var_named_here() {
             *inside.entry(x).or_insert(0) += 1;
         }
     });
-    let own = |x: u16| x == r || x == store || inside.get(&x) == counts.get(&x);
+    let own = |x: u16| x == result || x == store || inside.get(&x) == pass.counts.get(&x);
     let mut why = None;
     prod.walk(&mut |n| match n {
         Value::Set(x, _) if !own(*x) => {
             why.get_or_insert("the walk breaks and the producer sets a variable named outside it");
         }
         Value::Call(d, a) => {
-            let name = data.def(*d).name();
+            let name = pass.data.def(*d).name();
             if !name.starts_with("Op") {
                 why.get_or_insert("the walk breaks and the producer calls a function");
             } else if !pure_op(name, a) {
                 let target = a.first().and_then(var);
-                let pushes_r = ops.is_push(*d) && target == Some(r);
-                if !pushes_r && !target.is_some_and(own) {
+                let pushes_result = pass.ops.is_push(*d) && target == Some(result);
+                if !pushes_result && !target.is_some_and(own) {
                     why.get_or_insert(
                         "the walk breaks and the producer writes a store or may fault",
                     );
@@ -482,126 +502,176 @@ fn name_counts(code: &Value) -> HashMap<u16, usize> {
     out
 }
 
-/// Fuse every pattern in `list` whose parts pass; answers how many.
-fn fuse_list(
-    data: &Data,
+/// A walk over a fresh comprehension in a statement list: `V = {comprehension}` at `set_at`,
+/// `I = -1` at `start_at` and the walk's loop at `loop_at`, with the walk's element variable, its
+/// element read and where its body starts in the loop.
+struct Pattern {
+    set_at: usize,
+    start_at: usize,
+    loop_at: usize,
+    vec: u16,
+    idx: u16,
+    element: u16,
+    get: u32,
+    body_at: usize,
+    scope: u16,
+}
+
+/// The pattern at statement positions `set_at`, `start_at` and `loop_at` of `list`, if those
+/// statements are one.
+fn pattern_at(
     ops: &Ops,
+    list: &[Value],
+    set_at: usize,
+    start_at: usize,
+    loop_at: usize,
+) -> Option<Pattern> {
+    let (Value::Set(vec, prod), Value::Set(idx, start), Value::Loop(lp)) = (
+        list[set_at].unspan(),
+        list[start_at].unspan(),
+        list[loop_at].unspan(),
+    ) else {
+        return None;
+    };
+    let Value::Block(comp) = prod.unspan() else {
+        return None;
+    };
+    if comp.name != COMPREHENSION || int(start) != Some(-1) {
+        return None;
+    }
+    let (element, get, body_at) = match_walk(ops, lp, *vec, *idx)?;
+    Some(Pattern {
+        set_at,
+        start_at,
+        loop_at,
+        vec: *vec,
+        idx: *idx,
+        element,
+        get,
+        body_at,
+        scope: lp.scope,
+    })
+}
+
+/// Where the producer of pattern `pat` pushes — the path `fuse` splices the walk's body at — or
+/// why the pattern may not fuse: the producer's shape, then the ORDER clause.
+fn admit(
+    pass: &Pass,
     vars: &Function,
-    list: &mut Vec<Value>,
+    list: &[Value],
+    pat: &Pattern,
     fresh: &[u16],
-    fname: &str,
-    counts: &HashMap<u16, usize>,
-) -> usize {
+) -> Result<Vec<usize>, &'static str> {
+    let (Value::Set(_, prod), Value::Loop(lp)) =
+        (list[pat.set_at].unspan(), list[pat.loop_at].unspan())
+    else {
+        unreachable!("pattern_at matched these statements")
+    };
+    let Value::Block(comp) = prod.unspan() else {
+        unreachable!("pattern_at matched a comprehension")
+    };
+    let (result, store) = comprehension_result(pass.ops, comp)
+        .ok_or("the producer's result is not a fresh vector")?;
+    let (path, push_op) = push_site(pass.ops, comp, result)
+        .ok_or("the producer does not push once, last, in its outer loop")?;
+    if !pass
+        .ops
+        .pairs
+        .iter()
+        .any(|(p, g)| *p == push_op && *g == pat.get)
+    {
+        return Err("the walk reads another kind than the producer pushes");
+    }
+    // The result named only where the comprehension makes, fills and answers it.
+    let mut result_names = 0;
+    for v in &comp.operators {
+        v.walk(&mut |x| result_names += usize::from(x.names_var_here(result)));
+    }
+    if result_names != 3 {
+        return Err("the producer's result is named elsewhere");
+    }
+    let named_after = list[pat.loop_at + 1..]
+        .iter()
+        .any(|v| v.reads_var(pat.vec) || v.reads_var(pat.idx));
+    if named_after {
+        return Err("the vector or its index is named after the walk");
+    }
+    let walk = Walk {
+        body: &lp.operators[pat.body_at..],
+        element: pat.element,
+        hidden: [pat.vec, pat.idx, result],
+        fresh,
+    };
+    if let Some(why) = walk_not_local(pass, vars, &walk, &names(prod)) {
+        return Err(why);
+    }
+    if breaks_out(walk.body)
+        && let Some(why) = producer_not_local(pass, prod, result, store)
+    {
+        return Err(why);
+    }
+    Ok(path)
+}
+
+/// Fuse admitted pattern `pat`: the walk's body replaces the push at `path`, the element bound
+/// to the pushed value, and the index and the walk go.
+fn fuse(list: &mut Vec<Value>, pat: &Pattern, path: &[usize]) {
+    let Value::Loop(lp) = list[pat.loop_at].unspan() else {
+        unreachable!("pattern_at matched the walk's loop")
+    };
+    let body: Vec<Value> = lp.operators[pat.body_at..].to_vec();
+    let Value::Set(_, prod) = list[pat.set_at].unspan_mut() else {
+        unreachable!("pattern_at matched the producer's set")
+    };
+    let Value::Block(comp) = prod.unspan_mut() else {
+        unreachable!("pattern_at matched a comprehension")
+    };
+    let push_list = list_at(comp, path).expect("push_site's path leads to the push");
+    let push_at = *path.last().expect("a push path is never empty");
+    let Value::Call(_, args) = push_list[push_at].unspan_mut() else {
+        unreachable!("push_site found a push call")
+    };
+    let pushed = std::mem::replace(&mut args[1], Value::Null);
+    let mut with = vec![Value::Set(pat.element, Box::new(pushed))];
+    with.extend(body);
+    push_list.splice(push_at..=push_at, with);
+    list.remove(pat.loop_at);
+    list.remove(pat.start_at);
+}
+
+/// Fuse every pattern in `list` that `admit` passes; answers how many.
+fn fuse_list(pass: &Pass, vars: &Function, list: &mut Vec<Value>, fresh: &[u16]) -> usize {
     let mut fused = 0;
-    let mut at = 0;
+    let mut from = 0;
     loop {
-        let st = statements(list);
-        let Some(k) = st.iter().position(|i| *i >= at) else {
+        let stmts = statements(list);
+        let Some(first) = stmts.iter().position(|i| *i >= from) else {
             break;
         };
-        if k + 2 >= st.len() {
+        if first + 2 >= stmts.len() {
             break;
         }
-        let (a, b, c) = (st[k], st[k + 1], st[k + 2]);
-        at = a + 1;
-        let (Value::Set(vec, prod), Value::Set(idx, start), Value::Loop(lp)) =
-            (list[a].unspan(), list[b].unspan(), list[c].unspan())
-        else {
+        let (set_at, start_at, loop_at) = (stmts[first], stmts[first + 1], stmts[first + 2]);
+        from = set_at + 1;
+        let Some(pat) = pattern_at(pass.ops, list, set_at, start_at, loop_at) else {
             continue;
         };
-        let Value::Block(comp) = prod.unspan() else {
-            continue;
-        };
-        if comp.name != COMPREHENSION || int(start) != Some(-1) {
-            continue;
-        }
-        let (vec, idx) = (*vec, *idx);
-        let Some((elm, get, body_at)) = match_walk(ops, lp, vec, idx) else {
-            continue;
-        };
-        let scope = lp.scope;
-        let decline = |why: &'static str| {
-            crate::rewrite_census::declined_in("R-Stream", fname, &format!("loop{scope}"), why);
-            if trace() {
-                eprintln!("stream: {fname} loop{scope} declined: {why}");
+        let fname = pass.fname;
+        let scope = pat.scope;
+        match admit(pass, vars, list, &pat, fresh) {
+            Ok(path) => {
+                fuse(list, &pat, &path);
+                fused += 1;
+                if trace() {
+                    eprintln!("stream: {fname} loop{scope} fused");
+                }
             }
-        };
-        let Some((r, store)) = comprehension_result(ops, comp) else {
-            decline("the producer's result is not a fresh vector");
-            continue;
-        };
-        let Some((path, push_op)) = push_site(ops, comp, r) else {
-            decline("the producer does not push once, last, in its outer loop");
-            continue;
-        };
-        if !ops.pairs.iter().any(|(p, g)| *p == push_op && *g == get) {
-            decline("the walk reads another kind than the producer pushes");
-            continue;
-        }
-        // `r` named only where the comprehension makes, fills and answers it.
-        let r_names = {
-            let mut n = 0;
-            comp.operators
-                .iter()
-                .for_each(|v| v.walk(&mut |x| n += usize::from(x.names_var_here(r))));
-            n
-        };
-        if r_names != 3 {
-            decline("the producer's result is named elsewhere");
-            continue;
-        }
-        let body = &lp.operators[body_at..];
-        let after_named = list[c + 1..]
-            .iter()
-            .any(|v| v.reads_var(vec) || v.reads_var(idx));
-        if after_named {
-            decline("the vector or its index is named after the walk");
-            continue;
-        }
-        let (p_named, p_set) = names(prod);
-        if let Some(why) = walk_not_local(
-            data,
-            ops,
-            vars,
-            body,
-            elm,
-            &[vec, idx, r],
-            fresh,
-            (&p_named, &p_set),
-        ) {
-            decline(why);
-            continue;
-        }
-        if breaks_out(body)
-            && let Some(why) = producer_not_local(data, ops, prod, r, store, counts)
-        {
-            decline(why);
-            continue;
-        }
-        // Admitted: the walk's body replaces the push, the element bound to the pushed value.
-        let body: Vec<Value> = body.to_vec();
-        let Value::Set(_, prod) = list[a].unspan_mut() else {
-            unreachable!()
-        };
-        let Value::Block(comp) = prod.unspan_mut() else {
-            unreachable!()
-        };
-        let Some(push_list) = list_at(comp, &path) else {
-            unreachable!("push_site's path leads to the push");
-        };
-        let last = *path.last().unwrap();
-        let Value::Call(_, args) = push_list[last].unspan_mut() else {
-            unreachable!()
-        };
-        let pushed = std::mem::replace(&mut args[1], Value::Null);
-        let mut with = vec![Value::Set(elm, Box::new(pushed))];
-        with.extend(body);
-        push_list.splice(last..=last, with);
-        list.remove(c);
-        list.remove(b);
-        fused += 1;
-        if trace() {
-            eprintln!("stream: {fname} loop{scope} fused");
+            Err(why) => {
+                crate::rewrite_census::declined_in("R-Stream", fname, &format!("loop{scope}"), why);
+                if trace() {
+                    eprintln!("stream: {fname} loop{scope} declined: {why}");
+                }
+            }
         }
     }
     fused
@@ -610,20 +680,18 @@ fn fuse_list(
 /// Bottom-up over `v`: the lists inside are fused first, so a chain fuses stage by stage.
 /// `fresh` holds the results of the comprehensions that enclose the node; `scope` is the scope
 /// of the block `v` stands in.
-#[allow(clippy::too_many_arguments)]
 fn rewrite(
-    data: &Data,
-    ops: &Ops,
+    pass: &Pass,
     vars: &mut Function,
     v: &mut Value,
     fresh: &mut Vec<u16>,
-    fname: &str,
-    counts: &HashMap<u16, usize>,
     scope: u16,
 ) -> usize {
     let mut n = 0;
     let own = match v.unspan() {
-        Value::Block(b) if b.name == COMPREHENSION => comprehension_result(ops, b).map(|(r, _)| r),
+        Value::Block(b) if b.name == COMPREHENSION => {
+            comprehension_result(pass.ops, b).map(|(r, _)| r)
+        }
         _ => None,
     };
     if let Some(r) = own {
@@ -634,7 +702,7 @@ fn rewrite(
         _ => scope,
     };
     v.for_each_child_mut(&mut |c| {
-        n += rewrite(data, ops, vars, c, fresh, fname, counts, inner);
+        n += rewrite(pass, vars, c, fresh, inner);
     });
     let list = match v {
         Value::Block(b) | Value::Loop(b) => Some(&mut b.operators),
@@ -645,12 +713,12 @@ fn rewrite(
         _ => None,
     };
     if let Some(list) = list {
-        n += fuse_list(data, ops, vars, list, fresh, fname, counts);
+        n += fuse_list(pass, vars, list, fresh);
     }
     if own.is_some() {
         fresh.pop();
     }
-    n + walker_call(data, ops, vars, v, fresh, fname, counts, scope)
+    n + walker_call(pass, vars, v, fresh, scope)
 }
 
 /// `p` when `f` is a WALKER of its parameter `p`: a `const vector` of scalars its body names in
@@ -800,77 +868,68 @@ fn renamed(v: &mut Value, map: &HashMap<u16, u16>, scope: u16) {
     v.for_each_child_mut(&mut |c| renamed(c, map, scope));
 }
 
-/// The WALKER clause at `v`: a call of a walker whose argument for the walked parameter is a
-/// comprehension becomes the walker's body over fresh locals — every other argument bound first,
-/// in order, and the comprehension where the parameter was read — when the walk then fuses.
-/// Answers how many vectors that removed (the walk's and any the copy fused besides).
-#[allow(clippy::too_many_arguments)]
-fn walker_call(
-    data: &Data,
-    ops: &Ops,
-    vars: &mut Function,
-    v: &mut Value,
-    fresh: &mut Vec<u16>,
-    fname: &str,
-    counts: &HashMap<u16, usize>,
-    scope: u16,
-) -> usize {
+/// A call the WALKER clause admits: the walker, its walked parameter `param` (whose argument,
+/// at the same position, is the comprehension), and the parameters that are not scalars, each
+/// with the caller's variable it reads in place.
+struct WalkerSite<'p> {
+    def: &'p crate::data::Definition,
+    param: u16,
+    in_place: HashMap<u16, u16>,
+}
+
+/// The WALKER clause's admission of the call at `v`: `None` for a node that is no call of a loft
+/// function with a comprehension argument, else the site or why the clause declines it.
+fn walker_site<'p>(pass: &Pass<'p>, v: &Value) -> Option<Result<WalkerSite<'p>, &'static str>> {
     let Value::Call(f, args) = v.unspan() else {
-        return 0;
+        return None;
     };
-    let f = *f;
-    let Some(at) = args
+    let at = args
         .iter()
-        .position(|a| matches!(a.unspan(), Value::Block(b) if b.name == COMPREHENSION))
-    else {
-        return 0;
-    };
-    let def = data.def(f);
+        .position(|a| matches!(a.unspan(), Value::Block(b) if b.name == COMPREHENSION))?;
+    let def = pass.data.def(*f);
     if def.name().starts_with("Op") || matches!(def.code(), Value::Null) {
-        return 0;
+        return None;
     }
-    let decline = |why: &'static str| {
-        crate::rewrite_census::declined_in("R-Stream/walker", fname, def.name(), why);
-        if trace() {
-            eprintln!("stream: {fname} walker {} declined: {why}", def.name());
-        }
-    };
-    let p = match walker_param(data, f) {
-        Ok(p) => p,
-        Err(why) => {
-            decline(why);
-            return 0;
-        }
-    };
-    if usize::from(p) != at || args.len() != def.attributes().len() {
-        decline("the comprehension is not the walked argument");
-        return 0;
+    Some(walker_admits(pass, def, *f, args, at))
+}
+
+/// [`walker_site`]'s tests, in order: the callee is a walker of the comprehension's parameter;
+/// the parts that move to before the producer — the walker's statements before its walk and the
+/// arguments after the comprehension — see what they read unchanged, which holds when the
+/// producer writes nothing outside itself or when they read no stored data and no variable the
+/// producer names; and every parameter that is not a scalar can be read in place.
+fn walker_admits<'p>(
+    pass: &Pass<'p>,
+    def: &'p crate::data::Definition,
+    f: u32,
+    args: &[Value],
+    at: usize,
+) -> Result<WalkerSite<'p>, &'static str> {
+    let param = walker_param(pass.data, f)?;
+    if usize::from(param) != at || args.len() != def.attributes().len() {
+        return Err("the comprehension is not the walked argument");
     }
     let Value::Block(body) = def.code().unspan() else {
-        return 0;
+        return Err("the callee has no body block");
     };
-    // The parts that move to before the producer — the walker's statements before its walk and
-    // the arguments after the comprehension — see what they read unchanged only when the
-    // producer writes nothing outside itself, or when they read no stored data and no variable
-    // the producer names.
     let producer = &args[at];
     let prod_local = match producer.unspan() {
-        Value::Block(comp) => comprehension_result(ops, comp).is_some_and(|(r, store)| {
-            producer_not_local(data, ops, producer, r, store, counts).is_none()
-        }),
+        Value::Block(comp) => {
+            comprehension_result(pass.ops, comp).is_some_and(|(result, store)| {
+                producer_not_local(pass, producer, result, store).is_none()
+            })
+        }
         _ => false,
     };
-    if let Some(why) = prologue_not_quiet(data, &body.operators, p, prod_local) {
-        decline(why);
-        return 0;
+    if let Some(why) = prologue_not_quiet(pass.data, &body.operators, param, prod_local) {
+        return Err(why);
     }
-    let (p_named, _) = names(producer);
+    let named = names(producer).named;
     for a in &args[at + 1..] {
         let mut reads_named = false;
-        a.walk(&mut |n| reads_named |= n.var_named_here().is_some_and(|x| p_named.contains(&x)));
-        if !quiet(data, a) || (!prod_local && (reads_named || reads_store(data, a))) {
-            decline("an argument after the comprehension could see it move");
-            return 0;
+        a.walk(&mut |n| reads_named |= n.var_named_here().is_some_and(|x| named.contains(&x)));
+        if !quiet(pass.data, a) || (!prod_local && (reads_named || reads_store(pass.data, a))) {
+            return Err("an argument after the comprehension could see it move");
         }
     }
     // A parameter that is not a scalar names the caller's value, as the call's does: its
@@ -878,60 +937,70 @@ fn walker_call(
     // copy, made after the scope pass and so never freed.  In place it must still be the value
     // the call was handed: the producer does not name it, and the walker never assigns it.
     let callee = &def.variables;
-    let mut map = HashMap::new();
+    let mut in_place = HashMap::new();
     for (x, a) in args.iter().enumerate() {
         let x = x as u16;
-        if x == p || crate::data::is_scalar(callee.tp(x)) {
+        if x == param || crate::data::is_scalar(callee.tp(x)) {
             continue;
         }
         let assigned = def
             .code()
             .any_node(&mut |n| matches!(n, Value::Set(y, _) if *y == x));
         match var(a) {
-            Some(v) if !p_named.contains(&v) && !assigned => {
-                map.insert(x, v);
+            Some(v) if !named.contains(&v) && !assigned => {
+                in_place.insert(x, v);
             }
             _ => {
-                decline(
+                return Err(
                     "a record or text argument is not a plain variable the producer leaves alone",
                 );
-                return 0;
             }
         }
     }
-    // The copy, over fresh caller locals.
-    let saved = vars.clone();
+    Ok(WalkerSite {
+        def,
+        param,
+        in_place,
+    })
+}
+
+/// The copy of the walker's body that replaces the call with `args` at `site`, over fresh caller
+/// locals added to `vars` in `scope`: every other argument bound first, in order — a bare `null`
+/// as its parameter's typed null, since bound by an assignment a bare `null` writes nothing on
+/// the interpreter, where a call fills the parameter's sentinel — and the comprehension where
+/// the parameter was read.  Answers the copy and each callee variable's caller name.
+fn walker_copy(
+    pass: &Pass,
+    vars: &mut Function,
+    site: &WalkerSite,
+    args: &[Value],
+    scope: u16,
+) -> Result<(Value, HashMap<u16, u16>), &'static str> {
+    let callee = &site.def.variables;
+    let mut map = site.in_place.clone();
     for x in 0..callee.count() {
-        if x == p || map.contains_key(&x) {
+        if x == site.param || map.contains_key(&x) {
             continue;
         }
         let t = vars.add_unique(&format!("iw_{}", callee.name(x)), callee.tp(x), scope);
         map.insert(x, t);
     }
-    let in_place: Vec<u16> = (0..args.len() as u16)
-        .filter(|x| *x != p && !crate::data::is_scalar(callee.tp(*x)))
-        .collect();
-    let mut args = args.clone();
-    let comp = std::mem::replace(&mut args[at], Value::Null);
-    // A bare `null` argument takes its parameter's typed null: bound by an assignment, a bare
-    // `null` writes nothing on the interpreter, where a call fills the parameter's sentinel.
-    let mut ops_out = Vec::new();
-    for (x, a) in args.into_iter().enumerate() {
-        if x == at || in_place.contains(&(x as u16)) {
+    let mut operators = Vec::new();
+    for (x, a) in args.iter().enumerate() {
+        let x = x as u16;
+        if x == site.param || site.in_place.contains_key(&x) {
             continue;
         }
         let a = if matches!(a.unspan(), Value::Null) {
-            let Some(n) = typed_null(data, callee.tp(x as u16)) else {
-                *vars = saved;
-                decline("a null argument has no typed null here");
-                return 0;
-            };
-            n
+            typed_null(pass.data, callee.tp(x)).ok_or("a null argument has no typed null here")?
         } else {
-            a
+            a.clone()
         };
-        ops_out.push(Value::Set(map[&(x as u16)], Box::new(a)));
+        operators.push(Value::Set(map[&x], Box::new(a)));
     }
+    let Value::Block(body) = site.def.code().unspan() else {
+        unreachable!("walker_admits read the walker's body block")
+    };
     let mut stmts: Vec<Value> = body
         .operators
         .iter()
@@ -940,29 +1009,31 @@ fn walker_call(
         .collect();
     if let Some(Value::Return(e)) = stmts.last().map(Value::unspan) {
         let e = (**e).clone();
-        *stmts.last_mut().unwrap() = e;
+        *stmts.last_mut().expect("the last statement was just read") = e;
     }
-    let mut comp = Some(comp);
+    let mut comp = Some(args[usize::from(site.param)].clone());
     for s in &mut stmts {
         renamed(s, &map, scope);
-        place_source(s, p, &mut comp);
+        place_source(s, site.param, &mut comp);
     }
-    ops_out.extend(stmts);
-    let mut copy = Value::Block(Box::new(Block {
+    operators.extend(stmts);
+    let copy = Value::Block(Box::new(Block {
         name: "Inline",
-        operators: ops_out,
-        result: def.returned.clone(),
+        operators,
+        result: site.def.returned.clone(),
         scope,
         var_size: 0,
     }));
-    let counts = name_counts(&copy);
-    let n = rewrite(data, ops, vars, &mut copy, fresh, fname, &counts, scope);
-    // Fused when the vector the walk read is named once more only: where it is set.
-    let fused = map.values().any(|t| {
-        let mut sets = 0;
-        let mut names_n = 0;
+    Ok((copy, map))
+}
+
+/// Does the copy fuse the walker's walk?  The vector it read is then named once more only:
+/// where it is set to the comprehension.
+fn walker_fused(copy: &Value, map: &HashMap<u16, u16>) -> bool {
+    map.values().any(|t| {
+        let (mut sets, mut mentions) = (0, 0);
         copy.walk(&mut |n| {
-            names_n += usize::from(n.names_var_here(*t));
+            mentions += usize::from(n.names_var_here(*t));
             if let Value::Set(x, e) = n
                 && x == t
                 && matches!(e.unspan(), Value::Block(b) if b.name == COMPREHENSION)
@@ -970,19 +1041,68 @@ fn walker_call(
                 sets += 1;
             }
         });
-        sets == 1 && names_n == 1
-    });
-    if !fused {
+        sets == 1 && mentions == 1
+    })
+}
+
+/// The WALKER clause at `v`: a call of a walker whose argument for the walked parameter is a
+/// comprehension becomes the walker's body over fresh locals ([`walker_copy`]) when the walk
+/// then fuses; a declined copy is dropped whole, the caller's variables with it.  Answers how
+/// many vectors that removed (the walk's and any the copy fused besides).
+fn walker_call(
+    pass: &Pass,
+    vars: &mut Function,
+    v: &mut Value,
+    fresh: &mut Vec<u16>,
+    scope: u16,
+) -> usize {
+    let Some(admitted) = walker_site(pass, v) else {
+        return 0;
+    };
+    let Value::Call(f, args) = v.unspan() else {
+        unreachable!("walker_site matched a call")
+    };
+    let callee = pass.data.def(*f).name();
+    let fname = pass.fname;
+    let decline = |why: &'static str| {
+        crate::rewrite_census::declined_in("R-Stream/walker", fname, callee, why);
+        if trace() {
+            eprintln!("stream: {fname} walker {callee} declined: {why}");
+        }
+    };
+    let site = match admitted {
+        Ok(site) => site,
+        Err(why) => {
+            decline(why);
+            return 0;
+        }
+    };
+    let saved = vars.clone();
+    let (mut copy, map) = match walker_copy(pass, vars, &site, args, scope) {
+        Ok(made) => made,
+        Err(why) => {
+            *vars = saved;
+            decline(why);
+            return 0;
+        }
+    };
+    let counts = name_counts(&copy);
+    let inner = Pass {
+        counts: &counts,
+        ..*pass
+    };
+    let n = rewrite(&inner, vars, &mut copy, fresh, scope);
+    if !walker_fused(&copy, &map) {
         // The call keeps its arguments, whose own fusions were made before the copy.
         *vars = saved;
         decline("the walker's walk does not fuse");
         return 0;
     }
-    *v = copy;
     crate::rewrite_census::fired("R-Stream/walker", 1);
     if trace() {
-        eprintln!("stream: {fname} walker {} fused", def.name());
+        eprintln!("stream: {fname} walker {callee} fused");
     }
+    *v = copy;
     n
 }
 
@@ -1039,17 +1159,14 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         let fname = def.name().to_string();
         let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
         let mut vars = data.definitions[d as usize].variables.clone();
-        let names = name_counts(&code);
-        let n = rewrite(
+        let counts = name_counts(&code);
+        let pass = Pass {
             data,
-            &ops,
-            &mut vars,
-            &mut code,
-            &mut Vec::new(),
-            &fname,
-            &names,
-            0,
-        );
+            ops: &ops,
+            fname: &fname,
+            counts: &counts,
+        };
+        let n = rewrite(&pass, &mut vars, &mut code, &mut Vec::new(), 0);
         data.definitions[d as usize].code = code;
         if n > 0 {
             data.definitions[d as usize].variables = vars;
