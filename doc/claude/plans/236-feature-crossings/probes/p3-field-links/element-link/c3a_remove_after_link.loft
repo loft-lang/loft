@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — what a link to an ELEMENT means, case by case (p3-field-links.md § Element links).
+// An element AFTER the linked one is removed.  The compiler cannot place a removal against the link, so a refusal is the answer.
+// EXPECT: error: cannot remove from
+struct Rec { n: integer, t: text }
+fn mk() -> vector<Rec> { [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }] }
+fn names(v: vector<Rec>) -> text { r = ""; for e in v { if r != "" { r += " "; } r += "{e.t}:{e.n}"; } r }
+fn main() { v = mk(); e = &v[1]; v.remove(2); e.n = 20; println(names(v)); }

@@ -16,7 +16,7 @@ stream; nothing here is fixed and nothing is filed.
   `--native --ship`, and the store records (`LOFT_OWN_ORACLE=check-records`) for every hand
   probe; `#width 32` for the 33 idiom probes; `--html` in headless Chromium for eight; a
   library in both import forms.
-- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 127 programs in six series
+- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 174 programs in seven series
   and a library,
   run by `LOFT=<binary> probes/p3-field-links/run_probes.sh probes/p3-field-links/<series>`,
   and the generated link matrix, `link_matrix.py`, 600 cells.  A probe whose expectation
@@ -225,7 +225,9 @@ What the ruling reaches, measured before it is built on:
 
   `q23` is a silent wrong answer the ruling removes.  `q22` is a program that runs today
   and will not: a `freeze:broken` change with its CHANGELOG entry, whose cure the refusal
-  already names (*"Pass the INDEX instead"*).
+  already names (*"Pass the INDEX instead"*).  **The break is avoidable**: `q22` is refused
+  only while a link to an element is an address
+  ([§ A link to an element](#a-link-to-an-element--what-the-programmer-means-and-what-can-be-built)).
 - **Existing code.**  The store-back has two shapes in the emitted IR (the block named
   `amp slot write-back`; a lift copied in, handed over and copied back).  Over the suite's
   rules and the repository's `tests/`, `lib/` and `default/` — 3,235 programs, IR read
@@ -273,6 +275,121 @@ The interpreter's signature for `f` is `c:(integer, integer)`: a small record th
 only reads is handed over as its fields, read at the call.  `(F-ParamHeap)` says a plain
 parameter aliases the caller's record, and the three configurations do not agree.
 
+### D10 — the stored-back argument evaluates its place a second time (silent)
+
+The copy of D5 is stored back by evaluating the argument's place expression AGAIN after
+the call.  An index with an effect runs twice and the write lands on another element; an
+index read from a record the callee changes does the same with no call in it.  Both
+builds, the three configurations alike.
+
+| Probe | The call | Rules | Got |
+|---|---|---|---|
+| `element-link/x1` | `rep(v[nxt(k)])`, `rep` replaces what it is handed | `one:1 TWO:20 three:3 k=1` | `one:1 two:2 TWO:20 k=2` |
+| `x4` | `setn(hs[nxt(k)].head)`, an `L?` field | `1 9 3 k=1` | `1 2 3 k=5` — five evaluations, the write lost |
+| `x5` | `rep(ws[nxt(k)].r)`, a record field | `one TWO three k=1` | `one two TWO k=2` |
+| `x7` | `spawn(v[p.i], v, p)`, the callee sets `p.i = 2` | `one:1 TWO:20 three:3 four:4 i=2` | `one:1 two:2 TWO:20 four:4 i=2` |
+
+Evaluated once, and right: a plain record parameter (`x2`), a scalar field given to
+`&integer` (`x3`), a local link (`x6`).  The cure is D5's — with the place handed over
+there is nothing to store back — and a store-back kept anywhere keeps the index VALUE.
+
+### D11 — a whole write through a link to a keyed element writes its key (silent corruption)
+
+```loft
+e = &b.by["two"];
+e = Rec { n: 20, t: "zzz" };      // hash<Rec[t]>
+// the walk shows zzz:20; b.by["two"] and b.by["zzz"] both answer absent
+```
+
+`element-link/c10j`; on a `sorted` the walk is also out of order (`c10o`: `one three
+aaa`).  The same write on the place keeps the element under its key (`c10m`: `two:20`),
+a key FIELD write through the link is refused (`c10k`), and a whole write that keeps the
+key is right (`c10n`).  `(B-Ref-Uniform)` gives `c10m`'s answer, and `(B-Disturb)` names
+the event the link was let through: a re-key, after which the record is *"reachable by
+no key"*.  Both builds, the three configurations alike.
+
+## A link to an element — what the programmer means, and what can be built
+
+Asked by the owner of the call the ruling would start to refuse (`q22`: a callee handed
+an element together with its vector, which grows the vector and replaces the element):
+*what is logical for the programmer, and can it be made to work?*  A meaning has no
+formal answer to recover, so it is read off the programs people write
+([probes/p3-field-links/element-link/](probes/p3-field-links/element-link/), 47 programs,
+each link form beside the index kept by hand).
+
+A link to `v[1]` can mean three things: the **address** of the element's bytes (what a
+link is today), the **position** — element 1 of `v`, whatever stands there — or the
+**identity**: the record `two`, wherever it goes.  The link names `two`; then the event;
+then a write through the link.
+
+| The event | Meant | Address — today | Position | Identity |
+|---|---|---|---|---|
+| the vector grows at its end (`c1a`); in a loop (`c8a`) | `two` | refused | right (`c1b`, `c8b`) | right |
+| a callee grows it, then REPLACES the element (`c2a`, a thousand appends `c2c`) | `two` | right — by the copy of D5 | right (`c2b`) | right |
+| a callee grows it, then writes ONE FIELD (`c2d`, `c2e`; a plain parameter `c2g`, `c2h`) | `two` | refused | right | right |
+| an outer vector of a nested path grows (`c11a`, in a callee `c11c`) | `two` | refused | right (`c11b`) | right |
+| a key is added to a keyed collection (`c10c`, in a callee `c10h`) | `two` | refused | — | right (`c10d`) |
+| another key, a constant, is removed (`c10a`) | `two` | right | — | right (`c10b`) |
+| an element after it is removed (`c3a`) | `two` | refused | right (`c3b`) | right |
+| an element before it is removed (`c4a`) | `two` | refused | **`three`** (`c4b`) | right |
+| it is removed itself (`c5a`) | nothing | refused | **`three`** (`c5b`) | absent |
+| an element is inserted before it (`c6a`) | `two` | refused | **`one`** (`c6b`) | right |
+
+**The reading.**  Position and identity give the same answer for every growth, and part
+at every event that renumbers; the address agrees with neither, and refuses the rows on
+which every meaning agrees.  The refusals of the upper half have no reason a programmer
+can state from the program: nothing happened to `two`.  Their reason is in
+`(B-Disturb)`'s own words — *"a container that outgrows its allocation is copied into a
+larger record and every element moves"* — an allocator fact, promoted to a language
+event.  The rule's next sentence is right, and argues the other way once the link is not
+an address: *"whether it reallocates is an allocator fact the author cannot see"*, so
+growth must answer alike on both sides of the capacity — and the answer that needs no
+allocator fact is that growth at the end disturbs no element link.  Two rows show the
+present line is not one a programmer could draw: after the same growth the callee may
+replace the whole element and may not write one field of it (`c2a` against `c2d`); and
+the form the refusal recommends, the index kept by hand, is silently wrong on the three
+rows where a refusal is the right answer.
+
+**What is logical**: a link to an element names the element its selector picks — an
+index in a vector, a key in a keyed collection — and an event disturbs it exactly when
+it can change WHICH element the selector picks.  Growth at the end and a keyed add never
+do.  A removal, an insert, a sort, a re-key, a reassignment and an overwrite of the
+holder can, and stay refused as they are; `c3a` stays refused with them, since the
+compiler cannot place a removal against the link.  A program that needs a link to
+survive a removal has the keyed collection, where the key is the identity (`c10a`).  The
+`for` loop's own refusal (`c9a`) is untouched: whether new elements are visited is a
+question of meaning, not of layout.
+
+**Can it be built.**  Measured:
+
+- The position form answers right in every configuration and on both builds, written by
+  hand: `c1b`, `c2b`, `c8b`, `c9b`, `c11b`, `c10d`.
+- The compiler already tells the events apart for a callee and for a container field
+  (*"`spawn` grows `all`"*, *"`drop0` removes from `all`"*, *"cannot grow `b`"*).  For a
+  LOCAL vector an append and an insert are reported as a reassignment (*"cannot give `v`
+  a new value"*, `c1a`, `c6a`, `c8a`): that classification is owed first.
+- The stored-back copy of D5 IS a position link, built at the call boundary — it is why
+  `c2a` runs, across a thousand appends (`c2c`).  It is the wrong build of the right
+  idea: stale during the call (D5) and resolving the position by running the expression
+  again (D10).  The construction is the saved index VALUE, resolved at each use.
+- The rules already hold one view that survives a realloc because it names a slot and
+  not an address (`(B-View-Depth)`: `a = vv[0]; vv[0] += [9]`).
+
+**Assumed, not measured:** that a `&` parameter can carry the container's place and an
+index — a callee is compiled once for every kind of place, so this is the link value
+that carries its kind of [design note 1](#design-notes), with an element as a fourth
+kind; the cost of one index step at each use (the `slow-reference-parameter` advice says
+a `&` parameter is already double-indirect); that a `sorted` or `index` element is
+linked by key (one `sorted` probe, D11's); `par` workers and generators.
+
+**What it does to the ruling.**  P3-R1 stands.  With an element link held by position
+its build breaks nothing: `q22` and `c2a` keep running and become live, `c2d` starts
+running, `q23` and `c2i` are refused for the removal, and D10 goes with the store-back.
+With an element link left an address, `q22` is refused and re-admitted later.
+`(B-Ref-Reshape)` argues for a refusal by forward compatibility (*an error can be
+dropped later*); that argument covers a program not yet written, not one that runs, so
+the two are better built together.  **A candidate for the owner — not ruled, not built.**
+
 ## Gaps — refusals the rules do not give
 
 | ID | Refused | Taken | Message |
@@ -300,7 +417,17 @@ measured: `cur = &h.head; cur = L { v: 9 }` allocates until the memory limit (5 
 - **Messages that name the wrong thing**: a tree's null write is described as a vector
   removal — *"a removal renumbers the remaining elements … Pass the INDEX instead"* (`r05`,
   `r06`, `r08e`, `r08f`); a child path is *"the element handed to parameter 1 … guard the
-  index (`if i < len(v)`)"* (`k32`, `r08k`); a closure is `__lambda_main_0` (`r06`).
+  index (`if i < len(v)`)"* (`k32`, `r08k`); a closure is `__lambda_main_0` (`r06`); a
+  keyed collection's removal *"renumbers the remaining elements … Pass the INDEX
+  instead"* (`element-link/c10g`, `c10i`); a local vector's append is *"cannot give `v`
+  a new value … `e` names an element of the value `v` held before"* (`c1a`).
+- **`view-copied` is advice where a write is lost.**  `e = v[1]; v += […]; e.n = 20`
+  drops the write and says so as advice (`element-link/c7a`), and the advice is given
+  only when a write follows the copy — the one case in which ignoring it gives a wrong
+  result, which is the test DIAGNOSTICS.md § Diagnostic tiers sets for a `warning`.
+- **`main` and `tuxedo-loft2` differ on a keyed removal**: `main` runs a removal under a
+  live link or parameter (`c10g` right, `c10i` loses the write silently);
+  `tuxedo-loft2` refuses both.
 
 ## The docs check
 
@@ -353,7 +480,9 @@ all.  **Proposed, in rising cost** (none built here):
 2. **Four rule sentences**, each a choice the owner makes before anything is built
    ([§ Rules owed](#rules-owed)).
 3. **The build**, for the builder's stream to size: a link's value carries the kind of
-   place it names — variable slot, child slot, tagged in-line slot — at run time, so a
+   place it names — variable slot, child slot, tagged in-line slot, and an ELEMENT as
+   its container's place and an index ([§ A link to an
+   element](#a-link-to-an-element--what-the-programmer-means-and-what-can-be-built)) — at run time, so a
    re-point may change it and a function value needs no definition to read it from; and an
    in-line record handed to a `&` parameter is handed as its address in the holder's store
    and not as a temporary.  **Assumed, not measured:** that the cell a slot-place call
@@ -390,6 +519,12 @@ What is owed is the docs: three of them promise the warning without the exceptio
    them and `(B-OutOfLine)` drops *"not observable"*.
 5. **A `&` parameter through a function value** — `(O-Opaque)` × `(F-ParamRef)` has no
    sentence and no cell; D2 is its first.
+6. **Is growth an event for a link to an element?**  `(B-Disturb)` lists GROWING for the
+   reason that elements move.  The candidate: an event ends an element link when it can
+   change which element the index or key picks, and growth at the end and a keyed add
+   cannot ([§ A link to an
+   element](#a-link-to-an-element--what-the-programmer-means-and-what-can-be-built)).
+   The owner's call; it decides whether P3-R1 breaks a running program.
 
 ## Features wanted
 
@@ -405,6 +540,7 @@ The link matrix on a two-child tree, on an enum variant's child, on a tuple memb
 a `vector<S?>` element; the matrix under `#width 32`, in a browser and through a library
 (the hand probes ran there); `par` workers writing through a link from a root; a generator
 holding a `&` PARAMETER across `yield`, where the store-back of D5 has no return to run
-at; the hand probes on `main`'s C backend (the matrix ran there, the hand probes on the
+at; an element link into an `index` collection, under `par`, and under `#width 32` or in a
+browser (the element-link series ran on the three native configurations of both builds); the hand probes on `main`'s C backend (the matrix ran there, the hand probes on the
 interpreter only).  Owed from P0 as before: the rows in RULE_CROSSINGS.md and the slot
 matrix, which follow the fixes and are the gathering stream's.
