@@ -111,6 +111,11 @@ impl Parser {
                         )
                 }),
             Value::CallRef(_, args) => args.iter().any(|a| Self::is_amp_place(a, data)),
+            // `@FR-B-Ref-Lvalue` — a field of a variant not proven held reads off a GUARDED
+            // receiver; the guard changes the receiver only, so the field is the place it was.
+            Value::If(..) => val
+                .variant_guarded_receiver(data)
+                .is_some_and(|recv| Self::is_amp_place(recv, data)),
             Value::Call(d_nr, args) => {
                 let def = data.def(*d_nr);
                 if def.returned_ref {
