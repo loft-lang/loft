@@ -327,6 +327,9 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
   argument as a place (`use_analysis::arg_roots`): the copy rule's walk misses a callee writing
   the local a branch argument chose, so `w = b.inner; set(find() ?? w)` stays a view and the
   write reaches `b`.
+- **`LOFT_NO_BLOCK_TAIL_LIFT=1`** (scope pass, BOTH backends) leaves a plain block argument
+  whose tail is a call inline (`vif({ mk(k) }, mk(1))`; `scopes::inline_returns`): the record
+  the call made is owned by nothing, one store per evaluation (`@FR-H-Free`).
 
 ## Lowering: branches, locals and counted loops
 
