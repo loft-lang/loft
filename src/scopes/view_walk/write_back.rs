@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-//! `(R-WriteBack)` (`@FR-B-Copy`) — a plain bind the function writes through, and then writes
+//! `@FR-R-WriteBack` (`@FR-B-Copy`) — a plain bind the function writes through, and then writes
 //! back whole into its own place, keeps the view it was before the copy rule where no read can
 //! tell the two apart: `e = ents[i]?; e.energy += 1; …; ents[i] = e`.  The binding is PENDING
 //! from its bind to its write-back, and any of these takes the copy at once
@@ -19,7 +19,7 @@
 //! binding's value either way (the write-back copies it home, or copies the view onto itself),
 //! and no other route reads what differs between them.  `LOFT_NO_WRITE_BACK_VIEW=1` keeps every
 //! copy.
-use super::{record_cause, ViewCause, ViewWalk};
+use super::{ViewCause, ViewWalk, record_cause};
 use crate::data::{Data, Value};
 use crate::fxhash::FxHashSet as HashSet;
 
@@ -61,7 +61,11 @@ pub(super) fn place_key(n: &Value, data: &Data) -> Option<(String, String, Vec<u
                         vars.push(*v);
                     }
                 });
-                Some((format!("{k}[{:?}]", args[2].unspan()), format!("{s}[*]"), vars))
+                Some((
+                    format!("{k}[{:?}]", args[2].unspan()),
+                    format!("{s}[*]"),
+                    vars,
+                ))
             } else if name == "OpGetField"
                 && let [base, off, ..] = &args[..]
                 && let Value::Int(off) = off.unspan()
@@ -183,7 +187,9 @@ impl ViewWalk<'_> {
         let gone: Vec<(u16, u16)> = self
             .written_back
             .iter()
-            .filter(|(v, _)| !self.backs_here.contains(*v) && self.writes_through(stmt, **v).is_some())
+            .filter(|(v, _)| {
+                !self.backs_here.contains(*v) && self.writes_through(stmt, **v).is_some()
+            })
             .map(|(v, c)| (*v, *c))
             .collect();
         for (v, c) in gone {
@@ -236,7 +242,7 @@ impl ViewWalk<'_> {
             if let Some(w) = self.writes_through(stmt, v) {
                 let p = self.pending_backs.get_mut(&v).expect("pending");
                 match (w, &mut p.fields) {
-                    (Some(offs), Some(f)) => f.extend(offs),
+                    (Writes::Fields(offs), Some(f)) => f.extend(offs),
                     _ => p.fields = None,
                 }
             }
@@ -290,10 +296,10 @@ impl ViewWalk<'_> {
         }
     }
 
-    /// Does `stmt` write through `v`?  `Some(Some(offsets))` for scalar field sets on `v`
-    /// itself, `Some(None)` for any other write through it (a nested place, a callee, a
-    /// growth), `None` for no write.
-    fn writes_through(&self, stmt: &Value, v: u16) -> Option<Option<HashSet<i32>>> {
+    /// Does `stmt` write through `v`?  [`Writes::Fields`] for scalar field sets on `v` itself,
+    /// [`Writes::All`] for any other write through it (a nested place, a callee, a growth),
+    /// `None` for no write.
+    fn writes_through(&self, stmt: &Value, v: u16) -> Option<Writes> {
         let mut offs: HashSet<i32> = HashSet::default();
         let mut direct = 0usize;
         let mut other = false;
@@ -332,23 +338,22 @@ impl ViewWalk<'_> {
                     other = true;
                 }
             }
-            Value::CallRef(..) => {
+            Value::CallRef(..)
                 if crate::use_analysis::call_written_roots(
                     n,
                     self.data,
                     &mut crate::fxhash::FxHashMap::default(),
                 )
-                .contains(&v)
-                {
-                    other = true;
-                }
+                .contains(&v) =>
+            {
+                other = true;
             }
             _ => {}
         });
         if other {
-            Some(None)
+            Some(Writes::All)
         } else if direct > 0 {
-            Some(Some(offs))
+            Some(Writes::Fields(offs))
         } else {
             None
         }
@@ -372,13 +377,13 @@ impl ViewWalk<'_> {
     fn element_like(&self, base: &Value, v: u16, p: &PendingBack) -> bool {
         match base.unspan() {
             Value::Var(w) if p.elements.contains(w) => {
-                self.function.tp(*w).base() == self.function.tp(v).base()
+                same_record(self.function.tp(*w), self.function.tp(v))
             }
             Value::Var(w) => {
                 *w != v
                     && !p.aliases.contains(w)
                     && self.of_container(*w, p)
-                    && self.function.tp(*w).base() == self.function.tp(v).base()
+                    && same_record(self.function.tp(*w), self.function.tp(v))
                     && self.view_depth.get(w) == self.view_depth.get(&v)
             }
             other => place_key(other, self.data).is_some_and(|(_, s, _)| s == p.shape),
@@ -429,7 +434,7 @@ impl ViewWalk<'_> {
                     && self.tail_binds.contains(&std::ptr::from_ref(n))
                 {
                     account(&args[0], &mut accounted);
-                } else if name == "OpLengthVector"
+                } else if matches!(name, "OpLengthVector" | "t_6vector_len")
                     && let [arg] = &args[..]
                     && matches!(arg.unspan(), Value::Var(c) if p.aliases.contains(c))
                 {
@@ -440,9 +445,9 @@ impl ViewWalk<'_> {
                 // A projection bound to a variable: its fields are read through that variable.
                 Value::Call(op, args)
                     if projections.contains(op)
-                        && args
-                            .first()
-                            .is_some_and(|b| matches!(b.unspan(), Value::Var(c) if p.aliases.contains(c))) =>
+                        && args.first().is_some_and(
+                            |b| matches!(b.unspan(), Value::Var(c) if p.aliases.contains(c)),
+                        ) =>
                 {
                     account(&args[0], &mut accounted);
                 }
@@ -474,6 +479,14 @@ impl ViewWalk<'_> {
     }
 }
 
+/// What a statement writes through a pending binding ([`ViewWalk::writes_through`]).
+enum Writes {
+    /// Scalar field sets on the binding itself, by offset.
+    Fields(HashSet<i32>),
+    /// Any other write through it: every field.
+    All,
+}
+
 /// [`ViewWalk::exits`]'s answer.
 struct Exits {
     returns: bool,
@@ -499,5 +512,15 @@ fn collect_tails<'v>(n: &'v Value, out: &mut Vec<&'v Value>) {
             collect_tails(e, out);
         }
         other => out.push(other),
+    }
+}
+
+/// The same record type, whatever each value's deps: the deps say which stores a value borrows,
+/// not which fields it has.
+fn same_record(a: &crate::data::Type, b: &crate::data::Type) -> bool {
+    use crate::data::Type;
+    match (a.base(), b.base()) {
+        (Type::Reference(x, _), Type::Reference(y, _)) => x == y,
+        (x, y) => x == y,
     }
 }

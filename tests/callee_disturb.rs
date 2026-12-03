@@ -607,3 +607,123 @@ fn each_switch_restores_the_copies_its_part_spares() {
         "LOFT_NO_WRITE_CALL_ORDER=1 reads `cb`'s argument after the write — `cb` copies\n{order}"
     );
 }
+
+/// `(R-WriteBack)` (`@FR-B-Copy`) — a plain bind written through and then written back whole
+/// into its own place keeps the view where no read can tell it from the copy: the copy, change,
+/// write-back spelling the copy rule's migration takes where `&` cannot be written costs no
+/// copy.  `w01` is bench/16's `entity_tick`: other elements' unwritten fields are read between.
+/// The kept ones each have what tells: another route reads a written field (`w02`), an exit
+/// skips the write-back (`w04`), two binds of one element (`w12`).  The suite cell
+/// `rules/binding/B-Copy/a-bind-written-back-into-its-place-answers-as-its-copy` holds the
+/// values over the wider matrix; this pins which copies are made.
+const WRITE_BACK: &str = r#"
+struct Ent { id: integer, q: integer, en: integer }
+struct In { a: integer }
+struct O { inner: In, b: integer }
+fn mk() -> vector<Ent> { [Ent { id: 1, q: 10, en: 100 }, Ent { id: 2, q: 20, en: 200 }, Ent { id: 3, q: 30, en: 300 }] }
+fn cs(v: vector<Ent>) -> integer { s = 0; for x in v { s += x.q * 1000 + x.en; } s }
+fn bump(x: Ent) { x.en += 7; }
+fn w01(v: vector<Ent>) -> integer {
+  for i in 0..len(v) {
+    e = v[i]?; e.en += 10; t = 0;
+    for o in v { if o.id != e.id && o.q == e.q { t += 1; } }
+    e.q += t + 1; v[i] = e;
+  }
+  cs(v)
+}
+fn w02(v: vector<Ent>) -> integer {
+  s = 0;
+  for i in 0..len(v) { e = v[i]?; e.en += 10; for o in v { s += o.en; } v[i] = e; }
+  s * 1000000 + cs(v)
+}
+fn w04(v: vector<Ent>) -> integer {
+  for i in 0..len(v) { e = v[i]?; e.en += 10; if e.id == 2 { continue; } v[i] = e; }
+  cs(v)
+}
+fn w08(v: vector<Ent>) -> integer { for i in 0..len(v) { e = v[i]?; bump(e); v[i] = e; } cs(v) }
+fn w10(o: O) -> integer { for _k in 0..3 { c = o.inner; c.a += 1; o.inner = c; } o.inner.a }
+fn w12(v: vector<Ent>) -> integer { a = v[0]?; b = v[0]?; a.en += 1; b.q += 1; v[0] = a; v[0] = b; cs(v) }
+fn w16(v: vector<Ent>) -> integer {
+  s = 0;
+  for i in 0..len(v) { e = v[i]?; e.en += 1; s += v[i]!.q; v[i] = e; }
+  s * 1000000 + cs(v)
+}
+fn main() {
+  print("{w01(mk())} {w02(mk())} {w04(mk())} {w08(mk())} {w10(O { inner: In { a: 5 }, b: 1 })}");
+  print(" {w12(mk())} {w16(mk())}\n");
+}
+"#;
+
+fn run_write_back(mode: &str, env: &[(&str, &str)]) -> (String, String) {
+    let dir = std::env::temp_dir().join(format!("loft_write_back_{}", mode.trim_matches('-')));
+    loft::file_access::create_dir_all(&dir).expect("scratch dir");
+    let path = dir.join("write_back.loft");
+    loft::file_access::write(&path, WRITE_BACK).expect("write program");
+    let mut cmd = loft();
+    cmd.arg(mode)
+        .arg(&path)
+        .env("LOFT_TRACE_DISTURB", "1")
+        .env_remove("LOFT_NO_COPY_RULE")
+        .env_remove("LOFT_NO_WRITE_BACK_VIEW");
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().expect("spawn loft");
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(
+        out.status.success(),
+        "[{mode}] the program must run clean\n{stdout}\n---\n{err}"
+    );
+    (stdout, err)
+}
+
+/// Values by hand (`cs` sums q * 1000 + en over {1,10,100} {2,20,200} {3,30,300}): w01 q+1,
+/// en+10 → 63630; w02 the other route reads the OLD en, 600 + 610 + 620 → 1830, cs 60630; w04
+/// id 2 not written back → 60620; w08 en+7 → 60621; w10 5 + 3 → 8; w12 the second write-back
+/// wins → {1,11,100}, 61600; w16 q read 60, en+1 → 60060603.
+fn assert_write_back(mode: &str, env: &[(&str, &str)]) {
+    let (out, err) = run_write_back(mode, env);
+    assert!(
+        out.contains("63630 1830060630 60620 60621 8 61600 60060603"),
+        "[{mode}] the program must answer its hand-computed values\n{out}"
+    );
+    for spared in ["w01", "w08", "w10", "w16"] {
+        assert!(
+            !err.contains(&format!("[materialise] {spared} ")),
+            "[{mode}] `{spared}`'s write-back leaves nothing to tell the view from the copy\n{err}"
+        );
+    }
+    for kept in ["w02", "w04", "w12"] {
+        assert!(
+            err.contains(&format!("[materialise] {kept} ")),
+            "[{mode}] `{kept}` can tell its copy from a view — the copy stays\n{err}"
+        );
+    }
+}
+
+#[test]
+fn a_bind_written_back_into_its_place_keeps_the_view_interpret() {
+    assert_write_back("--interpret", STRICT);
+}
+
+#[test]
+fn a_bind_written_back_into_its_place_keeps_the_view_native_c() {
+    assert_write_back("--native-c", STRICT_NATIVE);
+}
+
+/// `LOFT_NO_WRITE_BACK_VIEW=1` brings back every spared copy, so the guard above measures.
+#[test]
+fn the_write_back_switch_restores_the_copies() {
+    let (out, err) = run_write_back("--interpret", &[("LOFT_NO_WRITE_BACK_VIEW", "1")]);
+    assert!(
+        out.contains("63630 1830060630 60620 60621 8 61600 60060603"),
+        "the copies answer the same values\n{out}"
+    );
+    for f in ["w01", "w08", "w10", "w16"] {
+        assert!(
+            err.contains(&format!("[materialise] {f} ")),
+            "LOFT_NO_WRITE_BACK_VIEW=1 keeps `{f}`'s copy\n{err}"
+        );
+    }
+}

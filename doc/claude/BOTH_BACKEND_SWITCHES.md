@@ -334,6 +334,9 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
   place as written, the locals of its index included (`parser::collect_write_roots`): a plain
   bind read only to choose the element (`op` in `stack[base + op.a] = x`) then copies
   (`@FR-B-Copy`).  The values hold either way; the copy is the cost.
+- **`LOFT_NO_WRITE_BACK_VIEW=1`** (scope pass, BOTH backends) keeps the copy of every plain bind
+  written through, the ones written back into their own place included (`(R-WriteBack)`,
+  `scopes::view_walk::write_back`).  The values hold either way; the copy is the cost.
 - **`LOFT_NO_WRITE_CALL_ORDER=1`** (scope pass, BOTH backends) leaves a call that writes through an
   argument in the view walk's coarse order (`ViewWalk::call_writes_below`): a plain bind read
   only into one of the call's scalar arguments counts as read after the write, and copies.

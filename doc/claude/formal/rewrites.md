@@ -179,6 +179,7 @@ below is one of those events ruled out over the binding's live range.
 | `(B-View)` (binding.md) | a plain PROJECTION bind (`c = o.inner`, `e = v[i]`, a place return, a value branch's arm) | nothing writes through the binding, nothing writes its place, and its container is not disturbed while it is in use (the view walk, `scopes::view_walk`) | `LOFT_NO_WRITE_ROOT_INDEX` (an index's locals count as written: `stack[base + op.a] = x` writes `op`), `LOFT_NO_WRITE_CALL_ORDER` (a binding read into a scalar argument counts as read after the call's write); `LOFT_NO_COPY_RULE=1` drops the two write events and is the falsifier of the rule's guards |
 | `(R-CopyView)` | the copy of a record VIEW bound once into a local (`t = a`, a join of such views) | `t` is only read, every source closes over parameters, and nothing in `t`'s live range can change, move or free the record | `LOFT_NO_COPY_VIEW_WALK` |
 | `(R-DeferredCopy)` | a whole-value bind from a variable that is itself a view, read only | until a statement that may write the source's store: a guard takes the copy before it | `LOFT_NO_DEFERRED_COPY` |
+| `(R-WriteBack)` | a plain bind written through and then written back whole into its own place (`e = v[i]?; …; v[i] = e`) | no exit skips the write-back, no variable of the place changes, no other route reads a field the binding wrote or writes the place | `LOFT_NO_WRITE_BACK_VIEW` |
 | `(R-MoveLast)` | the copy of an OWNED local into a field, an element or a literal's field | the local is dead on every path after the store, and source and destination share a store (the bytes are relocated) | `LOFT_NO_TAKE_LOCAL`, `LOFT_NO_LITERAL_HOST` |
 | `(R-Place)` | the copy of a call's result into its one owning destination | the result has one owning destination on every path that keeps it, so it is built in that destination's store | `LOFT_NO_PLACE_RESULT` |
 | `(R-InPlaceLiteral)` | the temporary a record literal is built in before it is copied into an existing place | every field is evaluated before the first write, and the old value's heap is released before its slot is reused | `LOFT_NO_ELEMENT_IN_PLACE`, `LOFT_NO_CHILD_LITERAL`, `LOFT_NO_KEYED_IN_PLACE` |
@@ -5010,6 +5011,29 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  `LOFT_NO_DEFERRED_COPY=1`; trace `LOFT_TRACE_DEFERRED_COPY=1`; design
                  `bench/portal/analysis/deferred-copy.md`; guard
                  `loft-suite/rules/binding/B-Copy/a-deferred-copy-keeps-the-value-it-was-bound-to-whatever-the-source-does.loft`.
+
+  (R-WriteBack)  (scope pass, both backends) a plain bind of a place under (B-Copy) —
+                 `x = P`, `P` a vector element (`v[i]`, its `?` / `!` discharge) or a
+                 field (`o.f`) — that the function writes through keeps the VIEW of `P`
+                 when `x` is written back whole into `P` (`P = x`, the same spelling) as a
+                 statement of the bind's own block, and between the bind and the write-back:
+                 no exit leaves that block (a `return`; a `break` or `continue` whose loop
+                 encloses the bind; the block's end; a rebind of `x`); no variable of `P`'s
+                 spelling is assigned; no other route reads a field `x` has written — a
+                 field read off an element of `P`'s container (a loop variable over it, a
+                 projection spelled like `P`) is compared offset by offset, its length reads
+                 none, and any other mention of the container or of a local bound to it
+                 whole reads every field; and no other route writes `P` (the walk's
+                 `Written` event: the write-back reads `x` after the write).  A write
+                 through `x` that is not a scalar field set on `x` itself counts as every
+                 field; a write through `x` after its write-back takes the copy.  The
+                 binding's own reads see its writes either way, the place ends holding
+                 `x`'s value either way (the write-back copies `x` home, or the view onto
+                 itself), and nothing else reads what differs between them, so the copy is
+                 unobservable.  `LOFT_NO_WRITE_BACK_VIEW=1` keeps every copy; trace
+                 `LOFT_TRACE_DISTURB=1` (`[write-back]` names why a copy was kept); guard
+                 `rules/binding/B-Copy/a-bind-written-back-into-its-place-answers-as-its-copy.loft`
+                 and `tests/callee_disturb.rs`.
 
   (R-NoLocks)    a C unit that reaches none of the three ways a store becomes read-only —
                  `#lock = …` (`n_set_store_lock`), a mapped file (`n_file_map`), a
