@@ -4,6 +4,9 @@
   (b) a loop variable of `for x in <collection>` written through in the loop's body.
 A regex scan: an order of magnitude, not a proof (types are not known; a shadowed name counts)."""
 import re,sys,os,collections
+if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+    print(__doc__.strip() + "\n\nusage: view_scan.py <dir> [<dir> ...]")
+    sys.exit(0)
 BIND=re.compile(r'^\s*([a-z_]\w*)\s*=\s*([A-Za-z_]\w*(?:\.\w+|\[[^\]\n]*\])+)\s*;\s*(?://.*)?$')
 FOR=re.compile(r'\bfor\s+([a-z_]\w*)\s+in\s+([^{\n]+)\{')
 def writes(name): return re.compile(r'(?<![\w.])'+re.escape(name)+r'(?:\.\w+|\[[^\]\n]*\])+\s*(?:[-+*/%]?=)(?!=)')

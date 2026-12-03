@@ -32,6 +32,9 @@ doc/claude/plans/236-feature-crossings/probes/c10-shared-cursor/l1_forcopy_scan.
 doc/claude/plans/236-feature-crossings/probes/c4-declaration-order/gen.py	--help
 doc/claude/plans/236-feature-crossings/probes/f7-tuple-by-value/run.sh	--help
 doc/claude/plans/236-feature-crossings/probes/p1c-loft4/run.py	--help
+doc/claude/plans/236-feature-crossings/probes/p2-recursive/place-matrix/place_matrix.py	--help
+doc/claude/plans/236-feature-crossings/probes/p2-recursive/run_probes.sh	--help
+doc/claude/plans/236-feature-crossings/probes/p2-recursive/view_scan.py	--help
 doc/claude/plans/237-record-keyed-holders/probes/shapes_compare.py	--help
 doc/claude/plans/237-record-keyed-holders/probes/stash_matrix.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/grammar_gen.py	--help
@@ -114,6 +117,7 @@ scripts/repeat-test.sh	--help
 scripts/repro-output.sh	--help
 scripts/repro-verify.sh	--help
 scripts/return_drift.py	--help
+scripts/return_matrix.py	--help
 scripts/revalidate_libs_local.sh	--help
 scripts/rule_depth.py	--help
 scripts/rule_phases.py	--help
