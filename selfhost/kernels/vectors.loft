@@ -72,7 +72,7 @@ fn passed(n: integer) -> integer {
 // An element bound and written through: the vector sees it.  through(4) = 40 + 2 = 42.
 fn through(n: integer) -> integer {
   v = [Item { n: 1, f: 0.0, ok: true, label: "a", small: 0 }, Item { n: 2, f: 0.0, ok: true, label: "b", small: 0 }];
-  e = v[0];
+  e = &v[0];
   e.n = n * 10;
   v[0].n + v[1].n
 }

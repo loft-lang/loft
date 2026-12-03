@@ -23,7 +23,7 @@ pub struct Count {
 }
 
 fn bump(counts: hash<Count[name]>, name: text) {
-  e = counts[name];
+  e = &counts[name];
   if e == null {
     counts += [Count { name: name, n: 1 }];
   } else {
