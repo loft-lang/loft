@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — a hand-written row of the return matrix (return-matrix.md), @FR-F-Ret.
+// MEASURED on main 0526fcd0e and tuxedo-loft2 b455543ba, interpreter: the values are right and a store is freed twice (strict stores exit 1); the store records report it (2 RED).
+// EXPECT: none 3 f 2
+struct Item { a: integer, b: text, d: vector<integer> }
+fn pick(k: integer) -> Item? { if k == 0 { return null; } Item { a: k, b: "f", d: [1, 2] } }
+fn main() { println("{pick(0).b ?? "none"} {len(pick(0).d ?? [9, 9, 9])} {pick(5).b ?? "none"} {len(pick(5).d ?? [9, 9, 9])}"); }
