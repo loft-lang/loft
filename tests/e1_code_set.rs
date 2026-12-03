@@ -52,9 +52,12 @@ const CODES: &[(&str, &str)] = &[
     // a heap-owning intermediate built from the parameter and discarded after one value.
     // @PLN130 F8 — a view of a field, the owner reassigned while the view is still written
     // through (a view only READ after the copy reads the same bytes, and is not reported).
+    // This code and `view-written-back` name the VIEW model: under the copy rule a bind is a
+    // copy of its own (`@C179`) and neither can fire, so their programs open with
+    // [`VIEW_MODEL`] and run under `LOFT_NO_COPY_RULE=1`, the switch that keeps that model.
     (
         "view-copied",
-        "struct B { n: integer }\nstruct H { b: B, t: integer }\n\
+        "// view model\nstruct B { n: integer }\nstruct H { b: B, t: integer }\n\
          fn main() { h = H { b: B { n: 3 }, t: 1 }; w = h.b; h = H { b: B { n: 4 }, t: 2 }; \
          w.n = 5; print(\"{w.n} {h.b.n}\"); }",
     ),
@@ -62,7 +65,7 @@ const CODES: &[(&str, &str)] = &[
     // write-back copies the new value onto itself.
     (
         "view-written-back",
-        "struct B { n: integer }\nstruct H { b: B, t: integer }\n\
+        "// view model\nstruct B { n: integer }\nstruct H { b: B, t: integer }\n\
          fn main() { h = H { b: B { n: 3 }, t: 1 }; keep = h.b; h.b = B { n: 4 }; h.b = keep; \
          print(\"{h.b.n}\"); }",
     ),
@@ -687,10 +690,23 @@ const EDIT_BLOCKED: &[(&str, &str)] = &[
 
 /// Run `prog` on the interpreter with compact errors (so a typed diagnostic surfaces as
 /// its stable `[code]` tag), returning stdout+stderr.
+/// The first line of a program that needs the view model (`view-copied`, `view-written-back`).
+const VIEW_MODEL: &str = "// view model\n";
+
+/// `LOFT_NO_COPY_RULE=1` for a program that opens with [`VIEW_MODEL`], nothing otherwise.
+fn view_model_env(prog: &str) -> Vec<(&'static str, &'static str)> {
+    if prog.starts_with(VIEW_MODEL) {
+        vec![("LOFT_NO_COPY_RULE", "1")]
+    } else {
+        Vec::new()
+    }
+}
+
 fn compact_output(prog: &str) -> String {
     let path = std::env::temp_dir().join(format!("loft_e1_{}.loft", std::process::id()));
     fa::write(&path, prog).unwrap();
     let out = loft::platform::process::harness_command(loft_bin())
+        .envs(view_model_env(prog))
         .arg("--interpret")
         .arg(&path)
         .env("LOFT_ERRORS", "compact")
@@ -725,6 +741,7 @@ fn fix_output(prog: &str) -> String {
     ));
     fa::write(&path, prog).unwrap();
     let out = loft::platform::process::harness_command(loft_bin())
+        .envs(view_model_env(prog))
         .arg("fix")
         .arg(&path)
         .env("LOFT_NO_CACHE", "1")
@@ -753,6 +770,7 @@ fn explain_output(prog: &str) -> String {
     ));
     fa::write(&path, prog).unwrap();
     let out = loft::platform::process::harness_command(loft_bin())
+        .envs(view_model_env(prog))
         .args(["--interpret", "--check", "--explain"])
         .arg(&path)
         .env("LOFT_NO_CACHE", "1")

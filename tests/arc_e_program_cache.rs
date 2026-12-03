@@ -546,7 +546,9 @@ fn a_warm_run_renders_the_same_diagnostics_including_their_fixes() {
 /// The `advice[view-copied]` lines naming a view copied out of its container come from the
 /// scope pass, which a warm load does not run: a program said on its first run what it never
 /// said again (`scripts/warm_diff.sh`, 46 corpus files).  They are diagnostics, so the
-/// manifest's `diag` lines replay them.
+/// manifest's `diag` lines replay them.  Under the copy rule a bind is a copy of its own and no
+/// view is copied out (`@C179`), so the replay is pinned on the view model the switch keeps
+/// (`LOFT_NO_COPY_RULE=1`), the one place the scope pass still says it.
 #[test]
 fn a_warm_run_says_which_views_were_copied_out() {
     let pid = std::process::id();
@@ -571,6 +573,7 @@ fn a_warm_run_says_which_views_were_copied_out() {
             .env_remove("LOFT_NO_CACHE")
             .env_remove("LOFT_CODEGEN_STORE")
             .env("XDG_CACHE_HOME", &cache)
+            .env("LOFT_NO_COPY_RULE", "1")
             .output()
             .expect("failed to invoke loft binary");
         (
