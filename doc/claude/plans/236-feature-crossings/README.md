@@ -746,7 +746,7 @@ variable, a holder's field, a keyed element's field, 171 of 400 cells.
 **A second batch** ran the list the first did not cross
 ([p3-field-links.md § The second batch](p3-field-links.md#the-second-batch-the-list-the-first-did-not-cross-2026-12-03)):
 three more start places (300 cells, 139 not ok, both backends alike), a two-child node and
-a `#width 32` file (the same 171 cells each), `par`, a generator, an `index` collection,
+a `#width 32` file (the same 171 cells each, on both backends), `par`, a generator, an `index` collection,
 an enum's variants, and the hand probes on `main`'s three configurations.  It raised no
 new design question; it found one defect (P3-D17) and showed four recorded classes
 reaching further (P3-X1).

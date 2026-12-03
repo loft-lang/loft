@@ -789,11 +789,21 @@ right and a store is then freed twice, after a re-point and a whole write.  A li
 tuple member that is itself an `L?` is refused, with a message of its own.
 
 **The matrix on a node with a second child** (`tree`, 600 cells) and **in a `#width 32`
-file** (`w32`, 600 cells), on the interpreter: the same 171 cells as the list, in both.
-On the two-child node every cell that is right keeps the second child of each node the
-walk leaves and drops it with a node it removes.  In the 32-bit file the in-line whole
-writes at depth 0 crash where the 64-bit file runs out of memory: the verdict changes, the
-cells do not.
+file** (`w32`, 600 cells), on the interpreter and on the C backend: the same 171 cells as
+the list, in all four runs.  On the two-child node every cell that is right keeps the
+second child of each node the walk leaves and drops it with a node it removes.  The two
+backends differ only in HOW four cells of one class fail — the whole write at depth 0
+through a link to an in-line record (C11), `replace` and `unlink` from a holder's field and
+from a keyed element's field:
+
+| Run | `replace` | `unlink` |
+|---|---|---|
+| two-child node, interpreter | runs out of memory | a panic in the store |
+| two-child node, C backend | runs out of memory | runs out of memory from the holder, a segmentation fault from the keyed element |
+| 32-bit file, interpreter | the list unchanged (`1,2,3`) | a panic in the store |
+| 32-bit file, C backend | a segmentation fault | a wrong list (`2,` for `2,3`) |
+
+One defect with five faces, so a fix is checked on both backends and at both widths.
 
 **By hand** (`uncrossed/`, 33 programs, three configurations and the store records):
 
@@ -812,7 +822,6 @@ cells do not.
 
 The matrix through a library and in a browser, and the three new start places there (the
 first batch's hand probes ran in both); an element link under `par` on a collection the
-workers SHARE, which the rule refuses to write and no probe reads through; the C backend
-for the two-child and the 32-bit matrix, if a line above does not say it ran.  Owed from
+workers SHARE, which the rule refuses to write and no probe reads through.  Owed from
 P0 as before: the rows in RULE_CROSSINGS.md and the slot matrix, which follow the fixes
 and are the gathering stream's.
