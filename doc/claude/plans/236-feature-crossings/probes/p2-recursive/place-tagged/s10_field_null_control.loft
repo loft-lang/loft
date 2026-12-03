@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — a whole write through a place into an absent record field (p2-recursive-types.md).
+// EXPECT: true 2
+struct I { a: integer }
+struct P { x: integer, inner: I?, other: I?, n: integer?, t: text?, v: vector<integer>?, solid: I }
+fn pin(p: P) -> &I? { p.inner }
+fn mk(full: boolean) -> P { if full { P { x: 2, inner: I { a: 1 }, n: 5, t: "old", v: [1], solid: I { a: 3 } } } else { P { x: 2, solid: I { a: 3 } } } }
+fn main() { p = mk(true); p.inner = null; println("{p.inner == null} {p.x}"); }

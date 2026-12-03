@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
+// EXPECT: 5 2
+fn same(t: &(integer, integer)) -> &(integer, integer) { t }
+fn main() { t = (1, 2); same(t).0 = 5; println("{t.0} {t.1}"); }

@@ -3,13 +3,16 @@ Copyright (c) 2026 Jurjen Stellingwerff
 SPDX-License-Identifier: LGPL-3.0-or-later
 -->
 
-# @PLN236 P2 — recursive types against their neighbours: the first probe batch
+# @PLN236 P2 — recursive types against their neighbours: the probe batches
 
 A VALIDATION run, by a stream that changes nothing in loft: probes only, each with its answer
-worked out from the formal rules before it ran.  The two defects below wait for the builder
-stream; nothing here is fixed.
+worked out from the formal rules before it ran.  The defects below wait for the builder
+stream; nothing here is fixed.  Two batches: the first is §§ What was crossed to The docs
+check, the second starts at [§ The second batch](#the-second-batch--the-neighbours-the-first-left).
 
-- **Measured on** `tuxedo-loft2` at `b455543ba` (2026-12-03), built from source.
+- **Measured on** `tuxedo-loft2` at `b455543ba` (2026-12-03), built from source.  Defects 1
+  and 2 answer the same on `main` at `0526fcd0e` ([return-matrix.md](return-matrix.md) ran
+  on both).
 - **Configurations**: the interpreter with `LOFT_STRICT_STORES=1 LOFT_POISON=1`, `--native`,
   `--native --ship`; the test runner's leak checks on both backends for the main shapes
   (`t_leaks.loft`); `#width 32` for one probe.
@@ -280,9 +283,179 @@ is.
 Not re-run here: the two refusals (a non-null cycle, a cycle through a tuple member), which
 existing cells hold, and the field-link paragraph, which is P3's.
 
-## What this batch did not cross
+## The second batch — the neighbours the first left
 
-`par` context arguments, the family used from a library, `--html`, user operators beyond
-`compare`, keyed collections of a recursive enum, interfaces, and P0's three debts.  The two
-defects were measured on the `tuxedo-loft2` tip only; whether a release carries them is the
-builder stream's to measure on main.
+- **Measured on** `tuxedo-loft2` at `a441a9105` and `main` at `0526fcd0e`, both built from
+  source (2026-12-03).  Where the two differ it is said; everything else answers the same.
+- **Configurations**: the first batch's three, the store records
+  (`LOFT_OWN_ORACLE=check-records`, the `records` column of `run_probes.sh`), every flat
+  probe again as a `#width 32` file on both backends, and as a `--html` page read in a
+  headless Chromium.
+
+| Probe | Neighbour | Expected | Result |
+|---|---|---|---|
+| `f01_par_ctx` | `par`, a tree as the context argument of every worker | 280 28 | holds |
+| `f02_par_items`, `f03_par_build` | `par` over a `vector<Tree>`; a worker that builds and releases a list | 28 10 3 · 6 15 55 | holds |
+| `f04_par_result_tree` | `par` whose result is a tree | 18 2 4 6 | holds |
+| `f05_nary` | recursion through `vector<Dir>`: append to a grandchild, copy, `==` | 31 3 129 false 1 | holds |
+| `f06_keyed_self` | recursion through `hash<Node[name]>`, nested keyed reads | 15 ab 8 true | holds |
+| `f07_keyed_enum` | a recursive enum as a field of a record two keyed collections share | -54 1000 1000 3 true | holds |
+| `f08_interface` | an interface with a default method over a tree and an enum, a bounded generic | 28 21 false true | holds |
+| `f09_operators`, `f10_list_plus` | user `plus`, `negate`, `compare`, `to_text` on a recursive enum; a recursive `plus` on a list | -20 -(8+12) -15 ((2+3)+-(8+12)) 2 3 · 3 6 2 1 9 | holds (`f09`'s `to_text` only on `tuxedo-loft2`) |
+| `library/` | the family from a library: types, a place return, an operator and a generic, by `--lib` and as a sibling file | 37 4 true -3 15 0 | holds, `--native` and `--ship` too |
+| `p01_place_link` | `-> &Tree?` with `l = &kid(t)` (`B-Ref-Alias`) | 42 65 true | holds |
+| `p02_place_exits` | a place return with two exits, a field write and a null write through it (`F-Ret`) | 28 true 20 | holds |
+| `p03_place_populate` | a whole write through a place into an absent child (`B-OutOfLine`) | 6 5 12 | holds |
+| `p04_place_recursive` | a place return that recurses into its own parameter | 73 50 | holds |
+| `p07_place_gen` | a place handed to a generator | 6 28 | holds |
+| `p05_place_fnval` | a place return called through a function value (`O-Opaque`) | 101 20 61 | **defect 5** |
+| `operator-variant/` | an operator whose left operand is a variant-typed local | — | **gap 7** |
+| `place-tuple/` | a place return of a tuple (`T-Ref-Rep`, `T-Ref-El`) | — | **gap 8** |
+
+"Holds" is all six configurations and no `RED` from the store records.  With these, P0's
+six uncrossed pairs of `(B-RefType-Return)` are crossed: `(B-Ref-Alias)`, `(F-Ret)` and
+`(G-NoRefParam)` hold, `(O-Opaque)` is defect 5, `(T-Ref-El)` and `(T-Ref-Rep)` are gap 8.
+
+## The place matrix — defects 5 and 6
+
+Defect 5 turned on what a place NAMES, so the question was asked of every slot that can hold
+a record: [probes/p2-recursive/place-matrix/place_matrix.py](probes/p2-recursive/place-matrix/place_matrix.py)
+generates one program per cell of slot × channel × operation — 126 cells, each with one
+expected line.  The expectation needs no model: `(B-Ref-Uniform)` says a link is used
+exactly as its source is, a nullable slot included; `(B-RefType-Return)` says `f(a)` is the
+place it returns; `(F-ParamRef)` says a whole write to a `&` parameter writes the caller.
+So every channel answers what the slot's own spelling answers, and that spelling is the
+control row (`direct`), which holds in every cell.
+
+```bash
+LOFT=<binary> python3 probes/p2-recursive/place-matrix/place_matrix.py run -v [--native]
+```
+
+| Slot | `&` parameter | local link `r = &slot` | `f(h)`, `-> &Tree?` | `g = f; g(h)` | `r = &f(h)` |
+|---|---|---|---|---|---|
+| in line, non-null (`solid: Tree`) | holds | holds | holds | holds | holds |
+| in line, tagged `S?` (`u: Tree?`) | holds | **whole write, fill, null write lost** | **fill, null write lost** | **fill, null write lost** | **fill, null write lost** |
+| `vector<Tree?>` element, tagged | holds | **whole write, fill, null write lost** | **fill, null write lost** | **fill, null write lost** | **fill, null write lost** |
+| out of line (`solid.right`, a child) | holds | holds | holds | **all six operations wrong** | holds |
+
+Operations: read a field, write a field, write a whole record over a present one, the same
+over an absent one (fill), write null, read an absent one.  102 of 126 hold; the 24 that do
+not are two groups, the same cells on both builds and both backends.  Four of them fail
+differently by backend: a whole write through a local link to a tagged slot is silently
+lost on the interpreter and ends the compiled program in a segmentation fault, and a whole
+write through a function value into a child stops the interpreter in a store assertion and
+is silently wrong compiled.
+
+### Defect 5 — a place in an out-of-line child, called through a function value
+
+```loft
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn rkid(t: Tree) -> &Tree? { t.right }
+fn main() { t = Tree { key: 4, right: Tree { key: 6 } }; f = rkid; println("{f(t).key ?? -1}"); }
+```
+
+Expected `6`; both backends print `12884901901`, and the page in a browser the same.  A
+read of an absent child answers `0`; a field write lands outside the child, after which a
+walk of the tree does not end (`place-fnvalue/q2` stops at the call limit, `q1` compiled
+ends in a segmentation fault); a whole write stops in a store assertion.  Nothing is
+reported: no diagnostic, and the store records are silent, since no store changes owner.
+
+The boundary, in `place-fnvalue/`: a function-typed parameter (`q1`, `q4`), a local holding
+the function (`q2`, `q3`), a lambda (`q9`) and a link of the call (`q14`) all fail; a scalar
+place (`q5`), an in-line record (`q6`), a tagged `I?` field (`q7`), an enum-with-fields
+field (`q8`) and an in-line `Tree?` field of another struct (`q10`) hold.  Two functions of
+ONE type, `fn(Holder) -> &Tree?`, passed to the same parameter, answer `8` and `8589934600`
+(`r4`): the first names an in-line field and the second a child.
+
+`(B-RefType-Return)` says that for an out-of-line record type *"`f(a)` names the slot
+itself, so a whole write populates an absent field"*: the place is the SLOT, and a use
+takes one more step to the record.  The caller of a direct call takes that step because
+the callee's DEFINITION says so (`returned_ref_ool` and `slot_place_return_param`, read at
+`src/parser/calls.rs:1516`); a call through a function value has a type and no definition,
+so the slot is used as the record (`12884901901` is `3·2³² + 13`: two 32-bit words read as one key).
+The suite's function-value cell for this rule
+(`rules/binding/B-RefType-Return/…generics-interfaces-fnrefs.loft`) passes an in-line
+element only.
+
+The kind is recorded once per FUNCTION, and it is a property of each EXIT.  A direct call
+of a function whose two exits name a child and a tagged in-line field reads and writes
+fields through both (`r5`) and writes a whole record over a present one (`r6`), but a fill
+and a null write are lost through BOTH exits (`r9`: `-1 false -1 false` for
+`7 true 9 true`), the child's included, which the one-exit function gets right (`r7`).
+
+### Defect 6 — a whole write through a link or a place into a tagged slot is dropped
+
+```loft
+struct I { a: integer }
+struct P { x: integer, inner: I? }
+fn pin(p: P) -> &I? { p.inner }
+fn main() { p = P { x: 2 }; pin(p) = I { a: 7 }; println("{p.inner.a ?? -1}"); }
+```
+
+Expected `7`; both backends print `-1`.  The same for `pin(p) = null` over a present field
+(the field stays), for `r = &p.inner; r = I { a: 7 }` (lost even when the field is present)
+and for `set(pin(p), 7)` into a `&I?` parameter.  No diagnostic.  Scalars, texts and vectors
+through the same forms hold (`place-tagged/s15`–`s17`), as do the non-null twin (`s13`), the
+`&` parameter given the field itself (`s4`, `s18`) and a FIELD write through any of them.
+
+`(L-Null-Tag)` stores an in-line `S?` as a tag beside its payload, and says a VIEW of one
+holds the payload's address.  A link and a place hold the same address: a whole write fills
+the payload and leaves the tag absent, and a null write has no tag to clear.
+`(B-Ref-Uniform)` rules the other way — *"a nullable slot is linked and written as its dense
+twin is"* — and its cells cover a link to a nullable LOCAL
+(`B-Ref-Intro/1372-…`) and a `&S?` PARAMETER given a nullable field
+(`B-Ref-Lvalue/2146-…`), the two forms that hold.  The parameter holds because its write is
+stored back after the call rather than made through an address.
+
+This is the field-link family's (P3) as much as P2's; it is recorded here because P2's
+crossing found it.
+
+## Gap 7 — an operator is not chosen for a variant-typed left operand
+
+```loft
+enum Expr { Num { v: integer }, Add { l: Expr, r: Expr } }
+operator plus(self: Expr, o: Expr) -> Expr { Add { l: self, r: o } }
+fn main() { a = Num { v: 2 }; b = Num { v: 3 }; c = a + b; }
+```
+
+Refused: *No matching operator '+' on 'Num' and 'Num'*.  `a` is typed as its variant, and
+`(C-Var)` widens a variant to its enum.  `(Op-Left)` says `a + b` is chosen *"as the call
+`a.m(b)` chooses"*, and that call is chosen: a method on the same local works
+(`operator-variant/g3`), as does a function argument (`g2`).  `<` (`g6`), unary `-` (`g7`)
+and a literal operand (`g8`) are refused the same way; an `Expr`-annotated left operand with
+a variant-typed right one (`g5`, `variant-type/v14`), `a += b` (`v15`) and a returned `Expr`
+(`g9`) work.
+
+The left operand of an operator is the only refusing consumer of sixteen
+([probes/p2-recursive/variant-type/](probes/p2-recursive/variant-type/)): `==`, a vector
+literal of two variants, the arms of an `if`, a rebind to another variant, a bounded and an
+unbounded generic, an append, a field store, `??`, a `match` subject, a lambda argument, a
+field read, a return and a format all take a variant-typed local.  So this is one site, a
+refusal the rules settle, with the cure `a: Expr = …` — not a property of variant typing.
+On `main` one more consumer answers wrong, silently: `"{a}"` prints `{v:2}` where the
+`Expr`-typed twin prints `Num {v:2}` (`v16`); `tuxedo-loft2` prints the same for both.
+
+## Gap 8 — a tuple place is refused where a tuple link is not
+
+```loft
+struct Holder { p: (integer, integer), n: integer }
+fn pair(h: Holder) -> &(integer, integer) { h.p }
+```
+
+Refused: *'pair' is declared `-> &(integer, integer)`, which must return an addressable
+place in one parameter, not a temporary or computed value*.  `(B-RefType-Return)` names the
+tuple case (*"for a tuple `&(…)`, `f(a)` names the `__tuple<…>` record"*), and
+`q = &h.p` links the same field (`place-tuple/u4`).  Refused: a struct's tuple field
+(`u1`; with a text member the refusal is the link's own, which lists *a struct field* among
+the places it accepts, `u8`), an element of a `vector<(…)>` parameter (`u2`) and the `&(…)`
+parameter itself (`u3`).  Held: the suite's form, an element of a vector FIELD
+(`p.items[0]`, `u5`), and a record or scalar element of a vector parameter (`u6`, `u7`).
+
+## What the two batches did not cross
+
+The return matrix's own extensions (a tuple result, `-> &T`, a generic, a closure as the
+callee, `--ship`, `#width 32`); the place matrix on a nullable enum-with-fields slot, a
+keyed element and a tuple member; a place return whose enum child is reached through a
+`match`; `par` writing through a context tree.  Still owed from P0: the three pairs'
+rows in RULE_CROSSINGS.md and the slot-matrix rows, which are the gathering stream's to
+write once the defects are fixed.

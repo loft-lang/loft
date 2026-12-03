@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
+pub struct Tree { pub key: integer, pub left: Tree?, pub right: Tree? }
+pub enum Expr { Num { pub v: integer }, Add { pub l: Expr, pub r: Expr }, Neg { pub e: Expr } }
+pub fn mk() -> Tree { Tree { key: 4, left: Tree { key: 2, left: Tree { key: 1 }, right: Tree { key: 3 } }, right: Tree { key: 6, left: Tree { key: 5 }, right: Tree { key: 7 } } } }
+pub fn tsum(t: Tree?) -> integer { if t == null { return 0; } t.key + tsum(t.left) + tsum(t.right) }
+pub fn ins(t: Tree?, k: integer) -> Tree { if t == null { return Tree { key: k }; } if k < t.key { t.left = ins(t.left, k); } else { t.right = ins(t.right, k); } t }
+pub fn ev(x: Expr) -> integer { match x { Num { v } => v, Add { l, r } => ev(l) + ev(r), Neg { e } => 0 - ev(e) } }
+pub operator compare(self: Tree, o: Tree) -> Ordering { tsum(self) <=> tsum(o) }

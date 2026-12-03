@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
+// EXPECT: 280 28
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn mk() -> Tree { Tree { key: 4, left: Tree { key: 2, left: Tree { key: 1 }, right: Tree { key: 3 } }, right: Tree { key: 6, left: Tree { key: 5 }, right: Tree { key: 7 } } } }
+fn tsum(t: Tree?) -> integer { if t == null { return 0; } t.key + tsum(t.left) + tsum(t.right) }
+fn score(k: integer, t: Tree) -> integer { k * tsum(t) }
+fn main() { t = mk(); ks = [1, 2, 3, 4]; tot = 0; for a in ks par(b = score(a, t), 2) { tot += b; } println("{tot} {tsum(t)}"); }

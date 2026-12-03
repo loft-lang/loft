@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
+// EXPECT: 5
+enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Neg { e: Expr } }
+fn ev(x: Expr) -> integer { match x { Num { v } => v, Add { l, r } => ev(l) + ev(r), Neg { e } => 0 - ev(e) } }
+operator plus(self: Expr, o: Expr) -> Expr { Add { l: self, r: o } }
+operator negate(self: Expr) -> Expr { Neg { e: self } }
+operator compare(self: Expr, o: Expr) -> Ordering { ev(self) <=> ev(o) }
+fn join(a: Expr, b: Expr) -> Expr { Add { l: a, r: b } }
+fn dbl(self: Expr) -> Expr { Add { l: self, r: self } }
+fn main() { a = Num { v: 2 }; b = Num { v: 3 }; println("{ev(join(a, b))}"); }

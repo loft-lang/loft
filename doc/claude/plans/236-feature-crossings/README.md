@@ -98,7 +98,10 @@ P0 left three debts from @PLN231's earlier `W0a`–`W0d` passes that P1 records 
 - @PLN231's `W0a`–`W0d` passes wrote no [RULE_CROSSINGS.md](../../RULE_CROSSINGS.md) rows: one row per
   pair in [p0-premise.md](p0-premise.md)'s table, with the graduated cell as its guard.
 - The walk's queue still holds six uncrossed `@FR-B-RefType-Return` pairs: B-Ref-Alias,
-  F-Ret, G-NoRefParam, O-Opaque, T-Ref-El, T-Ref-Rep.
+  F-Ret, G-NoRefParam, O-Opaque, T-Ref-El, T-Ref-Rep.  Probed by P2's second batch:
+  the first three hold, O-Opaque is P2-D6, the two tuple pairs are P2-G3
+  ([§ P2](#p2--the-validation-batches-what-they-found-and-what-was-ruled)); their cells
+  and RULE_CROSSINGS rows are still owed.
 - The slot matrix's six `fits-rows` defects become rows (a generator source filler, a `&` link
   parameter, tuple and struct accumulators, a self-reading destination, a lambda filler), each
   checked to fail on a build with the defect (`make falsify`).
@@ -361,13 +364,15 @@ structure, text included (owner): each source's unit, position and `#last` cost 
 evidence and the steps: [c10-shared-cursor.md](c10-shared-cursor.md); probes:
 [probes/c10-shared-cursor/](probes/c10-shared-cursor/).
 
-## P2 — the first validation batch: what it found and what was ruled
+## P2 — the validation batches: what they found and what was ruled
 
-A validation stream ran P2's first probes without changing loft
+A validation stream ran P2's probes in two batches without changing loft
 ([p2-recursive-types.md](p2-recursive-types.md), probes in
-[probes/p2-recursive/](probes/p2-recursive/)); measured on `tuxedo-loft2` at `b455543ba`.
-Recursive types held against every neighbour crossed, to 200,000 nodes.  What the batch left
-for this plan, in the order it is owed:
+[probes/p2-recursive/](probes/p2-recursive/)); measured on `tuxedo-loft2` at `b455543ba` and
+`a441a9105` and on `main` at `0526fcd0e`, which answer every row below alike.
+Recursive types held against every neighbour crossed, to 200,000 nodes, in a library, under
+`par`, at `#width 32` and in a browser.  What the batches left for this plan, in the order
+it is owed:
 
 | ID | Kind | What | Evidence | Owed |
 |---|---|---|---|---|
@@ -378,10 +383,14 @@ for this plan, in the order it is owed:
 | P2-D3 | Defect (`silent-wrong`) | `f(…) == null` on the call in place is false for an enum-with-fields result that is null when bound; both backends (RM-2) | 4 cells, `return-matrix/h1` | the inline use site's null test for this kind |
 | P2-D4 | Defect (store lifetime) | `f(…).field ?? d` on the call in place frees a store twice when the record holds a text and a vector; both backends; the store records report it (RM-3) | 22 cells, `return-matrix/h2`, `h5` | the compiler; the checker's half is paid |
 | P2-D5 | Defect (store lifetime) | a fresh `vector<integer>?` through `??` leaks, and its recursive form frees a store twice on the interpreter where the C backend answers right (RM-4) | 3 cells, `return-matrix/h3`, `h6` | the compiler; a backend disagreement to close |
+| P2-D6 | Defect (`silent-wrong`, corruption) | a place return that names an OUT-OF-LINE child, called through a function value (`f = rkid; f(t).key`), reads the slot as the record: `12884901901` for `6`, a field write outside the child, a whole write into a store assertion; both backends and the browser; the direct call holds | 6 cells of the place matrix, `place-fnvalue/` (19 probes) | the call through a function value takes the step from the slot to the record that the direct call takes; `(O-Opaque)` × `(B-OutOfLine)` gets its cell |
+| P2-D7 | Defect (`silent-wrong`; P3's family) | a whole write through a link or a place into a TAGGED `S?` slot (a nullable record field, a `vector<S?>` element) is dropped: `pin(p) = I { a: 7 }` leaves an absent field absent, `pin(p) = null` leaves a present one, `r = &p.inner; r = …` is lost in every state; both backends; `(B-Ref-Uniform)` rules it works | 18 cells of the place matrix, `place-tagged/` (18 probes) | the compiler; see the third design note |
+| P2-G2 | Gap (operators) | a user operator is not chosen when its LEFT operand is a variant-typed local (`a = Num { v: 2 }; a + b` is refused), where the method call `(Op-Left)` defines it by is chosen; sixteen other consumers take the same local | `operator-variant/` (9), `variant-type/` (16) | the refusal goes: `(C-Var)` at the operand, as at a receiver |
+| P2-G3 | Gap (tuples) | `-> &(…)` is refused for a struct's tuple field, an element of a vector parameter and a `&(…)` parameter, where `q = &h.p` links the same field and the suite's `p.items[0]` form returns one | `place-tuple/` (8) | `(B-RefType-Return)` names the tuple case: admit these, or the rule lists what it refuses |
 | P2-G1 | Gap (generics family) | a generic enum's variant literal does not name its type argument for an un-annotated local (`o = Yes { v: 5 }; has(o)` is refused), where a generic struct literal does | 6 probes (`b02*`) | a rule saying which is meant; **classifies F1**: a generic recursive enum needs no `reference<…>`, so OCAML_BAR A5 is stale |
 | P2-W1 | Rule wording | `(B-View)` says the author is told when a binding materialises; the advice appears only once the view is written through | `a06`, `a06d` | settled by P2-R1: with the bind a copy there is nothing to announce |
 
-**Two design notes the defects point at** (for the owner; neither is built here):
+**Three design notes the defects point at** (for the owner; none is built here):
 
 - **Every way of returning is written per kind of result** (corrected after reading the emitted
   code; the first reading, *"a missing record has no single representation at a function
@@ -435,8 +444,43 @@ for this plan, in the order it is owed:
   are placed (`host_store`, `host_result`); eight modules outside the scope pass name a free
   operator, and only these two were read.
 
-Not crossed yet in P2: `par` context arguments, the family through a library, `--html`,
-interfaces, keyed collections of a recursive enum, and P0's three debts.
+- **What a place names is a property of each exit of a function, is recorded once per
+  function, and is absent from the function's type.**  An out-of-line child's place is the
+  SLOT (`(B-RefType-Return)`: *"`f(a)` names the slot itself so a whole write populates an
+  absent field"*); a tagged in-line `S?`'s place is the PAYLOAD beside its tag
+  (`(L-Null-Tag)`); a local `S?` is a pointer (`(L-Null)`).  Five channels carry a place — a
+  `&` parameter, a local link, a place return, that return through a function value, and a
+  link of it.  The place matrix
+  ([p2-recursive-types.md § The place matrix](p2-recursive-types.md#the-place-matrix--defects-5-and-6))
+  runs the 4 × 5 × 6 cells: 102 of 126 hold, and the 24 that do not are the cells where the
+  channel holds an address that cannot say "absent" (P2-D7: a payload address has no tag to
+  set or clear) or holds the slot with nothing to say it is one (P2-D6: the caller of a
+  direct call reads the kind off the callee's definition, `src/parser/calls.rs:1516`, which
+  a function value does not have).  Two functions of ONE type passed to one parameter answer
+  `8` and `8589934600`, and one function with an exit of each kind loses a fill through both.
+  The two channels right in every cell hold no address: the slot's own spelling, and the `&`
+  parameter, which writes back through that spelling after the call.
+  The rules already settle the meaning, twice.  `(B-Ref-Uniform)`: a link is written as its
+  source is, *"a nullable slot … as its dense twin"*.  `(L-OutOfLine)`: *"the field's type
+  stays `Tree?`; only the bytes differ"* — so the kind may not enter the type, which rules
+  out curing P2-D6 the way `(O-Opaque)` handles the parameter index (two function types).
+  What is left is that the place VALUE carries its kind, per exit.
+  **Proposed, in rising cost:** (1) the place matrix as a gate beside the return matrix — it
+  is generated, needs no model (each cell's answer is the control row's) and runs in a
+  minute on the interpreter; its slot axis still lacks a nullable enum-with-fields slot, a
+  keyed element, a tuple member and a mixed-exit function; (2) one rule sentence in
+  `(B-RefType-Return)`: a place of record type names the slot when the slot can be absent,
+  whatever its layout — the out-of-line clause, widened to the tagged slot; (3) the build,
+  for the builder's stream to size: the cell a slot-place call already returns
+  (`SLOT_FIELD_BIT`, `src/keys.rs:1399`) tells a child slot from the parameter itself at run
+  time, and would need a third kind for a tagged slot, used by every call of a `&S?` result
+  whether or not the callee is known.  **Assumed, not measured:** that this cell can carry
+  the tagged kind; how many sites read a place's address directly; the cost of the tag on a
+  call that today returns a bare address.
+
+Not crossed yet in P2: the extensions listed in
+[p2-recursive-types.md § What the two batches did not cross](p2-recursive-types.md#what-the-two-batches-did-not-cross),
+and P0's rows in RULE_CROSSINGS.md and the slot matrix, which follow the fixes.
 
 ## P13 — "cannot" claims expire (XS–S)
 
