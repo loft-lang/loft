@@ -491,11 +491,12 @@ variable, a holder's field, a keyed element's field, 171 of 400 cells.
 
 | ID | Kind | What | Evidence | Owed |
 |---|---|---|---|---|
+| P3-R1 | **Ruling (owner, 2026-12-03)** | **A write through a `&` parameter lands when the callee makes it, whatever place the argument names.**  The stored-back copy of P3-D5 is a defect, not a second meaning | six of nine argument kinds are live today; the copy loses an update (`alias/q08`) and stores into the wrong element after a removal (`q23`) | the sentence in `(F-ParamRef)` and a `@C` entry; the build of P3-D5; **a `freeze:broken` change**: a call that hands over an element with its vector, where the callee grows the vector and replaces the element, runs today and is refused under it (`q22`).  Reach: 51 call sites in 7 suite cells of 2,776 programs read, none in `lib/` or `tests/`; consumers and published libraries not measured ([the ruling](p3-field-links.md#the-owners-ruling-on-d5-and-what-it-reaches-2026-12-03)) |
 | P3-D1 | Defect (`silent-wrong`) | re-pointing a local link that was bound to a VARIABLE writes the variable: `cur = &head; cur = &cur.next;` leaves `head` without its first node | 5 matrix cells, `link-root/k17` | the compiler; `(B-Ref-Repoint)` already rules it |
 | P3-D2 | Defect (`silent-wrong`, store lifetime) | a `&Record` parameter called through a function value or a lambda and given a record stored in line reads it absent and loses every write; with a non-null field it frees a store twice; recursion is not needed | 80 matrix cells, `alias/q15`–`q17` | the compiler; P2-D6's channel meeting P2-D7's slot |
 | P3-D3 | Defect (`silent-wrong`, store lifetime) | a loop of write-then-step through a `&` parameter, started at a variable or a holder's field, writes the first node twice; six elements read a freed store; the store records are silent | 4 matrix cells, `link-root/k23`–`k28` | the compiler, the records and the checker |
 | P3-D4 | Defect (`silent-wrong`, a soundness hole) | two `&` arguments naming nested places are admitted (`zap(t.left, t.left.left)`); a whole write through the outer ends the inner, whose write then lands in the next node built; the vector twin is refused | `soundness/r08`–`r08k` (7 probes) | `(B-Ref-Reshape)` names the pair; the refusal |
-| P3-D5 | Finding (`silent-wrong`; a rule to choose first) | a `&Record` parameter given a record stored in line — a nullable or non-null record field, a record element — is a temporary stored back at return: stale both ways inside the callee, and a write the callee makes through the holder is undone (`old 5` for `new 5`); a variable, a scalar, text or vector field and a child field are live | `alias/q01`–`q21` | rule 1 of [§ Rules owed](p3-field-links.md#rules-owed), then the build |
+| P3-D5 | Defect (`silent-wrong`, by P3-R1) | a `&Record` parameter given a record stored in line — a nullable or non-null record field, a record element — is a temporary stored back at return: stale both ways inside the callee, and a write the callee makes through the holder is undone (`old 5` for `new 5`); a variable, a scalar, text or vector field and a child field are live | `alias/q01`–`q26` | the compiler: a record stored in line is handed to `&` as its place — for a nullable one the slot, which is P2-D7's construction |
 | P3-D6 | Defect (store lifetime) | a link of a place return, re-pointed and written whole, frees a store twice; the store records report it | 13 matrix cells | the compiler |
 | P3-D7 | Defect (store lifetime) | a `&S?` parameter given a variable that a closure in the same call reads: a freed store read, or freed twice; a closure nulling an ancestor of a live link runs silently on `main` and is refused on `tuxedo-loft2` | `alias/q14`, `soundness/r06` | the compiler |
 | P3-D8 | Defect (store lifetime, generics) | a whole write through a `&Node<T>?` parameter of a generic function frees a store twice, and its re-point is refused; the store records report it on `main` and not on `tuxedo-loft2` | `generic/g1`–`g4` | the compiler; the lost checker verdict |
@@ -524,8 +525,7 @@ variable, a holder's field, a keyed element's field, 171 of 400 cells.
 - **The step and the unlink differ by one `&`, and no lint can guard a list.**  A limit of
   the spelling the owner chose over Rust's types, to be stated where the feature is taught.
 
-Rules owed: five, the first the owner's to choose (when a write through a `&` parameter
-lands).  Features wanted: none.
+Rules owed: five, the first ruled (P3-R1).  Features wanted: none.
 
 ## P13 — "cannot" claims expire (XS–S)
 

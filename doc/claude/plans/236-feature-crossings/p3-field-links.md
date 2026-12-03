@@ -16,7 +16,7 @@ stream; nothing here is fixed and nothing is filed.
   `--native --ship`, and the store records (`LOFT_OWN_ORACLE=check-records`) for every hand
   probe; `#width 32` for the 33 idiom probes; `--html` in headless Chromium for eight; a
   library in both import forms.
-- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 122 programs in six series
+- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 127 programs in six series
   and a library,
   run by `LOFT=<binary> probes/p3-field-links/run_probes.sh probes/p3-field-links/<series>`,
   and the generated link matrix, `link_matrix.py`, 600 cells.  A probe whose expectation
@@ -167,7 +167,7 @@ does not see is a WHOLE write through one `&S?` parameter ending the place of an
 ### D5 — a `&Record` parameter given a record stored in line is a copy, stored back at return
 
 Not a crash and not always wrong, and the widest finding of the pass, so it is told as a
-table.  A second path to the same place — the holder passed beside its field — shows
+table; the owner ruled on it the same day (below).  A second path to the same place — the holder passed beside its field — shows
 whether the parameter is the link `(B-Ref-Read)` says it is (*"yields the source's CURRENT
 value (live)"*):
 
@@ -196,6 +196,46 @@ things follow, each measured:
 A parameter that only writes fields is not copied (`q09`, and the compiler says the `&` is
 not needed there), so the same function turns from a link into a copy when a whole write
 is added to its body.
+
+### The owner's ruling on D5, and what it reaches (2026-12-03)
+
+**A write through a `&` parameter lands when the callee makes it, whatever place the
+argument names** — *"the one the programmers expect"*.  The stored-back copy is therefore
+a defect and not a second meaning, and the answers of the stale rows are the live ones:
+`q03` `9,. 9,.`, `q04` `5,. 5,.`, `q05` `7 8,.`, `q06` and `q07` `5,. 5,.`, `q08` `new 5`.
+What the ruling reaches, measured before it is built on:
+
+- **The rule text.**  `(F-ParamRef)` gains the moment, and `(B-OutOfLine)`'s *"made when
+  the callee makes it"* becomes an instance of it.  A choice the owner made is a `@C`
+  entry with its guard; the `alias/` series is that guard, ready.
+- **The compiler.**  A record stored in line is handed to `&` as its place.  For a
+  nullable one the place is the SLOT, tag and payload: `x = null` through the parameter
+  has to clear the tag, which is the construction P2-D7 needs for a local link.  D2 then
+  needs no cure of its own — a call through a function value has nothing to store back.
+- **Two calls that compile today are refused under it.**  The copy is also what lets a
+  call hand over an element together with its vector when the callee disturbs the vector
+  and replaces the element: the field-write twins are refused by `(B-Ref-Reshape)`
+  (`q24`, `q25`: *"cannot pass both `v` and a reference into it"*), the whole-write forms
+  are let through because a copy cannot dangle.
+
+  | Probe | The callee | Today | Under the ruling |
+  |---|---|---|---|
+  | `q22` | grows the vector, then replaces what `x` names | `5 2` | refused, as `q24` is |
+  | `q23` | removes element 0, then replaces what `x` names | the copy is stored into what is element 0 by then: `two` is destroyed, `[five, three]` | refused, as `q25` is |
+
+  `q23` is a silent wrong answer the ruling removes.  `q22` is a program that runs today
+  and will not: a `freeze:broken` change with its CHANGELOG entry, whose cure the refusal
+  already names (*"Pass the INDEX instead"*).
+- **Existing code.**  The store-back has two shapes in the emitted IR (the block named
+  `amp slot write-back`; a lift copied in, handed over and copied back).  Over the suite's
+  rules and the repository's `tests/`, `lib/` and `default/` — 3,235 programs, IR read
+  for 2,776 — it stands at 51 call sites in 7 files, all of them suite cells that pin a
+  link to a place (`B-Ref-Lvalue`, `F-ParamRef`, `F-Block`, `B-RefType-Return`), none in
+  `lib/` or `tests/`.  **Not measured:** the consumer applications and the published
+  libraries; whether any of the 51 looks at the place during the call, which is the only
+  way its answer changes.
+- **Unchanged:** a parameter whose callee only writes fields (it is live today, `q09`),
+  and every argument kind of the live rows.
 
 ### D6 — a link of a place return, re-pointed and then written whole, frees a store twice
 
@@ -334,9 +374,9 @@ What is owed is the docs: three of them promise the warning without the exceptio
 1. **When does a write through a `&` parameter land?**  `(B-Ref-Read)` and
    `(B-OutOfLine)` say at the write; `(F-ParamRef)` calls the parameter *"the explicit
    write-back channel"* and names no moment; the implementation does both, by layout (D5).
-   Two rules answer one program differently, which is the owner's call.  The measured
-   state argues for *at the write*: six of the nine argument kinds already behave so, and
-   the other reading makes `q08`'s lost update the defined answer.
+   **Ruled (owner, 2026-12-03): at the write**
+   ([§ The owner's ruling on D5](#the-owners-ruling-on-d5-and-what-it-reaches-2026-12-03)).
+   Owed: the sentence in `(F-ParamRef)` and its `@C` entry.
 2. **Two `&` arguments, one inside the other.**  `(B-Ref-Reshape)` names `f(v[i], v)`;
    the pair of two `&` places is not written, and the vector twin is already refused
    (D4).  One sentence: an argument whose place lies inside another `&` argument's place
