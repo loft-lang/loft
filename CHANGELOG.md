@@ -131,6 +131,15 @@ interface method signatures do not warn.
 
 ### New
 
+**A vector built only to be walked once is not built.**  `sum([for x in v if x % 3 == 0 { x * 2
+}])`, `v.filter(…).map(…).reduce(…)`, a `for` over a comprehension, and a call of your own
+function that walks its vector argument once (`total([for …])`, with the parameter declared
+`const`) now run as the plain loop they mean, with no vector in between: on a million
+numbers, the chain went from about 2.5 times the loop's time to the loop's time, and
+`sum([for …])` from 1.4 times to the same.  The answers, the output and its order are the
+same as before; a step that could show the difference (one that prints while the next one
+stops early, say) keeps its vector.
+
 **An enum variant you declare is no longer replaced by a library's type of the same name.**  A
 program with its own variant `Run { speed: 9 }` failed with "Unknown field Run.speed" when a library
 directory (`LOFT_LIB` or `--lib`) held a package with a `pub struct Run`: the package was loaded

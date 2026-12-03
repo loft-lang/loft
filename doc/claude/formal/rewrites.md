@@ -295,7 +295,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-StartStep)` | `R-StartStep` interp |
 | `(R-State)` | not counted — condition: the hoist state the header rules share; counted under them |
 | `(R-StickySum)` | `R-StickySum` c |
-| `(R-Stream)` | `R-Stream` ir |
+| `(R-Stream)` | `R-Stream` ir · `/walker` ir |
 | `(R-Switch)` | not counted — meta: every rewrite's switch and falsifier |
 | `(R-TableHandle)` | `R-TableHandle` c |
 | `(R-Tabulate)` | `R-Tabulate` c |
@@ -7281,6 +7281,27 @@ Guard `loft-suite/rules/rewrites/R-ForwardWalk/a-walk-over-a-field-reads-its-len
                  `continue` ends the push's turn, of which the push was the last
                  statement.  Anything else keeps the vector.
                  `R` is still made, empty: the store records see the same stores.
+                 WALKER CLAUSE.  A walk inside a called function reaches the rule through
+                 the call.  A function `f` is a WALKER of its parameter `p` when `p` is a
+                 `const vector` of scalars that `f`'s body names in exactly one place, the
+                 source of one forward walk (`for x in p`, which binds `X = p` before the
+                 walk), and `f` has a loft body that does not call `f` again, yields
+                 nothing and returns only as its last statement.  A
+                 call `f(…, A, …)` whose argument for `p` is a comprehension the call alone
+                 names is replaced by `f`'s body over fresh caller locals — every other
+                 argument bound first, in order, as the call bound it, a `null` default as
+                 its parameter's typed null (a value type's sentinel; any other type
+                 keeps the call) — with `V = A` placed right before the walk; the rule above then decides the fusion as
+                 for any producer and walk.  The call is replaced only where that fusion
+                 is then admitted, and only when no program can see the producer move from
+                 before `f`'s first statement to its walk: the statements of `f` before the
+                 walk and the arguments after `A` call only the operators a local walk may
+                 call, and read no variable the producer sets.  The clause names no
+                 function: `sum` and a program's own reduction reach it alike (`sum_by`'s
+                 walk calls its key function, so its walk is not local and it keeps its
+                 vector).  A declined copy is dropped whole: the call and the caller's
+                 variables stay as they were.
+                 A walker by index (`for i in 0..len(p) { … p[i] … }`) is not one.
                  Switch `LOFT_NO_STREAM=1`; `LOFT_TRACE_STREAM=1` names each walk fused or
                  kept, and why.
 ```
@@ -7291,9 +7312,9 @@ hand elements from one loop to the next.  The rule removes that hand-over and no
 the producer's turns, the walk's body and their effects stay what they were, in an order no
 local walk can tell apart.  Site: `opt::stream::rewrite_program`, after the constructor
 literals and before `(R-ForwardWalk)`, bottom-up so a chain fuses stage by stage; it lays out
-the frame of each function it changes again.  Not reached yet: a walk in another function
-(`sum([for …])` walks its argument inside `sum`, by index), and a walk by index
-(`for i in 0..len(V) { V[i] }`).  Guard `tests/stream_fusion.rs` over
+the frame of each function it changes again.  The walker clause brings a called function's
+walk to its call, so `sum([for …])` and a program's own `total([for …])` fuse as the loop they
+mean.  Not reached yet: a walk by index (`for i in 0..len(V) { V[i] }`).  Guard `tests/stream_fusion.rs` over
 `tests/scripts/a-vector-built-only-to-be-walked-once-is-not-built.loft`: every case answers the
 staged answer on every backend with the rule on and off, and the trace names exactly the walks
 fused and kept.

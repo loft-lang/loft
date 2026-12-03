@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //! `@FR-R-Stream` — a vector that a comprehension builds and one forward walk then reads, and
-//! that nothing else names, is not built.  The cases in
+//! that nothing else names, is not built; with the WALKER clause, a walk inside a called
+//! function reaches the rule through the call (`sum`, a program's own reduction).  The cases in
 //! `tests/scripts/a-vector-built-only-to-be-walked-once-is-not-built.loft` run on the
 //! interpreter, `--native` and `--ship`, with the rule on and off: every run answers the
 //! hand-computed staged answers (the rule never changes a value or an order of output), and the
@@ -14,6 +15,12 @@
 //!   argument's shape — the walk that breaks over a producer writing `w[i]` answered
 //!   `1 [10,11,12,0,0,0]` (staged `1 [10,11,12,13,14,15]`), one over a producer counting in an
 //!   outer variable `1 3` (staged `1 6`); both fused in the trace.
+//! @falsified-at: c2ce42c4cf — the build before the walker clause: `sum`, `total_sq` and `scaled`
+//!   kept their calls, so the trace held none of the three `walker … fused` verdicts.
+//!   And a SABOTAGE (2026-12-03): with the walker clause's two order checks struck — the
+//!   walker's statements before its walk, and the arguments after the comprehension — `loud`
+//!   printed `L` and `noisy` printed `N` before the producer's ten prints, where the staged
+//!   program prints them after.
 
 use loft::file_access as fa;
 
@@ -47,10 +54,22 @@ k_break_producer_appends_text 1 012345\n\
 k_break_producer_counts 1 6\n\
 k_walk_may_fault 274\n\
 k_record 39\n\
-k_text 20\n";
+k_text 20\n\
+f_user_reduce 138\n\
+f_walker_args 103\n\
+k_walker_index 117\n\
+k_walker_twice 78\n\
+k_walker_hands_on 49\n\
+k_walker_not_const 39\n\
+p3 p1 p4 p1 p5 p9 p2 p6 p5 p3 L\n\
+k_walker_prologue_prints 39\n\
+q3 q1 q4 q1 q5 q9 q2 q6 q5 q3 N\n\
+k_walker_arg_after_calls 103\n\
+w4 w2 w5 w2 w6 w10 w3 w7 w6 w4 \n\
+k_walker_walk_prints 49\n";
 
 /// The rule's verdict on every walk over a fresh comprehension, as its trace prints it.
-const VERDICTS: [&str; 23] = [
+const VERDICTS: [&str; 37] = [
     "n_f_bool loop8 fused",
     "n_f_break_pure loop8 fused",
     "n_f_chain loop11 fused",
@@ -62,6 +81,12 @@ const VERDICTS: [&str; 23] = [
     "n_f_map_map loop7 fused",
     "n_f_producer_prints loop9 fused",
     "n_f_scalar_read loop8 fused",
+    "n_f_sum loop1 fused",
+    "n_f_sum walker i_7integer_n_sum fused",
+    "n_f_user_reduce loop1 fused",
+    "n_f_user_reduce walker n_total_sq fused",
+    "n_f_walker_args loop1 fused",
+    "n_f_walker_args walker n_scaled fused",
     "n_k_break_producer_appends_text loop7 declined: the walk breaks and the producer writes a store or may fault",
     "n_k_break_producer_counts loop7 declined: the walk breaks and the producer sets a variable named outside it",
     "n_k_break_producer_prints loop9 declined: the walk breaks and the producer calls a function",
@@ -74,6 +99,14 @@ const VERDICTS: [&str; 23] = [
     "n_k_walk_prints loop8 declined: the walk calls a function",
     "n_k_walk_reads_producer_set loop8 declined: the walk reads a variable the producer sets",
     "n_k_walk_writes_read loop8 declined: the walk sets a variable the producer names",
+    "n_k_walker_arg_after_calls walker n_scaled declined: an argument after the comprehension could see it move",
+    "n_k_walker_hands_on walker n_hand declined: the vector parameter is not a walk's source",
+    "n_k_walker_index walker n_idx_sum declined: the vector parameter is not a walk's source",
+    "n_k_walker_not_const walker n_plain declined: the vector parameter is not `const`",
+    "n_k_walker_prologue_prints walker n_loud declined: the walker does work before its walk",
+    "n_k_walker_twice walker n_twice declined: the vector parameter is named more than once",
+    "n_k_walker_walk_prints loop1 declined: the walk calls a function",
+    "n_k_walker_walk_prints walker n_loud_walk declined: the walker's walk does not fuse",
 ];
 
 fn run(mode: &str, stream_off: bool, trace: bool) -> (String, String) {

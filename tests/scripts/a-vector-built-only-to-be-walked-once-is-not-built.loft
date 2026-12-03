@@ -56,7 +56,7 @@ fn f_break_pure(v: const vector<integer>) -> integer {
   for x in [for y in v { y * y }] { if x > 20 { break; } t += x; }
   t
 }
-// kept for now: `sum` walks the vector inside its own function, by index.
+// fused through the walker clause: `sum` walks its argument once, forward.
 fn f_sum(v: const vector<integer>) -> integer {
   sum([for y in v if y % 3 == 0 { y * 2 }])
 }
@@ -173,6 +173,97 @@ fn k_text(v: const vector<integer>) -> integer {
   t
 }
 
+// ── The walker clause: a walk inside a called function, reached through the call ──
+
+fn total_sq(v: const vector<integer>) -> integer {
+  t = 0;
+  for x in v { t += x * x; }
+  t
+}
+// fused: a program's own reduction; 3,4,5,9,6,5,3 less one: 4+9+16+64+25+16+4.
+fn f_user_reduce(v: const vector<integer>) -> integer {
+  total_sq([for y in v if y > 2 { y - 1 }])
+}
+
+fn scaled(k: integer, v: const vector<integer>, b: integer) -> integer {
+  t = b;
+  for x in v { t += k * x; }
+  t
+}
+// fused: scalar arguments before and after the vector; 2 x (39 + 10) + 5.
+fn f_walker_args(v: const vector<integer>) -> integer {
+  scaled(2, [for y in v { y + 1 }], 5)
+}
+
+fn idx_sum(v: const vector<integer>) -> integer {
+  t = 0;
+  for i in 0..len(v) { t += v[i]; }
+  t
+}
+// kept: the walker walks by index; 39 x 3.
+fn k_walker_index(v: const vector<integer>) -> integer {
+  idx_sum([for y in v { y * 3 }])
+}
+
+fn twice(v: const vector<integer>) -> integer {
+  t = 0;
+  for x in v { t += x; }
+  for x in v { t += x; }
+  t
+}
+// kept: the walker walks its vector twice; 39 + 39.
+fn k_walker_twice(v: const vector<integer>) -> integer {
+  twice([for y in v { y }])
+}
+
+fn hand(v: const vector<integer>) -> integer { sum(v) }
+// kept: the walker hands its vector on; 39 + 10.
+fn k_walker_hands_on(v: const vector<integer>) -> integer {
+  hand([for y in v { y + 1 }])
+}
+
+fn plain(v: vector<integer>) -> integer {
+  t = 0;
+  for x in v { t += x; }
+  t
+}
+// kept: the vector parameter is not `const`.
+fn k_walker_not_const(v: const vector<integer>) -> integer {
+  plain([for y in v { y }])
+}
+
+fn loud(v: const vector<integer>) -> integer {
+  println("L");
+  t = 0;
+  for x in v { t += x; }
+  t
+}
+// kept: the walker prints before its walk and the producer prints; staged, every p first.
+fn k_walker_prologue_prints(v: const vector<integer>) -> integer {
+  loud([for y in v { print("p{y} "); y }])
+}
+
+fn noisy() -> integer {
+  println("N");
+  5
+}
+// kept: the argument after the vector prints, and so does the producer; staged, every q
+// first, then N; 2 x 49 + 5.
+fn k_walker_arg_after_calls(v: const vector<integer>) -> integer {
+  scaled(2, [for y in v { print("q{y} "); y + 1 }], noisy())
+}
+
+fn loud_walk(v: const vector<integer>) -> integer {
+  t = 0;
+  for x in v { print("w{x} "); t += x; }
+  println("");
+  t
+}
+// kept: the walker's walk prints; 39 + 10.
+fn k_walker_walk_prints(v: const vector<integer>) -> integer {
+  loud_walk([for y in v { y + 1 }])
+}
+
 fn main() {
   println("f_for_filter {f_for_filter(V)}");
   println("f_chain {f_chain(V)}");
@@ -199,4 +290,13 @@ fn main() {
   println("k_walk_may_fault {k_walk_may_fault()}");
   println("k_record {k_record(V)}");
   println("k_text {k_text(V)}");
+  println("f_user_reduce {f_user_reduce(V)}");
+  println("f_walker_args {f_walker_args(V)}");
+  println("k_walker_index {k_walker_index(V)}");
+  println("k_walker_twice {k_walker_twice(V)}");
+  println("k_walker_hands_on {k_walker_hands_on(V)}");
+  println("k_walker_not_const {k_walker_not_const(V)}");
+  println("k_walker_prologue_prints {k_walker_prologue_prints(V)}");
+  println("k_walker_arg_after_calls {k_walker_arg_after_calls(V)}");
+  println("k_walker_walk_prints {k_walker_walk_prints(V)}");
 }

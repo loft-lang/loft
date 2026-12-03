@@ -232,7 +232,16 @@ fn a_write_to_a_user_locked_store_is_a_loft_fault_on_both_backends() {
             !stderr.contains("src/store.rs") && !stderr.contains("RUST_BACKTRACE"),
             "[{backend}] the author is being shown loft's internals.\nstderr: {stderr:?}"
         );
-        rendered.push(stderr.clone());
+        // The fault's own report: a build's warnings (`exposed-write` names this very write
+        // when the program is built) are not the event, and only the interpreter's run
+        // carries its build's output on the same stream.
+        rendered.push(
+            stderr
+                .lines()
+                .skip_while(|l| !l.starts_with("error:"))
+                .collect::<Vec<_>>()
+                .join("\n"),
+        );
     }
     // 4. Both backends say it the same way (loft#1058's property, and the reason the lock
     //    origin is not in the message).

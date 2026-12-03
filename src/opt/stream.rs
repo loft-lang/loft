@@ -17,6 +17,12 @@
 //! names, reads only scalars the producer never sets, and calls only operators.  A `break` that
 //! leaves the walk also needs a local producer.  Every other shape keeps the vector.
 //!
+//! The WALKER clause brings a walk inside a called function to its call: a function whose body
+//! names a `const vector` parameter once, as the source of one forward walk, is copied into a
+//! call whose argument for it is a comprehension — over fresh locals, the comprehension where the
+//! parameter was read — and the copy is kept only when the walk then fuses.  It names no
+//! function: `sum`, `sum_by` and a program's own reduction reach it alike.
+//!
 //! `LOFT_NO_STREAM=1` keeps every vector; `LOFT_TRACE_STREAM=1` names each function fused or
 //! declined, and why.
 
@@ -602,15 +608,18 @@ fn fuse_list(
 }
 
 /// Bottom-up over `v`: the lists inside are fused first, so a chain fuses stage by stage.
-/// `fresh` holds the results of the comprehensions that enclose the node.
+/// `fresh` holds the results of the comprehensions that enclose the node; `scope` is the scope
+/// of the block `v` stands in.
+#[allow(clippy::too_many_arguments)]
 fn rewrite(
     data: &Data,
     ops: &Ops,
-    vars: &Function,
+    vars: &mut Function,
     v: &mut Value,
     fresh: &mut Vec<u16>,
     fname: &str,
     counts: &HashMap<u16, usize>,
+    scope: u16,
 ) -> usize {
     let mut n = 0;
     let own = match v.unspan() {
@@ -620,7 +629,13 @@ fn rewrite(
     if let Some(r) = own {
         fresh.push(r);
     }
-    v.for_each_child_mut(&mut |c| n += rewrite(data, ops, vars, c, fresh, fname, counts));
+    let inner = match v.unspan() {
+        Value::Block(b) | Value::Loop(b) => b.scope,
+        _ => scope,
+    };
+    v.for_each_child_mut(&mut |c| {
+        n += rewrite(data, ops, vars, c, fresh, fname, counts, inner);
+    });
     let list = match v {
         Value::Block(b) | Value::Loop(b) => Some(&mut b.operators),
         Value::Span(s) => match &mut s.1 {
@@ -635,7 +650,314 @@ fn rewrite(
     if own.is_some() {
         fresh.pop();
     }
+    n + walker_call(data, ops, vars, v, fresh, fname, scope)
+}
+
+/// `p` when `f` is a WALKER of its parameter `p`: a `const vector` of scalars its body names in
+/// one place, `X = p`, the source of a forward walk; `f` has a loft body that does not call `f`,
+/// yields nothing and returns only as its last statement.
+fn walker_param(data: &Data, f: u32) -> Result<u16, &'static str> {
+    let def = data.def(f);
+    if def.def_type != DefType::Function {
+        return Err("the callee is not a function");
+    }
+    let Value::Block(body) = def.code().unspan() else {
+        return Err("the callee has no body block");
+    };
+    let Some(&last) = statements(&body.operators).last() else {
+        return Err("the callee's body is empty");
+    };
+    let mut bad = false;
+    for (i, op) in body.operators.iter().enumerate() {
+        op.walk(&mut |n| match n {
+            Value::Call(d, _) if *d == f => bad = true,
+            Value::Yield(_) => bad = true,
+            Value::Return(_) if i != last || !matches!(op.unspan(), Value::Return(_)) => {
+                bad = true;
+            }
+            _ => {}
+        });
+    }
+    if bad {
+        return Err("the callee calls itself, yields, or returns before its end");
+    }
+    let counts = name_counts(def.code());
+    let attrs = def.attributes();
+    let mut why = "no parameter is a vector of scalars";
+    for p in 0..attrs.len() as u16 {
+        let a = &attrs[p as usize];
+        if !matches!(a.typedef.base(), crate::data::Type::Vector(e, _) if crate::data::is_scalar(e))
+        {
+            continue;
+        }
+        if !a.value_const {
+            why = "the vector parameter is not `const`";
+            continue;
+        }
+        if counts.get(&p) != Some(&1) {
+            why = "the vector parameter is named more than once";
+            continue;
+        }
+        let mut sources = 0;
+        def.code().walk(&mut |n| {
+            if let Value::Set(_, e) = n
+                && var(e) == Some(p)
+            {
+                sources += 1;
+            }
+        });
+        if sources != 1 {
+            why = "the vector parameter is not a walk's source";
+            continue;
+        }
+        return Ok(p);
+    }
+    Err(why)
+}
+
+/// Why the statements of a walker before its walk could be seen running before the producer
+/// instead of after it, or `None`: each calls only operators that neither write a store nor
+/// raise (`stmts` are `f`'s own, so the variables they set are its locals).
+fn prologue_not_quiet(data: &Data, stmts: &[Value], p: u16) -> Option<&'static str> {
+    for s in stmts {
+        let mut walk_here = false;
+        s.walk(&mut |n| {
+            if let Value::Set(_, e) = n
+                && var(e) == Some(p)
+            {
+                walk_here = true;
+            }
+        });
+        if walk_here {
+            return match s.unspan() {
+                Value::Block(b) => prologue_not_quiet(data, &b.operators, p),
+                Value::Set(..) => None,
+                _ => Some("the walker reaches its walk through an expression"),
+            };
+        }
+        if !quiet(data, s) {
+            return Some("the walker does work before its walk");
+        }
+    }
+    None
+}
+
+/// Does `v` call only operators that neither write a store nor raise?
+fn quiet(data: &Data, v: &Value) -> bool {
+    !v.any_node(&mut |n| match n {
+        Value::Call(d, a) => {
+            let name = data.def(*d).name();
+            !name.starts_with("Op") || !pure_op(name, a)
+        }
+        Value::CallRef(..) | Value::Return(_) | Value::Yield(_) => true,
+        _ => false,
+    })
+}
+
+/// `v` over the caller's names: each variable through `map`, each block in `scope`, the
+/// callee's line markers dropped (its lines are not the caller's).
+fn renamed(v: &mut Value, map: &HashMap<u16, u16>, scope: u16) {
+    match v {
+        Value::Var(x)
+        | Value::Set(x, _)
+        | Value::TupleGet(x, _)
+        | Value::TuplePut(x, _, _)
+        | Value::FnRefDnr(x)
+        | Value::CallRef(x, _)
+        | Value::Iter(x, _, _, _)
+        | Value::FnRef(_, x, _) => {
+            if let Some(t) = map.get(x) {
+                *x = *t;
+            }
+        }
+        Value::Block(b) | Value::Loop(b) => {
+            b.scope = scope;
+            b.operators.retain(|o| !matches!(o, Value::Line(_)));
+        }
+        // A span keeps its position; the node inside it is renamed as its child, below.
+        Value::Span(_) => {}
+        _ => {}
+    }
+    v.for_each_child_mut(&mut |c| renamed(c, map, scope));
+}
+
+/// The WALKER clause at `v`: a call of a walker whose argument for the walked parameter is a
+/// comprehension becomes the walker's body over fresh locals — every other argument bound first,
+/// in order, and the comprehension where the parameter was read — when the walk then fuses.
+/// Answers how many vectors that removed (the walk's and any the copy fused besides).
+#[allow(clippy::too_many_arguments)]
+fn walker_call(
+    data: &Data,
+    ops: &Ops,
+    vars: &mut Function,
+    v: &mut Value,
+    fresh: &mut Vec<u16>,
+    fname: &str,
+    scope: u16,
+) -> usize {
+    let Value::Call(f, args) = v.unspan() else {
+        return 0;
+    };
+    let f = *f;
+    let Some(at) = args
+        .iter()
+        .position(|a| matches!(a.unspan(), Value::Block(b) if b.name == COMPREHENSION))
+    else {
+        return 0;
+    };
+    let def = data.def(f);
+    if def.name().starts_with("Op") || matches!(def.code(), Value::Null) {
+        return 0;
+    }
+    let decline = |why: &'static str| {
+        crate::rewrite_census::declined_in("R-Stream/walker", fname, def.name(), why);
+        if trace() {
+            eprintln!("stream: {fname} walker {} declined: {why}", def.name());
+        }
+    };
+    let p = match walker_param(data, f) {
+        Ok(p) => p,
+        Err(why) => {
+            decline(why);
+            return 0;
+        }
+    };
+    if usize::from(p) != at || args.len() != def.attributes().len() {
+        decline("the comprehension is not the walked argument");
+        return 0;
+    }
+    let Value::Block(body) = def.code().unspan() else {
+        return 0;
+    };
+    if let Some(why) = prologue_not_quiet(data, &body.operators, p) {
+        decline(why);
+        return 0;
+    }
+    let (_, p_set) = names(&args[at]);
+    for a in &args[at + 1..] {
+        let mut reads_set = false;
+        a.walk(&mut |n| reads_set |= n.var_named_here().is_some_and(|x| p_set.contains(&x)));
+        if !quiet(data, a) || reads_set {
+            decline("an argument after the comprehension could see it move");
+            return 0;
+        }
+    }
+    // The copy, over fresh caller locals.
+    let saved = vars.clone();
+    let callee = &def.variables;
+    let mut map = HashMap::new();
+    for x in 0..callee.count() {
+        if x == p {
+            continue;
+        }
+        let t = vars.add_unique(&format!("iw_{}", callee.name(x)), callee.tp(x), scope);
+        map.insert(x, t);
+    }
+    let mut args = args.clone();
+    let comp = std::mem::replace(&mut args[at], Value::Null);
+    // A bare `null` argument takes its parameter's typed null: bound by an assignment, a bare
+    // `null` writes nothing on the interpreter, where a call fills the parameter's sentinel.
+    let mut ops_out = Vec::new();
+    for (x, a) in args.into_iter().enumerate() {
+        if x == at {
+            continue;
+        }
+        let a = if matches!(a.unspan(), Value::Null) {
+            let Some(n) = typed_null(data, callee.tp(x as u16)) else {
+                *vars = saved;
+                decline("a null argument has no typed null here");
+                return 0;
+            };
+            n
+        } else {
+            a
+        };
+        ops_out.push(Value::Set(map[&(x as u16)], Box::new(a)));
+    }
+    let mut stmts: Vec<Value> = body
+        .operators
+        .iter()
+        .filter(|o| !matches!(o, Value::Line(_)))
+        .cloned()
+        .collect();
+    if let Some(Value::Return(e)) = stmts.last().map(Value::unspan) {
+        let e = (**e).clone();
+        *stmts.last_mut().unwrap() = e;
+    }
+    let mut comp = Some(comp);
+    for s in &mut stmts {
+        renamed(s, &map, scope);
+        place_source(s, p, &mut comp);
+    }
+    ops_out.extend(stmts);
+    let mut copy = Value::Block(Box::new(Block {
+        name: "Inline",
+        operators: ops_out,
+        result: def.returned.clone(),
+        scope,
+        var_size: 0,
+    }));
+    let counts = name_counts(&copy);
+    let n = rewrite(data, ops, vars, &mut copy, fresh, fname, &counts, scope);
+    // Fused when the vector the walk read is named once more only: where it is set.
+    let fused = map.values().any(|t| {
+        let mut sets = 0;
+        let mut names_n = 0;
+        copy.walk(&mut |n| {
+            names_n += usize::from(n.names_var_here(*t));
+            if let Value::Set(x, e) = n
+                && x == t
+                && matches!(e.unspan(), Value::Block(b) if b.name == COMPREHENSION)
+            {
+                sets += 1;
+            }
+        });
+        sets == 1 && names_n == 1
+    });
+    if !fused {
+        // The call keeps its arguments, whose own fusions were made before the copy.
+        *vars = saved;
+        decline("the walker's walk does not fuse");
+        return 0;
+    }
+    *v = copy;
+    crate::rewrite_census::fired("R-Stream/walker", 1);
+    if trace() {
+        eprintln!("stream: {fname} walker {} fused", def.name());
+    }
     n
+}
+
+/// The typed null a parameter of type `tp` is filled with, for the value types whose null is a
+/// sentinel of their own; `None` for any other type.
+fn typed_null(data: &Data, tp: &crate::data::Type) -> Option<Value> {
+    use crate::data::Type;
+    let op = match tp.base() {
+        Type::Integer(_) => "OpConvIntFromNull",
+        Type::Float => "OpConvFloatFromNull",
+        Type::Single => "OpConvSingleFromNull",
+        Type::Boolean => "OpConvBoolFromNull",
+        Type::Character => "OpConvCharacterFromNull",
+        Type::Text(_) => "OpConvTextFromNull",
+        _ => return None,
+    };
+    Some(Value::Call(data.def_nr(op), Vec::new()))
+}
+
+/// Put the comprehension where the walker read its parameter: `X = p` becomes `X = A`.
+fn place_source(v: &mut Value, p: u16, comp: &mut Option<Value>) {
+    if comp.is_none() {
+        return;
+    }
+    if let Value::Set(_, e) = v
+        && var(e) == Some(p)
+    {
+        if let Some(c) = comp.take() {
+            **e = c;
+        }
+        return;
+    }
+    v.for_each_child_mut(&mut |c| place_source(c, p, comp));
 }
 
 /// `@FR-R-Stream` over every function: answers how many vectors are no longer built.
@@ -658,19 +980,21 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         }
         let fname = def.name().to_string();
         let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
-        let vars = data.definitions[d as usize].variables.clone();
+        let mut vars = data.definitions[d as usize].variables.clone();
         let names = name_counts(&code);
         let n = rewrite(
             data,
             &ops,
-            &vars,
+            &mut vars,
             &mut code,
             &mut Vec::new(),
             &fname,
             &names,
+            0,
         );
         data.definitions[d as usize].code = code;
         if n > 0 {
+            data.definitions[d as usize].variables = vars;
             data.definitions[d as usize].variables.reset_intervals();
             crate::scopes::compute_function_intervals(data, d);
             crate::scopes::assign_function_slots(data, d);

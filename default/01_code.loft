@@ -2625,7 +2625,7 @@ pub fn max_of < T: Ordered > (v: const vector<T>) -> T? {
 /// Example: @STD-005
 pub fn sum < T: Addable > (v: const vector<T>, init: T? = null) -> T {
   result = init?;
-  for i in 0..v.len() { result = result + v[i] };
+  for x in v { result = result + x };
   result
 }
 #pure
