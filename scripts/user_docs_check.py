@@ -128,9 +128,9 @@ def main(argv: list[str]) -> int:
                 found[(rel, code)] = n
     if a.write_baseline:
         rows = sorted(found.items())
-        BASELINE.write_text(
-            "# user_docs_check.py: undeclared diagnostics allowed for now — this file only shrinks\n"
-            + "".join(f"{p}\t{c}\t{n}\n" for (p, c), n in rows), encoding="utf-8")
+        body = "# user_docs_check.py: undeclared diagnostics allowed for now — this file only shrinks\n"
+        body += "".join(f"{p}\t{c}\t{n}\n" for (p, c), n in rows)
+        BASELINE.write_text(body, encoding="utf-8")
         print(f"wrote {BASELINE.relative_to(ROOT)}: {len(rows)} rows")
     for (rel, code), n in sorted(found.items()):
         if n > allowed.get((rel, code), 0):
