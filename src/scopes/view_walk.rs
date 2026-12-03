@@ -20,6 +20,9 @@ use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::use_analysis::ANY_FIELD;
 use crate::variables::Function;
 
+mod write_back;
+use write_back::PendingBack;
+
 /// The place a value block's TAIL views, with the block's own `Set`s added to `env` so a tail
 /// that names one of them resolves to the value it was bound to.
 /// The place a `text` PAYLOAD binding views: its bind reads `OpGetText(base, offset)`, the
@@ -587,6 +590,12 @@ pub(super) struct ViewWalk<'a> {
     /// The open views made by a plain `=` bind ([`Self::is_plain_bind`]): the bindings the copy
     /// rule covers.  A loop variable, a capture, a link and a compiler temp are not among them.
     plain_binds: HashSet<u16>,
+    /// `(R-WriteBack)` — the plain binds written through whose copy waits for their write-back
+    /// (`write_back`), the ones whose write-back has been taken (each with its container), and
+    /// the write-backs the statement being walked makes.
+    pending_backs: HashMap<u16, PendingBack>,
+    written_back: HashMap<u16, u16>,
+    backs_here: HashSet<u16>,
 }
 
 /// One write [`ViewWalk::place_writes`] found: the place, its depth, its literal root index,
@@ -707,8 +716,12 @@ impl ViewWalk<'_> {
             fnref_captures,
             copy_rule,
             plain_binds: HashSet::default(),
+            pending_backs: HashMap::default(),
+            written_back: HashMap::default(),
+            backs_here: HashSet::default(),
         };
         walk.walk_block(std::slice::from_ref(code));
+        walk.end_backs();
         let reached = seeds
             .iter()
             .map(|(v, _, _)| *v)
@@ -799,7 +812,7 @@ impl ViewWalk<'_> {
             // doc calls that coarseness deliberate in both directions, and it is — for a
             // form whose internal order is unknown.  A `Set`'s is not: the value first, the
             // target after.
-            Value::Set(_, rhs)
+            Value::Set(target, rhs)
                 if matches!(
                     rhs.unspan(),
                     Value::If(_, _, _) | Value::Block(_) | Value::Insert(_)
@@ -827,6 +840,7 @@ impl ViewWalk<'_> {
                     }
                 }
                 self.walk_stmt(rhs);
+                self.step_backs(&Value::Set(*target, Box::new(Value::Null)));
                 // The TARGET's own establishment comes after its value, because that is when
                 // the slot is written — and it is read off the whole statement, since a
                 // struct-enum literal's mint names a work-ref and only the `Set` says which
@@ -973,6 +987,7 @@ impl ViewWalk<'_> {
     fn scoped(&mut self, stmts: &[Value]) {
         self.open.push(Vec::new());
         self.walk_block(stmts);
+        self.close_backs();
         self.open.pop();
     }
 
@@ -1034,7 +1049,8 @@ impl ViewWalk<'_> {
             // Inside a collection the element must be PROVED the same one: both indices
             // literal and equal.  `v[i]` and `v[j]` may be different elements.
             let same_element = depth == 0
-                || matches!((self.view_index.get(&k), index), (Some(a), Some(b)) if *a == b);
+                || matches!((self.view_index.get(&k), index), (Some(a), Some(b)) if *a == b)
+                || self.backs_here.contains(&k);
             if !(names_it && view_depth == depth && same_element) || self.shaken.contains_key(&k) {
                 continue;
             }
@@ -1551,6 +1567,7 @@ impl ViewWalk<'_> {
     /// is not live ACROSS the event (`@FR-B-View`, OWNERSHIP_MODEL.md § "A view lasts as
     /// long as the thing it names"; loft#2349).
     fn leaf(&mut self, stmt: &Value) {
+        self.step_backs(stmt);
         self.note_binding_depth(stmt);
         if let Some(early) = self.callee_argument_uses(stmt) {
             // This frame's own disturbances keep the coarse order, and every use counts
@@ -1565,6 +1582,7 @@ impl ViewWalk<'_> {
             self.note_uses(stmt, &HashMap::default());
         }
         self.record_target(stmt);
+        self.backs_here.clear();
     }
 
     /// loft#2349 — the variable reads that sit inside the arguments of the ONE call in
@@ -1906,6 +1924,7 @@ impl ViewWalk<'_> {
     /// its copy at once (`ViewCause::WrittenThrough`).
     fn note_plain_bind(&mut self, v: u16, rhs: &Value) {
         self.plain_binds.remove(&v);
+        self.rebind_back(v);
         let Some(written_through) = &self.copy_rule else {
             return;
         };
@@ -1938,7 +1957,7 @@ impl ViewWalk<'_> {
                 self.line
             );
         }
-        if written_through.contains(&v) {
+        if written_through.contains(&v) && !self.start_write_back(v, container, rhs) {
             let d = self.copy_disturbance(ViewCause::WrittenThrough, container);
             record_cause(&mut self.out, v, d);
         }

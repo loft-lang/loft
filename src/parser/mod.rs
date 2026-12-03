@@ -3998,7 +3998,7 @@ pub(crate) fn writes_its_first_argument(name: &str) -> bool {
 /// answer where the place is no plain chain.  Counted as written, an index's local was copied
 /// at its bind by the copy rule, once per pass of a loop that only read it.
 /// `LOFT_NO_WRITE_ROOT_INDEX=1` collects every variable of the place.
-fn collect_write_roots(target: &Value, data: &Data, written: &mut crate::fxhash::FxHashSet<u16>) {
+pub(crate) fn collect_write_roots(target: &Value, data: &Data, written: &mut crate::fxhash::FxHashSet<u16>) {
     if let Value::Call(op, args) = target.unspan()
         && data.op_sets().projections.contains(op)
         && let Some(base) = args.first()
