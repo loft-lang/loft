@@ -709,8 +709,7 @@ pub(super) fn witness_set_kind(
     // arm, the C writer's `element_copy`): a mint the witness takes over.  Read as the view it
     // spells, the witness released the store it held and never took the copy.
     if !reads
-        && function.is_captured(v)
-        && function.is_materialised(v)
+        && function.copies_captured_projection(v)
         && crate::use_analysis::projection_container_var(data, value).is_some()
     {
         return WitnessSet::Mint;

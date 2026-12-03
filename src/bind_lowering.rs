@@ -253,8 +253,7 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
     // is captured (`scopes::witness`), and its deps are empty because the walk stripped them.
     if let Some(rec) = tp.base().heap_def_nr()
         && tp.depend().is_empty()
-        && (function.owner_witness(v).is_none()
-            || (function.is_captured(v) && function.is_materialised(v)))
+        && (function.owner_witness(v).is_none() || function.copies_captured_projection(v))
         && crate::use_analysis::projection_container_var(data, value).is_some()
     {
         return FirstArm::ElementCopy { d_nr: rec };
@@ -1177,12 +1176,9 @@ fn re_arm(
     // plainly, the local aliased the container and the record's cascade released it.  A
     // WITNESSED capture copies too: the copy rule's materialised capture is witnessed
     // (`scopes::witness`), and the witness releases what the rebind displaces by identity.
-    // `LOFT_NO_CAPTURED_ELEMENT_COPY=1` keeps the plain bind.
-    let captured_copies = function.is_captured(v)
-        && function.is_materialised(v)
+    let captured_copies = function.copies_captured_projection(v)
         && tp.depend().is_empty()
-        && !function.is_skip_free(v)
-        && !crate::keys::env_set("LOFT_NO_CAPTURED_ELEMENT_COPY");
+        && !function.is_skip_free(v);
     if captured_copies
         && !rb.owned_ref
         && !rb.buffer_kept

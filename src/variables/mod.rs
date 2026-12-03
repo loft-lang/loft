@@ -5103,6 +5103,22 @@ impl Function {
         self.materialised_views.contains(&var_nr)
     }
 
+    /// `@FR-B-Copy`, `@FR-L-CapHeap` — does a projection bound into captured local `var_nr`
+    /// COPY into a store of its own?  So for a capture the copy rule materialised: the capture
+    /// shares the store the local names at the build, so the bind's value cannot be the
+    /// container's.  The one answer the interpreter's first-bind and rebind copy arms
+    /// (`bind_lowering`), the C writer's `element_copy` and the owner witness's reading of the
+    /// bind as a mint (`scopes::witness::witness_set_kind`) all take, so the two backends
+    /// and the witness never disagree on what the bind left in the local.
+    /// `LOFT_NO_CAPTURED_ELEMENT_COPY=1` answers no everywhere: the bind stays the view the
+    /// witness then reads it as.
+    #[must_use]
+    pub fn copies_captured_projection(&self, var_nr: u16) -> bool {
+        self.is_captured(var_nr)
+            && self.is_materialised(var_nr)
+            && !crate::keys::env_set("LOFT_NO_CAPTURED_ELEMENT_COPY")
+    }
+
     pub fn set_amp_link(&mut self, var_nr: u16) {
         self.variables[var_nr as usize].amp_link = true;
     }

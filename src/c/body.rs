@@ -6560,8 +6560,7 @@ impl FnWriter<'_> {
         // A witnessed CAPTURE the copy rule materialised copies too (`bind_lowering::re_arm`'s
         // captured arm): its witness exists because it is captured, and releases by identity.
         (tp.depend().is_empty()
-            && (self.vars.owner_witness(v).is_none()
-                || (self.vars.is_captured(v) && self.vars.is_materialised(v)))
+            && (self.vars.owner_witness(v).is_none() || self.vars.copies_captured_projection(v))
             && (!self.vars.is_skip_free(v)
                 || crate::env_once!(std::env::var_os("LOFT_C_SKIPFREE_ELEMENT_COPY").is_some()))
             && crate::use_analysis::projection_container_var(self.cx.data, x).is_some())
