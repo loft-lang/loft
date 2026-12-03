@@ -248,7 +248,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-LiteralAppend)` | `R-LiteralAppend` ir |
 | `(R-LiteralWalk)` | `R-LiteralWalk` parse |
 | `(R-LoopBuffer)` | `R-LoopBuffer` ir |
-| `(R-LoopRecord)` | `R-LoopRecord` ir · `/refill` ir |
+| `(R-LoopRecord)` | `R-LoopRecord` ir · `/refill` ir · `/literal` ir |
 | `(R-LoopSlot)` | `R-LoopSlot` interp |
 | `(R-MaskRange)` | `R-MaskRange` parse |
 | `(R-Mint)` | `R-Mint` c |
@@ -1397,6 +1397,23 @@ vector, a hidden return buffer (a caller may hand a call its own destination).
                  those fields named by field number (`OpNewRecord` / `OpFinishRecord`,
                  `e.v += [R {…}]`).  A partial literal keeps the plain mint — its prefill
                  would zero a kept vector's slot.
+                 THE LITERAL CLAUSE: a literal's TEMPORARY — the local a record literal in
+                 value position is built in (`f(P {…})`, `[for … { P {…} }]`), declared
+                 null outside every loop and freed after them — minted inside a loop keeps
+                 its store the same way: its mint is taken only where it holds no store.
+                 A later pass's mint makes the same store again in place, so the record is
+                 the same one at the same place either way, and the complete literal writes
+                 every field over it.  Admitted for a no-heap record whose every literal is
+                 complete (`@FR-R-CompleteWrite`), where every mention is the declaration,
+                 the literal (the mint, the field writes, its value), a free outside every
+                 loop or in a block that then returns, or the kept side of
+                 `OpFreeRefIfDistinct`; and where the literal's value goes only where no
+                 handle to it outlives the pass: a loft callee's parameter its return does
+                 not borrow (O-Borrow), or a local `c` that is copied out (`OpCopyRecord`),
+                 freed as the distinct side of `OpFreeRefIfDistinct(c, t)`, or viewed whole
+                 (`p = OpGetField(c, 0, tp)`, the `(R-Stream)` element) by a view only
+                 scalar fields are read through.  A native op taking the literal, a heap
+                 field, a capture and a nullable type decline.
 ```
 
 **In words.** The `(R-LoopBuffer)` shape for a record.  A record literal

@@ -329,6 +329,10 @@ fn test_c8() { t = 0; for k in 0..7 { t += c8(k).v; } assert(t == 1 + 3 + 5 + 12
 /// THE LITERAL CLAUSE: a literal's temporary minted inside a loop keeps its store — the
 /// `lt_kept_*` cells are kept, each once, and the `lt_declined_*` cells (a callee whose return
 /// borrows the literal, a record holding a text) are not; the values are the cells' own.
+///
+/// @falsified-at: bdd30f9bad, two sabotages.  With the clause never applied, this pin read no
+///   `(literal)` verdict.  With the guard's arms swapped (the mint taken only where a store is
+///   held), `the_cells_hold_…` failed on --native: `lt_kept_arg: null`.
 #[test]
 fn a_literal_temporary_in_a_loop_keeps_its_store() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join(CELLS);
