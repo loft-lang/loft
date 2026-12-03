@@ -403,19 +403,12 @@ static const char *const loft_sev_names[] = { "INFO ", "WARN ", "ERROR", "FATAL"
 
 /* `Logger::log`: the file shown relative to the source base, filtered by its level, rate
  * limited per file and line, rotated by day and by size, written as one line. */
-static void loft_log_record(loft_cx *cx, int sev, loft_str message, loft_str file, int64_t line) {
-    char *shown, ts[40];
+/* The level a record from `file` is held to: the per-file `[levels]` entry it matches by base
+ * name or path prefix, else the default.  `*rel_out` is the displayed path (`shown`'s tail). */
+static int loft_log_level_of(loft_cx *cx, char *shown, const char **rel_out) {
     const char *base, *rel;
     size_t i, bn;
     int level;
-    uint32_t today;
-    loft_text out = { 0, 0, 0 };
-    loft_log_init(cx);
-    loft_log_reload(cx);
-    /* With no per-file level the level is the default one, so a record below it is dropped
-     * before the displayed path is made — the level loop below answers the same. */
-    if (loft_lg.nlevels == 0 && sev < loft_lg.level) return;
-    shown = loft_log_dup(cx, file.p, file.len);
     base = loft_lg.base;
     bn = base ? strlen(base) : 0;
     rel = shown;
@@ -441,6 +434,39 @@ static void loft_log_record(loft_cx *cx, int sev, loft_str message, loft_str fil
             }
         }
     }
+    *rel_out = rel;
+    return level;
+}
+
+/* `@FR-R-QuietLog` — `__log_on(severity, file)`: would `loft_log_record` write a record of
+ * `sev` from `file` now?  The same reload and the same level test, nothing written. */
+static uint8_t loft_log_on(loft_cx *cx, int64_t sev, loft_str file) {
+    char *shown;
+    const char *rel;
+    int level;
+    loft_log_init(cx);
+    loft_log_reload(cx);
+    if (loft_lg.nlevels == 0) return sev >= loft_lg.level;
+    shown = loft_log_dup(cx, file.p, file.len);
+    level = loft_log_level_of(cx, shown, &rel);
+    free(shown);
+    return sev >= level;
+}
+
+static void loft_log_record(loft_cx *cx, int sev, loft_str message, loft_str file, int64_t line) {
+    char *shown, ts[40];
+    const char *rel;
+    size_t i;
+    int level;
+    uint32_t today;
+    loft_text out = { 0, 0, 0 };
+    loft_log_init(cx);
+    loft_log_reload(cx);
+    /* With no per-file level the level is the default one, so a record below it is dropped
+     * before the displayed path is made — the level loop below answers the same. */
+    if (loft_lg.nlevels == 0 && sev < loft_lg.level) return;
+    shown = loft_log_dup(cx, file.p, file.len);
+    level = loft_log_level_of(cx, shown, &rel);
     if (sev < level) { free(shown); return; }
     if (loft_lg.rate > 0) {
         int64_t now = loft_now_us(cx);

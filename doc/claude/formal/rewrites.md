@@ -268,6 +268,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-Push)` | `R-Push` c · `/read` c · `/sole` c |
 | `(R-PushFill)` | `R-PushFill` c · `/fill` ir · `/hash` c · `/held-run` c · `/run` c · `/run-header` c · `/several` ir · `/text` c |
 | `(R-PushRec)` | `R-PushRec` c · `/apart` c |
+| `(R-QuietLog)` | `R-QuietLog` ir |
 | `(R-Range)` | `R-Range` c · `/index` c |
 | `(R-RangedCall)` | `R-RangedCall` c · `/guard` c |
 | `(R-Rebind)` | `R-Rebind` ir |
@@ -7305,6 +7306,34 @@ the frame of each function it changes again.  Not reached yet: a walk in another
 `tests/scripts/a-vector-built-only-to-be-walked-once-is-not-built.loft`: every case answers the
 staged answer on every backend with the rule on and off, and the trace names exactly the walks
 fused and kept.
+
+### A log message without effect is formatted only when its record is written
+
+```
+  (R-QuietLog)   A log call `log_x(m, file, line)` whose message `m` has no effect runs as
+                 `if __log_on(severity, file) { log_x(m, file, line) }`: below the level,
+                 the message is not formatted.  `__log_on` answers the level test the call
+                 itself makes, at the same moment, with the same configuration reload.  A
+                 message has no effect when it is a `Formatted string` block that sets only
+                 the work text it answers and calls only operators that cannot raise and
+                 write nothing else: formatting and appending, reads, comparisons, the
+                 arithmetic that does not divide, the widening conversions, and a division
+                 or remainder only by a non-zero literal.  Skipping such a message cannot be
+                 seen: it prints nothing, writes nothing another statement reads, and
+                 reports no fault.  Any other message — one that calls a function, writes
+                 a variable, or may fault — is evaluated as before at every level, so the
+                 order and the reports a program shows do not depend on the configuration.
+                 Switch `LOFT_NO_QUIET_LOG=1`.
+```
+
+**In words.**  A log call below the level paid for building its message.  The level test is the
+logger's own (`Logger::enabled`, `loft_log_on`), asked before the message instead of after it;
+the record a written call makes is unchanged.  Site: `opt::quiet_log::rewrite_program`, after
+the leaf inlining, so a message calling a scalar helper is judged on the operators it inlined
+to.  Guard `tests/quiet_log.rs` over
+`tests/scripts/a-log-message-without-effect-is-formatted-only-when-written.loft`: the output
+and the log file are the same on every backend with the rule on and off, and only the two
+quiet calls test the level first.
 
 ### A record element its loop proves in range is read plainly
 

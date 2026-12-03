@@ -92,6 +92,11 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     // the push.  Before the forward walk, which reshapes the walks it matches.
     crate::opt::stream::rewrite_program(data);
     laps.lap("stream");
+    // `@FR-R-QuietLog` — a log call whose message has no effect formats it only when the record
+    // would be written.  After the leaf inlining, so a message calling a scalar helper is read
+    // as the operators it inlined to.
+    crate::opt::quiet_log::rewrite_program(data);
+    laps.lap("quiet_log");
     // `@FR-R-ForwardWalk` — a vector walk the body cannot resize as a counted loop.
     crate::forward_walk::rewrite_program(data);
     laps.lap("forward_walk");

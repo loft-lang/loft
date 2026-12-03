@@ -245,6 +245,16 @@ impl Logger {
         crate::file_access::portable_str(relative)
     }
 
+    /// `@FR-R-QuietLog` — would [`Self::log`] write a record of `sev` from `loft_file`?  The
+    /// level filter alone: a record it passes is written, or counted by the rate limit.
+    #[must_use]
+    pub fn enabled(&self, sev: Severity, loft_file: &str) -> bool {
+        if self.config.file_levels.is_empty() {
+            return sev >= self.config.default_level;
+        }
+        sev >= self.effective_level(&self.display_path(loft_file))
+    }
+
     /// Write a log record.  Applies rate limiting and level filtering.
     ///
     /// # Panics

@@ -17,6 +17,7 @@ pub const FUNCTIONS: &[(&str, Call)] = &[
     ("n_exit", n_exit),
     ("n___ledger", n___ledger),
     ("n___ledger_div", n___ledger_div),
+    ("n___log_on", n___log_on),
     ("n_log_info", n_log_info),
     ("n_log_warn", n_log_warn),
     ("n_log_error", n_log_error),
@@ -794,6 +795,24 @@ fn n___ledger_div(stores: &mut Stores, stack: &mut DbRef) {
         stores.raise_recoverable_runtime(crate::runtime_error::RuntimeErrorKind::DivideByZero);
     }
     stores.put(stack, crate::ledger::op(v_site, v_kind, v_a, v_b));
+}
+
+/// `@FR-R-QuietLog` — would a record of this severity from this file be written?  No logger
+/// writes nothing, so the answer is no.
+fn n___log_on(stores: &mut Stores, stack: &mut DbRef) {
+    let v_file = stores.get::<Str>(stack);
+    let v_severity = stores.get::<i64>(stack);
+    let sev = match v_severity {
+        0 => Severity::Info,
+        1 => Severity::Warn,
+        2 => Severity::Error,
+        _ => Severity::Fatal,
+    };
+    let on = stores
+        .logger
+        .as_ref()
+        .and_then(|l| l.lock().ok().map(|lg| lg.enabled(sev, v_file.str())));
+    stores.put(stack, on.unwrap_or(false));
 }
 
 fn n_log_info(stores: &mut Stores, stack: &mut DbRef) {

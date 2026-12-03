@@ -1,0 +1,147 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — `src/opt/quiet_log.rs` transcribed (`@FR-R-QuietLog`): a log call whose message has
+// no effect — a `Formatted string` block that sets only its own work text and calls only quiet
+// operators — runs only when its record would be written:
+// `log_x(m, file, line)` becomes `if __log_on(severity, file) { log_x(m, file, line) }`.
+// `LOFT_NO_QUIET_LOG=1` keeps every call as written.
+
+use ir;
+use scope_fn;
+use lower;
+use ir_pass_tree;
+
+QUIET = ["OpFormat", "OpAppendText", "OpAppendCharacter", "OpGet", "OpLength", "OpEq", "OpNe", "OpLt", "OpLe", "OpGt", "OpGe", "OpAddInt", "OpAddLong", "OpAddFloat", "OpAddSingle", "OpMinInt", "OpMulInt", "OpMulLong", "OpMulFloat", "OpMulSingle", "OpNot", "OpConvTextFrom", "OpConvFloatFrom", "OpConvBoolFrom"];
+
+struct Count { n: integer }
+
+fn nonzero_literal(v: ir::Node) -> boolean {
+  match scope_fn::unspan(v) {
+    NdInt { n } => n != 0,
+    // `i64::MIN`, which loft reads as null, is not zero either.
+    NdLong { n } => if n == null { true } else { n! != 0 },
+    NdFloat { f } => f != 0.0,
+    NdSingle { f } => f != 0.0f,
+    _ => false
+  }
+}
+
+// Does `n` hold anything a quiet message may not: a set of another variable than `work`, a call
+// that is not a quiet operator, a call through a reference, a return, a yield, a `par`.
+fn loud(b: ir::Bundle, n: ir::Node, work: integer) -> boolean {
+  match n {
+    NdSet { var, inner: _ } => if var != work { return true; },
+    NdCall { def_nr, args } => {
+      name = ir_pass_tree::def_name(b, def_nr);
+      if name.starts_with("OpDiv") || name.starts_with("OpRem") {
+        if len(args) < 2 || !nonzero_literal(args[1]!) {
+          return true;
+        }
+      } else {
+        known = false;
+        for q in QUIET {
+          if name.starts_with(q) {
+            known = true;
+          }
+        }
+        if !known {
+          return true;
+        }
+      }
+    },
+    NdCallRef => return true,
+    NdReturn => return true,
+    NdYield => return true,
+    NdParallel => return true,
+    NdTuplePut => return true,
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if loud(b, c, work) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: quiet_log.rs fn quiet — a message without effect.
+fn quiet(b: ir::Bundle, msg: ir::Node) -> boolean {
+  bl = match scope_fn::unspan(msg) { NdBlock { block } => block[0]!, _ => return false };
+  if bl.name != "Formatted string" {
+    return false;
+  }
+  work = -1;
+  for o in bl.operators {
+    if !(o is NdLine) {
+      w = ir_pass_tree::var_of(o);
+      work = if w == null { -1 } else { w! };
+    }
+  }
+  if work < 0 {
+    return false;
+  }
+  !loud(b, msg, work)
+}
+
+fn rewrite(b: ir::Bundle, logs: vector<integer>, log_on: integer, v: ir::Node, c: Count) -> ir::Node {
+  kids = scope_fn::children(v);
+  v2 = if len(kids) == 0 { v } else { ir_pass_tree::with_children(v, [for k in kids { rewrite(b, logs, log_on, k, c) }]) };
+  d = ir_pass_tree::call_def(v2);
+  sev = -1;
+  for l in logs {
+    if l == d && d >= 0 {
+      sev = l#index;
+    }
+  }
+  if sev < 0 {
+    return v2;
+  }
+  args = ir_pass_tree::args_of(v2);
+  if len(args) != 3 || !quiet(b, args[0]!) {
+    return v2;
+  }
+  c.n += 1;
+  ir::NdIf { cond: ir::NdCall { def_nr: log_on, args: [ir::NdInt { n: sev }, args[1]!] }, t: v2, f: ir::NdNull }
+}
+
+fn has_log(n: ir::Node, logs: vector<integer>) -> boolean {
+  d = ir_pass_tree::call_def(n);
+  if d >= 0 && logs.contains(d) {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if has_log(c, logs) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: quiet_log.rs fn rewrite_program — every quiet log call tests the level first; answers
+// how many.
+pub fn rewrite_program(b: ir::Bundle) -> integer {
+  if (env_variable("LOFT_NO_QUIET_LOG") ?? "0") != "0" {
+    return 0;
+  }
+  log_on = lower::find(b, "n___log_on") ?? -1;
+  if log_on < 0 {
+    return 0;
+  }
+  logs = [for n in ["n_log_info", "n_log_warn", "n_log_error", "n_log_fatal"] { lower::find(b, n) ?? -1 }];
+  total = 0;
+  for d in b.data.definitions {
+    if !ir_pass_tree::has_body(d) || !has_log(d.code[0]!, logs) {
+      continue;
+    }
+    d_nr = d#index;
+    c = Count { n: 0 };
+    code = rewrite(b, logs, log_on, d.code[0]!, c);
+    if c.n > 0 {
+      b.data.definitions[d_nr].code = [code];
+      ir_pass_tree::relayout(b, d_nr);
+      total += c.n;
+    }
+  }
+  total
+}
