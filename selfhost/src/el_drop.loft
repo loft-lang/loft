@@ -525,7 +525,8 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
     ed = collection_element(e, t, h);
     tg = target(e, ed, h);
     if tg >= 0 {
-      inner = match self_type(e, t) { TyVector { inner: i } => i, _ => ir::TyVoid };
+      st = self_type(e, t);
+      inner = match st { TyVector { inner: i } => i, _ => ir::TyVoid };
       ops += [elements_loop(e, vars, me, 0, inner, tg)];
     }
     finish(e, c, vars, ops, "drop_cascade");

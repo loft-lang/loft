@@ -1267,8 +1267,8 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
           sub: vector<integer> = [];
           match e.p.nodes[fe!] {
             SStructLit { name: vn, member: vm, fields: vf, base: vb } => {
-              if vm == "" && vb == null {
-                vd = el::def_nr(e, vn);
+              if vb == null && (vm == "" || el::use_exists(e, vn)) {
+                vd = el::qualified_def(e, vn, vm);
                 sub = vf;
               }
             },
@@ -1982,7 +1982,7 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
     return ex(x.code, rt);
   }
   pp = el_schema::field_position(e, some_kt, "payload");
-  if place_root(e, x.code) >= 0 {
+  if el_ex_name::repeatable_place(e, el_ir::unspan(x.code)) {
     return ex(nullable_pick(e, x.code, pp, s_kt), rt);
   }
   scall_d = slot_call_def(e, x.code);

@@ -462,6 +462,9 @@ pub fn temp_variable(nm: text, t: ir::TypeT) -> ir::Variable {
     copy_bound: false,
     buffer_witnessed: false,
     value_const: false,
+    iteration_source: false,
+    walk_scratch: false,
+    amp_link: false,
     owner_witness: 65535,
     rebind_orig: 65535,
     scope: 65535
@@ -499,6 +502,9 @@ pub fn copy_var(v: ir::Variable) -> ir::Variable {
   n.copy_bound = v.copy_bound;
   n.buffer_witnessed = v.buffer_witnessed;
   n.value_const = v.value_const;
+  n.iteration_source = v.iteration_source;
+  n.walk_scratch = v.walk_scratch;
+  n.amp_link = v.amp_link;
   n.owner_witness = v.owner_witness;
   n.rebind_orig = v.rebind_orig;
   n.scope = v.scope;

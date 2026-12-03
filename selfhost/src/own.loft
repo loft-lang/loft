@@ -1286,6 +1286,66 @@ fn remove_value(v: vector<integer>, x: integer) {
   }
 }
 
+// src/op_sets.rs fn is_release_statement — a free, a drop cascade, a guarded one, or an insert
+// of releases with resets.
+pub fn is_release_statement(b: ir::Bundle, op: ir::Node) -> boolean {
+  match bare(op) {
+    NdCall { def_nr: d, args: _ } => {
+      if d < 0 || d >= len(b.data.definitions) {
+        return false;
+      }
+      nm = b.data.definitions[d]!.name;
+      nm.starts_with("OpFree")
+        || nm == "OpDropFnRef"
+        || (nm.starts_with("t_") && (nm.ends_with("_OpDrop") || nm.ends_with("_OpDropAll")))
+        || nm == "n_set_store_lock"
+    }
+    NdIf { cond: _, t, f } => (bare(f) is NdNull) && is_release_statement(b, t),
+    NdInsert { items } => {
+      any_rel = false;
+      for it in items {
+        if is_release_statement(b, it) {
+          any_rel = true;
+        } else {
+          u = bare(it);
+          if !((u is NdSet) || (u is NdLine)) {
+            return false;
+          }
+        }
+      }
+      any_rel
+    }
+    _ => false,
+  }
+}
+
+// src/data.rs fn place_ref_call_inner (`@FR-B-RefType-Return`).
+pub fn place_ref_call_inner(n: ir::Node) -> ir::Node? {
+  match bare(n) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if (bl.name != "place_ref_call" && bl.name != "place_ref_ret") || len(bl.operators) < 2 {
+        return null;
+      }
+      i = len(bl.operators) - 2;
+      while i >= 0 {
+        match bare(bl.operators[i]!) {
+          NdSet { var: _, inner: c } => {
+            cu = bare(c);
+            if (cu is NdCall) || (cu is NdCallRef) {
+              return cu;
+            }
+          }
+          _ => {}
+        }
+        i -= 1;
+      }
+      null
+    }
+    _ => null,
+  }
+}
+
 // src/use_analysis.rs:2363 fn return_ownership.
 fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
   m = memo_get(st, d_nr);
@@ -1293,6 +1353,33 @@ fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
     return m;
   }
   def = b.data.definitions[d_nr]!;
+  if def.returned_ref {
+    base = MAX;
+    if len(def.returned) > 0 {
+      for a in depend_of(def.returned[0]!) {
+        if a < len(def.attributes) && !def.attributes[a]!.hidden {
+          base = a;
+          break;
+        }
+      }
+    }
+    if base == MAX {
+      ref_cnt = 0;
+      cand = MAX;
+      for at in def.attributes {
+        if !at.hidden && len(at.typedef) > 0 && (at.typedef[0]! is TyRefVar) {
+          cand = at#index;
+          ref_cnt += 1;
+        }
+      }
+      if ref_cnt == 1 {
+        base = cand;
+      }
+    }
+    c = Borrowed { base: base };
+    memo_put(st, d_nr, c);
+    return c;
+  }
   if !has_body_tail(def.code) || def.def_type != 1 {
     c = Owned;
     if returns_borrowed_view(def) {
@@ -1432,6 +1519,8 @@ fn classify(b: ir::Bundle, st: St, node: ir::Node, func: ir::Function, defs: Def
       } else if has(st.ops.projections, def_nr) {
         bb = borrow_base(b, st.ops, node, func, defs);
         if bb != null { Borrowed { base: bb } } else { Owned }
+      } else if len(args) == 1 && def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.name == "OpSlotTag" {
+        if holds_no_store(b, args[0]!) { Owned } else { classify(b, st, args[0]!, func, defs) }
       } else {
         call_ownership(b, st, def_nr, args, func, defs)
       }
@@ -1444,13 +1533,22 @@ fn classify(b: ir::Bundle, st: St, node: ir::Node, func: ir::Function, defs: Def
       }
     }
     NdBlock { block } => {
-      ops = block[0]!.operators;
-      if len(ops) == 0 {
-        return Owned;
+      pc = place_ref_call_inner(node);
+      if pc != null {
+        r = classify(b, st, pc!, func, defs);
+        return r;
       }
-      // Bound first: a tail call whose argument a local holds cannot jump.
-      r = classify(b, st, ops[len(ops) - 1]!, func, defs);
-      r
+      ops = block[0]!.operators;
+      i = len(ops) - 1;
+      while i >= 0 {
+        o = ops[i]!;
+        if !(bare(o) is NdLine) && !is_release_statement(b, o) {
+          r = classify(b, st, o, func, defs);
+          return r;
+        }
+        i -= 1;
+      }
+      Owned
     }
     NdInsert { items } => {
       if len(items) == 0 { Owned } else { classify(b, st, items[len(items) - 1], func, defs) }

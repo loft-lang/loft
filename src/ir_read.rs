@@ -503,6 +503,13 @@ fn read_data_with(stores: &Stores, root: DbRef, bodies: bool) -> Data {
             lr.field_str(stores, ds::USENAME_NAME).to_string(),
         )
     }));
+    let wrs = read_u32_list(
+        stores,
+        r.field_recvec(ds::DATA_WALK_REPLACED, ds::INT_STRIDE),
+    );
+    for &[d, p] in wrs.as_chunks::<2>().0 {
+        data.walk_replaced.entry(d).or_default().push(p as u16);
+    }
     data.rebuild_indices();
     data.fn_fields_settled = data.definitions();
     data
@@ -935,6 +942,9 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
     let mut loop_vars = Vec::new();
     let mut place_buffers = Vec::new();
     let mut ref_homes = Vec::new();
+    let mut iteration_sources = Vec::new();
+    let mut walk_scratches = Vec::new();
+    let mut amp_links = Vec::new();
     let mut viewed: Vec<Vec<u16>> = Vec::new();
     let mut join_owners: Vec<Vec<u16>> = Vec::new();
     for i in 0..vars_vec.len(stores) {
@@ -950,6 +960,15 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
         }
         if vr.field_bool(stores, ds::VAR_REF_HOME) {
             ref_homes.push(i as u16);
+        }
+        if vr.field_bool(stores, ds::VAR_ITERATION_SOURCE) {
+            iteration_sources.push(i as u16);
+        }
+        if vr.field_bool(stores, ds::VAR_WALK_SCRATCH) {
+            walk_scratches.push(i as u16);
+        }
+        if vr.field_bool(stores, ds::VAR_AMP_LINK) {
+            amp_links.push(i as u16);
         }
         viewed.push(read_dep_list(stores, vr, ds::VAR_VIEWED));
         join_owners.push(read_dep_list(stores, vr, ds::VAR_JOIN_OWNERS));
@@ -1001,6 +1020,15 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
     }
     for v in ref_homes {
         f.mark_ref_home(v);
+    }
+    for v in iteration_sources {
+        f.set_iteration_source(v);
+    }
+    for v in walk_scratches {
+        f.set_walk_scratch(v);
+    }
+    for v in amp_links {
+        f.set_amp_link(v);
     }
     for (v, list) in viewed.into_iter().enumerate() {
         f.set_viewed(v as u16, list);

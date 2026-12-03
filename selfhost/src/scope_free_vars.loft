@@ -243,7 +243,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
     }
     if len(sources) > 1 {
       for v in sources {
-        if bare_record(scope_fn::tp(f, v)) && owns_freeable_store(s, b, f, v) && !scope_fn::has(null_arm, v) {
+        if joins_as_record(scope_fn::tp(f, v)) && owns_freeable_store(s, b, f, v) && !scope_fn::has(null_arm, v) {
           null_arm += [v];
         }
       }
@@ -270,7 +270,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr:
     // `__retbuf`) is a candidate source too; not for a collection return (loft#1096).
     collection_return = is_collection(def_ret);
     for v in 0..scope_fn::count(f) {
-      if scope_fn::is_argument(f, v) && !scope_fn::has(sources, v) && !scope_fn::has(null_arm, v) && bare_record(scope_fn::tp(f, v)) {
+      if scope_fn::is_argument(f, v) && !scope_fn::has(sources, v) && !scope_fn::has(null_arm, v) && joins_as_record(scope_fn::tp(f, v)) {
         nm = scope_fn::name(f, v);
         if nm != "__retbuf" && !collection_return && hidden_attr_named(def, nm) {
           null_arm += [v];
@@ -656,6 +656,10 @@ fn cond_lifts(expr: ir::Node, f: ir::Function) -> boolean {
 // `matches!(t, Type::Reference(..) | Type::Enum(_, true, _))`, bare.
 fn bare_record(t: ir::TypeT) -> boolean {
   match t { TyReference => true, TyEnum { is_ref } => is_ref, _ => false }
+}
+
+fn joins_as_record(t: ir::TypeT) -> boolean {
+  scope_fn::is_record(t) && (len(env_variable("LOFT_NO_NULLABLE_JOIN_SOURCE")) == 0 || !(t is TyOptional))
 }
 
 // port: parser/vectors.rs fn is_collection — a vector or a keyed collection, through `base()`.

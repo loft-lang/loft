@@ -92,7 +92,7 @@ fn hands_up(t: ir::TypeT) -> boolean {
 // `dv_frame`: the frame a `@FR-R-DecodeView` root names for the length of its call ("" none).
 pub fn wrapper(x: Cx, d: integer, wr: Written, dv_frame: text) -> text {
   def = x.b.data.definitions[d]!;
-  frame_name = if def.name.starts_with("n_") { def.name[2..def.name.size()] } else { def.name };
+  frame_name = if def.name.starts_with("n_") { cgen_names::original_name(def) } else { def.name };
   push = "    loft_frame_push(cx, {c_string(frame_name)}, {c_string(source_name(x, def.position.file))}, {def.position.line});\n    LOFT_HOLD_MARK(hm);\n";
   ret_up = len(def.returned) > 0 && hands_up(def.returned[0]!);
   guard_free = !ret_up && (env_variable("LOFT_NO_GUARD_FREE") ?? "0") == "0" && opt_frame_calls::is_guard_free(x.b, x.guard, d);
@@ -100,6 +100,10 @@ pub fn wrapper(x: Cx, d: integer, wr: Written, dv_frame: text) -> text {
   if !ret_up && !guard_free {
     push += "    size_t fm = cx->nfnrefs;\n";
     release = "    if (cx->nfnrefs != fm) loft_fnref_release(cx, fm);\n";
+  }
+  if wr.text.contains("loft_walk_begin(") {
+    push += "    uint32_t wm = ++cx->walk_depth;\n";
+    release += "    if (cx->nlive_walks) loft_walk_end_frame(cx, wm);\n    cx->walk_depth--;\n";
   }
   call = "{wr.name}__fr({arg_names(wr.list).join(", ")})";
   // `@FR-R-DecodeView`: the frame a root's spans read, named for the call and given back after.
@@ -327,7 +331,7 @@ fn reflect_entry() -> text {
     "}}",
     "",
     "static loft_ref loft_reflect_field_path(loft_cx *cx, loft_ref value, loft_ref path, int64_t kt) {{",
-    "    return loft_reflect_field_path_at(cx, &loft_rlay, loft_rtypes, loft_nrtypes, value, path, (uint16_t) kt);",
+    "    return loft_reflect_field_path_at(cx, &loft_rlay, loft_rtypes, loft_nrtypes, value, path, (uint16_t) kt, (uint32_t) (((uint64_t) kt >> 16) & 0xFF));",
     "}}",
     "",
     "static loft_ref loft_type_named(loft_cx *cx, loft_str name) {{",

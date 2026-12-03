@@ -960,7 +960,7 @@ pub fn copies_whole_vector(e: el::El, vars: el_vars::Vars, code: ir::Node) -> bo
     NdCall { def_nr, args } => {
       // (`is_const_view`, loft#1686: a top-level vector constant's view of the write-locked
       // constant store is read whole exactly like a bare variable — the bind copies.)
-      if el::def(e, def_nr).name == "OpConstRef" {
+      if el::def(e, def_nr).name == "OpConstRef" || (def_nr >= 0 && def_nr < len(e.b.data.definitions) && el::def(e, def_nr).returned_ref) {
         return true;
       }
       if el::def(e, def_nr).name != "OpGetField" {
@@ -1458,8 +1458,8 @@ pub fn type_def_nr(e: el::El, t: ir::TypeT) -> integer {
     TyEnum { n } => n,
     TyReference { n } => n,
     TyUnknown { n } => n,
-    // A link to a record is named by the record; any other link by `reference` (its layout).
-    TyRefVar { inner } => if inner is TyReference { type_def_nr(e, inner) } else { el::source_nr(e, 0, "reference") },
+    // A link to a record or struct enum is named by its referent; any other link by `reference` (its layout).
+    TyRefVar { inner } => if el_types::base(inner) is TyReference || match el_types::base(inner) { TyEnum { is_ref } => is_ref, _ => false } { type_def_nr(e, inner) } else { el::source_nr(e, 0, "reference") },
     // A function value is its definition number: named by `i32`.
     TyFunction { args: _ } => el::def_nr(e, "i32"),
     // A tuple is named by its synthetic `__tuple<…>` record, where the shape has one.
@@ -1705,7 +1705,8 @@ pub fn re_resolve_stub(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   if fname == "" || len(sd.attributes) == 0 {
     return -1;
   }
-  arg = el_types::base(substitute(sd.attributes[0].typedef[0] ?? ir::TyVoid, h, bound));
+  raw_arg = el_types::base(substitute(sd.attributes[0].typedef[0] ?? ir::TyVoid, h, bound));
+  arg = el_types::base(el_types::peel_link(raw_arg));
   tn = type_def_nr(e, arg);
   if tn < 0 {
     return -1;
@@ -1733,7 +1734,7 @@ pub fn re_resolve_stub(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   }
   for c in el::possible(e, fname) {
     cd = el::def(e, c);
-    if len(cd.attributes) == want && len(cd.attributes) > 0 && el_types::is_equal(e, cd.attributes[0].typedef[0] ?? ir::TyVoid, arg) {
+    if len(cd.attributes) == want && len(cd.attributes) > 0 && el_types::is_equal(e, cd.attributes[0].typedef[0] ?? ir::TyVoid, raw_arg) {
       return c;
     }
   }
@@ -1746,10 +1747,27 @@ pub fn bound_op_member(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   sd = el::def(e, d);
   fname = key_rest(sd.name);
   vis = visible_count(sd);
-  form = if fname == "OpAdd" && vis == 2 { "plus" } else if fname == "OpMin" && vis == 2 { "minus" } else if fname == "OpMul" && vis == 2 { "times" } else if fname == "OpDiv" && vis == 2 { "divided_by" } else if fname == "OpRem" && vis == 2 { "remainder" } else if fname == "OpMin" && vis == 1 { "negate" } else { "" };
+  form = if sd.operator_form || fname.starts_with("#") {
+    if fname.starts_with("#") { fname[1..len(fname)] } else { fname }
+  } else if fname == "OpAdd" && vis == 2 {
+    "plus"
+  } else if fname == "OpMin" && vis == 2 {
+    "minus"
+  } else if fname == "OpMul" && vis == 2 {
+    "times"
+  } else if fname == "OpDiv" && vis == 2 {
+    "divided_by"
+  } else if fname == "OpRem" && vis == 2 {
+    "remainder"
+  } else if fname == "OpMin" && vis == 1 {
+    "negate"
+  } else {
+    ""
+  };
   if form == "" {
     return -1;
   }
+  opk = el::op_key(form);
   params: vector<ir::TypeT> = [];
   for a in sd.attributes {
     if !a.hidden {
@@ -1759,7 +1777,7 @@ pub fn bound_op_member(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   if len(params) == 0 {
     return -1;
   }
-  first = el_types::base(params[0]!);
+  first = el_types::base(el_types::peel_link(params[0]!));
   if !(first is TyReference || first is TyEnum) {
     return -1;
   }
@@ -1769,13 +1787,13 @@ pub fn bound_op_member(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   }
   ret = substitute(sd.returned[0] ?? ir::TyVoid, h, bound);
   candidates: vector<integer> = [];
-  set = el::def_nr(e, form);
+  set = el::def_nr(e, opk);
   if set >= 0 && el::def(e, set).def_type == el::DT_DYNAMIC {
     for ma in el::def(e, set).attributes {
       match ma.typedef[0] ?? ir::TyVoid {
         TyRoutine { n: rn } => {
           rvis = [for ra in el::def(e, rn).attributes if !ra.hidden { ra.typedef[0] ?? ir::TyVoid }];
-          rh = if len(rvis) > 0 { type_def_nr(e, rvis[0]!) } else { -1 };
+          rh = if len(rvis) > 0 { type_def_nr(e, el_types::peel_link(rvis[0]!)) } else { -1 };
           if rh >= 0 && (rh == receiver || variant_of_enum(e, rh, receiver) || variant_of_enum(e, receiver, rh)) {
             candidates += [rn];
           }
@@ -1787,7 +1805,7 @@ pub fn bound_op_member(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   rdef = el::def(e, receiver);
   rbase = if rdef.def_type == el::DT_ENUM_VALUE && rdef.parent >= 0 { el::def(e, rdef.parent).name } else { rdef.name };
   for sp in [rdef.name, "{rdef.name}?", rbase, "{rbase}?"] {
-    fn_d = el::def_nr(e, "t_{len(sp)}{sp}_{form}");
+    fn_d = el::def_nr(e, "t_{len(sp)}{sp}_{opk}");
     if fn_d >= 0 && !candidates.contains(fn_d) {
       candidates += [fn_d];
     }
@@ -1989,6 +2007,7 @@ pub fn bare_over(t: ir::TypeT, h: integer) -> boolean {
     TyVector { inner } => bare_over(inner, h),
     TyOptional { inner } => bare_over(inner, h),
     TyRefVar { inner } => bare_over(inner, h),
+    TyIterator { step, inner } => bare_over(step, h) && bare_over(inner, h),
     TyFunction { args, result } => {
       for a in args {
         if !bare_over(a, h) {
@@ -2430,14 +2449,53 @@ pub fn rebind_witness_op(e: el::El, o: ir::Node, p: integer, orig: integer) -> b
 
 // port: generics.rs promote_assigned_text_params (`@FR-F-ParamScalar` / `@FR-G-Mono`):
 // a `text` parameter an instance body assigns gets an owned `__tp_<name>` shadow seeded at entry.
-pub fn promote_assigned_text_params(vars: el_vars::Vars, code: ir::Node) -> ir::Node {
+fn creates_stack_of(e: el::El, n: ir::Node, p: integer) -> boolean {
+  match n {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name == "OpCreateStack" && len(args) > 0 && el_ir::unspan(args[0]!) == ir::NdVar { n: p } {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if creates_stack_of(e, c, p) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn placeholder_instance_template(e: el::El, d: integer) -> integer {
+  if d < 0 || d >= len(e.b.data.definitions) {
+    return -1;
+  }
+  cd = el::def(e, d);
+  if cd.def_type != el::DT_FUNCTION || binds::split_key_kind(cd.name) != 3 {
+    return -1;
+  }
+  open = false;
+  for a in cd.attributes {
+    if el_definitions::mentions_type_var(e, a.typedef[0] ?? ir::TyVoid) {
+      open = true;
+    }
+  }
+  if !open {
+    return -1;
+  }
+  rest = binds::split_key_rest(cd.name);
+  t = if rest == "" { -1 } else { el::def_nr(e, rest) };
+  if t >= 0 && el::def(e, t).def_type == el::DT_GENERIC { t } else { -1 }
+}
+
+pub fn promote_assigned_text_params(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node {
   params = len(vars.vars);
   out = code;
   for p in 0..params {
     if !vars.vars[p]!.argument || starts_with(el_vars::name_of(vars, p), "__") || !(el_types::base(el_vars::tp(vars, p)) is TyText) {
       continue;
     }
-    if sets(out, p) == 0 {
+    if sets(out, p) == 0 && !creates_stack_of(e, out, p) {
       continue;
     }
     nm = el_vars::name_of(vars, p);
@@ -2577,7 +2635,7 @@ pub fn receives(e: el::El, m: integer, tn: integer) -> boolean {
   if len(d.attributes) == 0 {
     return true;
   }
-  declared = type_def_nr(e, d.attributes[0].typedef[0]);
+  declared = type_def_nr(e, el_types::peel_link(d.attributes[0].typedef[0]));
   declared < 0 || declared == tn
 }
 
@@ -3036,7 +3094,7 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
     if srow >= 0 {
       vr = el_schema::vector_type(e, srow);
       vrd = el::def_nr(e, "vector<{rn}>");
-      if t is TyVector && vrd >= 0 && el::def(e, vrd).known_type == el_schema::NO_TYPE {
+      if t is TyVector && vrd >= 0 && (e.b.types[vr].name == "vector<{rn}>" || el::def(e, vrd).known_type == el_schema::NO_TYPE) {
         e.b.data.definitions[vrd].known_type = vr;
       }
       if has_nullable_vec_elem(t) || el_types::holds_generator(e, t, []) {
@@ -3116,6 +3174,10 @@ pub fn vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolean, app
     el_schema::lay_out_late(e, md);
   }
   vk = vector_store(e, t, nm);
+  vd_own = el::def_nr(e, "vector<{nm}>");
+  if !e.first_pass && vk >= 0 && vd_own >= 0 && el::def(e, vd_own).known_type != el_schema::NO_TYPE && e.b.types[vk].name == "vector<{nm}>" {
+    e.b.data.definitions[vd_own].known_type = vk;
+  }
   // `Parser::vector_of`, on either pass: an element whose record already has its store type —
   // a library's, laid out when that library's file ended — has its `vector<T>` store type made
   // here, ahead of the `main_vector<T>` wrapper the schema lays out after the pass.

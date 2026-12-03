@@ -598,7 +598,75 @@ pub fn sink_arms(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> Ex {
   if !vars.sunk_vectors.contains(v) {
     vars.sunk_vectors += [v];
   }
-  ex(sink_arm(e, vars, v, x.code, x.tp), ir::TyVoid)
+  sunk = sink_arm(e, vars, v, x.code, x.tp);
+  if !e.first_pass {
+    owners: vector<integer> = [];
+    arm_bind_stores(e, vars, sunk, v, owners);
+    if len(owners) > 1 {
+      el_vars::add_join_owners(vars, v, owners);
+    }
+  }
+  ex(sunk, ir::TyVoid)
+}
+
+fn arm_bind_stores(e: el::El, vars: el_vars::Vars, node: ir::Node, var_nr: integer, out: vector<integer>) {
+  u = el_ir::unspan(node);
+  match u {
+    NdIf { t, f } => {
+      arm_bind_stores(e, vars, t, var_nr, out);
+      arm_bind_stores(e, vars, f, var_nr, out);
+    },
+    NdBlock { block } => {
+      for op in block[0].operators {
+        arm_bind_stores(e, vars, op, var_nr, out);
+      }
+    },
+    NdInsert { items } => {
+      for op in items {
+        arm_bind_stores(e, vars, op, var_nr, out);
+      }
+    },
+    NdSet { var: sv, inner: rhs } => {
+      if sv == var_nr {
+        ru = el_ir::unspan(rhs);
+        match ru {
+          NdCall { def_nr, args } => {
+            if el::def(e, def_nr).name == "OpGetField" && len(args) > 0 {
+              match el_ir::unspan(args[0]!) {
+                NdVar { n: db } => if !out.contains(db) { out += [db]; },
+                _ => {}
+              }
+            } else {
+              for a in args {
+                match el_ir::unspan(a) {
+                  NdVar { n: b } => if el_vars::is_compiler_generated(vars, b) && starts_with(el_vars::name_of(vars, b), "__ref_") && el_types::base(el_vars::tp(vars, b)) is TyVector && !out.contains(b) {
+                    out += [b];
+                    break;
+                  },
+                  _ => {}
+                }
+              }
+            }
+          },
+          NdBlock { block: rbl } => {
+            if len(rbl[0].operators) > 0 {
+              match el_ir::unspan(rbl[0].operators[-1]!) {
+                NdVar { n: bx } => if !out.contains(bx) { out += [bx]; },
+                _ => {}
+              }
+            }
+          },
+          NdVar { n: vx } => {
+            if el_vars::is_compiler_generated(vars, vx) && !out.contains(vx) {
+              out += [vx];
+            }
+          },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
 }
 
 pub fn sink_arm(e: el::El, vars: el_vars::Vars, v: integer, n: ir::Node, t: ir::TypeT) -> ir::Node {

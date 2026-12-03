@@ -142,18 +142,18 @@ pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::
   // #316 — ownership state is path-sensitive: scan each branch from the same pre-If state, then
   // keep only entries BOTH branches agree on (@FR-O-Complete).
   owned_before = scope_scan::copy_ints(s.owned_refs);
-  backing_before = scope_scan::copy_ints(s.construction_backing);
+  backing_before = scope_scan::vlist_copy(s.construction_backing);
   binds_before = scope_scan::copy_ints(s.bind_backing);
   views_before = scope_scan::copy_ints(s.view_backing);
   mints_before = scope_scan::tmap_copy(s.tuple_call_mint);
   now_before = scope_scan::tmap_copy(s.tuple_member_now);
   scanned_true = scope_scan::scan(s, b, t_val, f);
   owned_after_true = scope_scan::copy_ints(s.owned_refs);
-  backing_after_true = scope_scan::copy_ints(s.construction_backing);
+  backing_after_true = scope_scan::vlist_copy(s.construction_backing);
   binds_after_true = scope_scan::copy_ints(s.bind_backing);
   views_after_true = scope_scan::copy_ints(s.view_backing);
   restore(s.owned_refs, owned_before);
-  restore(s.construction_backing, backing_before);
+  scope_scan::vlist_restore(s.construction_backing, backing_before);
   restore(s.bind_backing, binds_before);
   restore(s.view_backing, views_before);
   mints_after_true = scope_scan::tmap_copy(s.tuple_call_mint);
@@ -164,7 +164,7 @@ pub fn scan_if(s: scope_scan::Scopes, b: ir::Bundle, test: ir::Node, t_val: ir::
   s.tuple_member_now += now_before;
   scanned_false = scope_scan::scan(s, b, f_val, f);
   scope_scan::retain_same(s.owned_refs, owned_after_true);
-  scope_scan::retain_same(s.construction_backing, backing_after_true);
+  scope_scan::vlist_retain_same(s.construction_backing, backing_after_true);
   scope_scan::retain_same(s.bind_backing, binds_after_true);
   scope_scan::retain_same(s.view_backing, views_after_true);
   // loft#1645 — two arms of a statement `if` that agree a tuple member is minted and disagree

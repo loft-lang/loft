@@ -16,14 +16,14 @@ use opt_writes;
 use cgen_types;
 
 // A text walk's head (`text_walk_head`): the loop variable, the index and the vector walked.
-struct Head {
-  loop_var: integer,
-  index: integer,
-  vec: integer,
+pub struct Head {
+  pub loop_var: integer,
+  pub index: integer,
+  pub vec: integer,
 }
 
 // `text_walk_head`: `p = { idx = idx + 1; OpGetText(OpGetVectorNullable(vec, _, idx), 0) }`.
-fn text_walk_head(b: ir::Bundle, stmt: ir::Node) -> Head? {
+pub fn text_walk_head(b: ir::Bundle, stmt: ir::Node) -> Head? {
   step = opt_iteration::iteration_step(stmt, b.data.definitions) ?? return null;
   hit = false;
   targs = opt_lazy_split::call_named(b, step.read, "OpGetText", hit);

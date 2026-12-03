@@ -11,7 +11,10 @@
 use ir;
 use cgen::(Cx);
 use cgen_w::*;
+use cgen_names;
 use cgen_tables;
+use cgen_types;
+use opt_names;
 
 // `child_rec_is_value`: an out-of-line child of a type the program declared renders as its
 // content.
@@ -167,7 +170,8 @@ fn show_body(x: Cx, tp: integer, chains: boolean) -> text {
     PtStruct { fields: _ } => "    loft_showf{tp}(cx, s, r, fmt, ind, {complex});\n",
     PtEnumValue { value: _, fields: _ } => {
       open = c_string("{{\"{t.name}\":");
-      "    if (fmt & 2) {{ loft_push_cstr(cx, s, {open}); loft_showf{tp}(cx, s, r, fmt, ind, {complex}); {brace} }}\n    else loft_showf{tp}(cx, s, r, fmt, ind, {complex});\n"
+      named = c_string("{t.name} ");
+      "    if (fmt & 2) {{ loft_push_cstr(cx, s, {open}); loft_showf{tp}(cx, s, r, fmt, ind, {complex}); {brace} }}\n    else {{ loft_push_cstr(cx, s, {named}); loft_showf{tp}(cx, s, r, fmt, ind, {complex}); }}\n"
     },
     PtEnum { values } => enum_body(x, t.name, values, complex, brace),
     PtHash { content, fields: _ } => keyed_body(x, tp, content, 1),
@@ -206,6 +210,69 @@ fn list_body(x: Cx, elem: integer) -> text {
   "    if (loft_vec_absent(cx, r)) {{ loft_push(cx, s, \"null\", 4); return; }}\n    loft_show_list(cx, s, r, fmt, ind, {e.size}, {flag(e.complex)}, {flag(is_record(e.parts[0]!))}, {show_fn(elem)});\n"
 }
 
+fn override_fn_for(overrides: vector<opt_names::RenderOverride>, tp: integer) -> integer {
+  for ov in overrides {
+    if ov.store_tp == tp {
+      return ov.fn_nr;
+    }
+  }
+  -1
+}
+
+fn display_override_call(x: Cx, overrides: vector<opt_names::RenderOverride>, tp: integer) -> text {
+  o = override_fn_for(overrides, tp);
+  if o < 0 {
+    return "";
+  }
+  def = x.b.data.definitions[o]!;
+  args: vector<text> = ["cx"];
+  visible = 0;
+  for a in def.attributes {
+    if !a.hidden {
+      plain_enum = match cgen_types::base(a.typedef[0]!) {
+        TyEnum { n: _, is_ref, dep: _ } => !is_ref,
+        _ => false,
+      };
+      args += [if visible == 0 && plain_enum { "*loft_at(cx, loft_store_of(cx, r), r.rec, r.pos)" } else if visible == 0 { "r" } else { "loft_lit(cx, \"\", 0)" }];
+      visible += 1;
+    } else {
+      work_buf = match a.typedef[0]! {
+        TyRefVar { inner } => inner is TyText,
+        _ => false,
+      };
+      if work_buf {
+        args += ["&w"];
+      } else {
+        return "";
+      }
+    }
+  }
+  "    if (!(fmt & 2)) {{\n        loft_text w = {{ 0, 0, 0 }};\n        loft_text t = {cgen_names::c_name(x.b, x.dups, o)}({args.join(", ")});\n        loft_format_text(cx, s, loft_view(cx, &t), INT64_C(0), 2, 32);\n        loft_text_free(cx, &t);\n        loft_text_free(cx, &w);\n        return;\n    }}\n"
+}
+
+fn display_override_proto(x: Cx, overrides: vector<opt_names::RenderOverride>, tp: integer) -> text {
+  if display_override_call(x, overrides, tp) == "" {
+    return "";
+  }
+  o = override_fn_for(overrides, tp);
+  def = x.b.data.definitions[o]!;
+  params: vector<text> = ["loft_cx *cx"];
+  visible = 0;
+  for a in def.attributes {
+    if a.hidden {
+      params += ["loft_text *"];
+    } else {
+      plain_enum = match cgen_types::base(a.typedef[0]!) {
+        TyEnum { n: _, is_ref, dep: _ } => !is_ref,
+        _ => false,
+      };
+      params += [if visible == 0 && plain_enum { "uint8_t" } else if visible == 0 { "loft_ref" } else { "loft_str" }];
+      visible += 1;
+    }
+  }
+  "static loft_text {cgen_names::c_name(x.b, x.dups, o)}({params.join(", ")});\n"
+}
+
 // `show_code`: every registered type's render function, and the field writer of every struct
 // and variant among them.
 pub fn show_code(x: Cx) -> text {
@@ -218,7 +285,13 @@ pub fn show_code(x: Cx) -> text {
       }
     }
   }
+  overrides = opt_names::render_overrides(x.b);
   out = "";
+  for on in x.shows {
+    if on {
+      out += display_override_proto(x, overrides, on#index);
+    }
+  }
   for on in x.shows {
     if !on {
       continue;
@@ -252,6 +325,7 @@ pub fn show_code(x: Cx) -> text {
     }
     out += "static void {body}(loft_cx *cx, loft_text *s, loft_ref r, int fmt, int ind) {{\n";
     out += "    if (r.rec == 0) {{ loft_push(cx, s, \"null\", 4); return; }}\n";
+    out += display_override_call(x, overrides, tp);
     match x.b.types[tp]!.parts[0]! {
       PtStruct { fields: _ } => { out += "    loft_rr_record(cx, r);\n"; },
       PtEnumValue { value: _, fields: _ } => { out += "    loft_rr_record(cx, r);\n"; },

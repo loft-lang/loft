@@ -213,6 +213,11 @@ pub struct CoFrame {
   pub generation: integer,
   pub holds: integer,
   pub held: vector<integer>,
+  pub c_rec: integer,
+  pub peeking: boolean,
+  pub stash_state: integer,
+  pub stash_packed: integer,
+  pub stash: vector<u8>,
 }
 
 CO_CREATED = 0;
@@ -222,7 +227,7 @@ CO_EXHAUSTED = 3;
 
 // The table's unused slot 0 and every freed slot.
 fn co_empty() -> CoFrame {
-  CoFrame { live: false, gen: -1, status: CO_EXHAUSTED, code_pos: 0, stack_base: 0, caller_return_pos: 0, bytes: [], owned: [], generation: 0, holds: 0, held: [] }
+  CoFrame { live: false, gen: -1, status: CO_EXHAUSTED, code_pos: 0, stack_base: 0, caller_return_pos: 0, bytes: [], owned: [], generation: 0, holds: 0, held: [], c_rec: 0, peeking: false, stash_state: 0, stash_packed: 0, stash: [] }
 }
 
 // A buffer a call through a reference holds until the frame at `depth` returns.
@@ -295,7 +300,7 @@ pub fn frame_at(self: State, k: integer) -> CallFrame {
 // destination-form call, `par` worker or `par` arm that could be the one returning?  The
 // dispatch loop runs a plain return in its own arm.
 pub fn plain_return(self: State) -> boolean {
-  len(self.fn_bufs) == 0 && len(self.fn_calls) == 0 && len(self.dest_calls) == 0 && len(self.par_depths) == 0 && self.arm_depth < 0
+  len(self.fn_bufs) == 0 && len(self.fn_calls) == 0 && len(self.dest_calls) == 0 && len(self.par_depths) == 0 && self.arm_depth < 0 && crt::live_walks() == 0
 }
 
 // Which returns are plain, for the dispatch loop's arm: 0 none, 1 every one, `2 + d` every one
@@ -303,7 +308,7 @@ pub fn plain_return(self: State) -> boolean {
 // return `fn_return` hands back to the scheduler.  A call deeper inside a worker (its `sqrt`)
 // returns plainly.  A worker and an arm both in flight answer 0.
 pub fn plain_returns(self: State) -> integer {
-  if len(self.fn_bufs) > 0 || len(self.fn_calls) > 0 || len(self.dest_calls) > 0 {
+  if len(self.fn_bufs) > 0 || len(self.fn_calls) > 0 || len(self.dest_calls) > 0 || crt::live_walks() > 0 {
     return 0;
   }
   np = len(self.par_depths);
@@ -802,6 +807,9 @@ pub fn fn_return(self: State, ret: integer, value: integer, discard: integer) {
   }
   if self.arm_depth == self.depth {
     self.native = PAR_ARM_DONE;
+  }
+  if crt::live_walks() > 0 {
+    crt::walk_end_frame(self.depth);
   }
   if self.depth > 0 {
     self.depth -= 1;
@@ -2615,6 +2623,9 @@ fn push_null_value(self: State, at: integer, packed: integer) {
 // A frame's end, of whatever kind: its text copies released, its argument stores' holds given
 // back, its slot freed for the next generator.
 fn co_release(self: State, idx: integer) {
+  if self.cos[idx]!.c_rec > 0 {
+    crt::coro_op(3, self.cos[idx]!.c_rec, 0, 0);
+  }
   for c in self.cos[idx]!.owned {
     crt::owned_free(c);
   }
@@ -2642,6 +2653,17 @@ fn co_free(self: State, r: integer, p: integer) {
   owned: vector<DbRef> = [];
   st = self.cos[r]!.status;
   g = self.cos[r]!.gen;
+  if self.cos[r]!.stash_state == 1 && (self.cos[r]!.stash_packed % 256) == 12 && len(self.cos[r]!.stash) >= 12 {
+    self.ensure_stack(24);
+    sscr = self.stack_pos;
+    crt::stack_code_bytes(self.stk, sscr, self.cos[r]!.stash, 0, 12);
+    so = self.slot_dbref(sscr);
+    if so.rec != 0 {
+      owned += [so];
+    }
+    self.cos[r].stash_state = 0;
+    self.cos[r].stash = [];
+  }
   if (st == CO_SUSPENDED || st == CO_CREATED) && g >= 0 {
     self.ensure_stack(24);
     scr = self.stack_pos;
@@ -2721,7 +2743,8 @@ pub fn coroutine_create(self: State, d_nr: integer, args_size: integer, to: inte
       slot = i;
     }
   }
-  frame = CoFrame { live: true, gen: g, status: CO_CREATED, code_pos: to, stack_base: 0, caller_return_pos: 0, bytes: bytes, owned: owned, generation: generation, holds: 1, held: held };
+  c_rec = crt::coro_op(0, 0, 0, 0) ?? 0;
+  frame = CoFrame { live: true, gen: g, status: CO_CREATED, code_pos: to, stack_base: 0, caller_return_pos: 0, bytes: bytes, owned: owned, generation: generation, holds: 1, held: held, c_rec: c_rec, peeking: false, stash_state: 0, stash_packed: 0, stash: [] };
   if slot < 0 {
     slot = len(self.cos);
     self.cos += [frame];
@@ -2737,15 +2760,29 @@ pub fn coroutine_create(self: State, d_nr: integer, args_size: integer, to: inte
 pub fn coroutine_next(self: State, value_size: integer) {
   h = self.get_stack_dbref();
   if self.co_done(h) {
+    if h.store_nr == NULL_STORE && h.rec > 0 && h.rec < len(self.cos) && self.cos[h.rec]!.c_rec > 0 {
+      crt::coro_op(2, self.cos[h.rec]!.c_rec, 0, 0);
+    }
     self.push_null_value(self.stack_pos, value_size);
     return;
   }
   r = h.rec;
+  if self.cos[r]!.stash_state == 1 {
+    nb = len(self.cos[r]!.stash);
+    self.ensure_stack(nb + 24);
+    crt::stack_code_bytes(self.stk, self.stack_pos, self.cos[r]!.stash, 0, nb);
+    self.stack_pos += nb;
+    self.cos[r].stash_state = 0;
+    self.cos[r].stash = [];
+    crt::coro_op(1, self.cos[r]!.c_rec, 0, 0);
+    return;
+  }
   st = self.cos[r]!.status;
   if st == CO_RUNNING {
     self.stop("a generator advanced while it runs");
     return;
   }
+  self.cos[r].peeking = false;
   self.cos[r].caller_return_pos = self.code_pos;
   self.cos[r].stack_base = self.stack_pos;
   self.cos[r].status = CO_RUNNING;
@@ -2778,6 +2815,13 @@ pub fn coroutine_yield(self: State, value_size: integer) {
   self.cos[r].bytes = crt::stack_read_bytes(self.stk, base, start - base);
   self.cos[r].code_pos = self.code_pos;
   self.cos[r].status = CO_SUSPENDED;
+  if self.cos[r]!.peeking {
+    self.cos[r].peeking = false;
+    self.cos[r].stash = crt::stack_read_bytes(self.stk, start, step);
+    self.cos[r].stash_state = 1;
+  } else {
+    crt::coro_op(1, self.cos[r]!.c_rec, 0, 0);
+  }
   crt::stack_move(self.stk, start, base, value_size);
   self.stack_pos = base + step;
   self.code_pos = self.cos[r]!.caller_return_pos;
@@ -2817,6 +2861,135 @@ pub fn coroutine_retain(self: State, gen: DbRef) -> DbRef {
     self.cos[gen.rec].holds += 1;
   }
   gen
+}
+
+fn active_coro_c_rec(self: State) -> integer {
+  if len(self.co_active) == 0 {
+    return 0;
+  }
+  r = self.co_active[len(self.co_active) - 1] ?? 0;
+  self.cos[r]?.c_rec ?? 0
+}
+
+fn handle_coro_c_rec(self: State, gen: DbRef) -> integer {
+  if gen.store_nr == NULL_STORE && self.co_matches(gen.rec, gen.pos) {
+    return self.cos[gen.rec]?.c_rec ?? 0;
+  }
+  0
+}
+
+pub fn walk_begin(self: State, vec: DbRef, lo: integer?, hi: integer?, flags: integer, site: integer) -> integer? {
+  c_rec = if flags & 2 != 0 { self.active_coro_c_rec() } else { 0 };
+  crt::walk_begin(vec.store_nr, vec.rec, vec.pos, lo, hi, flags, site, self.depth, c_rec)
+}
+
+pub fn walk_vec(self: State, vec: DbRef, walk: integer?) -> DbRef {
+  crt::walk_vec(self.lio, vec.store_nr, vec.rec, vec.pos, walk ?? 0);
+  DbRef { store_nr: self.lio[0] ?? NULL_STORE, rec: self.lio[1] ?? 0, pos: self.lio[2] ?? 0 }
+}
+
+pub fn walk_step(self: State, vec: DbRef, walk: integer?) -> integer? {
+  crt::walk_step(vec.store_nr, vec.rec, vec.pos, walk ?? 0)
+}
+
+pub fn walk_end_frame(self: State) {
+  crt::walk_end_frame(self.depth);
+}
+
+pub fn cursor_keep_count(self: State, gen: DbRef) -> DbRef {
+  crt::coro_op(4, self.handle_coro_c_rec(gen), 0, 0);
+  gen
+}
+
+pub fn cursor_count(self: State, gen: DbRef) -> integer {
+  crt::coro_op(5, self.handle_coro_c_rec(gen), 0, 0) ?? 0
+}
+
+pub fn cursor_set_pos(self: State, idx: integer?, next_pos: integer?) {
+  crt::coro_op(6, self.active_coro_c_rec(), idx, next_pos);
+}
+
+pub fn cursor_index(self: State, cur: DbRef) -> integer? {
+  crt::coro_op(7, self.handle_coro_c_rec(cur), 0, 0)
+}
+
+pub fn cursor_next_pos(self: State, cur: DbRef) -> integer? {
+  crt::coro_op(8, self.handle_coro_c_rec(cur), 0, 0)
+}
+
+pub fn cursor_stage_vec_remove(self: State, vec: DbRef, walk: integer?, db_tp: integer) {
+  c_rec = self.active_coro_c_rec();
+  if c_rec <= 0 {
+    return;
+  }
+  self.load_table();
+  crt::coro_stage_rem(c_rec, -1, db_tp, vec.store_nr, vec.rec, vec.pos, walk ?? 0, 0, 0);
+}
+
+pub fn cursor_stage_keyed_remove(self: State, coll: DbRef, elem: DbRef, db_tp: integer) {
+  c_rec = self.active_coro_c_rec();
+  if c_rec <= 0 || db_tp < 0 || db_tp >= len(self.types) {
+    return;
+  }
+  self.load_table();
+  ckind = match self.types[db_tp]!.parts[0] {
+    PtHash { content: _, fields: _ } => 0,
+    PtSorted { content: _, keys: _ } => 1,
+    PtIndex { content: _, keys: _ } => 2,
+    PtOrdered { content: _, keys: _ } => 3,
+    PtArray { content: _ } => 3,
+    PtRadix { content: _, fields: _ } => 4,
+    PtTrie { content: _, key: _ } => 5,
+    _ => -1,
+  };
+  if ckind >= 0 {
+    crt::coro_stage_rem(c_rec, ckind, db_tp, coll.store_nr, coll.rec, coll.pos, elem.store_nr, elem.rec, elem.pos);
+  }
+}
+
+pub fn cursor_remove(self: State, cur: DbRef) {
+  c_rec = self.handle_coro_c_rec(cur);
+  if c_rec > 0 {
+    self.load_table();
+    crt::coro_op(9, c_rec, 0, 0);
+  }
+}
+
+pub fn cursor_peek(self: State, value_size: integer) {
+  h = self.get_stack_dbref();
+  if self.co_done(h) {
+    self.push_null_value(self.stack_pos, value_size);
+    return;
+  }
+  r = h.rec;
+  if self.cos[r]!.stash_state == 1 {
+    nb = len(self.cos[r]!.stash);
+    self.ensure_stack(nb + 24);
+    crt::stack_code_bytes(self.stk, self.stack_pos, self.cos[r]!.stash, 0, nb);
+    self.stack_pos += nb;
+    return;
+  }
+  st = self.cos[r]!.status;
+  if st == CO_RUNNING {
+    self.stop("a generator advanced while it runs");
+    return;
+  }
+  self.cos[r].peeking = true;
+  self.cos[r].stash_packed = value_size;
+  self.cos[r].caller_return_pos = self.code_pos;
+  self.cos[r].stack_base = self.stack_pos;
+  self.cos[r].status = CO_RUNNING;
+  n = len(self.cos[r]!.bytes);
+  g = self.cos[r]!.gen;
+  zone = if st == CO_CREATED && g >= 0 { self.gens[g]?.zone2 ?? 0 } else { 0 };
+  self.ensure_stack(n + zone + FRAME_HEADROOM);
+  crt::stack_code_bytes(self.stk, self.stack_pos, self.cos[r]!.bytes, 0, n);
+  self.stack_pos += n;
+  if zone > 0 {
+    crt::stack_zero(self.stk, self.stack_pos, zone);
+  }
+  self.co_active += [r];
+  self.code_pos = self.cos[r]!.code_pos;
 }
 
 // ── Casts between a text and a value; narrow locals. ──────────────────────────────────────

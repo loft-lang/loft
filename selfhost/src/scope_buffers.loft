@@ -114,6 +114,9 @@ pub fn reuse_record_buffers(s: scope_scan::Scopes, b: ir::Bundle, code: ir::Node
     if buffer_call_uses(b, ops, av) != 1 {
       continue;
     }
+    if buffer_feeds_optional_answer(b, ops, av) && opt_names::drop_cascade_nr(b, td!) != opt_names::NONE && len(env_variable("LOFT_NO_OPTIONAL_ANSWER_UNPOOLED")) == 0 {
+      continue;
+    }
     fed: vector<integer> = [];
     for wb in s.witness_buffer {
       if scope_fn::has(wb.items, av) {
@@ -477,6 +480,38 @@ fn is_scalar(t: ir::TypeT) -> boolean {
     TyEnum { is_ref } => !is_ref,
     _ => false
   }
+}
+
+// port: buffers.rs fn buffer_feeds_optional_answer
+fn buffer_feeds_optional_answer(b: ir::Bundle, ops: vector<ir::Node>, av: integer) -> boolean {
+  for op in ops {
+    if feeds_optional_in(b, op, av) {
+      return true;
+    }
+  }
+  false
+}
+
+fn feeds_optional_in(b: ir::Bundle, n: ir::Node, av: integer) -> boolean {
+  match n {
+    NdCall { def_nr, args } => {
+      d = b.data.definitions[def_nr];
+      if d != null && binds::is_loft_defined(d!) && ((d!.returned[0] ?? ir::TyVoid) is TyOptional) {
+        for a in args {
+          if is_var(a, av) {
+            return true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    if feeds_optional_in(b, c, av) {
+      return true;
+    }
+  }
+  false
 }
 
 // port: buffers.rs fn buffer_call_uses — the loft calls handed `av` as an argument.

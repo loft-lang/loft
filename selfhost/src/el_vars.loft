@@ -133,6 +133,8 @@ pub struct Vars {
   pub defined: vector<boolean>,
   // `Variable::pass1_deps` (`@FR-O-Borrow-Final`): each local's final pass-1 borrows, stripped on pass 2
   pub pass1_deps: vector<vector<integer>> = [],
+  // `Variable::unresolved_pass1_read` (`@FR-O-Borrow-Final`): locals bound to an untyped non-call read in pass 1
+  pub unresolved_pass1: vector<integer> = [],
   // `Function::work_texts`: the `__work_N` text buffers this body minted, in order
   pub work_texts: vector<integer>,
   pub work_text: integer = 0,
@@ -180,6 +182,8 @@ pub struct Vars {
   // The `x#count` counter a body asked of an open loop (`Function::loop_count_of`), by its loop
   // variable.
   pub loop_counts: vector<LoopCounter>,
+  pub field_loops: vector<integer> = [],
+  pub loop_steps: vector<LoopCounter> = [],
   // The `while` loops open: loops of their own in `#break`'s count, which `active_loops` (the
   // `for` loops) does not hold.
   pub whiles: integer = 0,
@@ -594,6 +598,9 @@ pub fn fresh_variable(name: text, tp: ir::TypeT) -> ir::Variable {
     copy_bound: false,
     buffer_witnessed: false,
     value_const: false,
+    iteration_source: false,
+    walk_scratch: false,
+    amp_link: false,
     owner_witness: 65535,
     rebind_orig: 65535,
     scope: 65535
@@ -1283,10 +1290,42 @@ pub fn viewed_in_pass_one(v: Vars, nr: integer) -> boolean {
   if nr < 0 || nr >= len(v.vars) {
     return false;
   }
+  if v.unresolved_pass1.contains(nr) {
+    return true;
+  }
   d = v.pass1_deps[nr] ?? [];
   tb = el_types::base(tp(v, nr));
   rec = tb is TyReference || match tb { TyEnum { is_ref } => is_ref, _ => false };
   !(len(d) == 0 || (len(d) == 1 && d[0] == nr && !rec))
+}
+
+pub fn set_iteration_source(v: Vars, nr: integer) {
+  if nr >= 0 && nr < len(v.vars) {
+    v.vars[nr].iteration_source = true;
+  }
+}
+
+pub fn set_walk_scratch(v: Vars, nr: integer) {
+  if nr >= 0 && nr < len(v.vars) {
+    v.vars[nr].walk_scratch = true;
+  }
+}
+
+pub fn set_amp_link(v: Vars, nr: integer) {
+  if nr >= 0 && nr < len(v.vars) {
+    v.vars[nr].amp_link = true;
+  }
+}
+
+pub fn add_join_owners(v: Vars, tmp: integer, owners: vector<integer>) {
+  if tmp < 0 || tmp >= len(v.vars) {
+    return;
+  }
+  for o in owners {
+    if o >= 0 && o != tmp && o != 65535 && !v.vars[tmp]!.join_owners.contains(o) {
+      v.vars[tmp].join_owners += [o];
+    }
+  }
 }
 
 // port: variables/mod.rs adopt_remint_deps (`@FR-O-Borrow-Final`)
@@ -1622,11 +1661,59 @@ pub fn pop_loop(v: Vars) -> integer {
   -1
 }
 
+// `Variables::ensure_loop_step_var` (`@FR-I-Item`): mint or reuse `{lv}`'s loop-step view.
+pub fn ensure_loop_step_var(v: Vars, lv: integer, pos: ir::Position) -> integer {
+  if !v.active_loops.contains(lv) {
+    return lv;
+  }
+  for s in v.loop_steps {
+    if s.lv == lv {
+      return s.count;
+    }
+  }
+  t = tp(v, lv);
+  tb = el_types::base(t);
+  has_heap = match tb {
+    TyReference { n: _ } => true,
+    TyEnum { is_ref } => is_ref,
+    TyVector { inner: _ } => true,
+    TySorted { n: _ } => true,
+    TyIndex { n: _ } => true,
+    TyHash { n: _ } => true,
+    TyRadix { n: _ } => true,
+    TyTrie { n: _ } => true,
+    _ => false
+  };
+  if !has_heap || tb is TyRefVar {
+    return lv;
+  }
+  nm = "__cur_{name_of(v, lv)}#@{pos.line}:{pos.pos}";
+  step = add_variable(v, nm, t);
+  set_defined(v, step);
+  set_skip_free(v, step, "ensure_loop_step_var");
+  if !v.loop_vars.contains(step) {
+    v.loop_vars += [step];
+  }
+  v.loop_steps += [LoopCounter { lv: lv, count: step }];
+  step
+}
+
+pub fn take_loop_step_var(v: Vars, lv: integer) -> integer {
+  for s in v.loop_steps {
+    if s.lv == lv {
+      v.loop_steps = [for k in v.loop_steps if k.lv != lv { k }];
+      return s.count;
+    }
+  }
+  -1
+}
+
 // `Parser::iter_op`'s `#count` / `#first`: the counter of the open loop over `lv`, made where the
 // body first names it (`{lv}#count`, an `i32`) and registered on that loop.  -1 when `lv` walks no
 // open loop.
 pub fn loop_count(v: Vars, lv: integer) -> integer {
-  if !v.active_loops.contains(lv) {
+  in_active = v.active_loops.contains(lv);
+  if !in_active && !v.field_loops.contains(lv) {
     return -1;
   }
   for c in v.loop_counts {
@@ -1640,7 +1727,9 @@ pub fn loop_count(v: Vars, lv: integer) -> integer {
     c = add_variable(v, nm, ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } });
   }
   set_defined(v, c);
-  v.loop_counts += [LoopCounter { lv: lv, count: c }];
+  if in_active {
+    v.loop_counts += [LoopCounter { lv: lv, count: c }];
+  }
   c
 }
 

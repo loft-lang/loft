@@ -29,10 +29,13 @@ except ImportError:
 
 STALE_SECONDS = 12 * 3600
 CACHE_KEEP_PER_TOOL = 4
+DOT_LOFT_BINARY_KEEP = 8
 CACHE_MIN_AGE_SECONDS = 600
 SOURCE_EXTS = (".loft", ".c", ".h", ".toml")
 _BUILD_LOCKS_GUARD = threading.Lock()
 _BUILD_LOCKS = {}
+_LOFT_ID_GUARD = threading.Lock()
+_LOFT_ID_MEMO = {}
 
 
 def sweep(base, prefix):
@@ -113,6 +116,80 @@ def transitive_loft_sources(root, src, libs=()):
     return sorted(seen)
 
 
+def loft_compiler_identity(root, loft):
+    """Semantic identity of `loft` (format, target, features, `LOFT_BUILD_STAMP`/flags/debug),
+    invariant across `.loft`-only commits (`BUILD_ID`) and non-semantic binary relinks."""
+    loft_abs = os.path.abspath(loft)
+    try:
+        st = os.stat(loft_abs)
+        sig_key = (loft_abs, st.st_size, st.st_mtime_ns)
+    except OSError:
+        return "missing"
+    with _LOFT_ID_GUARD:
+        hit = _LOFT_ID_MEMO.get(sig_key)
+    if hit is not None:
+        return hit
+    bh = hashlib.sha256()
+    _hash_file(bh, loft_abs)
+    bin_sha = bh.hexdigest()
+    cache_base = os.environ.get("LOFT_TOOL_CACHE") or os.path.join(os.path.abspath(root), "target", "selfhost-tools")
+    id_file = os.path.join(cache_base, f".loft-id-{bin_sha[:16]}")
+    try:
+        if os.path.isfile(id_file):
+            val = open(id_file, encoding="utf-8").readline().strip()
+            if val:
+                with _LOFT_ID_GUARD:
+                    _LOFT_ID_MEMO[sig_key] = val
+                return val
+    except OSError:
+        pass
+    ident = f"bin:{bin_sha}"
+    real_cache = os.path.join(
+        os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"), "loft")
+    try:
+        with tempfile.TemporaryDirectory(prefix="loft-id-") as tmp:
+            sub = os.path.join(tmp, "loft")
+            os.makedirs(sub, exist_ok=True)
+            if os.path.isdir(real_cache):
+                for fn in os.listdir(real_cache):
+                    if fn.startswith("stdlib-"):
+                        try:
+                            os.symlink(os.path.join(real_cache, fn), os.path.join(sub, fn))
+                        except OSError:
+                            pass
+            probe = os.path.join(tmp, "m.loft")
+            with open(probe, "w", encoding="utf-8") as fh:
+                fh.write("fn main() {}\n")
+            penv = {"PATH": os.environ.get("PATH", ""), "HOME": os.path.expanduser("~"),
+                    "XDG_CACHE_HOME": tmp, "LOFT_NO_WARNINGS": "1"}
+            for k in ("SYSTEMROOT", "TEMP", "TMP", "USERPROFILE"):
+                if k in os.environ:
+                    penv[k] = os.environ[k]
+            r = subprocess.run([loft_abs, "--interpret", probe], env=penv,
+                               capture_output=True, timeout=60)
+            if r.returncode == 0 and os.path.isdir(sub):
+                for fn in os.listdir(sub):
+                    if fn.startswith("program-") and fn.endswith(".manifest"):
+                        line = open(os.path.join(sub, fn), encoding="utf-8").readline().strip()
+                        parts = line.removeprefix("sig ").split("|")
+                        if line.startswith("sig ") and len(parts) >= 6:
+                            ident = "stamp:" + "|".join([parts[0], *parts[3:]])
+                        break
+    except Exception:
+        pass
+    try:
+        os.makedirs(cache_base, exist_ok=True)
+        tmp_id = f"{id_file}.{os.getpid()}.tmp"
+        with open(tmp_id, "w", encoding="utf-8") as fh:
+            fh.write(ident + "\n")
+        os.replace(tmp_id, id_file)
+    except OSError:
+        pass
+    with _LOFT_ID_GUARD:
+        _LOFT_ID_MEMO[sig_key] = ident
+    return ident
+
+
 def tool_digest(root, loft, src, env, *, ship=False, libs=(), split_ship=False):
     """Content digest of `loft`, `default/`, `src/c/`, `selfhost/crt/`, and `src`'s `use` closure."""
     root = os.path.abspath(root)
@@ -123,7 +200,8 @@ def tool_digest(root, loft, src, env, *, ship=False, libs=(), split_ship=False):
     build_switches = sorted((k, v) for k, v in env.items()
                             if (k.startswith("LOFT_NO_") and k not in ignore_sw) or k == "LOFT_C_SPLIT_SHIP")
     h.update(repr((rel_src, bool(ship), bool(split_ship), rel_libs, build_switches)).encode())
-    _hash_file(h, loft)
+    h.update(loft_compiler_identity(root, loft).encode())
+    h.update(b"\0")
     manifest = os.path.join(root, "selfhost", "loft.toml")
     if os.path.isfile(manifest):
         h.update(b"selfhost/loft.toml\0")
@@ -147,7 +225,32 @@ def tool_digest(root, loft, src, env, *, ship=False, libs=(), split_ship=False):
     return h.hexdigest()
 
 
-def _prune_tool_cache(cache_base, name):
+def _prune_dot_loft_cache(src_dir):
+    """Bound `native-*` binaries in `<src_dir>/.loft/cache` (keeping `units/` intact)."""
+    cdir = os.path.join(src_dir, ".loft", "cache")
+    if not os.path.isdir(cdir):
+        return
+    now = time.time()
+    bins = []
+    try:
+        for fn in os.listdir(cdir):
+            if not fn.startswith("native-"):
+                continue
+            full = os.path.join(cdir, fn)
+            if os.path.isfile(full) and not os.path.islink(full):
+                bins.append((os.stat(full).st_mtime, full))
+    except OSError:
+        return
+    bins.sort(reverse=True)
+    for mtime, full in bins[DOT_LOFT_BINARY_KEEP:]:
+        if now - mtime > CACHE_MIN_AGE_SECONDS:
+            try:
+                os.unlink(full)
+            except OSError:
+                pass
+
+
+def _prune_tool_cache(cache_base, name, src_dir=None):
     now = time.time()
     prefix = name + "-"
     entries = []
@@ -159,12 +262,20 @@ def _prune_tool_cache(cache_base, name):
             elif entry.startswith(f".build-{name}-") and os.path.isdir(full) \
                     and now - os.stat(full).st_mtime > STALE_SECONDS:
                 shutil.rmtree(full, ignore_errors=True)
+            elif entry.startswith((".lock-", ".loft-id-")) and os.path.isfile(full) \
+                    and now - os.stat(full).st_mtime > STALE_SECONDS:
+                try:
+                    os.unlink(full)
+                except OSError:
+                    pass
     except OSError:
         return
     entries.sort(reverse=True)
     for mtime, full in entries[CACHE_KEEP_PER_TOOL:]:
         if now - mtime > CACHE_MIN_AGE_SECONDS:
             shutil.rmtree(full, ignore_errors=True)
+    if src_dir is not None:
+        _prune_dot_loft_cache(src_dir)
 
 
 def _entry_lock(lock_path):
@@ -179,6 +290,7 @@ def _entry_lock(lock_path):
 def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, timeout=1800, out=None):
     """Build `src` with `loft --native-c` or return a content-addressed cached executable."""
     root = os.path.abspath(root)
+    src_dir = os.path.dirname(os.path.abspath(src))
     name = os.path.splitext(os.path.basename(src))[0]
     exe_suffix = ".exe" if os.name == "nt" else ""
     bin_name = name + exe_suffix
@@ -193,7 +305,7 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
     digest_env = dict(benv)
     if not ship:
         benv.setdefault("LOFT_C_UNITS", "1")
-        benv.setdefault("LOFT_C_UNITS_JOBS", str(min(os.cpu_count() or 4, 8)))
+        benv.setdefault("LOFT_C_UNITS_JOBS", str(min(os.cpu_count() or 4, 4)))
     if os.environ.get("LOFT_NO_TOOL_CACHE"):
         dest = out or run_dir(f"loft-tool-{name}-")
         os.makedirs(dest, exist_ok=True)
@@ -219,6 +331,7 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
                     os.utime(entry_dir, None)
                 except OSError:
                     pass
+                _prune_dot_loft_cache(src_dir)
             else:
                 stage = tempfile.mkdtemp(prefix=f".build-{name}-", dir=cache_base)
                 try:
@@ -237,7 +350,7 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
                 except BaseException:
                     shutil.rmtree(stage, ignore_errors=True)
                     raise
-                _prune_tool_cache(cache_base, name)
+                _prune_tool_cache(cache_base, name, src_dir=src_dir)
         finally:
             lock_fh.close()
     if out is not None:

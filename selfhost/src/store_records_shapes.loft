@@ -1,0 +1,2382 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN237 — `src/store_records/shapes.rs` transcribed: canonical heap graphs, widen/join,
+// narrowing, bind/call/walk/return/exit transfers, and `Story` fact hooks.
+
+use ir;
+use own;
+use binds;
+use bgen_set;
+use store_records_types::*;
+use store_records_state::*;
+use store_records_story::*;
+
+// ── `Graph` ordering & canonicalization ──
+
+fn slots_cmp(a: vector<SlotTgt>, b: vector<SlotTgt>) -> integer {
+  na = len(a);
+  nb = len(b);
+  lim = if na < nb { na } else { nb };
+  for i in 0..lim {
+    sa = a[i]!;
+    sb = b[i]!;
+    if sa.off != sb.off { return if sa.off < sb.off { -1 } else { 1 }; }
+    if sa.tgt != sb.tgt { return if sa.tgt < sb.tgt { -1 } else { 1 }; }
+  }
+  if na == nb { 0 } else if na < nb { -1 } else { 1 }
+}
+
+fn gnode_cmp(a: GraphNode, b: GraphNode) -> integer {
+  if a.site != b.site { return if a.site < b.site { -1 } else { 1 }; }
+  if a.freed != b.freed { return if a.freed < b.freed { -1 } else { 1 }; }
+  sc = slots_cmp(a.slots, b.slots);
+  if sc != 0 { return sc; }
+  if a.param != b.param { return if a.param < b.param { -1 } else { 1 }; }
+  0
+}
+
+pub fn graph_cmp(a: Graph, b: Graph) -> integer {
+  n1 = len(a.names);
+  n2 = len(b.names);
+  lm1 = if n1 < n2 { n1 } else { n2 };
+  for i in 0..lm1 {
+    ea = a.names[i]!;
+    eb = b.names[i]!;
+    if ea.v != eb.v { return if ea.v < eb.v { -1 } else { 1 }; }
+    if ea.tgt != eb.tgt { return if ea.tgt < eb.tgt { -1 } else { 1 }; }
+  }
+  if n1 != n2 { return if n1 < n2 { -1 } else { 1 }; }
+
+  a1 = len(a.args);
+  a2 = len(b.args);
+  lm2 = if a1 < a2 { a1 } else { a2 };
+  for i in 0..lm2 {
+    xa = a.args[i]!;
+    xb = b.args[i]!;
+    if xa.nid != xb.nid { return if xa.nid < xb.nid { -1 } else { 1 }; }
+    if xa.tgt != xb.tgt { return if xa.tgt < xb.tgt { -1 } else { 1 }; }
+  }
+  if a1 != a2 { return if a1 < a2 { -1 } else { 1 }; }
+
+  d1 = len(a.nodes);
+  d2 = len(b.nodes);
+  lm3 = if d1 < d2 { d1 } else { d2 };
+  for i in 0..lm3 {
+    nc = gnode_cmp(a.nodes[i]!, b.nodes[i]!);
+    if nc != 0 { return nc; }
+  }
+  if d1 != d2 { return if d1 < d2 { -1 } else { 1 }; }
+
+  h1 = len(a.holds);
+  h2 = len(b.holds);
+  lm4 = if h1 < h2 { h1 } else { h2 };
+  for i in 0..lm4 {
+    ha = a.holds[i]!;
+    hb = b.holds[i]!;
+    if ha.k != hb.k { return if ha.k < hb.k { -1 } else { 1 }; }
+    if ha.c != hb.c { return if ha.c < hb.c { -1 } else { 1 }; }
+    if ha.tgt != hb.tgt { return if ha.tgt < hb.tgt { -1 } else { 1 }; }
+    if ha.replaced != hb.replaced { return if !ha.replaced { -1 } else { 1 }; }
+  }
+  if h1 == h2 { 0 } else if h1 < h2 { -1 } else { 1 }
+}
+
+pub fn graph_eq(a: Graph, b: Graph) -> boolean {
+  graph_cmp(a, b) == 0
+}
+
+pub fn graphs_add(gs: vector<Graph>, g: Graph) -> vector<Graph> {
+  out: vector<Graph> = [];
+  placed = false;
+  for e in gs {
+    c = graph_cmp(g, e);
+    if c == 0 {
+      return gs;
+    }
+    if !placed && c < 0 {
+      out += [g];
+      placed = true;
+    }
+    out += [e];
+  }
+  if !placed {
+    out += [g];
+  }
+  out
+}
+
+pub fn graphs_eq(a: vector<Graph>, b: vector<Graph>) -> boolean {
+  if len(a) != len(b) {
+    return false;
+  }
+  for i in 0..len(a) {
+    if !graph_eq(a[i]!, b[i]!) {
+      return false;
+    }
+  }
+  true
+}
+
+fn tr_tgt(map: vector<integer>, t: integer) -> integer {
+  if is_node_tgt(t) && t < len(map) {
+    m = map[t]!;
+    if m >= 0 { m } else { TGT_UNKNOWN }
+  } else {
+    t
+  }
+}
+
+pub fn graph_canon(g: Graph) -> Graph {
+  nn = len(g.nodes);
+  if nn == 0 {
+    clean = len(g.holds) == 0 && len(g.born) == 0 && len(g.from_meta) == 0 && len(g.left) == 0;
+    if clean {
+      for e in g.names {
+        if e.tgt != TGT_NULL {
+          clean = false;
+        }
+      }
+    }
+    if clean {
+      for e in g.args {
+        if e.tgt != TGT_NULL {
+          clean = false;
+        }
+      }
+    }
+    if clean {
+      return g;
+    }
+  }
+  map: vector<integer> = [for _ in g.nodes { -1 }];
+  ord_n: vector<integer> = [];
+  ord_d: vector<integer> = [];
+  for e in g.names {
+    t = e.tgt;
+    if is_node_tgt(t) && t < len(map) && map[t]! < 0 {
+      map[t] = len(ord_n);
+      ord_n += [t];
+      ord_d += [0];
+    }
+  }
+  for e in g.args {
+    t = e.tgt;
+    if is_node_tgt(t) && t < len(map) && map[t]! < 0 {
+      map[t] = len(ord_n);
+      ord_n += [t];
+      ord_d += [0];
+    }
+  }
+  for h in g.holds {
+    t = h.tgt;
+    if is_node_tgt(t) && t < len(map) && map[t]! < 0 {
+      map[t] = len(ord_n);
+      ord_n += [t];
+      ord_d += [0];
+    }
+  }
+  qi = 0;
+  while qi < len(ord_n) {
+    n = ord_n[qi]!;
+    depth = ord_d[qi]!;
+    if depth + 1 <= SHAPE_DEPTH {
+      for s in g.nodes[n]!.slots {
+        st = s.tgt;
+        if is_node_tgt(st) && st < len(map) && map[st]! < 0 {
+          map[st] = len(ord_n);
+          ord_n += [st];
+          ord_d += [depth + 1];
+        }
+      }
+    }
+    qi += 1;
+  }
+  ident = len(ord_n) == nn;
+  if ident {
+    for i in 0..nn {
+      if ord_n[i]! != i {
+        ident = false;
+      }
+    }
+  }
+  if ident {
+    for e in g.names {
+      if e.tgt == TGT_UNKNOWN || (is_node_tgt(e.tgt) && e.tgt >= nn) {
+        ident = false;
+      }
+    }
+  }
+  if ident {
+    for e in g.args {
+      if e.tgt == TGT_UNKNOWN || (is_node_tgt(e.tgt) && e.tgt >= nn) {
+        ident = false;
+      }
+    }
+  }
+  if ident {
+    for h in g.holds {
+      if !is_node_tgt(h.tgt) || h.tgt >= nn {
+        ident = false;
+      }
+    }
+  }
+  if ident {
+    for n in 0..nn {
+      for s in g.nodes[n]!.slots {
+        if is_node_tgt(s.tgt) && s.tgt >= nn {
+          ident = false;
+        }
+      }
+    }
+  }
+  if ident {
+    for b in g.born {
+      if b.node < 0 || b.node >= nn {
+        ident = false;
+      }
+    }
+  }
+  if ident {
+    for fm in g.from_meta {
+      if fm.node < 0 || fm.node >= nn {
+        ident = false;
+      }
+    }
+  }
+  if ident {
+    for lf in g.left {
+      if lf.node < 0 || lf.node >= nn {
+        ident = false;
+      }
+    }
+  }
+  if ident {
+    return g;
+  }
+  names: vector<VarTgt> = [];
+  for e in g.names {
+    nt = tr_tgt(map, e.tgt);
+    if nt != TGT_UNKNOWN {
+      names += [VarTgt { v: e.v, tgt: nt }];
+    }
+  }
+  args: vector<ArgTgt> = [];
+  for e in g.args {
+    nt = tr_tgt(map, e.tgt);
+    if nt != TGT_UNKNOWN {
+      args += [ArgTgt { nid: e.nid, tgt: nt }];
+    }
+  }
+  holds: vector<WalkHold> = [];
+  for h in g.holds {
+    nt = tr_tgt(map, h.tgt);
+    if is_node_tgt(nt) {
+      holds += [WalkHold { k: h.k, c: h.c, tgt: nt, replaced: h.replaced }];
+    }
+  }
+  nodes: vector<GraphNode> = [];
+  for n in ord_n {
+    old = g.nodes[n]!;
+    sl: vector<SlotTgt> = if len(old.slots) == 0 { [] } else { [for s in old.slots { SlotTgt { off: s.off, tgt: tr_tgt(map, s.tgt) } }] };
+    nodes += [GraphNode { site: old.site, freed: old.freed, slots: sl, param: old.param }];
+  }
+  born: vector<BornMeta> = [];
+  for b in g.born {
+    if b.node >= 0 && b.node < len(map) && map[b.node]! >= 0 {
+      born += [BornMeta { node: map[b.node]!, serial: b.serial, line: b.line }];
+    }
+  }
+  fmeta: vector<FromMeta> = [];
+  for fm in g.from_meta {
+    if fm.node >= 0 && fm.node < len(map) && map[fm.node]! >= 0 {
+      fmeta += [FromMeta { node: map[fm.node]!, off: fm.off, name: fm.name }];
+    }
+  }
+  left: vector<LeftMeta> = [];
+  for lf in g.left {
+    if lf.node >= 0 && lf.node < len(map) && map[lf.node]! >= 0 {
+      left += [LeftMeta { node: map[lf.node]!, v: lf.v, rebind: lf.rebind }];
+    }
+  }
+  Graph {
+    names: names,
+    args: args,
+    nodes: nodes,
+    holds: holds,
+    born: born,
+    from_meta: fmeta,
+    path: if len(g.path) == 0 { [] } else { [for ps in g.path { ps }] },
+    left: left,
+    kind_meta: if len(g.kind_meta) == 0 { [] } else { [for km in g.kind_meta { km }] },
+    replaced_meta: if len(g.replaced_meta) == 0 { [] } else { [for rm in g.replaced_meta { rm }] }
+  }
+}
+
+fn sort_graph_idx(gs: vector<Graph>) -> vector<integer> {
+  n = len(gs);
+  if n == 0 {
+    return [];
+  }
+  idx: vector<integer> = [for i in 0..n { i }];
+  if n == 1 {
+    return idx;
+  }
+  sorted = true;
+  for i in 0..(n - 1) {
+    if graph_cmp(gs[i]!, gs[i + 1]!) > 0 {
+      sorted = false;
+    }
+  }
+  if sorted {
+    return idx;
+  }
+  tmp: vector<integer> = [for _ in 0..n { 0 }];
+  width = 1;
+  while width < n {
+    lo = 0;
+    while lo < n {
+      mid = if lo + width < n { lo + width } else { n };
+      hi = if lo + 2 * width < n { lo + 2 * width } else { n };
+      ia = lo;
+      ib = mid;
+      k = lo;
+      while ia < mid && ib < hi {
+        va = idx[ia]!;
+        vb = idx[ib]!;
+        if graph_cmp(gs[va]!, gs[vb]!) <= 0 {
+          tmp[k] = va;
+          ia += 1;
+        } else {
+          tmp[k] = vb;
+          ib += 1;
+        }
+        k += 1;
+      }
+      while ia < mid {
+        tmp[k] = idx[ia]!;
+        ia += 1;
+        k += 1;
+      }
+      while ib < hi {
+        tmp[k] = idx[ib]!;
+        ib += 1;
+        k += 1;
+      }
+      lo += 2 * width;
+    }
+    for i in 0..n {
+      idx[i] = tmp[i]!;
+    }
+    width = width * 2;
+  }
+  idx
+}
+
+pub fn graphs_sort_dedup(gs: vector<Graph>) -> vector<Graph> {
+  n = len(gs);
+  if n <= 1 {
+    return gs;
+  }
+  strict = true;
+  for i in 0..(n - 1) {
+    if graph_cmp(gs[i]!, gs[i + 1]!) >= 0 {
+      strict = false;
+    }
+  }
+  if strict {
+    return gs;
+  }
+  idx = sort_graph_idx(gs);
+  out: vector<Graph> = [gs[idx[0]!]!];
+  prev = idx[0]!;
+  for i in 1..n {
+    cur = idx[i]!;
+    if !graph_eq(gs[prev]!, gs[cur]!) {
+      out += [gs[cur]!];
+      prev = cur;
+    }
+  }
+  out
+}
+
+fn graphs_collect_dedup(gs: vector<Graph>) -> vector<Graph> {
+  n = len(gs);
+  if n <= 1 {
+    return gs;
+  }
+  idx = sort_graph_idx(gs);
+  out: vector<Graph> = [gs[idx[0]!]!];
+  prev = idx[0]!;
+  for i in 1..n {
+    cur = idx[i]!;
+    if !graph_eq(gs[prev]!, gs[cur]!) {
+      out += [gs[cur]!];
+    } else {
+      out[len(out) - 1] = gs[cur]!;
+    }
+    prev = cur;
+  }
+  out
+}
+
+fn forget_key_in_graphs(gs: vector<Graph>, k: integer) -> vector<Graph> {
+  canon: vector<Graph> = [];
+  for g in gs {
+    if g_has_name(g, k) {
+      h = clone_graph(g);
+      g_rem(h, k);
+      canon += [graph_canon(h)];
+    } else {
+      canon += [clone_graph(g)];
+    }
+  }
+  graphs_collect_dedup(canon)
+}
+
+fn forget_key_count(gs: vector<Graph>, k: integer) -> integer {
+  any_has = false;
+  for g in gs {
+    if g_has_name(g, k) {
+      any_has = true;
+    }
+  }
+  if !any_has {
+    return len(gs);
+  }
+  canon: vector<Graph> = [];
+  for g in gs {
+    if g_has_name(g, k) {
+      h = clone_graph(g);
+      g_rem(h, k);
+      canon += [graph_canon(h)];
+    } else {
+      canon += [clone_graph(g)];
+    }
+  }
+  idx = sort_graph_idx(canon);
+  if len(idx) == 0 {
+    return 0;
+  }
+  cnt = 1;
+  prev = idx[0]!;
+  for i in 1..len(idx) {
+    cur = idx[i]!;
+    if !graph_eq(canon[prev]!, canon[cur]!) {
+      cnt += 1;
+      prev = cur;
+    }
+  }
+  cnt
+}
+
+fn widen_graphs(gs: vector<Graph>, forgot_flag: vector<boolean>) -> vector<Graph> {
+  if env_on("LOFT_RECORDS_SHAPES_NO_WIDEN") {
+    return gs;
+  }
+  n_in = len(gs);
+  if n_in == 0 {
+    return gs;
+  }
+  keys: vector<Graph> = [];
+  for g in gs {
+    key = clone_graph(g);
+    for i in 0..len(key.nodes) {
+      nd = key.nodes[i]!;
+      if nd.freed != ND_LIVE {
+        key.nodes[i] = GraphNode { site: nd.site, freed: ND_LIVE, slots: nd.slots, param: nd.param };
+      }
+    }
+    keys += [key];
+  }
+  kidx = sort_graph_idx(keys);
+  merged: vector<Graph> = [];
+  i = 0;
+  while i < n_in {
+    first_gi = kidx[i]!;
+    mg = clone_graph(gs[first_gi]!);
+    j = i + 1;
+    while j < n_in && graph_eq(keys[first_gi]!, keys[kidx[j]!]!) {
+      gb_g = gs[kidx[j]!]!;
+      for ni in 0..len(mg.nodes) {
+        ma = mg.nodes[ni]!;
+        gb = gb_g.nodes[ni]!;
+        if ma.freed != gb.freed {
+          mg.nodes[ni] = GraphNode { site: ma.site, freed: ND_MAYBE, slots: ma.slots, param: ma.param };
+        }
+      }
+      j += 1;
+    }
+    merged += [mg];
+    i = j;
+  }
+  out = graphs_collect_dedup(merged);
+  if env_on("LOFT_RECORDS_SHAPES_NO_FORGET") {
+    return out;
+  }
+  while len(out) > SHAPE_CAP {
+    vkeys: vector<integer> = [];
+    for g in out {
+      for e in g.names {
+        vkeys = iset_add(vkeys, e.v);
+      }
+    }
+    best_len = len(out);
+    best_k = -1;
+    for vk in vkeys {
+      cand_len = forget_key_count(out, vk);
+      if cand_len < best_len {
+        best_len = cand_len;
+        best_k = vk;
+      }
+    }
+    if best_k < 0 {
+      break;
+    }
+    forgot_flag[0] = true;
+    out = forget_key_in_graphs(out, best_k);
+  }
+  out
+}
+
+pub fn shapes_from_graphs(gs: vector<Graph>, forgot_flag: vector<boolean>) -> Shapes {
+  n_in = len(gs);
+  if n_in <= 2 * SHAPE_CAP {
+    canon: vector<Graph> = [for g in gs { graph_canon(g) }];
+    out = graphs_sort_dedup(canon);
+    if len(out) > SHAPE_CAP {
+      out = widen_graphs(out, forgot_flag);
+      if len(out) > SHAPE_CAP {
+        return Shapes { mode: SHAPES_TOP, gs: [] };
+      }
+    }
+    return Shapes { mode: SHAPES_SET, gs: out };
+  }
+  out: vector<Graph> = [];
+  buf: vector<Graph> = [];
+  for g in gs {
+    buf += [graph_canon(g)];
+    if len(out) + len(buf) > 2 * SHAPE_CAP {
+      for bg in buf {
+        out += [bg];
+      }
+      buf = [];
+      out = graphs_sort_dedup(out);
+      if len(out) > 2 * SHAPE_CAP {
+        out = widen_graphs(out, forgot_flag);
+        if len(out) > 2 * SHAPE_CAP {
+          return Shapes { mode: SHAPES_TOP, gs: [] };
+        }
+      }
+    }
+  }
+  if len(buf) > 0 {
+    for bg in buf {
+      out += [bg];
+    }
+    out = graphs_sort_dedup(out);
+  }
+  if len(out) > SHAPE_CAP {
+    out = widen_graphs(out, forgot_flag);
+    if len(out) > SHAPE_CAP {
+      return Shapes { mode: SHAPES_TOP, gs: [] };
+    }
+  }
+  Shapes { mode: SHAPES_SET, gs: out }
+}
+
+pub fn shapes_start(def: ir::Definition, enabled: boolean) -> Shapes {
+  if !enabled {
+    return Shapes { mode: SHAPES_OFF, gs: [] };
+  }
+  g = Graph {
+    names: [], args: [], nodes: [], holds: [],
+    born: [], from_meta: [], path: [], left: [], kind_meta: [], replaced_meta: []
+  };
+  for vr in def.variables.variables {
+    if vr.argument {
+      p = vr#index;
+      tp = vr.type_def[0] ?? ir::TyVoid;
+      ref_like = (tp is TyReference) || (tp is TyVector) || (tp is TyOptional)
+        || (match tp { TyEnum { n: _, is_ref, dep: _ } => is_ref, _ => false });
+      if ref_like {
+        t = g_add_node(g, UMAX);
+        if is_node_tgt(t) {
+          nd = g.nodes[t]!;
+          g.nodes[t] = GraphNode { site: nd.site, freed: nd.freed, slots: nd.slots, param: p };
+        }
+        g_put(g, p, t);
+      }
+    }
+  }
+  Shapes { mode: SHAPES_SET, gs: [g] }
+}
+
+pub fn shapes_active(sh: Shapes) -> boolean {
+  sh.mode != SHAPES_OFF
+}
+
+pub fn shapes_has_graphs(sh: Shapes) -> boolean {
+  if sh.mode == SHAPES_SET { len(sh.gs) > 0 } else { sh.mode == SHAPES_TOP }
+}
+
+pub fn shapes_cleared(r: Run, sh: Shapes) -> Shapes {
+  if sh.mode != SHAPES_SET {
+    return clone_shapes(sh);
+  }
+  any_res = false;
+  for g in sh.gs {
+    if g_has_name(g, RESULT_VAR) {
+      any_res = true;
+    }
+  }
+  if !any_res {
+    return clone_shapes(sh);
+  }
+  next: vector<Graph> = [];
+  for g in sh.gs {
+    h = clone_graph(g);
+    g_rem(h, RESULT_VAR);
+    next += [h];
+  }
+  ff: vector<boolean> = [false];
+  res = shapes_from_graphs(next, ff);
+  if ff[0]! { r.shape.forgot = true; }
+  res
+}
+
+pub fn join_shapes(a: Shapes, b: Shapes, forgot_flag: vector<boolean>) -> Shapes {
+  if a.mode == SHAPES_OFF { return clone_shapes(b); }
+  if b.mode == SHAPES_OFF { return clone_shapes(a); }
+  if a.mode == SHAPES_TOP || b.mode == SHAPES_TOP {
+    return Shapes { mode: SHAPES_TOP, gs: [] };
+  }
+  if graphs_eq(a.gs, b.gs) {
+    return clone_shapes(a);
+  }
+  if len(a.gs) + len(b.gs) > SHAPE_CAP {
+    both: vector<Graph> = [for g in a.gs { clone_graph(g) }];
+    for g in b.gs {
+      both += [clone_graph(g)];
+    }
+    return shapes_from_graphs(both, forgot_flag);
+  }
+  out: vector<Graph> = [];
+  ia = 0;
+  ib = 0;
+  na = len(a.gs);
+  nb = len(b.gs);
+  while ia < na && ib < nb {
+    ga = a.gs[ia]!;
+    gb = b.gs[ib]!;
+    c = graph_cmp(ga, gb);
+    if c < 0 {
+      out += [clone_graph(ga)];
+      ia += 1;
+    } else if c > 0 {
+      out += [clone_graph(gb)];
+      ib += 1;
+    } else {
+      out += [clone_graph(ga)];
+      ia += 1;
+      ib += 1;
+    }
+  }
+  while ia < na {
+    out += [clone_graph(a.gs[ia]!)];
+    ia += 1;
+  }
+  while ib < nb {
+    out += [clone_graph(b.gs[ib]!)];
+    ib += 1;
+  }
+  Shapes { mode: SHAPES_SET, gs: out }
+}
+
+pub fn shapes_note(r: Run, st: State) {
+  if st.shapes.mode == SHAPES_TOP {
+    r.shape.top = true;
+    if !r.shape.has_top_at {
+      r.shape.has_top_at = true;
+      r.shape.top_line = r.line;
+      r.shape.top_shadow = r.shape.in_shadow;
+    }
+  } else if st.shapes.mode == SHAPES_SET {
+    if len(st.shapes.gs) > r.shape.max_gs {
+      r.shape.max_gs = len(st.shapes.gs);
+    }
+  }
+}
+
+pub fn check_lost_nodes(r: Run, gs: vector<Graph>) {
+  for g in gs {
+    own = own_live_nodes(g);
+    if len(own) > 0 {
+      need_check = r.shape.explain;
+      if !need_check {
+        for n in own {
+          if !iset_has(r.shape.lost, g.nodes[n]!.site) {
+            need_check = true;
+          }
+        }
+      }
+      if need_check {
+        roots: vector<integer> = [for e in g.names { e.tgt }];
+        for e in g.args {
+          roots += [e.tgt];
+        }
+        reached = g_reach(g, roots);
+        for n in own {
+          if !iset_has(reached, n) {
+            site = g.nodes[n]!.site;
+            was_in = iset_has(r.shape.lost, site);
+            r.shape.lost = iset_add(r.shape.lost, site);
+            if !was_in && r.shape.explain {
+              witness_graph(r, "lost", g);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+pub fn shapes_finish(r: Run, st: State, out: vector<Graph>) {
+  check_lost_nodes(r, out);
+  ff: vector<boolean> = [false];
+  st.shapes = shapes_from_graphs(out, ff);
+  if ff[0]! { r.shape.forgot = true; }
+  shapes_note(r, st);
+}
+
+// ── Target identity & operands ──
+
+pub fn same_tgt(g: Graph, left: integer, right: integer) -> boolean? {
+  if left == TGT_UNKNOWN || right == TGT_UNKNOWN {
+    return null;
+  }
+  if is_node_tgt(left) && is_node_tgt(right) && left != right
+      && g.nodes[left]!.param != VMAX && g.nodes[right]!.param != VMAX {
+    return null;
+  }
+  left == right
+}
+
+pub fn operand_tgt(r: Run, g: Graph, v: ir::Node) -> integer {
+  match binds::unspan_node(v) {
+    NdVar { n: x } => g_get(g, x),
+    NdTupleGet { var, idx } => {
+      mk = member_key(var, idx);
+      if mk != null { g_get(g, mk!) } else { TGT_UNKNOWN }
+    }
+    NdNull => TGT_NULL,
+    NdCall { def_nr, args } => {
+      nm = if def_nr >= 0 && def_nr < len(r.b.data.definitions) { r.b.data.definitions[def_nr]!.name } else { "" };
+      if nm == "OpNullRefSentinel" {
+        TGT_NULL
+      } else if nm == "OpFnRefClosure" || nm == "OpRefAlias" {
+        if len(args) > 0 { operand_tgt(r, g, args[0]!) } else { TGT_UNKNOWN }
+      } else if nm == "OpGetDbRef" {
+        rv = first_var(args, 0);
+        off = const_offset(args, 1);
+        if rv != null && off != null { g_slot(g, g_get(g, rv!), off!) } else { TGT_UNKNOWN }
+      } else {
+        TGT_UNKNOWN
+      }
+    }
+    _ => TGT_UNKNOWN,
+  }
+}
+
+pub fn same_ops(r: Run, g: Graph, lhs: ir::Node, rhs: ir::Node) -> boolean? {
+  left = operand_tgt(r, g, lhs);
+  right = operand_tgt(r, g, rhs);
+  l_param = left == TGT_UNKNOWN && iset_has(r.params, first_var([lhs], 0) ?? -1);
+  r_param = right == TGT_UNKNOWN && iset_has(r.params, first_var([rhs], 0) ?? -1);
+  if is_node_tgt(left) && r_param { return false; }
+  if is_node_tgt(right) && l_param { return false; }
+  same_tgt(g, left, right)
+}
+
+pub fn param_alone(pts: vector<Pt>) -> integer? {
+  if len(pts) == 1 && pts[0]!.kind == PT_PARAM {
+    pts[0]!.param
+  } else {
+    null
+  }
+}
+
+pub fn visible_param(r: Run, p: integer) -> boolean {
+  attrs = r.b.data.definitions[r.d_nr]!.attributes;
+  for i in 0..len(r.params) {
+    if r.params[i]! == p && i < len(attrs) {
+      at = attrs[i]!;
+      return !at.hidden && !(binds::base(at.typedef[0] ?? ir::TyVoid) is TyRefVar);
+    }
+  }
+  false
+}
+
+// ── Free, cascade, and use on a `Graph` ──
+
+pub fn shape_free(r: Run, g: Graph, t: integer, how: text, cause: text) {
+  shape_event(r, g, t);
+  if r.facts_enabled {
+    si = node_story_idx(r, g, t);
+    if si >= 0 {
+      st = r.shape.stories[si]!;
+      st.ends = end_fact_add(st.ends, r.line, cause);
+      r.shape.stories[si] = st;
+    }
+  }
+  if is_node_tgt(t) && t < len(g.nodes) && g.nodes[t]!.param != VMAX
+      && !env_on("LOFT_RECORDS_SHAPES_NO_PARAM_ENDS") {
+    p = var_name(r, g.nodes[t]!.param);
+    shape_find(r, "wrong-end", "{how} frees the caller's store `{p}`");
+    note_step(r, g, true, "{how} frees the caller's store `{p}`");
+    witness_graph(r, "wrong-end", g);
+    return;
+  }
+  if !is_node_tgt(t) || t >= len(g.nodes) {
+    return;
+  }
+  if g.nodes[t]!.freed == ND_FREED {
+    shape_find(r, "double-end", "{how} frees a store already freed");
+    note_step(r, g, true, "{how} frees {label_tgt(r, g, t)} AGAIN");
+    witness_graph(r, "double-end", g);
+  } else {
+    was = label_tgt(r, g, t);
+    nd = g.nodes[t]!;
+    g.nodes[t] = GraphNode { site: nd.site, freed: ND_FREED, slots: nd.slots, param: nd.param };
+    note_step(r, g, true, "{how} frees {was}");
+  }
+}
+
+pub fn shape_cascade(r: Run, g: Graph, t: integer, name: text) {
+  if !is_node_tgt(t) || t >= len(g.nodes) {
+    return;
+  }
+  site = g.nodes[t]!.site;
+  if site == UMAX {
+    return;
+  }
+  offs = cascade_frees(r, skey(site, false));
+  if offs == null {
+    return;
+  }
+  cause = "with({store_name(r, g, t)})";
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  for off in offs! {
+    held = g_slot(g, t, off);
+    if is_node_tgt(held) && held < len(g.nodes) {
+      hp = g.nodes[held]!.param;
+      if hp != VMAX && binds::is_compiler_generated(f, hp) {
+        continue;
+      }
+    }
+    shape_free(r, g, held, "the cascade of `{name}`", cause);
+  }
+}
+
+pub fn shape_use(r: Run, g: Graph, t: integer, what: text) {
+  shape_event(r, g, t);
+  if g_freed(g, t) {
+    shape_find(r, "use-after-end", "{what} reads a store after it was freed");
+    gc = clone_graph(g);
+    note_step(r, gc, true, "{what} reads {label_tgt(r, gc, t)}");
+    witness_graph(r, "use-after-end", gc);
+  }
+}
+
+// ── Binds, displaced frees, scope ends, levels, tuples, args ──
+
+fn rhs_tgt(r: Run, g: Graph, v: ir::Node, is_fn: boolean) -> integer {
+  u = binds::unspan_node(v);
+  match u {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) == 0 { TGT_UNKNOWN } else { rhs_tgt(r, g, ops[len(ops) - 1]!, is_fn) }
+    }
+    NdVar { n: x } => g_get(g, x),
+    NdTupleGet { var: _, idx: _ } => operand_tgt(r, g, u),
+    NdFnRef { def_nr: _, var: clos, t: _ } => if clos == VMAX || clos < 0 { TGT_NULL } else { g_get(g, clos) },
+    NdNull => TGT_NULL,
+    NdInt { n: _ } => if is_fn { TGT_NULL } else { TGT_UNKNOWN },
+    NdCall { def_nr, args: _ } => {
+      nm = if def_nr >= 0 && def_nr < len(r.b.data.definitions) { r.b.data.definitions[def_nr]!.name } else { "" };
+      if nm == "OpNullRefSentinel" || nm == "OpRefAlias" || nm == "OpFnRefClosure" || nm == "OpGetDbRef" {
+        operand_tgt(r, g, u)
+      } else {
+        TGT_UNKNOWN
+      }
+    }
+    _ => TGT_UNKNOWN,
+  }
+}
+
+fn join_witness(r: Run, nid: integer, x: integer, val: ir::Node) -> integer? {
+  if nid >= 0 && nid < len(r.first_sets) && r.first_sets[nid]! {
+    fa = first_arm_of(r, x, val);
+    if fa.arm == "F9a" || fa.arm == "F6" || fa.arm == "F7-join" {
+      return fa.base;
+    }
+    if fa.arm == "F8" {
+      return VMAX;
+    }
+    return null;
+  }
+  rb = bgen_set::re_bind_of(r.b, r.ops.own_ops, r.defs, r.d_nr, x, val);
+  if rb.arm == "R1" {
+    return rb.base;
+  }
+  if rb.arm == "R2a" {
+    return VMAX;
+  }
+  null
+}
+
+fn reduce_allowed(has_sites: boolean, sites: vector<integer>, params: vector<integer>, g: Graph, t: integer) -> integer {
+  if !has_sites || !is_node_tgt(t) || t >= len(g.nodes) {
+    return t;
+  }
+  nd = g.nodes[t]!;
+  if (nd.site != UMAX && !iset_has(sites, nd.site)) || (nd.param != VMAX && !iset_has(params, nd.param)) {
+    return TGT_UNKNOWN;
+  }
+  t
+}
+
+fn bind_target_of(r: Run, g: Graph, fresh: integer?, join_base: integer?, val: ir::Node, is_fn: boolean, call_fresh: integer?, is_null_arm: boolean) -> integer? {
+  res_t = g_get(g, RESULT_VAR);
+  adopted: integer? = null;
+  if join_base != null && is_node_tgt(res_t) {
+    jb = join_base!;
+    if jb == VMAX {
+      adopted = res_t;
+    } else {
+      sm = same_tgt(g, res_t, g_get(g, jb));
+      if sm != null && !sm! {
+        adopted = res_t;
+      }
+    }
+  }
+  t = if fresh != null && adopted != null {
+    adopted!
+  } else if fresh != null {
+    mint_node(r, g, fresh!)
+  } else {
+    rt = rhs_tgt(r, g, val, is_fn);
+    if rt == TGT_UNKNOWN && res_t == TGT_UNKNOWN && call_fresh != null {
+      if is_null_arm {
+        return TGT_NULL;
+      }
+      mint_node(r, g, call_fresh!)
+    } else if rt == TGT_UNKNOWN {
+      res_t
+    } else {
+      rt
+    }
+  };
+  if is_null_arm { null } else { t }
+}
+
+fn facts_bind(r: Run, g: Graph, x: integer, t: integer, old: integer) {
+  if !r.facts_enabled || !source_local(r, x) {
+    return;
+  }
+  xn = var_name(r, x);
+  hold = g_kind_get(g, x);
+  si = node_story_idx(r, g, t);
+  if si >= 0 {
+    st = r.shape.stories[si]!;
+    if hold == HOLD_OWNS {
+      st.owners = tset_add(st.owners, xn);
+    } else if hold == HOLD_VIEWS {
+      st.views = tset_add(st.views, xn);
+    } else if hold == HOLD_UNKNOWN {
+      st.unsure = tset_add(st.unsure, xn);
+    } else {
+      st.elided = tset_add(st.elided, xn);
+    }
+    r.shape.stories[si] = st;
+  }
+  if is_node_tgt(old) && old != t {
+    g_left_put(g, old, x, true);
+  }
+}
+
+fn bind_hold_of(r: Run, g: Graph, x: integer, t: integer, has_verdict: boolean, verdict: own::Own, minted_here: boolean, view_type: boolean) -> integer {
+  if minted_here || !has_verdict || (verdict is Owned) {
+    return HOLD_OWNS;
+  }
+  if verdict is Unknown {
+    return HOLD_UNKNOWN;
+  }
+  base = own::base_of(verdict) ?? VMAX;
+  shares = if source_local(r, base) || iset_has(r.params, base) {
+    sm = same_tgt(g, t, g_get(g, base));
+    sm != null && sm!
+  } else {
+    any_src = false;
+    for e in g.names {
+      if e.tgt == t && e.v != RESULT_VAR && e.v != x && source_local(r, e.v) {
+        any_src = true;
+      }
+    }
+    any_src
+  };
+  if !shares {
+    HOLD_OWNS
+  } else if view_type {
+    HOLD_VIEWS
+  } else {
+    HOLD_ELIDED
+  }
+}
+
+fn facts_walk(r: Run, g: Graph, x: integer) {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  if !r.facts_enabled || !is_walk_hold_var(f, x) {
+    return;
+  }
+  for y in own::tp_depend(f, x) {
+    si = node_story_idx(r, g, g_get(g, y));
+    if si >= 0 {
+      st = r.shape.stories[si]!;
+      st.walks = iset_add(st.walks, r.line);
+      r.shape.stories[si] = st;
+    }
+  }
+}
+
+fn minted_at_nid(r: Run, st: State, x: integer, nid: integer, before: vector<MintEntry>) -> integer? {
+  if nid < 0 || nid >= len(r.site_of) {
+    return null;
+  }
+  site = r.site_of[nid]!;
+  if site < 0 {
+    return null;
+  }
+  for sk in stores_of(state_pts(st, x)) {
+    if !skey_older(sk) && skey_site(sk) == site && mint_get(st.mints, site) != mint_get(before, site) {
+      return site;
+    }
+  }
+  null
+}
+
+fn tail_nid_of(r: Run, val: ir::Node, val_nid: integer) -> integer {
+  cur = binds::unspan_node(val);
+  id = unspan_nid(val, val_nid);
+  while cur is NdBlock {
+    match cur {
+      NdBlock { block } => {
+        ops = block[0]!.operators;
+        if len(ops) == 0 {
+          return id;
+        }
+        ids = child_nids(r.sub_size, id, len(ops));
+        last_op = ops[len(ops) - 1]!;
+        last_id = ids[len(ops) - 1]!;
+        cur = binds::unspan_node(last_op);
+        id = unspan_nid(last_op, last_id);
+      }
+      _ => {}
+    }
+  }
+  id
+}
+
+pub fn shapes_bind(r: Run, st: State, set_nid: integer, x: integer, val: ir::Node, val_nid: integer, before: vector<MintEntry>, alone_before: integer?) {
+  if st.shapes.mode != SHAPES_SET {
+    return;
+  }
+  fresh = minted_at_nid(r, st, x, set_nid, before);
+  jbase = join_witness(r, set_nid, x, val);
+  u_nid = unspan_nid(val, val_nid);
+  t_nid = tail_nid_of(r, val, val_nid);
+  call_fresh = minted_at_nid(r, st, x, u_nid, before);
+  if call_fresh == null {
+    call_fresh = minted_at_nid(r, st, x, t_nid, before);
+  }
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  tp_x = if x >= 0 && x < len(f.variables) { binds::base(f.variables[x]!.type_def[0] ?? ir::TyVoid) } else { ir::TyVoid };
+  is_fn = tp_x is TyFunction;
+  is_first = set_nid >= 0 && set_nid < len(r.first_sets) && r.first_sets[set_nid]!;
+  stash = false;
+  if !is_first && !env_on("LOFT_RECORDS_SHAPES_NO_DISPLACED") {
+    rb = sr_re_bind(r, x, val);
+    stash = rb.free == "stash" && rb.arm != "B0";
+  }
+  xname = var_name(r, x);
+  bound_pts = state_pts(st, x);
+  has_sites = !pts_has(bound_pts, pt_unknown()) && !env_on("LOFT_RECORDS_SHAPES_NO_REDUCE");
+  allowed_sites: vector<integer> = [];
+  if has_sites {
+    for sk in stores_of(bound_pts) {
+      allowed_sites = iset_add(allowed_sites, skey_site(sk));
+    }
+  }
+  allowed_params: vector<integer> = [];
+  for p in bound_pts {
+    if p.kind == PT_PARAM || p.kind == PT_SLOT {
+      allowed_params = iset_add(allowed_params, p.param);
+    }
+  }
+  alone = if alone_before != null && !pts_has(bound_pts, pt_param(alone_before!)) && !pts_has(bound_pts, pt_unknown()) {
+    alone_before
+  } else {
+    null
+  };
+  has_verdict = !is_fn && r.facts_enabled;
+  verdict = if has_verdict { own::ownership_of(r.b, r.ops.own_ops, r.d_nr, val) } else { own::Own.Owned };
+  view_type = (tp_x is TyReference) || (tp_x is TyRefVar);
+  null_answer = pts_has(bound_pts, pt_null()) && !env_on("LOFT_RECORDS_SHAPES_NO_NULL_ANSWER");
+
+  gs_in = st.shapes.gs;
+  out: vector<Graph> = [];
+  for g0 in gs_in {
+    arms = if null_answer && call_fresh != null { 2 } else { 1 };
+    for arm_i in 0..arms {
+      is_null_arm = arm_i == 1;
+      g = clone_graph(g0);
+      bt = bind_target_of(r, g, fresh, jbase, val, is_fn, call_fresh, is_null_arm);
+      if bt == null {
+        continue;
+      }
+      t = reduce_allowed(has_sites, allowed_sites, allowed_params, g, bt!);
+      old = g_get(g, x);
+      if stash && is_node_tgt(old) && (is_node_tgt(t) || t == TGT_NULL) && old != t {
+        op = g.nodes[old]!.param;
+        if op == VMAX || (alone != null && op == alone! && visible_param(r, op)) {
+          cause = rebind_cause(r, g, x);
+          r.shape.has_subject = true;
+          r.shape.subject = xname;
+          shape_free(r, g, old, "the stashed free of `{xname}`", cause);
+          r.shape.has_subject = false;
+        }
+      }
+      g_put(g, x, t);
+      g_rem(g, RESULT_VAR);
+      minted_here = fresh != null || (is_node_tgt(t) && call_fresh != null && g.nodes[t]!.site == call_fresh!);
+      hold = bind_hold_of(r, g, x, t, has_verdict, verdict, minted_here, view_type);
+      g_kind_put(g, x, hold);
+      facts_bind(r, g, x, t, old);
+      facts_walk(r, g, x);
+      if r.shape.explain {
+        main = source_local(r, x) && is_node_tgt(t);
+        note_step(r, g, main, "`{xname}` = {label_tgt(r, g, t)}");
+      }
+      out += [g];
+    }
+  }
+  shapes_finish(r, st, out);
+}
+
+pub fn shapes_displaced(r: Run, st: State, x: integer, witnesses: vector<integer>) {
+  if st.shapes.mode != SHAPES_SET || env_on("LOFT_RECORDS_SHAPES_NO_DISPLACED") {
+    return;
+  }
+  xname = var_name(r, x);
+  palone = param_alone(state_pts(st, x));
+  r.shape.has_subject = true;
+  r.shape.subject = xname;
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    old = g_get(g, x);
+    kept = false;
+    for w in witnesses {
+      sm = same_tgt(g, old, g_get(g, w));
+      if sm == null || sm! {
+        kept = true;
+      }
+    }
+    if is_node_tgt(old) {
+      op = g.nodes[old]!.param;
+      if op != VMAX && (palone == null || palone! != op) {
+        kept = true;
+      }
+    }
+    if is_node_tgt(old) && !kept {
+      cause = rebind_cause(r, g, x);
+      shape_free(r, g, old, "the displaced free of `{xname}`", cause);
+    }
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+  r.shape.has_subject = false;
+}
+
+pub fn shapes_scope_ends(r: Run, st: State, scope: integer) {
+  if st.shapes.mode != SHAPES_SET || env_on("LOFT_RECORDS_SHAPES_NO_SCOPE_END") {
+    return;
+  }
+  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  dead: vector<integer> = [];
+  for vr in vars {
+    v = vr#index;
+    if vr.scope == scope && !iset_has(r.params, v) {
+      dead += [v];
+    }
+  }
+  if len(dead) == 0 {
+    return;
+  }
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    for v in dead {
+      if r.facts_enabled && source_local(r, v) && g_has_name(g, v) {
+        tv = g_get(g, v);
+        if is_node_tgt(tv) {
+          g_left_put(g, tv, v, false);
+        }
+      }
+      g_rem(g, v);
+      g_hold_rem(g, v);
+    }
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+}
+
+pub fn shapes_pre_free(r: Run, st: State, d: integer, args: vector<ir::Node>) {
+  if !shapes_active(st.shapes) || d != r.ops.free_ref {
+    return;
+  }
+  xv = first_var(args, 0);
+  if xv == null {
+    r.shape.free_params = [];
+    return;
+  }
+  ps: vector<integer> = [];
+  for p in state_pts(st, xv!) {
+    if p.kind == PT_PARAM {
+      ps = iset_add(ps, p.param);
+    }
+  }
+  r.shape.free_params = ps;
+}
+
+fn kept_slot(level: integer) -> integer {
+  clamped = if level > 4000 { 4000 } else { level };
+  RESULT_VAR - clamped
+}
+
+pub fn shapes_level_enter(r: Run) -> integer {
+  r.shape.level += 1;
+  r.shape.level
+}
+
+pub fn shapes_keep_value(r: Run, st: State, level: integer) {
+  if st.shapes.mode != SHAPES_SET {
+    return;
+  }
+  slot = kept_slot(level);
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    g_put(g, slot, g_get(g, RESULT_VAR));
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+}
+
+pub fn shapes_restore_value(r: Run, st: State, level: integer) {
+  if st.shapes.mode != SHAPES_SET {
+    return;
+  }
+  slot = kept_slot(level);
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    g_put(g, RESULT_VAR, g_get(g, slot));
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+}
+
+pub fn shapes_level_abort(r: Run) {
+  r.shape.level -= 1;
+}
+
+pub fn shapes_level_leave(r: Run, st: State, level: integer) {
+  r.shape.level -= 1;
+  if st.shapes.mode != SHAPES_SET {
+    return;
+  }
+  slot = kept_slot(level);
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    g_rem(g, slot);
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+}
+
+pub fn shapes_tuple_members(r: Run, st: State, t: integer, item_nids: vector<integer>) {
+  if st.shapes.mode != SHAPES_SET {
+    return;
+  }
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    for i in 0..len(item_nids) {
+      mk = member_key(t, i);
+      if mk != null {
+        g_put(g, mk!, g_arg_get(g, item_nids[i]!));
+      }
+    }
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+}
+
+pub fn shapes_tuple_put(r: Run, st: State, t: integer, i: integer) {
+  if st.shapes.mode != SHAPES_SET {
+    return;
+  }
+  mk = member_key(t, i);
+  if mk == null {
+    return;
+  }
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    g_put(g, mk!, g_get(g, RESULT_VAR));
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+}
+
+pub fn shapes_arg(r: Run, st: State, arg_nid: integer) {
+  if st.shapes.mode != SHAPES_SET {
+    return;
+  }
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    g_arg_put(g, arg_nid, g_get(g, RESULT_VAR));
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+}
+
+pub fn shapes_args_done(r: Run, st: State, arg_nids: vector<integer>) {
+  if st.shapes.mode != SHAPES_SET || len(arg_nids) == 0 {
+    return;
+  }
+  any_args = false;
+  for g in st.shapes.gs {
+    if len(g.args) > 0 {
+      any_args = true;
+    }
+  }
+  if !any_args {
+    return;
+  }
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    for k in arg_nids {
+      g_arg_rem(g, k);
+    }
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+}
+
+pub fn shapes_set_const_result(r: Run, st: State, tgt: integer) {
+  if st.shapes.mode != SHAPES_SET {
+    return;
+  }
+  if tgt == TGT_UNKNOWN {
+    any_res = false;
+    for g0 in st.shapes.gs {
+      if g_has_name(g0, RESULT_VAR) {
+        any_res = true;
+      }
+    }
+    if !any_res {
+      check_lost_nodes(r, st.shapes.gs);
+      shapes_note(r, st);
+      return;
+    }
+  }
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    if tgt == TGT_UNKNOWN {
+      g_rem(g, RESULT_VAR);
+    } else {
+      g_put(g, RESULT_VAR, tgt);
+    }
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+}
+
+pub fn shapes_set_var_result(r: Run, st: State, x: integer) {
+  if st.shapes.mode != SHAPES_SET {
+    return;
+  }
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    tx = g_get(g, x);
+    if tx == TGT_UNKNOWN {
+      g_rem(g, RESULT_VAR);
+    } else {
+      g_put(g, RESULT_VAR, tx);
+    }
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+}
+
+pub fn shapes_set_operand_result(r: Run, st: State, op_node: ir::Node) {
+  if st.shapes.mode != SHAPES_SET {
+    return;
+  }
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    to = operand_tgt(r, g, op_node);
+    if to == TGT_UNKNOWN {
+      g_rem(g, RESULT_VAR);
+    } else {
+      g_put(g, RESULT_VAR, to);
+    }
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+}
+
+fn call_arg_tgt(r: Run, g: Graph, args: vector<ir::Node>, arg_nids: vector<integer>, i: integer) -> integer {
+  if i < 0 || i >= len(args) {
+    return TGT_UNKNOWN;
+  }
+  ot = operand_tgt(r, g, args[i]!);
+  if ot != TGT_UNKNOWN {
+    return ot;
+  }
+  g_arg_get(g, arg_nids[i]!)
+}
+
+pub fn shapes_answer(r: Run, st: State, call_node: ir::Node, call_nid: integer, d: integer, args: vector<ir::Node>, arg_nids: vector<integer>) {
+  if st.shapes.mode != SHAPES_SET {
+    return;
+  }
+  nm = if d >= 0 && d < len(r.b.data.definitions) { r.b.data.definitions[d]!.name } else { "" };
+  site = if call_nid >= 0 && call_nid < len(r.site_of) && r.site_of[call_nid]! >= 0 {
+    r.site_of[call_nid]!
+  } else {
+    UMAX
+  };
+  has_sum = d >= 0 && d < len(r.has_summary) && r.has_summary[d]!;
+  sum = if has_sum { r.summaries[d]! } else { sum_unknown() };
+  ret_opt = d >= 0 && d < len(r.b.data.definitions) && ((r.b.data.definitions[d]!.returned[0] ?? ir::TyVoid) is TyOptional);
+  may_null = ret_opt && !env_on("LOFT_RECORDS_SHAPES_NO_NULL_ANSWER");
+
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    alts: vector<integer> = [];
+    if nm == "OpNullRefSentinel" || nm == "OpRefAlias" || nm == "OpFnRefClosure" || nm == "OpGetDbRef" {
+      alts = [operand_tgt(r, g, call_node)];
+    } else if is_projection_call(r.b, d) {
+      alts = [call_arg_tgt(r, g, args, arg_nids, 0)];
+    } else if !has_sum {
+      alts = [TGT_UNKNOWN];
+    } else {
+      if sum.kind == SUM_FRESH {
+        alts = [mint_node(r, g, site)];
+      } else if sum.kind == SUM_ARG {
+        alts = [call_arg_tgt(r, g, args, arg_nids, sum.a)];
+      } else if sum.kind == SUM_JOIN {
+        a = call_arg_tgt(r, g, args, arg_nids, sum.a);
+        alts = [mint_node(r, g, site), a];
+      } else if sum.kind == SUM_ARGS {
+        for bi in 0..32 {
+          if (sum.a & (1 << bi)) != 0 {
+            alts += [call_arg_tgt(r, g, args, arg_nids, bi)];
+          }
+        }
+      } else if sum.kind == SUM_BUF {
+        a = call_arg_tgt(r, g, args, arg_nids, sum.a);
+        alts = if a == TGT_NULL { [mint_node(r, g, site)] } else { [a] };
+      } else if sum.kind == SUM_SLOT {
+        rv = call_arg_tgt(r, g, args, arg_nids, sum.a);
+        alts = [g_slot(g, rv, sum.b)];
+      } else if sum.kind == SUM_JOIN_SLOT {
+        rv = call_arg_tgt(r, g, args, arg_nids, sum.a);
+        sv = g_slot(g, rv, sum.b);
+        alts = [mint_node(r, g, site), sv];
+      } else if sum.kind == SUM_BUF_ARG {
+        bv = call_arg_tgt(r, g, args, arg_nids, sum.a);
+        buf_t = if bv == TGT_NULL { mint_node(r, g, site) } else { bv };
+        alts = [buf_t, call_arg_tgt(r, g, args, arg_nids, sum.b)];
+      } else {
+        alts = [TGT_UNKNOWN];
+      }
+      if may_null {
+        has_nl = false;
+        has_unk = false;
+        for at in alts {
+          if at == TGT_NULL { has_nl = true; }
+          if at == TGT_UNKNOWN { has_unk = true; }
+        }
+        if !has_nl && !has_unk {
+          alts += [TGT_NULL];
+        }
+      }
+    }
+    for at in alts {
+      h = clone_graph(g);
+      g_put(h, RESULT_VAR, at);
+      out += [h];
+    }
+  }
+  shapes_finish(r, st, out);
+}
+
+// ── Condition splitting (`shapes_split`) ──
+
+struct SplitItem {
+  g: Graph,
+  sure: boolean,
+}
+
+struct SplitPair {
+  t_items: vector<SplitItem>,
+  f_items: vector<SplitItem>,
+}
+
+pub struct SplitArms {
+  pub t_all: Shapes,
+  pub t_sure: Shapes,
+  pub f_all: Shapes,
+  pub f_sure: Shapes,
+}
+
+fn set_var_in_graph(g: Graph, v: ir::Node, tgt: integer) -> Graph {
+  h = clone_graph(g);
+  xv = first_var([v], 0);
+  if xv != null {
+    g_put(h, xv!, tgt);
+  }
+  h
+}
+
+fn split_one_graph(r: Run, cond: ir::Node, g: Graph) -> SplitPair {
+  u = binds::unspan_node(cond);
+  match u {
+    NdBoolean { b: v } => {
+      if v {
+        return SplitPair { t_items: [SplitItem { g: g, sure: true }], f_items: [] };
+      }
+      return SplitPair { t_items: [], f_items: [SplitItem { g: g, sure: true }] };
+    }
+    NdIf { cond: c, t: tv, f: fv } => {
+      cp = split_one_graph(r, c, g);
+      t_out: vector<SplitItem> = [];
+      f_out: vector<SplitItem> = [];
+      for it in cp.t_items {
+        ap = split_one_graph(r, tv, it.g);
+        for a in ap.t_items { t_out += [SplitItem { g: a.g, sure: it.sure && a.sure }]; }
+        for b in ap.f_items { f_out += [SplitItem { g: b.g, sure: it.sure && b.sure }]; }
+      }
+      for it in cp.f_items {
+        bp = split_one_graph(r, fv, it.g);
+        for a in bp.t_items { t_out += [SplitItem { g: a.g, sure: it.sure && a.sure }]; }
+        for b in bp.f_items { f_out += [SplitItem { g: b.g, sure: it.sure && b.sure }]; }
+      }
+      return SplitPair { t_items: t_out, f_items: f_out };
+    }
+    NdCall { def_nr, args } => {
+      nm = if def_nr >= 0 && def_nr < len(r.b.data.definitions) { r.b.data.definitions[def_nr]!.name } else { "" };
+      if nm == "OpNot" && len(args) == 1 {
+        sp = split_one_graph(r, args[0]!, g);
+        return SplitPair { t_items: sp.f_items, f_items: sp.t_items };
+      }
+      a0 = if len(args) > 0 { operand_tgt(r, g, args[0]!) } else { TGT_UNKNOWN };
+      if nm == "OpRefIsNull" && len(args) >= 1 {
+        if a0 == TGT_NULL {
+          return SplitPair { t_items: [SplitItem { g: g, sure: true }], f_items: [] };
+        }
+        if is_node_tgt(a0) && g.nodes[a0]!.param != VMAX {
+          return SplitPair {
+            t_items: [SplitItem { g: set_var_in_graph(g, args[0]!, TGT_NULL), sure: false }],
+            f_items: [SplitItem { g: g, sure: false }]
+          };
+        }
+        if is_node_tgt(a0) {
+          return SplitPair { t_items: [], f_items: [SplitItem { g: g, sure: true }] };
+        }
+        return SplitPair {
+          t_items: [SplitItem { g: set_var_in_graph(g, args[0]!, TGT_NULL), sure: false }],
+          f_items: [SplitItem { g: g, sure: false }]
+        };
+      }
+      if nm == "OpConvBoolFromRef" && len(args) >= 1 {
+        if a0 == TGT_NULL {
+          return SplitPair { t_items: [], f_items: [SplitItem { g: g, sure: true }] };
+        }
+        if is_node_tgt(a0) && g.nodes[a0]!.param != VMAX {
+          return SplitPair {
+            t_items: [SplitItem { g: clone_graph(g), sure: false }],
+            f_items: [SplitItem { g: set_var_in_graph(g, args[0]!, TGT_NULL), sure: false }]
+          };
+        }
+        if is_node_tgt(a0) {
+          return SplitPair { t_items: [SplitItem { g: g, sure: true }], f_items: [] };
+        }
+        return SplitPair {
+          t_items: [SplitItem { g: clone_graph(g), sure: false }],
+          f_items: [SplitItem { g: set_var_in_graph(g, args[0]!, TGT_NULL), sure: false }]
+        };
+      }
+      if nm == "OpStoreLive" {
+        if is_node_tgt(a0) && g.nodes[a0]!.freed == ND_MAYBE {
+          return SplitPair {
+            t_items: [SplitItem { g: clone_graph(g), sure: false }],
+            f_items: [SplitItem { g: g, sure: false }]
+          };
+        }
+        if is_node_tgt(a0) && !g_freed(g, a0) {
+          return SplitPair { t_items: [SplitItem { g: g, sure: true }], f_items: [] };
+        }
+        if a0 == TGT_UNKNOWN {
+          return SplitPair {
+            t_items: [SplitItem { g: clone_graph(g), sure: false }],
+            f_items: [SplitItem { g: g, sure: false }]
+          };
+        }
+        return SplitPair { t_items: [], f_items: [SplitItem { g: g, sure: true }] };
+      }
+      if nm == "OpDistinctStore" && len(args) == 2 {
+        a1 = operand_tgt(r, g, args[1]!);
+        sm = same_ops(r, g, args[0]!, args[1]!);
+        if sm != null && sm! {
+          return SplitPair { t_items: [], f_items: [SplitItem { g: g, sure: true }] };
+        }
+        if sm != null && !sm! {
+          return SplitPair { t_items: [SplitItem { g: g, sure: true }], f_items: [] };
+        }
+        same_g = if a0 == TGT_UNKNOWN && a1 == TGT_UNKNOWN {
+          clone_graph(g)
+        } else if a0 == TGT_UNKNOWN {
+          set_var_in_graph(g, args[0]!, a1)
+        } else {
+          set_var_in_graph(g, args[1]!, a0)
+        };
+        return SplitPair {
+          t_items: [SplitItem { g: g, sure: false }],
+          f_items: [SplitItem { g: same_g, sure: false }]
+        };
+      }
+    }
+    _ => {}
+  }
+  SplitPair {
+    t_items: [SplitItem { g: clone_graph(g), sure: false }],
+    f_items: [SplitItem { g: g, sure: false }]
+  }
+}
+
+pub fn shapes_split(r: Run, cond: ir::Node, sh: Shapes) -> SplitArms {
+  if sh.mode != SHAPES_SET {
+    off = Shapes { mode: SHAPES_OFF, gs: [] };
+    return SplitArms { t_all: clone_shapes(sh), t_sure: off, f_all: clone_shapes(sh), f_sure: clone_shapes(off) };
+  }
+  txt = if r.shape.explain { render_val(r, cond) } else { "" };
+  main = if r.shape.explain { source_test(r, cond) } else { false };
+  t_all_v: vector<Graph> = [];
+  t_sure_v: vector<Graph> = [];
+  f_all_v: vector<Graph> = [];
+  f_sure_v: vector<Graph> = [];
+  for g in sh.gs {
+    sp = split_one_graph(r, cond, clone_graph(g));
+    for it in sp.t_items {
+      suf = if it.sure { "" } else { " (not read)" };
+      note_step(r, it.g, main, "`{txt}` holds{suf}");
+      if it.sure { t_sure_v += [clone_graph(it.g)]; }
+      t_all_v += [it.g];
+    }
+    for it in sp.f_items {
+      suf = if it.sure { "" } else { " (not read)" };
+      note_step(r, it.g, main, "`{txt}` fails{suf}");
+      if it.sure { f_sure_v += [clone_graph(it.g)]; }
+      f_all_v += [it.g];
+    }
+  }
+  ff: vector<boolean> = [false];
+  ta = shapes_from_graphs(t_all_v, ff);
+  ts = shapes_from_graphs(t_sure_v, ff);
+  fa = shapes_from_graphs(f_all_v, ff);
+  fs = shapes_from_graphs(f_sure_v, ff);
+  if ff[0]! { r.shape.forgot = true; }
+  SplitArms { t_all: ta, t_sure: ts, f_all: fa, f_sure: fs }
+}
+
+// ── Walks, calls, returns, and exits (`shapes.rs:1679..2387`) ──
+
+fn walk_node_of(r: Run, g: Graph, c: integer) -> integer {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  todo_v: vector<integer> = [c];
+  todo_d: vector<integer> = [0];
+  while len(todo_v) > 0 {
+    n = len(todo_v) - 1;
+    v = todo_v[n]!;
+    depth = todo_d[n]!;
+    todo_v = todo_v[0..n];
+    todo_d = todo_d[0..n];
+    gt = g_get(g, v);
+    if is_node_tgt(gt) {
+      return gt;
+    }
+    if depth < 3 && v >= 0 && v < len(f.variables) {
+      for dep in own::tp_depend(f, v) {
+        todo_v += [dep];
+        todo_d += [depth + 1];
+      }
+    }
+  }
+  TGT_UNKNOWN
+}
+
+fn replace_walked(r: Run, g: Graph, t: integer, cause: text) {
+  if !is_node_tgt(t) {
+    return;
+  }
+  keys: vector<integer> = [];
+  for h in g.holds {
+    if h.tgt == t {
+      keys += [h.k];
+    }
+  }
+  for k in keys {
+    gh = g_hold_get(g, k);
+    if gh != null {
+      g_hold_put(g, WalkHold { k: gh!.k, c: gh!.c, tgt: gh!.tgt, replaced: true });
+    }
+    g_replaced_or_insert(g, k, r.line, cause);
+  }
+}
+
+pub fn shapes_walk_bind(r: Run, st: State, x: integer, val: ir::Node) {
+  if st.shapes.mode != SHAPES_SET {
+    return;
+  }
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  hold = is_walk_hold_var(f, x);
+  u = binds::unspan_node(val);
+  has_src = false;
+  src_node = val;
+  match u {
+    NdCall { def_nr, args } => {
+      nm = if def_nr >= 0 && def_nr < len(r.b.data.definitions) { r.b.data.definitions[def_nr]!.name } else { "" };
+      if nm == "OpIterate" && len(args) > 0 {
+        has_src = true;
+        src_node = args[0]!;
+      } else if hold {
+        has_src = true;
+      }
+    }
+    _ => {
+      if hold {
+        has_src = true;
+      }
+    }
+  }
+  kept = false;
+  stepped = false;
+  for g in st.shapes.gs {
+    if g_hold_get(g, x) != null {
+      kept = true;
+    }
+    for h in g.holds {
+      if h.c == x && !is_walk_hold_var(f, h.k) {
+        stepped = true;
+      }
+    }
+  }
+  if !has_src && !kept && !stepped {
+    return;
+  }
+  cause = "`{var_name(r, x)}` was rebound";
+  rt = if has_src { root_var(src_node, r.ops.get_field) } else { null };
+  deps = if hold { own::tp_depend(f, x) } else { [] };
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    if stepped {
+      now_t = walk_node_of(r, g, x);
+      skeys: vector<integer> = [];
+      for h in g.holds {
+        if h.c == x && !is_walk_hold_var(f, h.k) && h.tgt != now_t {
+          skeys += [h.k];
+        }
+      }
+      for k in skeys {
+        gh = g_hold_get(g, k);
+        if gh != null {
+          g_hold_put(g, WalkHold { k: gh!.k, c: gh!.c, tgt: gh!.tgt, replaced: true });
+        }
+        g_replaced_or_insert(g, k, r.line, cause);
+      }
+    }
+    g_hold_rem(g, x);
+    g_replaced_rem(g, x);
+    if has_src {
+      added = false;
+      if rt != null {
+        r_hold = g_hold_get(g, rt!);
+        if r_hold != null {
+          g_hold_put(g, WalkHold { k: x, c: r_hold!.c, tgt: r_hold!.tgt, replaced: r_hold!.replaced });
+          added = true;
+        } else {
+          wt = walk_node_of(r, g, rt!);
+          if is_node_tgt(wt) {
+            g_hold_put(g, WalkHold { k: x, c: rt!, tgt: wt, replaced: false });
+            added = true;
+          }
+        }
+      }
+      if !added {
+        for dep in deps {
+          if !added {
+            wt = walk_node_of(r, g, dep);
+            if is_node_tgt(wt) {
+              g_hold_put(g, WalkHold { k: x, c: dep, tgt: wt, replaced: false });
+              added = true;
+            }
+          }
+        }
+      }
+    }
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+}
+
+fn shapes_walk_reads(r: Run, st: State, args: vector<ir::Node>) {
+  if st.shapes.mode != SHAPES_SET {
+    return;
+  }
+  for a in args {
+    kv = first_var([a], 0);
+    if kv == null {
+      continue;
+    }
+    k = kv!;
+    for g in st.shapes.gs {
+      wh = g_hold_get(g, k);
+      if wh == null {
+        continue;
+      }
+      freed = !g_has_name(g, k) && g_freed(g, wh!.tgt);
+      if !wh!.replaced && !freed {
+        continue;
+      }
+      cn = var_name(r, wh!.c);
+      rm = g_replaced_get(g, k);
+      why = if rm != null { "{rm!.cause} at line {rm!.line}" } else { "its store was freed" };
+      shape_find(r, "use-after-end", "the walk over `{cn}` reads it after {why}: a walk keeps the collection it started with");
+      witness_graph(r, "use-after-end", g);
+    }
+  }
+}
+
+fn shapes_write_backs(r: Run, st: State, d: integer, args: vector<ir::Node>) {
+  if st.shapes.mode != SHAPES_SET || d < 0 || d >= len(r.b.data.definitions) {
+    return;
+  }
+  raw_nm = r.b.data.definitions[d]!.name;
+  callee = if raw_nm.starts_with("n_") { raw_nm[2..raw_nm.size()] } else { raw_nm };
+  for a in args {
+    match binds::unspan_node(a) {
+      NdCall { def_nr: op, args: cargs } => {
+        op_nm = if op >= 0 && op < len(r.b.data.definitions) { r.b.data.definitions[op]!.name } else { "" };
+        replaces = has_walk_replaced(r.b, d, a#index);
+        if op_nm == "OpCreateStack" && (replaces || may_write_back(r.b, r.ops.own_ops, d, a#index)) {
+          wv = first_var(cargs, 0);
+          if wv != null {
+            w = wv!;
+            cause = "`{callee}` replaced `{var_name(r, w)}`";
+            out: vector<Graph> = [];
+            for g0 in st.shapes.gs {
+              g = clone_graph(g0);
+              gt = g_get(g, w);
+              if is_node_tgt(gt) {
+                r.shape.lost = iset_add(r.shape.lost, g.nodes[gt]!.site);
+              }
+              wt = walk_node_of(r, g, w);
+              replace_walked(r, g, wt, cause);
+              out += [g];
+            }
+            shapes_finish(r, st, out);
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+}
+
+fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: vector<ir::Node>) {
+  if st.shapes.mode != SHAPES_SET || d < 0 || d >= len(r.b.data.definitions) {
+    return;
+  }
+  nm = r.b.data.definitions[d]!.name;
+  var0 = first_var(args, 0);
+  reset = call_nid >= 0 && call_nid < len(r.resets) && r.resets[call_nid]!;
+  cond_reset = call_nid >= 0 && call_nid < len(r.cond_resets) && r.cond_resets[call_nid]!;
+
+  if nm == "OpIterate" && r.facts_enabled {
+    if var0 == null { return; }
+    y = var0!;
+    f = r.b.data.definitions[r.d_nr]!.variables;
+    if is_walk_hold_var(f, y) || !source_local(r, y) { return; }
+    out: vector<Graph> = [];
+    for g0 in st.shapes.gs {
+      g = clone_graph(g0);
+      si = node_story_idx(r, g, g_get(g, y));
+      if si >= 0 {
+        so = r.shape.stories[si]!;
+        so.walks = iset_add(so.walks, r.line);
+        r.shape.stories[si] = so;
+      }
+      out += [g];
+    }
+    shapes_finish(r, st, out);
+    return;
+  }
+  if nm == "OpDatabase" || nm == "OpDatabaseNP" {
+    if var0 == null { return; }
+    rv = var0!;
+    site = UMAX;
+    for sk in stores_of(state_pts(st, rv)) {
+      if site == UMAX && !skey_older(sk) {
+        site = skey_site(sk);
+      }
+    }
+    rn = var_name(r, rv);
+    out: vector<Graph> = [];
+    for g0 in st.shapes.gs {
+      g = clone_graph(g0);
+      gt = g_get(g, rv);
+      if is_node_tgt(gt) {
+        replace_walked(r, g, gt, "`{rn}` was made again");
+        nd = g.nodes[gt]!;
+        g.nodes[gt] = GraphNode { site: site, freed: ND_LIVE, slots: [], param: nd.param };
+        note_step(r, g, true, "`{rn}` re-initialised in place: {label_tgt(r, g, gt)}");
+      } else {
+        t = mint_node(r, g, site);
+        g_put(g, rv, t);
+        g_kind_put(g, rv, HOLD_OWNS);
+        facts_bind(r, g, rv, t, TGT_NULL);
+        note_step(r, g, true, "`{rn}` = a new {label_tgt(r, g, t)}");
+      }
+      out += [g];
+    }
+    shapes_finish(r, st, out);
+    return;
+  }
+  if nm == "OpReplaceKeyed" {
+    cv = if len(args) > 1 { root_var(args[1]!, r.ops.get_field) } else { null };
+    if cv == null { return; }
+    cause = "`{var_name(r, cv!)}` was replaced";
+    out: vector<Graph> = [];
+    for g0 in st.shapes.gs {
+      g = clone_graph(g0);
+      wt = walk_node_of(r, g, cv!);
+      replace_walked(r, g, wt, cause);
+      out += [g];
+    }
+    shapes_finish(r, st, out);
+    return;
+  }
+  if nm == "OpSetDbRef" {
+    off = const_offset(args, 1);
+    if var0 == null || off == null || len(args) < 3 { return; }
+    rv = var0!;
+    v_arg = args[2]!;
+    rn = var_name(r, rv);
+    u_var = first_var(args, 2);
+    out: vector<Graph> = [];
+    for g0 in st.shapes.gs {
+      g = clone_graph(g0);
+      t = operand_tgt(r, g, v_arg);
+      rec = g_get(g, rv);
+      shape_use(r, g, rec, "a write into `{rn}`");
+      if r.facts_enabled && is_node_tgt(rec) && is_node_tgt(t) {
+        holder = store_name(r, g, rec);
+        held = store_name(r, g, t);
+        si_t = node_story_idx(r, g, t);
+        if si_t >= 0 {
+          st_t = r.shape.stories[si_t]!;
+          st_t.held_in = tset_add(st_t.held_in, holder);
+          r.shape.stories[si_t] = st_t;
+        }
+        si_r = node_story_idx(r, g, rec);
+        if si_r >= 0 {
+          st_r = r.shape.stories[si_r]!;
+          st_r.holds = tset_add(st_r.holds, held);
+          r.shape.stories[si_r] = st_r;
+        }
+      }
+      if is_node_tgt(rec) && rec < len(g.nodes) {
+        g_set_slot(g, rec, off!, t);
+        if r.shape.explain && u_var != null {
+          g_from_put(g, rec, off!, var_name(r, u_var!));
+        }
+        note_step(r, g, is_node_tgt(t), "`{rn}`@{off!} = {label_tgt(r, g, t)}");
+      }
+      out += [g];
+    }
+    shapes_finish(r, st, out);
+    return;
+  }
+  if nm == "OpCopyRecord" {
+    dst = first_var(args, 1);
+    if var0 == null || dst == null { return; }
+    src = var0!;
+    tp_arg = const_offset(args, 2) ?? 0;
+    moves = (tp_arg & 32768) != 0;
+    what = "the copy's free of its source `{var_name(r, src)}`";
+    out: vector<Graph> = [];
+    for g0 in st.shapes.gs {
+      g = clone_graph(g0);
+      from_t = g_get(g, src);
+      dst_t = g_get(g, dst!);
+      if is_node_tgt(from_t) && is_node_tgt(dst_t) {
+        copied_slots: vector<SlotTgt> = [for s in g.nodes[from_t]!.slots { s }];
+        nd = g.nodes[dst_t]!;
+        g.nodes[dst_t] = GraphNode { site: nd.site, freed: nd.freed, slots: copied_slots, param: nd.param };
+      }
+      if moves && is_node_tgt(from_t) && g.nodes[from_t]!.param == VMAX {
+        cause = end_cause(r, g, src);
+        shape_free(r, g, from_t, what, cause);
+      }
+      out += [g];
+    }
+    shapes_finish(r, st, out);
+    return;
+  }
+  if nm == "OpFreeRef" {
+    if len(args) > 0 {
+      u0 = binds::unspan_node(args[0]!);
+      if (u0 is NdTupleGet) || (u0 is NdCall) {
+        what = "`OpFreeRef({render_val(r, args[0]!)})`";
+        out: vector<Graph> = [];
+        for g0 in st.shapes.gs {
+          g = clone_graph(g0);
+          t = operand_tgt(r, g, args[0]!);
+          if is_node_tgt(t) && g.nodes[t]!.param == VMAX {
+            cause = "end({render_val(r, args[0]!)})";
+            shape_free(r, g, t, what, cause);
+          }
+          out += [g];
+        }
+        shapes_finish(r, st, out);
+        return;
+      }
+    }
+    if var0 == null { return; }
+    x = var0!;
+    xn = var_name(r, x);
+    agreed = r.shape.free_params;
+    r.shape.free_params = [];
+    out: vector<Graph> = [];
+    for g0 in st.shapes.gs {
+      g = clone_graph(g0);
+      t = g_get(g, x);
+      if is_node_tgt(t) && g.nodes[t]!.param != VMAX && !iset_has(agreed, g.nodes[t]!.param) {
+        if reset {
+          g_put(g, x, TGT_NULL);
+        }
+        out += [g];
+        continue;
+      }
+      cause = end_cause(r, g, x);
+      shape_free(r, g, t, "`OpFreeRef({xn})`", cause);
+      if reset {
+        g_put(g, x, TGT_NULL);
+      }
+      out += [g];
+    }
+    shapes_finish(r, st, out);
+    return;
+  }
+  if nm == "OpFreeRefIfDistinct" {
+    if var0 == null || len(args) < 2 { return; }
+    x = var0!;
+    w_arg = args[1]!;
+    xn = var_name(r, x);
+    out: vector<Graph> = [];
+    for g0 in st.shapes.gs {
+      g = clone_graph(g0);
+      t = g_get(g, x);
+      if is_node_tgt(t) && g.nodes[t]!.param != VMAX {
+        out += [g];
+        continue;
+      }
+      sm = same_ops(r, g, args[0]!, w_arg);
+      step_gs: vector<Graph> = [];
+      if sm != null && sm! {
+        step_gs = [g];
+      } else if sm != null && !sm! {
+        cause = end_cause(r, g, x);
+        shape_free(r, g, t, "the guarded free of `{xn}`", cause);
+        if cond_reset {
+          g_put(g, x, TGT_NULL);
+        }
+        step_gs = [g];
+      } else {
+        g_keep = clone_graph(g);
+        cause = end_cause(r, g, x);
+        shape_free(r, g, t, "the guarded free of `{xn}`", cause);
+        if cond_reset {
+          g_put(g, x, TGT_NULL);
+        }
+        step_gs = [g_keep, g];
+      }
+      for sg in step_gs {
+        if reset {
+          g_put(sg, x, TGT_NULL);
+        }
+        out += [sg];
+      }
+    }
+    shapes_finish(r, st, out);
+    return;
+  }
+  if nm == "OpPutRef" {
+    if var0 == null || len(args) < 2 { return; }
+    x = var0!;
+    out: vector<Graph> = [];
+    for g0 in st.shapes.gs {
+      g = clone_graph(g0);
+      g_put(g, x, operand_tgt(r, g, args[1]!));
+      out += [g];
+    }
+    shapes_finish(r, st, out);
+    return;
+  }
+  if nm == "OpInitRefSentinel" {
+    if var0 == null { return; }
+    x = var0!;
+    out: vector<Graph> = [];
+    for g0 in st.shapes.gs {
+      g = clone_graph(g0);
+      g_put(g, x, TGT_NULL);
+      out += [g];
+    }
+    shapes_finish(r, st, out);
+    return;
+  }
+  if nm == "OpDropFnRef" || nm.ends_with("_OpDropAll") {
+    if var0 == null { return; }
+    fv = var0!;
+    fnm = var_name(r, fv);
+    out: vector<Graph> = [];
+    for g0 in st.shapes.gs {
+      g = clone_graph(g0);
+      shape_cascade(r, g, g_get(g, fv), fnm);
+      out += [g];
+    }
+    shapes_finish(r, st, out);
+    return;
+  }
+  if nm == "OpFnRefDetachShared" {
+    nv = first_var(args, 1);
+    if var0 == null || nv == null { return; }
+    old = var0!;
+    new_v = nv!;
+    out: vector<Graph> = [];
+    for g0 in st.shapes.gs {
+      g = clone_graph(g0);
+      ot = g_get(g, old);
+      nt = g_get(g, new_v);
+      nulled = clone_graph(g);
+      g_put(nulled, old, TGT_NULL);
+      sm = same_tgt(g, ot, nt);
+      if ot == TGT_NULL || (sm != null && sm!) {
+        out += [nulled];
+      } else if sm != null && !sm! {
+        out += [g];
+      } else {
+        out += [g, nulled];
+      }
+    }
+    shapes_finish(r, st, out);
+    return;
+  }
+  has_sum = d >= 0 && d < len(r.has_summary) && r.has_summary[d]!;
+  if nm.starts_with("OpGet") || nm.starts_with("OpSet") || has_sum {
+    lim = if has_sum { len(args) } else if len(args) > 0 { 1 } else { 0 };
+    for i in 0..lim {
+      ua = binds::unspan_node(args[i]!);
+      if (ua is NdVar) || (ua is NdTupleGet) {
+        rendered = render_val(r, args[i]!);
+        r.shape.has_subject = true;
+        r.shape.subject = rendered;
+        what = "`{nm}` on `{rendered}`";
+        out: vector<Graph> = [];
+        for g0 in st.shapes.gs {
+          g = clone_graph(g0);
+          shape_use(r, g, operand_tgt(r, g, args[i]!), what);
+          out += [g];
+        }
+        shapes_finish(r, st, out);
+      }
+    }
+  }
+}
+
+pub fn shapes_call(r: Run, st: State, call_nid: integer, d: integer, args: vector<ir::Node>) {
+  if !shapes_active(st.shapes) {
+    return;
+  }
+  r.shape.has_subject = false;
+  if len(args) > 0 {
+    u0 = binds::unspan_node(args[0]!);
+    if (u0 is NdVar) || (u0 is NdTupleGet) {
+      r.shape.has_subject = true;
+      r.shape.subject = render_val(r, args[0]!);
+    }
+  }
+  shapes_walk_reads(r, st, args);
+  shapes_write_backs(r, st, d, args);
+  shapes_call_effect(r, st, call_nid, d, args);
+  r.shape.has_subject = false;
+}
+
+fn shape_buffer_left(r: Run, g: Graph, answer: integer) {
+  if answer == TGT_UNKNOWN || env_on("LOFT_RECORDS_NO_BUFFER_LEFT") {
+    return;
+  }
+  attrs = r.b.data.definitions[r.d_nr]!.attributes;
+  buffers: vector<integer> = [];
+  for i in 0..len(r.params) {
+    if i < len(attrs) && attrs[i]!.hidden {
+      buffers += [r.params[i]!];
+    }
+  }
+  reached = g_reach(g, [answer]);
+  for bv in buffers {
+    t = g_get(g, bv);
+    if !is_node_tgt(t) || t >= len(g.nodes) {
+      continue;
+    }
+    nd = g.nodes[t]!;
+    if nd.freed != ND_LIVE || nd.param != VMAX || nd.site == UMAX || iset_has(reached, t) {
+      continue;
+    }
+    nm = var_name(r, bv);
+    shape_find(r, "leak", "the return answers another store, and the store `{nm}` made in the caller's buffer is released by nobody");
+  }
+}
+
+pub fn shapes_return(r: Run, st: State) {
+  if st.shapes.mode != SHAPES_SET {
+    return;
+  }
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    t = g_get(g, RESULT_VAR);
+    shape_use(r, g, t, "the return");
+    shape_buffer_left(r, g, t);
+    if r.facts_enabled {
+      si = node_story_idx(r, g, t);
+      if si >= 0 {
+        so = r.shape.stories[si]!;
+        so.returned = true;
+        r.shape.stories[si] = so;
+      }
+    }
+    seen: vector<integer> = [];
+    todo: vector<integer> = [t];
+    while len(todo) > 0 {
+      nxt = todo[len(todo) - 1]!;
+      todo = todo[0..len(todo) - 1];
+      if !is_node_tgt(nxt) || nxt >= len(g.nodes) {
+        continue;
+      }
+      site = g.nodes[nxt]!.site;
+      if iset_has(seen, nxt) || site == UMAX || cascade_frees(r, skey(site, false)) == null {
+        continue;
+      }
+      seen = iset_add(seen, nxt);
+      for s in g.nodes[nxt]!.slots {
+        if g_freed(g, s.tgt) {
+          shape_use(r, g, s.tgt, "the return hands out a record whose capture");
+        } else {
+          todo += [s.tgt];
+        }
+      }
+    }
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+}
+
+pub fn shapes_exit(r: Run, st: State) {
+  if st.shapes.mode != SHAPES_SET {
+    return;
+  }
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    roots: vector<integer> = [g_get(g, RESULT_VAR)];
+    for e in g.args {
+      roots += [e.tgt];
+    }
+    for p in r.params {
+      roots += [g_get(g, p)];
+    }
+    unsure = g_reaches_unknown(g, roots);
+    reached = g_reach(g, roots);
+    for n in own_live_nodes(g) {
+      if !iset_has(reached, n) {
+        site = g.nodes[n]!.site;
+        if unsure {
+          r.shape.exit_unsure = iset_add(r.shape.exit_unsure, site);
+        } else {
+          r.shape.exit_live = iset_add(r.shape.exit_live, site);
+        }
+      }
+    }
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+}
+
+pub fn shapes_call_ref(r: Run, st: State, f_var: integer) {
+  if st.shapes.mode != SHAPES_SET {
+    return;
+  }
+  fnm = var_name(r, f_var);
+  what = "a call through `{fnm}`";
+  r.shape.has_subject = true;
+  r.shape.subject = fnm;
+  out: vector<Graph> = [];
+  for g0 in st.shapes.gs {
+    g = clone_graph(g0);
+    t = g_get(g, f_var);
+    shape_use(r, g, t, what);
+    if is_node_tgt(t) && t < len(g.nodes) {
+      for s in g.nodes[t]!.slots {
+        shape_use(r, g, s.tgt, what);
+      }
+    }
+    out += [g];
+  }
+  shapes_finish(r, st, out);
+  r.shape.has_subject = false;
+}

@@ -88,7 +88,7 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
       rebind_pre = call_rebind.pre;
       rebind_post = call_rebind.post;
     } else {
-      keep_rb = scope_closure_keep::closure_keep_rebind(s, v, f);
+      keep_rb = scope_closure_keep::closure_keep_rebind(s, b, v, f);
       if keep_rb.some {
         rebind_pre = keep_rb.pre;
         rebind_post = keep_rb.post;

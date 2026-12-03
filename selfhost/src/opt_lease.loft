@@ -161,7 +161,11 @@ pub fn readers_of(b: ir::Bundle, def: ir::Definition, var: integer) -> vector<bo
           views = true;
         }
         if l.kind == 0 && l.v >= 0 && l.v < count && out[l.v]! {
-          for dep in own::tp_depend(f, w) {
+          w_deps = own::tp_depend(f, w);
+          if own::is_loop_step_view(f, l.v) && len(w_deps) > 0 {
+            views = true;
+          }
+          for dep in w_deps {
             if dep == l.v {
               views = true;
             }
