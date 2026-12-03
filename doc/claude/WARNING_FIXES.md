@@ -90,10 +90,12 @@ one of the index constructions above, or `v[nr]!.name`.
 
 ## When a correct program drowns in warnings — owed mechanisms
 
-**A large, correct program built the plain way should get almost no warnings.**  The
-self-hosted compiler (loft-in-loft, `selfhost/front`) gets hundreds, and that is a problem in
-itself: the warnings that matter — the ones its authors are actively looking for — are lost in
-the rest.  Filtering is possible (`--no-warnings`, a code switched off) but is a band-aid: it
+**A large, correct program built the plain way should get almost no warnings.**  Only big and
+complex programs show where loft falls short of that: small programs never meet these
+use-cases, so the self-hosted compiler (loft-in-loft, `selfhost/front`) is where they surface,
+and its warnings are the worklist, not an anomaly of that program.  It gets hundreds, and that
+is a problem in itself: the warnings that matter — the ones its authors are actively looking
+for — are lost in the rest.  Filtering is possible (`--no-warnings`, a code switched off) but is a band-aid: it
 hides the next real finding as well, and it leaves the language without the construction the
 warning should have pointed to.  The cure is on loft's side:
 

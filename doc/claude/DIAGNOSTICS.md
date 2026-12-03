@@ -806,9 +806,9 @@ warning no `@EXPECT_WARNING` claims fails the file, and by `--check`, where any 
 the check.  A plain run prints its warnings and runs.
 
 **A warning count is a measure of the language, not only of the program.**  A large, correct
-program built the plain way should meet almost none; when one meets hundreds (the self-hosted
-front end does), the findings its authors want are lost in the rest, and filtering them is a
-band-aid.  The owed mechanisms and the measuring command: [WARNING_FIXES.md § When a correct
+program built the plain way should meet almost none.  Big programs are how the gaps are found
+(the self-hosted front end meets hundreds); there the findings its authors want are lost in the
+rest, and filtering them is a band-aid.  The owed mechanisms and the measuring command: [WARNING_FIXES.md § When a correct
 program drowns in warnings](WARNING_FIXES.md#when-a-correct-program-drowns-in-warnings--owed-mechanisms).
 
 **The rule for choosing: a diagnostic gates if and only if ignoring it can produce a
