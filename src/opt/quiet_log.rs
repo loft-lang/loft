@@ -6,24 +6,31 @@
 //! so a record below the level is not formatted.  Decided in the IR phase for both backends.
 //!
 //! A message has no effect when it is a `Formatted string` block that sets only its own work
-//! text and calls only operators that cannot raise and write nothing else: the formatting and
-//! appending operators, reads, comparisons, the arithmetic that does not divide, the widening
-//! conversions — and a division or remainder only by a non-zero literal.  Skipping such a
-//! message is unobservable: it prints nothing, writes nothing anyone reads, and reports no
-//! fault.  Any other message is evaluated as before, whatever the level.
+//! text and the buffers its calls answer into, and calls only QUIET callees: the operators that
+//! cannot raise and write nothing else (the formatting and appending operators, reads,
+//! comparisons, the arithmetic that does not divide, the widening conversions — and a division
+//! or remainder only by a non-zero literal), a function declared `#pure`, and a function that
+//! is effect-free (`pure_reuse::effect_free`: it writes only stores it made) and total — its
+//! body has no loop, no call through a reference and calls only quiet callees, a least fixed
+//! point, so a recursive function is never one.  Skipping such a message is unobservable: it
+//! prints nothing, writes nothing anyone reads, reports no fault and always finishes.  Any
+//! other message is evaluated as before, whatever the level.
 //!
 //! `LOFT_NO_QUIET_LOG=1` keeps every call as written.
 
-use crate::data::{Data, DefType, Value};
+use crate::data::{Data, DefType, Purity, Value};
+use crate::fxhash::FxHashSet as HashSet;
 
 fn off() -> bool {
     crate::env_once!(std::env::var("LOFT_NO_QUIET_LOG").is_ok_and(|v| v != "0"))
 }
 
 /// The operators a message may call: none raises and none writes past the message's own text.
-const QUIET: [&str; 24] = [
+const QUIET: [&str; 26] = [
     "OpFormat",
     "OpAppendText",
+    "OpAppendStack",
+    "OpCreateStack",
     "OpAppendCharacter",
     "OpGet",
     "OpLength",
@@ -58,9 +65,75 @@ fn nonzero_literal(v: &Value) -> bool {
     }
 }
 
+/// An operator a message, or a function it calls, may apply: one that cannot raise and writes
+/// nothing past its own operand.
+fn quiet_op(data: &Data, d: u32, args: &[Value]) -> bool {
+    let name = data.def(d).name();
+    if name.starts_with("OpDiv") || name.starts_with("OpRem") {
+        args.get(1).is_some_and(nonzero_literal)
+    } else {
+        QUIET.iter().any(|q| name.starts_with(q))
+    }
+}
+
+/// The callees a message may call, once a message calls one beyond the quiet operators.
+struct Callees {
+    quiet: Option<HashSet<u32>>,
+}
+
+impl Callees {
+    fn quiet(&mut self, data: &Data, d: u32, args: &[Value]) -> bool {
+        if (d as usize) >= data.definitions.len() {
+            return false;
+        }
+        quiet_op(data, d, args)
+            || data.def(d).purity == Purity::Pure
+            || self
+                .quiet
+                .get_or_insert_with(|| quiet_functions(data))
+                .contains(&d)
+    }
+}
+
+/// The effect-free functions that are total over quiet callees: the least fixed point, so a
+/// function joins once everything it calls is in, and a recursive one never does.
+fn quiet_functions(data: &Data) -> HashSet<u32> {
+    let free = crate::pure_reuse::effect_free(data);
+    let mut cands: Vec<u32> = free.iter().copied().collect();
+    cands.sort_unstable();
+    crate::fixpoint::solve(&cands, crate::fixpoint::Fixpoint::Least, |f, quiet| {
+        !data.def(f).code().any_node(&mut |n| match n {
+            Value::Loop(_) | Value::CallRef(..) | Value::Yield(_) | Value::Parallel(_) => true,
+            Value::Call(d, args) => {
+                (*d as usize) >= data.definitions.len()
+                    || !(quiet_op(data, *d, args)
+                        || data.def(*d).purity == Purity::Pure
+                        || quiet.contains(d))
+            }
+            _ => false,
+        })
+    })
+}
+
+/// The variable a call's return-buffer argument names: the variable, or the last value of the
+/// block that makes it (`{ b = ""; OpCreateStack(b) }`).
+fn buffer_var(v: &Value) -> Option<u16> {
+    match v.unspan() {
+        Value::Var(x) => Some(*x),
+        Value::Block(b) => b
+            .operators
+            .iter()
+            .rev()
+            .find(|o| !matches!(o, Value::Line(_)))
+            .and_then(buffer_var),
+        Value::Call(_, args) if args.len() == 1 => buffer_var(&args[0]),
+        _ => None,
+    }
+}
+
 /// Is `msg` a message without effect: a `Formatted string` block that sets only the work text it
-/// answers and calls only quiet operators?
-pub(crate) fn quiet(data: &Data, msg: &Value) -> bool {
+/// answers and the buffers its calls answer into, and calls only quiet callees?
+fn quiet(data: &Data, callees: &mut Callees, msg: &Value) -> bool {
     let Value::Block(b) = msg.unspan() else {
         return false;
     };
@@ -76,17 +149,20 @@ pub(crate) fn quiet(data: &Data, msg: &Value) -> bool {
     else {
         return false;
     };
-    let work = *work;
-    !msg.any_node(&mut |n| match n {
-        Value::Set(x, _) => *x != work,
-        Value::Call(d, args) => {
-            let name = data.def(*d).name();
-            if name.starts_with("OpDiv") || name.starts_with("OpRem") {
-                !args.get(1).is_some_and(nonzero_literal)
-            } else {
-                !QUIET.iter().any(|q| name.starts_with(q))
-            }
+    let mut own = vec![*work];
+    msg.any_node(&mut |n| {
+        if let Value::Call(d, args) = n
+            && (*d as usize) < data.definitions.len()
+            && let Some(k) = data.def(*d).hidden_return_buffer_attr()
+            && let Some(x) = args.get(k).and_then(buffer_var)
+        {
+            own.push(x);
         }
+        false
+    });
+    !msg.any_node(&mut |n| match n {
+        Value::Set(x, _) => !own.contains(x),
+        Value::Call(d, args) => !callees.quiet(data, *d, args),
         Value::CallRef(..)
         | Value::Return(_)
         | Value::Yield(_)
@@ -96,23 +172,36 @@ pub(crate) fn quiet(data: &Data, msg: &Value) -> bool {
     })
 }
 
-fn rewrite(data: &Data, logs: &[(u32, i32)], log_on: u32, v: &mut Value, fname: &str) -> usize {
+/// What one function's rewrite reads: the log functions with their severities, the level test,
+/// and the function's name for the census.
+struct Site<'a> {
+    logs: &'a [(u32, i32)],
+    log_on: u32,
+    fname: &'a str,
+}
+
+fn rewrite(data: &Data, site: &Site, callees: &mut Callees, v: &mut Value) -> usize {
     let mut n = 0;
-    v.for_each_child_mut(&mut |c| n += rewrite(data, logs, log_on, c, fname));
+    v.for_each_child_mut(&mut |c| n += rewrite(data, site, callees, c));
     let Value::Call(d, args) = v.unspan() else {
         return n;
     };
-    let Some(&(_, sev)) = logs.iter().find(|(l, _)| l == d) else {
+    let Some(&(_, sev)) = site.logs.iter().find(|(l, _)| l == d) else {
         return n;
     };
     if args.len() != 3 {
         return n;
     }
-    if !quiet(data, &args[0]) {
-        crate::rewrite_census::declined_in("R-QuietLog", fname, "log", "the message has an effect");
+    if !quiet(data, callees, &args[0]) {
+        crate::rewrite_census::declined_in(
+            "R-QuietLog",
+            site.fname,
+            "log",
+            "the message has an effect",
+        );
         return n;
     }
-    let test = Value::Call(log_on, vec![Value::Int(sev), args[1].clone()]);
+    let test = Value::Call(site.log_on, vec![Value::Int(sev), args[1].clone()]);
     let call = std::mem::replace(v, Value::Null);
     *v = Value::If(Box::new(test), Box::new(call), Box::new(Value::Null));
     n + 1
@@ -134,6 +223,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         .filter(|(d, _)| *d != u32::MAX)
         .collect();
     let mut total = 0;
+    let mut callees = Callees { quiet: None };
     for d in 0..data.definitions() {
         let def = data.def(d);
         if def.def_type != DefType::Function || matches!(def.code(), Value::Null) {
@@ -147,7 +237,12 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         }
         let fname = def.name().to_string();
         let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
-        let n = rewrite(data, &logs, log_on, &mut code, &fname);
+        let site = Site {
+            logs: &logs,
+            log_on,
+            fname: &fname,
+        };
+        let n = rewrite(data, &site, &mut callees, &mut code);
         data.definitions[d as usize].code = code;
         if n > 0 {
             data.definitions[d as usize].variables.reset_intervals();
