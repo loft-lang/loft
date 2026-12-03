@@ -51,7 +51,6 @@ const CELLS: &[(&str, &str, &str)] = &[
     ("  x = null;", "null", "kw:null"),
     ("  for f in p#fields { }", "fields", "kw:#fields"),
     ("  sort(v, both);", "both", "kw:both"),
-    ("  d#lock = true;", "lock", "attr:#lock"),
     ("#superseded(newer)", "superseded", "attr:#superseded"),
     ("  a = b ?? 0;", "??", "op:??"),
     ("  a = b ?? return;", "??", "op:??-return"),
@@ -216,6 +215,9 @@ const NOT_REACHED: &[&str] = &[
     "arg:named",
     "arith:overflow",
     "attr:#c",
+    // `#lock` is removed (@C179); F119's catalogue entry still names it until the features
+    // issue retires it.
+    "attr:#lock",
     "bind:copy",
     "decl:associated-type",
     "decl:bound",

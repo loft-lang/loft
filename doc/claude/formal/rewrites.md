@@ -4981,9 +4981,8 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  `bench/portal/analysis/deferred-copy.md`; guard
                  `loft-suite/rules/binding/B-Copy/a-deferred-copy-keeps-the-value-it-was-bound-to-whatever-the-source-does.loft`.
 
-  (R-NoLocks)    a C unit that reaches none of the three ways a store becomes read-only —
-                 `#lock = …` (`n_set_store_lock`), a mapped file (`n_file_map`), a
-                 constant store — is compiled with `LOFT_NO_LOCKS`, and its locked-write
+  (R-NoLocks)    a C unit that reaches neither way a store becomes read-only — a mapped
+                 file (`n_file_map`), a constant store — is compiled with `LOFT_NO_LOCKS`, and its locked-write
                  report keeps no production discard: every path through it ends the run.
                  No write in such a unit can meet a locked store, so (H-WriteLocked)'s
                  discard is unreachable there and nothing observable changes; what moves

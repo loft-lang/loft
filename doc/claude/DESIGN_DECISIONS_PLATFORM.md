@@ -658,3 +658,24 @@ header still tests the lock.  Owed: the lock test only on writes into a store a 
 reach — decided per store, never by a construct elsewhere in the program — a `#lock`ed store's
 write still refused, a guard that every loader the standard library defines walks, and a
 cheaper walk.
+
+## C179 — `#lock` is removed: a value is made read-only by `const`, refused when the program is built
+
+**Decision.** `x#lock = …` and `x#lock` are removed from the language; writing either is an error
+that names the cure — declare the value `const`.  A value is read-only only by construction: a
+`const` binding or parameter, a constant, a mapped file or a foreign buffer, a `par` worker's
+copy of its parent's data; and every write into one is refused when the program is built (the
+constant-write refusal, `@FR-Const-Foreign`, the `par` worker refusal through every call).  The
+one store still made read-only at run time is a value `expose` pins for a host (@PLN105), whose
+fate is decided separately.  The run-time lock test on writes is then a defect check, not a
+feature: it retires from release builds and stays as an assertion in the verify build.
+**Why.** A lock set at run time made every write in every program pay a test (21 % on
+`record_update`), and the only way to make that test local — a lock decided per store — needs
+whole-program reach, which a far `#lock` would turn into a slow loop elsewhere.  `const` gives
+the same protection with none of the cost, and earlier: the write is refused before the
+program runs, wherever it would have happened.  No program, library or game used `#lock`.
+**Risk.** A new way for a store to become read-only at run time would meet writes that are no
+longer tested.  Each read-only source is listed here, and its refusal is a build-time guard
+(tests/locked_writes.rs, tests/constant_writes.rs, the `par` worker cells); the verify build's
+assertion catches a write the compiler let through.
+Records: C178 (the cost this removes), (H-WriteLocked), (R-NoLocks).

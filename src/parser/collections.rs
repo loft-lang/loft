@@ -3353,25 +3353,28 @@ use #count instead"
             }
             *t = Type::Void;
         } else if self.lexer.has_keyword("lock") {
-            // d#lock — read the lock state of the store containing a reference or vector variable.
-            // Assignment d#lock = true/false is resolved in towards_set.
-            if !self.first_pass
-                && !matches!(
-                    self.vars.tp(index_var),
-                    Type::Reference(_, _) | Type::Vector(_, _)
-                )
-            {
+            // `#lock` is removed (@C179): a value is made read-only by `const`, and a write
+            // through `const` is refused when the program is built.
+            if !self.first_pass {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
-                    "#lock is only valid on reference or vector variables, not on '{}'",
-                    name
+                    "`{name}#lock` is removed — declare the value `const` to make it read-only (a \
+                     write to it is then refused when the program is built), or bind a copy \
+                     (`w = {name}`) to change"
                 );
-                *t = Type::Unknown(0);
-            } else {
-                *code = self.cl("n_get_store_lock", &[Value::Var(index_var)]);
-                *t = Type::Boolean;
             }
+            // `x#lock = v`: the assignment is taken here too, so the one mistake gives one
+            // error and not a second about assigning to an unknown type.
+            if self.lexer.peek_token("=") {
+                self.lexer.has_token("=");
+                let mut dropped = Value::Null;
+                let _ = self.expression(&mut dropped);
+                *t = Type::Void;
+            } else {
+                *t = Type::Unknown(0);
+            }
+            *code = Value::Null;
         } else {
             // Name the attribute written, and take it, so nothing after it is read as a second
             // mistake; list only the attributes this site answers (`#break` is the label's).

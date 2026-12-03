@@ -106,7 +106,6 @@ N_TEXT_RFIND = 30;
 N_CHAR_PREDICATE = 31;
 N_FILE_MAP = 61;
 N_GET_STORE_LOCK = 62;
-N_SET_STORE_LOCK = 63;
 
 pub fn native_handler(name: text) -> integer {
   match name {
@@ -179,7 +178,6 @@ pub fn native_handler(name: text) -> integer {
     "n_protect_store_frees" => N_PROTECT,
     "n_file_map" => N_FILE_MAP,
     "n_get_store_lock" => N_GET_STORE_LOCK,
-    "n_set_store_lock" => N_SET_STORE_LOCK,
     "n_unprotect_store_frees" => N_UNPROTECT,
     "t_4text_starts_with" => N_STARTS_WITH,
     "t_4text_ends_with" => N_ENDS_WITH,
@@ -447,8 +445,6 @@ pub fn light(nh: integer, stk: integer, sp0: integer, io: vector<integer>, tb: v
     return native_file_map(nh, stk, sp, io, tb);
   } else if nh == N_GET_STORE_LOCK {
     return native_get_store_lock(nh, stk, sp, io, tb);
-  } else if nh == N_SET_STORE_LOCK {
-    return native_set_store_lock(nh, stk, sp, io, tb);
   } else if nh == N_LIST_DIR {
     return native_list_dir(nh, stk, sp, io, tb);
   } else if nh == N_UPGRADE_OWED_NEXT {
@@ -530,7 +526,7 @@ pub fn is_state_native(nh: integer) -> boolean {
 
 // Whether `light` carries native handler `nh`.
 pub fn is_light(nh: integer) -> boolean {
-  nh == N_ASSERT || nh == N_ENV_VARIABLE_DEST || nh == N_NOW || nh == N_TICKS || nh == N_PROTECT || nh == N_UNPROTECT || nh == N_IS_DIR || nh == N_IS_FILE || nh == N_FILE_MAP || nh == N_GET_STORE_LOCK || nh == N_SET_STORE_LOCK || nh == N_LIST_DIR || nh == N_UPGRADE_OWED_NEXT || nh == N_UPGRADE_OWED_FINISH || nh == N_UPGRADE_OWED_REF || nh == N_UPGRADE_ROUTINE || nh == N_YIELD_FRAME || nh == N_TEXT_RFIND || nh == N_TEXT_FIND || nh == N_TEXT_TRIM || nh == N_TEXT_TRIM_START || nh == N_TEXT_TRIM_END || nh == N_TO_UPPERCASE_DEST || nh == N_TO_LOWERCASE_DEST || nh == N_WRITE_TEXT_RAW || nh == N_TEXT_BYTE_AT || nh == N_TEXT_REPLACE_DEST || nh == N_STARTS_WITH || nh == N_ENDS_WITH || nh == N_WRITE_BYTES || nh == N_VECTOR_SUM_INT || nh == N_OS_TEMP_DIR_DEST || nh == N_READ_BYTES || nh == N_ARGUMENTS || nh == N_TEXT_FROM_BYTE_RANGE_DEST || nh == N_TEXT_FROM_BYTES_DEST || nh == N_JSON_ERRORS_DEST || nh == N_EPRINT || nh == N_PATH_SEP || nh == N_MTIME || nh == N_IS_SYMLINK || nh == N_DIRECTORY_DEST || nh == N_USER_DIRECTORY_DEST || nh == N_PROGRAM_DIRECTORY_DEST || nh == N_OS_CACHE_DIR_DEST || nh == N_YMD_DAYS_AGO_DEST || nh == N_EXIT || nh == N_PANIC || (nh >= N_KERNEL && nh < N_KERNEL + KERNEL_COUNT) || (nh >= N_KERNEL_TEXT && nh < N_KERNEL_TEXT + 5) || nh == N_KERNEL_FETCH
+  nh == N_ASSERT || nh == N_ENV_VARIABLE_DEST || nh == N_NOW || nh == N_TICKS || nh == N_PROTECT || nh == N_UNPROTECT || nh == N_IS_DIR || nh == N_IS_FILE || nh == N_FILE_MAP || nh == N_GET_STORE_LOCK || nh == N_LIST_DIR || nh == N_UPGRADE_OWED_NEXT || nh == N_UPGRADE_OWED_FINISH || nh == N_UPGRADE_OWED_REF || nh == N_UPGRADE_ROUTINE || nh == N_YIELD_FRAME || nh == N_TEXT_RFIND || nh == N_TEXT_FIND || nh == N_TEXT_TRIM || nh == N_TEXT_TRIM_START || nh == N_TEXT_TRIM_END || nh == N_TO_UPPERCASE_DEST || nh == N_TO_LOWERCASE_DEST || nh == N_WRITE_TEXT_RAW || nh == N_TEXT_BYTE_AT || nh == N_TEXT_REPLACE_DEST || nh == N_STARTS_WITH || nh == N_ENDS_WITH || nh == N_WRITE_BYTES || nh == N_VECTOR_SUM_INT || nh == N_OS_TEMP_DIR_DEST || nh == N_READ_BYTES || nh == N_ARGUMENTS || nh == N_TEXT_FROM_BYTE_RANGE_DEST || nh == N_TEXT_FROM_BYTES_DEST || nh == N_JSON_ERRORS_DEST || nh == N_EPRINT || nh == N_PATH_SEP || nh == N_MTIME || nh == N_IS_SYMLINK || nh == N_DIRECTORY_DEST || nh == N_USER_DIRECTORY_DEST || nh == N_PROGRAM_DIRECTORY_DEST || nh == N_OS_CACHE_DIR_DEST || nh == N_YMD_DAYS_AGO_DEST || nh == N_EXIT || nh == N_PANIC || (nh >= N_KERNEL && nh < N_KERNEL + KERNEL_COUNT) || (nh >= N_KERNEL_TEXT && nh < N_KERNEL_TEXT + 5) || nh == N_KERNEL_FETCH
 }
 
 pub fn call_native(nh: integer, idx: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector<integer>, tl: vector<boolean>, sidecar_ix: vector<integer>, ptold: vector<boolean>, why: vector<text>) -> integer {
@@ -1238,22 +1234,11 @@ fn native_file_map(_nh: integer, stk: integer, sp0: integer, io: vector<integer>
 // `light`'s branch for `nh == N_GET_STORE_LOCK`.
 fn native_get_store_lock(_nh: integer, stk: integer, sp0: integer, io: vector<integer>, _tb: vector<u8>) -> integer {
   sp = sp0;
-  // `d#lock`: is the store the reference names locked?
+  // Is the store the reference names read-only (a write's `else` asks)?
   sp -= 16;
   crt::slot_ref(io, stk, sp);
   set_bool(stk, sp, crt::store_native(2, io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, 0) != 0);
   sp += 8;
-  sp
-}
-
-// `light`'s branch for `nh == N_SET_STORE_LOCK`.
-fn native_set_store_lock(_nh: integer, stk: integer, sp0: integer, io: vector<integer>, _tb: vector<u8>) -> integer {
-  sp = sp0;
-  // `d#lock = v`: the lock popped, then the reference.
-  slk = crt::get_w(crt::W_BOOLEAN, stk, 1, 8 + sp - 8, 0, 0) ?? 0;
-  sp -= 24;
-  crt::slot_ref(io, stk, sp);
-  crt::store_native(3, io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0, if slk == 1 { 1 } else { 0 });
   sp
 }
 

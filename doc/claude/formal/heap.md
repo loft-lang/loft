@@ -193,16 +193,14 @@ index becomes `nullref` plus a recoverable fault rather than a silent read.
                    file's bytes, a native library's) are never written through: a write to one
                    is refused when the program is built (`const-to-plain-parameter`, the
                    constant-write refusal), and a constant handed to a writing parameter is a
-                   COPY, so the locked store itself never reaches a write.  That leaves the lock
-                   a program sets at run time, `d#lock = true`, as the one source of a locked
-                   store a write can meet: the lock test stays on exactly the writes whose
-                   store can be one a `#lock = true` reaches, and every other write through a
-                   held header carries no test.  Never a switch over the whole program: a
-                   `#lock` on one store costs nothing to writes into another.  THE RISK: a
-                   new way for a store to become read-only at run time joins `#lock` here, or
-                   a refused write becomes a silent successful one — the one outcome
-                   (H-WriteLocked) rules out.  Not built yet: every write through a held
-                   header tests the lock.
+                   COPY, so the locked store itself never reaches a write.  A `par` worker's
+                   copy of its parent's data is refused the same way, through every call.
+                   `#lock`, the lock a program could set at run time, is removed (@C179):
+                   the one store still made read-only at run time is a value `expose` pins
+                   for a host.  THE RISK: a new way for a store to become read-only at run
+                   time, or a refused write that becomes a silent successful one — the one
+                   outcome (H-WriteLocked) rules out.  Not built yet: every write through a
+                   held header still tests the lock (@C179 retires it).
   (H-Write-Else)  an assignment STATEMENT may end in `else { B }`: `place = v else { B }`
                    (and `place op= v else { B }`).  The place and `v` are each evaluated ONCE,
                    the write is attempted, and B runs exactly when it did NOT take — (H-WriteNull)

@@ -222,10 +222,6 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
       // `file_map` is the one producer of a foreign store, and a mapped file is read-only.
       foreign = true;
       locked = true;
-    } else if n == "n_set_store_lock" {
-      // `@FR-R-NoLocks`: a store is read-only only through `#lock = …`, a mapped file or a
-      // constant store.
-      locked = true;
     } else if d.position.file.ends_with("02_files.loft") && !n.starts_with("Op") && !n.contains("#") {
       // `@FR-Path-Case`: a name is compared with its directory's entries through the full
       // lowercase mapping, the table `to_lowercase` registers.  The library is the file's

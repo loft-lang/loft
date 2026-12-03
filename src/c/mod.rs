@@ -2217,7 +2217,6 @@ fn host_native_c(name: &str) -> Option<&'static str> {
         "n_directory" => Some("loft_directory"),
         "n_user_directory" => Some("loft_user_directory"),
         "n_program_directory" => Some("loft_program_directory"),
-        "n_set_store_lock" => Some("loft_set_store_lock"),
         "n_store_reclaim" => Some("loft_store_reclaim"),
         "n_yield_frame" => Some("loft_yield_frame"),
         "n_reflect_type" => Some("loft_reflect_type"),
@@ -3262,10 +3261,9 @@ fn unit_defines(
         cx.unicode_case(false);
         out.push_str("#define LOFT_PATH_FOLD 1\n");
     }
-    // `@FR-R-NoLocks`: a store is read-only only through `#lock = …`, a mapped file
+    // `@FR-R-NoLocks`: a store is read-only only through a mapped file
     // (`file_map`) or a constant store; a unit that reaches none of them meets no locked write.
-    let locks = reaches_std("n_set_store_lock")
-        || reaches_std("n_file_map")
+    let locks = reaches_std("n_file_map")
         || cx
             .consts
             .borrow()

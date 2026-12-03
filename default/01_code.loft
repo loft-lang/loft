@@ -2396,18 +2396,9 @@ fn OpAppendStackCharacter(pos: const u16, v1: character);
 // Clear a stack text variable.
 fn OpClearStackText(pos: const u16);
 #loft" #arm guard(pos >= 16 && pos <= sp): crt::ref_text_clear(crt::peek_u32(base, sp - pos) & 65535, crt::peek_u32(base, sp - pos + 4), crt::peek_u32(base, sp - pos + 8));"
-// Read the lock state of the store containing a reference.
-// Returns true when the store is locked against writes.
+// Whether the store containing a reference is read-only: the test a write's `else` arm makes
+// (`place = v else { … }`).  Compiler-generated; loft source never names it.
 fn get_store_lock(r: reference) -> boolean;
-#pure
-// Lock the store containing a reference, preventing further writes.
-// Only `true` is accepted from loft code via d#lock = true.
-// A non-const variable may also use d#lock = false to unlock.
-// #pure from a par-safety standpoint — workers
-// receive their own cloned stores, and (un)locking a worker-local
-// store cannot affect parent state.  Compiler-generated `const`
-// wrappers call this around every `const` ref param.
-fn set_store_lock(r: reference, locked: boolean);
 #pure
 // Soft "don't free" marker for the fn-call deep-copy bracket.
 // Only suppresses `OpCopyRecord`'s `0x8000` source-free (and explicit

@@ -42,6 +42,12 @@ file takes longer (up to about half again; a small file is unchanged); in return
 reading the data no longer pays for checks in its loops.  A `.guard` that does not match its
 file is still reported and the file read, as before.
 
+**`#lock` is removed.**  `x#lock = true` and reading `x#lock` no longer build; the message says
+what to write instead: declare the value `const` (a parameter `p: const T`, a local `const x =
+…`), and every write through it is refused when the program is built — wherever it would have
+happened — instead of stopping the program when it runs.  To change a copy, bind one
+(`w = x`).
+
 **Writing into a constant is an error when the program is built.**  `NAMES[0] = …`,
 `NAMES += […]` and the same inside a closure used to stop the program when the write ran; now
 the program does not build, and the message says what to do: bind the constant to a local

@@ -13,7 +13,7 @@ use opt_non_sentinel;
 
 // `is_store_bracket`: the natives the compiler writes around a call's reference arguments.
 fn is_store_bracket(name: text) -> boolean {
-  name == "n_set_store_lock" || name == "n_protect_store_frees" || name == "n_unprotect_store_frees"
+  name == "n_protect_store_frees" || name == "n_unprotect_store_frees"
 }
 
 // `is_store_entry`: `@FR-R-KeyedEntry`'s probe, a store call that calls no loft code.

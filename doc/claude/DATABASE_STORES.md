@@ -276,24 +276,13 @@ These methods are surfaced to loft code via two native functions registered in `
 
 The `reference` parameter type accepts any concrete `Reference` type at call sites thanks to the type-compatibility check in the parser.
 
-### `d#lock` Syntax
+### `#lock` is removed
 
-Loft code interacts with store locks through the `#lock` pseudo-field syntax:
-
-```loft
-c#lock        // read: boolean — true if the store is locked
-c#lock = true // write: lock the store
-```
-
-**Parser routing** (`src/parser/collections.rs` and `src/parser/expressions.rs`):
-- `iter_op` detects the `lock` keyword and emits `n_get_store_lock(c)` for reads.
-- `towards_set` converts a `n_get_store_lock` call into `n_set_store_lock` for the left-hand side of an assignment.
-- `parse_assign` validates the assignment: only a literal `true` or `false` is accepted (not an expression); assigning `false` to a `const` variable or argument is a compile-time error.
-
-**Constraints enforced by the compiler**:
-1. `d#lock` is only valid on `Reference` or `Vector` typed variables; any other type is a diagnostic error.
-2. The right-hand side must be a constant boolean (`true` or `false`).
-3. `d#lock = false` on a `const` variable is a compile-time error.
+`x#lock` and `x#lock = …` are a build error (@C179): a value is made read-only by `const`, and a
+write through `const` is refused when the program is built.  The store's `read_only` byte stays
+for the read-only-by-construction stores — a constant, a mapped file, a foreign buffer, a `par`
+worker's copy, a value `expose` pins — and `n_get_store_lock` still reads it for a write's
+`else` arm.
 
 ### `const` Variables and Arguments
 

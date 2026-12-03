@@ -2435,7 +2435,7 @@ fn is_free(b: ir::Bundle, v: ir::Node) -> boolean {
   match loop_shape::unspan(v) {
     NdCall { def_nr, args: _ } => {
       name = def_name(b, def_nr);
-      name.starts_with("OpFree") || name == "OpDropFnRef" || (name.starts_with("t_") && (name.ends_with("_OpDrop") || name.ends_with("_OpDropAll"))) || name == "n_set_store_lock"
+      name.starts_with("OpFree") || name == "OpDropFnRef" || (name.starts_with("t_") && (name.ends_with("_OpDrop") || name.ends_with("_OpDropAll")))
     },
     NdIf { cond: _, t, f } => {
       if loop_shape::unspan(f) != NdNull {

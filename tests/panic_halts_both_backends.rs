@@ -123,7 +123,7 @@ fn panic_halts_reports_and_exits_nonzero_on_both_backends() {
 /// an internal assert.
 ///
 /// `Store::read_only` is one flag for three different things — the const store, a worker
-/// borrow, and the user's own `d#lock = true` — and only the last is a mistake an author
+/// borrow, and a store the program pinned (`expose`) — and only the last is a mistake an author
 /// can make and fix.  All three used to abort through the same `assert!` in
 /// `Store::addr_mut`, so a two-line loft program exited 101 with `panicked at
 /// src/store.rs:2893`, the store's internal `rec`/`fld` numbers, and an invitation to set
@@ -143,7 +143,7 @@ fn panic_halts_reports_and_exits_nonzero_on_both_backends() {
 fn a_write_to_a_user_locked_store_is_a_loft_fault_on_both_backends() {
     let src = "struct C { val: integer }\n\
                fn main() {\n  println(\"before\");\n  d = C { val: 5 };\n  \
-               d#lock = true;\n  d.val = 99;\n  println(\"AFTER-WRITE\");\n}\n";
+               expose(1, d);\n  d.val = 99;\n  println(\"AFTER-WRITE\");\n}\n";
     let mut legs = vec![("--interpret", run("--interpret", src, "li"))];
     if have_rustc() {
         legs.push(("--native", run("--native", src, "ln")));
