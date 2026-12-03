@@ -1624,8 +1624,104 @@ pub fn trace_row(env: &str, function: &str, var: &str, first: bool, line: u32, a
     {
         sinks.push((env.to_string(), f));
     }
+    let kind = if first { "first" } else { "re" };
+    let row = format!("{function}\t{var}\t{kind}\tL{line}\t{arm}");
+    // Inside a writer's ATTEMPT the row waits for its verdict (`trace_attempt`).
+    let held = PENDING.with(|p| {
+        p.borrow_mut()
+            .last_mut()
+            .map(|rows| rows.push((env.to_string(), row.clone())))
+            .is_some()
+    });
+    if held {
+        return;
+    }
     if let Some((_, f)) = sinks.iter_mut().find(|(e, _)| e == env) {
-        let kind = if first { "first" } else { "re" };
-        let _ = writeln!(f, "{function}\t{var}\t{kind}\tL{line}\t{arm}");
+        let _ = writeln!(f, "{row}");
+    }
+}
+
+thread_local! {
+    /// The rows of the writer attempts in progress, innermost last (`trace_attempt`).
+    static PENDING: std::cell::RefCell<Vec<Vec<(String, String)>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Run one ATTEMPT of a writer — a form it may decline and then write the function again
+/// without (a transient site, a positional consumer, a cold-exit plan) — so the lowering census
+/// sees only what was emitted: the attempt's trace rows are kept when it succeeds and dropped
+/// when it is declined.  Without this a declined attempt's rows for the statements it reached
+/// paired against the interpreter's as if they were emitted code.
+///
+/// # Errors
+///
+/// Answers what the attempt answers; its error is the writer's decline, passed on unchanged.
+pub fn trace_attempt<T, E>(attempt: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+    PENDING.with(|p| p.borrow_mut().push(Vec::new()));
+    let r = attempt();
+    let rows = PENDING.with(|p| p.borrow_mut().pop()).unwrap_or_default();
+    if r.is_ok() {
+        for (env, row) in rows {
+            let outer = PENDING.with(|p| {
+                p.borrow_mut()
+                    .last_mut()
+                    .map(|o| o.push((env.clone(), row.clone())))
+                    .is_some()
+            });
+            if !outer {
+                write_row(&env, &row);
+            }
+        }
+    }
+    r
+}
+
+/// A kept row, written through [`trace_row`]'s sink (no attempt is open around it now).
+fn write_row(env: &str, row: &str) {
+    let mut parts = row.splitn(5, '\t');
+    let (Some(function), Some(var), Some(kind), Some(line), Some(arm)) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    ) else {
+        return;
+    };
+    let line = line.trim_start_matches('L').parse().unwrap_or(0);
+    trace_row(env, function, var, kind == "first", line, arm);
+}
+
+#[cfg(test)]
+mod trace_attempt_tests {
+    use super::{trace_attempt, trace_row};
+
+    /// The lowering census reads only what a writer emitted: a declined attempt's rows are
+    /// dropped, a kept attempt's rows are written in place, nested attempts follow their own
+    /// verdicts.  Falsified by writing rows straight through inside an attempt: the declined
+    /// row then appears in the file.
+    #[test]
+    fn a_declined_attempt_leaves_no_trace_rows() {
+        let env = "LOFT_TRACE_BIND_ATTEMPT_TEST";
+        let path = std::env::temp_dir().join(format!("trace_attempt_{}.tsv", std::process::id()));
+        // SAFETY: the variable is this test's own name; no other test reads it.
+        unsafe { std::env::set_var(env, &path) };
+        trace_row(env, "f", "a", true, 1, "before");
+        let _: Result<(), ()> = trace_attempt(|| {
+            trace_row(env, "f", "a", false, 2, "declined");
+            Err(())
+        });
+        let _: Result<(), ()> = trace_attempt(|| {
+            trace_row(env, "f", "a", false, 3, "kept");
+            let _: Result<(), ()> = trace_attempt(|| {
+                trace_row(env, "f", "a", false, 4, "inner-declined");
+                Err(())
+            });
+            Ok(())
+        });
+        let text = crate::file_access::read_to_string(path.as_path()).expect("read the trace");
+        let arms: Vec<&str> = text.lines().filter_map(|l| l.rsplit('\t').next()).collect();
+        assert_eq!(arms, ["before", "kept"], "{text}");
+        let _ = crate::file_access::remove_file(path.as_path());
     }
 }

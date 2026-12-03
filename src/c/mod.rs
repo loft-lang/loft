@@ -4294,13 +4294,14 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
     let tried = site.and_then(|tf| {
         let mut s = shapes.clone();
         tf.shape(&mut s);
-        match body::FnWriter::new(cx, d, s, ret)
-            .param_decls(param_decls.clone())
-            .places(places)
-            .transient(tf)
-            .decode_view(has_dv)
-            .write()
-        {
+        match crate::bind_lowering::trace_attempt(|| {
+            body::FnWriter::new(cx, d, s, ret)
+                .param_decls(param_decls.clone())
+                .places(places)
+                .transient(tf)
+                .decode_view(has_dv)
+                .write()
+        }) {
             Ok(b) => {
                 // @decline-owed: a producer whose transient twin cannot be written; and WHICH
                 //   use of the value no transient arm answers — a field set or append that
@@ -4345,13 +4346,14 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
         None if key.is_plain() && cx.ps_plan().roots.contains(&d) => {
             let mut s = shapes.clone();
             body::decode_structure::consumer_shapes(cx, d, &mut s);
-            match body::FnWriter::new(cx, d, s, ret)
-                .param_decls(param_decls.clone())
-                .places(places)
-                .structure(Some(body::decode_structure::PsMode::Consumer(d)))
-                .decode_view(false)
-                .write()
-            {
+            match crate::bind_lowering::trace_attempt(|| {
+                body::FnWriter::new(cx, d, s, ret)
+                    .param_decls(param_decls.clone())
+                    .places(places)
+                    .structure(Some(body::decode_structure::PsMode::Consumer(d)))
+                    .decode_view(false)
+                    .write()
+            }) {
                 Ok(b) => Some(b),
                 Err(why) => {
                     body::decode_structure::declined(cx, d, &why);
@@ -4364,7 +4366,9 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
     let body = match tried {
         Some(b) => b,
         // `@FR-R-Cold`'s loft clause refused its own plan: the function as written.
-        None if cold => match ordinary(true, shapes.clone(), Vec::new(), Vec::new()) {
+        None if cold => match crate::bind_lowering::trace_attempt(|| {
+            ordinary(true, shapes.clone(), Vec::new(), Vec::new())
+        }) {
             Err(e) if e == body::cold::COLD_ESCAPED => {
                 if crate::env_once!(std::env::var("LOFT_TRACE_COLD").is_ok_and(|v| v != "0")) {
                     eprintln!(
