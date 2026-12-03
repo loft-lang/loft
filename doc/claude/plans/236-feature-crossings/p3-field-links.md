@@ -678,13 +678,15 @@ attic; none is a tree, and none is outside a test.  A `&` parameter that is only
 an error (`a02`), so both of a nested pair are always written; the lift of a child into
 its parent's place takes the child as a plain parameter and runs (`a02b`).
 
-**Recommended: N3.**  It is the rule the frame has, applied where it cannot see today;
-it stops no shape that runs right except the benign pair behind a function value; and it
-leaves N4 open, since an error can be dropped later.  D14 and D16 are holes in the same
-refusal and close with it or beside it.  **Assumed, not measured:** that the callee's
-liveness pass can run with a parameter taken as a link inside another; what the pair
-facts cost to compute.  **The owner's call — not ruled, not built**:
-[README.md § C15](README.md#c15--two--arguments-one-inside-the-other-the-owners-call).
+**Ruled (owner, 2026-12-03): N2** — a call that hands two `&` parameters one place
+inside the other is refused when the callee writes the outer whole, anywhere in its
+body or in what it calls; a callee the call cannot see is taken to do so.  The owner's
+measure for a question at this depth: the rule has to read as logical, no more.  N2
+costs two shapes that run right today and that no code outside these probes has (`a07`,
+`a10`: their expectation is now the refusal).  D14 and D16 are holes in the same
+refusal.  The guards: `nested/a04`, `a07`, `a09`–`a13` refused; `a01`, `a03`, `a06`,
+`a08` to keep running.  Not built:
+[README.md § C15](README.md#c15--two--arguments-one-inside-the-other-ruled).
 
 ## Gaps — refusals the rules do not give
 
@@ -917,8 +919,8 @@ each: [README.md § C11](README.md#c11--one-shape-per-place-no-kind-at-run-time-
    Owed: the sentence in `(F-ParamRef)` and its `@C` entry.
 2. **Two `&` arguments, one inside the other.**  `(B-Ref-Reshape)` names `f(v[i], v)`;
    the pair of two `&` places is not written, and the vector twin is already refused
-   (D4).  Four alternatives, validated, the frame's own rule through the call
-   recommended: [README.md § C15](README.md#c15--two--arguments-one-inside-the-other-the-owners-call).
+   (D4).  Ruled: refused when the callee writes the outer whole —
+   [README.md § C15](README.md#c15--two--arguments-one-inside-the-other-ruled).
 3. **`(B-OutOfLine)`'s refusal clause.**  It names *"a whole variable"*; the
    implementation applies it to a holder's field under the same words, and the `&`
    parameter is exempt from it (G3).  It says which places it covers, or it goes when a

@@ -255,7 +255,7 @@ Seeded from P0 and P1; each pass adds its own.  `C` marks a rule candidate, `F` 
 | C12 | P3 | **A link to an element across the growth of its container — the owner's call.**  Today an address, so growth is refused; with P3-R1 the one call that runs through the stored-back copy (`f(v[i], v)`, the callee grows `v` and replaces the element) is refused too.  Four alternatives, validated: refuse; the compiler writes the index form; a wider `&Rec`; a link that follows its element (declined in @PLN130) | the index form by hand is right on both backends in every case tried and costs nothing measurable (487 ms against 505 by address, a hundred million accesses); the refusal would add an error to a running call; existing code with the shape: tests and probes of the rule only | **answered by C13**: growth is a move the link follows; the index form (X2) is its compile-time half — [§ C12](#c12--a-link-to-an-element-across-growth-the-owners-call) |
 | C13 | P3 | **A link follows its element — the owner's direction (2026-12-03).**  An insert, a removal or growth before the element a link names leaves the link on that element, as a walk's place already is `(I-Position)`; where the compiler proves the vector unaltered, the code is today's | the walk's table holds in 10 probes; a registered step costs 5.3 ns against 1.0 ns, and 54 of 2,607 walks in the self-hosted compiler are registered; the fix-up at the move is right by hand in 6 cells; every link that compiles today is already proved | **direction set; not built** — [§ C13](#c13--a-link-follows-its-element-the-owners-direction) |
 | C14 | P3 | **A link whose own element is removed — ruled (owner, 2026-12-03): the variable names the removed object.**  It can be observed and changed; the changes land nowhere unless it is added again before its scope ends.  The alternatives weighed: a halt, refusing the removal, an absent link | the ruling is the only column that breaks no program running today and it turns three lost writes right; six of its seven probes are right today on both backends, the store records silent; a halt would stop three programs that run | **ruled; not built** — three sub-rulings open (one removed object or one a name; the advice; `e#index`) — [§ C14](#c14--a-link-whose-own-element-is-removed-ruled) |
-| C15 | P3 | **Two `&` arguments, one inside the other — the owner's call.**  `zap(t.left, t.left.left)` is accepted; when the callee ends the outer, a write through the inner is dropped, lands on another node or crashes (P3-D4).  Four alternatives: refuse by shape; refuse when the callee writes the outer whole; the frame's own rule through the call; the ended node lives on as C14's removed object | in one frame the rule answers every shape as wanted (7 probes); the callee's summary exists and is transitive; by shape refuses four shapes that run right today; no call in 5,037 files hands nested tree places, and none outside a test hands any | **open** — recommended: the frame's rule through the call — [§ C15](#c15--two--arguments-one-inside-the-other-the-owners-call) |
+| C15 | P3 | **Two `&` arguments, one inside the other — ruled (owner, 2026-12-03): refused when the callee writes the outer whole.**  `zap(t.left, t.left.left)` is accepted today; when the callee ends the outer, a write through the inner is dropped, lands on another node or crashes (P3-D4).  A callee the call cannot see is taken to write it | the callee's fact exists and is transitive; in one frame the rule answers every shape (7 probes); the ruling costs two shapes that run right today; no call in 5,037 files hands nested tree places, and none outside a test hands any | **ruled; not built** — [§ C15](#c15--two--arguments-one-inside-the-other-ruled) |
 | F1 | P2 | Classify OCAML_BAR A5: a generic recursive enum still needs `reference<Tree<T>>`, or `(T-Recursive)`'s out-of-line field now covers it | the bar row predates `T-Recursive` | P2 measures it |
 | F2 | P7 | Classify OCAML_BAR C6 (exhaustiveness through nesting, PARTIAL): `(M-Total)` defines totality through nested field patterns, so the PARTIAL is a defect or a deviation rather than a missing feature | the bar row, `(M-Total)` | **classified**: a rule wording defect, settled with C8 (the compiler was sound) |
 | F3 | P7 | Feature: nested exhaustiveness (OCaml's and Rust's pattern-matrix check) — accept arms that cover a variant together, and name the exact hole | measured 2026-11-30: of all the stdlib, self-hosted compiler, library and dogfood code, 4 matches nest a variant or literal sub-pattern, and none would drop its catch-all with nested coverage (2 nest a literal, 1 is a cursor match, 1 keeps `_` for other variants); no consumer note or issue asks for it | **not supported by evidence** — reopen on a consumer workaround or gotcha |
@@ -481,7 +481,7 @@ two names of one element stay ONE removed object (today each gets its own copy, 
 the `view-copied` advice goes, since no write is lost any more unless the element is the
 one removed; `e#index` keeps the position the element was removed at.
 
-## C15 — two `&` arguments, one inside the other (the owner's call)
+## C15 — two `&` arguments, one inside the other (ruled)
 
 `zap(t.left, t.left.left)`: a callee is handed a place and a place inside it.  When it
 ends the outer, a write through the inner is dropped, lands on the node that moved up,
@@ -499,12 +499,15 @@ parameter is not an end of the places inside its argument
 | N3 | the frame's rule through the call: refused exactly when the callee's body would be refused had it bound the inner link itself | every use case answers as the frame does: the four right ones run, `a04`, `a11`, `a12`, `a13` are refused | a fact for each ordered pair of `&` parameters; a callee the call cannot see has none, so the pair is refused there, and `a10` (right today) stops — rule owed 7 |
 | N4 | C14's meaning for a node: the ended subtree lives on as a removed object | a node is stored out of line, so the link's address stays good; the answers tabled | **not validated** — no hand-written form; across a call it needs a second form of the callee or run time; it drops the refusal the frame gives today, which cannot be added back |
 
-**Recommended: N3.**  One rule, not two; it stops nothing that runs right but the benign
-pair behind a function value; and N4 stays open, since an error can be dropped later and
-never added.  The census: in 5,037 files, 68 functions take two or more `&` parameters
-and are called 1,185 times; 22 sites hand the same place twice and 6 a vector beside its
-element, all of them tests; none hands nested tree places.  P3-D14 and P3-D16 are holes
-in the same refusal.
+**Ruled (owner, 2026-12-03): N2.**  The call is refused when the callee writes the outer
+whole, anywhere in its body or in what it calls, and a callee the call cannot see is
+taken to do so.  The owner's measure for a question at this depth: the rule has to read
+as logical, no more — so a refinement of this kind is settled by the simplest such rule
+and is not brought as a decision.  The cost: `a07` and `a10` run right today and are
+refused; no code outside the probes has either shape.  The census: in 5,037 files, 68
+functions take two or more `&` parameters and are called 1,185 times; 22 sites hand the
+same place twice and 6 a vector beside its element, all of them tests; none hands
+nested tree places.  P3-D14 and P3-D16 are holes in the same refusal.
 
 ## P2 — the validation batches: what they found and what was ruled
 
@@ -689,7 +692,7 @@ variable, a holder's field, a keyed element's field, 171 of 400 cells.
 - **The step and the unlink differ by one `&`, and no lint can guard a list.**  A limit of
   the spelling the owner chose over Rust's types, to be stated where the feature is taught.
 
-Rules owed: seven — the first ruled (P3-R1); the second is C15; the third, fourth and fifth dissolve under C11; the sixth is C13's text for `(B-Disturb)`, with C14 for its last event; the seventh is `(O-Opaque)`'s sentence for a disturbance (P3-D13).  Features wanted: none.
+Rules owed: seven — the first ruled (P3-R1); the second ruled (C15); the third, fourth and fifth dissolve under C11; the sixth is C13's text for `(B-Disturb)`, with C14 for its last event; the seventh is `(O-Opaque)`'s sentence for a disturbance (P3-D13).  Features wanted: none.
 
 ## P13 — "cannot" claims expire (XS–S)
 
