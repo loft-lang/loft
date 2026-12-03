@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a whole write through `&Rec` to a variable, seen from a second holder (p3-field-links.md § D12).
+// The variable is handed twice: as `&Rec` and as a plain parameter, which aliases it `(F-ParamHeap)`.
+// EXPECT: TWO:20 TWO:20
+struct Rec { n: integer, t: text }
+fn both(e: &Rec, a: Rec) -> text { e = Rec { n: 20, t: "TWO" }; "{a.t}:{a.n}" }
+fn main() {
+  r = Rec { n: 2, t: "two" };
+  inside = both(r, r);
+  println("{inside} {r.t}:{r.n}");
+}

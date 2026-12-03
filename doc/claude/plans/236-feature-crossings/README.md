@@ -504,6 +504,7 @@ variable, a holder's field, a keyed element's field, 171 of 400 cells.
 | P3-D9 | Defect (`silent-wrong`, a backend disagreement) | a small record a callee only reads is passed as its fields: `fn f(x: &integer, c: C) -> integer { x = 5; c.n }` answers 1 on the interpreter and under `--ship`, 5 under `--native` | `alias/q12` | `(F-ParamHeap)`: the three configurations agree |
 | P3-D10 | Defect (`silent-wrong`) | the stored-back copy of P3-D5 evaluates the argument's place a second time: `rep(v[nxt(k)])` runs `nxt` twice and replaces the wrong element; an `L?` field runs it five times and loses the write; a callee that changes the record the index is read from moves the write | `element-link/x1`, `x4`, `x5`, `x7` | goes with P3-D5's cure; a store-back kept anywhere keeps the index value |
 | P3-D11 | Defect (`silent-wrong`, corruption) | a whole write through a local link to a keyed element writes the key field: the element is reachable by neither key and a `sorted` is out of order; the same write on the place keeps the key | `element-link/c10j`, `c10o` | the compiler; `(B-Ref-Uniform)` and `(B-Disturb)`'s re-key already rule |
+| P3-D12 | Defect (`silent-wrong`, store lifetime) | a whole write through `&Rec` to a VARIABLE swaps the variable's handle: a plain parameter of the same variable reads the old record (`both(r, r)` answers `two:2`), a closure reading it reads a freed one or frees a store twice | `kind/r1`, `r2` | `(F-ParamHeap)` or `(B-Ref-Reshape)`'s refusal; goes with the write-into of the first design note |
 | P3-G1 | Gap (refusal) | nothing BELOW a nullable record field stored in line can be linked or handed to `&` — `cur = &b.root.right`, `inc(x.a.n)` — where a non-null field, a child and a view bound first are taken | 32 matrix cells, `link-root/k18`–`k32` | fixed, or `(B-Ref-Lvalue)` lists it |
 | P3-G2 | Gap (refusal) | a keyed element's field is not accepted by a `&` parameter, where a local link binds it | 25 matrix cells | the same |
 | P3-G3 | Gap (a rule to revisit) | `(B-OutOfLine)` refuses a whole write through a local link that went from a variable to a field; the `&` parameter makes that write | `link-root/k05`, `k15`, `k16`, `a02v` | the first design note below |
@@ -524,14 +525,16 @@ variable, a holder's field, a keyed element's field, 171 of 400 cells.
   missing from the link, as it is from the place return.  Proposed: the link matrix as a
   gate (600 cells, 1 min 44 s on the interpreter); the four rule sentences of § Rules owed;
   then a link value that carries its kind at run time, and an in-line record handed to `&`
-  by its address.  **Investigated** ([the four
+  by its address.  **Investigated** ([five
   alternatives](p3-field-links.md#the-first-design-note-investigated-where-a-link-keeps-the-kind-of-its-place)):
-  a parameter already carries the kind at run time and a local link has it fixed at compile
-  time, which accounts for 167 of the 171 failing root cells; a compile-time kind cannot
-  exist for the build loop, one layout leaves the variable and the in-line record, so the
-  choice is to state the layout or to hide it.  Recommended: the run-time kind for every
-  link, with refusals at once for the two silent rows (P3-D1, P3-D2); the tag measures
-  free from a child start.
+  a parameter carries the kind at run time and a local link has it fixed at compile time,
+  which accounts for 167 of the 171 failing root cells.  A run-time kind for every link was
+  recommended and is withdrawn on the owner's objection — the emitted C reads the tagged
+  cell three times a loop turn.  **Recommended instead: give the PLACE one shape per type
+  at compile time** — a linked variable of a recursive type takes the field shape (the
+  head node written by hand is right in 500 of 500 cells), a holder's field of such a type
+  is stored out of line, a whole write through `&Rec` is written into the record — so a
+  link has one kind and the parameter's tag can go.  It does not give P3-C1's element link.
 - **The step and the unlink differ by one `&`, and no lint can guard a list.**  A limit of
   the spelling the owner chose over Rust's types, to be stated where the feature is taught.
 

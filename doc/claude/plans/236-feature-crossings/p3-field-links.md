@@ -16,7 +16,7 @@ stream; nothing here is fixed and nothing is filed.
   `--native --ship`, and the store records (`LOFT_OWN_ORACLE=check-records`) for every hand
   probe; `#width 32` for the 33 idiom probes; `--html` in headless Chromium for eight; a
   library in both import forms.
-- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 181 programs in eight series
+- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 184 programs in eight series
   and a library,
   run by `LOFT=<binary> probes/p3-field-links/run_probes.sh probes/p3-field-links/<series>`,
   and the generated link matrix, `link_matrix.py`, 600 cells.  A probe whose expectation
@@ -538,28 +538,77 @@ too (a child start: 0 of 200; a variable start: D3's cell only).
 | A | **State the layout.**  The rules list the exceptions and the compiler refuses what it cannot do: a re-point of a link bound to a variable, a local link to a holder's field, an in-line record handed to `&` through a function value.  The taught idiom is a cursor that starts at a child (a head node) or a `&` parameter called by name | the idiom holds: 200 of 200 cells from a child; 48 of 50 from a variable or a holder through a parameter called by name (the two are D3).  Existing code that would be refused: 17 re-points of a variable-bound link, all in 6 programs that test that rule; no local link to a holder's field; 16 function types taking a `&Record`, in 4 suite cells | `(B-Ref-Uniform)` and `(B-OutOfLine)`'s *"not observable"* each take an exception, and the first spelling a programmer writes — `cur = &head` — is the refused one |
 | B | **One layout.**  A field whose type lies on a size cycle is stored out of line wherever it sits, so `h.head` is a child slot | 5 such fields in the corpus, all suite cells | a VARIABLE is still no slot (D1, G3 stay), and a non-null record field and a record element stay in line (D2's `q16`, D5's non-null rows): it closes the holder rows for `L?` and nothing else |
 | C | **The kind at compile time**, for a parameter as for a local link: one callee body per kind of place | — | no static kind exists for the commonest program: in `cur = L { v: x }; cur = &cur.next;` from a variable the link is variable-kind on the first turn and field-kind after.  That is `(B-OutOfLine)`'s refusal clause, restated; and a function value has no body to pick |
-| D | **The kind at run time, for every link.**  A local link is the cell a parameter already is, and the cell learns the in-line kinds | the parameter is this construction for two kinds, and right in every root cell but D3's.  Cost at the ship tier, a hundred million steps down a list (medians of seven runs): a plain view 341 ms, a local link 325 ms, a parameter from a child 260 ms, a parameter from a variable 696 ms — the tag is free from a child and costs a factor two from a variable (cause not looked for) | **assumed**: that the cell's word has room for two more kinds (bits 29 to 31 of the position are taken); that an in-line nullable slot can be written through a link at all, which is the reason the store-back was built; D3 lies in this path and comes first |
+| D | **The kind at run time, for every link.**  A local link is the cell a parameter already is, and the cell learns the in-line kinds | the parameter is this construction for two kinds, and right in every root cell but D3's.  Cost at the ship tier, a hundred million steps down a list (medians of seven runs): a plain view 341 ms, a local link 325 ms, a parameter from a child 260 ms, a parameter from a variable 696 ms.  The factor two is not the variable: the same walk from a variable holding a COPY of the list takes 290 ms.  It belongs to the tagged walk over a list built by front pushes; cause not found | **assumed**: that the cell's word has room for two more kinds (bits 29 to 31 of the position are taken); that an in-line nullable slot can be written through a link at all, which is the reason the store-back was built; D3 lies in this path and comes first |
 
 **Counted over** 5,975 programs (the suite, `tests/`, `lib/`, `default/`, `doc/`) by a
 text scan, not by the compiler: 57 hold a recursive struct.  A local clone of the core
 libraries (46 programs) holds no link to a variable, no re-point and no `&T?` parameter.
 The consumer applications were not read.
 
-**The reading.**  C is not available and B is partial, so the decision is between
-stating the layout (A) and hiding it (D).  The rules already chose: *"the layout is not
-observable"*, *"a link is used as its source is"*.  D keeps both sentences; A rewrites
-them and refuses the natural spelling, to protect a representation choice the parameter
-has already left behind.  And almost nothing is built on the root shapes yet, so either
-way costs least now.
+**The reading, first.**  C is not available and B is partial, so the choice looked like
+stating the layout (A) or hiding it behind a run-time kind (D), and D was recommended.
 
-**Recommended**: D as the destination, and A's refusals at once for the SILENT rows only
-— D1's re-point and D2's function value answer wrong today without a word, a refusal is
-dropped later at no cost, and no existing program outside the rule's own tests uses
-either.  In order: the link matrix as a gate; D3; the local link as the parameter's
-cell, with which D1, G3 and the refusal clause of `(B-OutOfLine)` go (rule owed 3
-dissolves); then the in-line kinds, with which D2, D5, D10, G1 and G2 go and rules owed
-4 and 5 need no exception.  An element as a kind (P3-C1) is the same cell once more.
-**Not ruled, not built.**
+**The owner's objection (2026-12-03): a run-time kind blocks optimisation.**  The emitted
+C bears it out.  The body of `walk(slot: &L?)`, one turn of its loop
+(`--native-emit`, `kind/m4`):
+
+```c
+t2 = (uint8_t) (loft_slot_read(cx, *v0_slot).store_nr == 0xFFFF);          /* slot != null */
+t4 = loft_get_int(cx, loft_slot_read(cx, *v0_slot), 0);                     /* slot.v       */
+v2__slot_slot_1 = loft_slot_tag(cx, loft_field(cx, loft_slot_read(cx, *v0_slot), 8));
+```
+
+Three reads of the cell, each a test of the tag and a load of the child it names, where a
+local link holds one cached view.  (Whether the C compiler merges the three was not
+checked; the times above say it does not always matter and once matters by a factor two.)
+The recommendation is therefore withdrawn, and the alternative that the first reading
+missed is the fifth: it ruled out a compile-time kind in the LINK and never asked for a
+compile-time shape of the PLACE.
+
+**E — every place a link can name has one shape per type, chosen at compile time.**
+Then a link has one kind, the callee needs no tag, and the tag the parameter carries
+today can go.  By type:
+
+| The link's type | Today | Under E | Evidence |
+|---|---|---|---|
+| `&T?`, `T` on a size cycle (a list or tree cursor) | a child field is a slot; a variable is a view, told apart by the run-time tag; a holder's field is copied in and stored back | every place is a child slot.  A holder's field of such a type is stored out of line (alternative B, 5 fields in the corpus).  A VARIABLE whose link is taken, or that is handed to a `&T?` parameter, is given the field shape by the compiler — the head node a programmer writes by hand today.  Both are decided per variable and per field at compile time | the hand-written form is right in **500 of 500** cells on the interpreter: 200 from a local head node, and 300 from a head node kept in a holder, in a keyed element and in a vector element (`link_matrix_headnode.py`), with every walker, a function value and a lambda included |
+| `&Rec`, a record not on a cycle | a variable: the whole write SWAPS the variable's handle for a new record.  A record in line: copied in, stored back | the link is the record's address and a whole write is written INTO that record | the handle swap is itself a defect (D12 below): every other holder of the old handle is left behind.  Writing into the record has no second holder to miss |
+| `&S?`, `S` not on a cycle | a variable: a handle or null.  A field: a tagged slot, copied in and stored back | the link is the slot's address; a linked variable takes the slot's shape | **assumed** — no hand-written form exists to probe |
+
+What E costs: one small record for each root variable that is linked (the others keep
+today's representation and today's optimisations — the price is paid by address-taken
+variables only, known at compile time), and a copy where a handle is swapped today.
+**Assumed, not measured:** that the tag has no second use that keeps it (the absent
+exit of a `-> &T?` return shares the bit); the cost of writing a large record into place
+against a handle swap; that a variable's shape can differ by whether it is linked without
+showing in `(B-Copy)` or in a closure's capture.
+
+**What E does not give: the element link of P3-C1.**  An address is ended by growth, so
+with E alone the ruling refuses `q22`, as first recorded.  A position link needs the
+container's place and an index — a second, wider link shape for elements, also fixed at
+compile time where the argument is written `v[i]`, and a path for a nested one.  That is
+its own decision and is left open.
+
+### D12 — a whole write through `&Rec` to a variable swaps its handle (silent, store lifetime)
+
+```loft
+fn both(e: &Rec, a: Rec) -> text { e = Rec { n: 20, t: "TWO" }; "{a.t}:{a.n}" }
+inside = both(r, r);             // "two:2" — `a` still reads the record `r` no longer is
+```
+
+`kind/r1`, both backends and both builds; a field write through the same pair is live
+(`r3`: `two:20`).  With a closure that reads `r` the old record is freed under it: a
+freed read on the interpreter, *"a store was freed twice"* on the C backend (`r2`,
+which the store records report; they are silent on `r1`).
+`(F-ParamHeap)` gives `TWO:20`, or `(B-Ref-Reshape)` refuses the call for the
+reassignment — it does neither.  D7 is the same event on a `&S?`.
+
+**Recommended** (not ruled, not built): E as the destination; A's refusals at once for
+the silent rows, as before — D1's re-point, D2's function value, and D12's pair.  In
+order: the link matrix as a gate; D3; the linked variable in field shape, with which D1,
+G3 and the refusal clause of `(B-OutOfLine)` go and the parameter's tag becomes constant;
+the write-into for `&Rec`, with which D5's and D10's non-null rows and D12 go; the
+holder's field out of line; the tagged slot last.
 
 ## Rules owed
 
