@@ -17,9 +17,10 @@
 //
 // The controls are half the file and they are what keeps the rule from becoming
 // over-approximation: a callee that touches nothing, one that writes an unrelated field, one
-// that grows a SIBLING field and one that grows a container nobody views must all leave the
-// view ALIASING, and the cells prove it by writing through the view and reading the container
-// back.
+// that grows a SIBLING field and one that grows a container nobody views must all leave a `&`
+// link into the container legal, and the cells prove it by writing through the link and
+// reading the container back.  A plain bind is a copy (`@FR-B-Copy`), so a link is the only
+// binding whose write can show the place survived; an over-reaching walk refuses the program.
 //
 // `LOFT_POISON=1`, `LOFT_POISON_CLAIM=1`, `LOFT_STRICT_STORES=1` and
 // `LOFT_NATIVE_LEAK_CHECK=1`: all sixteen pairs are clean under every one of them, on both
@@ -147,31 +148,33 @@ fn c_rm_below_callee() -> integer {
 }
 fn remove_last(sc: Sc) { sc.els.remove(3); }
 
-// c8 — CONTROL: the callee reads and returns, disturbing nothing.  The view must still
-// ALIAS, so the write through it reaches the container: 60, not the original 1.
+// c8 — CONTROL: the callee reads and returns, disturbing nothing.  A `&` link into the
+// container stays legal (`(B-Ref-Reshape)` refuses one only across a disturbance), so the write
+// through it reaches the container: 60, not the original 1.  The controls are links because a
+// plain bind is a COPY (`@FR-B-Copy`): an over-reaching walk would refuse these programs.
 fn c_alias_inline() -> integer {
-  sc = mk(); e = sc.els[0]?;
+  sc = mk(); e = &sc.els[0];
   k = len(sc.els);
   e.a = 60;
   (sc.els[0]?.a) + k - 4
 }
 fn c_alias_callee() -> integer {
-  sc = mk(); e = sc.els[0]?;
+  sc = mk(); e = &sc.els[0];
   k = touch_nothing(sc, 0);
   e.a = 60;
   (sc.els[0]?.a) + k - 4
 }
 
 // c9 — CONTROL: the callee writes an UNRELATED field of the same struct.  A field write is
-// not one of `(B-Disturb)`'s events, so the view still aliases.
+// not one of `(B-Disturb)`'s events, so the link stays legal and the write lands.
 fn c_other_inline() -> integer {
-  sc = mk(); e = sc.els[0]?;
+  sc = mk(); e = &sc.els[0];
   sc.tag = "other";
   e.a = 61;
   sc.els[0]?.a
 }
 fn c_other_callee() -> integer {
-  sc = mk(); e = sc.els[0]?;
+  sc = mk(); e = &sc.els[0];
   write_other_field(sc);
   e.a = 61;
   sc.els[0]?.a
@@ -224,30 +227,30 @@ fn c_plain_callee(n: integer) -> integer {
 }
 
 // c13 — CONTROL: the callee grows a SIBLING field of the same struct.  A growth of one field
-// does not end the places inside another, so the view still aliases and the write lands.
+// does not end the places inside another, so the link stays legal and the write lands.
 fn c_sibling_inline(n: integer) -> integer {
-  sc = mk(); e = sc.els[0]?;
+  sc = mk(); e = &sc.els[0];
   for _i in 0..n { sc.other += [El { nm: "s", a: 5, b: 5 }]; }
   e.a = 62;
   (sc.els[0]?.a) + len(sc.other) - n
 }
 fn c_sibling_callee(n: integer) -> integer {
-  sc = mk(); e = sc.els[0]?;
+  sc = mk(); e = &sc.els[0];
   grow_sibling(sc, n);
   e.a = 62;
   (sc.els[0]?.a) + len(sc.other) - n
 }
 
-// c14 — CONTROL: the callee grows a container the caller does NOT hold a view into.  Nothing
-// of this frame's is disturbed, so the write through the view lands.
+// c14 — CONTROL: the callee grows a container the caller does NOT hold a link into.  Nothing
+// of this frame's is disturbed, so the write through the link lands.
 fn c_unrelated_inline(n: integer) -> integer {
-  sc = mk(); other = Sc { els: [], other: [], tag: "o" }; e = sc.els[0]?;
+  sc = mk(); other = Sc { els: [], other: [], tag: "o" }; e = &sc.els[0];
   for _i in 0..n { other.els += [El { nm: "g", a: 999, b: 999 }]; }
   e.a = 63;
   (sc.els[0]?.a) + len(other.els) - n
 }
 fn c_unrelated_callee(n: integer) -> integer {
-  sc = mk(); other = Sc { els: [], other: [], tag: "o" }; e = sc.els[0]?;
+  sc = mk(); other = Sc { els: [], other: [], tag: "o" }; e = &sc.els[0];
   grow_field(other, n);
   e.a = 63;
   (sc.els[0]?.a) + len(other.els) - n
