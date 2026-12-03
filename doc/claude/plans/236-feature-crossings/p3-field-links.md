@@ -601,13 +601,14 @@ with their scope (`k6`).  They are the guards C13's step 4 must keep green when 
 narrows the copy to this one case.
 
 The three sub-points, settled by the owner's measure (2026-12-03) — the simplest rule
-that reads as logical, and no promise about which change is visible through which name
-once the element is gone, since chasing every such case is arduous:
+that reads as logical.  Where several views of one piece of data can be kept correct,
+they are; the plan does not go all the way, since following every case of which change
+is visible through which name is arduous:
 
-1. **Two names of one element each keep their own value once it is removed.**  Before
-   the removal `e` and `b = v[e#index]` are one element; after it nothing links them
-   (`k7`: `a three:30 b three:3`).  This is what the code does today, and it needs no
-   shared object and no owner for one.
+1. **Two names of one element are one element while it is in the vector; after its
+   removal, keeping them one is welcome where it comes at no extra machinery and is not
+   required.**  Today each keeps its own value (`k7`: `a three:30 b three:3`); a build
+   that keeps them together is as right.  A program relies on neither.
 2. **The advice goes.**  `view-copied` fires today wherever a removal is reachable; under
    the ruling no write is lost unless the element is the one removed, so the compiler
    has no site to name.  The docs say what a write to a removed element is.

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P3 probe — the ruling on a removed element: the variable names the removed object (README.md § C14).
-// Two names of one element, then it is removed: each keeps its own value, and nothing links them after (README.md § C14).  Before the removal a write through one is read through the other.
+// Two names of one element, then it is removed.  Not promised either way (README.md § C14): today each keeps its own value, the answer expected here; a build that keeps them one (`b three:30`) is as right.
 // EXPECT: a three:30 b three:3 | one:1 two:2 four:4
 struct Rec { n: integer, t: text }
 fn mk() -> vector<Rec> { [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }, Rec { n: 4, t: "four" }] }

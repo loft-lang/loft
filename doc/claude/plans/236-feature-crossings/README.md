@@ -476,11 +476,13 @@ this one case.  A change made after the adding-again does not land: an insert co
 (`k3`).
 
 The three sub-points are settled by the owner's measure (2026-12-03): the simplest rule
-that reads as logical, and **no promise about which change is visible through which
-name once the element is gone** — following every such case is arduous and is not this
-plan's aim.  Two names of one element each keep their own value after its removal, as
-the code does today (`k7`); the `view-copied` advice goes; `e#index` keeps the position
-the element was removed at
+that reads as logical.  **Where several views of one piece of data can be kept correct
+they are, and the plan does not go all the way** — following every case of which change
+is visible through which name is arduous and is not its aim.  Two names of one element
+are one element while it is in the vector; after its removal they may each keep their
+own value, as the code does today (`k7`), or stay one where that costs no machinery, and
+a program relies on neither.  The `view-copied` advice goes; `e#index` keeps the
+position the element was removed at
 ([the text](p3-field-links.md#the-next-decision-a-link-whose-own-element-is-removed-2026-12-03)).
 
 ## C15 — two `&` arguments, one inside the other (ruled)
