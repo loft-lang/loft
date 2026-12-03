@@ -115,6 +115,12 @@ const CODES: &[(&str, &str)] = &[
     // `s`, and `d` is never read afterwards — the write is lost.
     // @PLN167 C1's refusal, coded with its arc's formal half (D): a text link keeps the kind of
     // place it was first bound to, `(B-Ref-Repoint)` keeping a link's type.
+    // `(B-Ref-Alias)`: a binding is a link or a copy, by its spelling; a `&` bind of a live
+    // binding that was bound plain would make it both.
+    (
+        "link-of-a-copy",
+        "struct S { n: integer }\nstruct O { s: S }\nfn main() { o = O { s: S { n: 1 } }; x = o.s; x.n = 2; x = &o.s; x.n = 3; print(\"{x.n}\"); }",
+    ),
     (
         "text-link-kind",
         "struct O { s: text }\nfn main() { v = \"ab\"; o = O { s: \"cd\" }; t = &v; t = &o.s; \
