@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Defect: a type with a scope-end hook, updated from itself once: the hook runs at the update on the record that is still in use, and not at the scope's end.
+// EXPECT: end 1 | drop 1 uses 1
+struct Res { id: integer, uses: integer }
+fn OpDrop(self: Res) { print(" | drop {self.id} uses {self.uses}"); }
+fn work() { r = Res { id: 1, uses: 0 }; r = Res { uses: r.uses + 1, ..r }; print("end {r.uses}"); }
+fn main() { work(); println(""); }

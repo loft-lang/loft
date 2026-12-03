@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Control: the base is read afterwards — the copy is what the program means, and the two are apart.
+// EXPECT: 0 7 4 3
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn main() {
+  u = Unit { hp: 7, name: "orc", items: [1, 2, 3] };
+  d = Unit { hp: 0, ..u };
+  d.items += [4];
+  println("{d.hp} {u.hp} {len(d.items)} {len(u.items)}");
+}

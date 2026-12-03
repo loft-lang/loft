@@ -704,8 +704,9 @@ loop variable and a cursor (`x1`).
 existing code.  The slip is silent because a list gives the lint nothing to see; the
 only cure that covers the common walks is for an intended removal to look different
 from a step, and the language already has the word.  **Assumed, not measured:** that
-`slot#remove` on a link is the call form's code and no more.  **The owner's call — not
-ruled, not built**: [README.md § C16](README.md#c16--the-step-and-the-unlink-on-a-list-the-owners-call).
+`slot#remove` on a link is the call form's code and no more.  **Recorded as the plan's
+recommendation (2026-12-03), with its build order and guards; not built**:
+[README.md § C16](README.md#c16--the-step-and-the-unlink-on-a-list-recommended).
 
 ## Rules owed
 

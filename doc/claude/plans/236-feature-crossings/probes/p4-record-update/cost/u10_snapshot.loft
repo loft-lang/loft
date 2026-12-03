@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Control: the update with no field named — the snapshot the self-hosted compiler takes before it changes a record.
+// EXPECT: 7 3 0 4
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn main() {
+  u = Unit { hp: 7, name: "orc", items: [1, 2, 3] };
+  keep = Unit { ..u };
+  u.hp = 0; u.items += [4];
+  println("{keep.hp} {len(keep.items)} {u.hp} {len(u.items)}");
+}

@@ -22,7 +22,7 @@ for f in $D/$PAT.loft; do
     last=$(printf '%s\n' "$out" | grep -v '^$' | tail -1)
     printf '%s\n' "$out" > $D/.$n.$c.out
     case $exp in
-      error:*|warning*)   # the expectation is a diagnostic: it must be among the messages
+      error:*|error\[*|warning*)   # the expectation is a diagnostic: it must be among the messages
         if grep -qF -- "$exp" $D/.$n.$c.err; then v=ok; elif [ $rc -ne 0 ]; then v="rc=$rc"; else v="DIFF"; fi ;;
       *)
         if [ "$last" = "$exp" ] && [ $rc -eq 0 ]; then v=ok; elif [ $rc -ne 0 ]; then v="rc=$rc"; else v="DIFF"; fi ;;
