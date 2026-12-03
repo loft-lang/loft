@@ -209,7 +209,7 @@ fn OpNot(v1: boolean) -> boolean;
 /// Functions for numeric computation.
 /// All trigonometric functions work in radians.
 /// Both single and float variants exist for every floating-point function —
-/// choose single for speed, float for precision.
+/// `single` stores a value in half the space, `float` keeps the precision.
 
 // Integer operations
 // The declared-RANGE guard, applied to the VALUE at a store into a slot that
@@ -2026,6 +2026,11 @@ pub fn log_error(message: text, file: text, line: integer) io#append;
 /// Like log_info, at fatal severity.
 pub fn log_fatal(message: text, file: text, line: integer) io#append;
 #impure(host_io)
+// Whether a log record of `severity` (0 info, 1 warn, 2 error, 3 fatal) from `file` would be
+// written now: the test `(R-QuietLog)` puts before a log call whose message has no effect, so
+// a record below the level is not formatted.  Compiler-generated; loft source never names it.
+fn __log_on(severity: integer, file: text) -> boolean io#append;
+#impure(host_io)
 fn OpPrint(v1: text) io#append;
 #cold
 #rust"#[cfg(all(target_arch = \"wasm32\", not(target_os = \"wasi\"), not(feature = \"wasm\")))]\ncrate::loft_host_print(@v1.as_ptr(), @v1.len());\n#[cfg(all(not(feature = \"wasm\"), not(target_arch = \"wasm32\")))]\nstores.print_or_host(@v1);\n#[cfg(all(not(feature = \"wasm\"), target_arch = \"wasm32\", target_os = \"wasi\"))]\ncrate::host_print::host_print(@v1);\n#[cfg(feature = \"wasm\")]\nstores.print_or_host(@v1);"
@@ -2391,18 +2396,9 @@ fn OpAppendStackCharacter(pos: const u16, v1: character);
 // Clear a stack text variable.
 fn OpClearStackText(pos: const u16);
 #loft" #arm guard(pos >= 16 && pos <= sp): crt::ref_text_clear(crt::peek_u32(base, sp - pos) & 65535, crt::peek_u32(base, sp - pos + 4), crt::peek_u32(base, sp - pos + 8));"
-// Read the lock state of the store containing a reference.
-// Returns true when the store is locked against writes.
+// Whether the store containing a reference is read-only: the test a write's `else` arm makes
+// (`place = v else { … }`).  Compiler-generated; loft source never names it.
 fn get_store_lock(r: reference) -> boolean;
-#pure
-// Lock the store containing a reference, preventing further writes.
-// Only `true` is accepted from loft code via d#lock = true.
-// A non-const variable may also use d#lock = false to unlock.
-// #pure from a par-safety standpoint — workers
-// receive their own cloned stores, and (un)locking a worker-local
-// store cannot affect parent state.  Compiler-generated `const`
-// wrappers call this around every `const` ref param.
-fn set_store_lock(r: reference, locked: boolean);
 #pure
 // Soft "don't free" marker for the fn-call deep-copy bracket.
 // Only suppresses `OpCopyRecord`'s `0x8000` source-free (and explicit
@@ -2629,7 +2625,7 @@ pub fn max_of < T: Ordered > (v: const vector<T>) -> T? {
 /// Example: @STD-005
 pub fn sum < T: Addable > (v: const vector<T>, init: T? = null) -> T {
   result = init?;
-  for i in 0..v.len() { result = result + v[i] };
+  for x in v { result = result + x };
   result
 }
 #pure

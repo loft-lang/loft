@@ -21,6 +21,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 /// THE GOLDEN: the frozen E1 code set + a minimal program that triggers each. Adding /
 /// renaming / removing a code must update this array (a reviewed diff).
 const CODES: &[(&str, &str)] = &[
+    // C179 — a write into a value exposed to the host, before its `release`: a release build
+    // does not test it, so the host may read stale or moved bytes.
+    (
+        "exposed-write",
+        "struct D { n: integer }\nfn main() { d = D { n: 1 }; expose(1, d); d.n = 2; release(1, d); print(\"{d.n}\"); }",
+    ),
     // loft#2570 — a store's `else` on a place discharged with a record (`k[5]?.f = v`): the
     // write always lands, in the fallback when the element is absent, so the arm never runs.
     (

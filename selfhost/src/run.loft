@@ -1028,13 +1028,9 @@ pub fn run_on(b: ir::Bundle, entry: integer, args: vector<integer>, stk: integer
           sp_int += 1;
         } else if op.a >= 43 && op.a <= 47 {
           // The store natives: the C runtime's own, on the store the reference names.
-          sarg = 0;
-          if op.a == 46 {
-            sp_int -= 1;
-            sarg = ints[sp_int] ?? 0;
-          }
+          // (46, the store lock's setter, is gone with `#lock`.)
           sp_int -= 3;
-          sanswer = crt::store_native(op.a - 43, ints[sp_int] ?? NULL_STORE, ints[sp_int + 1] ?? 0, ints[sp_int + 2] ?? 0, sarg);
+          sanswer = crt::store_native(op.a - 43, ints[sp_int] ?? NULL_STORE, ints[sp_int + 1] ?? 0, ints[sp_int + 2] ?? 0, 0);
           if op.a == 45 || op.a == 47 {
             put_int(ints, sp_int, sanswer);
             sp_int += 1;

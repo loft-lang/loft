@@ -1,0 +1,4 @@
+// EXPECT err: null
+struct A { id: integer, n: integer }
+fn pick(c: boolean) -> A? { if c { A { id: 1, n: 2 } } else { null } }
+fn main() { p = pick(true); a = A { n: 5, ..p }; println("{a.id} {a.n}"); }

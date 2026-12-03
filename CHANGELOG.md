@@ -12,6 +12,83 @@ invariants, internal phase numbers)?  See
 
 ---
 
+## 2027-01
+
+### May need a change in your code
+
+**`#lock` is removed.**  `x#lock = true` and reading `x#lock` no longer build; the message says
+what to write instead: declare the value `const` (a parameter `p: const T`, a local `const x =
+…`), and every write through it is refused when the program is built — wherever it would have
+happened — instead of stopping the program when it runs.  To change a copy, bind one
+(`w = x`).
+
+**A value you `expose` to a browser page must not be written until you `release` it.**  A
+compiled program no longer checks this: such a write goes through, and a push, insert, clear or
+text append may move the data the page is reading.  `--interpret` still stops at the write and
+says to `release` the value first or write a copy, and building a program warns
+(`exposed-write`) at each such write a function makes itself, libraries included.  In return,
+no write in a compiled program checks for a lock any more: a loop that updates record fields
+runs about a quarter faster.
+
+### New
+
+**A vector built only to be walked once is not built.**  `sum([for x in v if x % 3 == 0 { x * 2
+}])`, `v.filter(…).map(…).reduce(…)`, a `for` over a comprehension, and a call of your own
+function that walks its vector argument once (`total([for …])`, with the parameter declared
+`const`) now run as the plain loop they mean, with no vector in between: on a million
+numbers, the chain went from about 2.5 times the loop's time to the loop's time, and
+`sum([for …])` from 1.4 times to the same.  The answers, the output and its order are the
+same as before; a step that could show the difference (one that prints while the next one
+stops early, say) keeps its vector.
+
+**A function answering a tuple from an `if` or `match` costs what a struct costs, compiled.**
+`fn f(i: integer) -> (text, integer) { if … { ("ab", i) } else { ("abc", i) } }`, read as
+`x = f(i); … x.0 … x.1` or destructured as `(s, n) = f(i)`, now builds its answer in the
+caller's frame under `--native` and `--ship`, as an answer of a struct type already did,
+instead of in a store record copied out again.  Reading by `x.0` / `x.1` went from 37 ns a
+call to 3 ns; destructuring from 32 ns to 9 ns (the bound text is still copied).  The answers
+are the same.
+
+**Loading a checked image costs less.**  `store_load`'s check of a large file adds about a
+fifth to the load, where it added up to half again; a small file is unchanged.
+
+### Bug fixes
+
+**A store with an `else` that does not fit its slot logs nothing.**  `h: u8 = 250; h += 10
+else { … }` ran the arm and also wrote a `range_defaulted` line to the log; with an `else`, the
+arm is the whole answer, as it already was for an index past the end or an absent key.  Without
+an `else` the line is written as before.
+
+**`--native` keeps every function in the call chain.**  A function answering a text, a
+struct or a tuple had no frame in a compiled development build: an `assert` or `panic` inside
+it printed no `in fn … ← called from` lines (or left the function out of the middle of the
+chain), and a recursion through it was not counted, so it ran past the 10 000-call limit where
+the interpreter stops.  Both now behave as on the interpreter.  A `--ship` build is unchanged.
+
+**A `sorted`, `index`, `hash`, `spatial` or `trie` collection can be printed.**  `"{c}"` on one
+was refused ("Cannot format type sorted<B[key]>") unless it was a struct's field.  It now renders
+as the list of its records, in key order, as a vector does — `:j` and `:#` included — and it
+satisfies `Printable`, so `c as text` and a `<T: Printable>` generic take it.
+
+**A recursive function answering a tuple from an `if` or `match` arm runs to any depth.**
+`fn f(n, s) -> (text, integer) { if n == 0 { (s, n) } else { f(n - 1, s) } }` stopped at 10 000
+frames (or crashed under `--native`) for a tuple with a text, struct or vector member, while the
+same call as the body's last line ran to any depth.  The arm form now runs to any depth too.
+
+**A bare builder call loads its library on its own.**  A program that named a trigger-enabled
+library only through a declared builder (`b = bag(words)`, then `len(b)` or a `for` over it)
+halted with "Incorrect var … on n_bag"; one that also called a method of the result worked.  It
+now works either way, on both backends.
+
+**A generic enum's variant in a record update gets one refusal with a cure that compiles.**
+`P { a: 9, ..b }` on an `enum G<T>` suggested `x: P<integer> = …`, a type that does not exist; it
+now names `x: G<integer> = …`.  `b as P` read `Unknown cast from G<integer> to P` and, as an update
+base, set off four more errors; it now says once that a generic enum's variant has no type of its
+own and names the `match`.
+
+**`loft test --native` names an `exit(n)`.**  A test that called `exit(2)` was reported as
+`native run failed (exit 1)`; it now reads `exit(2)`, as on the interpreter.
+
 ## 2026-12
 
 ### May need a change in your setup
@@ -37,10 +114,16 @@ takes `--runtime` or `--no-runtime`.
 **`store_load` checks every file it reads, and `store_load_untrusted` is gone.**  `store_load`
 now checks a saved store's record numbers and lengths before it uses the file, as
 `store_load_untrusted` did, and refuses a damaged or edited file with a line saying what is
-wrong.  Replace `store_load_untrusted(r, path)` with `store_load(r, path)`.  A load can take
-a little longer (about a tenth on a large file); in return the program reading the data no
-longer pays for checks in its loops.  A `.guard` that does not match its file is still reported
-and the file read, as before.
+wrong.  Replace `store_load_untrusted(r, path)` with `store_load(r, path)`.  Loading a large
+file takes longer (up to about half again; a small file is unchanged); in return the program
+reading the data no longer pays for checks in its loops.  A `.guard` that does not match its
+file is still reported and the file read, as before.
+
+**Writing into a constant is an error when the program is built.**  `NAMES[0] = …`,
+`NAMES += […]` and the same inside a closure used to stop the program when the write ran; now
+the program does not build, and the message says what to do: bind the constant to a local
+(`v = NAMES`, which copies) and write the local.  Passing a constant to a function that
+changes its argument still hands it a copy.
 
 **A library's native part is C.**  A package whose `loft.toml` declares a native library of its
 own in Rust — `[library] native`, `[native] crate`, `[native.functions]` or `[native.wasm]` — is
@@ -195,6 +278,11 @@ hex_neighbor(q, r, d)` inside a counted loop, where every answer of the helper m
 `r` by at most a fixed amount, the compiler now knows how far they can have moved and drops
 the overflow checks on the arithmetic that reads them.  The hex grid's neighbour walk went
 from four times slower than Rust to 1.2.
+
+**`map`, `filter` and `reduce` with a lambda cost what their comprehension costs.**  `v.map(|x|
+{ x * 2 })` runs the lambda's body in the loop instead of calling it per element, on
+`--native` now as well as in the interpreter and `--ship` — three times faster there.  A fault
+inside such a lambda names the function that wrote it.
 
 **A loop that calls small accessors runs a plain copy.**  A loop whose only calls are to
 functions like `get_pixel` and `set_pixel`, and whose index arithmetic is checked once before

@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
+// EXPECT: 5 a
+struct Holder { p: (integer, text), n: integer }
+fn pair(h: Holder) -> &(integer, text) { h.p }
+fn main() { h = Holder { p: (1, "a"), n: 0 }; pair(h).0 = 5; println("{h.p.0} {h.p.1}"); }

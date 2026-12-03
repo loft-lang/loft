@@ -2152,7 +2152,7 @@ static int loft_up_load(loft_cx *cx, loft_ref r, const loft_sidecar *sc, const c
     }
     {
         char reason[160];
-        if (loft_image_refusal(cx, bytes, n, reason, sizeof reason)) {
+        if (loft_image_refusal(cx, bytes, n, reason, sizeof reason, 0)) {
             loft_ub_printf(cx, why, "%s is not a store image", what);
             goto done;
         }

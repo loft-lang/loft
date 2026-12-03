@@ -5382,3 +5382,21 @@ skip, so a length-only walk would cost about the same.  The owner accepted the c
 check goes in, and the walk is made cheaper afterwards (per-type pointer-field lists so scalar
 fields and scalar vectors are never visited; iteration over a vector's elements).
 
+**The walk made cheaper (2026-12-02).**  The same image and program, emitted C, gcc -O3, pinned:
+the walk 1,780 → about 1,000 µs a load, so the 12 MB load is +43 % over no walk (2,317 µs) where
+it was +79 %; the 8 KB load unchanged.  What moved, every check kept: what the walk does with
+each type (nothing, a text checked in place, a value walked) is a table worked out once per
+type table instead of a recursive question per field per record; a struct's text fields and a
+vector's struct elements are checked in place, the enclosing record already proven to hold
+them; the frame check marks the claimed-block starts in the chain pass it makes anyway, so a
+load no longer walks the chain a second time for them.  Counted on the walk (20 loads): 335
+instructions a record before, 195 after the table.  Left: the remaining per-field loop (a
+per-struct list of the fields that hold a number), the free-list rebuild's own chain pass.
+
+**Within the bound (2026-12-03).**  Each struct's fields that hold something to read are listed
+once beside the type table (`loft_vc_prepare`'s `vc_fields`), so a record visits only those —
+a record of numbers and one text checks the text alone.  The same image and program: the walk
+about 450 µs a load, the 12 MB load 2,830 µs against 2,380 µs with no walk, +19 % — inside the
+owner's 20 %; the 8 KB load unchanged.  Falsified on the emitted C: with text fields left off
+the list, a record's text with a lying length and one that is not UTF-8 both loaded.
+

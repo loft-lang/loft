@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// neighbour: B-Copy of a 200000-deep list, then independence.  EXPECT: 200000 199999 5
+enum List { End, Cons { head: integer, tail: List } }
+fn len(l: List, acc: integer) -> integer { match l { End => acc, Cons { head: _, tail } => len(tail, acc + 1) } }
+fn head(l: List) -> integer { match l { End => -1, Cons { head, tail: _ } => head } }
+struct Box { l: List }
+fn main() { l = End; for i in 0..200000 { l = Cons { head: i, tail: l }; } b = Box { l: l }; c = Box { l: Cons { head: 5, tail: End } }; println("{len(b.l, 0)} {head(b.l)} {head(c.l)}"); }

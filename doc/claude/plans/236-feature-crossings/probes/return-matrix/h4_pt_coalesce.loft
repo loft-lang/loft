@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — a hand-written row of the return matrix (return-matrix.md), @FR-F-Ret.
+// MEASURED on main 0526fcd0e and tuxedo-loft2 b455543ba, interpreter: answers `4 false 0` — a miss comes back as a record of defaults, with no recursion and no recursive type.
+// EXPECT: 4 true -1
+struct Pt { x: integer, y: integer }
+struct Cell { key: integer, pt: Pt, next: Cell? }
+fn b(c: Cell?, k: integer) -> Pt? { if c == null { return null; } if c.key == k { return c.pt; } null }
+fn w(c: Cell?, k: integer) -> Pt? { b(c, k) ?? b(c.next, k) }
+fn main() { l = Cell { key: 3, pt: Pt { x: 1, y: 2 }, next: Cell { key: 5, pt: Pt { x: 3, y: 4 } } }; h = w(l, 5); m = w(l, 99); println("{h.y ?? -1} {m == null} {m.x ?? -1}"); }

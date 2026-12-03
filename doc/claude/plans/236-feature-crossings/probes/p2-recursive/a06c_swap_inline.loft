@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// the swap idiom over NON-null inline record fields: (B-Disturb) the view of the slot re-reads, so the three-line swap does NOT swap.  EXPECT: 2 2
+struct P { v: integer }
+struct Pair { a: P, b: P }
+fn main() { p = Pair { a: P { v: 1 }, b: P { v: 2 } }; tmp = p.a; p.a = p.b; p.b = tmp; println("{p.a.v} {p.b.v}"); }

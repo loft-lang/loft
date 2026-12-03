@@ -3353,25 +3353,28 @@ use #count instead"
             }
             *t = Type::Void;
         } else if self.lexer.has_keyword("lock") {
-            // d#lock — read the lock state of the store containing a reference or vector variable.
-            // Assignment d#lock = true/false is resolved in towards_set.
-            if !self.first_pass
-                && !matches!(
-                    self.vars.tp(index_var),
-                    Type::Reference(_, _) | Type::Vector(_, _)
-                )
-            {
+            // `#lock` is removed (@C179): a value is made read-only by `const`, and a write
+            // through `const` is refused when the program is built.
+            if !self.first_pass {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
-                    "#lock is only valid on reference or vector variables, not on '{}'",
-                    name
+                    "`{name}#lock` is removed — declare the value `const` to make it read-only (a \
+                     write to it is then refused when the program is built), or bind a copy \
+                     (`w = {name}`) to change"
                 );
-                *t = Type::Unknown(0);
-            } else {
-                *code = self.cl("n_get_store_lock", &[Value::Var(index_var)]);
-                *t = Type::Boolean;
             }
+            // `x#lock = v`: the assignment is taken here too, so the one mistake gives one
+            // error and not a second about assigning to an unknown type.
+            if self.lexer.peek_token("=") {
+                self.lexer.has_token("=");
+                let mut dropped = Value::Null;
+                let _ = self.expression(&mut dropped);
+                *t = Type::Void;
+            } else {
+                *t = Type::Unknown(0);
+            }
+            *code = Value::Null;
         } else {
             // Name the attribute written, and take it, so nothing after it is read as a second
             // mistake; list only the attributes this site answers (`#break` is the label's).
@@ -3880,9 +3883,14 @@ use #count instead"
                 Type::Integer(_) => {
                     matches!(state.radix, 2 | 8 | 10 | 16) || state.radix == hex_upper
                 }
-                Type::Vector(_, _) | Type::Reference(_, _) | Type::Enum(_, _, _) => {
-                    matches!(state.radix, 10 | -1)
-                }
+                Type::Vector(_, _)
+                | Type::Reference(_, _)
+                | Type::Enum(_, _, _)
+                | Type::Sorted(..)
+                | Type::Index(..)
+                | Type::Hash(..)
+                | Type::Radix(..)
+                | Type::Trie(..) => matches!(state.radix, 10 | -1),
                 _ => state.radix == 10,
             };
             if matches!(tp, Type::Integer(_)) && !radix_ok {
@@ -4038,6 +4046,29 @@ use #count instead"
             }
             Type::Iterator(vtp, ..) => {
                 self.append_iter(list, append, append_value, vtp.as_ref(), format, state);
+            }
+            // `@FR-F-Render`, `@FR-Op-Conv` (@PLN236 C6) — every value that is not a text
+            // formats, a keyed collection included: as the list of its records in its own order
+            // (a hash in key order), which is how it already rendered as a struct's field.  The
+            // row is the collection's, so the runtime walks it as the field path does
+            // (`write_list`).
+            Type::Sorted(..)
+            | Type::Index(..)
+            | Type::Hash(..)
+            | Type::Radix(..)
+            | Type::Trie(..)
+                if self.database.keyed_type(&self.data, &tp) != u16::MAX =>
+            {
+                let keyed = self.database.keyed_type(&self.data, &tp);
+                list.push(self.cl(
+                    &(start.to_owned() + "Database"),
+                    &[
+                        var,
+                        format.clone(),
+                        Value::Int(i32::from(keyed)),
+                        Value::Int(state.db_format()),
+                    ],
+                ));
             }
             // A record-backed `&(…)` names a `__tuple<…>` RECORD (`(T-Ref-Rep)`), and
             // `@FR-B-Ref-Uniform` makes it formatted exactly as the tuple it stands for — which
@@ -10156,6 +10187,7 @@ impl Parser {
             || for_var == u16::MAX
             || is_coroutine_loop
             || var_tp.base().heap_def_nr().is_none()
+            || self.item_is_type_variable(var_tp)
             || matches!(self.vars.tp(for_var).base(), Type::RefVar(_))
             || matches!(in_type.peel_link().base(), Type::Iterator(_, s, _) if !matches!(s.base(), Type::Null))
         {
@@ -10176,6 +10208,14 @@ impl Parser {
         self.apply_loop_item_split(for_var, existing_step, src_exprs, for_next)
     }
 
+    /// A generic body's loop item typed by a type variable: its instances clone this body, so a
+    /// split made here reaches an instance at `text` or a scalar, whose step copy nothing frees.
+    /// Such an item is not split (the generic body walks as before the split existed).
+    fn item_is_type_variable(&self, var_tp: &Type) -> bool {
+        matches!(var_tp.base(), Type::Reference(d, _) | Type::Enum(d, _, _)
+            if self.data.is_type_var_placeholder(*d))
+    }
+
     /// [`Self::split_loop_item_view`] for a callback combinator (`any`/`all`/`count_if`) whose
     /// body is always a call.
     pub(crate) fn split_loop_item_view_unconditional(
@@ -10189,6 +10229,7 @@ impl Parser {
         if self.first_pass
             || for_var == u16::MAX
             || var_tp.base().heap_def_nr().is_none()
+            || self.item_is_type_variable(var_tp)
             || matches!(self.vars.tp(for_var).base(), Type::RefVar(_))
             || matches!(in_type.peel_link().base(), Type::Iterator(_, s, _) if !matches!(s.base(), Type::Null))
         {

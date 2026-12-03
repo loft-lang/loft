@@ -2144,40 +2144,6 @@ use a separate collection or add after the loop"
         });
     }
 
-    /// Validate `d#lock = expr` assignment; returns true if handled (caller should return Void).
-    pub(crate) fn validate_lock_assign(&mut self, code: &Value, to: &Value) -> bool {
-        if self.first_pass {
-            return false;
-        }
-        let Value::Call(lock_nr, lock_args) = to.unspan() else {
-            return false;
-        };
-        if self.data.def(*lock_nr).name() != "n_get_store_lock" {
-            return false;
-        }
-        if !matches!(code, Value::Boolean(_)) {
-            diagnostic!(
-                self.lexer,
-                Level::Error,
-                "d#lock can only be assigned a constant boolean (true or false)"
-            );
-            return true;
-        }
-        if matches!(code, Value::Boolean(false))
-            && let Some(Value::Var(v_nr)) = lock_args.first()
-            && self.vars.is_const_any(*v_nr)
-        {
-            diagnostic!(
-                self.lexer,
-                Level::Error,
-                "Cannot unlock const variable '{}' via d#lock = false",
-                self.vars.name(*v_nr)
-            );
-            return true;
-        }
-        false
-    }
-
     /// Decides @FR-B-Copy vs @FR-B-View / @FR-B-View-Base for a whole-value vector bind:
     /// off an OWNED base a collection projection copies, off a BORROWED one it views.
     ///
@@ -5569,6 +5535,27 @@ use a separate collection or add after the loop"
             let mut cur = to.unspan();
             loop {
                 match cur {
+                    // `@FR-H-WriteLocked-Static` — a write whose place is inside a constant
+                    // (`NAMES[0] = …`, `NAMES += …`, the same in a closure body) is refused when
+                    // the program is built: the constant store is never written.  A bind copies
+                    // (`v = NAMES`), and so does a writing parameter, so neither reaches here.
+                    Value::Call(d, args)
+                        if (*d as usize) < self.data.definitions.len()
+                            && self.data.def(*d).name() == "OpConstRef" =>
+                    {
+                        let name = match args.first().map(Value::unspan) {
+                            Some(Value::Int(c)) => self.data.def(*c as u32).original_name(),
+                            _ => "the constant".to_string(),
+                        };
+                        diagnostic!(
+                            self.lexer,
+                            Level::Error,
+                            "Cannot modify constant '{name}': a constant is read-only — bind it \
+                             to a local first (`v = {name}`), which copies, and write through \
+                             the local"
+                        );
+                        break;
+                    }
                     Value::Call(d, args) => {
                         if (*d as usize) < self.data.definitions.len()
                             && self.data.def(*d).returned_ref
@@ -9855,9 +9842,6 @@ use a separate collection or add after the loop"
         if !discharged && op == "=" && !self.first_pass {
             let holds_null = target_holds_null(store_tp, &lhs_parent_tp);
             self.guard_declared_range(code, store_tp, &s_type, holds_null);
-        }
-        if self.validate_lock_assign(code, to) {
-            return Type::Void;
         }
         // The const guard for `var_nr` is the one `guard_const_write` call above, asked
         // before any of these routes: the `Value::Insert` path (a struct constructor)

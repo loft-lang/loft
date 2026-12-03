@@ -1,0 +1,8 @@
+// EXPECT out: x [1,2,3] y [1,2]
+struct R { t: text, v: vector<integer> }
+fn main() {
+  a = R { t: "x", v: [1, 2] };
+  b = R { t: "y", ..a };
+  b.v += [3];
+  println("{a.t} {b.v} {b.t} {a.v}");
+}

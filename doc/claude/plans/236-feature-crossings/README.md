@@ -13,7 +13,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 |---|---|
 | P0 — Does the method find what the standing walks miss? | ✅ yes — of @PLN231's 30 pass defects the slot matrix reached 0 and the walk had queued 6 and built 0 ([p0-premise.md](p0-premise.md)) |
 | P1 — The inventory: families, their rules, their idioms | ✅ 11 families, 50 rules, 35 of them naming two or fewer neighbours; `exit`, `contains` and library auto-loading have no rule ([p1-inventory.md](p1-inventory.md)) |
-| P1c — The catalogue pass: every `@F` issue our families touch, its claims against the language | 🟡 ~160 claims checked; docs and 10 catalogue issues fixed; defects D1–D7 to fix before P2; C6–C8 wait on the owner ([p1c-catalogue.md](p1c-catalogue.md)) |
+| P1c — The catalogue pass: every `@F` issue our families touch, its claims against the language | ✅ ~190 claims checked; docs and 12 catalogue issues fixed; defects D1–D7 fixed; C6–C8 and F8 settled.  Waits on merges only: @F53's depth sentence (D4 on main), and @F26's `{x:j}` and keyed `Printable` claims (C11, F6) ([p1c-catalogue.md](p1c-catalogue.md)) |
+| The families of the whole language — every rule assigned once, each family's examination so far | 🟡 20 surface families, none locked; the rings are a proposal for the owner ([families.md](families.md)) |
 | P2–P12 — One crossing pass per family, zero open before the next | ⬜ next: P2, opening with P0's three debts |
 | P13 — Every "cannot" in the user docs is a failing-when-lifted cell | ⬜ not started |
 | Feature & docs check — every claim about the family run as a probe, in every pass from P2 on | ⬜ starts with P2 ([§ Feature & docs check](#feature--docs-check--every-pass)) |
@@ -97,7 +98,10 @@ P0 left three debts from @PLN231's earlier `W0a`–`W0d` passes that P1 records 
 - @PLN231's `W0a`–`W0d` passes wrote no [RULE_CROSSINGS.md](../../RULE_CROSSINGS.md) rows: one row per
   pair in [p0-premise.md](p0-premise.md)'s table, with the graduated cell as its guard.
 - The walk's queue still holds six uncrossed `@FR-B-RefType-Return` pairs: B-Ref-Alias,
-  F-Ret, G-NoRefParam, O-Opaque, T-Ref-El, T-Ref-Rep.
+  F-Ret, G-NoRefParam, O-Opaque, T-Ref-El, T-Ref-Rep.  Probed by P2's second batch:
+  the first three hold, O-Opaque is P2-D6, the two tuple pairs are P2-G3
+  ([§ P2](#p2--the-validation-batches-what-they-found-and-what-was-ruled)); their cells
+  and RULE_CROSSINGS rows are still owed.
 - The slot matrix's six `fits-rows` defects become rows (a generator source filler, a `&` link
   parameter, tuple and struct accumulators, a self-reading destination, a lambda filler), each
   checked to fail on a build with the defect (`make falsify`).
@@ -253,6 +257,9 @@ Seeded from P0 and P1; each pass adds its own.  `C` marks a rule candidate, `F` 
 | F3 | P7 | Feature: nested exhaustiveness (OCaml's and Rust's pattern-matrix check) — accept arms that cover a variant together, and name the exact hole | measured 2026-11-30: of all the stdlib, self-hosted compiler, library and dogfood code, 4 matches nest a variant or literal sub-pattern, and none would drop its catch-all with nested coverage (2 nest a literal, 1 is a cursor match, 1 keeps `_` for other variants); no consumer note or issue asks for it | **not supported by evidence** — reopen on a consumer workaround or gotcha |
 | F4 | C9 | Gap: a plain enum orders by `<` (declaration order) but has no `operator compare`, so it is not `Ordered`: `A <=> B`, `v.sort()`, `max_of` and a `<T: Ordered>` generic refuse it ([probes/enum-order/](probes/enum-order/)) | measured 2026-11-30, both backends: `<` `<=` `>` answer (`true false true`); `<=>`, `sort`, `max_of`, `lo<T: Ordered>` refused; an enum's own `operator compare` works and drives its `<` too; a struct-enum refuses `<`, naming the VARIANT in its cure (`other: Line`, meant `S`); a null enum compares below every value (`null < Blue` is `true`) | **owner: allow `<=>` on enums.**  Recommended: every plain enum gets the ordinal `compare` the order forms already use — `<=>`, `sort`, `max_of` and `Ordered` follow, a program's own `operator compare` on its enum still wins; a struct-enum stays explicit (an order across variants with fields is the program's), its cure naming the enum; the null comparison read against the rules first |
 | F5 | C10 | Gap (owner's question): walking an enum's values.  `for c in Color` is refused ("Unknown in expression type Color"), `Color#variants` is a syntax error; a RANGE of variants walks them on the interpreter (`Red..=Blue`, `Red..Blue`, `rev(…)`, `#count` / `#first` right) and the C backend refuses it ("does not carry this program yet: an enum value expected, a Int found") — a backend disagreement (@C170) behind a feature no doc states; an open `Green..` and a struct-enum range fail with an unrelated operator message; reflection lists the variants as data (`type_of(Red).variants`) ([probes/enum-walk/](probes/enum-walk/)) | measured 2026-11-30 | **built (owner: go, 2026-11-30)** — `for c in Color` and every range of variants on both backends, `(I-Enum)`; fielded variants and a range across two enums refused.  Found and fixed: `i as Color` ran on the interpreter only (the cast was called with a surplus type operand the C backend refused), and an integer numbering no variant gave a value that printed `null` and was not null (SIGSEGV natively) — now `null`, `(Op-EnumNum)`.  Suite: `iteration/I-Enum/` (2), `operators/Op-EnumNum/`, each failing on 5e6c8404b0.  Owed at merge: @F13 / @F28 |
+| F6 | P10 | Gap: `"{s}"` over a `sorted<T[k]>`, `index<T[k]>` or `hash<T[k]>` is refused ("Cannot format type sorted<B[key]>"), where a vector formats and `(Op-Conv)` / C6 say every value that is not a text formats.  Found by D7's matrix (`r4`, `u4`), with and without a library | measured 2026-12-03 on installed main 2026.11.20261130 and here, interpreter: the same refusal for a local, a returned value and an `index` | **fixed** (2026-12-03): all five keyed kinds render held anywhere, as their field form did, under every spec a vector takes, and satisfy `Printable` — `(F-Render)` gains the row, `(G-Sat-Print)` the kind.  Suite: `formatting/F-Render/a-keyed-collection-renders-as-the-list-of-its-records.loft`, `interfaces/G-Sat-Print/a-keyed-collection-is-printable.loft`, each failing on 9b4bfd893d; `the-bound-admits-what-the-formatter-renders` moves its hash from refused to rendered |
+| F7 | D5 | Candidate (owner's question, 2026-12-02): carry a tuple with a text member by value, as a scalar tuple is.  A heap tuple return is boxed into a `__tuple<…>` record so it reuses the struct return's copy-out (`@FR-F-Ret`) | measured 2026-12-03 ([f7-tuple-by-value.md](f7-tuple-by-value.md)): ~450 lines and 15 decision sites exist only for the boxed return, 16 issues sat there (5 silent-wrong); `--ship` pays 32 ns a call against a struct's 2 ns because `@FR-R-Transient` declines tuples (two named declines), not because of the box; locals are sound by value (8 cases, both backends, no leak); the risk is the ownership handover at the return | (1) R-Transient for tuple returns **fixed** (projection 37 → 3 ns, destructure 32 → 9 ns on `--ship`; guards in f7-tuple-by-value.md); (2) by-value returns for every tuple, a design — **owner's call** |
+| F8 | P6 | Gap: narrowing by ELIMINATION.  After `if s is Square \| Dot { return … }`, or in that `if`'s `else`, `s` can only be `Circle`, yet `s as Circle` warns `variant-cast-default`; @F30 says it does not.  (N-Guard) narrows a variant test to the set it NAMES, and `assume_condition` records a variant fact only where the test holds | measured 2026-12-03 on main 0526fcd0e2 and here, both backends: five forms, all warn ([probes/p1c-loft4/elimination/](probes/p1c-loft4/elimination/)) | **settled** (owner, 2026-12-03): keep (N-Guard) — a variant test narrows to the variants it names — and drop the @F30 clause, done.  Elimination would be sound only for a non-null subject (`null` passes `is Square \| Dot` too), and no program in the suite, the repo or the three games writes it (8 `is A \| B` tests, none a diverging guard); `if s is not Circle { return … }` is the same length and names the variant kept.  Revisit when a real program meets the warning this way |
 
 ## C9 — an operator definition is reached only through its form (M)
 
@@ -356,6 +363,124 @@ collection in a store is a view of the store and resumes by key.  It covers ever
 structure, text included (owner): each source's unit, position and `#last` cost are measured.  Design,
 evidence and the steps: [c10-shared-cursor.md](c10-shared-cursor.md); probes:
 [probes/c10-shared-cursor/](probes/c10-shared-cursor/).
+
+## P2 — the validation batches: what they found and what was ruled
+
+A validation stream ran P2's probes in two batches without changing loft
+([p2-recursive-types.md](p2-recursive-types.md), probes in
+[probes/p2-recursive/](probes/p2-recursive/)); measured on `tuxedo-loft2` at `b455543ba` and
+`a441a9105` and on `main` at `0526fcd0e`, which answer every row below alike.
+Recursive types held against every neighbour crossed, to 200,000 nodes, in a library, under
+`par`, at `#width 32` and in a browser.  What the batches left for this plan, in the order
+it is owed (P2-L1 after P2-R1, owner 2026-12-03):
+
+| ID | Kind | What | Evidence | Owed |
+|---|---|---|---|---|
+| P2-R1 | **Ruling (owner, 2026-12-03)** | **A bind semantically copies; the compiler optimises the copy away where it cannot be observed.  `&` is the link.**  It covers every `=` bind — a projection (`c = o.inner`, `e = v[0]`) and a place return (`e = first(s)`, which supersedes @PLN232 Q2's record half).  A loop variable, a match capture, a parameter and a closure's capture are not binds and are unchanged | the three-line swap swaps scalars, locals and nullable children and silently does not swap non-null record fields or vector elements; a bind's meaning turns on a `?` declared elsewhere and on what is written below it | the rule: `(B-View)` / `(H-View)` become an optimisation, `(B-Copy)` the meaning; `(I-Item)` and `(P-Cap-View)` restated to stand without `(B-View)`; a `@C` entry; a `freeze:broken` change with its CHANGELOG entry.  Its reach, measured: 152 of 1,850 projection binds in `selfhost/` are written through later, and none there is spelled `&` |
+| P2-L1 | Defect (lint) | `never-read` counts a field write into a local as a READ of it: `c = U { hp: 1 }; c.hp = 2;` is dead code with no report, where the scalar twin reports `dead-assignment` and `never-read` | 8 probes (`lost-write/d*`) | **after P2-R1** (owner, 2026-12-03): until a bind copies, `c = w.units[0]; c.hp = 7` writes into `w`, so the lint cannot report it; once it copies, the write does nothing and must be reported.  A parameter's field write reaches the caller — a use, never reported.  Measured first ([`lost-write/m_matrix.loft`](probes/p2-recursive/lost-write/m_matrix.loft), 23 cells): `lost-write` already reports a copy written and dropped (nested, element, twice, in a loop) and misses four — a struct literal (its construction reads as a use), `c.hp += 1` (the read feeding its own write), `c.v += [5]` on a call's answer (an append counts only into a marked copy), and `c = boss(w)` (`ownership_of` holds a call's record answer borrowed from its argument, where `(F-Ret)` copies) |
+| P2-D1 | Defect (store lifetime) | a recursion that rebuilds every node, every `match` arm building a variant with no catch-all, leaks each child call's store; both backends; `LOFT_NO_HOST_RESULT=1` cures it; the store records report it | 18-cell matrix (`rebuild-leak/`) | the compiler: the result clause of `(R-HostStore)` places a call inside its literal in the caller's buffer and drops the lift after the adopt |
+| P2-D2 | Defect (`silent-wrong`) | a `-> S?` function that answers a VIEW of its argument through a call in its tail answers a record of defaults for a miss; any record kind, recursive or not, with or without recursion (return matrix RM-1, which widened the first boundary); both backends | 11-cell matrix (`nullable-return/`), 8 cells of the return matrix | fixed with its cells; see the design note below |
+| P2-D3 | Defect (`silent-wrong`) | `f(…) == null` on the call in place is false for an enum-with-fields result that is null when bound; both backends (RM-2) | 4 cells, `return-matrix/h1` | the inline use site's null test for this kind |
+| P2-D4 | Defect (store lifetime) | `f(…).field ?? d` on the call in place frees a store twice when the record holds a text and a vector; both backends; the store records report it (RM-3) | 22 cells, `return-matrix/h2`, `h5` | the compiler; the checker's half is paid |
+| P2-D5 | Defect (store lifetime) | a fresh `vector<integer>?` through `??` leaks, and its recursive form frees a store twice on the interpreter where the C backend answers right (RM-4) | 3 cells, `return-matrix/h3`, `h6` | the compiler; a backend disagreement to close |
+| P2-D6 | Defect (`silent-wrong`, corruption) | a place return that names an OUT-OF-LINE child, called through a function value (`f = rkid; f(t).key`), reads the slot as the record: `12884901901` for `6`, a field write outside the child, a whole write into a store assertion; both backends and the browser; the direct call holds | 6 cells of the place matrix, `place-fnvalue/` (19 probes) | the call through a function value takes the step from the slot to the record that the direct call takes; `(O-Opaque)` × `(B-OutOfLine)` gets its cell |
+| P2-D7 | Defect (`silent-wrong`; P3's family) | a whole write through a link or a place into a TAGGED `S?` slot (a nullable record field, a `vector<S?>` element) is dropped: `pin(p) = I { a: 7 }` leaves an absent field absent, `pin(p) = null` leaves a present one, `r = &p.inner; r = …` is lost in every state; both backends; `(B-Ref-Uniform)` rules it works | 18 cells of the place matrix, `place-tagged/` (18 probes) | the compiler; see the third design note |
+| P2-G2 | Gap (operators) | a user operator is not chosen when its LEFT operand is a variant-typed local (`a = Num { v: 2 }; a + b` is refused), where the method call `(Op-Left)` defines it by is chosen; sixteen other consumers take the same local | `operator-variant/` (9), `variant-type/` (16) | the refusal goes: `(C-Var)` at the operand, as at a receiver |
+| P2-G3 | Gap (tuples) | `-> &(…)` is refused for a struct's tuple field, an element of a vector parameter and a `&(…)` parameter, where `q = &h.p` links the same field and the suite's `p.items[0]` form returns one | `place-tuple/` (8) | `(B-RefType-Return)` names the tuple case: admit these, or the rule lists what it refuses |
+| P2-G1 | Gap (generics family) | a generic enum's variant literal does not name its type argument for an un-annotated local (`o = Yes { v: 5 }; has(o)` is refused), where a generic struct literal does | 6 probes (`b02*`) | a rule saying which is meant; **classifies F1**: a generic recursive enum needs no `reference<…>`, so OCAML_BAR A5 is stale |
+| P2-W1 | Rule wording | `(B-View)` says the author is told when a binding materialises; the advice appears only once the view is written through | `a06`, `a06d` | settled by P2-R1: with the bind a copy there is nothing to announce |
+
+**Three design notes the defects point at** (for the owner; none is built here):
+
+- **Every way of returning is written per kind of result** (corrected after reading the emitted
+  code; the first reading, *"a missing record has no single representation at a function
+  boundary"*, was too clean).  A buffered function hands back one of three things by path — a
+  null reference, the parameter itself, or the caller's buffer — and P2-D2's path fills the
+  buffer from the inner call's answer and returns the buffer without asking whether that answer
+  was null (`OpCopyRecord(__lift, __retbuf); return __retbuf`).  `(N-Road)` already says a
+  whole-record copy tests its source, so P2-D2 is one site of 22 of that block kind deviating
+  from a rule that exists.  loft#2483, #2486, #2490 and #2499 do NOT share its mechanism (a
+  text's null, a returned view's lifetime, a small record's conversion, a dropped arm); what
+  they share is the CROSSING — a way of returning meeting a kind of result, each pair written
+  on its own.  Measured: 124 places construct a return, the return buffer is named 598 times
+  in 79 files of the compiler and in 56 files of the C writer and the self-hosted port.
+  **Proposed, in rising cost:**
+  1. **A generated return matrix** — BUILT: `scripts/return_matrix.py`, 314 cells, the
+     answer from a model, both backends and the store records
+     ([return-matrix.md](return-matrix.md)).  Its first run, on `main` and on `tuxedo-loft2`
+     alike: 36 cells not ok in four groups, P2-D2 to P2-D5 above.  Building it added two
+     axes the proposal lacked — where a hit's value comes from, and whether the caller binds
+     the answer — and every group turns on one of them.  Not wired into a gate: its
+     `gate` command and `scripts/return_matrix.baseline` are there for the gathering stream.
+  2. **A static check on the emitted IR** (days, outside the compiler, the shape of the
+     store-records checker): in a function with a nullable buffered result, a `return` of the
+     buffer follows a fill whose source is tested or proven present.  It makes an omission
+     loud at every such site, present and future.
+  3. **One delivery routine for every return** (1–2 weeks, plus its mirror in the self-hosted
+     port, proven by byte-identical emitted code) — only if step 1 keeps finding defects at
+     different sites.
+  **Not proposed:** carrying absence in the buffer itself.  It touches every one of the 598
+  mentions, the image format on both implementations and the view-return optimisation, and
+  would have prevented one of the four issues above.
+- **A rewrite that moves a store's owner is checked by its own proof, and by nothing else
+  on the way to a build.**  P2-D1 read off the emitted code
+  ([p2-recursive-types.md § Defect 1](p2-recursive-types.md)): the result clause of
+  `(R-HostStore)` runs inside the scope pass after the frees are placed, removes the one
+  holder of a child's store on the premise that the field adopted the record by number, and
+  leaves the frees as they were.  Whether the premise holds is a fact of the buffer a caller
+  passed, which the clause's admission test does not read.  The rule one level up is already
+  written and already built: after every rewrite, each store has one owner on every path,
+  and the store records check exactly that, statically — over the 18 cells they report
+  every function of the leaking form, one a clean run does not reach among them, and no
+  other.  What is missing is where they run: `own_sweep.py` on
+  the suite's cells, on demand, where no gate names it and no cell had this shape.
+  **Proposed, for the builder's stream:** (1) the records run on every function a rewrite
+  that names a free operator changed, in the debug build and the test runner, a `RED` there
+  an internal error — the cost of that on the suite is not measured here; (2) such a
+  rewrite's admission states the ownership premise it rests on in the trace
+  (`LOFT_TRACE_HOST_STORE` says `admitted`, not why the adopt is by number), which
+  REWRITE_REASONS.md already asks of a rule that gave grief; (3) the crossing pass feeds the
+  records every probe it runs, as `run_probes.sh` now can.  Two rewrites run after the frees
+  are placed (`host_store`, `host_result`); eight modules outside the scope pass name a free
+  operator, and only these two were read.
+
+- **What a place names is a property of each exit of a function, is recorded once per
+  function, and is absent from the function's type.**  An out-of-line child's place is the
+  SLOT (`(B-RefType-Return)`: *"`f(a)` names the slot itself so a whole write populates an
+  absent field"*); a tagged in-line `S?`'s place is the PAYLOAD beside its tag
+  (`(L-Null-Tag)`); a local `S?` is a pointer (`(L-Null)`).  Five channels carry a place — a
+  `&` parameter, a local link, a place return, that return through a function value, and a
+  link of it.  The place matrix
+  ([p2-recursive-types.md § The place matrix](p2-recursive-types.md#the-place-matrix--defects-5-and-6))
+  runs the 4 × 5 × 6 cells: 102 of 126 hold, and the 24 that do not are the cells where the
+  channel holds an address that cannot say "absent" (P2-D7: a payload address has no tag to
+  set or clear) or holds the slot with nothing to say it is one (P2-D6: the caller of a
+  direct call reads the kind off the callee's definition, `src/parser/calls.rs:1516`, which
+  a function value does not have).  Two functions of ONE type passed to one parameter answer
+  `8` and `8589934600`, and one function with an exit of each kind loses a fill through both.
+  The two channels right in every cell hold no address: the slot's own spelling, and the `&`
+  parameter, which writes back through that spelling after the call.
+  The rules already settle the meaning, twice.  `(B-Ref-Uniform)`: a link is written as its
+  source is, *"a nullable slot … as its dense twin"*.  `(L-OutOfLine)`: *"the field's type
+  stays `Tree?`; only the bytes differ"* — so the kind may not enter the type, which rules
+  out curing P2-D6 the way `(O-Opaque)` handles the parameter index (two function types).
+  What is left is that the place VALUE carries its kind, per exit.
+  **Proposed, in rising cost:** (1) the place matrix as a gate beside the return matrix — it
+  is generated, needs no model (each cell's answer is the control row's) and runs in a
+  minute on the interpreter; its slot axis still lacks a nullable enum-with-fields slot, a
+  keyed element, a tuple member and a mixed-exit function; (2) one rule sentence in
+  `(B-RefType-Return)`: a place of record type names the slot when the slot can be absent,
+  whatever its layout — the out-of-line clause, widened to the tagged slot; (3) the build,
+  for the builder's stream to size: the cell a slot-place call already returns
+  (`SLOT_FIELD_BIT`, `src/keys.rs:1399`) tells a child slot from the parameter itself at run
+  time, and would need a third kind for a tagged slot, used by every call of a `&S?` result
+  whether or not the callee is known.  **Assumed, not measured:** that this cell can carry
+  the tagged kind; how many sites read a place's address directly; the cost of the tag on a
+  call that today returns a bare address.
+
+Not crossed yet in P2: the extensions listed in
+[p2-recursive-types.md § What the two batches did not cross](p2-recursive-types.md#what-the-two-batches-did-not-cross),
+and P0's rows in RULE_CROSSINGS.md and the slot matrix, which follow the fixes.
 
 ## P13 — "cannot" claims expire (XS–S)
 

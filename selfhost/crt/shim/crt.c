@@ -995,6 +995,12 @@ void loft_crt_log(int64_t sev, const char *m, int64_t mlen, const char *f, int64
     else loft_log_fatal(cx, ms, fs, line);
 }
 
+/* `__log_on(severity, file)` (`@FR-R-QuietLog`): would `loft_crt_log` write such a record now? */
+int64_t loft_crt_log_on(int64_t sev, const char *f, int64_t flen) {
+    loft_cx *cx = &loft_main_cx;
+    return loft_log_on(cx, sev, loft_crt_str(cx, f, flen));
+}
+
 /* ── The `#c_twin` routines of crt.loft's typed byte reads and writes: each loads or stores
  * its width at `at` in the `n` bytes of `b`, little-endian as the host is; outside the bytes a
  * read answers 0 and a write does nothing, as each loft body says.  A fixed-size `memcpy` is a

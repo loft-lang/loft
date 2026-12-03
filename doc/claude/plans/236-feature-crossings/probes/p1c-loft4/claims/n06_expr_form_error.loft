@@ -1,0 +1,7 @@
+// EXPECT err: `{ radius }` after `is Circle` is the field-capture list, not the body
+enum Shape {
+    Circle { label: text, radius: integer },
+    Square { label: text, side: integer },
+    Dot
+}
+fn main() { c: Shape = Circle { label: "a", radius: 5 }; v = if c is Circle { radius } else { 0 }; println("{v}"); }

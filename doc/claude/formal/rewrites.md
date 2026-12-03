@@ -182,9 +182,9 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-Alias)` | `/versioned` c |
 | `(R-Apart)` | `R-Apart` c · `/records` c · `/records/boundary` c · `/vector` c |
 | `(R-AppendTwin)` | `R-AppendTwin` c · `/loop-window` c · `/mint` c |
-| `(R-Base)` | `R-Base` c · `/counter` c · `/grid` c · `/guard` c · `/length-local` c · `/wrap-select` c |
+| `(R-Base)` | `R-Base` c · `/counter` c · `/grid` c · `/guard` c · `/length-local` c · `/split` c · `/wrap-select` c |
 | `(R-BoundAppend)` | `R-BoundAppend` parse |
-| `(R-BoundedNest)` | `/kernel` ir |
+| `(R-BoundedNest)` | `/kernel` parse |
 | `(R-BufferReturn)` | `R-BufferReturn` c · `/bind` c |
 | `(R-ByteCopy)` | `R-ByteCopy` ir |
 | `(R-CSplit)` | `R-CSplit` c |
@@ -254,9 +254,9 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-Mint)` | `R-Mint` c |
 | `(R-MoveChild)` | `R-MoveChild` parse |
 | `(R-MoveLast)` | `R-MoveLast` ir · `/host` ir · `/local` ir |
-| `(R-NoLocks)` | `R-NoLocks` c |
 | `(R-NoThreads)` | `R-NoThreads` c |
 | `(R-NonSentinelParam)` | `R-NonSentinelParam` c · `/twin` c |
+| `(R-NullSelect)` | `R-NullSelect` c |
 | `(R-OpPriority)` | not counted — executor: opcode numbering by priority |
 | `(R-OperandSpan)` | not counted — executor: fixed-width operands bounds-checked once |
 | `(R-PathRelease)` | not counted — unbuilt: designed, not built |
@@ -268,6 +268,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-Push)` | `R-Push` c · `/read` c · `/sole` c |
 | `(R-PushFill)` | `R-PushFill` c · `/fill` ir · `/hash` c · `/held-run` c · `/run` c · `/run-header` c · `/several` ir · `/text` c |
 | `(R-PushRec)` | `R-PushRec` c · `/apart` c |
+| `(R-QuietLog)` | counted; admitted on no bench program |
 | `(R-Range)` | `R-Range` c · `/index` c |
 | `(R-RangedCall)` | `R-RangedCall` c · `/guard` c |
 | `(R-Rebind)` | `R-Rebind` ir |
@@ -295,6 +296,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-StartStep)` | `R-StartStep` interp |
 | `(R-State)` | not counted — condition: the hoist state the header rules share; counted under them |
 | `(R-StickySum)` | `R-StickySum` c |
+| `(R-Stream)` | counted; admitted on no bench program |
 | `(R-Switch)` | not counted — meta: every rewrite's switch and falsifier |
 | `(R-TableHandle)` | `R-TableHandle` c |
 | `(R-Tabulate)` | `R-Tabulate` c |
@@ -1216,10 +1218,61 @@ covers it, and it is written as the proven write (`loft_vh_put_int`, `loft_vh_pu
 `loft_vh_put_bool`), which keeps the lock test where `(H-WriteLocked-Static)` keeps it (@C178;
 guard `tests/c_emit.rs` `a_counter_write_inside_its_vector_takes_no_index_test`).  A read or
 write of ANOTHER held vector at the same counter keeps its test,
-since nothing ties the counter to that vector's length.  zttext `locate` with the field clause
+since nothing ties the counter to that vector's length — except in the stretch the split clause
+below proves.  zttext `locate` with the field clause
 of `(R-InRange)` and the held-element clause of `(R-RecPtr)`: 3.61× → 1.15× (clang), 1.26×
 (gcc).  Switch `LOFT_NO_COUNTER_IN_RANGE`.  Site: `FnWriter::counters_in_range`.  Guard
 `tests/scripts/an-element-at-a-range-counter-is-read-in-range.loft` (r9, falsified on the verify build's proof).
+
+**The split clause.**  A read or write of ANOTHER vector `w` at the counter keeps its test in
+the counter clause, because nothing ties the counter to `w`'s length — and a read past `w`'s
+end answers null, a write there does nothing ((H-Index), (H-WriteOOB)), so the test is part of
+the meaning.  When every such `w` is held for the loop as `v` is (its length fixed there, by
+the same proof), the loop's range splits at `m = min(len(v), len(w₁), …)`, read once before it:
+the counter runs `[0, m)` with no index test on any of them, then on through `[m, len(v))` in
+the loop as it was, every test in place.  The same counter visits the same values in the same
+order; in the first stretch every test the second keeps would have passed, so no read, write or
+fault moves, and a `break` in the first stretch ends both.  Equal lengths leave the second
+stretch empty.  Decided by the loop's own shape only: the counter loop the counter clause
+admits, each `w` named at the counter itself and held for the loop; a loop that grows, shrinks
+or rebinds a `w` is not split.  The body is written twice, so a body of more than 1200 IR nodes
+is not split (the bound `(R-Peel)` puts on its copies).  Measured on the ship unit with the
+clause on and off (ab.py): bench 14 `single_scale` (`dst[i] = (src[i] ?? 0.0f) * 0.5f + k`)
+0.611×, bench 18 `sort_floats` 0.828×, every other routine of both unchanged — an element
+address in range is never null, so the read's own null test folds as well.  Switch
+`LOFT_NO_COUNTER_SPLIT`.  Site: `FnWriter::split_copies` (the port's `cgen_loop::split_copies`).
+Census row `R-Base/split`.  Guard `tests/counter_split.rs` over
+`tests/scripts/a-loop-over-a-shorter-vector-splits-its-range.loft`.
+
+```
+  (R-NullSelect) In a counted loop whose body is STRAIGHT — after its iterator nothing but
+                 assignments and operators: no inner loop, no `break`, `continue`,
+                 `return` or `yield`, no call of a function or through a function
+                 value, and no `if` but the discharges this rule writes — a float's or a
+                 single's `x ?? d` (`if x != null { x } else { d }`, `d` a literal or a
+                 variable) whose `x` is the element the turn reads at the loop's counter
+                 (`v[i]`, `v[i].f`) is written as a MASK select: `x` where `x == x`, `d`
+                 where it is not (the float null is NaN), the bits chosen whole.  Each
+                 answer is the branch's, bit for bit — a `-0.0` and an infinity are
+                 numbers and kept, a null default stays null — and both sides are
+                 evaluated, which a literal or a variable may be.  The branch the
+                 discharge otherwise is (`(R-Cold)`'s `LOFT_COLD_PATH()`) is the control
+                 flow that keeps such a loop from being vectorised; without it the C
+                 compiler vectorises the loop.  A discharge of a value the loop computes —
+                 an iteration's step, a function's answer — keeps its branch: there the
+                 select lengthens the chain each turn waits on and no vector loop gains
+                 (bench 11 `par` 1.48× slower with every float discharge a select).
+```
+
+Mask, not `? :`: under gcc's default `-ftrapping-math` a conditional of floats is not
+if-converted, nor is one of their integer bits; a 64-bit integer compare has no SSE2 vector
+form, so the mask is the float comparison `x == x` widened to all ones and applied to the
+bits (`loft_nn_or_float`, `loft_nn_or_f32` in `loft_rt.h`).  bench 14 `single_scale` (with
+`(R-Base)`'s split): 0.282× (ab.py, 0.278–0.284), gcc vectorising it with 16-byte vectors and
+clang at width 4; bench 16's 24 such discharges and every other routine of 14 unchanged.
+Switch `LOFT_NO_NULL_SELECT`.  Site: `FnWriter::null_select`, the loop's admission
+`FnWriter::select_vars` (the port's `cgen_loop` twin).  Census row `R-NullSelect`.  Guard
+`tests/null_select.rs` over `tests/scripts/a-number-discharged-in-a-straight-loop-is-a-select.loft`.
 
 **The length-local form.**  The end may also be a copy of a local `n` that holds `len(v)` for
 the rest of the function: `n = len(v)` its one assignment, and nothing that can run after it —
@@ -4130,16 +4183,23 @@ guards so both copies of a guarded loop resume from the advanced counter),
 clause, not built: a dot product (`acc += a[i] * b[i]`, bound `2^20`); `min_of` / `max_of`
 need no proof, and `product` is multiplicative and is not this.
 
-**Both backends (@PLN180 § Kernels).**  The reduction is now decided in the scope pass
-(`loop_kernels::rewrite`), where it replaces the whole loop by ONE call of the loop kernel
+**Both backends (@PLN180 § Kernels).**  The reduction is decided in the IR phase
+(`loop_kernel_rewrite::rewrite_program`, after `(R-Stream)` — whose walker clause copies a
+function's walk into the call that hands it a comprehension, so the walk must still be a loop
+there — and before `(R-ForwardWalk)`), where it replaces the whole loop by ONE call of the loop kernel
 `vector_sum_int(v, acc)` — an ordinary stdlib function, reached by the interpreter through its
 single native-call operator and by the C through `loft_vector_sum_int` (`loft_rt.h`), whose body is this
 clause (the plain blocks through `vector::sum_blocks_i64`, then the checked add).  The
 interpreter stops dispatching every element: bench 14's `sum` went from 1,174,380 ns/op to
 4,830 against native's 4,300 (273× → 1.1×).  Admitted narrower than the native shape: the loop
-is exactly `end = len(v); idx = -1; loop { i = step; { acc = acc + v[i] } }` over 8-byte
-integer elements, the summed vector the ranged one, the loop's own variables mentioned nowhere
-else.  Switch `LOFT_NO_LOOP_KERNELS` (the loop stays, native's own clause then takes it);
+is exactly `end = len(v); idx = -1; loop { i = step; { acc = acc + v[i] } }` — or its walk
+spelling, `w = v; idx = -1; loop { x = {idx += 1; w[idx]}; if len(w) <= idx break; { acc = acc +
+x } }`, `for x in v { acc += x }` as the parser writes it — over 8-byte integer elements, the
+summed vector the ranged one, the loop's own variables mentioned nowhere else.  Which standard
+library function is worth compiling into its hosted unit (`native_gate::export_set`, a body
+that loops) is judged by the same rule before the program closes
+(`loop_kernel_rewrite::loops_beyond_kernels`): a body whose only loop is a kernel's runs the
+kernel interpreted, not the unit's loop.  Switch `LOFT_NO_LOOP_KERNELS` (the loop stays, native's own clause then takes it);
 cells `loft-suite/attic/scripts/a-reduction-loop-is-one-kernel-call.loft`.
 
 ### A witnessed buffer is allocated once, not minted per call
@@ -4923,6 +4983,16 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  for the signature, every call and every variant; switch
                  `LOFT_NO_VR_PTR=1`; guard
                  `a-read-only-record-parameter-reads-the-callers-value-at-the-call.loft`.
+                 ARGUMENT ORDER CLAUSE: a tuple argument's fields are the values the
+                 callee would read — the record as it stands when the call is made,
+                 after every argument is evaluated, as the record form reads them in the
+                 callee.  So where another argument may write and every tuple argument
+                 only reads (variables and literals under the reading operators, no
+                 variable another argument assigns), the writers are evaluated first, in
+                 order and outside the call's own expression, and the fields read after
+                 them; a call no argument of which may write keeps its order.  A tuple
+                 argument with an effect of its own keeps its place among the arguments,
+                 so its effects stay in order.  Guard `tests/value_record_args.rs`.
 
   (R-DeferredCopy) (C) a record local bound by a COPY under (B-Copy) — a whole-value bind
                  from a variable that is itself a VIEW (`prog = callee_prog`) — that the
@@ -4978,19 +5048,6 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  `LOFT_NO_DEFERRED_COPY=1`; trace `LOFT_TRACE_DEFERRED_COPY=1`; design
                  `bench/portal/analysis/deferred-copy.md`; guard
                  `loft-suite/rules/binding/B-Copy/a-deferred-copy-keeps-the-value-it-was-bound-to-whatever-the-source-does.loft`.
-
-  (R-NoLocks)    a C unit that reaches none of the three ways a store becomes read-only —
-                 `#lock = …` (`n_set_store_lock`), a mapped file (`n_file_map`), a
-                 constant store — is compiled with `LOFT_NO_LOCKS`, and its locked-write
-                 report keeps no production discard: every path through it ends the run.
-                 No write in such a unit can meet a locked store, so (H-WriteLocked)'s
-                 discard is unreachable there and nothing observable changes; what moves
-                 is the compiler's view of every write's lock test, which no longer
-                 returns into the code after it through an opaque logger, so the values
-                 that code holds stay in registers across the write.  Measured
-                 2026-10-31 (gcc): random `indices` 0.458×, `get` 0.871× — exactly what
-                 the (H-WriteLocked) production clause (@C80) had cost them, 2.16× and
-                 1.14×.  Switch `LOFT_NO_LOCK_FACT=1`.
 
   (R-HostStore)  a write-back `t.f = g(t.f, …)` (`write_back_call`) whose callee answers, on
                  every return, only its argument handed the field's child or its return
@@ -5228,7 +5285,8 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  (`LOFT_NOINLINE` in the C) on the cold half is load-bearing, not a
                  hint: without it the compiler folds the halves back together.  So
                  is `#[cold]` (`LOFT_COLD`, `LOFT_COLD_PATH()`): it is the branch weight
-                 that keeps the fast path's test a plain branch — without it LLVM
+                 that keeps the fast path's test a plain branch (except a discharge
+                 `(R-NullSelect)` writes as a select in a straight loop) — without it LLVM
                  may turn that test into flag arithmetic paid on every element,
                  and which form it picks then moves with unrelated code nearby.
                  FOLD CLAUSE: an off-fast-path answer computable from what the
@@ -6650,9 +6708,16 @@ two operands a correct fold may not regroup (below).
                  `open_world` program, not in one compiled for a run that observes
                  function entries (`Data::observes_entries`: `loft test`'s coverage), and
                  not into a generator or a `parallel` body.
+  (R-InlineLeaf) + In an `open_world` program a LAMBDA LITERAL is still inlined where the
+                 native live tier built it (`Data::inline_open_lambdas`): it is written in
+                 the one function that calls it, so an edit replaces both and the copy is
+                 never stale.  Never in a debugger session, which keeps the lambda's lines.
 ```
 
-**In words.** Applies in: the IR phase, both backends (native already inlined through LLVM).
+**In words.** Applies in: the IR phase, both backends.  The lambda clause is why `v.map(|x| e)`
+costs its comprehension on `--native` too: there a call keeps a stack frame, which the inlined
+body does not push, so a fault inside the lambda names the function that wrote it.
+`LOFT_NO_INLINE_OPEN_LAMBDA=1` keeps those calls.
 **Regrouping is not exact**: every integer operator tests its result for the sentinel, so
 `(a ^ x) ^ b` and `(a ^ b) ^ x` disagree when an intermediate is `i64::MIN` — the fold takes
 `1 * 73856093` and `7 * 83492791`, not their xor across `i * 19349663`.  Coverage counts a function <!-- doc-lint: ok -->
@@ -7227,6 +7292,11 @@ falsifier).
                  used — with the walk's own handle held to element reads.  A record
                  parameter whose type holds scalars only (no vector, text or reference at
                  any depth) is not one that may be `d`: it owns no vector to resize.
+                 COMPREHENSION CLAUSE: a comprehension's walk over its source, `[for p in v
+                 …]`, is the same walk — the handle, `p#index = -1` and the loop among the
+                 comprehension's own statements — under the same body check, and is counted
+                 the same way; it carries no reverse-step test, since a comprehension cannot
+                 `#remove`.  A walk `(R-Stream)` fused into it is part of its body.
 ```
 
 **In words.** Site: `forward_walk::rewrite_program`, after the scope pass, re-laying out the
@@ -7254,6 +7324,110 @@ counted loop the local form gets: hex_world `get_cell` on the ship lane 3.23× �
 2.84× → 2.03× (gcc-16).  It declined at first on the routine's hidden `Cell` result buffer, a
 record parameter; the scalar-only exemption, shared with `(R-InRange)`, is what admits it.
 Guard `loft-suite/rules/rewrites/R-ForwardWalk/a-walk-over-a-field-reads-its-length-where-the-body-can-change-it.loft`.
+
+### A vector built only to be walked once is not built
+
+```
+  (R-Stream)     A vector that a comprehension builds and ONE forward walk then reads, and
+                 that nothing else names, is not built: the walk's body runs where each
+                 element would have been pushed, its element bound to the pushed value.
+                 `[for …]`, `map`, `filter` and `reduce` lower to such producers and walks,
+                 and so does `for x in` over any of them, so a chain runs as one loop; the
+                 rule names no combinator and applies wherever the shape is.  The shape:
+                 - PRODUCER: `V = {comprehension}`, whose result `R` receives one push of a
+                   scalar (`OpPushInt` and its kin), the LAST statement of a loop that lies
+                   in no other loop of the comprehension;
+                 - WALK: next, `V#index = -1` and the walk over `V`, its element read the
+                   same scalar kind (`OpGet<T>(OpGetVectorNullable(V, size, i), 0)`);
+                 - `V`, `R` and the walk's index are named nowhere else: not in the walk's
+                   body, not after it.
+                 ORDER.  Staged, every producer turn runs before the first walk turn; here
+                 producer turn k+1 runs after walk turn k.  No program can see the
+                 difference when the walk's body is LOCAL: it reads only the element,
+                 scalar variables the producer never sets and variables it sets itself;
+                 it sets only variables the producer never names; its one store write is
+                 a push into the result of a comprehension that encloses the pattern; and
+                 it calls only operators that neither write a store nor raise — reads,
+                 comparisons, the arithmetic that does not divide, the widening
+                 conversions, a division only by a non-zero literal — since a fault, too,
+                 would move to between producer turns.  A `break` the walk takes leaves
+                 the push's loop, skipping producer turns, so it is admitted only when the
+                 producer is local as well: it calls only such operators, and writes only
+                 `R`, its store and variables named nowhere outside it — judged by what
+                 each operator does, never by the shape of the place it writes.  A
+                 `continue` ends the push's turn, of which the push was the last
+                 statement.  Anything else keeps the vector.
+                 `R` is still made, empty: the store records see the same stores.
+                 WALKER CLAUSE.  A walk inside a called function reaches the rule through
+                 the call.  A function `f` is a WALKER of its parameter `p` when `p` is a
+                 `const vector` of scalars that `f`'s body names in exactly one place, the
+                 source of one forward walk (`for x in p`, which binds `X = p` before the
+                 walk), and `f` has a loft body that does not call `f` again, yields
+                 nothing and returns only as its last statement.  A
+                 call `f(…, A, …)` whose argument for `p` is a comprehension the call alone
+                 names is replaced by `f`'s body over fresh caller locals — every other
+                 argument bound first, in order, as the call bound it, a `null` default as
+                 its parameter's typed null (a value type's sentinel; any other type
+                 keeps the call) — with `V = A` placed right before the walk; the rule above then decides the fusion as
+                 for any producer and walk.  The call is replaced only where that fusion
+                 is then admitted, and only when no program can see the producer move from
+                 before `f`'s first statement to its walk: the statements of `f` before the
+                 walk and the arguments after `A` call only the operators a local walk may
+                 call, and — unless the producer is local (it writes nothing outside
+                 itself) — read no stored data and no variable the producer names.  A
+                 parameter that is not a scalar names the caller's value, as the call's
+                 does: its argument is read in place, so it must be a plain variable the
+                 producer does not name and `f` never assigns; a copy would be a store
+                 the scope pass never frees.  The clause names no
+                 function: `sum` and a program's own reduction reach it alike (`sum_by`'s
+                 walk calls its key function, so its walk is not local and it keeps its
+                 vector).  A declined copy is dropped whole: the call and the caller's
+                 variables stay as they were.
+                 A walker by index (`for i in 0..len(p) { … p[i] … }`) is not one.
+                 Switch `LOFT_NO_STREAM=1`; `LOFT_TRACE_STREAM=1` names each walk fused or
+                 kept, and why.
+```
+
+**In words.**  Each stage of a chain is its own loop over a fresh vector (`@FR-I-Map`,
+`@FR-I-Filter`, `@FR-I-Reduce`, `@FR-I-Comp`); the vector between two stages exists only to
+hand elements from one loop to the next.  The rule removes that hand-over and nothing else:
+the producer's turns, the walk's body and their effects stay what they were, in an order no
+local walk can tell apart.  Site: `opt::stream::rewrite_program`, after the constructor
+literals and before `(R-ForwardWalk)`, bottom-up so a chain fuses stage by stage; it lays out
+the frame of each function it changes again.  The walker clause brings a called function's
+walk to its call, so `sum([for …])` and a program's own `total([for …])` fuse as the loop they
+mean.  Not reached yet: a walk by index (`for i in 0..len(V) { V[i] }`).  Guard `tests/stream_fusion.rs` over
+`tests/scripts/a-vector-built-only-to-be-walked-once-is-not-built.loft`: every case answers the
+staged answer on every backend with the rule on and off, and the trace names exactly the walks
+fused and kept.
+
+### A log message without effect is formatted only when its record is written
+
+```
+  (R-QuietLog)   A log call `log_x(m, file, line)` whose message `m` has no effect runs as
+                 `if __log_on(severity, file) { log_x(m, file, line) }`: below the level,
+                 the message is not formatted.  `__log_on` answers the level test the call
+                 itself makes, at the same moment, with the same configuration reload.  A
+                 message has no effect when it is a `Formatted string` block that sets only
+                 the work text it answers and calls only operators that cannot raise and
+                 write nothing else: formatting and appending, reads, comparisons, the
+                 arithmetic that does not divide, the widening conversions, and a division
+                 or remainder only by a non-zero literal.  Skipping such a message cannot be
+                 seen: it prints nothing, writes nothing another statement reads, and
+                 reports no fault.  Any other message — one that calls a function, writes
+                 a variable, or may fault — is evaluated as before at every level, so the
+                 order and the reports a program shows do not depend on the configuration.
+                 Switch `LOFT_NO_QUIET_LOG=1`.
+```
+
+**In words.**  A log call below the level paid for building its message.  The level test is the
+logger's own (`Logger::enabled`, `loft_log_on`), asked before the message instead of after it;
+the record a written call makes is unchanged.  Site: `opt::quiet_log::rewrite_program`, after
+the leaf inlining, so a message calling a scalar helper is judged on the operators it inlined
+to.  Guard `tests/quiet_log.rs` over
+`tests/scripts/a-log-message-without-effect-is-formatted-only-when-written.loft`: the output
+and the log file are the same on every backend with the rule on and off, and only the two
+quiet calls test the level first.
 
 ### A record element its loop proves in range is read plainly
 

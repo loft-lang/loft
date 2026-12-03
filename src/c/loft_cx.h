@@ -20,6 +20,9 @@
 /* Every function that reaches a thread's state takes its context first, as `cx`, and passes it
  * on: nothing reaches that state any other way. */
 typedef struct loft_cx loft_cx;
+/* `loft_vc_prepare`: one field of a struct that the load walk visits — its place in the record,
+ * its type and what the walk does with it (`LOFT_VC_TEXT` or `LOFT_VC_WALK`). */
+typedef struct { uint32_t pos; uint16_t type; uint8_t kind; } loft_vc_field;
 
 typedef struct { const char *p; size_t len; } loft_str;
 typedef struct { char *p; size_t len; size_t cap; } loft_text;
@@ -270,6 +273,15 @@ struct loft_cx {
     int gate_legacy_nul;
     long vc_own;
     uint64_t *vc_starts;
+    /* `loft_vc_prepare`: per type of the table `vc_kind_of` (`vc_kind_n` types), what the
+     * walk does with a value of it. */
+    uint8_t *vc_kind;
+    const void *vc_kind_of;
+    uint32_t vc_kind_n;
+    /* The fields each struct type's walk visits: `vc_fields[vc_field_at[tp] ..
+     * vc_field_at[tp + 1]]`, only those that hold something to read. */
+    loft_vc_field *vc_fields;
+    uint32_t *vc_field_at;
     uint32_t vc_words;
     uint32_t vc_depth;
     /* JSON (`loft_json.h`) */

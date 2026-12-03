@@ -148,11 +148,13 @@ LOFT_HOT_INLINE void loft_push(loft_cx *cx, loft_text *t, const char *p, size_t 
 #endif
         {
 #if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 11
-/* A caller with a four-byte buffer (a code point's encoding) reaches this copy only with
- * `n <= 4`, which the branch above takes; gcc's overread check does not see that and would
- * fail strict mode on a copy that cannot run. */
+/* A caller with a buffer of four bytes or fewer (a code point's encoding, a slice of a short
+ * literal) reaches this copy only with `n <= 4`, which the branch above takes — a piece is never
+ * longer than what it was cut from; gcc's overread and bounds checks, which follow such a
+ * buffer into the copy, do not see that and would fail strict mode on a copy that cannot run. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wstringop-overread"
+#pragma GCC diagnostic ignored "-Warray-bounds"
 #endif
             memcpy(d, p, n);
 #if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 11

@@ -88,6 +88,21 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     // that leaves a constructor's scalar fields as operator expressions.
     crate::ctor_literal::rewrite_program(data, database);
     laps.lap("ctor_literal");
+    // `@FR-R-Stream` — a vector built only to be walked once is not built: the walk runs at
+    // the push.  Before the forward walk, which reshapes the walks it matches.
+    crate::opt::stream::rewrite_program(data);
+    laps.lap("stream");
+    // `@FR-R-QuietLog` — a log call whose message has no effect formats it only when the record
+    // would be written.  After the leaf inlining, so a message calling a scalar helper is read
+    // as the operators it inlined to.
+    crate::opt::quiet_log::rewrite_program(data);
+    laps.lap("quiet_log");
+    // A reduction loop a loop kernel covers is one call of it (@PLN180 § Kernels), so both
+    // backends run the kernel and neither the loop.  After `(R-Stream)`, whose walker clause
+    // copies a function's walk into a call (so the walk is still a loop there), and before the
+    // forward walk reshapes the walks it matches.
+    crate::loop_kernel_rewrite::rewrite_program(data);
+    laps.lap("loop_kernel");
     // `@FR-R-ForwardWalk` — a vector walk the body cannot resize as a counted loop.
     crate::forward_walk::rewrite_program(data);
     laps.lap("forward_walk");

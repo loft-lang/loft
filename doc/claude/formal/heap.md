@@ -175,11 +175,16 @@ index becomes `nullref` plus a recoverable fault rather than a silent read.
   (H-WriteOOB)   ⟨write(r[i], v), σ⟩ → ⟨v, σ⟩                           when i out of bounds (no-op, CONTINUE)
                  A NEGATIVE i in [-len(r), -1) is NOT out of bounds — it names the element from
                  the END (H-Index), and the write LANDS there.
-  (H-WriteLocked)  a write to a read_only store is a STATIC reject where provable; else a
-                   DEVELOPMENT run halts with the lock report and a PRODUCTION run logs the
-                   write and DISCARDS it — the store keeps its bytes (@C80).  Never a silent
-                   successful write.
-  (H-WriteLocked-Whole)  a discarded write is discarded WHOLE.  An operation of several
+  (H-WriteLocked)  a write to a read_only store is a DEFECT of the program, never a feature: a
+                   store is read-only by construction (H-WriteLocked-Static), refused when the
+                   program is built, or because `expose` pinned it for a host, which the
+                   program promises not to write until `release` (@C179).  A RELEASE build
+                   does not test it: the write lands, and one that grows, inserts into or
+                   clears a vector or a text may move the bytes the host reads.  The
+                   interpreter and the C verify build (`LOFT_VERIFY`) test every write: a
+                   DEVELOPMENT run halts with the report naming the cure, a PRODUCTION run
+                   logs the write and DISCARDS it — the store keeps its bytes (@C80).
+  (H-WriteLocked-Whole)  where the test runs, a discarded write is discarded WHOLE.  An operation of several
                    store steps — a text replaced in place, a removal (the element's claims, the
                    shift), an insert, a keyed filing, a sort, a reverse — changes nothing in a
                    locked store, not only the step the lock was met at.  It answers what a
@@ -193,22 +198,19 @@ index becomes `nullref` plus a recoverable fault rather than a silent read.
                    file's bytes, a native library's) are never written through: a write to one
                    is refused when the program is built (`const-to-plain-parameter`, the
                    constant-write refusal), and a constant handed to a writing parameter is a
-                   COPY, so the locked store itself never reaches a write.  That leaves the lock
-                   a program sets at run time, `d#lock = true`, as the one source of a locked
-                   store a write can meet: the lock test stays on exactly the writes whose
-                   store can be one a `#lock = true` reaches, and every other write through a
-                   held header carries no test.  Never a switch over the whole program: a
-                   `#lock` on one store costs nothing to writes into another.  THE RISK: a
-                   new way for a store to become read-only at run time joins `#lock` here, or
-                   a refused write becomes a silent successful one — the one outcome
-                   (H-WriteLocked) rules out.  Not built yet: every write through a held
-                   header tests the lock.
+                   COPY, so the locked store itself never reaches a write.  A `par` worker's
+                   copy of its parent's data is refused the same way, through every call.
+                   `#lock`, the lock a program could set at run time, is removed (@C179):
+                   the one store still made read-only at run time is a value `expose` pins
+                   for a host, under the program's no-write contract.  THE RISK: a new way
+                   for a store to become read-only at run time, which no release build would
+                   test — each source is listed in @C179 with its build-time guard.
   (H-Write-Else)  an assignment STATEMENT may end in `else { B }`: `place = v else { B }`
                    (and `place op= v else { B }`).  The place and `v` are each evaluated ONCE,
                    the write is attempted, and B runs exactly when it did NOT take — (H-WriteNull)
                    or (H-WriteOOB) at the element, an absent key or a null view at any step of the
                    place's path, a value the slot cannot hold ((E-Uncomp-NN), a narrow non-nullable
-                   slot), or a write (H-WriteLocked) discards.  A write that landed never runs B,
+                   slot), or a write (H-WriteLocked) discards where it is tested.  A write that landed never runs B,
                    whatever it wrote (a stored null is a landed write); a place discharged WITH A RECORD (`k[5]?.f`, (N-Default)) always lands, so its B never runs (warned `else-never-runs`).
                    An APPEND is such a store (`c += [v]`, `c += other`, a keyed `h += [E { … }]`): a locked or absent collection is left unchanged
                    (H-WriteLocked-Whole) and B runs.  `else` belongs to the nearest statement that

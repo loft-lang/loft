@@ -138,3 +138,14 @@ no halfway run could reach; they became `[cand]`, run early and counted nowhere.
 
 `M-file-sizes` had been a report read once per cycle; nothing acted on it and `src/` reached
 18 files over 6 000 lines, so the split became the gate row `M-file-split`.
+
+## 2026-12-02 to 2026-12-03 — the gate restarted ten times (2026.12.0)
+
+The 2026.12.0 candidate's gate was dispatched ten times in one night, each restart on a fix:
+a generic loop's leak (valgrind), a closure hand-over that doubled a frame's C (msvc timeout),
+the lowering census's stray rows, an unchecked element type in `store_load`'s walk, stale test
+expectations, and once a fix of its own that broke `par_contexts`.  Each red arrived one to
+three hours into a run, and every run was cancelled for the next fix, so no run reached the end
+until the morning.  `ci.yml` was dispatched beside the gate each time, running its 48 jobs twice
+on shared runners, and cancelled runs held the gate's concurrency group until force-cancelled.
+The rules this produced are RELEASE.md § Running the gate: once, to the end.

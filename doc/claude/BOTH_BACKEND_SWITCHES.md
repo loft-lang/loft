@@ -369,6 +369,12 @@ subject temp holding the call's answer lives as long as the local (`@FR-O-Witnes
 `scopes::witness::view_bind_bases`); **`LOFT_NO_WITNESS_BLOCK_VIEW_BASE=1`** joins only a bare
 projection's base, and the subject is released at the block's end before the local is read.
 Guards `loft-suite/rules/ownership/O-Witness/a-witnessed-locals-view-through-a-value-block-keeps-its-holder-alive.loft`.
+Four more `??` and view switches, each the falsifier of its guard: **`LOFT_NO_NCC_ADVANCE_SUBJECT=1`**
+lifts a `next(g)` subject as a borrowed one (`@FR-G-Own`); **`LOFT_NO_NCC_BOUND_SCOPE=1`** keeps a
+nested first bind's `??` temps at the function's end (`@FR-H-Drop`); **`LOFT_NO_NCC_TUPLE_VIEW=1`**
+leaves a tuple subject's heap members owning; **`LOFT_NO_UNRESOLVED_PASS1_VIEW=1`** reads a pass-1
+bind through an unresolved receiver as an owner, so a literal rebuilds in a viewed store
+(`@FR-O-Borrow-Final`).
 A discarded call whose result owns a store is bound to a temporary the scope frees, also where
 an argument was lifted ahead of it (`pick(q, [i, 2]);`, the `Insert` that lift makes arrives in
 the statement's `Span`) (`@FR-O-Derived`, loft#2677); **`LOFT_NO_DROP_SPAN_PEEL=1`** leaves the <!-- doc-lint: ok -->
@@ -696,7 +702,9 @@ over fresh locals, literal and plain-variable arguments read in place.  Inside t
 body three reductions follow: a redundant all-ones mask and a provably non-null `??` go
 (`@FR-R-MaskRange`), the last temporary moves into its one read (`@FR-R-SingleUse`), and a
 power-of-two scale folds into a literal divisor (`@FR-R-ScaleFold`).  A program parsed against
-again keeps the calls (`Data::open_world`).  **`LOFT_NO_INLINE_LEAF=1`** keeps every call and
+again keeps the calls (`Data::open_world`), except the native live tier's lambda literals
+(`Data::inline_open_lambdas`; **`LOFT_NO_INLINE_OPEN_LAMBDA=1`** keeps those too).
+**`LOFT_NO_INLINE_LEAF=1`** keeps every call and
 is the first bisect step for a wrong answer out of a small scalar function on either backend;
 **`LOFT_NO_MASK_RANGE=1`**, **`LOFT_NO_SINGLE_USE=1`** and **`LOFT_NO_SCALE_FOLD=1`** keep one
 reduction each; **`LOFT_NO_INLINE_APPENDER=1`** keeps the calls of a void leaf that appends to a

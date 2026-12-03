@@ -101,7 +101,9 @@ fn a_number_inside_an_image_that_does_not_hold_refuses_the_load() {
     assert_eq!(&image[name * 8 + 8..name * 8 + 15], b"seven77");
     assert_eq!(&image[label1 * 8 + 8..label1 * 8 + 10], b"b2");
     let far = 0x00F0_0000u32;
-    let cells: [(&str, usize, u32); 9] = [
+    // The element's label with 0xFF for its first byte: an element's text that is not UTF-8.
+    let label1_bad = (u32_at(&image, label1 * 8 + 8) & !0xFF) | 0xFF;
+    let cells: [(&str, usize, u32); 10] = [
         ("vector_length", items * 8 + 4, 1000),
         ("vector_record_past_the_image", 20, far),
         ("vector_record_inside_a_block", 20, name as u32 + 1),
@@ -112,6 +114,7 @@ fn a_number_inside_an_image_that_does_not_hold_refuses_the_load() {
         ("element_text_length", label1 * 8 + 4, 100_000),
         // 0xFF where the `s` of `seven77` was: bytes that are not UTF-8.
         ("text_not_utf8", name * 8 + 8, 0x6576_65FF),
+        ("element_text_not_utf8", label1 * 8 + 8, label1_bad),
     ];
     let write = |tag: &str, bytes: &[u8]| {
         fa::write(dir.join(format!("{tag}.store")), bytes).expect("an image");

@@ -1897,14 +1897,6 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       if op == "=" && (attr == "format" || attr == "next" || attr == "index" || attr == "size") && arg == null && tp == null && fv >= 0 && el_ex_pattern::is_file(e, el_vars::tp(vars, fv)) {
         return el_ex_null::file_attr_set(e, vars, fv, attr, rhs!);
       }
-      // `d#lock = b` (`towards_set`'s `n_get_store_lock` arm): the store's lock is set.
-      if op == "=" && attr == "lock" && arg == null && tp == null && fv >= 0 && !vars.vars[fv].argument && (el_types::base(el_vars::tp(vars, fv)) is TyReference || el_types::base(el_vars::tp(vars, fv)) is TyVector) {
-        lx = expression(e, vars, rhs!);
-        if lx.tp is TyBoolean {
-          el_vars::in_use(vars, fv, true);
-          return ex(el_ir::cl(e, "n_set_store_lock", [ir::NdVar { n: fv }, lx.code]), ir::TyVoid);
-        }
-      }
     },
     _ => {}
   }

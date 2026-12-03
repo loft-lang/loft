@@ -52,6 +52,15 @@ fn v_minmax(v: &[i64]) -> i64 {
     v.iter().max().copied().unwrap_or(0) - v.iter().min().copied().unwrap_or(0)
 }
 
+/// `single` element writes from another vector's elements (`s_scale` in bench.loft).
+fn s_scale(src: &[f32], dst: &mut [f32], salt: i64) -> i64 {
+    let k = salt as f32;
+    for i in 0..dst.len() {
+        dst[i] = src[i] * 0.5 + k;
+    }
+    (dst[dst.len() / 2] * 8.0) as i64 + (dst[dst.len() - 1] * 8.0) as i64
+}
+
 fn v_write(v: &mut [i64], salt: i64) -> i64 {
     for (i, x) in v.iter_mut().enumerate() {
         *x = (i as i64 * 7 + salt) & 1023;
@@ -144,6 +153,8 @@ fn main() {
     let mut work = make_ints(count, 0);
     let (pa, pb) = (make_points(count, 0), make_points(count, 1));
     let mut pw = make_points(count, 0);
+    let sa: Vec<f32> = (0..count).map(|i| ((i * 7919) % 1024) as f32).collect();
+    let mut sw: Vec<f32> = vec![0.0; count as usize];
     println!("routine\titers\tus\tns_op\tpx\tns_px\thash");
     let mut sink: i64 = 0;
 
@@ -183,6 +194,9 @@ fn main() {
     let (us, s) = timed(n, |r| r_update(black_box(&mut pw), r & 1));
     sink = sink.wrapping_add(s);
     row("record_update", n, us, count, r_update(&mut pw, 0));
+    let (us, s) = timed(n, |r| s_scale(black_box(&sa), black_box(&mut sw), r & 1));
+    sink = sink.wrapping_add(s);
+    row("single_scale", n, us, count, s_scale(&sa, &mut sw, 0));
 
     println!("time: 0ms sink={}", black_box(sink));
 }

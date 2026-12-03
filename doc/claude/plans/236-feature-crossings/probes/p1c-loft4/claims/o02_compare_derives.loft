@@ -1,0 +1,8 @@
+// EXPECT out: true false true true false 5
+struct V { n: integer }
+operator compare(self: V, other: V) -> Ordering { if self.n < other.n { Less } else if self.n > other.n { Greater } else { Equal } }
+fn hi<T: Ordered>(a: T, b: T) -> T { if a >= b { a } else { b } }
+fn main() {
+  a = V { n: 2 }; b = V { n: 5 };
+  println("{a < b} {a > b} {a <= b} {b >= a} {b <= a} {hi(a, b).n}");
+}

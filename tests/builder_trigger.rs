@@ -85,6 +85,33 @@ fn a_bare_call_of_a_declared_builder_loads_the_library() {
     );
 }
 
+/// `@FR-Disp-Trigger`: the builder ALONE loads the library, on both passes.  The cell above
+/// also calls `b.has(…)`, whose method trigger loads the package by itself, so it hid that the
+/// builder half did not: on pass 2 it found the builder already defined (by pass 1) and skipped
+/// the load, so `bag` ran with its pass-1 body — "Incorrect var … on n_bag" (@PLN236 D7).  The
+/// three forms name nothing of the library but the builder: a stdlib call on the result, a
+/// loop over it, and the call with no local at all.
+/// @falsified-at: installed main 2026.11.20261130 — all three forms, both backends: "Incorrect
+///   var w#index[65535] versus 88 on n_bag" -> `2`.
+#[test]
+fn a_bare_builder_alone_loads_the_library() {
+    expect(
+        "builder-only-len",
+        "fn main() {\n  b = bag([\"pear\", \"apple\", \"pear\"]);\n  println(\"{len(b)}\");\n}\n",
+        "2",
+    );
+    expect(
+        "builder-only-loop",
+        "fn main() {\n  n = 0;\n  for e in bag([\"pear\", \"apple\", \"pear\"]) {\n    n += 1;\n  }\n  println(\"{n}\");\n}\n",
+        "2",
+    );
+    expect(
+        "builder-only-inline",
+        "fn main() {\n  println(\"{len(bag([\\\"pear\\\", \\\"apple\\\", \\\"pear\\\"]))}\");\n}\n",
+        "2",
+    );
+}
+
 #[test]
 fn the_programs_own_definition_wins_and_the_qualified_name_reaches_the_library() {
     expect(

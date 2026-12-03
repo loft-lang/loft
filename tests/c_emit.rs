@@ -1659,6 +1659,9 @@ fn main() {
         if !switch.is_empty() {
             emit.env(switch, "1");
         }
+        // These are counts of what each loop holds and hands on; `(R-Base)`'s split clause
+        // writes a split loop's body twice, which would count it twice — read unsplit.
+        emit.env("LOFT_NO_COUNTER_SPLIT", "1");
         let emit = emit
             .arg("--emit-c")
             .arg(&c)
@@ -1789,8 +1792,7 @@ fn main() {
 /// The counted rule declines where native's does: the enum vector (native's repeat fill), and
 /// a mint under an `if` arm; the deep window (`hoist::deep_window_ok`) takes the enum loop.  Each value is computed by
 /// hand; `LOFT_NO_PUSH_WINDOW=1` opens none and answers the same; the proofs are checked under
-/// `LOFT_VERIFY`.  A window cannot serve a locked store, so its pushes take the growth arm,
-/// the ordinary append, which refuses as the interpreter does.
+/// `LOFT_VERIFY`.
 #[test]
 fn a_counted_push_loop_pushes_through_a_window() {
     if !have_cc() {
@@ -1956,42 +1958,6 @@ fn main() {
             );
         }
     }
-    let locked = dir.join("locked.loft");
-    fa::write(
-        &locked,
-        "fn build(n: integer) -> integer {\n  v: vector<integer> = [7];\n  v#lock = true;\n  \
-         for i in 0..n { v += [i * 2]; }\n  len(v)\n}\nfn main() { println(\"{build(5)}\"); }\n",
-    )
-    .expect("write program");
-    let interp = run_loft(&["--interpret"], &locked);
-    let c = dir.join("locked.c");
-    let emit = run_loft(&["--emit-c", c.to_str().expect("utf-8 path")], &locked);
-    assert!(
-        emit.status.success(),
-        "{}",
-        String::from_utf8_lossy(&emit.stderr)
-    );
-    assert!(
-        fa::read_to_string(&c)
-            .expect("read the C")
-            .contains(" = loft_win_of(cx, pv"),
-        "the locked vector's loop is windowed"
-    );
-    let out = build(
-        &c,
-        &dir.join("locked"),
-        &["-DLOFT_STRICT", "-pedantic", "-Werror"],
-    );
-    assert_eq!(
-        out.status.code(),
-        interp.status.code(),
-        "the locked push's exit status"
-    );
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("write to a locked store"),
-        "the C refuses the locked push: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
 }
 
 /// `@FR-Perf-Weight` — the runtime's text append takes its slow path on the FIRST push into an
@@ -6403,152 +6369,6 @@ fn the_c_logs_what_the_interpreter_logs() {
     }
 }
 
-/// @PLN206 D10 — a write into a locked store (`@FR-H-WriteLocked`) in a PRODUCTION run is
-/// discarded and logged, and the program continues on the store's old bytes (`@C80`).  One
-/// cell per write the language offers on a locked record (fields, text, vectors, keyed
-/// collections, records, loop removals): every cell must leave the record exactly as built,
-/// so the expected line is the same hand-computed state for all of them, on all three
-/// backends.  A loop removal that is refused must not revisit its element (loft#2235).  A
-/// development run stops at the first such write.
-#[test]
-fn a_locked_write_in_production_is_discarded_on_every_backend() {
-    if !have_cc() {
-        eprintln!("skipped: no cc on PATH");
-        return;
-    }
-    const OPS: &[(&str, &str)] = &[
-        ("int field", "d.n = 9;"),
-        ("float field", "d.f = 2.5;"),
-        ("text same length", "d.t = \"two\";"),
-        ("text longer", "d.t = \"a longer text\";"),
-        ("text append", "d.t += \"x\";"),
-        ("vector append", "d.xs += [4];"),
-        ("vector append many", "d.xs += [7, 8, 9];"),
-        ("vector element", "d.xs[0] = 9;"),
-        ("vector insert", "d.xs.insert(1, 7);"),
-        ("vector remove", "d.xs.remove(0);"),
-        ("vector clear", "d.xs.clear();"),
-        ("vector assign empty", "d.xs = [];"),
-        ("vector assign", "d.xs = [5, 6];"),
-        ("vector reverse", "d.us.reverse();"),
-        ("vector sort", "d.us.sort();"),
-        ("text element", "d.ts[0] = \"zz\";"),
-        ("text vector append", "d.ts += [\"q\"];"),
-        ("text vector remove", "d.ts.remove(0);"),
-        ("hash add", "d.hs += [E { k: 6, v: 60 }];"),
-        ("hash remove", "d.hs[5] = null;"),
-        ("hash field", "d.hs[5].v = 51;"),
-        ("hash field add", "d.hs[5].v += 1;"),
-        ("sorted add", "d.so += [S { k: 2, v: 20 }];"),
-        ("sorted remove", "d.so[1] = null;"),
-        ("sorted field", "d.so[1].v = 11;"),
-        ("index add", "d.ix += [X { k: 4, v: 40 }];"),
-        ("index remove", "d.ix[3] = null;"),
-        ("bytes append", "d.bs += [9];"),
-        ("bytes element", "d.bs[0] = 9;"),
-        ("records append", "d.recs += [R { k: 2, v: 20 }];"),
-        ("record element field", "d.recs[0].v = 11;"),
-        ("record element assign", "d.recs[0] = R { k: 3, v: 30 };"),
-        ("records insert", "d.recs.insert(0, R { k: 0, v: 0 });"),
-        ("records remove", "d.recs.remove(0);"),
-        ("records clear", "d.recs.clear();"),
-        ("records assign empty", "d.recs = [];"),
-        ("inner assign", "d.inner = In { m: 8 };"),
-        (
-            "inner from a variable",
-            "o = In { m: 9 };
-  d.inner = o;",
-        ),
-        ("inner field", "d.inner.m = 8;"),
-        ("slice assign", "d.xs = d.xs[0..2];"),
-        ("append a vector", "d.xs += d.us;"),
-        ("text element append", "d.ts[1] += \"c\";"),
-        ("text char append", "d.t += 'z';"),
-        ("record field add", "d.recs[0].v += 5;"),
-        ("hash replace", "d.hs += [E { k: 5, v: 55 }];"),
-        ("sorted duplicate key", "d.so += [S { k: 1, v: 99 }];"),
-        ("loop remove", "for x in d.xs { if x == 2 { x#remove; } }"),
-        ("loop remove records", "for e in d.recs { e#remove; }"),
-        ("vector of text clear", "d.ts.clear();"),
-        ("vector of text assign", "d.ts = [\"p\", \"q\", \"r\"];"),
-        ("sorted loop remove", "for e in d.so { e#remove; }"),
-        ("index loop remove", "for e in d.ix { e#remove; }"),
-        ("loop remove text", "for t in d.ts { t#remove; }"),
-    ];
-    const HEAD: &str = r#"struct In { m: integer }
-struct E { k: integer, v: integer }
-struct S { k: integer, v: integer }
-struct X { k: integer, v: integer }
-struct R { k: integer, v: integer }
-struct D { n: integer, f: float, t: text, xs: vector<integer>, us: vector<integer>, bs: vector<u8>, ts: vector<text>, hs: hash<E[k]>, so: sorted<S[k]>, ix: index<X[k]>, recs: vector<R>, inner: In }
-fn mk() -> D { D { n: 7, f: 1.5, t: "one", xs: [1, 2, 3], us: [3, 1, 2], bs: [1, 2], ts: ["a", "b"], hs: [E { k: 5, v: 50 }], so: [S { k: 1, v: 10 }], ix: [X { k: 3, v: 30 }], recs: [R { k: 1, v: 10 }], inner: In { m: 4 } } }
-fn show(d: D) -> text { "{d.n} {d.f} {d.t} {d.xs} {d.us} {d.bs} {d.ts} {len(d.hs)}:{d.hs[5].v ?? -1}:{d.hs[6].v ?? -1} {len(d.so)}:{d.so[1].v ?? -1}:{d.so[2].v ?? -1} {d.ix[3].v ?? -1}:{d.ix[4].v ?? -1} {d.recs} {d.inner.m}" }
-"#;
-    // The record as `mk` builds it, which every refused write must leave.
-    const BUILT: &str =
-        r#"7 1.5 one [1,2,3] [3,1,2] [1,2] ["a","b"] 1:50:-1 1:10:-1 30:-1 [{k:1,v:10}] 4"#;
-    let mut program = HEAD.to_string();
-    let mut calls = String::new();
-    let mut want = String::new();
-    for (i, (_, op)) in OPS.iter().enumerate() {
-        program.push_str(&format!(
-            "fn c{i}() {{\n  d = mk();\n  d#lock = true;\n  {op}\n  println(\"c{i}: {{show(d)}}\");\n}}\n"
-        ));
-        calls.push_str(&format!("  c{i}();\n"));
-        want.push_str(&format!("c{i}: {BUILT}\n"));
-    }
-    program.push_str(&format!("fn main() {{\n{calls}}}\n"));
-    let small = "struct R { a: integer, t: text }\nfn main() {\n  r = R { a: 1, t: \"one\" };\n  \
-                 r#lock = true;\n  r.t = \"two\";\n  println(\"after {r.t}\");\n}\n";
-    let loft = env!("CARGO_BIN_EXE_loft");
-    for backend in ["--interpret", "--native"] {
-        for production in [true, false] {
-            let dir = scratch(&format!(
-                "locked{}{}",
-                backend.trim_start_matches('-'),
-                if production { "p" } else { "d" }
-            ));
-            let _ = fa::remove_file(dir.join("out.log"));
-            let conf = if production { "true" } else { "false" };
-            fa::write(
-                dir.join("log.conf"),
-                format!("[log]\nfile = out.log\nlevel = info\nproduction = {conf}\n"),
-            )
-            .expect("write log.conf");
-            let file = dir.join("p.loft");
-            let source = if production { program.as_str() } else { small };
-            fa::write(&file, source).expect("write program");
-            let out = loft::platform::process::harness_command(loft)
-                .arg(backend)
-                .arg(&file)
-                .env("LOFT_TIMEOUT", "300")
-                .output()
-                .expect("run loft");
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            if production {
-                for (i, (got, exp)) in stdout.lines().zip(want.lines()).enumerate() {
-                    assert_eq!(got, exp, "{backend}: cell {i} ({}) changed it", OPS[i].0);
-                }
-                assert_eq!(stdout, want, "{backend}: every cell runs: {stderr}");
-                assert_eq!(out.status.code(), Some(0), "{backend}: {stderr}");
-                let log = fa::read_to_string(dir.join("out.log")).unwrap_or_default();
-                assert!(
-                    log.contains("ERROR  :0  [write_to_locked_store] write to a locked store"),
-                    "{backend}'s log: {log}"
-                );
-            } else {
-                assert_eq!(stdout, "", "{backend}: development stops at the write");
-                assert_eq!(out.status.code(), Some(1), "{backend}: {stderr}");
-                assert!(
-                    stderr.contains("write to a locked store"),
-                    "{backend}: {stderr}"
-                );
-            }
-        }
-    }
-}
-
 /// @PLN203 C6 — `--native-c --native-wasm` writes the program as a wasm32-wasi module through
 /// the C and clang, and a WASI host runs it to the interpreter's answer.  The values are
 /// computed by hand: 1² + … + 10² = 385; a text built in a loop; a hash lookup.  Skipped where
@@ -8603,57 +8423,6 @@ fn a_unit_that_starts_no_thread_keeps_no_thread_locals() {
     }
 }
 
-/// `@FR-R-NoLocks`: a unit that reaches no `#lock = …`, no `file_map` and no constant store is
-/// compiled with `LOFT_NO_LOCKS`; one that locks a store is not, and keeps (H-WriteLocked)'s
-/// production discard (the locked-write cells above run that unit in production and must see
-/// every write discarded).  `LOFT_NO_LOCK_FACT=1` keeps the discard everywhere.  The answer is
-/// the same either way (hand-computed: 3 + 4 = 7).
-#[test]
-fn a_unit_that_locks_nothing_keeps_no_locked_write_discard() {
-    let plain = "struct P { a: integer, b: integer }\nfn main() {\n  p = P { a: 3, b: 0 };\n  p.b = 4;\n  println(\"{p.a + p.b}\");\n}\n";
-    let locks =
-        "fn main() {\n  v: vector<integer> = [7];\n  v#lock = true;\n  println(\"{len(v)}\");\n}\n";
-    let loft = env!("CARGO_BIN_EXE_loft");
-    let dir = scratch("no-locks");
-    for (name, src, switch, fact) in [
-        ("plain", plain, "", true),
-        ("plain-off", plain, "LOFT_NO_LOCK_FACT", false),
-        ("locks", locks, "", false),
-    ] {
-        let file = dir.join(format!("{name}.loft"));
-        fa::write(&file, src).expect("write program");
-        let c = dir.join(format!("{name}.c"));
-        let mut emit = loft::platform::process::harness_command(loft);
-        if !switch.is_empty() {
-            emit.env(switch, "1");
-        }
-        let out = emit
-            .arg("--emit-c")
-            .arg(&c)
-            .arg(&file)
-            .output()
-            .expect("run loft --emit-c");
-        assert!(
-            out.status.success(),
-            "{name}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let text = fa::read_to_string(&c).expect("read the C");
-        let defined = text.lines().any(|l| l == "#define LOFT_NO_LOCKS 1");
-        assert_eq!(defined, fact, "{name}: the fact");
-    }
-    let run = loft::platform::process::harness_command(loft)
-        .arg("--native-c")
-        .arg(dir.join("plain.loft"))
-        .output()
-        .expect("run loft");
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "7\n",
-        "the C build's answer"
-    );
-}
-
 /// loft#2313 — a `return` frees every text the function holds, including the temporaries a
 /// LATER statement of the same loop declares: they hold the previous round's buffer when a
 /// return in an earlier statement is taken.  Read off the emitted C: before each `return` of
@@ -8823,8 +8592,11 @@ fn functions_containing(text: &str, needle: &str) -> std::collections::BTreeSet<
 /// A not-null test's else keeps `LOFT_COLD_PATH()` (a predicted jump) where the fallback is a
 /// float, and drops it where an integer falls back to a literal (`v[i] ?? 0`), which the
 /// compiler then turns into a select: hex_form `boundary_loops` −36 % (clang), −9 % (gcc);
-/// a float discharge without the marker cost bench 11 `par` 23–49 %.  Values hand-computed:
-/// 10 + 20 + 30 + 0 (index 3 past the end) = 60, and 1.5 + 0.0 = 1.5.
+/// a float discharge without the marker cost bench 11 `par` 23–49 %.  In a STRAIGHT loop over
+/// the element the turn reads, `@FR-R-NullSelect` writes the float's discharge as a mask select
+/// instead (`fsum`); one in a loop with an `if` of its own keeps the marker (`fpick`).  Values
+/// hand-computed: 10 + 20 + 30 + 0 (index 3 past the end) = 60, 1.5 + 0.0 = 1.5, and of 1.5 and
+/// 0.0 only 1.5 is over 1.
 #[test]
 fn an_integer_literal_fallback_is_unmarked_and_a_float_one_keeps_its_cold_path() {
     if !have_cc() {
@@ -8837,7 +8609,9 @@ fn an_integer_literal_fallback_is_unmarked_and_a_float_one_keeps_its_cold_path()
         &file,
         "fn isum(v: vector<integer>) -> integer { s = 0; for i in 0..4 { s += v[i] ?? 0; } s }\n\
          fn fsum(v: vector<float>) -> float { s = 0.0; for i in 0..2 { s += v[i] ?? 0.0; } s }\n\
-         fn main() { println(\"{isum([10, 20, 30])} {fsum([1.5])}\"); }\n",
+         fn fpick(v: vector<float>) -> float { s = 0.0; \
+         for i in 0..2 { x = v[i] ?? 0.0; if x > 1.0 { s += x; } } s }\n\
+         fn main() { println(\"{isum([10, 20, 30])} {fsum([1.5])} {fpick([1.5])}\"); }\n",
     )
     .expect("write program");
     let c = dir.join("cold.c");
@@ -8875,9 +8649,14 @@ fn an_integer_literal_fallback_is_unmarked_and_a_float_one_keeps_its_cold_path()
         body("n_isum")
     );
     assert!(
-        body("n_fsum").contains("LOFT_COLD_PATH"),
-        "a float `?? 0.0` keeps its cold path:\n{}",
+        body("n_fsum").contains("loft_nn_or_float(") && !body("n_fsum").contains("LOFT_COLD_PATH"),
+        "a float `?? 0.0` in a straight loop is a select:\n{}",
         body("n_fsum")
+    );
+    assert!(
+        body("n_fpick").contains("LOFT_COLD_PATH"),
+        "a float `?? 0.0` in a loop with an `if` keeps its cold path:\n{}",
+        body("n_fpick")
     );
     let exe = dir.join("cold");
     let cc = loft::platform::process::harness_command("cc")
@@ -8896,7 +8675,7 @@ fn an_integer_literal_fallback_is_unmarked_and_a_float_one_keeps_its_cold_path()
     let out = loft::platform::process::harness_command(&exe)
         .output()
         .expect("run");
-    assert_eq!(String::from_utf8_lossy(&out.stdout), "60 1.5\n");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "60 1.5 1.5\n");
 }
 
 /// `@FR-R-Version` over narrow elements: a leaf that reads a `u32` and a `u8` element and
@@ -9855,7 +9634,10 @@ fn a_local_bound_to_a_work_buffer_parks_it_at_its_release() {
 /// `@FR-R-Base`'s counter clause for a WRITE (@C178): in `for i in 0..len(v)` with `v` held for
 /// the loop, `v[i] = …` writes through the proven put, as `v[i]` reads through the proven read.
 /// A range over ANOTHER vector's length proves nothing about `v`, so that write keeps its test
-/// and ignores the indices past `v`'s end.  Each program's answer is hand-computed.
+/// and ignores the indices past `v`'s end — except in the stretch `(R-Base)`'s split clause
+/// proves: split, the write below `len(v)` is the proven put and the rest keeps its test
+/// (`other`); unsplit (`LOFT_NO_COUNTER_SPLIT`), every write keeps it.  Each program's answer
+/// is hand-computed.
 #[test]
 fn a_counter_write_inside_its_vector_takes_no_index_test() {
     if !have_cc() {
@@ -9863,26 +9645,28 @@ fn a_counter_write_inside_its_vector_takes_no_index_test() {
         return;
     }
     let dir = scratch("counter_write");
+    let other = "fn main() { v = [1, 2]; w = [5, 5, 5, 5]; for i in 0..len(w) { v[i] = 7; } \
+                 println(\"{v} {len(v)}\"); }\n";
     let cases = [
         (
             "own",
             "fn main() { v = [9, 9, 9, 9]; for i in 0..len(v) { v[i] = i * 2 + 1; } println(\"{v}\"); }\n",
             true,
             "[1,3,5,7]\n",
-        ),
-        (
-            "other",
-            "fn main() { v = [1, 2]; w = [5, 5, 5, 5]; for i in 0..len(w) { v[i] = 7; } \
-             println(\"{v} {len(v)}\"); }\n",
             false,
-            "[7,7] 2\n",
         ),
+        ("other", other, true, "[7,7] 2\n", false),
+        ("other-unsplit", other, false, "[7,7] 2\n", true),
     ];
-    for (name, src, proven, want) in cases {
+    for (name, src, proven, want, unsplit) in cases {
         let file = dir.join(format!("{name}.loft"));
         fa::write(&file, src).expect("write program");
         let c = dir.join(format!("{name}.c"));
-        let emitted = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        let mut emit = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+        if unsplit {
+            emit.env("LOFT_NO_COUNTER_SPLIT", "1");
+        }
+        let emitted = emit
             .arg("--emit-c")
             .arg(&c)
             .arg(&file)
@@ -9919,4 +9703,168 @@ fn a_counter_write_inside_its_vector_takes_no_index_test() {
             .expect("run");
         assert_eq!(String::from_utf8_lossy(&out.stdout), want, "{name}");
     }
+}
+
+/// `@FR-R-InlineLeaf`'s lambda clause: the native live tier keeps its program open (live
+/// reload), and still inlines a lambda literal into the one function that writes it, so
+/// `v.map(|x| …)` and `v.filter(|x| …)` cost their comprehension there instead of a framed call
+/// per element.  `LOFT_NO_INLINE_OPEN_LAMBDA=1` keeps the calls: the falsifier.
+#[test]
+fn the_native_live_tier_inlines_a_lambda_literal_into_its_function() {
+    let dir = scratch("open_lambda");
+    let file = dir.join("lam.loft");
+    fa::write(
+        &file,
+        "fn main() {\n\
+           v: vector<integer> = [1, 2, 3, 4];\n\
+           w = v.map(|x| { x * 2 });\n\
+           f = v.filter(|x| { x % 2 == 0 });\n\
+           println(\"{w} {f}\");\n\
+         }\n",
+    )
+    .expect("write program");
+    let emit = |off: bool| {
+        let c = dir.join(if off { "lam_off.c" } else { "lam.c" });
+        let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+        cmd.arg("--native-c")
+            .arg("--native-emit")
+            .arg(&c)
+            .arg(&file)
+            .env("LOFT_NO_CACHE", "1");
+        if off {
+            cmd.env("LOFT_NO_INLINE_OPEN_LAMBDA", "1");
+        }
+        let out = cmd.output().expect("run loft --native-c --native-emit");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = fa::read_to_string(&c).expect("read the unit");
+        let body_fn = reached_body(&text, "n_main");
+        let at = definition_of(&text, &body_fn).expect("n_main's body is written");
+        let end = text[at..].find("\n}\n").map_or(text.len(), |e| at + e);
+        text[at..end].contains("n___lambda_main_")
+    };
+    assert!(
+        !emit(false),
+        "the open native tier still calls a lambda literal from n_main"
+    );
+    assert!(
+        emit(true),
+        "LOFT_NO_INLINE_OPEN_LAMBDA=1 should keep the lambda calls"
+    );
+}
+
+/// `@FR-I-Item`: a generic body's loop item typed by a type variable is not split.  The
+/// instances clone the body, so a split there reached an instance at `text` as a `__cur_` step
+/// copy of each element that nothing freed (16 bytes per walk under valgrind, interpreter and C
+/// alike).  The record instances walk as the generic body always did.
+#[test]
+fn a_generic_loop_at_text_takes_no_step_copy() {
+    let dir = scratch("generic_text_item");
+    let file = dir.join("keep.loft");
+    fa::write(
+        &file,
+        "fn keep<T>(v: vector<T>, f: fn(T) -> boolean) -> vector<T> { v.filter(f) }\n\
+         fn main() {\n\
+           t = [\"p\", \"qq\"];\n\
+           println(\"{keep(t, |x| { len(x) > 1 })}\");\n\
+         }\n",
+    )
+    .expect("write program");
+    let c = dir.join("keep.c");
+    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .arg("--emit-c")
+        .arg(&c)
+        .arg(&file)
+        .env("LOFT_NO_CACHE", "1")
+        .output()
+        .expect("run loft --emit-c");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = fa::read_to_string(&c).expect("read the unit");
+    let body_fn = reached_body(&text, "i_4text_n_keep");
+    let at = definition_of(&text, &body_fn).expect("the text instance is written");
+    let end = text[at..].find("\n}\n").map_or(text.len(), |e| at + e);
+    assert!(
+        !text[at..end].contains("__cur_"),
+        "the instance at text copies each element into a step variable"
+    );
+}
+
+/// A `single` element write goes through the held header as a `float` one does: at a range
+/// counter inside its vector the proven put (`loft_vh_put_single`), elsewhere the checked one
+/// (`loft_vh_set_single…`) — never a record reference and the store's own setter, which made
+/// `v[i] = v[i] * a + b` 2.3x slower in `single` than in `float`.  Values hand-computed:
+/// `[1,2,3,4] * 0.5 + 0.25` is `[0.75,1.25,1.75,2.25]`; the other-length loop writes indices
+/// 0 and 1 of a two-element vector and ignores 2 and 3.
+#[test]
+fn a_single_element_write_is_a_held_store() {
+    if !have_cc() {
+        eprintln!("skipped: no cc on PATH");
+        return;
+    }
+    let dir = scratch("single_store");
+    let file = dir.join("single.loft");
+    fa::write(
+        &file,
+        "fn scale(v: vector<single>, a: single, b: single) { for i in 0..len(v) { v[i] = v[i] * a + b; } }\n\
+         fn other(v: vector<single>, w: vector<single>) { for i in 0..len(w) { v[i] = 7.5f; } }\n\
+         fn main() {\n\
+           v: vector<single> = [1.0f, 2.0f, 3.0f, 4.0f]; scale(v, 0.5f, 0.25f);\n\
+           u: vector<single> = [1.0f, 2.0f]; w: vector<single> = [0.0f; 4]; other(u, w);\n\
+           println(\"{v} {u} {len(u)}\");\n\
+         }\n",
+    )
+    .expect("write program");
+    let c = dir.join("single.c");
+    let emitted = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .arg("--emit-c")
+        .arg(&c)
+        .arg(&file)
+        .output()
+        .expect("run loft --emit-c");
+    assert!(
+        emitted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emitted.stderr)
+    );
+    let text = fa::read_to_string(&c).expect("read the C");
+    assert!(
+        text.contains("loft_vh_put_single(cx, h"),
+        "the counter write is the proven held store"
+    );
+    assert!(
+        text.contains("loft_vh_set_single"),
+        "the other-length write is the checked held store"
+    );
+    assert!(
+        !text.contains("loft_set_single_at(cx, t"),
+        "no single element write goes through a record reference"
+    );
+    let exe = dir.join("single");
+    let cc = loft::platform::process::harness_command("cc")
+        .args(["-std=c11", "-O2"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&exe)
+        .arg("-lm")
+        .output()
+        .expect("run cc");
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let out = loft::platform::process::harness_command(&exe)
+        .output()
+        .expect("run");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "[0.75,1.25,1.75,2.25] [7.5,7.5] 2\n"
+    );
 }

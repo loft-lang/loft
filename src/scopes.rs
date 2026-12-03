@@ -958,9 +958,6 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         // vector's own run IN PLACE — better than any exchange — and matches the rebind
         // this would otherwise consume.
         crate::take_local::rewrite(data, d_nr);
-        // A reduction loop a loop kernel covers is one call of it (@PLN180 § Kernels): decided
-        // on the same settled IR, so both backends run the kernel and neither the loop.
-        crate::loop_kernel_rewrite::rewrite(data, d_nr);
         // `@FR-R-ByteCopy` — a text copied into a byte vector one byte at a time is one
         // append behind an in-range guard: decided on the same settled IR.
         crate::byte_copy::rewrite(data, database, d_nr);

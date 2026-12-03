@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
+// EXPECT: 28 21 false true
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn mk() -> Tree { Tree { key: 4, left: Tree { key: 2, left: Tree { key: 1 }, right: Tree { key: 3 } }, right: Tree { key: 6, left: Tree { key: 5 }, right: Tree { key: 7 } } } }
+fn tsum(t: Tree?) -> integer { if t == null { return 0; } t.key + tsum(t.left) + tsum(t.right) }
+enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Neg { e: Expr } }
+fn ev(x: Expr) -> integer { match x { Num { v } => v, Add { l, r } => ev(l) + ev(r), Neg { e } => 0 - ev(e) } }
+interface Measured {
+  fn weight(self: Self) -> integer
+  fn heavy(self: Self) -> boolean { self.weight() > 10 }
+}
+fn weight(self: Tree) -> integer { tsum(self) }
+fn weight(self: Expr) -> integer { ev(self) }
+fn heaviest<T: Measured>(v: vector<T>) -> integer { m = 0; for x in v { if x.weight() > m { m = x.weight(); } } m }
+fn main() { ts = [Tree { key: 3 }, mk(), Tree { key: 9, left: Tree { key: 2 } }]; es: vector<Expr> = [Num { v: 5 }, Add { l: Num { v: 20 }, r: Num { v: 1 } }];
+  println("{heaviest(ts)} {heaviest(es)} {ts[0].heavy()} {ts[1].heavy()}"); }

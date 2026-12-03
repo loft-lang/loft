@@ -2212,10 +2212,6 @@ impl Parser {
             }
             "OpGetText" => self.cl("OpSetText", &[args[0].clone(), args[1].clone(), code]),
             "OpGetField" => code,
-            "n_get_store_lock" => {
-                // d#lock = val — validation enforced in parse_assign before this call.
-                self.cl("n_set_store_lock", &[args[0].clone(), code])
-            }
             "OpSizeFile" => {
                 // f#size = n: delegate to set_file_size which validates format and sign.
                 let fn_nr = self.data.def_nr("t_4File_set_file_size");
@@ -5984,6 +5980,9 @@ impl Parser {
                 let mut cast_subject: Option<u16> = None;
                 let mut cast_literal: Option<String> = None;
                 let mut cast_operand = Value::Null;
+                // A cast refused because its target has no type of its own: the result is `Never`, so
+                // the refusal is the one report (a `..` base, a bind) and nothing cascades from it.
+                let mut cast_has_no_target = false;
                 // @PLN25 DN4/DN5 — a scalar cast target has a DOMAIN: its integer value
                 // RANGE, and (when it is a plain non-null scalar) that domain EXCLUDES null.
                 // A value fits `as τ` (no `?`) only if it lies in the domain on BOTH
@@ -6238,7 +6237,29 @@ impl Parser {
                             }
                             _ => None,
                         };
-                        if let (Some(a), Some(b)) = (variant_parent(ctp), variant_parent(&tp))
+                        // A GENERIC enum's variant has no type of its own (LOFT_DATA.md § record
+                        // update): `as P` names the template's variant, which no instance's value
+                        // is, so the cast can never be written — the cure is the `match`.
+                        let generic_variant = match tp.peel_link().base() {
+                            Type::Reference(d, _)
+                                if self.data.def_type(*d) == crate::data::DefType::EnumValue
+                                    && self.data.is_template_part(*d) =>
+                            {
+                                Some(self.data.def(self.data.def(*d).parent()).name().to_string())
+                            }
+                            _ => None,
+                        };
+                        if let Some(enum_name) = generic_variant {
+                            cast_has_no_target = true;
+                            diagnostic!(
+                                self.lexer,
+                                Level::Error,
+                                "`{tps}` is a variant of the generic enum `{enum_name}`, which has no \
+                                 type of its own, so `as {tps}` cannot name it — `match` on the value \
+                                 and use the variant's fields (`{tps} {{ … }} => …`)"
+                            );
+                        } else if let (Some(a), Some(b)) =
+                            (variant_parent(ctp), variant_parent(&tp))
                             && a == b
                         {
                             diagnostic!(
@@ -6271,7 +6292,7 @@ impl Parser {
                 if alias_nr != u32::MAX && self.data.forced_size(alias_nr).is_some() {
                     self.last_cast_alias = alias_nr;
                 }
-                let mut rt = tp;
+                let mut rt = if cast_has_no_target { Type::Never } else { tp };
                 // @PLN25 — `as τ?` yields `Optional<τ>`: the checked form's domain includes
                 // null, so downstream sees a nullable and `(N-Store)` keeps the hole closed
                 // (a later `z: τ = (e as τ?)` still requires a discharge).  `base()` guards

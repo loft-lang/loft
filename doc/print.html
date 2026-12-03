@@ -35,7 +35,7 @@
 <li><a href="#15-lexer">Lexer</a> — <span class="toc-desc">Lexer library.</span></li>
 <li><a href="#16-parser">Parser</a> — <span class="toc-desc">Parsing Loft source code programmatically</span></li>
 <li><a href="#17-libraries">Libraries</a> — <span class="toc-desc">Library system — importing and using external loft modules.</span></li>
-<li><a href="#18-locks">Store Locks</a> — <span class="toc-desc">Immutability with const and runtime store locks</span></li>
+<li><a href="#18-locks">Store Locks</a> — <span class="toc-desc">Immutability with const</span></li>
 <li><a href="#19-threading">Parallel execution</a> — <span class="toc-desc">Parallel processing with the par(...) for-loop clause</span></li>
 <li><a href="#20-logging">Logging</a> — <span class="toc-desc">Recording events with the logging system</span></li>
 <li><a href="#22-time">Time</a> — <span class="toc-desc">Wall-clock time and elapsed time</span></li>
@@ -1749,9 +1749,7 @@ entry = "src/mylib.loft"   override the default entry path
 </section>
 <section class="print-section" id="18-locks">
 <h1>Store Locks</h1>
-<p>Loft gives you two separate ways to protect a value from accidental changes:</p>
-<p>1. <strong>Compile-time const</strong>: mark a variable or parameter with <code>const</code> and the compiler refuses to compile the writes that word forbids. The check happens before the program even runs — zero runtime cost.</p>
-<p>2. <strong>Runtime lock</strong>: the <code>#lock</code> attribute on a reference lets you lock a store at runtime so that any write attempt panics immediately, even across function boundaries. This is useful for debugging: turn it on when you suspect an unexpected mutation.</p>
+<p>Loft protects a value from accidental changes with one word, <code>const</code>: mark a variable or parameter with it and the compiler refuses to compile the writes that word forbids.  The check happens before the program runs, so it costs nothing while it runs, and it reaches every write — through a field, an element, a function the value is handed to.</p>
 <pre><code><span class="kw">struct</span> <span class="en">Counter</span> {
   value: <span class="ty"><a href="stdlib-types.html">integer</a></span>
 }</code></pre>
@@ -1792,31 +1790,8 @@ entry = "src/mylib.loft"   override the default entry path
 <pre><code>  const cfg = <span class="en">Counter</span> {value: <span class="nm">42</span> };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cfg.value == <span class="nm">42</span>, <span class="st">"const reference is readable"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">read_value</span>(cfg) == <span class="nm">42</span>, <span class="st">"const passed to const param"</span>);</code></pre>
-<h2 id="runtime-store-locks-with-lock">Runtime store locks with #lock</h2>
-<p><code>const</code> is checked once, when the program is compiled. A lock is checked on every write, while the program runs — so it catches a write the compiler cannot see coming, wherever in the program it happens.</p>
-<p><code>#lock</code> is an attribute on any reference variable: a struct, a vector, any value that lives in a store. A freshly created one starts unlocked.</p>
-<pre><code>  d = <span class="en">Counter</span> {value: <span class="nm">5</span> };
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!d#lock, <span class="st">"new store starts unlocked"</span>);
-  d#lock = <span class="kw">true</span>;
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(d#lock, <span class="st">"store is locked after assignment"</span>);</code></pre>
-<p>Reading a locked store is still fine — only writes are blocked.</p>
-<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">read_value</span>(d) == <span class="nm">5</span>, <span class="st">"locked store is still readable"</span>);</code></pre>
-<p>A write is not. <code>d.value = 6</code> panics here, and so does <code>increment(d)</code> — the guard is on the store, so it fires wherever the write is written. That is the point of the lock: the program stops at the write instead of carrying a value someone changed behind your back.</p>
-<p>Set it back to false to lift the guard.</p>
-<pre><code>  d#lock = <span class="kw">false</span>;
-  <span class="fn-call">increment</span>(d);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(d.value == <span class="nm">6</span>, <span class="st">"unlocking lets the write through again"</span>);</code></pre>
-<h2 id="when-to-use-each-approach">When to use each approach</h2>
-<ul>
-<li>Use <code>const</code> on parameters and locals to express your design intent and get compile-time safety at zero cost.</li>
-<li>Use <code>#lock = true</code> when you want a runtime tripwire: you suspect some code path is mutating a value it should not touch, and you want the program to stop at that write rather than corrupt silently.</li>
-</ul>
-<p>get_store_lock() is the function form of the #lock attribute. Both return the same boolean.</p>
-<pre><code>  e = <span class="en">Counter</span> {value: <span class="nm">99</span> };
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">get_store_lock</span>(e) == e#lock, <span class="st">"function form matches attribute before lock"</span>);
-  e#lock = <span class="kw">true</span>;
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">get_store_lock</span>(e) == e#lock, <span class="st">"function form matches attribute after lock"</span>);
-}</code></pre>
+<p>A value that must not change while some code runs is passed as a <code>const</code> parameter, as <code>read_value</code> takes it: the compiler then refuses every write in that code, and in the functions it hands the value on to, before the program runs.  A copy (<code>w = cfg</code>) is free to change.</p>
+<pre><code>}</code></pre>
 </section>
 <section class="print-section" id="19-threading">
 <h1>Parallel execution</h1>
@@ -3524,7 +3499,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <section class="print-section" id="33-features">
 <h1>Feature catalogue</h1>
 <p>Every language surface and every part of the toolchain the catalogue tracks, in one list.  Each entry has a page of its own in <code>doc/features/</code> in the repository, where <code>@F2</code> is <code>F2.md</code>.</p>
-<p>The two halves read differently.  An <code>@F</code> page says what the feature is and how it aids you, and 77 of the 93 carry a runnable example; the rest name what demonstrates them instead, because a loft program cannot run the compiler that runs it.  An <code>@I</code> page says what the part does and where it lives in the source — it describes how loft is built, not something you write.</p>
+<p>The two halves read differently.  An <code>@F</code> page says what the feature is and how it aids you, and 76 of the 92 carry a runnable example; the rest name what demonstrates them instead, because a loft program cannot run the compiler that runs it.  An <code>@I</code> page says what the part does and where it lives in the source — it describes how loft is built, not something you write.</p>
 <p>The catalogue is generated from the <code>loft-lang/features</code> issue tracker, which is the single source of truth: every entry is an issue, and <code>make features-check</code> regenerates this page and fails on any difference.  A feature you can name and cannot find below is missing from the TRACKER — that is a gap in the catalogue rather than a gap in loft, and the chapters of this reference are the wider list.</p>
 <h2 id="language-features">Language features</h2>
 <ul>
@@ -3610,7 +3585,6 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <li><strong>@F114</strong> — A library type reads an element through a named method — <code>[…]</code> is the built-in collections'</li>
 <li><strong>@F115</strong> — <code>OpDrop</code> — a type runs code when its scope lets it die</li>
 <li><strong>@F118</strong> — Time (now / ticks)</li>
-<li><strong>@F119</strong> — Store locks (#lock)</li>
 <li><strong>@F120</strong> — Lexer in loft (lib/lexer.loft) — part of the loft-in-loft front end, not a user library yet</li>
 <li><strong>@F121</strong> — Parser in loft (lib/parser.loft) — part of the loft-in-loft front end, not a user library yet</li>
 <li><strong>@F122</strong> — Multiple dispatch — one name, a definition per combination of parameter types</li>
@@ -4311,7 +4285,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <p>Types that format in <code>&quot;{x}&quot;</code> and convert with <code>x as text</code>. Every scalar, <code>text</code>, struct, enum, variant and <code>vector</code> satisfies <code>Printable</code> with the built-in rendering; a type's own <code>operator to_text(self: T) -&gt; text</code> (or <code>operator to_text(self: T, spec: text) -&gt; text</code>) replaces it for <code>&quot;{x}&quot;</code> and <code>x as text</code>. <code>&quot;{x:j}&quot;</code> always writes the built-in JSON form.  A struct with a plain <code>fn to_text</code> does not satisfy it until that is written with <code>operator</code>; a <code>hash</code> or a <code>sorted</code> has no text rendering and does not satisfy it.</p>
 </div>
 <h2 id="stdlib-math">Math</h2>
-<p class="section-desc">Functions for numeric computation. All trigonometric functions work in radians. Both single and float variants exist for every floating-point function — choose single for speed, float for precision.</p>
+<p class="section-desc">Functions for numeric computation. All trigonometric functions work in radians. Both single and float variants exist for every floating-point function — `single` stores a value in half the space, `float` keeps the precision.</p>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="bi"><a href="stdlib-math.html">abs</a></span>(self: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
 <p>Absolute value. Removes the sign from a negative integer.</p>
@@ -4659,7 +4633,6 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-text.html">starts_with_at</a></span>(self: <span class="ty"><a href="stdlib-types.html">text</a></span>, pos: <span class="ty"><a href="stdlib-types.html">integer</a></span>, prefix: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span></code></pre>
 <p>Functions for searching, transforming, and classifying text and character values. Character classification functions return true only if every character in the text satisfies the condition. The single-character variants test one code point. Returns true if self contains <code>prefix</code> starting at byte position <code>pos</code>.  Sugar over <code>self[pos..pos + prefix.size()] == prefix</code> for the common &quot;is this token at this offset?&quot; pattern in scanners / parsers.  Returns false (not an error) when pos + prefix.size() exceeds self.size() — same shape as <code>starts_with</code> for the &quot;prefix too long for input&quot; case.</p>
-<p>Faster than comparing characters one at a time for a known prefix at <code>pos</code>.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-text.html">char_slice</a></span>(self: <span class="ty"><a href="stdlib-types.html">text</a></span>, from: <span class="ty"><a href="stdlib-types.html">integer</a></span>, to: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span></code></pre>
@@ -5390,7 +5363,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <h2 id="stdlib-text-bytes-and-code-points">Text: bytes and code points</h2>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">byte_at</a></span>(self: <span class="ty"><a href="stdlib-types.html">text</a></span>, i: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
-<p>Return the BYTE at position <code>i</code> (0 up to <code>size()</code>) as integer 0-255, or 0 for out-of-bounds; a negative <code>i</code> counts from the end, as a slice bound does (<code>byte_at(-1)</code> is the last byte).  Unlike <code>text[i]</code> which decodes the UTF-8 codepoint containing byte <code>i</code> (walking back through continuation bytes), <code>byte_at(i)</code> is a pure O(1) byte read. Use in ASCII-heavy scanning hot paths (tokenisers, regex- like loops) where the UTF-8 decode is wasted work — every non-ASCII byte still returns a valid 0-255 number; the caller compares against ASCII constants so byte semantics suffice.  ~5-10× faster than <code>text[i]</code> for pure-ASCII checks.</p>
+<p>Return the BYTE at position <code>i</code> (0 up to <code>size()</code>) as integer 0-255, or 0 for out-of-bounds; a negative <code>i</code> counts from the end, as a slice bound does (<code>byte_at(-1)</code> is the last byte).  Unlike <code>text[i]</code> which decodes the UTF-8 codepoint containing byte <code>i</code> (walking back through continuation bytes), <code>byte_at(i)</code> is a pure O(1) byte read. Use in ASCII-heavy scanning hot paths (tokenisers, regex- like loops) where the UTF-8 decode is wasted work — every non-ASCII byte still returns a valid 0-255 number; the caller compares against ASCII constants so byte semantics suffice.</p>
 </div>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call"><a href="stdlib-text-bytes-and-code-points.html">text_from_bytes</a></span>(bytes: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">u8</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span></code></pre>

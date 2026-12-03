@@ -258,8 +258,12 @@ the rules: [formal/README.md](doc/claude/formal/README.md) § When to reach for 
 ## Bug-filing policy — MANDATORY
 
 **Default is FIX, not file** — a bug met while fixing another is the cheapest to fix.  An open issue
-is DEFERRED work and the owner does not defer: it is fixed before the release (normally before the
-PR), and "ship with #N open" is never the recommendation.  Inside an INVESTIGATION plan and in
+is DEFERRED work and the owner does not defer: every issue KNOWN when a release starts is fixed
+for that release (normally before its PR), and "ship with #N open" is never the recommendation
+for one.  A release's scope is fixed when it starts: an issue found AFTER it starts — by a probe,
+a sibling stream, a consumer — is fixed on the next cycle's branch, before the NEXT release,
+unless it turns one of the release's own red steps green ([RELEASE.md § A release's scope is
+fixed when it starts](doc/claude/RELEASE.md#a-releases-scope-is-fixed-when-it-starts)).  Inside an INVESTIGATION plan and in
 stability work, nothing is filed instead of fixed: fix it in the same session with a regression
 test.  Record scope + root cause, never origin commit.
 

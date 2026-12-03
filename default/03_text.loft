@@ -12,7 +12,6 @@
 /// exceeds self.size() — same shape as `starts_with` for the
 /// "prefix too long for input" case.
 ///
-/// Faster than comparing characters one at a time for a known prefix at `pos`.
 /// Example: @STD-001
 pub fn starts_with_at(self: text, pos: integer, prefix: text) -> boolean {
   pl = prefix.size();
@@ -243,7 +242,7 @@ pub fn arguments() -> vector<text> env#read;
 /// like loops) where the UTF-8 decode is wasted work — every
 /// non-ASCII byte still returns a valid 0-255 number; the
 /// caller compares against ASCII constants so byte semantics
-/// suffice.  ~5-10× faster than `text[i]` for pure-ASCII checks.
+/// suffice.
 pub fn byte_at(self: text, i: integer) -> integer;
 #rust"Stores::text_byte_at_native(@self, @i)"
 #pure

@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
+// EXPECT: 9
+struct E { hp: integer }
+fn first(v: vector<E>) -> &E { v[0] }
+fn main() { v = [E { hp: 1 }, E { hp: 2 }]; first(v).hp = 9; println("{v[0].hp}"); }

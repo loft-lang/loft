@@ -1,0 +1,3 @@
+// EXPECT err: n
+enum E { A { n: integer }, B { n: text } }
+fn main() { e: E = A { n: 1 }; if e is A { n } | B { n } { println("x"); } }

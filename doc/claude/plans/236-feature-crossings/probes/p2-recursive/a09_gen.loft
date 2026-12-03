@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// neighbour: generators (yield from) over a tree, in order.  EXPECT: 1 2 3 4 5 6 7
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn mk() -> Tree { Tree { key: 4, left: Tree { key: 2, left: Tree { key: 1 }, right: Tree { key: 3 } }, right: Tree { key: 6, left: Tree { key: 5 }, right: Tree { key: 7 } } } }
+fn walk(t: Tree?) -> iterator<integer> { if t != null { yield from walk(t.left); yield t.key; yield from walk(t.right); } }
+fn main() { s = ""; for k in walk(mk()) { s += " {k}"; } println(s.trim()); }

@@ -1,33 +1,28 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN203 rust-writer: a hoisted loop is the Rust writer's rewrite — its `--native` runs as `--native-rust`.
-
-//! `@FR-H-WriteLocked` in both run modes, on both backends: a write to a LOCKED store — the
-//! author's `#lock` or a constant — never changes the store.  Bytes the program does not own
-//! (`file_map`) never get that far: they are value-const (`(Const-Foreign)`, @C139), so their
-//! write is refused when the program is COMPILED, in both run modes alike.  A development run halts with the report; a production run logs the
-//! write, DISCARDS it and continues on the old bytes (DESIGN_DECISIONS.md C80: nothing
-//! stops a production program).  Keeps @C80 and the lock-fault clause of @C130: a lock
-//! fault is not a dropped write, so unguarded it halts development rather than logging.
+//! `@FR-Const-Foreign` and `@C179` — read-only data is protected when the program is BUILT.
+//! Bytes the program does not own (`file_map`) are value-const, so a write to them is refused
+//! before the program runs, on both backends.  The run-time lock an author could set,
+//! `x#lock = …`, is removed (@C179): writing it, or reading it, is an error that says to
+//! declare the value `const` instead — and a `const` value's every write is refused when the
+//! program is built.
 //!
-//! @falsified-at: 1f91d81f0 — the same cells on that build: every production cell halted
-//!   (exit 1, the development report), `d.name = …` and `d.name += …` crashed with a Rust
-//!   panic (`Claim on read-only store`) in both modes, and the hoisted loop write on
-//!   `--native` changed the locked vector silently (`xs=[0,100,200]`, exit 0).
+//! A value `expose` hands a host is pinned until `release`, and not writing it meanwhile is the
+//! PROGRAM's contract (@C179): a release build does not test it, so a write lands (and one that
+//! grows or clears a vector or a text may move bytes the host reads); the interpreter and the C
+//! verify build (`-DLOFT_VERIFY`) refuse it with the cure.  One cell per kind of write: a field,
+//! a push, an insert, a clear and a text append.  When the program is built, the `exposed-write`
+//! warning names each such write a function makes itself, so a library that misuses `expose`
+//! hears it from its own build.
 //!
-//! The HOISTED writers (`--native`'s loop forms: `vec_set_at`, `rec_set`, `push_windowed`,
-//! `push_record_windowed`) read the lock state ONCE per loop — from the vector header, the
-//! push window or the record address it was taken with — and a window over a locked store
-//! has no capacity, so every push through it takes the runtime's refusing append.
-//! Falsified against a build of c8ec0efba with the per-element checks deleted from those
-//! writers: the `view`, `idxrec` and `index` cells changed the locked store (`v=77,77`,
-//! `v=55,55`, `xs=[0,100,200]`).  The windowed cells do not move on that build — closing the
-//! window refuses the length — so they guard the outcome, not the check.
-//! Falsified again against the form where a locked header has no writable element and a
-//! locked record address leaves `rec_set`'s fast path with the null one: a header bound
-//! that ignores the lock fails the production, development and hoisted cells on `--native`
-//! (`idxrec v=55,55`, `xs=[0,100,200]`, `loop` reached); a `rec_set` that ignores it fails
-//! the hoisted `view` cell (`v=77,77`) and the development `view` cell.
+//! @falsified-at: c8ccf70527 — the build before the removal: `d#lock = true` and `v#lock`
+//!   compiled, so both removal cells ran.
+//! @falsified-at: 94e5b5d561 — the build before the release write test was retired: `--native`
+//!   stopped at each write into the exposed value, so the release cell read no answer line.  The
+//!   verify cell's unit built WITHOUT `-DLOFT_VERIFY` wrote all five (the release cell's lines),
+//!   so its refusal comes from the verify build alone.
+//! @falsified-at: ded989348c — the build before the `exposed-write` lint: the warned cell read
+//!   no warning line where it asks for six.
 
 use loft::file_access as fa;
 
@@ -35,9 +30,8 @@ fn loft_bin() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_BIN_EXE_loft"))
 }
 
-/// Run `source` from a fresh directory whose `log.conf` names a known log file.
-/// Answers (stdout, stderr, exit code, log).
-fn run(name: &str, source: &str, backend: &str, production: bool) -> (String, String, i32, String) {
+/// Run `source` from a fresh directory; answers (stdout, stderr, exit code).
+fn run(name: &str, source: &str, backend: &str) -> (String, String, i32) {
     let dir = std::env::temp_dir().join(format!(
         "loft_locked_{name}_{}_{}",
         backend.trim_start_matches('-'),
@@ -47,122 +41,23 @@ fn run(name: &str, source: &str, backend: &str, production: bool) -> (String, St
     fa::create_dir_all(&dir).expect("create tempdir");
     let script = dir.join(format!("{name}.loft"));
     fa::write(&script, source).expect("write script");
-    let log_path = dir.join("log.txt");
-    let conf = format!("[log]\nfile = {}\nlevel = info\n", log_path.display());
-    fa::write(dir.join("log.conf"), conf).expect("write log.conf");
-    let mut cmd = loft::platform::process::harness_command(loft_bin());
-    if production {
-        cmd.arg("--production");
-    }
-    let out = cmd
+    let out = loft::platform::process::harness_command(loft_bin())
         .arg(backend)
         .arg(&script)
         .current_dir(&dir)
         .env("LOFT_TIMEOUT", "240")
         .output()
         .expect("invoke loft");
-    let log = fa::read_to_string(&log_path).unwrap_or_default();
     let _ = fa::remove_dir_all(&dir);
     (
         String::from_utf8_lossy(&out.stdout).into_owned(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
         out.status.code().unwrap_or(-1),
-        log,
     )
 }
 
-/// Every write kind the matrix found a distinct route for, against every lock origin.  Each
-/// line prints the value AFTER its write, and every expected value is the value BEFORE it.
-const EVERY_ROUTE: &str = r#"struct In { m: integer }
-struct E { k: integer, v: integer }
-struct H { k: integer, v: integer }
-struct D { n: integer, f: float, b: boolean, name: text, xs: vector<integer>, inner: In, recs: vector<E>, hs: hash<H[k]> }
-NUMS: vector<integer> = [1, 2];
-fn main() {
-  d = D { n: 7, f: 1.5, b: true, name: "abc", xs: [1, 2, 3], inner: In { m: 4 }, recs: [E { k: 1, v: 10 }], hs: [H { k: 5, v: 50 }] };
-  d#lock = true;
-  d.n = 99; println("n={d.n}");
-  d.f = 9.25; println("f={d.f}");
-  d.b = false; println("b={d.b}");
-  d.name = "changed"; println("name={d.name}");
-  d.name += "def"; println("name={d.name}");
-  d.xs += [4]; println("xs={d.xs}");
-  d.xs[1] = 20; println("xs={d.xs}");
-  d.xs.remove(0); println("xs={d.xs}");
-  for i in 0..len(d.xs) { d.xs[i] = i * 100; }
-  println("xs={d.xs}");
-  d.inner.m = 44; println("m={d.inner.m}");
-  d.recs[0].v = 11; println("v={d.recs[0].v}");
-  d.hs += [H { k: 6, v: 60 }]; println("hs={len(d.hs)}");
-  d.hs[5] = null; println("hs={len(d.hs)}");
-  NUMS += [3]; println("nums={NUMS}");
-  NUMS[0] = 9; println("nums={NUMS}");
-  println("done");
-}
-"#;
-
-const UNCHANGED: &str = "n=7\nf=1.5\nb=true\nname=abc\nname=abc\nxs=[1,2,3]\nxs=[1,2,3]\n\
-xs=[1,2,3]\nxs=[1,2,3]\nm=4\nv=10\nhs=1\nhs=1\nnums=[1,2]\nnums=[1,2]\ndone\n";
-
-fn production_discards_every_route(backend: &str) {
-    let (stdout, stderr, code, log) = run("every_route", EVERY_ROUTE, backend, true);
-    assert_eq!(
-        stdout, UNCHANGED,
-        "{backend}: a locked store changed\nstderr:\n{stderr}"
-    );
-    assert_eq!(
-        code, 0,
-        "{backend}: a production run must finish; stderr:\n{stderr}"
-    );
-    assert!(
-        log.contains("[write_to_locked_store]"),
-        "{backend}: the discarded writes are logged; log:\n{log}"
-    );
-    assert!(!stderr.contains("panicked"), "{backend}: {stderr}");
-}
-
-#[test]
-fn production_discards_every_locked_write_interpreted() {
-    production_discards_every_route("--interpret");
-}
-
-#[test]
-fn production_discards_every_locked_write_native() {
-    production_discards_every_route("--native");
-}
-
-/// One write per program, since a development run stops at the first.  The three cells
-/// are the three shapes the matrix saw fail differently: a scalar field, a text field (a
-/// claim — it crashed), and a hoisted loop (native wrote through it silently).
-const DEV_CELLS: [(&str, &str, &str); 6] = [
-    ("scalar", "d.n = 99;", "write to a locked store"),
-    ("text", "d.name = \"changed\";", "write to a locked store"),
-    (
-        "loop",
-        "for i in 0..len(d.xs) { d.xs[i] = i * 100; }",
-        "write to a locked store",
-    ),
-    (
-        "from-end",
-        "for i in 0..len(d.xs) { d.xs[i - len(d.xs)] = 9; }",
-        "write to a locked store",
-    ),
-    (
-        "view",
-        "for r in d.recs { r.v = 77; }",
-        "write to a locked store",
-    ),
-    ("constant", "NUMS += [3];", "write to a constant"),
-];
-
-/// A write PAST the end of a locked vector names no element (`@FR-H-WriteOOB`): it lands
-/// nowhere and is no lock fault, so a development run does not halt on it.  The hoisted
-/// writer sends a locked store and an absent element down the same slow path, which has to
-/// keep telling them apart.
-const DEV_PAST_END: &str = "for i in 0..len(d.xs) { d.xs[i + 7] = 9; }";
-
 /// Bytes the program does not own: the write is refused before the program runs.
-const DEV_FOREIGN: &str = r#"fn main() {
+const FOREIGN: &str = r#"fn main() {
   src: vector<u8> = [1, 2, 3];
   assert(write_bytes("locked_fm.tmp", src), "write");
   m = file_map("locked_fm.tmp") ?? [];
@@ -171,235 +66,207 @@ const DEV_FOREIGN: &str = r#"fn main() {
 }
 "#;
 
-/// One locked record and one write to it, then a line a halted run never prints.
-fn dev_program(write: &str) -> String {
-    format!(
-        "struct E {{ k: integer, v: integer }}\n\
-         struct D {{ n: integer, name: text, xs: vector<integer>, recs: vector<E> }}\n\
-         NUMS: vector<integer> = [1, 2];\n\
-         fn main() {{\n  d = D {{ n: 7, name: \"abc\", xs: [1, 2, 3], recs: [E {{ k: 1, v: 10 }}] }};\n  \
-         d#lock = true;\n  {write}\n  \
-         println(\"reached {{d.n}} {{d.name}} {{d.xs}} {{d.recs[0].v}} {{NUMS}}\");\n}}\n"
-    )
-}
+/// `x#lock`, set or read: an error naming the cure, before anything runs.
+const REMOVED: [(&str, &str); 2] = [
+    (
+        "set",
+        "struct D { n: integer }\nfn main() {\n  println(\"RAN\");\n  d = D { n: 1 };\n  \
+         d#lock = true;\n  println(\"{d.n}\");\n}\n",
+    ),
+    (
+        "read",
+        "fn main() {\n  println(\"RAN\");\n  v = [1, 2];\n  if v#lock { println(\"locked\"); }\n}\n",
+    ),
+];
 
-fn development_halts_with_the_report(backend: &str) {
-    let (stdout, stderr, code, _) = run("foreign", DEV_FOREIGN, backend, false);
+fn refused_when_built(backend: &str) {
+    let (stdout, stderr, code) = run("foreign", FOREIGN, backend);
     assert_ne!(
         code, 0,
         "{backend} foreign: the write is refused; stdout {stdout:?}"
     );
     assert!(
-        !stdout.contains("reached"),
-        "{backend} foreign: ran past the write"
+        stdout.is_empty(),
+        "{backend} foreign: the program ran: {stdout:?}"
     );
     assert!(
         stderr.contains("Cannot modify 'm': it holds read-only data the program does not own"),
-        "{backend} foreign: the compile-time refusal; stderr:\n{stderr}"
+        "{backend} foreign: the build-time refusal; stderr:\n{stderr}"
     );
-    assert!(
-        !stderr.contains("panicked"),
-        "{backend} foreign: a crash:\n{stderr}"
-    );
-    for (name, write, report) in DEV_CELLS {
-        let (stdout, stderr, code, _) = run(name, &dev_program(write), backend, false);
-        assert_ne!(
-            code, 0,
-            "{backend} {name}: a development run halts; stdout {stdout:?}"
+    for (name, src) in REMOVED {
+        let (stdout, stderr, code) = run(name, src, backend);
+        assert_ne!(code, 0, "{backend} {name}: `#lock` must not build");
+        assert!(
+            stdout.is_empty(),
+            "{backend} {name}: the program ran: {stdout:?}"
         );
         assert!(
-            !stdout.contains("reached"),
-            "{backend} {name}: ran past the write"
+            stderr.contains("#lock` is removed — declare the value `const`"),
+            "{backend} {name}: the error names the cure; stderr:\n{stderr}"
         );
-        assert!(
-            stderr.contains(report),
-            "{backend} {name}: the report; stderr:\n{stderr}"
-        );
-        assert!(
-            !stderr.contains("panicked"),
-            "{backend} {name}: a crash, not the report:\n{stderr}"
-        );
+        assert!(!stderr.contains("panicked"), "{backend} {name}: {stderr}");
     }
-    let (stdout, stderr, code, _) = run("past-end", &dev_program(DEV_PAST_END), backend, false);
-    assert_eq!(
-        (stdout.as_str(), code),
-        ("reached 7 abc [1,2,3] 10 [1,2]\n", 0),
-        "{backend} past-end: a write to an absent element is no lock fault; stderr:\n{stderr}"
-    );
 }
 
 #[test]
-fn development_halts_on_a_locked_write_interpreted() {
-    development_halts_with_the_report("--interpret");
+fn read_only_data_is_refused_when_built_interpreted() {
+    refused_when_built("--interpret");
 }
 
 #[test]
-fn development_halts_on_a_locked_write_native() {
-    development_halts_with_the_report("--native");
+fn read_only_data_is_refused_when_built_native() {
+    refused_when_built("--native");
 }
 
-/// One cell per hoisted writer, each in the loop shape that reaches it on `--native`
-/// ([`hoisted_loops_reach_the_writers_under_test`] pins that); every line prints the value
-/// from BEFORE its write.
-const HOISTED: &str = r#"struct E { k: integer, v: integer }
-struct D { n: integer, xs: vector<integer>, recs: vector<E> }
-fn view_loop(d: &D) { for r in d.recs { r.v = 77; } }
-fn index_rec_loop(d: &D) { for i in 0..len(d.recs) { d.recs[i].v = 55; } }
-fn index_loop(d: &D) { for i in 0..len(d.xs) { d.xs[i] = i * 100; } }
-fn from_end_loop(d: &D) { for i in 0..len(d.xs) { d.xs[i - len(d.xs)] = i * 100 + 5; } }
-fn past_end_loop(d: &D) { for i in 0..len(d.xs) { d.xs[i + 7] = 9; } }
-fn main() {
-  o = D { n: 7, xs: [1, 2, 3], recs: [E { k: 1, v: 10 }, E { k: 2, v: 20 }] };
-  view_loop(o); index_loop(o); println("open view v={o.recs[0].v},{o.recs[1].v} index xs={o.xs}");
-  index_rec_loop(o); from_end_loop(o); past_end_loop(o);
-  println("open idxrec v={o.recs[0].v},{o.recs[1].v} from-end xs={o.xs}");
-  d = D { n: 7, xs: [1, 2, 3], recs: [E { k: 1, v: 10 }, E { k: 2, v: 20 }] };
-  d#lock = true;
-  view_loop(d); println("view v={d.recs[0].v},{d.recs[1].v}");
-  index_rec_loop(d); println("idxrec v={d.recs[0].v},{d.recs[1].v}");
-  index_loop(d); println("index xs={d.xs}");
-  from_end_loop(d); println("from-end xs={d.xs}");
-  past_end_loop(d); println("past-end xs={d.xs}");
-  ys = [1, 2, 3];
-  ys#lock = true;
-  for i in 0..3 { ys += [i * 11]; }
-  println("push ys={ys}");
-  ts = [E { k: 1, v: 10 }];
-  ts#lock = true;
-  for i in 0..3 { ts += [E { k: i + 20, v: i + 30 }]; }
-  println("mint ts={len(ts)} v={ts[0].v}");
-  println("done");
-}
-"#;
-
-/// The two `open` lines are the same loops over an UNLOCKED record, so a writer that wrote
-/// nothing at all could not pass for one that refused: `view` then `index` leave 77s and
-/// `[0,100,200]`; `idxrec` then `from-end` (`xs[i - 3] = i * 100 + 5`) leave 55s and
-/// `[5,105,205]`, and `past-end` writes no element.
-const HOISTED_UNCHANGED: &str = "open view v=77,77 index xs=[0,100,200]\n\
-     open idxrec v=55,55 from-end xs=[5,105,205]\n\
-     view v=10,20\nidxrec v=10,20\nindex xs=[1,2,3]\nfrom-end xs=[1,2,3]\npast-end xs=[1,2,3]\n\
-     push ys=[1,2,3]\nmint ts=1 v=10\ndone\n";
-
-fn production_discards_every_hoisted_write(backend: &str) {
-    let (stdout, stderr, code, log) = run("hoisted", HOISTED, backend, true);
-    assert_eq!(
-        stdout, HOISTED_UNCHANGED,
-        "{backend}: a hoisted loop changed a locked store\nstderr:\n{stderr}"
-    );
-    assert_eq!(
-        code, 0,
-        "{backend}: a production run must finish; stderr:\n{stderr}"
-    );
-    assert!(
-        log.contains("[write_to_locked_store]"),
-        "{backend}: the discarded writes are logged; log:\n{log}"
-    );
-    assert!(!stderr.contains("panicked"), "{backend}: {stderr}");
-}
-
-#[test]
-fn production_discards_every_hoisted_write_interpreted() {
-    production_discards_every_hoisted_write("--interpret");
-}
-
-#[test]
-fn production_discards_every_hoisted_write_native() {
-    production_discards_every_hoisted_write("--native");
-}
-
-/// The windowed shapes in a development run: a window over a locked store has no room, so
-/// the first push or mint goes through the runtime's append, which halts with the report.
-const DEV_WINDOWED: [(&str, &str); 2] = [
-    (
-        "wpush",
-        "fn main() {\n  ys = [1, 2, 3];\n  ys#lock = true;\n  for i in 0..3 { ys += [i * 11]; }\n  println(\"reached {ys}\");\n}\n",
-    ),
-    (
-        "wmint",
-        "struct E { k: integer, v: integer }\nfn main() {\n  ts = [E { k: 1, v: 10 }];\n  ts#lock = true;\n  for i in 0..3 { ts += [E { k: i + 20, v: i + 30 }]; }\n  println(\"reached {len(ts)}\");\n}\n",
-    ),
+/// The five writes into an exposed value, each with the line a release build prints after it
+/// (hand-computed from `D { n: 1, t: "ab", v: [1, 2] }`).
+const EXPOSED: [(&str, &str, &str); 5] = [
+    ("field", "d.n = 5", "5 ab [1,2]"),
+    ("push", "d.v += [3]", "1 ab [1,2,3]"),
+    ("insert", "d.v.insert(0, 9)", "1 ab [9,1,2]"),
+    ("clear", "d.v.clear()", "1 ab []"),
+    ("text", "d.t += \"cd\"", "1 abcd [1,2]"),
 ];
 
-fn development_halts_in_a_windowed_loop(backend: &str) {
-    for (name, source) in DEV_WINDOWED {
-        let (stdout, stderr, code, _) = run(name, source, backend, false);
-        assert_ne!(
-            code, 0,
-            "{backend} {name}: a development run halts; stdout {stdout:?}"
-        );
-        assert!(
-            !stdout.contains("reached"),
-            "{backend} {name}: ran past the write"
-        );
-        assert!(
-            stderr.contains("locked store"),
-            "{backend} {name}: the report; stderr:\n{stderr}"
-        );
-        assert!(
-            !stderr.contains("panicked"),
-            "{backend} {name}: a crash:\n{stderr}"
+fn exposed_program(write: &str) -> String {
+    format!(
+        "struct D {{ n: integer, t: text, v: vector<integer> }}\nfn main() {{\n  \
+         d = D {{ n: 1, t: \"ab\", v: [1, 2] }};\n  expose(7, d);\n  println(\"RAN\");\n  \
+         {write};\n  println(\"{{d.n}} {{d.t}} {{d.v}}\");\n  release(7, d);\n}}\n"
+    )
+}
+
+const CURE: &str = "exposed to the host — it is read-only until `release(tag, value)`";
+
+fn refused(what: &str, (stdout, stderr, code): (String, String, i32)) {
+    assert_ne!(code, 0, "{what}: the write is refused; stdout {stdout:?}");
+    assert_eq!(stdout, "RAN\n", "{what}: it ran, and stopped at the write");
+    assert!(stderr.contains(CURE), "{what}: the cure; stderr:\n{stderr}");
+}
+
+#[test]
+fn a_write_into_an_exposed_value_is_refused_interpreted() {
+    for (name, write, _) in EXPOSED {
+        refused(
+            &format!("interpret {name}"),
+            run(&format!("x_{name}"), &exposed_program(write), "--interpret"),
         );
     }
 }
 
 #[test]
-fn development_halts_in_a_windowed_loop_interpreted() {
-    development_halts_in_a_windowed_loop("--interpret");
+fn a_write_into_an_exposed_value_lands_in_a_release_build() {
+    if !loft::platform::c_runtime_posix_host() {
+        return;
+    }
+    for (name, write, after) in EXPOSED {
+        let (stdout, stderr, code) = run(&format!("x_{name}"), &exposed_program(write), "--native");
+        assert_eq!(code, 0, "native {name}: {stderr}");
+        assert_eq!(stdout, format!("RAN\n{after}\n"), "native {name}: {stderr}");
+    }
 }
 
+/// The verify build keeps the test: emitted C, built with `-DLOFT_VERIFY`.
 #[test]
-fn development_halts_in_a_windowed_loop_native() {
-    development_halts_in_a_windowed_loop("--native");
+fn a_write_into_an_exposed_value_is_refused_in_the_verify_build() {
+    if !loft::platform::c_runtime_posix_host() {
+        return;
+    }
+    for (name, write, _) in EXPOSED {
+        let dir = std::env::temp_dir().join(format!("loft_locked_v_{name}_{}", std::process::id()));
+        let _ = fa::remove_dir_all(&dir);
+        fa::create_dir_all(&dir).expect("create tempdir");
+        let src = dir.join("p.loft");
+        fa::write(&src, exposed_program(write)).expect("write script");
+        let c = dir.join("p.c");
+        let emit = loft::platform::process::harness_command(loft_bin())
+            .arg("--emit-c")
+            .arg(&c)
+            .arg(&src)
+            .output()
+            .expect("invoke loft --emit-c");
+        assert!(
+            emit.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&emit.stderr)
+        );
+        let exe = dir.join("p");
+        let cc = loft::platform::process::harness_command("cc")
+            .args(["-std=c11", "-O1", "-w", "-DLOFT_VERIFY"])
+            .arg(&c)
+            .arg("-o")
+            .arg(&exe)
+            .arg("-lm")
+            .output()
+            .expect("run cc");
+        assert!(
+            cc.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&cc.stderr)
+        );
+        let out = loft::platform::process::harness_command(&exe)
+            .current_dir(&dir)
+            .output()
+            .expect("run the verify build");
+        let _ = fa::remove_dir_all(&dir);
+        refused(
+            &format!("verify {name}"),
+            (
+                String::from_utf8_lossy(&out.stdout).into_owned(),
+                String::from_utf8_lossy(&out.stderr).into_owned(),
+                out.status.code().unwrap_or(-1),
+            ),
+        );
+    }
 }
 
-/// The production log line gives the advice the store's lock calls for — the same advice the
-/// development report gives for that write.  The author's own `#lock` is the one lock that
-/// advice is right for; a mapped file cannot be unlocked, and its write is refused when the
-/// program is compiled, with the copy cure and no `#lock = false`, production or not.
-fn production_logs_the_advice_its_lock_calls_for(backend: &str) {
-    let mapped = r#"
-fn main() {
-  src: vector<u8> = [1, 2, 3];
-  assert(write_bytes("locked_advice_fm.tmp", src), "write");
-  m = file_map("locked_advice_fm.tmp") ?? [];
-  m[0] = 9 as u8;
-  println("m={m}");
-}
-"#;
-    let (stdout, stderr, code, _) = run("advice_mapped", mapped, backend, true);
-    assert!(
-        code != 0 && !stdout.contains("m="),
-        "{backend}: a mapped file's write is refused before the program runs: {stderr}"
-    );
-    assert!(
-        stderr.contains("copy it first") && !stderr.contains("#lock = false"),
-        "{backend}: the refusal names the copy cure, not an unlock; stderr:\n{stderr}"
-    );
-
-    let locked = r#"
-struct B { n: integer }
-fn main() {
-  v = [B { n: 1 }];
-  v#lock = true;
-  v[0].n = 5;
-  println("n={v[0].n}");
-}
-"#;
-    let (stdout, stderr, code, log) = run("advice_locked", locked, backend, true);
-    assert_eq!((stdout.as_str(), code), ("n=1\n", 0), "{backend}: {stderr}");
-    assert!(
-        log.contains("unlock it with `#lock = false`"),
-        "{backend}: the author's own lock keeps its unlock cure; log:\n{log}"
-    );
-}
-
+/// `exposed-write`, the build-time half of the contract: every write the function itself makes
+/// between `expose` and `release` is warned at its line — the five kinds above and a call whose
+/// callee writes the parameter — and the statements that write nothing exposed are not: a read
+/// through a `const` parameter, a write before `expose`, into a copy, after `release`, and after
+/// a rebind to a new value.
 #[test]
-fn production_logs_the_advice_its_lock_calls_for_interpreted() {
-    production_logs_the_advice_its_lock_calls_for("--interpret");
-}
-
-#[test]
-fn production_logs_the_advice_its_lock_calls_for_native() {
-    production_logs_the_advice_its_lock_calls_for("--native");
+fn a_write_into_an_exposed_value_is_warned_when_built() {
+    let flagged = "struct D { n: integer, t: text, v: vector<integer> }\n\
+                   fn touch(x: D) { x.n = 3; }\n\
+                   fn look(x: const D) -> integer { x.n }\n\
+                   fn main() {\n  d = D { n: 1, t: \"ab\", v: [1, 2] };\n  expose(7, d);\n  \
+                   d.n = 5;\n  d.v += [3];\n  d.v.insert(0, 9);\n  d.v.clear();\n  d.t += \"cd\";\n  \
+                   touch(d);\n  k = look(d);\n  release(7, d);\n  println(\"{d.n} {k}\");\n}\n";
+    let (_, stderr, _) = run("warned", flagged, "--interpret");
+    let lines: Vec<u32> = stderr
+        .lines()
+        .filter(|l| l.trim_start().starts_with("--> "))
+        .filter_map(|l| {
+            l.rsplit("warned.loft:")
+                .next()?
+                .split(':')
+                .next()?
+                .parse()
+                .ok()
+        })
+        .collect();
+    assert_eq!(
+        lines,
+        vec![7, 8, 9, 10, 11, 12],
+        "the warned lines; stderr:\n{stderr}"
+    );
+    assert_eq!(
+        stderr.matches("warning[exposed-write]").count(),
+        6,
+        "one warning per write; stderr:\n{stderr}"
+    );
+    let silent = "struct D { n: integer, v: vector<integer> }\n\
+                  fn look(x: const D) -> integer { x.n }\n\
+                  fn fresh(x: const D) -> D { D { n: x.n + 1, v: [] } }\n\
+                  fn main() {\n  d = D { n: 1, v: [1] };\n  d.n = 2;\n  expose(1, d);\n  \
+                  k = look(d);\n  w = d;\n  w.n = 9;\n  release(1, d);\n  d.n = 3;\n  \
+                  e = D { n: 1, v: [] };\n  expose(2, e);\n  e = fresh(e);\n  e.n = 7;\n  \
+                  println(\"{d.n} {k} {w.n} {e.n}\");\n}\n";
+    let (stdout, stderr, code) = run("silent", silent, "--interpret");
+    assert!(
+        !stderr.contains("exposed-write"),
+        "no warning; stderr:\n{stderr}"
+    );
+    assert_eq!((stdout.as_str(), code), ("3 2 9 7\n", 0), "{stderr}");
 }

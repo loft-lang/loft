@@ -79,18 +79,18 @@ row whose skill was deleted.
 
 | skill | reviewed through | commit |
 |---|---|---|
-| `design-protocol` | 2026-12-02 | `aa342568fb` |
-| `doc-quality` | 2026-12-02 | `aa342568fb` |
+| `design-protocol` | 2026-12-02 | `ca3b1f4be7` |
+| `doc-quality` | 2026-12-02 | `ca3b1f4be7` |
 | `draw` | 2026-11-29 | `0e95172cdc` |
-| `engineering-rigor` | 2026-12-02 | `aa342568fb` |
-| `formal-rules` | 2026-12-02 | `aa342568fb` |
-| `loft-codegen` | 2026-12-02 | `aa342568fb` |
-| `loft-debug` | 2026-12-02 | `8aaa6531a9` |
-| `loft-library` | 2026-12-02 | `0526fcd0e2` |
+| `engineering-rigor` | 2026-12-02 | `ca3b1f4be7` |
+| `formal-rules` | 2026-12-02 | `ca3b1f4be7` |
+| `loft-codegen` | 2026-12-02 | `ca3b1f4be7` |
+| `loft-debug` | 2026-12-02 | `3cfae41487` |
+| `loft-library` | 2026-12-02 | `91324c44ad` |
 | `loft-optimize` | 2026-11-30 | `9b4bfd893d` |
-| `loft-plan-workflow` | 2026-12-02 | `aba12afc99` |
-| `loft-test` | 2026-12-02 | `aba12afc99` |
-| `loft-write` | 2026-12-02 | `8aaa6531a9` |
+| `loft-plan-workflow` | 2026-12-02 | `91324c44ad` |
+| `loft-test` | 2026-12-02 | `91324c44ad` |
+| `loft-write` | 2026-12-02 | `84532941c3` |
 | `split-file` | 2026-12-02 | `0526fcd0e2` |
 
 ## Findings that outlive a single review

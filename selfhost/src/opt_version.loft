@@ -643,7 +643,7 @@ fn tests(w: VWalk, cond: ir::Node, want: boolean, ok: &boolean) -> vector<Test> 
 // node, by key `at`.
 fn access(w: VWalk, name: text, args: vector<ir::Node>, at: integer) {
   two = name == "OpGetInt" || name == "OpGetFloat" || name == "OpGetBoolean" || name == "OpGetSingle" || name == "OpGetEnum" || name == "OpGetInt4" || name == "OpGetInt4Raw" || name == "OpGetInt4Full";
-  three = name == "OpGetByte" || name == "OpGetByteNullable" || name == "OpGetShort" || name == "OpGetShortRaw" || name == "OpGetShortFull" || name == "OpSetInt" || name == "OpSetFloat" || name == "OpSetBoolean" || name == "OpSetInt4Raw";
+  three = name == "OpGetByte" || name == "OpGetByteNullable" || name == "OpGetShort" || name == "OpGetShortRaw" || name == "OpGetShortFull" || name == "OpSetInt" || name == "OpSetFloat" || name == "OpSetBoolean" || name == "OpSetInt4Raw" || name == "OpSetSingle";
   if !((two && len(args) == 2) || (three && len(args) == 3)) {
     return;
   }

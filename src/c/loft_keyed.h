@@ -2004,6 +2004,9 @@ static void loft_cx_end(loft_cx *cx) {
     free(cx->walks);
     free(cx->pg_refusal);
     free(cx->vc_starts);
+    free(cx->vc_kind);
+    free(cx->vc_fields);
+    free(cx->vc_field_at);
     for (size_t i = 0; i < cx->jerr_n; i++) loft_text_free(cx, &cx->jerr[i]);
     free(cx->jerr);
     loft_text_free(cx, &cx->rd_path);

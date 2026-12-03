@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
+// EXPECT: 31 3 129 false 1
+struct Dir { name: text, size: integer, kids: vector<Dir> }
+fn total(d: Dir) -> integer { t = d.size; for k in d.kids { t += total(k); } t }
+fn depth(d: Dir) -> integer { m = 0; for k in d.kids { x = depth(k); if x > m { m = x; } } m + 1 }
+fn main() { root = Dir { name: "r", size: 1, kids: [Dir { name: "a", size: 2, kids: [Dir { name: "c", size: 4 }] }, Dir { name: "b", size: 8 }] };
+  root.kids[1].kids += [Dir { name: "d", size: 16 }];
+  cp = root; cp.kids[0].size = 100;
+  println("{total(root)} {depth(root)} {total(cp)} {root == cp} {len(root.kids[1].kids)}"); }

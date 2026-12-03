@@ -680,8 +680,6 @@ wrapping, a caret, truncating); use `s[a..b]` only for numbers from `find` / `rf
 (Reassigning a `text` parameter works — `msg = msg + "!"` inside the callee is fine;
 the parameter is the callee's own binding.)
 
-**Prefer `h += expr`** over `h = h + expr` for text building.
-
 ---
 
 ## File I/O patterns

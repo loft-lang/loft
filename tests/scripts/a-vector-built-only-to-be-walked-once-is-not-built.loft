@@ -1,0 +1,349 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// `@FR-R-Stream` — a vector that a comprehension builds and one forward walk then reads, and
+// that nothing else names, is not built: the walk's body runs at the push.  Every function
+// here answers what the staged program answers; tests/stream_fusion.rs runs it with the rule
+// on and off on every backend, and checks which walks the rule fused (`f_…`) and which it kept
+// (`k_…`) and why.  Each answer is hand-computed over V = [3,1,4,1,5,9,2,6,5,3] (sum 39).
+// @falsified-at: none — a conformance guard: it answers the same with the rule on or off; the
+//   rule's reach is pinned by tests/stream_fusion.rs's trace check, which is falsified.
+struct P { a: integer }
+
+V = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3];
+
+// ---- fused: a local walk over a fresh comprehension ----
+// fused: a `for` over a filtered comprehension; 6+18+12+6.
+fn f_for_filter(v: const vector<integer>) -> integer {
+  t = 0;
+  for x in [for y in v if y % 3 == 0 { y * 2 }] { t += x; }
+  t
+}
+// fused twice: filter into map, map into reduce; the odd ones 3,1,1,5,9,5,3 sum 27, x10.
+fn f_chain(v: const vector<integer>) -> integer {
+  v.filter(|x| { x % 2 == 1 }).map(|x| { x * 10 }).reduce(0, |a, x| { a + x })
+}
+// fused once: the first map into the second, whose result is the answer.
+fn f_map_map(v: const vector<integer>) -> vector<integer> {
+  v.map(|x| { x + 1 }).map(|x| { x * 3 })
+}
+// fused: a float element; 39 x 0.5.
+fn f_float(v: const vector<integer>) -> float {
+  t = 0.0;
+  for x in [for y in v { y as float * 0.5 }] { t += x; }
+  t
+}
+// fused: a boolean element; 5,9,6,5 exceed 4.
+fn f_bool(v: const vector<integer>) -> integer {
+  n = 0;
+  for b in [for y in v { y > 4 }] { if b { n += 1; } }
+  n
+}
+// fused: the walk reads a scalar the producer reads too but never sets; 117 + 10 x 3.
+fn f_scalar_read(v: const vector<integer>, k: integer) -> integer {
+  t = 0;
+  for x in [for y in v { y * k }] { t += x + k; }
+  t
+}
+// fused: a `continue` ends the push's turn; squares of 10 and over, 16+25+81+36+25.
+fn f_continue(v: const vector<integer>) -> integer {
+  t = 0;
+  for x in [for y in v { y * y }] { if x < 10 { continue; } t += x; }
+  t
+}
+// fused: the walk breaks and the producer is local; 9+1+16+1, then 25 > 20.
+fn f_break_pure(v: const vector<integer>) -> integer {
+  t = 0;
+  for x in [for y in v { y * y }] { if x > 20 { break; } t += x; }
+  t
+}
+// fused through the walker clause: `sum` walks its argument once, forward.
+fn f_sum(v: const vector<integer>) -> integer {
+  sum([for y in v if y % 3 == 0 { y * 2 }])
+}
+
+// ---- kept: fusing would change what the program does, or the shape is not the rule's ----
+// fused: the producer prints and the walk is local, so the prints keep their order.
+fn f_producer_prints(v: const vector<integer>) -> integer {
+  t = 0;
+  for x in [for y in v { print("p{y} "); y }] { t += x; }
+  println("");
+  t
+}
+// kept: the walk calls a function (`print`).
+fn k_walk_prints(v: const vector<integer>) -> integer {
+  t = 0;
+  for x in [for y in v { y * 2 }] { print("w{x} "); t += x; }
+  println("");
+  t
+}
+// kept: the walk breaks and the producer prints, so fusing would print fewer.
+fn k_break_producer_prints(v: const vector<integer>) -> integer {
+  t = 0;
+  for x in [for y in v { print("q{y} "); y }] { if x > 4 { break; } t += x; }
+  println("");
+  t
+}
+fn bump(c: &vector<integer>, x: integer) { c += [x]; }
+// kept: the walk calls a function that writes.
+fn k_walk_calls(v: const vector<integer>) -> integer {
+  c: vector<integer> = [];
+  for x in [for y in v { y + 1 }] { bump(c, x); }
+  len(c) + (c[0] ?? 0) + (c[9] ?? 0)
+}
+// kept: the walk reads its own index; 0x3+1x1+2x4+3x1+4x5+5x9+6x2+7x6+8x5+9x3.
+fn k_index(v: const vector<integer>) -> integer {
+  t = 0;
+  for x in [for y in v { y }] { t += x * x#index; }
+  t
+}
+// kept: the walk sets `k`, which the producer reads; staged, every element sees k = 1.
+fn k_walk_writes_read(v: const vector<integer>) -> integer {
+  k = 1;
+  t = 0;
+  for x in [for y in v { y * k }] { k += 1; t += x; }
+  t * 100 + k
+}
+// kept: the walk reads `w`, which the producer writes; staged, len(w) is 10 throughout.
+fn k_producer_writes(v: const vector<integer>) -> integer {
+  w: vector<integer> = [];
+  t = 0;
+  for x in [for y in v { w += [y]; y }] { t += x * len(w); }
+  t
+}
+// kept: the walk reads `c`, which the producer sets; staged, c is 10 throughout, 39 x 10.
+fn k_walk_reads_producer_set(v: const vector<integer>) -> integer {
+  c = 0;
+  t = 0;
+  for x in [for y in v { c += 1; y }] { t += x * c; }
+  t
+}
+// fused: the producer prints, and the walk's `break` leaves only its own inner loop; each
+// element counts to at most 2: 2+1+2+1+2+2+2+2+2+2.
+fn f_inner_break(v: const vector<integer>) -> integer {
+  t = 0;
+  for x in [for y in v { print("r{y} "); y }] { for j in 0..x { if j == 2 { break; } t += 1; } }
+  println("");
+  t
+}
+// kept: the walk breaks and the producer writes an element of `w`; staged, every turn writes.
+fn k_break_producer_writes_element() -> text {
+  w = [0, 0, 0, 0, 0, 0];
+  s = 0;
+  for x in [for i in 0..6 { w[i] = i + 10; i }] { if x == 2 { break; } s += x; }
+  "{s} {w}"
+}
+// kept: the walk breaks and the producer writes a record field; staged, q.n = 0+1+2+3+4+5.
+fn k_break_producer_writes_field() -> text {
+  q = P { a: 0 };
+  s = 0;
+  for x in [for i in 0..6 { q.a = q.a + i; i }] { if x == 2 { break; } s += x; }
+  "{s} {q.a}"
+}
+// kept: the walk breaks and the producer appends to a text; staged, all six digits.
+fn k_break_producer_appends_text() -> text {
+  t = "";
+  s = 0;
+  for x in [for i in 0..6 { t += "{i}"; i }] { if x == 2 { break; } s += x; }
+  "{s} {t}"
+}
+// kept: the walk breaks and the producer counts in an outer variable; staged, c = 6.
+fn k_break_producer_counts() -> text {
+  c = 0;
+  s = 0;
+  for x in [for i in 0..6 { c += 1; i }] { if x == 2 { break; } s += x; }
+  "{s} {c}"
+}
+// kept: the walk divides by its element, which may fault; 120/1 + 120/2 + … + 120/5, the
+// element 0 answering null (added as nothing).
+fn k_walk_may_fault() -> integer {
+  t = 0;
+  for x in [for i in 0..6 { i }] { t += (120 / x) ?? 0; }
+  t
+}
+// kept: a record element is not a scalar.
+fn k_record(v: const vector<integer>) -> integer {
+  t = 0;
+  for p in [for y in v { P { a: y } }] { t += p.a; }
+  t
+}
+// kept: a text element is not a scalar; ten texts of two characters.
+fn k_text(v: const vector<integer>) -> integer {
+  t = 0;
+  for s in [for y in v { "n{y}" }] { t += len(s); }
+  t
+}
+
+// ── The walker clause: a walk inside a called function, reached through the call ──
+
+fn total_sq(v: const vector<integer>) -> integer {
+  t = 0;
+  for x in v { t += x * x; }
+  t
+}
+// fused: a program's own reduction; 3,4,5,9,6,5,3 less one: 4+9+16+64+25+16+4.
+fn f_user_reduce(v: const vector<integer>) -> integer {
+  total_sq([for y in v if y > 2 { y - 1 }])
+}
+
+fn scaled(k: integer, v: const vector<integer>, b: integer) -> integer {
+  t = b;
+  for x in v { t += k * x; }
+  t
+}
+// fused: scalar arguments before and after the vector; 2 x (39 + 10) + 5.
+fn f_walker_args(v: const vector<integer>) -> integer {
+  scaled(2, [for y in v { y + 1 }], 5)
+}
+
+fn idx_sum(v: const vector<integer>) -> integer {
+  t = 0;
+  for i in 0..len(v) { t += v[i]; }
+  t
+}
+// kept: the walker walks by index; 39 x 3.
+fn k_walker_index(v: const vector<integer>) -> integer {
+  idx_sum([for y in v { y * 3 }])
+}
+
+fn twice(v: const vector<integer>) -> integer {
+  t = 0;
+  for x in v { t += x; }
+  for x in v { t += x; }
+  t
+}
+// kept: the walker walks its vector twice; 39 + 39.
+fn k_walker_twice(v: const vector<integer>) -> integer {
+  twice([for y in v { y }])
+}
+
+fn hand(v: const vector<integer>) -> integer { sum(v) }
+// kept: the walker hands its vector on; 39 + 10.
+fn k_walker_hands_on(v: const vector<integer>) -> integer {
+  hand([for y in v { y + 1 }])
+}
+
+fn plain(v: vector<integer>) -> integer {
+  t = 0;
+  for x in v { t += x; }
+  t
+}
+// kept: the vector parameter is not `const`.
+fn k_walker_not_const(v: const vector<integer>) -> integer {
+  plain([for y in v { y }])
+}
+
+fn loud(v: const vector<integer>) -> integer {
+  println("L");
+  t = 0;
+  for x in v { t += x; }
+  t
+}
+// kept: the walker prints before its walk and the producer prints; staged, every p first.
+fn k_walker_prologue_prints(v: const vector<integer>) -> integer {
+  loud([for y in v { print("p{y} "); y }])
+}
+
+fn noisy() -> integer {
+  println("N");
+  5
+}
+// kept: the argument after the vector prints, and so does the producer; staged, every q
+// first, then N; 2 x 49 + 5.
+fn k_walker_arg_after_calls(v: const vector<integer>) -> integer {
+  scaled(2, [for y in v { print("q{y} "); y + 1 }], noisy())
+}
+
+fn loud_walk(v: const vector<integer>) -> integer {
+  t = 0;
+  for x in v { print("w{x} "); t += x; }
+  println("");
+  t
+}
+// kept: the walker's walk prints; 39 + 10.
+fn k_walker_walk_prints(v: const vector<integer>) -> integer {
+  loud_walk([for y in v { y + 1 }])
+}
+
+// ── The walker clause's order: what moves before the producer must not see it move ──
+
+struct Ctr { n: integer }
+fn pre_reads(c: const Ctr, v: const vector<integer>) -> integer {
+  t = c.n * 100;
+  for x in v { t += x; }
+  t
+}
+fn after(v: const vector<integer>, k: integer) -> integer {
+  t = k * 100;
+  for x in v { t += x; }
+  t
+}
+// kept: the walker reads a field before its walk, and the producer bumps it; staged, the ten
+// bumps come first: 10 x 100 + 39.
+fn k_walker_prologue_reads_field(v: const vector<integer>) -> integer {
+  c = Ctr { n: 0 };
+  pre_reads(c, [for y in v { c.n += 1; y }])
+}
+// kept: the argument after the vector reads a field the producer bumps; 10 x 100 + 39.
+fn k_walker_arg_after_reads_field(v: const vector<integer>) -> integer {
+  c = Ctr { n: 0 };
+  after([for y in v { c.n += 1; y }], c.n)
+}
+// kept: the argument after the vector reads a counter the producer bumps; 10 x 100 + 39.
+fn k_walker_arg_after_reads_counter(v: const vector<integer>) -> integer {
+  n = 0;
+  after([for y in v { n += 1; y }], n)
+}
+// fused: the walker reads a field before its walk, and the producer writes nothing outside
+// itself; 5 x 100 + 2 x 39.
+fn f_walker_prologue_reads_untouched(v: const vector<integer>) -> integer {
+  c = Ctr { n: 5 };
+  pre_reads(c, [for y in v { y * 2 }])
+}
+
+// kept: the record argument is built where it is passed, not a variable read in place;
+// 5 x 100 + 2 x 39.
+fn k_walker_record_not_a_variable(v: const vector<integer>) -> integer {
+  pre_reads(Ctr { n: 5 }, [for y in v { y * 2 }])
+}
+
+fn main() {
+  println("f_for_filter {f_for_filter(V)}");
+  println("f_chain {f_chain(V)}");
+  println("f_map_map {f_map_map(V)}");
+  println("f_float {f_float(V)}");
+  println("f_bool {f_bool(V)}");
+  println("f_scalar_read {f_scalar_read(V, 3)}");
+  println("f_continue {f_continue(V)}");
+  println("f_break_pure {f_break_pure(V)}");
+  println("f_sum {f_sum(V)}");
+  println("f_producer_prints {f_producer_prints(V)}");
+  println("k_walk_prints {k_walk_prints(V)}");
+  println("k_break_producer_prints {k_break_producer_prints(V)}");
+  println("k_walk_calls {k_walk_calls(V)}");
+  println("k_index {k_index(V)}");
+  println("k_walk_writes_read {k_walk_writes_read(V)}");
+  println("k_producer_writes {k_producer_writes(V)}");
+  println("k_walk_reads_producer_set {k_walk_reads_producer_set(V)}");
+  println("f_inner_break {f_inner_break(V)}");
+  println("k_break_producer_writes_element {k_break_producer_writes_element()}");
+  println("k_break_producer_writes_field {k_break_producer_writes_field()}");
+  println("k_break_producer_appends_text {k_break_producer_appends_text()}");
+  println("k_break_producer_counts {k_break_producer_counts()}");
+  println("k_walk_may_fault {k_walk_may_fault()}");
+  println("k_record {k_record(V)}");
+  println("k_text {k_text(V)}");
+  println("f_user_reduce {f_user_reduce(V)}");
+  println("f_walker_args {f_walker_args(V)}");
+  println("k_walker_index {k_walker_index(V)}");
+  println("k_walker_twice {k_walker_twice(V)}");
+  println("k_walker_hands_on {k_walker_hands_on(V)}");
+  println("k_walker_not_const {k_walker_not_const(V)}");
+  println("k_walker_prologue_prints {k_walker_prologue_prints(V)}");
+  println("k_walker_arg_after_calls {k_walker_arg_after_calls(V)}");
+  println("k_walker_walk_prints {k_walker_walk_prints(V)}");
+  println("k_walker_prologue_reads_field {k_walker_prologue_reads_field(V)}");
+  println("k_walker_arg_after_reads_field {k_walker_arg_after_reads_field(V)}");
+  println("k_walker_arg_after_reads_counter {k_walker_arg_after_reads_counter(V)}");
+  println("f_walker_prologue_reads_untouched {f_walker_prologue_reads_untouched(V)}");
+  println("k_walker_record_not_a_variable {k_walker_record_not_a_variable(V)}");
+}

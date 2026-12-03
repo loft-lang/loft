@@ -1,0 +1,11 @@
+#width 32
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// configuration: the 32-bit regime — the same walk and the same expression.  EXPECT: 28 9
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn mk() -> Tree { Tree { key: 4, left: Tree { key: 2, left: Tree { key: 1 }, right: Tree { key: 3 } }, right: Tree { key: 6, left: Tree { key: 5 }, right: Tree { key: 7 } } } }
+fn tsum(t: Tree?) -> integer { if t == null { 0 } else { tsum(t.left) + t.key + tsum(t.right) } }
+enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Neg { e: Expr } }
+fn ev(x: Expr) -> integer { match x { Num { v } => v, Add { l, r } => ev(l) + ev(r), Neg { e } => 0 - ev(e) } }
+fn main() { x = Add { l: Add { l: Num { v: 2 }, r: Neg { e: Num { v: 3 } } }, r: Neg { e: Neg { e: Num { v: 10 } } } }; println("{tsum(mk())} {ev(x)}"); }

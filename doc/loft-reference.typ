@@ -4148,22 +4148,7 @@ Taking only what you name is the stronger position, because it makes you immune 
 
 = Store Locks
 
-Loft gives you two separate ways to protect a value from accidental changes:
-
-1. \*\*Compile-time const\*\*: mark a variable or parameter with 'const' and the
-
-```
- compiler refuses to compile the writes that word forbids. The check happens
- before the program even runs — zero runtime cost.
-```
-
-2. \*\*Runtime lock\*\*: the '\#lock' attribute on a reference lets you lock a
-
-```
- store at runtime so that any write attempt panics immediately, even across
- function boundaries. This is useful for debugging: turn it on when you
- suspect an unexpected mutation.
-```
+Loft protects a value from accidental changes with one word, 'const': mark a variable or parameter with it and the compiler refuses to compile the writes that word forbids.  The check happens before the program runs, so it costs nothing while it runs, and it reaches every write — through a field, an element, a function the value is handed to.
 
 ```rust
 struct Counter {
@@ -4254,57 +4239,9 @@ The same split applies to a struct.
   assert(read_value(cfg) == 42, "const passed to const param");
 ```
 
-=== Runtime store locks with \#lock
-
-`const` is checked once, when the program is compiled. A lock is checked on every write, while the program runs — so it catches a write the compiler cannot see coming, wherever in the program it happens.
-
-`\#lock` is an attribute on any reference variable: a struct, a vector, any value that lives in a store. A freshly created one starts unlocked.
+A value that must not change while some code runs is passed as a 'const' parameter, as `read\_value` takes it: the compiler then refuses every write in that code, and in the functions it hands the value on to, before the program runs.  A copy (`w = cfg`) is free to change.
 
 ```rust
-  d = Counter {value: 5 };
-  assert(!d#lock, "new store starts unlocked");
-  d#lock = true;
-  assert(d#lock, "store is locked after assignment");
-```
-
-Reading a locked store is still fine — only writes are blocked.
-
-```rust
-  assert(read_value(d) == 5, "locked store is still readable");
-```
-
-A write is not. `d.value = 6` panics here, and so does `increment(d)` — the guard is on the store, so it fires wherever the write is written. That is the point of the lock: the program stops at the write instead of carrying a value someone changed behind your back.
-
-Set it back to false to lift the guard.
-
-```rust
-  d#lock = false;
-  increment(d);
-  assert(d.value == 6, "unlocking lets the write through again");
-```
-
-=== When to use each approach
-
-- Use 'const' on parameters and locals to express your design intent
-
-```
-and get compile-time safety at zero cost.
-```
-
-- Use '\#lock = true' when you want a runtime tripwire: you suspect some
-
-```
-code path is mutating a value it should not touch, and you want the
-program to stop at that write rather than corrupt silently.
-```
-
-get\_store\_lock() is the function form of the \#lock attribute. Both return the same boolean.
-
-```rust
-  e = Counter {value: 99 };
-  assert(get_store_lock(e) == e#lock, "function form matches attribute before lock");
-  e#lock = true;
-  assert(get_store_lock(e) == e#lock, "function form matches attribute after lock");
 }
 ```
 
@@ -7327,7 +7264,7 @@ Calling the inner function directly does the same thing, and calling it twice is
 
 Every language surface and every part of the toolchain the catalogue tracks, in one list.  Each entry has a page of its own in `doc/features/` in the repository, where `\@F2` is `F2.md`.
 
-The two halves read differently.  An `\@F` page says what the feature is and how it aids you, and 77 of the 93 carry a runnable example; the rest name what demonstrates them instead, because a loft program cannot run the compiler that runs it.  An `\@I` page says what the part does and where it lives in the source — it describes how loft is built, not something you write.
+The two halves read differently.  An `\@F` page says what the feature is and how it aids you, and 76 of the 92 carry a runnable example; the rest name what demonstrates them instead, because a loft program cannot run the compiler that runs it.  An `\@I` page says what the part does and where it lives in the source — it describes how loft is built, not something you write.
 
 The catalogue is generated from the `loft-lang/features` issue tracker, which is the single source of truth: every entry is an issue, and `make features-check` regenerates this page and fails on any difference.  A feature you can name and cannot find below is missing from the TRACKER — that is a gap in the catalogue rather than a gap in loft, and the chapters of this reference are the wider list.
 
@@ -7415,7 +7352,6 @@ The catalogue is generated from the `loft-lang/features` issue tracker, which is
 - \*\*\@F114\*\* — A library type reads an element through a named method — `\[…\]` is the built-in collections'
 - \*\*\@F115\*\* — `OpDrop` — a type runs code when its scope lets it die
 - \*\*\@F118\*\* — Time (now / ticks)
-- \*\*\@F119\*\* — Store locks (\#lock)
 - \*\*\@F120\*\* — Lexer in loft (lib/lexer.loft) — part of the loft-in-loft front end, not a user library yet
 - \*\*\@F121\*\* — Parser in loft (lib/parser.loft) — part of the loft-in-loft front end, not a user library yet
 - \*\*\@F122\*\* — Multiple dispatch — one name, a definition per combination of parameter types
@@ -8297,7 +8233,7 @@ Types that format in `"{x}"` and convert with `x as text`. Every scalar, `text`,
 
 == Math
 
-Functions for numeric computation. All trigonometric functions work in radians. Both single and float variants exist for every floating-point function — choose single for speed, float for precision.
+Functions for numeric computation. All trigonometric functions work in radians. Both single and float variants exist for every floating-point function — `single` stores a value in half the space, `float` keeps the precision.
 
 ```rust
 pub fn abs(self: integer) -> integer
@@ -8822,7 +8758,6 @@ pub fn starts_with_at(self: text, pos: integer, prefix: text) -> boolean
 ```
 
 Functions for searching, transforming, and classifying text and character values. Character classification functions return true only if every character in the text satisfies the condition. The single-character variants test one code point. Returns true if self contains `prefix` starting at byte position `pos`.  Sugar over `self\[pos..pos + prefix.size()\] == prefix` for the common "is this token at this offset?" pattern in scanners / parsers.  Returns false (not an error) when pos + prefix.size() exceeds self.size() — same shape as `starts\_with` for the "prefix too long for input" case.
-Faster than comparing characters one at a time for a known prefix at `pos`.
 
 ```rust
 pub fn char_slice(self: text, from: integer, to: integer) -> text
@@ -9880,7 +9815,7 @@ Joins parts with sep between each consecutive pair. Returns "" for an empty vect
 pub fn byte_at(self: text, i: integer) -> integer
 ```
 
-Return the BYTE at position `i` (0 up to `size()`) as integer 0-255, or 0 for out-of-bounds; a negative `i` counts from the end, as a slice bound does (`byte\_at(-1)` is the last byte).  Unlike `text\[i\]` which decodes the UTF-8 codepoint containing byte `i` (walking back through continuation bytes), `byte\_at(i)` is a pure O(1) byte read. Use in ASCII-heavy scanning hot paths (tokenisers, regex- like loops) where the UTF-8 decode is wasted work — every non-ASCII byte still returns a valid 0-255 number; the caller compares against ASCII constants so byte semantics suffice.  ~5-10× faster than `text\[i\]` for pure-ASCII checks.
+Return the BYTE at position `i` (0 up to `size()`) as integer 0-255, or 0 for out-of-bounds; a negative `i` counts from the end, as a slice bound does (`byte\_at(-1)` is the last byte).  Unlike `text\[i\]` which decodes the UTF-8 codepoint containing byte `i` (walking back through continuation bytes), `byte\_at(i)` is a pure O(1) byte read. Use in ASCII-heavy scanning hot paths (tokenisers, regex- like loops) where the UTF-8 decode is wasted work — every non-ASCII byte still returns a valid 0-255 number; the caller compares against ASCII constants so byte semantics suffice.
 
 ```rust
 pub fn text_from_bytes(bytes: const vector<u8>) -> text

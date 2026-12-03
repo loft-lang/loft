@@ -855,7 +855,7 @@ static void loft_assert(loft_cx *cx, uint8_t test, loft_str message, loft_str fi
 LOFT_STATE int (*loft_locked_logger)(loft_cx *cx, const char *advice) LOFT_INIT(0);
 
 /* What locked a store (`Store::lock_origin`), kept in its `read_only` byte: the author's
- * `#lock = true`, a constant (`Store::lock_constant`), or bytes the program does not own
+ * `expose` (its pin, until `release`), a constant (`Store::lock_constant`), or bytes the program does not own
  * (`Store::FOREIGN_ORIGIN`).  Any of them is non-zero, which is all a write test asks.  The
  * interpreter's `Store` holds the same byte with the same values (`Store::RO_LOCK`, `RO_CONST`,
  * `RO_FOREIGN`): a hosted unit writes the interpreter's own struct. */
@@ -864,7 +864,7 @@ LOFT_STATE int (*loft_locked_logger)(loft_cx *cx, const char *advice) LOFT_INIT(
 #define LOFT_RO_FOREIGN 3
 
 /* `runtime_error::locked_write_advice`: what a refused write tells its author, by what locked
- * the store — a constant and foreign bytes are cured by a copy, never by `#lock = false`. */
+ * the store — a constant and foreign bytes are cured by a copy, an exposed value by `release`. */
 static const char *loft_locked_advice(loft_cx *cx, uint8_t kind) {
     switch (kind) {
     case LOFT_RO_CONST:
@@ -875,7 +875,8 @@ static const char *loft_locked_advice(loft_cx *cx, uint8_t kind) {
                "slice of either) \xe2\x80\x94 they are read-only; copy them first (`w = v`, a bind "
                "copies) and write the copy";
     default:
-        return "write to a locked store \xe2\x80\x94 unlock it with `#lock = false` before writing";
+        return "write to a value exposed to the host \xe2\x80\x94 it is read-only until `release(tag, value)`; "
+               "release it first, or write a copy (`w = v`)";
     }
 }
 
@@ -885,12 +886,7 @@ static const char *loft_locked_advice(loft_cx *cx, uint8_t kind) {
  * `@C80`): the answer is 1, and the caller skips it.  `kind` is the store's `read_only` byte. */
 static int loft_locked_write_on(loft_cx *cx, uint8_t kind) {
     const char *msg = loft_locked_advice(cx, kind);
-    /* `@FR-R-NoLocks`: a unit that makes no store read-only never gets here, and without the
-     * discard every path below ends the run — so the compiler knows a write's lock test never
-     * returns into the code after it, and keeps what that code holds in registers. */
-#ifndef LOFT_NO_LOCKS
     if (!cx->in_test && loft_locked_logger && loft_locked_logger(cx, msg)) return 1;
-#endif
     loft_halt_claim(cx);
     fflush(stdout);
     fputs("error: ", stderr);
@@ -1102,11 +1098,15 @@ static void loft_panic(loft_cx *cx, loft_str message, loft_str file, int64_t lin
 }
 
 /* exit(code) (runtime_error::exit_program): the program ends in silence with the code's low
- * byte as its status; under the test runner it ends the test as a failure. */
+ * byte as its status; under the test runner it ends the test as a failure, named as the
+ * interpreter names it (`RuntimeErrorKind::Exit`, `exit(<code>)`) on the `error:` line the
+ * runner reads a native test's reason from (`test_runner::native_failure`). */
 static void loft_exit(loft_cx *cx, int64_t code) {
     if (cx->in_test) {
         char m[48];
-        sprintf(m, "exit %lld", (long long) code);
+        sprintf(m, "exit(%lld)", (long long) code);
+        fflush(stdout);
+        fprintf(stderr, "error: %s\n", m);
         cx->fail_msg.len = 0;
         loft_push(cx, &cx->fail_msg, m, strlen(m));
         LOFT_RELEASE_HELD(0);
@@ -1660,11 +1660,10 @@ LOFT_HOT_INLINE loft_store_t *loft_store_of(loft_cx *cx, loft_ref r) {
     return &cx->stores[r.store_nr];
 }
 
-/* `#lock = …` (`n_set_store_lock`) and `#lock` (`n_get_store_lock`): the store holding `r`. */
+/* `expose`'s pin and `release`'s unpin (@PLN105): the store holding `r`. */
 static void loft_set_store_lock(loft_cx *cx, loft_ref r, uint8_t locked) {
     if (r.rec == 0 || r.store_nr >= cx->nstores) return;
-    /* A constant and foreign bytes stay read-only: `#lock = false` is the author's own lock's
-     * cure (`Store::unlock` is not reachable from loft for them). */
+    /* A constant and foreign bytes stay read-only: `release` unpins only what `expose` pinned. */
     if (cx->stores[r.store_nr].read_only > LOFT_RO_LOCK) return;
     cx->stores[r.store_nr].read_only = locked == 1;
 }
@@ -3226,6 +3225,31 @@ LOFT_HOT_INLINE double loft_pa_f64(loft_cx *cx, const uint8_t *p, uint32_t off) 
     memcpy(&v, p + off, 8);
     return v;
 }
+/* `@FR-R-NullSelect` — a number's `x ?? d` as a MASK select: `x` where it is a number (`x == x`
+ * is false only for NaN, the float null), `d` where it is null, bit for bit.  No branch, so a
+ * loop of such discharges is one the C compiler vectorises: a branch's `? :` is not if-converted
+ * under gcc's default -ftrapping-math, and a 64-bit integer compare has no SSE2 vector form, so
+ * the mask is built from the float comparison and applied on the integer bits. */
+LOFT_HOT_INLINE loft_float loft_nn_or_float(loft_float x, loft_float d) {
+    loft_uint xb, db, r;
+    loft_uint keep = (loft_uint) 0 - (loft_uint) (x == x);
+    loft_float t;
+    memcpy(&xb, &x, sizeof x);
+    memcpy(&db, &d, sizeof d);
+    r = (xb & keep) | (db & ~keep);
+    memcpy(&t, &r, sizeof t);
+    return t;
+}
+LOFT_HOT_INLINE float loft_nn_or_f32(float x, float d) {
+    uint32_t xb, db, r;
+    uint32_t keep = (uint32_t) 0 - (uint32_t) (x == x);
+    float t;
+    memcpy(&xb, &x, 4);
+    memcpy(&db, &d, 4);
+    r = (xb & keep) | (db & ~keep);
+    memcpy(&t, &r, 4);
+    return t;
+}
 LOFT_HOT_INLINE float loft_pa_f32(loft_cx *cx, const uint8_t *p, uint32_t off) {
     float v;
     if (!p) return (float) NAN;
@@ -3235,7 +3259,11 @@ LOFT_HOT_INLINE float loft_pa_f32(loft_cx *cx, const uint8_t *p, uint32_t off) {
 LOFT_HOT_INLINE uint8_t loft_pa_bool(loft_cx *cx, const uint8_t *p, uint32_t off) { return p ? p[off] : LOFT_BOOL_NULL; }
 LOFT_HOT_INLINE void loft_pa_set(loft_cx *cx, uint8_t *p, int locked, uint32_t off, const void *v, size_t n) {
     if (!p) return;
+#ifdef LOFT_VERIFY
     if (LOFT_UNLIKELY(locked) && loft_locked_write_on(cx, (uint8_t) locked)) return;
+#else
+    (void) locked;
+#endif
     memcpy(p + off, v, n);
 }
 /* A program's field write at a held address: through a null record — `root`, the view the
@@ -3765,11 +3793,15 @@ LOFT_HOT_INLINE loft_ref loft_vec_get(loft_cx *cx, loft_ref v, uint32_t size, in
 typedef struct { uint16_t store_nr; uint8_t locked; uint32_t rec; uint32_t len; uint8_t *base; } loft_vh;
 
 /* `@FR-H-WriteLocked` — a header over a locked store has no writable element: its lock state is
- * read with the header (no loop the hoist admits locks or unlocks a store), and a write through
- * it takes the runtime's refusing path (`loft_locked_write`: a development run stops, a
- * production run discards the write and goes on). */
+ * read with the header (no loop the hoist admits locks or unlocks a store).  The verify build
+ * tests it at every write (`loft_locked_write`: a development run stops, a production run
+ * discards the write and goes on); a release build does not, as `LOFT_WRITE_REFUSED`. */
+#ifdef LOFT_VERIFY
 #define LOFT_VH_WRITABLE(h) \
     if (LOFT_UNLIKELY((h).locked) && loft_locked_write_on(cx, (h).locked)) return
+#else
+#define LOFT_VH_WRITABLE(h) (void) (h)
+#endif
 /* `base` is the element base (`Store::elem_base`), past the record's header. */
 
 LOFT_HOT_INLINE loft_vh loft_vh_of(loft_cx *cx, loft_ref v) {
@@ -3921,6 +3953,12 @@ LOFT_HOT_INLINE int loft_grid_fits(loft_cx *cx, loft_vh h, int64_t rows, int64_t
 }
 LOFT_HOT_INLINE uint8_t *loft_vh_at_addr(loft_cx *cx, loft_vh h, uint32_t size, loft_int f) {
     LOFT_PROVED(f >= 0 && f < h.len, "R-Base counter: address");
+    /* A proven index means at least one element, so the vector has its bytes and the address
+     * is not null: said to the compiler, which then drops the null branch of the narrow reader
+     * (`loft_pa_*`) the address is handed to. */
+#if !defined(LOFT_VERIFY) && (defined(__GNUC__) || defined(__clang__))
+    if (!h.base) __builtin_unreachable();
+#endif
     return h.base + (size_t) f * size;
 }
 
@@ -9209,6 +9247,65 @@ LOFT_HOT_INLINE void loft_vh_set_u32_at_lt(loft_cx *cx, loft_vh h, uint32_t size
     }
     LOFT_VH_WRITABLE(h);
     loft_vh_store_u32(cx, h, size, f, fld, v);
+}
+
+/* The same held-header element writes for a 4-byte float (`OpSetSingle`), as the record's own
+ * setter (`loft_set_single`) writes it: the value's four bytes, a null being its NaN.  Without
+ * them a `single` element write built a record reference and went through the store lookup
+ * that a `float` element's write never makes. */
+LOFT_HOT_INLINE void loft_vh_store_single(loft_cx *cx, loft_vh h, uint32_t size, loft_int f, uint32_t fld, float v) {
+    memcpy(h.base + (size_t) f * size + fld, &v, 4);
+}
+LOFT_HOT_INLINE void loft_vh_put_single(loft_cx *cx, loft_vh h, uint32_t size, loft_int f, uint32_t fld, float v) {
+    LOFT_PROVED(f >= 0 && f < h.len, "a proven index: put single");
+    LOFT_VH_WRITABLE(h);
+    loft_vh_store_single(cx, h, size, f, fld, v);
+}
+LOFT_HOT_INLINE void loft_vh_set_single(loft_cx *cx, loft_vh h, uint32_t size, loft_int from, uint32_t fld, float v) {
+    loft_int f = loft_vh_index(cx, h, size, from);
+    if (f < 0) return;
+    LOFT_VH_WRITABLE(h);
+    loft_vh_store_single(cx, h, size, f, fld, v);
+}
+LOFT_HOT_INLINE void loft_vh_set_single_at(loft_cx *cx, loft_vh h, uint32_t size, loft_int from, uint32_t fld, float v,
+                                        const char *file, uint32_t line) {
+    loft_int f = LOFT_VH_WRAP(h, from);
+    if (LOFT_VH_OUT(h, f)) {
+        loft_index_miss(cx, from, h.len, file, line);
+        return;
+    }
+    LOFT_VH_WRITABLE(h);
+    loft_vh_store_single(cx, h, size, f, fld, v);
+}
+LOFT_HOT_INLINE void loft_vh_set_single_nn(loft_cx *cx, loft_vh h, uint32_t size, loft_int f, uint32_t fld, float v) {
+    if (LOFT_VH_OUT(h, f)) return;
+    LOFT_VH_WRITABLE(h);
+    loft_vh_store_single(cx, h, size, f, fld, v);
+}
+LOFT_HOT_INLINE void loft_vh_set_single_at_nn(loft_cx *cx, loft_vh h, uint32_t size, loft_int f, uint32_t fld, float v,
+                                           const char *file, uint32_t line) {
+    if (LOFT_VH_OUT(h, f)) {
+        loft_index_miss(cx, f, h.len, file, line);
+        return;
+    }
+    LOFT_VH_WRITABLE(h);
+    loft_vh_store_single(cx, h, size, f, fld, v);
+}
+LOFT_HOT_INLINE void loft_vh_set_single_lt(loft_cx *cx, loft_vh h, uint32_t size, loft_int from, uint32_t fld, float v) {
+    LOFT_VH_LT(h, from, f);
+    if (LOFT_UNLIKELY(f < 0)) return;
+    LOFT_VH_WRITABLE(h);
+    loft_vh_store_single(cx, h, size, f, fld, v);
+}
+LOFT_HOT_INLINE void loft_vh_set_single_at_lt(loft_cx *cx, loft_vh h, uint32_t size, loft_int from, uint32_t fld, float v,
+                                           const char *file, uint32_t line) {
+    LOFT_VH_LT(h, from, f);
+    if (LOFT_UNLIKELY(f < 0)) {
+        loft_index_miss(cx, from, h.len, file, line);
+        return;
+    }
+    LOFT_VH_WRITABLE(h);
+    loft_vh_store_single(cx, h, size, f, fld, v);
 }
 
 /* `t[i]` (`State::text_char_or_raise`): a byte index naming no byte of the text. */

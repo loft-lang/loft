@@ -1,0 +1,11 @@
+// EXPECT silent: variant-cast-default
+enum Shape {
+    Circle { label: text, radius: integer },
+    Square { label: text, side: integer },
+    Dot
+}
+fn a1(s: Shape) -> integer { if s is Circle { c = s as Circle; return c.radius; } 0 }
+fn a2(s: Shape) -> integer { if s is not Circle { 0 } else { c = s as Circle; c.radius } }
+fn a3(s: Shape) -> integer { if s is not Circle { return 0; } c = s as Circle; c.radius }
+fn a4(s: Shape) -> integer { if s is Square | Dot { return 0; } c = s as Circle; c.radius }
+fn main() { s: Shape = Circle { label: "x", radius: 4 }; println("{a1(s)} {a2(s)} {a3(s)} {a4(s)}"); }
