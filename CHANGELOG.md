@@ -56,6 +56,11 @@ reads and formats — no loop, no recursion, nothing printed or written outside 
 that may report a fault.  A message calling anything else is built at every level, as before,
 so what a program prints and logs does not depend on the level.
 
+**A loop over a vector a record field holds is faster when interpreted.**
+`vis = s.vis` followed by `vis[i]` in a loop, where nothing changes `s`, no longer copies the
+vector and no longer reads `s.vis` again for every element: `vis` reads the field's vector in
+place.  An element read went from about 53 ns to 41 ns.
+
 **Reading a binary file value by value is about 12 times faster when interpreted.**
 `f#read(2) as i16` in a loop looked the file's path up on disk before every read, although the
 file was already open; it now does so once, when it opens the file.  On 20,000 two-byte reads

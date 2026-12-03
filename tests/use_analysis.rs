@@ -1857,7 +1857,7 @@ fn main() {
 /// fused element read; no field path per element), an element borrower (`r = rows[i]`) still
 /// reads the live record, and both backends answer as the copy would: 3+5+7+11 and 100+20,
 /// no store left behind.
-/// @falsified-at PENDING (the view pasted at every read: no `vis(…) = OpGetField(s(…` bind,
+/// @falsified-at 6fc40adb39 (the view pasted at every read: no `vis(…) = OpGetField(s(…` bind,
 /// `OpGetVectorNullable(OpGetField(` in the loop).
 #[test]
 fn a_borrowed_field_copy_is_one_view_bound_where_the_copy_was() {
