@@ -334,6 +334,11 @@ it printed no `in fn … ← called from` lines (or left the function out of the
 chain), and a recursion through it was not counted, so it ran past the 10 000-call limit where
 the interpreter stops.  Both now behave as on the interpreter.  A `--ship` build is unchanged.
 
+**A bare builder call loads its library on its own.**  A program that named a trigger-enabled
+library only through a declared builder (`b = bag(words)`, then `len(b)` or a `for` over it)
+halted with "Incorrect var … on n_bag"; one that also called a method of the result worked.  It
+now works either way, on both backends.
+
 **A generic enum's variant in a record update gets one refusal with a cure that compiles.**
 `P { a: 9, ..b }` on an `enum G<T>` suggested `x: P<integer> = …`, a type that does not exist; it
 now names `x: G<integer> = …`.  `b as P` read `Unknown cast from G<integer> to P` and, as an update
