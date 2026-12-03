@@ -9,7 +9,7 @@
 // repository, where `@F2` is `F2.md`.
 //
 // The two halves read differently.  An `@F` page says what the feature is and
-// how it aids you, and 76 of the 92 carry a runnable example; the rest
+// how it aids you, and 77 of the 93 carry a runnable example; the rest
 // name what demonstrates them instead, because a loft program cannot run the
 // compiler that runs it.  An `@I` page says what the part does and where it lives
 // in the source — it describes how loft is built, not something you write.
@@ -104,6 +104,7 @@
 // - **@F114** — A library type reads an element through a named method — `[…]` is the built-in collections'
 // - **@F115** — `OpDrop` — a type runs code when its scope lets it die
 // - **@F118** — Time (now / ticks)
+// - **@F119** — Store locks (#lock)
 // - **@F120** — Lexer in loft (lib/lexer.loft) — part of the loft-in-loft front end, not a user library yet
 // - **@F121** — Parser in loft (lib/parser.loft) — part of the loft-in-loft front end, not a user library yet
 // - **@F122** — Multiple dispatch — one name, a definition per combination of parameter types

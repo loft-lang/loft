@@ -96,6 +96,7 @@ canonical; these pages are its generated shadow. Regenerate with
 | [@F114](F114.md) | A library type reads an element through a named method — `[…]` is the built-in collections' |
 | [@F115](F115.md) | `OpDrop` — a type runs code when its scope lets it die |
 | [@F118](F118.md) | Time (now / ticks) |
+| [@F119](F119.md) | Store locks (#lock) |
 | [@F120](F120.md) | Lexer in loft (lib/lexer.loft) — part of the loft-in-loft front end, not a user library yet |
 | [@F121](F121.md) | Parser in loft (lib/parser.loft) — part of the loft-in-loft front end, not a user library yet |
 | [@F122](F122.md) | Multiple dispatch — one name, a definition per combination of parameter types |
