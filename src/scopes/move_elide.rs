@@ -12,12 +12,14 @@ use crate::data::{Data, DefType, Value};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
 
-/// EXPERIMENTAL (LOFT_BORROW_ELIDE) — inline the Tier-0 Borrow-verdict vector
-/// copies: for each elidable `v = copy(s.f)`, replace every read of `v` with the
-/// source field-access `s.f` and drop the copy idiom (the `vdb` buffer's alloc /
-/// length-set / append / free, and `v`'s defining `Set`). The result is the IR a
-/// direct `s.f[i]` program compiles — which already aliases with no copy — so it
-/// needs no borrow-dep/skip_free surgery. Runs before the scope/free passes.
+/// Borrow elision (on by default; `LOFT_NO_BORROW_ELIDE=1` keeps every copy): each
+/// Borrow-verdict vector copy `v = copy(s.f)` becomes a VIEW, `v = s.f`, bound once where
+/// the copy was, and the copy idiom goes (the `vdb` buffer's alloc / length-set / append /
+/// free).  `v`'s deps name the source's base (`@FR-O-Borrow`), so the free pass leaves it alone; nothing in
+/// its range writes the source (the plan's condition), so the view reads what the copy held.
+/// Binding the place once, rather than spelling `s.f` at every read, keeps a loop's reads
+/// on a local vector: the interpreter's fused element read, and no field path per read.
+/// Runs before the scope/free passes.
 pub(super) fn elide_borrows(data: &mut Data, fresh: &[u32]) {
     let op_database = data.def_nr("OpDatabase");
     let op_append = data.def_nr("OpAppendVector");
@@ -60,6 +62,9 @@ pub(super) fn elide_borrows(data: &mut Data, fresh: &[u32]) {
                     .variables
                     .depend(e, p.source_base);
             }
+            let vars = &mut data.definitions[d_nr as usize].variables;
+            vars.make_independent(p.var, p.vdb);
+            vars.depend(p.var, p.source_base);
             elide_v.insert(p.var, p.source);
             elide_vdb.insert(p.vdb);
         }
@@ -95,8 +100,8 @@ fn idiom_drop(
     o: &ElideOps,
 ) -> bool {
     match stmt.unspan() {
-        // `v = OpGetField(vdb,…)` (the def) and `vdb = null` (the init).
-        Value::Set(v, _) => elide_v.contains_key(v) || elide_vdb.contains(v),
+        // `vdb = null` (the init); `v`'s own def stays, rebound to the source.
+        Value::Set(v, _) => elide_vdb.contains(v),
         Value::Call(d, args) => {
             let target = match args.first().map(Value::unspan) {
                 Some(Value::Var(t)) => Some(*t),
@@ -122,13 +127,11 @@ fn elide_rewrite(
     elide_vdb: &HashSet<u16>,
     o: &ElideOps,
 ) {
-    // Inline a read of an elided var with its source field-access.
-    let replacement = match node.unspan() {
-        Value::Var(v) => elide_v.get(v).cloned(),
-        _ => None,
-    };
-    if let Some(src) = replacement {
-        *node = src;
+    // The elided var's definition binds the source's place itself: one view, read in place.
+    if let Value::Set(v, val) = node
+        && let Some(src) = elide_v.get(v)
+    {
+        **val = src.clone();
         return;
     }
     match node {
