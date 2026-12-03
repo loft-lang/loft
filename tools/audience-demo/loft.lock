@@ -4,47 +4,47 @@ schema_version = 1
 
 [[package]]
 name = "web"
-version = "0.4.5"
-url = "https://github.com/loft-lang/loft-libs-net/releases/download/web-v0.4.5/web-0.4.5.tar.gz"
-sha256 = "11beaa8103bb9fcbb8f9616ff0e4d9acbf58979a735fe9f9535489d881046944"
+version = "0.5.0"
+url = "https://github.com/loft-lang/loft-libs-net/releases/download/web-v0.5.0/web-0.5.0.tar.gz"
+sha256 = "2fe16ea63260bf6d4d50546988b13687273884ba8769768c10910c0c01c4185e"
 source = "registry"
 
 [[package]]
 name = "server"
-version = "0.7.5"
-url = "https://github.com/loft-lang/loft-libs-net/releases/download/server-v0.7.5/server-0.7.5.tar.gz"
-sha256 = "09fc1b01c8517dbe98ca942001ab90984e4444266d30f999c37788defc6373ed"
+version = "0.7.7"
+url = "https://github.com/loft-lang/loft-libs-net/releases/download/server-v0.7.7/server-0.7.7.tar.gz"
+sha256 = "d672ec2c3cd531381530706b02c08c82e109f8804423fd70463add0d0fe64c65"
 source = "registry"
 deps = ["web"]
 
 [[package]]
 name = "gridmesh"
-version = "0.2.6"
-url = "https://github.com/loft-lang/loft-libs-graphics/releases/download/gridmesh-v0.2.6/gridmesh-0.2.6.tar.gz"
-sha256 = "01c565805e3abcd94e4679356ff634b0fba042c321a252e6801ce713b96916c9"
+version = "0.2.10"
+url = "https://github.com/loft-lang/loft-libs-graphics/releases/download/gridmesh-v0.2.10/gridmesh-0.2.10.tar.gz"
+sha256 = "437398eaffec751057a82fa0a7580db1fa375a7702980df92b0f9a95ae54db61"
 source = "registry"
 
 [[package]]
 name = "graphics"
-version = "0.14.4"
-url = "https://github.com/loft-lang/loft-libs-graphics/releases/download/graphics-v0.14.4/graphics-0.14.4.tar.gz"
-sha256 = "2b7331ef5ba52261638ebd7560a5eb2ad0fc498e3050a4848a2f031922410671"
+version = "0.14.6"
+url = "https://github.com/loft-lang/loft-libs-graphics/releases/download/graphics-v0.14.6/graphics-0.14.6.tar.gz"
+sha256 = "50f086932461e4c8a65919e3d1163c125b39739f6bb655e706deb1bca8d177a8"
 source = "registry"
 deps = ["glb", "gpu", "gpu_gl", "gpu_host", "imaging", "mesh3d"]
 
 [[package]]
 name = "glb"
-version = "0.1.8"
-url = "https://github.com/loft-lang/loft-libs-assets/releases/download/glb-v0.1.8/glb-0.1.8.tar.gz"
-sha256 = "eb5cf5f43789a211174b180560c655935ac6a28b2d4a91d8b0130f7fa0e52f4e"
+version = "0.1.9"
+url = "https://github.com/loft-lang/loft-libs-assets/releases/download/glb-v0.1.9/glb-0.1.9.tar.gz"
+sha256 = "55534a3600db74afa7b591a4c01dde959a3ec619ea9815d725071015f2242c8e"
 source = "registry"
 deps = ["mesh3d"]
 
 [[package]]
 name = "mesh3d"
-version = "0.1.5"
-url = "https://github.com/loft-lang/loft-libs-assets/releases/download/mesh3d-v0.1.5/mesh3d-0.1.5.tar.gz"
-sha256 = "7724729a20163ffb68c737876bccbc93f5a70009ec6db8310e0b39200f6340ef"
+version = "0.1.6"
+url = "https://github.com/loft-lang/loft-libs-assets/releases/download/mesh3d-v0.1.6/mesh3d-0.1.6.tar.gz"
+sha256 = "8cb5f8436ab04cc80e99f090682deefba6885126d1086b4a75f3f50c3a8f9dd5"
 source = "registry"
 
 [[package]]
@@ -88,7 +88,7 @@ deps = ["gpu"]
 
 [[package]]
 name = "imaging"
-version = "0.5.6"
-url = "https://github.com/loft-lang/loft-libs-graphics/releases/download/imaging-v0.5.6/imaging-0.5.6.tar.gz"
-sha256 = "a7e3f402d5ea0e5186e357b549789bd224f9e2cb437aa1c4e605d37c396b41cd"
+version = "0.5.7"
+url = "https://github.com/loft-lang/loft-libs-graphics/releases/download/imaging-v0.5.7/imaging-0.5.7.tar.gz"
+sha256 = "59927072e24a3d3b24e7076215ad4921b2ad145c8510612ef68f9555bebfbed3"
 source = "registry"

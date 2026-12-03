@@ -4,39 +4,39 @@ schema_version = 1
 
 [[package]]
 name = "graphics"
-version = "0.14.4"
-url = "https://github.com/loft-lang/loft-libs-graphics/releases/download/graphics-v0.14.4/graphics-0.14.4.tar.gz"
-sha256 = "2b7331ef5ba52261638ebd7560a5eb2ad0fc498e3050a4848a2f031922410671"
+version = "0.14.6"
+url = "https://github.com/loft-lang/loft-libs-graphics/releases/download/graphics-v0.14.6/graphics-0.14.6.tar.gz"
+sha256 = "50f086932461e4c8a65919e3d1163c125b39739f6bb655e706deb1bca8d177a8"
 source = "registry"
 deps = ["glb", "gpu", "gpu_gl", "gpu_host", "imaging", "mesh3d"]
 
 [[package]]
 name = "shapes"
-version = "0.5.5"
-url = "https://github.com/loft-lang/loft-libs-graphics/releases/download/shapes-v0.5.5/shapes-0.5.5.tar.gz"
-sha256 = "8b09ac2d1382cc967c152e1615b7a2a46aa8e9050ce30ecb814ada767e899643"
+version = "0.5.6"
+url = "https://github.com/loft-lang/loft-libs-graphics/releases/download/shapes-v0.5.6/shapes-0.5.6.tar.gz"
+sha256 = "30851a4aa7988222e4ef986dbe0d5e67eed98bc2a2fece1d9c2f93d332e44946"
 source = "registry"
 
 [[package]]
 name = "glb"
-version = "0.1.8"
-url = "https://github.com/loft-lang/loft-libs-assets/releases/download/glb-v0.1.8/glb-0.1.8.tar.gz"
-sha256 = "eb5cf5f43789a211174b180560c655935ac6a28b2d4a91d8b0130f7fa0e52f4e"
+version = "0.1.9"
+url = "https://github.com/loft-lang/loft-libs-assets/releases/download/glb-v0.1.9/glb-0.1.9.tar.gz"
+sha256 = "55534a3600db74afa7b591a4c01dde959a3ec619ea9815d725071015f2242c8e"
 source = "registry"
 deps = ["mesh3d"]
 
 [[package]]
 name = "mesh3d"
-version = "0.1.5"
-url = "https://github.com/loft-lang/loft-libs-assets/releases/download/mesh3d-v0.1.5/mesh3d-0.1.5.tar.gz"
-sha256 = "7724729a20163ffb68c737876bccbc93f5a70009ec6db8310e0b39200f6340ef"
+version = "0.1.6"
+url = "https://github.com/loft-lang/loft-libs-assets/releases/download/mesh3d-v0.1.6/mesh3d-0.1.6.tar.gz"
+sha256 = "8cb5f8436ab04cc80e99f090682deefba6885126d1086b4a75f3f50c3a8f9dd5"
 source = "registry"
 
 [[package]]
 name = "assets"
-version = "0.5.2"
-url = "https://github.com/loft-lang/loft-libs-assets/releases/download/assets-v0.5.2/assets-0.5.2.tar.gz"
-sha256 = "3558e5d441f9b1705872d918ba8168c48612bec7a93f72254454624367cbed97"
+version = "0.5.3"
+url = "https://github.com/loft-lang/loft-libs-assets/releases/download/assets-v0.5.3/assets-0.5.3.tar.gz"
+sha256 = "1d8c086cc53846d91d287ca1059e74931843755f486804f68b934670bf78d982"
 source = "registry"
 deps = ["shapes"]
 
@@ -81,9 +81,9 @@ deps = ["gpu"]
 
 [[package]]
 name = "imaging"
-version = "0.5.6"
-url = "https://github.com/loft-lang/loft-libs-graphics/releases/download/imaging-v0.5.6/imaging-0.5.6.tar.gz"
-sha256 = "a7e3f402d5ea0e5186e357b549789bd224f9e2cb437aa1c4e605d37c396b41cd"
+version = "0.5.7"
+url = "https://github.com/loft-lang/loft-libs-graphics/releases/download/imaging-v0.5.7/imaging-0.5.7.tar.gz"
+sha256 = "59927072e24a3d3b24e7076215ad4921b2ad145c8510612ef68f9555bebfbed3"
 source = "registry"
 
 [[package]]
