@@ -782,3 +782,120 @@ fn a_hash_table_whose_layout_does_not_hold_refuses_the_load() {
     }
     let _ = fa::remove_dir_all(&dir);
 }
+
+const REF_WRITER: &str = r#"struct S { v: vector<integer>, n: integer }
+struct W { data: vector<integer>, items: vector<S>, pick: reference<S>? }
+struct N { v: integer, next: reference<N>? }
+struct G { nodes: vector<N> }
+
+fn main() {
+  w = W { data: [], items: [] };
+  for _i in 0..16 { w.data += [15728640]; }
+  w.items += [S { v: [7, 8, 9], n: 3 }];
+  w.pick = w.items[0];
+  println("wrote {store_persist_copy(w, "ref.store")}");
+  g = G { nodes: [] };
+  for i in 0..6000 { g.nodes += [N { v: i }]; }
+  for i in 0..6000 { g.nodes[i].next = g.nodes[(i + 1) % 6000]; }
+  println("wrote {store_persist_copy(g, "ring.store")}");
+}
+"#;
+
+const REF_READER: &str = r#"struct S { v: vector<integer>, n: integer }
+struct W { data: vector<integer>, items: vector<S>, pick: reference<S>? }
+struct N { v: integer, next: reference<N>? }
+struct G { nodes: vector<N> }
+
+fn main() {
+  p = env_variable("IMG") ?? "";
+  if (env_variable("MODE") ?? "") == "ring" {
+    g = G { nodes: [] };
+    if !store_load(g, p) { println("loaded false"); return; }
+    s = 0;
+    for n in g.nodes { s += n.next!.v; }
+    println("loaded true len {len(g.nodes)} sum {s}");
+    return;
+  }
+  l = W { data: [], items: [] };
+  if !store_load(l, p) { println("loaded false"); return; }
+  v = l.pick!.v ?? [];
+  s = 0;
+  for x in v { s += x; }
+  println("loaded true n {l.pick!.n} len {len(v)} sum {s}");
+}
+"#;
+
+/// `@FR-S-Sound` — a stored reference is followed as its target type.
+///
+/// The walk once checked only that a reference names a record and a byte inside it.  The
+/// bytes there can be another value's — here the numbers of a `vector<integer>` — and a read
+/// through the reference then takes a record number and a length from them: the interpreter
+/// stopped on a store bound, the C build read and wrote outside the store.  The root's
+/// payload is at byte 16: `data`, `items`, then the reference (store, record, byte).
+///
+/// Expected, fixed in advance, on both backends: the sound image loads as
+/// `n 3 len 3 sum 24`; a reference moved onto `data`'s numbers (byte 8 of its record: the
+/// first number, 15728640, read as `S.v`) is refused with the target's vector named; one
+/// with no room for its 16-byte target is refused with that reason; and a ring of 6000
+/// references, longer than the walk's nesting limit, loads (`sum 17997000`, 0 + … + 5999):
+/// a target is walked once, after the value that names it.
+#[test]
+fn a_stored_reference_is_walked_as_its_target_type() {
+    let dir = std::env::temp_dir().join(format!("loft_image_ref_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("scratch");
+    fa::write(dir.join("write.loft"), REF_WRITER).expect("writer");
+    fa::write(dir.join("read.loft"), REF_READER).expect("reader");
+    let (wrote, err) = loft(&dir, "--interpret", "write.loft", "", "");
+    assert_eq!(wrote, "wrote true\nwrote true", "{err}");
+    let image = fa::read(dir.join("ref.store")).expect("the image");
+    let sidecar = fa::read(dir.join("ref.store.dschema")).expect("its sidecar");
+    let data = u32_at(&image, 16);
+    let pick = u32_at(&image, 28) as usize;
+    let pick_words = u32_at(&image, pick * 8);
+    let cells: [(&str, u32, u32, &str); 3] = [
+        ("onto_numbers", data, 8, "is not a record"),
+        ("onto_numbers_later", data, 16, "is not a record"),
+        (
+            "no_room",
+            pick as u32,
+            pick_words * 8 - 4,
+            "no room for its 16-byte target",
+        ),
+    ];
+    for (tag, rec, byte, _) in cells {
+        let mut changed = image.clone();
+        changed[28..32].copy_from_slice(&rec.to_le_bytes());
+        changed[32..36].copy_from_slice(&byte.to_le_bytes());
+        fa::write(dir.join(format!("{tag}.store")), &changed).expect("an image");
+        fa::write(dir.join(format!("{tag}.store.dschema")), &sidecar).expect("a sidecar");
+    }
+    let mut backends = vec!["--interpret"];
+    if loft::platform::c_runtime_posix_host() {
+        backends.push("--native-c");
+    }
+    for backend in backends {
+        let (out, err) = loft(&dir, backend, "read.loft", "ref.store", "");
+        assert_eq!(
+            out, "loaded true n 3 len 3 sum 24",
+            "{backend}: the sound image\n{err}"
+        );
+        let (out, err) = loft(&dir, backend, "read.loft", "ring.store", "ring");
+        assert_eq!(
+            out, "loaded true len 6000 sum 17997000",
+            "{backend}: a ring of references loads\n{err}"
+        );
+        for (tag, _, _, why) in cells {
+            let (out, err) = loft(&dir, backend, "read.loft", &format!("{tag}.store"), "");
+            assert_eq!(
+                out, "loaded false",
+                "{backend} {tag}: the image is refused\n{err}"
+            );
+            assert!(
+                err.contains("[cr-check]") && err.contains(why),
+                "{backend} {tag}: and the refusal says why ({why})\n{err}"
+            );
+        }
+    }
+    let _ = fa::remove_dir_all(&dir);
+}

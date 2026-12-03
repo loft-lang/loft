@@ -32,6 +32,16 @@ enum Seg<'a> {
     Entry(u32),
     Inline,
     Child,
+    Target,
+}
+
+/// The places stored references name, each with the type the reference reads it as: walked
+/// after the value that holds them, once per place and type, so references that form a ring
+/// or a long chain end the walk instead of deepening it.
+#[derive(Default)]
+struct Targets {
+    queue: Vec<(DbRef, u16)>,
+    seen: std::collections::HashSet<(u16, u32, u32, u16)>,
 }
 
 impl std::fmt::Display for Path<'_> {
@@ -46,6 +56,7 @@ impl std::fmt::Display for Path<'_> {
             Seg::Entry(rec) => write!(f, "{{#{rec}}}"),
             Seg::Inline => f.write_str("{inline}"),
             Seg::Child => f.write_str("->child"),
+            Seg::Target => f.write_str("->target"),
         }
     }
 }
@@ -61,6 +72,17 @@ pub enum Own {
     /// (`rebase_stored_refs`).  `None` is an image that records no such slot, and any
     /// other store is not part of the file.
     Image(Option<u16>),
+}
+
+impl Own {
+    /// Whether a stored reference with store number `sn`, read in store `walked`, names a
+    /// place of that same store.
+    fn here(self, sn: u32, walked: u16) -> bool {
+        match self {
+            Own::Image(from) => from.is_some_and(|from| sn == u32::from(from)),
+            Own::Live => sn == u32::from(walked),
+        }
+    }
 }
 
 /// A nest this deep is a ring of records naming each other, or as good as one.
@@ -93,7 +115,21 @@ impl Stores {
             up: None,
             at: Seg::Root(path),
         };
-        self.claims_walk(rec, tp, &root, problems, 0, own);
+        let targets = std::cell::RefCell::new(Targets::default());
+        self.claims_walk(rec, tp, &root, problems, 0, own, &targets);
+        // What a stored reference names is walked as the type the reference reads it as: the
+        // bytes there may also be another value's (a vector's numbers), and only this walk
+        // makes a read through the reference safe.
+        let target = Path {
+            up: Some(&root),
+            at: Seg::Target,
+        };
+        while *problems <= 8 {
+            let Some((to, t)) = targets.borrow_mut().queue.pop() else {
+                break;
+            };
+            self.claims_walk(&to, t, &target, problems, 0, own, &targets);
+        }
     }
 
     /// Whether a value of `tp` holds anything the walk reads: a vector of plain numbers is
@@ -115,6 +151,57 @@ impl Stores {
         }
     }
 
+    /// The place the stored reference at `field` names, when it is one of this store's and
+    /// the reference's own checks (`Parts::DbRef`) passed: a whole `target` must lie inside
+    /// the record from that byte, and the place is queued to be walked as a `target`.  A
+    /// reference that fails its own checks was reported there, and is not followed.
+    #[allow(clippy::too_many_arguments)] // the walk's position and what it knows of the image
+    fn queue_target(
+        &self,
+        store: &Store,
+        field: &DbRef,
+        target: u16,
+        own: Own,
+        targets: &std::cell::RefCell<Targets>,
+        problems: &mut u32,
+        bad: &impl Fn(&mut u32, String),
+    ) {
+        let sn = store.read::<u32>(field.rec, field.pos);
+        let to = store.read::<u32>(field.rec, field.pos + 4);
+        let at_byte = store.read::<u32>(field.rec, field.pos + 8);
+        if to == 0 || !own.here(sn, field.store_nr) {
+            return;
+        }
+        let Some(words) = block(store, to) else {
+            return;
+        };
+        if at_byte < 8 || u64::from(at_byte) >= u64::from(words) * 8 {
+            return;
+        }
+        let size = self.size(target);
+        if u64::from(at_byte) + u64::from(size) > u64::from(words) * 8 {
+            bad(
+                problems,
+                format!(
+                    "stored reference names byte {at_byte} of record {to}, which holds {words} \
+                     words: no room for its {size}-byte target"
+                ),
+            );
+            return;
+        }
+        let mut t = targets.borrow_mut();
+        if t.seen.insert((field.store_nr, to, at_byte, target)) {
+            t.queue.push((
+                DbRef {
+                    store_nr: field.store_nr,
+                    rec: to,
+                    pos: at_byte,
+                },
+                target,
+            ));
+        }
+    }
+
     #[expect(clippy::too_many_lines, reason = "one arm per kind of the type")]
     #[allow(clippy::too_many_arguments)] // the walk's position and what it knows of the image
     fn claims_walk(
@@ -125,6 +212,7 @@ impl Stores {
         problems: &mut u32,
         depth: u32,
         own: Own,
+        targets: &std::cell::RefCell<Targets>,
     ) {
         if *problems > 8 {
             return;
@@ -189,7 +277,7 @@ impl Stores {
                 up: Some(path),
                 at: seg,
             };
-            self.claims_walk(to, tp, &next, problems, depth + 1, own);
+            self.claims_walk(to, tp, &next, problems, depth + 1, own, targets);
         };
         match &self.types[tp as usize].parts {
             Parts::Base if tp == 5 => {
@@ -217,6 +305,14 @@ impl Stores {
                     if self.holds_numbers(f.content) {
                         let to = at(rec.rec, rec.pos + u32::from(f.position));
                         step(Seg::Field(&f.name), &to, f.content, problems);
+                        // A stored reference is a field (a vector cannot hold one), so its
+                        // target type is known only here: the place it names must hold a
+                        // whole value of it, and is walked as one (`targets`).
+                        if f.target != u16::MAX
+                            && matches!(self.types[f.content as usize].parts, Parts::DbRef)
+                        {
+                            self.queue_target(store, &to, f.target, own, targets, problems, &bad);
+                        }
                     }
                 }
             }
@@ -274,7 +370,7 @@ impl Stores {
                 if e_nr >= 0 && (e_nr as usize) < values.len() {
                     let etp = values[e_nr as usize].0;
                     if etp != u16::MAX {
-                        self.claims_walk(rec, etp, path, problems, depth + 1, own);
+                        self.claims_walk(rec, etp, path, problems, depth + 1, own, targets);
                     }
                 }
             }
@@ -401,18 +497,16 @@ impl Stores {
                 }
             }
             // A stored reference: a store, a record and a place in it.  One into this store
-            // names a record of it and a place inside that record; the record itself is
-            // walked through the collection that holds it.  One into another store is
-            // checked for its store number, the only part readable from here — and an image
-            // that is not adopted yet holds none: the other store is not part of the file.
+            // names a record of it and a place inside that record; the field that holds it
+            // knows its target type, and has the place walked as that type (`queue_target`).
+            // One into another store is checked for its store number, the only part readable
+            // from here — and an image that is not adopted yet holds none: the other store
+            // is not part of the file.
             Parts::DbRef => {
                 let sn = store.read::<u32>(rec.rec, rec.pos);
                 let to = store.read::<u32>(rec.rec, rec.pos + 4);
                 let at_byte = store.read::<u32>(rec.rec, rec.pos + 8);
-                let here = match own {
-                    Own::Image(from) => from.is_some_and(|from| sn == u32::from(from)),
-                    Own::Live => sn == u32::from(rec.store_nr),
-                };
+                let here = own.here(sn, rec.store_nr);
                 if to == 0 {
                     // A null reference, whatever its store number says.
                 } else if here {

@@ -223,8 +223,13 @@ it may place blocks differently, but it must write each kind of block the same w
                   holds an element; the free list runs through indices below the cursor that
                   no slot names, each once.  The digests are not checked;
                 - a stored reference into its own store names a record of it and a byte
-                  inside that record.  An image not yet adopted still carries the slot it was
-                  written from, which the walk reads as "this store"; a reference into any
+                  inside that record from which a whole value of its target type lies inside
+                  the record, and the walk follows that place AS its target type — the bytes
+                  there may also be another value's (a vector's numbers), and only this walk
+                  makes a read through the reference safe.  Each place is walked once per
+                  type, after the value that names it, so references that form a ring or a
+                  long chain end the walk.  An image not yet adopted still carries the slot it
+                  was written from, which the walk reads as "this store"; a reference into any
                   other store is not part of the file;
                 - a nest deeper than 4096 is records that name each other.
               It reads struct fields, enum values, texts, vectors, sorted vectors, child

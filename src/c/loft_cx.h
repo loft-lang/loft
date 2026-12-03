@@ -22,7 +22,7 @@
 typedef struct loft_cx loft_cx;
 /* `loft_vc_prepare`: one field of a struct that the load walk visits — its place in the record,
  * its type and what the walk does with it (`LOFT_VC_TEXT` or `LOFT_VC_WALK`). */
-typedef struct { uint32_t pos; uint16_t type; uint8_t kind; } loft_vc_field;
+typedef struct { uint32_t pos; uint16_t type; uint16_t target; uint8_t kind; } loft_vc_field;
 
 typedef struct { const char *p; size_t len; } loft_str;
 typedef struct { char *p; size_t len; size_t cap; } loft_text;
@@ -284,6 +284,13 @@ struct loft_cx {
     uint32_t *vc_field_at;
     uint32_t vc_words;
     uint32_t vc_depth;
+    /* `(S-Sound)`: the places stored references name, each with the type the reference reads
+     * it as (`loft_vc_target_push`), walked after the value that holds them; `vc_th` is the
+     * open-addressed set that keeps each place and type once. */
+    struct loft_vc_target_s *vc_tq;
+    uint32_t vc_tq_n, vc_tq_cap, vc_tq_next;
+    uint32_t *vc_th;
+    uint32_t vc_th_cap;
     /* JSON (`loft_json.h`) */
     loft_text *jerr;
     size_t jerr_n;
