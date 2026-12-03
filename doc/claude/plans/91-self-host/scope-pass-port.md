@@ -360,6 +360,12 @@ diagnostic, and control falls through to the code after the `match` — `tail_se
 `deliver_in` counted a jump it then discarded.  Loft drops the value of any expression statement
 silently (`N::B { v: 7 };` too).
 
+Open: the passes gate is 827 of 829 on the tree that carries `@FR-R-QuietLog`.  The two
+differences are `(R-LoopRecord)`'s port gap, in `tests/scripts/157-loop-record.loft` and
+`157-a-constructor-call-builds-its-literal-in-place.loft` (`n_main`): Rust declares the kept
+record `v = null` at the loop prelude and the port does not.  With `LOFT_NO_LOOP_RECORD=1`
+both agree.
+
 ## The loft-in-loft gate
 
 `selfhost/bench/lil_check.py` holds the plain corpus end to end, and
