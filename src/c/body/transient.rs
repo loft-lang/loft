@@ -327,7 +327,7 @@ impl Cx<'_> {
             st.order.push(key);
             (st.protos.len(), st.bodies.len(), st.order.len() - 1)
         };
-        match crate::bind_lowering::trace_attempt(|| write_twin(self, key, &name)) {
+        match self.trace_attempt(|| write_twin(self, key, &name)) {
             Ok((sig, body, inner)) => {
                 let mut st = self.tr.borrow_mut();
                 if let Some(inner) = inner {

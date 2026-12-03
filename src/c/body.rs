@@ -7145,8 +7145,7 @@ impl FnWriter<'_> {
                 x,
                 first,
             );
-            crate::bind_lowering::trace_row(
-                "LOFT_TRACE_BIND_C",
+            self.cx.trace_bind_row(
                 self.cx.data.def(self.d).name(),
                 self.vars.name(var),
                 first,

@@ -10071,3 +10071,63 @@ fn a_closure_built_outside_a_loop_takes_no_kept_record_handover() {
         "the falsifier: with the hand-over at every site the frame names a kept view"
     );
 }
+
+/// The lowering census reads only what the C writer emitted: a writer attempt it declines (here
+/// `make_db`'s transient twin, which cannot hold `OpReplaceKeyed`) leaves no `LOFT_TRACE_BIND_C`
+/// rows (`Cx::trace_attempt`).  Its rows for the statements it reached used to stay, so line
+/// `Db { … }` read R3, R3, B0 against the interpreter's R3, B0 and the census paired B0 with
+/// the stray R3.  Falsified by writing the rows straight through inside an attempt: the
+/// repeated R3 row comes back.
+#[test]
+fn a_declined_writer_attempt_leaves_no_bind_trace_rows() {
+    let dir = scratch("trace_attempt");
+    let file = dir.join("mk.loft");
+    fa::write(
+        &file,
+        "struct ES { k: text, v: integer }\n\
+         struct EH { k: text, v: integer }\n\
+         struct EI { k: text, v: integer }\n\
+         struct EV { k: text, v: integer }\n\
+         struct Db { tag: text, by_sorted: sorted<ES[k]>, by_hash: hash<EH[k]>, by_index: index<EI[k]>, vec: vector<EV> }\n\
+         fn make_sorted() -> sorted<ES[k]> { [ES { k: \"b\", v: 20 }, ES { k: \"a\", v: 10 }] }\n\
+         fn make_hash() -> hash<EH[k]> { [EH { k: \"b\", v: 20 }, EH { k: \"a\", v: 10 }] }\n\
+         fn make_index() -> index<EI[k]> { [EI { k: \"b\", v: 20 }, EI { k: \"a\", v: 10 }] }\n\
+         fn make_db() -> Db {\n\
+           Db { tag: \"live\", by_sorted: make_sorted(), by_hash: make_hash(), by_index: make_index(), vec: [EV { k: \"x\", v: 7 }] }\n\
+         }\n\
+         fn main() {\n\
+           db = make_db();\n\
+           println(\"{db.tag} {len(db.vec)}\");\n\
+         }\n",
+    )
+    .expect("write program");
+    let trace = dir.join("bind_c.tsv");
+    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .arg("--native-c")
+        .arg(&file)
+        .env("LOFT_NO_CACHE", "1")
+        .env("LOFT_TRACE_BIND_C", &trace)
+        .output()
+        .expect("run loft --native-c");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "live 1\n");
+    let text = fa::read_to_string(&trace).expect("read the trace");
+    let mut seen = std::collections::HashMap::new();
+    for row in text.lines().filter(|l| l.starts_with("n_make_db\t")) {
+        *seen.entry(row.to_string()).or_insert(0) += 1;
+    }
+    assert!(!seen.is_empty(), "the trace names make_db's binds:\n{text}");
+    let repeated: Vec<&String> = seen
+        .iter()
+        .filter(|(_, n)| **n > 1)
+        .map(|(r, _)| r)
+        .collect();
+    assert!(
+        repeated.is_empty(),
+        "a declined attempt's rows stayed in the trace: {repeated:?}"
+    );
+}
