@@ -49,6 +49,13 @@ instead of in a store record copied out again.  Reading by `x.0` / `x.1` went fr
 call to 3 ns; destructuring from 32 ns to 9 ns (the bound text is still copied).  The answers
 are the same.
 
+**A log message that calls a helper is not built below the log level.**  `log_info("{describe(p)}
+{len(name)} {name.size()}")` is now skipped whole when the level drops it, where before only a
+message of plain reads and arithmetic was: a function the message calls qualifies when it only
+reads and formats — no loop, no recursion, nothing printed or written outside itself, nothing
+that may report a fault.  A message calling anything else is built at every level, as before,
+so what a program prints and logs does not depend on the level.
+
 **Loading a checked image costs less.**  `store_load`'s check of a large file adds about a
 fifth to the load, where it added up to half again; a small file is unchanged.
 

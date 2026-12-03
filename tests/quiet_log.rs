@@ -10,7 +10,9 @@
 //!
 //! @falsified-at: a4ebe97e6f with `quiet` answering true for every message — the message that
 //!   prints was skipped below the level (the output lost `tag0 tag1 tag2`), and five calls
-//!   tested the level first where two may.
+//!   tested the level first where two may; and 1117a72565 with a `#pure` callee trusted as
+//!   quiet — `fmod`'s division-by-zero report was lost below the level, and five calls tested the
+//!   level first where four may.
 
 use loft::file_access as fa;
 

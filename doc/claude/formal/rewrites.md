@@ -268,7 +268,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-Push)` | `R-Push` c · `/read` c · `/sole` c |
 | `(R-PushFill)` | `R-PushFill` c · `/fill` ir · `/hash` c · `/held-run` c · `/run` c · `/run-header` c · `/several` ir · `/text` c |
 | `(R-PushRec)` | `R-PushRec` c · `/apart` c |
-| `(R-QuietLog)` | counted; admitted on no bench program |
+| `(R-QuietLog)` | `R-QuietLog` parse |
 | `(R-Range)` | `R-Range` c · `/index` c |
 | `(R-RangedCall)` | `R-RangedCall` c · `/guard` c |
 | `(R-Rebind)` | `R-Rebind` ir |
@@ -7409,14 +7409,21 @@ fused and kept.
                  the message is not formatted.  `__log_on` answers the level test the call
                  itself makes, at the same moment, with the same configuration reload.  A
                  message has no effect when it is a `Formatted string` block that sets only
-                 the work text it answers and calls only operators that cannot raise and
-                 write nothing else: formatting and appending, reads, comparisons, the
-                 arithmetic that does not divide, the widening conversions, and a division
-                 or remainder only by a non-zero literal.  Skipping such a message cannot be
-                 seen: it prints nothing, writes nothing another statement reads, and
-                 reports no fault.  Any other message — one that calls a function, writes
-                 a variable, or may fault — is evaluated as before at every level, so the
-                 order and the reports a program shows do not depend on the configuration.
+                 the work text it answers and the buffers its calls answer into, and calls
+                 only QUIET callees: an operator that cannot raise and writes nothing else
+                 (formatting and appending, reads, comparisons, the arithmetic that does not
+                 divide, the widening conversions, and a division or remainder only by a
+                 non-zero literal), or a function — the program's or the library's — that
+                 writes only its own locals and buffers, never through a parameter, has no
+                 loop and no call through a reference, and calls only quiet callees (the
+                 least fixed point: a recursive function is never quiet).  A `#pure`
+                 declaration does not make a function quiet: it promises that the value is
+                 the only result, and a fault the body reports is not.  Skipping such a
+                 message cannot be seen: it prints nothing, writes nothing another statement
+                 reads, reports no fault and always finishes.  Any other message — one that
+                 calls a function that loops, prints or may fault, or writes a variable — is
+                 evaluated as before at every level, so the order and the reports a program
+                 shows do not depend on the configuration.
                  Switch `LOFT_NO_QUIET_LOG=1`.
 ```
 
@@ -7424,10 +7431,11 @@ fused and kept.
 logger's own (`Logger::enabled`, `loft_log_on`), asked before the message instead of after it;
 the record a written call makes is unchanged.  Site: `opt::quiet_log::rewrite_program`, after
 the leaf inlining, so a message calling a scalar helper is judged on the operators it inlined
-to.  Guard `tests/quiet_log.rs` over
+to; a message calling a helper that formats (`log_info("{describe(p)}")`) or the text's `len`
+and `size` is judged on that callee's body.  Guard `tests/quiet_log.rs` over
 `tests/scripts/a-log-message-without-effect-is-formatted-only-when-written.loft`: the output
-and the log file are the same on every backend with the rule on and off, and only the two
-quiet calls test the level first.
+and the log file are the same on every backend with the rule on and off — a `#pure` callee's
+division-by-zero report included — and only the four quiet calls test the level first.
 
 ### A record element its loop proves in range is read plainly
 
