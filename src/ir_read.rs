@@ -972,30 +972,7 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
         }
         viewed.push(read_dep_list(stores, vr, ds::VAR_VIEWED));
         join_owners.push(read_dep_list(stores, vr, ds::VAR_JOIN_OWNERS));
-        vars.push(RestoredVar {
-            name: vr.field_str(stores, ds::VAR_NAME).to_string(),
-            type_def: read_type_child(stores, vr.field_recvec(ds::VAR_TYPE_DEF, ds::TYPET_STRIDE)),
-            stack_pos: vr.field_int(stores, ds::VAR_STACK_POS) as u16,
-            uses: vr.field_int(stores, ds::VAR_USES) as u16,
-            argument: vr.field_bool(stores, ds::VAR_ARGUMENT),
-            stack_allocated: vr.field_bool(stores, ds::VAR_STACK_ALLOCATED),
-            skip_free: vr.field_bool(stores, ds::VAR_SKIP_FREE),
-            captured: vr.field_bool(stores, ds::VAR_CAPTURED),
-            caller_hidden_buf: vr.field_bool(stores, ds::VAR_CALLER_HIDDEN_BUF),
-            view_elided: vr.field_bool(stores, ds::VAR_VIEW_ELIDED),
-            lazy_buffer: vr.field_bool(stores, ds::VAR_LAZY_BUFFER),
-            deferred_first_bind: vr.field_bool(stores, ds::VAR_DEFERRED_FIRST_BIND),
-            linked_narrow: vr.field_bool(stores, ds::VAR_LINKED_NARROW),
-            store_text_link: vr.field_bool(stores, ds::VAR_STORE_TEXT_LINK),
-            user_named: vr.field_bool(stores, ds::VAR_USER_NAMED),
-            user_appended: vr.field_bool(stores, ds::VAR_USER_APPENDED),
-            copy_bound: vr.field_bool(stores, ds::VAR_COPY_BOUND),
-            buffer_witnessed: vr.field_bool(stores, ds::VAR_BUFFER_WITNESSED),
-            value_const: vr.field_bool(stores, ds::VAR_VALUE_CONST),
-            owner_witness: vr.field_int(stores, ds::VAR_OWNER_WITNESS) as u16,
-            rebind_orig: vr.field_int(stores, ds::VAR_REBIND_ORIG) as u16,
-            scope: vr.field_int(stores, ds::VAR_SCOPE) as u16,
-        });
+        vars.push(read_restored_var(stores, vr));
     }
     let names_vec = parent.field_recvec(base + ds::FN_NAMES, ds::NAMENR_STRIDE);
     let names = (0..names_vec.len(stores))
@@ -1039,6 +1016,35 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
         }
     }
     f
+}
+
+/// One `Variable` record of a stored `Function` as the `RestoredVar` codegen reads: the
+/// per-variable fields `read_function` does not gather into a set of its own.
+fn read_restored_var(stores: &Stores, vr: Record) -> RestoredVar {
+    RestoredVar {
+        name: vr.field_str(stores, ds::VAR_NAME).to_string(),
+        type_def: read_type_child(stores, vr.field_recvec(ds::VAR_TYPE_DEF, ds::TYPET_STRIDE)),
+        stack_pos: vr.field_int(stores, ds::VAR_STACK_POS) as u16,
+        uses: vr.field_int(stores, ds::VAR_USES) as u16,
+        argument: vr.field_bool(stores, ds::VAR_ARGUMENT),
+        stack_allocated: vr.field_bool(stores, ds::VAR_STACK_ALLOCATED),
+        skip_free: vr.field_bool(stores, ds::VAR_SKIP_FREE),
+        captured: vr.field_bool(stores, ds::VAR_CAPTURED),
+        caller_hidden_buf: vr.field_bool(stores, ds::VAR_CALLER_HIDDEN_BUF),
+        view_elided: vr.field_bool(stores, ds::VAR_VIEW_ELIDED),
+        lazy_buffer: vr.field_bool(stores, ds::VAR_LAZY_BUFFER),
+        deferred_first_bind: vr.field_bool(stores, ds::VAR_DEFERRED_FIRST_BIND),
+        linked_narrow: vr.field_bool(stores, ds::VAR_LINKED_NARROW),
+        store_text_link: vr.field_bool(stores, ds::VAR_STORE_TEXT_LINK),
+        user_named: vr.field_bool(stores, ds::VAR_USER_NAMED),
+        user_appended: vr.field_bool(stores, ds::VAR_USER_APPENDED),
+        copy_bound: vr.field_bool(stores, ds::VAR_COPY_BOUND),
+        buffer_witnessed: vr.field_bool(stores, ds::VAR_BUFFER_WITNESSED),
+        value_const: vr.field_bool(stores, ds::VAR_VALUE_CONST),
+        owner_witness: vr.field_int(stores, ds::VAR_OWNER_WITNESS) as u16,
+        rebind_orig: vr.field_int(stores, ds::VAR_REBIND_ORIG) as u16,
+        scope: vr.field_int(stores, ds::VAR_SCOPE) as u16,
+    }
 }
 
 /// Read a `vector<integer>` (field `off` of `slot`) as a `Vec<u32>`.
