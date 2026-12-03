@@ -110,7 +110,7 @@ def run(native, verbose):
     with tempfile.TemporaryDirectory() as d:
         for name, text, expect in cells():
             f = os.path.join(d, name.replace(".", "_") + ".loft")
-            open(f, "w").write(text)
+            open(f, "w", encoding="utf-8").write(text)
             p = subprocess.run([loft, "--native" if native else "--interpret", f], env=env, capture_output=True, text=True, cwd=d)
             lines = [l for l in p.stdout.splitlines() if l.strip()]
             last = lines[-1] if lines else ""
@@ -145,7 +145,7 @@ if __name__ == "__main__":
     elif a[:1] == ["gen"]:
         os.makedirs(a[1], exist_ok=True)
         for n, t, _ in cells():
-            open(os.path.join(a[1], n.replace(".", "_") + ".loft"), "w").write(t)
+            open(os.path.join(a[1], n.replace(".", "_") + ".loft"), "w", encoding="utf-8").write(t)
     elif a[:1] == ["run"]:
         sys.exit(run("--native" in a, "-v" in a))
     else:
