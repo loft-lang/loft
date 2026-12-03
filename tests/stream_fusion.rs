@@ -25,6 +25,11 @@
 //!   sets only: a field the producer bumps, read before the walk or by a later argument, answered
 //!   `39` (staged `1039`); and a record argument was bound to a fresh local, a copy nothing freed
 //!   (`1 stores not freed … Ctr×1` with the rule on).
+//! @falsified-at: ae2a4c7b74, two sabotages of the RECORD clause.  With the record append never
+//!   recognised, the trace held none of the five `f_record…` verdicts and none of the three
+//!   `k_record…` declines.  With the element bound to the built record by a plain `p = B` (a
+//!   value copy into a store nothing frees) instead of the view `OpGetField(B, 0, tp)`, every
+//!   answer held and the run reported `50 stores not freed … P×30, N×10, W×10`.
 
 use loft::file_access as fa;
 
