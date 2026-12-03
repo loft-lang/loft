@@ -223,8 +223,13 @@ it may place blocks differently, but it must write each kind of block the same w
                   holds an element; the free list runs through indices below the cursor that
                   no slot names, each once.  The digests are not checked;
                 - a stored reference into its own store names a record of it and a byte
-                  inside that record.  An image not yet adopted still carries the slot it was
-                  written from, which the walk reads as "this store"; a reference into any
+                  inside that record from which a whole value of its target type lies inside
+                  the record, and the walk follows that place AS its target type — the bytes
+                  there may also be another value's (a vector's numbers), and only this walk
+                  makes a read through the reference safe.  Each place is walked once per
+                  type, after the value that names it, so references that form a ring or a
+                  long chain end the walk.  An image not yet adopted still carries the slot it
+                  was written from, which the walk reads as "this store"; a reference into any
                   other store is not part of the file;
                 - a nest deeper than 4096 is records that name each other.
               It reads struct fields, enum values, texts, vectors, sorted vectors, child
@@ -233,7 +238,9 @@ it may place blocks differently, but it must write each kind of block the same w
               stored reference.  It runs at EVERY LOAD (@C178): store_load,
               store_load_url and store_load_url_trusted run it on
               the image before anything else reads it, refusing (S-Gate's answer) when it
-              fails.  The lazy and paged loaders (store_bind_lazy, store_load_key and the
+              fails; the store upgrade runs it on an image written under another layout
+              UNDER THAT LAYOUT (the old types made rows for the walk), before the
+              conversion follows a number of it.  The lazy and paged loaders (store_bind_lazy, store_load_key and the
               other key, prefix, box and range loaders) copy each entry into the program's
               own store: a text or vector they bring in whose length claims more than its
               record holds is not copied, and the copy is a record claimed for its length

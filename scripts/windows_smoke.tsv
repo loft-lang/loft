@@ -47,6 +47,7 @@ scripts/android_guards.py	--help
 scripts/audit-stale-plans.sh	--help
 scripts/bind_census.py	--help
 scripts/bug-review.py	--help
+scripts/build_deps.py	--help
 scripts/c_alloc_diff.py	--help
 scripts/c_lint_census.py	--help
 scripts/c_release_share.py	--help

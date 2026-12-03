@@ -520,7 +520,8 @@ pub fn literal_def(e: el::El, d: integer) -> boolean {
 // `__ref_p2_N` — minted, the base's record copied in (`OpCopyRecord`), then each named field
 // written in the literal's order ("Object").  A base of another type is refused by name.
 pub fn update_value(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, base: integer) -> Ex {
-  if d < 0 || el::def(e, d).def_type != el::DT_STRUCT {
+  is_var = d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && len(el::def(e, d).attributes) > 0;
+  if d < 0 || (el::def(e, d).def_type != el::DT_STRUCT && !is_var) {
     el::refuse(e, "an update of something other than a plain struct");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -529,11 +530,13 @@ pub fn update_value(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<i
     el_ex_pattern::first_pass_fields(e, vars, d, fields);
     return ex(ir::NdNull, ir::TyReference { n: d, dep: [] });
   }
-  if struct_ref(e, el_types::base(b.tp)) != d || b.tp is TyOptional {
+  bd = match el_types::base(b.tp) { TyReference { n: bn } => bn, _ => -1 };
+  if bd != d || b.tp is TyOptional {
     refuse_known(e, b.tp, "an update over a base of another type: {display_type_name(e, b.tp)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  w = el_vars::work_ref_p2(vars, ir::TyReference { n: d, dep: [] });
+  wt = if is_var { ir::TyEnum { n: el::def(e, d).parent, is_ref: true, dep: [] } } else { ir::TyReference { n: d, dep: [] } };
+  w = el_vars::work_ref_p2(vars, wt);
   kt = ir::NdInt { n: el::def(e, d).known_type };
   wr = ir::NdVar { n: w };
   writes = update_writes(e, vars, wr, d, fields);
@@ -649,9 +652,6 @@ pub fn literal_instance(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
   e.lambda_roots = lroots;
   e.lambda_next = lnext;
   if ei >= 0 && el::def(e, ei).instance_of == template {
-    if el_types::is_open_instance(e, ei) {
-      return -1;
-    }
     return if el::def(e, d).def_type == el::DT_ENUM_VALUE { el::variant_of(e, ei, el::def(e, d).name) } else { ei };
   }
   args: vector<ir::TypeT> = [];
@@ -748,7 +748,10 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
       }
     }
     li = literal_instance(e, vars, d, fields);
-    if li >= 0 && el::def(e, li).def_type == el::DT_STRUCT && !el_types::is_open_instance(e, li) {
+    if li >= 0 && (el_types::is_open_instance(e, li) || (el::def(e, li).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, li).parent))) {
+      return el_ex_name::open_object_expr(e, vars, li, fields, e.at);
+    }
+    if li >= 0 && (el::def(e, li).def_type == el::DT_STRUCT || el::def(e, li).def_type == el::DT_ENUM_VALUE) {
       d = li;
     } else {
       el::refuse(e, "a literal of something other than a declared struct");
@@ -1578,6 +1581,28 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
     }
   }
   partial = len(owning) < total;
+  proven_discs: vector<integer> = [];
+  for pv0 in rev(vars.proven) {
+    if len(proven_discs) == 0 && (pv0.place == place || pv0.place == raw_place || el_ex_base::same_expression(pv0.place, place) || el_ex_base::same_expression(pv0.place, raw_place)) {
+      proven_discs = if len(pv0.discs) > 0 { pv0.discs } else if pv0.disc >= 0 { [pv0.disc] } else { [] };
+    }
+  }
+  if len(proven_discs) > 0 {
+    proven_vs = [for pv_v in owning if proven_discs.contains(variant_ord(e, pv_v)) { pv_v }];
+    if len(proven_vs) == len(proven_discs) && len(proven_vs) > 0 {
+      owning = proven_vs;
+      offsets = [];
+      for pv_v2 in owning {
+        po = field_position(e, pv_v2, name);
+        if !offsets.contains(po) {
+          offsets += [po];
+        }
+      }
+      found = owning[0]!;
+      fa = attr_nr(el::def(e, found), name);
+      partial = false;
+    }
+  }
   if match place { NdCall { def_nr: cpd2 } => !el::def(e, cpd2).returned_ref && el::def(e, cpd2).name != "OpGetField" && el::def(e, cpd2).name != "OpGetVector" && el::def(e, cpd2).name != "OpVectorRef", _ => false } {
     if len(offsets) < 2 {
       return ex(field_get(e, found, fa, place) ?? ir::NdNull, t);
@@ -2204,9 +2229,14 @@ pub fn hint_lambda(e: el::El, vars: el_vars::Vars, d: integer, i: integer, node:
     gt = el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid;
     gb = template_binding(e, d, sofar);
     if gb != null {
-      for bt in gb!.types {
-        gt = substitute(gt, gb!.vars[bt#index] ?? -1, bt);
+      ab = el_dispatch::associated_bindings(e, d, gb!);
+      fb = Binding { vars: gb!.vars + ab.vars, types: gb!.types + ab.types, ok: true };
+      el_types::open_instance_bindings(e, d, fb.vars, fb.types);
+      tbinds: vector<el_types::TypeBinding> = [for h in fb.vars { el_types::TypeBinding { holder: h, bound: fb.types[h#index] ?? ir::TyVoid } }];
+      for bt in fb.types {
+        gt = substitute(gt, fb.vars[bt#index] ?? -1, bt);
       }
+      gt = el_types::close_open(e, gt, tbinds);
     }
     match el_types::base(gt) {
       TyFunction { args: ga, result: gr, dep: gd, consts: gc } => {
@@ -2458,6 +2488,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     kind = if name == "" { syn_kind(e, f ?? 0) } else { "a local of type {type_kind(el_vars::tp(vars, el_vars::var(vars, name)))}" };
     el::refuse(e, "a call that is not of a function by its bare name: {kind}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if source < 0 && ((name == "type_of" && len(args) == 1) || (name == "field_value" && len(args) == 2)) {
+    return el_ex_name::reflect_call(e, vars, at, name, args);
   }
   built: vector<ir::TypeT> = [];
   list: vector<ir::Node> = [];
@@ -4423,9 +4456,8 @@ pub fn scalar_stored_size(e: el::El, t: ir::TypeT) -> integer {
 pub fn stubs_resolve(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> boolean {
   match n {
     NdCall { def_nr } => {
-      // (An order form the bound type answers through its `operator compare` is lowered in the
-      // instance, `order_through_compare`: no method of the form's own name is needed.)
-      if stub_call(e, def_nr, h) && el_ex_base::bound_op_member(e, def_nr, h, bound) < 0 && re_resolve_stub(e, def_nr, h, bound) < 0 && el_ex_base::bound_stub_default_fn(e, def_nr) < 0 && !(el_ex_call::order_form(el::def(e, def_nr).name) != "" && el_ex_null::operator_member(e, "compare", bound, bound) >= 0) {
+      is_to_text = stub_call(e, def_nr, h) && el::def(e, def_nr).operator_form && key_rest(el::def(e, def_nr).name) == "#to_text" && visible_count(el::def(e, def_nr)) == 1;
+      if stub_call(e, def_nr, h) && !is_to_text && el_types::type_var(e, el_types::peel_link(bound)) < 0 && el_ex_base::bound_op_member(e, def_nr, h, bound) < 0 && re_resolve_stub(e, def_nr, h, bound) < 0 && el_ex_base::bound_stub_default_fn(e, def_nr) < 0 && !(el_ex_call::order_form(el::def(e, def_nr).name) != "" && el_ex_null::operator_member(e, "compare", bound, bound) >= 0) {
         return false;
       }
     },
@@ -4540,6 +4572,26 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
           bind_type_vars(e, pr, ar, b);
         },
         _ => {}
+      }
+    },
+    TyReference { n: pn } => {
+      an = match el_types::base(a) { TyReference { n: rn } => rn, TyEnum { n: en } => en, _ => -1 };
+      if pn >= 0 && pn < len(e.b.data.definitions) && an >= 0 && an < len(e.b.data.definitions) && el::def(e, pn).instance_of >= 0 && el::def(e, pn).instance_of == el::def(e, an).instance_of && len(el::def(e, pn).instance_args) == len(el::def(e, an).instance_args) {
+        pargs = el::def(e, pn).instance_args;
+        aargs = el::def(e, an).instance_args;
+        for px in pargs {
+          bind_type_vars(e, px, aargs[px#index] ?? ir::TyVoid, b);
+        }
+      }
+    },
+    TyEnum { n: pn } => {
+      an = match el_types::base(a) { TyEnum { n: en } => en, TyReference { n: rn } => if rn >= 0 && rn < len(e.b.data.definitions) && el::def(e, rn).def_type == el::DT_ENUM_VALUE { el::def(e, rn).parent } else { rn }, _ => -1 };
+      if pn >= 0 && pn < len(e.b.data.definitions) && an >= 0 && an < len(e.b.data.definitions) && el::def(e, pn).instance_of >= 0 && el::def(e, pn).instance_of == el::def(e, an).instance_of && len(el::def(e, pn).instance_args) == len(el::def(e, an).instance_args) {
+        pargs = el::def(e, pn).instance_args;
+        aargs = el::def(e, an).instance_args;
+        for px in pargs {
+          bind_type_vars(e, px, aargs[px#index] ?? ir::TyVoid, b);
+        }
       }
     },
     _ => {}
@@ -4746,8 +4798,16 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
         }
         return "";
       }
+      if bl.name == "materialized_amp_field" && len(bl.operators) == 4 {
+        if bl.operators[2]! is NdCall { args } {
+          if len(args) > 0 {
+            return instance_carried(e, args[0]!, h, row, tv, flags: flags);
+          }
+        }
+        return "";
+      }
       // (`lowers`: the instance lowers a null check and a default of the variable itself.)
-      lowered = bl.name == "tvnull" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
+      lowered = bl.name == "tvnull" || bl.name == "tvfield" || bl.name == "tvfieldset" || bl.name == "tvobject" || bl.name == "tvobjectfield" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
       if !lowered && bl.name.starts_with("tv") || bl.name == "yield_copy" || bl.name == "tuple_member_copy" || bl.name == "tuple_member_move" || bl.name == "materialized_view_return" {
         return "a `{bl.name}` block";
       }
@@ -4756,9 +4816,19 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
       }
     },
     NdCall { def_nr, args } => {
+      if def_nr == 0 && len(args) == 2 && el_ir::unspan(args[0]!) == ir::NdInt { n: -2147483642 } {
+        return "";
+      }
       cd = el::def(e, def_nr);
       if cd.name == "n___par_template" {
         return "";
+      }
+      if cd.name == "n_reflect_type" && len(args) == 3 && el_ir::unspan(args[0]!) == ir::NdInt { n: -2147483644 } {
+        return instance_carried(e, args[1]!, h, row, tv, flags: flags);
+      }
+      if (cd.name == "n_reflect_field" || cd.name == "n_reflect_field_path") && len(args) == 4 && el_ir::unspan(args[2]!) == ir::NdInt { n: -2147483643 } {
+        r0 = instance_carried(e, args[0]!, h, row, tv, flags: flags);
+        return if r0 != "" { r0 } else { instance_carried(e, args[1]!, h, row, tv, flags: flags) };
       }
       if cd.def_type == el::DT_GENERIC && !e.bodies2.contains(def_nr) {
         return "a call of a generic whose second-pass body is not read yet";
@@ -4771,8 +4841,8 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
       // (An append's element row is retargeted with the other rows.)
       triplet = w == "OpNewRecord" || w == "OpFinishRecord" || w == "OpCopyRecord" || w == "OpPreAllocVector" || w == "OpAppendVector";
       // (`lowers`: a format hole over the variable is lowered with the bound type's.)
-      hole = lowers && (w == "OpFormatDatabase" || w == "OpFormatStackDatabase" || w == "OpConvBoolFromRef");
-      if !(writes && triplet) && !hole && (w == "OpNewRecord" || w == "OpFinishRecord" || w == "OpCopyRecord" || w == "OpAppendVector" || w == "OpPreAllocVector" || w == "OpFormatDatabase" || w == "OpFormatStackDatabase" || w == "OpConvBoolFromRef") && el_ex_call::reads_over(n, tv, h) {
+      hole = lowers && (w == "OpFormatDatabase" || w == "OpFormatStackDatabase" || w == "OpConvBoolFromRef" || w == "OpRefIsNull");
+      if !(writes && triplet) && !hole && (w == "OpNewRecord" || w == "OpFinishRecord" || w == "OpCopyRecord" || w == "OpAppendVector" || w == "OpPreAllocVector" || w == "OpFormatDatabase" || w == "OpFormatStackDatabase" || w == "OpConvBoolFromRef" || w == "OpRefIsNull") && el_ex_call::reads_over(n, tv, h) {
         return "a `{w}` over the variable";
       }
       stub = stub_call(e, def_nr, h);

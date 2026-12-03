@@ -15,6 +15,7 @@ use el_ex_assign;
 use el_ex_match;
 use el_ex_loop;
 use el_ex_object;
+use el_ex_call;
 
 // The vector walk `for_expr` set up: the loop's spelling (`src_id`) and binding (`id`), the
 // source `x` hoisted into `vec`, its element and the loop variable's type borrowing `vec`.
@@ -202,7 +203,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     ret = predict_worker_ret(e, d, all_w_tps);
     in_gen_ctx = e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC;
     if !e.first_pass && !(in_gen_ctx && el_types::any_names_type_var(e, all_w_tps)) {
-      winst = el_ex_object::generic_instance(e, d, all_w_tps);
+      winst = el_ex_call::instance_for(e, d, all_w_tps);
       if winst >= 0 {
         d = winst;
         ret = el::def(e, d).returned[0] ?? ret;
@@ -1025,7 +1026,7 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, h: integer, bound: ir::Type
     }
     w_d = plan.worker;
     if w_d >= 0 && el::def(e, w_d).def_type == el::DT_GENERIC {
-      winst = el_ex_object::generic_instance(e, w_d, [elem_tp] + extra_tps);
+      winst = el_ex_call::instance_for(e, w_d, [elem_tp] + extra_tps);
       if winst < 0 {
         return;
       }

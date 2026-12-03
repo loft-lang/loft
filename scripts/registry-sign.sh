@@ -346,13 +346,19 @@ def thirdparty_gate(data):
     """THIRDPARTY.md, on the bytes about to be signed: None when every third-party file, link
     and load the package ships is declared, else what is not.  Whatever route the version
     came by — our publish run or a submitter's PR — it is refused here before it is signed."""
-    import io, tarfile, tempfile
+    import io, tarfile, tempfile, zipfile
     gate = os.environ.get("THIRDPARTY")
     if not gate or not os.path.exists(gate):
         return "the third-party gate (scripts/thirdparty.py) is not beside this script"
     with tempfile.TemporaryDirectory() as tmp:
-        with tarfile.open(fileobj=io.BytesIO(data)) as t:
-            t.extractall(tmp, filter="data")
+        # A library ships a `.tar.gz`; the toolchain entry (`packages.loft`) ships its source
+        # as `loft-<v>-src.zip`, which thirdparty.py recognises as loft's own tree.
+        if zipfile.is_zipfile(io.BytesIO(data)):
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                z.extractall(tmp)
+        else:
+            with tarfile.open(fileobj=io.BytesIO(data)) as t:
+                t.extractall(tmp, filter="data")
         tops = [os.path.join(tmp, e) for e in os.listdir(tmp)]
         pkg = tops[0] if len(tops) == 1 and os.path.isdir(tops[0]) else tmp
         r = subprocess.run([sys.executable, gate, "--gate", "--repo", pkg], capture_output=True, text=True)

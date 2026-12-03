@@ -95,7 +95,7 @@ fn bound_refused(e: el::El, bound: ir::TypeT) -> text {
   if el_types::type_var(e, el_types::base(bound)) >= 0 {
     return "";
   }
-  record = match bound { TyReference { n } => el::def(e, n).def_type == el::DT_STRUCT && el_types::type_var(e, bound) < 0 && !el::def(e, n).name.starts_with("__"), _ => false };
+  record = match bound { TyReference { n } => (el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM_VALUE) && el_types::type_var(e, bound) < 0 && !el::def(e, n).name.starts_with("__"), _ => false };
   // A nullable binding is carried for a plain scalar (`integer?`): its value is the scalar's
   // own slot with a sentinel (@FR-L-Null).
   nullable_scalar = match bound { TyOptional { inner } => (el_ex_object::scalar_type(inner) || inner is TyText) && !(match inner { TyEnum { n: _, is_ref: nr } => nr, _ => false }), _ => false };
@@ -103,8 +103,8 @@ fn bound_refused(e: el::El, bound: ir::TypeT) -> text {
   // share, bound as a record is.
   plain_enum = match bound { TyEnum { n: _, is_ref } => !is_ref, _ => false };
   struct_enum = match bound { TyEnum { n: _, is_ref } => is_ref, _ => false };
-  // A vector of plain scalars or texts is bound as the collection it is.
-  scalar_vec = match bound { TyVector { inner: vi } => el_ex_object::scalar_type(vi) || vi is TyText || struct_ref(e, vi) >= 0, _ => false };
+  // A vector of plain scalars, texts, structs, struct-enums or nested vectors is bound as the collection it is.
+  scalar_vec = match bound { TyVector { inner: vi } => el_ex_object::scalar_type(vi) || vi is TyText || struct_ref(e, vi) >= 0 || el_types::struct_enum_def(vi) >= 0 || vi is TyVector, _ => false };
   // A tuple of plain scalars and texts is bound as the value it is.
   scalar_tuple = match bound { TyTuple { elems: te } => len(te) > 0 && len([for m in te if !(el_ex_object::scalar_type(m) && !(el_types::base(m) is TyText) || el_types::base(m) is TyText && !(m is TyOptional)) || (m is TyOptional) { m }]) == 0, _ => false };
   // A keyed collection is bound as the collection it is (`@FR-G-Sat-Eq`: `==` compares its
@@ -160,7 +160,11 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   }
   nm = el_ex_object::instance_name(e, g, b!, open: true);
   if nm != "" && el::def_nr(e, nm) < 0 {
+    before_defs = len(e.b.data.definitions);
     el_types::open_instance_bindings(e, g, fb.vars, fb.types);
+    if !e.first_pass && len(e.b.data.definitions) > before_defs {
+      el_schema::fill_all(e, before_defs);
+    }
   }
   why = "";
   for bt in fb.types {
@@ -219,6 +223,7 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
 // and its signature); its body is not filled here.
 fn signature_instance(e: el::El, g: integer, b: el_ex_object::Binding, nm: text) -> integer {
   d = el::add_def(e, nm, ir::Position { ..el::def(e, g).position }, el::DT_FUNCTION);
+  tbinds: vector<el_types::TypeBinding> = [for hv0 in b.vars { el_types::TypeBinding { holder: hv0, bound: b.types[hv0#index] ?? ir::TyVoid } }];
   ai = 0;
   while ai < len(el::def(e, g).attributes) {
     a = ir::Attribute { ..el::def(e, g).attributes[ai]! };
@@ -226,6 +231,7 @@ fn signature_instance(e: el::El, g: integer, b: el_ex_object::Binding, nm: text)
     for hv in b.vars {
       at = substitute(at, hv, b.types[hv#index] ?? ir::TyVoid);
     }
+    at = el_types::close_open(e, at, tbinds);
     na = el::attribute(a.name, at);
     na.value = a.value;
     na.value_const = a.value_const;
@@ -239,6 +245,7 @@ fn signature_instance(e: el::El, g: integer, b: el_ex_object::Binding, nm: text)
   for hv in b.vars {
     rt = substitute(rt, hv, b.types[hv#index] ?? ir::TyVoid);
   }
+  rt = el_types::close_open(e, rt, tbinds);
   if !el::def(e, g).returned_ref {
     rt = el_ex_tuple::tuple_return_rewrite(e, rt, from_tv, ir::Position { ..el::def(e, g).position });
   }
@@ -427,8 +434,14 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   // `instance_vector_wrapper`: a vector backing's wrapper over the variable (`main_vector<T>`)
   // is the bound element's own wrapper in the instance; its row replaces the template's.
   wrap_rows: vector<integer> = [];
+  vbinds = [el_types::TypeBinding { holder: h, bound: bound }];
   for v in tv.variables {
-    t = el_ex_object::substitute_var(v.type_def[0] ?? ir::TyVoid, h, bound);
+    orig_deps = el_types::deps(v.type_def[0] ?? ir::TyVoid);
+    t0 = el_ex_object::substitute_var(v.type_def[0] ?? ir::TyVoid, h, bound);
+    t = el_types::close_open(e, t0, vbinds);
+    if len(orig_deps) > 0 && len(el_types::deps(t)) == 0 && (el_types::base(t) is TyReference || el_types::base(t) is TyVector || match el_types::base(t) { TyEnum { is_ref } => is_ref, _ => false }) {
+      t = el_types::with_deps(t, orig_deps);
+    }
     wd = match el_types::base(v.type_def[0] ?? ir::TyVoid) { TyReference { n: wn } => if el::def(e, wn).name.starts_with("main_vector<") && type_mentions(el::def(e, wn).attributes[0]!.typedef[0] ?? ir::TyVoid, h) { wn } else { -1 }, _ => -1 };
     if wd >= 0 {
       welem = el_types::without_deps(match el_types::base(substitute(el::def(e, wd).attributes[0]!.typedef[0] ?? ir::TyVoid, h, bound)) { TyVector { inner: wi } => wi, _ => ir::TyVoid });
@@ -465,7 +478,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   // A match payload binding a `T` field was decided a view of the subject; bound to `text` it
   // is the owned copy its twin's is.
   for v in f.variables {
-    if v.name.starts_with("_mv_") && el_types::base(v.type_def[0] ?? ir::TyVoid) is TyText && v.skip_free {
+    if (v.name.starts_with("_mv_") || v.name.starts_with("mv_")) && el_types::base(v.type_def[0] ?? ir::TyVoid) is TyText && v.skip_free {
       f.variables[v#index].skip_free = false;
       f.variables[v#index].type_def = [el_types::without_deps(v.type_def[0] ?? ir::TyVoid)];
     }
@@ -506,10 +519,10 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   if (d_ret0 is TyOptional) && el_ex_tuple::every_result_is_a_tuple_read(e, code, true) {
     code = el_ex_tuple::keep_returned_tuple_reads(e, code, d_ret0);
   }
-  if (tv_lowered(e, bound) || el_ex_tuple::has_tvnull(code)) && !is_tv {
+  if ((tv_lowered(e, bound) || el_ex_tuple::has_tvnull(code)) && !is_tv) || has_open_tv_block(code) {
     tvv = el_vars::load(f);
     before_wt = len(tvv.work_texts);
-    code = lower_tv_blocks(e, tvv, code, bound, stale_row);
+    code = lower_tv_blocks(e, tvv, code, bound, stale_row, h: h);
     if len(tvv.work_texts) > before_wt {
       code = match code {
         NdBlock { block: wtb } => {
@@ -546,6 +559,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   code = resolve_pending_formats(e, pfv, code, h, bound);
   code = resolve_pending_absent(e, code, h, bound);
   code = el_ex_pattern::resolve_pending_fields(e, pfv, code, h, bound);
+  code = el_ex_name::resolve_pending_reflection(e, code, h, bound);
   if len(pfv.work_texts) > before_pf_wt {
     code = match code {
       NdBlock { block: pfb } => {
@@ -652,6 +666,9 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     promote_monomorph_text_return(e, d);
     el_ex_tuple::promote_monomorph_tuple_return(e, d);
     promote_monomorph_vector_return(e, d);
+    if !is_tv {
+      el_ex_name::promote_monomorph_record_return(e, d);
+    }
     if el_trace::on() {
       el_trace::route(e, "bind_monomorph_join_return");
     }
@@ -807,6 +824,22 @@ fn resolve_pending_formats(e: el::El, vars: el_vars::Vars, n: ir::Node, h: integ
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: resolve_pending_formats(e, vars, inner, h, bound) },
     NdCall { def_nr, args } => {
+      if len(args) == 4 && el_ir::unspan(args[2]!) == ir::NdInt { n: -2147483641 } && el_ir::unspan(args[3]!) == ir::NdInt { n: h } {
+        val_tt = resolve_pending_formats(e, vars, args[0]!, h, bound);
+        buf_tt = el_ir::unspan(args[1]!);
+        wv_tt = match buf_tt {
+          NdVar { n: bv0 } => bv0,
+          NdBlock { block: dbk } => if len(dbk[0].operators) > 0 { match el_ir::unspan(dbk[0].operators[0]!) { NdSet { var: sv0 } => sv0, _ => -1 } } else { -1 },
+          _ => -1
+        };
+        if wv_tt >= 0 {
+          list_tt: vector<ir::Node> = [];
+          is_stack_tt = el_types::base(el_vars::tp(vars, wv_tt)) is TyRefVar;
+          append_spec(e, vars, list_tt, wv_tt, val_tt, el_types::base(bound), is_stack_tt, plain_fmt());
+          head_tt: vector<ir::Node> = if is_stack_tt { [el_ir::cl(e, "OpClearStackText", [ir::NdVar { n: wv_tt }])] } else { [el_ir::v_set(wv_tt, ir::NdText { s: "" })] };
+          return el_ir::v_block(head_tt + list_tt + [ir::NdVar { n: wv_tt }], ir::TyText { dep: [wv_tt] }, "to_text_lowered");
+        }
+      }
       if len(args) == 14 && el_ir::unspan(args[5]!) == ir::NdInt { n: -2147483647 } && el_ir::unspan(args[6]!) == ir::NdInt { n: h } {
         a0 = el_ir::unspan(args[0]!);
         wv = match a0 { NdVar { n: fw } => fw, _ => -1 };
@@ -1046,9 +1079,29 @@ pub fn resolve_content_eq(e: el::El, vars: el_vars::Vars, n: ir::Node, stale: in
 
 // The bindings whose `tvnullcheck` / `tvdefault` blocks this port lowers: a plain scalar, an
 // enum, a plain struct, or a text, nullable or not.
+fn has_open_tv_block(n: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdBlock { block } => {
+      nm = block[0].name;
+      if nm == "tvfield" || nm == "tvfieldset" || nm == "tvobject" || nm == "materialized_amp_field" {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    if has_open_tv_block(c) {
+      return true;
+    }
+  }
+  false
+}
+
 pub fn tv_lowered(e: el::El, bound: ir::TypeT) -> boolean {
   b = el_types::base(bound);
-  el_ex_object::scalar_type(b) || b is TyText || b is TyTuple || (b is TyReference && struct_ref(e, b) >= 0 && el::def(e, struct_ref(e, b)).def_type == el::DT_STRUCT)
+  rn = match b { TyReference { n } => n, _ => -1 };
+  el_ex_object::scalar_type(b) || b is TyText || b is TyTuple || b is TyEnum || b is TyVector || (rn >= 0 && rn < len(e.b.data.definitions) && (struct_ref(e, b) >= 0 || el::def(e, rn).def_type == el::DT_ENUM_VALUE))
 }
 
 fn monomorph_default(e: el::El, vars: el_vars::Vars, b: ir::TypeT) -> ir::Node {
@@ -1079,7 +1132,7 @@ fn monomorph_default(e: el::El, vars: el_vars::Vars, b: ir::TypeT) -> ir::Node {
   }
 }
 
-fn collect_vec_fmt_fixes(e: el::El, f: ir::Function, n: ir::Node, fixes: vector<integer>) {
+fn collect_vec_fmt_fixes(e: el::El, f: ir::Function, n: ir::Node, fixes: &vector<integer>) {
   match n {
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
@@ -1091,7 +1144,7 @@ fn collect_vec_fmt_fixes(e: el::El, f: ir::Function, n: ir::Node, fixes: vector<
             TyVector { inner } => {
               vnm = el_types::elem_name(e, inner);
               vk = if vnm == "" { -1 } else { vector_store(e, inner, vnm) };
-              if match inner { TyInteger { spec } => el_types::int4(spec) || el_types::uint4(spec), _ => false } && !e.first_pass {
+              if (vk < 0 || match inner { TyInteger { spec } => el_types::int4(spec) || el_types::uint4(spec), _ => false }) && !e.first_pass {
                 vk = el_schema::vector_type(e, el_schema::content_type(e, inner));
               }
               if vk >= 0 && vk != sr && !fixes.contains(sr) {
@@ -1145,15 +1198,16 @@ fn retarget_vector_formats(e: el::El, f: ir::Function, code: ir::Node) -> ir::No
   if len(fixes) == 0 { code } else { apply_vec_fmt_fixes(e, code, fixes) }
 }
 
-pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::TypeT, stale: integer) -> ir::Node {
+pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::TypeT, stale: integer, h: integer = -1) -> ir::Node {
+  is_tv_bound = el_types::type_var(e, el_types::peel_link(bound)) >= 0;
   match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: lower_tv_blocks(e, vars, inner, bound, stale) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: lower_tv_blocks(e, vars, inner, bound, stale, h: h) },
     NdCall { def_nr, args } => {
-      a2: vector<ir::Node> = [for a in args { lower_tv_blocks(e, vars, a, bound, stale) }];
+      a2: vector<ir::Node> = [for a in args { lower_tv_blocks(e, vars, a, bound, stale, h: h) }];
       nm = el::def(e, def_nr).name;
       // `resolve_pending_formats`: a format hole over the variable is the bound type's
       // (`append_data`, the lowering a concrete hole gets).
-      if (nm == "OpFormatDatabase" || nm == "OpFormatStackDatabase") && (len(a2) == 4 || len(a2) == 12) && a2[2]! == ir::NdInt { n: stale } {
+      if !is_tv_bound && (nm == "OpFormatDatabase" || nm == "OpFormatStackDatabase") && (len(a2) == 4 || len(a2) == 12) && a2[2]! == ir::NdInt { n: stale } {
         wv = match el_ir::unspan(a2[0]!) { NdVar { n: fw } => fw, _ => -1 };
         if wv >= 0 {
           pf = plain_fmt();
@@ -1172,10 +1226,10 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           return ir::NdInsert { items: list };
         }
       }
-      // A liveness test of the variable's value is the bound type's truth (`conv_bool_call`).
-      if nm == "OpConvBoolFromRef" && len(a2) == 1 {
+      // A liveness / null test of the variable's value is the bound type's truth (`conv_bool_call`).
+      if !is_tv_bound && (nm == "OpConvBoolFromRef" || nm == "OpRefIsNull") && len(a2) == 1 {
         arg_cv = match el_ir::unspan(a2[0]!) { NdVar { n: cv0 } => cv0, _ => -1 };
-        still_ref = arg_cv >= 0 && arg_cv < len(vars.vars) && (el_types::base(el_types::peel_link(el_vars::tp(vars, arg_cv))) is TyReference || match el_types::base(el_types::peel_link(el_vars::tp(vars, arg_cv))) { TyEnum { is_ref } => is_ref, _ => false });
+        still_ref = arg_cv >= 0 && arg_cv < len(vars.vars) && (el_types::base(el_types::peel_link(el_vars::tp(vars, arg_cv))) is TyReference || el_types::base(el_types::peel_link(el_vars::tp(vars, arg_cv))) is TyVector || match el_types::base(el_types::peel_link(el_vars::tp(vars, arg_cv))) { TyEnum { is_ref } => is_ref, _ => false });
         cb = if still_ref { ir::TyVoid } else { el_types::base(bound) };
         conv = match cb {
           TyInteger { spec: _ } => "OpConvBoolFromInt",
@@ -1187,23 +1241,39 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           _ => ""
         };
         if conv != "" {
-          return el_ir::cl(e, conv, [a2[0]!]);
+          cnode = el_ir::cl(e, conv, [a2[0]!]);
+          return if nm == "OpRefIsNull" { el_ir::cl(e, "OpNot", [cnode]) } else { cnode };
         }
         if cb is TyBoolean {
-          return el_ir::cl(e, "OpNeBool", [a2[0]!, el_ir::cl(e, "OpConvBoolFromNull", [])]);
+          return el_ir::cl(e, if nm == "OpRefIsNull" { "OpEqBool" } else { "OpNeBool" }, [a2[0]!, el_ir::cl(e, "OpConvBoolFromNull", [])]);
         }
       }
       ir::NdCall { def_nr: def_nr, args: a2 }
     },
-    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { lower_tv_blocks(e, vars, a, bound, stale) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for a in args { lower_tv_blocks(e, vars, a, bound, stale, h: h) }] },
     NdBlock { block } => {
       bl = block[0]!;
-      ops: vector<ir::Node> = [for o in bl.operators { lower_tv_blocks(e, vars, o, bound, stale) }];
+      ops: vector<ir::Node> = [for o in bl.operators { lower_tv_blocks(e, vars, o, bound, stale, h: h) }];
       b = el_types::base(bound);
-      if bl.name == "materialized_view_return" && len(ops) == 4 && b is TyTuple {
+      if bl.name == "tvfield" {
+        bl.operators = ops;
+        return el_ex_name::lower_open_field(e, bl, h, bound);
+      }
+      if bl.name == "tvfieldset" {
+        bl.operators = ops;
+        return el_ex_name::lower_open_field_set(e, vars, bl, h, bound);
+      }
+      if bl.name == "tvobject" {
+        bl.operators = ops;
+        return el_ex_name::lower_open_object(e, vars, bl, h, bound);
+      }
+      if !is_tv_bound && bl.name == "materialized_amp_field" && len(ops) == 4 && !(b is TyReference || el_types::struct_enum_def(b) >= 0) {
+        return match ops[2]! { NdCall { args: mfa } => if len(mfa) > 0 { mfa[0]! } else { ir::NdBlock { block: [bl] } }, _ => ir::NdBlock { block: [bl] } };
+      }
+      if !is_tv_bound && bl.name == "materialized_view_return" && len(ops) == 4 && b is TyTuple {
         return match ops[2]! { NdCall { args: mva } => if len(mva) > 0 { mva[0]! } else { ir::NdBlock { block: [bl] } }, _ => ir::NdBlock { block: [bl] } };
       }
-      if bl.name == "tvtupleread" && len(ops) == 1 {
+      if !is_tv_bound && bl.name == "tvtupleread" && len(ops) == 1 {
         trelems = match el_types::base(bl.result[0] ?? ir::TyVoid) { TyTuple { elems: tre0 } => tre0, _ => [] };
         trtd = if len(trelems) > 0 { el_types::tuple_def_of(e, [for tm in trelems { el_types::without_deps(tm) }]) } else { -1 };
         if trtd >= 0 {
@@ -1220,7 +1290,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
         }
         return ops[0]!;
       }
-      if bl.name == "tvnull" {
+      if !is_tv_bound && bl.name == "tvnull" {
         tpt = bl.result[0] ?? ir::TyVoid;
         tb0 = el_types::base(tpt);
         if tb0 is TyTuple {
@@ -1236,13 +1306,13 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           return tnl!;
         }
       }
-      if bl.name == "tvnullcheck" && len(ops) == 1 {
+      if !is_tv_bound && bl.name == "tvnullcheck" && len(ops) == 1 {
         t = present_check(e, vars, ops[0]!, b, b is TyReference && el_types::type_var(e, b) < 0, b is TyVector);
         if t != null {
           return t!;
         }
       }
-      if bl.name == "tvdefault" {
+      if !is_tv_bound && bl.name == "tvdefault" {
         return monomorph_default(e, vars, b);
       }
       bl.operators = ops;
@@ -1250,18 +1320,18 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
     },
     NdLoop { block } => {
       bl = block[0]!;
-      bl.operators = [for o in bl.operators { lower_tv_blocks(e, vars, o, bound, stale) }];
+      bl.operators = [for o in bl.operators { lower_tv_blocks(e, vars, o, bound, stale, h: h) }];
       ir::NdLoop { block: [bl] }
     },
-    NdInsert { items } => ir::NdInsert { items: [for o in items { lower_tv_blocks(e, vars, o, bound, stale) }] },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: lower_tv_blocks(e, vars, inner, bound, stale) },
-    NdReturn { inner } => ir::NdReturn { inner: lower_tv_blocks(e, vars, inner, bound, stale) },
-    NdIf { cond, t, f } => ir::NdIf { cond: lower_tv_blocks(e, vars, cond, bound, stale), t: lower_tv_blocks(e, vars, t, bound, stale), f: lower_tv_blocks(e, vars, f, bound, stale) },
-    NdDrop { inner } => ir::NdDrop { inner: lower_tv_blocks(e, vars, inner, bound, stale) },
-    NdTuple { items } => ir::NdTuple { items: [for o in items { lower_tv_blocks(e, vars, o, bound, stale) }] },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: lower_tv_blocks(e, vars, inner, bound, stale) },
-    NdIter { var, create, next, init } => ir::NdIter { var: var, create: lower_tv_blocks(e, vars, create, bound, stale), next: lower_tv_blocks(e, vars, next, bound, stale), init: lower_tv_blocks(e, vars, init, bound, stale) },
-    NdYield { inner } => ir::NdYield { inner: lower_tv_blocks(e, vars, inner, bound, stale) },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { lower_tv_blocks(e, vars, o, bound, stale, h: h) }] },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: lower_tv_blocks(e, vars, inner, bound, stale, h: h) },
+    NdReturn { inner } => ir::NdReturn { inner: lower_tv_blocks(e, vars, inner, bound, stale, h: h) },
+    NdIf { cond, t, f } => ir::NdIf { cond: lower_tv_blocks(e, vars, cond, bound, stale, h: h), t: lower_tv_blocks(e, vars, t, bound, stale, h: h), f: lower_tv_blocks(e, vars, f, bound, stale, h: h) },
+    NdDrop { inner } => ir::NdDrop { inner: lower_tv_blocks(e, vars, inner, bound, stale, h: h) },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { lower_tv_blocks(e, vars, o, bound, stale, h: h) }] },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: lower_tv_blocks(e, vars, inner, bound, stale, h: h) },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: lower_tv_blocks(e, vars, create, bound, stale, h: h), next: lower_tv_blocks(e, vars, next, bound, stale, h: h), init: lower_tv_blocks(e, vars, init, bound, stale, h: h) },
+    NdYield { inner } => ir::NdYield { inner: lower_tv_blocks(e, vars, inner, bound, stale, h: h) },
     _ => n
   }
 }
@@ -1954,12 +2024,13 @@ pub fn collect_nested(e: el::El, n: ir::Node, f: ir::Function, h: integer, bound
       tmpl_t = if cd.def_type == el::DT_GENERIC { def_nr } else if ph >= 0 { ph } else { dflt };
       if tmpl_t >= 0 && !seen && !(user_only && el::def(e, tmpl_t).source == el::STD_SOURCE) {
         ts: vector<ir::TypeT> = [];
+        ntbinds = [el_types::TypeBinding { holder: h, bound: bound }];
         k = 0;
         for a in cd.attributes {
           if a.hidden {
             continue;
           }
-          pt = substitute(a.typedef[0] ?? ir::TyVoid, h, bound);
+          pt = el_types::close_open(e, substitute(a.typedef[0] ?? ir::TyVoid, h, bound), ntbinds);
           if k == 0 {
             first = match el_ir::unspan(args[0] ?? ir::NdNull) { NdVar { n: v } => f.variables[v]!.type_def[0] ?? ir::TyVoid, _ => pt };
             ts += [first];

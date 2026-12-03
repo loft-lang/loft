@@ -282,7 +282,9 @@ pub struct El {
   pub ret_site_unsettled: boolean,
   pub unsettled_sites: vector<text>,
   pub unresolved_pass1: vector<integer>,
-  pub par_deferred: vector<DeferredPar>
+  pub par_deferred: vector<DeferredPar>,
+  pub pending_reflect_types: vector<ir::TypeT> = [],
+  pub forward_bound_holders: vector<integer> = []
 }
 
 pub struct DeferredPar {
@@ -1258,5 +1260,30 @@ fn beneath(file: text, dir: text) -> text {
     return "";
   }
   file[len(dd) + 1..]
+}
+
+// `@FR-G-Iface` (`Data::expand_interface_bounds`): transitive superinterface closure, sub-first.
+pub fn expand_interface_bounds(e: El, direct: vector<integer>) -> vector<integer> {
+  out: vector<integer> = [];
+  for b in direct {
+    if b >= 0 && b < len(e.b.data.definitions) && !out.contains(b) {
+      out += [b];
+    }
+  }
+  idx = 0;
+  while idx < len(out) {
+    cur = out[idx]!;
+    for sup in def(e, cur).bounds {
+      if sup >= 0 && sup < len(e.b.data.definitions) && def(e, sup).def_type == DT_INTERFACE && !out.contains(sup) {
+        out += [sup];
+      }
+    }
+    idx += 1;
+  }
+  out
+}
+
+pub fn interface_extends(e: El, sub: integer, sup: integer) -> boolean {
+  sub == sup || expand_interface_bounds(e, [sub]).contains(sup)
 }
 
