@@ -4605,13 +4605,14 @@ fn b_ref_reshape_call_site_element_of_another_container_compiles() {
 /// `collect_views_to_materialise` now walks both causes in source order and condemns a view
 /// only where it is USED after the disturbance.  The boundary is
 /// `probes/39-f2-liveness-boundary.loft`; the CI form is
-/// `tests/scripts/148-view-liveness-across-reshape.loft`.
+/// `tests/scripts/148-view-liveness-across-reshape.loft`.  The view is a `&` link: a plain
+/// `c = v[0]` is a copy (`@FR-B-Copy`), so its write never reaches `v` whatever the removal.
 #[test]
 fn f2_dead_view_before_removal_keeps_writing_through() {
     code!(
         "struct Box { n: integer } \
          fn check() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
-           c = v[0]; c.n = 99; v.remove(2); v[0].n }"
+           c = &v[0]; c.n = 99; v.remove(2); v[0].n }"
     )
     .expr("check()")
     .result(Value::Int(99));

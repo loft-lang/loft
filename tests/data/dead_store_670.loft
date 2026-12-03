@@ -48,11 +48,12 @@ fn ds670_ref_field() -> float {
   return b.rows[0].n + len(b.rows);
 }
 
-// SILENT — an element view is not itself a dead store: the write propagates into the
-// vector it views.  (`v` is read here, so `v` is not a candidate either.)
+// SILENT — a `&` link to an element is not itself a dead store: the write propagates
+// into the vector it links.  (`v` is read here, so `v` is not a candidate either.)  A
+// plain `elem = v[0]` is a copy (`@FR-B-Copy`), whose write would be lost.
 fn ds670_element_view() -> float {
   v = [Row670 { id: 1, n: 0.0 }];
-  elem = v[0];
+  elem = &v[0];
   elem.n = 7.25;
   return v[0].n;
 }
