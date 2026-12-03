@@ -128,7 +128,7 @@ fn elide_rewrite(
     o: &ElideOps,
 ) {
     // The elided var's definition binds the source's place itself: one view, read in place.
-    if let Value::Set(v, val) = node
+    if let Value::Set(v, val) = node.unspan_mut()
         && let Some(src) = elide_v.get(v)
     {
         **val = src.clone();
