@@ -99,6 +99,66 @@ fn loft_test_reports_a_compile_error_instead_of_a_scope_panic() {
     );
 }
 
+/// `exit(n)` under `loft test` ends the TEST as a failure that names the code, and the run
+/// goes on (STDLIB_RUNTIME.md § exit) — on BOTH backends.  The C runtime recorded the failure
+/// but wrote no `error:` line, which is where the runner reads a native test's reason from,
+/// so `--native` reported `native run failed (exit 1)`.  Axes: the code (positive, zero,
+/// negative), where the exit fires (the test itself, a function it calls), and a passing
+/// test beside them that must still pass.  No formal rule names `exit` yet: @PLN236's
+/// candidate C1, written in its P6 pass, owes it.
+/// @falsified-at: 7a8fcc3863 — by hand on that build: `--native` named every exit
+/// `native run failed (exit 1)`; the interpreter named them as below.
+#[test]
+fn an_exit_in_a_test_names_its_code_on_both_backends() {
+    let dir = std::env::temp_dir().join(format!("loft_test_exit_{}", std::process::id()));
+    fa::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("exits.loft");
+    fa::write(
+        &path,
+        "fn deep(n: integer) { if n > 0 { exit(n) } }\n\
+         fn test_two() { exit(2); }\n\
+         fn test_zero() { exit(0); }\n\
+         fn test_neg() { exit(-1); }\n\
+         fn test_nested() { deep(7); }\n\
+         fn test_ok() { assert(true, \"fine\"); }\n",
+    )
+    .expect("write temp file");
+    for leg in [None, Some("--native")] {
+        let mut cmd = loft::platform::process::harness_command(loft_bin());
+        cmd.arg("--tests");
+        if let Some(l) = leg {
+            cmd.arg(l);
+        }
+        let out = cmd
+            .arg(&path)
+            .env("LOFT_TIMEOUT", "120")
+            .current_dir(workspace_root())
+            .output()
+            .expect("failed to invoke loft binary");
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        for (test, code) in [
+            ("test_two", "exit(2)"),
+            ("test_zero", "exit(0)"),
+            ("test_neg", "exit(-1)"),
+            ("test_nested", "exit(7)"),
+        ] {
+            assert!(
+                all.contains(&format!("::{test}  —  {code}")),
+                "({leg:?}) `{test}` must fail naming `{code}`: {all}"
+            );
+        }
+        assert!(
+            all.contains("(4 failed, 1 passed)"),
+            "({leg:?}) the run goes on past each exit: {all}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `formal/matching.md` `(P-IterBound)`: a `match` over an iterator is bounded by
 /// `max_lookahead`, and exceeding it is a DEFINED runtime error, never a hang (loft#1678).  The
 /// subject is materialised before the patterns run, and the pull had no ceiling: an endless source

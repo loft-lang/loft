@@ -1102,11 +1102,15 @@ static void loft_panic(loft_cx *cx, loft_str message, loft_str file, int64_t lin
 }
 
 /* exit(code) (runtime_error::exit_program): the program ends in silence with the code's low
- * byte as its status; under the test runner it ends the test as a failure. */
+ * byte as its status; under the test runner it ends the test as a failure, named as the
+ * interpreter names it (`RuntimeErrorKind::Exit`, `exit(<code>)`) on the `error:` line the
+ * runner reads a native test's reason from (`test_runner::native_failure`). */
 static void loft_exit(loft_cx *cx, int64_t code) {
     if (cx->in_test) {
         char m[48];
-        sprintf(m, "exit %lld", (long long) code);
+        sprintf(m, "exit(%lld)", (long long) code);
+        fflush(stdout);
+        fprintf(stderr, "error: %s\n", m);
         cx->fail_msg.len = 0;
         loft_push(cx, &cx->fail_msg, m, strlen(m));
         LOFT_RELEASE_HELD(0);

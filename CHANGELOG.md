@@ -334,6 +334,9 @@ it printed no `in fn … ← called from` lines (or left the function out of the
 chain), and a recursion through it was not counted, so it ran past the 10 000-call limit where
 the interpreter stops.  Both now behave as on the interpreter.  A `--ship` build is unchanged.
 
+**`loft test --native` names an `exit(n)`.**  A test that called `exit(2)` was reported as
+`native run failed (exit 1)`; it now reads `exit(2)`, as on the interpreter.
+
 **`next` read inline is the consumer's.**  `next(g).k` leaked the advanced record, one per
 evaluation; `(next(it) ?? o.m).k` ran `o.m`'s drop hook a second time; and
 `(next(a) ?? next(b) ?? mk(5)).k` freed the default twice.  Each now releases what it read
