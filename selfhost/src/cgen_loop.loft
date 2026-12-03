@@ -1449,6 +1449,106 @@ fn framed(f: ChainFrame, guard: text) -> ChainFrame {
   ChainFrame { d: f.d, depth: f.depth, guard: guard, own: f.own, nested: f.nested, written: f.written, escaped: f.escaped }
 }
 
+// port: body.rs fn split_copies — `@FR-R-Base`'s split clause: a counted loop that reads or
+// writes OTHER held vectors at its counter runs `[0, m)` with the counter in range of each of
+// them, then, only when it ran to `m`, on through the rest of the range as it was.
+fn split_copies(x: Cx, w: W, lp: ir::Block, ind: integer) {
+  plan = split_plan(x, w, lp);
+  if plan.end < 0 {
+    guarded_copies(x, w, lp, ind);
+    return;
+  }
+  e = w.names[plan.end]!;
+  i = w.names[plan.index]!;
+  saved = temp(w, w.shapes[plan.end]!);
+  line(w, ind, "{saved} = {e};");
+  for h in plan.heads {
+    line(w, ind, "if ((loft_int) {h}.len < {e}) {e} = (loft_int) {h}.len;");
+  }
+  at = len(w.in_range);
+  for h in plan.heads {
+    for c in plan.counters {
+      w.in_range += [InRange { var: c, header: h }];
+    }
+  }
+  guarded_copies(x, w, lp, ind);
+  w.in_range = w.in_range[0..at];
+  line(w, ind, "if ({i} >= {e}) {{");
+  line(w, ind + 1, "{e} = {saved};");
+  line(w, ind + 1, "{i} = {i} - 1;");
+  guarded_copies(x, w, lp, ind + 1);
+  line(w, ind, "}}");
+  line(w, ind, "{e} = {saved};");
+}
+
+struct SplitPlan { end: integer, index: integer, heads: vector<text>, counters: vector<integer> }
+
+// port: body.rs fn split_plan — what the split needs of loop `lp`, `end` -1 where the clause
+// does not hold.
+fn split_plan(x: Cx, w: W, lp: ir::Block) -> SplitPlan {
+  none = SplitPlan { end: -1, index: -1, heads: [], counters: [] };
+  if (env_variable("LOFT_NO_COUNTER_SPLIT") ?? "0") != "0" {
+    return none;
+  }
+  rc = loop_shape::range_counters(lp, x.b.data.definitions) ?? return none;
+  if rc.inclusive || rc.next >= 0 {
+    return none;
+  }
+  end = loop_shape::var_of(loop_shape::unspan(rc.hi));
+  if end < 0 {
+    return none;
+  }
+  seeded = false;
+  for sd in w.peel_seeds {
+    if sd.var == rc.index && sd.value == -1 {
+      seeded = true;
+    }
+  }
+  if !seeded {
+    return none;
+  }
+  counters = [rc.index, rc.loop_var];
+  body = ir::NdInsert { items: lp.operators[1..len(lp.operators)] };
+  stat = [0, 0];
+  opt_non_sentinel::walk(body, fn(n: ir::Node) {
+    stat[0] = stat[0]! + 1;
+    match n {
+      NdSet { var, inner: _ } => { if counters.contains(var) || var == end { stat[1] = 1; } },
+      NdVar { n: v } => { if v == end { stat[1] = 1; } },
+      _ => {},
+    }
+  });
+  // The body's own nodes: the walk counted the `NdInsert` holding them, which Rust's walk over
+  // the statements does not.
+  if stat[1]! != 0 || stat[0]! - 1 > 1200 {
+    return none;
+  }
+  heads: vector<text> = [];
+  for op in lp.operators[1..len(lp.operators)] {
+    opt_non_sentinel::walk(op, fn(n: ir::Node) {
+      match n {
+        NdCall { def_nr, args } => {
+          name = cgen_fn::def_name(x.b, def_nr);
+          if len(args) == 3 && (name == "OpGetVector" || name == "OpGetVectorNullable") {
+            ix = loop_shape::var_of(loop_shape::unspan(args[2]));
+            if ix >= 0 && counters.contains(ix) {
+              h = cgen_hoist::held_vector(x, w, args[0]);
+              if h != "" && !h.starts_with("loft_vh_fresh") && !cgen_hoist::in_range_has(w, ix, h) && !heads.contains(h) {
+                heads += [h];
+              }
+            }
+          }
+        },
+        _ => {},
+      }
+    });
+  }
+  if len(heads) == 0 {
+    return none;
+  }
+  SplitPlan { end: end, index: rc.index, heads: heads, counters: counters }
+}
+
 // `guarded_copies`: loop `lp` as its chain guard writes it — an innermost loop twice (the
 // plain copy under the guard, the checked loop as the `else`), any other guarded loop once
 // with each admitted operator branching on the guard.
@@ -1796,10 +1896,10 @@ fn loop_copy(x: Cx, w: W, lp: ir::Block, ind: integer) {
   fill = if plain_rules() { cgen_win::fill_head(x, w, lp, ind) } else { "" };
   if fill != "" {
     line(w, ind, "if (!{fill}) {{");
-    guarded_copies(x, w, lp, ind + 1);
+    split_copies(x, w, lp, ind + 1);
     cgen_win::fill_tail(x, w, lp, ind);
   } else {
-    guarded_copies(x, w, lp, ind);
+    split_copies(x, w, lp, ind);
   }
   cgen_append::close_loop_windows(w, ap_windows, ind);
   cgen_win::close_text_windows(w, text_windows, ind);

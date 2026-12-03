@@ -182,7 +182,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-Alias)` | `/versioned` c |
 | `(R-Apart)` | `R-Apart` c · `/records` c · `/records/boundary` c · `/vector` c |
 | `(R-AppendTwin)` | `R-AppendTwin` c · `/loop-window` c · `/mint` c |
-| `(R-Base)` | `R-Base` c · `/counter` c · `/grid` c · `/guard` c · `/length-local` c · `/wrap-select` c |
+| `(R-Base)` | `R-Base` c · `/counter` c · `/grid` c · `/guard` c · `/length-local` c · `/split` c · `/wrap-select` c |
 | `(R-BoundAppend)` | `R-BoundAppend` parse |
 | `(R-BoundedNest)` | `/kernel` ir |
 | `(R-BufferReturn)` | `R-BufferReturn` c · `/bind` c |
@@ -1217,10 +1217,31 @@ covers it, and it is written as the proven write (`loft_vh_put_int`, `loft_vh_pu
 `loft_vh_put_bool`), which keeps the lock test where `(H-WriteLocked-Static)` keeps it (@C178;
 guard `tests/c_emit.rs` `a_counter_write_inside_its_vector_takes_no_index_test`).  A read or
 write of ANOTHER held vector at the same counter keeps its test,
-since nothing ties the counter to that vector's length.  zttext `locate` with the field clause
+since nothing ties the counter to that vector's length — except in the stretch the split clause
+below proves.  zttext `locate` with the field clause
 of `(R-InRange)` and the held-element clause of `(R-RecPtr)`: 3.61× → 1.15× (clang), 1.26×
 (gcc).  Switch `LOFT_NO_COUNTER_IN_RANGE`.  Site: `FnWriter::counters_in_range`.  Guard
 `tests/scripts/an-element-at-a-range-counter-is-read-in-range.loft` (r9, falsified on the verify build's proof).
+
+**The split clause.**  A read or write of ANOTHER vector `w` at the counter keeps its test in
+the counter clause, because nothing ties the counter to `w`'s length — and a read past `w`'s
+end answers null, a write there does nothing ((H-Index), (H-WriteOOB)), so the test is part of
+the meaning.  When every such `w` is held for the loop as `v` is (its length fixed there, by
+the same proof), the loop's range splits at `m = min(len(v), len(w₁), …)`, read once before it:
+the counter runs `[0, m)` with no index test on any of them, then on through `[m, len(v))` in
+the loop as it was, every test in place.  The same counter visits the same values in the same
+order; in the first stretch every test the second keeps would have passed, so no read, write or
+fault moves, and a `break` in the first stretch ends both.  Equal lengths leave the second
+stretch empty.  Decided by the loop's own shape only: the counter loop the counter clause
+admits, each `w` named at the counter itself and held for the loop; a loop that grows, shrinks
+or rebinds a `w` is not split.  The body is written twice, so a body of more than 1200 IR nodes
+is not split (the bound `(R-Peel)` puts on its copies).  Measured on the ship unit with the
+clause on and off (ab.py): bench 14 `single_scale` (`dst[i] = (src[i] ?? 0.0f) * 0.5f + k`)
+0.611×, bench 18 `sort_floats` 0.828×, every other routine of both unchanged — an element
+address in range is never null, so the read's own null test folds as well.  Switch
+`LOFT_NO_COUNTER_SPLIT`.  Site: `FnWriter::split_copies` (the port's `cgen_loop::split_copies`).
+Census row `R-Base/split`.  Guard `tests/counter_split.rs` over
+`tests/scripts/a-loop-over-a-shorter-vector-splits-its-range.loft`.
 
 **The length-local form.**  The end may also be a copy of a local `n` that holds `len(v)` for
 the rest of the function: `n = len(v)` its one assignment, and nothing that can run after it —

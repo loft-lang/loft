@@ -1659,6 +1659,9 @@ fn main() {
         if !switch.is_empty() {
             emit.env(switch, "1");
         }
+        // These are counts of what each loop holds and hands on; `(R-Base)`'s split clause
+        // writes a split loop's body twice, which would count it twice — read unsplit.
+        emit.env("LOFT_NO_COUNTER_SPLIT", "1");
         let emit = emit
             .arg("--emit-c")
             .arg(&c)
@@ -9621,7 +9624,10 @@ fn a_local_bound_to_a_work_buffer_parks_it_at_its_release() {
 /// `@FR-R-Base`'s counter clause for a WRITE (@C178): in `for i in 0..len(v)` with `v` held for
 /// the loop, `v[i] = …` writes through the proven put, as `v[i]` reads through the proven read.
 /// A range over ANOTHER vector's length proves nothing about `v`, so that write keeps its test
-/// and ignores the indices past `v`'s end.  Each program's answer is hand-computed.
+/// and ignores the indices past `v`'s end — except in the stretch `(R-Base)`'s split clause
+/// proves: split, the write below `len(v)` is the proven put and the rest keeps its test
+/// (`other`); unsplit (`LOFT_NO_COUNTER_SPLIT`), every write keeps it.  Each program's answer
+/// is hand-computed.
 #[test]
 fn a_counter_write_inside_its_vector_takes_no_index_test() {
     if !have_cc() {
@@ -9629,26 +9635,28 @@ fn a_counter_write_inside_its_vector_takes_no_index_test() {
         return;
     }
     let dir = scratch("counter_write");
+    let other = "fn main() { v = [1, 2]; w = [5, 5, 5, 5]; for i in 0..len(w) { v[i] = 7; } \
+                 println(\"{v} {len(v)}\"); }\n";
     let cases = [
         (
             "own",
             "fn main() { v = [9, 9, 9, 9]; for i in 0..len(v) { v[i] = i * 2 + 1; } println(\"{v}\"); }\n",
             true,
             "[1,3,5,7]\n",
-        ),
-        (
-            "other",
-            "fn main() { v = [1, 2]; w = [5, 5, 5, 5]; for i in 0..len(w) { v[i] = 7; } \
-             println(\"{v} {len(v)}\"); }\n",
             false,
-            "[7,7] 2\n",
         ),
+        ("other", other, true, "[7,7] 2\n", false),
+        ("other-unsplit", other, false, "[7,7] 2\n", true),
     ];
-    for (name, src, proven, want) in cases {
+    for (name, src, proven, want, unsplit) in cases {
         let file = dir.join(format!("{name}.loft"));
         fa::write(&file, src).expect("write program");
         let c = dir.join(format!("{name}.c"));
-        let emitted = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        let mut emit = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+        if unsplit {
+            emit.env("LOFT_NO_COUNTER_SPLIT", "1");
+        }
+        let emitted = emit
             .arg("--emit-c")
             .arg(&c)
             .arg(&file)

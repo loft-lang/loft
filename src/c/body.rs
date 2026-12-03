@@ -5732,6 +5732,119 @@ impl FnWriter<'_> {
         self.loop_copy(b, ind)
     }
 
+    /// `@FR-R-Base`'s split clause: a counted loop that reads or writes OTHER held vectors at
+    /// its counter runs `[0, m)`, `m` the least of their lengths and the end, with the counter in
+    /// range of every one of them (no index test), then — only when it ran to `m`, not out by a
+    /// `break` — on through the rest of the range in the loop as it was.  The end variable holds
+    /// `m` for the first stretch and its own value again after, so the body may not name it.
+    /// Anything the clause does not admit is written once ([`Self::split_plan`]).
+    fn split_copies(&mut self, b: &Block, ind: usize) -> Result<(), String> {
+        let Some((end, idx, heads, counters)) = self.split_plan(b) else {
+            return self.guarded_copies(b, ind);
+        };
+        let (e, i) = (self.var(end), self.var(idx));
+        let c = self.cx.ctype(self.vars.tp(end)).unwrap_or(CType::Int);
+        let saved = self.temp(c);
+        self.line(ind, &format!("{saved} = {e};"));
+        for h in &heads {
+            self.line(
+                ind,
+                &format!("if ((loft_int) {h}.len < {e}) {e} = (loft_int) {h}.len;"),
+            );
+        }
+        let at = self.in_range.len();
+        for h in &heads {
+            for ctr in &counters {
+                self.in_range.push((*ctr, h.clone()));
+            }
+        }
+        let first = self.guarded_copies(b, ind);
+        self.in_range.truncate(at);
+        first?;
+        self.line(ind, &format!("if ({i} >= {e}) {{"));
+        self.line(ind + 1, &format!("{e} = {saved};"));
+        self.line(ind + 1, &format!("{i} = {i} - 1;"));
+        let rest = self.guarded_copies(b, ind + 1);
+        self.line(ind, "}");
+        self.line(ind, &format!("{e} = {saved};"));
+        rest?;
+        crate::rewrite_census::fired("R-Base/split", 1);
+        Ok(())
+    }
+
+    /// What [`Self::split_copies`] needs of loop `b`, or `None` where the split clause does not
+    /// hold: an exclusive counted range seeded at 0 whose end variable only the iterator names
+    /// and whose counters the body never assigns; a body of at most 1200 IR nodes (the bound
+    /// `(R-Peel)` puts on its copies); and at least one OTHER vector read or written at a counter
+    /// through a header the loop holds with its base fixed (a vector the loop grows is re-derived
+    /// on each access, `loft_vh_fresh`, and its length is not fixed).  Answers the end variable,
+    /// the index the iterator steps, the headers and the counters an access may index them by.
+    fn split_plan(&self, b: &Block) -> Option<(u16, u16, Vec<String>, Vec<u16>)> {
+        if crate::env_once!(std::env::var("LOFT_NO_COUNTER_SPLIT").is_ok_and(|v| v != "0")) {
+            return None;
+        }
+        let rc = crate::loop_shape::range_counters(b, self.cx.data).ok()?;
+        if rc.inclusive || rc.next.is_some() {
+            return None;
+        }
+        let Value::Var(end) = rc.hi.unspan() else {
+            return None;
+        };
+        let end = *end;
+        if !self
+            .peel_seeds
+            .iter()
+            .any(|(v, k)| *v == rc.index && *k == -1)
+        {
+            return None;
+        }
+        let counters = [rc.index, rc.loop_var];
+        let mut nodes = 0usize;
+        let mut blocked = false;
+        for op in &b.operators[1..] {
+            op.walk(&mut |n| {
+                nodes += 1;
+                match n {
+                    Value::Set(x, _) if counters.contains(x) || *x == end => blocked = true,
+                    Value::Var(x) if *x == end => blocked = true,
+                    _ => {}
+                }
+            });
+        }
+        if blocked || nodes > 1200 {
+            return None;
+        }
+        let names = ["OpGetVector", "OpGetVectorNullable"];
+        let mut heads: Vec<String> = Vec::new();
+        for op in &b.operators[1..] {
+            op.walk(&mut |n| {
+                let Value::Call(d, a) = n else {
+                    return;
+                };
+                if a.len() != 3 || !names.contains(&self.cx.data.def(*d).name()) {
+                    return;
+                }
+                let Value::Var(ix) = a[2].unspan() else {
+                    return;
+                };
+                if !counters.contains(ix) {
+                    return;
+                }
+                let Some(h) = self.held_vector(&a[0]) else {
+                    return;
+                };
+                let ours = self.in_range.iter().any(|(c, hh)| c == ix && *hh == h);
+                if !ours && !h.starts_with("loft_vh_fresh") && !heads.contains(&h) {
+                    heads.push(h);
+                }
+            });
+        }
+        if heads.is_empty() {
+            return None;
+        }
+        Some((end, rc.index, heads, counters.to_vec()))
+    }
+
     /// `@FR-R-GuardedChain`: loop `b` as its chain guard writes it — an innermost loop twice
     /// (the plain copy under the guard, the checked loop as the `else`), a loop written once
     /// for its calls alone twice too when every call is a versioned site (the version clause),
@@ -5816,7 +5929,7 @@ impl FnWriter<'_> {
         if let Some(flag) = &fill {
             self.line(ind, &format!("if (!{flag}) {{"));
         }
-        self.guarded_copies(b, ind_loop)?;
+        self.split_copies(b, ind_loop)?;
         if fill.is_some() {
             self.fill_tail(b, ind)?;
         }
