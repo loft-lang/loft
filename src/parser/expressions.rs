@@ -11019,8 +11019,10 @@ use a separate collection or add after the loop"
                 && *r < self.vars.count()
                 && !self.vars.is_compiler_generated(*r)
             {
+                // `@FR-N-Shape`: `RW?` of a type pass 1 has not resolved is `Optional(Unknown)`,
+                // as unresolved as `Unknown` itself.
                 let tp = self.vars.tp(*r);
-                if tp.is_unknown()
+                if tp.base().is_unknown()
                     || matches!(tp.base(), Type::Reference(_, _) | Type::Enum(_, true, _))
                 {
                     found = true;

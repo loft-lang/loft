@@ -6708,8 +6708,16 @@ impl FnWriter<'_> {
         // does — and its slot may hold a VIEW into another store when its declaration runs again
         // in a loop; the bytecode's `OpInitRef` resets it there, so the copy mints a fresh store
         // instead of clearing the viewed one (the hash the view was into, measured).
+        // Any FIRST bind owns nothing in its slot either: a local first bound in a loop whose
+        // value moved on to another name (`again = _ncr_3`, freed through `again` at the pass's
+        // end) still names that released store, and the allocator hands its number to another
+        // live value — swapped or copied into, that value is taken over and later freed twice.
+        // The bytecode's first bind mints a fresh store whatever its slot holds.  A slot a free
+        // already nulled makes this a no-op.  `LOFT_C_FIRST_KEEPS_SLOT=1` keeps the slot.
         let witnessed = self.vars.owner_witness(var).is_some();
-        if (first && witnessed) || (!first && !self.vars.owns_displaced_store(var, x, self.cx.data))
+        let first_resets = !crate::env_once!(std::env::var_os("LOFT_C_FIRST_KEEPS_SLOT").is_some());
+        if (first && (witnessed || first_resets))
+            || (!first && !self.vars.owns_displaced_store(var, x, self.cx.data))
         {
             self.line(ind, &format!("{name} = loft_ref_null(cx);"));
         }
@@ -7159,8 +7167,7 @@ impl FnWriter<'_> {
                 x,
                 first,
             );
-            crate::bind_lowering::trace_row(
-                "LOFT_TRACE_BIND_C",
+            self.cx.trace_bind_row(
                 self.cx.data.def(self.d).name(),
                 self.vars.name(var),
                 first,

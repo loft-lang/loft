@@ -97,7 +97,7 @@ impl Scopes<'_> {
             let target = data.def(d_nr);
             target.code != Value::Null
                 && if target.returns_borrowed_view() {
-                    instance_copies && target.attr_names.contains_key("__retbuf")
+                    instance_copies && target.hidden_return_buffer_attr().is_some()
                 } else {
                     target.monomorph_return_is_fresh(null_ref, d_nr)
                         || (target.is_instance()
@@ -1009,7 +1009,7 @@ impl Scopes<'_> {
                     || def.is_method()
                     || monomorph_returns_a_borrow
                     || ((def.name.starts_with("t_") || def.is_instance())
-                        && (def.attr_names.contains_key("__retbuf")
+                        && (def.hidden_return_buffer_attr().is_some()
                             || def.monomorph_return_is_fresh(data.def_nr("OpNullRefSentinel"), *fn_nr)
                             // loft#1273 — a tail that DELEGATES (`a + b` is `Call(n_OpAdd)`)
                             // is a shape the callee's own body settles.
@@ -1093,7 +1093,7 @@ impl Scopes<'_> {
                 // second bullet above and leaked, while its `Reference` twin did not.
                 if returned.heap_def_nr().is_some()
                     && (!def.returns_borrowed_view()
-                        || def.attr_names.contains_key("__retbuf")
+                        || def.hidden_return_buffer_attr().is_some()
                         // loft#1484 — the monomorph twin of the `__retbuf` exemption beside
                         // it, and it is the SAME reason rather than a second one.  What makes
                         // that exemption safe is not the buffer but the guarded copy the

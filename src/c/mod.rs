@@ -335,6 +335,9 @@ pub(crate) struct Cx<'a> {
     pub(crate) version_pres: std::cell::RefCell<std::collections::HashSet<u32>>,
     /// `@FR-R-Transient`'s twins and the structs they use (`body::transient`).
     pub(crate) tr: std::cell::RefCell<body::transient::TrState>,
+    /// The `LOFT_TRACE_BIND_C` rows of the writer attempts in progress, innermost last
+    /// ([`Cx::trace_attempt`]).
+    bind_trace_pending: std::cell::RefCell<Vec<Vec<(String, String, bool, u32, String)>>>,
     /// `@FR-R-AppendTwin`'s window clause: per function, the element size its append twin's
     /// window carries, or `None` where the twin finds its buffer through the store.
     ap_windows: std::cell::RefCell<std::collections::HashMap<u32, Option<u32>>>,
@@ -441,6 +444,52 @@ pub(crate) enum Keyed {
 }
 
 impl<'a> Cx<'a> {
+    /// Run one ATTEMPT of the writer — a form it may decline and then write the function again
+    /// without (a transient twin or site, a positional consumer, a cold-exit plan) — so the
+    /// lowering census reads only what was emitted: the attempt's `LOFT_TRACE_BIND_C` rows are
+    /// kept when it succeeds and dropped when it is declined.  Without this, a declined
+    /// attempt's rows paired against the interpreter's as if they were emitted code.
+    pub(crate) fn trace_attempt<T, E>(
+        &self,
+        attempt: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.bind_trace_pending.borrow_mut().push(Vec::new());
+        let r = attempt();
+        let rows = self
+            .bind_trace_pending
+            .borrow_mut()
+            .pop()
+            .unwrap_or_default();
+        if r.is_ok() {
+            for (function, var, first, line, arm) in rows {
+                self.trace_bind_row(&function, &var, first, line, &arm);
+            }
+        }
+        r
+    }
+
+    /// One `LOFT_TRACE_BIND_C` row: held while an attempt is open, written otherwise.
+    pub(crate) fn trace_bind_row(
+        &self,
+        function: &str,
+        var: &str,
+        first: bool,
+        line: u32,
+        arm: &str,
+    ) {
+        if let Some(rows) = self.bind_trace_pending.borrow_mut().last_mut() {
+            rows.push((
+                function.to_string(),
+                var.to_string(),
+                first,
+                line,
+                arm.to_string(),
+            ));
+            return;
+        }
+        crate::bind_lowering::trace_row("LOFT_TRACE_BIND_C", function, var, first, line, arm);
+    }
+
     fn new(data: &'a Data, stores: &'a Stores, browser: bool) -> Cx<'a> {
         Cx {
             data,
@@ -484,6 +533,7 @@ impl<'a> Cx<'a> {
             version_callees: std::cell::RefCell::new(std::collections::HashMap::new()),
             version_pres: std::cell::RefCell::new(std::collections::HashSet::new()),
             tr: std::cell::RefCell::new(body::transient::TrState::default()),
+            bind_trace_pending: std::cell::RefCell::new(Vec::new()),
             ap_windows: std::cell::RefCell::new(std::collections::HashMap::new()),
             hot_candidates: std::cell::RefCell::new(std::collections::BTreeSet::new()),
             on_cycle: std::cell::RefCell::new(std::collections::HashMap::new()),
@@ -4295,13 +4345,14 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
     let tried = site.and_then(|tf| {
         let mut s = shapes.clone();
         tf.shape(&mut s);
-        match body::FnWriter::new(cx, d, s, ret)
-            .param_decls(param_decls.clone())
-            .places(places)
-            .transient(tf)
-            .decode_view(has_dv)
-            .write()
-        {
+        match cx.trace_attempt(|| {
+            body::FnWriter::new(cx, d, s, ret)
+                .param_decls(param_decls.clone())
+                .places(places)
+                .transient(tf)
+                .decode_view(has_dv)
+                .write()
+        }) {
             Ok(b) => {
                 // @decline-owed: a producer whose transient twin cannot be written; and WHICH
                 //   use of the value no transient arm answers — a field set or append that
@@ -4346,13 +4397,14 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
         None if key.is_plain() && cx.ps_plan().roots.contains(&d) => {
             let mut s = shapes.clone();
             body::decode_structure::consumer_shapes(cx, d, &mut s);
-            match body::FnWriter::new(cx, d, s, ret)
-                .param_decls(param_decls.clone())
-                .places(places)
-                .structure(Some(body::decode_structure::PsMode::Consumer(d)))
-                .decode_view(false)
-                .write()
-            {
+            match cx.trace_attempt(|| {
+                body::FnWriter::new(cx, d, s, ret)
+                    .param_decls(param_decls.clone())
+                    .places(places)
+                    .structure(Some(body::decode_structure::PsMode::Consumer(d)))
+                    .decode_view(false)
+                    .write()
+            }) {
                 Ok(b) => Some(b),
                 Err(why) => {
                     body::decode_structure::declined(cx, d, &why);
@@ -4365,18 +4417,20 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
     let body = match tried {
         Some(b) => b,
         // `@FR-R-Cold`'s loft clause refused its own plan: the function as written.
-        None if cold => match ordinary(true, shapes.clone(), Vec::new(), Vec::new()) {
-            Err(e) if e == body::cold::COLD_ESCAPED => {
-                if crate::env_once!(std::env::var("LOFT_TRACE_COLD").is_ok_and(|v| v != "0")) {
-                    eprintln!(
-                        "[cold] {}\t-\t-\twritten again in place: {e}",
-                        cx.data.def(d).name()
-                    );
+        None if cold => {
+            match cx.trace_attempt(|| ordinary(true, shapes.clone(), Vec::new(), Vec::new())) {
+                Err(e) if e == body::cold::COLD_ESCAPED => {
+                    if crate::env_once!(std::env::var("LOFT_TRACE_COLD").is_ok_and(|v| v != "0")) {
+                        eprintln!(
+                            "[cold] {}\t-\t-\twritten again in place: {e}",
+                            cx.data.def(d).name()
+                        );
+                    }
+                    ordinary(false, shapes, inputs, scalar_inputs)?
                 }
-                ordinary(false, shapes, inputs, scalar_inputs)?
+                r => r?,
             }
-            r => r?,
-        },
+        }
         None => ordinary(false, shapes, inputs, scalar_inputs)?,
     };
     let (body, statements) = body;

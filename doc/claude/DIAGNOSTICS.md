@@ -806,6 +806,12 @@ Two tiers, and the difference is contractual rather than cosmetic:
 warning no `@EXPECT_WARNING` claims fails the file, and by `--check`, where any warning fails
 the check.  A plain run prints its warnings and runs.
 
+**A warning count is a measure of the language, not only of the program.**  A large, correct
+program built the plain way should meet almost none.  Big programs are how the gaps are found
+(the self-hosted front end meets hundreds); there the findings its authors want are lost in the
+rest, and filtering them is a band-aid.  The owed mechanisms and the measuring command: [WARNING_FIXES.md § When a correct
+program drowns in warnings](WARNING_FIXES.md#when-a-correct-program-drowns-in-warnings--owed-mechanisms).
+
 **The rule for choosing: a diagnostic gates if and only if ignoring it can produce a
 wrong result** — or it is a **slow construct the libraries must not ship**. A lost write,
 `len(text)` indexed as bytes, a nullable reaching a non-null slot — those gate. A
