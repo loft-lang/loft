@@ -16,10 +16,11 @@ stream; nothing here is fixed and nothing is filed.
   `--native --ship`, and the store records (`LOFT_OWN_ORACLE=check-records`) for every hand
   probe; `#width 32` for the 33 idiom probes; `--html` in headless Chromium for eight; a
   library in both import forms.
-- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 294 programs in eleven series
+- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 327 programs in twelve series
   and a library,
   run by `LOFT=<binary> probes/p3-field-links/run_probes.sh probes/p3-field-links/<series>`,
-  and the generated link matrix, `link_matrix.py`, 600 cells.  A probe whose expectation
+  and the generated link matrix, `link_matrix.py`, 600 cells, with its three variants
+  (`link_matrix_more.py`: more start places, a two-child node, a `#width 32` file).  A probe whose expectation
   is a refusal or a warning reads `ok` when that diagnostic is given.
 
 The family, as the docs state it (F21 § Links into a tree, LOFT_DECLARATIONS.md
@@ -370,6 +371,25 @@ Giving the variable a new RECORD under the link is refused (`nested/r03`: *"cann
 goes to a released record; strict stores and the store records report it (`RED=1`), the
 C backend without them says nothing.  Both builds.  `(B-Disturb)`'s REASSIGNING names the
 event; the refusal misses the null.
+
+### D17 — a whole write through a `&` enum parameter that gives or takes away the variant's fields (a store freed twice)
+
+```loft
+enum Sh { None, Circle { r: integer }, Sq { s: integer } }
+fn set(slot: &Sh) { slot = Circle { r: 9 }; }
+fn main() { l: Sh = None; set(l); println("{l}"); }    // Circle {r:9}, then "a store was freed twice"
+```
+
+| The place given | from no fields to fields | from fields to no fields | from fields to fields |
+|---|---|---|---|
+| a root variable | freed twice (`uncrossed/e01`); inside a function the program stops before it prints (`e05`) | freed twice (`e02`) | right (`e03`) |
+| a holder's field | right (`e04a`) | freed twice (`e04b`) | right |
+| the same write made on the place itself | right (`e06`) | right | right |
+
+Both builds, both backends, exit code 1; the store records are silent on all of them.  It
+is the commonest way to write an enum list — `fn push(slot: &Ls, x: integer)` appending
+to a list that starts as `Nil` (`uncrossed/v02a`, `v02c`; a list that starts with a node
+is right, `v02b`).  `(B-Ref-Uniform)` gives the answer of the last row.
 
 ## A link to an element — moved
 
@@ -748,13 +768,51 @@ cursor stored in a struct field (an iterator that keeps its place) was not met i
 consumer, a library or an issue; the recursive `append(slot.next, v)` stops at 10,000
 frames by design and its warning says so.
 
-## What the batch did not cross
+## The second batch: the list the first did not cross (2026-12-03)
 
-The link matrix on a two-child tree, on an enum variant's child, on a tuple member and on
-a `vector<S?>` element; the matrix under `#width 32`, in a browser and through a library
-(the hand probes ran there); `par` workers writing through a link from a root; a generator
-holding a `&` PARAMETER across `yield`, where the store-back of D5 has no return to run
-at; an element link into an `index` collection, under `par`, and under `#width 32` or in a
-browser (the element-link series ran on the three native configurations of both builds); the hand probes on `main`'s C backend (the matrix ran there, the hand probes on the
-interpreter only).  Owed from P0 as before: the rows in RULE_CROSSINGS.md and the slot
-matrix, which follow the fixes and are the gathering stream's.
+Run on the same two builds.  **No new design question; one new defect (D17), and four
+recorded classes reach further than their rows say.**
+
+**The link matrix on three more start places** (`link_matrix_more.py starts`, 300 cells,
+139 not ok, the interpreter and the C backend alike in every cell).  Not ok per 25 cells:
+
+| start | link | param | fnvalue | lambda |
+|---|---|---|---|---|
+| `variant` — `wr.head`, an `L?` field of an enum variant held in a local | 18 refused, 1 runaway, 3 wrong | 1 wrong | 20 wrong | 20 wrong |
+| `velemq` — `vs[0]`, an element of a `vector<L?>` | 18 refused, 1 runaway, 1 crash, 2 wrong | 1 wrong | 20 wrong | 20 wrong |
+| `tuple` — `t.1.next`, a child field of a record that is a tuple member | 13 store faults | 0 | 0 | 0 |
+
+The first two are `holder`'s row: a record stored in line, in two more places, so C11's
+third shape has four homes and not two (a holder's field, a keyed element's field, a
+variant's field, a `vector<L?>` element).  The third is `place`'s row (D6): the answer is
+right and a store is then freed twice, after a re-point and a whole write.  A link to a
+tuple member that is itself an `L?` is refused, with a message of its own.
+
+**The matrix on a node with a second child** (`tree`, 600 cells) and **in a `#width 32`
+file** (`w32`, 600 cells), on the interpreter: the same 171 cells as the list, in both.
+On the two-child node every cell that is right keeps the second child of each node the
+walk leaves and drops it with a node it removes.  In the 32-bit file the in-line whole
+writes at depth 0 crash where the 64-bit file runs out of memory: the verdict changes, the
+cells do not.
+
+**By hand** (`uncrossed/`, 33 programs, three configurations and the store records):
+
+| What | Probes | Result |
+|---|---|---|
+| `par`: a worker builds a tree from a root of its own through a `&` parameter, walks a local link, links elements of a vector and a hash | `p01`–`p03` | right on all three |
+| a generator holding a `&` parameter across `yield` | `g01` | refused by rule, whatever place it is given, with the cure in the message; the store-back of D5 has no return to miss |
+| an element link into an `index` collection | `i10a`–`i10n` | as the hash answers, cell for cell, with two differences: growth under a link is refused for an index where the hash admits it (`i10c`, `i10h`), and D11 reaches it (`i10j`: reachable by neither key) |
+| a variant's child, walked by a local link and written whole | `v01a`–`v01d` | from a ROOT variable the write lands on the variable — D1, with no refusal where the struct twin has one (`v01b`: `0` for `--0`, silent); from a holder's field it is refused with a message that names the link as its own holder (`v01a`), where the `&` parameter runs (`c04b`, `v01d`) — G3's neighbour; a field write at the end of the walk is right (`v01c`) |
+| a recursive enum as a list: append and remove through a `&` parameter | `v02a`–`v02f`, `v03` | right, but for the list that starts empty in a root variable: D17 |
+| a whole write through a `&` enum parameter | `e01`–`e06` | D17 |
+| the element-link and `uncrossed` series as `#width 32` files (interpreter) | 107 programs | each verdict as in the 64-bit file, but for two timing probes the 32-bit file refuses: a value that may be absent, stored into a non-null integer, is a warning at 64 bits and an error at 32 (`v[i].n = v[i].n + r` with an index not proved in range) — outside this family, for the presence pass |
+| the hand probes on `main`, its three configurations | 253 programs | 172 right on all three, 73 not right and alike on all three, 8 differing in HOW: `alias/q12` is D9's answer disagreement, and seven are one recorded defect each, a panic on the interpreter and a wrong answer or a fault on the C backend (`q14`, `k28`, `a12`, `r01`, `r02`, `f7`, `s7`); no class the first batch did not have |
+
+## What is still not crossed
+
+The matrix through a library and in a browser, and the three new start places there (the
+first batch's hand probes ran in both); an element link under `par` on a collection the
+workers SHARE, which the rule refuses to write and no probe reads through; the C backend
+for the two-child and the 32-bit matrix, if a line above does not say it ran.  Owed from
+P0 as before: the rows in RULE_CROSSINGS.md and the slot matrix, which follow the fixes
+and are the gathering stream's.

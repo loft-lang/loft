@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — what the first batch did not cross (p3-field-links.md § The second batch).
+// A generator that holds a `&` PARAMETER across yield is refused, whatever place it is given: the store-back of an in-line record has no return to run at, so the question does not arise.
+// EXPECT: error: a generator cannot take the `&` parameter
+struct Tree { key: integer, left: Tree?, right: Tree? }
+struct Bag { root: Tree?, n: integer }
+fn sh(t: Tree?) -> text { if t == null { return "-"; } "({sh(t.left)} {t.key} {sh(t.right)})" }
+fn chain() -> Tree { Tree { key: 2, left: Tree { key: 3, left: Tree { key: 4 } } } }
+fn spine(slot: &Tree?) -> iterator<integer> { while slot != null { yield slot.key; slot.key = slot.key * 10; slot = &slot.left; } slot = Tree { key: 99 }; }
+fn main() { t = Tree { key: 1, left: chain() }; o = ""; s = 0; for k in spine(t.left) { o += "{k}"; s += k; } println("{o} {s} {sh(t)}"); }

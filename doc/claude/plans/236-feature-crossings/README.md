@@ -743,6 +743,14 @@ update, operators, `match`, `par`, closures, a generator, a library, `#width 32`
 browser, and 200 of 200 matrix cells — **and break at every root a walk starts from**: a
 variable, a holder's field, a keyed element's field, 171 of 400 cells.
 
+**A second batch** ran the list the first did not cross
+([p3-field-links.md § The second batch](p3-field-links.md#the-second-batch-the-list-the-first-did-not-cross-2026-12-03)):
+three more start places (300 cells, 139 not ok, both backends alike), a two-child node and
+a `#width 32` file (the same 171 cells each), `par`, a generator, an `index` collection,
+an enum's variants, and the hand probes on `main`'s three configurations.  It raised no
+new design question; it found one defect (P3-D17) and showed four recorded classes
+reaching further (P3-X1).
+
 | ID | Kind | What | Evidence | Owed |
 |---|---|---|---|---|
 | P3-R1 | **Ruling (owner, 2026-12-03)** | **A write through a `&` parameter lands when the callee makes it, whatever place the argument names.**  The stored-back copy of P3-D5 is a defect, not a second meaning | six of nine argument kinds are live today; the copy loses an update (`alias/q08`) and stores into the wrong element after a removal (`q23`) | the sentence in `(F-ParamRef)` and a `@C` entry; the build of P3-D5; **a `freeze:broken` change**: a call that hands over an element with its vector, where the callee grows the vector and replaces the element, runs today and is refused under it (`q22`).  Reach: 51 call sites in 7 suite cells of 2,776 programs read, none in `lib/` or `tests/`; consumers and published libraries not measured ([the ruling](p3-field-links.md#the-owners-ruling-on-d5-and-what-it-reaches-2026-12-03)).  The break is avoidable under P3-C1 |
@@ -764,6 +772,8 @@ variable, a holder's field, a keyed element's field, 171 of 400 cells.
 | P3-D14 | Defect (a crash) | an ancestor of a live link into a tree ends, and the link's next use is a WHOLE write: not refused, a corrupt reference — in the frame, in a callee by name, through a function value.  A field write or a read as the next use is refused | `element-link/f7`–`f10` | the compiler: the whole write is a use of the link's field address |
 | P3-D15 | Defect (silent) | after a move in the body of a walk, `v[e#index]` names the element that followed `e`: `(I-Index)`'s own consequence fails, while the walk's place follows and the loop variable is copied with an advice.  `tuxedo-loft2` only | `follow/v2`, `v1`, `w1` | the parser: `e#index` reads the frame's copy, not the walk's `item_at` |
 | P3-D16 | Defect (`silent-wrong`; the checker sees it) | a nullable root variable set to NULL under a link to its field is not refused, where a new record is: a read through the link answers an arbitrary number, a write goes to a released record.  Both builds | `nested/r01`–`r03` | the compiler: the refusal of REASSIGNING misses the null |
+| P3-D17 | Defect (a crash: a store freed twice; the records are silent) | a whole write through a `&` enum parameter that gives the place a variant with fields where it held one without, or the reverse: a root variable both ways, a holder's field when the fields go.  The enum list that starts as `Nil` and is appended through `&Ls` is the common case | `uncrossed/e01`–`e06`, `v02a`, `v02c`; both builds, both backends | the compiler; `(B-Ref-Uniform)` gives the direct write's answer |
+| P3-X1 | Reach (second batch) | four recorded classes reach further: the in-line record of C11 is also a variant's field and a `vector<L?>` element (126 cells); D6 is also a link rooted in a tuple member (13 cells); D1 is silent on an enum root, with no refusal (`uncrossed/v01b`); D11 reaches an `index` (`uncrossed/i10j`) | `link_matrix_more.py starts`, 300 cells, both backends alike | with the class each belongs to |
 | P3-G1 | Gap (refusal) | nothing BELOW a nullable record field stored in line can be linked or handed to `&` — `cur = &b.root.right`, `inc(x.a.n)` — where a non-null field, a child and a view bound first are taken | 32 matrix cells, `link-root/k18`–`k32` | fixed, or `(B-Ref-Lvalue)` lists it |
 | P3-G2 | Gap (refusal) | a keyed element's field is not accepted by a `&` parameter, where a local link binds it | 25 matrix cells | the same |
 | P3-G3 | Gap (a rule to revisit) | `(B-OutOfLine)` refuses a whole write through a local link that went from a variable to a field; the `&` parameter makes that write | `link-root/k05`, `k15`, `k16`, `a02v` | the first design note below |

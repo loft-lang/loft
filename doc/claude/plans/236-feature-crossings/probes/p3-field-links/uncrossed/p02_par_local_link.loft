@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — what the first batch did not cross (p3-field-links.md § The second batch).
+// par: each worker walks a local LINK down a tree held in a struct of its own and writes at the end of the walk.
+// EXPECT: 13 23 33
+struct Tree { key: integer, left: Tree?, right: Tree? }
+struct Bag { root: Tree, n: integer }
+fn depth_sum(a: integer) -> integer {
+  b = Bag { n: 0, root: Tree { key: a } };
+  cur = &b.root.left;
+  for k in [1, 1, 1] { cur = Tree { key: k }; cur = &cur.left; }
+  s = 0; w = &b.root.left; while w != null { s += w.key!; w = &w.left; }
+  b.root.key + s
+}
+fn main() { out = ""; for a in [10, 20, 30] par(b = depth_sum(a), 2) { if out != "" { out += " "; } out += "{b}"; } println(out); }

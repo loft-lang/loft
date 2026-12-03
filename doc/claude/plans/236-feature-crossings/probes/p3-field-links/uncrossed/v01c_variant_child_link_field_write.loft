@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — what the first batch did not cross (p3-field-links.md § The second batch).
+// The same walk with no whole write at its end: the link steps down and a FIELD is written.
+// EXPECT: --9 7
+enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Neg { e: Expr } }
+struct Box { e: Expr, n: integer }
+fn shape(x: Expr) -> text { match x { Num { v } => "{v}", Add { l, r } => "({shape(l)}+{shape(r)})", Neg { e } => "-{shape(e)}" } }
+fn main() { b = Box { n: 7, e: Neg { e: Neg { e: Num { v: 5 } } } }; cur = &b.e; while cur is Neg { cur = &cur.e; } if cur is Num { cur.v = 9; } println("{shape(b.e)} {b.n}"); }
