@@ -49,6 +49,36 @@ The advice `view-copied` is told of nothing: a copy is now what the bind means.
    `was_loop_var`, a pattern capture by `Function::pattern_captures`, which every capture
    binder marks (r18, r40, r41).
 
+## The write-back elision
+
+The migration's own spelling where `&` cannot be written (`x[i]!`, `x[i]?`, a downcast) is copy,
+change, write back: `e = ents[i]?; e.energy += 1; …; ents[i] = e`.  The `WrittenThrough` event
+copies `e` at its bind, and the write-back copies it home: two record copies per turn, measured
+at 2.1x on bench/16's `entity_tick` (`--ship`, best of six: 5.27 ms against 2.49 ms).  The copy
+is spared — the binding stays the view it was before the rule — where the view and the copy
+give every read the same value.  The binding is then PENDING from its bind until its
+write-back, and these keep the copy:
+
+1. **No write-back on some path.**  The write-back `P = x` must be a statement of the bind's own
+   block, into the bind's own source place.  An exit between them (a `return`, a `break` or
+   `continue` that leaves the block, the block's end, a rebind of `x`) loses the writes under
+   the copy and keeps them under the view.
+2. **Another place.**  `ents[j] = e`, or `ents[i] = e` after `i` changed: the write-back must
+   name the bind's place by the same expression, none of whose variables is assigned while
+   pending.
+3. **Another route reads a field `x` wrote.**  Under the view it reads the new value, under the
+   copy the old one.  Read field by field: a field read off an element of the container
+   (`o.q` of `for o in ents`) compares its offset with the offsets written through `x` so far;
+   the container's length and a projection bound to a view read no field; anything else that
+   reads the container (handed to a callee, copied whole) reads every field.
+4. **Another route writes the place.**  The write-back would undo it under the copy and keep it
+   under the view.  The walk's `Written` event already takes the copy: the write-back is a use
+   of `x` after the write.
+5. **A write through `x` after its write-back** reaches the container only under the view.
+
+A write through `x` that is not a scalar field set (a nested field, a callee given `x`, a
+growth) counts as every field written.  `LOFT_NO_WRITE_BACK_VIEW=1` keeps every copy.
+
 ## The matrix
 
 `probes/p2-r1-bind-copies/` — one program per shape, the EXPECT the copy rule's answer, run with
