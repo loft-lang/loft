@@ -19,6 +19,13 @@
 //!
 //! `LOFT_NO_STREAM=1` keeps every vector; `LOFT_TRACE_STREAM=1` names each function fused or
 //! declined, and why.
+#![allow(
+    clippy::similar_names,
+    clippy::many_single_char_names,
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "R-Stream is restructured to pass these lints on tuxedo-performance (8508fb64cf); the join takes that file and drops this attribute"
+)]
 
 use crate::data::{Block, Data, DefType, Value};
 use crate::variables::Function;
