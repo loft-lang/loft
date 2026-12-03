@@ -3,9 +3,10 @@
 //
 // @PLN91 — `src/opt/quiet_log.rs` transcribed (`@FR-R-QuietLog`): a log call whose message has
 // no effect — a `Formatted string` block that sets only its own work text and the buffers its
-// calls answer into, and calls only quiet operators and quiet functions (each writes only its own
-// locals and buffers, has no loop and no call through a reference, and calls only quiet callees:
-// a least fixed point) — runs only when its record would be written:
+// calls answer into, and calls only quiet operators and quiet functions (each sets only its own
+// locals and text buffers, applies only those operators — so it claims no store —, has no loop
+// and no call through a reference, and calls only quiet callees: a least fixed point) — runs only
+// when its record would be written:
 // `log_x(m, file, line)` becomes `if __log_on(severity, file) { log_x(m, file, line) }`.
 // `LOFT_NO_QUIET_LOG=1` keeps every call as written.
 

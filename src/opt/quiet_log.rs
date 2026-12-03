@@ -10,8 +10,9 @@
 //! cannot raise and write nothing else (the formatting and appending operators, reads,
 //! comparisons, the arithmetic that does not divide, the widening conversions — and a division
 //! or remainder only by a non-zero literal), and a function — the program's or the standard
-//! library's — that writes only its own locals and the buffers it answers into, has no loop and
-//! no call through a reference, and calls only quiet callees: a least fixed point, so a
+//! library's — that sets only its own locals and the text buffers it answers into, applies only
+//! those operators (so it claims no store: a helper answering a record is never quiet), has no
+//! loop and no call through a reference, and calls only quiet callees: a least fixed point, so a
 //! recursive function is never one.  A `#pure` declaration is not enough: it promises the value
 //! is the only RESULT, and a fault the body reports (a division by zero) is not one.  Skipping
 //! such a message is unobservable: it prints nothing, writes nothing anyone reads, reports no

@@ -7414,9 +7414,11 @@ fused and kept.
                  (formatting and appending, reads, comparisons, the arithmetic that does not
                  divide, the widening conversions, and a division or remainder only by a
                  non-zero literal), or a function — the program's or the library's — that
-                 writes only its own locals and buffers, never through a parameter, has no
-                 loop and no call through a reference, and calls only quiet callees (the
-                 least fixed point: a recursive function is never quiet).  A `#pure`
+                 sets only its own locals and text buffers, never through a parameter,
+                 applies only those operators (so it claims no store: a helper answering a
+                 record is never quiet), has no loop and no call through a reference, and
+                 calls only quiet callees (the least fixed point: a recursive function is
+                 never quiet).  A `#pure`
                  declaration does not make a function quiet: it promises that the value is
                  the only result, and a fault the body reports is not.  Skipping such a
                  message cannot be seen: it prints nothing, writes nothing another statement
