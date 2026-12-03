@@ -32,6 +32,10 @@ pub fn identity(e: el::El, t: ir::TypeT) -> text {
       sp = identity(e, inner);
       if sp == "" { "" } else { "{sp}?" }
     },
+    TyRefVar { inner } => {
+      sp = identity(e, inner);
+      if sp == "" { "" } else { "&{sp}" }
+    },
     TyInteger { spec } => {
       named = integer_name(spec);
       if spec.forced_size > 0 { "{named}s{spec.forced_size}" } else { named }
@@ -91,6 +95,7 @@ fn collect_type_vars(e: el::El, t: ir::TypeT, out: vector<integer>) {
   }
   match t {
     TyOptional { inner } => collect_type_vars(e, inner, out),
+    TyRefVar { inner } => collect_type_vars(e, inner, out),
     TyVector { inner } => collect_type_vars(e, inner, out),
     _ => {}
   }
@@ -118,6 +123,10 @@ fn labelled(e: el::El, t: ir::TypeT, holders: vector<integer>) -> text {
     TyOptional { inner } => {
       sp = labelled(e, inner, holders);
       if sp == "" { "" } else { "{sp}?" }
+    },
+    TyRefVar { inner } => {
+      sp = labelled(e, inner, holders);
+      if sp == "" { "" } else { "&{sp}" }
     },
     TyVector { inner } => {
       sp = labelled(e, inner, holders);
@@ -241,17 +250,13 @@ pub fn definition_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>
 // method, or the same spelling twice (the redefinition the caller refuses).
 fn method_key(e: el::El, key: text, name: text, types: vector<ir::TypeT>, pos: ir::Position) -> text {
   incumbent = el::source_nr(e, e.source, key);
-  if incumbent < 0 || el::def(e, incumbent).def_type != el::DT_FUNCTION {
+  if incumbent < 0 || (el::def(e, incumbent).def_type != el::DT_FUNCTION && el::def(e, incumbent).def_type != el::DT_GENERIC) {
     return key;
   }
   full = full_spelling(e, types);
   own_full = full_spelling(e, visible_params(e, incumbent));
   if full == own_full {
     return key;
-  }
-  if len(e.type_vars) > 0 {
-    el::refuse(e, "a generic member of an overload set");
-    return "";
   }
   if full == "" || own_full == "" {
     el::refuse(e, "an overload set member with a parameter of a type no key spells here");
@@ -482,7 +487,7 @@ fn join_enum_lattice_sets(e: el::El) {
     if first < 0 {
       continue;
     }
-    t = el_types::base(d.attributes[first]!.typedef[0] ?? ir::TyVoid);
+    t = el_types::peel_link(d.attributes[first]!.typedef[0] ?? ir::TyVoid);
     en = -1;
     at_enum = false;
     match t {
@@ -574,12 +579,13 @@ fn admit_overload_set(e: el::El, name: text, incumbent: integer, pos: ir::Positi
 
 // port: data.rs type_spelling — the key name of a type, `?` for a nullable one; "" for none.
 fn type_spelling(e: el::El, t: ir::TypeT) -> text {
-  tn = el_ex_base::type_def_nr(e, t);
+  ut = el_types::unlink(t);
+  tn = el_ex_base::type_def_nr(e, el_types::peel_link(t));
   if tn < 0 {
     return "";
   }
   base = el::def(e, tn).name;
-  if t is TyOptional { "{base}?" } else { base }
+  if ut is TyOptional { "{base}?" } else { base }
 }
 
 // port: data.rs receiver_def_nr — the definition a first parameter of reference type names.
@@ -587,7 +593,7 @@ fn receiver_def_nr(e: el::El, d: integer) -> integer {
   if len(el::def(e, d).attributes) == 0 {
     return -1;
   }
-  match el_types::base(el::def(e, d).attributes[0]!.typedef[0] ?? ir::TyVoid) {
+  match el_types::peel_link(el::def(e, d).attributes[0]!.typedef[0] ?? ir::TyVoid) {
     TyReference { n } => n,
     _ => -1
   }
@@ -647,7 +653,7 @@ fn overload_set_owns_dispatch(e: el::El, name: text, en: integer) -> boolean {
       return true;
     }
     ps = visible_params(e, r);
-    if len(ps) > 0 && match el_types::base(ps[0]!) { TyEnum { n } => n == en, _ => false } {
+    if len(ps) > 0 && match el_types::peel_link(ps[0]!) { TyEnum { n } => n == en, _ => false } {
       return true;
     }
   }
@@ -661,7 +667,7 @@ fn dispatches_past_receiver(e: el::El, name: text, en: integer) -> boolean {
   seen_r: vector<text> = [];
   for r in overload_routines(e, name) {
     ps = visible_params(e, r);
-    v = match el_types::base(ps[0] ?? ir::TyVoid) { TyReference { n } => n, _ => -1 };
+    v = match el_types::peel_link(ps[0] ?? ir::TyVoid) { TyReference { n } => n, _ => -1 };
     if v < 0 || el::def(e, v).def_type != el::DT_ENUM_VALUE || el::def(e, v).parent != en {
       continue;
     }
@@ -1964,7 +1970,7 @@ fn one_implementation_per_variant(e: el::El, nrs: vector<integer>) -> vector<int
   kept: vector<integer> = [];
   for nr in nrs {
     variant = receiver_def_nr(e, nr);
-    dense = !((el::def(e, nr).attributes[0]!.typedef[0] ?? ir::TyVoid) is TyOptional);
+    dense = !(el_types::unlink(el::def(e, nr).attributes[0]!.typedef[0] ?? ir::TyVoid) is TyOptional);
     at = -1;
     for k in kept {
       if at < 0 && receiver_def_nr(e, k) == variant {
@@ -2040,7 +2046,9 @@ fn create_enum_dispatch(e: el::El, en: integer, nrs: vector<integer>) {
       hidden = [for a in el::def(e, nr).attributes if a#index > 0 && a.hidden { a }];
     }
   }
-  self_t = ir::TyEnum { n: en, is_ref: true, dep: [] };
+  raw_self_t = el::def(e, from).attributes[0]!.typedef[0] ?? ir::TyVoid;
+  base_self_t = ir::TyEnum { n: en, is_ref: true, dep: [] };
+  self_t = if raw_self_t is TyRefVar { ir::TyRefVar { inner: base_self_t } } else { base_self_t };
   args: vector<el_definitions::Argument> = [el_definitions::Argument { name: "self", typedef: self_t, constant: false, dflt: ir::NdNull }];
   for a in visible[..common] {
     args += [el_definitions::Argument { name: a.name, typedef: a.typedef[0] ?? ir::TyVoid, constant: false, dflt: a.value[0] ?? ir::NdNull }];

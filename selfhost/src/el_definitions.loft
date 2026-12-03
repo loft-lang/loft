@@ -3862,7 +3862,7 @@ pub fn fn_key(e: el::El, name: text, arguments: vector<Argument>) -> text {
   // take the program's methods as its own types do.
   // (A standard type — `integer`, `text`, `vector` — takes the program's method as the
   // program's own types do: `t_7integer_double`, the member on the type's definition.)
-  sig = if t is TyOptional { "{td.name}?" } else { td.name };
+  sig = if el_types::unlink(t) is TyOptional { "{td.name}?" } else { td.name };
   "t_{len(sig)}{sig}_{name}"
 }
 
@@ -3920,8 +3920,8 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
           }
           // `@FR-F-Recv`: `m(τ)` and `m(τ?)` are one method's two receiver spellings, two keys
           // sharing the type's slot — which the DENSE one owns, in either declaration order.
-          slot_nullable = slot >= 0 && (el::def(e, slot).attributes[0]!.typedef[0] ?? ir::TyVoid) is TyOptional;
-          new_nullable = t is TyOptional;
+          slot_nullable = slot >= 0 && el_types::unlink(el::def(e, slot).attributes[0]!.typedef[0] ?? ir::TyVoid) is TyOptional;
+          new_nullable = el_types::unlink(t) is TyOptional;
           if slot >= 0 && slot_nullable != new_nullable {
             take_slot = if new_nullable { -1 } else { a#index };
             tn = -1;

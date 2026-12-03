@@ -27,6 +27,15 @@ pub fn unrewritten(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
+// Strip `&` (`TyRefVar`) and built-in-place (`TyRewritten`) without stripping `?` (`TyOptional`).
+pub fn unlink(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyRefVar { inner } => unlink(inner),
+    TyRewritten { inner } => unlink(inner),
+    _ => t
+  }
+}
+
 // `Type::peel_link`: the type behind `?`, `&`, and built-in-place wrappers.
 pub fn peel_link(t: ir::TypeT) -> ir::TypeT {
   cur = t;

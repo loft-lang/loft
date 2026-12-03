@@ -1458,8 +1458,8 @@ pub fn type_def_nr(e: el::El, t: ir::TypeT) -> integer {
     TyEnum { n } => n,
     TyReference { n } => n,
     TyUnknown { n } => n,
-    // A link to a record is named by the record; any other link by `reference` (its layout).
-    TyRefVar { inner } => if inner is TyReference { type_def_nr(e, inner) } else { el::source_nr(e, 0, "reference") },
+    // A link to a record or struct enum is named by its referent; any other link by `reference` (its layout).
+    TyRefVar { inner } => if el_types::base(inner) is TyReference || match el_types::base(inner) { TyEnum { is_ref } => is_ref, _ => false } { type_def_nr(e, inner) } else { el::source_nr(e, 0, "reference") },
     // A function value is its definition number: named by `i32`.
     TyFunction { args: _ } => el::def_nr(e, "i32"),
     // A tuple is named by its synthetic `__tuple<…>` record, where the shape has one.
@@ -1705,7 +1705,8 @@ pub fn re_resolve_stub(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   if fname == "" || len(sd.attributes) == 0 {
     return -1;
   }
-  arg = el_types::base(substitute(sd.attributes[0].typedef[0] ?? ir::TyVoid, h, bound));
+  raw_arg = el_types::base(substitute(sd.attributes[0].typedef[0] ?? ir::TyVoid, h, bound));
+  arg = el_types::base(el_types::peel_link(raw_arg));
   tn = type_def_nr(e, arg);
   if tn < 0 {
     return -1;
@@ -1733,7 +1734,7 @@ pub fn re_resolve_stub(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   }
   for c in el::possible(e, fname) {
     cd = el::def(e, c);
-    if len(cd.attributes) == want && len(cd.attributes) > 0 && el_types::is_equal(e, cd.attributes[0].typedef[0] ?? ir::TyVoid, arg) {
+    if len(cd.attributes) == want && len(cd.attributes) > 0 && el_types::is_equal(e, cd.attributes[0].typedef[0] ?? ir::TyVoid, raw_arg) {
       return c;
     }
   }
@@ -1746,7 +1747,7 @@ pub fn bound_op_member(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   sd = el::def(e, d);
   fname = key_rest(sd.name);
   vis = visible_count(sd);
-  form = if sd.operator_form {
+  form = if sd.operator_form || fname.starts_with("#") {
     if fname.starts_with("#") { fname[1..len(fname)] } else { fname }
   } else if fname == "OpAdd" && vis == 2 {
     "plus"
@@ -1776,7 +1777,7 @@ pub fn bound_op_member(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
   if len(params) == 0 {
     return -1;
   }
-  first = el_types::base(params[0]!);
+  first = el_types::base(el_types::peel_link(params[0]!));
   if !(first is TyReference || first is TyEnum) {
     return -1;
   }
@@ -1792,7 +1793,7 @@ pub fn bound_op_member(e: el::El, d: integer, h: integer, bound: ir::TypeT) -> i
       match ma.typedef[0] ?? ir::TyVoid {
         TyRoutine { n: rn } => {
           rvis = [for ra in el::def(e, rn).attributes if !ra.hidden { ra.typedef[0] ?? ir::TyVoid }];
-          rh = if len(rvis) > 0 { type_def_nr(e, rvis[0]!) } else { -1 };
+          rh = if len(rvis) > 0 { type_def_nr(e, el_types::peel_link(rvis[0]!)) } else { -1 };
           if rh >= 0 && (rh == receiver || variant_of_enum(e, rh, receiver) || variant_of_enum(e, receiver, rh)) {
             candidates += [rn];
           }
@@ -2006,6 +2007,7 @@ pub fn bare_over(t: ir::TypeT, h: integer) -> boolean {
     TyVector { inner } => bare_over(inner, h),
     TyOptional { inner } => bare_over(inner, h),
     TyRefVar { inner } => bare_over(inner, h),
+    TyIterator { step, inner } => bare_over(step, h) && bare_over(inner, h),
     TyFunction { args, result } => {
       for a in args {
         if !bare_over(a, h) {
@@ -2447,14 +2449,53 @@ pub fn rebind_witness_op(e: el::El, o: ir::Node, p: integer, orig: integer) -> b
 
 // port: generics.rs promote_assigned_text_params (`@FR-F-ParamScalar` / `@FR-G-Mono`):
 // a `text` parameter an instance body assigns gets an owned `__tp_<name>` shadow seeded at entry.
-pub fn promote_assigned_text_params(vars: el_vars::Vars, code: ir::Node) -> ir::Node {
+fn creates_stack_of(e: el::El, n: ir::Node, p: integer) -> boolean {
+  match n {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name == "OpCreateStack" && len(args) > 0 && el_ir::unspan(args[0]!) == ir::NdVar { n: p } {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if creates_stack_of(e, c, p) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn placeholder_instance_template(e: el::El, d: integer) -> integer {
+  if d < 0 || d >= len(e.b.data.definitions) {
+    return -1;
+  }
+  cd = el::def(e, d);
+  if cd.def_type != el::DT_FUNCTION || binds::split_key_kind(cd.name) != 3 {
+    return -1;
+  }
+  open = false;
+  for a in cd.attributes {
+    if el_definitions::mentions_type_var(e, a.typedef[0] ?? ir::TyVoid) {
+      open = true;
+    }
+  }
+  if !open {
+    return -1;
+  }
+  rest = binds::split_key_rest(cd.name);
+  t = if rest == "" { -1 } else { el::def_nr(e, rest) };
+  if t >= 0 && el::def(e, t).def_type == el::DT_GENERIC { t } else { -1 }
+}
+
+pub fn promote_assigned_text_params(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node {
   params = len(vars.vars);
   out = code;
   for p in 0..params {
     if !vars.vars[p]!.argument || starts_with(el_vars::name_of(vars, p), "__") || !(el_types::base(el_vars::tp(vars, p)) is TyText) {
       continue;
     }
-    if sets(out, p) == 0 {
+    if sets(out, p) == 0 && !creates_stack_of(e, out, p) {
       continue;
     }
     nm = el_vars::name_of(vars, p);
@@ -2594,7 +2635,7 @@ pub fn receives(e: el::El, m: integer, tn: integer) -> boolean {
   if len(d.attributes) == 0 {
     return true;
   }
-  declared = type_def_nr(e, d.attributes[0].typedef[0]);
+  declared = type_def_nr(e, el_types::peel_link(d.attributes[0].typedef[0]));
   declared < 0 || declared == tn
 }
 

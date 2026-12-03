@@ -2419,16 +2419,23 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     }
     return ex(el_ir::v_block([el_ir::v_set(lw, ir::NdVar { n: lnk }), lcr.code], lcr.tp, "fnlink"), lcr.tp);
   }
-  // A call through an ELEMENT of a vector of function values (`fs[1](4)`): the element read into
-  // a `__fn_ref_tmp`, then called through it (`fn_call_tmp`), as a function-valued field is.
-  // (So is a call answering a function value, `pass(fn(x) { … })(2)`, `@FR-L-CapKeep`: the
-  // answer held in a `__fn_ref_tmp` that owns nothing.)
-  if name == "" && f != null && (e.p.nodes[f!] is SIndex || e.p.nodes[f!] is SCall || e.p.nodes[f!] is STupleGet) {
+  // (A parenthesised field read called, `(c.cb)()`, is the field's call `c.cb()`: Rust lowers the
+  // two alike — the function value read into a `__fn_ref_tmp`, `fn_call_tmp`.)
+  if name == "" && f != null && match e.p.nodes[f!] { SParen { e: pe } => pe != null && match e.p.nodes[pe!] { SMember { call: pc } => !pc, _ => false }, _ => false } {
+    pm = match e.p.nodes[f!] { SParen { e: pe2 } => pe2!, _ => 0 };
+    match e.p.nodes[pm] {
+      SMember { at: mat, e: me, name: mn } => {
+        e.p.nodes += [SMember { at: mat, e: me, name: mn, args: args, call: true }];
+        return el_ex_assign::expression(e, vars, len(e.p.nodes) - 1);
+      },
+      _ => {}
+    }
+  }
+  // A call through an expression answering a function value (`fs[1](4)`, `pass(fn(x) { … })(2)`,
+  // `(fn(x) { … })(5)`): held in a `__fn_ref_tmp` and called through it (`fn_call_tmp`).
+  if name == "" && f != null && (e.p.nodes[f!] is SIndex || e.p.nodes[f!] is SCall || e.p.nodes[f!] is STupleGet || e.p.nodes[f!] is SParen || e.p.nodes[f!] is SLambda || e.p.nodes[f!] is SIf || e.p.nodes[f!] is SMatch || e.p.nodes[f!] is SBlock) {
     ix = el_ex_assign::expression(e, vars, f!);
     if el_types::base(ix.tp) is TyFunction {
-      // (`owns_closure`: a closure factory's answer names a slot of the callee's frame — a
-      // `CalleeFrame` dep — and the temporary is its sole owner: it keeps that dep and is freed
-      // at scope exit.  A borrowed one owns nothing.)
       ideps = el_types::deps(ix.tp);
       owns = len([for idp in ideps if idp >= el_ex_assign::CALLEE_FRAME && idp != el_types::MARKER { idp }]) > 0;
       it = el_types::with_deps(el_types::base(ix.tp), if owns { ideps } else { [] });
@@ -2445,18 +2452,6 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
         el_vars::set_skip_free(vars, iw, "parse_part_inner");
       }
       return ex(el_ir::v_block([el_ir::v_set(iw, ix.code), icr.code], icr.tp, "fn_call_tmp"), icr.tp);
-    }
-  }
-  // (A parenthesised field read called, `(c.cb)()`, is the field's call `c.cb()`: Rust lowers the
-  // two alike — the function value read into a `__fn_ref_tmp`, `fn_call_tmp`.)
-  if name == "" && f != null && match e.p.nodes[f!] { SParen { e: pe } => pe != null && match e.p.nodes[pe!] { SMember { call: pc } => !pc, _ => false }, _ => false } {
-    pm = match e.p.nodes[f!] { SParen { e: pe2 } => pe2!, _ => 0 };
-    match e.p.nodes[pm] {
-      SMember { at: mat, e: me, name: mn } => {
-        e.p.nodes += [SMember { at: mat, e: me, name: mn, args: args, call: true }];
-        return el_ex_assign::expression(e, vars, len(e.p.nodes) - 1);
-      },
-      _ => {}
     }
   }
   if name == "" || (source < 0 && el_vars::var(vars, name) >= 0) {
@@ -2624,41 +2619,8 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     el::refuse(e, "a `{name}` this port does not build in place");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
-  if source < 0 && len(types) == 1 && el_types::base(first) is TyIterator && (name == "next" || name == "exhausted") {
-    if el_trace::on() {
-      el_trace::route(e, "call:{name}");
-    }
-    step = match el_types::base(first) { TyIterator { step: st } => st, _ => ir::TyVoid };
-    if name == "exhausted" {
-      return ex(el_ir::cl(e, "OpCoroutineExhausted", [list[0]]), ir::TyBoolean);
-    }
-    ops = el_ex_loop::next_operands(step);
-    if len(ops) == 0 {
-      el::refuse(e, "a `next` of a generator of this element type: {type_kind(step)}");
-      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-    }
-    if step is TyTuple {
-      members = match el_types::base(step) { TyTuple { elems } => elems, _ => [] };
-      nulls: vector<ir::Node> = [];
-      for m in members {
-        mn = el_convert::null_of(e, el_types::base(m));
-        if mn == null {
-          el::refuse(e, "a `next` of a generator of this element type: {type_kind(step)}");
-          return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-        }
-        nulls += [mn!];
-      }
-      handle = el_vars::create_unique(vars, "next_gen", types[0]);
-      el_vars::set_defined(vars, handle);
-      el_vars::set_skip_free(vars, handle, "dispatch_call");
-      got = el_vars::create_unique(vars, "next_val", step);
-      el_vars::set_defined(vars, got);
-      el_vars::set_skip_free(vars, got, "dispatch_call");
-      done = el_ir::cl(e, "OpCoroutineExhausted", [ir::NdVar { n: handle }]);
-      adv = el_ir::cl(e, "OpCoroutineNext", [ir::NdVar { n: handle }] + ops);
-      return ex(el_ir::v_block([el_ir::v_set(handle, list[0]), el_ir::v_set(got, adv), el_ir::v_if(done, ir::NdTuple { items: nulls }, ir::NdVar { n: got })], step, "next_tuple"), step);
-    }
-    return ex(el_ir::cl(e, "OpCoroutineNext", [list[0]] + ops), step);
+  if source < 0 && len(types) == 1 && el_types::base(el_types::peel_link(first)) is TyIterator && (name == "next" || name == "exhausted") {
+    return iterator_builtin_call(e, vars, name, list[0]!, types[0]!);
   }
   // `@FR-Disp-Select`: a name that is an overload set reaches the member its argument types
   // select; any other name, the definition `find_fn` resolves.
@@ -2685,6 +2647,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
   if d < 0 && set >= 0 {
     note_unsettled_call(e, vars, -1, list, types, ir::TyUnknown { n: 0 });
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if d < 0 && source < 0 && name == "next" && len(types) == 1 {
+    d = el_ex_null::cursor_step(e, types[0]!);
   }
   if d < 0 && source < 0 && name == "size" && len(types) == 1 {
     sz = size_call(e, list, first);
@@ -3795,6 +3760,10 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     }
     return ic;
   }
+  if len(list) == 1 && el_types::base(el_types::peel_link(x.tp)) is TyIterator && (name == "next" || name == "exhausted") {
+    ibc = iterator_builtin_call(e, vars, name, list[0]!, types[0]!);
+    return if e.first_pass { ibc } else { ex(ir::NdSpan { pos: el::pos_at(e, at), inner: ibc.code }, ibc.tp) };
+  }
   if name == "sort" && sorts_itself(types) {
     return sort_call(e, list, types);
   }
@@ -3837,6 +3806,9 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   }
   // (A builtin the receiver's TYPE decides, met where no definition takes the receiver — `ix.len()`
   // counts an `index`'s entries — is the call spelling's, `x.m()` being `m(x)`.)
+  if d < 0 && name == "next" && len(list) == 1 {
+    d = el_ex_null::cursor_step(e, types[0]!);
+  }
   if d < 0 {
     brt = by_receiver_type(e, name, list, x.tp);
     if brt != null {
@@ -4576,12 +4548,49 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
 
 // The instance of generic `d` the argument types bind (`Data::mangle_instance`:
 // `i_<LEN><spelling>_<template>`, the bound types joined by `#`), or -1.
+fn iterator_builtin_call(e: el::El, vars: el_vars::Vars, name: text, recv_node: ir::Node, recv_tp: ir::TypeT) -> Ex {
+  if el_trace::on() {
+    el_trace::route(e, "call:{name}");
+  }
+  step = match el_types::base(el_types::peel_link(recv_tp)) { TyIterator { step: st } => st, _ => ir::TyVoid };
+  if name == "exhausted" {
+    return ex(el_ir::cl(e, "OpCoroutineExhausted", [recv_node]), ir::TyBoolean);
+  }
+  ops = el_ex_loop::next_operands(step);
+  if len(ops) == 0 {
+    el::refuse(e, "a `next` of a generator of this element type: {type_kind(step)}");
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if step is TyTuple {
+    members = match el_types::base(step) { TyTuple { elems } => elems, _ => [] };
+    nulls: vector<ir::Node> = [];
+    for m in members {
+      mn = el_convert::null_of(e, el_types::base(m));
+      if mn == null {
+        el::refuse(e, "a `next` of a generator of this element type: {type_kind(step)}");
+        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+      }
+      nulls += [mn!];
+    }
+    handle = el_vars::create_unique(vars, "next_gen", recv_tp);
+    el_vars::set_defined(vars, handle);
+    el_vars::set_skip_free(vars, handle, "dispatch_call");
+    got = el_vars::create_unique(vars, "next_val", step);
+    el_vars::set_defined(vars, got);
+    el_vars::set_skip_free(vars, got, "dispatch_call");
+    done = el_ir::cl(e, "OpCoroutineExhausted", [ir::NdVar { n: handle }]);
+    adv = el_ir::cl(e, "OpCoroutineNext", [ir::NdVar { n: handle }] + ops);
+    return ex(el_ir::v_block([el_ir::v_set(handle, recv_node), el_ir::v_set(got, adv), el_ir::v_if(done, ir::NdTuple { items: nulls }, ir::NdVar { n: got })], step, "next_tuple"), step);
+  }
+  ex(el_ir::cl(e, "OpCoroutineNext", [recv_node] + ops), step)
+}
+
 pub fn generic_instance(e: el::El, d: integer, types: vector<ir::TypeT>) -> integer {
   b = template_binding(e, d, types);
   if b == null {
     return -1;
   }
-  nm = instance_name(e, d, b!);
+  nm = instance_name(e, d, b!, open: true);
   if nm == "" {
     return -1;
   }
@@ -4725,6 +4734,9 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
   match n {
     NdBlock { block } => {
       bl = block[0]!;
+      if bl.name == "field_iter" && len(bl.operators) == 1 && match el_ir::unspan(bl.operators[0]!) { NdCall { def_nr: fcd, args: fca } => fcd == 0 && len(fca) == 5 && el_ir::unspan(fca[0]!) == ir::NdInt { n: -2147483641 }, _ => false } {
+        return "";
+      }
       if bl.name == "materialized_view_return" && mat_ret && row == el::NO_TYPE && len(bl.operators) == 4 {
         if bl.operators[2]! is NdCall { args } {
           if len(args) > 0 {
@@ -4745,6 +4757,9 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
     },
     NdCall { def_nr, args } => {
       cd = el::def(e, def_nr);
+      if cd.name == "n___par_template" {
+        return "";
+      }
       if cd.def_type == el::DT_GENERIC && !e.bodies2.contains(def_nr) {
         return "a call of a generic whose second-pass body is not read yet";
       }
@@ -4762,7 +4777,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
       }
       stub = stub_call(e, def_nr, h);
       for a in cd.attributes {
-        if type_mentions(a.typedef[0] ?? ir::TyVoid, h) && !stub && cd.def_type != el::DT_GENERIC {
+        if type_mentions(a.typedef[0] ?? ir::TyVoid, h) && !stub && cd.def_type != el::DT_GENERIC && el_ex_base::placeholder_instance_template(e, def_nr) < 0 {
           return "a call over the variable";
         }
         if (a.name == "tp" || a.name.ends_with("_tp")) && row != el::NO_TYPE {

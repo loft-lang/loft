@@ -352,6 +352,18 @@ pub fn link_argument(e: el::El, vars: el_vars::Vars, arg: ir::Node, at: ir::Type
         return sp;
       }
     }
+    if same && el_types::base(inner) is TyText && calls(e, place, "OpGetText") {
+      targs = match place { NdCall { args: ga } => ga, _ => [] };
+      if len(targs) == 2 && el_ex_name::repeatable_place(e, el_ir::unspan(targs[0]!)) {
+        if e.first_pass {
+          return arg;
+        }
+        wt = el_vars::work_text_p2(vars);
+        vars.arg_pres += [el_ir::cl(e, "OpClearText", [ir::NdVar { n: wt }]), el_ir::cl(e, "OpAppendText", [ir::NdVar { n: wt }, arg])];
+        vars.arg_posts += [el_ir::cl(e, "OpSetText", [targs[0]!, targs[1]!, ir::NdVar { n: wt }])];
+        return el_ir::cl(e, "OpCreateStack", [ir::NdVar { n: wt }]);
+      }
+    }
     // (A keyed collection in a field is held and linked the same way.)
     // (So is a struct enum in a field — its inline record.)
     if same && is_place && (struct_ref(e, el_types::base(at)) >= 0 || el_types::struct_enum_def(el_types::base(at)) >= 0 || el_types::base(at) is TyVector || keyed_kind(el_types::base(at))) {

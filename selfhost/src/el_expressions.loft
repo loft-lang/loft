@@ -24,6 +24,7 @@ use el_definitions;
 use el_dispatch;
 use el_trace;
 use own;
+use binds;
 use el_ex_assign;
 use el_ex_null;
 use el_ex_match;
@@ -2392,13 +2393,36 @@ pub fn def_has_tret_attr(def: ir::Definition) -> boolean {
   false
 }
 
+fn backward_ref_defnr(e: el::El, op: integer) -> integer {
+  if op >= 0 && op < len(e.b.data.definitions) {
+    cd = el::def(e, op);
+    if cd.def_type == el::DT_FUNCTION {
+      if binds::split_key_kind(cd.name) == 3 {
+        rest = binds::split_key_rest(cd.name);
+        tmpl = if rest == "" { -1 } else { el::def_nr(e, rest) };
+        if tmpl >= 0 && el::def(e, tmpl).def_type == el::DT_GENERIC {
+          return tmpl;
+        }
+      }
+      if cd.name.starts_with("t_") {
+        rest = el_ex_base::key_rest(cd.name);
+        tmpl = if rest == "" { -1 } else { el::def_nr(e, "n_{rest}") };
+        if tmpl >= 0 && el::def(e, tmpl).def_type == el::DT_GENERIC {
+          return tmpl;
+        }
+      }
+    }
+  }
+  op
+}
+
 // `tret_bind_ok`: the tail's verdict wants the bind (`wants_tret_bind`); a user function's
 // answer only from a function declared above this one, whose signature is settled.
 pub fn tret_bind_ok(e: el::El, vars: el_vars::Vars, tail: ir::Node, block: vector<ir::Node>) -> boolean {
   v = text_verdict(e, vars, tail, block);
   if v == "UserCall" || v == "ViewOfLocalCall" {
     op = tail_call_op(tail);
-    return op >= 0 && op < e.context;
+    return op >= 0 && backward_ref_defnr(e, op) < e.context;
   }
   v == "NativeCall" || v == "ViewOfLocal" || v == "FnRefCall"
 }

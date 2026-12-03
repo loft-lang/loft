@@ -81,28 +81,10 @@ pub fn binds_to_itself(e: el::El, g: integer, types: vector<ir::TypeT>) -> boole
     return false;
   }
   for t in b!.types {
-    own = false;
     for v in b!.vars {
       if type_mentions(t, v) {
-        own = true;
+        return true;
       }
-    }
-    if !own && el_types::type_var(e, el_types::base(t)) >= 0 {
-      // (Rust's `instantiate_template` mints the OPEN instance there, read on the second pass
-      // of the template that calls it — `i_3U#2_n_hole` for `relay<U>` calling `hole(u)`:
-      // registered, then refused.)
-      if !e.first_pass {
-        ob = el_ex_object::template_binding(e, g, types);
-        onm = if ob == null { "" } else { el_ex_object::instance_name(e, g, ob!, open: true) };
-        if onm != "" && el::def_nr(e, onm) < 0 {
-          e.refused_instances += [signature_instance(e, g, ob!, onm)];
-        }
-      }
-      el::refuse(e, "a generic called at another generic's type variable");
-      return false;
-    }
-    if own {
-      return true;
     }
   }
   false
@@ -110,6 +92,9 @@ pub fn binds_to_itself(e: el::El, g: integer, types: vector<ir::TypeT>) -> boole
 
 // The kind of a bound type this port does not instantiate at, or "".
 fn bound_refused(e: el::El, bound: ir::TypeT) -> text {
+  if el_types::type_var(e, el_types::base(bound)) >= 0 {
+    return "";
+  }
   record = match bound { TyReference { n } => el::def(e, n).def_type == el::DT_STRUCT && el_types::type_var(e, bound) < 0 && !el::def(e, n).name.starts_with("__"), _ => false };
   // A nullable binding is carried for a plain scalar (`integer?`): its value is the scalar's
   // own slot with a sentinel (@FR-L-Null).
@@ -173,7 +158,7 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
       }
     }
   }
-  nm = el_ex_object::instance_name(e, g, b!);
+  nm = el_ex_object::instance_name(e, g, b!, open: true);
   if nm != "" && el::def_nr(e, nm) < 0 {
     el_types::open_instance_bindings(e, g, fb.vars, fb.types);
   }
@@ -213,7 +198,7 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   }
   d = signature_instance(e, g, fb, nm);
   for bt in b!.types {
-    if el_types::base(bt) is TyVector || el_types::struct_enum_def(bt) >= 0 || el_ex_base::keyed_kind(el_types::base(bt)) {
+    if el_types::type_var(e, el_types::base(bt)) >= 0 || el_types::base(bt) is TyVector || el_types::struct_enum_def(bt) >= 0 || el_ex_base::keyed_kind(el_types::base(bt)) {
       continue;
     }
     btd = type_def_nr(e, el_types::without_deps(el_types::base(bt)));
@@ -376,8 +361,9 @@ fn mint_nested_of_refused(e: el::El, g: integer, h: integer, bound: ir::TypeT, c
 // a later pass would rewrite.
 pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::TypeT, closing: boolean = true) -> boolean {
   tmpl = el::def(e, g);
+  is_tv = el_types::type_var(e, el_types::base(bound)) >= 0;
   textual = el_types::base(bound) is TyText;
-  record = bound is TyReference;
+  record = bound is TyReference && !is_tv;
   has_fn_var = false;
   for v in tmpl.variables.variables {
     t = v.type_def[0] ?? ir::TyVoid;
@@ -520,7 +506,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   if (d_ret0 is TyOptional) && el_ex_tuple::every_result_is_a_tuple_read(e, code, true) {
     code = el_ex_tuple::keep_returned_tuple_reads(e, code, d_ret0);
   }
-  if tv_lowered(e, bound) || el_ex_tuple::has_tvnull(code) {
+  if (tv_lowered(e, bound) || el_ex_tuple::has_tvnull(code)) && !is_tv {
     tvv = el_vars::load(f);
     before_wt = len(tvv.work_texts);
     code = lower_tv_blocks(e, tvv, code, bound, stale_row);
@@ -559,6 +545,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   before_pf_wt = len(pfv.work_texts);
   code = resolve_pending_formats(e, pfv, code, h, bound);
   code = resolve_pending_absent(e, code, h, bound);
+  code = el_ex_pattern::resolve_pending_fields(e, pfv, code, h, bound);
   if len(pfv.work_texts) > before_pf_wt {
     code = match code {
       NdBlock { block: pfb } => {
@@ -600,6 +587,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     }
   }
   code = retarget_vector_formats(e, f, code);
+  code = el_ex_loop::retarget_coroutine_next(e, f, code);
   // (An instance answering a vector answers it bare: its body's block names no store, as a
   // function's delivered vector result does not.)
   if el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyVector {
@@ -625,7 +613,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   }
   if textual {
     tpv = el_vars::load(f);
-    code = el_ex_base::promote_assigned_text_params(tpv, code);
+    code = el_ex_base::promote_assigned_text_params(e, tpv, code);
     f = el_vars::stored(tpv);
   }
   e.b.data.definitions[d].variables = f;
@@ -761,6 +749,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   }
   code = el_ex_base::reconcile_monomorph_call_abis(e, f, code);
   e.b.data.definitions[d].code = [code];
+  el_par::expand_deferred_par(e, d, h, bound);
   if !join_bind {
     derive_monomorph_deps(e, d, g);
   }
@@ -1185,7 +1174,9 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
       }
       // A liveness test of the variable's value is the bound type's truth (`conv_bool_call`).
       if nm == "OpConvBoolFromRef" && len(a2) == 1 {
-        cb = el_types::base(bound);
+        arg_cv = match el_ir::unspan(a2[0]!) { NdVar { n: cv0 } => cv0, _ => -1 };
+        still_ref = arg_cv >= 0 && arg_cv < len(vars.vars) && (el_types::base(el_types::peel_link(el_vars::tp(vars, arg_cv))) is TyReference || match el_types::base(el_types::peel_link(el_vars::tp(vars, arg_cv))) { TyEnum { is_ref } => is_ref, _ => false });
+        cb = if still_ref { ir::TyVoid } else { el_types::base(bound) };
         conv = match cb {
           TyInteger { spec: _ } => "OpConvBoolFromInt",
           TyText { dep: _ } => "OpConvBoolFromText",
@@ -1958,8 +1949,9 @@ pub fn collect_nested(e: el::El, n: ir::Node, f: ir::Function, h: integer, bound
       }
       // (`user_only`: a standard-library template's call is skipped — on an unfilled body it may
       // be one Rust's fill builds in place, `filter` / `map`, and mints no instance for.)
-      dflt = if cd.def_type == el::DT_GENERIC { -1 } else { el_ex_base::bound_stub_default_fn(e, def_nr) };
-      tmpl_t = if cd.def_type == el::DT_GENERIC { def_nr } else { dflt };
+      ph = if cd.def_type == el::DT_GENERIC { -1 } else { el_ex_base::placeholder_instance_template(e, def_nr) };
+      dflt = if cd.def_type == el::DT_GENERIC || ph >= 0 { -1 } else { el_ex_base::bound_stub_default_fn(e, def_nr) };
+      tmpl_t = if cd.def_type == el::DT_GENERIC { def_nr } else if ph >= 0 { ph } else { dflt };
       if tmpl_t >= 0 && !seen && !(user_only && el::def(e, tmpl_t).source == el::STD_SOURCE) {
         ts: vector<ir::TypeT> = [];
         k = 0;
@@ -4192,6 +4184,12 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x: Ex, j: Ex) -> Ex {
   txt = b is TyText;
   // A struct enum is tested by its own null test (`null_test`'s enum arm), as `!` tests it.
   senum = el_convert::struct_enum(b);
+  if e.first_pass && el_types::is_unknown(b) {
+    if !(el_ir::unspan(x.code) is NdVar) {
+      el_vars::create_unique(vars, "ncr", b);
+    }
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
   if !record && !vec && !txt && !senum && !el_convert::plain_scalar(b) {
     el::refuse(e, "a `??` that returns, breaks or continues, over this type: {display_type_name(e, b)}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });

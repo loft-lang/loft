@@ -281,7 +281,17 @@ pub struct El {
   pub unsettled_calls: integer,
   pub ret_site_unsettled: boolean,
   pub unsettled_sites: vector<text>,
-  pub unresolved_pass1: vector<integer>
+  pub unresolved_pass1: vector<integer>,
+  pub par_deferred: vector<DeferredPar>
+}
+
+pub struct DeferredPar {
+  pub result_name: text,
+  pub worker: integer,
+  pub loop_nr: integer,
+  pub elem_var: integer,
+  pub elem_tp: ir::TypeT,
+  pub extra_tps: vector<ir::TypeT>
 }
 
 // An operator's `#loft` template: its definition and its loft body.
@@ -389,7 +399,8 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     unsettled_calls: 0,
     ret_site_unsettled: false,
     unsettled_sites: [],
-    unresolved_pass1: []
+    unresolved_pass1: [],
+    par_deferred: []
   }
 }
 

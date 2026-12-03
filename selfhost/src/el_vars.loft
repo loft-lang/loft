@@ -182,6 +182,7 @@ pub struct Vars {
   // The `x#count` counter a body asked of an open loop (`Function::loop_count_of`), by its loop
   // variable.
   pub loop_counts: vector<LoopCounter>,
+  pub field_loops: vector<integer> = [],
   pub loop_steps: vector<LoopCounter> = [],
   // The `while` loops open: loops of their own in `#break`'s count, which `active_loops` (the
   // `for` loops) does not hold.
@@ -1711,7 +1712,8 @@ pub fn take_loop_step_var(v: Vars, lv: integer) -> integer {
 // body first names it (`{lv}#count`, an `i32`) and registered on that loop.  -1 when `lv` walks no
 // open loop.
 pub fn loop_count(v: Vars, lv: integer) -> integer {
-  if !v.active_loops.contains(lv) {
+  in_active = v.active_loops.contains(lv);
+  if !in_active && !v.field_loops.contains(lv) {
     return -1;
   }
   for c in v.loop_counts {
@@ -1725,7 +1727,9 @@ pub fn loop_count(v: Vars, lv: integer) -> integer {
     c = add_variable(v, nm, ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } });
   }
   set_defined(v, c);
-  v.loop_counts += [LoopCounter { lv: lv, count: c }];
+  if in_active {
+    v.loop_counts += [LoopCounter { lv: lv, count: c }];
+  }
   c
 }
 

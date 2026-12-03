@@ -7,8 +7,6 @@ loft-suite/rules/binding/B-RefType-Return/2709-recursive-slot-place-return.loft	
 loft-suite/rules/binding/B-RefType-Return/2710-enum-and-dynamic-dispatcher-place-return.loft	refused a `&` scalar, text or tuple return	pass
 loft-suite/rules/binding/B-RefType-Return/place-return-records.loft	refused a `&` scalar, text or tuple return	pass
 loft-suite/rules/binding/B-RefType-Return/place-return-scalars-and-text.loft	refused a `&` scalar, text or tuple return	pass
-loft-suite/rules/calls/F-Recv/1826-an-operator-reaches-a-template-member-as-its-call-does.loft	refused a function over an existing name: #plus	pass
-loft-suite/rules/closures/L-CapOwn/unbound-and-chained-closures-release-captured-closures-once.loft	refused a call that is not of a function by its bare name: SParen	pass
 loft-suite/rules/concurrency/C-Arms/2568-parallel-arms-run-at-once.loft	fault exit 1	pass
 loft-suite/rules/concurrency/C-Det/par-workers-cross-const-views-keyed-stores-tuples-fns-and-narrow-rows.loft	refused a `&` scalar, text or tuple return	pass
 loft-suite/rules/heap/H-RefHome/a-generic-recursive-enum-links-its-nodes-through-locals.loft	refused a type with arguments, keys, a limit or a member: Tree	pass
@@ -22,17 +20,13 @@ loft-suite/rules/interfaces/G-Mono/generic-reflection-companions-shorthand-and-i
 loft-suite/rules/interfaces/G-Mono/reflection-and-field-iteration-specialise-per-monomorph.loft	refused a `type_name` of a type variable	pass
 loft-suite/rules/interfaces/G-Sat-Print/printable-formats-structs-enums-vectors-and-json-in-generics.loft	refused a generic body calling a bound's method this binding answers with no builtin	pass
 loft-suite/rules/interfaces/G-Type/a-compound-on-a-generic-structs-field-writes-that-field-once.loft	refused a type with arguments, keys, a limit or a member: Bag	pass
-loft-suite/rules/iteration/I-Count/a-fields-walk-numbers-the-fields-it-walks.loft	refused a variable attribute: #count	pass
-loft-suite/rules/iteration/I-Cursor/a-cursor-is-a-place-the-loop-and-next-step.loft	refused a `??` that returns, breaks or continues, over this type: unknown	pass
-loft-suite/rules/iteration/I-Enum/for-walks-an-enum-s-variants-in-declaration-order.loft	refused a name that is not a variable: `Ew` is an enum	pass
 loft-suite/rules/operational/E-Is/is-not-and-multi-variant-alternations-bind-and-narrow.loft	fault does not parse	pass
 loft-suite/rules/operational/E-Record/field-init-shorthand-desugars-in-structs-variants-and-updates.loft	fault does not parse	pass
 loft-suite/rules/tuples/T-Cons/1698-a-tuple-held-as-a-vector-element-is-a-place.loft	refused a tuple member of this subject: TyTuple	pass
 loft-suite/rules/tuples/T-Cons/2253-a-compound-member-copies-the-local-it-answers.loft	refused a vector `if` an arm of which answers a variable	pass
 loft-suite/rules/types/N-Guard/a-null-guard-narrows-a-type-variable.loft	refused a type with arguments, keys, a limit or a member: C	pass
-tests/scripts/1357-every-text-buffer-a-frame-mints-is-released.loft	refused a generic called at another generic's type variable	pass
-tests/scripts/2701-a-self-amp-method-works-on-every-type.loft	refused a method found in a foreign source	pass
-tests/scripts/2703-generic-type-inference-binds-through-amp-param.loft	refused an overload set member with a parameter of a type no key spells here	pass
+tests/scripts/1357-every-text-buffer-a-frame-mints-is-released.loft	refused a generic body holding a call over the variable	pass
+tests/scripts/2703-generic-type-inference-binds-through-amp-param.loft	refused a generic body holding a `OpCopyRecord` over the variable	pass
 tests/scripts/2706-tuple-comprehension-and-stored-member-deps.loft	refused a comprehension of this element type: TyTuple	pass
 tests/scripts/2707-collection-place-return-assign-and-append.loft	refused an assignment to a place that is not a plain local	pass
 tests/scripts/2708-place-return-chain-and-link-reshape.loft	refused a `&` reference to something other than a scalar or a vector place: TyRefVar	pass

@@ -1308,11 +1308,21 @@ fn operator_def(e: el::El, d: integer, form: text, lt: ir::TypeT, arity: integer
     el::refuse(e, "a method named as an operator form but not written `operator`: {form}");
     return -1;
   }
-  if def.def_type == el::DT_GENERIC {
-    el::refuse(e, "a template `operator` member");
-    return -1;
-  }
   d
+}
+
+// `Parser::cursor_step` (`@FR-I-Cursor`): the `operator next` definition or bound stub for `tp`, or -1.
+pub fn cursor_step(e: el::El, tp: ir::TypeT) -> integer {
+  pt = el_types::peel_link(tp);
+  tv = el_types::type_var(e, el_types::base(pt));
+  if tv >= 0 {
+    if len(el::def(e, tv).bounds) == 0 {
+      return -1;
+    }
+    return el::def_nr(e, el_ex_base::bound_stub_name(el::def(e, tv).name, "#next", 1));
+  }
+  d = find_op_method(e, "next", pt);
+  if d >= 0 && el::def(e, d).operator_form { d } else { -1 }
 }
 
 // `struct_enum_of`: the struct enum a value is of — its own, or a variant's parent — through a
