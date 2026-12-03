@@ -1,0 +1,370 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# @PLN236 P3 — field links against their neighbours: the probe batch
+
+A VALIDATION run, by a stream that changes nothing in loft: probes only, each with its answer
+worked out from the formal rules before it ran.  The defects below wait for the builder
+stream; nothing here is fixed and nothing is filed.
+
+- **Measured on** `tuxedo-loft2` at `a441a9105` and on `main` at `0526fcd0e`, both built
+  from source (2026-12-03).  The two answer every cell and probe alike except where a row
+  says otherwise (one probe, one checker verdict).
+- **Configurations**: the interpreter with `LOFT_STRICT_STORES=1 LOFT_POISON=1`, `--native`,
+  `--native --ship`, and the store records (`LOFT_OWN_ORACLE=check-records`) for every hand
+  probe; `#width 32` for the 33 idiom probes; `--html` in headless Chromium for eight; a
+  library in both import forms.
+- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 122 programs in six series
+  and a library,
+  run by `LOFT=<binary> probes/p3-field-links/run_probes.sh probes/p3-field-links/<series>`,
+  and the generated link matrix, `link_matrix.py`, 600 cells.  A probe whose expectation
+  is a refusal or a warning reads `ok` when that diagnostic is given.
+
+The family, as the docs state it (F21 § Links into a tree, LOFT_DECLARATIONS.md
+§ References, `00-vs-rust.html` § 15): a `&Tree?` parameter takes a FIELD and writes that
+field (`take_min(t.right)`); `slot = &slot.left` steps down; `slot = slot.right` writes the
+field the link stands on; a field link bound to a local (`n = &t.left`) is handed on the
+same way.  The rules: `(B-OutOfLine)`'s link clauses, `(B-Ref-Repoint)`, `(B-Ref-Reshape)`,
+`(B-Ref-Uniform)`, `(F-ParamRef)`.
+
+## The reading, before the tables
+
+**The family holds wherever the cursor stands on a CHILD field, and breaks at every ROOT.**
+A child field (a `Tree?` inside a `Tree`, stored out of line) is a place with an address,
+and a link to it is a link: 200 of 200 matrix cells, every idiom, every configuration.  A
+root — a variable, a holder's field (`bag.root`, `list.head`), a keyed element's field —
+is where every real walk STARTS, and each root has at least one broken channel: 171 of the
+400 root cells.  The cause is not one defect.  A cursor has one meaning in the rules and
+three implementations, chosen by the layout of the place it starts at, and
+`(B-OutOfLine)`'s sentence *"the layout is not observable"* is false in five ways measured
+below ([§ Design notes](#design-notes)).
+
+## What was crossed and held
+
+| Probes | Neighbour or idiom | Result |
+|---|---|---|
+| `a01` | `take_min`, verbatim from `00-vs-rust.html` § 15 | holds ×3, records clean |
+| `a02`, `a02v`, `a03` | insert by walking from a holder's field and from a variable; remove with the two-children case (`slot.key = take_min(slot.right)`) | holds |
+| `a04`, `a05`, `a11`, `a12`, `a12b` | a list: sorted insert, remove every match (an unlink inside a loop), reverse in place, splice in the middle and at the head | holds |
+| `a09`, `a10` | a caller's link handed on; rotate at a slot | holds |
+| `b01`–`b13` | the rule's own sentences: a whole write through a link, a write before and after a re-point, a callee's re-point leaves the caller's link, the call disturbs the field it hands over, a view of a moved child, the old value read twice | holds |
+| `c01`, `c02` | P4 record update and P5 user operator through a link | holds |
+| `c04`, `c04b` | a `match` capture written back; a link into an enum variant's child | holds |
+| `c05`, `c05d` | recursive forwarding (`append(slot.next, v)`), 5,000 frames deep | holds; `tail-call-not-jumped` names the 10,000-frame limit |
+| `c07`, `b13` | a child field of a vector element and of a hash element | holds |
+| `d01` | a `&` parameter given a `-> &Tree?` place return | holds |
+| `d02`, `d04`, `d05`, `d06`, `d07` | `par` workers each building a tree, a closure capture, a comprehension, a generator holding a link across `yield`, a method with a `&` self | holds |
+| `o01` | declaration order: every item below its first use (C4) | holds |
+| `library/` | insert, remove, take_min, a place return and a caller's link, the library found by `--lib` with `use slotlib::*` and beside the program with qualified names | holds ×3 |
+| `soundness/r01`–`r05`, `r07`, `r09`, `r10`, `r08d`–`r08f`, `r08l` | a place that ends under a live link — an ancestor overwritten, nulled or reassigned, a vector grown, in this frame, in a callee, through a second link, across a loop back edge | refused, each with the link named |
+| `soundness/s01`–`s04`, `n01`–`n04` | liveness (a dead link refuses nothing); a narrowing ends at a re-point and at a whole write | holds |
+| all 33 idiom probes | `#width 32` | holds |
+| `a03`, `a12`, `c05`, `d02`, `d06` | `--html` | holds |
+
+## The link matrix
+
+`link_matrix.py` generates one program per cell `<start>.<walker>.<depth>.<op>` and takes
+the expected line from a Python list, never from a run.  The list at the start is `1,2,3`.
+
+- **start**: `child` (`l.next`), `velem` (`vs[0].next`), `holder` (`h.head`, an `L?` field
+  of another struct: stored in line with a tag, `sizeof` 32 against 24 for the non-null
+  twin), `var` (`head: L?`), `helem` (`b.by["x"].head`), `place` (`nx(l)`, a `-> &L?`
+  return);
+- **walker**: a local `link`, a `&L?` `param`, the same function through a function value
+  (`fnvalue`), a `lambda`;
+- **depth**: 0, 1, 3 re-points (3 stands past the end);
+- **op**: `read`, `fieldwrite`, `insert` (`cur = L { v: 9, next: cur }`), `replace`,
+  `unlink` (`cur = cur.next`), `clear`, `walk`, `fill2` (write, step, write) and `fill`
+  (the same as a loop).
+
+600 cells, 171 not ok, **the same 171 on both builds and on both backends**, with the same
+verdict in each.  Not ok per 25 cells:
+
+| start | link | param | fnvalue | lambda |
+|---|---|---|---|---|
+| `child` | 0 | 0 | 0 | 0 |
+| `velem` | 0 | 0 | 0 | 0 |
+| `var` | 5 wrong | 1 wrong | 1 wrong | 1 wrong |
+| `holder` | 18 refused, 3 runaway, 1 wrong | 1 wrong | 20 wrong | 20 wrong |
+| `helem` | 18 refused, 2 runaway, 1 crash, 1 wrong | 25 refused | 20 wrong | 20 wrong |
+| `place` | 13 store faults | 0 | 0 | 0 |
+
+The five cells of `holder` and `helem` × `fnvalue`/`lambda` that read ok change nothing
+(a walk, a read past the end), so no cell that does anything holds there.
+
+## Defects
+
+Each answers the same on both builds, on `--native` and `--native --ship`, unless it says
+otherwise.
+
+### D1 — re-pointing a local link that was bound to a variable writes the variable (silent)
+
+```loft
+head: L? = mk();                 // 1,2,3
+cur = &head; cur = &cur.next;    // a step, no write
+println(show(head));             // 2,3,.   — expected 1,2,3,.
+```
+
+`(B-Ref-Repoint)`: *"the old source is neither written nor released"*.  The step stores the
+new place into the variable the link was bound to, so the list loses its head at every
+step: three steps leave `head` absent.  `(B-OutOfLine)` refuses a WHOLE write through such
+a link and says *"a field write through that link is not affected"*; the read, the field
+write and the bare walk are the five wrong cells (`var.link.1.read`, `.1.fieldwrite`,
+`.1.walk`, `.3.read`, `.3.walk`; `link-root/k17`).  In a browser the same.
+
+### D2 — a `&Record` parameter through a function value or a lambda, given a record stored in line
+
+`g = w; g(h.head)` and `g = fn(slot: &L?) { … }; g(h.head)`: the callee reads the field as
+absent (`-1` for `1`) and every write is lost — 80 matrix cells.  It is not a property of
+recursive types: `alias/q17` is the twin with no recursion (`struct Out { a: In? }`,
+`g = set; g(o.a)` leaves `1 old` for `5 x`), and with the field non-null (`alias/q16`) the
+call frees a store twice.  A scalar field through a function value holds (`q15`), and a
+child field holds in all 100 cells.  This is P2-D6's channel — a call through a function
+value has no callee definition to read the place's kind from — meeting P2-D7's slot.
+
+### D3 — a write-then-step loop through a `&` parameter, started at a root
+
+```loft
+fn fill(slot: &L?, xs: vector<integer>) { for x in xs { slot = L { v: x }; slot = &slot.next; } }
+h = List { n: 0 }; fill(h.head, [7, 8]);       // 8,8,.   — expected 7,8,.
+```
+
+The first node is written twice.  With six elements the interpreter reads a freed store
+and the C backend frees one twice (`link-root/k28`); the store records report nothing.
+The boundary (`link-root/k09`–`k11`, `k23`–`k28`, the matrix's `fill` and `fill2`
+columns): the same statements in a straight line hold; the loop holds from a child field;
+a loop that writes `L { v: x, next: slot }` holds (`a12b`); a loop of unlinks holds
+(`a05`).  What fails is a fresh literal written at depth 0 into a variable or a holder's
+field, then a step, across a loop's back edge.
+
+### D4 — two `&` arguments naming nested places are admitted
+
+```loft
+fn zap(slot: &Tree?, other: &Tree?, host: Tree) -> integer {
+  slot = null; host.right = Tree { key: 7, left: Tree { key: 8 } }; other.key = 5; host.right.key ?? -1 }
+k = zap(t.left, t.left.left, t);     // 7 (- 1 ((- 5 -) 7 -))
+```
+
+`slot = null` releases the node `other` names; the write through `other` then lands in the
+node built next (`8` became `5`), with strict stores and poison silent.  `(B-Ref-Reshape)`
+*"keys on the aliasing relation, not on the token"* and refuses the same shape for a vector
+(`r08l`: *"cannot pass both `h` and a reference into it"*), for a plain parameter beside a
+`&` one (`r08e`, `r08f`) and for a caller's link beside a callee's write (`r08d`).  What it
+does not see is a WHOLE write through one `&S?` parameter ending the place of another:
+
+| Probe | Shape | Answer |
+|---|---|---|
+| `r08` | `zap(t.left, t.left.left)`: null the outer, write and read the inner | `-1`, the write dropped |
+| `r08b` | the same, a node built in between | the write lands in the new node |
+| `r08j` | the outer overwritten with a literal | the write lands in the literal's child |
+| `r08k` | the inner a `&integer` naming a key below | the write dropped |
+| `r08i` | the outer unlinked (`slot = slot.left`) | lands on the node that moved up |
+| `r08g` | two of the caller's links, one inside the other | a store-bounds panic; on `main` the memory limit |
+| `r08c` | the same slot twice | consistent: both name one place |
+
+### D5 — a `&Record` parameter given a record stored in line is a copy, stored back at return
+
+Not a crash and not always wrong, and the widest finding of the pass, so it is told as a
+table.  A second path to the same place — the holder passed beside its field — shows
+whether the parameter is the link `(B-Ref-Read)` says it is (*"yields the source's CURRENT
+value (live)"*):
+
+| Argument handed to the `&` parameter | Probe | Inside the callee | |
+|---|---|---|---|
+| a variable (a record, an `L?`) | `q13`, `q21` | live | |
+| a scalar field, a scalar element | `q10`, `q11` | live | |
+| a text field, a vector field | `q18`–`q20` | live | |
+| a child field (out of line) | `q01`, `q02` | live | the rule: *"made when the callee makes it"* |
+| a nullable record field stored in line | `q03`–`q05` | **stale both ways** | |
+| a non-null record field | `q06` | **stale** | |
+| a record element of a vector | `q07` | **stale** | |
+
+For the last three the callee works on a temporary and the call site stores it back when
+the call returns (`src/parser/calls.rs`, the block named `amp slot write-back`).  Three
+things follow, each measured:
+
+- the callee's write is not seen through the holder until the call returns
+  (`q03`: `slot = L { v: 9 }; show(h.head)` answers `1,.`), and the holder's write is not
+  seen through the parameter (`q05`);
+- **a lost update** (`q08`): the callee writes one field through the holder and replaces
+  the record through the parameter, and the store-back undoes the first write — `old 5`
+  for `new 5`;
+- a call that has no call site to store back from loses everything: D2.
+
+A parameter that only writes fields is not copied (`q09`, and the compiler says the `&` is
+not needed there), so the same function turns from a link into a copy when a whole write
+is added to its body.
+
+### D6 — a link of a place return, re-pointed and then written whole, frees a store twice
+
+`cur = &nx(l); cur = &cur.next; cur = L { v: 9, next: cur };` answers right and then fails
+*"a store was freed twice"* — 13 matrix cells (`place.link`), both backends.  The store
+records report it (`RED n_main: store-re-free`), so the checker's half is paid.
+
+### D7 — a `&S?` parameter given a variable that a closure in the same call reads
+
+`f(head, fn() -> text { show(head) })` where `f` writes `slot` whole and then calls the
+closure: the interpreter reads a freed store, the C backend frees one twice (`alias/q14`);
+the store records report it.
+The neighbour `soundness/r06` — a closure that nulls an ancestor of a live link — is
+refused on `tuxedo-loft2` and runs silently on `main`.
+
+### D8 — a generic function with a `&Node<T>?` parameter
+
+`fn setv<T>(slot: &Node<T>?, x: T) { slot = Node { v: x }; }` frees a store twice
+(`generic/g3`), and `slot = &slot.next` inside a generic function is refused as *"not
+addressable"* (`generic/g4`).  The same type through a concrete function and through a
+local link holds (`g1`, `g2`).  The store records report `g3` on `main`
+(`RED i_7integer_n_setv: store-wrong-end`) and are silent on `tuxedo-loft2`: a checker
+verdict lost between the two.
+
+### D9 — a read-only record parameter is passed by value (a backend disagreement)
+
+Found by `alias/q12`, outside the family proper:
+
+```loft
+fn f(x: &integer, c: C) -> integer { x = 5; c.n }
+inside = f(c.n, c);          // interpreter 1, --native 5, --native --ship 1
+```
+
+The interpreter's signature for `f` is `c:(integer, integer)`: a small record the callee
+only reads is handed over as its fields, read at the call.  `(F-ParamHeap)` says a plain
+parameter aliases the caller's record, and the three configurations do not agree.
+
+## Gaps — refusals the rules do not give
+
+| ID | Refused | Taken | Message |
+|---|---|---|---|
+| G1 | a link to anything BELOW a nullable record field stored in line: `cur = &b.root.right` (`k18`), two below (`k22`), `e = &x.a.n` (`k31`), `inc(x.a.n)` (`k29`), and the re-point `cur = &h.head; cur = &cur.next` (32 matrix cells) | the same paths through a non-null field (`k20`, `k30`), through a child (`k32`), through a view bound first (`k21`), and `set(b.root.right, 2)` with a `&Tree?` parameter (`k19`) | *"`&` requires an addressable operand … not a temporary"*, for a struct field |
+| G2 | a keyed element's field handed to a `&` parameter: `w(b.by["x"].head)` (25 cells) | a local link to the same field at depth 0 | *"Cannot pass a literal or expression to a '&' parameter — assign to a variable first"* |
+| G3 | by rule: a whole write through a local link bound to a variable and re-pointed into a field (`k16`).  The implementation refuses the same for a holder's field, calling it *"a variable"* (4 matrix cells, `holder.link.0.fill`) | the `&` parameter does exactly this from a variable and from a holder's field (`a02v`, `k05`, `k15`) | names the cure |
+| G4 | `slot = &slot.next` in a generic function (D8) | the concrete function | *"addressable operand"* |
+
+At depth 0 the local link to a holder's field is P2-D7's cell with worse symptoms than P2
+measured: `cur = &h.head; cur = L { v: 9 }` allocates until the memory limit (5 cells,
+`k06`), `cur = null` is dropped, and the keyed element's unlink crashes.
+
+## The lint, the checker and the messages
+
+- **`walk-or-write` cannot see a list.**  The lint fires on a walk that drops a SIBLING
+  subtree (`lint/w1`).  A list node has no sibling, so the commonest slip on the commonest
+  recursive shape is silent: `while slot.next != null { slot = slot.next; }` turns
+  `0,1,2,3` into `0,3` through a parameter and through a local link (`w2`, `w3`).
+  DIAGNOSTICS.md states the exception; the three user docs do not ([§ The docs
+  check](#the-docs-check)).  No structural test separates the slip from the drain idiom
+  (`while slot != null { slot = slot.next; n += 1; }`), which is a correct program.
+- **The store records miss D3** (`k28` frees a store twice at run time; the checker reads
+  clean) and D2's double free (`q16`), and lost D8 between builds.  They report D6 and D7.
+- **Messages that name the wrong thing**: a tree's null write is described as a vector
+  removal — *"a removal renumbers the remaining elements … Pass the INDEX instead"* (`r05`,
+  `r06`, `r08e`, `r08f`); a child path is *"the element handed to parameter 1 … guard the
+  index (`if i < len(v)`)"* (`k32`, `r08k`); a closure is `__lambda_main_0` (`r06`).
+
+## The docs check
+
+| Claim | Where | Probe | Class |
+|---|---|---|---|
+| a `&Tree?` parameter takes a field and writes it; `take_min(t.right)` | F21, LOFT_DECLARATIONS, `00-vs-rust` § 15 | `a01`, `a03` | holds |
+| `slot = &slot.left` steps, `slot = slot.right` unlinks | the same three | `a01`–`a12` | holds |
+| a field link bound to a local can be handed on the same way | F21 | `a09`, `library/` | holds from a child field; refused or wrong from a root (D1, G1, G3) — *missing* |
+| in a loop, a walk without the `&` warns (`walk-or-write`) | F21, LOFT_DECLARATIONS, `00-vs-rust` | `lint/w1`–`w3` | **wrong** for a list; DIAGNOSTICS.md is right |
+| `b = &c` re-points and leaves the old source untouched | LOFT_DECLARATIONS | `b02`, `k17` | holds for a field; **wrong** for a variable (D1) |
+| the operand of `&` is a variable, a struct field, a vector element or a `-> &T` call; `v[i]` and `s.field` pass directly to a `&` parameter | LOFT_DECLARATIONS, the `loft-write` skill | `k18`, `k29`, `k31`, `helem.param` | **wrong** below a nullable record field and for a keyed element's field (G1, G2) |
+| an `S?` field stored in line answers as a child does; the layout is not observable | `(B-OutOfLine)` | the matrix, `alias/` | **wrong** in five ways ([§ Design notes](#design-notes)) |
+| a whole write through a `&` parameter is made when the callee makes it | `(B-OutOfLine)` | `q01`–`q08` | holds for a child; *missing* for every other place, where the implementation has two answers (D5) |
+| *missing:* the 10,000-frame limit of the recursive form; that a `&` parameter is not live for a record stored in line; that two `&` arguments may not nest | | `c05d`, `q03`, `r08` | missing |
+
+No doc was edited: the catalogue issue and the user docs are the builder's to change with
+the fixes.
+
+## Design notes
+
+**1. A cursor has one meaning and three implementations, and the layout picks.**  The
+rules give one sentence: a `&S?` names a place, reads see the place, a whole write is the
+place's write, a re-point moves the link and touches nothing.  Measured, the place is one
+of three things:
+
+| The place | What the link holds | Where it is right |
+|---|---|---|
+| a child field, out of line | the slot | everywhere: 200 of 200 cells |
+| a variable | the variable's slot | a `&` parameter, directly called; a local link until its first re-point (D1) |
+| a record stored in line | a `&` parameter: a temporary, stored back at return.  A local link: the payload's address, past the tag | a direct call that nobody observes from a second path |
+
+and the five ways the layout shows through are: what `&` can name at all (G1, G2); when a
+write lands (D5); whether a function value can carry the link (D2); whether a link can
+walk away from where it was bound (D1, G3); and a loop's second turn (D3).
+`(B-OutOfLine)`'s refusal clause — a link bound to a variable and then to a field *"has no
+one place such a write could land in"* — is the rule conceding the second row: the `&`
+parameter lands that very write (`a02v`, `k15`), so the place exists; what does not exist
+is a local link that remembers which kind of place it stands on.  A user meets this as two
+spellings of one cursor with different powers: the parameter that works from a root and
+the local link that does not, with a rule that says they are the same.
+
+This continues P2's third note (a place's kind is recorded per function and absent from
+the place), and P3 adds the measurements that make it more than a function-value defect:
+the kind is also missing from a LOCAL link, and the in-line record has no link form at
+all.  **Proposed, in rising cost** (none built here):
+
+1. **The link matrix as a gate**, beside the return matrix and the place matrix.  It is
+   generated, its answers come from a list model, and the interpreter runs its 600 cells
+   in 1 min 44 s on the debug build.
+2. **Four rule sentences**, each a choice the owner makes before anything is built
+   ([§ Rules owed](#rules-owed)).
+3. **The build**, for the builder's stream to size: a link's value carries the kind of
+   place it names — variable slot, child slot, tagged in-line slot — at run time, so a
+   re-point may change it and a function value needs no definition to read it from; and an
+   in-line record handed to a `&` parameter is handed as its address in the holder's store
+   and not as a temporary.  **Assumed, not measured:** that the cell a slot-place call
+   returns today (`SLOT_FIELD_BIT`, `src/keys.rs`) can carry a third kind; why the
+   store-back temporary was chosen (a whole write builds its record in a store of its own,
+   and an in-line field has none — read from the comment at the call site, not from the
+   history); what the tag costs a call that passes a bare address today.
+
+**2. The step and the unlink differ by one character, and nothing can guard the list.**
+`slot = &slot.next` walks; `slot = slot.next` removes a node.  Rust tells them apart by
+type; loft chose the `&` at the bind and a lint.  The lint's test — a sibling subtree is
+dropped — is exact for a tree and empty for a list, and no test on a list separates the
+slip from the drain.  That is a limit of the chosen spelling, not a defect of the lint.
+What is owed is the docs: three of them promise the warning without the exception.
+
+## Rules owed
+
+1. **When does a write through a `&` parameter land?**  `(B-Ref-Read)` and
+   `(B-OutOfLine)` say at the write; `(F-ParamRef)` calls the parameter *"the explicit
+   write-back channel"* and names no moment; the implementation does both, by layout (D5).
+   Two rules answer one program differently, which is the owner's call.  The measured
+   state argues for *at the write*: six of the nine argument kinds already behave so, and
+   the other reading makes `q08`'s lost update the defined answer.
+2. **Two `&` arguments, one inside the other.**  `(B-Ref-Reshape)` names `f(v[i], v)`;
+   the pair of two `&` places is not written, and the vector twin is already refused
+   (D4).  One sentence: an argument whose place lies inside another `&` argument's place
+   is refused when the callee writes the outer one whole.
+3. **`(B-OutOfLine)`'s refusal clause.**  It names *"a whole variable"*; the
+   implementation applies it to a holder's field under the same words, and the `&`
+   parameter is exempt from it (G3).  It says which places it covers, or it goes when a
+   link carries its kind.
+4. **What `&` can name.**  `(B-Ref-Lvalue)` lists a variable, a field and an element with
+   no exception; G1 and G2 are exceptions by layout.  They are fixed, or the rule lists
+   them and `(B-OutOfLine)` drops *"not observable"*.
+5. **A `&` parameter through a function value** — `(O-Opaque)` × `(F-ParamRef)` has no
+   sentence and no cell; D2 is its first.
+
+## Features wanted
+
+None.  Every idiom of the outside set has a loft spelling that the rules already define;
+what fails is the spelling at a root.  Recorded so the next pass does not raise them: a
+cursor stored in a struct field (an iterator that keeps its place) was not met in a
+consumer, a library or an issue; the recursive `append(slot.next, v)` stops at 10,000
+frames by design and its warning says so.
+
+## What the batch did not cross
+
+The link matrix on a two-child tree, on an enum variant's child, on a tuple member and on
+a `vector<S?>` element; the matrix under `#width 32`, in a browser and through a library
+(the hand probes ran there); `par` workers writing through a link from a root; a generator
+holding a `&` PARAMETER across `yield`, where the store-back of D5 has no return to run
+at; the hand probes on `main`'s C backend (the matrix ran there, the hand probes on the
+interpreter only).  Owed from P0 as before: the rows in RULE_CROSSINGS.md and the slot
+matrix, which follow the fixes and are the gathering stream's.

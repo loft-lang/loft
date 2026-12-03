@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — where a cursor may START: a local link against a `&` parameter (p3-field-links.md).
+// EXPECT: 1,7,8,9,.
+struct L { v: integer, next: L? }
+struct List { head: L?, n: integer }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+fn mk() -> L { L { v: 1, next: L { v: 2, next: L { v: 3 } } } }
+fn fill(slot: &L?, xs: vector<integer>) { for x in xs { slot = L { v: x }; slot = &slot.next; } }
+fn main() { l = L { v: 1 }; fill(l.next, [7, 8, 9]); println(show(l)); }

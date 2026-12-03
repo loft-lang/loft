@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — is a `&` parameter a live link DURING the call?  A second path to the same place tells (p3-field-links.md).
+// A text field through `&text`, read through the holder inside the callee.
+// EXPECT: new new
+struct C { s: text, m: integer }
+fn f(x: &text, c: C) -> text { x = "new"; k = c.s; c.m = 1; k }
+fn main() { c = C { s: "old", m: 2 }; inside = f(c.s, c); println("{inside} {c.s}"); }

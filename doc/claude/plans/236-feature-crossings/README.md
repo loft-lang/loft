@@ -15,7 +15,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 | P1 — The inventory: families, their rules, their idioms | ✅ 11 families, 50 rules, 35 of them naming two or fewer neighbours; `exit`, `contains` and library auto-loading have no rule ([p1-inventory.md](p1-inventory.md)) |
 | P1c — The catalogue pass: every `@F` issue our families touch, its claims against the language | 🟡 ~160 claims checked; docs and 10 catalogue issues fixed; defects D1–D7 to fix before P2; C6–C8 wait on the owner ([p1c-catalogue.md](p1c-catalogue.md)) |
 | The families of the whole language — every rule assigned once, each family's examination so far | 🟡 20 surface families, none locked; the rings are a proposal for the owner ([families.md](families.md)) |
-| P2–P12 — One crossing pass per family, zero open before the next | ⬜ next: P2, opening with P0's three debts |
+| P2–P12 — One crossing pass per family, zero open before the next | 🟡 P2 and P3 validated, their defects with the builder stream ([§ P2](#p2--the-validation-batches-what-they-found-and-what-was-ruled), [§ P3](#p3--the-validation-batch-what-it-found)); P0's three debts still open |
 | P13 — Every "cannot" in the user docs is a failing-when-lifted cell | ⬜ not started |
 | Feature & docs check — every claim about the family run as a probe, in every pass from P2 on | ⬜ starts with P2 ([§ Feature & docs check](#feature--docs-check--every-pass)) |
 | Rules and features — evaluated in every pass from P2 on | 🟡 seeded from P0 and P1: five rule candidates, two features to classify ([§ Candidates](#candidates)) |
@@ -477,6 +477,55 @@ it is owed:
 Not crossed yet in P2: the extensions listed in
 [p2-recursive-types.md § What the two batches did not cross](p2-recursive-types.md#what-the-two-batches-did-not-cross),
 and P0's rows in RULE_CROSSINGS.md and the slot matrix, which follow the fixes.
+
+## P3 — the validation batch: what it found
+
+The same stream ran P3 without changing loft ([p3-field-links.md](p3-field-links.md), probes
+in [probes/p3-field-links/](probes/p3-field-links/)); measured on `tuxedo-loft2` at
+`a441a9105` and on `main` at `0526fcd0e`, which answer alike but for P3-D7's neighbour and
+one checker verdict.  **Field links hold wherever the cursor stands on a child field** —
+the docs' `take_min`, insert, remove, rotate, splice, the rule's own sentences, record
+update, operators, `match`, `par`, closures, a generator, a library, `#width 32`, a
+browser, and 200 of 200 matrix cells — **and break at every root a walk starts from**: a
+variable, a holder's field, a keyed element's field, 171 of 400 cells.
+
+| ID | Kind | What | Evidence | Owed |
+|---|---|---|---|---|
+| P3-D1 | Defect (`silent-wrong`) | re-pointing a local link that was bound to a VARIABLE writes the variable: `cur = &head; cur = &cur.next;` leaves `head` without its first node | 5 matrix cells, `link-root/k17` | the compiler; `(B-Ref-Repoint)` already rules it |
+| P3-D2 | Defect (`silent-wrong`, store lifetime) | a `&Record` parameter called through a function value or a lambda and given a record stored in line reads it absent and loses every write; with a non-null field it frees a store twice; recursion is not needed | 80 matrix cells, `alias/q15`–`q17` | the compiler; P2-D6's channel meeting P2-D7's slot |
+| P3-D3 | Defect (`silent-wrong`, store lifetime) | a loop of write-then-step through a `&` parameter, started at a variable or a holder's field, writes the first node twice; six elements read a freed store; the store records are silent | 4 matrix cells, `link-root/k23`–`k28` | the compiler, the records and the checker |
+| P3-D4 | Defect (`silent-wrong`, a soundness hole) | two `&` arguments naming nested places are admitted (`zap(t.left, t.left.left)`); a whole write through the outer ends the inner, whose write then lands in the next node built; the vector twin is refused | `soundness/r08`–`r08k` (7 probes) | `(B-Ref-Reshape)` names the pair; the refusal |
+| P3-D5 | Finding (`silent-wrong`; a rule to choose first) | a `&Record` parameter given a record stored in line — a nullable or non-null record field, a record element — is a temporary stored back at return: stale both ways inside the callee, and a write the callee makes through the holder is undone (`old 5` for `new 5`); a variable, a scalar, text or vector field and a child field are live | `alias/q01`–`q21` | rule 1 of [§ Rules owed](p3-field-links.md#rules-owed), then the build |
+| P3-D6 | Defect (store lifetime) | a link of a place return, re-pointed and written whole, frees a store twice; the store records report it | 13 matrix cells | the compiler |
+| P3-D7 | Defect (store lifetime) | a `&S?` parameter given a variable that a closure in the same call reads: a freed store read, or freed twice; a closure nulling an ancestor of a live link runs silently on `main` and is refused on `tuxedo-loft2` | `alias/q14`, `soundness/r06` | the compiler |
+| P3-D8 | Defect (store lifetime, generics) | a whole write through a `&Node<T>?` parameter of a generic function frees a store twice, and its re-point is refused; the store records report it on `main` and not on `tuxedo-loft2` | `generic/g1`–`g4` | the compiler; the lost checker verdict |
+| P3-D9 | Defect (`silent-wrong`, a backend disagreement) | a small record a callee only reads is passed as its fields: `fn f(x: &integer, c: C) -> integer { x = 5; c.n }` answers 1 on the interpreter and under `--ship`, 5 under `--native` | `alias/q12` | `(F-ParamHeap)`: the three configurations agree |
+| P3-G1 | Gap (refusal) | nothing BELOW a nullable record field stored in line can be linked or handed to `&` — `cur = &b.root.right`, `inc(x.a.n)` — where a non-null field, a child and a view bound first are taken | 32 matrix cells, `link-root/k18`–`k32` | fixed, or `(B-Ref-Lvalue)` lists it |
+| P3-G2 | Gap (refusal) | a keyed element's field is not accepted by a `&` parameter, where a local link binds it | 25 matrix cells | the same |
+| P3-G3 | Gap (a rule to revisit) | `(B-OutOfLine)` refuses a whole write through a local link that went from a variable to a field; the `&` parameter makes that write | `link-root/k05`, `k15`, `k16`, `a02v` | the first design note below |
+| P3-L1 | Lint and docs | `walk-or-write` is silent on a list by design (no sibling is dropped), so `while slot.next != null { slot = slot.next; }` empties one silently; F21, LOFT_DECLARATIONS.md and `00-vs-rust.html` promise the warning without the exception | `lint/w1`–`w3` | the three docs; the catalogue issue |
+
+**Two design notes** (for the owner; none is built here), in full in
+[p3-field-links.md § Design notes](p3-field-links.md#design-notes):
+
+- **A cursor has one meaning and three implementations, and the layout of the place picks.**
+  A child field's link holds the slot; a variable's holds the variable; a record stored in
+  line has no link at all — a `&` parameter gets a temporary stored back at return, a local
+  link gets the payload's address.  `(B-OutOfLine)` says the layout is not observable, and
+  it is in five ways: what `&` can name (G1, G2), when a write lands (D5), whether a
+  function value carries the link (D2), whether a link can walk away from where it was
+  bound (D1, G3), and a loop's second turn (D3).  The refusal clause of `(B-OutOfLine)` is
+  the rule conceding it: the `&` parameter lands the write the clause calls impossible.
+  This is the third note of P2's set arriving from the other side — a place's KIND is
+  missing from the link, as it is from the place return.  Proposed: the link matrix as a
+  gate (600 cells, 1 min 44 s on the interpreter); the four rule sentences of § Rules owed;
+  then a link value that carries its kind at run time, and an in-line record handed to `&`
+  by its address.
+- **The step and the unlink differ by one `&`, and no lint can guard a list.**  A limit of
+  the spelling the owner chose over Rust's types, to be stated where the feature is taught.
+
+Rules owed: five, the first the owner's to choose (when a write through a `&` parameter
+lands).  Features wanted: none.
 
 ## P13 — "cannot" claims expire (XS–S)
 

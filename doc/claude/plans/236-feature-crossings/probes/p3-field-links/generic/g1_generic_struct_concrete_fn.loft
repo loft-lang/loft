@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link into a generic node, the function concrete (p3-field-links.md).
+// EXPECT: 3 6
+struct Node<T> { v: T, next: Node<T>? }
+struct Stack<T> { head: Node<T>?, n: integer }
+fn pushi(slot: &Node<integer>?, x: integer) { while slot != null { slot = &slot.next; } slot = Node { v: x }; }
+fn main() { s: Stack<integer> = Stack { n: 0 }; for x in [1, 2, 3] { pushi(s.head, x); } n = 0; t = 0; c = s.head; while c != null { n += 1; t += c.v; c = c.next; } println("{n} {t}"); }

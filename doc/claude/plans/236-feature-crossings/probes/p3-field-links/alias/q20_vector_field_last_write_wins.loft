@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — is a `&` parameter a live link DURING the call?  A second path to the same place tells (p3-field-links.md).
+// A vector field: the callee appends through the holder, the reference replaces: the last write wins.
+// EXPECT: 3
+struct C { v: vector<integer>, m: integer }
+fn f(x: &vector<integer>, c: C) { x = [7, 7]; c.v += [8]; }
+fn main() { c = C { v: [1], m: 2 }; f(c.v, c); println("{len(c.v)}"); }

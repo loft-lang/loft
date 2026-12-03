@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — field links against their neighbours (p3-field-links.md).
+// EXPECT: 3 6 abc
+struct Node<T> { v: T, next: Node<T>? }
+struct Stack<T> { head: Node<T>?, n: integer }
+fn push<T>(slot: &Node<T>?, x: T) { while slot != null { slot = &slot.next; } slot = Node { v: x }; }
+fn main() { s: Stack<integer> = Stack { n: 0 }; for x in [1, 2, 3] { push(s.head, x); }
+  n = 0; t = 0; c = s.head; while c != null { n += 1; t += c.v; c = c.next; }
+  w: Stack<text> = Stack { n: 0 }; for x in ["a", "b", "c"] { push(w.head, x); } o = ""; d = w.head; while d != null { o += d.v; d = d.next; }
+  println("{n} {t} {o}"); }

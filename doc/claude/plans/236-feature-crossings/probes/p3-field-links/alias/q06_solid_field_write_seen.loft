@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — is a `&` parameter a live link DURING the call?  A second path to the same place tells (p3-field-links.md).
+// A non-null in-line record field through `&L`.
+// EXPECT: 5,. 5,.
+struct L { v: integer, next: L? }
+struct List { head: L?, n: integer }
+struct Solid { head: L, n: integer }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+fn f(slot: &L, h: Solid) -> text { slot.v = 5; slot = L { v: slot.v }; show(h.head) }
+fn main() { h = Solid { n: 0, head: L { v: 1 } }; inside = f(h.head, h); println("{inside} {show(h.head)}"); }
