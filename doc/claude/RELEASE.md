@@ -387,6 +387,37 @@ registry's own rules, so a library's defect would turn the toolchain's gate red 
 § What forces a release says the registry is never release-coupled.  `revalidate-libs` stays:
 *does this loft break a shipped library* is the coupling that matters.
 
+### Running the gate: once, to the end
+
+The gate is about 180 jobs and takes over two and a half hours with the runners free; its
+slowest legs (the sanitizer and poison sweeps, valgrind, the lowering census, the msvc and
+Android sweeps, the whole-corpus sweep) report last.  A fix round that restarts it pays all of
+that again, so the gate is run as few times as the evidence needs:
+
+- **Its `ci.yml` legs ARE the CI run.**  The gate calls the whole `ci.yml` matrix (48 jobs), so
+  dispatching `ci.yml` beside it runs those jobs twice on the same runners and halves both.
+  Dispatch the gate alone.
+- **Before dispatching, run here the legs that find late reds** on the candidate's release
+  build: `./scripts/find_problems.sh --changed` (the repo guards, e.g. `par_contexts`),
+  `cargo test --release --test wrap loft_suite_whole_corpus -- --ignored`,
+  `python3 scripts/bind_census.py --loft target/release/loft --suite ../loft-suite --writer c
+  --check`, and `scripts/valgrind-sweep.sh`.  Each answers in minutes what the gate answers in
+  hours.
+- **Once dispatched, let it finish.**  A run is discovery: every red it finds is fixed on the
+  branch while it goes on, and the gate is dispatched again once, on the commit that carries
+  all the fixes.  Cancelling it for one fix throws away the reds the rest of it would have
+  found.
+- **Prove each fix with its own leg**, never with the gate: the failing test locally, or a
+  probe run of only that test on the runner that failed (`gh workflow run ci.yml -f os=…`
+  with its filter).
+- **A leg red for load** (a speed bar in `browser-threads`, an Android emulator that lost its
+  GPU) is re-run alone once the run has finished — `gh run rerun <run> --failed` — not
+  re-dispatched.
+- **A cancelled run keeps the gate's concurrency group until it reads `completed`**, so the
+  next dispatch waits behind it: confirm it (`gh run view <run> --json status`), and
+  `gh api -X POST repos/loft-lang/loft/actions/runs/<run>/force-cancel` one that stays
+  `in_progress`.
+
 ### WASM endpoint — our primary deliverable must work
 
 The browser WASM bundle (`doc/pkg/loft_bg.wasm` + `doc/pkg/loft.js`)
