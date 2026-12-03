@@ -16,7 +16,7 @@ stream; nothing here is fixed and nothing is filed.
   `--native --ship`, and the store records (`LOFT_OWN_ORACLE=check-records`) for every hand
   probe; `#width 32` for the 33 idiom probes; `--html` in headless Chromium for eight; a
   library in both import forms.
-- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 278 programs in ten series
+- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 294 programs in eleven series
   and a library,
   run by `LOFT=<binary> probes/p3-field-links/run_probes.sh probes/p3-field-links/<series>`,
   and the generated link matrix, `link_matrix.py`, 600 cells.  A probe whose expectation
@@ -553,6 +553,8 @@ type; loft chose the `&` at the bind and a lint.  The lint's test — a sibling 
 dropped — is exact for a tree and empty for a list, and no test on a list separates the
 slip from the drain.  That is a limit of the chosen spelling, not a defect of the lint.
 What is owed is the docs: three of them promise the warning without the exception.
+Investigated, with four alternatives: [§ The second design note,
+investigated](#the-second-design-note-investigated-the-step-and-the-unlink).
 
 ## The first design note, investigated: where a link keeps the kind of its place
 
@@ -666,6 +668,44 @@ G3 and the refusal clause of `(B-OutOfLine)` go and the parameter's tag becomes 
 the write-into for `&Rec`, with which D5's and D10's non-null rows and D12 go; the
 holder's field out of line; the tagged slot last.  The steps and the probes that guard
 each: [README.md § C11](README.md#c11--one-shape-per-place-no-kind-at-run-time-the-owners-direction).
+
+## The second design note, investigated: the step and the unlink
+
+`slot = &slot.next` walks; `slot = slot.next` removes a node.  On a tree the
+`walk-or-write` lint tells a slip from an intention by the sibling that is dropped; a list
+node has no sibling.  Sixteen probes (`probes/p3-field-links/step/`) and a census
+(`step/step_census.py`), on both backends.
+
+**The slip and the intended program are the same loop.**  Four slips, each one `&` short,
+each silent, each deleting nodes:
+
+| | Meant | The slip answers | The same loop, meant |
+|---|---|---|---|
+| `s1` walk to the last node | `0,10,20,30,40` | `0,40` | keep only the last node |
+| `s2` insert in order | `0,10,20,25,30,40` | `0,25,30,40` | `m3`: remove the leading run below a bound |
+| `s5` sum a list | the list kept | the list emptied | `m5`: a walk that consumes each node |
+| `s6` walk to the end and append | `…,40,99` | `0,99` | replace the rest by one node |
+
+**What exists.**  5,037 `.loft` files: 43 steps and 28 unlinks written through a link, 40
+loops that move one — 31 that only step, 4 with both forms, 5 that only unlink — every
+one in a test or the suite, none in a library or in the compiler written in loft.  An
+intended unlink written as a call answers the same in every shape (`h3`, `h5`, `h7`,
+`h8`, after a walk `h9`).  `slot#remove` is not taken on a link: the form exists for a
+loop variable and a cursor (`x1`).
+
+| | Alternative | Validated | Where it stops |
+|---|---|---|---|
+| S1 | the docs say it: the lint cannot guard a list | the three docs that promise the warning are named in § The docs check | all four slips stay silent |
+| S2 | an advice on the two loops that are never the best spelling: a drain with nothing else in its body, which is `slot = null` (`m4`), and a loop whose condition reads the field its body unlinks through (`s1`) | no loop in the 5,037 files has either shape, so nothing new is reported on existing code | catches `s1` and `s6`; `s2` and `s5` — the search walk and the visiting walk, the common ones — stay silent |
+| S3 | the warning on every unlink written in a loop through a link, a list included; an intended one is written as a call | the call form is right in five shapes on both backends | 9 of the 40 loops would warn, all intended, each to be rewritten; a helper is a convention, not a word of the language |
+| S4 | removal gets its own word on a list link — `slot#remove`, the word a loop variable and a cursor already have — and `slot = slot.f` in a loop on a list then warns as it does on a tree | the meaning is the call form of S3 (five shapes); the compiler already knows a list node from a tree node (the lint's own exception); `#remove` is free on a link (`x1`) | a feature to build; a tree keeps `slot = slot.right`, since which child moves up has to be said; 9 loops rewritten, all in tests |
+
+**Recommended: S4**, with S2 at once since it costs nothing and reports nothing on
+existing code.  The slip is silent because a list gives the lint nothing to see; the
+only cure that covers the common walks is for an intended removal to look different
+from a step, and the language already has the word.  **Assumed, not measured:** that
+`slot#remove` on a link is the call form's code and no more.  **The owner's call — not
+ruled, not built**: [README.md § C16](README.md#c16--the-step-and-the-unlink-on-a-list-the-owners-call).
 
 ## Rules owed
 

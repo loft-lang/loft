@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — the step and the unlink on a list differ by one `&` (README.md § C16).
+// SLIP: walk to the end and append, one `&` forgotten.  The expectation is what was MEANT; today `0,99,.`, silently.
+// EXPECT: 0,10,20,30,40,99,.
+struct L { v: integer, next: L? }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+fn mk() -> L { L { v: 0, next: L { v: 10, next: L { v: 20, next: L { v: 30, next: L { v: 40 } } } } } }
+fn push(slot: &L?, v: integer) { while slot != null { slot = slot.next; } slot = L { v: v }; }
+fn main() { l = mk(); push(l.next, 99); println(show(l)); }

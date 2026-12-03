@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — the step and the unlink on a list differ by one `&` (README.md § C16).
+// The control on a TREE: the guarded walk with one `&` forgotten warns.
+// EXPECT: warning[walk-or-write]
+struct L { v: integer, next: L? }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+fn mk() -> L { L { v: 0, next: L { v: 10, next: L { v: 20, next: L { v: 30, next: L { v: 40 } } } } } }
+struct T { k: integer, left: T?, right: T? }
+fn find(slot: &T?, k: integer) -> boolean { while slot != null && slot.k != k { if k < slot.k! { slot = slot.left; } else { slot = &slot.right; } } slot != null }
+fn main() { t = T { k: 50, left: T { k: 30, left: T { k: 20 }, right: T { k: 40 } } }; println("{find(t.left, 20)}"); }

@@ -256,6 +256,7 @@ Seeded from P0 and P1; each pass adds its own.  `C` marks a rule candidate, `F` 
 | C13 | P3 | **A link follows its element — the owner's direction (2026-12-03).**  An insert, a removal or growth before the element a link names leaves the link on that element, as a walk's place already is `(I-Position)`; where the compiler proves the vector unaltered, the code is today's | the walk's table holds in 10 probes; a registered step costs 5.3 ns against 1.0 ns, and 54 of 2,607 walks in the self-hosted compiler are registered; the fix-up at the move is right by hand in 6 cells; every link that compiles today is already proved | **direction set; not built** — [§ C13](#c13--a-link-follows-its-element-the-owners-direction) |
 | C14 | P3 | **A link whose own element is removed — ruled (owner, 2026-12-03): the variable names the removed object.**  It can be observed and changed; the changes land nowhere unless it is added again before its scope ends.  The alternatives weighed: a halt, refusing the removal, an absent link | the ruling is the only column that breaks no program running today and it turns three lost writes right; its seven probes are right today on both backends, the store records silent; a halt would stop three programs that run | **ruled; not built** — [§ C14](#c14--a-link-whose-own-element-is-removed-ruled) |
 | C15 | P3 | **Two `&` arguments, one inside the other — ruled (owner, 2026-12-03): refused when the callee writes the outer whole.**  `zap(t.left, t.left.left)` is accepted today; when the callee ends the outer, a write through the inner is dropped, lands on another node or crashes (P3-D4).  A callee the call cannot see is taken to write it | the callee's fact exists and is transitive; in one frame the rule answers every shape (7 probes); the ruling costs two shapes that run right today; no call in 5,037 files hands nested tree places, and none outside a test hands any | **ruled; not built** — [§ C15](#c15--two--arguments-one-inside-the-other-ruled) |
+| C16 | P3 | **The step and the unlink on a list differ by one `&` — the owner's call.**  `slot = &slot.next` walks, `slot = slot.next` removes; on a list the slip is silent and is the same loop as an intended program (a search walk one `&` short is "remove the leading run").  Four alternatives: the docs; an advice on two shapes; a warning on every unlink in a loop; removal gets its own word, `slot#remove` | four slips silent on both backends, each deleting nodes; 40 loops move a link in 5,037 files, all tests; the call form of an intended unlink is right in five shapes; `slot#remove` is free on a link | **open** — recommended: `slot#remove` on a list link, then the warning; the advice at once — [§ C16](#c16--the-step-and-the-unlink-on-a-list-the-owners-call) |
 | F1 | P2 | Classify OCAML_BAR A5: a generic recursive enum still needs `reference<Tree<T>>`, or `(T-Recursive)`'s out-of-line field now covers it | the bar row predates `T-Recursive` | P2 measures it |
 | F2 | P7 | Classify OCAML_BAR C6 (exhaustiveness through nesting, PARTIAL): `(M-Total)` defines totality through nested field patterns, so the PARTIAL is a defect or a deviation rather than a missing feature | the bar row, `(M-Total)` | **classified**: a rule wording defect, settled with C8 (the compiler was sound) |
 | F3 | P7 | Feature: nested exhaustiveness (OCaml's and Rust's pattern-matrix check) — accept arms that cover a variant together, and name the exact hole | measured 2026-11-30: of all the stdlib, self-hosted compiler, library and dogfood code, 4 matches nest a variant or literal sub-pattern, and none would drop its catch-all with nested coverage (2 nest a literal, 1 is a cursor match, 1 keeps `_` for other variants); no consumer note or issue asks for it | **not supported by evidence** — reopen on a consumer workaround or gotcha |
@@ -411,7 +412,7 @@ key picks, so nothing happened to the element
 known.  It is chosen at the call site at compile time, only a growth under a live
 element link pays, and P3-R1 then breaks no running program.  A removal, an insert, a
 sort and a re-key stay refused in X1–X3.  The full table:
-[p3-field-links.md § The decision, its alternatives
+[p3-element-links.md § The decision, its alternatives
 validated](p3-element-links.md#the-decision-its-alternatives-validated-2026-12-03).
 
 **X4, asked for by the owner afterwards, measured, and taken as the direction (C13).**  The code is small: every
@@ -424,7 +425,7 @@ walk that moves its own vector is registered already, so its variable and `e#ind
 read the place it follows (P3-D15).  Where the compiler proves the vector unaltered the
 code stays today's: for walks that proof holds for 2,553 of 2,607 in the self-hosted
 compiler, and for a link every program that compiles today is already proved.  The parts, the timings and the order recommended:
-[p3-field-links.md § A link that follows its
+[p3-element-links.md § A link that follows its
 element](p3-element-links.md#a-link-that-follows-its-element--how-hard-measured-2026-12-03).
 
 ## C13 — a link follows its element (the owner's direction)
@@ -434,7 +435,7 @@ does — an insert or a removal before its element does not change which record 
 and **where the vector is proved unaltered, the code is today's code**.  The language
 has this for a walk on `tuxedo-loft2` (`(I-Position)`, the walk table, `(R-WalkPlain)`
 for the proof); C13 gives it to a link.  The measurements:
-[p3-field-links.md § A link that follows its
+[p3-element-links.md § A link that follows its
 element](p3-element-links.md#a-link-that-follows-its-element--how-hard-measured-2026-12-03).
 
 | Step | What changes | Closes | Its guard — red today, green when built |
@@ -523,6 +524,26 @@ refused; no code outside the probes has either shape.  The census: in 5,037 file
 functions take two or more `&` parameters and are called 1,185 times; 22 sites hand the
 same place twice and 6 a vector beside its element, all of them tests; none hands
 nested tree places.  P3-D14 and P3-D16 are holes in the same refusal.
+
+## C16 — the step and the unlink on a list (the owner's call)
+
+`slot = &slot.next` walks a list and `slot = slot.next` removes a node from it.  On a
+tree the `walk-or-write` lint catches the slip by the sibling it drops; a list node has
+none, so the commonest slip on the commonest recursive shape is silent — and it is the
+same loop as a program someone means: a search walk one `&` short is "remove the leading
+run", a sum one `&` short is "a walk that consumes"
+([the four slips](p3-field-links.md#the-second-design-note-investigated-the-step-and-the-unlink)).
+
+| | Alternative | Validated | Where it stops |
+|---|---|---|---|
+| S1 | the docs say the lint cannot guard a list | the three docs are named | every slip stays silent |
+| S2 | an advice on two loops that are never the best spelling: an empty drain (it is `slot = null`) and a loop whose condition reads the field it unlinks through | neither shape occurs in 5,037 files | catches two of the four slips; the search walk and the visiting walk stay silent |
+| S3 | the warning on every unlink in a loop, a list included; an intended one is written as a call | the call form is right in five shapes on both backends | 9 of 40 loops warn, all intended; a helper is a convention, not a word |
+| S4 | `slot#remove` on a list link, the word a loop variable and a cursor have; then `slot = slot.f` in a loop on a list warns as on a tree | the meaning is S3's call form; the compiler already tells a list node from a tree node; the form is free on a link | a feature to build; a tree keeps `slot = slot.right`; 9 loops rewritten, all in tests |
+
+**Recommended: S4, and S2 at once.**  A list gives a lint nothing to see, so the only
+cure that reaches the common walks is an intended removal that does not look like a
+step — and the language has the word already.
 
 ## P2 — the validation batches: what they found and what was ruled
 
@@ -706,6 +727,7 @@ variable, a holder's field, a keyed element's field, 171 of 400 cells.
   link has one kind and the parameter's tag can go.  It does not give P3-C1's element link.
 - **The step and the unlink differ by one `&`, and no lint can guard a list.**  A limit of
   the spelling the owner chose over Rust's types, to be stated where the feature is taught.
+  **Investigated**: four alternatives, removal's own word recommended — C16.
 
 Rules owed: seven — the first ruled (P3-R1); the second ruled (C15); the third, fourth and fifth dissolve under C11; the sixth is C13's text for `(B-Disturb)`, with C14 for its last event; the seventh is `(O-Opaque)`'s sentence for a disturbance (P3-D13).  Features wanted: none.
 
