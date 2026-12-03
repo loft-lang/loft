@@ -115,8 +115,14 @@ impl ViewWalk<'_> {
     }
 
     /// The binding `v` takes its copy: the proof failed, or never finished.
-    pub(super) fn condemn_back(&mut self, v: u16, why: &str) {
+    pub(super) fn condemn_back(&mut self, v: u16, why: &'static str) {
         if let Some(p) = self.pending_backs.remove(&v) {
+            crate::rewrite_census::declined_in(
+                "R-WriteBack",
+                &self.function.name,
+                self.function.name(v),
+                why,
+            );
             if crate::env_once!(std::env::var_os("LOFT_TRACE_DISTURB").is_some()) {
                 eprintln!(
                     "[write-back] {} `{}` keeps its copy: {why} at line {}",
@@ -194,6 +200,12 @@ impl ViewWalk<'_> {
             .collect();
         for (v, c) in gone {
             self.written_back.remove(&v);
+            crate::rewrite_census::declined_in(
+                "R-WriteBack",
+                &self.function.name,
+                self.function.name(v),
+                "written through after its write-back",
+            );
             let d = self.copy_disturbance(ViewCause::WrittenThrough, c);
             record_cause(&mut self.out, v, d);
         }

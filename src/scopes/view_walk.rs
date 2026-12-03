@@ -400,7 +400,7 @@ pub(super) fn collect_views_to_materialise(
     disturbed: Option<&DisturbedParams>,
 ) -> (HashMap<u16, Disturbance>, Vec<WriteBack>) {
     let copy_rule = copy_rule_locals(code, data);
-    let (mut out, _, write_backs) = ViewWalk::run_seeded(
+    let (mut out, _, write_backs, spared) = ViewWalk::run_seeded(
         code,
         function,
         data,
@@ -411,6 +411,12 @@ pub(super) fn collect_views_to_materialise(
         &[],
         copy_rule,
     );
+    // The materialise walk is the one whose answer is emitted, so the census counts here and
+    // not in the refusal's walks over the same body.
+    for v in &spared {
+        crate::rewrite_census::admitted("R-WriteBack", function.name(*v));
+    }
+    crate::rewrite_census::fired("R-WriteBack", spared.len());
     out.retain(|v, _| {
         !function.name(*v).starts_with("_plink")
             && !function.name(*v).starts_with("__vplace")
@@ -670,7 +676,12 @@ impl ViewWalk<'_> {
         start_line: u32,
         seeds: &[(u16, u16, u32)],
         copy_rule: Option<HashSet<u16>>,
-    ) -> (HashMap<u16, Disturbance>, HashSet<u16>, Vec<WriteBack>) {
+    ) -> (
+        HashMap<u16, Disturbance>,
+        HashSet<u16>,
+        Vec<WriteBack>,
+        Vec<u16>,
+    ) {
         let has_fnref =
             (0..function.count()).any(|v| matches!(function.tp(v).base(), Type::Function(..)));
         let (fnref_targets, fnref_captures) = if has_fnref {
@@ -731,7 +742,15 @@ impl ViewWalk<'_> {
             .map(|(v, _, _)| *v)
             .filter(|v| walk.shaken.contains_key(v) || walk.out.contains_key(v))
             .collect();
-        (walk.out, reached, walk.write_backs)
+        // `@FR-R-WriteBack` — the binds written back whose copy nothing condemned: spared.
+        let mut spared: Vec<u16> = walk
+            .written_back
+            .keys()
+            .copied()
+            .filter(|v| !walk.out.contains_key(v))
+            .collect();
+        spared.sort_unstable();
+        (walk.out, reached, walk.write_backs, spared)
     }
 
     fn walk_block(&mut self, stmts: &[Value]) {

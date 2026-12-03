@@ -484,8 +484,8 @@ fn param_dead_at_disturbance(
             None,
         )
     };
-    let (plain, _, _) = walk(&[]);
-    let (seeded, reached, _) = walk(&[(param, place.0, place.1)]);
+    let (plain, _, _, _) = walk(&[]);
+    let (seeded, reached, _, _) = walk(&[(param, place.0, place.1)]);
     reached.contains(&param)
         && !seeded.contains_key(&param)
         && seeded.keys().all(|v| plain.contains_key(v))

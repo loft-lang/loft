@@ -349,6 +349,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-WorkView)` | not counted — unbuilt: no code; the C's (R-TextBorrow) format clause covers the shape |
 | `(R-WorkerLean)` | not counted — executor: par workers on the lean loop |
 | `(R-Wrapper)` | `R-Wrapper` ir |
+| `(R-WriteBack)` | `R-WriteBack` ir |
 | `(R-ZeroCount)` | `R-ZeroCount` parse |
 
 <!-- END applied-by -->
