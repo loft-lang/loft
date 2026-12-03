@@ -125,7 +125,7 @@ expression writes the base (`u = Unit { hp: bump(u), ..u }`, `x01`): the base is
 before the fields run, so the write is not in the result today and would be in an in-place
 one.  That case keeps the copy; the compiler has the fact (which callee writes which
 parameter).  The rule and its two conditions:
-[README.md § C17](README.md#c17--a-record-update-whose-base-ends-there-ruled).  Not built.
+[README.md § C17](README.md#c17--a-record-update-whose-base-ends-there-the-fast-code-no-decision).  Not built.
 
 ## Found on the way
 
