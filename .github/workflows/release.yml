@@ -216,24 +216,10 @@ jobs:
           #     `--interpret` is the offline runtime: the whole point of the bundle is
           #     that it needs nothing else, and `--native` would shell out to a rustc
           #     the downloading user may not have.
-          for f in examples/*.loft; do
-            base="$(basename "$f")"
-            if ! "./$exe" --interpret "$f" >"$logs/$base.out" 2>"$logs/$base.err"; then
-              echo "$base exited non-zero:" >&2
-              cat "$logs/$base.err" >&2
-              exit 1
-            fi
-            if [ ! -s "$logs/$base.out" ]; then
-              echo "$base produced no output — it ran and did nothing" >&2
-              exit 1
-            fi
-            if [ -s "$logs/$base.err" ]; then
-              echo "$base wrote to stderr — a shipped example must be diagnostic-free:" >&2
-              cat "$logs/$base.err" >&2
-              exit 1
-            fi
-            echo "  ok  $base ($(wc -c <"$logs/$base.out" | tr -d ' ') bytes)"
-          done
+          #     The rule — exit 0, some output, no diagnostic the baseline does not allow — is
+          #     `scripts/user_docs_check.py`'s, shared with the PR test `tests/user_docs.rs`.
+          python3 "$GITHUB_WORKSPACE/scripts/user_docs_check.py" --examples-only \
+            --loft "$PWD/$exe" --root "$PWD"
 
           # 4 — the components ship and load: web, server and ssh call their natives through
           #     loft's `net` component, and a bundle without `lib/loft/components/` refuses
