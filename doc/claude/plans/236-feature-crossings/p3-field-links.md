@@ -16,7 +16,7 @@ stream; nothing here is fixed and nothing is filed.
   `--native --ship`, and the store records (`LOFT_OWN_ORACLE=check-records`) for every hand
   probe; `#width 32` for the 33 idiom probes; `--html` in headless Chromium for eight; a
   library in both import forms.
-- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 184 programs in eight series
+- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 211 programs in eight series
   and a library,
   run by `LOFT=<binary> probes/p3-field-links/run_probes.sh probes/p3-field-links/<series>`,
   and the generated link matrix, `link_matrix.py`, 600 cells.  A probe whose expectation
@@ -308,6 +308,41 @@ key is right (`c10n`).  `(B-Ref-Uniform)` gives `c10m`'s answer, and `(B-Disturb
 the event the link was let through: a re-key, after which the record is *"reachable by
 no key"*.  Both builds, the three configurations alike.
 
+### D13 — a function value hides the callee's disturbance from the refusal (silent; a crash)
+
+`(B-Ref-Reshape)` refuses `f(v[i], v)` when `f` grows or removes from its container.
+Called through a function value, a lambda or a function parameter the same pair is
+accepted, on both backends and both builds:
+
+| Probe | The call | By name | Through the value |
+|---|---|---|---|
+| `element-link/f1`, `f3`, `f4` | the callee appends a thousand and writes a field of the element | refused (`c2g`) | the write is lost: `two:2 1003` |
+| `f2` | the callee removes element 0 and writes a field | refused (`c2j`) | the write lands on `three` |
+| `s7` | the callee appends and REPLACES the element (`&Rec`) | `one:1 TWO:20 three:3 four:4` (`c2a`) | a corrupt reference on the interpreter, a segmentation fault on the C backend |
+
+A local link live across a call through a KNOWN function value is refused (`f5`), so the
+frame's clause follows the value and the pair's clause does not.  `(O-Opaque)` gives the
+principle for a callee whose type cannot record — *"the caller assumes the return borrows
+every heap argument it passed"*; the same sentence for a disturbance is owed, and it
+makes `f4` a refusal.
+
+### D14 — an ancestor ends under a link whose next use is a WHOLE write (a crash)
+
+```loft
+n = &t.left.left;
+t.left = null;            // the place `n` names is gone
+n = T { v: 9 };           // not refused: a corrupt reference
+```
+
+`element-link/f9` (in the frame), `f10` (`n = null`), `f8` (the ancestor ended by a
+callee, by name) and `f7` (through a function value): a panic on the interpreter, an
+abort on the C backend.  With a FIELD write or a read as the next use the same programs
+are refused (`f11`, `soundness/r04`, `r05`), and a link to a vector element is refused
+for a whole write too.  The link to a child field is two variables — the view `n` and
+its field address `_slot_n_1` — and the whole write, which is a USE of the address,
+reads as a new value for `n`.  `main` says so by accident: its advice names
+`_slot_n_1` before it fails.
+
 ## A link to an element — what the programmer means, and what can be built
 
 Asked by the owner of the call the ruling would start to refuse (`q22`: a callee handed
@@ -375,20 +410,31 @@ question of meaning, not of layout.
 - The rules already hold one view that survives a realloc because it names a slot and
   not an address (`(B-View-Depth)`: `a = vv[0]; vv[0] += [9]`).
 
-**Assumed, not measured:** that a `&` parameter can carry the container's place and an
-index — a callee is compiled once for every kind of place, so this is the link value
-that carries its kind of [design note 1](#design-notes), with an element as a fourth
-kind; the cost of one index step at each use (the `slow-reference-parameter` advice says
-a `&` parameter is already double-indirect); that a `sorted` or `index` element is
-linked by key (one `sorted` probe, D11's); `par` workers and generators.
+**What it does to the ruling.**  P3-R1 stands either way.  With an element link held by
+position its build breaks nothing: `q22` and `c2a` keep running and become live, `c2d`
+starts running, `q23` and `c2i` are refused for the removal, and D10 goes with the
+store-back.  With an element link left an address, `q22` is refused.
 
-**What it does to the ruling.**  P3-R1 stands.  With an element link held by position
-its build breaks nothing: `q22` and `c2a` keep running and become live, `c2d` starts
-running, `q23` and `c2i` are refused for the removal, and D10 goes with the store-back.
-With an element link left an address, `q22` is refused and re-admitted later.
-`(B-Ref-Reshape)` argues for a refusal by forward compatibility (*an error can be
-dropped later*); that argument covers a program not yet written, not one that runs, so
-the two are better built together.  **A candidate for the owner — not ruled, not built.**
+### The decision, its alternatives validated (2026-12-03)
+
+The first sketch of the build was a link value carrying its kind at run time; the owner
+ruled run-time kinds out (they block optimisation), so the alternatives are compile-time
+ones.  An earlier plan settled the neighbouring question: @PLN130 F9 considered a link
+that FOLLOWS its element across a removal and the maker declined it (run-time arithmetic
+for each link).  Nothing here reopens that — a removal stays refused in every column.
+
+| | A link to an element, and its container grows | Validated | Where it stops |
+|---|---|---|---|
+| X1 | **Refused**, as today for a field write and a local link — and, with P3-R1, for `q22` too.  The programmer keeps the index by hand | existing code that hands an element over beside its container: 48 calls in 23 of 6,021 programs, every one a test or probe of this rule; none in `lib/`, `default/` or the core libraries | it ADDS an error to a call that runs (`q22`, `c2a`), where COMPATIBILITY.md asks first for *"a rewrite to correct function, not an error"*.  The index by hand has two silent traps: a removal (`c4b`–`c6b`), and a callee that gives its container parameter a new value, after which the index picks from that (`s6`: `one:1 two:2 three:3`, where the link form answers `TWO:20`).  And the refusal does not reach a function value at all (D13) |
+| X2 | **The compiler writes the index form.**  In a frame, a use of the link after the growth is the element at the index saved at the bind.  Across a call, the callee is compiled in a second form that takes the container and the index in place of the element, chosen at the call site where the pair is passed | the form written by hand is right on both backends in every case tried: a field write and a read-back after one append and after a thousand (`s1`, `s2`), a nested path with one index a level (`s3`), a keyed element by its key (`s4`), handed on to a second callee that grows again (`s5`), in a frame and in a loop (`c1b`, `c8b`).  Cost at the ship tier, a hundred million accesses (medians of six): by address 505 ms, by index in the callee 487 ms, by index in the frame 484 ms, a local link 483 ms, a `&Rec` parameter 660 ms — the index costs nothing measurable | a callee that is not known where the pair is passed (a function parameter) has no second form: refused there.  An element named by a place return has no index to keep (`s8`): refused, as today.  The second form holds the container under a name of its own (`s6`), and the index is the VALUE at the bind (`s9`, D10).  **Not measured:** the code a second form adds; a keyed element's lookup at each use |
+| X3 | **A wider `&Rec` for every link**: the container's place and an offset | not buildable by hand.  A bound from the same timing: the `&Rec` parameter is already the slowest form, 660 ms against 505 | every `&Rec` pays, the ones that never meet a growth included |
+| X4 | The link follows its element (identity) | — | declined by the maker in @PLN130 F9; listed so it is not raised again |
+
+**Recommended: X2**, with X1's refusal where no index exists or the callee is unknown.
+It is the rewrite the compatibility rule asks for before an error, it is decided at the
+call site at compile time, only a call that grows a container under a live element link
+pays for it, and the ruling then breaks no running program.  **The owner's call — not
+ruled, not built.**
 
 ## Gaps — refusals the rules do not give
 
@@ -603,12 +649,13 @@ which the store records report; they are silent on `r1`).
 `(F-ParamHeap)` gives `TWO:20`, or `(B-Ref-Reshape)` refuses the call for the
 reassignment — it does neither.  D7 is the same event on a `&S?`.
 
-**Recommended** (not ruled, not built): E as the destination; A's refusals at once for
+**Taken into the plan as C11** (the owner's direction, 2026-12-03; not built): E as the destination; A's refusals at once for
 the silent rows, as before — D1's re-point, D2's function value, and D12's pair.  In
 order: the link matrix as a gate; D3; the linked variable in field shape, with which D1,
 G3 and the refusal clause of `(B-OutOfLine)` go and the parameter's tag becomes constant;
 the write-into for `&Rec`, with which D5's and D10's non-null rows and D12 go; the
-holder's field out of line; the tagged slot last.
+holder's field out of line; the tagged slot last.  The steps and the probes that guard
+each: [README.md § C11](README.md#c11--one-shape-per-place-no-kind-at-run-time-the-owners-direction).
 
 ## Rules owed
 
@@ -636,7 +683,10 @@ holder's field out of line; the tagged slot last.
    change which element the index or key picks, and growth at the end and a keyed add
    cannot ([§ A link to an
    element](#a-link-to-an-element--what-the-programmer-means-and-what-can-be-built)).
-   The owner's call; it decides whether P3-R1 breaks a running program.
+   The owner's call; it decides whether P3-R1 breaks a running program.  The
+   alternatives, validated: [README.md § C12](README.md#c12--a-link-to-an-element-across-growth-the-owners-call).
+7. **A callee the call cannot see.**  `(O-Opaque)` says what a caller assumes of a
+   function value's RETURN; what it assumes of the DISTURBANCES is not written (D13).
 
 ## Features wanted
 
