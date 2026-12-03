@@ -35,58 +35,122 @@ days, `L` a plan with phases).  Every M+ design round runs
 [DESIGN_PROTOCOL](DESIGN_PROTOCOL.md) (the `design-protocol` skill); every
 fix runs matrix-first (CLAUDE.md § Debugging policy).
 
-## The owner's directive (2026-11-12) — the horizon, and the meters that say "stable"
+## The owner's directive (2026-12-03) — a stable base is an examined one
 
-**The stabilisation runs through the C backend and the self-hosted loft now.**  The rustc
-writer is retired (`@C170`, [@PLN225](plans/225-retire-rustc-writer/README.md)):
-the C99 backend is the one compiled target, and the optimisation goals are reached on its
-lanes — a routine over 3× its Rust twin on the ship lane is a bug, not a stream
-([PERF_PORTAL.md](PERF_PORTAL.md), [plans/203-c99-default-backend.md](plans/203-c99-default-backend.md)).
-So the perf stream is no longer the inflow of core changes.  What continues the stabilisation
-is the **dogfood loop at its hardest**: loft written in loft ([@PLN91](https://github.com/loft-lang/plans/issues/91)),
-the interpreter first and the C generator after it, each a faithful port compared with the
-Rust implementation byte for byte at every layer under
-[@PLN91 § The port method](plans/91-self-host/README.md#the-port-method--the-diff-is-the-work-the-reference-is-the-truth):
-a mismatch is first a question to the formal rule, a defect in the reference is fixed in the
-reference with its cell, and the port follows the corrected result exactly.  Every aspect of
-loft is evaluated and tested there; it is not hurried.  The store-lifetime rules moved into the
-IR ([@PLN211](plans/211-rule-phases/README.md), finished) drove most of the cycle's core fixes:
-a decision made once, where every backend reads it.
-The aim at the end: the defects left are shallow — each a disagreement between two independent
-implementations of a written rule, caught by a diff, pinned by a cell.
+**Stable is not zero bugs.**  A count of open defects reads best in a project that has stopped:
+keep to one game, add no feature, test nothing inside loft, and every zero is met within a
+fortnight.  That is a stale language, not a stable one.  So no count of known defects defines
+"stable" here, and the test of any measure of stability is that **it must not improve when the
+examination stops**.  A language under hard examination always carries a short list of fresh
+defects — found recently, fixed quickly, each leaving a guard — and that list is a sign of
+health.  This is no licence to carry one: a bug hides what lies behind it
+([GOALS.md § Bugs hide things](GOALS.md#bugs-hide-things--clear-them-before-trusting-the-model)),
+so the default stays FIX, fixes do not accumulate, and what is dropped is zero as a DEFINITION,
+never the practice of clearing.
+
+**What stable means: a base language whose features have each been examined, and found to be
+part of the language.**  The examination is the feature crossing pass
+([STABILITY_METHOD.md § The feature crossing pass](STABILITY_METHOD.md#the-feature-crossing-pass--the-walk-that-starts-outside-loft),
+[@PLN236](plans/236-feature-crossings/README.md)): a feature family is put next to the idioms
+a programmer brings from other languages, next to its neighbouring features and their rules,
+and through every configuration a program runs in, and every defect that turns up is fixed
+inside the pass.  It starts outside loft, where the rule-led walk and the slot matrix start
+from what loft already names; measured on the pass's first thirty defects, the matrix reached
+none and the walk had built none.  Beside it, the restrictions a real program runs into are
+found from what the consumers write, and each is lifted or decided
+([@PLN231](plans/231-against-rust/README.md)).
+
+- **A family is locked when its pass's crossing set has been crossed with nothing left open.**
+  Doing nothing locks nothing; doing more only moves it forward; and it cannot be met by
+  narrowing the audience, because the crossing set is the audience.
+- **A plan that ships surface closes with its crossing pass**
+  ([plans/_LIFECYCLE.md § Before closing a plan that ships surface](plans/_LIFECYCLE.md#before-closing-a-plan-that-ships-surface--the-crossing-pass)),
+  so a new feature arrives examined.
+- **Thoroughness over pace.**  A pass ends when its family is understood, not when a list is
+  ticked.
+- **The pass is a fourth engine, not a replacement.**  Dogfood, the sanitizers and the rule-led
+  walk each find what the others cannot ([GOALS.md § The three engines](GOALS.md#the-three-engines-all-required-none-finds-the-others-bugs)),
+  and the north star has two halves: correct now, and still correct when the toolchain and the
+  platform change.  A locked family answers the first; the sanitizer and platform nightlies
+  keep answering the second, for locked families as for the rest.
+- **The list of families that make the base is the owner's, and is not written yet.**  Until
+  it is, the read is @PLN236's table, which holds the surface of the two latest cycles; the
+  older surface has had the rule-led walk and no crossing pass.
+
+**Why this is the direction.**  The examinations of this autumn changed what loft IS, not only
+how correct it is: a function returns a place, a `par` worker takes context, an interface
+carries default bodies, the combinators take every source — several of them forms the formal
+rules already allowed and only the compiler refused.  The features are richer and better
+tested for it, and closer to the language loft set out to be: the natural spelling of a
+program is the canonical one, and the compiler owes it correctness and speed
+([GOALS.md § Goal F](GOALS.md#goal-f--friction-free-surface-the-language-serves-the-programmer-not-the-compiler)).
+Richer is measured the way the goals measure it — by what a programmer no longer has to know
+(a refusal gone, a lost write that now lands), not by surface added — and
+[stability still trumps features](GOALS.md#stability-trumps-features): a restriction is lifted
+on a consumer's evidence that it bites, and a feature whose value does not cover its cost is
+still limited.
+
+**1.0 carries no pressure and no date.**  It is not driven toward; it is observed.  The passes
+run at the pace the work allows, families lock as they are understood, and when the locked
+families cover what the owner holds to be the base language, that is 1.0, named then
+([COMPATIBILITY.md § The road to contract 1](COMPATIBILITY.md)).  The language comes first and
+the libraries after it: they are the goals' real end, and the pass the freeze owes them is
+still owed.
+
+**A release does not wait for zero either.**  Its scope is fixed when it starts: every issue
+known then is fixed for it, and one found after it starts is fixed before the next
+([RELEASE.md](RELEASE.md), CLAUDE.md § Bug-filing policy).  A big project always has bugs, and
+shipping with the ones found after the start is how anything ships.
+
+**Where the work runs.**  Through the C backend, the one compiled target (`@C170`,
+[@PLN225](plans/225-retire-rustc-writer/README.md)), and through loft written in loft
+([@PLN91](https://github.com/loft-lang/plans/issues/91)): a faithful port compared with the
+Rust implementation layer by layer, a mismatch first a question to the formal rule, a defect in
+the reference fixed in the reference
+([@PLN91 § The port method](plans/91-self-host/README.md#the-port-method--the-diff-is-the-work-the-reference-is-the-truth)).
+It is the dogfood loop at its hardest and is not hurried.  A routine over 3× its Rust twin on
+the ship lane is a bug, not a stream ([PERF_PORTAL.md](PERF_PORTAL.md)).
 
 **Owner interrupts stay minimised.**  A question the written rules already answer is answered
 by the agent that meets it (the standing ruling in [DEVELOPMENT.md § Where a rule's letter and
 the code disagree](DEVELOPMENT.md#where-a-rules-letter-and-the-code-disagree)); three kinds
 reach the owner: a rule that does not exist yet, a change to a shipped surface, or two rules in
-conflict.  The language walk continues through what the ports find; the library pass the
-freeze doc owes ([COMPATIBILITY.md § The road to contract 1](COMPATIBILITY.md)) is still owed.
+conflict.
 
-**The meters, read weekly — together they are the definition of "stable" the owner uses.**
+### What is read each week — the health of the tree, never the definition of stable
+
 No figure is written here: each is a query, and a figure in prose is stale the day after.
-`make stability-read` computes every row below for each week and `--record` keeps them in
-`index/stability_weekly.tsv` ([STABILITY_METHOD.md § The weekly read](STABILITY_METHOD.md)).
-**The tracker meters read the outflow of defects and not the inflow of code** (owner,
-2026-11-12): the code that destabilises loft and the code that stabilises it again arrive in
-the same weeks, so the read carries both halves, the last two rows below.  The read is run by
-the gathering stream with each join and READ by the owner's passes
-([STABILITY_METHOD.md § The weekly read](STABILITY_METHOD.md#the-weekly-read--make-stability-read)).
+`make stability-read` computes the rows for each week and `--record` keeps them in
+`index/stability_weekly.tsv`; it is run by the gathering stream with each join and READ by the
+owner's passes ([STABILITY_METHOD.md § The weekly read](STABILITY_METHOD.md#the-weekly-read--make-stability-read)).
+A row going the wrong way is something to look at; none of them, alone or together, says the
+language is stable, and none is a target.
 
-| meter | stable when | read it with |
+**What to read in a defect, rather than whether one exists:**
+
+| reading | healthy | read it with |
 |---|---|---|
-| `contract:strained` share of the week's judged fixes | **0 for two consecutive weeks** | `make bug-review` § 5 (weekly window) |
-| owner rulings asked for | **0** — a ruling the rules already gave is a process defect | the week's `Contract: strained — letter applied` trailers, read in one sitting |
-| the consumer gate | **green with no cure needed, two weeks running** | the `consumer-main-health` nightly |
-| `silent-wrong` open **on main** | **0** — `fixed-pending-merge` does not count; the freeze binds what main ships | `gh issue list -R loft-lang/loft --state open --label silent-wrong` minus `fixed-pending-merge` |
-| open deviations with a dead or missing tracking reference | **0** — an entry nobody can find from the tracker is deferred work nobody was told about | `make stability-read` (`deviations_stale`, named in the summary line); `scripts/rule_tags.py registers --issues` by hand |
-| script tests nothing in the repository names, and script tests added beside suite cells added | **0**, and the first far below the second — the suite is the main container of loft's tests | `make stability-read` (`scripts_unpinned`, `scripts_added`, `cells_added`); `scripts/scripts_named.py check` is the PR gate |
-| the C ship lane against the Rust twins | **no routine over 3×**; one over it is a bug issue | `python3 bench/stats.py --lanes rust,c,cship`, the committed row in `bench/portal/results/` |
-| lines into the core per week (`src/` outside `src/c/`, `src/opt/`, `src/lower/`), beside the lines into tests | **falling, with the test lines not falling faster** — the inflow the other meters cannot see | `git log --numstat` over the week's commits on every branch; a `make stability-read` column still to add |
-| share of the week's fixes that land with a guard (a suite cell, a `tests/` change or a suite pin) | **not falling while the core inflow holds** | the `Fixes #N` commits of the week against the paths they touch; a `make stability-read` column still to add |
+| how long a defect lives | the median from filing to fix stays about a day | `make stability-read` (`close_h_median`) |
+| how deep it is | one feature beside one neighbour is expected; three rules meeting says a family was not understood | the rules its reduced repro crosses, recorded with the fix |
+| whether it left a guard | the share of the week's fixes that land with a suite cell does not fall | the `Fixes #N` commits of the week against the paths they touch |
+| whether a LOCKED family is reopened | never — the one event that should give pause: its crossing set was wrong | the family's row in [@PLN236](plans/236-feature-crossings/README.md) |
 
-**The raw issue count is not a meter.** It is effort-driven: a walk reaching a chapter nobody
-had read files dozens in days, and a quiet month can mean nobody ran anything.  The gate that
-sees a consumer going quiet is the consumer nightly, not the tracker
+**The state of the tree:**
+
+| reading | healthy | read it with |
+|---|---|---|
+| `silent-wrong` open on main | none older than the release it was found in | `gh api` on the tracker, the label minus `fixed-pending-merge`; `make stability-read` (`open_sw_main`) |
+| the consumer gate | green with no cure needed | the `consumer-main-health` nightly |
+| `contract:strained` share of the week's judged fixes | read with what moved that week: a rule being extended raises it by definition | `make bug-review` § 5; `make stability-read` (`strained_pct`) |
+| owner rulings asked for | a ruling the rules already gave is a process defect | the week's `Contract: strained — letter applied` trailers |
+| open deviations with a dead or missing tracking reference | 0 | `make stability-read` (`deviations_stale`); `scripts/rule_tags.py registers --issues` |
+| script tests nothing in the repository names, beside suite cells added | 0, and the first far below the second | `make stability-read` (`scripts_unpinned`, `scripts_added`, `cells_added`); `scripts/scripts_named.py check` gates the PR |
+| the C ship lane against the Rust twins | no routine over 3× | `python3 bench/stats.py --lanes rust,c,cship`, the committed row in `bench/portal/results/` |
+| lines into the core per week, beside the lines into tests | the test lines not falling behind | `git log --numstat` over the week's commits on every branch |
+| a change of instrument | written on its week, so a step in the counts is read as the instrument's | `index/stability_notes.tsv`, the read's `note` column |
+
+**The raw issue count reads effort, not the language.**  A pass reaching a family nobody had
+examined files dozens in days, and a quiet month can mean nobody ran anything
 ([STABILITY_ROADMAP-history.md § The measured case](STABILITY_ROADMAP-history.md#the-owners-directive-as-it-read-from-2026-09-23-to-2026-11-12)).
 
 ## The wide-release bar — what must be true before loft goes to many people
