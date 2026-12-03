@@ -200,7 +200,7 @@ reaches the collection or the subject — or an implementation of the new bind r
 letter carries the copy into loops by inheritance.
 
 **Does the ruling solve the programmer's problem?  The reading half, yes; the writing half
-only with a diagnostic it does not have yet.**  After the ruling, the commonest use of a
+once `never-read` stops counting a field write as a read.**  After the ruling, the commonest use of a
 projection bind — take an element, change it — becomes a write into a copy.  Measured today on
 the form that already IS a copy, a call's answer ([probes/p2-recursive/lost-write/](probes/p2-recursive/lost-write/)):
 
@@ -214,12 +214,23 @@ the form that already IS a copy, a call's answer ([probes/p2-recursive/lost-writ
 | the copy written back, `w.units[0] = c` (`c6`) | lands | nothing, rightly |
 | today's view, `c = w.units[0]; c.hp -= 5; …` (`c7`) | lands | — |
 
-`lost-write` reports one of the five losing shapes.  So as the rule stands alone, `c7` — which
-works today — turns into `c2`, silent.  That is the trap Go's `range` copy is known for.  What
-solves the programmer's problem is the pair: the bind copies, AND a write into a copy bound
-from a place is reported unless the copy leaves as a value (stored, returned, passed), with
-the cure in the message — `c = &w.units[0]` — so `loft fix` can apply it.  A gating warning by
-DIAGNOSTICS.md's test: ignoring it produces a wrong result.
+**The diagnostic exists; it stops one step short (owner, 2026-12-03).**  A local that is never
+read and never written into anything does nothing, and updating one of its fields does not
+change that.  `never-read` already says so for the bare bind, and a field write silences it:
+
+| Program | Reported |
+|---|---|
+| `c = boss(w);` · `c = U { hp: 1 };` · `c = w.units[0];` — bound, unused (`d1`, `d3`, `d7`) | `warning[never-read]` |
+| the same with `c.hp = 1;` after it (`d2`, `d4`), or in a loop (`d8`) | **nothing** |
+| the scalar twin, `n = w.boss.hp; n = 5;` (`d6`) | `dead-assignment` and `never-read` |
+
+So a field write into a local counts as a READ of it today, where a scalar's rewrite does not.
+That is a defect of the lint as it stands — `c = U { hp: 1 }; c.hp = 2;` is dead code with no
+report — and it is the whole of the writing half's safety net once a bind copies: with a field
+write no longer counted as a use, `never-read` reports `c1`, `c5` and every "take an element,
+change it, drop it" site, and no new diagnostic is needed.  What is left is the copy that IS
+read after its write (`c2`, `c3`): a program that uses its copy, which is what the rule says it
+is.
 
 ## The docs check — LOFT.md § Recursive types
 
