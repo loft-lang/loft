@@ -2019,8 +2019,8 @@ fn struct_lit(p: Syntax) -> integer? {
   at = p.pos;
   match p {
     [n: path, LBrace, DotDot, b: expr, (_t: trailing_comma)?, RBrace] => lit_node(p, at, n, [], b),
-    [n: path, LBrace, (fs: struct_field_init)+(Comma), Comma, DotDot, b: expr, (_t: trailing_comma)?, RBrace] => lit_node(p, at, n, fs, b),
-    [n: path, LBrace, (fs: struct_field_init)+(Comma), (_t: trailing_comma)?, RBrace] => lit_node(p, at, n, fs, null),
+    [n: path, LBrace, _s: shorthand_literal_allowed, (fs: struct_field_init)+(Comma), Comma, DotDot, b: expr, (_t: trailing_comma)?, RBrace] => lit_node(p, at, n, fs, b),
+    [n: path, LBrace, _s: shorthand_literal_allowed, (fs: struct_field_init)+(Comma), (_t: trailing_comma)?, RBrace] => lit_node(p, at, n, fs, null),
     [n: path, LBrace, RBrace, _ok: empty_literal_allowed] => lit_node(p, at, n, [], null),
     _ => null
   }
@@ -2028,6 +2028,27 @@ fn struct_lit(p: Syntax) -> integer? {
 
 fn lit_node(p: Syntax, at: integer, n: integer, fs: vector<integer>, base: integer?) -> integer {
   add(p, SStructLit { at: at, name: name_of(p, n), member: member_of(p, n), fields: fs, base: base })
+}
+
+// A `{` whose body is one bare field (`Name { x }`) is a struct literal only when the name is
+// CamelCase — the Rust parser's look-ahead (objects.rs peek_struct_literal_body, `is_camel_name`):
+// `if c { a } else { b }` is a condition and its body.  In a control head it is a literal only
+// when a body `{` follows its `}`: Rust also rules out a name it knows is no struct (the enum in
+// `for c in Ew { c }`, the constant in `for i in 0..N { i }`), which the syntax cannot see.
+// Every other body (`x: …`, `x, …`, `..b`) decides as before.
+fn shorthand_literal_allowed(p: Syntax) -> integer? {
+  i = p.pos;
+  if !(i + 1 < len(p.src) && p.src[i] is Ident && p.src[i + 1] is RBrace) {
+    return p.pos;
+  }
+  name = if i >= 2 { match p.src[i - 2] { Ident { name } => name, _ => "" } } else { "" };
+  if len(name) == 0 || name[0..1].is_lowercase() || name.contains("_") {
+    return null;
+  }
+  if p.head && !(i + 2 < len(p.src) && p.src[i + 2] is LBrace) {
+    return null;
+  }
+  p.pos
 }
 
 fn struct_field_init(p: Syntax) -> integer? {
