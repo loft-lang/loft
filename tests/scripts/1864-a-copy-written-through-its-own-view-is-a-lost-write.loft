@@ -65,7 +65,7 @@ fn read_after(w: W1864) -> boolean { ra_es = w.es; e = ra_es[0]; e.awake = false
 // @EXPECT_WARNING: 'tv_a' is mutated but its value is never read
 fn two_views(w: W1864) -> integer { tv_es = w.es; tv_a = tv_es[0]; b = tv_es[1]; tv_a.hp = 5; b.hp }
 // A plain bind off a `&` parameter copies too.
-// @EXPECT_WARNING: 'bb_es' holds a COPY, and nothing reads it after this write
+// @EXPECT_WARNING: 'bb_es' is mutated but its value is never read
 fn borrowed_base(w: &W1864) { bb_es = w.es; e = bb_es[0]; e.awake = false; bb_es[0] = e; }
 
 fn main() {

@@ -253,7 +253,7 @@ impl AccessCx<'_> {
 
     fn appended_copy(&self, v: u16) -> bool {
         self.func.user_appended(v)
-            && (self.func.copy_bound(v) || self.value_struct_copies.contains(&v))
+            && (self.func.holds_a_copy(v) || self.value_struct_copies.contains(&v))
     }
 }
 
@@ -8049,7 +8049,7 @@ fn with_view_groups(
             && sets[t as usize] == 1
             && !func.is_argument(t)
             && !func.is_captured(t)
-            && !func.copy_bound(t)
+            && !func.holds_a_copy(t)
             // `@FR-N-Shape` — a `&τ?` links exactly as its dense twin does.
             && !matches!(func.tp(t).base(), crate::data::Type::RefVar(_))
             && !is_value_struct_local(func.tp(t), data)
@@ -8201,7 +8201,9 @@ pub fn warn_dead_stores(
             // The parser's own `(B-Copy)` verdict comes first: a bind it lowered as a COPY of a
             // place owns that copy, whatever dep the local's type keeps for its lifetime — a
             // text local bound from a field (`t = s.name`) carries the field's base (loft#1840).
-            let owns = func.copy_bound(v)
+            // The scope pass's too: a bind it MATERIALISED holds a copy whatever dep the type
+            // kept before the copy was decided (`Function::holds_a_copy`).
+            let owns = func.holds_a_copy(v)
                 || is_value_struct_local(func.tp(v), data)
                 || match ownership_of(data, d_nr, &Value::Var(v)) {
                     // A LINT screen, not an emitter: `owns` decides whether to look at `v`
@@ -8292,7 +8294,7 @@ fn report_lost_field_writes(
     if !matches!(data.def(*d).def_type, DefType::Struct) || holds_a_group(data, *d) {
         return;
     }
-    let copies = func.copy_bound(v)
+    let copies = func.holds_a_copy(v)
         || is_value_struct_local(func.tp(v).base(), data)
         || binds_a_returned_place(data, func, &def.code, v);
     if !copies {
@@ -8406,7 +8408,7 @@ fn report_writes_dead_after(
             r if steps_into(r, v, data) => {}
             _ if copies_a_place(data, func, rhs, v) => copies = true,
             // A projection the parser lowered as a copy (`v = s.items`, `(B-Copy)`).
-            r if func.copy_bound(v) && place_root(r, data).is_some_and(|x| x != v) => {
+            r if func.holds_a_copy(v) && place_root(r, data).is_some_and(|x| x != v) => {
                 copies = true;
             }
             _ => other = true,
@@ -8428,6 +8430,9 @@ fn report_writes_dead_after(
             if let Value::Set(to, rhs) = n
                 && !group.contains(to)
                 && !func.name(*to).starts_with("__own_")
+                // `@FR-B-Copy` — a projection bind the scope pass materialised is a copy of
+                // its own: a write through it never reaches `v`.
+                && !(func.is_materialised(*to) && place_root(rhs, data).is_some())
                 && !matches!(
                     func.tp(*to).base(),
                     Type::Integer(_)

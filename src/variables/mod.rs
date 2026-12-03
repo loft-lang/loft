@@ -6765,6 +6765,16 @@ impl Function {
         })
     }
 
+    /// `@FR-B-Copy` — does `v` hold a COPY of the place it was bound from?  The parser's verdict
+    /// ([`Self::copy_bound`]) or the scope pass's ([`Self::is_materialised`]): under the copy
+    /// rule a plain bind the view walk could not prove unobservable is copied there, after the
+    /// parser kept its dep.  The question the lost-write lints ask before they judge a write
+    /// lost — a local neither answers for is a view, whose write reaches its source.
+    #[must_use]
+    pub fn holds_a_copy(&self, v: u16) -> bool {
+        self.copy_bound(v) || self.is_materialised(v)
+    }
+
     /// `v` is a pass-1 capture placeholder ([`Self::capture_placeholders`]).
     pub fn mark_capture_placeholder(&mut self, v: u16) {
         if (v as usize) < self.variables.len() {
