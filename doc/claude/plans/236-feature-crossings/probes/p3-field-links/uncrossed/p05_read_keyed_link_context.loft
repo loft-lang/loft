@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link under `par` into what the workers SHARE (p3-field-links.md § The third batch).
+// par: each worker reads through a link to a keyed element of a context collection.
+// EXPECT: 50 60 50 | 5 6
+struct L { v: integer, next: L? }
+struct Rec { n: integer, t: text }
+struct Book { by: hash<Rec[t]>, m: integer }
+fn mk(a: integer) -> L { L { v: a, next: L { v: a + 1, next: L { v: a + 2 } } } }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+fn work(a: text, b: Book) -> integer { k = &b.by[a]; (k.n ?? -1) * 10 }
+fn main() { b = Book { by: [], m: 0 }; b.by += [Rec { n: 5, t: "a" }, Rec { n: 6, t: "b" }]; out = ""; for a in ["a", "b", "a"] par(r = work(a, b), 2) { out += "{r} "; } println("{out}| {b.by["a"].n ?? -1} {b.by["b"].n ?? -1}"); }

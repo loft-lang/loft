@@ -10,7 +10,8 @@ changed.  Measured on `tuxedo-loft2` at `a441a9105`, the defect also on `main` a
 `0526fcd0e`; probes in [probes/p4-record-update/cost/](probes/p4-record-update/cost/), run
 with `probes/p3-field-links/run_probes.sh` on the interpreter with the store checks on,
 `--native` and `--native --ship`.  The crossing batch itself (the update against the other
-families and the configurations) is not run.
+families and the configurations) is not run, and **is held until P2 is built** (owner,
+2026-12-03).
 
 - [The reading](#the-reading)
 - [The use cases](#the-use-cases)

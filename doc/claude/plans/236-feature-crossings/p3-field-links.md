@@ -16,11 +16,12 @@ stream; nothing here is fixed and nothing is filed.
   `--native --ship`, and the store records (`LOFT_OWN_ORACLE=check-records`) for every hand
   probe; `#width 32` for the 33 idiom probes; `--html` in headless Chromium for eight; a
   library in both import forms.
-- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 327 programs in twelve series
+- **Probes**: [probes/p3-field-links/](probes/p3-field-links/) — 363 programs in twelve series
   and a library,
   run by `LOFT=<binary> probes/p3-field-links/run_probes.sh probes/p3-field-links/<series>`,
   and the generated link matrix, `link_matrix.py`, 600 cells, with its three variants
-  (`link_matrix_more.py`: more start places, a two-child node, a `#width 32` file).  A probe whose expectation
+  (`link_matrix_more.py`: more start places, a two-child node, a `#width 32` file) and two more
+  configurations (`link_matrix_cfg.py`: through a library, in a browser).  A probe whose expectation
   is a refusal or a warning reads `ok` when that diagnostic is given.
 
 The family, as the docs state it (F21 § Links into a tree, LOFT_DECLARATIONS.md
@@ -390,6 +391,61 @@ Both builds, both backends, exit code 1; the store records are silent on all of 
 is the commonest way to write an enum list — `fn push(slot: &Ls, x: integer)` appending
 to a list that starts as `Nil` (`uncrossed/v02a`, `v02c`; a list that starts with a node
 is right, `v02b`).  `(B-Ref-Uniform)` gives the answer of the last row.
+
+### D18 — a library's `pub` record cannot be built into an optional slot from outside (a refusal the rule does not give)
+
+```loft
+// mlib.loft
+pub struct P { pub x: integer, pub y: integer }
+pub struct H { pub p: P?, pub n: integer }
+// the program
+use mlib::*;
+struct Mine { p: P?, n: integer }
+fn main() { m = Mine { n: 7, p: P { x: 9, y: 1 } }; }
+// error: `__nullable<P>` is not `pub` in `mlib`, so it cannot be built outside that file
+```
+
+`(F-Visible)` gives the answer: a `pub` struct with every field `pub` is built by a
+literal outside its file.  The refusal names a type the programmer never wrote and cannot
+declare `pub`.  It is not about links — the matrix through a library met it in the eight
+cells that write a literal into such a slot — and its boundary is:
+
+| | Refused (`library/optional/`) | Taken |
+|---|---|---|
+| where the literal stands | a `P?` field of the program's OWN struct, in its literal and by a write (`o01`, `o02`); the library's struct (`o03`); a `vector<P?>` element, in the vector literal, appended and written (`o04`); a variant's field (`o05`) | a local, an argument, a result, a tuple member (`o07`) |
+| how the value arrives | a literal | the same value through a variable first (`o06`) |
+| what the library declares | a `pub` field of type `P?`, in a struct or a variant | `P?` only in a struct that is not `pub` (`o08`), in a signature, or nowhere |
+
+Both builds, both import spellings, a file library and a package; a compile error, so
+every backend.  No library in the local clone of the core libraries has a `pub` field of
+an optional record today; the other published libraries were not read.
+
+### D19 — under `par`, a write through a `&T?` slot parameter of a helper is not refused; the C backend writes the parent's data
+
+```loft
+fn cut(slot: &L?) { slot = null; }
+fn work(a: L) -> integer { cut(a.next); if a.next == null { 1 } else { 0 } }
+// for a in ls par(r = work(a), 2) { … }
+// interpreter: panic, "Write to read-only store … (locked by: borrow_locked_for_light_worker)"
+// --native:    1 1 1, and every list of `ls` is cut — the workers wrote and released the parent's records
+```
+
+THREADING.md's rule (@C93): any write reaching a worker parameter is refused, across
+helpers.  It is, for every shape but this family's own:
+
+| The helper's parameter, given the loop element or a context argument | Result |
+|---|---|
+| `l: L` (a field write), `l: &L`, `n: &integer`, `r: &Rec`, `v: &vector<Rec>`, `self: L`, two helpers deep | refused, the path named (`work → outer → inner writes captured …`); `uncrossed/p26` |
+| `slot: &Rec?`, `k: &integer?` — an optional stored in line | refused: the record at the call site, as a write of the worker's own (the stored-back copy of D5), the integer in the helper (`p27`, `p28`) |
+| **`slot: &L?` — a child slot of a type that holds itself** | **not refused**: a field write (`p22`), a whole write (`p23`), two helpers deep (`p24`), from a view (`p25`), through a link the worker bound (`p11`), a function value (`p12`), a link to a place return (`p15`) |
+
+Seven probes, both builds: the interpreter stops in its run-time guard, `--native` and
+`--ship` run, answer as if the write were allowed and leave the source changed
+(`99,11,12,.` for `10,11,12,.`); the store records are silent.  The only backstop is a
+run-time check one backend has.  The same writes made in the worker's own body — direct,
+through a link, stepped, an unlink, on a place return — are refused (`p08`–`p10`,
+`p13`, `p14`, `p16`–`p18`, `p21`), and reading through a link into shared data is right
+(`p04`–`p07`, `p20`), as is writing a copy the worker made (`p19`).
 
 ## A link to an element — moved
 
@@ -818,10 +874,41 @@ One defect with five faces, so a fix is checked on both backends and at both wid
 | the element-link and `uncrossed` series as `#width 32` files (interpreter) | 107 programs | each verdict as in the 64-bit file, but for two timing probes the 32-bit file refuses: a value that may be absent, stored into a non-null integer, is a warning at 64 bits and an error at 32 (`v[i].n = v[i].n + r` with an index not proved in range) — outside this family, for the presence pass |
 | the hand probes on `main`, its three configurations | 253 programs | 172 right on all three, 73 not right and alike on all three, 8 differing in HOW: `alias/q12` is D9's answer disagreement, and seven are one recorded defect each, a panic on the interpreter and a wrong answer or a fault on the C backend (`q14`, `k28`, `a12`, `r01`, `r02`, `f7`, `s7`); no class the first batch did not have |
 
+## The third batch: a library, a browser, and what `par` workers share (2026-12-03)
+
+The three lines the second batch left.  **No new design question; two new defects (D18,
+D19), neither in the link itself, and one more reach of C11.**
+
+**The matrix through a library** (`link_matrix_cfg.py lib`): every type, `show`, `mk`, the
+walker and the place return are `pub` items of a library file, the program imports them
+with `use mlib::*`; a link walker and a lambda stay in the program.  The same cells as in
+one file — 171 of 600, and 139 of 300 on the three start places of the second batch.
+Eight cells change HOW they fail: a literal written whole through a link at depth 0 into
+an in-line slot (`insert`, `replace` from a holder's field, a keyed element's field, a
+variant's field and a `vector<L?>` element) is refused with D18's message where the
+one-file form runs out of memory or answers wrong.  Interpreter; the C backend run is
+not in this text yet.
+
+**The matrix in a browser** (`link_matrix_cfg.py html`: each cell built with `--html` and
+its page loaded in headless Chromium by `html_run.js`): the same 171 of 600 cells, each
+failing as on the interpreter — 61 refused, 91 wrong answers, 19 that stop.  The three start places of the second
+batch in a browser: not in this text yet.
+
+**A link under `par` into what the workers share** (`uncrossed/p04`–`p28`, 25 programs,
+three configurations and the store records): the loop element and the context arguments
+are the parent's, read-only by rule.  Eighteen are right — every read through a link, every
+refusal of a write in the worker's body, a copy written.  Seven are D19.
+
+**C11 through a place return** (`uncrossed/r01`–`r03`): a link bound to a place return
+that names an IN-LINE `L?` field, then stepped, is not refused where the direct link
+(`cur = &h.head; cur = &cur.next`) is: a store freed twice from a local holder, a corrupt
+reference from a parameter, on all three configurations; the store records report both.
+Without the step it reads right.  It is C11's refusal missed on one more road, and D6's
+neighbour (there the field is a child and the fault needs a whole write).
+
 ## What is still not crossed
 
-The matrix through a library and in a browser, and the three new start places there (the
-first batch's hand probes ran in both); an element link under `par` on a collection the
-workers SHARE, which the rule refuses to write and no probe reads through.  Owed from
+Of this family's list, nothing.  Not run: the eight D18 probes and the 25 `par` probes in
+a browser and as `#width 32` files; the two-child matrix through a library.  Owed from
 P0 as before: the rows in RULE_CROSSINGS.md and the slot matrix, which follow the fixes
 and are the gathering stream's.

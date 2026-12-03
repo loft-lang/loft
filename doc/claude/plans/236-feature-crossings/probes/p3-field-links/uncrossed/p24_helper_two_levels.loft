@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link under `par` into what the workers SHARE (p3-field-links.md § The third batch).
+// par: each worker calls a helper that hands the child on to a writing helper: refused.
+// EXPECT: error: par() worker work
+struct L { v: integer, next: L? }
+fn mk(a: integer) -> L { L { v: a, next: L { v: a + 1, next: L { v: a + 2 } } } }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+fn inner(slot: &L?) { slot.v = 99; }
+fn outer(l: L) { inner(l.next); }
+fn work(a: L) -> integer { outer(a); a.next.v ?? -1 }
+fn main() { ls = [L { v: 1, next: mk(10) }, L { v: 2, next: mk(20) }, L { v: 3, next: mk(30) }]; out = ""; for a in ls par(r = work(a), 2) { out += "{r} "; } println("{out}| {show(ls[0].next)} {show(ls[2].next)}"); }

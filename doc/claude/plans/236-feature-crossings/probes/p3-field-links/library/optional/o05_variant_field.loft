@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a library's `pub` record built into an optional slot (p3-field-links.md § D18).
+// The literal into a `pub` field of the library's variant.
+// EXPECT: 9
+use mlib::*;
+fn main() { w = Wrap { n: 7, p: P { x: 9, y: 1 } }; if w is Wrap { p } { println("{p.x ?? -1}"); } }
