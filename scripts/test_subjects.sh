@@ -236,7 +236,7 @@ unmatched_binaries() {
 # ignored test no subject filter selects, so `--changed` runs it as a pass of its own when the
 # diff touches one of these (~2.5 min): the scope pass, the store records, both value-record
 # passes, the two checks, the ownership oracle, and the parser's `??` and return delivery.
-LIFETIME_PATHS='^src/scopes\.rs|^src/scopes/|^src/store_records|^src/value_record\.rs|^src/opt/value_records/|^src/lifetime_check\.rs|^src/scope_check\.rs|^src/use_analysis\.rs|^src/parser/control\.rs|^src/parser/operators\.rs'
+LIFETIME_PATHS='^src/scopes\.rs|^src/scopes/|^src/store_records|^src/value_record\.rs|^src/opt/value_records/|^src/lifetime_check\.rs|^src/scope_check\.rs|^src/use_analysis\.rs|^src/parser/control\.rs|^src/parser/operators\.rs|^selfhost/front/cells/'
 lifetime_check_due() {
   changed_paths "${1:-HEAD}" | grep -qE "$LIFETIME_PATHS"
 }
@@ -269,6 +269,12 @@ changed_filter() {
         # codec (`src/ir_store.rs`, `src/ir_read.rs`, `tests/ir_schema_roundtrip.rs`) still
         # selects it, while adding a `.loft` regression script does not pay 6 min for it.
         for b in wrap native; do
+          [[ "$seen" == *" $b "* ]] || { seen="$seen$b "; parts+=("binary($b)"); }
+        done ;;
+      selfhost/*)
+        # Only `selfhost`, `crt_bodies` and `doc_hygiene` read `selfhost/` (`ownership_oracle`
+        # sweeps `selfhost/front/cells/` via `LIFETIME_PATHS` above).
+        for b in selfhost crt_bodies doc_hygiene; do
           [[ "$seen" == *" $b "* ]] || { seen="$seen$b "; parts+=("binary($b)"); }
         done ;;
       tests/*.rs)

@@ -55,6 +55,7 @@ fn elab_source(e: el::El, f: text) -> boolean {
   e.line = 0;
   el::reset_uses(e);
   el_definitions::elab_file(e, tree!);
+  el_definitions::finish_deferred_imports(e);
   true
 }
 

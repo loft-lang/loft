@@ -127,10 +127,32 @@ fn top_item(e: el::El, it: integer) {
   }
 }
 
-// `Data::resolve_adopted_stubs`, between the passes: every forward reference's stub a
-// declaration adopted names the type it became in each attribute and in each function's variable
-// table (pass 1 stored `Unknown(stub)` there; a function's result is pass 2's to recompute).
+// `Parser::resolve_deferred_unknowns`, after a pass: re-apply applied imports with overwrite
+// semantics and retry deferred imports from cyclic `use` partners; between the passes, rewrite
+// every adopted forward-reference stub in attributes, variable tables, and pending layouts.
+pub fn finish_deferred_imports(e: el::El) {
+  for pi in e.applied_imports {
+    el::import_operators(e, pi.lib_source, pi.for_source);
+    if pi.star {
+      el::import_all(e, pi.lib_source, pi.for_source, pi.public, over_stub: true);
+    } else {
+      for n in pi.names {
+        el::import_name(e, pi.lib_source, pi.for_source, n.name, n.bind, pi.public, over_stub: true);
+      }
+    }
+  }
+  for di in e.deferred_imports {
+    for n in di.names {
+      if !el::import_name(e, di.lib_source, di.for_source, n.name, n.bind, di.public, over_stub: true) {
+        el::refuse(e, "an imported name the library does not pass on");
+      }
+    }
+  }
+  e.deferred_imports = [];
+}
+
 pub fn resolve_adopted_stubs(e: el::El) {
+  finish_deferred_imports(e);
   for st in e.adopted {
     target = el::def(e, st).returned[0] ?? ir::TyUnknown { n: st };
     if el::def(e, st).def_type == el::DT_TYPE_TEMPLATE || target is TyUnknown {
@@ -152,6 +174,7 @@ pub fn resolve_adopted_stubs(e: el::El) {
     }
   }
   e.adopted = [];
+  el_schema::fill_all(e, 0);
 }
 
 // `Function::rewrite_unknown`: `t` with `Unknown(stub)` replaced by `target` at any depth of a
@@ -255,10 +278,6 @@ fn use_decl(e: el::El, it: integer) {
         return;
       }
       ksrc = el::get_source(e, key);
-      if e.loading.contains(ksrc) {
-        el::refuse(e, "a cyclic `use`");
-        return;
-      }
       kimports: vector<el::ImportName> = [];
       for kn in names {
         match e.p.nodes[kn] {
@@ -293,10 +312,6 @@ fn use_decl(e: el::El, it: integer) {
     }
   }
   src = el::get_source(e, lib);
-  if e.loading.contains(src) {
-    el::refuse(e, "a cyclic `use`");
-    return;
-  }
   if alias != "" {
     el::use_alias(e, alias, src);
   }
@@ -478,13 +493,21 @@ fn apply_pending_imports(e: el::El) {
     el::note_source_file(e, cur, e.file);
   }
   for pi in now {
+    e.applied_imports += [pi];
     el::import_operators(e, pi.lib_source, cur);
     if pi.star {
       el::import_all(e, pi.lib_source, cur, pi.public);
     } else {
+      suspended = e.loading.contains(pi.lib_source);
       for n in pi.names {
         if !el::import_name(e, pi.lib_source, cur, n.name, n.bind, pi.public) {
-          el::refuse(e, "an imported name the library does not pass on");
+          if suspended {
+            if e.first_pass {
+              e.deferred_imports += [el::PendingImport { for_source: cur, lib_source: pi.lib_source, star: false, names: [n], public: pi.public }];
+            }
+          } else {
+            el::refuse(e, "an imported name the library does not pass on");
+          }
         }
       }
     }
@@ -1986,11 +2009,16 @@ fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: integer
   nt = el::name_tok(e, at, name);
   d = el::def_nr(e, name);
   if e.first_pass {
-    if d >= 0 {
+    if d >= 0 && el::def(e, d).def_type == el::DT_UNKNOWN && el::def(e, d).source == e.source {
+      e.b.data.definitions[d].def_type = el::DT_TYPE;
+      e.b.data.definitions[d].position = el::pos_at(e, nt + 1);
+      e.adopted += [d];
+    } else if d >= 0 {
       el::refuse(e, "a type alias over an existing name");
       return;
+    } else {
+      d = el::add_def(e, name, el::pos_at(e, nt + 1), el::DT_TYPE);
     }
-    d = el::add_def(e, name, el::pos_at(e, nt + 1), el::DT_TYPE);
   }
   if d < 0 {
     return;
@@ -2240,7 +2268,7 @@ fn parse_interface(e: el::El, at: integer, name: text, members: vector<integer>,
         }
       },
       SIFn { kind, name: method, params, ret, ret_amp, ret_const, body, end: mend } => {
-        member = if kind == "op" { "Op{op_rename(method)}" } else { method };
+        member = if kind == "op" { "Op{op_rename(method)}" } else if kind == "operator" { el::op_key(method) } else { method };
         if e.first_pass && d >= 0 {
           // The member's signature: its parameters as declared (`self: Self` among them) and
           // its result, `void` where it writes no `->` (loft#734).
@@ -2304,7 +2332,7 @@ fn parse_interface(e: el::El, at: integer, name: text, members: vector<integer>,
             e.b.data.definitions[sn].returned_const = ret_const;
             el::set_returned(e, sn, rt);
           }
-          sym = symbolic_member(member, len(params));
+          sym = symbolic_member(method, len(params));
           if kind == "operator" && sym != "" {
             alias = "__iface_{d}#{len(params)}_{sym}";
             if el::def_nr(e, alias) < 0 {
@@ -2317,7 +2345,7 @@ fn parse_interface(e: el::El, at: integer, name: text, members: vector<integer>,
               e.b.data.definitions[an].parent = d;
               // `operator compare` answers its order as a boolean `<`; the others answer what
               // the member does.
-              el::set_returned(e, an, if member == "compare" { ir::TyBoolean } else { rt });
+              el::set_returned(e, an, if method == "compare" { ir::TyBoolean } else { rt });
             }
           }
         }
@@ -2434,6 +2462,13 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
   }
   e.context = tmpl_nr;
   el_vars::take_over(vars, el::def(e, tmpl_nr).variables);
+  if !e.first_pass {
+    for up in e.unresolved_pass1 {
+      if up / 65536 == tmpl_nr {
+        vars.unresolved_pass1 += [up % 65536];
+      }
+    }
+  }
   for so in e.step_over {
     if so.d == tmpl_nr && el_vars::var(vars, so.name) >= 0 {
       vars.step_over += [el_vars::RefSite { nr: el_vars::var(vars, so.name), site: so.site }];
@@ -2519,6 +2554,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
     }
   }
   e.b.data.definitions[tmpl_nr].variables = el_vars::stored(vars);
+  el::body_end(e, tmpl_nr);
   e.type_vars = saved_tvs;
   e.context = saved_ctx;
 }
@@ -2663,7 +2699,8 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
 // The plain path: no type variables, no operator form, no annotation, no `both`.
 // A first `self` parameter makes it a method, keyed by its receiver (`Data::fn_key`).  Answers
 // the definition's key, or "" where the declaration was refused before one was known.
-pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer>, ret: integer?, body: integer?, is_op: boolean = false, tvars: vector<integer> = [], ret_const: boolean = false, annots: vector<integer> = [], short_names: vector<text> = [], hint: ir::TypeT = ir::TyVoid, short: boolean = false, ret_amp: boolean = false, pre_args: vector<Argument> = []) -> text {
+pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<integer>, ret: integer?, body: integer?, is_op: boolean = false, tvars: vector<integer> = [], ret_const: boolean = false, annots: vector<integer> = [], short_names: vector<text> = [], hint: ir::TypeT = ir::TyVoid, short: boolean = false, ret_amp: boolean = false, pre_args: vector<Argument> = []) -> text {
+  name = if is_op { el::op_key(name_in) } else { name_in };
   // A capability (`fs#read`) and a `-> const` result are checks at the call and the return; the
   // definition's image is the plain one, so both are read past.  An `operator` form is the
   // method of its name, marked (`operator_form`) so the form it backs reaches it.
@@ -2950,6 +2987,13 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
     }
   }
   el_vars::take_over(vars, el::def(e, e.context).variables);
+  if !e.first_pass {
+    for up in e.unresolved_pass1 {
+      if up / 65536 == e.context {
+        vars.unresolved_pass1 += [up % 65536];
+      }
+    }
+  }
   for so in e.step_over {
     if so.d == e.context && el_vars::var(vars, so.name) >= 0 {
       vars.step_over += [el_vars::RefSite { nr: el_vars::var(vars, so.name), site: so.site }];
@@ -2957,6 +3001,7 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
   }
   // A short lambda whose hint names no result answers what its body does: the first pass reads
   // the body and records that, the second finds it on the definition.
+  entry_rt = el::def(e, e.context).returned[0] ?? ir::TyVoid;
   infers = hint is TyFunction && el_types::is_unknown(hint_ret) && ret == null && (len(short_names) > 0 || short);
   if infers && !e.first_pass {
     rt = el::def(e, e.context).returned[0] ?? ir::TyVoid;
@@ -2994,6 +3039,7 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
   }
   if body != null {
     for a in arguments {
+      lam_site = if starts_with(name, "__lambda_") { if len(short_names) > 0 || short { "parse_lambda_short_body" } else { "parse_lambda_body" } } else { "parse_function" };
       if e.first_pass {
         v = el_vars::add_variable(vars, a.name, a.typedef);
         el_vars::become_argument(vars, v);
@@ -3007,11 +3053,11 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
           el_vars::in_use(vars, v, false);
         }
         if a.constant {
-          el_vars::set_value_const(vars, v, if starts_with(name, "__lambda_") { "parse_lambda_body" } else { "parse_function" });
+          el_vars::set_value_const(vars, v, lam_site);
         }
       } else {
         if a.constant {
-          el_vars::set_value_const(vars, a#index, if starts_with(name, "__lambda_") { "parse_lambda_body" } else { "parse_function" });
+          el_vars::set_value_const(vars, a#index, lam_site);
         }
         match a.typedef {
           TyVector { inner } => {
@@ -3180,12 +3226,14 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
       }
     }
     // A body answering a function value is typed as the declared function type: the closure
-    // slot its value names is the result's dep (`callee_frame1`), not the block's.
+    // slot its value names is the result's dep (`callee_frame1`), not the block's; pass 2 keeps
+    // pass 1's `callee_frame_seen` (`65534`) note on the block (`@FR-O-Borrow-Final`).
     if el_types::base(rt) is TyFunction {
       match code {
         NdBlock { block } => {
           bl = block[0];
-          bl.result = [el_types::without_deps(rt)];
+          keep_cf = [for d0 in el_types::deps(entry_rt) if d0 == 65534 { d0 }];
+          bl.result = [el_types::with_deps(el_types::without_deps(rt), keep_cf)];
           code = ir::NdBlock { block: [bl] };
         },
         _ => {}
@@ -3274,6 +3322,7 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
     el_trace::fn_end(e, vars, e.context);
   }
   e.b.data.definitions[e.context].variables = el_vars::stored(vars);
+  el::body_end(e, e.context);
   if len(annots) > 0 && !apply_annotations(e, e.context, annots) {
     e.context = -1;
     return "";
@@ -3624,6 +3673,9 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
           return;
         }
       }
+      if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument {
+        el_vars::set_amp_link(vars, v);
+      }
       for op in env {
         match el_ir::unspan(op) {
           NdSet { var: sv, inner: si } => {
@@ -3810,7 +3862,7 @@ pub fn fn_key(e: el::El, name: text, arguments: vector<Argument>) -> text {
   // take the program's methods as its own types do.
   // (A standard type — `integer`, `text`, `vector` — takes the program's method as the
   // program's own types do: `t_7integer_double`, the member on the type's definition.)
-  sig = if t is TyOptional { "{td.name}?" } else { td.name };
+  sig = if el_types::unlink(t) is TyOptional { "{td.name}?" } else { td.name };
   "t_{len(sig)}{sig}_{name}"
 }
 
@@ -3868,8 +3920,8 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
           }
           // `@FR-F-Recv`: `m(τ)` and `m(τ?)` are one method's two receiver spellings, two keys
           // sharing the type's slot — which the DENSE one owns, in either declaration order.
-          slot_nullable = slot >= 0 && (el::def(e, slot).attributes[0]!.typedef[0] ?? ir::TyVoid) is TyOptional;
-          new_nullable = t is TyOptional;
+          slot_nullable = slot >= 0 && el_types::unlink(el::def(e, slot).attributes[0]!.typedef[0] ?? ir::TyVoid) is TyOptional;
+          new_nullable = el_types::unlink(t) is TyOptional;
           if slot >= 0 && slot_nullable != new_nullable {
             take_slot = if new_nullable { -1 } else { a#index };
             tn = -1;

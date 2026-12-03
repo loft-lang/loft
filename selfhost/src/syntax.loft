@@ -1548,6 +1548,7 @@ fn cmp_tail(p: Syntax) -> integer? {
     [EqEq, r: bor_expr] => add(p, SOpTail { at: at, op: "==", r: r }),
     [Ne, r: bor_expr] => add(p, SOpTail { at: at, op: "!=", r: r }),
     [Le, r: bor_expr] => add(p, SOpTail { at: at, op: "<=", r: r }),
+    [Spaceship, r: bor_expr] => add(p, SOpTail { at: at, op: "<=>", r: r }),
     [Lt, r: bor_expr] => add(p, SOpTail { at: at, op: "<", r: r }),
     [Gt, AssignGlued, r: bor_expr] => add(p, SOpTail { at: at, op: ">=", r: r }),
     [Gt, r: bor_expr] => add(p, SOpTail { at: at, op: ">", r: r }),

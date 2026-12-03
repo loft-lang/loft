@@ -149,6 +149,9 @@ pub struct Scopes {
   pub scan_depth: integer,
   pub lift_counter: integer,
   pub lift_vars: vector<integer>,
+  pub ncc_lifts: vector<integer>,
+  pub ncc_home: vector<integer>,
+  pub ncc_bound: vector<integer>,
   pub lift_texts: vector<integer>,
   pub ret_temp_counter: integer,
   pub late_owners: vector<integer>,
@@ -184,8 +187,8 @@ pub struct Scopes {
   // @FR-O-Latest — per record local, the loop depth of the assignment that gave it an OWNED
   // store (-1: none).
   pub owned_refs: vector<integer>,
-  // loft#1510 — the work-ref backing the record a construction delivered to a view binding.
-  pub construction_backing: vector<integer>,
+  // loft#1510, loft#2726 — the work-refs backing the record a construction delivered to a view binding.
+  pub construction_backing: vector<VarList>,
   // D-heap-3 — the base a view-bound local names a member of, with its path, as one number
   // (`base << 32 | offset << 16 | depth`; -1: none).
   pub view_backing: vector<integer>,
@@ -473,6 +476,53 @@ pub fn list_has_key(m: vector<VarList>, v: integer) -> boolean {
     }
   }
   false
+}
+
+pub fn vlist_set(m: vector<VarList>, v: integer, items: vector<integer>) {
+  for e in m {
+    if e.v == v {
+      e.items = [for x in items { x }];
+      return;
+    }
+  }
+  m += [VarList { v: v, items: [for x in items { x }] }];
+}
+
+pub fn vlist_drop(m: vector<VarList>, v: integer) {
+  out: vector<VarList> = [for e in m if e.v != v { e }];
+  m.clear();
+  m += out;
+}
+
+pub fn vlist_copy(m: vector<VarList>) -> vector<VarList> {
+  [for e in m { VarList { v: e.v, items: [for x in e.items { x }] } }]
+}
+
+pub fn vlist_restore(m: vector<VarList>, before: vector<VarList>) {
+  m.clear();
+  for e in before {
+    m += [VarList { v: e.v, items: [for x in e.items { x }] }];
+  }
+}
+
+pub fn vlist_retain_same(m: vector<VarList>, before: vector<VarList>) {
+  out: vector<VarList> = [];
+  for e in m {
+    b = list_of(before, e.v);
+    if list_has_key(before, e.v) && len(b) == len(e.items) {
+      same = true;
+      for x in e.items {
+        if b[x#index]! != x {
+          same = false;
+        }
+      }
+      if same {
+        out += [e];
+      }
+    }
+  }
+  m.clear();
+  m += out;
 }
 
 // Is fn-ref local `v` bound in an open `convert` (`fnref_bound.iter().any(|b| b.contains(&v))`)?
@@ -874,8 +924,8 @@ pub fn new_lift_var(s: Scopes, f: ir::Function, t: ir::TypeT) -> integer {
 pub fn lift_set(s: Scopes, b: ir::Bundle, tmp: integer, value: ir::Node, f: ir::Function) -> ir::Node {
   unspanned = scope_fn::unspan(value);
   match unspanned {
-    NdBlock { block } => if block[0].name == "ncc" && get(s.lift_join_witness, tmp) < 0 && env_variable("LOFT_NO_NCC_LITERAL_WITNESS") == null {
-      accs = scope_inline_returns::ncc_literal_accumulators(block[0].operators, f);
+    NdBlock { block } => if block[0].name == "ncc" && get(s.lift_join_witness, tmp) < 0 && len(env_variable("LOFT_NO_NCC_LITERAL_WITNESS")) == 0 {
+      accs = scope_inline_returns::ncc_fallback_holders(block[0].operators);
       if len(accs) == 1 {
         put(s.lift_join_witness, tmp, accs[0]!);
       }
@@ -1039,8 +1089,21 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       first = !in_scope(s, mapped(s, ov));
       // loft#2674 — …except where the call DELIVERS the construction it was handed: the binding
       // adopts that store.  `LOFT_NO_DELIVERED_FIRST_ADOPT=1` hoists it again.
-      delivered = env_variable("LOFT_NO_DELIVERED_FIRST_ADOPT") == null && scope_backings::delivered_work_ref(b, inner, f) >= 0;
+      delivered = len(env_variable("LOFT_NO_DELIVERED_FIRST_ADOPT")) == 0 && scope_backings::delivered_work_ref(b, inner, f) >= 0;
+      bound_t: vector<integer> = [];
+      bound_ncc_temps(inner, bound_t);
+      owner_v = if first && s.scope > 1 { mapped(s, ov) } else { 65535 };
+      fresh_t: vector<integer> = [];
+      for t in bound_t {
+        if get(s.ncc_bound, t) < 0 && !scope_fn::has(fresh_t, t) {
+          fresh_t += [t];
+          put(s.ncc_bound, t, owner_v);
+        }
+      }
       set = scope_scan_set::scan_set(s, b, ov, inner, f);
+      for t in fresh_t {
+        unput(s.ncc_bound, t);
+      }
       // A FIRST bind of a call whose arguments were hoisted is bound as the call itself.
       match set {
         NdSet { var: v, inner: sv } => {
@@ -1079,7 +1142,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       // unreliable afterwards.  Keep only the entries the body left unchanged.
       owned_before = copy_ints(s.owned_refs);
       views_before = copy_ints(s.view_backing);
-      backing_before = copy_ints(s.construction_backing);
+      backing_before = vlist_copy(s.construction_backing);
       mints_before = tmap_copy(s.tuple_call_mint);
       now_before = tmap_copy(s.tuple_member_now);
       // A loop body's hand-offs are armed BEFORE its statements are scanned
@@ -1101,7 +1164,7 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
         }
       }
       retain_same(s.view_backing, views_before);
-      retain_same(s.construction_backing, backing_before);
+      vlist_retain_same(s.construction_backing, backing_before);
       tmap_retain_same(s.tuple_call_mint, mints_before);
       tmap_retain_same(s.tuple_member_now, now_before);
       k = len(s.loops);
@@ -1180,14 +1243,14 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
       // #316 — `next`/`extra` execute once per iteration: drop any ownership entry they touch.
       owned_before = copy_ints(s.owned_refs);
       views_before = copy_ints(s.view_backing);
-      backing_before = copy_ints(s.construction_backing);
+      backing_before = vlist_copy(s.construction_backing);
       mints_before = tmap_copy(s.tuple_call_mint);
       now_before = tmap_copy(s.tuple_member_now);
       sn = scan(s, b, next, f);
       se = scan(s, b, init, f);
       retain_same(s.owned_refs, owned_before);
       retain_same(s.view_backing, views_before);
-      retain_same(s.construction_backing, backing_before);
+      vlist_retain_same(s.construction_backing, backing_before);
       tmap_retain_same(s.tuple_call_mint, mints_before);
       tmap_retain_same(s.tuple_member_now, now_before);
       ir::NdIter { var: idx, create: sc, next: sn, init: se }
@@ -1287,6 +1350,8 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
   result = bl.result[0] ?? ir::TyVoid;
   def_returned = b.data.definitions[s.d_nr]!.returned[0] ?? ir::TyVoid;
   is_body_return = s.scope == 0 && !(result is TyVoid) && !(def_returned is TyVoid);
+  ncc_watermark = len(s.ncc_lifts);
+  ncc_statement_scope(s, bl, f);
   outer_scope = s.scope;
   lift_watermark = len(s.lift_vars);
   scope = enter_scope(s);
@@ -1297,9 +1362,14 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
   ls = scope_convert::convert(s, b, bl, f, is_body_return);
   exit_scope(s);
   // loft#722 — a lift temp minted inside a value block that its result borrows moves out.
-  if !(result is TyVoid) && !(result is TyNever) && !is_body_return && len(s.lift_vars) > lift_watermark {
+  if !(result is TyVoid) && !(result is TyNever) && !is_body_return && (len(s.lift_vars) > lift_watermark || len(s.ncc_lifts) > ncc_watermark) {
     fresh: vector<integer> = [];
     for v in s.lift_vars[lift_watermark..] {
+      if get(s.var_scope, v) == scope {
+        fresh += [v];
+      }
+    }
+    for v in s.ncc_lifts[ncc_watermark..] {
       if get(s.var_scope, v) == scope {
         fresh += [v];
       }
@@ -1311,7 +1381,7 @@ fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function) -> ir::N
     }
     s.value_hoists += hoisted;
     if len(hoisted) > 0 {
-      ls = drop_tail_frees(s, ls, hoisted);
+      ls = drop_tail_frees(s, b, ls, hoisted);
     }
   }
   block = ir::NdBlock { block: [ir::Block { name: bl.name, operators: ls, result: bl.result, scope: scope, var_size: 0 }] };
@@ -1634,7 +1704,7 @@ fn result_borrow_roots(s: Scopes, b: ir::Bundle, ops: vector<ir::Node>) -> vecto
   i = k - 1;
   while i >= 0 {
     o = ops[i]!;
-    if scope_free_op_var(s, o) < 0 {
+    if scope_free_op_var(s, o) < 0 && scope_drops::scope_hook_var(s, b, o) < 0 {
       visit_roots(s, b, o, from_v, from_r, roots);
       return roots;
     }
@@ -1697,11 +1767,13 @@ fn borrow_root(b: ir::Bundle, val: ir::Node) -> integer {
 }
 
 // port: scan.rs fn drop_tail_frees
-fn drop_tail_frees(s: Scopes, ops: vector<ir::Node>, hoisted: vector<integer>) -> vector<ir::Node> {
+fn drop_tail_frees(s: Scopes, b: ir::Bundle, ops: vector<ir::Node>, hoisted: vector<integer>) -> vector<ir::Node> {
+  hooks = len(env_variable("LOFT_NO_HOIST_DROP_HOOK")) == 0;
   out: vector<ir::Node> = [];
   for op in ops {
     fv = scope_free_op_var(s, op);
-    if fv < 0 || !scope_fn::has(hoisted, fv) {
+    hv = if hooks { scope_drops::scope_hook_var(s, b, op) } else { -1 };
+    if (fv < 0 || !scope_fn::has(hoisted, fv)) && (hv < 0 || !scope_fn::has(hoisted, hv)) {
       out += [op];
     }
   }
@@ -1709,11 +1781,11 @@ fn drop_tail_frees(s: Scopes, ops: vector<ir::Node>, hoisted: vector<integer>) -
   i = k - 1;
   while i >= 0 {
     o = out[i]!;
-    if scope_free_op_var(s, o) < 0 {
+    if scope_free_op_var(s, o) < 0 && scope_drops::scope_hook_var(s, b, o) < 0 {
       match o {
         NdBlock { block } => {
           bl = block[0];
-          out[i] = ir::NdBlock { block: [ir::Block { name: bl.name, operators: drop_tail_frees(s, bl.operators, hoisted), result: bl.result, scope: bl.scope, var_size: bl.var_size }] };
+          out[i] = ir::NdBlock { block: [ir::Block { name: bl.name, operators: drop_tail_frees(s, b, bl.operators, hoisted), result: bl.result, scope: bl.scope, var_size: bl.var_size }] };
         },
         _ => {}
       }
@@ -1722,6 +1794,185 @@ fn drop_tail_frees(s: Scopes, ops: vector<ir::Node>, hoisted: vector<integer>) -
     i -= 1;
   }
   out
+}
+
+// port: scan.rs fn ncc_statement_scope
+fn ncc_statement_scope(s: Scopes, bl: ir::Block, f: ir::Function) {
+  if bl.name != "ncc" || s.scope < 1 || len(env_variable("LOFT_NO_NCC_STATEMENT_SCOPE")) > 0 || len(bl.operators) == 0 {
+    return;
+  }
+  t0 = match scope_fn::unspan(bl.operators[0]!) { NdSet { var } => var, _ => return };
+  t = mapped(s, t0);
+  bval = get(s.ncc_bound, t0);
+  owner = -1;
+  if bval >= 0 {
+    if bval < 65535 && len(env_variable("LOFT_NO_NCC_BOUND_SCOPE")) == 0 {
+      owner = bval;
+    } else {
+      return;
+    }
+  }
+  if !scope_fn::name(f, t).starts_with("__ncc_") || !(scope_fn::base(scope_fn::tp(f, t)) is TyReference) || scope_fn::is_skip_free(f, t) {
+    return;
+  }
+  for u in 0..scope_fn::count(f) {
+    if u != t && u != owner && scope_fn::has(scope_fn::deps(f, u), t) {
+      return;
+    }
+  }
+  holders: vector<integer> = [t];
+  for h in scope_inline_returns::ncc_fallback_holders(bl.operators) {
+    if scope_fn::name(f, h).starts_with("__") && !scope_fn::is_skip_free(f, h) && !scope_fn::has(holders, h) {
+      holders += [h];
+    }
+  }
+  for x in holders {
+    unput(s.var_scope, x);
+    set_remove(s.var_order, x);
+    s.ncc_lifts += [x];
+    put(s.ncc_home, x, s.scope);
+  }
+}
+
+// port: scan.rs fn bound_ncc_temps
+fn bound_ncc_temps(val: ir::Node, out: vector<integer>) {
+  match scope_fn::unspan(val) {
+    NdIf { t, f } => {
+      bound_ncc_temps(t, out);
+      bound_ncc_temps(f, out);
+    },
+    NdInsert { items } => if len(items) > 0 {
+      bound_ncc_temps(items[len(items) - 1]!, out);
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "ncc" && len(bl.operators) > 0 {
+        match scope_fn::unspan(bl.operators[0]!) {
+          NdSet { var: t } => { out += [t]; },
+          _ => {}
+        }
+      }
+      if len(bl.operators) > 0 {
+        bound_ncc_temps(bl.operators[len(bl.operators) - 1]!, out);
+      }
+    },
+    _ => {}
+  }
+}
+
+// port: scan.rs fn ncc_in_rebind_turn
+fn ncc_in_rebind_turn(s: Scopes, v: integer, owners0: vector<integer>) {
+  if len(env_variable("LOFT_NO_NCC_REBIND_TURN")) > 0 {
+    return;
+  }
+  home = get(s.var_scope, v);
+  if home < 0 || !scope_fn::has(s.var_order, v) {
+    return;
+  }
+  owners: vector<integer> = [for o in owners0 if scope_fn::has(s.var_order, o) && get(s.var_scope, o) == home { o }];
+  if len(owners) == 0 {
+    return;
+  }
+  for o in owners {
+    set_remove(s.var_order, o);
+  }
+  pos = position(s.var_order, v);
+  if pos < 0 {
+    return;
+  }
+  rebuilt: vector<integer> = [];
+  for y in s.var_order {
+    if y#index == pos {
+      k = len(owners) - 1;
+      while k >= 0 {
+        rebuilt += [owners[k]!];
+        k -= 1;
+      }
+    }
+    rebuilt += [y];
+  }
+  s.var_order.clear();
+  s.var_order += rebuilt;
+}
+
+fn ncc_turn_block(bl: ir::Block, f: ir::Function, out: vector<integer>) {
+  if len(bl.operators) == 0 {
+    return;
+  }
+  t = match scope_fn::unspan(bl.operators[0]!) { NdSet { var } => var, _ => return };
+  if scope_fn::is_skip_free(f, t) {
+    return;
+  }
+  out += [t];
+  for h in scope_inline_returns::ncc_fallback_holders(bl.operators) {
+    if scope_fn::name(f, h).starts_with("__") && !scope_fn::is_skip_free(f, h) {
+      out += [h];
+    }
+  }
+  arms: vector<ir::Node> = [];
+  scope_inline_returns::ncc_tail_arms(bl.operators[len(bl.operators) - 1]!, arms);
+  for a in arms {
+    match scope_fn::unspan(a) {
+      NdBlock { block } => if block[0]!.name == "ncc" {
+        ncc_turn_block(block[0]!, f, out);
+      },
+      _ => {}
+    }
+  }
+}
+
+fn ncc_tail_blocks(val: ir::Node, out: vector<ir::Block>) {
+  match scope_fn::unspan(val) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if bl.name == "ncc" {
+        out += [bl];
+      } else if len(bl.operators) > 0 {
+        ncc_tail_blocks(bl.operators[len(bl.operators) - 1]!, out);
+      }
+    },
+    NdIf { t, f } => {
+      ncc_tail_blocks(t, out);
+      ncc_tail_blocks(f, out);
+    },
+    NdInsert { items } => if len(items) > 0 {
+      ncc_tail_blocks(items[len(items) - 1]!, out);
+    },
+    _ => {}
+  }
+}
+
+// port: scan.rs fn ncc_in_binding_turn
+pub fn ncc_in_binding_turn(s: Scopes, v: integer, value: ir::Node, f: ir::Function, first: boolean) {
+  if len(env_variable("LOFT_NO_NCC_BINDING_TURN")) > 0 {
+    return;
+  }
+  blocks: vector<ir::Block> = [];
+  ncc_tail_blocks(value, blocks);
+  owners: vector<integer> = [];
+  for bl in blocks {
+    ncc_turn_block(bl, f, owners);
+  }
+  if !first {
+    ncc_in_rebind_turn(s, v, owners);
+    return;
+  }
+  k = len(s.var_order);
+  if len(owners) == 0 || k == 0 || s.var_order[k - 1]! != v {
+    return;
+  }
+  remove_at(s.var_order, k - 1);
+  oi = len(owners) - 1;
+  while oi >= 0 {
+    o = owners[oi]!;
+    pos = position(s.var_order, o);
+    if pos >= 0 {
+      remove_at(s.var_order, pos);
+      s.var_order += [o];
+    }
+    oi -= 1;
+  }
+  s.var_order += [v];
 }
 
 // port: scan.rs fn tail_vars_through_arms

@@ -213,6 +213,7 @@ pub fn coalesce_with(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex) -> Ex {
       if owned_vector {
         vars.vars[held].skip_free = false;
         el_vars::mark_inline(vars, held, "build_null_coalesce_default_inner");
+        el_vars::add_join_owners(vars, held, el_types::deps(d.tp));
       } else {
         el_vars::set_skip_free(vars, held, "build_null_coalesce_default_inner");
       }
@@ -667,7 +668,7 @@ pub fn file_read_as(e: el::El, vars: el_vars::Vars, fv: integer, arg: integer?, 
 
 // `x#index` of a loop variable: the loop's own counter (the `x#index` local its `for` made).
 // The other attributes (`#first`, `#remove`, `#break`, a file's `#read`…) are refused by name.
-pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: integer?, tp: integer?) -> Ex {
+pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: integer?, tp: integer?, at: integer = -1) -> Ex {
   // (A `name#attr` read is a mention of `name`, loft#1834's `mark_user_named`.)
   mv = el_vars::var(vars, var);
   if mv >= 0 && el_vars::name_of(vars, mv) == var {
@@ -763,6 +764,9 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
       kl = vars.key_loops[kl_at]!;
       el_vars::in_use(vars, kl.iter, true);
       kl_node = if kl.cv >= 0 { ir::NdVar { n: kl.cv } } else if kl.fie >= 0 { el_ex_assign::expression(e, vars, kl.fie).code } else { ir::NdNull };
+      if at >= 0 && (kl.fie >= 0 || el_types::holds_generator(e, elem, [])) {
+        _ = el_vars::ensure_loop_step_var(vars, lv, el::pos_at(e, at + 3));
+      }
       return ex(el_ir::cl(e, "OpRemove", [ir::NdVar { n: kl.iter }, kl_node, ir::NdInt { n: kl.on }, ir::NdInt { n: kl.rm_tp }]), ir::TyVoid);
     }
     // (A walk of an ORDERED keyed collection — `sorted`, `index` — removes through the walk's state:
@@ -783,8 +787,14 @@ pub fn var_attr(e: el::El, vars: el_vars::Vars, var: text, attr: text, arg: inte
         // (An index names its own store type, a sorted one its record's.)
         karg = if (kct is TyIndex) { kkn } else { el::def(e, krd).known_type };
         krem = el_ir::cl(e, "OpRemove", [ir::NdVar { n: kst }, el_ir::unspan(coll), ir::NdInt { n: kon }, ir::NdInt { n: karg }]);
+        kfield = match kcu { NdCall { def_nr: kfd } => el::def(e, kfd).name == "OpGetField", _ => false };
+        step_rm = if at >= 0 && (kfield || el_types::holds_generator(e, ir::TyReference { n: krd, dep: [] }, [])) {
+          el_vars::ensure_loop_step_var(vars, lv, el::pos_at(e, at + 3))
+        } else {
+          lv
+        };
         if el_types::holds_generator(e, ir::TyReference { n: krd, dep: [] }, []) {
-          kfrel = el_ex_base::element_frame_release(e, vars, ir::TyReference { n: krd, dep: [] }, ir::NdVar { n: lv });
+          kfrel = el_ex_base::element_frame_release(e, vars, ir::TyReference { n: krd, dep: [] }, ir::NdVar { n: step_rm });
           if kfrel != null {
             return ex(ir::NdInsert { items: [kfrel!, krem] }, ir::TyVoid);
           }
@@ -1232,8 +1242,9 @@ pub fn operator_member(e: el::El, form: text, lt: ir::TypeT, rt: ir::TypeT) -> i
   // chosen among as `a.compare(b)` would choose (`@FR-Disp-Select`); none applying, or no set,
   // leaves the receiver's own key.  Two applying is no operator.
   lrec = match el_types::base(el_types::unrewritten(lt)) { TyReference { n: _ } => true, TyEnum { n: _ } => true, _ => false };
+  opk = el::op_key(form);
   key = if form == "" || el_types::is_unknown(lt) || !lrec { -1 } else { find_op_method(e, form, el_types::unrewritten(lt)) };
-  set = if key >= 0 { el::def_nr(e, form) } else { -1 };
+  set = if key >= 0 { el::def_nr(e, opk) } else { -1 };
   if set >= 0 && el::def(e, set).def_type == el::DT_DYNAMIC {
     ch = el_dispatch::select_static(e, set, el_dispatch::routed([el_types::unrewritten(lt), el_types::unrewritten(rt)]));
     if ch == -2 {
@@ -1257,14 +1268,15 @@ pub fn find_op_method(e: el::El, form: text, tp: ir::TypeT) -> integer {
     return -1;
   }
   td = el::def(e, tn);
+  opk = el::op_key(form);
   holder = len(td.bounds) > 0 && el_types::type_var(e, ir::TyReference { n: tn, dep: [] }) >= 0;
   base = if td.instance_of >= 0 { el::def(e, td.instance_of).name } else if holder { "{td.name}#g" } else { td.name };
   sig = if tp is TyOptional { "{base}?" } else { base };
-  d = el::def_nr(e, "t_{len(sig)}{sig}_{form}");
+  d = el::def_nr(e, "t_{len(sig)}{sig}_{opk}");
   if d >= 0 || sig == base {
     return d;
   }
-  el::def_nr(e, "t_{len(base)}{base}_{form}")
+  el::def_nr(e, "t_{len(base)}{base}_{opk}")
 }
 
 pub fn operator_of(e: el::El, form: text, lt: ir::TypeT, arity: integer) -> integer {
@@ -1296,11 +1308,21 @@ fn operator_def(e: el::El, d: integer, form: text, lt: ir::TypeT, arity: integer
     el::refuse(e, "a method named as an operator form but not written `operator`: {form}");
     return -1;
   }
-  if def.def_type == el::DT_GENERIC {
-    el::refuse(e, "a template `operator` member");
-    return -1;
-  }
   d
+}
+
+// `Parser::cursor_step` (`@FR-I-Cursor`): the `operator next` definition or bound stub for `tp`, or -1.
+pub fn cursor_step(e: el::El, tp: ir::TypeT) -> integer {
+  pt = el_types::peel_link(tp);
+  tv = el_types::type_var(e, el_types::base(pt));
+  if tv >= 0 {
+    if len(el::def(e, tv).bounds) == 0 {
+      return -1;
+    }
+    return el::def_nr(e, el_ex_base::bound_stub_name(el::def(e, tv).name, "#next", 1));
+  }
+  d = find_op_method(e, "next", pt);
+  if d >= 0 && el::def(e, d).operator_form { d } else { -1 }
 }
 
 // `struct_enum_of`: the struct enum a value is of — its own, or a variant's parent — through a
@@ -1609,6 +1631,10 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex) -> Ex 
       _ => {}
     }
   }
+  // `@FR-Op-Order` (@PLN236 C9): `a <=> b` is ONE call of the left operand's `operator compare`.
+  if op == "<=>" {
+    return three_way_compare(e, vars, a, b);
+  }
   // `@FR-Op-Order`, before the swap below: `a > b` is `a.compare(b) == Greater` — the LEFT
   // operand's `operator compare` with both operands in source order (`@FR-Op-Left`).
   if op == "<" || op == "<=" || op == ">" || op == ">=" {
@@ -1750,6 +1776,39 @@ pub fn order_through_compare(e: el::El, vars: el_vars::Vars, op: text, cmp: inte
   variant = if op == "<" || op == ">=" { "Less" } else { "Greater" };
   read = el_ir::cl(e, "OpConvIntFromEnum", [r!.code]);
   ex(el_ir::cl(e, if equal { "OpEqInt" } else { "OpNeInt" }, [read, ir::NdInt { n: ordering_discriminant(e, variant) }]), ir::TyBoolean)
+}
+
+pub fn three_way_compare(e: el::El, vars: el_vars::Vars, a: Ex, b: Ex) -> Ex {
+  od = el::def_nr(e, "Ordering");
+  answer = if od >= 0 { ir::TyEnum { n: od, is_ref: false, dep: [] } } else { ir::TyUnknown { n: 0 } };
+  if el_types::is_unknown(a.tp) || el_types::is_unknown(b.tp) {
+    return ex(ir::NdNull, answer);
+  }
+  tv = el_types::type_var(e, el_types::base(a.tp));
+  if tv >= 0 {
+    stub = el::def_nr(e, el_ex_base::bound_stub_name(el::def(e, tv).name, el::op_key("compare"), 2));
+    if stub >= 0 {
+      r = el_ex_call::call_args(e, vars, stub, [a.code, b.code], [a.tp, b.tp]);
+      if r != null {
+        return if el_types::is_unknown(r!.tp) { ex(r!.code, answer) } else { r! };
+      }
+    }
+  }
+  cmp = operator_member(e, "compare", a.tp, b.tp);
+  if cmp < 0 {
+    cmp = find_op_method(e, "compare", el_types::unrewritten(a.tp));
+  }
+  if cmp < 0 {
+    if !e.first_pass {
+      el::refuse(e, "operator <=>: no operator compare");
+    }
+    return ex(ir::NdNull, answer);
+  }
+  r = el_ex_call::call_args(e, vars, cmp, [a.code, b.code], [a.tp, b.tp]);
+  if r == null {
+    return ex(ir::NdNull, answer);
+  }
+  if el_types::is_unknown(r!.tp) { ex(r!.code, answer) } else { r! }
 }
 
 // `Data::ordering_discriminant`: the stored discriminant of one `Ordering` variant, read from
@@ -2905,6 +2964,13 @@ pub fn text_arm_into(c: integer, arm: ir::Node) -> ir::Node? {
 // return of a text or heap value (a hidden return buffer) or of a type it converts, are refused
 // by name.
 pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
+  prev_un = e.ret_site_unsettled;
+  res = jump_inner(e, vars, kind, x, e.at);
+  e.ret_site_unsettled = prev_un;
+  res
+}
+
+fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: integer) -> Ex {
   if kind == "break" && x == null {
     return ex(ir::NdBreak { n: 0 }, ir::TyNever);
   }
@@ -2914,7 +2980,7 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
   // (`break <value>` returns the value from the enclosing function: loft's loops are
   // void-typed, so Rust desugars it to `return <value>`.)
   if kind == "break" {
-    return jump(e, vars, "return", x);
+    return jump_inner(e, vars, "return", x, jump_at);
   }
   if kind == "return" {
     result = el::def(e, e.context).returned[0];
@@ -2942,6 +3008,7 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
       vars.expect_node = x!;
       vars.expect = el_types::without_deps(el_types::base(result));
     }
+    ret_mark = e.unsettled_calls;
     v = if hinted && e.p.nodes[x!] is SVecLit && el_ex_place::vec_lit_len(e, x!) == 0 && el_types::base(result) is TyVector {
       vt = el_types::without_deps(el_types::base(result));
       // The vector's definitions are made where a value literal makes them, at its `]`, when
@@ -2962,6 +3029,7 @@ pub fn jump(e: el::El, vars: el_vars::Vars, kind: text, x: integer?) -> Ex {
     } else {
       el_ex_assign::expression(e, vars, x!)
     };
+    e.ret_site_unsettled = el::mark_site_unsettled(e, "{e.context}:ret:{jump_at}", ret_mark);
     if hinted {
       vars.expect_node = outer_expect_node;
       vars.expect = outer_expect.tp;
@@ -3760,7 +3828,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   a = if w >= 0 { attr_nr(el::def(e, d), el_vars::name_of(vars, w)) } else { -1 };
   // `MergeAttr` of a visible parameter: handed back as it is, the result borrowing it; `ref_return`
   // keeps every parameter merged here (`mid_return_param_deps`).
-  if a >= 0 && !chain && !el::def(e, d).attributes[a].hidden {
+  if a >= 0 && !chain && !el::def(e, d).attributes[a].hidden && !(e.ret_site_unsettled && rb >= 0) {
     if !vars.mid_params.contains(w) {
       vars.mid_params += [w];
     }
@@ -3792,7 +3860,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // A field or an element of a visible parameter is handed back as that view (`MergeAttr`):
   // the result borrows the parameter, nothing is delivered into the buffer.
   proot = place_root(e, x);
-  if w < 0 && x is NdCall && proot >= 0 && vars.vars[proot].argument {
+  if w < 0 && x is NdCall && proot >= 0 && vars.vars[proot].argument && !(e.ret_site_unsettled && rb >= 0) {
     pa = attr_nr(el::def(e, d), el_vars::name_of(vars, proot));
     if pa >= 0 && !el::def(e, d).attributes[pa].hidden {
       ret = el::def(e, d).returned[0];
@@ -3806,7 +3874,7 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // borrows is visible parameters: `MergeAttr` for each, the call handed back as it is.
   // (A FIELD of a call's result is no such call: it is copied out of the held result,
   // `return_source`, below.)
-  if w < 0 && x is NdCall && !projection_op(el::def(e, match x { NdCall { def_nr: xd } => xd, _ => 0 }).name) && returns_argument_view(el::def(e, match x { NdCall { def_nr: xd } => xd, _ => 0 })) && len(el_types::deps(v.tp)) > 0 {
+  if w < 0 && x is NdCall && !(e.ret_site_unsettled && rb >= 0) && !projection_op(el::def(e, match x { NdCall { def_nr: xd } => xd, _ => 0 }).name) && returns_argument_view(el::def(e, match x { NdCall { def_nr: xd } => xd, _ => 0 })) && len(el_types::deps(v.tp)) > 0 {
     vattrs: vector<integer> = [];
     for dv in el_types::deps(v.tp) {
       va = if vars.vars[dv].argument { attr_nr(el::def(e, d), el_vars::name_of(vars, dv)) } else { -1 };
@@ -3936,6 +4004,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
   // The buffer is bound by it (`RetPromotion::Bind`): no later exit renames it.
   in_loop = lv >= 0 && (len(vars.active_loops) > 0 || vars.whiles > 0) && made_in_loop(e, vars, lv) && !el_ex_copy::views_local(vars, lv);
   if in_loop && unrenamed && e.first_pass {
+    el_trace::retpromo(e, vars, lv, "Bind");
     ba0 = attr_nr(el::def(e, d), "__retbuf");
     ret0 = el::def(e, d).returned[0];
     if ba0 >= 0 && !el_types::deps(ret0).contains(ba0) {
@@ -3944,6 +4013,7 @@ pub fn materialised_return(e: el::El, vars: el_vars::Vars, v: Ex, w: integer, re
     return null;
   }
   if in_loop && unrenamed && !e.first_pass {
+    el_trace::retpromo(e, vars, lv, "Bind");
     lcopy = copy_into_buffer(e, vars, x, lv, rb, result);
     if lcopy != null {
       return ex(ir::NdReturn { inner: lcopy! }, ir::TyNever);
@@ -4311,6 +4381,9 @@ pub fn bind_tail_call(e: el::El, vars: el_vars::Vars, code: ir::Node, buf: integ
 // borrows the parameters the call's answer borrows, the buffer left as it is.  Null when the
 // answer borrows anything but this function's visible parameters.
 pub fn merge_view_call(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node? {
+  if e.ret_site_unsettled && return_buffer(e, vars) >= 0 {
+    return null;
+  }
   bl = match code { NdBlock { block } => block[0], _ => return null };
   if len(bl.operators) == 0 {
     return null;

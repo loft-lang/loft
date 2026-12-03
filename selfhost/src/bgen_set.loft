@@ -352,12 +352,13 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
   repoints = match bgen::unspan(value) {
     NdCall { def_nr, args: _ } => {
       def = g.b.data.definitions[def_nr]!;
-      returns_record = match bgen::base(def.returned[0] ?? ir::TyVoid) {
-        TyReference { n: _, dep: _ } => true,
-        _ => false,
-      };
-      def.name == "OpCreateStack" || def.name == "OpVarRef" || (scalar_link && returns_record) || var.store_text_link
-    }
+      ret_base = bgen::base(def.returned[0] ?? ir::TyVoid);
+      def.name == "OpCreateStack" || def.name == "OpVarRef" || (def.returned_ref && (ret_base is TyRefVar)) || (scalar_link && (ret_base is TyReference)) || var.store_text_link
+    },
+    NdCallRef { var: fv, args: _ } => match bgen::base(f.variables[fv]!.type_def[0] ?? ir::TyVoid) {
+      TyFunction { args: _, result, dep: _, consts } => ((consts >> 32) & 1) != 0 && (bgen::base(result) is TyRefVar),
+      _ => false,
+    },
     _ => false,
   };
   if repoints {

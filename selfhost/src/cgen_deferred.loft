@@ -423,7 +423,7 @@ fn remappable(b: ir::Bundle, tp: integer, seen: vector<integer>) -> boolean {
 }
 
 fn read_op(name: text) -> boolean {
-  opt_hoist::scalar_getter(name) || name == "OpGetField" || name == "OpGetVector" || name == "OpGetVectorNullable" || name == "OpLengthVector" || name == "OpVectorIsNull" || name == "OpGetText" || name == "OpConvBoolFromRef" || name == "OpRefIsNull"
+  opt_hoist::scalar_getter(name) || name == "OpGetField" || name == "OpGetVector" || name == "OpGetVectorNullable" || name == "OpLengthVector" || name == "OpVectorIsNull" || name == "OpGetText" || name == "OpConvBoolFromRef" || name == "OpRefIsNull" || name == "OpWalkBegin" || name == "OpWalkVec" || name == "OpWalkStep" || name == "OpWalkIsLast" || name == "OpWalkReordered" || name == "OpCursorStageVecRemove" || name == "OpCursorStageKeyedRemove" || name == "OpTextSliceStart" || name == "OpTextSliceEnd" || name == "OpCursorSetPos" || name == "OpCursorIndex" || name == "OpCursorNextPos"
 }
 
 fn names_var(b: ir::Bundle, rhs: ir::Node, x: integer) -> boolean {

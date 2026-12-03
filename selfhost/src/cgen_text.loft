@@ -351,6 +351,13 @@ pub fn text_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integ
     till = cgen_fn::arg(x, w, args, 2, ind);
     return E { code: "loft_text_sub(cx, {as_view(w, t)}, {as_int(w, from)}, {as_int(w, till)})", kind: K_VIEW };
   }
+  if (name == "OpTextSliceStart" || name == "OpTextSliceEnd") && count == 3 {
+    t = cgen_fn::arg(x, w, args, 0, ind);
+    from = cgen_fn::arg(x, w, args, 1, ind);
+    till = cgen_fn::arg(x, w, args, 2, ind);
+    fn_name = if name == "OpTextSliceStart" { "loft_text_slice_start" } else { "loft_text_slice_end" };
+    return E { code: "{fn_name}(cx, {as_view(w, t)}, (loft_int) ({as_int(w, from)}), (loft_int) ({as_int(w, till)}))", kind: K_INT };
+  }
   if name == "OpConvCharacterFromNull" && count == 0 {
     return E { code: "((uint32_t) 0)", kind: K_CHAR };
   }
@@ -679,7 +686,7 @@ pub fn hold_line(w: W) -> text {
 // `expand_epilogues`: the body with each epilogue marker replaced by the frees of every text
 // the function holds, at the marker's indentation.
 pub fn expand_epilogues(w: W) -> text {
-  expand_epilogues_in(w, w.body)
+  expand_epilogues_in(w, w.lines.join(""))
 }
 
 // `expand_epilogues_in`: each epilogue mark of `body` replaced by the frees of the texts the
@@ -720,6 +727,10 @@ fn occurrences(whole: text, part: text) -> integer {
   count
 }
 
+fn is_ident_byte(c: integer) -> boolean {
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
+}
+
 // `park_work_texts` (`@FR-R-WorkPark`): a frame's work texts keep their room between its
 // calls — each taken from a slot of its own at entry and parked there at each release.
 pub fn park_work_texts(w: W, d: ir::Definition, c_name: text, body: text) -> text {
@@ -727,6 +738,7 @@ pub fn park_work_texts(w: W, d: ir::Definition, c_name: text, body: text) -> tex
     return body;
   }
   out = body;
+  pfx = "loft_text_move(cx, &";
   for s in w.shapes {
     v = s#index;
     if w.params[v]! || s != "text" || !d.variables.variables[v]!.name.starts_with("__work") {
@@ -743,6 +755,38 @@ pub fn park_work_texts(w: W, d: ir::Definition, c_name: text, body: text) -> tex
     at = out.find(decl) ?? continue;
     out = "{out[0..at]}    static loft_text {slot} = {{ 0, 0, 0 }};\n    loft_text {name} = loft_wpark_take(cx, &{slot});\n{out[at + decl.size()..out.size()]}";
     out = out.replace("loft_text_free(cx, &{name});", "loft_wpark_put(cx, &{slot}, &{name});");
+    // THE BIND CLAUSE (`@FR-R-WorkPark`): a frame local that takes this work text's buffer
+    // (`loft_text_move(cx, &<local>, &<work>)`) parks it in `slot` in place of freeing it.
+    marker = ", &{name});";
+    binds: vector<text> = [];
+    pos = 0;
+    for _ in 0..out.size() {
+      rel = out[pos..out.size()].find(marker) ?? break;
+      hit = pos + rel;
+      ls = hit;
+      while ls > 0 && is_ident_byte(out.byte_at(ls - 1)) {
+        ls -= 1;
+      }
+      if ls < hit && ls >= pfx.size() && out[ls - pfx.size()..ls] == pfx {
+        binds += [out[ls..hit]];
+      }
+      pos = hit + marker.size();
+    }
+    for local in binds {
+      if local == name {
+        continue;
+      }
+      own_local = false;
+      for u in 0..len(w.shapes) {
+        if !w.params[u]! && !w.links[u]! && w.shapes[u]! == "text" && w.names[u]! == local {
+          own_local = true;
+          break;
+        }
+      }
+      if own_local {
+        out = out.replace("loft_text_free(cx, &{local});", "loft_wpark_put(cx, &{slot}, &{local});");
+      }
+    }
   }
   out
 }

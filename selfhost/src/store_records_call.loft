@@ -1,0 +1,1627 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN237 — `src/store_records/call.rs` (plus `native_answer` / `par_row` / `holder_root` from
+// `eval.rs`) transcribed: free ops, `OpDatabase`, `OpSetDbRef`, `OpCopyRecord`, `OpDropFnRef`,
+// native & summary answers, and `&` parameter write-backs.
+
+use ir;
+use own;
+use binds;
+use opt_names;
+use opt_lease;
+use opt_vr_layout;
+use scope_args;
+use store_records_types::*;
+use store_records_state::*;
+use store_records_pairs;
+use store_records_ends::*;
+use store_records_decide;
+use store_records_join::*;
+
+fn free_record_in(r: Run, args: vector<ir::Node>, name: text, st: State) {
+  xv = first_var(args, 0);
+  if xv == null {
+    return;
+  }
+  placed: vector<integer> = [];
+  for sk in stores_of(state_pts(st, xv!)) {
+    site = skey_site(sk);
+    if site >= 0 && site < len(r.sites) && r.sites[site]!.origin_kind == OR_PLACE {
+      placed = iset_add(placed, sk);
+    }
+  }
+  if len(placed) > 0 {
+    end_only(r, st, xv!, name, true, true, placed);
+  }
+}
+
+fn free_slot_unless_witness(r: Run, args: vector<ir::Node>, name: text, st: State) -> boolean {
+  if len(args) == 0 {
+    return false;
+  }
+  match binds::unspan_node(args[0]!) {
+    NdCall { def_nr: g, args: gargs } => {
+      if g != r.ops.get_dbref {
+        return false;
+      }
+      rec_v = first_var(gargs, 0);
+      if rec_v == null || !is_record_var(st, rec_v!) {
+        return false;
+      }
+      rec = rec_v!;
+      held = held_by_record(st, rec, const_offset(gargs, 1));
+      w = if len(args) > 1 { named_var(st, args[1]!) } else { null };
+      wp = if w != null { state_pts(st, w!) } else { [] };
+      label = "{name}({var_name(r, rec)})";
+      stores = stores_of(held);
+      single = len(stores) == 1 && !pts_has(held, pt_unknown());
+      for sk in stores {
+        if w != null && pts_has(wp, pt_store(sk)) {
+          got = info_get(st.stores, sk);
+          if single && got != null && sinfo_has(got!, ST_LIVE) && !iset_has(got!.live, w!) && len(wp) > 1 {
+            site = skey_site(sk);
+            if site >= 0 && site < len(r.sites) {
+              sr = r.sites[site]!;
+              sr.ends = tset_add(sr.ends, label);
+              r.sites[site] = sr;
+            }
+            ni = got!;
+            ni.status = ni.status | ST_ENDED;
+            ni.live = iset_add(ni.live, w!);
+            nalts: vector<AltSet> = [for a in ni.alts { AltSet { vars: iset_add(a.vars, w!) } }];
+            ni.alts = normal_alts(nalts, ni.live);
+            st.stores = stores_put(st.stores, ni);
+          }
+          continue;
+        }
+        site = skey_site(sk);
+        if site >= 0 && site < len(r.sites) {
+          sr = r.sites[site]!;
+          sr.ends = tset_add(sr.ends, label);
+          r.sites[site] = sr;
+        }
+        got = info_get(st.stores, sk);
+        if got != null && sinfo_has(got!, ST_LIVE) {
+          ni = got!;
+          if single {
+            ni.status = (ni.status & ~ST_LIVE) | ST_ENDED;
+            ni.live = [];
+            ni.alts = [];
+          } else {
+            ni.status = ni.status | ST_ENDED;
+          }
+          st.stores = stores_put(st.stores, ni);
+        }
+      }
+      true
+    }
+    _ => false,
+  }
+}
+
+fn correlate_witness_slot(st: State, get_dbref: integer, witness: ir::Node?, sk: integer) {
+  if witness == null {
+    return;
+  }
+  match binds::unspan_node(witness!) {
+    NdCall { def_nr: g, args: gargs } => {
+      if g != get_dbref {
+        return;
+      }
+      rv = first_var(gargs, 0);
+      off = const_offset(gargs, 1);
+      if rv == null || off == null {
+        return;
+      }
+      for rk in stores_of(state_pts(st, rv!)) {
+        sm = slot_map_get(st.slots, rk);
+        if sm != null {
+          sv = slot_val_get(sm!, off!);
+          if sv != null && pts_has(sv!.pts, pt_store(sk)) {
+            nsm = slot_val_put(sm!, off!, Val { pts: sv!.pts, corr: iset_add(sv!.corr, sk) });
+            st.slots = store_slots_put(st.slots, rk, nsm);
+          }
+        }
+      }
+    }
+    _ => {}
+  }
+}
+
+fn end_where_witness_does_not(r: Run, st: State, x: integer, xp: vector<Pt>, w: integer?, field_slot: boolean, shared: vector<integer>, args: vector<ir::Node>, name: text) {
+  label = "{name}({var_name(r, x)})";
+  w_arg: ir::Node? = if len(args) > 1 { args[1]! } else { null };
+  for sk in shared {
+    site = skey_site(sk);
+    if site >= 0 && site < len(r.sites) {
+      sr = r.sites[site]!;
+      sr.ends = tset_add(sr.ends, label);
+      r.sites[site] = sr;
+    }
+    got = info_get(st.stores, sk);
+    if got == null || !sinfo_has(got!, ST_LIVE) {
+      continue;
+    }
+    ni = got!;
+    if field_slot {
+      ni.status = (ni.status & ~ST_LIVE) | ST_ENDED;
+      ni.live = [];
+      ni.alts = [];
+      ni.ended = [x];
+      st.stores = stores_put(st.stores, ni);
+      continue;
+    }
+    strong = len(xp) == 1 || iset_has(ni.live, x);
+    ni.ended = if sinfo_has(ni, ST_ENDED) { iset_inter(ni.ended, [x]) } else { [x] };
+    ni.status = ni.status | ST_ENDED;
+    if strong && w != null {
+      ni.live = iset_add(ni.live, w!);
+    }
+    st.stores = stores_put(st.stores, ni);
+    if strong && w == null {
+      correlate_witness_slot(st, r.ops.get_dbref, w_arg, sk);
+    }
+  }
+}
+
+fn copy_source_pts(st: State, src: ir::Node) -> vector<Pt> {
+  match binds::unspan_node(src) {
+    NdTupleGet { var, idx: _ } => {
+      nv = named_var(st, src);
+      if nv == null { state_pts(st, var) } else { state_pts(st, nv!) }
+    }
+    _ => {
+      nv = named_var(st, src);
+      if nv != null { state_pts(st, nv!) } else { [] }
+    }
+  }
+}
+
+fn free_not_emitted(r: Run, x: integer) -> boolean {
+  if x >= MEMBER_BASE {
+    return false;
+  }
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  own::is_skip_free(f, x) || iset_has(r.moved_away, x)
+}
+
+fn find_var_by_name(f: ir::Function, nm: text) -> integer {
+  for vr in f.variables {
+    if vr.name == nm {
+      return vr#index;
+    }
+  }
+  -1
+}
+
+fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
+  if d < 0 || d >= len(r.b.data.definitions)
+      || !opt_vr_layout::is_drop_function(r.b.data.definitions[d]!)
+      || !lease_on() {
+    return;
+  }
+  vv = first_var(args, 0);
+  if vv == null {
+    return;
+  }
+  v = vv!;
+  unless_w: integer? = null;
+  for gi in rev(0..len(r.distinct_guards)) {
+    gp = r.distinct_guards[gi]!;
+    if pair_a(gp) == v && unless_w == null {
+      unless_w = pair_b(gp);
+    }
+  }
+  twice_c: integer? = null;
+  for sk in stores_of(state_pts(st, v)) {
+    cv = lease_get(st.lease_copied, sk);
+    if cv != null && sinfo_has(info_of(st, sk), ST_LIVE)
+        && (unless_w == null || unless_w! != cv!) && cv! != v && twice_c == null {
+      twice_c = cv!;
+    }
+  }
+  if twice_c != null {
+    add_finding(r, "copied-lease", UMAX, "`{var_name(r, twice_c!)}` is a copy the code generator makes of `{var_name(r, v)}`'s value, which owns a droppable and declares no OpCopy, and {r.b.data.definitions[d]!.name} runs its drop hook on `{var_name(r, v)}` too: one value, two drops");
+  }
+  for sk in stores_of(state_pts(st, v)) {
+    if unless_w != null {
+      st.dropped_unless = iset_add(st.dropped_unless, pair_u16(sk, unless_w!));
+    } else {
+      st.dropped = iset_add(st.dropped, sk);
+      st.dropped_must = iset_add(st.dropped_must, sk);
+    }
+  }
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  if v >= 0 && v < len(f.variables) {
+    fl = find_var_by_name(f, "__hoff_{f.variables[v]!.name}");
+    if fl >= 0 && (flag_get(st.flags, fl) ?? false) {
+      add_finding(r, "copied-lease", UMAX, "`{var_name(r, v)}`'s value was handed on, and {r.b.data.definitions[d]!.name} runs its drop hook again: one value, two drops");
+    }
+  }
+}
+
+fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
+  if d != r.ops.free_ref
+      || !any_drop_hook_of(r.b)
+      || opt_vr_layout::is_drop_function(r.b.data.definitions[r.d_nr]!)
+      || !lease_on() {
+    return;
+  }
+  vv = first_var(args, 0);
+  if vv == null || free_not_emitted(r, vv!) {
+    return;
+  }
+  v = vv!;
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  if v < 0 || v >= len(f.variables) {
+    return;
+  }
+  tp = f.variables[v]!.type_def[0] ?? ir::TyVoid;
+  def = own::heap_def_nr(tp);
+  if def == null {
+    return;
+  }
+  cr = opt_lease::copy_reach(r.b, tp);
+  if !(cr.refused || cr.leases) || opt_names::drop_cascade_nr(r.b, def!) == opt_names::NONE {
+    return;
+  }
+  fl = find_var_by_name(f, "__hoff_{f.variables[v]!.name}");
+  if fl >= 0 {
+    fv = flag_get(st.flags, fl);
+    if fv == null || fv! {
+      return;
+    }
+  }
+  live_ks: vector<integer> = [];
+  for sk in stores_of(state_pts(st, v)) {
+    inf = info_of(st, sk);
+    if sinfo_has(inf, ST_LIVE) && !sinfo_has(inf, ST_HANDED) {
+      live_ks += [sk];
+    }
+  }
+  if len(live_ks) == 0 {
+    return;
+  }
+  for sk in live_ks {
+    if iset_has(st.dropped, sk) {
+      return;
+    }
+    for du in st.dropped_unless {
+      if pair_a(du) == sk {
+        return;
+      }
+    }
+  }
+  add_finding(r, "copied-lease", UMAX, "`{var_name(r, v)}` is released by OpFreeRef without its drop hook: the resource leaks");
+}
+
+fn free_op(r: Run, d: integer, args: vector<ir::Node>, st_in: State) -> State {
+  st = clone_state(st_in);
+  hook_skipped(r, d, args, st);
+  nm = r.b.data.definitions[d]!.name;
+
+  if iset_has(r.ops.unconditional, d) || d == r.ops.text_free {
+    if len(args) > 0 {
+      match binds::unspan_node(args[0]!) {
+        NdCall { def_nr: g, args: gargs } => {
+          wv = first_var(gargs, 0);
+          if g == r.ops.get_dbref && wv != null && is_record_var(st, wv!) {
+            end_slots(r, st, wv!, nm);
+            return st;
+          }
+        }
+        _ => {}
+      }
+    }
+    if d == r.ops.free_in {
+      free_record_in(r, args, nm, st);
+      return st;
+    }
+    xv = if len(args) > 0 { named_var(st, args[0]!) } else { null };
+    if xv != null {
+      dropped = nm == "OpFreeRef" && free_not_emitted(r, xv!);
+      text_of_member = d == r.ops.text_free && xv! >= MEMBER_BASE;
+      if !dropped && !text_of_member {
+        end_var(r, st, xv!, nm, true);
+      }
+    }
+    return st;
+  }
+  if iset_has(r.ops.conditional, d) {
+    if free_slot_unless_witness(r, args, nm, st) {
+      return st;
+    }
+    xv = first_var(args, 0);
+    if xv != null {
+      x = xv!;
+      w = first_var(args, 1);
+      xp = state_pts(st, x);
+      w_arg: ir::Node? = if len(args) > 1 { args[1]! } else { null };
+      gw = guard_witness_pts(r, st, w, w_arg);
+      wp = gw.pts;
+      field_slot = len(gw.corr) > 0;
+      shared: vector<integer> = [];
+      for sk in stores_of(xp) {
+        if pts_has(wp, pt_store(sk)) {
+          shared += [sk];
+        }
+      }
+      any_nonnull = false;
+      all_covered = true;
+      any_outer = false;
+      for p in xp {
+        if p.kind != PT_NULL {
+          any_nonnull = true;
+          if p.kind == PT_UNKNOWN || !pts_has(wp, p) {
+            all_covered = false;
+          }
+        }
+        if p.kind == PT_PARAM || p.kind == PT_SLOT {
+          any_outer = true;
+        }
+      }
+      if any_nonnull && all_covered && any_outer {
+        // Declines on every path
+      } else if len(shared) == 0 {
+        end_var(r, st, x, nm, true);
+      } else if len(xp) == 1 && len(wp) == 1 {
+        site = skey_site(shared[0]!);
+        if site >= 0 && site < len(r.sites) {
+          sr = r.sites[site]!;
+          sr.ends = tset_add(sr.ends, "{nm}({var_name(r, x)}) skipped: its witness holds it");
+          r.sites[site] = sr;
+        }
+      } else {
+        witness_holds_it = w != null;
+        if witness_holds_it {
+          for sk in shared {
+            if !iset_has(info_of(st, sk).live, w!) {
+              witness_holds_it = false;
+            }
+          }
+        }
+        rest: vector<integer> = [];
+        for sk in stores_of(xp) {
+          if !iset_has(shared, sk) {
+            rest = iset_add(rest, sk);
+          }
+        }
+        if len(rest) > 0 {
+          end_only(r, st, x, nm, guarded_rest_reports(), true, rest);
+        }
+        if guarded_rest_reports() && w != null {
+          for sk in shared {
+            info = info_of(st, sk);
+            if sinfo_has(info, ST_ENDED) && iset_has(info.ended, x) && !maybe_stale(info, w!) {
+              add_finding(r, "re-free", skey_site(sk), "`{var_name(r, x)}` is freed by {nm} after its store was already freed");
+            }
+          }
+        }
+        if !witness_holds_it {
+          end_where_witness_does_not(r, st, x, xp, w, field_slot, shared, args, nm);
+        }
+      }
+    }
+  }
+  st
+}
+
+fn remint_ends_placed(r: Run, st: State, x: integer, kept: vector<Pt>) {
+  placed_rs: vector<integer> = [];
+  for pl in st.placed {
+    if pair_b(pl) == x {
+      placed_rs += [pair_a(pl)];
+    }
+  }
+  aliases_end = !env_on("LOFT_RECORDS_NO_REMINT_ENDS_ALIASES");
+  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  x_link = x >= 0 && x < len(vars) && (binds::base(vars[x]!.type_def[0] ?? ir::TyVoid) is TyRefVar);
+  x_rec = false;
+  if x >= 0 && x < len(vars) {
+    xbs = binds::base(vars[x]!.type_def[0] ?? ir::TyVoid);
+    x_rec = (xbs is TyReference) || (match xbs { TyEnum { n: _, is_ref, dep: _ } => is_ref, _ => false });
+  }
+  for sk in stores_of(kept) {
+    p_sk = pt_store(sk);
+    held_by_x = true;
+    for p in state_pts(st, x) {
+      if !pt_eq(p, p_sk) && p.kind != PT_NULL {
+        held_by_x = false;
+      }
+    }
+    gone: vector<integer> = [];
+    for rv in placed_rs {
+      if pts_has(state_pts(st, rv), p_sk) {
+        gone = iset_add(gone, rv);
+      }
+    }
+    if aliases_end && held_by_x && x_rec && !x_link && sinfo_has(info_of(st, sk), ST_LIVE) {
+      for ve in st.vars {
+        rv = ve.v;
+        r_link = rv >= 0 && rv < len(vars) && (binds::base(vars[rv]!.type_def[0] ?? ir::TyVoid) is TyRefVar);
+        rnm = var_name(r, rv);
+        if rv != x && pts_has(ve.pts, p_sk) && !r_link
+            && (!rnm.starts_with("__") || rnm.starts_with("___ret_join_")) {
+          gone = iset_add(gone, rv);
+        }
+      }
+    }
+    if len(gone) == 0 {
+      continue;
+    }
+    old = skey(skey_site(sk), true);
+    part = SInfo {
+      sk: old,
+      status: ST_ENDED,
+      live: [],
+      alts: [],
+      ended: gone,
+      has_stale: true,
+      stale: gone,
+      handed_by: [],
+      live_some: [],
+      has_cover: false,
+      cover: [],
+      live_null: [],
+      captured_by: []
+    };
+    old_got = info_get(st.stores, old);
+    merged = if old_got != null { join_info(old_got!, part) } else { part };
+    st.stores = stores_put(st.stores, merged);
+    store_records_pairs::forget_store(st, sk);
+    store_records_pairs::forget_store(st, old);
+    r.reminted = iset_add(r.reminted, old);
+    record_end_line(r, old, "the re-mint OpDatabase({var_name(r, x)})");
+    p_old = pt_store(old);
+    for rv in gone {
+      cur_p = vpts_get(st.vars, rv);
+      if cur_p != null {
+        st.vars = vpts_put(st.vars, rv, pts_add(pts_rem(cur_p!, p_sk), p_old));
+      }
+      st.placed = [for pl in st.placed if pair_a(pl) != rv { pl }];
+    }
+  }
+}
+
+pub struct PreCallRes {
+  pub done: boolean,
+  pub put_ref: boolean,
+  pub out: StepOut?,
+  pub st: State,
+}
+
+// Handles everything in `Run::call` BEFORE argument evaluation (`call.rs:553..975`).
+pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Node>, st_in: State) -> PreCallRes {
+  st = clone_state(st_in);
+  if d < 0 || d >= len(r.b.data.definitions) {
+    return PreCallRes { done: true, put_ref: false, out: StepOut { st: st, val: val_unknown() }, st: clone_state(st) };
+  }
+  nm = r.b.data.definitions[d]!.name;
+  handed_off_drop(r, d, args, st);
+
+  if nm == "OpAppendVector" && len(args) > 1 {
+    for sk in stores_of(copy_source_pts(st, args[1]!)) {
+      st.dropped = iset_add(st.dropped, sk);
+    }
+  }
+  if d == r.ops.copy_record && len(args) > 0 {
+    from_ks = stores_of(copy_source_pts(st, args[0]!));
+    carried: integer? = null;
+    for sk in from_ks {
+      st.dropped = iset_add(st.dropped, sk);
+      if carried == null {
+        carried = lease_get(st.lease_copied, sk);
+      }
+    }
+    dst_v = first_var(args, 1);
+    if dst_v != null {
+      for sk in stores_of(state_pts(st, dst_v!)) {
+        st.dropped = iset_rem(st.dropped, sk);
+        st.dropped_must = iset_rem(st.dropped_must, sk);
+        st.dropped_unless = [for du in st.dropped_unless if pair_a(du) != sk { du }];
+        st.lease_copied = lease_rem(st.lease_copied, sk);
+        if carried != null {
+          st.lease_copied = lease_put(st.lease_copied, sk, carried!);
+        }
+      }
+    }
+  }
+  if nm == "OpReleaseRecIfDistinct" && r.ops.free_if_distinct >= 0 {
+    lim = if len(args) < 2 { len(args) } else { 2 };
+    s2 = free_op(r, r.ops.free_if_distinct, args[0..lim], st);
+    return PreCallRes { done: true, put_ref: false, out: StepOut { st: s2, val: val_null() }, st: clone_state(st) };
+  }
+  if iset_has(r.ops.unconditional, d) || d == r.ops.text_free || iset_has(r.ops.conditional, d) {
+    s2 = free_op(r, d, args, st);
+    xv = first_var(args, 0);
+    if call_nid >= 0 && call_nid < len(r.resets) && r.resets[call_nid]! && xv != null {
+      x = xv!;
+      next_s: vector<SInfo> = [];
+      for info0 in s2.stores {
+        ni = forget_holder(info0, x);
+        if iset_has(ni.ended, x) {
+          ni.ended = iset_add(iset_rem(ni.ended, x), FREED_NAME);
+        }
+        if ni.has_stale && iset_has(ni.stale, x) {
+          ni.stale = iset_add(iset_rem(ni.stale, x), FREED_NAME);
+        }
+        if iset_has(ni.live_some, x) && !env_on("LOFT_RECORDS_NO_RESET_FORGETS_SOME") {
+          ni.live_some = [];
+        }
+        next_s += [ni];
+      }
+      s2.stores = next_s;
+      s2.vars = vpts_rem(s2.vars, x);
+      store_records_pairs::forget_var(s2, x);
+    }
+    wv = first_var(args, 1);
+    if call_nid >= 0 && call_nid < len(r.cond_resets) && r.cond_resets[call_nid]! && xv != null && wv != null {
+      x = xv!;
+      wp = state_pts(s2, wv!);
+      kept: vector<Pt> = [pt_null()];
+      for p in state_pts(s2, x) {
+        if (p.kind == PT_STORE || p.kind == PT_PARAM || p.kind == PT_SLOT) && pts_has(wp, p) {
+          kept = pts_add(kept, p);
+        }
+      }
+      next_s: vector<SInfo> = [];
+      for info0 in s2.stores {
+        if !pts_has(kept, pt_store(info0.sk)) {
+          ni = forget_holder(info0, x);
+          if iset_has(ni.ended, x) {
+            ni.ended = iset_add(iset_rem(ni.ended, x), FREED_NAME);
+          }
+          next_s += [ni];
+        } else {
+          next_s += [info0];
+        }
+      }
+      s2.stores = next_s;
+      if len(kept) == 1 {
+        s2.vars = vpts_rem(s2.vars, x);
+      } else {
+        s2.vars = vpts_put(s2.vars, x, kept);
+      }
+      store_records_pairs::forget_var(s2, x);
+    }
+    return PreCallRes { done: true, put_ref: false, out: StepOut { st: s2, val: val_null() }, st: clone_state(st) };
+  }
+  if nm == "OpFnRefDetachShared" && !env_on("LOFT_RECORDS_NO_DETACH_SHARED") {
+    ov = first_var(args, 0);
+    nv = first_var(args, 1);
+    if ov != null && nv != null {
+      old = ov!;
+      new_v = nv!;
+      held = state_pts(st, old);
+      named = state_pts(st, new_v);
+      held_ks = stores_of(held);
+      one = false;
+      if len(held_ks) == 1 && len(named) > 0 {
+        p0 = pt_store(held_ks[0]!);
+        one = true;
+        for p in held { if !pt_eq(p, p0) { one = false; } }
+        for p in named { if !pt_eq(p, p0) { one = false; } }
+      }
+      same = len(held) > 0 && pts_eq(held, named);
+      if same {
+        for p in held { if p.kind != PT_STORE { same = false; } }
+        for sk in held_ks {
+          inf = info_of(st, sk);
+          if !sinfo_has(inf, ST_LIVE) || !iset_has(inf.live, old) || !iset_has(inf.live, new_v) {
+            same = false;
+          }
+        }
+      }
+      mn = if old < new_v { old } else { new_v };
+      mx = if old < new_v { new_v } else { old };
+      copy = copy_alias() && iset_has(st.copies, pair_u16(mn, mx)) && len(held) > 0 && pts_eq(held, named);
+      if copy {
+        next_s: vector<SInfo> = [];
+        for info0 in st.stores {
+          ni = info0;
+          if iset_has(ni.live, old) {
+            ni.live = iset_add(ni.live, new_v);
+          }
+          nalts: vector<AltSet> = [];
+          for a in ni.alts {
+            if iset_has(a.vars, old) {
+              nalts += [AltSet { vars: iset_add(a.vars, new_v) }];
+            } else {
+              nalts += [a];
+            }
+          }
+          if len(nalts) > 0 {
+            every = nalts[0]!.vars;
+            for ai in 1..len(nalts) {
+              every = iset_inter(every, nalts[ai]!.vars);
+            }
+            ni.live = iset_union(ni.live, every);
+            ni.alts = normal_alts(nalts, ni.live);
+          } else {
+            ni.alts = [];
+          }
+          next_s += [ni];
+        }
+        st.stores = next_s;
+      }
+      if one || same || copy {
+        bind_var(r, st, old, val_null());
+      }
+      return PreCallRes { done: true, put_ref: false, out: StepOut { st: st, val: val_null() }, st: clone_state(st) };
+    }
+  }
+  if nm == "OpInitRefSentinel" {
+    xv = first_var(args, 0);
+    if xv != null {
+      bind_var(r, st, xv!, val_null());
+      return PreCallRes { done: true, put_ref: false, out: StepOut { st: st, val: val_null() }, st: clone_state(st) };
+    }
+  }
+  if nm == "OpPutRef" && first_var(args, 0) != null && len(args) > 1 {
+    return PreCallRes { done: false, put_ref: true, out: null, st: st };
+  }
+  if d == r.ops.database {
+    xv = first_var(args, 0);
+    if xv != null {
+      x = xv!;
+      cur = state_pts(st, x);
+      kept: vector<Pt> = [];
+      for p in cur {
+        if p.kind == PT_PARAM || p.kind == PT_SLOT {
+          kept = pts_add(kept, p);
+        } else if p.kind == PT_STORE {
+          inf = info_of(st, p.sk);
+          if (sinfo_has(inf, ST_LIVE) || sinfo_has(inf, ST_HANDED)) && !sinfo_has(inf, ST_ENDED) {
+            kept = pts_add(kept, p);
+          }
+        }
+      }
+      remint_ends_placed(r, st, x, kept);
+      for sk in stores_of(kept) {
+        st.dropped = iset_rem(st.dropped, sk);
+        st.dropped_must = iset_rem(st.dropped_must, sk);
+        st.dropped_unless = [for du in st.dropped_unless if pair_a(du) != sk { du }];
+        st.lease_copied = lease_rem(st.lease_copied, sk);
+        st.tagged = iset_rem(st.tagged, sk);
+      }
+      here_site = if call_nid >= 0 && call_nid < len(r.site_of) { r.site_of[call_nid]! } else { -1 };
+      cur_ks = stores_of(cur);
+      if here_site >= 0 && len(cur_ks) == 1 {
+        k = cur_ks[0]!;
+        all_nl_or_st = true;
+        for p in cur {
+          if p.kind != PT_NULL && p.kind != PT_STORE { all_nl_or_st = false; }
+        }
+        inf = info_of(st, k);
+        if skey_site(k) == here_site && !skey_older(k) && all_nl_or_st
+            && slot_map_get(st.slots, k) == null
+            && sinfo_has(inf, ST_LIVE) && sinfo_has(inf, ST_ENDED) && !sinfo_has(inf, ST_HANDED)
+            && iset_has(inf.live, x) && len(inf.captured_by) == 0 {
+          old = skey(here_site, true);
+          part = SInfo {
+            sk: old,
+            status: inf.status & ~ST_LIVE,
+            live: [],
+            alts: [],
+            ended: iset_rem(inf.ended, x),
+            has_stale: false,
+            stale: [],
+            handed_by: [],
+            live_some: [],
+            has_cover: false,
+            cover: [],
+            live_null: [],
+            captured_by: []
+          };
+          old_got = info_get(st.stores, old);
+          merged = if old_got != null { join_info(old_got!, part) } else { part };
+          st.stores = stores_put(st.stores, merged);
+          pk = pt_store(k);
+          p_old = pt_store(old);
+          st.vars = [for ve in st.vars {
+            if ve.v != x && pts_has(ve.pts, pk) { VarPts { v: ve.v, pts: pts_add(ve.pts, p_old) } } else { ve }
+          }];
+          st.points = [for pe in st.points {
+            if pts_has(pe.pts, pk) { VarPts { v: pe.v, pts: pts_add(pe.pts, p_old) } } else { pe }
+          }];
+          st.stores = stores_put(st.stores, SInfo {
+            sk: k, status: ST_LIVE, live: [], alts: [], ended: [], has_stale: false, stale: [],
+            handed_by: [], live_some: [], has_cover: false, cover: [], live_null: [], captured_by: []
+          });
+          bind_var(r, st, x, Val { pts: [pk], corr: [k] });
+          return PreCallRes { done: true, put_ref: false, out: StepOut { st: st, val: val_null() }, st: clone_state(st) };
+        }
+      }
+      def_me = r.b.data.definitions[r.d_nr]!;
+      ret_bs = binds::base(def_me.returned[0] ?? ir::TyVoid);
+      ret_coll = (ret_bs is TyVector) || binds::is_keyed(ret_bs);
+      hidden_param = false;
+      if !env_on("LOFT_RECORDS_NO_HIDDEN_PARAM_MINT") && pts_has(cur, pt_param(x)) && !ret_coll {
+        for pi in 0..len(r.params) {
+          if r.params[pi]! == x && pi < len(def_me.attributes) && def_me.attributes[pi]!.hidden {
+            hidden_param = true;
+          }
+        }
+      }
+      own_loop_k: integer? = null;
+      if here_site >= 0 {
+        for p in kept {
+          if p.kind == PT_STORE && skey_site(p.sk) == here_site && !skey_older(p.sk) {
+            own_loop_k = p.sk;
+          }
+        }
+      }
+      val = if len(kept) > 0 && len(kept) == len(cur) && !hidden_param {
+        Val { pts: kept, corr: stores_of(kept) }
+      } else if own_loop_k != null {
+        corr: vector<integer> = [own_loop_k!];
+        for sk in stores_of(kept) {
+          if iset_has(info_of(st, sk).live, x) {
+            corr = iset_add(corr, sk);
+          }
+        }
+        Val { pts: kept, corr: corr }
+      } else {
+        param_idx = -1;
+        for pi in 0..len(r.params) {
+          if r.params[pi]! == x { param_idx = pi; }
+        }
+        okind = if param_idx >= 0 { OR_MINT_INTO } else { OR_MINT };
+        site = add_site(r, call_nid, okind, if param_idx >= 0 { param_idx } else { 0 });
+        if is_closure_record(r, x) {
+          ct = const_offset(args, 1) ?? -1;
+          if ct >= 0 && site >= 0 && site < len(r.sites) {
+            sr = r.sites[site]!;
+            sr.closure_tp = ct;
+            r.sites[site] = sr;
+          }
+        }
+        kept2 = kept;
+        for p in cur {
+          if p.kind == PT_STORE && skey_site(p.sk) != site {
+            inf = info_of(st, p.sk);
+            if sinfo_has(inf, ST_LIVE) && iset_has(inf.live, x) {
+              kept2 = pts_add(kept2, p);
+            }
+          }
+        }
+        corr: vector<integer> = [];
+        for sk in stores_of(kept2) {
+          if iset_has(info_of(st, sk).live, x) {
+            corr = iset_add(corr, sk);
+          }
+        }
+        nk = fresh_store(st, site);
+        corr = iset_add(corr, nk);
+        Val { pts: pts_add(kept2, pt_store(nk)), corr: corr }
+      };
+      if !pts_eq(val.pts, state_pts(st, x)) {
+        bind_var(r, st, x, val);
+      }
+      return PreCallRes { done: true, put_ref: false, out: StepOut { st: st, val: val_null() }, st: clone_state(st) };
+    }
+  }
+  if nm == "OpSetEnum" && len(args) == 3 && (const_offset(args, 1) ?? -1) == 0 {
+    xv = first_var(args, 0);
+    ord = match binds::unspan_node(args[2]!) {
+      NdEnum { ord: o, tp: _ } => o,
+      _ => -1,
+    };
+    if xv != null && ord >= 0 {
+      for sk in stores_of(state_pts(st, xv!)) {
+        st.tagged = if ord == 0 { iset_rem(st.tagged, sk) } else { iset_add(st.tagged, sk) };
+      }
+    }
+  } else if nm == "n_protect_store_frees" {
+    pv = first_var(args, 0);
+    if pv != null {
+      r.protected += [pv!];
+    }
+  } else if nm == "n_unprotect_store_frees" {
+    pv = first_var(args, 0);
+    if pv != null {
+      rm_at = -1;
+      for i in 0..len(r.protected) {
+        if r.protected[i]! == pv! { rm_at = i; }
+      }
+      if rm_at >= 0 {
+        r.protected = [for i in 0..len(r.protected) if i != rm_at { r.protected[i]! }];
+      }
+    }
+  }
+  PreCallRes { done: false, put_ref: false, out: null, st: st }
+}
+
+pub fn finish_put_ref(r: Run, args: vector<ir::Node>, s_in: State, value: Val) -> StepOut {
+  s = clone_state(s_in);
+  dst = first_var(args, 0)!;
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  witness = dst >= 0 && dst < len(f.variables) && own::is_skip_free(f, dst);
+  bound = if witness { Val { pts: value.pts, corr: [] } } else { value };
+  bind_var(r, s, dst, bound);
+  sv = first_var(args, 1);
+  if !witness && sv != null {
+    store_records_decide::copy_alts(s, dst, sv!);
+  }
+  StepOut { st: s, val: val_null() }
+}
+
+fn holder_root(r: Run, place: ir::Node?) -> integer? {
+  if place == null {
+    return null;
+  }
+  match binds::unspan_node(place!) {
+    NdVar { n: x } => x,
+    NdCall { def_nr: op, args } => {
+      if op == r.ops.get_field && len(args) > 0 {
+        return holder_root(r, args[0]!);
+      }
+      nm = if op >= 0 && op < len(r.b.data.definitions) { r.b.data.definitions[op]!.name } else { "" };
+      if (nm == "OpGetVector" || nm == "OpGetVectorNullable") && !env_on("LOFT_RECORDS_NO_ELEMENT_HOLDER") && len(args) > 0 {
+        return holder_root(r, args[0]!);
+      }
+      null
+    }
+    _ => null,
+  }
+}
+
+fn slot_names_at(st: State, w: integer, off: integer?) -> vector<Pt> {
+  pts_union(held_by_record(st, w, off), vpts_get(st.points, w) ?? [])
+}
+
+fn par_row(r: Run) -> Val {
+  if len(r.par_sources) == 0 {
+    return val_unknown();
+  }
+  ps = r.par_sources[len(r.par_sources) - 1]!;
+  w = ps.worker;
+  if w >= 0 && w < len(r.has_summary) && r.has_summary[w]! {
+    sm = r.summaries[w]!;
+    if sm.kind == SUM_ARG && sm.a == 0 {
+      return Val { pts: ps.val.pts, corr: [] };
+    }
+  }
+  val_unknown()
+}
+
+fn native_answer(r: Run, call_nid: integer, d: integer, vals: vector<Val>, s: State) -> Val {
+  if env_on("LOFT_RECORDS_NO_NATIVE_ANSWERS") {
+    return val_unknown();
+  }
+  def = r.b.data.definitions[d]!;
+  nm = def.name;
+  if nm == "n_hash_sorted" || nm == "n_radix_sorted" || nm == "n_spatial_range" || nm == "n_trie_prefix" {
+    if len(vals) == 0 { return val_unknown(); }
+    return Val { pts: vals[0]!.pts, corr: [] };
+  }
+  ret = def.returned[0] ?? ir::TyVoid;
+  deps = own::depend_of(ret);
+  viewed: vector<integer> = [];
+  for p in deps {
+    if p >= 0 && p < len(def.attributes) && !def.attributes[p]!.name.starts_with("__") {
+      viewed += [p];
+    }
+  }
+  if len(viewed) == 0 {
+    holds_no_store = def.pub_visible;
+    for at in def.attributes {
+      abs = binds::base(at.typedef[0] ?? ir::TyVoid);
+      if !is_scalar_tp(abs) && !(abs is TyText) {
+        holds_no_store = false;
+      }
+    }
+    if len(deps) > 0 || !holds_no_store {
+      return val_unknown();
+    }
+    site = add_site(r, call_nid, OR_CALL, d);
+    k = fresh_store(s, site);
+    return Val { pts: [pt_store(k)], corr: [k] };
+  }
+  pts: vector<Pt> = [];
+  for i in viewed {
+    if i < 0 || i >= len(vals) {
+      return val_unknown();
+    }
+    pts = pts_union(pts, vals[i]!.pts);
+  }
+  Val { pts: pts, corr: [] }
+}
+
+fn advances_a_record(r: Run, args: vector<ir::Node>) -> boolean {
+  cv = first_var(args, 0);
+  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  if cv == null || cv! < 0 || cv! >= len(vars) {
+    return false;
+  }
+  match binds::base(vars[cv!]!.type_def[0] ?? ir::TyVoid) {
+    TyIterator { step, inner: _ } => {
+      sb = binds::base(step);
+      (sb is TyReference) || (match sb { TyEnum { n: _, is_ref, dep: _ } => is_ref, _ => false })
+    }
+    _ => false,
+  }
+}
+
+fn check_unlifted_inline_generator_arg(r: Run, arg: ir::Node, arg_nid: integer) {
+  uid = unspan_nid(arg, arg_nid);
+  u = binds::unspan_node(arg);
+  match u {
+    NdInsert { items } => {
+      if len(items) > 0 {
+        ids = child_nids(r.sub_size, uid, len(items));
+        check_unlifted_inline_generator_arg(r, items[len(items) - 1]!, ids[len(items) - 1]!);
+      }
+    }
+    NdTuple { items } => {
+      ids = child_nids(r.sub_size, uid, len(items));
+      for m in items {
+        check_unlifted_inline_generator_arg(r, m, ids[m#index]!);
+      }
+    }
+    NdCall { def_nr: g_nr, args: cargs } => {
+      if g_nr >= 0 && g_nr < len(r.b.data.definitions) {
+        gdef = r.b.data.definitions[g_nr]!;
+        if gdef.name.starts_with("OpCursorKeep") {
+          if len(cargs) > 0 {
+            ids = child_nids(r.sub_size, uid, len(cargs));
+            check_unlifted_inline_generator_arg(r, cargs[0]!, ids[0]!);
+          }
+        } else if binds::is_loft_defined(gdef) && (binds::base(gdef.returned[0] ?? ir::TyVoid) is TyIterator) {
+          site = add_site(r, arg_nid, OR_CALL, g_nr);
+          add_finding(r, "leak", site, "an inline generator handle argument has no holder to release its frame");
+        }
+      }
+    }
+    _ => {}
+  }
+}
+
+fn returned_has_heap_dep(t: ir::TypeT) -> boolean {
+  match binds::base(t) {
+    TyReference { n: _, dep: _ } => true,
+    TyVector { inner: _, dep: _ } => true,
+    TyEnum { n: _, is_ref, dep: _ } => is_ref,
+    TyIterator { step: _, inner: _ } => true,
+    _ => binds::is_keyed(t),
+  }
+}
+
+fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vector<ir::Node>, arg_nids: vector<integer>) {
+  if env_on("LOFT_RECORDS_NO_CALL_WRITE_BACK") {
+    return;
+  }
+  kept_stores: vector<integer> = if r.has_call_bracket && r.bracket_nid == call_nid {
+    [for k in r.bracket_stores { k }]
+  } else {
+    []
+  };
+  kept_params: vector<Pt> = [];
+  for pv in r.protected {
+    for p in state_pts(s, pv) {
+      if p.kind == PT_STORE { kept_stores = iset_add(kept_stores, p.sk); }
+      if p.kind == PT_PARAM || p.kind == PT_SLOT { kept_params = pts_add(kept_params, p); }
+    }
+  }
+  for a in args {
+    match binds::unspan_node(a) {
+      NdCall { def_nr: op, args: cargs } => {
+        if op >= 0 && op < len(r.b.data.definitions) && r.b.data.definitions[op]!.name == "OpCreateStack" {
+          wv = first_var(cargs, 0);
+          if wv != null && !is_slot_cell(r.b, r.d_nr, wv!) {
+            w = wv!;
+            if !env_on("LOFT_RECORDS_NO_REMINT_ENDS_PLACED") && replaces_keyed_in_place(r.b, d, a#index, 0) {
+              remint_ends_placed(r, s, w, state_pts(s, w));
+            }
+            wb = write_back_of(r.b, r.ops.own_ops, d, a#index);
+            if wb != WB_NONE {
+              has_kept = wb == WB_MAYBE || wb == WB_NULL_MAYBE;
+              kept_st = if has_kept { clone_state(s) } else { s };
+              w_pts = state_pts(s, w);
+              bad_param = false;
+              for p in w_pts {
+                if p.kind == PT_PARAM && !pts_has(kept_params, p) {
+                  bad_param = true;
+                }
+              }
+              if bad_param && !env_on("LOFT_RECORDS_NO_PARAM_WRITE_BACK_END") {
+                add_finding(r, "wrong-end", UMAX, "`{var_name(r, w)}` may be the caller's store, and the write-back through its `&` argument releases it");
+              }
+              gone: vector<integer> = [for sk in stores_of(w_pts) if !iset_has(kept_stores, sk) { sk }];
+              if len(gone) > 0 {
+                end_only(r, s, w, "the write-back through its `&` argument", true, true, gone);
+              }
+              value = if wb == WB_NULL_ALWAYS || wb == WB_NULL_MAYBE {
+                val_null()
+              } else {
+                site = add_site(r, arg_nids[a#index]!, OR_CALL, d);
+                nk = fresh_store(s, site);
+                Val { pts: [pt_store(nk)], corr: [nk] }
+              };
+              bind_var(r, s, w, value);
+              if has_kept {
+                joined = join_arms(r, s, kept_st);
+                s.vars = joined.vars;
+                s.stores = joined.stores;
+                s.slots = joined.slots;
+                s.slot_src = joined.slot_src;
+                s.field_captures = joined.field_captures;
+                s.flags = joined.flags;
+                s.points = joined.points;
+                s.nonnull = joined.nonnull;
+                s.mints = joined.mints;
+                s.copies = joined.copies;
+                s.records = joined.records;
+                s.placed = joined.placed;
+                s.dropped = joined.dropped;
+                s.dropped_unless = joined.dropped_unless;
+                s.dropped_must = joined.dropped_must;
+                s.lease_copied = joined.lease_copied;
+                s.tagged = joined.tagged;
+                s.rel = joined.rel;
+                s.shapes = joined.shapes;
+              }
+            }
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+}
+
+// Handles everything in `Run::call` AFTER argument evaluation (`call.rs:1014..1811`).
+pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Node>, arg_nids: vector<integer>, vals: vector<Val>, s_in: State) -> StepOut {
+  s = clone_state(s_in);
+  def = r.b.data.definitions[d]!;
+  nm = def.name;
+
+  fs_pair = freed_source(r, d, args);
+  if fs_pair != null {
+    src_i = pair_a(fs_pair!);
+    dst_i = pair_b(fs_pair!);
+    xv = first_var(args, src_i);
+    if xv == null && src_i < len(args) {
+      xv = tail_var(args[src_i]!);
+    }
+    kept_ks: vector<integer> = [];
+    kept_params: vector<Pt> = [];
+    if dst_i < len(vals) {
+      for p in vals[dst_i]!.pts {
+        if p.kind == PT_STORE { kept_ks = iset_add(kept_ks, p.sk); }
+        if p.kind == PT_PARAM || p.kind == PT_SLOT { kept_params = pts_add(kept_params, p); }
+      }
+    }
+    for pv in r.protected {
+      for p in state_pts(s, pv) {
+        if p.kind == PT_STORE { kept_ks = iset_add(kept_ks, p.sk); }
+        if p.kind == PT_PARAM || p.kind == PT_SLOT { kept_params = pts_add(kept_params, p); }
+      }
+    }
+    label_nm = "{nm} (its source)";
+    src_pts = if xv != null { state_pts(s, xv!) } else if src_i < len(vals) { vals[src_i]!.pts } else { [] };
+    bad_param = false;
+    for p in src_pts {
+      if (p.kind == PT_PARAM || p.kind == PT_SLOT) && !pts_has(kept_params, p) {
+        bad_param = true;
+      }
+    }
+    if bad_param && !env_on("LOFT_RECORDS_NO_PARAM_SOURCE_FREE") {
+      what = if xv != null { "`{var_name(r, xv!)}`" } else { "the value" };
+      add_finding(r, "wrong-end", UMAX, "{what} may be the caller's store, and {label_nm} releases it");
+    }
+    if xv != null {
+      freed_ks: vector<integer> = [for sk in stores_of(state_pts(s, xv!)) if !iset_has(kept_ks, sk) { sk }];
+      if len(freed_ks) > 0 {
+        end_only(r, s, xv!, label_nm, true, true, freed_ks);
+      }
+    } else if src_i < len(vals) {
+      sv = vals[src_i]!;
+      for sk in stores_of(sv.pts) {
+        if !iset_has(kept_ks, sk) {
+          tpts = if iset_has(sv.corr, sk) { [pt_store(sk)] } else { sv.pts };
+          s.vars = vpts_put(s.vars, COPY_SRC_NAME, tpts);
+          end_only(r, s, COPY_SRC_NAME, label_nm, true, true, [sk]);
+        }
+      }
+      s.vars = vpts_rem(s.vars, COPY_SRC_NAME);
+    }
+  }
+
+  if nm.ends_with("_OpDropAll") {
+    wv = first_var(args, 0);
+    if wv != null && is_record_var(s, wv!) {
+      end_slots(r, s, wv!, "its cascade");
+    }
+  }
+
+  if nm == "OpDropFnRef"
+      && !(call_nid >= 0 && call_nid < len(r.standdown_drops) && r.standdown_drops[call_nid]!)
+      && !env_on("LOFT_RECORDS_NO_DROP_FNREF_CASCADE") {
+    fv = first_var(args, 0);
+    if fv != null && is_record_var(s, fv!) {
+      f_var = fv!;
+      vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+      records: vector<integer> = [];
+      for rk in stores_of(state_pts(s, f_var)) {
+        other_holds = false;
+        p_rk = pt_store(rk);
+        for ve in s.vars {
+          if ve.v != f_var && pts_has(ve.pts, p_rk) {
+            is_refvar = ve.v < len(vars) && (binds::base(vars[ve.v]!.type_def[0] ?? ir::TyVoid) is TyRefVar);
+            is_rec_nm = ve.v < len(vars) && store_records_decide::is_record_name_str(vars[ve.v]!.name);
+            if ve.v >= len(vars) || iset_has(r.released_records, ve.v) || !(is_rec_nm || is_refvar) {
+              other_holds = true;
+            }
+          }
+        }
+        if !other_holds {
+          records += [rk];
+        }
+      }
+      all_have_cf = true;
+      for rk in records {
+        if cascade_frees(r, rk) == null {
+          all_have_cf = false;
+        }
+      }
+      if all_have_cf {
+        fnm = var_name(r, f_var);
+        f_may_null = pts_has(state_pts(s, f_var), pt_null());
+        once_off = env_on("LOFT_RECORDS_NO_DROP_ONCE");
+        ended_here: vector<integer> = [];
+        for rk in records {
+          cf_opt = cascade_frees(r, rk);
+          empty_offs: vector<integer> = [];
+          offs = if cf_opt != null { cf_opt! } else { empty_offs };
+          shared_live = false;
+          if f_may_null {
+            for sm_e in s.slots {
+              if sm_e.sk != rk && sinfo_has(info_of(s, sm_e.sk), ST_LIVE) {
+                for sv in sm_e.slots {
+                  if pts_has(sv.val.pts, pt_store(rk)) {
+                    shared_live = true;
+                  }
+                }
+              }
+            }
+          }
+          if once_off { ended_here = []; }
+          ended_here = end_record_slots(r, s, rk, offs, fnm, shared_live, ended_here);
+        }
+      }
+    }
+  }
+
+  if d == r.ops.copy_record && len(args) > 0 && len(vals) > 0 {
+    u0 = binds::unspan_node(args[0]!);
+    if (u0 is NdBlock) || (u0 is NdInsert) {
+      for sk in stores_of(vals[0]!.pts) {
+        s.dropped = iset_add(s.dropped, sk);
+      }
+    }
+  }
+  if d == r.ops.copy_record {
+    sv = first_var(args, 0);
+    dv = first_var(args, 1);
+    if sv != null && dv != null {
+      has_merged = false;
+      merged_svs: vector<SlotVal> = [];
+      for rk in stores_of(state_pts(s, sv!)) {
+        sm = slot_map_get(s.slots, rk);
+        if sm != null {
+          if !has_merged {
+            merged_svs = [for x in sm! { x }];
+            has_merged = true;
+          } else {
+            for x in sm! {
+              ex = slot_val_get(merged_svs, x.off);
+              nv = if ex != null {
+                Val { pts: pts_union(ex!.pts, x.val.pts), corr: iset_inter(ex!.corr, x.val.corr) }
+              } else {
+                x.val
+              };
+              merged_svs = slot_val_put(merged_svs, x.off, nv);
+            }
+          }
+        }
+      }
+      if has_merged {
+        for dk in stores_of(state_pts(s, dv!)) {
+          s.slots = store_slots_put(s.slots, dk, [for x in merged_svs { x }]);
+          store_records_pairs::forget_store(s, dk);
+        }
+      }
+    }
+    dst_root = if len(args) > 1 { root_var(args[1]!, r.ops.get_field) } else { null };
+    if sv != null && dst_root != null {
+      sp = vpts_get(s.points, sv!);
+      if sp != null {
+        dp = vpts_get(s.points, dst_root!) ?? [];
+        s.points = vpts_put(s.points, dst_root!, pts_union(dp, sp!));
+      }
+    }
+  }
+
+  if d == r.ops.set_dbref && len(vals) >= 3 {
+    v2 = vals[2]!;
+    v2_only_null = true;
+    for p in v2.pts {
+      if p.kind == PT_STORE || p.kind == PT_PARAM || p.kind == PT_SLOT || p.kind == PT_UNKNOWN {
+        v2_only_null = false;
+      }
+    }
+    wv = first_var(args, 0);
+    off = const_offset(args, 1);
+    if slot_null() && v2_only_null && wv != null && off != null {
+      recs = stores_of(state_pts(s, wv!));
+      strong = len(recs) == 1;
+      store_records_pairs::pairs_slot_written(r, s, wv!, off, null, true);
+      for rk in recs {
+        sm = slot_map_get(s.slots, rk);
+        sv = if sm != null { slot_val_get(sm!, off!) } else { null };
+        if !env_on("LOFT_RECORDS_NO_NULL_SLOT_FORGETS") && sv != null {
+          for old_sk in stores_of(sv!.pts) {
+            got = info_get(s.stores, old_sk);
+            if got != null {
+              s.stores = stores_put(s.stores, forget_holder(got!, wv!));
+            }
+          }
+        }
+        if sm != null && sv != null {
+          nv = if strong { val_null() } else { Val { pts: pts_add(sv!.pts, pt_null()), corr: sv!.corr } };
+          s.slots = store_slots_put(s.slots, rk, slot_val_put(sm!, off!, nv));
+        }
+      }
+    }
+    all_reminted = len(v2.pts) > 0;
+    for p in v2.pts {
+      if p.kind != PT_STORE || !iset_has(r.reminted, p.sk) || sinfo_has(info_of(s, p.sk), ST_LIVE) {
+        all_reminted = false;
+      }
+    }
+    if all_reminted {
+      what_v = first_var(args, 2);
+      what = if what_v != null { "`{var_name(r, what_v!)}`" } else { "a record" };
+      host = if wv != null { "`{var_name(r, wv!)}`" } else { "a record" };
+      ks = stores_of(v2.pts);
+      enote = if len(ks) > 0 { ended_note(r, ks[0]!) } else { "" };
+      add_finding(r, "use-after-end", UMAX, "{what} is written into a field of {host} after the store it was built in was re-initialised: the field names a wiped record{enote}");
+    }
+    if wv != null && is_closure_record(r, wv!) && !iset_has(r.leaving, wv!) {
+      hold_slot(r, s, wv!, off, v2, first_var(args, 2));
+    } else if wv != null && is_closure_record(r, wv!) {
+      empty_fc: vector<Pt> = [];
+      ex = vpts_get(s.field_captures, wv!) ?? empty_fc;
+      s.field_captures = vpts_put(s.field_captures, wv!, pts_union(ex, v2.pts));
+      for sk in stores_of(v2.pts) {
+        got = info_get(s.stores, sk);
+        if got != null {
+          ni = got!;
+          ni.captured_by = iset_add(ni.captured_by, wv!);
+          s.stores = stores_put(s.stores, ni);
+        }
+      }
+      hand_on_var(s, first_var(args, 2), v2);
+    } else {
+      f_me = r.b.data.definitions[r.d_nr]!.variables;
+      host_ks = if len(vals) > 0 { stores_of(vals[0]!.pts) } else { [] };
+      v2_var = first_var(args, 2);
+      handle = v2_var != null && v2_var! >= 0 && v2_var! < len(f_me.variables)
+        && (binds::base(f_me.variables[v2_var!]!.type_def[0] ?? ir::TyVoid) is TyIterator);
+      h_pts: vector<Pt> = [];
+      p_pts: vector<Pt> = [];
+      for p in v2.pts {
+        ow = false;
+        if p.kind == PT_STORE {
+          if iset_has(host_ks, p.sk) {
+            ow = true;
+          } else if !handle {
+            for lw in info_of(s, p.sk).live {
+              if lw < len(f_me.variables) && (!binds::is_compiler_generated(f_me, lw) || iset_has(r.freed_temps, lw)) {
+                ow = true;
+              }
+            }
+          }
+        }
+        if ow {
+          p_pts = pts_add(p_pts, p);
+        } else {
+          h_pts = pts_add(h_pts, p);
+        }
+      }
+      h_corr: vector<integer> = [for c in v2.corr if pts_has(h_pts, pt_store(c)) { c }];
+      hand_on(s, Val { pts: h_pts, corr: h_corr });
+      hroot = if len(args) > 0 { holder_root(r, args[0]!) } else { null };
+      if hroot != null {
+        uncover_all(s, p_pts);
+        ex_p = vpts_get(s.points, hroot!) ?? [];
+        s.points = vpts_put(s.points, hroot!, pts_union(ex_p, p_pts));
+      }
+    }
+  }
+
+  if nm == "OpReplaceKeyed" && !env_on("LOFT_RECORDS_NO_REMINT_ENDS_PLACED") {
+    dv = first_var(args, 1);
+    sv = first_var(args, 0);
+    if dv != null && (sv == null || sv! != dv!) {
+      remint_ends_placed(r, s, dv!, state_pts(s, dv!));
+    }
+  }
+  if d == r.ops.evacuate {
+    hv = first_var(args, 0);
+    ov = first_var(args, 2);
+    if hv != null && ov != null {
+      gone_ks = stores_of(state_pts(s, ov!));
+      cur_p = vpts_get(s.points, hv!);
+      if cur_p != null {
+        kept_p: vector<Pt> = [for x in cur_p! if !(x.kind == PT_STORE && iset_has(gone_ks, x.sk)) { x }];
+        s.points = vpts_put(s.points, hv!, kept_p);
+      }
+    }
+  }
+
+  has_sum = d >= 0 && d < len(r.has_summary) && r.has_summary[d]!;
+  sum = if has_sum { r.summaries[d]! } else { sum_unknown() };
+  ret_tp = def.returned[0] ?? ir::TyVoid;
+  fn_answer = (binds::base(ret_tp) is TyFunction)
+    && has_sum && (sum.kind == SUM_ARG || sum.kind == SUM_ARGS)
+    && !env_on("LOFT_RECORDS_NO_FN_RETURN");
+
+  if nm == "n_parallel_queue_ref" {
+    w_nr = const_offset(args, 4) ?? UMAX;
+    inp = if len(vals) > 0 { vals[0]! } else { val_unknown() };
+    r.par_sources += [ParSource { val: inp, worker: w_nr }];
+  } else if nm == "n_parallel_buf_drop_ref" {
+    if len(r.par_sources) > 0 {
+      r.par_sources = r.par_sources[0..len(r.par_sources) - 1];
+    }
+  }
+
+  if scope_args::inline_handle_needs_holder(r.b, d) {
+    for a in args {
+      check_unlifted_inline_generator_arg(r, a, arg_nids[a#index]!);
+    }
+  }
+
+  if nm == "OpCoroutineNext" && advances_a_record(r, args) && !env_on("LOFT_RECORDS_NO_ADVANCE_MINT") {
+    site = add_site(r, call_nid, OR_CALL, d);
+    adv_v = first_var(args, 0);
+    if adv_v != null && site >= 0 && site < len(r.sites) {
+      sr = r.sites[site]!;
+      sr.has_advances = true;
+      sr.advances = adv_v!;
+      r.sites[site] = sr;
+    }
+    nk = fresh_store(s, site);
+    return StepOut { st: s, val: Val { pts: pts_add([pt_store(nk)], pt_null()), corr: [nk] } };
+  }
+
+  bodied = len(def.code) > 0 && !(binds::unspan_node(def.code[0]!) is NdNull) && !nm.starts_with("Op");
+  if !returned_has_heap_dep(ret_tp) && !fn_answer {
+    if bodied {
+      call_write_backs(r, s, call_nid, d, args, arg_nids);
+    }
+    return StepOut { st: s, val: val_null() };
+  }
+
+  if !bodied {
+    if d == r.ops.place {
+      host = if len(vals) > 0 { vals[0]! } else { val_unknown() };
+      pts: vector<Pt> = [for p in host.pts if p.kind != PT_NULL { p }];
+      corr: vector<integer> = [];
+      if pts_has(host.pts, pt_null()) {
+        site = add_site(r, call_nid, OR_PLACE, 0);
+        nk = fresh_store(s, site);
+        if len(pts) > 0 {
+          got = info_get(s.stores, nk);
+          if got != null {
+            ni = got!;
+            ni.status = ST_LIVE | ST_ABSENT;
+            s.stores = stores_put(s.stores, ni);
+          }
+        }
+        pts = pts_add(pts, pt_store(nk));
+        corr = [nk];
+      }
+      return StepOut { st: s, val: Val { pts: pts, corr: corr } };
+    }
+    val = if d == r.ops.get_dbref {
+      wv = first_var(args, 0);
+      held = if wv != null { slot_names_at(s, wv!, const_offset(args, 1)) } else { [] };
+      relayed: integer? = null;
+      f_me = r.b.data.definitions[r.d_nr]!.variables;
+      if wv != null && wv! >= 0 && wv! < len(f_me.variables) && f_me.variables[wv!]!.argument {
+        wnm = f_me.variables[wv!]!.name;
+        ok = if wnm == "__closure" {
+          !env_on("LOFT_RECORDS_NO_CLOSURE_SLOT_PARAM")
+        } else {
+          !opt_vr_layout::is_drop_function(r.b.data.definitions[r.d_nr]!) && !env_on("LOFT_RECORDS_NO_STORED_REF_PARAM")
+        };
+        if ok { relayed = wv; }
+      }
+      if len(held) == 0 && relayed != null {
+        off = const_offset(args, 1);
+        wnm = f_me.variables[relayed!]!.name;
+        pt = if off != null && wnm != "__closure" { pt_slot(relayed!, off!) } else { pt_param(relayed!) };
+        Val { pts: [pt], corr: [] }
+      } else if len(held) == 0 {
+        val_unknown()
+      } else {
+        Val { pts: held, corr: [] }
+      }
+    } else if nm == "OpStoreBufOnly" {
+      v0 = if len(vals) > 0 { vals[0]! } else { val_unknown() };
+      Val { pts: pts_add(v0.pts, pt_null()), corr: [] }
+    } else if nm == "OpNullRefSentinel" || nm == "OpSlotTag" {
+      val_null()
+    } else if nm == "OpCopyClosure"
+        || (nm == "OpCoroutineRetain" && call_nid >= 0 && call_nid < len(r.retain_binds) && r.retain_binds[call_nid]!) {
+      okind = if nm == "OpCopyClosure" { OR_COPY } else { OR_CALL };
+      site = add_site(r, call_nid, okind, d);
+      nk = fresh_store(s, site);
+      Val { pts: [pt_store(nk)], corr: [nk] }
+    } else if nm.starts_with("Op") && len(def.attributes) > 0 && (binds::base(def.attributes[0]!.typedef[0] ?? ir::TyVoid) is TyText) {
+      site = add_site(r, call_nid, OR_CALL, d);
+      nk = fresh_store(s, site);
+      Val { pts: [pt_store(nk)], corr: [nk] }
+    } else if nm.starts_with("Op") {
+      if len(vals) > 0 { vals[0]! } else { val_unknown() }
+    } else if nm == "n_parallel_buf_get_ref" {
+      par_row(r)
+    } else {
+      native_answer(r, call_nid, d, vals, s)
+    };
+    return StepOut { st: s, val: val };
+  }
+
+  // Bodied user function: evaluate `Summary`!
+  ret_opt = ret_tp is TyOptional;
+  val = if sum.kind == SUM_BOTTOM {
+    val_null()
+  } else if sum.kind == SUM_UNKNOWN {
+    val_unknown()
+  } else if sum.kind == SUM_FRESH {
+    site = add_site(r, call_nid, OR_CALL, d);
+    nk = fresh_store(s, site);
+    pts = if ret_opt { pts_add([pt_store(nk)], pt_null()) } else { [pt_store(nk)] };
+    Val { pts: pts, corr: [nk] }
+  } else if sum.kind == SUM_BUF_ARG {
+    buf_null = true;
+    if sum.a >= 0 && sum.a < len(vals) {
+      for p in vals[sum.a]!.pts { if p.kind != PT_NULL { buf_null = false; } }
+    }
+    if buf_null {
+      pts = if sum.b >= 0 && sum.b < len(vals) { vals[sum.b]!.pts } else { [] };
+      site = add_site(r, call_nid, OR_CALL, d);
+      nk = fresh_store(s, site);
+      pts = pts_add(pts, pt_store(nk));
+      if ret_opt { pts = pts_add(pts, pt_null()); }
+      Val { pts: pts, corr: [nk] }
+    } else {
+      val_unknown()
+    }
+  } else if sum.kind == SUM_ARG {
+    if sum.a >= 0 && sum.a < len(vals) { Val { pts: vals[sum.a]!.pts, corr: [] } } else { val_unknown() }
+  } else if sum.kind == SUM_ARGS {
+    pts: vector<Pt> = [];
+    for i in 0..len(vals) {
+      if i < 32 && (sum.a & (1 << i)) != 0 {
+        pts = pts_union(pts, vals[i]!.pts);
+      }
+    }
+    Val { pts: pts, corr: [] }
+  } else if sum.kind == SUM_SLOT {
+    wv = first_var(args, sum.a);
+    held = if wv != null { slot_names_at(s, wv!, sum.b) } else { [] };
+    if len(held) == 0 { val_unknown() } else { Val { pts: held, corr: [] } }
+  } else if sum.kind == SUM_JOIN_SLOT {
+    wv = first_var(args, sum.a);
+    pts = if wv != null { slot_names_at(s, wv!, sum.b) } else { [] };
+    if len(pts) == 0 { pts = [pt_unknown()]; }
+    site = add_site(r, call_nid, OR_CALL, d);
+    nk = fresh_store(s, site);
+    got = info_get(s.stores, nk);
+    if got != null {
+      ni = got!;
+      ni.status = ST_LIVE | ST_ABSENT;
+      s.stores = stores_put(s.stores, ni);
+    }
+    pts = pts_rem(pts, pt_null());
+    if ret_opt { pts = pts_add(pts, pt_null()); }
+    pts = pts_add(pts, pt_store(nk));
+    Val { pts: pts, corr: [nk] }
+  } else {
+    // `SUM_JOIN(i)` or `SUM_BUF(i)`
+    idx = sum.a;
+    is_store_buf = false;
+    if idx >= 0 && idx < len(args) {
+      match binds::unspan_node(args[idx]!) {
+        NdCall { def_nr: sb, args: _ } => {
+          is_store_buf = sb >= 0 && sb < len(r.b.data.definitions) && r.b.data.definitions[sb]!.name == "OpStoreBuf";
+        }
+        _ => {}
+      }
+    }
+    has_val = idx >= 0 && idx < len(vals);
+    v_i = if has_val { vals[idx]! } else { val_unknown() };
+    here_site = if call_nid >= 0 && call_nid < len(r.site_of) { r.site_of[call_nid]! } else { -1 };
+    v_ks = stores_of(v_i.pts);
+    same_loop_site = sum.kind == SUM_BUF && has_val && here_site >= 0 && len(v_ks) > 0;
+    if same_loop_site {
+      for sk in v_ks {
+        if skey_site(sk) != here_site || skey_older(sk) { same_loop_site = false; }
+      }
+      for p in v_i.pts {
+        if p.kind != PT_NULL && p.kind != PT_STORE { same_loop_site = false; }
+      }
+    }
+    all_null = has_val && len(v_i.pts) > 0;
+    if all_null {
+      for p in v_i.pts { if p.kind != PT_NULL { all_null = false; } }
+    }
+    all_live_store = sum.kind == SUM_BUF && has_val && len(v_i.pts) > 0;
+    if all_live_store {
+      for p in v_i.pts {
+        if p.kind != PT_STORE && p.kind != PT_PARAM && p.kind != PT_SLOT {
+          all_live_store = false;
+        }
+      }
+    }
+    if is_store_buf && has_val && len(v_i.pts) > 0 {
+      Val { pts: pts_rem(v_i.pts, pt_null()), corr: [] }
+    } else if same_loop_site {
+      pts = pts_rem(v_i.pts, pt_null());
+      Val { pts: pts, corr: stores_of(pts) }
+    } else if all_null {
+      site = add_site(r, call_nid, OR_CALL, d);
+      nk = fresh_store(s, site);
+      pts = if ret_opt && !env_on("LOFT_RECORDS_NO_BUF_NULL_ANSWER") {
+        pts_add([pt_store(nk)], pt_null())
+      } else {
+        [pt_store(nk)]
+      };
+      Val { pts: pts, corr: [nk] }
+    } else if all_live_store {
+      pts = v_i.pts;
+      corr: vector<integer> = [];
+      xv = first_var(args, idx);
+      if !env_on("LOFT_RECORDS_NO_PARAM_BUF_MINT") && xv != null && pts_has(v_i.pts, pt_param(xv!)) {
+        param_at = -1;
+        for pi in 0..len(r.params) {
+          if r.params[pi]! == xv! { param_at = pi; }
+        }
+        if param_at >= 0 {
+          site = add_site(r, call_nid, OR_MINT_INTO, param_at);
+          minted = fresh_store(s, site);
+          got = info_get(s.stores, minted);
+          if got != null {
+            ni = got!;
+            ni.status = ST_LIVE | ST_ABSENT;
+            s.stores = stores_put(s.stores, ni);
+          }
+          pts = pts_add(pts, pt_store(minted));
+          corr = [minted];
+        }
+      }
+      Val { pts: pts, corr: corr }
+    } else {
+      site = add_site(r, call_nid, OR_CALL, d);
+      nk = fresh_store(s, site);
+      got = info_get(s.stores, nk);
+      if got != null {
+        ni = got!;
+        ni.status = ST_LIVE | ST_ABSENT;
+        s.stores = stores_put(s.stores, ni);
+      }
+      pts = pts_rem(v_i.pts, pt_null());
+      if ret_opt { pts = pts_add(pts, pt_null()); }
+      pts = pts_add(pts, pt_store(nk));
+      Val { pts: pts, corr: [nk] }
+    }
+  };
+  call_write_backs(r, s, call_nid, d, args, arg_nids);
+  StepOut { st: s, val: val }
+}

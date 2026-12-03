@@ -52,7 +52,8 @@ pub fn elide_borrows(b: ir::Bundle, o: scope_use_analysis::Ops, d_nr: integer) {
     srcs: srcs,
     evdb: evdb
   };
-  b.data.definitions[d_nr].code = [elide_rewrite(d.code[0]!, x)];
+  nc = elide_rewrite(d.code[0]!, x);
+  b.data.definitions[d_nr].code = [nc];
 }
 
 // port: variables/mod.rs fn depend — `v`'s deps become exactly `[on]` (`Type::depending`).

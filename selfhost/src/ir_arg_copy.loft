@@ -114,6 +114,7 @@ pub fn rewrite_program(b: ir::Bundle) {
     if d.def_type != 1 || len(d.code) == 0 || !has_copy(d.code[0]!) {
       continue;
     }
-    b.data.definitions[d#index].code = [rewrite(b, w, d#index, d.code[0]!)];
+    nc = rewrite(b, w, d#index, d.code[0]!);
+    b.data.definitions[d#index].code = [nc];
   }
 }

@@ -120,6 +120,28 @@ pub fn minting_call(e: el::El, n: ir::Node) -> boolean {
   }
 }
 
+fn reads_a_record_local(vars: el_vars::Vars, n: ir::Node, target: integer) -> boolean {
+  u = el_ir::unspan(n);
+  match u {
+    NdVar { n: r } => {
+      if r != target && r >= 0 && r < len(vars.vars) && !el_vars::is_compiler_generated(vars, r) {
+        t = el_vars::tp(vars, r);
+        tb = el_types::base(t);
+        if el_types::is_unknown(tb) || tb is TyReference || match tb { TyEnum { is_ref } => is_ref, _ => false } {
+          return true;
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(u) {
+    if reads_a_record_local(vars, c, target) {
+      return true;
+    }
+  }
+  false
+}
+
 // `literal_exits_into_buffer`'s precondition, read off the syntax: does a `return` in `i` hand
 // back a field or an element (a member read with no call, an index)?  That exit is copied into
 // a work ref of its own (`materialize_view_return`), so the buffer is no chain's and a literal
@@ -260,6 +282,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // The armed fit fusion's step: its index in `l`, and the statement that follows it.
   fit_at = -1;
   fit_next = -1;
+  tail_mark = e.unsettled_calls;
   for s in stmts {
     match e.p.nodes[s] {
       SStmt { at, e: se, semi, orelse } => {
@@ -277,6 +300,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         if el_trace::on() {
           el_trace::state(e, vars, "stmt", at, se!);
         }
+        tail_mark = e.unsettled_calls;
         x = el_ex_object::statement(e, vars, se ?? 0, orelse);
         // The `if` after an armed step has been read: where its condition took the fit temp,
         // the step is split — the checked cast binds the temp, and the step's range guard reads
@@ -426,6 +450,9 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         t = m.tp;
       }
     }
+  }
+  if context == "return from block" {
+    e.ret_site_unsettled = el::mark_site_unsettled(e, "{e.context}:tail:{n}", tail_mark);
   }
   // A function body that ends in a jump is typed as its declared result, and so is a
   // generator's: what it answers is the iterator its `yield`s feed, not its last statement.
@@ -599,6 +626,9 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
       },
       _ => {}
     }
+  }
+  if !e.first_pass && (context == "if" || context == "else") && el_types::base(result) is TyVector && !(result is TyOptional) && !(t is TyOptional) && len(l) > 0 && match el_ir::unspan(l[-1]!) { NdBlock { block } => block[0].name == "iter_vec", _ => false } {
+    return ex(el_ir::v_block(l, result, "block"), t);
   }
   ex(el_ir::v_block(l, t, "block"), t)
 }
@@ -826,7 +856,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     SMatch { subject, arms } => el_ex_match::match_expr(e, vars, subject, arms, node: n),
     SBlock { at: _ } => parse_block(e, vars, n, "block", ir::TyUnknown { n: 0 }),
     SPostfix { at, op, e: pe } => el_ex_null::postfix(e, vars, at, op, pe),
-    SVarAttr { var, attr, arg, tp } => el_ex_null::var_attr(e, vars, var, attr, arg, tp),
+    SVarAttr { at, var, attr, arg, tp } => el_ex_null::var_attr(e, vars, var, attr, arg, tp, at: at),
     SJump { kind, e: je } => el_ex_null::jump(e, vars, kind, je),
     SIndex { at, e: ie, keys, range, inclusive, hi, limit, spatial } => {
       if range && limit == null && !spatial && len(keys) <= 1 && len(hi) <= 1 {
@@ -2137,6 +2167,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   amp_rhs = match e.p.nodes[rhs!] { SUnary { op } => op == "&", _ => false };
   if amp_rhs && match e.p.nodes[rhs!] { SUnary { e: o } => o != null && !(e.p.nodes[o!] is SName), _ => false } && !vars.amp_places.contains(v) {
     vars.amp_places += [v];
+    el_vars::set_amp_link(vars, v);
   }
   // `repoint_slot_param` (`@FR-B-Ref-Repoint`, `@FR-F-ParamRef`): `slot = &slot.f` on a `&S`
   // PARAMETER whose `S` is held out of line re-points the parameter to the FIELD — the field's
@@ -2610,26 +2641,39 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
       break;
     }
   }
-  if !e.first_pass && rcv >= 0 && rcv != rhs! && e.p.nodes[rcv] is SStructLit && el_ex_into::syntax_names(e, rcv, el_vars::name_of(vars, v)) {
+  if !e.first_pass && rcv >= 0 && rcv != rhs! && e.p.nodes[rcv] is SStructLit && !el_vars::is_compiler_generated(vars, v) && !vars.inline_refs.contains(v) && !vars.vars[v].skip_free && len(el_types::deps(el_vars::tp(vars, v))) == 0 && !el_vars::rebind_must_mint(vars, v) && !el_vars::viewed_in_pass_one(vars, v) {
     match e.p.nodes[rcv] {
-      SStructLit { name: rsn, fields: rfs } => {
+      SStructLit { name: rsn, fields: rfs, base: rbase } => {
         rsd = el::def_nr(e, rsn);
-        if rsd >= 0 {
+        vbase = el_types::without_deps(el_types::base(el_vars::tp(vars, v)));
+        if rbase == null && rsd >= 0 && (el_types::is_unknown(el_vars::tp(vars, v)) || vbase == ir::TyReference { n: rsd, dep: [] }) {
+          ref_mark = vars.work_ref;
+          p2_mark = vars.work_ref_p2;
           rdef = el::def(e, rsd);
           for rfi in rfs {
             match e.p.nodes[rfi] {
-              SFieldInit { name: rfn, e: rfe } => if rfe != null && el_ex_into::syntax_names(e, rfe!, el_vars::name_of(vars, v)) {
+              SFieldInit { name: rfn, e: rfe } => if rfe != null {
                 ra = attr_nr(rdef, rfn);
                 if ra >= 0 {
-                  rft = el_types::base(rdef.attributes[ra]!.typedef[0] ?? ir::TyVoid);
-                  if el_ex_call::scalar(rft) || rft is TyText {
+                  rft0 = rdef.attributes[ra]!.typedef[0] ?? ir::TyVoid;
+                  rft = el_types::base(rft0);
+                  if el_ex_into::syntax_names(e, rfe!, el_vars::name_of(vars, v)) && (el_ex_call::scalar(rft) || rft is TyText) {
                     el_vars::work_ref(vars, rft);
+                  } else if (el_types::is_collection(rft) || (rft0 is TyOptional && el_types::is_collection(rft) && !(rft is TyVector))) && (e.p.nodes[rfe!] is SVecLit) {
+                    match e.p.nodes[rfe!] {
+                      SVecLit { items: rits } => if len(rits) > 0 {
+                        relm = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [v] });
+                        el_vars::set_skip_free(vars, relm, "parse_vector_inner");
+                      },
+                      _ => {}
+                    }
                   }
                 }
               },
               _ => {}
             }
           }
+          el_ex_into::abandon_work_refs(vars, ref_mark, p2_mark);
         }
       },
       _ => {}
@@ -2723,6 +2767,17 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   vars.boxed_tuple_at = outer_boxed;
   vars.copy_into = outer_copy;
   vars.assign_target = outer_target;
+  // `@FR-O-Borrow-Final`: a pass-1 bind of an untyped non-call read may be a view; record it so
+  // `viewed_in_pass_one` declines in-place literal rebuilds on pass 2.
+  if e.first_pass && op == "=" && v >= 0 && el_types::is_unknown(x.tp) {
+    uxc = el_ir::unspan(x.code);
+    if (uxc is NdNull || reads_a_record_local(vars, x.code, v)) && !(uxc is NdCall || uxc is NdCallRef) && len(env_variable("LOFT_NO_UNRESOLVED_PASS1_VIEW")) == 0 {
+      ukey = e.context * 65536 + v;
+      if !e.unresolved_pass1.contains(ukey) {
+        e.unresolved_pass1 += [ukey];
+      }
+    }
+  }
   // loft#1840 — `(B-Copy)`: a whole-value bind of a text or a collection read out of a place
   // (`is_copied_place`) leaves the local holding a COPY — a `+=` into it that nothing reads is a
   // lost write (`mark_copy_bound`, at the text bind, `lower_vec_copy_bind` and the keyed

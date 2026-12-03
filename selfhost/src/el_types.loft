@@ -27,6 +27,15 @@ pub fn unrewritten(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
+// Strip `&` (`TyRefVar`) and built-in-place (`TyRewritten`) without stripping `?` (`TyOptional`).
+pub fn unlink(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyRefVar { inner } => unlink(inner),
+    TyRewritten { inner } => unlink(inner),
+    _ => t
+  }
+}
+
 // `Type::peel_link`: the type behind `?`, `&`, and built-in-place wrappers.
 pub fn peel_link(t: ir::TypeT) -> ir::TypeT {
   cur = t;
@@ -744,8 +753,17 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         return if nullable { ir::TyOptional { inner: t } } else { t };
       }
       // `lib::Type`: the library's own definition of the name (`parse_type_inner`'s `::` arm).
+      // loft#1766: on pass 1, a qualified `lib::Type` whose library is suspended in a mutual `use`
+      // creates a forward stub inside `lib_source` so the library's declaration adopts it in place.
       qual = if member != "" && el::use_exists(e, name) { el::qualified_def(e, name, member) } else { -1 };
-      if member != "" && el::use_exists(e, name) && (qual < 0 || el::def(e, qual).def_type == el::DT_UNKNOWN) {
+      if member != "" && el::use_exists(e, name) && qual < 0 && e.first_pass && member != "spatial" {
+        lib_src = el::get_source(e, name);
+        saved_src = e.source;
+        e.source = lib_src;
+        qual = el::add_def(e, member, el::pos_at(e, at + 1), el::DT_UNKNOWN);
+        e.source = saved_src;
+      }
+      if member != "" && el::use_exists(e, name) && (qual < 0 || (!e.first_pass && el::def(e, qual).def_type == el::DT_UNKNOWN)) {
         el::refuse(e, "a qualified type the library does not declare before its use");
         return null;
       }

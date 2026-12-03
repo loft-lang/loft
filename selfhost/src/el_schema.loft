@@ -32,17 +32,15 @@ pub const NO_TYPE = 65535;
 // `typedef::fill_all`, the part a plain struct reaches: every struct the file declared that has
 // no type number yet is registered, in definition order, then the schema is finished.
 pub fn fill_all(e: el::El, start_def: integer = 0) {
-  // `actual_types_deferred`: the forward references this file made resolve to what their stubs
-  // became; a stub nothing adopted is the undefined type Rust reports.
+  // `actual_types_deferred`: the forward references resolve to what their stubs became; a stub
+  // nothing adopted (outside a suspended cyclic `use`) is the undefined type Rust reports.
   for d in 0..len(e.b.data.definitions) {
     df = el::def(e, d);
-    if df.source == e.source {
-      if df.def_type == el::DT_UNKNOWN && e.first_pass && !e.default && !e.speculative.contains(d) {
-        el::refuse(e, "an undefined type, or one declared in another file of a cycle");
-      }
-      if df.def_type == el::DT_FUNCTION || df.def_type == el::DT_STRUCT || (df.def_type == el::DT_ENUM_VALUE && len(df.attributes) > 0) {
-        copy_unknown_fields(e, d);
-      }
+    if df.source == e.source && df.def_type == el::DT_UNKNOWN && e.first_pass && !e.default && !e.speculative.contains(d) && len(e.loading) == 0 {
+      el::refuse(e, "an undefined type, or one declared in another file of a cycle");
+    }
+    if df.def_type == el::DT_FUNCTION || df.def_type == el::DT_STRUCT || (df.def_type == el::DT_ENUM_VALUE && len(df.attributes) > 0) {
+      copy_unknown_fields(e, d);
     }
   }
   // `actual_types_deferred` before it: each enum the file declared, in definition order, a
@@ -117,9 +115,9 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
     }
   }
   for d in e.b.data.definitions {
-    // (`layout_blocked`: a field typed from an expression pass 1 could not type — a closure
-    // record's forward-typed capture, `Unknown(0)` — waits for pass 2, `lay_out_late`.)
-    if len([for ba in d.attributes if (ba.typedef[0] ?? ir::TyVoid) == ir::TyUnknown { n: 0 } { 1 }]) > 0 {
+    // (`layout_blocked`: a field whose type still names an unresolved stub — a closure record's
+    // `Unknown(0)` or a cyclic `use` stub — waits until the stub resolves.)
+    if layout_blocked(e, d#index, []) {
       continue;
     }
     // (`is_template_part`: a template's own variant is laid out nowhere; its instances' are.)
@@ -157,6 +155,48 @@ pub fn fill_all(e: el::El, start_def: integer = 0) {
   }
   record_reference_targets(e);
   finish(e);
+}
+
+fn layout_blocked(e: el::El, d: integer, seen: vector<integer>) -> boolean {
+  if d < 0 || d >= len(e.b.data.definitions) {
+    return true;
+  }
+  df = el::def(e, d);
+  if df.def_type == el::DT_UNKNOWN {
+    return true;
+  }
+  if df.known_type != NO_TYPE {
+    return false;
+  }
+  if df.def_type != el::DT_STRUCT && df.def_type != el::DT_ENUM_VALUE {
+    return false;
+  }
+  if seen.contains(d) {
+    return false;
+  }
+  next = seen + [d];
+  for a in df.attributes {
+    if !a.constant && type_blocked(e, a.typedef[0] ?? ir::TyVoid, next) {
+      return true;
+    }
+  }
+  false
+}
+
+fn type_blocked(e: el::El, tp: ir::TypeT, seen: vector<integer>) -> boolean {
+  match el_types::base(tp) {
+    TyUnknown { n: _ } => true,
+    TyVector { inner } => type_blocked(e, inner, seen),
+    TyRefVar { inner } => type_blocked(e, inner, seen),
+    TyTuple { elems } => len([for m in elems if type_blocked(e, m, seen) { 1 }]) > 0,
+    TyHash { n } => layout_blocked(e, n, seen),
+    TyIndex { n } => layout_blocked(e, n, seen),
+    TySorted { n } => layout_blocked(e, n, seen),
+    TyRadix { n } => layout_blocked(e, n, seen),
+    TyTrie { n } => layout_blocked(e, n, seen),
+    TyReference { n, dep } => len(dep) == 0 && layout_blocked(e, n, seen),
+    _ => false
+  }
 }
 
 // Does a field held inline in `from` (a record, `τ?` of one, a struct enum's variant) lead

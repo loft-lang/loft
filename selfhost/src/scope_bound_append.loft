@@ -258,6 +258,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer) {
     if !appends_a_local(b, append, snap) {
       continue;
     }
-    b.data.definitions[d#index].code = [rewrite_in(b, snap, d#index, snap)];
+    nc = rewrite_in(b, snap, d#index, snap);
+    b.data.definitions[d#index].code = [nc];
   }
 }

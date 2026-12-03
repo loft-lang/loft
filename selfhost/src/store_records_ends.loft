@@ -1,0 +1,979 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN237 — `src/store_records/ends.rs` transcribed: `end`, `end_only`, `hold`,
+// `end_record_slots`, `end_slots`, `hand_on`, `leaving`, `exit`, and `normalize`.
+
+use ir;
+use own;
+use binds;
+use store_records_types::*;
+use store_records_state::*;
+use store_records_pairs;
+use store_records_shapes;
+
+pub fn bind_var(r: Run, st: State, v: integer, val_in: Val) {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  val = if v >= 0 && v < len(f.variables) && is_scalar_tp(f.variables[v]!.type_def[0] ?? ir::TyVoid) {
+    val_null()
+  } else {
+    val_in
+  };
+  next_copies: vector<integer> = [];
+  for cp in st.copies {
+    if pair_a(cp) != v && pair_b(cp) != v {
+      next_copies += [cp];
+    }
+  }
+  st.copies = next_copies;
+  store_records_pairs::forget_var(st, v);
+  for sk in stores_of(state_pts(st, v)) {
+    info = info_of(st, sk);
+    if sinfo_has(info, ST_LIVE) && iset_has(info.live, v) {
+      other_var = false;
+      p_sk = pt_store(sk);
+      for ve in st.vars {
+        if ve.v != v && pts_has(ve.pts, p_sk) {
+          other_var = true;
+        }
+      }
+      in_val = pts_has(val.pts, p_sk);
+      in_slot = false;
+      for sm in st.slots {
+        for sv in sm.slots {
+          if pts_has(sv.val.pts, p_sk) {
+            in_slot = true;
+          }
+        }
+      }
+      if !other_var && !in_val && !in_slot {
+        add_finding(r, "leak", skey_site(sk), "`{var_name(r, v)}` is rebound while it holds the only reference");
+      }
+    }
+  }
+  next_stores: vector<SInfo> = [];
+  for info0 in st.stores {
+    ni = forget_holder(info0, v);
+    if ni.has_cover {
+      ni.cover = iset_rem(ni.cover, v);
+    }
+    ni.ended = iset_rem(ni.ended, v);
+    if ni.has_stale {
+      ni.stale = iset_rem(ni.stale, v);
+    }
+    ni.handed_by = iset_rem(ni.handed_by, v);
+    if iset_has(ni.live_some, v) {
+      ni.live_some = [];
+    }
+    ni.live_null = iset_rem(ni.live_null, v);
+    next_stores += [ni];
+  }
+  st.stores = next_stores;
+  st.field_captures = vpts_rem(st.field_captures, v);
+  st.nonnull = iset_rem(st.nonnull, v);
+  next_ss: vector<StoreSlotSrcs> = [];
+  for ss in st.slot_src {
+    nsrcs: vector<SlotSrc> = [for sr in ss.srcs if sr.src != v { sr }];
+    next_ss += [StoreSlotSrcs { sk: ss.sk, srcs: nsrcs }];
+  }
+  st.slot_src = next_ss;
+  st.points = vpts_rem(st.points, v);
+
+  single = len(val.pts) == 1;
+  for sk in stores_of(val.pts) {
+    site = skey_site(sk);
+    if site >= 0 && site < len(r.sites) {
+      sr = r.sites[site]!;
+      sr.holders = iset_add(sr.holders, v);
+      r.sites[site] = sr;
+    }
+    got = info_get(st.stores, sk);
+    if got != null {
+      ni = got!;
+      if ni.has_cover {
+        ni.cover = iset_add(ni.cover, v);
+      }
+      if (single || iset_has(val.corr, sk)) && sinfo_has(ni, ST_LIVE) {
+        ni.live = iset_add(ni.live, v);
+        nalts: vector<AltSet> = [for a in ni.alts { AltSet { vars: iset_add(a.vars, v) } }];
+        ni.alts = normal_alts(nalts, ni.live);
+      }
+      if single && sinfo_has(ni, ST_ENDED) && !(sinfo_has(ni, ST_LIVE) && iset_has(val.corr, sk)) {
+        ni.ended = iset_add(ni.ended, v);
+      }
+      if sinfo_has(ni, ST_ENDED) && ni.has_stale {
+        ni.stale = iset_add(ni.stale, v);
+      }
+      st.stores = stores_put(st.stores, ni);
+    }
+  }
+  if len(val.pts) == 1 && pts_has(val.pts, pt_null()) {
+    st.vars = vpts_rem(st.vars, v);
+  } else {
+    st.vars = vpts_put(st.vars, v, val.pts);
+  }
+}
+
+pub fn use_var(r: Run, st: State, v: integer, how: text) {
+  for sk in stores_of(state_pts(st, v)) {
+    site = skey_site(sk);
+    if site >= 0 && site < len(r.sites) {
+      sr = r.sites[site]!;
+      sr.uses = tset_add(sr.uses, how);
+      r.sites[site] = sr;
+    }
+    info = info_of(st, sk);
+    stale_read = !sinfo_has(info, ST_LIVE)
+      && info.has_stale
+      && iset_has(info.stale, v)
+      && !env_on("LOFT_RECORDS_NO_STALE_READS");
+    if sinfo_has(info, ST_ENDED) && (iset_has(info.ended, v) || stale_read) {
+      add_finding(r, "use-after-end", site, "`{var_name(r, v)}` is read by {how} after its store was freed{ended_note(r, sk)}");
+    }
+  }
+}
+
+pub fn use_points(r: Run, st: State, h: integer) {
+  pts = vpts_get(st.points, h) ?? [];
+  for sk in stores_of(pts) {
+    info = info_of(st, sk);
+    if sinfo_has(info, ST_ENDED) && !sinfo_has(info, ST_LIVE) {
+      add_finding(r, "use-after-end", skey_site(sk), "`{var_name(r, h)}` is read by a call after a record its reference names was freed");
+    }
+  }
+}
+
+pub fn end_var(r: Run, st: State, v: integer, how: text, report: boolean) {
+  end_only(r, st, v, how, report, false, []);
+}
+
+pub fn end_only(r: Run, st: State, v: integer, how: text, report: boolean, has_only: boolean, only: vector<integer>) {
+  next_s0: vector<SInfo> = [];
+  for info0 in st.stores {
+    ni = info0;
+    if len(ni.captured_by) == 0 && iset_has(ni.live_some, v) {
+      ni.live_some = [];
+    }
+    next_s0 += [ni];
+  }
+  st.stores = next_s0;
+
+  pts = state_pts(st, v);
+  label = if v == VMAX { how } else { "{how}({var_name(r, v)})" };
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  v_is_heap = v >= 0 && v < MEMBER_BASE && v < len(f.variables)
+    && own::heap_def_nr(binds::base(f.variables[v]!.type_def[0] ?? ir::TyVoid)) != null;
+
+  for sk in stores_of(pts) {
+    if has_only && !iset_has(only, sk) {
+      continue;
+    }
+    site = skey_site(sk);
+    if site >= 0 && site < len(r.sites) {
+      sr = r.sites[site]!;
+      sr.ends = tset_add(sr.ends, label);
+      r.sites[site] = sr;
+    }
+    info = info_of(st, sk);
+    only_this = (has_only && guarded_rest_reports());
+    if !only_this {
+      all_ok = true;
+      for p in pts {
+        if p.kind != PT_NULL && !(p.kind == PT_STORE && p.sk == sk) {
+          all_ok = false;
+        }
+      }
+      only_this = all_ok;
+    }
+    join_path = false;
+    if !env_on("LOFT_RECORDS_NO_JOIN_REFREE") && len(pts) > 1 && len(info.captured_by) == 0 {
+      jp_ok = true;
+      for p in pts {
+        if p.kind == PT_NULL || (p.kind == PT_STORE && p.sk == sk) {
+          // ok
+        } else if p.kind == PT_STORE {
+          oi = info_get(st.stores, p.sk);
+          if oi == null || !sinfo_has(oi!, ST_ABSENT) {
+            jp_ok = false;
+          }
+        } else {
+          jp_ok = false;
+        }
+      }
+      join_path = jp_ok;
+    }
+    weakly_ended = len(pts) == 1 && sinfo_has(info, ST_LIVE) && len(info.ended) > 0 && !iset_has(info.ended, v);
+    named_where_live = false;
+    if !env_on("LOFT_RECORDS_NO_LIVE_NAME_REFREE")
+        && sinfo_has(info, ST_LIVE)
+        && iset_has(info.live, v)
+        && !iset_has(info.ended, v)
+        && info.has_stale && iset_has(info.stale, v)
+        && v_is_heap {
+      nwl_ok = true;
+      for p in pts {
+        if !((p.kind == PT_NULL && sinfo_has(info, ST_ABSENT)) || (p.kind == PT_STORE && p.sk == sk)) {
+          nwl_ok = false;
+        }
+      }
+      named_where_live = nwl_ok;
+    }
+    if report && sinfo_has(info, ST_ENDED)
+        && (iset_has(info.ended, v)
+            || (((only_this && !sinfo_has(info, ST_LIVE)) || weakly_ended || named_where_live) && maybe_stale(info, v))
+            || (join_path && !sinfo_has(info, ST_LIVE))) {
+      add_finding(r, "re-free", site, "`{var_name(r, v)}` is freed by {how} after its store was already freed{ended_note(r, sk)}");
+    }
+    if report && sinfo_has(info, ST_HANDED) && len(pts) == 1 && !sinfo_has(info, ST_LIVE) {
+      add_finding(r, "wrong-end", site, "`{var_name(r, v)}` is freed by {how} after its store was handed on");
+    }
+    if !sinfo_has(info, ST_LIVE) {
+      continue;
+    }
+    record_end_line(r, sk, label);
+    rest_alts: vector<AltSet> = [for a in info.alts if !iset_has(a.vars, v) { a }];
+    strong = len(pts) == 1 || iset_has(info.live, v) || (len(info.alts) > 0 && len(rest_alts) == 0);
+    next = clone_sinfo(info);
+    st_res = stale_on_end(st, sk, info);
+    next.has_stale = st_res != null;
+    next.stale = st_res ?? [];
+    if strong {
+      next.ended = if sinfo_has(info, ST_ENDED) { iset_inter(info.ended, info.live) } else { info.live };
+      next.status = (info.status & ~ST_LIVE) | ST_ENDED;
+      next.live = [];
+      next.alts = [];
+    } else {
+      next.ended = if sinfo_has(info, ST_ENDED) { iset_inter(info.ended, [v]) } else { [v] };
+      if iset_has(info.ended, FREED_NAME) {
+        next.ended = iset_add(next.ended, FREED_NAME);
+      }
+      next.status = info.status | ST_ENDED;
+      if len(rest_alts) < len(info.alts) && len(rest_alts) > 0 {
+        inter = rest_alts[0]!.vars;
+        for ai in 1..len(rest_alts) {
+          inter = iset_inter(inter, rest_alts[ai]!.vars);
+        }
+        next.live = inter;
+        next.alts = normal_alts(rest_alts, inter);
+      }
+    }
+    st.stores = stores_put(st.stores, next);
+  }
+  report_param_ends(r, v, how, report, has_only, pts);
+  if report && !has_only {
+    uncover_freed(st, v, pts);
+  }
+}
+
+fn report_param_ends(r: Run, v: integer, how: text, report: boolean, has_only: boolean, pts: vector<Pt>) {
+  params: vector<Pt> = if how == "OpFreeRef" {
+    [for p in pts if p.kind != PT_NULL { p }]
+  } else {
+    pts
+  };
+  any_param = false;
+  for p in params {
+    if p.kind == PT_PARAM {
+      any_param = true;
+    }
+  }
+  if report && !has_only && how == "OpFreeRef" && len(params) > 1 && any_param
+      && !env_on("LOFT_RECORDS_NO_MAYBE_PARAM_END") {
+    add_finding(r, "wrong-end", UMAX, "`{var_name(r, v)}` may be the caller's store, and {how} releases it");
+  }
+  if report && len(params) == 1 && how != "OpFreeText" && params[0]!.kind == PT_PARAM {
+    add_finding(r, "wrong-end", UMAX, "`{var_name(r, v)}` is freed by {how}, but its store is the caller's");
+  }
+}
+
+pub fn uncover_freed(st: State, v: integer, pts: vector<Pt>) {
+  if !cover_on() {
+    return;
+  }
+  for sk in stores_of(pts) {
+    got = info_get(st.stores, sk);
+    if got != null {
+      ni = got!;
+      if ni.has_cover && iset_has(ni.cover, v) {
+        ni.cover = iset_rem(ni.cover, v);
+        if len(ni.cover) == 0 && sinfo_has(ni, ST_LIVE) {
+          ni.status = ni.status & ~ST_LIVE;
+          ni.live = [];
+          ni.alts = [];
+        }
+        st.stores = stores_put(st.stores, ni);
+      }
+    }
+  }
+}
+
+pub fn guard_witness_pts(r: Run, st: State, w: integer?, arg: ir::Node?) -> Val {
+  // `corr` carries `[1]` when `field_slot` is true!
+  if w != null {
+    return Val { pts: state_pts(st, w!), corr: [] };
+  }
+  if arg != null {
+    match binds::unspan_node(arg!) {
+      NdCall { def_nr: g, args: gargs } => {
+        if g == r.ops.get_dbref {
+          rv = first_var(gargs, 0);
+          field_slot = rv != null && vpts_has(st.field_captures, rv!);
+          pts = if rv != null { held_by_record(st, rv!, const_offset(gargs, 1)) } else { [] };
+          return Val { pts: pts, corr: if field_slot { [1] } else { [] } };
+        }
+      }
+      _ => {}
+    }
+  }
+  Val { pts: [], corr: [] }
+}
+
+fn slot_srcs_put(m: vector<StoreSlotSrcs>, sk: integer, at: integer, src: integer?) -> vector<StoreSlotSrcs> {
+  out: vector<StoreSlotSrcs> = [];
+  placed = false;
+  for e in m {
+    if e.sk == sk {
+      ns: vector<SlotSrc> = [];
+      sp = false;
+      for sr in e.srcs {
+        if sr.off == at {
+          if src != null && !sp {
+            ns += [SlotSrc { off: at, src: src! }];
+            sp = true;
+          }
+        } else {
+          if src != null && !sp && at < sr.off {
+            ns += [SlotSrc { off: at, src: src! }];
+            sp = true;
+          }
+          ns += [sr];
+        }
+      }
+      if src != null && !sp {
+        ns += [SlotSrc { off: at, src: src! }];
+      }
+      out += [StoreSlotSrcs { sk: sk, srcs: ns }];
+      placed = true;
+    } else {
+      if !placed && sk < e.sk && src != null {
+        out += [StoreSlotSrcs { sk: sk, srcs: [SlotSrc { off: at, src: src! }] }];
+        placed = true;
+      }
+      out += [e];
+    }
+  }
+  if !placed && src != null {
+    out += [StoreSlotSrcs { sk: sk, srcs: [SlotSrc { off: at, src: src! }] }];
+  }
+  out
+}
+
+pub fn hold_slot(r: Run, st: State, w: integer, off: integer?, value: Val, src: integer?) {
+  uncover_all(st, value.pts);
+  recs = stores_of(state_pts(st, w));
+  strong = len(recs) == 1 && off != null;
+  all_null = true;
+  for p in value.pts {
+    if p.kind != PT_NULL {
+      all_null = false;
+    }
+  }
+  store_records_pairs::pairs_slot_written(r, st, w, off, src, all_null);
+  is_clos = is_closure_record(r, w);
+  pts: vector<Pt> = [];
+  for p in value.pts {
+    if p.kind == PT_STORE || ((p.kind == PT_PARAM || p.kind == PT_SLOT) && is_clos) {
+      pts = pts_add(pts, p);
+    }
+  }
+  corr: vector<integer> = [];
+  for c in value.corr {
+    if pts_has(pts, pt_store(c)) {
+      corr = iset_add(corr, c);
+    }
+  }
+  held = Val { pts: pts, corr: corr };
+  for p in held.pts {
+    if p.kind == PT_STORE {
+      got = info_get(st.stores, p.sk);
+      if got != null {
+        ni = got!;
+        ni.captured_by = iset_add(ni.captured_by, w);
+        st.stores = stores_put(st.stores, ni);
+      }
+    }
+  }
+  at = off ?? -2147483648;
+  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  owner_src = src != null && src! >= 0 && src! < len(vars) && vars[src!]!.name.starts_with("__own_");
+  for rk in recs {
+    st.slot_src = slot_srcs_put(st.slot_src, rk, at, if strong { src } else { null });
+    if strong {
+      sm0 = slot_map_get(st.slots, rk);
+      sv0 = if sm0 != null { slot_val_get(sm0!, at) } else { null };
+      if sv0 != null {
+        for old_sk in stores_of(sv0!.pts) {
+          if !pts_has(held.pts, pt_store(old_sk)) {
+            got = info_get(st.stores, old_sk);
+            if got != null {
+              st.stores = stores_put(st.stores, forget_holder(got!, w));
+            }
+          }
+        }
+      }
+      cf = cascade_frees(r, rk);
+      owner_slot = owner_src || (!pts_has(held.pts, pt_null()) && cf != null && iset_has(cf!, at));
+      held_stores = stores_of(held.pts);
+      if is_clos && owner_slot && len(held_stores) == 1 && !slot_holders_off() {
+        only_sk = held_stores[0]!;
+        got = info_get(st.stores, only_sk);
+        if got != null && sinfo_has(got!, ST_LIVE) {
+          ni = got!;
+          ni.live = iset_add(ni.live, w);
+          nalts: vector<AltSet> = [for a in ni.alts { AltSet { vars: iset_add(a.vars, w) } }];
+          ni.alts = normal_alts(nalts, ni.live);
+          st.stores = stores_put(st.stores, ni);
+        }
+      } else if is_clos && owner_src && !slot_holders_off() && src != null && !env_on("LOFT_RECORDS_NO_SLOT_COPIES_HOLDERS") {
+        u = src!;
+        next_s: vector<SInfo> = [];
+        for info in st.stores {
+          if !sinfo_has(info, ST_LIVE) || !pts_has(held.pts, pt_store(info.sk)) {
+            next_s += [info];
+            continue;
+          }
+          ni = info;
+          if iset_has(ni.live, u) {
+            ni.live = iset_add(ni.live, w);
+          }
+          nalts: vector<AltSet> = [];
+          for a in ni.alts {
+            if iset_has(a.vars, u) {
+              nalts += [AltSet { vars: iset_add(a.vars, w) }];
+            } else {
+              nalts += [a];
+            }
+          }
+          ni.alts = normal_alts(nalts, ni.live);
+          next_s += [ni];
+        }
+        st.stores = next_s;
+      }
+    }
+    sm = slot_map_get(st.slots, rk) ?? [];
+    cur_sv = slot_val_get(sm, at);
+    next_val = if strong || cur_sv == null {
+      held
+    } else {
+      Val { pts: pts_union(cur_sv!.pts, held.pts), corr: iset_inter(cur_sv!.corr, held.corr) }
+    };
+    st.slots = store_slots_put(st.slots, rk, slot_val_put(sm, at, next_val));
+  }
+}
+
+fn slot_targets(st: State, v: Val) -> vector<integer> {
+  ks = stores_of(v.pts);
+  if len(ks) > 1 {
+    any_live = false;
+    for s in ks {
+      if sinfo_has(info_of(st, s), ST_LIVE) {
+        any_live = true;
+      }
+    }
+    if any_live {
+      return [for s in ks if sinfo_has(info_of(st, s), ST_LIVE) { s }];
+    }
+  }
+  ks
+}
+
+pub fn end_record_slots(r: Run, st: State, rk: integer, offs: vector<integer>, name: text, may_skip: boolean, ended_here: vector<integer>) -> vector<integer> {
+  done = ended_here;
+  held: vector<integer> = [];
+  sm = slot_map_get(st.slots, rk);
+  if sm != null {
+    for sv in sm! {
+      if iset_has(offs, sv.off) {
+        for t in slot_targets(st, sv.val) {
+          if !scope_has_int(held, t) {
+            held += [t];
+          }
+        }
+      }
+    }
+  }
+  idx = 0;
+  while idx < len(held) {
+    sub = held[idx]!;
+    idx += 1;
+    sub_m = slot_map_get(st.slots, sub);
+    if sub_m != null {
+      sub_offs = cascade_frees(r, sub);
+      for sv in sub_m! {
+        if sub_offs != null && !iset_has(sub_offs!, sv.off) {
+          continue;
+        }
+        for grand in slot_targets(st, sv.val) {
+          if !scope_has_int(held, grand) {
+            held += [grand];
+          }
+        }
+      }
+    }
+  }
+  label = "its cascade({name})";
+  for h in held {
+    if iset_has(done, h) {
+      continue;
+    }
+    done = iset_add(done, h);
+    site = skey_site(h);
+    if site >= 0 && site < len(r.sites) {
+      sr = r.sites[site]!;
+      sr.ends = tset_add(sr.ends, label);
+      r.sites[site] = sr;
+    }
+    info = info_of(st, h);
+    if sinfo_has(info, ST_ENDED) && !sinfo_has(info, ST_LIVE) {
+      add_finding(r, "double-end", site, "the record `{name}` releases a capture by its cascade after its store was already freed");
+    }
+    if !sinfo_has(info, ST_LIVE) {
+      continue;
+    }
+    next = clone_sinfo(info);
+    if may_skip {
+      next.status = info.status | ST_ENDED;
+    } else {
+      next.ended = info.live;
+      sr_end = stale_on_end(st, h, info);
+      next.has_stale = sr_end != null;
+      next.stale = sr_end ?? [];
+      next.status = (info.status & ~ST_LIVE) | ST_ENDED;
+      next.live = [];
+      next.alts = [];
+    }
+    st.stores = stores_put(st.stores, next);
+  }
+  done
+}
+
+fn scope_has_int(xs: vector<integer>, x: integer) -> boolean {
+  for v in xs {
+    if v == x {
+      return true;
+    }
+  }
+  false
+}
+
+fn report_cascade_param_ends(r: Run, st: State, w: integer) {
+  for rk in stores_of(state_pts(st, w)) {
+    sm = slot_map_get(st.slots, rk);
+    if sm == null {
+      continue;
+    }
+    offs = cascade_frees(r, rk);
+    relayed = false;
+    for sv in sm! {
+      if offs == null || iset_has(offs!, sv.off) {
+        for p in sv.val.pts {
+          if p.kind == PT_PARAM || p.kind == PT_SLOT {
+            relayed = true;
+          }
+        }
+      }
+    }
+    if relayed {
+      add_finding(r, "wrong-end", skey_site(rk), "the record `{var_name(r, w)}` releases by its cascade a capture its frame relayed from its own closure: that store is the caller's");
+    }
+  }
+}
+
+struct SoleSlots {
+  sk: integer,
+  offs: vector<integer>,
+}
+
+pub fn end_slots(r: Run, st: State, w: integer, how: text) {
+  held: vector<integer> = [];
+  if how == "its cascade" {
+    for sk in stores_of(vpts_get(st.field_captures, w) ?? []) {
+      if !scope_has_int(held, sk) {
+        held += [sk];
+      }
+    }
+    recs = stores_of(state_pts(st, w));
+    i = 0;
+    while i < len(recs) {
+      rk = recs[i]!;
+      i += 1;
+      sm = slot_map_get(st.slots, rk);
+      if sm == null {
+        continue;
+      }
+      offs = cascade_frees(r, rk);
+      sole: vector<SoleSlots> = [];
+      for sv in sm! {
+        if offs != null && !iset_has(offs!, sv.off) {
+          continue;
+        }
+        sv_ks = stores_of(sv.val.pts);
+        if len(sv_ks) == 1 {
+          only = sv_ks[0]!;
+          found_si = -1;
+          for si in 0..len(sole) {
+            if sole[si]!.sk == only {
+              found_si = si;
+            }
+          }
+          if found_si >= 0 {
+            cur_s = sole[found_si]!;
+            sole[found_si] = SoleSlots { sk: only, offs: cur_s.offs + [sv.off] };
+          } else {
+            sole += [SoleSlots { sk: only, offs: [sv.off] }];
+          }
+        }
+      }
+      for se in sole {
+        if len(se.offs) > 1 {
+          offs_txt = "";
+          for o in se.offs {
+            if !o#first { offs_txt += ", "; }
+            offs_txt += "{o}";
+          }
+          add_finding(r, "double-end", skey_site(se.sk), "the record `{var_name(r, w)}` releases one store through {len(se.offs)} of its capture slots (offsets [{offs_txt}]): a capture that views another capture's store is not an owner of it");
+        }
+      }
+      for sv in sm! {
+        if offs != null && !iset_has(offs!, sv.off) {
+          continue;
+        }
+        for sk in stores_of(sv.val.pts) {
+          if !scope_has_int(held, sk) {
+            held += [sk];
+          }
+          if slot_map_get(st.slots, sk) != null && !scope_has_int(recs, sk) {
+            recs += [sk];
+          }
+        }
+      }
+    }
+  } else {
+    held = stores_of(held_by_record(st, w, null));
+  }
+  if how == "its cascade" {
+    report_cascade_param_ends(r, st, w);
+  }
+  label = "{how}({var_name(r, w)})";
+  for sk in held {
+    site = skey_site(sk);
+    if site >= 0 && site < len(r.sites) {
+      sr = r.sites[site]!;
+      sr.ends = tset_add(sr.ends, label);
+      r.sites[site] = sr;
+    }
+    info = info_of(st, sk);
+    if sinfo_has(info, ST_ENDED) && !sinfo_has(info, ST_LIVE) {
+      fk = if how == "its cascade" { "double-end" } else { "re-free" };
+      add_finding(r, fk, site, "the record `{var_name(r, w)}` releases a capture by {how} after its store was already freed");
+    }
+    if !sinfo_has(info, ST_LIVE) {
+      continue;
+    }
+    if how == "its cascade" {
+      pse = store_records_pairs::pair_slot_end(r, st, w, sk);
+      if pse != null {
+        q = pse! >> 1;
+        q_named = (pse! & 1) != 0;
+        next = clone_sinfo(info);
+        was_stale = sinfo_has(info, ST_ENDED) && (!info.has_stale || iset_has(info.stale, q));
+        sr_end = stale_on_end(st, sk, info);
+        next.has_stale = sr_end != null;
+        next.stale = sr_end ?? [];
+        if !q_named && !was_stale && next.has_stale {
+          next.stale = iset_rem(next.stale, q);
+        }
+        next.ended = [];
+        next.status = info.status | ST_ENDED;
+        next.live_some = [];
+        next.live_null = [];
+        st.stores = stores_put(st.stores, next);
+        continue;
+      }
+    }
+    next = clone_sinfo(info);
+    next.ended = info.live;
+    sr_end = stale_on_end(st, sk, info);
+    next.has_stale = sr_end != null;
+    next.stale = sr_end ?? [];
+    next.status = (info.status & ~ST_LIVE) | ST_ENDED;
+    next.live = [];
+    next.alts = [];
+    st.stores = stores_put(st.stores, next);
+  }
+}
+
+pub fn hand_on_var(st: State, x: integer?, val: Val) {
+  hand_on(st, val);
+  if x == null {
+    return;
+  }
+  for sk in stores_of(state_pts(st, x!)) {
+    got = info_get(st.stores, sk);
+    if got != null && sinfo_has(got!, ST_LIVE) {
+      ni = got!;
+      ni.handed_by = iset_add(ni.handed_by, x!);
+      st.stores = stores_put(st.stores, ni);
+    }
+  }
+}
+
+pub fn hand_on(st: State, val: Val) {
+  uncover_all(st, val.pts);
+  single = len(val.pts) == 1;
+  records: vector<integer> = [];
+  for sk in stores_of(val.pts) {
+    if slot_map_get(st.slots, sk) != null {
+      records += [sk];
+    }
+    got = info_get(st.stores, sk);
+    if got != null && sinfo_has(got!, ST_LIVE) {
+      ni = got!;
+      if single || iset_has(val.corr, sk) {
+        ni.status = (ni.status & ~ST_LIVE) | ST_HANDED;
+        ni.live = [];
+        ni.alts = [];
+      } else {
+        ni.status = ni.status | ST_HANDED;
+      }
+      st.stores = stores_put(st.stores, ni);
+    }
+  }
+  if field_record_holds() {
+    gone: vector<integer> = [];
+    for fc in st.field_captures {
+      hit = false;
+      for sk in stores_of(state_pts(st, fc.v)) {
+        if pts_has(val.pts, pt_store(sk)) {
+          hit = true;
+        }
+      }
+      if hit {
+        gone = iset_add(gone, fc.v);
+      }
+    }
+    certain: vector<integer> = [for rk in records if single || iset_has(val.corr, rk) { rk }];
+    for ve in st.vars {
+      for rk in certain {
+        if pts_has(ve.pts, pt_store(rk)) {
+          gone = iset_add(gone, ve.v);
+        }
+      }
+    }
+    next_s: vector<SInfo> = [];
+    for info in st.stores {
+      ni = info;
+      if sinfo_has(ni, ST_LIVE) {
+        for gw in gone {
+          if iset_has(ni.live, gw) {
+            ni.handed_by = iset_add(ni.handed_by, gw);
+          }
+        }
+      }
+      next_s += [ni];
+    }
+    st.stores = next_s;
+  }
+  sole: vector<integer> = [];
+  if slot_sole_holder() {
+    certain: vector<integer> = [for rk in records if single || iset_has(val.corr, rk) { rk }];
+    held: vector<integer> = [];
+    for rk in certain {
+      sm = slot_map_get(st.slots, rk);
+      if sm != null {
+        for sv in sm! {
+          for sk in stores_of(sv.val.pts) {
+            held = iset_add(held, sk);
+          }
+        }
+      }
+    }
+    for sk in held {
+      info = info_of(st, sk);
+      p_sk = pt_store(sk);
+      ok = len(info.live) == 0 && len(info.alts) == 0;
+      if ok {
+        for ve in st.vars {
+          if pts_has(ve.pts, p_sk) { ok = false; }
+        }
+      }
+      if ok {
+        for fc in st.field_captures {
+          if pts_has(fc.pts, p_sk) { ok = false; }
+        }
+      }
+      if ok {
+        for sm_e in st.slots {
+          if !iset_has(certain, sm_e.sk) {
+            for sv in sm_e.slots {
+              if pts_has(sv.val.pts, p_sk) { ok = false; }
+            }
+          }
+        }
+      }
+      if ok {
+        sole = iset_add(sole, sk);
+      }
+    }
+  }
+  for rk in records {
+    sm = slot_map_get(st.slots, rk);
+    if sm != null {
+      st.slots = store_slots_rem(st.slots, rk);
+      store_records_pairs::forget_store(st, rk);
+      srcs: vector<SlotSrc> = [];
+      next_ss: vector<StoreSlotSrcs> = [];
+      for ss in st.slot_src {
+        if ss.sk == rk {
+          srcs = ss.srcs;
+        } else {
+          next_ss += [ss];
+        }
+      }
+      st.slot_src = next_ss;
+      for sv in sm! {
+        ncorr = sv.val.corr;
+        for c in stores_of(sv.val.pts) {
+          if iset_has(sole, c) {
+            ncorr = iset_add(ncorr, c);
+          }
+        }
+        src_v: integer? = null;
+        for sr in srcs {
+          if sr.off == sv.off {
+            src_v = sr.src;
+          }
+        }
+        hand_on_var(st, src_v, Val { pts: sv.val.pts, corr: ncorr });
+      }
+    }
+  }
+}
+
+pub fn check_leaving(r: Run, s: State, value: Val, answer: integer?) {
+  todo: vector<integer> = stores_of(value.pts);
+  seen: vector<integer> = [];
+  while len(todo) > 0 {
+    rec = todo[len(todo) - 1]!;
+    todo = todo[0..len(todo) - 1];
+    if iset_has(seen, rec) {
+      continue;
+    }
+    seen = iset_add(seen, rec);
+    sm = slot_map_get(s.slots, rec);
+    if sm == null {
+      continue;
+    }
+    for sv in sm! {
+      for sk in stores_of(sv.val.pts) {
+        info = info_of(s, sk);
+        if sinfo_has(info, ST_ENDED) && !sinfo_has(info, ST_LIVE) && !sinfo_has(info, ST_HANDED) {
+          add_finding(r, "use-after-end", skey_site(sk), "a closure record handed back captures a store this frame already released: the caller reads it through the closure");
+        }
+        if slot_map_get(s.slots, sk) != null {
+          todo += [sk];
+        }
+      }
+    }
+  }
+  holders = [for p in r.params { p }];
+  if answer != null {
+    holders += [answer!];
+  }
+  for h in holders {
+    for sk in stores_of(vpts_get(s.points, h) ?? []) {
+      info = info_of(s, sk);
+      if sinfo_has(info, ST_ENDED) && !sinfo_has(info, ST_LIVE) && !sinfo_has(info, ST_HANDED) {
+        add_finding(r, "use-after-end", skey_site(sk), "`{var_name(r, h)}` leaves the function with a reference to a record whose store this frame released: the caller reads it after its end");
+      }
+    }
+  }
+}
+
+pub fn check_exit(r: Run, st: State, how: text) {
+  store_records_shapes::shapes_exit(r, st);
+  buffer_params: vector<integer> = [];
+  if !env_on("LOFT_RECORDS_NO_BUFFER_HANDS_BACK") {
+    attrs = r.b.data.definitions[r.d_nr]!.attributes;
+    for i in 0..len(r.params) {
+      if i < len(attrs) && attrs[i]!.hidden {
+        buffer_params += [r.params[i]!];
+      }
+    }
+  }
+  for info in st.stores {
+    if !sinfo_has(info, ST_LIVE) || len(iset_inter(info.live, info.handed_by)) > 0 {
+      continue;
+    }
+    p_sk = pt_store(info.sk);
+    in_buf = false;
+    for bp in buffer_params {
+      bpts = vpts_get(st.vars, bp);
+      if bpts != null && pts_has(bpts!, p_sk) {
+        in_buf = true;
+      }
+    }
+    if in_buf {
+      continue;
+    }
+    holders: vector<text> = [];
+    for ve in st.vars {
+      if pts_has(ve.pts, p_sk) {
+        holders += ["`{var_name(r, ve.v)}`"];
+      }
+    }
+    held_txt = if len(holders) == 0 { "nothing" } else { tset_join(holders, ", ") };
+    add_finding(r, "leak", skey_site(info.sk), "a path reaches {how} with the store live, held by {held_txt}");
+  }
+}
+
+pub fn normalize_state(r: Run, st: State) {
+  named: vector<integer> = [];
+  for ve in st.vars {
+    for sk in stores_of(ve.pts) {
+      named = iset_add(named, sk);
+    }
+  }
+  if !env_on("LOFT_RECORDS_NO_PENDING_VALUE") {
+    for pe in r.pending {
+      for sk in stores_of(pe.pts) {
+        named = iset_add(named, sk);
+      }
+    }
+  }
+  queue = [for sk in named { sk }];
+  qi = 0;
+  while qi < len(queue) {
+    rk = queue[qi]!;
+    qi += 1;
+    sm = slot_map_get(st.slots, rk);
+    if sm != null {
+      for sv in sm! {
+        for sk in stores_of(sv.val.pts) {
+          if slot_map_get(st.slots, sk) != null && !iset_has(named, sk) {
+            named = iset_add(named, sk);
+            queue += [sk];
+          }
+        }
+      }
+    }
+  }
+  kept: vector<SInfo> = [];
+  for info in st.stores {
+    if sinfo_has(info, ST_LIVE) || iset_has(named, info.sk) {
+      kept += [info];
+    }
+  }
+  st.stores = kept;
+}
