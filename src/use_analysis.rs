@@ -9876,23 +9876,20 @@ pub(crate) fn written_through_locals(body: &Value, data: &Data) -> HashSet<u16> 
                 }
                 let params = callee_written_params(data, *callee, &mut memo, &mut Vec::new());
                 for (i, arg) in args.iter().enumerate() {
-                    if let Some(v) = arg_root(data, arg)
-                        && (params.contains(&(i as u16))
-                            || *def.code() == Value::Null
-                            || matches!(
-                                def.attributes.get(i).map(|a| a.typedef.base()),
-                                Some(Type::RefVar(_))
-                            ))
+                    if params.contains(&(i as u16))
+                        || *def.code() == Value::Null
+                        || matches!(
+                            def.attributes.get(i).map(|a| a.typedef.base()),
+                            Some(Type::RefVar(_))
+                        )
                     {
-                        written.insert(v);
+                        written.extend(arg_roots(data, arg));
                     }
                 }
             }
             Value::CallRef(_, args) => {
                 for arg in args {
-                    if let Some(v) = arg_root(data, arg) {
-                        written.insert(v);
-                    }
+                    written.extend(arg_roots(data, arg));
                 }
             }
             Value::Return(inner) => {
@@ -9922,10 +9919,8 @@ pub(crate) fn closure_written_captures(body: &Value, data: &Data) -> HashSet<u16
         if let Some((d_nr, fills)) = closure_build(n, data) {
             let fields = lambda_written_fields(data, d_nr, &mut memo, &mut Vec::new());
             for (off, fill) in fills {
-                if fields.contains(&off)
-                    && let Some(v) = arg_root(data, fill)
-                {
-                    written.insert(v);
+                if fields.contains(&off) {
+                    written.extend(arg_roots(data, fill));
                 }
             }
         }
@@ -10102,34 +10097,87 @@ fn field_root(data: &Data, arg: &Value, cp: u16) -> Option<i32> {
     }
 }
 
-/// The variable an argument is a place of: the variable itself, the root of a projection
-/// chain on it, or what a `&` argument links (`OpCreateStack(Var(x))` / `OpVarRef(Var(x))`, the
+/// The variables an argument is a place of: the variable itself, the root of a projection
+/// chain on it, what a `&` argument links (`OpCreateStack(Var(x))` / `OpVarRef(Var(x))`, the
 /// link's spelling at a call: `poke(sc.els)` to a `&vector` parameter hands
-/// `OpCreateStack(__ref_1)` with `__ref_1 = sc.els`, in an `Insert` that binds the temporary).
-/// Any other shape answers `None`: a value the call computes, not a place of a local, which
-/// leaves the bind a view only where nothing the walk can see writes it.
-fn arg_root(data: &Data, arg: &Value) -> Option<u16> {
+/// `OpCreateStack(__ref_1)` with `__ref_1 = sc.els`, in an `Insert` that binds the temporary),
+/// and every arm of a value branch — a `??` (`set(find() ?? w)`, an `ncc` block whose tail
+/// chooses `__ncc_N` or `w`) or an `if` — since the callee writes whichever arm ran.  A
+/// temporary the argument's own block binds to a value that is no place (`__ncc_N = find()`)
+/// names nothing.  Any other shape answers none: a value the call computes, not a place of a
+/// local, which leaves the bind a view only where nothing the walk can see writes it.
+fn arg_roots(data: &Data, arg: &Value) -> Vec<u16> {
+    let mut out = Vec::new();
+    collect_arg_roots(data, arg, &mut Vec::new(), 0, &mut out);
+    out
+}
+
+/// [`arg_roots`] with the statements of the sequences the argument sits in (`env`), so a
+/// temporary one of them binds is read as what it was bound to.
+fn collect_arg_roots<'a>(
+    data: &Data,
+    arg: &'a Value,
+    env: &mut Vec<&'a Value>,
+    depth: u8,
+    out: &mut Vec<u16>,
+) {
+    if depth > 16 {
+        return;
+    }
     match arg.unspan() {
-        Value::Var(v) => Some(*v),
+        Value::Var(v) => {
+            let bound = env.iter().rev().find_map(|it| match it.unspan() {
+                Value::Set(t, val) if t == v => Some(&**val),
+                _ => None,
+            });
+            match bound {
+                Some(val) => collect_arg_roots(data, val, env, depth + 1, out),
+                None => out.push(*v),
+            }
+        }
         Value::Call(op, items) if is_projection_op(data, *op) => {
-            items.first().and_then(|a| arg_root(data, a))
+            if let Some(a) = items.first() {
+                collect_arg_roots(data, a, env, depth + 1, out);
+            }
         }
         Value::Call(op, items)
             if items.len() == 1 && matches!(data.def(*op).name(), "OpCreateStack" | "OpVarRef") =>
         {
-            arg_root(data, &items[0])
+            collect_arg_roots(data, &items[0], env, depth + 1, out);
         }
-        // The scope pass meets the link's temporary still in its sequence:
-        // `Insert([Set(t, sc.els), OpCreateStack(t)])` is a place of `sc`.
-        Value::Insert(items) => {
-            let t = arg_root(data, items.last()?)?;
-            let bound = items.iter().find_map(|it| match it.unspan() {
-                Value::Set(v, val) if *v == t => arg_root(data, val),
-                _ => None,
-            });
-            Some(bound.unwrap_or(t))
+        // `LOFT_NO_ARG_BRANCH_ROOTS=1` reads no arm of a branch and no block's tail: a `??` or
+        // `if` argument names no place again.
+        Value::If(_, t, e) if !crate::keys::env_set("LOFT_NO_ARG_BRANCH_ROOTS") => {
+            collect_arg_roots(data, t, env, depth + 1, out);
+            collect_arg_roots(data, e, env, depth + 1, out);
         }
-        _ => None,
+        Value::Block(_) if crate::keys::env_set("LOFT_NO_ARG_BRANCH_ROOTS") => {}
+        Value::Insert(_) | Value::Block(_) => {
+            let items: &'a [Value] = match arg.unspan() {
+                Value::Insert(items) => items,
+                Value::Block(bl) => &bl.operators,
+                _ => return,
+            };
+            let Some((last, init)) = items.split_last() else {
+                return;
+            };
+            let mark = env.len();
+            env.extend(init);
+            let before = out.len();
+            collect_arg_roots(data, last, env, depth + 1, out);
+            env.truncate(mark);
+            // A `&` link's temporary bound to a value that names no place is still the place the
+            // callee writes (`Insert([Set(t, mk()), OpCreateStack(t)])`): keep it, as a bare
+            // local is kept.
+            if out.len() == before
+                && matches!(arg.unspan(), Value::Insert(_))
+                && let Value::Call(_, li) = last.unspan()
+                && let Some(Value::Var(t)) = li.first().map(Value::unspan)
+            {
+                out.push(*t);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -10161,9 +10209,10 @@ fn callee_written_params(
             && !data.def(*c).name().starts_with("Op")
         {
             for (i, arg) in args.iter().enumerate() {
-                if let Some(v) = arg_root(data, arg)
-                    && func.is_argument(v)
-                {
+                for v in arg_roots(data, arg) {
+                    if !func.is_argument(v) {
+                        continue;
+                    }
                     onward.push((*c, i, v));
                 }
             }
@@ -12186,9 +12235,10 @@ pub(crate) fn written_params_summary(data: &Data) -> WrittenParamsSummary {
                 && !data.def(*c).name().starts_with("Op")
             {
                 for (i, arg) in args.iter().enumerate() {
-                    if let Some(v) = arg_root(data, arg)
-                        && func.is_argument(v)
-                    {
+                    for v in arg_roots(data, arg) {
+                        if !func.is_argument(v) {
+                            continue;
+                        }
                         on.push((*c, i, v));
                     }
                 }

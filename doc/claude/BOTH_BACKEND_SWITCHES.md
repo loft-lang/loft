@@ -317,6 +317,10 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
   that another bind hands a borrow the copy does not reach (a stored reference read,
   `s = a.next`) out of the owner witness (`scopes::witness`): the local frees the record it
   borrows.  `LOFT_STRICT_STORES=1` and `LOFT_OWN_ORACLE=check-records` report it.
+- **`LOFT_NO_ARG_BRANCH_ROOTS=1`** (scope pass, BOTH backends) reads no arm of a `??` or `if`
+  argument as a place (`use_analysis::arg_roots`): the copy rule's walk misses a callee writing
+  the local a branch argument chose, so `w = b.inner; set(find() ?? w)` stays a view and the
+  write reaches `b`.
 
 ## Lowering: branches, locals and counted loops
 
