@@ -60,7 +60,7 @@ tree of 8 nodes, 7 stores (`Num×3, Neg×3, Add×1`).  Both backends: the interp
 strict stores (exit 1), and the test runner's leak check on the interpreter and on `--native`
 (`rebuild-leak/t_rebuild.loft`).
 
-**The boundary** ([probes/p2-recursive/rebuild-leak/](probes/p2-recursive/rebuild-leak/), 16 cells):
+**The boundary** ([probes/p2-recursive/rebuild-leak/](probes/p2-recursive/rebuild-leak/), 18 cells):
 
 | Shape | Leaks |
 |---|---|
@@ -71,11 +71,44 @@ strict stores (exit 1), and the test runner's leak check on the interpreter and 
 | the struct form `Tree { key: …, left: dbl(t.left), right: dbl(t.right) }` (`k6`) | no |
 | binding the result or not at the call (`m03` against `k5`) | no difference |
 
-**Bisect:** `LOFT_NO_HOST_STORE=1` cures it; `LOFT_NO_DEMOTE`, `LOFT_NO_IN_PLACE_LITERAL` and
-`LOFT_NO_MOVE_CHILD` do not.  So it sits in `(R-HostStore)`, the rewrite that builds a
-recursion's result in the field it is written to, where every arm of the match is admitted.
-A store-lifetime defect: by STORE_RECORDS.md it is owed in the compiler, the records and the
-checker.  `e14_simplify`, the shape the rule was written for, is clean.
+**Bisect:** `LOFT_NO_HOST_RESULT=1` cures it, and so does `LOFT_NO_HOST_STORE=1`, which
+switches the same pass off whole; `LOFT_NO_DEMOTE`, `LOFT_NO_IN_PLACE_LITERAL` and
+`LOFT_NO_MOVE_CHILD` do not.  It sits in the RESULT clause of `(R-HostStore)`
+(`host_result::rewrite_program`); `LOFT_TRACE_HOST_STORE=1` prints `result clause: n_dbl
+admitted` for every leaking cell and `declined` for the catch-all cells, and the literal
+clause declines all of them.
+
+**The mechanism, read off the emitted code** (`loft introspect`, the rewrite on and off):
+
+| | Rewrite off | Rewrite on |
+|---|---|---|
+| the node | `OpDatabase(node)` in a buffer of this frame | `node = OpStoreBufOnly(__retbuf); OpDatabase(node)` |
+| the child call | `lift = dbl(e, __ref_3)` — a buffer of this frame | `lift = dbl(e, OpStoreBufOnly(__retbuf))` — the caller's buffer handed on |
+| into the field | `OpSetChildRec(field, lift)` — a copy | `OpAdoptChildRec(field, lift)` — by number if the stores are one, else a copy |
+| the lift afterwards | `lift = null`; its store is `__ref_3`'s | `lift = null`; its store is nobody's |
+| the frees at the close | `OpFreeRefIfDistinct(__ref_3, node)` | the same line, and `__ref_3` was never used |
+
+The clause was written for `a = simplify(l); b = simplify(r); Add { l: a, r: b }`: the first
+result bound names the store, every later call and the literal are placed in it, and the
+field takes its child by number.  Here the literal is allocated first and its children are
+calls inside it, so no result is bound before the first call; it is handed the caller's
+buffer, which is a store buffer only when a caller passed one.  `main` passes a plain
+buffer, `OpStoreBufOnly` answers null for it, the child claims a store of its own, the adopt
+falls to its copy branch (`adopt_child_rec`: `value.store_nr != field.store_nr`), and the
+lift is nulled on the premise that the field now owns the record.  The second child of an
+`Add` is handed `OpStoreBuf(__lift_1)` after `__lift_1` was nulled.
+
+Predicted from that and measured: one leaked store per child call
+(`r1_lifted_three_children`: three calls, three stores), none for the same tree with the
+results bound first, which the same clause admits (`r2_bound_first_same_tree`).
+
+**The static checker sees it.**  With `LOFT_OWN_ORACLE=check-records` the store records
+report it at compile time: `RED n_dbl: store-leak … dbl(…)'s answer is rebound while it
+holds the only reference`.  Over the 18 cells they report every function of the leaking form
+and no other — `k7` among them, whose leaf value runs no child call, so the run is clean and
+the function is not.  By
+STORE_RECORDS.md's three places, the checker's is already paid; the compiler's is owed.
+`e14_simplify`, the shape the clause was written for, is clean.
 
 ## Defect 2 — a `-> S?` search answers a default record for a miss (silent)
 

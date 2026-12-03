@@ -369,7 +369,7 @@ for this plan, in the order it is owed:
 |---|---|---|---|---|
 | P2-R1 | **Ruling (owner, 2026-12-03)** | **A bind semantically copies; the compiler optimises the copy away where it cannot be observed.  `&` is the link.**  It covers every `=` bind — a projection (`c = o.inner`, `e = v[0]`) and a place return (`e = first(s)`, which supersedes @PLN232 Q2's record half).  A loop variable, a match capture, a parameter and a closure's capture are not binds and are unchanged | the three-line swap swaps scalars, locals and nullable children and silently does not swap non-null record fields or vector elements; a bind's meaning turns on a `?` declared elsewhere and on what is written below it | the rule: `(B-View)` / `(H-View)` become an optimisation, `(B-Copy)` the meaning; `(I-Item)` and `(P-Cap-View)` restated to stand without `(B-View)`; a `@C` entry; a `freeze:broken` change with its CHANGELOG entry.  Its reach, measured: 152 of 1,850 projection binds in `selfhost/` are written through later, and none there is spelled `&` |
 | P2-L1 | Defect (lint) | `never-read` counts a field write into a local as a READ of it: `c = U { hp: 1 }; c.hp = 2;` is dead code with no report, where the scalar twin reports `dead-assignment` and `never-read` | 8 probes (`lost-write/d*`) | fixed first: it is the whole safety net of P2-R1's writing half — "take an element, change it, drop it" is then reported at the bind, and no new diagnostic is needed |
-| P2-D1 | Defect (store lifetime) | a recursion that rebuilds every node, every `match` arm building a variant with no catch-all, leaks each child call's store; both backends; `LOFT_NO_HOST_STORE=1` cures it | 16-cell matrix (`rebuild-leak/`) | the compiler, the records and the checker (STORE_RECORDS.md) |
+| P2-D1 | Defect (store lifetime) | a recursion that rebuilds every node, every `match` arm building a variant with no catch-all, leaks each child call's store; both backends; `LOFT_NO_HOST_RESULT=1` cures it; the store records report it | 18-cell matrix (`rebuild-leak/`) | the compiler: the result clause of `(R-HostStore)` places a call inside its literal in the caller's buffer and drops the lift after the adopt |
 | P2-D2 | Defect (`silent-wrong`) | a `-> S?` function with early `return`s and a tail self-call answers a default record for a miss, and 0 for a hit through a bound call; both backends; `LOFT_NO_NULLABLE_RETBUF=1` cures it | 11-cell matrix (`nullable-return/`) | fixed with its cells; see the design note below |
 | P2-G1 | Gap (generics family) | a generic enum's variant literal does not name its type argument for an un-annotated local (`o = Yes { v: 5 }; has(o)` is refused), where a generic struct literal does | 6 probes (`b02*`) | a rule saying which is meant; **classifies F1**: a generic recursive enum needs no `reference<…>`, so OCAML_BAR A5 is stale |
 | P2-W1 | Rule wording | `(B-View)` says the author is told when a binding materialises; the advice appears only once the view is written through | `a06`, `a06d` | settled by P2-R1: with the bind a copy there is nothing to announce |
@@ -405,10 +405,27 @@ for this plan, in the order it is owed:
   **Not proposed:** carrying absence in the buffer itself.  It touches every one of the 598
   mentions, the image format on both implementations and the view-return optimisation, and
   would have prevented one of the four issues above.
-- **Rewrites own lifetime decisions.**  P2-D1 exists only where `(R-HostStore)` fires, and 15
-  in-place and host-store switches move ownership the same way.  While "who frees this" is
-  answered by whichever rewrite matched, the class refills — the argument that moved the
-  lifetime rules into the IR (@PLN211), applied to the rewrites written since.
+- **A rewrite that moves a store's owner is checked by its own proof, and by nothing else
+  on the way to a build.**  P2-D1 read off the emitted code
+  ([p2-recursive-types.md § Defect 1](p2-recursive-types.md)): the result clause of
+  `(R-HostStore)` runs inside the scope pass after the frees are placed, removes the one
+  holder of a child's store on the premise that the field adopted the record by number, and
+  leaves the frees as they were.  Whether the premise holds is a fact of the buffer a caller
+  passed, which the clause's admission test does not read.  The rule one level up is already
+  written and already built: after every rewrite, each store has one owner on every path,
+  and the store records check exactly that, statically — over the 18 cells they report
+  every function of the leaking form, one a clean run does not reach among them, and no
+  other.  What is missing is where they run: `own_sweep.py` on
+  the suite's cells, on demand, where no gate names it and no cell had this shape.
+  **Proposed, for the builder's stream:** (1) the records run on every function a rewrite
+  that names a free operator changed, in the debug build and the test runner, a `RED` there
+  an internal error — the cost of that on the suite is not measured here; (2) such a
+  rewrite's admission states the ownership premise it rests on in the trace
+  (`LOFT_TRACE_HOST_STORE` says `admitted`, not why the adopt is by number), which
+  REWRITE_REASONS.md already asks of a rule that gave grief; (3) the crossing pass feeds the
+  records every probe it runs, as `run_probes.sh` now can.  Two rewrites run after the frees
+  are placed (`host_store`, `host_result`); eight modules outside the scope pass name a free
+  operator, and only these two were read.
 
 Not crossed yet in P2: `par` context arguments, the family through a library, `--html`,
 interfaces, keyed collections of a recursive enum, and P0's three debts.
