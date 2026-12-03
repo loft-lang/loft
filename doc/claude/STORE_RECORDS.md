@@ -935,8 +935,8 @@ variables (`report::state_report`, `LOFT_REPORT_STATE=1`, the `defs` tool) as
 
 ## Open work
 
-- **Three defects owed their records and checker half** (§ Every new defect; the compiler half
-  is in, 4b3943ca45):
+- **Three defects owe their records and checker half** (§ Every new defect; each has its
+  compiler cure):
   - *A renamed return buffer's lifted tail* — cell `O-Oracle/a-rewritten-enum-tail-in-a-renamed-
     return-buffer-is-lifted-and-freed`.  `own_sweep.py --cell` reads **MISS** (leak).  Owed: a
     `LOFT_NO_*` switch on the cure (inline returns asking for the buffer by position, not by the
@@ -949,7 +949,7 @@ variables (`report::state_report`, `LOFT_REPORT_STATE=1`, the `defs` tool) as
     a local whose value moved on to another name (the slot names a store it no longer owns), or
     a lowering-census row for a first bind the C writer lowers into its held store.
   - *`Optional(Unknown)` in the pass-1 view mark* (`reads_a_record_local`, `@FR-O-Borrow-Final`)
-    — fixed from the self-host porter's report; no program here fails without the fix.  Owed:
+    — the cure follows the self-host porter's report; no program here fails without it.  Owed:
     the porter's failing shape as a suite cell, then its checker reading.
 
 - **The graphs beside the running program.**  At a line `loft debug` stops at, the frame's
