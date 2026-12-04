@@ -75,6 +75,16 @@ world "currently costs a studio"
 ([LAVITION_VISION.md § The problem](LAVITION_VISION.md#the-problem)), and its Check: "Two
 people produce a world with the reactivity people praise big-studio games for".
 
+**Where the hard part is.**  "it is not about processor speed, the amount of memory it takes
+that this is a hard problem. It is about the algorithms your need and the in memory
+structures that are far beyond what a typical game uses."  So the work of the stack is those
+two things, and each has its layer: the structures are why loft is a language with its own
+store ([GOALS_LANGUAGE.md](GOALS_LANGUAGE.md)), and the algorithms are what the libraries
+hold, done "once, properly", to "hand it over".  A small team cannot build either beside its
+game, which is the crux again.  Its Check: a game's own source holds no world algorithm and
+no in-memory structure that a second game would need; what it needs of those it takes from
+loft and the libraries.
+
 ## What lavition is for
 
 One drive runs through every layer, and it is loft's: **do the hard plumbing yourself,
