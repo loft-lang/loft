@@ -63,7 +63,16 @@ applies one pattern at both refs, so it reads +0 for a widening and cannot go re
 misses a listed site, or matches a line that decides nothing (a comment counts as a site, by
 the script's own rule; a recogniser in an optimiser is reported as +0).
 
-**S2 — the emitted-decider census (S).**  A new mode, `runtime_lifetime.py --emitted --bin
+**S2 — the emitted-decider census (S). DONE.**  Measured: c1, c3 and e1 read 3, 1 and 0
+deciders in the IR and the bytecode.  A closure built as a call argument inside a loop
+(`for k in 0..3 { s += apply(fn() { len(v) + k }) }`) reads 0, and 5 (M2 2, M4 3) under
+`LOFT_NO_ARGUMENT_CLOSURE_CONFINED=1`.  The C writer's runtime helpers (`loft_*`, copied into
+every unit) are one `<runtime>` row, beside `<stdlib>`.  Two IR-to-bytecode gaps, read on the
+@PLN239 P4 probes: the bytecode's extra M3 are the writer's synthesized frees
+(`src/state/codegen.rs` `set_var`, `generate_set_inner`, …: a whole write through `&` in
+`n_reset`), and its extra M2 is the null-out half of an interpreter M3 free (the test after
+`FreeRefIfDistinct` that resets the variable, `codegen.rs:4631`), not a decider of its own.
+The design as written:  A new mode, `runtime_lifetime.py --emitted --bin
 LOFT [--c] [--out TSV]`, runs over `scripts/corpus_files.sh`:
 
 - Interpreter: `loft introspect --all-fns <prog>` with `LOFT_NO_CACHE=1` and

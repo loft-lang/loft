@@ -21,11 +21,23 @@ added to MECHANISMS so the floor rises.
     scripts/runtime_lifetime.py                       # the census of the working tree
     scripts/runtime_lifetime.py --against origin/main # the delta; exit 1 when one grew
     scripts/runtime_lifetime.py --sites M2            # every site of one mechanism
+
+The second instrument counts what the compiler EMITS, per program and function, over the corpus
+(`scripts/corpus_files.sh`): the deciders a program runs, where the source census counts the
+code that can write them.  Each phase of @PLN239 compares two binaries with it.
+
+    scripts/runtime_lifetime.py --emitted --bin LOFT [--c] [--out TSV] [--jobs N] [FILE...]
+    scripts/runtime_lifetime.py --emitted --bin LOFT --against OLD.tsv [--falls M3,M2]
 """
 
 import argparse
+import collections
+import concurrent.futures
+import os
+import re
 import subprocess
 import sys
+import tempfile
 
 # (id, name, git-grep extended regex).  The register's prose — what each decides at run time
 # and what would replace it — is doc/claude/RUNTIME_LIFETIME.md, keyed by the same id.
@@ -80,11 +92,215 @@ def count(pattern, ref):
     return [line for line in out.stdout.splitlines() if line]
 
 
+# The emitted deciders, by group, in each dump.  `ir` is `loft introspect`'s IR, `bc` its
+# bytecode (an op loses its `Op` prefix there), `c` the C writer's output.  `builds` is the
+# denominator P1c and P5 read: a closure record built.  M3-G8 (a free of a present value, its
+# witness the null sentinel) is a subset of M3, readable only in the IR.
+EMITTED = {
+    "ir": [
+        ("M2", r"\bOpDistinctStore\("),
+        ("M3", r"\bOp(FreeRefIfDistinct|ReleaseRecIfDistinct)\("),
+        ("M3-G8", r"\bOpFreeRefIfDistinct\((?:[^()]|\([^()]*\))*,\s*OpNullRefSentinel\(\)\)"),
+        ("M4", r"\bOpStoreLive\("),
+        ("M5", r"\bOpFnRefDetachShared\("),
+        ("M8", r"\bn_protect_store_frees\("),
+        ("M10", r"\bOpCoroutineRetain\("),
+        ("M11", r"\bOp(FreeRefOrHandUp|FreeRefUnlessEntry)\("),
+        ("builds", r"\bOpDatabase\(___clos_\d+\("),
+    ],
+    "bc": [
+        ("M2", r": DistinctStore\("),
+        ("M3", r": (FreeRefIfDistinct|ReleaseRecIfDistinct)\("),
+        ("M4", r": StoreLive\("),
+        ("M5", r": FnRefDetachShared\("),
+        ("M8", r"n_protect_store_frees"),
+        ("M10", r": CoroutineRetain\("),
+        ("M11", r": (FreeRefOrHandUp|FreeRefUnlessEntry)\("),
+        ("builds", r": Database\w*\(.*type=__closure_"),
+    ],
+    "c": [
+        ("M2", r"\bloft_distinct_store\("),
+        ("M3", r"\bloft_(free_var_distinct|free_displaced|release_rec_if_distinct)\("),
+        ("M4", r"\bloft_store_live\("),
+        ("M5", r"\.clos\.rec == 0 \|\| \S+\.clos\.store_nr == "),
+        ("M8", r"\bloft_protect\("),
+        ("M10", r"\bloft_gen_retain\("),
+        ("M11", r"\bloft_fnref_\w+\("),
+        ("M13", r"\bloft_(slice_take|park_take|park_put|wpark_take|wpark_put)\("),
+    ],
+}
+STDLIB = "<stdlib>"
+# The C runtime's own functions (`loft_*`), copied into every unit: one row per census.
+RUNTIME = "<runtime>"
+
+
+def split_dump(text):
+    """`loft introspect` output -> {(function, part): lines}, part `ir` or `bc`, and the
+    file each function came from.  A function's IR opens `fn NAME(` at the margin and runs to
+    its `byte-code for FILE:NAME(` header; the bytecode runs to the next `fn ` or `===`."""
+    parts = collections.defaultdict(list)
+    origin = {}
+    name, part = None, None
+    for line in text.split("\n"):
+        if line.startswith("=== ") and line.strip() != "=== bytecode ===":
+            break
+        m = re.match(r"fn ([^\s(:]+)\(", line)
+        if m:
+            name, part = m.group(1), "ir"
+            continue
+        m = re.match(r"byte-code for (.*):([^\s(:]+)\(", line)
+        if m:
+            name, part = m.group(2), "bc"
+            origin[name] = m.group(1)
+            continue
+        if line.startswith("fn "):
+            name = None
+            continue
+        if name:
+            parts[(name, part)].append(line)
+    return parts, origin
+
+
+def split_c(text):
+    """The C writer's output -> {function: lines}: a definition opens at the margin and ends
+    in `{`; everything up to the next one is its body."""
+    parts = collections.defaultdict(list)
+    name = None
+    for line in text.split("\n"):
+        m = re.match(r"[A-Za-z_][\w\s\*]*?\b(\w+)\([^;]*\)\s*\{\s*$", line)
+        if m:
+            name = m.group(1)
+            continue
+        if name:
+            parts[name].append(line)
+    return parts
+
+
+def tally(lines, groups):
+    found = collections.Counter()
+    body = "\n".join(lines)
+    for group, pattern in groups:
+        n = len(re.findall(pattern, body))
+        if n:
+            found[group] += n
+    return found
+
+
+def run_one(binary, root, prog, c_too):
+    """Every (backend, function, group, count) of one program, and the origin map."""
+    prog_dir, name = os.path.split(prog)
+    env = dict(os.environ, LOFT_NO_CACHE="1", LOFT_TIMEOUT="120")
+    out = subprocess.run([binary, "--path", root, "introspect", "--all-fns", name], cwd=prog_dir or ".",
+                         capture_output=True, text=True, env=env, check=False)
+    parts, origin = split_dump(out.stdout)
+    rows = []
+    for (fn, part), lines in parts.items():
+        for group, n in tally(lines, EMITTED[part]).items():
+            rows.append((part, fn, group, n))
+    if c_too:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = os.path.join(tmp, "out.c")
+            subprocess.run([binary, "--path", root, "--emit-c", target, name], cwd=prog_dir or ".",
+                           capture_output=True, text=True, env=env, check=False)
+            if os.path.exists(target):
+                with open(target, encoding="utf-8", errors="replace") as fh:
+                    for fn, lines in split_c(fh.read()).items():
+                        for group, n in tally(lines, EMITTED["c"]).items():
+                            rows.append(("c", fn, group, n))
+    return prog, rows, origin, bool(parts)
+
+
+def emitted(args):
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    binary = os.path.abspath(args.bin)
+    if args.files:
+        progs = [os.path.abspath(f) for f in args.files]
+    else:
+        listing = subprocess.run([os.path.join(root, "scripts", "corpus_files.sh"), "--root", root, "--examples"],
+                                 capture_output=True, text=True, check=True).stdout.split()
+        progs = [p if os.path.isabs(p) else os.path.join(root, p) for p in listing]
+    shared = {}
+    rows = []
+    empty = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        for prog, found, origin, any_fn in pool.map(lambda p: run_one(binary, root, p, args.c), progs):
+            if not any_fn:
+                empty.append(prog)
+            rel = os.path.relpath(prog, root)
+            for part, fn, group, n in found:
+                base = fn[:-4] if fn.endswith("__fr") else fn
+                if part == "c" and fn.startswith("loft_"):
+                    shared[(RUNTIME, part, fn, group)] = n
+                elif "/default/" in origin.get(base, ""):
+                    shared[(STDLIB, part, fn, group)] = n
+                else:
+                    rows.append((rel, part, fn, group, n))
+    rows += [(*key, n) for key, n in shared.items()]
+    rows.sort()
+    out = open(args.out, "w", encoding="utf-8") if args.out else sys.stdout
+    out.write("program\tbackend\tfunction\tgroup\tcount\n")
+    for r in rows:
+        out.write("\t".join(str(x) for x in r) + "\n")
+    if args.out:
+        out.close()
+    if empty:
+        print(f"runtime_lifetime: {len(empty)} program(s) produced no introspection "
+              f"(a compile error, or no stdlib under the root)", file=sys.stderr)
+    if args.against:
+        return compare(args.against, rows, args.falls)
+    return 0
+
+
+def totals(rows):
+    by_group = collections.Counter()
+    by_prog = collections.Counter()
+    for prog, part, _fn, group, n in rows:
+        by_group[(part, group)] += n
+        by_prog[(prog, part, group)] += n
+    return by_group, by_prog
+
+
+def compare(old_path, rows, falls):
+    with open(old_path, encoding="utf-8") as fh:
+        old = [l.rstrip("\n").split("\t") for l in fh.readlines()[1:] if l.strip()]
+    old_rows = [(p, b, f, g, int(n)) for p, b, f, g, n in old]
+    og, op = totals(old_rows)
+    ng, np_ = totals(rows)
+    allowed = set(falls.split(",")) if falls else set()
+    rose = []
+    print(f"{'backend':7} {'group':7} {'old':>7} {'new':>7} {'delta':>7}", file=sys.stderr)
+    for key in sorted(set(og) | set(ng)):
+        d = ng[key] - og[key]
+        print(f"{key[0]:7} {key[1]:7} {og[key]:7} {ng[key]:7} {d:+7}", file=sys.stderr)
+        if d > 0 and key[1] not in allowed and key[1] != "builds":
+            rose.append(key)
+    for key in sorted(set(op) | set(np_)):
+        d = np_[key] - op[key]
+        if d:
+            print(f"  {key[0]} {key[1]} {key[2]}: {op[key]} -> {np_[key]}", file=sys.stderr)
+    if rose:
+        print("emitted deciders rose: " + ", ".join(f"{b}/{g}" for b, g in rose), file=sys.stderr)
+        return 1
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--against", metavar="REF", help="compare with REF; exit 1 when a mechanism grew")
     ap.add_argument("--sites", metavar="ID", help="list every site of one mechanism")
+    ap.add_argument("--emitted", action="store_true", help="count the deciders a binary emits over the corpus")
+    ap.add_argument("--bin", metavar="LOFT", help="the binary --emitted runs")
+    ap.add_argument("--c", action="store_true", help="--emitted: also count the C writer's output")
+    ap.add_argument("--out", metavar="TSV", help="--emitted: write the rows here")
+    ap.add_argument("--jobs", type=int, default=4, help="--emitted: programs in parallel")
+    ap.add_argument("--falls", metavar="G,G", help="--emitted --against: groups allowed to rise")
+    ap.add_argument("files", nargs="*", help="--emitted: these programs instead of the corpus")
     args = ap.parse_args()
+
+    if args.emitted:
+        if not args.bin:
+            sys.exit("runtime_lifetime: --emitted needs --bin LOFT")
+        return emitted(args)
 
     if args.sites:
         found = [m for m in MECHANISMS if m[0] == args.sites]
