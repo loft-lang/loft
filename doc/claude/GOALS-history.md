@@ -184,6 +184,24 @@ our own games are not the goal.  The owner: releasing games is wanted eventually
 their point now, and their proof is also for the outside world.  The statement under *Why
 it is built, in the owner's words* was made in the same conversation.
 
+On 2026-12-04 the owner asked whether the whole picture, loft and the libraries, is a
+consistent story and reachable, and ordered the answer into the docs.  The readings behind
+LAVITION_GOALS.md § What the goals stand on, taken that day and the day before:
+
+- the link matrix of plan 236, on recursive records: in its second batch 139 of 300 cells
+  were not right, the same on both backends, several answering wrong with no diagnostic
+  ([plans/236-feature-crossings/README.md](plans/236-feature-crossings/README.md));
+- tile-world-game's own tests on that day's loft, on the interpreter: 535 of 536 passed in
+  61 files; the one failure was a network function not loaded in the scratch setup;
+- one test file of `hex_edge`, on the branch `details-at-scale`, passed on the interpreter,
+  on `--native`, and on both under `--width 32`.
+
+The same answer found three sentences missing from the story, which the page then gained:
+loft is the one tool left to learn; exact is the promise for what stands and determined the
+promise for what moves; and the stack is itself more than a small team's work, so the
+owner's review is the scarce step.  The first wording of Goal A had promised equality for
+everything.
+
 The links the page reports were counted that day as the number of Markdown files in each
 project that cite the other: crawler cited loft's GOALS.md in 2 files and moros in 7; moros
 cited loft's GOALS.md in 2 and crawler in 2; hexbody cited crawler in 13 and moros in 9, and
