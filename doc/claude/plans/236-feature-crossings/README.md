@@ -460,9 +460,26 @@ one more step per read, an absent record per place taken of an empty link.
 its host has a finite size, on every `fill_all` round; (2) the read, write and literal of
 `left: Tree?` keep every answer of the suite's recursive cells on both backends, with no leak;
 (3) the place matrix's `elem`, `child` and `fnvalue` rows and a struct-enum row answer alike.
-Not measured: what the ownership analyses that match `OpRefFromChildRec` make of the wrapped
-read (`use_analysis`, `host_store`, `copy_view`, `disturbance`); whether a `&Tree?` parameter's
-slot cell (`SLOT_FIELD_BIT`, step 3) is dead afterwards.
+Not measured: whether a `&Tree?` parameter's slot cell (`SLOT_FIELD_BIT`, step 3) is dead
+afterwards.
+
+**Built (2026-12-05, `tuxedo-loft2`, `LOFT_NO_LINKED_TAG=1` restores the link to `τ`).**  Each
+site that met the wrapper had to learn it; every one is a reader of the wrapped read:
+
+| Site | What it does with a linked tagged child |
+|---|---|
+| slot cells (`OpGetSlotRef` / `OpSetSlotRef` / `OpMoveSlotRef`) | take the wrapper's row and payload position, `u16::MAX` for a plain link |
+| a whole write (`Parser::linked_tag_set`) | borrows its source (`write_back_borrow`), copies a named tagged value whole, stashes a tag read as a view |
+| a link re-point (`cur = &cur.next`) | reads through the tag (`link_repoint_through_tag`) |
+| a reference store (`linked_payload_of`) | names the payload, never the wrapper |
+| a generic instance (`lower_open_field`) | reads an instance's tagged field through its tag, as the template typed it |
+| the scope pass | `borrow_base` walks `OpRefFromChildRec`; a tag read rooted at a temp is a view of what the temp reads (`places.rs`); a write into the child is an overwrite (`disturbance.rs`) |
+| parse and render, both backends | a chain of tagged children is a loop, as a chain of plain links is (`@FR-F-Render-Child`) |
+| H5 | a lazy struct instance's `__nullable<τ>` is a legal pass-2 append |
+
+Under the tagged layout `t = h.next` is a copy, as `@FR-B-Copy` says; the plain link wrote
+through it (`u = h.next; u.next = …` reached `h`), a deviation that now lives only behind the
+switch.  The suite cell that relied on it spells the link (`loft-suite` `c4d8604`).
 
 ## C12 — a link to an element across growth (the owner's call)
 

@@ -9047,7 +9047,7 @@ impl Data {
     /// close one?  Read from the cycle-closing fields only, so a holder of such a type is not
     /// on the cycle because its field of that type is out of line.
     #[must_use]
-    fn on_size_cycle(&self, d_nr: u32) -> bool {
+    pub(crate) fn on_size_cycle(&self, d_nr: u32) -> bool {
         if d_nr == u32::MAX || !crate::keys::out_of_line_enabled() {
             return false;
         }

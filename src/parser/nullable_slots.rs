@@ -104,8 +104,14 @@ impl Parser {
         // it views the projection's root and frees nothing; typed as the owner it was freed
         // at the scope's end beside the root's own release of that member
         // (`@FR-H-FreeTwice`).  `LOFT_NO_STASH_VIEW_DEP=1` leaves it typed as an owner.
+        // A RECURSIVE payload (`@C182`'s linked child) is the exception: its source may hold
+        // the slot itself (`child(e) = e.solid` writes a record into its own child), so the
+        // stash stays an owner — a copy taken at the bind, `@FR-B-Copy`'s — and the slot's
+        // clear cannot reach what is copied.  Borrowed, the copy walked into the subtree it
+        // was writing and never ended.
         if !self.first_pass
             && !stash_view_dep_off()
+            && !self.data.on_size_cycle(struct_d)
             && let Some(root) = crate::use_analysis::projection_root(&value, &self.data)
             && root < self.vars.count()
         {

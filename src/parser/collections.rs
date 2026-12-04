@@ -1985,6 +1985,23 @@ impl Parser {
         // member reach the same slot through it.  A literal `S{…}` already built `Some` in
         // `parse_var`, so its `src_tp` is the enum itself and `needs_nullable_wrap` — which
         // reads BOTH spellings of the source, `S` and `S?` — answers no for it.
+        // `@C182`, C18 step 5b — a LINKED child's value (`t.right`, its wrapper) written into a
+        // tagged slot another way names it (`pl(h) = h.solid.right.right`, a place return's
+        // slot): the value is read through its tag and written as a value is, never copied as
+        // the wrapper record, whose copy released the slot's old subtree — the value's home —
+        // before reading it.
+        if op == "="
+            && !self.first_pass
+            && !matches!(to, Value::Var(_))
+            && let Type::Enum(syn, true, _) = f_type.base()
+            && self.data.def(*syn).name.starts_with("__nullable<")
+            && self.linked_tag_read(val).is_some()
+        {
+            let syn = *syn;
+            let read = self.linked_payload_of(val.clone(), src_tp);
+            let write = self.emit_nullable_slot_write(syn, to, read, false);
+            return v_block(write, Type::Void, "nullable_elem_convert");
+        }
         if op == "="
             && !self.first_pass
             && !matches!(to, Value::Var(_))
