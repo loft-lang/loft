@@ -4783,6 +4783,9 @@ impl Parser {
     /// (`&self`). Replaces the three inline branches the Reference arm of
     /// `block_result` carried; mirrors `classify_vector_delivery`.
     fn classify_reference_delivery(&self, ls: &[u16], l: &[Value], context: &str) -> RefDelivery {
+        if std::env::var_os("LOFT_DBG_PLACE").is_some() && let Some(t) = l.last() {
+            eprintln!("DBG crd fn={} pass1={} ls={ls:?} proj_local={} stored={} views_local={} can_buf={} views_arg={}", self.data.def(self.context).name(), self.first_pass, self.return_projects_into_local(t), self.return_reads_a_stored_reference(t), self.return_views_local(ls), self.ls_can_be_record_buffer(ls), self.return_views_an_argument(ls));
+        }
         if l.last()
             .is_some_and(|tail| Self::tail_calls_a_fnref_parameter(tail, &self.vars))
         {
@@ -12030,6 +12033,13 @@ impl Parser {
                     // A chained projection — recurse to find the root.
                     Some(inner @ Value::Call(bd, _)) if *bd == get_field || *bd == get_vector => {
                         self.return_projects_into_local(inner)
+                    }
+                    // A child record is read in its host's store (`is_projection_op`): the
+                    // payload of a linked tagged field (C18 step 5b) roots where the field does.
+                    Some(Value::Call(bd, ba))
+                        if ba.len() == 1 && self.data.def(*bd).name() == "OpRefFromChildRec" =>
+                    {
+                        self.return_projects_into_local(&ba[0])
                     }
                     // An inline call's result is an owned temporary (`__lift_N`), freed
                     // on the way out — the H9 case.

@@ -299,6 +299,7 @@ impl Parser {
             return v_block(vec![v_set(owner, call), pick], viewed, "nullable_slot_read");
         }
         let named = self.vars.work_refs(src_tp, &mut self.lexer);
+        if std::env::var_os("LOFT_DBG_PLACE").is_some() { eprintln!("DBG named {} src_tp={src_tp:?} slot={slot_ref:?}", self.vars.name(named)); }
         if named == u16::MAX {
             return slot_ref;
         }
@@ -670,6 +671,13 @@ impl Parser {
         {
             return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
         }
+        // A tagged record already named (a literal's field value bound first): copied as it is,
+        // its tag included.
+        if let Value::Var(v) = val.unspan()
+            && matches!(self.vars.tp(*v), Type::Enum(e, true, _) if *e == syn)
+        {
+            return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
+        }
         // Another linked field read whole (`t.left = t.left!.right`): the value is that field's
         // tagged record, absent or present, and is copied as it is.
         if self.linked_tag_read(val) == Some(syn) {
@@ -687,13 +695,21 @@ impl Parser {
         let payload_pos = i32::from(self.database.position(some_kt, "payload"));
         // The stash, as a tagged slot's write names its source (`emit_nullable_slot_write`):
         // a projection's stash views its root, a call's owns the call's store.
+        // `@FR-B-OutOfLine` — a call that may answer its argument (`t.left = insert(t.left, k)`)
+        // is bound as a BORROW, never copied at the bind: the write is a no-op where the call
+        // answered the field's own payload, and a store the callee minted is copied once and
+        // released (`Parser::write_back_call`'s rule, for the tagged link).
+        let written_back = self.write_back_borrow(field, val);
         let src_tp = Type::Reference(struct_d, Deps::none());
-        let src = self.vars.work_refs(&src_tp, &mut self.lexer);
+        let src = match written_back {
+            Some((r, _, _)) => r,
+            None => self.vars.work_refs(&src_tp, &mut self.lexer),
+        };
         let wrap = self.vars.work_refs(&Type::Enum(syn, true, Deps::none()), &mut self.lexer);
         if src == u16::MAX || wrap == u16::MAX {
             return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
         }
-        if !stash_view_dep_off()
+        if written_back.is_none() && !stash_view_dep_off()
             && let Some(root) = crate::use_analysis::projection_root(val, &self.data)
             && root < self.vars.count()
         {
@@ -717,18 +733,20 @@ impl Parser {
             &[field.clone(), Value::Var(wrap), k],
         ));
         let is_null = self.cl("OpRefIsNull", &[Value::Var(src)]);
-        v_block(
-            vec![
-                v_set(src, val.clone()),
-                v_if(
-                    is_null,
-                    release,
-                    v_if(same, Value::Null, v_block(build, Type::Void, "linked_tag_some")),
-                ),
-            ],
-            Type::Void,
-            "linked_tag_set",
-        )
+        let mut ops = vec![
+            v_set(src, val.clone()),
+            v_if(
+                is_null,
+                release,
+                v_if(same, Value::Null, v_block(build, Type::Void, "linked_tag_some")),
+            ),
+        ];
+        if let Some((r, buf, host)) = written_back {
+            let distinct = self.cl("OpDistinctStore", &[Value::Var(r), Value::Var(host)]);
+            let free = self.cl("OpFreeRefIfDistinct", &[Value::Var(r), Value::Var(buf)]);
+            ops.push(v_if(distinct, free, Value::Null));
+        }
+        v_block(ops, Type::Void, "linked_tag_set")
     }
 
     /// @PLN25 E2a.5 / loft#896 — emit "this `__nullable<S>` slot is ABSENT" against `to`, the

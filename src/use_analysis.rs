@@ -3124,7 +3124,13 @@ impl<'a> Ownership<'a> {
         visited: &mut Vec<u16>,
     ) -> Option<u16> {
         match node.unspan() {
-            Value::Call(d, args) if self.projections.contains(d) => {
+            // `OpRefFromChildRec` is a read in arg 0's store ([`is_projection_op`]): the payload
+            // of a linked tagged child (`OpGetField(OpRefFromChildRec(…), payload)`, C18 step
+            // 5b) views the host as the child itself does.
+            Value::Call(d, args)
+                if self.projections.contains(d)
+                    || (args.len() == 1 && self.data.def(*d).name() == "OpRefFromChildRec") =>
+            {
                 match args.first().map(Value::unspan) {
                     Some(Value::Var(b)) => Some(*b),
                     // A struct-ENUM payload projection names its subject through a

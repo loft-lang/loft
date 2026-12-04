@@ -316,6 +316,28 @@ impl Parser {
     /// call, and is released.  Lifted and copied at the bind instead, every write-back cost the
     /// argument's whole subtree.
     fn write_back_call(&mut self, field: &Value, kt: i32, val: &Value) -> Option<Value> {
+        let (r, buf, host) = self.write_back_borrow(field, val)?;
+        let set = self.cl(
+            "OpSetChildRec",
+            &[field.clone(), Value::Var(r), Value::Int(kt)],
+        );
+        let distinct = self.cl("OpDistinctStore", &[Value::Var(r), Value::Var(host)]);
+        let release = self.cl("OpFreeRefIfDistinct", &[Value::Var(r), Value::Var(buf)]);
+        Some(v_block(
+            vec![
+                v_set(r, val.clone()),
+                set,
+                v_if(distinct, release, Value::Null),
+            ],
+            Type::Void,
+            "write_back_call",
+        ))
+    }
+
+    /// The borrow [`Self::write_back_call`] binds a call's result to: `(r, buf, host)` — the
+    /// borrow, the call's return buffer and the field's host — when `val` is a call that may
+    /// answer its argument, with a buffer it is handed.  `None` for any other value.
+    pub(crate) fn write_back_borrow(&mut self, field: &Value, val: &Value) -> Option<(u16, u16, u16)> {
         if self.first_pass {
             return None;
         }
@@ -352,21 +374,7 @@ impl Parser {
         // Read by the write and the guarded release alone: the call's result is delivered to it
         // as it is, on every backend — never the bind's copy (@PLN157 § V-g's elision).
         self.vars.mark_view_elided(r);
-        let set = self.cl(
-            "OpSetChildRec",
-            &[field.clone(), Value::Var(r), Value::Int(kt)],
-        );
-        let distinct = self.cl("OpDistinctStore", &[Value::Var(r), Value::Var(host)]);
-        let release = self.cl("OpFreeRefIfDistinct", &[Value::Var(r), Value::Var(buf)]);
-        Some(v_block(
-            vec![
-                v_set(r, val.clone()),
-                set,
-                v_if(distinct, release, Value::Null),
-            ],
-            Type::Void,
-            "write_back_call",
-        ))
+        Some((r, buf, host))
     }
 
     /// `@FR-R-Demote`, the PLACE clause — `o.f = T { …, g: o.f, … }`, where `f` and `g` are
