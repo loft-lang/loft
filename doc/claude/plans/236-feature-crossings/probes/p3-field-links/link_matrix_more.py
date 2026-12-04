@@ -13,6 +13,10 @@
 
 The expected lines come from link_matrix.py's list model; `tree` carries each node's second child along.
 """
+import sys
+if sys.argv[1:2] in (["-h"], ["--help"]):
+    print(__doc__.strip())
+    sys.exit(0)
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import link_matrix as m
@@ -57,5 +61,5 @@ elif what == "w32":
 else:
     print(__doc__); sys.exit(2)
 pick = m.arg(sys.argv, "--cells")
-pick = set(open(pick).read().split()) if pick else None
+pick = set(open(pick, encoding="utf-8").read().split()) if pick else None
 sys.exit(m.run("--native" in sys.argv, "-v" in sys.argv, None, None, pick))

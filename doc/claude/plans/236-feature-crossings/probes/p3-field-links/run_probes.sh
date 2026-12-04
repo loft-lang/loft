@@ -4,6 +4,7 @@
 # expectation that starts with `error:` or `warning` is a diagnostic, looked for in stderr.
 # `records` is the static store checker's verdict (LOFT_OWN_ORACLE=check-records): the count
 # of RED findings, `ok` for none — a store fault it reports needs no run to be seen.
+case "${1:-}" in -h|--help) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 0;; esac
 L=${LOFT:-loft}; D=$1; PAT=${2:-*}
 ulimit -v 8000000
 cfg() { # name, then the command prefix

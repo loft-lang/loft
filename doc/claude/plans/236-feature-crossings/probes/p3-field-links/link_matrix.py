@@ -28,6 +28,10 @@ child does; `(B-Ref-Uniform)` — a link is used as its source is.  One cell kin
 REFUSAL by rule: a local link bound to a whole variable and then re-pointed to a field
 takes no whole write (`(B-OutOfLine)`: "has no one place such a write could land in").
 """
+import sys
+if sys.argv[1:2] in (["-h"], ["--help"]):
+    print(__doc__.strip())
+    sys.exit(0)
 import os, resource, subprocess, sys, tempfile
 
 HEAD = """// Copyright (c) 2026 Jurjen Stellingwerff
@@ -146,7 +150,7 @@ def run(native, verbose, start, walker, pick):
             if pick and name not in pick:
                 continue
             f = os.path.join(d, name.replace(".", "_") + ".loft")
-            open(f, "w").write(text)
+            open(f, "w", encoding="utf-8").write(text)
             try:
                 p = subprocess.run([loft, "--native" if native else "--interpret", f], env=env, capture_output=True,
                                    text=True, cwd=d, preexec_fn=None if native else limit, timeout=300)
@@ -200,10 +204,10 @@ if __name__ == "__main__":
     elif a[:1] == ["gen"]:
         os.makedirs(a[1], exist_ok=True)
         for n, t, _ in cells():
-            open(os.path.join(a[1], n.replace(".", "_") + ".loft"), "w").write(t)
+            open(os.path.join(a[1], n.replace(".", "_") + ".loft"), "w", encoding="utf-8").write(t)
     elif a[:1] == ["run"]:
         pick = arg(a, "--cells")
-        pick = set(open(pick).read().split()) if pick else None
+        pick = set(open(pick, encoding="utf-8").read().split()) if pick else None
         sys.exit(run("--native" in a, "-v" in a, arg(a, "--start"), arg(a, "--walker"), pick))
     else:
         print(__doc__)
