@@ -5,6 +5,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 D3 — who owns what a generator holds
 
+**Approved by the owner (2026-12-04): A1, the static owner.**
+
 Cause R5 ([inventory.md](inventory.md)).  A generator's body runs after its call returns, so
 its frame holds the caller's heap arguments (`(G-Arg-Share)`, `(G-Arg-Rebind)`) and the
 iterator handles it is given (`(G-Hold)`) for as long as it lives.  Today both are COUNTS: every
