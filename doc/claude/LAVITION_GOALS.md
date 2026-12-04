@@ -43,6 +43,11 @@ the games the stack is first held against: arcade in style, in 3D, with the dept
 and of system those two had.  "That line is already visible in the game projects I started
 here."  Its Check is the plainest on this page: such a game exists, and the owner plays it.
 
+The two games named are the two ways a world comes to be.  Repton's levels are puzzles made
+by hand; Zangband's dungeons are generated.  The stack holds both: a world authored by hand
+and a world derived from a model.  Both games also play by discrete rules, and a lattice
+holds a discrete rule exactly.
+
 What the picture is for follows from it: "my personal least concern is photo realistic
 imaging. I get a lot of joy out of architecture but that still can be achieved with 16x16
 tiles."  The worth is in what is built in the world, and not in the fidelity of the image.
@@ -104,7 +109,9 @@ picture and stack blocks, and thinks about the game.
   editor refuses at authoring time", and the running game is never stopped by it.
 - **No tool to learn or to buy.**  "Everything here is to prevent game developers to have to
   learn new tools or to buy them".  Outside tools stay welcome: "if they want they can use
-  those and we should be able to load them too."
+  those and we should be able to load them too."  One thing is left to learn, and it is ours:
+  loft.  A game with rules of its own is written in it, and loft's Goal F is the promise that
+  keeps that cost low.
 - **Depth in the derivation, shallow at the interface.**  The maker does not learn how a
   derivation works in order to use it, as "the player must never have to learn the model to
   play the game".
@@ -135,7 +142,7 @@ passes or fails.
 
 | | Goal | Varies loft's | Promise | Check |
 |---|---|---|---|---|
-| **A** | Exactness | A, soundness | no wrong world passes unseen: nothing is approximated, nothing is lost, and two pieces never take the same place | every gate on geometry holds by equality, with no tolerance: a form drawn into cells and rebuilt is byte-equal, and each of the 12 orientations of a stencil is exact.  Every gate has a control: corrupt its input and it turns red |
+| **A** | Exactness | A, soundness | no wrong world passes unseen.  What stands is exact: nothing is approximated, nothing is lost, and two pieces never take the same place.  What moves is determined: the same input gives the same result | every gate on geometry holds by equality, with no tolerance: a form drawn into cells and rebuilt is byte-equal, and each of the 12 orientations of a stencil is exact.  What moves replays byte for byte.  Every gate has a control: corrupt its input and it turns red |
 | **B** | Pick-up and legibility | B, release | a maker starts from the published documents alone, and the libraries stay readable as the place to learn from | on a clean machine, with those documents only: install, a world on screen, an edit to it.  The editor opens in a browser with no install.  Each library carries the registry's `verified` mark |
 | **C** | Capability | C, capability | games of different kinds keep building on the same libraries, and no shared library has one caller | the consumer matrix, read as `N/total`: each game builds and passes its own tests on the current libraries and loft.  Per library, the number of projects that use it, where one caller counts as not shown |
 | **D** | One world on every machine | D, parity | "One geometry for every machine.  A small machine may restrict the camera and the movement; it does not get a simpler world" | each library's tests pass on the interpreter, the C backend, the browser and a 32-bit machine.  One world document gives byte-equal geometry on each, and the same input twice gives the same bytes |
@@ -160,6 +167,11 @@ What the model cannot hold exactly is refused at the editor's door, with the sup
 named, and never approximated.  "Over-engineer only where others build on it."  The stack is
 "Not a general-purpose engine", and "That narrowness is why the parts can be exact."
 
+Exact is the promise for what stands.  For what moves (a boulder, water, smoke, a glider)
+the promise is that it is determined, and hexbody's
+[SPEC.md](https://github.com/loft-lang/hexbody/blob/main/SPEC.md) sets both limits: "derive
+the consequence, never simulate the impulse", and "same input → **byte-identical** result".
+
 ## How the goals are worked
 
 Three engines, all required, none finding the others' faults:
@@ -170,6 +182,28 @@ Three engines, all required, none finding the others' faults:
 - **The gates, each with its control,** ask whether it is exact.
 - **The owner's walk** asks whether it is right: whole houses, seen from where a player
   stands.  A piece goes "in a library, verified, then in the game", and skips no stage.
+
+The stack is itself more work than a small team's, and it is made by one owner with agents.
+The agents produce, and the gates measure what needs no eye.  The owner's walk is the scarce
+one of the three, so it is spent only on what an eye must judge.
+
+## What the goals stand on
+
+**The language floor.**  A wrong answer in loft is wrong in every library above it, so
+loft's own floors ([GOALS.md § The two floors](GOALS.md#the-two-floors)) come first.  The
+part that weighs most here is linked structures: trees, lists and the links into them,
+since the in-memory structures are where the hard part is.  Its Check: the link matrix
+reads every cell right on both backends,
+`LOFT=<binary> python3 doc/claude/plans/236-feature-crossings/probes/p3-field-links/link_matrix.py run`
+and the same with `--native`.
+
+**What each goal hangs on.**
+
+| Goal | Reached by | Hangs on |
+|---|---|---|
+| the owner plays the arcade game of [§ Why it is built](#why-it-is-built-in-the-owners-words) | our own work | the language floor; detail at small scale being read by the play, not only drawn |
+| the proof for the outside world | the first row | nothing more |
+| others ship a game on it; "Two people produce a world with the reactivity people praise big-studio games for" | not by our work alone | the behaviour layer, which the vision lists as unbuilt; and adoption, which "is a result, not a steering input" |
 
 ## Where a Check is run today
 
@@ -197,6 +231,22 @@ A Check with no line here is run by hand.
 The end state is four observations, in
 [LAVITION_VISION.md § How you would know it worked](LAVITION_VISION.md#how-you-would-know-it-worked).
 The goals A–G are what is measured on the way there.
+
+## Open
+
+OPEN: 2
+
+1. **The order of work is recommended, not ruled.**  The recommendation: the first game the
+   owner wants to play sets the order, with the language floor first; the modding
+   abstraction, the behaviour layer and sessions of many players stay goals without a
+   schedule.
+2. **How small-scale detail takes part in the play is not read.**  The Check under *The play
+   acts on it too* needs stairs, canals and arches that are made of small-scale detail to be
+   in the geometry that collision and flow read.  Whether the libraries' design gives that
+   has not been read for this page.
+
+The readings behind § What the goals stand on, with their date: the section on the stack's
+goals in [GOALS-history.md](GOALS-history.md).
 
 ## See also
 
