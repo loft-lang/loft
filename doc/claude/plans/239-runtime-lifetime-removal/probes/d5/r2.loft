@@ -1,0 +1,5 @@
+// r2 linked: the field names a record that a longer-lived local owns
+struct N { v: integer, tag: vector<integer> }
+fn OpDrop(self: N) { println("d{self.v}"); }
+struct H { id: integer, r: reference<N>? }
+fn main() { n = N { v: 2, tag: [7] }; { h = H { id: 1, r: null }; h.r = n; println("in {h.r!.v}"); } println("after {n.v}"); }

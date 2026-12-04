@@ -1,0 +1,5 @@
+// r4 re-pointed: a placed record, then the field pointed at an outer record
+struct N { v: integer, tag: vector<integer> }
+fn OpDrop(self: N) { println("d{self.v}"); }
+struct H { id: integer, r: reference<N>? }
+fn main() { n = N { v: 4, tag: [7] }; { h = H { id: 1, r: N { v: 40, tag: [1] } }; h.r = n; println("in {h.r!.v}"); } println("after {n.v}"); }

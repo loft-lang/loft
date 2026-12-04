@@ -1,0 +1,3 @@
+// r5 a linked list whose nodes share a tail (the linking use of a reference field)
+struct L { v: integer, next: reference<L>? }
+fn main() { tail = L { v: 9, next: null }; a = L { v: 1, next: null }; a.next = tail; b = L { v: 2, next: null }; b.next = tail; println("{a.next!.v} {b.next!.v}"); }

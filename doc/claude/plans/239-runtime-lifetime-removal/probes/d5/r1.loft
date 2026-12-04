@@ -1,0 +1,5 @@
+// r1 placed: a literal written straight into a reference field lives in the holder's store
+struct N { v: integer, tag: vector<integer> }
+fn OpDrop(self: N) { println("d{self.v}"); }
+struct H { id: integer, r: reference<N>? }
+fn main() { { h = H { id: 1, r: N { v: 1, tag: [7] } }; println("in {h.r!.v}"); } println("end"); }
