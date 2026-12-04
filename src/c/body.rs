@@ -11930,7 +11930,7 @@ impl FnWriter<'_> {
             ("OpDistinctStore", [_, _]) => {
                 let (a, b) = self.two(name, args, ind)?;
                 Ok(E::new(
-                    format!("({}.store_nr != {}.store_nr)", as_ref(a)?, as_ref(b)?),
+                    format!("LOFT_DISTINCT_STORE({}, {})", as_ref(a)?, as_ref(b)?),
                     K::Cond,
                 ))
             }

@@ -3188,6 +3188,12 @@ static int loft_ref_eq(loft_cx *cx, loft_ref a, loft_ref b) {
     return a.store_nr == b.store_nr && a.rec == b.rec && a.pos == b.pos;
 }
 
+/* OpDistinctStore: the two references name different stores.  Named so that
+ * `scripts/runtime_lifetime.py --emitted --c` counts the decider (@PLN239 M2); a macro, not a
+ * `loft_` function, because the C split counts `loft_*(` calls as runtime-call sites
+ * (`src/c/split.rs` call_sites) and the name must change no split. */
+#define LOFT_DISTINCT_STORE(a, b) ((a).store_nr != (b).store_nr)
+
 /* OpStoreLive (Stores::store_live): the reference names a record of a store not freed. */
 static int loft_store_live(loft_cx *cx, loft_ref r) {
     return r.rec != 0 && r.store_nr != 0xFFFF && r.store_nr < cx->nstores && cx->stores[r.store_nr].live;

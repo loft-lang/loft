@@ -98,7 +98,16 @@ closure built as a call ARGUMENT inside a loop reads 0 deciders, and reads more 
 `LOFT_NO_ARGUMENT_CLOSURE_CONFINED=1` (`closure_keep.rs:1274`).  *Red:* either reading wrong.
 A gap between a group's IR and bytecode counts is read, not assumed: it names a writer site.
 
-**S3 — the C count of `OpDistinctStore` (XS).**  `src/c/body.rs:11930` writes
+**S3 — the C count of `OpDistinctStore` (XS). DONE, as a macro.**  A `loft_distinct_store`
+function changed the compiled code: the C split counts `loft_*(` calls as runtime-call sites
+(`src/c/split.rs` `call_sites`), so the helper moved some functions over their split threshold
+and two gained a split form (42 units differed in `#if LOFT_C_SPLIT_ABOVE`).  The writer
+emits `LOFT_DISTINCT_STORE(a, b)`, a `#define` to the old expression, which the split does not
+count.  Measured over 3723 programs: IR and bytecode IDENTICAL; every C unit identical after
+expanding the macro back (11,137 uses), one unit's two lines carrying redundant parentheses.
+The C writer's own identity tests, with no IR node (keep lists of its synthesized frees, and
+`@FR-R-Alias`'s versioned loop test, which decides no lifetime), are the census's `M2-w` trend
+group.  The design as written:  `src/c/body.rs:11930` writes
 `loft_distinct_store(a, b)`, a `static inline` in `src/c/loft_rt.h` with the same body, so
 the census can count it.  *Comparison:* C-ir with `--c`: every difference is exactly that
 substitution (the diff is empty after one `sed`); IR and bytecode IDENTICAL.  *Red:* any
@@ -297,9 +306,9 @@ with no closure; any decider left on a confined build.
    alternative is a new op (`OpFreeRefPresent`), which renumbers `index/target_surface.json`.
    Either way the M8 protection test that `free_displaced` ran is gone: is any G8 site
    reached while its store is protected?
-2. **The C census needs a name for `OpDistinctStore`** (P0 S3).  The C text changes, the
-   compiled code does not.  The alternative, a regex over `store_nr !=`, also counts the
-   `@FR-R-Alias` version test, which decides no lifetime.
+2. **The C census's name for `OpDistinctStore` — settled in S3:** `LOFT_DISTINCT_STORE`, a
+   macro (a `loft_` function moved the split); the writer's unnamed identity tests are the
+   `M2-w` trend group.
 3. **M14 and M15 — settled in S1: watched, not deciders** (`RUNTIME_LIFETIME.md` § Watched).
    M14's release point is static and the bit picks only the route (arena slot or record
    delete).  M15 releases nothing: it is how `(H-Removed)` (a link to a removed record reads

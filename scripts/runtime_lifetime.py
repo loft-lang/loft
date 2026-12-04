@@ -119,7 +119,7 @@ EMITTED = {
         ("builds", r": Database\w*\(.*type=__closure_"),
     ],
     "c": [
-        ("M2", r"\bloft_distinct_store\("),
+        ("M2", r"\bLOFT_DISTINCT_STORE\("),
         ("M3", r"\bloft_(free_var_distinct|free_displaced|release_rec_if_distinct)\("),
         ("M4", r"\bloft_store_live\("),
         ("M5", r"\.clos\.rec == 0 \|\| \S+\.clos\.store_nr == "),
@@ -127,6 +127,11 @@ EMITTED = {
         ("M10", r"\bloft_gen_retain\("),
         ("M11", r"\bloft_fnref_\w+\("),
         ("M13", r"\bloft_(slice_take|park_take|park_put|wpark_take|wpark_put)\("),
+        # The C writer's own store-identity tests, with no IR node: the keep lists of its
+        # synthesized frees (`src/c/body.rs` link_rebind, the displaced-store frees, `par.rs`,
+        # `generator.rs`).  A TREND, not exact: it also counts `@FR-R-Alias`'s versioned loop
+        # test (`loop_stmt_inner`), which picks a loop version and decides no lifetime.
+        ("M2-w", r"[\w>.\[\]-]+\.store_nr [!=]= (?!0x)[\w>.\[\]-]+\.store_nr\b"),
     ],
 }
 STDLIB = "<stdlib>"
