@@ -1742,19 +1742,24 @@ static uint32_t *loft_vc_hash_entries(loft_cx *cx, loft_store_t *s, uint32_t cla
     uint64_t used = 0;
     if (inl) {
         /* A table without `DENSE` is read as it was written, each entry at its bucket. */
-        int dense = (flags & LOFT_H_DENSE) != 0;
-        uint32_t count = 1u << ((flags >> LOFT_H_COUNT_SHIFT) & 31);
+        int dense = (flags & LOFT_H_DENSE) != 0, narrow = (flags & LOFT_H_NARROW) != 0;
+        uint32_t count = 1u << ((flags >> LOFT_H_COUNT_SHIFT) & 31), sb = narrow ? 4 : 8;
+        if (narrow && (!dense || count > LOFT_H_NARROW_MAX)) {
+            LOFT_VC_BAD("hash table record %u says narrow buckets with %u buckets%s", claim, count,
+                        dense ? "" : " and entries at their buckets");
+            return 0;
+        }
         uint32_t places = dense ? loft_h_inline_capacity(cx, count) : count;
-        if ((uint64_t) LOFT_H_RESERVED + ((uint64_t) count * 8 + (uint64_t) places * stride + 7) / 8 > room) {
+        if ((uint64_t) LOFT_H_RESERVED + ((uint64_t) count * sb + (uint64_t) places * stride + 7) / 8 > room) {
             LOFT_VC_BAD("hash table record %u says %u buckets and is %u words", claim, count, room);
             return 0;
         }
         uint32_t *out = (uint32_t *) malloc(((size_t) count + 1) * 2 * sizeof(uint32_t));
         uint8_t *named = dense ? (uint8_t *) calloc((size_t) places + 1, 1) : NULL;
         if (!out || (dense && !named)) { fputs("loft: out of memory\n", stderr); abort(); }
-        uint32_t e0 = loft_h_ent0(cx, count);
+        uint32_t e0 = loft_h_ent0(cx, count, sb);
         for (uint32_t at = 0; at < count; at++) {
-            uint32_t seq = loft_u32(cx, s, claim, LOFT_H_BUCKET0 + at * 8);
+            uint32_t seq = loft_h_bucket_seq(loft_u32(cx, s, claim, LOFT_H_BUCKET0 + at * sb), narrow);
             if (seq != 0) used++;
             if (seq == 0 || seq == LOFT_H_TOMB) continue;
             if (dense && (seq > places || named[seq])) {

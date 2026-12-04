@@ -97,13 +97,20 @@ const BASELINE: &str = "1";
 /// which in its header (`hash::DENSE`).  This build reads a `2` or `3` store ([`HASH_READS`]):
 /// a whole-image load converts a `3` inline table in place (`hash::inline_densify`), and a
 /// paged read reads it as it was written.
-pub const HASH: &str = "4";
+///
+/// `5` is the narrow bucket (`(S-Inline)`, @PLN238 P4): a dense inline table's bucket may be 4
+/// bytes, a tag byte above its entry number, where `4` kept every bucket at 8.  A table says
+/// which in its header (`hash::NARROW`); a build before it reads such a table as 8-byte buckets
+/// and would misread it, so it must refuse a `5` store.  A `4` store holds only 8-byte buckets,
+/// which this build reads as written.
+pub const HASH: &str = "5";
 
 /// The older [`HASH`] tokens this build reads as they were written (@C152): every table of a
-/// `2` store is an arena table of untagged slots, which a `3` table's header can also say, so
-/// such a store is handed over unchanged — no conversion, no refusal.  `1` is not here: a slot
-/// of a `1` store holds a record number, not an arena index.
-pub const HASH_READS: &[&str] = &["2", "3"];
+/// `2` store is an arena table of untagged slots, which a `3` table's header can also say, and
+/// every table of a `4` store a layout a `5` table's header can also say, so such a store is
+/// handed over unchanged — no conversion, no refusal.  `1` is not here: a slot of a `1` store
+/// holds a record number, not an arena index.
+pub const HASH_READS: &[&str] = &["2", "3", "4"];
 
 /// Does this build read a `hash` written under placement `token`?
 #[must_use]
