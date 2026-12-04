@@ -3686,6 +3686,24 @@ impl Parser {
             {
                 self.lower_slot_return_leaf(last, &expected);
             }
+        } else if self.data.def(self.context).returned_ref
+            && self.data.is_nullable_wrapper(self.data.def(self.context).returned())
+            && !had_error
+        {
+            // `@C182`, C18 step 5b — the tagged slot form: an exit that reads a LINKED tagged
+            // field hands back the child record, given one marked absent when the link is empty.
+            for op in l.iter_mut() {
+                self.ensure_linked_in_returns(op);
+            }
+            if !matches!(tail_tp.base(), Type::Void | Type::Never)
+                && let Some(last) = l
+                    .iter_mut()
+                    .rev()
+                    .find(|o| !matches!(o.unspan(), Value::Line(_)))
+                && !matches!(last.unspan(), Value::Return(_))
+            {
+                self.ensure_linked_leaf(last);
+            }
         } else if has_ool_leaf && !has_non_ool_leaf && !had_error {
             self.data.definitions[self.context as usize].returned_ref_ool = true;
             let null_sentinel = self.cl("OpNullRefSentinel", &[]);
@@ -4170,6 +4188,72 @@ impl Parser {
     /// `is_slot_place_return` function to the raw 12-byte slot `DbRef`: `*slot` via
     /// `OpGetStackRef(OpVarRef(slot), 0)` for a `&S?` slot link, `OpSlotTag(field)` for a direct
     /// or `slot_vars` out-of-line field, and `OpSlotTag(OpNullRefSentinel())` for `null`.
+    /// [`Self::ensure_linked_leaf`] on every `return` inside `node`.
+    fn ensure_linked_in_returns(&mut self, node: &mut Value) {
+        if let Value::Return(inner) = node {
+            self.ensure_linked_leaf(inner);
+            return;
+        }
+        node.for_each_child_mut(&mut |c| self.ensure_linked_in_returns(c));
+    }
+
+    /// `@C182`, C18 step 5b — the exit leaf of a tagged slot place return that reads a LINKED
+    /// tagged field (`OpRefFromChildRec(OpGetField(t, pos, kt))`) becomes the child record
+    /// itself, made marked absent when the link is empty: the place a fill or a `null` through
+    /// the returned place writes, as a field in line is one.
+    fn ensure_linked_leaf(&mut self, node: &mut Value) {
+        match node {
+            Value::Span(b) => self.ensure_linked_leaf(&mut b.1),
+            Value::If(_, t, e) => {
+                self.ensure_linked_leaf(t);
+                self.ensure_linked_leaf(e);
+            }
+            Value::Block(bl) => {
+                if let Some(last) = bl
+                    .operators
+                    .iter_mut()
+                    .rev()
+                    .find(|o| !matches!(o.unspan(), Value::Line(_)))
+                {
+                    self.ensure_linked_leaf(last);
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops
+                    .iter_mut()
+                    .rev()
+                    .find(|o| !matches!(o.unspan(), Value::Line(_)))
+                {
+                    self.ensure_linked_leaf(last);
+                }
+            }
+            Value::Call(d, args)
+                if self.data.def(*d).name() == "OpRefFromChildRec" && args.len() == 1 =>
+            {
+                let field = args[0].clone();
+                let Value::Call(g, ga) = field.unspan() else {
+                    return;
+                };
+                if self.data.def(*g).name() != "OpGetField" {
+                    return;
+                }
+                let Some(Value::Int(kt)) = ga.get(2).map(Value::unspan) else {
+                    return;
+                };
+                let kt = *kt;
+                if self.linked_tag_syn(kt).is_none() {
+                    return;
+                }
+                let link = self.cl("OpGetInt4", &[field.clone(), Value::Int(0)]);
+                let empty = self.cl("OpEqInt", &[link, Value::Int(0)]);
+                let made = self.cl("OpChildRec", &[field.clone(), Value::Int(kt)]);
+                let held = self.cl("OpRefFromChildRec", &[field]);
+                *node = v_if(empty, made, held);
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn lower_slot_return_leaf(&mut self, node: &mut Value, expected: &Type) {
         match node {
             Value::Span(b) => self.lower_slot_return_leaf(&mut b.1, expected),

@@ -227,9 +227,11 @@ impl Parser {
         let Type::Reference(s, _) = inner.base() else {
             return None;
         };
+        // A recursive `S`'s `S?` field links a tagged record too (C18 step 5b), so its place
+        // is the same slot.
         if !matches!(self.data.def_type(*s), DefType::Struct)
             || self.data.def(*s).synthetic.is_some()
-            || self.data.held_out_of_line(*s)
+            || self.data.held_out_of_line(*s) && !crate::data::linked_tag_enabled()
         {
             return None;
         }
