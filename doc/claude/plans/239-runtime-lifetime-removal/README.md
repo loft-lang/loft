@@ -79,7 +79,7 @@ changed output in step 2, before the next phase starts.
 
 | Phase | Size | Cause | What | Removes |
 |---|---|---|---|---|
-| **P0 — the complete register** | S | — | register M8–M13 and the M3 siblings in `RUNTIME_LIFETIME.md` and `runtime_lifetime.py`; build the emitted-decider census; record each group's reach (which corpus programs emit it) | nothing — the baseline every phase is measured against |
+| **P0 — the complete register — DONE** ([p0-p1-design.md](p0-p1-design.md), baseline in [inventory.md](inventory.md#what-the-corpus-emits--the-p0-baseline)) | S | — | register M8–M13 and the M3 siblings in `RUNTIME_LIFETIME.md` and `runtime_lifetime.py`; build the emitted-decider census; record each group's reach (which corpus programs emit it) | nothing — the baseline every phase is measured against |
 | **P1 — the facts we already have** | S | R1/R3 | at IR level, for both backends: `StoreFacts::distinct` and the dead/storeless-witness demotion the C emitter already does; `callee_buffer_exits` for callees that always (or never) answer their buffer; M3-G8 respelled as a plain free | guards whose answer is already known statically |
 | **P1c — confined closures take the plain path** | M | R4 | one classification per closure build (confined / one known holder / per-run holders, § The plain path); the first two lowered with no decider; P0's census measures how many builds each class holds | every decider on confined and single-holder closures — no meaning change, no decision needed |
 | **P2 — joins distributed into their arms** | M | R2 | every `return` site and join arm releases, copies and hooks for the source it delivers (the #1515 per-arm placement, generalised) | M2-C, M3-G4 |

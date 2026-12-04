@@ -67,3 +67,38 @@ registered every pattern.  Group ids: M2 A1/A2/B/C/D/E/F and M5; M3 G1–G8 (G8 
 lifetime: a free-unless-null spelled with this op, `match_fields.rs:1416`, `opt/tail_self.rs:341`);
 M4 A (cascade before a record's free), A' (detach shared names), B (captured-record
 stand-down), C (owner handover), D (rebound captures in loops).
+
+## What the corpus emits — the P0 baseline
+
+`scripts/runtime_lifetime.py --emitted --c` over the corpus (3723 programs: `tests/scripts`,
+`tests/docs`, `examples`, the language suite), with a dev binary built at `ebe06c1be1`, the
+census at `bb23ba4fbe` (2026-12-04, 10.5 minutes at `--jobs 4`).  3108 programs emit rows; the
+435 without introspection are refused programs.  The table is a record, not an input: every
+later phase measures its two binaries fresh.  Total = sites emitted, reach = programs.
+
+| Group | IR total / reach | bytecode total / reach | C total / reach | stdlib + C runtime |
+|---|---|---|---|---|
+| M2 `OpDistinctStore` | 6050 / 533 | 17494 / 1388 | 7064 / 514 | 3 bc, 16 c |
+| M2-w, the C writer's own identity tests | — | — | 18738 / 1047 | 99 c |
+| M3 `OpFreeRefIfDistinct` and siblings | 13370 / 1334 | 18377 / 1496 | 14529 / 1297 | 3 ir, 10 bc, 12 c |
+| M3-G8, a free of a present value | 24 / 7 | — | — | — |
+| M4 `OpStoreLive` | 1747 / 179 | 1747 / 179 | 1864 / 177 | 17 c |
+| M5 `OpFnRefDetachShared` | 250 / 29 | 250 / 29 | 328 / 29 | — |
+| M8 protect bracket | 128 / 31 | 1753 / 249 | 203 / 31 | — |
+| M10 `OpCoroutineRetain` | 36 / 12 | 36 / 12 | 44 / 12 | 4 c |
+| M11 hand-up | 1 / 1 | 975 / 225 | 2750 / 503 | 43 c |
+| M13 parks and pools | — | — | 168244 / 2988 | 116 c |
+
+M9 (generator argument holds) and M12 emit no op: they live in the runtime alone.
+
+**Where the backends differ, read.**  The bytecode's extra M3 are the interpreter writer's
+synthesized frees (`src/state/codegen.rs` `set_var`, `generate_set_inner`, …), its extra M2
+the null-out half of each interpreter M3 free (`codegen.rs:4631`), its extra M11 the
+`OpFreeRefUnlessEntry` the writer adds (`:2840`, `:3598`), and its extra M8 the deep-copy
+bracket it adds (`:4319`, `gen_set_first_ref_call_copy`).  C counts after the writer's own
+lowering: a short constant loop it unrolls emits a site per turn.  M2-w is a trend: it also
+holds `@FR-R-Alias`'s versioned loop test, which decides no lifetime.
+
+**Closures (the P1c and P5 denominator).**  1034 functions build 1454 closure records; those
+functions emit 6217 deciders in the IR, 4.28 per build (M2 3679, M4 1561, M3 779, M5 188, M8 9,
+M10 1).  113 of the functions emit none.

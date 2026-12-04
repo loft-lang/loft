@@ -119,7 +119,11 @@ answer.  *Comparison:* the old and new binary built from one tree reads IDENTICA
 with one known emission change in one function (S3's) names exactly the functions that
 change.  *Red:* a vacuous IDENTICAL on a known difference.
 
-**S5 — the baseline (XS).**  Run S2 over the corpus at P0's sha, both backends.  Record
+**S5 — the baseline (XS). DONE** ([inventory.md § What the corpus emits](inventory.md#what-the-corpus-emits--the-p0-baseline)).
+Every group the inventory lists as emitted has reach, and none appears that it does not list.
+Its gaps found two census faults, fixed before the recorded run: closure builds counted in the
+bytecode (a displaced copy has the closure's type; now IR only) and a split C function counted
+whole and in parts (now whole only).  The design as written:  Run S2 over the corpus at P0's sha, both backends.  Record
 in inventory.md, for each group, the programs that emit it (its reach), and per closure build
 the count S2 attributes.  The committed table is a record, not an input: every later phase
 measures both binaries fresh.  *Red:* a group with zero reach that inventory.md lists as
