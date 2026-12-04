@@ -111,8 +111,10 @@ const TYPES: &[&str] = &[
 /// 7→8, `Scalars` 29→32, …) or an `elem_size` following it; no field position moved,
 /// because the corpus places no field after an inline record of odd size.
 /// 2026-12-04 — re-blessed for @PLN238 `(S-Inline)` dense: `hash<Item[ik]>` went from
-/// `placement=3` to `placement=4`, the one row that moved.)
-const LAYOUT_ALGO_HASH: u64 = 14_710_625_381_203_112_413;
+/// `placement=3` to `placement=4`, the one row that moved.
+/// 2026-12-04 — re-blessed for @PLN238 P4 `(S-Inline)` narrow: `hash<Item[ik]>` went from
+/// `placement=4` to `placement=5`, the one row that moved.)
+const LAYOUT_ALGO_HASH: u64 = 1_003_484_362_907_176_594;
 
 /// @PLN135 Q2 — `keys::key_hash` for a fixed seed over a fixed key set: the function a
 /// reader must reproduce to find an entry a writer placed. Pinned by
@@ -528,15 +530,31 @@ fn placement_contract_is_pinned() {
         32,
         "{BUMP}"
     );
-    assert_eq!(loft::hash::ent0(16), 32 + 16 * 8, "{BUMP}");
+    assert_eq!(loft::hash::ent0(16, 8), 32 + 16 * 8, "{BUMP}");
     // `(S-Inline)` dense (placement 4): entry n at ent0 + (n − 1)·stride in an area of
     // ⌈count / 2⌉ places; `DENSE` tells it from a placement-3 table, which kept entry i at
     // ent0 + i·stride and which a whole load converts.
     assert_eq!(loft::hash::DENSE, 0x2000_0000, "{BUMP}");
     assert_eq!(loft::hash::inline_capacity(16), 8, "{BUMP}");
     assert_eq!(loft::hash::inline_pos(288, 3, 24), 288 + 2 * 24, "{BUMP}");
-    assert_eq!(loft::placement::HASH, "4", "{BUMP}");
-    assert_eq!(loft::placement::HASH_READS, ["2", "3"], "{BUMP}");
+    // `(S-Inline)` narrow (placement 5): `NARROW` marks 4-byte buckets, the tag's top byte above
+    // a 24-bit insertion number, at most 2^24 buckets; the entry area follows them.
+    assert_eq!(loft::hash::NARROW, 0x1000_0000, "{BUMP}");
+    assert_eq!(loft::hash::NARROW_MAX, 1 << 24, "{BUMP}");
+    assert_eq!(loft::hash::ent0(16, 4), 32 + 16 * 4, "{BUMP}");
+    assert_eq!(
+        loft::hash::narrow_word(0xA1B2_C3D4, 7),
+        0xA100_0007,
+        "{BUMP}"
+    );
+    assert_eq!(loft::hash::bucket_seq(0xA100_0007, true), 7, "{BUMP}");
+    assert_eq!(
+        loft::hash::bucket_seq(loft::hash::TOMB, true),
+        loft::hash::TOMB,
+        "{BUMP}"
+    );
+    assert_eq!(loft::placement::HASH, "5", "{BUMP}");
+    assert_eq!(loft::placement::HASH_READS, ["2", "3", "4"], "{BUMP}");
     // A trie (loft#2241): `2` files a key's 0x00/0x01 bytes escaped and a null key in the slot
     // ahead of the tree; a `1` trie is converted by a whole load and read as written by page.
     assert_eq!(loft::placement::TRIE, "2", "{BUMP}");

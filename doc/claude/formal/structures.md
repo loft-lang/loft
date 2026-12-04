@@ -339,6 +339,12 @@ from elsewhere refuses on it.
               insertion order; a removal leaves its tombstone, and its entry's place, until the
               table is rebuilt.  The header's DENSE bit says so; a table without it (placement
               3) kept entry i at 32 + count·8 + i·stride, and a whole-image load converts it.
+              A NARROW table (the header's NARROW bit, placement 5) has 4-byte slots: the
+              digest's bits 24–31 above a 24-bit insertion number (the empty and removed
+              words as above, number 0xFFFFFF never handed out), at most 2^24 buckets, its
+              entry area at 32 + count·4.  A rebuild decides it: a table with no text key part
+              and at most 2^24 buckets is narrow unless LOFT_NO_HASH_NARROW is set, and its
+              rebuild hashes each live key again, read in insertion order.
 ```
 
 **In words.** Five numbers in a fixed header, then a run of slots; a slot names an entry by

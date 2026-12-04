@@ -34,8 +34,7 @@ Where the content of P1–P3 lives:
 | P2 (cb19e0b10d) | C's typed integer removal tombstones the bucket its walk found | C `hash_remove` −8.7 % (1.61× → 1.47× Rust); the other removal routes keep the digest walk (a typed interpreter removal would be a fused op) |
 | P3 (5f658bb2c4, 77e9754247; suite `ba6c054`) | the crossing pass | no defect in the layout; two pre-existing iteration defects fixed (below) |
 | P4a | price what the hand probe left out: text keys, a rebuild after removals | text keys over budget (re-hash alone +7 to +22 % fill): a table with a text key part keeps 8-byte buckets; a rebuild after removals −16 to −18 % churn, in insertion order |
-| P4b | the 4-byte bucket in `src/hash.rs` and `src/c/loft_hash.h`, an image saving it as 8-byte | — |
-| P4c | the image keeps the 4-byte bucket: placement `HASH` 5 | — |
+| P4b + P4c | the 4-byte bucket in `src/hash.rs` and `src/c/loft_hash.h`, behind `LOFT_NO_HASH_NARROW`, and the image keeping it: placement `HASH` 5, `HASH_READS` 2–4, golden set `h5-i2-r1-t2` | — |
 | P4d | the crossing pass over P4 | — |
 
 ## P3 — the crossing pass
@@ -63,18 +62,21 @@ Graduated: `loft-suite/rules/collections/Col-Inline/` (four cells), `I-Remove/` 
 
 | | P1 (today) | P4 |
 |---|---|---|
-| bucket | 8 bytes: insertion number (32 bits) + tag (32 bits, the digest's low half) | 4 bytes: tag (8 bits, the digest's TOP byte) + insertion number (24 bits) |
+| bucket | 8 bytes: insertion number (32 bits) + tag (32 bits, the digest's low half) | 4 bytes: tag byte (the digest's bits 24–31) above the insertion number (24 bits) |
 | bucket array, 100,000 entries | 2 MiB (past this box's 1.25 MiB L2) | 1 MiB |
 | a wrong bucket | rejected by the tag, all but never wrongly | rejected by the tag but for 1 in 256, which then compares the key |
 | rebuild | re-files each bucket by its stored tag: no key is read | re-hashes each live key from its entry, read in insertion order |
-| which tables | every inline table | an inline table whose key parts are all fixed-width (no text part) and whose capacity fits 24 bits; the rest keep P1's bucket |
-| largest table | 2^31 entries | 2^24 − 2 entries per generation; a table that must grow past it is rebuilt with 8-byte buckets, P1's layout, which every build keeps |
+| which tables | every inline table | an inline table, at its first rebuild, whose key parts are all fixed-width (no text part) and which has at most 2^24 buckets; the rest keep P1's bucket |
+| largest table | 2^31 entries | 2^24 buckets (2^23 entries); a table that must grow past it is rebuilt with 8-byte buckets, P1's layout, which every build keeps |
 | empty / tombstone | `0` / `0xFFFFFFFF` | the same words; insertion number `0xFFFFFF` is never handed out, so a live bucket never reads as a tombstone |
 | store image | placement `HASH` 4 | `HASH` 5; 2, 3 and 4 still read (additive) |
 
 The entry area, the insertion numbering, the tombstones and the load limit are P1's unchanged.
-The tag takes the digest's top byte because the home bucket takes its low bits: taking the tag
-from the same bits would make every bucket of one probe run carry nearly the same tag.
+The tag byte is bits 24–31 of the digest because the home bucket takes its low bits: at most
+2^24 buckets, the two share no bit, so the buckets of one probe run do not carry nearly the same
+tag — and bits 24–31 are the top byte of the 32-bit tag a wide bucket already keeps, so no path
+needs more of the digest than it has today.  A table is made with wide buckets and takes narrow
+ones at its first rebuild, the first point that has its keys.
 
 ### The price (hand probe, `probes/tagvar.py` N2, one pinned core)
 
@@ -107,15 +109,16 @@ of the portal more than 2 % slower; tables under 15,000 entries within noise.
   after removals (the live insertion numbers found by one pass over the buckets, the keys then
   read in insertion order).  It fails if either costs more than 5 % against today; a text-key
   rebuild over budget would keep text-keyed tables at 8 bytes, a layout choice per table.
-- **P4b — both runtimes (M).**  The 4-byte bucket behind a header flag in `src/hash.rs` and
-  `src/c/loft_hash.h`, with the rebuild reading keys and `LOFT_NO_HASH_NARROW` keeping new
-  tables at 8 bytes.  An image written in P4b saves a narrow table as an 8-byte one, so the
-  store format waits for P4c.  Red on its own: the Col-Inline suite cells under both values of
-  the switch (switch-ab), `c_sweep --keyed-verify`, the lookup and removal walks against the
-  general ones.
-- **P4c — the image (S).**  Placement `HASH` 5; the writer keeps the narrow bucket; both readers
-  and `image_sound` read it; `HASH_READS` gains `4`; a store_upgrade cell loads a `HASH` 4
-  image.  Red on its own: the image round trip of a narrow table.
+- **P4b + P4c — both runtimes and the image (M).**  The 4-byte bucket behind a header flag
+  (`hash::NARROW`) in `src/hash.rs` and `src/c/loft_hash.h`, with the rebuild reading keys and
+  `LOFT_NO_HASH_NARROW` keeping rebuilt tables at 8 bytes; placement `HASH` 5, both gates reading
+  `2`–`4` as written.  **Merged against the plan as written:** P4b was to save a narrow table as
+  an 8-byte one, but an image is the store's bytes, so that meant a widening pass on save that
+  P4c would delete — and a `HASH` 4 build reads a narrow header as 8-byte buckets, so the token
+  had to move the moment a narrow table could be saved.  Red on its own: the Col-Inline suite
+  cells under both values of the switch, `LOFT_KEYED_VERIFY` (the typed walks against the
+  general one), the image round trip across backends, the golden sets `h4` (read as written)
+  and `h5` (written now), and a matrix cell that fails when the tag byte is dropped.
 - **P4d — the crossing pass.**  P3's cells under the new switch, plus the 2^24 boundary (a table
   rebuilt into 8-byte buckets as it grows past it) and text keys.
 

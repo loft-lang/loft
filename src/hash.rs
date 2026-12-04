@@ -2659,46 +2659,14 @@ fn inline_rebuild(
     // numbers `1 … handed` are all live and keep their places, so the entries move in ONE copy
     // and only the buckets are re-filed; after a removal, the live ones close up in order.
     let renumber = removed.then(|| inline_ranks(store, claim, &h, handed));
-    // A narrow bucket keeps one byte of the tag: each live key is hashed again, read where its
-    // entry lies, before the new record is claimed (a claim may move the store's bytes).
-    let rehashed: Option<Vec<u32>> = h.narrow.then(|| {
-        let seed = read_seed(store, claim);
-        let e0 = ent0(h.count, h.sb);
-        (0..=handed)
-            .map(|q| {
-                let live = q != 0 && renumber.as_ref().is_none_or(|rank| rank[q as usize] != 0);
-                if !live {
-                    return 0;
-                }
-                let entry = DbRef {
-                    store_nr: hash.store_nr,
-                    rec: claim,
-                    pos: inline_pos(e0, q, h.stride),
-                };
-                keys::hash(&entry, stores, keys, seed) as u32
-            })
-            .collect()
-    });
-    let narrow = narrow_fits(want, keys);
-    let sb = if narrow { 4 } else { 8 };
+    // A narrow bucket keeps one byte of the tag: each live key is hashed again, before the new
+    // record is claimed (a claim may move the store's bytes).
+    let rehashed = h
+        .narrow
+        .then(|| inline_retag(hash, claim, &h, handed, renumber.as_deref(), stores, keys));
     let store = keys::mut_store(hash, stores);
-    let new_claim = store.claim(inline_words(want, h.stride, sb));
-    for fld in [arena::OWNER_FLD, SEED_FLD, SEED_FLD + 4, INLINE_LEN_FLD] {
-        let v = store.get_u32_raw(claim, fld);
-        store.set_u32_raw(new_claim, fld, v);
-    }
-    let mut new_count = inline_count(store.record_words(new_claim) - RESERVED_WORDS, h.stride, sb);
-    if narrow {
-        new_count = new_count.min(NARROW_MAX);
-    }
-    store.set_u32_raw(
-        new_claim,
-        STRIDE_FLD,
-        inline_flags(h.stride, new_count, narrow),
-    );
-    store.set_u32_raw(new_claim, arena::FREE_FLD, 0);
+    let new_claim = inline_successor(store, claim, h.stride, want, narrow_fits(want, keys));
     let nh = hdr(store, new_claim);
-    zero_table(store, new_claim);
     let mask = nh.count - 1;
     let (old0, new0) = (ent0(h.count, h.sb), ent0(nh.count, nh.sb));
     let stride = h.stride as usize;
@@ -2770,23 +2738,71 @@ fn inline_rebuild(
     install_table(hash, claim, new_claim, stores);
     // `@FR-I-Snapshot` — keep live snapshot `(rec, pos)` entries aimed at the rebuilt table.
     for (old_pos, new_pos) in moved {
+        let at = |rec, pos| DbRef {
+            store_nr: hash.store_nr,
+            rec,
+            pos,
+        };
         crate::database::Stores::replace_in_scratches_raw(
             scratches,
             stores,
             hash,
-            &DbRef {
-                store_nr: hash.store_nr,
-                rec: claim,
-                pos: old_pos,
-            },
-            &DbRef {
-                store_nr: hash.store_nr,
-                rec: new_claim,
-                pos: new_pos,
-            },
+            &at(claim, old_pos),
+            &at(new_claim, new_pos),
         );
     }
     new_claim
+}
+
+/// The empty table [`inline_rebuild`] files into: `want` buckets or more of the width `narrow`
+/// says, for `stride`-byte entries, carrying table `claim`'s owner, seed and live count, no
+/// tombstones.
+fn inline_successor(store: &mut Store, claim: u32, stride: u32, want: u32, narrow: bool) -> u32 {
+    let sb = if narrow { 4 } else { 8 };
+    let new_claim = store.claim(inline_words(want, stride, sb));
+    for fld in [arena::OWNER_FLD, SEED_FLD, SEED_FLD + 4, INLINE_LEN_FLD] {
+        let v = store.get_u32_raw(claim, fld);
+        store.set_u32_raw(new_claim, fld, v);
+    }
+    let mut count = inline_count(store.record_words(new_claim) - RESERVED_WORDS, stride, sb);
+    if narrow {
+        count = count.min(NARROW_MAX);
+    }
+    store.set_u32_raw(new_claim, STRIDE_FLD, inline_flags(stride, count, narrow));
+    store.set_u32_raw(new_claim, arena::FREE_FLD, 0);
+    zero_table(store, new_claim);
+    new_claim
+}
+
+/// The tag of each insertion number `0 … handed` of narrow inline table `claim`, its key hashed
+/// again where its entry lies — in insertion order, the order the entries lie in; 0 for a
+/// number not live (`rank` 0 after a removal, and 0 itself).  [`inline_rebuild`]'s source of
+/// tags for a table whose buckets keep only their top byte.
+fn inline_retag(
+    hash: &DbRef,
+    claim: u32,
+    h: &Hdr,
+    handed: u32,
+    rank: Option<&[u32]>,
+    stores: &[Store],
+    keys: &[Key],
+) -> Vec<u32> {
+    let store = keys::store(hash, stores);
+    let seed = read_seed(store, claim);
+    let e0 = ent0(h.count, h.sb);
+    (0..=handed)
+        .map(|q| {
+            if q == 0 || rank.is_some_and(|r| r[q as usize] == 0) {
+                return 0;
+            }
+            let entry = DbRef {
+                store_nr: hash.store_nr,
+                rec: claim,
+                pos: inline_pos(e0, q, h.stride),
+            };
+            tag_of(keys::hash(&entry, stores, keys, seed))
+        })
+        .collect()
 }
 
 /// The empty bucket an insert of `tag` takes in inline table `claim`, the table grown first
@@ -3635,7 +3651,7 @@ mod zeroed_table {
     #[test]
     fn a_new_inline_table_holds_no_byte_it_did_not_write() {
         let mut s = Store::new(64);
-        let words = super::inline_words(16, 16);
+        let words = super::inline_words(16, 16, 8);
         let old = s.claim(words);
         s.poison_fill(old);
         s.delete(old);

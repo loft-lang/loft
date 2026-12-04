@@ -124,7 +124,9 @@ table whose count the mask does not serve.
 **`LOFT_NO_HASH_TAG=1`** (`@FR-Col-Tag`; runtime, BOTH backends) makes and rebuilds every
 `hash` table with untagged 4-byte slots, the layout a store written before the tag carries;
 it implies **`LOFT_NO_HASH_INLINE=1`** (`@FR-Col-Inline`), which keeps the entries of a table
-that owns them in the arena instead of in the table.  Both are a WRITER's policy (@C152): each table
+that owns them in the arena instead of in the table.  **`LOFT_NO_HASH_NARROW=1`** (`@FR-S-Inline`)
+keeps a rebuilt inline table's buckets at 8 bytes, where it would take 4 (a tag byte above the
+insertion number) for a table with no text key part.  All three are a WRITER's policy (@C152): each table
 records its layout in its header, so one store holds tables of every layout side by side and
 every build reads and writes all of them (`tests/store_persist_loft.rs`
 `every_hash_layout_lives_beside_the_others_in_one_store`).  **`LOFT_TRACE_HASH_LAYOUT=1`**

@@ -581,11 +581,11 @@ loft-suite/rules/collections/Slice-Open/a-spatial-slice-answers-the-records-its-
                 filed borrowed: the condition costs the layout, never a value.  The record
                 holding an entry names the collection's owner at field 4, in either layout.
   (Col-Layouts) (@C152) the layouts above live side by side: each table records its own in its
-                header (untagged, tagged, inline; owning or borrowing), one store holds tables
-                of every layout, and every build reads and writes every layout on both
-                backends.  Which layout a NEW table takes is the writing build's policy
-                (LOFT_NO_HASH_TAG, LOFT_NO_HASH_INLINE); a table keeps its layout until it is
-                rebuilt, and a value never depends on the layout.  The one order it decides
+                header (untagged, tagged, inline wide or narrow; owning or borrowing), one store
+                holds tables of every layout, and every build reads and writes every layout on
+                both backends.  Which layout a NEW or REBUILT table takes is the writing build's
+                policy (LOFT_NO_HASH_TAG, LOFT_NO_HASH_INLINE, LOFT_NO_HASH_NARROW); a table
+                keeps its layout until it is rebuilt, and a value never depends on the layout.  The one order it decides
                 is one the program left to loft: where `unordered(c)` gives a key added after
                 a removal (Col-Unordered) — an arena table hands the removed slot out again,
                 an inline one appends the entry and renumbers only when it rebuilds.
