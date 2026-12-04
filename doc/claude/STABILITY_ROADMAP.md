@@ -44,7 +44,7 @@ fortnight.  That is a stale language, not a stable one.  So no count of known de
 examination stops**.  A language under hard examination always carries a short list of fresh
 defects — found recently, fixed quickly, each leaving a guard — and that list is a sign of
 health.  This is no licence to carry one: a bug hides what lies behind it
-([GOALS.md § Bugs hide things](GOALS.md#bugs-hide-things--clear-them-before-trusting-the-model)),
+([GOALS_METHOD.md § Bugs hide things](GOALS_METHOD.md#bugs-hide-things--clear-them-before-trusting-the-model)),
 so the default stays FIX, fixes do not accumulate, and what is dropped is zero as a DEFINITION,
 never the practice of clearing.
 
@@ -69,7 +69,7 @@ found from what the consumers write, and each is lifted or decided
 - **Thoroughness over pace.**  A pass ends when its family is understood, not when a list is
   ticked.
 - **The pass is a fourth engine, not a replacement.**  Dogfood, the sanitizers and the rule-led
-  walk each find what the others cannot ([GOALS.md § The three engines](GOALS.md#the-three-engines-all-required-none-finds-the-others-bugs)),
+  walk each find what the others cannot ([GOALS_METHOD.md § The three engines](GOALS_METHOD.md#the-three-engines-all-required-none-finds-the-others-bugs)),
   and the north star has two halves: correct now, and still correct when the toolchain and the
   platform change.  A locked family answers the first; the sanitizer and platform nightlies
   keep answering the second, for locked families as for the rest.
@@ -83,7 +83,7 @@ carries default bodies, the combinators take every source — several of them fo
 rules already allowed and only the compiler refused.  The features are richer and better
 tested for it, and closer to the language loft set out to be: the natural spelling of a
 program is the canonical one, and the compiler owes it correctness and speed
-([GOALS.md § Goal F](GOALS.md#goal-f--friction-free-surface-the-language-serves-the-programmer-not-the-compiler)).
+([GOALS_SURFACE.md § Goal F](GOALS_SURFACE.md#goal-f--friction-free-surface-the-language-serves-the-programmer-not-the-compiler)).
 Richer is measured the way the goals measure it — by what a programmer no longer has to know
 (a refusal gone, a lost write that now lands), not by surface added — and
 [stability still trumps features](GOALS.md#stability-trumps-features): a restriction is lifted
