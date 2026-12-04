@@ -7,7 +7,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 ## Status
 
-Design, awaiting the owner's decisions D1–D5 (`status:need-approval`).  Nothing built.  The
+Design.  D1 approved by the owner (2026-12-04), on the condition that the simple cases carry none of it (§ The plain path, P5's gate); D2–D5 await the owner (`status:need-approval`).  Nothing built.  The
 inventory is measured ([inventory.md](inventory.md)); every static replacement in it is a
 hypothesis that its phase must falsify before building on it.  The #2747 capture take-over
 (@C180, register row M6) stays on `tuxedo-work` and out of every PR: P5 replaces it.
@@ -76,7 +76,7 @@ changed output in step 2, before the next phase starts.
 | **P2 — joins distributed into their arms** | M | R2 | every `return` site and join arm releases, copies and hooks for the source it delivers (the #1515 per-arm placement, generalised) | M2-C, M3-G4 |
 | **P3 — one ownership per local** | M | R1 | the P2-R1 copy elision decided per LOCAL: a local whose assignments mix owning and viewing always owns; `(O-Witness)` rewritten; the `__own_` witness slots go | M2-B, M3-G5's own half, the witness's M2/M3/M4 |
 | **P4 — callee summaries and conventions** | L | R3 | a must-summary per callee and parameter (always answers / always mints / always fills the buffer); a callee with mixed exits copies into the buffer at the exit that mints (D2); a rebind fact per path for parameters; function values answer their buffer by type; a `&` argument's place always owns its store | M3-G1/G2/G3, M2-D, M5's callee half, M8, M11 |
-| **P5 — closure values are values** | L | R4 | after D1: V1–V3 of [closures-as-values.md](closures-as-values.md); `(L-CapKeep)`, `(L-CapRebind)`, `(L-CapHeap)`, `(L-CapOwn)` and @C180 rewritten; the 2273 and 2747 cells re-asserted where D1 changes them (`freeze:broken`, CHANGELOG) | M1, M5, M6, M2-A1/A2/F, M3-G6, M4 A–D, M12's closure skips |
+| **P5 — closure values are values** | L | R4 | D1 approved: V1–V3 of [closures-as-values.md](closures-as-values.md), for the per-run class only.  **Gate (owner's condition): the emission of every function whose closures are all confined or single-holder is byte-identical before and after P5, IR and C** (`introspect_diff.sh`, `--c`); `(L-CapKeep)`, `(L-CapRebind)`, `(L-CapHeap)`, `(L-CapOwn)` and @C180 rewritten; the 2273 and 2747 cells re-asserted where D1 changes them (`freeze:broken`, CHANGELOG) | M1, M5, M6, M2-A1/A2/F, M3-G6, M4 A–D, M12's closure skips |
 | **P6 — generators borrow for a static scope** | M | R5 | after D3: a generator borrows its arguments until the iterator's statically known end; the iterator value has one owner and moves | M9, M10, M12's frame skips |
 | **P7 — the stored-reference home** | S–M | R6 | after D5: the `(H-RefHome)` verdict gathered per FIELD at compile time | M2-E |
 | **P8 — the end state** | S | — | M12 skips become checks that fail the run; M13 per D4; `tests/closure_share_use.rs` becomes the guard that forbids every registered mechanism outside § Allowed; the register's emptied rows move to `RUNTIME_LIFETIME-history.md` | the last of the floor |
@@ -90,7 +90,7 @@ mechanism to get through (RUNTIME_LIFETIME.md § The rule).
 
 | | Decision | Recommendation | Why |
 |---|---|---|---|
-| **D1** | For closures escaping to holders known per run only: closure values are values — a copy owns the state its record owns; sharing past such an escape is spelled `&` | yes | the only static placement for R4; two rare program kinds change answer ([closures-as-values.md](closures-as-values.md) § What it answers) |
+| **D1 — approved** | For closures escaping to holders known per run only: closure values are values — a copy owns the state its record owns; sharing past such an escape is spelled `&` | yes | the only static placement for R4; two rare program kinds change answer ([closures-as-values.md](closures-as-values.md) § What it answers) |
 | **D2** | A callee whose exits mix "answers the buffer" and "mints its own" copies into the buffer at the minting exit | yes, measured first | removes the largest group (M3-G1) and M8/M11; costs one copy at those exits only — measured on `--ship` on the tester laptop before P4 builds |
 | **D3** | A generator borrows its arguments and its frame's heap until the iterator's static end; no last-holder count | yes, after a probe | `(G-Hold)` and `(G-Arg-Rebind)` state the count as the rule; the probe checks that every iterator's end is static (a stored or returned iterator moves) |
 | **D4** | Allocator parking (M13): reuse of freed carriers, decided by a table | allowed as allocator internals if it never decides whether a LIVE store is freed; otherwise removed | it chooses where freed memory goes, not who owns a value — but P8 verifies that claim before it is allowed |

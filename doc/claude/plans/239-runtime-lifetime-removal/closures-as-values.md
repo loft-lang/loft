@@ -5,6 +5,11 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 D1 — closure values are values
 
+**Approved by the owner (2026-12-04)**, on the condition that the simple cases carry none of it:
+the rule applies to closures that escape to holders known only per run; a confined closure and
+one that escapes to a single known holder keep their plain lowering, and P5 proves it with an
+empty emission diff over every function that holds only those (README § Phases, P5).
+
 Cause R4 ([inventory.md](inventory.md)): a closure record, the names that hold it, and the
 stores it captured are shared between holders whose lifetimes are known only per run, so
 today a count (M1), identity and liveness tests (M2-A, M4, M5) and the take-over (M6) pick
