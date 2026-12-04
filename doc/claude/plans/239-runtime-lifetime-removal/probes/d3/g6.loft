@@ -1,0 +1,3 @@
+// g6 caller mutates the argument after the call (G-Arg-Share): seen by the frame
+fn gen(v: vector<integer>) -> iterator<integer> { for x in v { yield x; } }
+fn main() { v = [1, 2]; it = gen(v); a = next(it); v += [5]; s = a; for x in it { s += x; } println("{s}"); }
