@@ -197,7 +197,18 @@ differing function holds a former G8 site; C-run; C-own on the match and tail-ca
 was protected (a leak or a use after free in C-run, from the lost M8 test), or a kept free
 the writer still drops (a leak).
 
-**S2 — `StoreFacts::distinct` demotes `OpFreeRefIfDistinct` (M).**  A new IR rewrite,
+**S2 — WITHDRAWN, measured: `StoreFacts::distinct` is no proof for a guard.**  Built as
+designed (`opt::known_guards`, after `tail_self`) with a report mode first: 6274 sites over the
+corpus (954 programs), most of them a call buffer `__ref_N` against the local the call's result
+was bound to (`b`, `x`, `m`, …).  With the rewrite on, the language suite fails 268 runs that
+pass without it (134 cells × both backends; none the other way), in O-Buffer, O-Move,
+O-Witness, F-Ret and H-Free: double frees (`164-adopt-buffer-reuse` r15/r16/r19/r20).  The
+premise is false — a local bound from a call has no dependency on the buffer the callee may
+have handed back, so `fresh` calls it a store of its own; that question is R3 and needs the
+callee's summary.  The sound remainder — both chain ends written only by a mint or a null,
+never by a call, a raw slot write or as an argument — is about 70 sites (0.5 % of the IR's
+M3), not worth a pass of its own: it goes with P4, whose callee summaries decide every such
+guard.  The pass was not kept.  The design as written:  A new IR rewrite,
 `opt::known_guards::rewrite_program`, runs in `close_program` after `tail_self`.  It builds
 `StoreFacts` per function from the opt-layer inputs and rewrites
 `OpFreeRefIfDistinct(a, w)` to `OpFreeRef(a)` where `distinct(a, w)` holds.  *Comparison:*
@@ -207,7 +218,8 @@ function contains a rewritten site; C-run; C-own over all chapters; C-fal on a c
 *Red:* a wrong proof frees a store the witness still names: a re-free or a use after free
 under `LOFT_STRICT_STORES`.  A protected placeholder shows the same way.
 
-**S3 — `StoreFacts::distinct` answers `OpDistinctStore` (S).**  The same pass rewrites
+**S3 — WITHDRAWN with S2**: the same premise, at `OpDistinctStore`; its sites go to P4 and
+P5 with the R3 and R4 questions they ask.  The design as written:  The same pass rewrites
 `if OpDistinctStore(a, w) { X } else { Y }` to `X` where `distinct(a, w)` holds.  A separate
 step, because its sites (M2's groups A–F) differ from S2's.  *Comparison and red:* as S2,
 with `M2` the falling group.
@@ -331,8 +343,8 @@ with no closure; any decider left on a confined build.
    delete).  M15 releases nothing: it is how `(H-Removed)` (a link to a removed record reads
    null) is met, and which record a removal ends is data.  The script counts both and never
    fails on them.
-4. **`StoreFacts::distinct` demotes nothing today.**  P1 S2 builds the first demotion from
-   it.  So the fact exists, but the demotion is new code on both backends, and S2 is M, not S.
+4. **`StoreFacts::distinct` demotes nothing — settled by S2's measurement:** it is a growth
+   fact (where a record lives), not a release fact; S2 and S3 are withdrawn into P4.
 5. **The "never answers its buffer" half** of `callee_buffer_exits` does not exist.  P1 S5
    takes only the "always" half; the other half is P4's must-summary.
 6. **Where the IR rewrite lives:** after `tail_self` in `close_program` (whose `for_jump` writes
