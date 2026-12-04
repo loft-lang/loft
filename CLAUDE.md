@@ -150,6 +150,10 @@ src/main.rs            CLI; loads default/ then user file
 - **Three optimisation tiers, kept apart** (NATIVE.md § Optimisation tiers): a perf number taken on
   the semantics build (`--native`, the test runner) is not a measurement of what ships (`--ship`,
   every library's C unit: `-O3`).
+- **No run-time lifetime mechanism** (owner, hard): who owns and frees a store is decided by
+  the compiler — never a reference count, GC, thread local or per-run test picking the
+  release; swapping one for another is no removal.  Allowed only for an outward circumstance
+  the owner accepts.  Every PR audits its diff for them ([RUNTIME_LIFETIME.md](doc/claude/RUNTIME_LIFETIME.md)).
 - **User-facing output** (anything a command PRINTS): silence when nothing needs acting
   on; no plan tags / phase names / "not yet implemented" in it; the full explanation only
   on failure. loft is meant to be BORING — noticed only in its absence
@@ -348,7 +352,8 @@ either states is a claim: run the guard or repro it cites before repeating it ·
 **Runtime / memory:** [DATABASE.md](doc/claude/DATABASE.md) stores/DbRef · [REMOTE_STORES.md](doc/claude/REMOTE_STORES.md) ·
 [LAZY_STORES.md](doc/claude/LAZY_STORES.md) · [LIFETIME.md](doc/claude/LIFETIME.md) · [APART_VALUES.md](doc/claude/APART_VALUES.md) ·
 [OWNERSHIP_MODEL.md](doc/claude/OWNERSHIP_MODEL.md) the deps north-star ·
-[STORE_RECORDS.md](doc/claude/STORE_RECORDS.md) each store's creation, uses and ends, and the checker · [PLACEMENT.md](doc/claude/PLACEMENT.md) where a
+[STORE_RECORDS.md](doc/claude/STORE_RECORDS.md) each store's creation, uses and ends, and the checker ·
+[RUNTIME_LIFETIME.md](doc/claude/RUNTIME_LIFETIME.md) the run-time lifetime mechanisms still to remove, and the PR audit · [PLACEMENT.md](doc/claude/PLACEMENT.md) where a
 library runs, and the four rules for one that can be placed · [LOGGER.md](doc/claude/LOGGER.md) ·
 [WASM.md](doc/claude/WASM.md) · [HTML_EXPORT.md](doc/claude/HTML_EXPORT.md) · [BROWSER_INTEROP.md](doc/claude/BROWSER_INTEROP.md) ·
 [TANMATSU.md](doc/claude/TANMATSU.md) 32-bit C target · [HARDWARE_BACKENDS.md](doc/claude/HARDWARE_BACKENDS.md) ·

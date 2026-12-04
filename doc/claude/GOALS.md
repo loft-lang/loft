@@ -58,11 +58,12 @@ already done.*
   is automated deterministically, and robustness is the compiler's work, not a run-time
   tax.
 - **No run-time machinery papers over a lifetime question.**  Who owns and who frees a value
-  is decided by the compiler — never by a reference count, a garbage collector or a thread
-  local.  Such machinery costs every program that reaches it, blocks optimisations, and hides
-  the defects in the lifetime code that a static decision would surface.  The one count the
-  store layer still has (`src/database/closure_share.rs`, loft#2273) is a debt to remove, not
-  a pattern to follow.
+  is decided by the compiler — never by a reference count, a garbage collector, a thread
+  local or a per-run test that picks the release.  Such machinery costs every program that
+  reaches it, blocks optimisations, hides the defects in the lifetime code that a static
+  decision would surface, and invites the next one.  Swapping one for another is not a
+  removal.  The register of the ones still in the tree, and the audit every PR runs:
+  [RUNTIME_LIFETIME.md](RUNTIME_LIFETIME.md).
 
 ## The goals
 

@@ -1,0 +1,102 @@
+# RUNTIME_LIFETIME.md — run-time lifetime mechanisms, and their removal
+
+loft decides who owns a value and where it is freed **at compile time**.  This document is
+the register of the places where that decision is still made at **run time**, why each one is
+a debt, and the check every PR runs so that no new one comes in.
+
+## The rule (owner)
+
+**No run-time mechanism decides a lifetime.**  Who owns a store, and where it is freed, is the
+compiler's decision.  A reference count, a garbage collector, a thread local, or a test that
+runs on each execution to pick which holder releases a store, is not a cure for a lifetime
+question.  It is allowed only in a very outward circumstance that is almost impossible to
+determine any other way, and only with the owner's explicit acceptance (§ Allowed).
+
+**Replacing one run-time mechanism with another is not a removal.**  A count swapped for a
+per-run identity test still decides the lifetime at run time, and breaks the rule the same
+way.
+
+## Why these mechanisms are not wanted
+
+1. **They cost at run time, in every program that reaches them.**  The price is paid on
+   every execution of the code they guard, not once when the program is compiled.
+2. **They make optimisations impossible in many cases.**  An optimiser can move, merge or
+   elide a release only when it knows where the release is.  A release that depends on a
+   count or a run-time test cannot be reasoned about, so the code around it stays as written.
+3. **They hide bugs in the lifetime code.**  A wrong ownership decision in the compiler
+   becomes invisible: the mechanism absorbs it at run time instead of surfacing it as a
+   refused program, a failing test or a checker finding.  The defect stays, and only its
+   symptom moves.  The closure-copy share count is an example: it does not even make its
+   own case right (a callee that replaces the field while the caller holds a copy still
+   leaks one store), and nothing reported it.
+4. **Each one invites the next.**  A mechanism that already exists is the easiest answer to
+   the next lifetime bug, so it spreads one "just this case" at a time.  Its presence is a
+   reason to remove it, not a pattern to follow.
+
+## What counts
+
+A **decider** — code that, on each run, chooses whether or where a store is released — counts.
+A **check** does not: a detector that only reports a fault (`LOFT_STRICT_STORES`, `LOFT_POISON`,
+the `@FR-H-DropOnce` marks `OpDropEnter`/`OpDropLeave`, which run outside a production run and
+a shipped build) changes no release, and stays.
+
+## The register
+
+`scripts/runtime_lifetime.py` counts each mechanism's source sites; its ids are the rows below.
+
+| Id | Mechanism | What it decides at run time | Where |
+|---|---|---|---|
+| M1 | The closure-copy share count | which of two closure records sharing a store frees it, when a fn-ref is copied out of a struct field and kept (`@FR-L-CapKeep`) | `src/database/closure_share.rs`, its twin in `src/c/loft_store.h`, `Stores::free_named` |
+| M2 | Store identity test (`OpDistinctStore`) | whether two references name the same store, to skip or move a release: a fn-ref let go while another name holds the record (`@FR-L-CapKeep`), an owner witness (`@FR-O-Witness`), a stored `reference<T>` released only in its holder's store (`@FR-H-RefHome`), the capture take-over | `src/scopes/` (scan_set, get_free_vars, closure_keep, …), `src/capture_takeover.rs`, the cascades in `src/parser/definitions.rs` |
+| M3 | Free unless a witness names it (`OpFreeRefIfDistinct`) | whether a call's result buffer was used by the callee or left as an orphan to free | `src/scopes/get_free_vars.rs`, `free_vars.rs`, `src/opt/` |
+| M4 | Store liveness test (`OpStoreLive`) | whether a store is still allocated before it is read, handed on or freed | `src/capture_takeover.rs`, `src/scopes/` (capture_adoption, owner_handover, drops, …) |
+| M5 | Shared fn-ref detach (`OpFnRefDetachShared`) | whether a rebind hands the same closure back, so the displaced value releases nothing | `src/scopes/closure_keep.rs` |
+| M6 | The capture take-over (`@C180`) | whether a closure kept past its argument's owner takes that store over, tested at each release of the owner | `src/capture_takeover.rs` |
+| M7 | Thread locals | — none in the tree; the row keeps it at zero | — |
+
+Every row is owed a static replacement: the rule that lets the compiler place the release
+itself.  Where the formal rules already state the owner — `(L-CapOne)` and `(L-CapKeep)` in
+[formal/closures.md](formal/closures.md) for M1, M5 and M6 — the replacement starts from that
+rule, not from a new mechanism.
+
+## Allowed
+
+A run-time decider is kept only when the owner has accepted it, for a circumstance outside
+the program that the compiler cannot know (for example, what a foreign library or another
+process does with a store).  The acceptance is a `@C` decision
+([DESIGN_DECISIONS.md](DESIGN_DECISIONS.md)) whose **Why** names that circumstance, and a row
+here that cites it.  No row carries one now.
+
+## The PR phase
+
+Every PR runs the run-time lifetime audit before it opens
+([DEVELOPMENT.md § The PR cycle](DEVELOPMENT.md#the-pr-cycle), step 4).  It is an
+**analysis by reading**, and the script is only its floor.
+
+**No test or count catches every mechanism.**  The script finds the names it was told about.
+A new decider is easily hidden from it: a new op, a new field in a store or a record, a
+condition built from ops that already exist, a check moved inside a runtime function, a free
+that simply does not happen on some path.  A passing count proves only that the KNOWN
+mechanisms did not grow.  So the audit reads the PR's diff for the thing itself:
+
+1. **Read every changed site that releases or keeps a store** — a free, a drop hook or
+   cascade call, an owner slot written, a release skipped or moved — in the compiler
+   (`src/scopes/`, `src/parser/`, `src/capture_takeover.rs`, the cascades), the runtimes
+   (`src/database/`, `src/store.rs`, `src/c/`) and the `#rust` templates in `default/`.
+2. **Ask of each one: is the release decided by the compiler, or by a value only the run
+   knows?**  A condition on a store's identity, liveness, a count, a flag set on another
+   path, or a lookup in a table, makes it a run-time decider.  A decider is removed before
+   the PR opens, or carries the owner's acceptance (§ Allowed).  A new one goes into the
+   register and into the script, so the floor rises.
+3. **Run the floor:**
+
+   ```bash
+   scripts/runtime_lifetime.py --against origin/main   # exit 1: a known mechanism has more sites
+   scripts/runtime_lifetime.py --sites M2              # every site of one mechanism
+   ```
+
+   A site count is a trend, not a proof: a moved site counts once on each side, so a delta
+   is read with `--sites`.
+4. **Analyse one register row toward its removal**, and put it in the PR body with the
+   census table: the row's sites, the static rule that would replace it, and the probe that
+   shows the rule holds.

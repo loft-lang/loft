@@ -396,7 +396,10 @@ the closure escapes would give up the sharing `(L-CapHeap)` promises — a write
 after the call is seen inside the closure — and change what existing programs answer; leaving it
 as a borrow lets the closure read a store its owner has released.  Taking it over keeps both.
 
-**Revisit when.** Not stated.  Decided 2026-12-04 (owner, loft#2747).
+**Revisit when.** Now: the take-over is tested on each run at the owner's release, which is
+a run-time lifetime mechanism ([RUNTIME_LIFETIME.md](RUNTIME_LIFETIME.md) row M6); it is owed
+a static design that places the release at compile time.  Decided 2026-12-04 (owner,
+loft#2747).
 **Holds at:** `@C180` — `(L-CapOwn)` in [formal/closures.md](formal/closures.md); the take-over in
 `src/capture_takeover.rs` (a captured struct or vector parameter's owner slot, filled by the
 caller at the argument owner's release, at a loop pass's end that empties a vector over its store,
