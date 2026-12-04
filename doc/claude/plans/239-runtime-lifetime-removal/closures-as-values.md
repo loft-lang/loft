@@ -68,3 +68,37 @@ divergent value):
 
 Everything else keeps its answer, and the defects the run-time mechanisms leave (s2, s3, x1,
 s7) become sound by construction.
+
+## Alternatives considered
+
+Six programs decide between the candidates; each is a row the 2273, 2747 or @PLN239 probe cells
+already hold.  **today** is measured; **A1**'s answers are hand-computed from V1–V3; the others
+are reasoned from their rule (marked where measured).
+
+| Program | Today (run-time deciders) | A1 values (proposed) | A2 extend to the latest end | A3 borrow only, refuse the rest | A5 copy every capture |
+|---|---|---|---|---|---|
+| k1: a frame's counter captured, the closure copied, the frame reads the counter | 1 2 2 | 1 2 2 (borrows the living frame) | 1 2 2 | 1 2 2 | **1 1 1** — the frame's counter is never updated (measured: the reverted 2273 attempt) |
+| n1: two copies of a factory closure that owns its vector | 4 5 6 | **4 4 5** (each copy owns a copy; `&` shares) | 4 5 6 | **refused** (two owners) | 4 4 5 |
+| c8: a closure kept past its argument's owner, the owner written after the keep | r105 | **r102** (copy at the escape; `&` keeps r105) | r105 | **refused** (cannot move, cannot outlive) | r102 |
+| B17: two closures over one owner, the second returned | use after free | 7001, sound | **unsound**: a returned holder has no end inside the frame | **refused** | 7001 |
+| loop keep: `g = mk(o); if i == 1 { f = g }` | r102, a per-run test at each release | r102, a move at `f = g` | r102, but every pass's `o` lives to `f`'s end: **memory grows with the loop** | r102 | r102 |
+| s2: a closure copy kept in a `vector<fn>` | corrupt (shipped) | sound | **unsound**: an element has no static end | **refused** | sound |
+
+- **A0, today** — answers right only where a count, identity test or take-over runs on each
+  release, and still corrupts s2, leaks x1, and faults B17.  Breaks the rule.
+- **A2, extend the shared state to the latest end any holder can reach** — keeps today's
+  answers in the frame, but has no end to extend to once a holder leaves the frame (B17, s2),
+  and inside a loop it holds every pass's state until the outer holder ends.
+- **A3, borrow-only closures with refusals** (Rust without `Rc`) — sound, no run-time cost, but
+  refuses programs A1 implements soundly: against Goal F (the program is presumed right;
+  refuse only what cannot be implemented soundly).
+- **A5, copy every capture at the copy** — tried and reverted (DESIGN_PROTOCOL-history.md,
+  loft#2273): it breaks the most common closure shape, a frame variable the closure updates.
+- **Drop flags** (a per-path boolean on the stack, as Rust uses) — cover the loop keep, but n1,
+  B17 and s2 still need shared state with a last holder: a count after all.  Breaks the rule.
+
+**A1** is the only candidate with no run-time decider that refuses nothing and keeps the common
+shape (k1) unchanged.  It changes the answer exactly where two holders with independent
+lifetimes share state, which is where P2-R1 already chose copy semantics for records.  Its
+cost — a copy at an escape whose source is used after it — is measured by P0's census before
+P5 builds.
