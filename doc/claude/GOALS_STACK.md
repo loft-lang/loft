@@ -8,8 +8,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 This document answers *where the goals of the whole stack are written down*: which project
 states which part, in which file, and which statements are made in more than one place.  It
 states no goal of its own; every sentence in quotation marks is copied from the document
-linked beside it.  loft's own goals are [GOALS.md](GOALS.md); the engine's brand,
-architecture and library model are [LAVITION.md](LAVITION.md).
+linked beside it.  loft's own goals are [GOALS.md](GOALS.md); the statement of the whole stack
+is [LAVITION_VISION.md](LAVITION_VISION.md); the engine's brand, architecture and library
+model are [LAVITION.md](LAVITION.md).
 
 ---
 
@@ -31,11 +32,11 @@ games.  Three of its sentences are the ones the other projects quote:
 | Layer | Project | Stated in | What that document says, in its own words |
 |---|---|---|---|
 | The language | [loft](https://github.com/loft-lang/loft) | [GOALS.md](GOALS.md) | the drive, the acceptance test, the goals A–G with their Checks |
-| The whole stack as one statement | [crawler](https://github.com/jjstwerff/crawler) | [VISION.md](https://github.com/jjstwerff/crawler/blob/main/VISION.md) | "A rich game world currently costs a studio."  "Variety can be produced instead of stored."  "do the hard algorithmic work once, properly, and hand it over."  Its sections *What is being built*, *The principles*, *What this is not* and *How you would know it worked* cover every layer, not only the game |
+| The whole stack as one statement | lavition, kept in loft until it is a project of its own | [LAVITION_VISION.md](LAVITION_VISION.md) | "A rich game world currently costs a studio."  "Variety can be produced instead of stored."  "do the hard algorithmic work once, properly, and hand it over."  Its sections *What is being built*, *The principles*, *What this is not* and *How you would know it worked* cover every layer |
 | The world libraries | [loft-libs-world](https://github.com/loft-lang/loft-libs-world), with [hexbody](https://github.com/loft-lang/hexbody) as their workshop | hexbody's [VISION.md](https://github.com/loft-lang/hexbody/blob/main/VISION.md), checkable in its [SPEC.md](https://github.com/loft-lang/hexbody/blob/main/SPEC.md) | "hexbody ships libraries; it does not ship a game, an editor, or a demo".  Two exit paths for a team, of which "Indie path — the mission": the produced geometry is refined until it ships, with no art department |
 | The rule for a shared library | crawler | [ADOPTION.md](https://github.com/jjstwerff/crawler/blob/main/ADOPTION.md), [EXTRACTION.md](https://github.com/jjstwerff/crawler/blob/main/EXTRACTION.md) | "No first-class project owns a library. Not loft, not moros, not crawler, not lavition."  The definition of done for an extracted package |
 | The editor | [moros](https://github.com/jjstwerff/moros), [lavition](https://github.com/lavition/lavition) | moros's [EDITOR_SUBSTRATE.md](https://github.com/jjstwerff/moros/blob/main/doc/claude/EDITOR_SUBSTRATE.md); lavition's [README](https://github.com/lavition/lavition/blob/main/README.md) | "What we are building is not a Moros feature. It is the universal hex-world editor".  "Nothing is approximated, and nothing is lost".  hexbody's VISION.md calls the editor "the indie's entire art pipeline" |
-| A generated world | crawler, a computer role-playing game | its [README](https://github.com/jjstwerff/crawler/blob/main/README.md) and VISION.md | the game is "the proof and the forcing function, not the product" |
+| A generated world | [crawler](https://github.com/jjstwerff/crawler), a computer role-playing game | its [README](https://github.com/jjstwerff/crawler/blob/main/README.md) and [VISION.md](https://github.com/jjstwerff/crawler/blob/main/VISION.md) | the game is "the proof and the forcing function, not the product"; VISION.md § This is one layer of a stack that already says this is crawler's own part |
 | A world authored by hand | moros, a tabletop game | its [CLAUDE.md](https://github.com/jjstwerff/moros/blob/main/CLAUDE.md) and EDITOR_SUBSTRATE.md | Moros is "one of its consumers", not the editor's product |
 | A world built from simple 2D art | [tile-world-game](https://github.com/loft-lang/tile-world-game) | its [LIBRARY_MOVE.md](https://github.com/loft-lang/tile-world-game/blob/main/LIBRARY_MOVE.md); the rest only in [§ What tile-world adds](#what-tile-world-adds-in-the-owners-words) | "The game is there for the engine and the libraries behind it (owner)."  "Tested is not correct."  The libraries are verified by the owner on whole houses before the game uses them |
 | Small machines | loft, tile-world-game | [TANMATSU.md](TANMATSU.md), [LAVITION.md § Brand layering](LAVITION.md#brand-layering--loft-vs-lavition); LIBRARY_MOVE.md § Where the Tanmatsu lives | "One world, drawn at more than one fidelity".  "One geometry for every machine.  A small machine may restrict the camera and the movement; it does not get a simpler world" |
@@ -77,10 +78,10 @@ a smaller render scale".
 |---|---|---|
 | "do the hard plumbing yourself, deeply, so someone else can just pick it up and have fun" | loft's GOALS.md | crawler's VISION.md; moros's EDITOR_SUBSTRATE.md |
 | a thing is done when picking it up is fun, as the clause a definition of done lacks | loft's GOALS.md | crawler's VISION.md; moros's EDITOR_SUBSTRATE.md |
-| a rich world costs a studio; variety is produced, not stored | crawler's VISION.md | moros's EDITOR_SUBSTRATE.md; hexbody's VISION.md |
-| "Exact, not approximate" | crawler's VISION.md | moros's EDITOR_SUBSTRATE.md |
-| "Over-engineer only where others build on it" | crawler's VISION.md | moros's EDITOR_SUBSTRATE.md |
-| what the stack consists of | [GOALS_PURPOSE.md](GOALS_PURPOSE.md): loft, the hex-world library, the editor, the server | crawler's VISION.md § What is being built, with seven rows; [LAVITION.md § Library model](LAVITION.md#library-model), with five kinds of library; hexbody's VISION.md § hexbody's place.  The lists differ |
+| a rich world costs a studio; variety is produced, not stored | [LAVITION_VISION.md](LAVITION_VISION.md) | crawler's VISION.md, the copy it was moved from; moros's EDITOR_SUBSTRATE.md; hexbody's VISION.md |
+| "Exact, not approximate" | LAVITION_VISION.md | crawler's VISION.md; moros's EDITOR_SUBSTRATE.md |
+| "Over-engineer only where others build on it" | LAVITION_VISION.md | crawler's VISION.md; moros's EDITOR_SUBSTRATE.md |
+| what the stack consists of | [GOALS_PURPOSE.md](GOALS_PURPOSE.md): loft, the hex-world library, the editor, the server | [LAVITION_VISION.md § What is being built](LAVITION_VISION.md#what-is-being-built), with seven rows; [LAVITION.md § Library model](LAVITION.md#library-model), with five kinds of library; hexbody's VISION.md § hexbody's place.  The lists differ |
 | a structure placed again at a smaller scale | lavition's README | crawler's PROPS.md; the owner's statement for tile-world above |
 
 ## How the projects link to each other
@@ -89,7 +90,7 @@ a smaller render scale".
   loft-libs-world do not cite it.
 - hexbody cites crawler and moros; crawler and moros cite each other.
 - No project links lavition's repository.  Within loft, LAVITION.md and this page do.
-- This page is loft's only link to crawler's VISION.md.
+- Within loft, this page and LAVITION_VISION.md link crawler's VISION.md.
 
 To measure it again, in each project's checkout: `git grep -l 'GOALS\.md' -- '*.md'`, and the
 same for `crawler`, `moros` and `lavition/lavition`.
@@ -98,12 +99,19 @@ same for `crawler`, `moros` and `lavition/lavition`.
 
 OPEN: 2
 
-1. **Where the stack's own statement lives.**  The statement of the whole — what is being
-   built, the principles, how you would know it worked — is in crawler's VISION.md, in a
-   project that calls itself the proof and not the product.  lavition is to be a project of
-   its own and is not one yet (owner); its repository holds a README.
+Both are edits in projects the loft stream reads and does not write, so each is its own
+agent's to make.
+
+1. **crawler's VISION.md still holds the sections that are now
+   [LAVITION_VISION.md](LAVITION_VISION.md).**  They are: *The problem*, *The thesis*, *Why
+   "properly" is the load-bearing word*, *What is being built*, *The principles*, *What this
+   is not* and *How you would know it worked*.  In crawler they become a link to that page;
+   its § This is one layer of a stack that already says this and § Where to go next are
+   crawler's own and stay.  moros's EDITOR_SUBSTRATE.md and hexbody's VISION.md, which quote
+   crawler's VISION.md, then quote loft's page.
 2. **tile-world's part is in no repository** but this page's
-   [§ What tile-world adds](#what-tile-world-adds-in-the-owners-words).
+   [§ What tile-world adds](#what-tile-world-adds-in-the-owners-words).  Written in
+   tile-world-game from those words, that section becomes a link.
 
 When this page was read from the projects, and from which commits: the section on the
 stack's goals in [GOALS-history.md](GOALS-history.md).
