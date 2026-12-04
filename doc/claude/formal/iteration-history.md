@@ -40,10 +40,9 @@ D-iter-11 opened and closed 2026-09-29 (below): a comprehension yielding a TUPLE
 > disturbs the collection (`@FR-B-Disturb`) — from the collection the program wrote or sliced,
 > by the removal `c[key] = null` makes (`keyed_remove_record`, a linked group included); a walk
 > over a call's answer, which no variable holds, is refused with that cure.  The append refusal
-> is the vector's alone (`check_iter_safety`).  Guards `tests/issues/fields_and_lambdas.rs`
-> `snapshot_walk_remove_*`, `tests/parse_errors.rs` `add_to_iterated_{hash,spatial,
-> spatial_slice,trie}_is_allowed`, and the walk probes in
-> `doc/claude/plans/238-dense-inline-hash/probes/p3-walk/`.
+> is the vector's alone (`check_iter_safety`).  Guards
+> `loft-suite/rules/iteration/I-Remove/remove-in-a-snapshot-walk-reaches-the-collection.loft`,
+> `loft-suite/rules/iteration/I-Snapshot/an-append-in-a-snapshot-walk-is-not-given.loft`.
 
 > **D-iter-20 — OPENED AND CLOSED (2026-12-01, loft#2721). A replaced collection was walked as
 > the new one, or freed under the walk.**  `(I-Replace)`, `(I-For)`: the source is evaluated once.

@@ -1057,37 +1057,6 @@ fn add_to_outer_loop_iterated() {
     .error("Cannot add elements to 'v' while it is being iterated — use a separate collection or add after the loop at add_to_outer_loop_iterated:1:63");
 }
 
-// `(I-Snapshot)`: a `hash`, `spatial` or `trie` walk reads the snapshot it took at its first
-// step, so an append in the body is accepted and not given (loft#2752); only a VECTOR walk,
-// which would give every append in turn, refuses it (`add_to_iterated_vector` above).
-#[test]
-fn add_to_iterated_hash_is_allowed() {
-    code!(
-        "struct H { k: integer } fn test() { h: hash<H[k]> = []; for e in h { h += [H { k: e.k + 1 }]; } }"
-    );
-}
-
-#[test]
-fn add_to_iterated_spatial_is_allowed() {
-    code!(
-        "struct P { x: integer, y: integer } fn test() { xs: spatial<P[x, y]> = []; for p in xs { xs += [P { x: p.x, y: 9 }]; } }"
-    );
-}
-
-#[test]
-fn add_to_iterated_spatial_slice_is_allowed() {
-    code!(
-        "struct P { x: integer, y: integer } fn test() { xs: spatial<P[x, y]> = []; for p in xs[(0, 0)..] { xs += [P { x: p.x, y: 9 }]; } }"
-    );
-}
-
-#[test]
-fn add_to_iterated_trie_is_allowed() {
-    code!(
-        "struct T { k: text } fn test() { t: trie<T[k]> = []; for e in t { t += [T { k: \"{e.k}x\" }]; } }"
-    );
-}
-
 #[test]
 fn remove_by_key_from_iterated_hash_is_allowed() {
     // loft#1710 makes the walk skip a record removed ahead of it.

@@ -1,0 +1,19 @@
+// Idiom (Python defaultdict(list), Rust entry().or_default().push()) × @FR-S-Inline P3 — group
+// 0…4999 by k = 37·i mod 1000 (37 is prime to 1000, so i and i + 1000 share k): 1000 groups of 5,
+// group 0 holds 0, 1000, …, 4000 (Σ 10000); every item once, Σ 0…4999 = 12497500.  The groups
+// are made while items are appended to the entries a growth moves.
+// @EXPECT: groupby 1000 5 10000 12497500
+struct G { k: integer, items: vector<integer> }
+fn main() {
+  h: hash<G[k]> = [];
+  for i in 0..5000 {
+    k = (i * 37) % 1000;
+    if h[k] == null { h += [G { k: k, items: [] }]; }
+    h[k].items += [i];
+  }
+  s = 0;
+  for g in h { for x in g.items { s += x; } }
+  z = 0;
+  for x in h[0].items ?? [] { z += x; }
+  println("groupby {len(h)} {len(h[0].items)} {z} {s}");
+}

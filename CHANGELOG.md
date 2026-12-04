@@ -89,6 +89,15 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**`#remove` and `+=` work in a loop over a `hash`, `trie` or `spatial`.**  `for e in h { if …
+{ e#remove; } }` removes the record from the collection, as `h[e.k] = null` does, and the loop
+goes on with the next one; it works on a box or prefix slice too (`for p in xs[(0, 0)..(9, 9)]`).
+Adding to the collection in the loop body is allowed: a record added while the loop runs is not
+visited.  Both used to be refused when the program was built.
+
+**`#remove` in a loop over a function's answer ends.**  `for x in make() { … x#remove … }` called
+`make()` again at every removal and ran for ever; it now removes from the vector the loop walks.
+
 **A store with an `else` that does not fit its slot logs nothing.**  `h: u8 = 250; h += 10
 else { … }` ran the arm and also wrote a `range_defaulted` line to the log; with an `else`, the
 arm is the whole answer, as it already was for an index past the end or an absent key.  Without

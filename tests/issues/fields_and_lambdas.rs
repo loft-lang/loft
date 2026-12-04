@@ -114,64 +114,6 @@ fn run() -> integer {
     .result(loft::data::Value::Int(0));
 }
 
-/// `@FR-I-Remove` over a SNAPSHOT walk (`@FR-I-Snapshot`): a `hash`, `trie` or `spatial` loop
-/// reads a sorted copy of the records, and `e#remove` removes the record from the collection the
-/// program wrote — here a struct field — not from the copy (loft#2752).
-#[test]
-fn snapshot_walk_remove_reaches_a_hash_field() {
-    code!(
-        "struct Ent { k: text, v: integer }
-struct Bag { data: hash<Ent[k]> }
-fn run() -> integer {
-    b = Bag { data: [Ent{k:\"a\",v:1}, Ent{k:\"b\",v:2}, Ent{k:\"c\",v:3}] };
-    for e in b.data { if e.v != 2 { e#remove; } }
-    s = 0;
-    for e in b.data { s += e.v; }
-    len(b.data) * 100 + s
-}"
-    )
-    .expr("run()")
-    .result(loft::data::Value::Int(102));
-}
-
-/// A walk over a call's answer has no collection for `e#remove` to reach: refused, with the cure.
-#[test]
-fn snapshot_walk_remove_over_a_call_is_refused() {
-    code!(
-        "struct Ent { k: text, v: integer }
-fn make() -> hash<Ent[k]> { [Ent{k:\"a\",v:1}] }
-fn test() {
-    for e in make() { e#remove; }
-}"
-    )
-    .error(
-        "'e#remove' has no collection to remove from: the loop walks a collection no \
-         variable or field holds; store it in one, and walk that at \
-         snapshot_walk_remove_over_a_call_is_refused:4:32",
-    );
-}
-
-/// `@FR-I-Remove` — a walk over a call's answer removes from the vector it steps, and ends
-/// (loft#2753): the removal named the written source, ran the call again and removed from a
-/// fresh answer, so the walk stepped back for ever.  A field of a call's answer the same.
-#[test]
-fn remove_in_a_walk_over_a_call_ends() {
-    code!(
-        "struct B { items: vector<integer> }
-fn make() -> vector<integer> { [1, 2, 3, 4] }
-fn mk() -> B { B { items: [5, 6, 7] } }
-fn run() -> integer {
-    n = 0;
-    s = 0;
-    for x in make() { n += 1; s += x; if x % 2 == 0 { x#remove; } }
-    for x in mk().items { n += 1; s += x; x#remove; }
-    n * 100 + s
-}"
-    )
-    .expr("run()")
-    .result(loft::data::Value::Int(728));
-}
-
 /// A NULLABLE collection is refused with the DISCHARGE, not with a list of kinds.
 ///
 /// `(N-Coal)`/`(N-Default)` give an absent collection zero iterations — `for e in c?` and
@@ -199,24 +141,6 @@ fn a_nullable_collection_is_refused_with_its_discharge() {
     // did) and *"Expect token ;"* (the `for` bailed without consuming its body, and its
     // `Null` code asked for a `;` a loop never needs).  The harness matches the diagnostics
     // EXACTLY, so the refusal standing alone is the assertion (loft#1453).
-}
-
-/// `@FR-I-Remove` — the same over a `trie` and a `spatial` walk (loft#2752).
-#[test]
-fn snapshot_walk_remove_reaches_a_trie_and_a_spatial() {
-    code!(
-        "struct Ent { k: text, v: integer }
-struct Pt { x: integer, y: integer, v: integer }
-fn run() -> integer {
-    c: trie<Ent[k]> = [Ent{k:\"a\",v:1}, Ent{k:\"b\",v:2}];
-    for e in c { if e.v == 1 { e#remove; } }
-    p: spatial<Pt[x,y]> = [Pt{x:1,y:1,v:1}, Pt{x:2,y:2,v:2}, Pt{x:3,y:3,v:3}];
-    for e in p { if e.v != 3 { e#remove; } }
-    len(c) * 1000 + (c[\"b\"].v ?? 0) * 100 + len(p) * 10 + (p[3, 3].v ?? 0)
-}"
-    )
-    .expr("run()")
-    .result(loft::data::Value::Int(1213));
 }
 
 /// @PLN40 (was @P386): a `const` struct field is accepted — it constructs and

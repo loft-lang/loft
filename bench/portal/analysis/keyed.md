@@ -428,6 +428,7 @@ chunk directory → entry) behind a division, where hashbrown reads one control 
 | — | `sorted`'s insert | **declined (owner)**: `sorted` keeps its contiguous layout — slow random inserts are its known cost, and a program that needs them fast uses `index` |
 | — | `index` as a red-black tree of store records | `put` + `balance` are 45 % of the row; a B-tree of inline keys is the structural answer |
 | — | text keys | the key is COPIED into the record per insert and hashed through the byte-slice `write`; the twin borrows `&str` |
+| — | a narrower bucket tag | with entries dense the bucket array is the whole sparse part (2 MB at 262,144 buckets, 8 bytes each); a narrower tag shrinks it and rejects fewer wrong buckets — unmeasured, a store-format revision |
 
 ## Two findings about the measurement itself
 

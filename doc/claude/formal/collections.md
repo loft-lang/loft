@@ -585,7 +585,10 @@ loft-suite/rules/collections/Slice-Open/a-spatial-slice-answers-the-records-its-
                 of every layout, and every build reads and writes every layout on both
                 backends.  Which layout a NEW table takes is the writing build's policy
                 (LOFT_NO_HASH_TAG, LOFT_NO_HASH_INLINE); a table keeps its layout until it is
-                rebuilt, and a value never depends on the layout.
+                rebuilt, and a value never depends on the layout.  The one order it decides
+                is one the program left to loft: where `unordered(c)` gives a key added after
+                a removal (Col-Unordered) — an arena table hands the removed slot out again,
+                an inline one appends the entry and renumbers only when it rebuilds.
 ```
 *Anchors:* DATABASE.md:693,:704; VERIFICATION.md heap.md "H-Copy (keyed)" (oracle `16`); `src/hash.rs` `STRIDE_FLD` flags `TAGGED`/`INLINE`;
 (Col-Layouts) `tests/store_persist_loft.rs` `every_hash_layout_lives_beside_the_others_in_one_store`.

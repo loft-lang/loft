@@ -1,0 +1,13 @@
+// Idiom (word count: Python Counter, Rust *map.entry(w).or_insert(0) += 1) × @FR-S-Inline, a text
+// key — "the cat and the dog and the end": and 2, cat 1, dog 1, end 1, the 3, walked in key order.
+// @EXPECT: words 5 and:2 cat:1 dog:1 end:1 the:3
+struct Wc { w: text, n: integer }
+fn main() {
+  h: hash<Wc[w]> = [];
+  for w in "the cat and the dog and the end".split(' ') {
+    if h[w] == null { h += [Wc { w: w, n: 1 }]; } else { h[w].n += 1; }
+  }
+  o = "";
+  for e in h { o += " {e.w}:{e.n}"; }
+  println("words {len(h)}{o}");
+}
