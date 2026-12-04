@@ -49,6 +49,15 @@ and why a house is verified by walking it.  Its Check: a player at eye height cl
 stairs, passes under the bridge and between the pillars, and looks up at the vault, and
 nothing in view is a flat picture standing in for a building.
 
+The play acts on it too: "living in it becomes even more profound as soon as gameplay is
+also interacting with it. So boulders come rolling down the stairs, water flows through
+canals and viaducts, smoke lingers along the tall structures. A game can even allow gliders
+through them."  So the geometry the player sees and walks is the one everything else in the
+game reads; no second model is made by hand for what rolls, flows, drifts or flies.  Its
+Check: a boulder let go at the top of a stair rolls down that stair; water put in a canal
+follows it over the viaduct; a glider passes the arch it fits through and is stopped by the
+one it does not.
+
 ## What lavition is for
 
 One drive runs through every layer, and it is loft's: **do the hard plumbing yourself,
