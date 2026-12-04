@@ -200,6 +200,12 @@ work, not a run-time tax"
 So an edge case is closed by a rule that feels logical and is settled when the program is
 compiled, never by a check that runs with the game.
 
+Two things keep the learning short: "That should soften the learning curve, and its syntax
+is already derived from the currently most popular languages."  A language with no surprises
+has less to learn, and its surface is one a programmer has seen before: loft's purpose calls
+that surface "the on-ramp" ([GOALS_PURPOSE.md](GOALS_PURPOSE.md)).  Its Check is loft's Goal
+B: a new user starts from the docs alone.
+
 A wrong answer in loft is also wrong in every library above it, so
 loft's own floors ([GOALS.md § The two floors](GOALS.md#the-two-floors)) come first.  The
 part that weighs most here is linked structures: trees, lists and the links into them,
