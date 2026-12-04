@@ -397,6 +397,7 @@ investigated](p3-field-links.md#the-first-design-note-investigated-where-a-link-
 | 3 | a VARIABLE of a recursive type whose link is taken, or that is handed to a `&T?` parameter, is given the field shape by the compiler | P3-D1, P3-G3, the refusal clause of `(B-OutOfLine)` (rule owed 3); the parameter's run-time tag becomes constant and is removed | the `var` rows of the link matrix: 5 cells, and the cells refused by rule today |
 | 4 | a whole write through `&Rec` is written INTO the record the link names — a variable's and a record's stored in line alike | P3-D5 and P3-D10 for a non-null record, P3-D12, P3-D2's double free; P3-R1 for these places | the non-null rows of `alias/q03`–`q08`; `element-link/x1`, `x5`, `x7`; `kind/r1`, `r2` |
 | 5 | a holder's field whose type is recursive is stored out of line | the `holder` and `helem` rows, P2-D7's field cells (not its `vector<T?>` element cells, which no step names), P3-G2 for such a field | 149 matrix cells; **built 2026-12-04** for a nullable field (`LOFT_NO_HOLDER_OUT_OF_LINE`): the place matrix's holder row answers like its child row on both backends, suite 3812/3812 |
+| 5b | a `vector<τ?>` element of a recursive `τ` is stored out of line, as its field is, so the place of a `τ?` has one shape for each `τ` (@C182) | P2-D7's element cells; a place return's form then follows from its signature | the place matrix's `elem` rows |
 | 6 | a nullable record that is not recursive: the link is the tagged slot's address, and a linked variable takes the slot's shape | the rest of P3-D5 and P3-D10 (`x4`), P3-G1; rules owed 4 and 5 need no exception | `link-root/k18`–`k32`, `element-link/x4` |
 
 **Assumed, not measured** — each to be probed by the builder before its step: that the
@@ -405,6 +406,19 @@ bit); what writing a large record into place costs against a handle swap (step 4
 a variable's shape can depend on whether it is linked without showing in a plain copy or
 a closure's capture (step 3); step 6 has no hand-written form to probe at all.  Sizes
 are the builder's.  C18 does not give the element link: that is C12.
+
+**@C182 — the `?` of a writable place return (the owner, 2026-12-04).**  `-> &τ?` meant two
+things: a slot that can be filled and emptied (`t.left`), and a place that may not exist
+(`s.enemies[i]`, `b.by_hash[k]`).  A function value of the one type could hold either, so a
+fill or a `null` through it had no answer short of a kind read at run time, which the owner
+rules out.  Decided: a writable `-> &τ?` names only places that hold a `τ?` (or `null`); a
+place of a `τ` that may be missing is a `-> &τ`; a `-> const &τ?` may name either, since
+nothing writes through it (the published `cbor.get` and `pluginabi`'s `pa_get` are such
+lookups).  With step 5b the place of a `τ?` has one shape for each `τ`, so every channel's
+fill and `null` is a write the compiler places.  Measured before deciding: of about 40
+distinct `-> &τ?` in the tree, the suite and the probes, the writable lookups are one suite
+cell (`B-RefType-Return/place-return-records`) and three plan probes; no library or consumer
+has one; [binding.md `(B-RefType-Return)`](../../formal/binding.md).
 
 ## C12 — a link to an element across growth (the owner's call)
 

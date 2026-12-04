@@ -72,7 +72,17 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                      pass-through writes run).  For an out-of-line record type
                      (B-OutOfLine), `f(a)` names the slot itself so a whole write
                      populates an absent field; for a tuple `&(…)`, `f(a)` names the
-                     `__tuple<…>` record (tuples.md T-Ref-Rep, T-Ref-El).  A `&τ`
+                     `__tuple<…>` record (tuples.md T-Ref-Rep, T-Ref-El).  The `?` of a
+                     writable `-> &τ?` is what the place HOLDS, never whether it exists:
+                     every place its body returns holds a `τ?` (a nullable field, a
+                     `vector<τ?>` element, a `&τ?` parameter or link, another such call)
+                     or is `null`, no place; through it a whole write fills the slot and
+                     `= null` empties it, by a call, a link and a function value alike.
+                     A place of a `τ` that may be missing (an element by index, a keyed
+                     lookup) is returned as `-> &τ`: when it misses it names no place, a
+                     read gives null and a write is lost.  A `-> const &τ?` may name
+                     either, as nothing writes through it and a read cannot tell a missing
+                     place from an empty slot (@C182).  A `&τ`
                      return rooted in a value-const parameter requires `const` on the
                      return (`-> const &τ`, Const-Value).  A `fn(…) -> &τ` value
                      records which parameter the returned place lives in, and
