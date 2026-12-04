@@ -139,6 +139,23 @@ no diagnostic.  It now answers null.
 **`f(…).field ?? d` on a call's vector field frees it once.**  `len(pick(5).d ?? [9])` read in
 place, where `pick` answers a record, freed that record's store twice on both backends.
 
+**A generic enum's variant names its type argument.**  With `enum Opt<T> { No, Yes { v: T } }`,
+`o = Yes { v: 5 }; has(o)` was refused ("`has` cannot tell what T is") although the field
+names `T`, and only an annotation (`o: Opt<integer>`) cured it; a recursive `Tree<T>` built
+inline the same.  The variant now binds `T` as its enum does.  `has(No)`, whose value names no
+`T`, said "Unknown definition n_has"; it now names `T` and the annotation that cures it.
+
+**A function returns a tuple field as a place.**  `fn pair(h: Holder) -> &(integer, integer) {
+h.p }` was refused ("must return an addressable place in one parameter") although `q = &h.p`
+links the same field; so were an element of a `vector<(…)>` parameter and a `&(…)` parameter
+returned whole.  Each is now the place it names: `pair(h).0 = 5` writes `h.p`.
+
+**An operator takes a variant on its left.**  `a = Num { v: 2 }; b = Num { v: 3 }; a + b` was
+refused ("No matching operator '+' on 'Num' and 'Num'") where `Expr` declares `operator plus`,
+though `a.dbl()` found `Expr`'s method; `-a`, `a < b` and `Num { v: 2 } + Num { v: 3 }` the same.
+A variant on the left now takes its enum's operator, and one the variant declares itself is
+still chosen first.
+
 **A `-> vector<T>?` answered by an early `return` frees what it answers.**  `fn b(…) ->
 vector<integer>? { if … { return [k, 1]; } null }` kept its answer in a store of its own, so a
 function handing it on — `b(c, k) ?? b(c.next, k)`, a call in an `if` arm, a recursive `??`, or

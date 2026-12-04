@@ -1508,7 +1508,10 @@ impl Parser {
         ) {
             return None;
         }
-        let peeled: Vec<Type> = types.iter().map(Type::unrewritten).collect();
+        let mut peeled: Vec<Type> = types.iter().map(Type::unrewritten).collect();
+        if let Some(e) = self.op_left_enum(form, &peeled[0]) {
+            peeled[0] = e;
+        }
         let types = &peeled[..];
         let (Type::Reference(left, _) | Type::Enum(left, _, _)) = types[0].base() else {
             return None;
@@ -1592,6 +1595,28 @@ impl Parser {
     /// `@FR-Op-Back` for a UNARY form (`-x` is `x.negate()`): the operand's own `operator` method
     /// of that name taking `self` alone, `Some(u32::MAX)` when only a plain method of the name
     /// exists (`@FR-Op-Mark`, said here), `None` when the type has neither.
+    /// `@FR-C-Var`, `@FR-Op-Left` — the type a VARIANT-typed left operand is read as when it
+    /// declares no operator `form` of its own: its enum (`a = Num { v: 2 }; a + b`, `-a`,
+    /// `a < b`).  `(Op-Left)` defines `a ⊕ b` by the method call of the left operand's type, and
+    /// that call finds the enum's method because a variant satisfies its enum; the record is
+    /// the enum's either way, so nothing is converted.  `None` keeps the operand's own type:
+    /// not a variant, a variant with its own operator (chosen first), or
+    /// `LOFT_NO_VARIANT_OPERATOR=1` (@PLN236 P2-G2).
+    fn op_left_enum(&self, form: &str, tp: &Type) -> Option<Type> {
+        let e = self.variant_parent_enum(tp)?;
+        if crate::env_once!(std::env::var_os("LOFT_NO_VARIANT_OPERATOR").is_some())
+            || self.data.find_op_method(u16::MAX, form, tp) != u32::MAX
+            || self.data.find_plain_method(u16::MAX, form, tp) != u32::MAX
+        {
+            return None;
+        }
+        Some(if matches!(tp, Type::Optional(_)) {
+            Type::optional(e)
+        } else {
+            e
+        })
+    }
+
     pub(crate) fn operator_unary(&mut self, form: &str, symbol: &str, tp: &Type) -> Option<u32> {
         if self.default || tp.is_unknown() {
             return None;
@@ -1600,8 +1625,14 @@ impl Parser {
         let (Type::Reference(own, _) | Type::Enum(own, _, _)) = operand.base() else {
             return None;
         };
-        let own = *own;
-        let operand = operand.unrewritten();
+        let mut own = *own;
+        let mut operand = operand.unrewritten();
+        if let Some(e) = self.op_left_enum(form, &operand) {
+            if let Type::Enum(d, _, _) = e.base() {
+                own = *d;
+            }
+            operand = e;
+        }
         let mut m = self.data.find_op_method(u16::MAX, form, &operand);
         if m == u32::MAX {
             m = self.data.find_plain_method(u16::MAX, form, &operand);

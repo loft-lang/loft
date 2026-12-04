@@ -1779,6 +1779,18 @@ impl Parser {
                     );
                     *code = Value::Null;
                     t = Type::Never;
+                } else if self.discovering > 0
+                    && self.one_generic_declaration(&variant_enums)
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_VARIANT_TYPE_BIND").is_some())
+                {
+                    // `@FR-G-Type` — the first read of an inferred generic literal learns its
+                    // instance from the field values, each read with no expected type.  A bare
+                    // variant of the literal's own generic enum (`Node { left: Leaf, value: 1,
+                    // right: Leaf }`) names no type variable, so it binds nothing, as a `null`
+                    // field does; the second read, against the instance, resolves it.  Refused
+                    // here it ended the literal before its `value` was read (@PLN236 P2-G1).
+                    *code = Value::Null;
+                    return Type::Unknown(0);
                 } else if let Some(e_nr) = self.sole_visible_variant_enum(&variant_enums) {
                     // @C157 — exactly one enum this file sees owns the name, so the name
                     // means its variant: a name is refused only when two definitions exist
@@ -2692,6 +2704,23 @@ impl Parser {
     /// this file can name, which a bare variant with no type context then belongs to; `None`
     /// when the file sees none of them or more than one.  An instance of a generic enum
     /// (`Slot<integer>`) never qualifies: which `T` is meant comes only from the context.
+    /// Do all of `variant_enums` belong to ONE generic declaration — its template and its
+    /// instances?  Then a bare variant name means that declaration's variant, at whichever
+    /// instance its context names; with no context there is none to choose, and an empty list
+    /// or a plain enum answers no.
+    fn one_generic_declaration(&self, variant_enums: &[u32]) -> bool {
+        let root = |e: u32| {
+            let i = self.data.def(e).instance_of;
+            if i == u32::MAX { e } else { i }
+        };
+        let Some(&first) = variant_enums.first() else {
+            return false;
+        };
+        let r = root(first);
+        self.data.def_type(r) == DefType::TypeTemplate
+            && variant_enums.iter().all(|&e| root(e) == r)
+    }
+
     fn sole_visible_variant_enum(&self, variant_enums: &[u32]) -> Option<u32> {
         let mut found = None;
         for &e_nr in variant_enums {

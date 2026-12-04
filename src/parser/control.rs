@@ -3521,6 +3521,10 @@ impl Parser {
                 }
             }
             Value::Null => {}
+            // A variable is left to the root check, which names why it is no place a caller
+            // can hold — a local's frame is freed, a by-value parameter is a copy — where the
+            // tuple refusal would call it a literal (@PLN236 P2-G3).
+            Value::Var(_) => {}
             _ => *ok = false,
         }
     }

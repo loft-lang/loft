@@ -745,6 +745,26 @@ impl Parser {
         crate::data::v_block(vec![read_dnr, read_clos], tp.clone(), "fn_ref_field_read")
     }
 
+    /// `@FR-B-RefType-Return`, `@FR-T-Ref-Rep` — is the function being parsed a `-> &(…)`, whose
+    /// call names the `__tuple<…>` record its body returns?  Then a struct's tuple field it
+    /// reads may be that place (`fn pair(h: Holder) -> &(integer, integer) { h.p }`), so it is
+    /// read with its address as a `&` link's source is (@PLN236 P2-G3).  The read is the same
+    /// value either way; only a return of it peels the address.  `LOFT_NO_TUPLE_PLACE_RETURN=1`
+    /// reads it without, which refuses the function again.
+    fn returns_tuple_place(&self) -> bool {
+        if (self.context as usize) >= self.data.definitions.len()
+            || crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PLACE_RETURN").is_some())
+        {
+            return false;
+        }
+        let def = self.data.def(self.context);
+        // The declared `&(…)` is held as the record type with `returned_ref` beside it, the
+        // type `prepare_place_return_expr` peels a returned tuple read to.
+        def.returned_ref
+            && matches!(def.returned().base(), Type::Reference(t, _)
+                if self.data.def(*t).name().starts_with("__tuple<"))
+    }
+
     /// A struct field of tuple type, read member by member at the synthetic `__tuple<…>`
     /// record's own offsets — [`Self::get_val`]'s tuple arm.
     pub(super) fn get_tuple_field(
@@ -766,7 +786,7 @@ impl Parser {
         // a `tuple_field_place` block holding the field's `OpGetField` beside the
         // member-wise read, which `stored_tuple_dest` peels for the link (loft#1883).
         // The same value, and no work-ref, so both passes allocate alike.
-        let place = (self.amp_pending || self.tuple_place_wanted)
+        let place = (self.amp_pending || self.tuple_place_wanted || self.returns_tuple_place())
             && tuple_d_nr != u32::MAX
             && crate::data::ref_tuple_is_record(&elems_vec);
         let field = place.then(|| {

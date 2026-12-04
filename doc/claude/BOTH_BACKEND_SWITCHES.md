@@ -709,6 +709,26 @@ answer is there.  **`LOFT_NO_RET_CALL_TEST=1`** copies it untested, so a callee'
 record of defaults (for an enum with fields, a record whose tag is 0): the bisect step for a
 `-> S?` that answers a record for a miss (`loft-suite/rules/types/N-Road/a-record-copied-from-a-calls-answer-is-absent-where-the-answer-is.loft`).
 
+**A generic enum's variant binds a type variable through its enum (`@FR-G-Type`, `@FR-C-Var`,
+default-ON, parse time, both backends)**: `o = Yes { v: 5 }; has(o)` binds `has<T>(o: Opt<T>)`'s
+`T` to `integer`, and `has(No)` is refused naming `T`.  **`LOFT_NO_VARIANT_TYPE_BIND=1`** matches
+the variant as itself again and hands an unbound call the template, which refuses `has(o)` and
+reports `has(No)` as an unknown definition
+(`loft-suite/rules/interfaces/G-Type/a-generic-enums-variant-literal-names-its-type-argument.loft`).
+
+**A `-> &(…)` is the `__tuple<…>` record whatever its members (`@FR-B-RefType-Return`,
+`@FR-T-Ref-Rep`, default-ON, parse time, both backends)**, and in such a function a struct's tuple
+field is read with its address.  **`LOFT_NO_TUPLE_PLACE_RETURN=1`** declares an all-scalar one a
+stack tuple again, which refuses `fn pair(h: Holder) -> &(integer, integer) { h.p }`
+(`loft-suite/rules/binding/B-RefType-Return/a-tuple-place-return-names-the-record-whatever-its-members.loft`).
+
+**A variant on the left of an operator reads as its enum (`@FR-Op-Left`, `@FR-C-Var`,
+default-ON, parse time, both backends)** where the variant declares no operator of its own:
+`a = Num { v: 2 }; a + b` takes `Expr`'s `plus`.  **`LOFT_NO_VARIANT_OPERATOR=1`** asks the
+variant alone again, which refuses the program — the bisect step for an operator call that
+resolves to an enum's member where a variant's was meant
+(`loft-suite/rules/operators/Op-Left/a-variant-on-the-left-takes-its-enums-operator.loft`).
+
 **A `-> vector<T>?` whose tail is `null` delivers into its buffer (`@FR-N-Road`, `@FR-O-Buffer`,
 default-ON, parse time, both backends)**, as every other vector return does: its early
 `return [lit]` fills the caller's buffer and its signature names the buffer, so a caller declared
