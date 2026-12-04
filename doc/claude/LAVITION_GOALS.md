@@ -37,10 +37,17 @@ here."  Its Check is the plainest on this page: such a game exists, and the owne
 
 What the picture is for follows from it: "my personal least concern is photo realistic
 imaging. I get a lot of joy out of architecture but that still can be achieved with 16x16
-tiles."  The worth is in what is built in the world, its houses, walls and roofs, and not in
-the fidelity of the image.  The vision says the same of the stack: "Not a photorealism
-project"
+tiles."  The worth is in what is built in the world, and not in the fidelity of the image.
+The vision says the same of the stack: "Not a photorealism project"
 ([LAVITION_VISION.md § What this is not](LAVITION_VISION.md#what-this-is-not)).
+
+And the architecture is a place, not a picture of one: "it is possible to have it as a photo
+in the background, but I want to live inside it. Walk the arched stairs, under the realistic
+bridges, between the pillars. Looking up at the high vaults."  So a building is geometry at
+the player's own measure, all of it reachable.  This is why real dimensions are the default
+and why a house is verified by walking it.  Its Check: a player at eye height climbs the
+stairs, passes under the bridge and between the pillars, and looks up at the vault, and
+nothing in view is a flat picture standing in for a building.
 
 ## What lavition is for
 
