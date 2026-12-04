@@ -1766,7 +1766,9 @@ impl Stores {
     #[must_use]
     pub fn child_rec_is_value(&self, content: u16) -> bool {
         (content as usize) < self.types.len()
-            && !self.types[content as usize].name.starts_with("__")
+            && (!self.types[content as usize].name.starts_with("__")
+                // `@C182` — a recursive struct's `τ?` field links its tagged `__nullable<τ>`.
+                || self.types[content as usize].name.starts_with("__nullable<"))
     }
 
     /// P213: register a `Parts::ChildRec(content)` type — a 4-byte u32

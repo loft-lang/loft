@@ -7111,6 +7111,13 @@ pub(crate) fn builtin_type_alias(name: &str) -> Option<&'static str> {
     })
 }
 
+/// `@C182`, C18 step 5b — is a recursive struct's `τ?` field a link to a tagged `__nullable<τ>`
+/// record?  `LOFT_NO_LINKED_TAG=1` keeps it a link to `τ` (BOTH_BACKEND_SWITCHES.md).
+#[must_use]
+pub fn linked_tag_enabled() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_LINKED_TAG").is_some())
+}
+
 impl Data {
     /// The definitions the C backend works from: each `#c_twin`'s loft body taken out, so the
     /// function is, to every pass of that backend, the `#c` binding it is there — the C routine
@@ -8941,7 +8948,16 @@ impl Data {
             return false;
         }
         let attr = &self.def(d_nr).attributes[a_nr];
-        if attr.constant || !matches!(attr.typedef, Type::Optional(_)) {
+        if attr.constant {
+            return false;
+        }
+        // `@C182` — a recursive struct's `τ?` field is rewritten to the tagged `__nullable<τ>`
+        // (`synth_nullable_struct_fields`) and stays out of line: the wrapper is asked for
+        // its payload, as the `τ?` it spells.
+        if let Some(payload) = self.linked_nullable_payload(&attr.typedef) {
+            return self.on_size_cycle(payload);
+        }
+        if !matches!(attr.typedef, Type::Optional(_)) {
             return false;
         }
         let target = match attr.typedef.base() {
@@ -8950,6 +8966,35 @@ impl Data {
             _ => return false,
         };
         !self.def(target).name.starts_with("__") && self.on_size_cycle(target)
+    }
+
+    /// Is `d_nr` a variant of a synthetic `__nullable<τ>` wrapper (its `Some`, whose `payload`
+    /// holds `τ` in line)?
+    #[must_use]
+    pub fn is_nullable_wrapper_variant(&self, d_nr: u32) -> bool {
+        if self.def_type(d_nr) != DefType::EnumValue {
+            return false;
+        }
+        let parent = self.def(d_nr).parent;
+        parent != u32::MAX && self.def(parent).name.starts_with("__nullable<")
+    }
+
+    /// `@C182`, C18 step 5b — the struct a field of type `tp` holds through a LINKED tagged
+    /// slot: `tp` is the `__nullable<τ>` wrapper and the rewrite gives it to fields of a
+    /// struct `τ` on a size cycle (`LOFT_NO_LINKED_TAG=1` keeps such a field a link to `τ`).
+    /// `None` for any other type.
+    #[must_use]
+    pub fn linked_nullable_payload(&self, tp: &Type) -> Option<u32> {
+        if !linked_tag_enabled() {
+            return None;
+        }
+        let Type::Enum(syn, true, _) = tp else {
+            return None;
+        };
+        if !self.def(*syn).name.starts_with("__nullable<") {
+            return None;
+        }
+        self.nullable_struct_payload(tp)
     }
 
     /// Does field `a_nr` of `d_nr` make its host contain itself — the fields that MUST be out
@@ -8969,10 +9014,18 @@ impl Data {
             Type::Enum(t, true, _) => *t,
             _ => return false,
         };
+        // A linked tagged slot (`@C182`) closes the cycle its payload closes: the wrapper
+        // holds the payload in line, so the walk goes through it.  The wrapper's own payload
+        // field lies on the same cycle and is never the edge that breaks it: the author's
+        // field is.
+        let wrapper = self.linked_nullable_payload(&attr.typedef).is_some();
+        if linked_tag_enabled() && self.is_nullable_wrapper_variant(d_nr) {
+            return false;
+        }
         if !matches!(
             self.def_type(target),
             DefType::Struct | DefType::Enum | DefType::EnumValue
-        ) || self.def(target).name.starts_with("__")
+        ) || (self.def(target).name.starts_with("__") && !wrapper)
         {
             return false;
         }

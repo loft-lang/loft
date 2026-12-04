@@ -676,6 +676,9 @@ impl Parser {
     /// present child) or releases the child for a null.  A call's returned store is given up
     /// to the copy, as `copy_ref` gives it up to `OpCopyRecord`.
     pub(crate) fn out_of_line_set(&mut self, field: Value, kt: i32, val: &Value) -> Value {
+        if let Some(syn) = self.linked_tag_syn(kt) {
+            return self.linked_tag_set(&field, kt, syn, val);
+        }
         if let Some(demoted) = self.place_demote(&field, kt, val) {
             return demoted;
         }

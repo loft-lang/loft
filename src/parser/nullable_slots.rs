@@ -563,6 +563,96 @@ impl Parser {
         }
     }
 
+    /// `@C182`, C18 step 5b — the `__nullable<τ>` a LINKED tagged field's content row `kt`
+    /// names, when `kt` is one: a recursive struct's `τ?` field links a tagged record.
+    pub(crate) fn linked_tag_syn(&self, kt: i32) -> Option<u32> {
+        if self.first_pass || kt <= 0 || !crate::data::linked_tag_enabled() {
+            return None;
+        }
+        let kt = u16::try_from(kt).ok()?;
+        if !self.database.type_name(kt).starts_with("__nullable<") {
+            return None;
+        }
+        (0..self.data.definitions()).find(|&d| {
+            self.data.def(d).known_type() == kt && self.data.def(d).name.starts_with("__nullable<")
+        })
+    }
+
+    /// `@C182`, C18 step 5b — a whole write of `val` into the LINKED tagged field `field` (its
+    /// link names a `__nullable<τ>` record, content row `kt`).  A value already in the tagged
+    /// form (a `Some` literal) and a `null` take `OpSetChildRec` as they are.  A dense `τ` is
+    /// wrapped: when it is null the child is released; when it is the payload of the child
+    /// the field already holds (`t.left = insert(t.left, k)` handing its argument back) nothing
+    /// moves; otherwise a `Some` record is built from it and copied in, which keeps the write
+    /// right when the value lies inside the child it replaces (`t.left = t.left!.left`).
+    pub(crate) fn linked_tag_set(&mut self, field: &Value, kt: i32, syn: u32, val: &Value) -> Value {
+        let k = Value::Int(kt);
+        if self.is_null_source(val) {
+            self.note_slot_nulled(field);
+            let null = self.cl("OpNullRefSentinel", &[]);
+            return self.cl("OpSetChildRec", &[field.clone(), null, k]);
+        }
+        if let Value::Block(bl) = val.unspan()
+            && matches!(&bl.result, Type::Enum(e, true, _) if *e == syn)
+        {
+            return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
+        }
+        let Some(struct_d) = self.nullable_payload_struct(syn) else {
+            return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
+        };
+        let some_d = self.data.variant_of(syn, "Some");
+        let some_kt = self.data.def(some_d).known_type();
+        let struct_kt = self.data.def(struct_d).known_type();
+        if some_d == u32::MAX || some_kt == u16::MAX || struct_kt == u16::MAX {
+            return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
+        }
+        let payload_pos = i32::from(self.database.position(some_kt, "payload"));
+        // The stash, as a tagged slot's write names its source (`emit_nullable_slot_write`):
+        // a projection's stash views its root, a call's owns the call's store.
+        let src_tp = Type::Reference(struct_d, Deps::none());
+        let src = self.vars.work_refs(&src_tp, &mut self.lexer);
+        let wrap = self.vars.work_refs(&Type::Enum(syn, true, Deps::none()), &mut self.lexer);
+        if src == u16::MAX || wrap == u16::MAX {
+            return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
+        }
+        if !stash_view_dep_off()
+            && let Some(root) = crate::use_analysis::projection_root(val, &self.data)
+            && root < self.vars.count()
+        {
+            self.vars.depend(src, root);
+        }
+        let null = self.cl("OpNullRefSentinel", &[]);
+        let release = self.cl("OpSetChildRec", &[field.clone(), null, k.clone()]);
+        let child = self.cl("OpRefFromChildRec", &[field.clone()]);
+        let held = self.cl(
+            "OpGetField",
+            &[child, Value::Int(payload_pos), Value::Int(i32::from(struct_kt))],
+        );
+        let same = self.cl("OpEqRef", &[Value::Var(src), held]);
+        let mut build = vec![
+            v_set(wrap, Value::Null),
+            self.cl("OpDatabase", &[Value::Var(wrap), Value::Int(i32::from(some_kt))]),
+        ];
+        build.extend(self.build_some_present(some_d, Value::Var(wrap), Value::Var(src)));
+        build.push(self.cl(
+            "OpSetChildRec",
+            &[field.clone(), Value::Var(wrap), k],
+        ));
+        let is_null = self.cl("OpRefIsNull", &[Value::Var(src)]);
+        v_block(
+            vec![
+                v_set(src, val.clone()),
+                v_if(
+                    is_null,
+                    release,
+                    v_if(same, Value::Null, v_block(build, Type::Void, "linked_tag_some")),
+                ),
+            ],
+            Type::Void,
+            "linked_tag_set",
+        )
+    }
+
     /// @PLN25 E2a.5 / loft#896 — emit "this `__nullable<S>` slot is ABSENT" against `to`, the
     /// slot's own `OpGetField`/element ref.
     ///

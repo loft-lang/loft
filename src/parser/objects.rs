@@ -9558,7 +9558,17 @@ impl Parser {
                 "OpGetField",
                 &[code.clone(), Value::Int(item_pos), Value::Int(enum_kt)],
             );
-            let clear = self.build_nullable_set_null(syn, field_ref);
+            // `@C182` — a LINKED tagged field holds a record number, not the tag: absent is
+            // the link's own `0`, which `OpSetChildRec` writes (and the release of a child the
+            // record held, when the literal is built into one).
+            let clear = if let Some(a_nr) = self.data.def(td_nr).attr_names.get(field).copied()
+                && self.data.field_is_out_of_line(td_nr, a_nr)
+            {
+                let null = self.cl("OpNullRefSentinel", &[]);
+                self.cl("OpSetChildRec", &[field_ref, null, Value::Int(enum_kt)])
+            } else {
+                self.build_nullable_set_null(syn, field_ref)
+            };
             list.push(clear);
             return None;
         }
