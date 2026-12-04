@@ -650,6 +650,7 @@ a leak or a double release in a user's tree or list at the shape it names; the f
 | `LOFT_NO_COPY_VIEW_WALK=1` | `@FR-R-CopyView`, walk clause (scope pass) | a cursor that only walks (`t = t.left`, a `match` payload stepped into it) is a copy again | a read-only lookup or a walk over a list |
 | `LOFT_NO_HOST_STORE=1` | `@FR-R-HostStore` (after every body is settled) | a write-back `t.f = g(t.f, …)` mints a store per call and copies the result into `t`'s | the textbook recursion that builds a tree |
 | `LOFT_NO_HOST_RESULT=1` | `@FR-R-HostStore`, literal clause | a call's answer handed to a literal's out-of-line field is copied in, not adopted by its number | `Add { l: gen(…), r: gen(…) }` |
+| `LOFT_NO_HOST_NODE_STORE=1` | `@FR-R-HostStore`, result clause | a call inside an answered literal is handed the caller's buffer, not the literal's store: with no result bound before the literal each child's store leaks | `Add { l: dbl(l), r: dbl(r) }` in every arm of `dbl` |
 
 `LOFT_TRACE_HOST_STORE=1` names each call `(R-HostStore)` admits or declines.
 

@@ -124,6 +124,11 @@ now names `x: G<integer> = …`.  `b as P` read `Unknown cast from G<integer> to
 base, set off four more errors; it now says once that a generic enum's variant has no type of its
 own and names the `match`.
 
+**A recursion that rebuilds every node frees what it builds.**  `fn dbl(x: Expr) -> Expr {
+match x { Num { v } => Num { v: v * 2 }, Add { l, r } => Add { l: dbl(l), r: dbl(r) }, … } }`,
+every arm a new variant over its own calls, answered right but left one store behind per child
+call, on both backends.  It now leaves none.
+
 **`loft test --native` names an `exit(n)`.**  A test that called `exit(2)` was reported as
 `native run failed (exit 1)`; it now reads `exit(2)`, as on the interpreter.
 
