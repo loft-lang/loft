@@ -50,3 +50,21 @@ handed down), so it lands with P4 — and only after it matches today's measured
 tester laptop; where it does not, the cache stays until it does.  A3 now takes out the three
 defects that do not depend on P4: the scan in every free, the pinning that hides a stray free,
 and the main-thread-only parks.
+
+## The prediction and the gate (owner, at approval)
+
+**Prediction: A1 is FASTER than the caches, not only equal.**  The reused buffer lives in a
+local the C compiler can keep in a register, where the caches load and store a static slot on
+every call, test whether it is empty, and (the slice pool) scan the pool inside every free.  The
+local works the same on a `par` worker, which today runs without the parks, and the compiler
+sees the buffer's whole life, so it can optimise around it.  P4 measures each cache's static form
+against the cache on the tester laptop (`--ship`) and records the result here: each one is
+expected at or below the cache's time.
+
+**The gate: the reuse points must be decided correctly.**  A hoisted or handed-down buffer that
+is reused while a value in it is still read is a silent wrong answer, so each static form is
+checked before its cache goes: the old and new binary on the corpus and the suite on both
+backends with identical output, `LOFT_STRICT_STORES` and the leak gate clean, the store-records
+checker CLEAN, and a cell per reuse shape (a loop pass, a call handing its buffer down, a
+recursive call, a `par` worker) that is shown to FAIL on a build whose reuse point is moved one
+statement too early (`make falsify`).
