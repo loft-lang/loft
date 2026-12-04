@@ -1,7 +1,7 @@
-diff --git a/src/parser/control.rs b/src/parser/control.rs
---- a/src/parser/control.rs
-+++ b/src/parser/control.rs
-@@ -16876,15 +16876,13 @@ impl Parser {
+diff --git a/src/parser/type_intrinsics.rs b/src/parser/type_intrinsics.rs
+--- a/src/parser/type_intrinsics.rs
++++ b/src/parser/type_intrinsics.rs
+@@ -80,15 +80,13 @@ impl Parser {
              let mut drop = Value::Null;
              self.lexer.revert(lnk);
              let tp = self.expression(&mut drop);
@@ -22,7 +22,7 @@ diff --git a/src/parser/control.rs b/src/parser/control.rs
                  }
              } else if matches!(tp.base(), Type::Tuple(_)) || self.data.type_elm(&tp) != u32::MAX {
                  found = true;
-@@ -16908,42 +16906,6 @@ impl Parser {
+@@ -112,42 +110,6 @@ impl Parser {
          self.count_type()
      }
  

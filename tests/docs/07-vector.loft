@@ -72,9 +72,14 @@ fn main() {
   //   Add 'if condition' after 'in vector' to visit only matching elements.
   //   Write 'v#remove' inside the loop body to delete the current element.
   // Here we keep only multiples of 3 by removing everything else.
-  // Note: you cannot append to a vector (v += [...]) while iterating over it —
-  // that is a compile error because the loop would then visit the new elements too,
-  // which could loop forever.
+  // A loop follows the element it gave last while the vector changes under it: an
+  // element removed ahead of it ('x.remove(0)', 'x.clear()') is skipped, none is given
+  // twice, and an element appended ahead of it is visited in its turn. So writing
+  // 'x += [...]' directly in the body of a loop over 'x' is a compile error ("Cannot add
+  // elements to 'x' while it is being iterated"), because an append on every step would
+  // never end; an append that reaches 'x' through a function it is passed to is allowed,
+  // and the loop visits what it added. Reordering the vector it walks ('x.sort()',
+  // 'x.reverse()') is refused, unless a 'break' or 'return' follows it directly.
   x +=[12, 14, 15];
   for v in x if v % 3 != 0 {
     v#remove;

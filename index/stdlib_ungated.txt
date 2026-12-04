@@ -86,6 +86,15 @@ OpCoroutineRetain
 OpCoroutineReturn
 OpCoroutineYield
 OpCreateStack
+OpCursorCount
+OpCursorIndex
+OpCursorKeepCount
+OpCursorNextPos
+OpCursorPeek
+OpCursorRemove
+OpCursorSetPos
+OpCursorStageKeyedRemove
+OpCursorStageVecRemove
 OpDatabase
 OpDatabaseNP
 OpDemoteRec
@@ -319,6 +328,7 @@ OpSlotTag
 OpSortVector
 OpStaticCall
 OpStep
+OpStepKey
 OpStoreBuf
 OpStoreBufOnly
 OpStoreLive
@@ -328,6 +338,8 @@ OpTextCharacter
 OpTextCharacterNullable
 OpTextEndJump
 OpTextNullJump
+OpTextSliceEnd
+OpTextSliceStart
 OpTextWalkStep
 OpVarBool
 OpVarCharacter
@@ -347,6 +359,15 @@ OpVecSetInt
 OpVectorIsNull
 OpVectorRef
 OpVectorRefNullable
+OpWalkBegin
+OpWalkEnd
+OpWalkEndFrame
+OpWalkIsLast
+OpWalkItemAt
+OpWalkLast
+OpWalkReordered
+OpWalkStep
+OpWalkVec
 __iface_20#2_#compare
 __iface_20#2_OpLt
 __iface_24#2_OpEq
@@ -361,7 +382,10 @@ __iface_34#2_OpMin
 __iface_37#2_scale
 __iface_39#1_#to_text
 __iface_547#1_children
+__iface_821#1_#next
 i_7integer_n_sum
+n___cursor_text
+n___cursor_text_slice
 n___ledger
 n___ledger_div
 n_assert
@@ -509,6 +533,7 @@ t_6T#2#g2_OpLt
 t_6T#3#g2_#plus
 t_6T#3#g2_OpAdd
 t_6T#5#g1_children
+t_6T#6#g1_#next
 t_6single_#compare
 t_6single_#divided_by
 t_6single_#minus

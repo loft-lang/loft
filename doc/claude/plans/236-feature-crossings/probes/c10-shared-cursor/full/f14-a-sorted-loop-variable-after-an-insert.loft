@@ -1,0 +1,14 @@
+struct P { k: integer, v: text }
+fn ad_s(s: &sorted<P[k]>, k: integer) { s += [P{k:k,v:"x{k}"}]; }
+fn ms() -> sorted<P[k]> { [P{k:2,v:"a"}, P{k:4,v:"b"}, P{k:6,v:"e"}] }
+fn mi() -> index<P[k]> { [P{k:2,v:"a"}, P{k:4,v:"b"}, P{k:6,v:"e"}] }
+fn main() {
+  s = ms(); r = ""; for p in s { if p.k == 4 { s += [P{k:3,v:"c"}]; } r += "{p.v}"; } println("s-before-inline {r}");
+  s = ms(); r = ""; for p in s { if p.k == 4 { ad_s(s, 3); } r += "{p.v}"; } println("s-before-call   {r}");
+  s = ms(); r = ""; for p in s { if p.k == 4 { s += [P{k:5,v:"c"}]; } r += "{p.v}"; } println("s-after-inline  {r}");
+  s = ms(); r = ""; for p in s { if p.k == 4 { s += [P{k:3,v:"c"}]; p.v = "W"; } } println("s-write {s[4]!.v} {s[3]!.v}");
+  i = mi(); r = ""; for p in i { if p.k == 4 { i += [P{k:3,v:"c"}]; } r += "{p.v}"; } println("i-before-inline {r}");
+  s = ms(); r = ""; for p in s { if p.k == 4 { s[2] = null; } r += "{p.v}"; } println("s-delbefore     {r}");
+  // plain view controls
+  s = ms(); q = s[4]!; s += [P{k:3,v:"c"}]; println("view-ins {q.v}");
+}

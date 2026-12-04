@@ -1,0 +1,6 @@
+// EXPECT: {ws:[{m:M1,n:2},{m:M3,n:4}]}
+struct M { a: integer }
+operator to_text(self: M) -> text { "M{self.a}" }
+struct W { m: M, n: integer }
+struct Deep { ws: vector<W> }
+fn main() { d = Deep { ws: [W { m: M { a: 1 }, n: 2 }, W { m: M { a: 3 }, n: 4 }] }; println("{d}"); }

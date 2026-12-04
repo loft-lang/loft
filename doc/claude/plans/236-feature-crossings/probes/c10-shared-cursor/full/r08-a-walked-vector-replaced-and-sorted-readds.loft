@@ -1,0 +1,14 @@
+struct P { k: integer, v: text }
+fn put(h: &hash<P[k]>, k: integer, v: text) { h += [P{k:k,v:v}]; }
+fn del(h: &hash<P[k]>, k: integer) { h[k] = null; }
+fn hreset(h: &hash<P[k]>) { h = [P{k:100,v:"z"}]; }
+fn vreset(v: &vector<integer>) { v = [7, 7, 7, 7, 7]; }
+fn mh() -> hash<P[k]> { [P{k:2,v:"a"}, P{k:4,v:"b"}, P{k:6,v:"e"}] }
+fn main() {
+  v = [1, 2, 3]; r = ""; for x in v { r += " {x}"; if x == 1 { vreset(v); } } println("q5 vector, call reassigns:{r}");
+  w = [1, 2, 3]; r = ""; for x in w { r += " {x}"; if x == 1 { w = [7, 7, 7, 7, 7]; } } println("q6 vector, body reassigns:{r}");
+  s: sorted<P[k]> = [P{k:2,v:"a"}, P{k:4,v:"b"}, P{k:6,v:"e"}];
+  r = ""; for p in s { r += " {p.k}{p.v}"; if p.k == 2 { s[4] = null; s += [P{k:4,v:"READD"}]; } } println("q7 sorted, remove+re-add ahead:{r}");
+  s = [P{k:2,v:"a"}, P{k:4,v:"b"}, P{k:6,v:"e"}];
+  r = ""; for p in s { r += " {p.k}"; if p.k == 4 { s[4] = null; s += [P{k:4,v:"again"}]; } } println("q8 sorted, remove+re-add current:{r} len={len(s)}");
+}

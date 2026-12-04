@@ -1477,7 +1477,14 @@ impl Stores {
         } else {
             crate::hash::stride_for(u32::from(self.size(c)))
         };
-        crate::hash::reserve(data, count, stride, &mut self.allocations, &keys);
+        crate::hash::reserve_with_scratches(
+            data,
+            count,
+            stride,
+            &mut self.allocations,
+            &keys,
+            &mut self.live_scratches,
+        );
     }
 
     /// `LOFT_KEYED_VERIFY`'s check of one `hash::probe_for_insert` answer against the
@@ -1576,7 +1583,7 @@ impl Stores {
                     self.verify_probe(data, rec, tp, &probed);
                 }
                 match probed {
-                    hash::Probed::Free { bucket, index, tag } => hash::add_at(
+                    hash::Probed::Free { bucket, index, tag } => hash::add_at_with_scratches(
                         data,
                         rec,
                         bucket,
@@ -1584,18 +1591,18 @@ impl Stores {
                         tag,
                         &mut self.allocations,
                         &self.types[tp as usize].keys,
+                        &mut self.live_scratches,
                     ),
                     hash::Probed::Present {
                         entry: existing,
                         bucket,
                         index,
                     } if keys::keyed_replace_enabled() => {
-                        // The new record takes the displaced entry's bucket: the unlink,
-                        // its back-shift and the second walk of `hash::add` all left the
-                        // table exactly as this one write does.  The displaced entry is
-                        // released as `displace_keyed` releases it — claims first, then
-                        // its slot, and only by the collection that owns it.
-                        self.forget_in_scratches(data, &existing);
+                        // The new record takes the displaced entry's bucket (`@FR-I-Snapshot`):
+                        // the unlink, its back-shift and the second walk of `hash::add` all left
+                        // the table exactly as this one write does, and live snapshot scratches
+                        // keep the key by pointing at `rec` instead of `existing`.
+                        self.replace_in_scratches(data, &existing, rec);
                         let gone = hash::replace_at(data, bucket, index, &mut self.allocations);
                         if !secondary {
                             self.release_hash_entry(data, &existing, gone, c);
@@ -1619,23 +1626,29 @@ impl Stores {
                         entry: existing, ..
                     } => {
                         self.displace_keyed(data, &existing, tp, c, secondary);
-                        displaced = Some(existing);
-                        let filed = hash::add(
+                        let filed = hash::add_with_scratches(
                             data,
                             rec,
                             &mut self.allocations,
                             &self.types[tp as usize].keys,
+                            &mut self.live_scratches,
                         );
+                        self.replace_in_scratches(data, &existing, &filed);
+                        displaced = Some(existing);
                         self.last_filed = (filed != *rec).then_some((*rec, filed));
                     }
                     hash::Probed::Unknown => {
                         displaced = self.dedup_keyed(data, rec, tp, c, secondary);
-                        let filed = hash::add(
+                        let filed = hash::add_with_scratches(
                             data,
                             rec,
                             &mut self.allocations,
                             &self.types[tp as usize].keys,
+                            &mut self.live_scratches,
                         );
+                        if let Some(existing) = &displaced {
+                            self.replace_in_scratches(data, existing, &filed);
+                        }
                         self.last_filed = (filed != *rec).then_some((*rec, filed));
                     }
                 }
@@ -1713,12 +1726,16 @@ impl Stores {
                 }
             }
             InsertKind::Trie(c) => {
-                // @FR-Col-Insert, @C68 — a trie key names one record: the record already filed
-                // under this key is displaced first, as a hash's is.  (A spatial keeps both:
-                // its key is a point, and two records may share one.)
+                // @FR-Col-Insert, @FR-I-Snapshot, @C68 — a trie key names one record: the record
+                // already filed under this key is displaced first and replaced in any live
+                // snapshot walk.  (A spatial keeps both: its key is a point, and two records may
+                // share one.)
                 displaced = self.dedup_keyed(data, rec, tp, c, secondary);
                 let keys = self.types[tp as usize].keys.clone();
                 crate::trie_db::add(data, rec, &mut self.allocations, &keys);
+                if let Some(existing) = &displaced {
+                    self.replace_in_scratches(data, existing, rec);
+                }
             }
             InsertKind::Radix => {
                 // @PLN48 S2 — no dedup: two records may share a cell (they differ in
@@ -2397,6 +2414,7 @@ impl Stores {
         }
         store.buffer(v_rec).copy_within(from..to, 0);
         store.set_u32_raw(v_rec, 4, n);
+        crate::walks::keep_range(db, lo, hi - lo, &mut self.allocations);
         true
     }
 
@@ -3016,6 +3034,7 @@ impl Stores {
                 let rec = store.claim(words);
                 store.set_u32_raw(db.rec, db.pos, rec);
                 store.set_u32_raw(rec, 4, 0);
+                crate::walks::allocated(db, rec, &mut self.allocations);
             }
         }
         let new_db = vector::vector_append(db, size, &mut self.allocations);
@@ -3206,12 +3225,13 @@ impl Stores {
             let new_vec = store.resize(vec_rec, vector::checked_vec_cap(total, size));
             if new_vec != vec_rec {
                 store.set_u32_raw(db.rec, db.pos, new_vec);
+                crate::walks::rekey(db.store_nr, vec_rec, new_vec, &mut self.allocations);
                 // track the relocation so the length write below lands
                 // in the current record instead of the freed one.
                 vec_rec = new_vec;
             }
         }
-        store.set_u32_raw(vec_rec, 4, length + adding);
+        keys::mut_store(db, &mut self.allocations).set_u32_raw(vec_rec, 4, length + adding);
     }
 
     /// `T.parse`: read the value at `rd` into the `tp` at `to`, writing it as it is read.

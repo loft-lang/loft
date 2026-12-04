@@ -1,0 +1,8 @@
+// EXPECT: 2 4 6 | 3 | 3
+use cgen;
+fn main() {
+  g = cgen::evens(); s = "";
+  for x in g { s += " {x}"; if x == 6 { break; } }
+  h = cgen::plain() as iterator<integer[#count]>; for y in h { }
+  println("{s.trim()} | {g#count} | {h#count}");
+}

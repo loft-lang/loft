@@ -9058,8 +9058,10 @@ fn a_u32_element_write_is_a_held_store_and_a_run_of_them_is_one_fill() {
         "the guarded run of one u32 is a fill:\n{}",
         body("n_span")
     );
+    // `ramp` writes at the counter of a range over the vector's own length: the held store,
+    // through the proven put (`@FR-R-Base`'s counter clause for a write, @C178).
     assert!(
-        body("n_ramp").contains("loft_vh_set_u32"),
+        body("n_ramp").contains("loft_vh_put_u32("),
         "a u32 element write is the held store:\n{}",
         body("n_ramp")
     );
@@ -9762,4 +9764,370 @@ fn main() {
         );
     }
     let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-R-WorkPark`'s bind clause: a local that takes a work text's buffer at
+/// `@FR-R-BufferReturn`'s bind (`out = body(n)`, `body` answering its work buffer) parks that
+/// buffer at its release instead of freeing it, so the next call does not grow the text again
+/// from nothing.  The values are the same either way — three calls of different lengths, the
+/// shorter after the longer.
+#[test]
+fn a_local_bound_to_a_work_buffer_parks_it_at_its_release() {
+    if !have_cc() {
+        eprintln!("skipped: no cc on PATH");
+        return;
+    }
+    let dir = scratch("bind_park");
+    let file = dir.join("bind.loft");
+    fa::write(
+        &file,
+        "fn body(n: integer) -> text {\n\
+           out = \"\";\n\
+           for i in 0..n { out = out + \"{i}\"; }\n\
+           out\n\
+         }\n\
+         fn count_of(n: integer) -> integer {\n\
+           out = body(n);\n\
+           size(out)\n\
+         }\n\
+         fn main() { println(\"{count_of(5)} {count_of(12)} {count_of(3)}\"); }\n",
+    )
+    .expect("write program");
+    let c = dir.join("bind.c");
+    let emitted = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .arg("--emit-c")
+        .arg(&c)
+        .arg(&file)
+        .output()
+        .expect("run loft --emit-c");
+    assert!(
+        emitted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&emitted.stderr)
+    );
+    let text = fa::read_to_string(&c).expect("read the C");
+    let mut at = None;
+    let mut pos = 0;
+    for line in text.split_inclusive('\n') {
+        if line.contains(" n_count_of__fr(") && line.trim_end().ends_with('{') {
+            at = Some(pos);
+            break;
+        }
+        pos += line.len();
+    }
+    let at = at.expect("n_count_of has no body");
+    let end = text[at..].find("\n}\n").map_or(text.len(), |e| at + e);
+    let body = &text[at..end];
+    let bound = |l: &&str| l.contains("_out);") && !l.contains("__work");
+    assert!(
+        body.lines()
+            .filter(bound)
+            .any(|l| l.contains("loft_wpark_put(cx, &loft_wp_n_count_of_")),
+        "the bound local parks the work text's buffer:\n{body}"
+    );
+    assert!(
+        !body
+            .lines()
+            .filter(bound)
+            .any(|l| l.contains("loft_text_free(")),
+        "the bound local is never freed:\n{body}"
+    );
+    let exe = dir.join("bind");
+    let cc = loft::platform::process::harness_command("cc")
+        .args(["-std=c11", "-O2"])
+        .arg(&c)
+        .arg("-o")
+        .arg(&exe)
+        .arg("-lm")
+        .output()
+        .expect("run cc");
+    assert!(
+        cc.status.success(),
+        "{}",
+        String::from_utf8_lossy(&cc.stderr)
+    );
+    let out = loft::platform::process::harness_command(&exe)
+        .output()
+        .expect("run");
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "5 14 3\n");
+}
+
+/// `@FR-R-Base`'s counter clause for a WRITE (@C178): in `for i in 0..len(v)` with `v` held for
+/// the loop, `v[i] = …` writes through the proven put, as `v[i]` reads through the proven read.
+/// A range over ANOTHER vector's length proves nothing about `v`, so that write keeps its test
+/// and ignores the indices past `v`'s end.  Each program's answer is hand-computed.
+#[test]
+fn a_counter_write_inside_its_vector_takes_no_index_test() {
+    if !have_cc() {
+        eprintln!("skipped: no cc on PATH");
+        return;
+    }
+    let dir = scratch("counter_write");
+    let cases = [
+        (
+            "own",
+            "fn main() { v = [9, 9, 9, 9]; for i in 0..len(v) { v[i] = i * 2 + 1; } println(\"{v}\"); }\n",
+            true,
+            "[1,3,5,7]\n",
+        ),
+        (
+            "other",
+            "fn main() { v = [1, 2]; w = [5, 5, 5, 5]; for i in 0..len(w) { v[i] = 7; } \
+             println(\"{v} {len(v)}\"); }\n",
+            false,
+            "[7,7] 2\n",
+        ),
+    ];
+    for (name, src, proven, want) in cases {
+        let file = dir.join(format!("{name}.loft"));
+        fa::write(&file, src).expect("write program");
+        let c = dir.join(format!("{name}.c"));
+        let emitted = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .arg("--emit-c")
+            .arg(&c)
+            .arg(&file)
+            .output()
+            .expect("run loft --emit-c");
+        assert!(
+            emitted.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&emitted.stderr)
+        );
+        let text = fa::read_to_string(&c).expect("read the C");
+        assert_eq!(
+            text.contains("loft_vh_put_int(cx, h"),
+            proven,
+            "{name}: the write is {}proven",
+            if proven { "" } else { "not " }
+        );
+        let exe = dir.join(name);
+        let cc = loft::platform::process::harness_command("cc")
+            .args(["-std=c11", "-O2"])
+            .arg(&c)
+            .arg("-o")
+            .arg(&exe)
+            .arg("-lm")
+            .output()
+            .expect("run cc");
+        assert!(
+            cc.status.success(),
+            "{}",
+            String::from_utf8_lossy(&cc.stderr)
+        );
+        let out = loft::platform::process::harness_command(&exe)
+            .output()
+            .expect("run");
+        assert_eq!(String::from_utf8_lossy(&out.stdout), want, "{name}");
+    }
+}
+
+/// `@FR-R-InlineLeaf`'s lambda clause: the native live tier keeps its program open (live
+/// reload), and still inlines a lambda literal into the one function that writes it, so
+/// `v.map(|x| …)` and `v.filter(|x| …)` cost their comprehension there instead of a framed call
+/// per element.  `LOFT_NO_INLINE_OPEN_LAMBDA=1` keeps the calls: the falsifier.
+#[test]
+fn the_native_live_tier_inlines_a_lambda_literal_into_its_function() {
+    let dir = scratch("open_lambda");
+    let file = dir.join("lam.loft");
+    fa::write(
+        &file,
+        "fn main() {\n\
+           v: vector<integer> = [1, 2, 3, 4];\n\
+           w = v.map(|x| { x * 2 });\n\
+           f = v.filter(|x| { x % 2 == 0 });\n\
+           println(\"{w} {f}\");\n\
+         }\n",
+    )
+    .expect("write program");
+    let emit = |off: bool| {
+        let c = dir.join(if off { "lam_off.c" } else { "lam.c" });
+        let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+        cmd.arg("--native-c")
+            .arg("--native-emit")
+            .arg(&c)
+            .arg(&file)
+            .env("LOFT_NO_CACHE", "1");
+        if off {
+            cmd.env("LOFT_NO_INLINE_OPEN_LAMBDA", "1");
+        }
+        let out = cmd.output().expect("run loft --native-c --native-emit");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let text = fa::read_to_string(&c).expect("read the unit");
+        let body_fn = reached_body(&text, "n_main");
+        let at = definition_of(&text, &body_fn).expect("n_main's body is written");
+        let end = text[at..].find("\n}\n").map_or(text.len(), |e| at + e);
+        text[at..end].contains("n___lambda_main_")
+    };
+    assert!(
+        !emit(false),
+        "the open native tier still calls a lambda literal from n_main"
+    );
+    assert!(
+        emit(true),
+        "LOFT_NO_INLINE_OPEN_LAMBDA=1 should keep the lambda calls"
+    );
+}
+
+/// `@FR-I-Item`: a generic body's loop item typed by a type variable is not split.  The
+/// instances clone the body, so a split there reached an instance at `text` as a `__cur_` step
+/// copy of each element that nothing freed (16 bytes per walk under valgrind, interpreter and C
+/// alike).  The record instances walk as the generic body always did.
+#[test]
+fn a_generic_loop_at_text_takes_no_step_copy() {
+    let dir = scratch("generic_text_item");
+    let file = dir.join("keep.loft");
+    fa::write(
+        &file,
+        "fn keep<T>(v: vector<T>, f: fn(T) -> boolean) -> vector<T> { v.filter(f) }\n\
+         fn main() {\n\
+           t = [\"p\", \"qq\"];\n\
+           println(\"{keep(t, |x| { len(x) > 1 })}\");\n\
+         }\n",
+    )
+    .expect("write program");
+    let c = dir.join("keep.c");
+    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .arg("--emit-c")
+        .arg(&c)
+        .arg(&file)
+        .env("LOFT_NO_CACHE", "1")
+        .output()
+        .expect("run loft --emit-c");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = fa::read_to_string(&c).expect("read the unit");
+    let body_fn = reached_body(&text, "i_4text_n_keep");
+    let at = definition_of(&text, &body_fn).expect("the text instance is written");
+    let end = text[at..].find("\n}\n").map_or(text.len(), |e| at + e);
+    assert!(
+        !text[at..end].contains("__cur_"),
+        "the instance at text copies each element into a step variable"
+    );
+}
+
+/// `@FR-L-CapKeep`: the kept-record hand-over is emitted only for a closure built in a loop.
+/// Only such a site builds twice in one frame, so only its records coexist; for a site built
+/// once the displaced record and every taker are one record, and the hand-over is dead code
+/// that grew with the frame's fn-refs times their rebinds (a closure test's C doubled and its
+/// compile time rose tenfold).  `LOFT_NO_LOOP_ONLY_HANDOVER=1` emits it for every site: the
+/// falsifier.
+#[test]
+fn a_closure_built_outside_a_loop_takes_no_kept_record_handover() {
+    let dir = scratch("handover_loop_only");
+    let file = dir.join("keep.loft");
+    fa::write(
+        &file,
+        "struct E { a: integer }\n\
+         fn write_through(out: &fn() -> integer) {\n\
+           d: E = E { a: 88 };\n\
+           out = fn() -> integer { d.a };\n\
+         }\n\
+         fn main() {\n\
+           c: E = E { a: 99 };\n\
+           g: fn() -> integer = fn() -> integer { c.a };\n\
+           write_through(g);\n\
+           k: E = E { a: 7 };\n\
+           f: fn() -> integer = fn() -> integer { k.a };\n\
+           f = fn() -> integer { 100 + k.a };\n\
+           println(\"{g()} {f()}\");\n\
+         }\n",
+    )
+    .expect("write program");
+    let emit = |handover_everywhere: bool| {
+        let c = dir.join(if handover_everywhere {
+            "all.c"
+        } else {
+            "loop.c"
+        });
+        let mut cmd = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"));
+        cmd.arg("--emit-c")
+            .arg(&c)
+            .arg(&file)
+            .env("LOFT_NO_CACHE", "1");
+        if handover_everywhere {
+            cmd.env("LOFT_NO_LOOP_ONLY_HANDOVER", "1");
+        }
+        let out = cmd.output().expect("run loft --emit-c");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        fa::read_to_string(&c).expect("read the unit")
+    };
+    assert!(
+        !emit(false).contains("__kept_"),
+        "a closure built once per frame takes the kept-record hand-over"
+    );
+    assert!(
+        emit(true).contains("__kept_"),
+        "the falsifier: with the hand-over at every site the frame names a kept view"
+    );
+}
+
+/// The lowering census reads only what the C writer emitted: a writer attempt it declines (here
+/// `make_db`'s transient twin, which cannot hold `OpReplaceKeyed`) leaves no `LOFT_TRACE_BIND_C`
+/// rows (`Cx::trace_attempt`).  Its rows for the statements it reached used to stay, so line
+/// `Db { … }` read R3, R3, B0 against the interpreter's R3, B0 and the census paired B0 with
+/// the stray R3.  Falsified by writing the rows straight through inside an attempt: the
+/// repeated R3 row comes back.
+#[test]
+fn a_declined_writer_attempt_leaves_no_bind_trace_rows() {
+    let dir = scratch("trace_attempt");
+    let file = dir.join("mk.loft");
+    fa::write(
+        &file,
+        "struct ES { k: text, v: integer }\n\
+         struct EH { k: text, v: integer }\n\
+         struct EI { k: text, v: integer }\n\
+         struct EV { k: text, v: integer }\n\
+         struct Db { tag: text, by_sorted: sorted<ES[k]>, by_hash: hash<EH[k]>, by_index: index<EI[k]>, vec: vector<EV> }\n\
+         fn make_sorted() -> sorted<ES[k]> { [ES { k: \"b\", v: 20 }, ES { k: \"a\", v: 10 }] }\n\
+         fn make_hash() -> hash<EH[k]> { [EH { k: \"b\", v: 20 }, EH { k: \"a\", v: 10 }] }\n\
+         fn make_index() -> index<EI[k]> { [EI { k: \"b\", v: 20 }, EI { k: \"a\", v: 10 }] }\n\
+         fn make_db() -> Db {\n\
+           Db { tag: \"live\", by_sorted: make_sorted(), by_hash: make_hash(), by_index: make_index(), vec: [EV { k: \"x\", v: 7 }] }\n\
+         }\n\
+         fn main() {\n\
+           db = make_db();\n\
+           println(\"{db.tag} {len(db.vec)}\");\n\
+         }\n",
+    )
+    .expect("write program");
+    let trace = dir.join("bind_c.tsv");
+    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .arg("--native-c")
+        .arg(&file)
+        .env("LOFT_NO_CACHE", "1")
+        .env("LOFT_TRACE_BIND_C", &trace)
+        .output()
+        .expect("run loft --native-c");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "live 1\n");
+    let text = fa::read_to_string(&trace).expect("read the trace");
+    let mut seen = std::collections::HashMap::new();
+    for row in text.lines().filter(|l| l.starts_with("n_make_db\t")) {
+        *seen.entry(row.to_string()).or_insert(0) += 1;
+    }
+    assert!(!seen.is_empty(), "the trace names make_db's binds:\n{text}");
+    let repeated: Vec<&String> = seen
+        .iter()
+        .filter(|(_, n)| **n > 1)
+        .map(|(r, _)| r)
+        .collect();
+    assert!(
+        repeated.is_empty(),
+        "a declined attempt's rows stayed in the trace: {repeated:?}"
+    );
 }

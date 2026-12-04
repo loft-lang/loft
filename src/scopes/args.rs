@@ -314,6 +314,11 @@ impl Scopes<'_> {
                 let call = std::mem::replace(m, Value::Var(tmp));
                 preamble.push(self.lift_set(tmp, call, function, data));
                 lifted = true;
+            } else if let Some(gen_tp) = Self::inline_generator_return(m, data, outer_call) {
+                let tmp = self.new_lift_var(function, &gen_tp);
+                let call = std::mem::replace(m, Value::Var(tmp));
+                preamble.push(v_set(tmp, call));
+                lifted = true;
             } else if let Some((w, absorb)) = self.inline_built_borrow_source(m, outer_call, data)
                 && !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_ARG_NAME").is_some())
             {
@@ -670,14 +675,21 @@ impl Scopes<'_> {
                             self.mark_lift_handoff(v, arg_idx, transfer_copy, moved_arg);
                         }
                     }
-                    // the remaining Call may also be struct-returning
-                    // (e.g. normalize3(__lift_1) inside add_dir).  Lift it too.
+                    // the remaining Call may also be struct-returning or generator-returning
+                    // (e.g. normalize3(__lift_1) inside add_dir, or __cursor_vector(held(c, h).v)
+                    // inside step2).  Lift it too.
                     if let Some(tp) =
                         self.inline_struct_return(&final_val, data, outer_call, function)
                     {
                         let tmp = self.new_lift_var(function, &tp);
                         self.mark_lift_handoff(tmp, arg_idx, transfer_copy, moved_arg);
                         preamble.push(self.lift_set(tmp, final_val, function, data));
+                        ls.push(Value::Var(tmp));
+                    } else if let Some(gen_tp) =
+                        Self::inline_generator_return(&final_val, data, outer_call)
+                    {
+                        let tmp = self.new_lift_var(function, &gen_tp);
+                        preamble.push(v_set(tmp, final_val));
                         ls.push(Value::Var(tmp));
                     } else {
                         ls.push(final_val);
@@ -706,6 +718,16 @@ impl Scopes<'_> {
                     let tmp = self.new_lift_var(function, &tp);
                     self.mark_lift_handoff(tmp, arg_idx, transfer_copy, moved_arg);
                     preamble.push(self.lift_set(tmp, call, function, data));
+                    ls.push(Value::Var(tmp));
+                } else if let Some(gen_tp) = ops
+                    .last()
+                    .and_then(|last| Self::inline_generator_return(last, data, outer_call))
+                {
+                    let mut it = ops.into_iter();
+                    let call = it.next_back().expect("checked non-empty by `last`");
+                    preamble.extend(it);
+                    let tmp = self.new_lift_var(function, &gen_tp);
+                    preamble.push(v_set(tmp, call));
                     ls.push(Value::Var(tmp));
                 } else {
                     ls.push(Value::Insert(ops));
@@ -740,18 +762,12 @@ impl Scopes<'_> {
                 // its arm, so the temp owns it and the scope's free releases it (a free of null
                 // where the arm did not run).  `LOFT_NO_COALESCE_ARM_LIFT=1` leaves it inline.
                 ls.push(arm_lifted);
-            } else if let Value::Call(g_nr, _) = scanned.unspan()
-                // `@FR-N-Shape`: the shape is read through `?`; the lift keeps the whole type.
-                && matches!(data.def(*g_nr).returned.base(), Type::Iterator(_, _))
-                && data.def(*g_nr).is_loft_defined()
-                && crate::use_analysis::inline_handle_needs_holder(data, outer_call)
-            {
+            } else if let Some(gen_tp) = Self::inline_generator_return(&scanned, data, outer_call) {
                 // `@FR-G-Hold` — an inline generator handle is held by nothing but the
                 // argument, so a `__lift_N` temp holds it and the scope's sweep releases its
                 // hold, as the bound `g = gen(); first(g)` does; a callee that keeps it takes a
                 // hold of its own (loft#1708).  Unlifted, an abandoned frame and every heap
                 // local it allocated stayed to program exit, one per call (loft#1705).
-                let gen_tp = data.def(*g_nr).returned.clone();
                 let tmp = self.new_lift_var(function, &gen_tp);
                 preamble.push(v_set(tmp, scanned));
                 ls.push(Value::Var(tmp));
@@ -1722,6 +1738,39 @@ impl Scopes<'_> {
             Type::Enum(d_nr, true, _) => Some(Type::Enum(*d_nr, true, Deps::none())),
             _ => None,
         }
+    }
+
+    /// `@FR-G-Hold` — an inline generator call argument (`gen(…)`, `v as iterator<T>`, or one
+    /// wrapped in `OpCursorKeep*`) whose enclosing call does not adopt the fresh handle itself
+    /// (`inline_handle_needs_holder`).  Returns the whole `Type::Iterator` shape (`@FR-N-Shape`)
+    /// so `scan_args` binds a `__lift_N` holder whether the call arrived bare, keep-wrapped,
+    /// after hoisted inner lifts, or inside a tuple literal.  `LOFT_NO_INLINE_GEN_LIFT=1` leaves
+    /// the handle unlifted.
+    fn inline_generator_return(val: &Value, data: &Data, outer_call: u32) -> Option<Type> {
+        fn is_fresh_gen(v: &Value, data: &Data) -> bool {
+            let Value::Call(nr, cargs) = v.unspan() else {
+                return false;
+            };
+            if (*nr as usize) >= data.definitions.len() {
+                return false;
+            }
+            let d = data.def(*nr);
+            if d.name().starts_with("OpCursorKeep") {
+                cargs.first().is_some_and(|inner| is_fresh_gen(inner, data))
+            } else {
+                d.is_loft_defined() && matches!(d.returned.base(), Type::Iterator(..))
+            }
+        }
+        if !crate::use_analysis::inline_handle_needs_holder(data, outer_call)
+            || crate::env_once!(std::env::var_os("LOFT_NO_INLINE_GEN_LIFT").is_some())
+            || !is_fresh_gen(val, data)
+        {
+            return None;
+        }
+        let Value::Call(g_nr, _) = val.unspan() else {
+            return None;
+        };
+        Some(data.def(*g_nr).returned.clone())
     }
 }
 

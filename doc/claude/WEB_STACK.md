@@ -211,8 +211,8 @@ case in the stdlib.
 
 **The second design rule: a held connection is never assumed alive — the package gives a
 QUICK per-connection trust check, and the framework runs it before handing a pooled
-connection to a handler.** Measured in production stacks (GOALS.md § Purpose, *Fixable end
-to end*): a connection goes stale three ways the client never hears about — the server
+connection to a handler.** Measured in production stacks ([GOALS_PURPOSE.md § Fixable end
+to end](GOALS_PURPOSE.md#fixable-end-to-end--the-open-source-lesson)): a connection goes stale three ways the client never hears about — the server
 stops responding, the connection is dropped, or routing silently switches it to another
 replication instance (so it answers, correctly, from the WRONG place — the silent-wrong
 variant).  The check must be cheap enough for the request path (a protocol-level ping or

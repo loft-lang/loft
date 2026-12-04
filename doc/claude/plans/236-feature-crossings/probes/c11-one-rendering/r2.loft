@@ -1,0 +1,2 @@
+fn gen() -> iterator<integer> { yield 1; }
+fn main() { g = gen(); println("{g}"); }

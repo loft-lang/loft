@@ -1652,11 +1652,13 @@ fn run_test_inner(
     let path = entry.to_string_lossy().to_string();
     // loft#1242 — the isolated re-run parses the REDUCED TEXT, not the file. `parse` reads from
     // disk, so overriding `source` alone left the second pass re-parsing the original and
-    // re-reporting the very error it was meant to step around. `parse_str` is handed the same
-    // `path` as its filename so diagnostics and `@ARGS` positions still name the real file, and
-    // the blanking preserved line numbers so those positions stay true.
+    // re-reporting the very error it was meant to step around. `parse_as` parses that text as
+    // `parse` parses the file — as a program source, so its names shadow the stdlib's (`enum E`
+    // beside the constant `E`) as they do on the first pass; `parse_str` is the REPL's entry and
+    // keeps the stdlib's source.  It is handed the same `path` so diagnostics and `@ARGS`
+    // positions still name the real file, and the blanking preserved line numbers.
     if let Some(ref text) = override_src {
-        p.parse_str(text, &path, false);
+        let _ = p.parse_as(&path, text, false);
     } else {
         let _ = p.parse(&path, false);
     }
@@ -1931,10 +1933,14 @@ fn run_test_inner(
                     println!("  FIXED {path}::{name} (was @EXPECT_FAIL, now passes)");
                 }
                 Ok((false, _)) => {} // passed as expected
+                // A halt by panic (a reorder under a running walk, a native stub) abandons its
+                // frames as a typed fault does, so the leak gate below skips its residue too.
                 Err(payload) if should_fail => {
+                    any_function_faulted = true;
                     println!("  expected fail {path}::{name} — {}", msg_from(&payload));
                 }
                 Err(payload) => {
+                    any_function_faulted = true;
                     let msg = msg_from(&payload);
                     println!("  FAIL {path}::{name} — {msg}");
                     failures.push(format!("{name}: {msg}"));

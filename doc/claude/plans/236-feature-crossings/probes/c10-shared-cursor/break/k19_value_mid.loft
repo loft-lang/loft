@@ -1,0 +1,6 @@
+// EXPECT: 5:7 4:7 3: | c.n 2
+struct Cd { n: integer }
+operator next(self: Cd) -> integer? { if self.n <= 0 { return null; } v = self.n; self.n = v - 1; v }
+fn inner(c: Cd, x: integer) { if x == 3 { c#break; } }
+fn mid(c: Cd, x: integer) -> integer { inner(c, x); 7 }
+fn main() { c = Cd { n: 5 }; s = ""; for x in c { s += " {x}"; s += ":{mid(c, x)}"; } println("{s.trim()} | c.n {c.n}"); }

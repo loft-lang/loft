@@ -39,6 +39,11 @@
     "commit": "a81457a79395ff599008c48caee35406b98bfc57",
     "note": "make file-sizes at a81457a79. DOCS: 535 files, 17 over 1000 lines \u2014 all records, history companions or formal chapters (PROBLEMS.md carries the record exemption); 2 read as several subjects (DESIGN_DECISIONS-history, PERFORMANCE-history); BOTH_BACKEND_SWITCHES.md sits at 999 and needs its split before the next switch. CODE: 1128 files, 151 over 1200, 108 read as several subjects; 28 source files are past the 5000-line rule (control.rs 26317, tests/issues.rs 19378, data.rs 15912, main.rs 14035, expressions.rs 13889, generation/mod.rs 13816, c/body.rs 12118, \u2026 keys.rs 5100; store_records.rs 6439 and control.rs both grew this cycle). The pick for M-file-split: src/parser/control.rs (split value 25074) and tests/issues.rs (19243)."
   },
+  "M-file-split": {
+    "at": "2026-12-02 17:11",
+    "commit": "4bee43ccb8a0bc573f958673b20d9a52d5f24858",
+    "note": "both picks split this cycle, each a pure move in its own commit: tests/issues.rs -> 15 parts in c344e7cb1d (carried by #2631, f2035b35e3), non-move 0 removed / 110 added = 15x copyright+SPDX+use super, 15 mod+path lines, 35 doc-header lines; parts <= 2449 lines. src/parser/control.rs: match subject in #2533 (a56f6f1fb1) and five subjects carved in 3df3f99212 (19882 -> 17457 lines). Gate: #2631's merged CI; checked at 0568f60180"
+  },
   "M-ignores": {
     "at": "2026-11-14 20:20",
     "commit": "6b1224bd1c1e65be72bf8babb39a695dd3033b68",
@@ -73,6 +78,11 @@
     "at": "2026-11-29 11:51",
     "commit": "dba016d19ece3b499ddc20655b472ea7b643bab0",
     "note": "Read committed C-ship bench table bench/portal/results/laptop.tsv (2026-11-11 @ c3209a110, 220 routines, all result hashes agreeing with Rust twins): median 1.30x, 198/220 (90%) <= 2x, 0 over 3x (worst: 23_lru/lru_mixed at 2.96x), 0 over the 5x release rule. PERF_PORTAL.md arm64-darwin (firewall02) table is pre-PLN210/PLN229 (2026-10-19 @ 6dc9c64a6, median 1.84x, 2 over 5x) and queued for refresh on idle hardware."
+  },
+  "M-valgrind": {
+    "at": "2026-12-02 22:23",
+    "commit": "d34721204f2cee1f0be68558f9788474d6c6b08b",
+    "note": "GREEN at d2f78ec5ce (code unchanged since): scripts/valgrind-sweep.sh over every script, document and language-suite cell, interpreter and native, release build \u2014 0 invalid accesses, 0 definitely lost. The first sweep (at bb5c7fa879) found 12 interpreter runs losing 16-88 bytes (a generic loop at text's step copy), fixed in d2f78ec5ce"
   },
   "M-windows-parity": {
     "at": "2026-11-29 11:48",

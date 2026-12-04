@@ -1,0 +1,5 @@
+// EXPECT: a5 b9 a4 b8 | 3 7
+struct Cd { n: integer }
+operator next(self: Cd) -> integer? { if self.n <= 0 { return null; } v = self.n; self.n = v - 1; v }
+fn step(a: Cd, b: Cd, x: integer) { if x == 8 { b#break; } }
+fn main() { a = Cd { n: 5 }; b = Cd { n: 9 }; s = ""; for x in a { s += " a{x}"; for y in b { s += " b{y}"; step(a, b, y); if y == 9 { break; } } if x == 4 { break; } } println("{s.trim()} | {a.n} {b.n}"); }

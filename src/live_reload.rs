@@ -451,7 +451,7 @@ fn set_members(data: &crate::data::Data, set: u32) -> Vec<u32> {
 }
 
 fn is_generator(data: &crate::data::Data, d: u32) -> bool {
-    matches!(data.def(d).returned(), crate::data::Type::Iterator(_, _))
+    matches!(data.def(d).returned(), crate::data::Type::Iterator(..))
 }
 
 /// Same arity + argument types + return type — the frame a call site embeds.

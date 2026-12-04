@@ -1,0 +1,5 @@
+// EXPECT: refused
+struct Cd { n: integer }
+operator next(self: Cd) -> integer? { if self.n <= 0 { return null; } v = self.n; self.n = v - 1; v }
+fn stop(c: Cd) { c#break; }
+fn main() { c = Cd { n: 5 }; f = stop; for x in c { f(c); } }

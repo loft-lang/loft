@@ -92,6 +92,14 @@ fn vector_candidates(b: ir::Bundle, d: ir::Definition, lp: ir::Block) -> vector<
   out
 }
 
+// `Type::peel_link`: the shape behind every `&` link, as `binds::base` reads it.
+fn peel_link(t: ir::TypeT) -> ir::TypeT {
+  match binds::base(t) {
+    TyRefVar { inner } => peel_link(inner),
+    _ => binds::base(t),
+  }
+}
+
 // `indexed_vectors`: the vectors the body indexes by a pure path, rebound or not.
 fn indexed_vectors(b: ir::Bundle, d: ir::Definition, lp: ir::Block) -> vector<Held> {
   found: vector<Held> = [];
@@ -104,8 +112,11 @@ fn indexed_vectors(b: ir::Bundle, d: ir::Definition, lp: ir::Block) -> vector<He
           root = -1;
           path = opt_push::vector_path(b, args[0], root);
           if path != "" {
-            // A bare variable must TYPE as a vector; a field path is shape-trusted.
-            typed = !path.ends_with(":") || (match binds::base(d.variables.variables[root]!.type_def[0] ?? ir::TyVoid) { TyVector { inner: _, dep: _ } => true, _ => false });
+            // A bare variable must TYPE as a vector; a field path is shape-trusted.  A `&vector`
+            // parameter is a vector behind a link: the link moves neither the record nor the
+            // length, and a rebind through it lowers to a clear and an append, which the gate
+            // refuses.
+            typed = !path.ends_with(":") || (match peel_link(d.variables.variables[root]!.type_def[0] ?? ir::TyVoid) { TyVector { inner: _, dep: _ } => true, _ => false });
             seen = false;
             for f in found {
               if f.path == path {

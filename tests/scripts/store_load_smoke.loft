@@ -81,14 +81,14 @@ fn main() {
     println("loadurl keys={keys_of(h)}");
     println("loadurl lookup h[13]={lookup13(h)}");
     println("loadurl verify={store_verify(h)}");
-  } else if mode == "loaduntrusted" {
-    // Untrusted LOCAL file: structurally validated before adoption. A garbage
+  } else if mode == "loadwalked" {
+    // A LOCAL file: walked before adoption (every load walks, @C178). A garbage
     // file must reject cleanly (false), never hang or misread.
-    ok = store_load_untrusted(h, path);
-    if !ok { println("FAIL untrusted-load-returned-false"); return }
-    println("untrusted keys={keys_of(h)}");
-    println("untrusted lookup h[13]={lookup13(h)}");
-    println("untrusted verify={store_verify(h)}");
+    ok = store_load(h, path);
+    if !ok { println("FAIL walked-load-returned-false"); return }
+    println("walked keys={keys_of(h)}");
+    println("walked lookup h[13]={lookup13(h)}");
+    println("walked verify={store_verify(h)}");
   } else if mode == "loadurltrusted" {
     // Trusted HTTP fetch: instant (no SHA), still structurally validated.
     url = env_variable("LOFT_PERSIST_TEST_URL");

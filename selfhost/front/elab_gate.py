@@ -19,11 +19,12 @@ The position is gated by a committed baseline (`elab_gate.baseline.tsv` beside t
 does not agree yet, with its verdict.  `--check` fails on a drop and on any `differ` (an image
 that is not Rust's), listed or not; both need the whole corpus and the suite at the pin.
 """
-import argparse, threading, collections, concurrent.futures as cf, difflib, glob, os, re, shutil, subprocess, sys, tempfile
+import argparse, threading, collections, concurrent.futures as cf, difflib, glob, os, re, shutil, subprocess, sys, tempfile, types
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bench"))
 import baseline  # noqa: E402  one baseline format for every survey
 import scratch  # noqa: E402
+import verdict_cache  # noqa: E402
 
 RUST_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PARTS = ["scripts", "docs", "suite", "lib", "cells"]
@@ -47,16 +48,18 @@ BUILD_SECONDS = 1800
 def build(loft, src, out, env):
     # The tools' own build is bounded by the build's limit, not by the per-program one: an
     # optimised build of the elaborator takes minutes on a loaded box.
-    # `LOFT_ELAB_TOOL_BUILD=dev`: a development build of the tools.  The verdicts are the same;
-    # the optimised (`--ship`) compile of the elaborator needs more than 5.5 GB in cc1, which a
-    # 7 GB CI runner no longer holds (runs 44227446673, 44231429943, 44233220732).
-    # `LOFT_C_SPLIT_SHIP=1`: the optimised build writes the elaborator's giant functions in
-    # parts too (`@FR-R-CSplit`, gcc and clang above 2000 call sites), so cc1's memory stays
-    # bounded: one 165 000-site function took it past 8.8 GB, out of a GitHub runner's 15.
+    # Local/interactive runs default to the unified development tool (`LOFT_C_UNITS=1`), shared
+    # across `elab_gate`, `elab_probe`, `scope_survey`, and `lil_check`; `LOFT_ELAB_TOOL_BUILD=ship`
+    # (set by `.github/workflows/elab-gate.yml`) builds standalone `--ship` tools with
+    # `LOFT_C_SPLIT_SHIP=1` (`@FR-R-CSplit`).
+    ship = os.environ.get("LOFT_ELAB_TOOL_BUILD") == "ship"
+    role = os.path.splitext(os.path.basename(src))[0]
+    if not ship and role in ("elab", "defs", "scoped") and os.environ.get("LOFT_UNIFIED_TOOL") != "0":
+        return scratch.unified_front_tool(RUST_ROOT, loft, role, env, timeout=BUILD_SECONDS, out=out)
     return scratch.cached_tool(
         RUST_ROOT, loft, src, env,
-        ship=(os.environ.get("LOFT_ELAB_TOOL_BUILD") != "dev"),
-        split_ship=True, timeout=BUILD_SECONDS, out=out)
+        ship=ship,
+        split_ship=ship, timeout=BUILD_SECONDS, out=out)
 
 
 def lib_dirs(text):
@@ -458,15 +461,26 @@ def one(loft, defs, elab, std, path, tmp, env, i):
     # (relative to the repository root): to the Rust front end on its command line, to the
     # elaborator as `LOFT_ELAB_LIB`.
     libs = lib_dirs(text)
-    lib_args = [a for d in libs for a in ("--lib", d)]
     env = dict(env, LOFT_ELAB_LIB=":".join(libs))
+    state_trace = bool(env.get("LOFT_STATE_TRACE"))
+    bypass_oc = bool(env.get("LOFT_STATE_TRACE_CONTROL"))
     try:
-        r = subprocess.run([loft] + lib_args + [path], env=dict(env, LOFT_EMIT_PARSED=img, LOFT_REPORT_CONTRACT="1", LOFT_TRACE_VARFLAGS="*"),
-                           capture_output=True, timeout=180)
-        if r.returncode != 0 or not os.path.exists(img):
-            return "noimage", "", {}
-        o = subprocess.run([defs, img, "program", std], env=dict(env, LOFT_REPORT_STATE="1"), capture_output=True, text=True,
-                           errors="replace", timeout=300)
+        if not bypass_oc and verdict_cache.enabled():
+            ok_oc, img_pair, r_stderr_str, defs_stdout, defs_stderr = verdict_cache.parsed_oracle(
+                RUST_ROOT, loft, defs, path, libs, std, env, state_trace=state_trace)
+            if not ok_oc:
+                return "noimage", "", {}
+            verdict_cache.write_image_pair(img, img_pair)
+            r = types.SimpleNamespace(returncode=0, stderr=r_stderr_str.encode("utf-8"))
+            o = types.SimpleNamespace(returncode=0, stdout=defs_stdout, stderr=defs_stderr)
+        else:
+            lib_args = [a for d in libs for a in ("--lib", d)]
+            r = subprocess.run([loft] + lib_args + [path], env=dict(env, LOFT_EMIT_PARSED=img, LOFT_REPORT_CONTRACT="1", LOFT_TRACE_VARFLAGS="*"),
+                               capture_output=True, timeout=180)
+            if r.returncode != 0 or not os.path.exists(img):
+                return "noimage", "", {}
+            o = subprocess.run([defs, img, "program", std], env=dict(env, LOFT_REPORT_STATE="1"), capture_output=True, text=True,
+                               errors="replace", timeout=300)
         m = subprocess.run([elab, img, path, std], env=dict(env, LOFT_REPORT_CONTRACT="1", LOFT_REPORT_STATE="1", LOFT_TRACE_VARFLAGS="*"), capture_output=True, text=True,
                            errors="replace", timeout=300)
     except subprocess.TimeoutExpired:
@@ -592,6 +606,7 @@ def one(loft, defs, elab, std, path, tmp, env, i):
                     rows.append((key[0], key[1], item, "rust" if item in a else "loft"))
             with STATE_LOCK:
                 STATE_PENDING[path] = rows
+        verdict_cache.set_elab_verdict(RUST_ROOT, loft, env, path, libs, "refused", refused[0])
         return "refused", refused, fns
     if mine == want:
         # The program's functions, and its records and field-carrying variants (their layout and
@@ -607,6 +622,8 @@ def one(loft, defs, elab, std, path, tmp, env, i):
         STATE[path] = state_compare(state_table(o.stderr), port_state, own, path)
         REASONS[path] = reasons_compare(flag_reasons(r.stderr.decode("utf-8", "replace"), True),
                                         flag_reasons(m.stderr, False), own, path)
+        if not CONTRACT[path][0] and not STATE[path]:
+            verdict_cache.set_elab_verdict(RUST_ROOT, loft, env, path, libs, "agree", "")
         return "agree", "", fns
     for k, (a, b) in enumerate(zip(want, mine)):
         if a != b:
@@ -661,13 +678,8 @@ def main():
     tmp = tempfile.mkdtemp(prefix="loft-elab-", dir=os.environ.get("TMPDIR"))
     sh = os.path.join(root, "selfhost")
     # The standard library's store types: what an empty program's image holds.
-    empty = os.path.join(tmp, "empty.loft")
-    with open(empty, "w", encoding="utf-8") as fh:
-        fh.write("fn main() {}\n")
     std = os.path.join(tmp, "std.store")
-    subprocess.run([loft, empty], env=dict(env, LOFT_EMIT_PARSED=std), capture_output=True,
-                   timeout=180)
-    if not os.path.exists(std):
+    if not verdict_cache.ensure_std_store(root, loft, env, std):
         sys.exit("the empty program wrote no image")
     # `LOFT_ELAB_DEFS=<exe>` / `LOFT_ELAB_BIN=<exe>`: tools built before (a development build of
     # the elaborator is half the optimised one's time), for a run between two edits.  A
@@ -760,6 +772,10 @@ def main():
             per[part][verdict] += 1
             if verdict != "noimage":
                 results[baseline.name_of(f, root, suite)] = verdict
+                with open(f, encoding="utf-8", errors="replace") as fh_src:
+                    f_libs = lib_dirs(fh_src.read())
+                why_first = detail[0] if (verdict == "refused" and detail) else ""
+                verdict_cache.set_elab_verdict(root, loft, env, f, f_libs, verdict, why_first)
             rel = os.path.relpath(f, os.path.dirname(root))
             refusals = " | ".join(sorted(set(detail))) if verdict == "refused" else ""
             # An agreeing or unaligned program's layers: the facts its functions carry differently.

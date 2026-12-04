@@ -38,7 +38,12 @@ compile in a way that sends you looking in the wrong place.
     `d` matter only in a `#width 32` file).
 11. **A bare variant (`c = Red`) needs one owning enum** — when two enums share `Red`, write
     `Color.Red` unless the context picks one (§ Enums).
-12. **`text as integer` is `integer?`** — a parse can fail; write `s as integer ?? 0`.
+12. **A bare `text as integer` is refused** (`text-parse-may-fail`) — a parse can fail; write
+    `s as integer ?? 0`, or `s as integer?` to keep the null.
+13. **`"{x}"` is for people, `"{x:j}"` is for programs** — a type's own `operator to_text` renders it
+    in `"{x}"` and `x as text` at every depth (fields, elements included), and that text need not
+    parse back.  Store or send `"{x:j}"`: the built-in form, which never calls `to_text` and reads
+    back with `text as T` (@C177).
 
 Before reimplementing stdlib or library functionality, run `make libcatalogue` and read the
 generated `doc/claude/LIBRARIES.md`, plus `loft install <name>`; stdlib signatures are in
@@ -89,8 +94,9 @@ of `integer` and `float` everywhere else) keep 64 bits, and `now()` answers an `
   (`integer?`, `text?`, `vector<T>?`).  Storing null into a plain slot warns.
 - **`x ?? d`** supplies the default you give; **`x?`** supplies the type's own (`0`, `""`,
   empty, every field defaulted, an enum's first variant).  `?` binds tightest, `??` loosest.
-- **A text parse is checked**: `s as integer` types `integer?`; write `s as integer ?? 0`,
-  `(s as integer?)?`, or keep it `integer?`.  `(s as integer)?` is refused.
+- **A text parse is a cast that asserts**: a bare `s as integer` is refused; write
+  `s as integer ?? 0`, `(s as integer?)?`, or `s as integer?` to keep it nullable.
+  `(s as integer)?` is refused.
 - **`s as Circle` and `t as Color` answer a default on a miss and warn** — check with `is`
   first, or write `as Circle?`.
 - **`if v == null { return …; }` narrows** `v` to present for the rest of the block.
@@ -275,9 +281,11 @@ more = Item { count: 5, ..item };       // a copy of `item` with `count` written
 
 `d = Unit { hp: 0, ..u }` is `d = u; d.hp = 0;`: the named fields are written as assignments (a
 `text` or collection field releases what the copy brought; a `const` field is refused), each
-reads the BASE, and the base must be an `Item` and present (discharge an `Item?` first).  A
-variant updates the same way when the base's type IS that variant (`..b` with `b: Bin`, or
-`..(n as Bin)` inside `if n is Bin`); a base typed as the enum is refused.
+reads the BASE, and the base must be an `Item` and present (discharge an `Item?` first, `..b?`
+or `..(b ?? …)`).  A variant updates the same way when the base's type IS that variant (`..b`
+with `b: Bin`, or `..(n as Bin)` inside `if n is Bin`); a variant literal over a base typed as the
+enum is refused.  Naming the ENUM copies whichever variant the base holds: `saved = Ty { ..st.e }`
+is the copy to take before a call that may change `st.e` (a plain `saved = st.e` is a view).
 
 Field names may overlap across structs — lookups are type-scoped.  Named struct, generic-struct,
 variant, and `..base` literals also accept bare-identifier field-init shorthand: `Item { name,
@@ -524,7 +532,7 @@ val = a ?? b         // null-coalescing
 while cond { }
 return expr;
 break;
-break expr;          // break with value (requires non-void function)
+break expr;          // RETURNS expr from the enclosing (non-void) function
 ```
 
 ---
@@ -538,12 +546,14 @@ for item in collection { }
 for c in some_text { }    // character iteration
 for item in col if item.active { }   // filtered iteration
 for i in rev(0..n) { }    // reverse range
+for c in Color { }        // an enum's variants, in declaration order
 ```
 
-### Loop attributes
+### Loop attributes and cursors
 
-`v#index`, `v#count`, `v#first`, `v#next` and `v#remove` inside a `for`:
-[references/program-shape.md](references/program-shape.md).
+`v#index`, `v#count`, `v#first`, `v#last`, `v#next`, `v#remove` and `v#break` inside a `for`,
+and a cursor (`it = v as iterator<T>`, `next(it)`, `peek(it)`) that a loop and its helpers
+share: [references/program-shape.md](references/program-shape.md).
 
 ### Parallel for-loops (`par`)
 
@@ -670,8 +680,6 @@ wrapping, a caret, truncating); use `s[a..b]` only for numbers from `find` / `rf
 (Reassigning a `text` parameter works — `msg = msg + "!"` inside the callee is fine;
 the parameter is the callee's own binding.)
 
-**Prefer `h += expr`** over `h = h + expr` for text building.
-
 ---
 
 ## File I/O patterns
@@ -705,8 +713,9 @@ width (`f += (n as i32)`).
 |--------------|-----|
 | `Variable <x> is never read` | A **warning** (program still runs, exit 0) — use the variable, or name an unused loop var `_` |
 | `The value parameter 'p' receives is never read` / `Dead assignment — … a parameter's assignment stays in this function` | A plain parameter is the callee's own local: the assignment reaches no caller.  Write `p: &T` if the caller is meant to see it, else a local (DIAGNOSTICS.md `never-read` / `dead-assignment`) |
-| `Indexing a non vector` | You indexed a scalar (`x = 5; x[0]`) — index a vector/collection, not a single value |
-| `Unknown type null — did you mean 'JNull'?` on `null = …` | A local named `null` (a literal keyword) — rename it |
+| `a value of type integer cannot be indexed` | You indexed a scalar (`x = 5; x[0]`) — index a vector/collection, not a single value |
+| `Indexing a non vector — keyed collections … no generic-constructor expression` | `hash<Row[id]>()` — declare `h: hash<Row[id]> = [Row { id: 1 }];` instead |
+| ``the left side of `=` is not a place: it is a value of type null`` | A local named `null` (a literal keyword) — rename it |
 | `Undefined type string — did you mean 'text'?` | Use `text`, not `string` |
 | `Undefined type long — did you mean 'integer'?` | `integer` is already 64-bit; a plain literal (`86400000`) needs no suffix |
 | `variant-cast-default` / `enum-parse-default` (warnings) | The cast answers a default on a miss — check first (`if s is Circle`), or write `as V?` / `?? default` |

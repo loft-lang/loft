@@ -37,7 +37,7 @@ fn checked_ops(data: &Data, d: u32, depth: u8) -> usize {
         return 0;
     }
     let def = data.def(d);
-    if !def.is_loft_defined() || matches!(def.returned().base(), Type::Iterator(_, _)) {
+    if !def.is_loft_defined() || matches!(def.returned().base(), Type::Iterator(..)) {
         return 0;
     }
     let mut n = 0;

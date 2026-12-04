@@ -134,11 +134,14 @@ pub interface Scalable {
   fn scale(self: Self, factor: integer) -> integer
 }
 
-/// Types that format in `"{x}"` and `.to_text()`.
-/// Every scalar, `text`, struct (without a plain `fn to_text`), enum, variant,
-/// and `vector` satisfies `Printable` structurally (`@FR-G-Sat-Print`), using
-/// built-in structural or `:j` JSON formatting unless overridden by a custom
-/// `operator to_text(self: T) -> text` (or `operator to_text(self: T, spec: text) -> text`).
+/// Types that format in `"{x}"` and convert with `x as text`.
+/// Every scalar, `text`, struct, enum, variant and `vector` satisfies `Printable` with
+/// the built-in rendering; a type's own `operator to_text(self: T) -> text` (or
+/// `operator to_text(self: T, spec: text) -> text`) replaces it for `"{x}"` and `x as text`.
+/// `"{x:j}"` always writes the built-in JSON form.  A struct with a plain `fn to_text`
+/// does not satisfy it until that is written with `operator`; a `hash` or a `sorted` has
+/// no text rendering and does not satisfy it.
+// @FR-G-Sat-Print
 pub interface Printable {
   operator to_text(self: Self) -> text
 }
@@ -206,7 +209,7 @@ fn OpNot(v1: boolean) -> boolean;
 /// Functions for numeric computation.
 /// All trigonometric functions work in radians.
 /// Both single and float variants exist for every floating-point function —
-/// choose single for speed, float for precision.
+/// `single` stores a value in half the space, `float` keeps the precision.
 
 // Integer operations
 // The declared-RANGE guard, applied to the VALUE at a store into a slot that

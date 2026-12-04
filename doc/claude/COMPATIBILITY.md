@@ -634,7 +634,7 @@ The freeze does not bind only the walked paths. **At contract 1 every behaviour 
 becomes a permanent promise**, including behaviour on paths nobody has taken yet — the same
 feature at another type, in another position, under a `?`, on the other backend. An outlier is
 not a rare shape; it is an *unwalked* one, and the next project's author walks a different set
-than ours ([GOALS.md § Useful is not stable](GOALS.md)).
+than ours ([GOALS_USEFUL_NOT_STABLE.md](GOALS_USEFUL_NOT_STABLE.md)).
 
 That asymmetry is what makes the unwalked surface the expensive part:
 

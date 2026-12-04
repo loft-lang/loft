@@ -268,7 +268,7 @@ SHARING one node is a link, and a link is `reference<Tree>`.  Display, compariso
 those of a nested inline value, through `Expr`'s own routines:
 
 ```loft
-println("{e}");    // {l:Num {v:1},r:Neg {e:Num {v:2}}} — a top-level variant, as every one
+println("{e}");    // Add {l:Num {v:1},r:Neg {e:Num {v:2}}} — named at every depth (F-Render)
 println("{e:j}");  // {"Add":{"l":{"Num":{"v":1}},"r":{"Neg":{"e":{"Num":{"v":2}}}}}}
 assert(e == Add { l: Num { v: 1 }, r: Neg { e: Num { v: 2 } } });   // deep, not by address
 ```

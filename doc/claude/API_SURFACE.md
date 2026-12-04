@@ -39,7 +39,7 @@ applied at the **named-API** level: F guards the *syntax*, this guards the
 | **S7** | **Docs don't go stale** | A doc that's present and clean but describes behaviour the code no longer has is *silent-wrong* — the worst kind. Bind docs to code: examples run, referenced symbols resolve, rot-prone language is flagged. Spans the `.loft` API doc comments AND the HTML guide/comparison corpus. |
 
 **S6 is the project's brittleness doctrine, with the user as the second deriver.**
-[GOALS.md § "Don't tolerate re-derivation patterns"](GOALS.md) defines brittleness
+[GOALS_METHOD.md § "Don't tolerate re-derivation patterns"](GOALS_METHOD.md#dont-tolerate-re-derivation-patterns--engineer-the-class-away) defines brittleness
 as *hidden, re-derived shared state that fails silently*. At the API surface the
 re-deriver is **the programmer**: a setup-order contract or shared mutable state
 that lives only in the library author's head forces every caller to rebuild it, and

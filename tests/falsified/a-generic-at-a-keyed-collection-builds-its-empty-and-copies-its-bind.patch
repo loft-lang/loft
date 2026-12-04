@@ -1,8 +1,7 @@
 diff --git a/src/parser/call_args.rs b/src/parser/call_args.rs
-index 5d73ec3489..c6b99f0e4c 100644
 --- a/src/parser/call_args.rs
 +++ b/src/parser/call_args.rs
-@@ -101,26 +101,6 @@ impl Parser {
+@@ -102,26 +102,6 @@ impl Parser {
                  all_types[nr] = tp.clone();
                  continue;
              }
@@ -30,10 +29,9 @@ index 5d73ec3489..c6b99f0e4c 100644
              // which has its own work-text copy handling in convert()).  The `&` modifier
              // means "mutations propagate back to the caller" — passing a literal means
 diff --git a/src/parser/control.rs b/src/parser/control.rs
-index 24f78fb691..985bf409e9 100644
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -9350,8 +9350,7 @@ impl Parser {
+@@ -8412,8 +8412,7 @@ impl Parser {
              (v as usize) < tmpl_vars.count() as usize
                  && matches!(tmpl_vars.tp(v).base(), Type::Reference(h, _) if holders.contains(h))
                  && (v as usize) < vars.count() as usize
@@ -43,7 +41,7 @@ index 24f78fb691..985bf409e9 100644
          };
          if let Value::Block(bl) = &mut code {
              // B-Copy: the whole-value vector binds.
-@@ -9448,16 +9447,7 @@ impl Parser {
+@@ -8510,16 +8509,7 @@ impl Parser {
                  &[Value::Var(v), Value::Var(u), Value::Int(rec_tp)],
              ));
          }

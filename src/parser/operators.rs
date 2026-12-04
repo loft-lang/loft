@@ -2845,7 +2845,7 @@ impl Parser {
             // the copy a bind would make of it, so `v[..-1] + [x]` concatenates.
             if operator == "+"
                 && ls.is_empty()
-                && let Type::Iterator(elm, _) = current_type.base()
+                && let Type::Iterator(elm, ..) = current_type.base()
             {
                 let want = Type::Vector(elm.clone(), crate::data::Deps::none());
                 let is_tp = current_type.clone();
@@ -3608,6 +3608,29 @@ impl Parser {
             // how the type evolves through a chained expression
             // like `a.v.0` — the shape that hid the P197 dep loss.
             self.record_type_trace(&t);
+        }
+        // `@FR-I-Break` — `#break` after a projection: only a cursor VARIABLE names
+        // the loop that walks it, and a cursor kept in a field or an element cannot be broken.
+        if self.lexer.peek_token("#")
+            && self.lexer.peek_glued()
+            && !matches!(code.unspan(), Value::Var(_))
+        {
+            let link = self.lexer.link();
+            self.lexer.has_token("#");
+            if self.lexer.has_token("break") {
+                if !self.first_pass {
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "`#break` ends the loop walking a cursor VARIABLE, and a cursor kept in a \
+                         field or an element cannot be broken — hand the cursor itself to the \
+                         function as a parameter, or end the loop where it is walked"
+                    );
+                }
+                *code = Value::Null;
+                return Type::Never;
+            }
+            self.lexer.revert(link);
         }
         t
     }
@@ -5189,6 +5212,8 @@ impl Parser {
             self.convert(&mut true_branch, lhs_type, &result_type);
             self.wrap_dense_default_as_some(&result_type, &rhs_type, &mut rhs);
             self.record_coalesce_default(&rhs, &rhs_type);
+            // Read before the default is folded into the join (`default_is_owned`).
+            let owned_default = owned_record && self.default_is_owned(&rhs);
             let if_expr = v_if(null_check, true_branch, rhs);
             // @PLN102 `??` Vector view-model (OWNED subject only): the subject
             // `__ncc_N` is a function-scope OWNER freed by `get_free_vars` (see
@@ -5226,6 +5251,7 @@ impl Parser {
             // Naming the present arm's owner makes the consumer a BORROW, which is what
             // the value is.
             if owned_record && let Some(view) = Self::frame_view_of(&result_type, tmp) {
+                self.vars.set_owned_join(tmp, owned_default);
                 *code = v_block(vec![set_tmp, if_expr], view.clone(), "ncc");
                 *ctp = Self::wrap_if_fallback_nullable(view, fallback_nullable);
                 return;
@@ -5244,6 +5270,34 @@ impl Parser {
             self.coalesce_defaults.remove(0);
         }
         self.coalesce_defaults.push((rhs.clone(), rhs_type.clone()));
+    }
+
+    /// Is a `??` default a store this frame mints — a record or enum literal (its own buffer),
+    /// a call default given its owner (`JOIN_ARM_OWNER`), an owned call, a nested `??` whose
+    /// join has no borrowed arm, or `null`?  A local, a parameter or a projection is borrowed.
+    /// With such a default the join borrows nothing, so a local bound to it owns what it holds
+    /// and a return of it moves (`@FR-H-Move`, loft#2737).
+    fn default_is_owned(&self, rhs: &Value) -> bool {
+        match rhs.unspan() {
+            // The first pass spells a literal without its buffer: a unit variant is its
+            // constant, a record literal the `Insert` `parse_object` writes with no
+            // destination.  Pass 1 chooses the return's delivery (the signature), so it must
+            // answer as pass 2 does.
+            Value::Null | Value::Enum(..) => true,
+            Value::Insert(_) if self.first_pass => true,
+            Value::Block(bl)
+                if bl.name == "Object"
+                    || bl.name == "EnumUnitLit"
+                    || bl.name == Self::JOIN_ARM_OWNER =>
+            {
+                true
+            }
+            Value::Block(bl) if bl.name == "ncc" => {
+                let deps = bl.result.depend();
+                !deps.is_empty() && deps.iter().all(|&d| self.vars.is_owned_join(d))
+            }
+            other => self.every_tail_is_an_owned_call(other),
+        }
     }
 
     /// Does this `??` subject deliver a RECORD store the frame must own?
@@ -5272,6 +5326,18 @@ impl Parser {
     /// 1451's neighbour).  `LOFT_NO_NCC_BRANCH_SUBJECT=1` reads only a bare call.
     fn every_tail_is_an_owned_call(&self, code: &Value) -> bool {
         match code.unspan() {
+            // `@FR-G-Own` — an advance's result is the consumer's, fresh on every cursor kind
+            // (a bound `x = next(it)` frees it), so it is an owned subject as a call is.  Not
+            // one, the `??` lifted an inline read and its lift released a default the frame
+            // does not own (loft#2738, loft#2739).  `LOFT_NO_NCC_ADVANCE_SUBJECT=1` lifts it.
+            Value::Call(d, _)
+                if self.data.def(*d).name() == "OpCoroutineNext"
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_NO_NCC_ADVANCE_SUBJECT").is_some()
+                    ) =>
+            {
+                true
+            }
             Value::Call(d, _) => self.data.def(*d).is_loft_defined(),
             Value::CallRef(_, _) => true,
             Value::If(_, a, b)
@@ -6134,7 +6200,12 @@ impl Parser {
                         && !matches!(ctp.base(), Type::Text(_))
                         && !ctp.is_unknown()
                         && !matches!(ctp.base(), Type::Never | Type::Null);
-                    let by_operator = if as_text {
+                    // `@FR-I-Cursor` (L4) — `x as iterator<T>`: a cursor over what a `for` walks.
+                    let cursor = self.cursor_cast(code, cast_src, &mut tp);
+                    let by_operator = if cursor.is_some() {
+                        // Made, or refused with its own message: nothing more to say.
+                        Some(true)
+                    } else if as_text {
                         let formatted = self.format_as_text(code, ctp);
                         self.conv_owned_result = Some(formatted);
                         Some(true)

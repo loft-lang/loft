@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P3 probe — what the batches did not cross (p3-field-links.md § The third batch).
-// A link to a place return naming an IN-LINE `L?` field of a local holder, stepped, read: C11's shape, which a direct link refuses.
+// A link to a place return naming an IN-LINE `L?` field of a local holder, stepped, read: C18's shape, which a direct link refuses.
 // EXPECT: 11 10,11,12,.
 struct L { v: integer, next: L? }
 struct Hold { head: L?, n: integer }

@@ -1,8 +1,7 @@
-diff --git b/src/parser/control.rs a/src/parser/control.rs
-index 70ebe3670..32f63d913 100644
---- b/src/parser/control.rs
-+++ a/src/parser/control.rs
-@@ -12701,29 +12701,6 @@ impl Parser {
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -12725,29 +12725,6 @@ impl Parser {
                  self.deliver_mid_vector_walk(elm, n, buf_var);
                  self.deliver_mid_vector_walk(elm, e, buf_var);
              }

@@ -605,6 +605,11 @@ impl<'a> Frame<'a> {
             Leaf::Member(root) if root != var && !self.func.name(root).starts_with("__vdb") => {
                 Some(root)
             }
+            Leaf::Var(v) if self.func.is_compiler_generated(v) && !self.func.is_argument(v) => {
+                let (root, through_member) = self.resolve_view(v);
+                (through_member && root != var && !self.func.name(root).starts_with("__vdb"))
+                    .then_some(root)
+            }
             _ => None,
         })
     }
@@ -631,7 +636,12 @@ impl<'a> Frame<'a> {
                 }
                 let views = values.iter().any(|leaf| match *leaf {
                     Leaf::Member(r) | Leaf::Link(r) => out.contains(&r),
-                    Leaf::Var(r) => out.contains(&r) && self.func.tp(*w).depend().contains(&r),
+                    Leaf::Var(r) => {
+                        out.contains(&r)
+                            && (self.func.tp(*w).depend().contains(&r)
+                                || (self.func.is_loop_step_view(r)
+                                    && !self.func.tp(*w).depend().is_empty()))
+                    }
                     Leaf::Fresh => false,
                 });
                 if views {
@@ -1069,7 +1079,7 @@ fn reach_type(data: &Data, t: &Type, path: &mut HashSet<u32>, out: &mut CopyReac
             }
         }
         // A generator handle owns its frame (loft#1585) and has no way to take a second one.
-        Type::Iterator(_, _) => out.refused = true,
+        Type::Iterator(..) => out.refused = true,
         _ => {}
     }
 }

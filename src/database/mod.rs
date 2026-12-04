@@ -18,6 +18,7 @@ mod upgrade;
 mod upgrade_map;
 pub use field_groups::{LinkedFieldGroup, LinkedFieldKind};
 mod format;
+pub(crate) use format::fill_display_marks;
 mod io;
 pub mod journal;
 pub mod lazy;
@@ -388,6 +389,85 @@ impl RunDiagnostics {
     }
 }
 
+/// A context's stores and the state its thread keeps beside them (`@FR-C-Own`): the vector and
+/// slice walks it is running (`@FR-I-Position`, [`crate::walks`]).  The walks are the thread's,
+/// not the data's, so they never sit in a [`Store`] — a worker's table holds its starter's stores
+/// shared and read-only (`@FR-C-Shared`), and a table on one of them would be written by every
+/// worker that walks it.  Here every context has its own: a worker's `Stores` is built with an
+/// empty one, and nothing in it crosses back at the join (`@FR-C-Adopt`).  Changed through
+/// `&mut`, so no lock — the C runtime keeps the same table in its context (`loft_cx.walks`).
+///
+/// Reads as the `Vec<Store>` it holds ([`Deref`](std::ops::Deref)), so every site that indexes,
+/// grows or slices the stores is unchanged; a site that moves a vector's elements takes the
+/// whole `Allocations` and hands the walks their part.
+#[derive(Default)]
+pub struct Allocations {
+    stores: Vec<Store>,
+    walks: crate::walks::WalkTable,
+}
+
+impl Allocations {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The walks to change and the stores to read, borrowed apart.
+    pub fn parts(&mut self) -> (&mut crate::walks::WalkTable, &[Store]) {
+        (&mut self.walks, &self.stores)
+    }
+
+    /// The walks and the stores, both to read.
+    #[must_use]
+    pub fn view(&self) -> (&crate::walks::WalkTable, &[Store]) {
+        (&self.walks, &self.stores)
+    }
+}
+
+impl From<Vec<Store>> for Allocations {
+    fn from(stores: Vec<Store>) -> Self {
+        Self {
+            stores,
+            walks: crate::walks::WalkTable::new(),
+        }
+    }
+}
+
+impl FromIterator<Store> for Allocations {
+    fn from_iter<I: IntoIterator<Item = Store>>(iter: I) -> Self {
+        Self::from(iter.into_iter().collect::<Vec<Store>>())
+    }
+}
+
+impl<'a> IntoIterator for &'a Allocations {
+    type Item = &'a Store;
+    type IntoIter = std::slice::Iter<'a, Store>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.stores.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut Allocations {
+    type Item = &'a mut Store;
+    type IntoIter = std::slice::IterMut<'a, Store>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.stores.iter_mut()
+    }
+}
+
+impl std::ops::Deref for Allocations {
+    type Target = Vec<Store>;
+    fn deref(&self) -> &Vec<Store> {
+        &self.stores
+    }
+}
+
+impl std::ops::DerefMut for Allocations {
+    fn deref_mut(&mut self) -> &mut Vec<Store> {
+        &mut self.stores
+    }
+}
+
 #[allow(clippy::struct_excessive_bools)]
 pub struct Stores {
     pub types: Vec<Type>,
@@ -398,7 +478,7 @@ pub struct Stores {
     /// values or takes from an annotation.  Filled from `Data` when bytecode is generated
     /// (`compile::byte_code_from`), read only by that form; not part of the schema.
     pub shown: HashMap<u16, String>,
-    pub allocations: Vec<Store>,
+    pub allocations: Allocations,
     /// #306 — true when slot 0 holds the interpreter's eval-stack store
     /// (set by `State::new`).  `free_named` then refuses a whole-store free
     /// of slot 0: such a ref is always a stack-allocated record
@@ -871,7 +951,7 @@ impl Clone for Stores {
             types: self.types.clone(),
             names: self.names.clone(),
             shown: self.shown.clone(),
-            allocations: Vec::new(),
+            allocations: Allocations::new(),
             stack_store_at_zero: self.stack_store_at_zero,
             lazy_sources: HashMap::new(),
             lazy_errors: HashMap::new(),
@@ -1740,7 +1820,7 @@ impl Stores {
             types: Vec::new(),
             names: HashMap::new(),
             shown: HashMap::new(),
-            allocations: Vec::new(),
+            allocations: Allocations::new(),
             stack_store_at_zero: false,
             lazy_sources: HashMap::new(),
             lazy_errors: HashMap::new(),
@@ -3071,6 +3151,7 @@ impl Stores {
                 } else {
                     crate::vector::grown_elems(1, elem_size)
                 };
+                crate::walks::cleared_mode(db, &mut self.allocations, true);
                 {
                     let store = &mut self.allocations[db.store_nr as usize];
                     store.init();

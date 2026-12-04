@@ -56,10 +56,20 @@ pub struct StaleInstance {
   pub bounds: vector<ir::TypeT>
 }
 
-// A `use` short name or alias and the source it names (`Data::use_names`), or a source and the
-// name its `use` loaded it under (`Data::source_labels`), or a source and its file
-// (`Data::source_files`).
+// A `use` short name or alias and the source it names (`Data::use_names`).
+// `SourceLabel` and `SourceFile` keep their own element types so `labels` and `source_files`
+// do not join `use_names` in one record set (`@FR-Col-Group`).
 pub struct UseSource {
+  pub name: text,
+  pub source: integer
+}
+
+pub struct SourceLabel {
+  pub name: text,
+  pub source: integer
+}
+
+pub struct SourceFile {
   pub name: text,
   pub source: integer
 }
@@ -241,8 +251,9 @@ pub struct El {
   // imports, the imports waiting for their importer's use region to end, and the sources being
   // elaborated now (a library's own `use` of one of them is a cycle).
   pub use_names: hash<UseSource[name]>,
-  pub labels: vector<UseSource>,
-  pub source_files: vector<UseSource>,
+  pub labels: vector<SourceLabel>,
+  pub source_files: vector<SourceFile>,
+  pub package_files: vector<text>,
   pub private: hash<PrivateImport[key]>,
   pub pending: vector<PendingImport>,
   pub loading: vector<integer>,
@@ -256,7 +267,11 @@ pub struct El {
   pub speculative: vector<integer>,
   // The standard library's `#loft"…"` operator templates, by definition (`create.loft` writes
   // `fill.loft` from them; the Rust compiler skips the annotation).
-  pub loft_ops: vector<LoftOp>
+  pub loft_ops: vector<LoftOp>,
+  pub referenced_locals: vector<integer>,
+  // `Parser::loop_sources_replaced` (`"{context}:{name}"`): root variables of walked collection
+  // places that a body write replaces whole — pass 2 materialises the walked source first.
+  pub loop_sources_replaced: vector<text>
 }
 
 // An operator's `#loft` template: its definition and its loft body.
@@ -348,13 +363,16 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     use_names: [UseSource { name: "std", source: STD_SOURCE }],
     labels: [],
     source_files: [],
+    package_files: [],
     private: [],
     pending: [],
     loading: [],
     name_only: [],
     adopted: [],
     speculative: [],
-    loft_ops: []
+    loft_ops: [],
+    referenced_locals: [],
+    loop_sources_replaced: []
   }
 }
 
@@ -560,7 +578,7 @@ pub fn use_add(el: El, short: text) {
     }
   }
   if !known {
-    el.labels += [UseSource { name: short, source: n }];
+    el.labels += [SourceLabel { name: short, source: n }];
   }
   el.source = n;
 }
@@ -594,7 +612,88 @@ pub fn note_source_file(el: El, source: integer, file: text) {
       return;
     }
   }
-  el.source_files += [UseSource { name: file, source: source }];
+  el.source_files += [SourceFile { name: file, source: source }];
+}
+
+// A path as one space to compare in: relative to the working directory made absolute, `.` and
+// `..` steps folded (`plain_canonical`, without following links).
+pub fn absolute(p: text) -> text {
+  full = if starts_with(p, "/") { p } else { "{env_variable("PWD") ?? ""}/{p}" };
+  parts: vector<text> = [];
+  for seg in full.split('/') {
+    if seg == "" || seg == "." {
+      continue;
+    }
+    if seg == ".." {
+      if len(parts) > 0 {
+        parts = parts[..len(parts) - 1];
+      }
+      continue;
+    }
+    parts += [seg];
+  }
+  "/{join(parts, "/")}"
+}
+
+// `#package` (`@FR-F-Package`, `Data::note_package_file`).
+pub fn note_package_file(el: El, file: text) {
+  f = absolute(file);
+  if !el.package_files.contains(f) {
+    el.package_files += [f];
+  }
+}
+
+fn as_tested(place: text) -> text {
+  d = place;
+  while d != "" && d != "/" {
+    parent = dir_of(d);
+    last = if parent == "/" { d[1..] } else if parent == "" { d } else { d[len(parent) + 1..] };
+    if last == "tests" {
+      return if parent == "/" { "/src" } else if parent == "" { "src" } else { "{parent}/src" };
+    }
+    d = parent;
+  }
+  ""
+}
+
+// `@FR-F-Package` (`Data::shares_internals`): `owner` declares `#package` and `user` sits in
+// `owner`'s directory or in the one directly above it (or in a package `tests/` beside `src/`).
+pub fn shares_internals(el: El, owner: text, user: text) -> boolean {
+  if len(el.package_files) == 0 {
+    return false;
+  }
+  ow = absolute(owner);
+  if !el.package_files.contains(ow) {
+    return false;
+  }
+  us = absolute(user);
+  here = dir_of(ow);
+  place = dir_of(us);
+  if ow == us || here == "" || place == "" {
+    return false;
+  }
+  up = dir_of(here);
+  reaches = place == here || (up != "" && up == place);
+  tested = as_tested(place);
+  reaches_tested = tested != "" && (tested == here || (up != "" && up == tested));
+  reaches || reaches_tested
+}
+
+fn importer_file(el: El, into: integer) -> text {
+  for f in el.source_files {
+    if f.source == into {
+      return f.name;
+    }
+  }
+  ""
+}
+
+fn shared_with(el: El, lib: integer, name: text, d: integer, into: integer) -> boolean {
+  if len(el.package_files) == 0 || passes_on(el, d) || is_private_import(el, lib, name, d) {
+    return false;
+  }
+  imp = importer_file(el, into);
+  imp != "" && shares_internals(el, def(el, d).position.file, imp)
 }
 
 // `Data::is_private_import`: `key` of `source` is a plain import of `d`, not a definition
@@ -653,9 +752,26 @@ pub fn bind_import(el: El, name: text, into: integer, d: integer, public: boolea
   }
 }
 
-// `Data::import_all`: everything `lib` passes on, bound in `into`.
+// `Data::importable_names`: everything `lib` passes on, plus `#package` items shared with `into`.
+pub fn importable_names(el: El, lib: integer, into: integer) -> vector<DefName> {
+  r = exported_names(el, lib);
+  if len(el.package_files) > 0 {
+    prefix = "{lib}\t";
+    for n in el.names {
+      if n.key.starts_with(prefix) {
+        name = n.key[len(prefix)..];
+        if shared_with(el, lib, name, n.nr, into) {
+          r += [DefName { key: name, nr: n.nr }];
+        }
+      }
+    }
+  }
+  r
+}
+
+// `Data::import_all`: everything `lib` makes importable to `into`, bound in `into`.
 pub fn import_all(el: El, lib: integer, into: integer, public: boolean) {
-  for n in exported_names(el, lib) {
+  for n in importable_names(el, lib, into) {
     bind_import(el, n.key, into, n.nr, public);
   }
 }
@@ -691,16 +807,16 @@ fn method_name_of_key(k: text) -> text {
 // False when the library passes on none of them.
 pub fn import_name(el: El, lib: integer, into: integer, name: text, bind: text, public: boolean) -> boolean {
   plain = el.names[key(lib, name)];
-  found_plain = if plain != null && passes_on(el, plain!.nr) && !is_private_import(el, lib, name, plain!.nr) { plain!.nr } else { -1 };
+  found_plain = if plain != null && !is_private_import(el, lib, name, plain!.nr) && (passes_on(el, plain!.nr) || shared_with(el, lib, name, plain!.nr, into)) { plain!.nr } else { -1 };
   fnk = el.names[key(lib, "n_{name}")];
-  found_fn = if fnk != null && passes_on(el, fnk!.nr) && !is_private_import(el, lib, "n_{name}", fnk!.nr) { fnk!.nr } else { -1 };
+  found_fn = if fnk != null && !is_private_import(el, lib, "n_{name}", fnk!.nr) && (passes_on(el, fnk!.nr) || shared_with(el, lib, "n_{name}", fnk!.nr, into)) { fnk!.nr } else { -1 };
   methods: vector<DefName> = [];
   if bind == name {
     prefix = "{lib}\t";
     for n in el.names {
       if n.key.starts_with(prefix) {
         k = n.key[len(prefix)..];
-        if method_name_of_key(k) == name && def(el, n.nr).pub_visible && !is_private_import(el, lib, k, n.nr) {
+        if method_name_of_key(k) == name && !is_private_import(el, lib, k, n.nr) && (def(el, n.nr).pub_visible || shared_with(el, lib, k, n.nr, into)) {
           methods += [DefName { key: k, nr: n.nr }];
         }
       }

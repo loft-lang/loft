@@ -32,6 +32,7 @@
 mod intervals;
 mod slots_v2;
 mod validate;
+pub(crate) mod walk_replace;
 
 pub use intervals::compute_intervals;
 // @PLAN53 — the aligned V2 allocator is the only allocator; scopes.rs drives
@@ -106,6 +107,9 @@ struct Iterator {
     /// different questions: an append is refused against the collection the program wrote
     /// (`coll_var`), a `#remove` is refused because the walk is a snapshot (this).
     snapshot_var: u16,
+    /// `@FR-I-Cursor` — the cursor VARIABLE this loop steps in place (`for x in c`), or
+    /// `u16::MAX`: `c#break` names the loop by it, and a call handed `c` may end it.
+    cursor: u16,
     counter: u16, // variable number or MAX when it is not used
     /// @PLN102 strict-index lint — for a `for i in 0..len(X)` range, the `VecKey` of `X`
     /// (the vector whose length bounds this loop). `Some` only when the range's upper bound
@@ -129,6 +133,10 @@ struct Iterator {
     /// a local the lowering ELIDES, so the operand was measured against a slot that does not
     /// exist and the compile ended in an arithmetic overflow (loft#1272).
     state_var: u16,
+    /// `@FR-I-Item` — the compiler-only `{id}#cur` local that receives `iter_next` so a
+    /// disturbed loop variable can copy out of it without turning an undisturbed loop variable
+    /// into a copy; `u16::MAX` until minted.
+    step_var: u16,
 }
 
 /// @PLAN28 C4 — borrowed view of the codegen-read fields of one `Variable`,
@@ -228,6 +236,10 @@ pub struct Variable {
     /// variable a view (`r = Lit {}` … `r = b.tp` further down) reads
     /// [`Function::viewed_in_pass_one`], never the type.
     pass1_deps: Vec<u16>,
+    /// `@FR-O-Borrow-Final` — pass 1 bound this variable to a value it could not build (a read
+    /// through a receiver whose type was not resolved yet), so its pass-1 list cannot say
+    /// whether that bind is a view: [`Function::viewed_in_pass_one`] answers yes.
+    unresolved_pass1_read: bool,
     scope: u16,
     /// The deps each earlier bind of this variable ENDED with on pass 2 ([`Function::note_bind`])
     /// — each store a bind left it viewing.  The type keeps only the LAST bind's deps (a rebind
@@ -377,6 +389,11 @@ pub struct Variable {
     /// author bindings too, and a `match` payload (`_mv_inner_N`) is a view the author wrote
     /// and must still materialise — which is why this is a marker set where the temp is made.
     iteration_source: bool,
+    /// `@FR-I-Replace`, `@FR-I-Item` — the scratch a keyed walk steps (`_hash_scratch_N`, its
+    /// list of the collection's records, `Parser::keyed_snapshot`): the walk's hold on the
+    /// collection, as `iteration_source` is a vector's.  Read by `is_walk_hold` only; set where
+    /// the scratch is made, for the reason `iteration_source` is (a name test would not do).
+    walk_scratch: bool,
     /// Whether this variable's stack storage has been initialised by codegen.
     /// Set to `true` when the first-allocation init opcodes are emitted (A6.3).
     /// Arguments are pre-allocated by the caller, so they start as `true`.
@@ -592,6 +609,11 @@ pub struct Function {
     /// too made store confinement free that store at its own block's exit), so a closure
     /// capture of the result learns the other arm here: `scopes::capture_join_candidates`.
     join_owners: HashMap<u16, Vec<u16>>,
+    /// `@FR-H-Move` — the `??` temps (`__ncc_N`) whose join has no BORROWED arm: the subject
+    /// is an owned call's store the temp holds, and every default is a store this frame mints
+    /// (a literal's buffer, a call default's owner, a nested such join, `null`).  A local bound
+    /// to such a join owns what it holds on every path, so returning it MOVES (loft#2737).
+    owned_joins: std::collections::HashSet<u16>,
     /// `@FR-H-RefHome` — the stored references to copy out before a local's store is freed:
     /// `[holder, field offset, owner, record type]`, the holder a parameter whose field may
     /// name a record of the store `owner` owns.  Set by `Parser::check_reshape_under_reference`
@@ -621,10 +643,10 @@ pub struct Function {
     /// MINTS has to come out identical on both passes or every slot number after it
     /// shifts.  Cleared by `append`, beside `unique`, for that reason.
     loop_binds: HashMap<String, u16>,
-    /// The number pass 1 gave each match SITE's subject temp (`_match_subj_N`), keyed by the
-    /// lexer position where it was minted ([`Function::match_subject`]).  Carried by `append`:
-    /// pass 2 reads it to hand each site pass 1's name back.
-    subject_sites: HashMap<(u32, u32), u16>,
+    /// The number pass 1 gave each SITE's temp (`_match_subj_N`, `_hole_subject_N`), keyed by
+    /// the temp's family and the lexer position where it was minted ([`Function::site_temp`]).
+    /// Carried by `append`: pass 2 reads it to hand each site pass 1's name back.
+    subject_sites: HashMap<(&'static str, u32, u32), u16>,
     /// loft#1160 — the field access each variant-payload BINDING in this function was
     /// projected from (`_mv_<field> = OpGetField(subject, off, tp)`), with the type that
     /// names the variant, by the binding's variable number.
@@ -652,6 +674,14 @@ pub struct Function {
     /// function, the same reason `mv_field_origin` above does; regenerated by the hold site
     /// on every pass, like `unique`.
     pub tuphold_origin: HashMap<u16, (u16, Option<u16>)>,
+    /// `@FR-I-Item`, `@FR-B-View` — for each `{id}#cur@line:col` loop-step variable, the
+    /// `(container_place, depth)` pairs the step reads out of, read by `scopes::places` so
+    /// `ViewWalk` opens `for_var = {id}#cur` as a view of the walked collection.
+    pub loop_step_views: HashMap<u16, Vec<((u16, u32), u8)>>,
+    /// `@FR-I-Replace` — pass-2 walk/cursor sites and `=` replacement writes recorded for
+    /// `Parser::isolate_replaced_walk_sources`.  `None` on functions without collection walks,
+    /// cursors or non-scalar `=` writes so ordinary functions allocate nothing.
+    pub(crate) walk_replace: Option<Box<walk_replace::WalkReplaceFn>>,
     /// The `match`/`is` payload bindings of a `text` field whose writes the parser MIRRORS
     /// back into the subject's field (#673): each write to one is followed by an
     /// `OpSetText(subject, offset, binding)` wrapped in a `text_mirror` block.  Such a binding
@@ -989,6 +1019,7 @@ impl Function {
             nullable_text_buffers: std::collections::HashSet::new(),
             capture_placeholders: std::collections::HashSet::new(),
             join_owners: HashMap::new(),
+            owned_joins: std::collections::HashSet::new(),
             ref_evacuations: Vec::new(),
             ref_named: Vec::new(),
             name: name.to_string(),
@@ -998,6 +1029,8 @@ impl Function {
             subject_sites: HashMap::new(),
             mv_field_origin: HashMap::new(),
             tuphold_origin: HashMap::new(),
+            loop_step_views: HashMap::new(),
+            walk_replace: None,
             text_payload_views: std::collections::HashSet::new(),
             keyed_views: std::collections::HashSet::new(),
             materialised_views: std::collections::HashSet::new(),
@@ -1179,6 +1212,7 @@ impl Function {
                 nullable_line: 0,
                 blind_capture: false,
                 pass1_deps: Vec::new(),
+                unresolved_pass1_read: false,
                 defined: false,
                 const_binding: false,
                 amp_link: false,
@@ -1186,6 +1220,7 @@ impl Function {
                 amp_linked_many: false,
                 amp_container_link: false,
                 iteration_source: false,
+                walk_scratch: false,
                 first_def: u32::MAX,
                 last_use: 0,
                 pre_assigned_pos: u16::MAX,
@@ -1229,6 +1264,9 @@ impl Function {
         let Some(v) = self.variables.get(var_nr as usize) else {
             return false;
         };
+        if v.unresolved_pass1_read {
+            return true;
+        }
         let d = &v.pass1_deps;
         !(d.is_empty()
             || (d.len() == 1
@@ -1255,6 +1293,9 @@ impl Function {
         // so pass 2 re-inserts what pass 1 put there.
         self.tuphold_origin.clear();
         self.tuphold_origin.clone_from(&other.tuphold_origin);
+        self.loop_step_views.clear();
+        self.loop_step_views.clone_from(&other.loop_step_views);
+        self.walk_replace = other.walk_replace.take();
         self.text_payload_views
             .clone_from(&other.text_payload_views);
         self.keyed_views.clone_from(&other.keyed_views);
@@ -1268,6 +1309,7 @@ impl Function {
         // parsing (loft#1721).
         self.join_owners.clear();
         self.join_owners.clone_from(&other.join_owners);
+        self.owned_joins.clone_from(&other.owned_joins);
         self.ref_evacuations.clone_from(&other.ref_evacuations);
         self.ref_named.clone_from(&other.ref_named);
         // CARRIED: pass 1 promotes a `text?` local to a hidden work buffer and pass 2 reads
@@ -1363,6 +1405,7 @@ impl Function {
             nullable_text_buffers: other.nullable_text_buffers.clone(),
             capture_placeholders: other.capture_placeholders.clone(),
             join_owners: other.join_owners.clone(),
+            owned_joins: other.owned_joins.clone(),
             ref_evacuations: other.ref_evacuations.clone(),
             ref_named: other.ref_named.clone(),
             name: other.name.clone(),
@@ -1375,6 +1418,8 @@ impl Function {
             // Carried for the same reason `append` carries it: the scope pass reads this map
             // off the copy it works on, long after parsing.
             tuphold_origin: other.tuphold_origin.clone(),
+            loop_step_views: other.loop_step_views.clone(),
+            walk_replace: other.walk_replace.clone(),
             text_payload_views: other.text_payload_views.clone(),
             keyed_views: other.keyed_views.clone(),
             materialised_views: other.materialised_views.clone(),
@@ -1464,10 +1509,12 @@ impl Function {
             value: Box::new(Value::Null),
             coll_var: u16::MAX,
             snapshot_var: u16::MAX,
+            cursor: u16::MAX,
             counter: u16::MAX,
             len_bound: None,
             source_places: Vec::new(),
             state_var: u16::MAX,
+            step_var: u16::MAX,
         });
         self.current_loop = self.loops.len() as u16 - 1;
         // loft#2676, `@F100` — the body may run zero times, so a write the loop's code makes
@@ -1792,6 +1839,42 @@ impl Function {
     ///
     /// An unbound name is `None` too — it names no loop, which is the same answer as a
     /// bound one that names no loop.
+    /// `@FR-I-Cursor` — the current loop steps the cursor variable `v` in place.
+    pub fn set_loop_cursor(&mut self, v: u16) {
+        if self.current_loop != u16::MAX {
+            self.loops[self.current_loop as usize].cursor = v;
+        }
+    }
+
+    /// `@FR-I-Remove` — the cursor variable stepped by the enclosing loop whose binder is
+    /// `for_var`, or `u16::MAX` when `for_var` does not walk a cursor.
+    #[must_use]
+    pub fn loop_cursor_of_var(&self, for_var: u16) -> u16 {
+        let mut c = self.current_loop;
+        while c != u16::MAX {
+            if self.loops[c as usize].variable == for_var {
+                return self.loops[c as usize].cursor;
+            }
+            c = self.loops[c as usize].inside;
+        }
+        u16::MAX
+    }
+
+    /// The break level of the nearest enclosing loop that steps cursor `v`, or `None`.
+    #[must_use]
+    pub fn loop_of_cursor(&self, v: u16) -> Option<u16> {
+        let mut c = self.current_loop;
+        let mut nr = 0;
+        while c != u16::MAX {
+            if self.loops[c as usize].cursor == v {
+                return Some(nr);
+            }
+            c = self.loops[c as usize].inside;
+            nr += 1;
+        }
+        None
+    }
+
     pub fn loop_nr(&self, variable: &str) -> Option<u16> {
         let target = self.var(variable);
         if target == u16::MAX {
@@ -1894,6 +1977,61 @@ impl Function {
             c = self.loops[c as usize].inside;
         }
         u16::MAX
+    }
+
+    /// `@FR-I-Item` — mint (or reuse) the `{name}#cur@line:col` step variable for the open loop
+    /// whose user variable is `var_nr`, or return `var_nr` if no open loop matches.
+    pub fn ensure_loop_step_var(&mut self, var_nr: u16, lexer: &mut Lexer) -> u16 {
+        let mut c = self.current_loop;
+        while c != u16::MAX {
+            if self.loops[c as usize].variable == var_nr {
+                if self.loops[c as usize].step_var != u16::MAX {
+                    return self.loops[c as usize].step_var;
+                }
+                let tp = self.tp(var_nr).clone();
+                if tp.base().heap_def_nr().is_none() || matches!(tp.base(), Type::RefVar(_)) {
+                    return var_nr;
+                }
+                let at = *lexer.pos();
+                let name = format!("__cur_{}#@{}:{}", self.name(var_nr), at.line, at.pos);
+                let step = self.add_variable(&name, &tp, lexer);
+                self.defined(step);
+                self.set_skip_free(step);
+                self.served_as_loop_var(step);
+                self.loops[c as usize].step_var = step;
+                return step;
+            }
+            c = self.loops[c as usize].inside;
+        }
+        var_nr
+    }
+
+    /// `@FR-I-Item` — the step variable already minted for `loop_nr`, or `u16::MAX` if none.
+    #[must_use]
+    pub fn loop_step_var(&self, loop_nr: u16) -> u16 {
+        self.loops
+            .get(loop_nr as usize)
+            .map_or(u16::MAX, |l| l.step_var)
+    }
+
+    /// `@FR-I-Item` — whether `var_nr` is a `__cur_{id}#@line:col` step view (read off its persisted
+    /// name so cached IR snapshots answer identically to a fresh parse).
+    #[must_use]
+    pub fn is_loop_step_view(&self, var_nr: u16) -> bool {
+        (var_nr as usize) < self.variables.len()
+            && self.name(var_nr).starts_with("__cur_")
+            && self.name(var_nr).contains("#@")
+    }
+
+    /// `@FR-I-Item`, `@FR-B-View` — the `(container_place, depth)` pairs a loop-step view reads.
+    #[must_use]
+    pub fn loop_step_view_places(&self, var_nr: u16) -> Option<&[((u16, u32), u8)]> {
+        self.loop_step_views.get(&var_nr).map(Vec::as_slice)
+    }
+
+    /// `@FR-I-Item`, `@FR-B-View` — record the container places `step_var` reads out of.
+    pub fn register_loop_step_view(&mut self, step_var: u16, places: Vec<((u16, u32), u8)>) {
+        self.loop_step_views.insert(step_var, places);
     }
 
     /// Return the iterated-collection variable for the loop whose index
@@ -2280,11 +2418,14 @@ impl Function {
             }
             v.type_def = new_tp;
         }
+        if let Some(wr) = self.walk_replace.as_mut() {
+            wr.substitute_types(tv_nr, concrete);
+        }
     }
 
     /// `[T ↦ C]` over one type — @FR-G-Mono's *"applied throughout"*, for the variable
     /// table.  Its twin for the signature is `Parser::substitute_type`.
-    fn subst_type(tp: Type, tv_nr: u32, concrete: &Type) -> Type {
+    pub(crate) fn subst_type(tp: Type, tv_nr: u32, concrete: &Type) -> Type {
         match tp {
             Type::Reference(d, deps) if d == tv_nr => {
                 // preserve the original deps when substituting T → concrete.
@@ -2406,7 +2547,9 @@ impl Function {
                     && xa.iter().zip(ya).all(|(x, y)| Self::refines(x, y))
                     && Self::refines(xr, yr)
             }
-            (T::Iterator(a1, a2), T::Iterator(b1, b2)) => {
+            // `@FR-I-Keep` — a binding is a place a generator is made to keep its attributes,
+            // so a declared type's attributes do not refine the incoming one's.
+            (T::Iterator(a1, a2, _), T::Iterator(b1, b2, _)) => {
                 Self::refines(a1, b1) && Self::refines(a2, b2)
             }
             _ => declared.is_equal(incoming),
@@ -3140,10 +3283,8 @@ impl Function {
         // struct.  Each pairs a collection-shaped type with ANOTHER collection-shaped one, so
         // a vector against a scalar, a text or a record is refused by every arm (loft#1700).
         let shaped = |t: &Type| {
-            matches!(
-                t,
-                Type::Tuple(_) | Type::Vector(_, _) | Type::Iterator(_, _)
-            ) || crate::data::is_collection(t)
+            matches!(t, Type::Tuple(_) | Type::Vector(_, _) | Type::Iterator(..))
+                || crate::data::is_collection(t)
         };
         if (shaped(cur) && shaped(type_def)) || data.same_nullable_struct(cur, type_def).is_some() {
             return false;
@@ -3304,20 +3445,44 @@ impl Function {
         type_def: &Type,
         lexer: &mut Lexer,
     ) -> u16 {
+        self.site_temp(
+            ("match_subj", "match_subj_late"),
+            site,
+            first_pass,
+            type_def,
+            lexer,
+        )
+    }
+
+    /// A temp of `family` named for its SITE, as [`Self::match_subject`] names a match's: the
+    /// number is pass 1's for the site, and a site pass 1 did not mint at gets a name of the
+    /// `late` family, which only pass 2 counts.  For any temp whose minting depends on a type
+    /// pass 1 may not know — a format hole's subject is minted only once the hole's type is
+    /// known to have an `operator to_text`, and a struct literal or a call to a function
+    /// declared lower is not, on pass 1.
+    pub fn site_temp(
+        &mut self,
+        (family, late): (&'static str, &'static str),
+        site: (u32, u32),
+        first_pass: bool,
+        type_def: &Type,
+        lexer: &mut Lexer,
+    ) -> u16 {
+        let key = (family, site.0, site.1);
         if first_pass {
-            let v = self.unique("match_subj", type_def, lexer);
-            if let Some(&nr) = self.unique.get("match_subj") {
-                self.subject_sites.entry(site).or_insert(nr);
+            let v = self.unique(family, type_def, lexer);
+            if let Some(&nr) = self.unique.get(family) {
+                self.subject_sites.entry(key).or_insert(nr);
             }
             return v;
         }
-        match self.subject_sites.get(&site) {
+        match self.subject_sites.get(&key) {
             Some(&nr) => {
-                let full = format!("_match_subj_{nr}");
+                let full = format!("_{family}_{nr}");
                 self.adopt_remint_deps(&full, type_def);
                 self.add_variable(&full, type_def, lexer)
             }
-            None => self.unique("match_subj_late", type_def, lexer),
+            None => self.unique(late, type_def, lexer),
         }
     }
 
@@ -3436,6 +3601,7 @@ impl Function {
             nullable_line: 0,
             blind_capture: false,
             pass1_deps: Vec::new(),
+            unresolved_pass1_read: false,
             argument: false,
             defined: false,
             const_binding: false,
@@ -3451,6 +3617,7 @@ impl Function {
             amp_linked_many: false,
             amp_container_link: false,
             iteration_source: false,
+            walk_scratch: false,
             stack_allocated: false,
             skip_free: false,
             captured: false,
@@ -3504,6 +3671,7 @@ impl Function {
             nullable_line: 0,
             blind_capture: false,
             pass1_deps: Vec::new(),
+            unresolved_pass1_read: false,
             argument: false,
             defined: self.variables[var as usize].defined,
             const_binding: self.variables[var as usize].const_binding,
@@ -3517,6 +3685,7 @@ impl Function {
             store_text_link: self.variables[var as usize].store_text_link,
             amp_container_link: self.variables[var as usize].amp_container_link,
             iteration_source: self.variables[var as usize].iteration_source,
+            walk_scratch: self.variables[var as usize].walk_scratch,
             stack_allocated: false,
             // The never-free mark is the binding's, set before the scope pass splits it: a
             // `??` temp whose block value views it is the same temp in a sibling scope.
@@ -3563,6 +3732,7 @@ impl Function {
             nullable_line: 0,
             blind_capture: false,
             pass1_deps: Vec::new(),
+            unresolved_pass1_read: false,
             argument: false,
             defined: false,
             const_binding: false,
@@ -3578,6 +3748,7 @@ impl Function {
             amp_linked_many: false,
             amp_container_link: false,
             iteration_source: false,
+            walk_scratch: false,
             stack_allocated: false,
             skip_free: false,
             captured: false,
@@ -3618,6 +3789,7 @@ impl Function {
             nullable_line: 0,
             blind_capture: false,
             pass1_deps: Vec::new(),
+            unresolved_pass1_read: false,
             argument: false,
             defined: true,
             const_binding: false,
@@ -3633,6 +3805,7 @@ impl Function {
             amp_linked_many: false,
             amp_container_link: false,
             iteration_source: false,
+            walk_scratch: false,
             stack_allocated: false,
             skip_free: false,
             captured: false,
@@ -3667,6 +3840,22 @@ impl Function {
                 entry.push(o);
             }
         }
+    }
+
+    /// Record whether the `??` temp `tmp`'s join has no borrowed arm (see `owned_joins`).  Both
+    /// passes set it, and the pass that sees the default decides.
+    pub fn set_owned_join(&mut self, tmp: u16, owned: bool) {
+        if owned {
+            self.owned_joins.insert(tmp);
+        } else {
+            self.owned_joins.remove(&tmp);
+        }
+    }
+
+    /// Is `var_nr` a `??` temp whose join has no borrowed arm?
+    #[must_use]
+    pub fn is_owned_join(&self, var_nr: u16) -> bool {
+        self.owned_joins.contains(&var_nr)
     }
 
     /// The other stores `var_nr` — a `??` temp — may deliver; empty for every other local.
@@ -4065,7 +4254,7 @@ impl Function {
         }
         // Allow assigning an iterator (vector slice) to a vector variable
         // when element types are compatible — the iterator is materialised.
-        if let (Type::Vector(_, _), Type::Iterator(_, _)) = (var_tp, type_def) {
+        if let (Type::Vector(_, _), Type::Iterator(..)) = (var_tp, type_def) {
             return self.is_new(var_nr);
         }
         if let (Type::Vector(tp, _), Type::Vector(to, _)) = (var_tp, type_def) {
@@ -4528,8 +4717,9 @@ impl Function {
             return None;
         }
         let src_tp = self.tp(src);
-        let src_d = if matches!(src_tp.base(), Type::RefVar(_)) {
-            // @FR-O-Proxy asks copy — a destination with deps views the link; only an owner copies.
+        let src_d = if matches!(src_tp.base(), Type::RefVar(_)) || self.is_loop_step_view(src) {
+            // @FR-O-Proxy asks copy — a destination with deps views the link or loop step
+            // (`@FR-I-Item`); only an owner copies.
             if !self.tp(v).depend().is_empty() {
                 return None;
             }
@@ -4870,6 +5060,24 @@ impl Function {
     #[must_use]
     pub fn is_iteration_source(&self, var_nr: u16) -> bool {
         self.variables[var_nr as usize].iteration_source
+    }
+
+    /// Mark `var_nr` as the scratch a keyed walk steps — see the field's own doc.
+    pub fn set_walk_scratch(&mut self, var_nr: u16) {
+        self.variables[var_nr as usize].walk_scratch = true;
+    }
+
+    /// `@FR-I-Replace`, `@FR-I-Item` — `var_nr` is a walk's hold on its collection: the local
+    /// a `for` (or a comprehension) binds its source to before the first step and reads at
+    /// every step — a vector walk's source temp, a held ordered source, a keyed walk's scratch.
+    /// It is scoped to the walk, so every way out of the loop (its end, `break`, `return`)
+    /// ends the hold, and the collection it holds is its type's deps.  A walk over an ordered
+    /// collection named by a local or a pure projection holds no temp: its `OpIterate` and
+    /// every `OpStep` take the collection itself.  For a checker; nothing that emits code
+    /// reads it.
+    pub fn is_walk_hold(&self, var_nr: u16) -> bool {
+        let v = &self.variables[var_nr as usize];
+        v.iteration_source || v.walk_scratch
     }
 
     pub fn set_amp_link(&mut self, var_nr: u16) {
@@ -5358,9 +5566,14 @@ impl Function {
             {
                 Self::report_unread_last_write(lexer, var, spelled);
             }
+            // A method's receiver is exempt: the name `self` is what makes the function a
+            // method, so the lint's cures (drop it, name it `_self`) both turn the method into
+            // a free function and break every `x.m()` call.  A dispatch default or an
+            // interface implementation that answers without its receiver is correct as written.
             if var.reads() == 0
                 && !var.captured
                 && !var.incoming_reported
+                && (!var.argument || spelled != "self")
                 && data.def_nr(spelled) == u32::MAX
             {
                 lexer.to(var.source);
@@ -6808,6 +7021,13 @@ impl Function {
         self.untyped_binds.insert(var_nr);
     }
 
+    /// `@FR-O-Borrow-Final`: see [`Variable::unresolved_pass1_read`].
+    pub(crate) fn mark_unresolved_pass1_read(&mut self, var_nr: u16) {
+        if let Some(v) = self.variables.get_mut(var_nr as usize) {
+            v.unresolved_pass1_read = true;
+        }
+    }
+
     /// @C168: was `var_nr` bound on pass 1 to a value of unknown type?
     pub(crate) fn is_untyped_bind(&self, var_nr: u16) -> bool {
         self.untyped_binds.contains(&var_nr)
@@ -6933,7 +7153,7 @@ pub fn size(tp: &Type, context: &Context) -> u16 {
         | Type::Enum(_, true, _)
         | Type::Radix(_, _, _)
         | Type::Trie(_, _, _)
-        | Type::Iterator(_, _) => size_of::<DbRef>() as u16,
+        | Type::Iterator(..) => size_of::<DbRef>() as u16,
         // A tuple LOCAL's slot holds its own text members (`data::TUPLE_LOCAL_TEXT_OWNED`).
         Type::Tuple(elems) => crate::data::element_stack_size_in(
             &Type::Tuple(elems.clone()),
@@ -6976,7 +7196,7 @@ pub fn align(tp: &Type) -> u8 {
         | Type::Enum(_, true, _)
         | Type::Radix(_, _, _)
         | Type::Trie(_, _, _)
-        | Type::Iterator(_, _) => 4, // DbRef = u16 + u32 + u32 → align 4
+        | Type::Iterator(..) => 4, // DbRef = u16 + u32 + u32 → align 4
         // @PLN114 — a stack tuple's alignment is the strongest alignment ITS OWN
         // elements need on the stack, so recurse through THIS function rather than
         // the record table.  `data::element_stack_align` gives `Text` 4 (the record's

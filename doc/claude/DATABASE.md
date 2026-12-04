@@ -78,16 +78,16 @@ sidecar (a legacy store) falls back to the `store_verify` backstop. Set
 
 #### What a whole-image load checks, and what it does not
 
-`store_load` is for a file the program wrote; `store_load_untrusted` is for one it did not
-(`formal/structures.md` S-Frame, S-Gate, S-Sound, S-Guard):
+`store_load` reads a file whoever wrote it (`formal/structures.md` S-Frame, S-Gate, S-Sound,
+S-Guard; @C178):
 
-| Checked | `store_load` | `store_load_untrusted` |
-|---|---|---|
-| the file is a chain of blocks that tiles it | yes | yes |
-| its `.dschema` layout is this program's, or converts to it | yes | yes |
-| every record number names a record, and every length lies inside its record | no — ask `store_verify` | yes, before anything else reads the file |
-| a text is UTF-8 | no | yes |
-| the file is the one a `.guard` beside it was written for | warns and reads on | refuses |
+| Checked | `store_load` |
+|---|---|
+| the file is a chain of blocks that tiles it | yes |
+| its `.dschema` layout is this program's, or converts to it | yes |
+| every record number names a record, and every length lies inside its record | yes, before anything else reads the file |
+| a text is UTF-8 | yes |
+| the file is the one a `.guard` beside it was written for | warns and reads on |
 
 The walk in the third row is ONE routine, the one `store_verify` runs.  It follows structs,
 enum values, texts, vectors, child records, a hash's table and entries, and an array's or an
@@ -157,7 +157,7 @@ struct Item {                          // v2 of { id, label, price }
 
 | path | an older layout |
 |---|---|
-| `store_load`, `store_load_untrusted` | converted in memory; the file is left as it is |
+| `store_load` | converted in memory; the file is left as it is |
 | `store_load_url`, `store_load_url_trusted` | converted in memory, after the pin is checked; the sidecar is `<url>.dschema` over the same transport |
 | `swap_world` on a live build swap | the running world converts into the new build's types |
 | the working-set loaders above | refused (`refuse_paged`, so the program can read the refusal back) |

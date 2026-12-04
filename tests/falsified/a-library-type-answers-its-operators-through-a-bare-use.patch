@@ -1,8 +1,7 @@
 diff --git a/src/data.rs b/src/data.rs
-index f1d5afa2ed..1495398ad1 100644
 --- a/src/data.rs
 +++ b/src/data.rs
-@@ -7964,47 +7964,6 @@ impl Data {
+@@ -8064,47 +8064,6 @@ impl Data {
          main != u32::MAX && self.def(main).def_type == DefType::Dynamic
      }
  
@@ -50,7 +49,7 @@ index f1d5afa2ed..1495398ad1 100644
      /// Does `d_nr` declare the visible parameters `params` — compared by type definition, at
      /// every position whose wanted type is concrete (a type variable or an unknown there asks
      /// nothing)?
-@@ -9612,7 +9571,7 @@ impl Data {
+@@ -9712,7 +9671,7 @@ impl Data {
      /// are read (`F-Recv`), so it already names one definition.
      #[must_use]
      pub fn receiver_shared_in_set(&self, name: &str, receiver: &Type) -> bool {
@@ -59,7 +58,7 @@ index f1d5afa2ed..1495398ad1 100644
          let main = self.source_nr(source, name);
          if main == u32::MAX || self.def(main).def_type != DefType::Dynamic {
              return false;
-@@ -14288,23 +14247,6 @@ impl Data {
+@@ -14388,23 +14347,6 @@ impl Data {
          }
      }
  
@@ -84,7 +83,6 @@ index f1d5afa2ed..1495398ad1 100644
      /// what it `pub use`s — not what a plain `use` bound there for its own use (@C98).
      fn exported_names(&self, lib_source: u16) -> Vec<(String, u32)> {
 diff --git a/src/parser/compare.rs b/src/parser/compare.rs
-index 6d2b74b7b4..44bf568926 100644
 --- a/src/parser/compare.rs
 +++ b/src/parser/compare.rs
 @@ -514,8 +514,7 @@ impl Parser {
@@ -106,36 +104,7 @@ index 6d2b74b7b4..44bf568926 100644
              crate::parser::dispatch::Selection::One(d) => return Some(d),
              sel @ crate::parser::dispatch::Selection::Ambiguous(_) => {
                  if !self.first_pass {
-diff --git a/src/parser/control.rs b/src/parser/control.rs
-index e86a24bf2c..262221bb0a 100644
---- a/src/parser/control.rs
-+++ b/src/parser/control.rs
-@@ -18685,12 +18685,10 @@ impl Parser {
-                 with_receiver.push(dispatch.clone());
-                 with_receiver.extend_from_slice(types.get(1..).unwrap_or(&[]));
-                 let routed = self.data.routed_types(&with_receiver);
--                // A library type's set lives in its own source (`Data::receiver_overload_source`).
--                let set_source = self.data.receiver_overload_source(name, dispatch);
--                match self.select_overload(set_source, name, &routed) {
-+                match self.select_overload(u16::MAX, name, &routed) {
-                     crate::parser::dispatch::Selection::One(d) => {
-                         return self
--                            .dynamic_dispatcher(set_source, name, &routed, Some(d))
-+                            .dynamic_dispatcher(u16::MAX, name, &routed, Some(d))
-                             .unwrap_or(d);
-                     }
-                     sel @ crate::parser::dispatch::Selection::Ambiguous(_) => {
-@@ -18712,7 +18710,7 @@ impl Parser {
-                     // for `parse_method_selecting`, which ends the call there as the bare
-                     // spelling does rather than refusing the slot's routine on top of it.
-                     sel @ crate::parser::dispatch::Selection::NoneApplicable => {
--                        if let Some(dd) = self.dynamic_dispatcher(set_source, name, &routed, None) {
-+                        if let Some(dd) = self.dynamic_dispatcher(u16::MAX, name, &routed, None) {
-                             return dd;
-                         }
-                         // The slot holds the SET itself (a `self` set that dispatches past its
 diff --git a/src/parser/dispatch.rs b/src/parser/dispatch.rs
-index 3b87285cc2..57b44bc9a1 100644
 --- a/src/parser/dispatch.rs
 +++ b/src/parser/dispatch.rs
 @@ -787,7 +787,8 @@ impl Parser {
@@ -149,7 +118,6 @@ index 3b87285cc2..57b44bc9a1 100644
              }
              _ if self.data.has_overload_set(name) => self.data.def_nr(name),
 diff --git a/src/parser/imports.rs b/src/parser/imports.rs
-index 06034cada0..cd57ef9b02 100644
 --- a/src/parser/imports.rs
 +++ b/src/parser/imports.rs
 @@ -93,7 +93,6 @@ impl Parser {
@@ -169,11 +137,37 @@ index 06034cada0..cd57ef9b02 100644
              if let Some(import_spec) = import_spec {
                  self.pending_imports.push(PendingImport {
                      for_source: self.data.source,
+diff --git a/src/parser/method_calls.rs b/src/parser/method_calls.rs
+--- a/src/parser/method_calls.rs
++++ b/src/parser/method_calls.rs
+@@ -177,12 +177,10 @@ impl Parser {
+                 with_receiver.push(dispatch.clone());
+                 with_receiver.extend_from_slice(types.get(1..).unwrap_or(&[]));
+                 let routed = self.data.routed_types(&with_receiver);
+-                // A library type's set lives in its own source (`Data::receiver_overload_source`).
+-                let set_source = self.data.receiver_overload_source(name, dispatch);
+-                match self.select_overload(set_source, name, &routed) {
++                match self.select_overload(u16::MAX, name, &routed) {
+                     crate::parser::dispatch::Selection::One(d) => {
+                         return self
+-                            .dynamic_dispatcher(set_source, name, &routed, Some(d))
++                            .dynamic_dispatcher(u16::MAX, name, &routed, Some(d))
+                             .unwrap_or(d);
+                     }
+                     sel @ crate::parser::dispatch::Selection::Ambiguous(_) => {
+@@ -204,7 +202,7 @@ impl Parser {
+                     // for `parse_method_selecting`, which ends the call there as the bare
+                     // spelling does rather than refusing the slot's routine on top of it.
+                     sel @ crate::parser::dispatch::Selection::NoneApplicable => {
+-                        if let Some(dd) = self.dynamic_dispatcher(set_source, name, &routed, None) {
++                        if let Some(dd) = self.dynamic_dispatcher(u16::MAX, name, &routed, None) {
+                             return dd;
+                         }
+                         // The slot holds the SET itself (a `self` set that dispatches past its
 diff --git a/src/parser/mod.rs b/src/parser/mod.rs
-index 1eb52f3ea6..1f1745da68 100644
 --- a/src/parser/mod.rs
 +++ b/src/parser/mod.rs
-@@ -2974,9 +2974,7 @@ impl Parser {
+@@ -3042,9 +3042,7 @@ impl Parser {
                          // `use foo as m;` (`m::`): names come in unqualified only through
                          // an explicit `::*` or `::(…)` spec, so a library growing a name
                          // can never collide with the program's own (@C98).
@@ -185,7 +179,6 @@ index 1eb52f3ea6..1f1745da68 100644
                              self.pending_imports.push(PendingImport {
                                  for_source: self.data.source,
 diff --git a/src/parser/operators.rs b/src/parser/operators.rs
-index 080cccb99e..40440481f1 100644
 --- a/src/parser/operators.rs
 +++ b/src/parser/operators.rs
 @@ -1528,11 +1528,8 @@ impl Parser {
@@ -203,10 +196,9 @@ index 080cccb99e..40440481f1 100644
                  crate::parser::dispatch::Selection::Ambiguous(_) => return None,
                  // The set is the NAME's, across receivers: none of its members applying says
 diff --git a/src/parser/passes.rs b/src/parser/passes.rs
-index 0800c6c48e..40bbb7f6fb 100644
 --- a/src/parser/passes.rs
 +++ b/src/parser/passes.rs
-@@ -1604,7 +1604,6 @@ impl Parser {
+@@ -1842,7 +1842,6 @@ impl Parser {
          // the now-registered real def in the library source.
          let applied = std::mem::take(&mut self.applied_imports);
          for pi in &applied {

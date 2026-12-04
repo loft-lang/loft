@@ -177,11 +177,14 @@ fn write_type(out: &mut String, ty: &Type) {
         Type::Routine(n) => {
             let _ = write!(out, "{{\"k\":\"Routine\",\"n\":{n}}}");
         }
-        Type::Iterator(step, inner) => {
+        Type::Iterator(step, inner, keeps) => {
             out.push_str("{\"k\":\"Iterator\",\"step\":");
             write_type(out, step);
             out.push_str(",\"inner\":");
             write_type(out, inner);
+            if keeps.0 != 0 {
+                let _ = write!(out, ",\"keeps\":{}", keeps.0);
+            }
             out.push('}');
         }
         Type::Sorted(n, keys, dep) => {
@@ -410,6 +413,12 @@ fn type_from_parsed(p: &Parsed) -> Result<Type, TypeDecodeError> {
         "Iterator" => Type::Iterator(
             Box::new(type_from_parsed(field(p, "step")?)?),
             Box::new(type_from_parsed(field(p, "inner")?)?),
+            crate::data::CursorKeeps(
+                field(p, "keeps")
+                    .ok()
+                    .and_then(|k| as_u32(k).ok())
+                    .map_or(0, |k| k as u8),
+            ),
         ),
         "Sorted" => Type::Sorted(
             as_u32(field(p, "n")?)?,
@@ -1124,6 +1133,8 @@ fn write_definition(out: &mut String, d: &Definition) {
     write_str(out, &d.no_prefill.encode());
     let _ = write!(out, ",\"returned_const\":{}", d.returned_const);
     let _ = write!(out, ",\"returned_ref\":{}", d.returned_ref);
+    out.push_str(",\"store_facts\":"); // @PLN237
+    write_str(out, &d.store_facts);
     // forced_size: Option<u8>, n ∈ {1,2,4,8}; 0 is never valid → encodes None.
     let _ = write!(out, ",\"forced_size\":{}", d.forced_size.unwrap_or(0));
     out.push_str(",\"purity\":");
@@ -1440,6 +1451,11 @@ fn definition_from_parsed(p: &Parsed) -> Result<Definition, TypeDecodeError> {
         }, // @FR-B-RefType-Return
         returned_ref_param: u16::MAX,
         returned_ref_ool: false,
+        // Tolerant of older JSON without the field, as `returned_fact` is.
+        store_facts: match field(p, "store_facts") {
+            Ok(f) => as_str(f)?,
+            Err(_) => String::new(),
+        }, // @PLN237
         forced_size: if forced == 0 { None } else { Some(forced) },
         purity: purity_from_parsed(field(p, "purity")?)?,
         field_groups: field_group_list(field(p, "field_groups")?)?,
@@ -1773,6 +1789,15 @@ mod tests {
             Type::Iterator(
                 Box::new(Type::Integer(IntegerSpec::wide())),
                 Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            ),
+            // `@FR-I-Keep` — the schema carries what a cursor keeps.
+            Type::Iterator(
+                Box::new(Type::Integer(IntegerSpec::wide())),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps(
+                    crate::data::CursorKeeps::COUNT | crate::data::CursorKeeps::BREAK,
+                ),
             ),
             Type::Sorted(
                 3,
@@ -2490,6 +2515,7 @@ mod tests {
             returned_ref: true,
             returned_ref_param: u16::MAX,
             returned_ref_ool: false,
+            store_facts: String::new(),
             const_ref: None,
             literal_const: u32::MAX,
             forced_size: Some(4),
@@ -2581,6 +2607,7 @@ mod tests {
             returned_ref: false,
             returned_ref_param: u16::MAX,
             returned_ref_ool: false,
+            store_facts: String::new(),
             const_ref: None,
             literal_const: u32::MAX,
             forced_size: None,

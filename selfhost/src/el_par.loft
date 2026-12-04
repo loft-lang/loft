@@ -13,6 +13,7 @@ use el_expressions;
 use el_ex_base;
 use el_ex_assign;
 use el_ex_match;
+use el_ex_loop;
 
 // The vector walk `for_expr` set up: the loop's spelling (`src_id`) and binding (`id`), the
 // source `x` hoisted into `vec`, its element and the loop variable's type borrowing `vec`.
@@ -24,7 +25,9 @@ pub struct Walk {
   pub elem: ir::TypeT,
   pub var_tp: ir::TypeT,
   // `start_loop`'s number for this loop: the result slot is `_<b>_par<loop>`.
-  pub loop_nr: integer
+  pub loop_nr: integer,
+  pub binds: vector<text> = [],
+  pub members: vector<ir::TypeT> = []
 }
 
 // A `par` loop over a hoisted vector `vec` (`for_expr` made it, `x` its source): each element
@@ -57,8 +60,16 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     return void;
   }
   lv = el_ex_base::loop_var(vars, w.src_id, w.id, w.var_tp);
+  destr = len(w.binds) > 1;
+  destr_vars: vector<integer> = [];
+  if destr {
+    destr_vars = el_ex_loop::destructure_members(e, vars, w.binds, w.members, lv);
+    if len(destr_vars) < len(w.members) {
+      return void;
+    }
+  }
   // (Form 2, `a.method()` on the element: the element's struct's method, no extra arguments.)
-  md = method_worker_def(e, worker, w.src_id, elem);
+  md = if destr { -1 } else { method_worker_def(e, worker, w.src_id, elem) };
   is_method = md != -1;
   d = if is_method { md } else { worker_def(e, worker) };
   // (On the first pass a worker declared further down is not known yet: its result is unknown
@@ -75,67 +86,112 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     el::refuse(e, "a `par` worker called with a named argument");
     return void;
   }
-  if !is_method && len(args) == 0 {
+  if !is_method && !destr && len(args) == 0 {
     return void;
   }
   extras: vector<ir::Node> = [];
   extra_tps: vector<ir::TypeT> = [];
-  given = lv;
-  if !is_method {
-    first = el_ex_assign::expression(e, vars, args[0]!);
-    for a in args {
-      if a#index > 0 {
-        ex_a = el_ex_assign::expression(e, vars, a);
-        extras += [ex_a.code];
-        extra_tps += [ex_a.tp];
+  ret = if d < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 } };
+  if destr {
+    user_vals: vector<ir::Node> = [];
+    user_tps: vector<ir::TypeT> = [];
+    for da in args {
+      dex = el_ex_assign::expression(e, vars, da);
+      user_vals += [dex.code];
+      user_tps += [dex.tp];
+    }
+    vis_d = if d >= 0 { visible_params(e, d) } else { [] };
+    if d >= 0 {
+      rdeps = el_types::deps(ret);
+      if len(rdeps) > 0 {
+        mapped: vector<integer> = [];
+        ex_cnt = 0;
+        for ui in 0..len(user_vals) {
+          uv = match el_ir::unspan(user_vals[ui]!) { NdVar { n: uvn } => uvn, _ => -1 };
+          tattr = if destr_vars.contains(uv) { 0 } else { ex_cnt += 1; ex_cnt };
+          if ui < len(vis_d) && rdeps.contains(vis_d[ui]!) && !mapped.contains(tattr) {
+            mapped += [tattr];
+          }
+        }
+        ret = el_types::with_deps(el_types::without_deps(ret), mapped);
       }
     }
-    given = match el_ir::unspan(first.code) { NdVar { n } => n, _ => -1 };
-  }
-  if !e.first_pass && given != lv {
-    el::refuse(e, "a `par` worker whose first argument is not the element");
-    return void;
-  }
-  if !e.first_pass && d >= 0 {
-    vis = visible_params(e, d);
-    if len(vis) == 0 {
-      el::refuse(e, "a `par` worker with no parameters");
+    if e.first_pass {
+      for ui2 in 0..len(user_vals) {
+        uv2 = match el_ir::unspan(user_vals[ui2]!) { NdVar { n: uvn2 } => uvn2, _ => -1 };
+        if !destr_vars.contains(uv2) {
+          extras += [user_vals[ui2]!];
+          extra_tps += [user_tps[ui2]!];
+        }
+      }
+    } else if d >= 0 {
+      if len(user_vals) != len(vis_d) {
+        el::refuse(e, "a `par` worker called with the wrong number of extra arguments");
+        return void;
+      }
+      d = synth_destructure_par_wrapper(e, vars, par, worker, d, w.var_tp, w.members, destr_vars, user_vals, user_tps, ret, extras, extra_tps);
+      if d < 0 {
+        return void;
+      }
+    }
+  } else {
+    given = lv;
+    if !is_method {
+      first = el_ex_assign::expression(e, vars, args[0]!);
+      for a in args {
+        if a#index > 0 {
+          ex_a = el_ex_assign::expression(e, vars, a);
+          extras += [ex_a.code];
+          extra_tps += [ex_a.tp];
+        }
+      }
+      given = match el_ir::unspan(first.code) { NdVar { n } => n, _ => -1 };
+    }
+    if !e.first_pass && given != lv {
+      el::refuse(e, "a `par` worker whose first argument is not the element");
       return void;
     }
-    if !is_method && len(extras) != len(vis) - 1 {
-      el::refuse(e, "a `par` worker called with the wrong number of extra arguments");
-      return void;
-    }
-    p0_tp = el::def(e, d).attributes[vis[0]!]!.typedef[0] ?? ir::TyVoid;
-    if el_types::base(p0_tp) is TyRefVar {
-      el::refuse(e, "a `par` worker with a `&` parameter");
-      return void;
-    }
-    for k in 1..len(vis) {
-      pt = el::def(e, d).attributes[vis[k]!]!.typedef[0] ?? ir::TyVoid;
-      if el_types::base(pt) is TyRefVar {
+    if !e.first_pass && d >= 0 {
+      vis = visible_params(e, d);
+      if len(vis) == 0 {
+        el::refuse(e, "a `par` worker with no parameters");
+        return void;
+      }
+      if !is_method && len(extras) != len(vis) - 1 {
+        el::refuse(e, "a `par` worker called with the wrong number of extra arguments");
+        return void;
+      }
+      p0_tp = el::def(e, d).attributes[vis[0]!]!.typedef[0] ?? ir::TyVoid;
+      if el_types::base(p0_tp) is TyRefVar {
         el::refuse(e, "a `par` worker with a `&` parameter");
         return void;
       }
-      if !supported_extra_type(e, pt) {
-        el::refuse(e, "a `par` worker with an unsupported extra argument: {el_ex_base::type_kind(pt)}");
-        return void;
-      }
-      at = extra_tps[k - 1] ?? ir::TyVoid;
-      if !el_types::is_unknown(at) && !el_types::is_equal(e, at, pt) {
-        c = el_convert::convert_store(e, vars, extras[k - 1]!, at, pt);
-        if c == null {
-          el::refuse(e, "a `par` extra argument converted to its parameter: {el_ex_base::type_kind(at)} to {el_ex_base::type_kind(pt)}");
+      for k in 1..len(vis) {
+        pt = el::def(e, d).attributes[vis[k]!]!.typedef[0] ?? ir::TyVoid;
+        if el_types::base(pt) is TyRefVar {
+          el::refuse(e, "a `par` worker with a `&` parameter");
           return void;
         }
-        extras[k - 1] = c!;
-      }
-      if !el_types::is_unknown(at) && (el_types::base(pt) is TyFunction) {
-        if !non_capturing_fn_arg(e, extras[k - 1]!) {
-          el::refuse(e, "a `par` worker with a closure or function-variable extra argument");
+        if !supported_extra_type(e, pt) {
+          el::refuse(e, "a `par` worker with an unsupported extra argument: {el_ex_base::type_kind(pt)}");
           return void;
         }
-        extras[k - 1] = el_ex_match::widen_bare_fn_ref(extras[k - 1]!, el_types::base(pt));
+        at = extra_tps[k - 1] ?? ir::TyVoid;
+        if !el_types::is_unknown(at) && !el_types::is_equal(e, at, pt) {
+          c = el_convert::convert_store(e, vars, extras[k - 1]!, at, pt);
+          if c == null {
+            el::refuse(e, "a `par` extra argument converted to its parameter: {el_ex_base::type_kind(at)} to {el_ex_base::type_kind(pt)}");
+            return void;
+          }
+          extras[k - 1] = c!;
+        }
+        if !el_types::is_unknown(at) && (el_types::base(pt) is TyFunction) {
+          if !non_capturing_fn_arg(e, extras[k - 1]!) {
+            el::refuse(e, "a `par` worker with a closure or function-variable extra argument");
+            return void;
+          }
+          extras[k - 1] = el_ex_match::widen_bare_fn_ref(extras[k - 1]!, el_types::base(pt));
+        }
       }
     }
   }
@@ -153,7 +209,6 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     }
   }
   th = el_ex_assign::expression(e, vars, threads).code;
-  ret = if d < 0 { ir::TyUnknown { n: 0 } } else { el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 } };
   ln = lane(ret);
   es = element_size(e, elem);
   if !e.first_pass && (ln.queue == "" || es < 0) {
@@ -185,6 +240,9 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   if e.first_pass {
     return void;
   }
+  if !destr && el_types::base(elem) is TyInteger && es > 0 && es < 8 {
+    d = synth_narrow_int_par_wrapper(e, par, worker, is_method, elem, d, ret);
+  }
   v = ir::NdVar { n: vec };
   // (A materialised source's fill is its own statements, `materialise_iter_for_par`.)
   base_fill = if x.code is NdInsert { x.code } else { el_ir::v_set(vec, x.code) };
@@ -210,7 +268,18 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
     rc
   };
   row = el_ir::cl(e, "OpGetVectorNullable", [v, ir::NdInt { n: es }, i]);
-  acc = if (elem is TyReference) { row } else { el_ex_base::elem_read(e, elem, row) };
+  acc = if (elem is TyReference) || destr { row } else { el_ex_base::elem_read(e, elem, row) };
+  if destr {
+    dtd = match w.var_tp { TyReference { n: dtdn } => dtdn, _ => -1 };
+    if dtd >= 0 {
+      for dv in destr_vars {
+        dfg = el_ex_base::field_get(e, dtd, dv#index, acc);
+        if dfg != null {
+          code = el_ir::replace_var(code, dv, dfg!);
+        }
+      }
+    }
+  }
   // port: collections.rs lower_whole_binds (loft#2670, `@FR-B-Copy`)
   views: vector<integer> = [];
   code = lower_whole_binds(e, vars, code, lv, acc, views);
@@ -633,4 +702,183 @@ fn par_result_borrows(vars: el_vars::Vars, b_type: ir::TypeT, elem_var: integer,
     }
   }
   el_types::with_deps(el_types::without_deps(b_type), roots)
+}
+
+fn par_comma_tok(e: el::El, par: integer) -> integer {
+  at = match e.p.nodes[par] { SPar { at: pa } => pa, _ => 0 };
+  i = at;
+  depth = 0;
+  while i < len(e.p.src) {
+    match e.p.src[i] {
+      LParen => { depth += 1; },
+      RParen => {
+        depth -= 1;
+        if depth <= 0 {
+          return i;
+        }
+      },
+      Comma => {
+        if depth == 1 {
+          return i;
+        }
+      },
+      _ => {}
+    }
+    i += 1;
+  }
+  at
+}
+
+fn worker_label(e: el::El, worker: integer, is_method: boolean) -> text {
+  if is_method {
+    return match e.p.nodes[worker] { SMember { name: mn } => mn, _ => "" };
+  }
+  match e.p.nodes[worker] {
+    SCall { f } => if f == null { "" } else { match e.p.nodes[f!] { SName { name: wn } => wn, _ => "" } },
+    _ => ""
+  }
+}
+
+// port: builtins.rs synth_narrow_int_par_wrapper
+fn synth_narrow_int_par_wrapper(e: el::El, par: integer, worker: integer, is_method: boolean, elem: ir::TypeT, worker_d_nr: integer, ret: ir::TypeT) -> integer {
+  pos = el::pos_at(e, par_comma_tok(e, par));
+  label = worker_label(e, worker, is_method);
+  wname = "__par_narrow_w_{pos.line}_{pos.pos}_{label}";
+  ref_d_nr = el::def_nr(e, "reference");
+  e_ref_tp = ir::TyReference { n: ref_d_nr, dep: [] };
+  w_d_nr = el::add_def(e, wname, pos, el::DT_FUNCTION);
+  e.b.data.definitions[w_d_nr].attributes += [el::attribute("e", e_ref_tp)];
+  el::set_returned(e, w_d_nr, ret);
+  wvars = el_vars::new_vars(wname, pos.file);
+  e_var = el_vars::add_variable(wvars, "e", e_ref_tp);
+  el_vars::become_argument(wvars, e_var);
+  el_vars::set_defined(wvars, e_var);
+  decoded = el_ex_base::elem_read(e, elem, ir::NdVar { n: e_var });
+  p0_tp = el::def(e, worker_d_nr).attributes[0]!.typedef[0] ?? ir::TyVoid;
+  if !el_types::is_equal(e, elem, p0_tp) {
+    dc = el_convert::convert(e, wvars, decoded, elem, p0_tp, false);
+    if dc != null {
+      decoded = dc!;
+    }
+  }
+  call_args: vector<ir::Node> = [decoded];
+  wattrs = el::def(e, worker_d_nr).attributes;
+  for i in 1..len(wattrs) {
+    pname = wattrs[i]!.name;
+    ptype = wattrs[i]!.typedef[0] ?? ir::TyVoid;
+    src_hidden = wattrs[i]!.hidden;
+    wat = el::attribute(pname, ptype);
+    wat.hidden = src_hidden;
+    e.b.data.definitions[w_d_nr].attributes += [wat];
+    pvar = el_vars::add_variable(wvars, pname, ptype);
+    el_vars::become_argument(wvars, pvar);
+    el_vars::set_defined(wvars, pvar);
+    call_args += [ir::NdVar { n: pvar }];
+  }
+  call = ir::NdCall { def_nr: worker_d_nr, args: call_args };
+  ops: vector<ir::Node> = if el_types::base(ret) is TyVoid { [call, ir::NdReturn { inner: ir::NdNull }] } else { [ir::NdReturn { inner: call }] };
+  e.b.data.definitions[w_d_nr].code = [el_ir::v_block(ops, ret, "narrow_par_wrapper")];
+  e.b.data.definitions[w_d_nr].variables = el_vars::stored(wvars);
+  w_d_nr
+}
+
+// port: collections.rs parse_destructure_par_worker
+fn synth_destructure_par_wrapper(e: el::El, vars: el_vars::Vars, par: integer, worker: integer, work_d_nr: integer, tuple_tp: ir::TypeT, members: vector<ir::TypeT>, destr_vars: vector<integer>, user_vals: vector<ir::Node>, user_tps: vector<ir::TypeT>, ret: ir::TypeT, extras: &vector<ir::Node>, extra_tps: &vector<ir::TypeT>) -> integer {
+  pos = el::pos_at(e, par_comma_tok(e, par));
+  work_id = worker_label(e, worker, false);
+  wname = "__par_destructure_w_{pos.line}_{pos.pos}_{work_id}";
+  w_d_nr = el::add_def(e, wname, pos, el::DT_FUNCTION);
+  e.b.data.definitions[w_d_nr].attributes += [el::attribute("t", tuple_tp)];
+  el::set_returned(e, w_d_nr, ret);
+  wvars = el_vars::new_vars(wname, pos.file);
+  t_var = el_vars::add_variable(wvars, "t", tuple_tp);
+  el_vars::become_argument(wvars, t_var);
+  el_vars::set_defined(wvars, t_var);
+  vis = visible_params(e, work_d_nr);
+  td = match tuple_tp { TyReference { n: tdn } => tdn, _ => -1 };
+  w_call_args: vector<ir::Node> = [];
+  for arg_i in 0..len(user_vals) {
+    arg = user_vals[arg_i]!;
+    arg_tp = user_tps[arg_i]!;
+    ptp = el::def(e, work_d_nr).attributes[vis[arg_i]!]!.typedef[0] ?? ir::TyVoid;
+    if el_types::base(ptp) is TyRefVar {
+      el::refuse(e, "a `par` worker with a `&` parameter");
+      return -1;
+    }
+    av = match el_ir::unspan(arg) { NdVar { n: avn } => avn, _ => -1 };
+    didx = -1;
+    for dv in destr_vars {
+      if dv == av {
+        didx = dv#index;
+      }
+    }
+    if didx >= 0 {
+      fg = if td >= 0 { el_ex_base::field_get(e, td, didx, ir::NdVar { n: t_var }) } else { null };
+      if fg == null {
+        el::refuse(e, "a destructuring `par` tuple member read of this type");
+        return -1;
+      }
+      read = fg!;
+      mtp = members[didx]!;
+      if !el_types::is_equal(e, mtp, ptp) {
+        rc = el_convert::convert(e, wvars, read, mtp, ptp, false);
+        if rc == null {
+          el::refuse(e, "a destructuring `par` tuple member converted to its parameter");
+          return -1;
+        }
+        read = rc!;
+      }
+      w_call_args += [read];
+    } else {
+      if !supported_extra_type(e, ptp) {
+        el::refuse(e, "a `par` worker with an unsupported extra argument: {el_ex_base::type_kind(ptp)}");
+        return -1;
+      }
+      if !el_types::is_unknown(arg_tp) && !el_types::is_equal(e, arg_tp, ptp) {
+        ec = el_convert::convert_store(e, vars, arg, arg_tp, ptp);
+        if ec == null {
+          el::refuse(e, "a `par` extra argument converted to its parameter: {el_ex_base::type_kind(arg_tp)} to {el_ex_base::type_kind(ptp)}");
+          return -1;
+        }
+        arg = ec!;
+      }
+      if !el_types::is_unknown(arg_tp) && (el_types::base(ptp) is TyFunction) {
+        if !non_capturing_fn_arg(e, arg) {
+          el::refuse(e, "a `par` worker with a closure or function-variable extra argument");
+          return -1;
+        }
+        arg = el_ex_match::widen_bare_fn_ref(arg, el_types::base(ptp));
+      }
+      ex_idx = len(extras);
+      ex_name = "ex_{ex_idx}";
+      e.b.data.definitions[w_d_nr].attributes += [el::attribute(ex_name, ptp)];
+      ex_var = el_vars::add_variable(wvars, ex_name, ptp);
+      el_vars::become_argument(wvars, ex_var);
+      el_vars::set_defined(wvars, ex_var);
+      w_call_args += [ir::NdVar { n: ex_var }];
+      extras += [arg];
+      extra_tps += [if is_dbref_extra(el_types::base(ptp)) { arg_tp } else { ptp }];
+    }
+  }
+  wattrs = el::def(e, work_d_nr).attributes;
+  for ai in 0..len(wattrs) {
+    pname = wattrs[ai]!.name;
+    src_hidden = wattrs[ai]!.hidden;
+    if !src_hidden && !starts_with(pname, "__") {
+      continue;
+    }
+    ptype = wattrs[ai]!.typedef[0] ?? ir::TyVoid;
+    wat = el::attribute(pname, ptype);
+    wat.hidden = src_hidden;
+    e.b.data.definitions[w_d_nr].attributes += [wat];
+    pvar = el_vars::add_variable(wvars, pname, ptype);
+    el_vars::become_argument(wvars, pvar);
+    el_vars::set_defined(wvars, pvar);
+    w_call_args += [ir::NdVar { n: pvar }];
+  }
+  body_call = ir::NdCall { def_nr: work_d_nr, args: w_call_args };
+  ops: vector<ir::Node> = if el_types::base(ret) is TyVoid { [body_call, ir::NdReturn { inner: ir::NdNull }] } else { [ir::NdReturn { inner: body_call }] };
+  e.b.data.definitions[w_d_nr].code = [el_ir::v_block(ops, ret, "destructure_wrapper")];
+  e.b.data.definitions[w_d_nr].variables = el_vars::stored(wvars);
+  w_d_nr
 }

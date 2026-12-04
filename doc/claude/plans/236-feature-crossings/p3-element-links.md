@@ -162,7 +162,7 @@ link needs the fix-up only at its own level.
 | A move the frame sees | the index form (X2) | the fix-up emitted at the move: one compare and one add, nothing at the use | small |
 | A use of a registered link | — | the element at `item_at`: a table read for each use.  **Assumed** near the walk's 4 ns from the step timing; not measured for a link | the price |
 | The linked element ITSELF is removed | the walk does not give it; the cursor's `item_at` is `-1` | a `&Rec` has no absent state, and the index of a removal is a run-time value, so the compiler cannot tell "before" from "at": every removal under a following link carries a test and a halt, or the link's type becomes `&Rec?` | **the design question** |
-| A `&Rec` parameter | an address | a callee that moves elements needs the second form of X2; a kind chosen at run time is ruled out (C11) | as X2 |
+| A `&Rec` parameter | an address | a callee that moves elements needs the second form of X2; a kind chosen at run time is ruled out (C18) | as X2 |
 | A reorder | refused or halted for a walk | the same rule, word for word | no |
 
 So the code is small, because the hard half — every mover reporting, on both backends —

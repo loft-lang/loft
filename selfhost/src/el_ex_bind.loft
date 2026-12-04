@@ -89,6 +89,28 @@ pub fn discharge_copy_typed(e: el::El, rhs: integer, x: Ex) -> ir::Node {
   x.code
 }
 
+// `materialized_capture_bind` (loft#1489): a whole-value bind of a captured struct record copies
+// the capture into a frame-owned work ref behind an absence guard.
+pub fn materialize_capture_bind(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex {
+  if !e.first_pass && reads_a_capture_whole(e, x.code) {
+    match el_types::base(x.tp) {
+      TyReference { n: td } => {
+        if el::def(e, td).def_type == el::DT_STRUCT {
+          kt = ir::NdInt { n: el::def(e, td).known_type };
+          w = el_vars::work_ref(vars, ir::TyReference { n: td, dep: [] });
+          wb = ir::NdVar { n: w };
+          copied = ir::TyReference { n: td, dep: [w] };
+          copy = el_ir::v_block([el_ir::v_set(w, ir::NdNull), el_ir::cl(e, "OpDatabase", [wb, kt]), el_ir::cl(e, "OpCopyRecord", [x.code, wb, kt]), wb], copied, "materialized_capture_bind");
+          ntp = if x.tp is TyOptional { ir::TyOptional { inner: copied } } else { copied };
+          return ex(el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [x.code]), el_ir::cl(e, "OpNullRefSentinel", []), copy), ntp);
+        }
+      },
+      _ => {}
+    }
+  }
+  x
+}
+
 // `discharge_seed` for an integer element's compound (`OpSetInt(P, 0, …)`): the seed
 // `if OpNot(OpConvBoolFromInt(OpGetInt(P, 0))) OpSetInt(P, 0, 0) else {}` goes right before the
 // write, after any place setup.  Null for another shape.
@@ -295,7 +317,7 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
   }
   // (A constant's view is read whole as a bare variable is — `is_const_view` makes the verdict
   // `CopyVar`, not a field read: the first pass keeps the view's borrow and mints nothing.)
-  field_read = owned_field || (!(el_ir::unspan(x.code) is NdVar) && !calls(e, el_ir::unspan(x.code), "OpConstRef"));
+  field_read = owned_field || (!(el_ir::unspan(x.code) is NdVar) && !calls(e, el_ir::unspan(x.code), "OpConstRef") && !reads_a_capture_whole(e, x.code));
   if vars.amp_vectors.contains(v) {
     el::refuse(e, "a whole-vector rebind of a vector local a `&` links (refilled in place)");
     return ex(ir::NdNull, ir::TyVoid);
@@ -308,9 +330,9 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
   // A local the first pass renamed the return buffer onto (`v = x.c; v`) is that buffer on the
   // second: the caller's store is emptied and refilled where the local is bound, no store of
   // its own minted (`OpClearVector`, `OpAppendVector`).
-  // (From a FIELD's read: a copy of another vector local keeps its own store in Rust, the
-  // buffer filled at the tail — not carried.)
-  if !e.first_pass && field_read && param && hidden_param(e, vars, v) && !el_vars::is_compiler_generated(vars, v) && !(x.tp is TyOptional) && !(el_vars::tp(vars, v) is TyOptional) {
+  // (From a FIELD's read, or a lambda's grown buffer: a copy of another vector local in a plain
+  // function keeps its own store in Rust, the buffer filled at the tail.)
+  if !e.first_pass && (field_read || starts_with(el::def(e, e.context).name, "n___lambda_")) && param && hidden_param(e, vars, v) && !el_vars::is_compiler_generated(vars, v) && !(x.tp is TyOptional) && !(el_vars::tp(vars, v) is TyOptional) {
     bnm = el_types::elem_name(e, elm);
     brec = match el_types::base(elm) {
       TyReference { n } => el::def(e, n).known_type,
@@ -320,6 +342,7 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
       _ => if bnm == "" { -1 } else { el_schema::schema_type(e, bnm) }
     };
     if bnm != "" && brec >= 0 && el::def_nr(e, "main_vector<{bnm}>") >= 0 {
+      el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
       return ex(ir::NdInsert { items: [
         el_ir::cl(e, "OpClearVector", [ir::NdVar { n: v }]),
         el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: v }, x.code, ir::NdInt { n: brec }])
@@ -360,16 +383,24 @@ pub fn vec_copy_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, in_arm: 
   // arrives owning nothing, so it is always given a store of its own.
   el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), []));
   nm = el_types::elem_name(e, elm);
-  rec = match el_types::base(elm) {
-    TyReference { n } => el::def(e, n).known_type,
-    TyInteger { spec: _ } => if nm == "" { -1 } else if el_schema::schema_type(e, nm) >= 0 { el_schema::schema_type(e, nm) } else { el_schema::content_type(e, elm) },
-    _ => if nm == "" { -1 } else { el_schema::schema_type(e, nm) }
+  if nm == "" && el_ex_base::has_nullable_vec_elem(elm) {
+    nm = el_ex_base::registration_name(e, elm);
+  }
+  rec = if el_ex_base::has_nullable_vec_elem(elm) {
+    el_schema::content_type(e, el_types::base(elm))
+  } else {
+    match el_types::base(elm) {
+      TyReference { n } => el::def(e, n).known_type,
+      TyInteger { spec: _ } => if nm == "" { -1 } else if el_schema::schema_type(e, nm) >= 0 { el_schema::schema_type(e, nm) } else { el_schema::content_type(e, elm) },
+      _ => if nm == "" { -1 } else { el_schema::schema_type(e, nm) }
+    }
   };
   if nm == "" || el::def_nr(e, "main_vector<{nm}>") < 0 || rec < 0 {
     el::refuse(e, "a whole-vector copy bind of this element type: {type_kind(elm)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
-  cel = el_vars::create_unique(vars, "elm", ir::TyReference { n: elm_n, dep: [v] });
+  cel_tp = if el_types::base(elm) is TyVector { el_types::with_deps(el_types::without_deps(el_types::base(elm)), [v]) } else { ir::TyReference { n: elm_n, dep: [v] } };
+  cel = el_vars::create_unique(vars, "elm", cel_tp);
   ops = vec_copy_ops(e, vars, v, x.code, elm, rec, opt_param || opt_src);
   if ops == null {
     return ex(ir::NdNull, ir::TyVoid);
@@ -523,6 +554,9 @@ pub fn sink_ncc(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node? 
             if !dvar && sinkable_arms(e, vars, f, target: v) != 1 {
               return null;
             }
+            if !vars.sunk_vectors.contains(v) {
+              vars.sunk_vectors += [v];
+            }
             bl.operators[1] = ir::NdIf { cond: cond, t: el_ir::v_set(v, t), f: sink_arm(e, vars, v, f, x.tp) };
           },
           _ => { return null; }
@@ -535,6 +569,9 @@ pub fn sink_ncc(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node? 
       }
       match bl.operators[1] {
         NdIf { cond, t, f } => {
+          if !vars.sunk_vectors.contains(v) {
+            vars.sunk_vectors += [v];
+          }
           bl.operators[1] = ir::NdIf { cond: cond, t: vec_copy_bind(e, vars, v, ex(t, el_types::base(el_vars::tp(vars, held))), in_arm: true).code, f: sink_arm(e, vars, v, f, x.tp) };
         },
         _ => { return null; }
@@ -550,7 +587,7 @@ pub fn sink_ncc(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node? 
 // bind sinks into, the local set to null ahead of it.
 pub fn is_match_block(n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdBlock { block } => ((block[0].name == "match" || block[0].name == "scalar_match") && len(block[0].operators) > 0 && el_ir::unspan(block[0].operators[-1]!) is NdIf) || block[0].name == "block",
+    NdBlock { block } => ((block[0].name == "match" || block[0].name == "scalar_match") && len(block[0].operators) > 0 && el_ir::unspan(block[0].operators[-1]!) is NdIf) || block[0].name == "block" || (block[0].name == "ncr" && len(block[0].operators) > 0),
     _ => false
   }
 }
@@ -558,6 +595,9 @@ pub fn is_match_block(n: ir::Node) -> boolean {
 // `sink_vec_arms`: each arm that copies a local binds as `vec_copy_bind` does, every other arm
 // sets the local to what it answers.
 pub fn sink_arms(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> Ex {
+  if !vars.sunk_vectors.contains(v) {
+    vars.sunk_vectors += [v];
+  }
   ex(sink_arm(e, vars, v, x.code, x.tp), ir::TyVoid)
 }
 

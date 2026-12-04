@@ -1,0 +1,3 @@
+// EXPECT: a é €
+fn chars(t: text) -> iterator<character> { for c in t { yield c; } }
+fn main() { s = ""; for c in chars("aé€") { s += " {c}"; } println(s.trim()); }

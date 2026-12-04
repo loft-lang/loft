@@ -287,6 +287,36 @@ pub(crate) struct BodyStart {
     /// The name index beside `attributes`, restored with them.
     pub(crate) attr_names: std::collections::HashMap<String, usize>,
     pub(crate) variables: crate::variables::Function,
+    /// The body pass 1 left, which pass 2 reads as its lookahead (`(N-Index)`'s length locals).
+    pub(crate) code: Value,
+}
+
+pub(crate) type RawSliceBounds = (Value, Type, Value, Type, bool, bool, bool);
+
+#[derive(Clone)]
+pub(crate) struct SliceCursorSpec {
+    pub(crate) subject: Value,
+    pub(crate) subject_tp: Type,
+    pub(crate) elm_tp: Type,
+    pub(crate) from: Value,
+    pub(crate) from_tp: Type,
+    pub(crate) till: Value,
+    pub(crate) till_tp: Type,
+    pub(crate) inclusive: bool,
+    pub(crate) open_end: bool,
+    pub(crate) rev: bool,
+}
+
+#[derive(Clone)]
+pub(crate) struct RangeCursorSpec {
+    pub(crate) from: Value,
+    pub(crate) from_tp: Type,
+    pub(crate) till: Value,
+    pub(crate) till_tp: Type,
+    pub(crate) inclusive: bool,
+    pub(crate) open_end: bool,
+    pub(crate) rev: bool,
+    pub(crate) whole_enum: Option<(String, Type, bool)>,
 }
 
 #[allow(clippy::struct_excessive_bools)]
@@ -1197,11 +1227,6 @@ pub struct Parser {
     /// Set while an argument for a record-backed `&(…)` parameter parses: a struct field of
     /// tuple type is then read with its address, as under `amp_pending` (loft#1883).
     pub(crate) tuple_place_wanted: bool,
-    /// loft#1695 — `(function, root variable)` of every COLLECTION loop source a body
-    /// replaced (`for p in d.rs { d = … }`), recorded on pass 1 so pass 2 walks a copy taken
-    /// at loop start (`@FR-I-For`: the source is evaluated once).  Keyed by the root's NAME,
-    /// which both passes agree on; two loops over one root both copy, which is conservative.
-    loop_sources_replaced: std::collections::HashSet<(u32, String)>,
     /// A `loop-source-written` notice held to the end of its statement
     /// (`Parser::settle_loop_write`): `(where, what the loop read, the place belongs to the
     /// innermost loop, the depth of the block whose statement wrote it)`.
@@ -1286,6 +1311,40 @@ pub struct Parser {
     /// `for c in Color` — the source named a whole enum: its range starts at the first variant
     /// and ends at the last, with no `..` written (`parse_in_range_body` takes it, once).
     whole_enum_range: bool,
+    /// `@FR-I-Break` — the break checks a call owes: for each `__brk_<c>` slot
+    /// `add_defaults` filled, the caller's flag and the level of the loop walking `c`.  Taken
+    /// by `call_nr`, which checks each flag right after the call returns.
+    break_checks: Vec<(u16, u16)>,
+    /// `@FR-I-Break` — pass 1's calls that hand a cursor PARAMETER on: (caller,
+    /// parameter name, callee's definition name, callee argument index).  By NAME, since a
+    /// callee declared later has no number on pass 1.  `between_passes` closes them: a
+    /// function handing `c` to one that breaks it breaks it too (`close_cursor_breaks`).
+    cursor_param_edges: Vec<(u32, String, String, usize)>,
+    /// `@FR-I-Last` — for each loop whose body is being parsed, innermost last: its element
+    /// variable and what `x#last` reads (`Err` holds why the loop cannot answer it).
+    /// `@FR-I-Resume` — set while `parse_for` builds its iterator: a walk over an index, a
+    /// sorted or an ordered then resumes by key (`OpStepKey`), keeping the key it gave in the
+    /// locals `walk_keep` names (`(local, element type, field)`), which the loop assigns from its
+    /// variable after each step.  Unset, a keyed walk keeps `OpStep`.
+    pub(crate) walk_by_key: bool,
+    pub(crate) walk_keep: Vec<(u16, u32, usize)>,
+    /// `@FR-I-Resume` — the collection a key range or a partial-key match walks, by the walk's
+    /// state variable (`(function, variable)`): `iterator` resumes that walk by key.
+    pub(crate) range_walks: HashMap<(u32, u16), Type>,
+    /// `@FR-I-Resume` — where a cast built the generator lambda that walks a keyed collection
+    /// (file, line, position), kept across the passes so the second parses it where the first
+    /// did; and the types that lambda's source names while it is parsed.
+    pub(crate) cursor_lambda_sites: HashSet<(String, u32, u32)>,
+    pub(crate) cursor_snippet: Option<(Type, Type, Option<Type>)>,
+    /// `@FR-I-Cursor` — raw slice operands recorded by `parse_vector_index` per `(function, ivar)`
+    /// before negative-index clamping, so `v[a..b] as iterator<T>` calls `__cursor_slice`.
+    pub(crate) slice_cursors: HashMap<(u32, u16), SliceCursorSpec>,
+    pub(crate) pending_range_cursor: Option<RangeCursorSpec>,
+    pub(crate) text_slice_ends: HashMap<(u32, u16), u16>,
+    pub(crate) last_slice_subject: Option<Value>,
+    pub(crate) last_slice_bounds: Option<RawSliceBounds>,
+    pub(crate) rev_cursor_pending: bool,
+    loop_lasts: Vec<(u16, Result<Value, &'static str>)>,
     /// `@FR-N-Road` — the local a return copy's enclosing branch has just PROVEN present:
     /// the present arm of a discharge (`if OpConvBoolFromRef(x) x else …`) copies `x` with
     /// no absence test of its own (`materialize_return_into`).
@@ -2130,12 +2189,14 @@ pub(crate) fn callee_writes_param(fn_nr: u32, data: &Data, slot: usize) -> bool 
         .unwrap_or(true)
 }
 mod advice;
+mod arm_join;
 mod bounds;
 mod call_args;
 mod calls;
 mod closure_flow;
 mod closures;
 mod compare;
+mod condition_facts;
 mod contract;
 mod convert;
 mod generic_writes;
@@ -2149,9 +2210,11 @@ mod match_fields;
 mod match_repetition;
 mod match_sequences;
 mod members;
+mod method_calls;
 mod monomorph;
 mod nullable_slots;
 mod packages;
+mod parallel;
 mod passes;
 mod places;
 mod sandbox;
@@ -2160,8 +2223,11 @@ mod store_check;
 pub(super) mod store_else;
 pub(super) mod store_text;
 mod suggest;
+mod type_intrinsics;
 pub(super) mod vectors;
 mod visibility;
+pub(crate) mod walk_position;
+pub(crate) mod walk_replace;
 mod width32;
 pub(crate) mod work_buffer;
 
@@ -2402,7 +2468,6 @@ impl Parser {
             pending_arg_posts: Vec::new(),
             pending_tuple_args: Vec::new(),
             tuple_place_wanted: false,
-            loop_sources_replaced: std::collections::HashSet::new(),
             pending_loop_write: None,
             pattern_binds_pending: Vec::new(),
             pattern_bind_frames: Vec::new(),
@@ -2416,6 +2481,20 @@ impl Parser {
             source_refused: false,
             unordered_iterator: false,
             whole_enum_range: false,
+            break_checks: Vec::new(),
+            cursor_param_edges: Vec::new(),
+            walk_by_key: false,
+            walk_keep: Vec::new(),
+            range_walks: HashMap::new(),
+            cursor_lambda_sites: HashSet::new(),
+            cursor_snippet: None,
+            slice_cursors: HashMap::new(),
+            pending_range_cursor: None,
+            text_slice_ends: HashMap::new(),
+            last_slice_subject: None,
+            last_slice_bounds: None,
+            rev_cursor_pending: false,
+            loop_lasts: Vec::new(),
             ret_proven_present: None,
             ret_copy_may_alias: false,
             iterable_context: false,
@@ -2761,6 +2840,10 @@ impl Parser {
     pub(crate) const FIELDS_PENDING: i32 = i32::MIN + 5;
     /// Pending `type_name(...)` over a parametric type inside a generic body (`@FR-G-Mono`).
     pub(crate) const TYPE_NAME_PENDING: i32 = i32::MIN + 6;
+    /// Pending end test of a `for` over a cursor whose item is a type variable (an associated
+    /// `C.Item` included): `OpNot(item, NULL_PENDING, holder)`, decided per instance by
+    /// `item_absent` with the concrete type (`@FR-G-Mono`, `resolve_pending_absent`).
+    pub(crate) const NULL_PENDING: i32 = i32::MIN + 7;
 
     fn cl(&mut self, op: &str, list: &[Value]) -> Value {
         let d_nr = self.data.def_nr(op);
@@ -3143,8 +3226,9 @@ impl Parser {
                             str::to_string,
                         );
                     // A type the file DECLARES is its own, never a trigger: a script with
-                    // its own `struct Path` must not load a package that also has one.
-                    let declared = crate::libscan::scan_type_declarations(&src);
+                    // its own `struct Path` must not load a package that also has one — nor
+                    // one with its own variant `Run { … }` a package's `struct Run`.
+                    let declared = crate::libscan::scan_declared_names(&src);
                     // Likewise a function the file DECLARES: its own `fn set` wins over a
                     // library's builder of that name, which `pkg::set(…)` still reaches.  Nor
                     // is a name the stdlib (or a loaded file) already defines: the scan hands

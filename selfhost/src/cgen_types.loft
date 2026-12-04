@@ -12,6 +12,7 @@
 use ir;
 use opt_non_sentinel;
 use cgen::(Cx);
+use own;
 
 // `Type::base`: the type without its `τ?` marker.
 pub fn base(t: ir::TypeT) -> ir::TypeT {
@@ -72,6 +73,38 @@ pub fn ctype(t: ir::TypeT) -> text? {
     TyVoid => "void",
     _ => null,
   }
+}
+
+pub fn returned_ref_param_of(d: ir::Definition) -> integer {
+  own::depend_of(d.returned[0] ?? ir::TyVoid)[0] ?? 0
+}
+
+// `@FR-B-RefType-Return` (`Cx::return_ctype`): C return shape of `d` under place-twin mask `places`.
+pub fn return_ctype(d: ir::Definition, places: integer) -> text? {
+  r0 = d.returned[0] ?? return null;
+  if d.returned_ref && (base(r0) is TyRefVar) {
+    p = returned_ref_param_of(d);
+    if p >= 0 && p < len(d.attributes) {
+      match base(d.attributes[p]!.typedef[0] ?? ir::TyVoid) {
+        TyRefVar { inner: pin } => {
+          pb = base(pin);
+          c = ctype(pb) ?? "";
+          stack_kind = c == "int" || c == "bool" || c == "float" || c == "single" || c == "char" || c == "enum" || c == "text" || (pb is TyTuple);
+          if stack_kind {
+            arg_vars: vector<integer> = [for v in d.variables.variables if v.argument { v#index }];
+            store_param = (p < 63 && ((places >> p) & 1) != 0) || (p < len(arg_vars) && d.variables.variables[arg_vars[p]!]!.store_text_link);
+            if store_param {
+              return "ref";
+            }
+            return null;
+          }
+        },
+        _ => {},
+      }
+    }
+    return "ref";
+  }
+  ctype(r0)
 }
 
 // A tuple's shape by its members; a member without a shape, or a void one, leaves it none.

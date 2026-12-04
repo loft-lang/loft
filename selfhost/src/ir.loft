@@ -85,7 +85,7 @@ enum TypeT {
   TyRefVar { inner: TypeT },
   TyVector { inner: TypeT, dep: vector<integer> },
   TyRoutine { n: integer },
-  TyIterator { step: TypeT, inner: TypeT },
+  TyIterator { step: TypeT, inner: TypeT, keeps: integer = 0 },
   TySorted { n: integer, keys: vector<SortKey>, dep: vector<integer> },
   TyIndex { n: integer, keys: vector<SortKey>, dep: vector<integer> },
   TyRadix { n: integer, names: vector<NameRef>, dep: vector<integer> },
@@ -319,6 +319,10 @@ struct Definition {
   const_linked: boolean,
   // @FR-B-RefType-Return `-> &T`: the function returns a caller place rather than a value
   returned_ref: boolean,
+  // @PLN237 what each store does in the body, in the source's terms: one `store=…` line per
+  // store, written by the Rust store records into an image emitted after the scope pass
+  // (`LOFT_EMIT_SCOPED`); "" elsewhere.  `report::state_report` prints each as a `[state]` line.
+  store_facts: text,
 }
 
 // One retained import (src/data.rs::AppliedImport).  `rebuild_indices` can

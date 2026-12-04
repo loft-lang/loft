@@ -996,24 +996,24 @@ fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer 
     def_type: dt,
     parent: 4294967295,
     position: pos,
-    attributes: attrs,
-    code: codes,
-    returned: rets,
+    attributes: [],
+    code: [],
+    returned: [],
     returned_not_null: rnn,
     rust: rst,
     native: nat,
     op_code: opc,
     known_type: kt,
-    variables: vf,
+    variables: ir::Function { name: name, file: pos.file, variables: [], names: [], inline_refs: [] },
     pub_visible: false,
     null_safe: ns,
     closure_record: cr,
-    mutated_captures: mc,
-    scalars_to_box: stb,
+    mutated_captures: [],
+    scalars_to_box: [],
     bounds: bnds,
     forced_size: fs,
     purity: pur,
-    field_groups: fgs,
+    field_groups: [],
     synthetic: why,
     cap: cp,
     superseded: sup,
@@ -1021,7 +1021,7 @@ fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer 
     c_sig: csig,
     type_params: tps,
     instance_of: iof,
-    instance_args: iargs,
+    instance_args: [],
     builtin: blt,
     operator_form: opf,
     returned_fact: rfact,
@@ -1036,6 +1036,28 @@ fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer 
     const_linked: clnk,
     returned_ref: rref
   }];
+  b.data.definitions[rec].variables = vf;
+  for a in attrs {
+    b.data.definitions[rec].attributes += [a];
+  }
+  for c in codes {
+    b.data.definitions[rec].code += [c];
+  }
+  for t in rets {
+    b.data.definitions[rec].returned += [t];
+  }
+  for m in mc {
+    b.data.definitions[rec].mutated_captures += [ir::NameRef { name: m.name }];
+  }
+  for m in stb {
+    b.data.definitions[rec].scalars_to_box += [ir::NameRef { name: m.name }];
+  }
+  for g in fgs {
+    b.data.definitions[rec].field_groups += [g];
+  }
+  for t in iargs {
+    b.data.definitions[rec].instance_args += [t];
+  }
   rec
 }
 
@@ -1118,19 +1140,24 @@ fn upsert_name(f: ir::Function, nm: text, nr: integer) {
   f.names += [ir::NameNr { name: nm, nr: nr }];
 }
 
-fn swap_variables_in_fn(f: ir::Function, a: integer, b: integer) {
-  vs: vector<ir::Variable> = [];
+fn swap_variables_in_fn(f: ir::Function, a: integer, b: integer) -> ir::Function {
+  out = ir::Function {
+    name: f.name,
+    file: f.file,
+    variables: [],
+    names: [for n in f.names { ir::NameNr { name: n.name, nr: n.nr } }],
+    inline_refs: [for x in f.inline_refs { swapped_var(x, a, b) }]
+  };
   for i in 0..len(f.variables) {
     src = f.variables[swapped_var(i, a, b)]!;
     cp = scope_fn::copy_var(src);
     cp.rebind_orig = swapped_var(cp.rebind_orig, a, b);
     cp.owner_witness = swapped_var(cp.owner_witness, a, b);
-    vs += [cp];
+    out.variables += [cp];
   }
-  f.variables = vs;
-  upsert_name(f, f.variables[a]!.name, a);
-  upsert_name(f, f.variables[b]!.name, b);
-  f.inline_refs = [for x in f.inline_refs { swapped_var(x, a, b) }];
+  upsert_name(out, out.variables[a]!.name, a);
+  upsert_name(out, out.variables[b]!.name, b);
+  out
 }
 
 fn with_deps_of(t: ir::TypeT, v: vector<integer>) -> ir::TypeT {
@@ -1180,7 +1207,7 @@ fn insert_param(b: ir::Bundle, def_nr: integer, at: integer, tp: ir::TypeT) -> i
     },
     _ => {}
   }
-  vars = b.data.definitions[def_nr]!.variables;
+  vars = scope_fn::copy_function(b.data.definitions[def_nr]!.variables);
   given = ir_pass_tree::add_unique(vars, "given", tp, 65535);
   vars.variables[given].argument = true;
   vars.variables[given].stack_allocated = true;
@@ -1194,9 +1221,10 @@ fn insert_param(b: ir::Bundle, def_nr: integer, at: integer, tp: ir::TypeT) -> i
     renumber_types_in_fn(vars, lower, tmp);
     renumber_types_in_fn(vars, upper, lower);
     renumber_types_in_fn(vars, tmp, upper);
-    swap_variables_in_fn(vars, lower, upper);
+    vars = swap_variables_in_fn(vars, lower, upper);
     given -= 1;
   }
+  b.data.definitions[def_nr].variables = vars;
   if has_body_result {
     match code {
       NdBlock { block } => {
@@ -1232,18 +1260,17 @@ fn insert_param(b: ir::Bundle, def_nr: integer, at: integer, tp: ir::TypeT) -> i
     links: "",
     fact: ""
   };
-  old_attrs = b.data.definitions[def_nr]!.attributes;
-  new_attrs: vector<ir::Attribute> = [];
+  old_attrs: vector<ir::Attribute> = [for a in b.data.definitions[def_nr]!.attributes { copy_attr(a) }];
+  b.data.definitions[def_nr].attributes = [];
   for a in old_attrs {
     if a#index == at {
-      new_attrs += [attr];
+      b.data.definitions[def_nr].attributes += [attr];
     }
-    new_attrs += [a];
+    b.data.definitions[def_nr].attributes += [a];
   }
   if at >= len(old_attrs) {
-    new_attrs += [attr];
+    b.data.definitions[def_nr].attributes += [attr];
   }
-  b.data.definitions[def_nr].attributes = new_attrs;
   b.data.definitions[def_nr].code = [code];
   given
 }
@@ -1530,8 +1557,9 @@ fn deep_without_deps(t: ir::TypeT) -> ir::TypeT {
 }
 
 // port: pure_reuse.rs fn reuse_in_block — one rewrite in the statements `ops` of function `f`;
-// answers whether it rewrote.
-fn reuse_in_block(b: ir::Bundle, ops: vector<ir::Node>, vars: ir::Function, r: Rules, variants: vector<VariantEntry>, done: vector<Key>, why: vector<text>) -> boolean {
+// answers whether it rewrote.  Reads `b.data.definitions[f]!.variables` by index so `make_variant`
+// growing `b.data.definitions` cannot leave a stale view into an old buffer.
+fn reuse_in_block(b: ir::Bundle, ops: vector<ir::Node>, f: integer, r: Rules, variants: vector<VariantEntry>, done: vector<Key>, why: vector<text>) -> boolean {
   fresh: vector<integer> = [];
   fresh_known = false;
   for i in 0..len(ops) {
@@ -1544,10 +1572,10 @@ fn reuse_in_block(b: ir::Bundle, ops: vector<ir::Node>, vars: ir::Function, r: R
         continue;
       }
       if !fresh_known {
-        fresh = fresh_locals(b, ops, vars);
+        fresh = fresh_locals(b, ops, b.data.definitions[f]!.variables);
         fresh_known = true;
       }
-      ap = apart(key, vars);
+      ap = apart(key, b.data.definitions[f]!.variables);
       later: vector<integer> = [];
       any_always = si.alw;
       j = i + 1;
@@ -1599,7 +1627,7 @@ fn reuse_in_block(b: ir::Bundle, ops: vector<ir::Node>, vars: ir::Function, r: R
       if !ok {
         continue;
       }
-      rewrite(b, ops, i, later, key, vars, r, variants);
+      rewrite(b, ops, i, later, key, b.data.definitions[f]!.variables, r, variants);
       done += [key];
       return true;
     }
@@ -1671,7 +1699,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, free: vector<boolean>) -> v
     done: vector<Key> = [];
     why: vector<text> = [];
     changed = false;
-    while reuse_in_block(b, ops, b.data.definitions[f]!.variables, r, variants, done, why) {
+    while reuse_in_block(b, ops, f, r, variants, done, why) {
       changed = true;
     }
     if len(why) > 0 {

@@ -97,7 +97,7 @@ impl Scopes<'_> {
             let target = data.def(d_nr);
             target.code != Value::Null
                 && if target.returns_borrowed_view() {
-                    instance_copies && target.attr_names.contains_key("__retbuf")
+                    instance_copies && target.hidden_return_buffer_attr().is_some()
                 } else {
                     target.monomorph_return_is_fresh(null_ref, d_nr)
                         || (target.is_instance()
@@ -562,6 +562,16 @@ impl Scopes<'_> {
         true
     }
 
+    /// Is `w` the buffer a record or enum literal is built in (`P { … }`, a unit variant): the
+    /// literal block's tail, a compiler work-ref the frame frees at its exit, so the store it
+    /// answers is that buffer's and never a lift's (loft#2736).
+    fn is_record_literal_buffer(jb: &Block, w: u16, function: &Function) -> bool {
+        matches!(jb.name, "Object" | "EnumUnitLit")
+            && function.is_compiler_generated(w)
+            && function.name(w).starts_with("__ref_")
+            && !function.is_skip_free(w)
+    }
+
     /// The one variable whose store a borrowed arm of this `ncc` block answers, where every
     /// other arm yields a store the frame owns (`Own::Owned`): `f() ?? d`, `f() ?? o.m`,
     /// `f() ?? vs[1].m` — a projection lives in its root's store, so the root is the base.
@@ -637,9 +647,9 @@ impl Scopes<'_> {
                     ) && let Some(Value::Var(w)) = jb.operators.last().map(Value::unspan)
                         && (jb.name == "join-arm-owner"
                             || (*w < function.count()
-                                && crate::variables::owns_literal_backing_store(
+                                && (crate::variables::owns_literal_backing_store(
                                     function.name(*w),
-                                ))) =>
+                                ) || Self::is_record_literal_buffer(jb, *w, function)))) =>
                 {
                     if !bases.contains(w) {
                         bases.push(*w);
@@ -662,32 +672,40 @@ impl Scopes<'_> {
         (!bases.is_empty() && (!single || bases.len() == 1)).then_some(bases)
     }
 
-    /// The literal-backing accumulators (`__kvb_N`, `__vdb_N`,
-    /// [`crate::variables::owns_literal_backing_store`]) an `ncc` block's arms end in: an arm
-    /// that builds a literal yields its accumulator as the block's tail.
-    pub(super) fn ncc_literal_accumulators(bl: &Block, function: &Function) -> Vec<u16> {
+    /// The holders an `ncc` block's fallback arms end in: a local, a work reference a literal
+    /// is built in (`__ref_p2_N`), a literal's accumulator (`__kvb_N`, `__vdb_N`), an inner
+    /// lift — any variable an arm other than the subject's (`__ncc_N`, the block's first bind)
+    /// yields.  Each owns its store with a free of its own, so a lift of the block owns only
+    /// what the subject answered (`Scopes::lift_set`).
+    pub(super) fn ncc_fallback_holders(bl: &Block) -> Vec<u16> {
         let Some(last) = bl.operators.last() else {
             return Vec::new();
+        };
+        let subject = match bl.operators.first().map(Value::unspan) {
+            Some(Value::Set(v, _)) => Some(*v),
+            _ => None,
         };
         let mut arms: Vec<&Value> = Vec::new();
         Self::ncc_tail_arms(last, &mut arms);
         arms.iter()
             .filter_map(|a| match a.unspan() {
+                Value::Var(v) => Some(*v),
                 Value::Block(b) => match b.operators.last().map(Value::unspan) {
-                    Some(Value::Var(acc))
-                        if crate::variables::owns_literal_backing_store(function.name(*acc)) =>
-                    {
-                        Some(*acc)
-                    }
+                    Some(Value::Var(v)) => Some(*v),
+                    _ => None,
+                },
+                Value::Insert(ops) => match ops.last().map(Value::unspan) {
+                    Some(Value::Var(v)) => Some(*v),
                     _ => None,
                 },
                 _ => None,
             })
+            .filter(|v| Some(*v) != subject)
             .collect()
     }
 
     /// The terminal value of each arm of an `ncc` block's tail `if`.
-    fn ncc_tail_arms<'a>(val: &'a Value, out: &mut Vec<&'a Value>) {
+    pub(super) fn ncc_tail_arms<'a>(val: &'a Value, out: &mut Vec<&'a Value>) {
         match val.unspan() {
             Value::If(_, t, f) => {
                 Self::ncc_tail_arms(t, out);
@@ -719,6 +737,23 @@ impl Scopes<'_> {
             // @FR-B-RefType-Return — a place-returning call yields a DbRef into a caller store,
             // never a callee-minted record temporary to lift and free.
             return None;
+        }
+        // `@FR-G-Own` — an ADVANCE's record is the consumer's, fresh (a bound `x = next(g)`
+        // frees it), and read inline (`next(g).k`) it was owned by nothing: one leaked record
+        // per evaluation, on every cursor kind (loft#2740).  The op carries no type, so the
+        // record's comes from the cursor it advances (`iterator<R>`).  An exhausted advance
+        // answers null, which the lift's free skips.  `LOFT_NO_ADVANCE_LIFT=1` leaves it.
+        if let Value::Call(fn_nr, args) = val.unspan()
+            && (*fn_nr as usize) < data.definitions.len()
+            && data.def(*fn_nr).name() == "OpCoroutineNext"
+            && !crate::env_once!(std::env::var_os("LOFT_NO_ADVANCE_LIFT").is_some())
+            && let Some(Value::Var(c)) = args.first().map(Value::unspan)
+            && *c < function.count()
+            && let Type::Iterator(step, _, _) = function.tp(*c).base()
+            && let (elem @ (Type::Reference(..) | Type::Enum(_, true, _)), opt) =
+                step.peel_optional()
+        {
+            return Some(Self::reopt(opt, elem.with_deps(&Deps::none())));
         }
         // loft#721 — a closure call is lifted only when its target definition is
         // known AND that definition does not return a borrowed view.
@@ -796,6 +831,20 @@ impl Scopes<'_> {
             && let (Type::Reference(d_nr, dep), opt) = bl.result.peel_optional()
             && ((dep.is_empty() && !subject_is_call_ref) || self.ncc_join_is_witnessed(val, data))
         {
+            // `@FR-H-FreeTwice` — the lift owns the subject's store only.  A default arm answers
+            // a store someone else frees — a local (`next(it) ?? d`), or the buffer a record
+            // literal is built in (`next(it) ?? P { … }`) — so the lift's free is guarded against
+            // each such base, as the keyed branch below guards it: it declines where the
+            // default answered.  Unguarded, an exhausted generator's default was freed twice,
+            // or under the live local (loft#2736).  `LOFT_NO_NCC_REF_ARM_WITNESS=1` declines.
+            if crate::keys::lift_join_witness_enabled()
+                && !crate::env_once!(std::env::var_os("LOFT_NO_NCC_REF_ARM_WITNESS").is_some())
+                && let Some(bases) = self.ncc_local_arm_bases(bl, data, function)
+                && !bases.is_empty()
+            {
+                self.pending_join_witness.set(bases[0]);
+                *self.pending_extra_witnesses.borrow_mut() = bases[1..].to_vec();
+            }
             return Some(Self::reopt(opt, Type::Reference(*d_nr, Deps::none())));
         }
         // …and a `!` discharge of a loft call's record answer (`{#ncr _ncr_N = f(…); <check>;
@@ -939,7 +988,7 @@ impl Scopes<'_> {
                     || def.is_method()
                     || monomorph_returns_a_borrow
                     || ((def.name.starts_with("t_") || def.is_instance())
-                        && (def.attr_names.contains_key("__retbuf")
+                        && (def.hidden_return_buffer_attr().is_some()
                             || def.monomorph_return_is_fresh(data.def_nr("OpNullRefSentinel"), *fn_nr)
                             // loft#1273 — a tail that DELEGATES (`a + b` is `Call(n_OpAdd)`)
                             // is a shape the callee's own body settles.
@@ -1023,7 +1072,7 @@ impl Scopes<'_> {
                 // second bullet above and leaked, while its `Reference` twin did not.
                 if returned.heap_def_nr().is_some()
                     && (!def.returns_borrowed_view()
-                        || def.attr_names.contains_key("__retbuf")
+                        || def.hidden_return_buffer_attr().is_some()
                         // loft#1484 — the monomorph twin of the `__retbuf` exemption beside
                         // it, and it is the SAME reason rather than a second one.  What makes
                         // that exemption safe is not the buffer but the guarded copy the

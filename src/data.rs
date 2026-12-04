@@ -1495,6 +1495,16 @@ impl Deps {
     /// pointer/share markers stay unambiguous.
     const CALLEE_FRAME_BIT: u16 = 0x8000;
 
+    /// The frame-var note a CALLER sees (`@FR-O-Borrow-Final`): to a caller the note only says
+    /// "the returned fn-ref owns a closure record minted in the callee"; the callee's frame
+    /// number names nothing in the caller's frame.  Pass 1, which builds no closure record,
+    /// writes this placeholder where pass 2 writes the work var, so both passes hand a caller
+    /// lowered above the same type.  `0x7FFE` is no real frame variable.
+    #[must_use]
+    pub fn callee_frame_seen() -> Deps {
+        Self::callee_frame1(0x7FFE)
+    }
+
     /// One callee-internal frame-var note for a def-space list — the
     /// closure-factory shape: a returned fn-ref carries its closure work
     /// var so the defining function's scope analysis keeps the record
@@ -1665,6 +1675,64 @@ impl Deps {
     }
 }
 
+/// `@FR-I-Keep` — the attributes a cursor's type lists after its element type,
+/// `iterator<T[#count, #last, #break]>`.  `#count` and `#last` are KEPT by the cursor: a holder
+/// reads them only through a type that keeps them, and a cursor keeping more passes where less
+/// is asked, never the reverse.  `#break` is a parameter's declaration that the function may
+/// end the loop walking it; nothing is kept for it, so it takes no part in that order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct CursorKeeps(pub u8);
+
+impl CursorKeeps {
+    pub const NONE: CursorKeeps = CursorKeeps(0);
+    pub const COUNT: u8 = 1;
+    pub const LAST: u8 = 2;
+    pub const BREAK: u8 = 4;
+    pub const REMOVE: u8 = 8;
+    pub const INDEX: u8 = 16;
+    /// The attribute names in their written order, with their bit.
+    pub const NAMES: [(&'static str, u8); 5] = [
+        ("count", Self::COUNT),
+        ("index", Self::INDEX),
+        ("last", Self::LAST),
+        ("break", Self::BREAK),
+        ("remove", Self::REMOVE),
+    ];
+
+    #[must_use]
+    pub fn has(self, bit: u8) -> bool {
+        self.0 & bit != 0
+    }
+
+    #[must_use]
+    pub fn with(self, bit: u8) -> CursorKeeps {
+        CursorKeeps(self.0 | bit)
+    }
+
+    /// The kept attributes `self` lacks that `asked` needs: `#count` (state kept from creation),
+    /// `#index` (position kept from a positioned `as` source), and `#remove` (capability granted
+    /// only by `as` over a mutable collection).  `#break` is the parameter's, and `#last` looks
+    /// ahead when read (`@FR-I-Peek`).
+    #[must_use]
+    pub fn missing_for(self, asked: CursorKeeps) -> CursorKeeps {
+        CursorKeeps(asked.0 & !self.0 & (Self::COUNT | Self::REMOVE | Self::INDEX))
+    }
+
+    /// `[#count, #last]`, or the empty text when nothing is kept.
+    #[must_use]
+    pub fn render(self) -> String {
+        if self.0 == 0 {
+            return String::new();
+        }
+        let names: Vec<String> = Self::NAMES
+            .iter()
+            .filter(|(_, b)| self.has(*b))
+            .map(|(n, _)| format!("#{n}"))
+            .collect();
+        format!("[{}]", names.join(", "))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 #[allow(dead_code)]
 /// Static type of a parsed expression or variable.
@@ -1717,7 +1785,8 @@ pub enum Type {
     Routine(u32),
     /// Iterator with a certain result, the first type is the result per step.
     /// The second is the internal iterator value or `Type::Null` for structure iterator: `(i32,i32)`
-    Iterator(Box<Type>, Box<Type>), // @F10 — iterator<T> values
+    /// The third is what the cursor keeps (`@FR-I-Keep`): `iterator<T[#count, #last, #break]>`.
+    Iterator(Box<Type>, Box<Type>, CursorKeeps), // @F10 — iterator<T> values
     /// An ordered vector on a record, second is the key [field name, ascending]
     Sorted(u32, Vec<(String, bool)>, Deps), // @F8 — sorted<T[keys]> collection
     /// An index towards other records. The key is [field name, ascending]
@@ -1840,7 +1909,7 @@ impl Type {
             Type::RefVar(inner) | Type::Rewritten(inner) | Type::Optional(inner) => {
                 inner.renumber_frame_deps(from, to);
             }
-            Type::Iterator(step, state) => {
+            Type::Iterator(step, state, _) => {
                 step.renumber_frame_deps(from, to);
                 state.renumber_frame_deps(from, to);
             }
@@ -2151,7 +2220,7 @@ impl Type {
     pub fn for_each_child(&self, f: &mut impl FnMut(&Type)) {
         match self {
             Type::RefVar(t) | Type::Vector(t, _) | Type::Rewritten(t) | Type::Optional(t) => f(t),
-            Type::Iterator(a, b) => {
+            Type::Iterator(a, b, _) => {
                 f(a);
                 f(b);
             }
@@ -2210,7 +2279,7 @@ impl Type {
             // type the step half does, and `retarget_parametric_coroutine_next` reads the
             // PAIR to decide a generator's yield channel — a step rewritten without its
             // state leaves the accessor on the 12-byte DbRef channel for an 8-byte scalar.
-            Type::Iterator(a, b) => Type::Iterator(Box::new(f(a)), Box::new(f(b))),
+            Type::Iterator(a, b, k) => Type::Iterator(Box::new(f(a)), Box::new(f(b)), *k),
             Type::Function(args, ret, deps, consts) => Type::Function(
                 args.iter().map(&mut *f).collect(),
                 Box::new(f(ret)),
@@ -2318,7 +2387,7 @@ impl Type {
             | (Type::Vector(a, _), Type::Vector(b, _))
             | (Type::Rewritten(a), Type::Rewritten(b))
             | (Type::Optional(a), Type::Optional(b)) => Some(vec![(&**a, &**b)]),
-            (Type::Iterator(a1, a2), Type::Iterator(b1, b2)) => {
+            (Type::Iterator(a1, a2, _), Type::Iterator(b1, b2, _)) => {
                 Some(vec![(&**a1, &**b1), (&**a2, &**b2)])
             }
             (Type::Function(a_args, a_ret, ..), Type::Function(b_args, b_ret, ..)) => {
@@ -2879,6 +2948,23 @@ impl Type {
             || (matches!(self, Type::Vector(_, _)) && matches!(other, Type::Vector(_, _)))
             || (matches!(self, Type::Integer(_)) && matches!(other, Type::Integer(_)))
             || (matches!(self, Type::Text(_)) && matches!(other, Type::Text(_)))
+            || (matches!(self, Type::Iterator(..)) && matches!(other, Type::Iterator(..)))
+    }
+
+    /// `@FR-I-Break` — a cursor type written with `#break`: the parameter it types may end
+    /// the loop walking it.
+    #[must_use]
+    pub fn declares_break(&self) -> bool {
+        matches!(self.peel_link().base(), Type::Iterator(_, _, k) if k.has(CursorKeeps::BREAK))
+    }
+
+    /// `@FR-I-Keep` — what a cursor of this type keeps (none for anything else).
+    #[must_use]
+    pub fn cursor_keeps(&self) -> CursorKeeps {
+        match self.peel_link().base() {
+            Type::Iterator(_, _, k) => *k,
+            _ => CursorKeeps::NONE,
+        }
     }
 
     #[must_use]
@@ -2905,10 +2991,21 @@ impl Type {
             (Type::Trie(r, rf, _), Type::Trie(o, of, _)) => return r == o && rf == of,
             (Type::Sorted(r, rf, _), Type::Sorted(o, of, _))
             | (Type::Index(r, rf, _), Type::Index(o, of, _)) => return r == o && rf == of,
+            // `@FR-I-Keep` — a binding may declare what a generator keeps, so the attributes
+            // are not part of an iterator's identity here; an argument is checked against the
+            // parameter's apart (`Parser::refuse_missing_keeps`).
+            (Type::Iterator(s, si, _), Type::Iterator(o, oi, _)) => {
+                return s.is_equal(o) && si.is_equal(oi);
+            }
+            // A parameter's `#break` is a hidden flag in the call, so two function types agree
+            // on it exactly (`@FR-I-Break`).
             (Type::Function(sp, sr, _, sc), Type::Function(op, or, _, oc)) => {
                 return sc.ret_ref() == oc.ret_ref()
                     && sp.len() == op.len()
-                    && sp.iter().zip(op.iter()).all(|(a, b)| a.is_equal(b))
+                    && sp
+                        .iter()
+                        .zip(op.iter())
+                        .all(|(a, b)| a.is_equal(b) && a.declares_break() == b.declares_break())
                     && sr.is_equal(or);
             }
             // A `τ?` is the same type as another `τ?` when the types it wraps are the same
@@ -3158,7 +3255,9 @@ impl Type {
             }
             Type::Integer(spec) => format!("integer({}, {})", spec.min, spec.max),
             Type::Keys => "keys".to_string(),
-            Type::Iterator(elem, _) => format!("iterator<{}>", elem.render(data, source)),
+            Type::Iterator(elem, _, keeps) => {
+                format!("iterator<{}{}>", elem.render(data, source), keeps.render())
+            }
             Type::Tuple(elems) => {
                 let inner = elems
                     .iter()
@@ -3462,7 +3561,7 @@ pub fn element_stack_size_in(t: &Type, owned: bool) -> usize {
         // `@FR-O-One-Kind` — every heap value is one `DbRef` on the stack (@C125).
         // A generator handle is a `DbRef` naming its frame (loft#1585); sized 0 here, a tuple
         // member of one overlapped its neighbours.
-        | Type::Iterator(_, _) => std::mem::size_of::<crate::keys::DbRef>(),
+        | Type::Iterator(..) => std::mem::size_of::<crate::keys::DbRef>(),
         Type::Tuple(elems) => {
             // @PLN114 — the STACK view: one `aligned_stack_step` slot per element,
             // because that is what a push actually advances.  The natural-alignment
@@ -4872,6 +4971,12 @@ pub struct Definition {
     /// child-rec field (`OpGetField` inside `OpRefFromChildRec`), so callers wrap the call in
     /// `OpRefFromChildRec`.
     pub returned_ref_ool: bool,
+    /// `@PLN237` — what each store does in this body, over every path, in the source's terms:
+    /// one `store=… named=… in=… holds=… ends=… returned` line per store, written by the store
+    /// records' graphs where an image is emitted after the scope pass (`LOFT_EMIT_SCOPED`,
+    /// `store_records::store_facts`); "" elsewhere.  Persisted through the IR store
+    /// (`DEF_STORE_FACTS`), mirrored in `selfhost/src/ir.loft`, printed as `[state]` lines.
+    pub store_facts: String,
     /// DbRef into CONST_STORE for pre-built vector constants.
     /// `None` for non-constant definitions or constants that couldn't be pre-built.
     pub const_ref: Option<crate::keys::DbRef>,
@@ -6111,6 +6216,12 @@ pub struct Data {
     /// closed program: a later parse would type a call by the rewritten signature, and a
     /// caller outside loft would read a record the function no longer returns.
     pub open_world: bool,
+    /// `@FR-R-InlineLeaf`, the lambda clause: an open program built for the native live tier
+    /// still inlines its LAMBDA LITERALS.  A lambda is written inside the function that calls
+    /// it, so an edit replaces both and an inlined copy is never stale; a debugger session,
+    /// which wants the lambda's own lines, never sets this.  Set by the native build path
+    /// alone.
+    pub inline_open_lambdas: bool,
     /// The whole-program rewrites (`compile::close_program`) have run on this `Data`.  They
     /// read facts the scope pass leaves on each function that the program cache's image does
     /// not carry (scopes, loops, intervals), so a program is closed BEFORE its image is taken
@@ -6132,6 +6243,11 @@ pub struct Data {
     /// removes calls (`leaf_inline::rewrite_program`, `@FR-R-InlineLeaf`) leaves them alone
     /// here, as it does in an `open_world` program, so the report names what the tests call.
     pub observes_entries: bool,
+    /// Per function, the positions of the `&` arguments it may replace while the caller walks
+    /// them (`@FR-I-Replace`; `Parser::isolate_replaced_walk_sources`'s map, its fixpoint over
+    /// calls included).  Read by the store checker (@PLN237 H4), which marks a caller's walk over
+    /// such an argument as reading what replaced it.  Kept in memory only: no image carries it.
+    pub walk_replaced: HashMap<u32, Vec<u16>>,
     /// @PLN133 S9 — the lazy drivers, answered once per definition set.
     ///
     /// [`Data::lazy_fetch_drivers`] walks every definition, and it is asked on
@@ -6530,7 +6646,7 @@ pub fn is_dbref(tp: &Type) -> bool {
 /// error at the first put (loft#1585).
 #[must_use]
 pub fn is_dbref_slot(tp: &Type) -> bool {
-    is_dbref(tp) || matches!(tp, Type::Iterator(_, _))
+    is_dbref(tp) || matches!(tp, Type::Iterator(..))
 }
 
 /// How many HEAP LEAVES a tuple type holds, counting THROUGH nested tuples.
@@ -6616,6 +6732,108 @@ fn collect_own_backings(tp: &Type, out: &mut Vec<u16>) {
 pub fn holds_dbref(tp: &Type) -> bool {
     let base = tp.base();
     is_dbref(base) || matches!(base, Type::Tuple(elems) if elems.iter().any(holds_dbref))
+}
+
+/// Can a value of type `from` be, or hold inside it, a value shaped like one of `goals`
+/// — through vector elements, tuple members, struct fields and enum variants?  Types
+/// compare by SHAPE (a record by its definition, a number by its kind), so a narrowed
+/// integer and its plain spelling are one.  An unresolved or opaque type answers `true`:
+/// every caller asks to rule a sharing OUT, so the unknown answer is the one that keeps it.
+#[must_use]
+pub fn type_may_hold(data: &Data, from: &Type, goals: &[Type]) -> bool {
+    fn shape_eq(a: &Type, b: &Type) -> bool {
+        match (a.base(), b.base()) {
+            (Type::Vector(x, _), Type::Vector(y, _)) => shape_eq(x, y),
+            (
+                Type::Reference(x, _) | Type::Enum(x, true, _),
+                Type::Reference(y, _) | Type::Enum(y, true, _),
+            ) => x == y,
+            (Type::Tuple(x), Type::Tuple(y)) => {
+                x.len() == y.len() && x.iter().zip(y).all(|(p, q)| shape_eq(p, q))
+            }
+            (x, y) => std::mem::discriminant(x) == std::mem::discriminant(y),
+        }
+    }
+    let mut seen: Vec<u32> = Vec::new();
+    let mut work = vec![from.clone()];
+    while let Some(t) = work.pop() {
+        let t = match t {
+            // A wrapper says nothing about what its value can hold, so it is looked
+            // through — `τ?` included (`@FR-N-Shape`): a nullable view of the destination
+            // holds it as surely as a plain one, and a wrapper inside another is peeled
+            // on the next turn.
+            Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) => {
+                work.push(*b);
+                continue;
+            }
+            other => other,
+        };
+        if goals.iter().any(|g| shape_eq(&t, g)) {
+            return true;
+        }
+        match t.base() {
+            Type::Vector(e, _) => work.push((**e).clone()),
+            Type::Tuple(ms) => work.extend(ms.iter().cloned()),
+            Type::Reference(d, _)
+            | Type::Enum(d, true, _)
+            | Type::Sorted(d, _, _)
+            | Type::Index(d, _, _)
+            | Type::Hash(d, _, _)
+            | Type::Radix(d, _, _)
+            | Type::Trie(d, _, _) => {
+                if seen.contains(d) {
+                    continue;
+                }
+                seen.push(*d);
+                let mut defs = vec![*d];
+                defs.extend(data.children_of(*d));
+                for r in defs {
+                    for a in 0..data.attributes(r) {
+                        work.push(data.attr_type(r, a));
+                    }
+                }
+            }
+            Type::Unknown(_) | Type::Function(..) | Type::Iterator(..) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// `@FR-F-ParamHeap` — the declared heap parameters of `d_nr` that may name the SAME store as
+/// its parameter `p`.  One call may hand one place to two heap parameters (`both(a, a)`), or
+/// a container to one and its holder to another (`g(h.items, h)`), and `const` on either does
+/// not stop it (it restricts writes through that name only).  So two parameters whose types
+/// overlap — one is, or can hold inside it, the shape of the other ([`type_may_hold`]) — may.
+/// A write through one is then a write through the other (`@FR-I-Write`: the route never
+/// matters).  A hidden parameter is left out: a return buffer is a fresh destination the
+/// caller made (`@FR-F-Ret`), never one of its arguments.  Parameters lead the variable
+/// numbering, so `p` indexes the attribute list; one past it answers nothing.
+#[must_use]
+pub fn store_sharing_params(data: &Data, d_nr: u32, p: u16) -> Vec<u16> {
+    if d_nr as usize >= data.definitions.len() {
+        return Vec::new();
+    }
+    let attrs = &data.def(d_nr).attributes;
+    let heap = |t: &Type| holds_dbref(t) || matches!(t.base(), Type::RefVar(i) if holds_dbref(i));
+    let Some(own) = attrs
+        .get(usize::from(p))
+        .filter(|a| !a.hidden && heap(&a.typedef))
+    else {
+        return Vec::new();
+    };
+    attrs
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| {
+            *i != usize::from(p)
+                && !a.hidden
+                && heap(&a.typedef)
+                && (type_may_hold(data, &own.typedef, std::slice::from_ref(&a.typedef))
+                    || type_may_hold(data, &a.typedef, std::slice::from_ref(&own.typedef)))
+        })
+        .filter_map(|(i, _)| u16::try_from(i).ok())
+        .collect()
 }
 
 /// Is `tp` a SCALAR — a value that lives inline in its slot and owns no store?
@@ -7042,10 +7260,12 @@ impl Data {
             definitions: Vec::new(),
             limits: crate::limits::Limits::default(),
             open_world: false,
+            inline_open_lambdas: false,
             program_closed: false,
             ledger_sites: Vec::new(),
             fn_fields_settled: 0,
             observes_entries: false,
+            walk_replaced: HashMap::new(),
             lazy_drivers: LazyDriverCache::default(),
             def_names: DefIndex::default(),
             use_names: HashMap::new(),
@@ -7781,6 +8001,7 @@ impl Data {
             returned_ref: false,
             returned_ref_param: u16::MAX,
             returned_ref_ool: false,
+            store_facts: String::new(),
             const_ref: None,
             literal_const: u32::MAX,
             forced_size: None,
@@ -9964,7 +10185,7 @@ impl Data {
             Type::Vector(elm, _) if !matches!(elm.base(), Type::Unknown(_)) => {
                 format!("vector<{}>", rec(elm))
             }
-            Type::Iterator(elm, _) => format!("iterator<{}>", rec(elm)),
+            Type::Iterator(elm, _, keeps) => format!("iterator<{}{}>", rec(elm), keeps.render()),
             // A tuple is spelled `__tuple<…>` from its MEMBERS, boxed or not, whether or not
             // its synthetic struct is registered yet: read off the registry, a key spelled
             // `(integer, text)` before the struct existed and `__tuple<…>` after, and one type
@@ -10026,7 +10247,7 @@ impl Data {
             Type::Vector(elm, _) if !matches!(elm.base(), Type::Unknown(_)) => {
                 format!("vector<{}>", rec(elm))
             }
-            Type::Iterator(elm, _) => format!("iterator<{}>", rec(elm)),
+            Type::Iterator(elm, _, keeps) => format!("iterator<{}{}>", rec(elm), keeps.render()),
             Type::Tuple(elems) => {
                 format!("({})", elems.iter().map(rec).collect::<Vec<_>>().join(", "))
             }
@@ -13354,7 +13575,7 @@ impl Data {
     pub fn type_holds_generator(&self, t: &Type) -> bool {
         fn walk(data: &Data, t: &Type, path: &mut HashSet<u32>) -> bool {
             match t {
-                Type::Iterator(_, _) => true,
+                Type::Iterator(..) => true,
                 Type::Reference(d, _)
                 | Type::Enum(d, true, _)
                 | Type::Sorted(d, _, _)
@@ -13423,7 +13644,7 @@ impl Data {
             }
             Type::Tuple(elms) => elms.iter().any(|e| self.type_owns_droppable(e, path)),
             // A generator handle owns its frame (loft#1585): whatever holds one releases it.
-            Type::Iterator(_, _) => true,
+            Type::Iterator(..) => true,
             _ => false,
         }
     }
@@ -13442,7 +13663,7 @@ impl Data {
     pub fn any_generator_member(&self) -> bool {
         fn holds(t: &Type) -> bool {
             match t {
-                Type::Iterator(_, _) => true,
+                Type::Iterator(..) => true,
                 Type::Vector(e, _) => holds(e),
                 Type::Optional(i) | Type::Rewritten(i) => holds(i),
                 Type::Tuple(es) => es.iter().any(holds),
@@ -14894,7 +15115,7 @@ impl Data {
             Type::Optional(inner) => {
                 Self::rewrite_type_opt(inner, stub, target).map(Type::optional)
             }
-            Type::Iterator(step, internal) => {
+            Type::Iterator(step, internal, keeps) => {
                 let new_step = Self::rewrite_type_opt(step, stub, target);
                 let new_internal = Self::rewrite_type_opt(internal, stub, target);
                 if new_step.is_none() && new_internal.is_none() {
@@ -14903,6 +15124,7 @@ impl Data {
                     Some(Type::Iterator(
                         Box::new(new_step.unwrap_or_else(|| (**step).clone())),
                         Box::new(new_internal.unwrap_or_else(|| (**internal).clone())),
+                        *keeps,
                     ))
                 }
             }
@@ -15276,6 +15498,64 @@ impl Data {
         self.used_attributes.insert((d_nr, a_nr));
     }
 
+    /// `@C177`, `(F-Mode)` — a type's own `operator to_text`, the DISPLAY rendering of every
+    /// value of the type at every depth: the definition, or `u32::MAX`.  A plain `fn to_text`
+    /// is an ordinary function and renders nothing (`@FR-Op-Mark`).
+    #[must_use]
+    pub fn render_override(&self, type_nr: u32) -> u32 {
+        if type_nr == u32::MAX || type_nr >= self.definitions() {
+            return u32::MAX;
+        }
+        let def = self.def(type_nr);
+        // A variant held as itself renders as its enum's value (`@FR-F-Render`), so it takes
+        // the enum's override.
+        let owner = self.display_owner(type_nr);
+        if owner != type_nr {
+            return self.render_override(owner);
+        }
+        if def.name().is_empty()
+            || !matches!(self.def_type(type_nr), DefType::Struct | DefType::Enum)
+        {
+            return u32::MAX;
+        }
+        let mangled = Self::mangle_method(def.name(), &Self::op_key("to_text"));
+        let mut found = self.def_nr(&mangled);
+        if found == u32::MAX {
+            found = self.source_nr(def.source, &mangled);
+        }
+        if found != u32::MAX && self.def(found).operator_form() {
+            found
+        } else {
+            u32::MAX
+        }
+    }
+
+    /// The type whose display a value of `d_nr` takes: a variant's enum (`@FR-F-Render` — a
+    /// variant held as itself renders as its enum's value), any other type itself.
+    #[must_use]
+    pub fn display_owner(&self, d_nr: u32) -> u32 {
+        if d_nr < self.definitions() && matches!(self.def_type(d_nr), DefType::EnumValue) {
+            let parent = self.def(d_nr).parent;
+            if parent != d_nr && parent < self.definitions() {
+                return parent;
+            }
+        }
+        d_nr
+    }
+
+    /// `@C177` — every type with its own `operator to_text`, as (its store type, the
+    /// override): the table the DISPLAY walk of each runtime consults.
+    #[must_use]
+    pub fn render_overrides(&self) -> Vec<(u16, u32)> {
+        (0..self.definitions())
+            .filter_map(|d| {
+                let o = self.render_override(d);
+                let kt = self.def(d).known_type();
+                (o != u32::MAX && kt != u16::MAX).then_some((kt, o))
+            })
+            .collect()
+    }
+
     pub fn def_used(&mut self, d_nr: u32) {
         self.used_definitions.insert(d_nr);
     }
@@ -15326,7 +15606,7 @@ impl Data {
             Type::Function(..) => self.def_nr("i32"),
             // A generator HANDLE — a 12-byte reference to its frame — stored in a field or an
             // element (loft#1585): the stdlib's `type iterator`, laid out as a stored `DbRef`.
-            Type::Iterator(_, _) => self.source_nr(0, "iterator"),
+            Type::Iterator(..) => self.source_nr(0, "iterator"),
             _ => u32::MAX,
         }
     }
@@ -15415,7 +15695,7 @@ impl Data {
             // Same lookup as `type_def_nr`'s Function arm.
             Type::Function(..) => self.def_nr("i32"),
             // A generator handle element (loft#1585) — see `type_def_nr`.
-            Type::Iterator(_, _) => self.source_nr(0, "iterator"),
+            Type::Iterator(..) => self.source_nr(0, "iterator"),
             _ => u32::MAX,
         }
     }
@@ -15545,7 +15825,9 @@ impl Data {
                 let args_s: Vec<String> = args.iter().map(&name).collect();
                 format!("fn({}) -> {}", args_s.join(", "), name(ret))
             }
-            Type::Iterator(inner, _) => format!("iterator<{}>", name(inner)),
+            Type::Iterator(inner, _, keeps) => {
+                format!("iterator<{}{}>", name(inner), keeps.render())
+            }
             Type::Rewritten(inner) => name(inner),
             Type::Radix(d_nr, _, _) => format!("spatial<{}>", self.def(*d_nr).name),
             Type::Trie(d_nr, key, _) => format!("trie<{}[{key}]>", self.def(*d_nr).name),
@@ -15609,7 +15891,7 @@ impl Data {
             | Type::Index(_, _, _) => "DbRef",
             Type::Routine(_) => "u32",
             Type::Unknown(_) => "??",
-            Type::Iterator(_, _) => "Iterator",
+            Type::Iterator(..) => "Iterator",
             Type::Keys => "&[Key]",
             // @PLN25: `Optional(τ)` shares its base's Rust type (sentinel storage) — mirrors
             // the `rust_spelling::rust_type` twin. Missing this panicked the native bridge
@@ -16328,7 +16610,11 @@ mod type_name_user_facing_tests {
     #[test]
     fn iterator_renders_with_inner_type() {
         let d = Data::new();
-        let it = Type::Iterator(Box::new(Type::Boolean), Box::new(Type::Null));
+        let it = Type::Iterator(
+            Box::new(Type::Boolean),
+            Box::new(Type::Null),
+            crate::data::CursorKeeps::NONE,
+        );
         assert_eq!(it.name(&d), "iterator<boolean>");
     }
 

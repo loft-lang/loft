@@ -137,29 +137,16 @@ fn synth_cascades(e: el::El, h: Hook) {
         if !refused_shapes(e, t, h) {
           unfilled += [t];
         }
-        // (…and so does a record holding one in a field — `main_vector<iterator<integer>>` — its
-        // body not filled.)
-        if !h.forward && generators && !unfilled.contains(t) && len([for ga in d.attributes if el_types::holds_generator(e, ga.typedef[0] ?? ir::TyVoid, []) { 1 }]) > 0 && len(cascade_fields(e, t, h)) == 0 && len(cascade_vectors(e, t, h)) == 0 {
-          unfilled += [t];
-        }
-        wanted = unfilled.contains(t) || len(cascade_fields(e, t, h)) > 0 || len(cascade_vectors(e, t, h)) > 0 || (!h.forward && len(cascade_shared_vectors(e, t, h)) > 0) || (!h.forward && len(cascade_captures(e, t)) > 0) || (!h.forward && len(cascade_fn_fields(e, t)) > 0);
+        wanted = unfilled.contains(t) || len(cascade_fields(e, t, h)) > 0 || len(cascade_vectors(e, t, h)) > 0 || (!h.forward && len(cascade_keyed(e, t)) > 0) || (!h.forward && len(cascade_shared_vectors(e, t, h)) > 0) || (!h.forward && len(cascade_captures(e, t)) > 0) || (!h.forward && len(cascade_fn_fields(e, t)) > 0);
       }
     } else if d.def_type == el::DT_ENUM {
       // An enum releases through whichever variant it holds.
       wanted = len(cascade_variants(e, t, h)) > 0;
     } else if d.def_type == el::DT_VECTOR {
       wanted = collection_element(e, t, h) >= 0;
-      // (A vector of generator handles releases each (`any_generator_member`): declared, its
-      // body not filled.)
-      if !wanted && generators && !h.forward && el_types::holds_generator(e, d.returned[0] ?? ir::TyVoid, []) {
-        wanted = true;
-        unfilled += [t];
-      }
-    } else if d.def_type == el::DT_TYPE && generators && d.name == "iterator" {
-      // The standard library's `type iterator`: its cascade frees the handle a slot holds.  Not
-      // carried: declared, its body not filled.
+    } else if d.def_type == el::DT_TYPE && generators && !h.forward && d.name == "iterator" {
+      // The standard library's `type iterator`: its cascade frees the handle a slot holds.
       wanted = true;
-      unfilled += [t];
     }
     if wanted {
       targets += [t];
@@ -167,9 +154,10 @@ fn synth_cascades(e: el::El, h: Hook) {
   }
   // `keyed_generator_types` (loft#1601): the frames walk `__frames_<keyed>` of each KEYED
   // collection type whose records hold a generator — met in any definition's fields or any
-  // function's variables — declared ahead of the cascades that call it.  Not carried: declared
-  // with its `self`, its body not filled.
-  if generators {
+  // function's variables — declared ahead of the cascades that call it.
+  keyed_walks: vector<integer> = [];
+  keyed_tps: vector<ir::TypeT> = [];
+  if generators && !h.forward {
     seen: vector<text> = [];
     for d in e.b.data.definitions {
       kts: vector<ir::TypeT> = [for a in d.attributes { a.typedef[0] ?? ir::TyVoid }];
@@ -187,6 +175,8 @@ fn synth_cascades(e: el::El, h: Hook) {
               w = el::add_def(e, wn, el::pos_at(e, len(e.p.src) - 1), el::DT_FUNCTION);
               el::set_returned(e, w, ir::TyVoid);
               e.b.data.definitions[w].attributes += [el::attribute("self", kb)];
+              keyed_walks += [w];
+              keyed_tps += [kb];
             }
           }
         }
@@ -204,6 +194,9 @@ fn synth_cascades(e: el::El, h: Hook) {
     el::set_returned(e, c, ir::TyVoid);
     e.b.data.definitions[c].attributes += [el::attribute("self", self_type(e, t))];
     made += [c];
+  }
+  for kw in keyed_walks {
+    fill_keyed_frames(e, kw, keyed_tps[kw#index]!);
   }
   for t in targets {
     if !unfilled.contains(t) {
@@ -326,7 +319,11 @@ fn refused_shapes(e: el::El, t: integer, h: Hook) -> boolean {
     }
     at = el_types::base(a.typedef[0] ?? ir::TyVoid);
     keyed = at is TyHash || at is TySorted || at is TyIndex || at is TyRadix || at is TyTrie;
-    if (keyed || at is TyIterator) && el_types::type_owns_hook(e, at, h.own, []) {
+    if h.forward && (keyed || at is TyIterator) && el_types::type_owns_hook(e, at, h.own, []) {
+      el::refuse(e, "a {h.own} cascade through a keyed collection, an iterator, a tuple or an owner slot");
+      return false;
+    }
+    if !h.forward && at is TyTuple && el_types::holds_generator(e, at, []) {
       el::refuse(e, "a {h.own} cascade through a keyed collection, an iterator, a tuple or an owner slot");
       return false;
     }
@@ -334,10 +331,27 @@ fn refused_shapes(e: el::El, t: integer, h: Hook) -> boolean {
   true
 }
 
+// `cascade_keyed` (loft#1601): each laid-out keyed field whose records hold a generator.
+fn cascade_keyed(e: el::El, t: integer) -> vector<integer> {
+  r: vector<integer> = [];
+  for a in el::def(e, t).attributes {
+    if a.hidden || a.constant {
+      continue;
+    }
+    at = el_types::base(a.typedef[0] ?? ir::TyVoid);
+    keyed = at is TyHash || at is TySorted || at is TyIndex || at is TyRadix || at is TyTrie;
+    if keyed && el_types::holds_generator(e, at, []) && el_schema::field_position(e, el::def(e, t).known_type, a.name) != el::NO_TYPE {
+      r += [a#index];
+    }
+  }
+  r
+}
+
 // `cascade_fields`: each laid-out field holding a record of a droppable type — attribute index
 // and the type's definition.
 fn cascade_fields(e: el::El, t: integer, h: Hook) -> vector<integer> {
   r: vector<integer> = [];
+  it_def = el::source_nr(e, el::STD_SOURCE, "iterator");
   for a in el::def(e, t).attributes {
     // A closure record's hidden OWNER slot (`<name>__own`) holds the capture's whole record
     // where the record owns it: its drop hooks run here as a capture's do; a copy never
@@ -351,8 +365,8 @@ fn cascade_fields(e: el::El, t: integer, h: Hook) -> vector<integer> {
     if shared_vector(e, t, a.name) != null {
       continue;
     }
-    fd = field_record(e, a.typedef[0] ?? ir::TyVoid);
-    if fd < 0 || fd == t || !el_types::owns_hook(e, fd, h.own, []) {
+    fd = field_record(e, a.typedef[0] ?? ir::TyVoid, h);
+    if fd < 0 || fd == t || !(el_types::owns_hook(e, fd, h.own, []) || (!h.forward && fd == it_def)) {
       continue;
     }
     if el_schema::field_position(e, el::def(e, t).known_type, a.name) == el::NO_TYPE {
@@ -364,12 +378,13 @@ fn cascade_fields(e: el::El, t: integer, h: Hook) -> vector<integer> {
 }
 
 // `cascade_field_target`: the record definition a field of type `t` holds, through a `?`.
-fn field_record(e: el::El, t: ir::TypeT) -> integer {
+fn field_record(e: el::El, t: ir::TypeT, h: Hook) -> integer {
   match t {
-    TyOptional { inner } => field_record(e, inner),
+    TyOptional { inner } => field_record(e, inner, h),
     TyReference { n } => n,
     TyEnum { n, is_ref } => if is_ref { n } else { -1 },
     TyTuple { elems } => el_types::tuple_def_of(e, elems),
+    TyIterator { step: _ } => if h.forward { -1 } else { el::source_nr(e, el::STD_SOURCE, "iterator") },
     _ => -1
   }
 }
@@ -431,8 +446,12 @@ fn element_def(e: el::El, t: ir::TypeT) -> integer {
   match el_types::base(t) {
     TyReference { n } => n,
     TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    TyIterator { step: _ } => el::source_nr(e, el::STD_SOURCE, "iterator"),
     TyVector { inner } => {
       nm = el_types::elem_name(e, inner);
+      if nm == "" {
+        nm = el_types::type_key_name(e, inner);
+      }
       if nm == "" { -1 } else { el::def_nr(e, "vector<{nm}>") }
     },
     _ => -1
@@ -497,6 +516,11 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
     finish(e, c, vars, ops, if h.forward { "copy_cascade_enum" } else { "drop_cascade_enum" });
     return;
   }
+  if el::def(e, t).def_type == el::DT_TYPE && el::def(e, t).name == "iterator" {
+    ops += [el_ir::cl(e, "OpFreeRef", [el_ir::cl(e, "OpGetDbRef", [me, ir::NdInt { n: 0 }])])];
+    finish(e, c, vars, ops, "drop_cascade");
+    return;
+  }
   if el::def(e, t).def_type == el::DT_VECTOR {
     ed = collection_element(e, t, h);
     tg = target(e, ed, h);
@@ -544,16 +568,32 @@ fn fill(e: el::El, t: integer, c: integer, h: Hook) {
       ops += [el_ir::v_if(el_ir::cl(e, "OpConvBoolFromRef", [slot]), elements_loop(e, vars, slot, len(vs) + n, inner, tg), ir::NdNull)];
     }
   }
+  if !h.forward {
+    ks = cascade_keyed(e, t);
+    for kk in 0..len(ks) {
+      ka = ks[len(ks) - 1 - kk]!;
+      ktp = el_types::without_deps(el_types::base(el::def(e, t).attributes[ka]!.typedef[0] ?? ir::TyVoid));
+      walk = el::def_nr(e, "__frames_{el_types::key_name(e, ktp)}");
+      if walk < 0 {
+        continue;
+      }
+      kfield = el_ex_base::field_get(e, t, ka, me);
+      if kfield == null {
+        return;
+      }
+      ops += [ir::NdCall { def_nr: walk, args: [kfield!] }];
+    }
+  }
   fs = cascade_fields(e, t, h);
   for k in 0..len(fs) {
     a = fs[if h.forward { k } else { len(fs) - 1 - k }]!;
     at = el::def(e, t).attributes[a]!;
-    fd = field_record(e, at.typedef[0] ?? ir::TyVoid);
+    fd = field_record(e, at.typedef[0] ?? ir::TyVoid, h);
     tg = target(e, fd, h);
     if tg < 0 {
       continue;
     }
-    field = if el_types::base(at.typedef[0] ?? ir::TyVoid) is TyTuple {
+    field = if el_types::base(at.typedef[0] ?? ir::TyVoid) is TyTuple || el_types::base(at.typedef[0] ?? ir::TyVoid) is TyIterator {
       el_ir::cl(e, "OpGetField", [me, ir::NdInt { n: el_schema::field_position(e, el::def(e, t).known_type, at.name) }, ir::NdInt { n: el::def(e, fd).known_type }])
     } else {
       el_ex_base::field_get(e, t, a, me)
@@ -690,7 +730,8 @@ fn vector_element(t: ir::TypeT) -> ir::TypeT {
 // present (`__dc_i<idx>`, `__dc_e<idx>`, the element a view that frees nothing).
 fn elements_loop(e: el::El, vars: el_vars::Vars, field: ir::Node, idx: integer, elem: ir::TypeT, tg: integer, start: ir::Node = ir::NdInt { n: 0 }) -> ir::Node {
   iv = el_vars::add_variable(vars, "__dc_i{idx}", el::def(e, el::def_nr(e, "integer")).returned[0] ?? ir::TyVoid);
-  ev = el_vars::add_variable(vars, "__dc_e{idx}", elem);
+  ev_tp = if el_types::base(elem) is TyIterator { ir::TyReference { n: el::source_nr(e, el::STD_SOURCE, "iterator"), dep: [] } } else { el_types::without_deps(elem) };
+  ev = el_vars::add_variable(vars, "__dc_e{idx}", ev_tp);
   el_vars::set_skip_free(vars, ev, "elements_loop_from");
   i = ir::NdVar { n: iv };
   past_end = el_ir::cl(e, "OpLeInt", [el_ir::cl(e, "OpLengthVector", [field]), i]);
@@ -702,6 +743,19 @@ fn elements_loop(e: el::El, vars: el_vars::Vars, field: ir::Node, idx: integer, 
     el_ir::v_set(iv, el_ir::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }]))
   ];
   el_ir::v_block([el_ir::v_set(iv, start), el_ir::v_loop(body, "drop_elements")], ir::TyVoid, "drop_elements_block")
+}
+
+// `fill_keyed_frames` (loft#1601): walk `self` and release the generator frames its records hold.
+fn fill_keyed_frames(e: el::El, w: integer, tp: ir::TypeT) {
+  vars = el_vars::new_vars(el::def(e, w).name, el::def(e, w).position.file);
+  sv = el_vars::add_variable(vars, "self", tp);
+  el_vars::become_argument(vars, sv);
+  el_vars::set_defined(vars, sv);
+  ops: vector<ir::Node> = [];
+  if !el_ex_base::keyed_frame_release(e, vars, ir::NdVar { n: sv }, tp, ops) {
+    ops = [];
+  }
+  finish(e, w, vars, ops, "drop_cascade");
 }
 
 // `finish_drop_cascade`: the body, and the variables it made.

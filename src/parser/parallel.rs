@@ -1,0 +1,260 @@
+// Copyright (c) 2022-2025 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+//! `parallel { … }` and its soundness floor: each arm runs in an isolated worker, so an arm may
+//! read an enclosing local but not write it or capture a parameter, and the capture walk
+//! refuses the rest at compile time.  A part of control flow split out of `control.rs`; the
+//! others are listed there.
+
+use super::control::{ParViolation, is_mutating_op};
+use super::{Level, Parser, Type, Value, diagnostic_format};
+
+impl Parser {
+    /// Parse `parallel { arm1; arm2; ... }`.
+    /// Each semicolon-separated expression in the block becomes one concurrent arm.
+    // @F33 — par(...) parallel for-loop
+    pub(crate) fn parse_parallel(&mut self, code: &mut Value) {
+        self.lexer.token("{");
+        // INVARIANT (load-bearing — the capture check below depends on it).
+        // Snapshot which vars are already DEFINED at the block's opening brace.
+        // The two-pass parser pre-populates the whole function's var table in
+        // pass 1, so var-nr ordering CANNOT separate an enclosing var from an
+        // arm-local one.  The signal that does is: **in this (non-first) pass,
+        // `is_defined` is set in source order**, so a var defined *before* the
+        // block reads defined here (enclosing) and one first defined *inside* an
+        // arm reads undefined (arm-local).  Params read defined (`become_argument`)
+        // ⇒ enclosing.  Two known exceptions read defined-at-entry despite being
+        // arm-local — for-loop vars (handled by the `was_loop_var` exclusion) and
+        // compiler temps (the `_`/`#` name exclusion); both live in `is_user_var`.
+        // If a future change sets `is_defined` out of this source order, the
+        // monotonicity `debug_assert!` in `note_mutation`/`note_param` and the
+        // `loft-suite/attic/scripts/171-parallel-armlocal-ok.loft` arm-local-compiles guard
+        // are the alarms.
+        let enclosing: Vec<bool> = (0..self.vars.count())
+            .map(|v| self.vars.is_defined(v))
+            .collect();
+        let mut arms = Vec::new();
+        while !self.lexer.peek_token("}") {
+            let mut arm = Value::Null;
+            self.expression(&mut arm);
+            if arm != Value::Null {
+                arms.push(arm);
+            }
+            self.lexer.has_token(";");
+        }
+        self.lexer.token("}");
+        if !self.first_pass {
+            if arms.is_empty() {
+                diagnostic!(
+                    self.lexer,
+                    Level::Warning,
+                    code = "empty-parallel-block",
+                    "Empty parallel block"
+                );
+                self.lexer.fix_last(crate::diagnostics::Fix {
+                    kind: crate::diagnostics::FixKind::Mechanical,
+                    title: "delete the empty `parallel` block".to_string(),
+                    condition: None,
+                    edit: None,
+                    concept: "par",
+                    concept_ref: "@F33",
+                });
+            }
+            self.reject_unsound_parallel_captures(&arms, &enclosing);
+        }
+        *code = Value::Parallel(arms);
+    }
+
+    /// Soundness floor for `parallel {}` (plan-57 Bug 2).  An arm runs in an
+    /// isolated worker — a read-only clone of the heap plus a private stack — so
+    /// only *reading* an enclosing local is sound (the value is copied in).
+    /// Everything else is the unbuilt/broken surface and must be a clean compile
+    /// error, not a silent no-op or a crash:
+    /// - **writing or mutating** an enclosing local — the write is dropped
+    ///   (scalar/text) or crashes on the read-only store clone (heap);
+    /// - **capturing a parameter** (read or write) — SIGSEGVs at teardown.
+    ///
+    /// Reads of enclosing locals (any position/type) stay legal — that is the
+    /// proven-sound P245 surface that test-81 guards.  Passing a captured heap value to a
+    /// function that writes through that parameter is a write too, and is refused alike
+    /// (`parser::callee_writes_param`).
+    fn reject_unsound_parallel_captures(&mut self, arms: &[Value], enclosing: &[bool]) {
+        let mut viol: Vec<(u16, ParViolation)> = Vec::new();
+        for arm in arms {
+            self.collect_parallel_violations(arm, enclosing, &mut viol);
+        }
+        let mut reported: Vec<u16> = Vec::new();
+        for (v, _) in &viol {
+            if reported.contains(v) {
+                continue;
+            }
+            reported.push(*v);
+            // A var flagged as both Param and Mutation reads clearest as Param.
+            let is_param = viol
+                .iter()
+                .any(|(v2, k)| v2 == v && *k == ParViolation::Param);
+            let name = self.vars.name(*v).to_string();
+            if is_param {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "cannot capture function parameter '{name}' inside a parallel arm — \
+                     a parallel arm runs in an isolated worker with no safe access to the \
+                     parent frame; copy '{name}' into a local before the block, or pass it \
+                     to a function-call arm"
+                );
+            } else {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "cannot write or mutate enclosing-scope variable '{name}' inside a \
+                     parallel arm — an arm runs in an isolated worker, so the write does not \
+                     propagate (and heap mutation crashes); a parallel arm may only READ \
+                     enclosing state, not write it"
+                );
+            }
+        }
+    }
+
+    /// Recursive walk collecting capture violations in one arm (see
+    /// `reject_unsound_parallel_captures`).  Reads of enclosing non-parameter
+    /// locals are sound and are never flagged.
+    fn collect_parallel_violations(
+        &self,
+        node: &Value,
+        encl: &[bool],
+        out: &mut Vec<(u16, ParViolation)>,
+    ) {
+        match node.unspan() {
+            // Direct assignment target (scalar `=`/`+=`, vector concat-reassign).
+            Value::Set(v, rhs) => {
+                self.note_mutation(*v, encl, out);
+                self.collect_parallel_violations(rhs, encl, out);
+            }
+            Value::TuplePut(v, _, rhs) => {
+                self.note_mutation(*v, encl, out);
+                self.collect_parallel_violations(rhs, encl, out);
+            }
+            // In-place / element / field mutation hides the host in args[0].
+            Value::Call(d, args) => {
+                if is_mutating_op(self.data.def(*d).name())
+                    && let Some(host) = args.first().and_then(Value::base_var)
+                {
+                    self.note_mutation(host, encl, out);
+                }
+                // `@FR-C-Arms` — the same write made by a CALLEE: an enclosing heap local handed
+                // to a parameter the function writes through (`at(c, 1)` bumping `c.calls`).
+                // The worker's store is read-only, so the interpreter panicked and C let the
+                // write land, where the direct `c.calls += 1` is refused.
+                if self.data.def(*d).is_loft_defined() {
+                    for (k, a) in args.iter().enumerate() {
+                        if let Some(host) = Value::base_var(a)
+                            && (self.vars.tp(host).heap_def_nr().is_some()
+                                || matches!(self.vars.tp(host).base(), Type::Vector(..))
+                                || crate::data::is_keyed(self.vars.tp(host)))
+                            && crate::parser::callee_writes_param(*d, &self.data, k)
+                        {
+                            self.note_mutation(host, encl, out);
+                        }
+                    }
+                }
+                for a in args {
+                    self.collect_parallel_violations(a, encl, out);
+                }
+            }
+            // CallRef's first field is the var holding the fn-ref — a capture if
+            // it is an enclosing parameter.
+            Value::CallRef(v, args) => {
+                self.note_param(*v, encl, out);
+                for a in args {
+                    self.collect_parallel_violations(a, encl, out);
+                }
+            }
+            // Any reference to a var: flagged only if it is a captured parameter.
+            Value::Var(v) | Value::TupleGet(v, _) | Value::FnRefDnr(v) => {
+                self.note_param(*v, encl, out);
+            }
+            Value::FnRef(_, v, _) => self.note_param(*v, encl, out),
+            // Container recursion.
+            Value::Insert(ls) | Value::Tuple(ls) | Value::Parallel(ls) => {
+                for x in ls {
+                    self.collect_parallel_violations(x, encl, out);
+                }
+            }
+            Value::Block(b) | Value::Loop(b) => {
+                for x in &b.operators {
+                    self.collect_parallel_violations(x, encl, out);
+                }
+            }
+            Value::Return(b) | Value::Drop(b) | Value::Yield(b) => {
+                self.collect_parallel_violations(b, encl, out);
+            }
+            Value::If(c, t, e) => {
+                self.collect_parallel_violations(c, encl, out);
+                self.collect_parallel_violations(t, encl, out);
+                self.collect_parallel_violations(e, encl, out);
+            }
+            Value::Iter(_, a, b, c) => {
+                self.collect_parallel_violations(a, encl, out);
+                self.collect_parallel_violations(b, encl, out);
+                self.collect_parallel_violations(c, encl, out);
+            }
+            _ => {}
+        }
+    }
+
+    /// True if `v` was already defined when the parallel block opened — i.e. it
+    /// is an enclosing-scope variable, not one declared inside an arm.
+    fn is_enclosing(v: u16, encl: &[bool]) -> bool {
+        (v as usize) < encl.len() && encl[v as usize]
+    }
+
+    /// Flag a write/mutation of an enclosing **user** local.  Compiler temps
+    /// (`__work`/`__vdb`) carry the codegen for reads/format-strings and are not
+    /// user captures.
+    fn note_mutation(&self, v: u16, encl: &[bool], out: &mut Vec<(u16, ParViolation)>) {
+        if Self::is_enclosing(v, encl) && self.is_user_var(v) {
+            self.assert_enclosing_invariant(v);
+            out.push((v, ParViolation::Mutation));
+        }
+    }
+
+    /// Flag a capture of an enclosing **parameter** (read or write both fault).
+    fn note_param(&self, v: u16, encl: &[bool], out: &mut Vec<(u16, ParViolation)>) {
+        if Self::is_enclosing(v, encl) && self.is_user_var(v) && self.vars.is_argument(v) {
+            self.assert_enclosing_invariant(v);
+            out.push((v, ParViolation::Param));
+        }
+    }
+
+    /// Guard the `parse_parallel` enclosing-snapshot invariant.  A var the
+    /// block-entry snapshot marked enclosing (`is_defined` was true at entry) must
+    /// still read defined now — `is_defined` is monotonic across the block parse.
+    /// If it does not, the snapshot has desynced from the var table and the
+    /// enclosing/arm-local split is unsound.  (This catches `is_defined` being
+    /// *cleared* mid-parse; it cannot catch it being *set* out of source order —
+    /// that failure is undetectable from `is_defined` alone, which is what the
+    /// `171-parallel-armlocal-ok.loft` compile guard exists for.)
+    fn assert_enclosing_invariant(&self, v: u16) {
+        debug_assert!(
+            self.vars.is_defined(v),
+            "parallel-capture invariant broken: enclosing var '{}' lost is_defined \
+             mid-parse — the block-entry snapshot no longer matches the var table \
+             (see parse_parallel)",
+            self.vars.name(v)
+        );
+    }
+
+    /// Whether `v` is a user variable that an arm could genuinely capture —
+    /// excludes the codegen artefacts that `is_defined` would otherwise misread
+    /// as enclosing:
+    ///   * compiler temps, named with a leading `_` (`__work`, `__vdb`,
+    ///     `_match_subj`, `_elm`, `_vector`) or a `#` (`i#index`, `i#next`);
+    ///   * for-loop iteration variables (`was_loop_var`) — the loop desugar
+    ///     marks them defined in pass 1, but the loop's own advance of its var
+    ///     must not read as an enclosing write.
+    fn is_user_var(&self, v: u16) -> bool {
+        let n = self.vars.name(v);
+        !n.starts_with('_') && !n.contains('#') && !self.vars.was_loop_var(v)
+    }
+}

@@ -417,7 +417,12 @@ the same way when the base's type IS that variant: a `Bin` local, parameter, fie
 result, or the checked cast `..(n as Bin)` inside `if n is Bin`.  The copy carries the tag, so no
 check runs when the program does.  A base typed as the enum (`n: Node`) may hold any of its
 variants and is refused, naming that cast; a generic enum's variant has no type of its own, so
-there `match` on the base and build the variant from its fields.
+there `match` on the base and build the variant from its fields.  A whole **struct-enum** is
+copied by naming the enum: `saved = Ty { ..st.expect }` copies whichever variant the base holds,
+tag and fields, and names no fields of its own (`(B-Copy)`).  It is the copy to take before a call
+that may change the place, which a plain `saved = st.expect` — a view of the place — does not
+survive.  A generic enum's copy names its instance on the binding, `t: Tr<integer> = Tr { ..h.t }`,
+as a generic struct's does.
 
 **A nullable STRUCT-enum (`Shape?`) works** as a local, a parameter, a return, a struct FIELD and
 a `vector<Shape?>` element — `= null`, `== null`, truthiness, `??`, `match` and reassignment in
@@ -561,8 +566,26 @@ these methods `pub` to use them across a `use` boundary.  The full rules:
   (a row addressed by column NAME takes a `text`).  `x[i]` on a program's type is refused naming
   that cure ([INTERFACES.md § Indexing](INTERFACES.md#indexing--a-library-type-reads-through-a-named-method)).
 - **Formatting** — define `operator to_text(self: T, spec: text) -> text`.  Then `"{x}"` calls it with
-  `spec == ""` and `"{x:anything}"` passes `"anything"` raw — the type owns its whole spec
-  vocabulary (the Python `__format__` model; core learns no date/money tokens).
+  `spec == ""` and `"{x:anything}"` passes `"anything"` as written — the type owns its spec
+  vocabulary (the Python `__format__` model; core learns no date/money tokens) — except `:j`,
+  which is the data form below and never reaches it, and a field-shaping front (a fill,
+  `<` `>` `^`, a width), which pads the result: `"{x:>12date}"` is `to_text(x, "date")` padded
+  to 12 ([formatting.md](formal/formatting.md) `(F-Spec)`).
+
+  ⚠ **Display text and data text are two different things** (@C177, `formal/formatting.md`
+  `(F-Mode)`).  Text for a PERSON — `"{x}"`, `println(x)`, `x as text` — uses your
+  `operator to_text` wherever the value sits: on its own, as a vector's element, as a struct's
+  field, inside a variant.  Text for a PROGRAM to read back — `"{x:j}"`, JSON — always uses the
+  built-in rendering and never calls your `to_text`, because nothing checks that your text can be
+  parsed again.  So store or send `"{x:j}"`; show `"{x}"`.
+
+  ```grammar
+  struct Event { at: DateTime, what: text }
+  println("{e}");        // {at:2026-11-30 12:00,what:"lunch"}   — for a person
+  save("{e:j}");         // {"at":{"ms":1796…},"what":"lunch"}    — reads back: `text as Event`
+  ```
+
+  A type with no `to_text` of its own, and none inside it, writes the same text both ways.
 - **Conversions** — define `operator to_<t>(self: S) -> T`, where `t` is `T`'s name in snake
   case (`operator to_date_time(self: text) -> DateTime`), and `s as T` dispatches it:
   a date text `as DateTime`, `"red" as Colour`, `"1.5" as Decimal`.  A conversion INTO the

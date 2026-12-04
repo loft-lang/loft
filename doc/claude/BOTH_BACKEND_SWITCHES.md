@@ -335,11 +335,46 @@ default's work-ref) is recorded as a VIEW, not as the local's own (`@FR-O-Witnes
 **`LOFT_NO_TEMP_HELD_VIEW=1`** records it as owned, and a later bind of a view frees that store
 as the displaced one while the temp frees it at exit.  Guards
 `loft-suite/rules/ownership/O-Witness/2698-…`.
+A local bound from a value join whose arms are constructions (`c: Node = if p { NdNull } else
+{ NdVar { … } }`) remembers every arm's work-ref, and a later rebind to a view disarms them all
+after it frees the record (`@FR-H-FreeTwice`, loft#2726); **`LOFT_NO_JOIN_BACKING_DISARM=1`** <!-- doc-lint: ok -->
+remembers none, so the free is bare and the arm's work-ref frees the same store number again at
+exit — by then, often, a store minted in between.  Guards
+`loft-suite/rules/heap/H-FreeTwice/2726-…`.
+A local declared `T?` and renamed onto the return buffer is a record source of a join return
+and a candidate the early `return` of another store frees, as its dense twin is (`@FR-L-Null`,
+loft#2727); **`LOFT_NO_NULLABLE_JOIN_SOURCE=1`** asks its type bare, so the run that hands out <!-- doc-lint: ok -->
+another store leaves the one it minted owned by nobody.  Guards
+`loft-suite/rules/ownership/O-Buffer/2727-…`.
+A call to a generic given a nullable record VALUE (a field, an element read) binds its type
+variable to `S?`, the author's spelling of the `__nullable<S>` storage (`@FR-L-Null`,
+`@FR-G-Mono`, loft#2729, `Parser::resolve_type_var`); inside a collection's type the wrapper is <!-- doc-lint: ok -->
+the element's own storage and stays bound, so an instance's `vector<T?>` is its twin's
+`vector<__nullable<S>>`.  **`LOFT_NO_NULLABLE_WRAPPER_BIND=1`** binds the wrapper for a value
+too, so the call's answer is a wrapper record the caller never releases, and a `T?` template
+or a `Box<T>` built from it is refused.  Guards `loft-suite/rules/interfaces/G-Mono/2729-…`.
+A nullable element of a generic instance (`vector<Idx<Tag>?>`) is tagged as a plain struct's
+is: the element rewrite reads an instance's origin off its template (`@FR-N-Shape`,
+`typedef::nullable_vector_elem`); **`LOFT_NO_INSTANCE_ELEM_ORIGIN=1`** reads the instance's own
+source, the stdlib's, so the element stays dense and a stored `null` reads back present.
+Guards `loft-suite/rules/types/N-Shape/a-nullable-element-of-a-generic-instance-holds-absence.loft`.
 A local that outlives a loop pass, rebound in it from a `??` that reads it
 (`for … { x = alt(x) ?? x }`), is witnessed, and on the run that takes the subject temp's store
 the temp hands it to the witness and is reset (`@FR-O-Witness`, loft#2699); <!-- doc-lint: ok -->
 **`LOFT_NO_NCC_WITNESS_HANDOVER=1`** leaves it the temp's, which frees it at its re-entry before
 the next pass reads the local.  Guards `loft-suite/rules/ownership/O-Witness/2699-…`.
+A witnessed local bound from a value block that hands out a view (`x = match f(…) { V { c } =>
+c, … }`, `x = if k { b.f } else { … }`) joins what each tail views into its deps, so the `match`
+subject temp holding the call's answer lives as long as the local (`@FR-O-Witness`,
+`scopes::witness::view_bind_bases`); **`LOFT_NO_WITNESS_BLOCK_VIEW_BASE=1`** joins only a bare
+projection's base, and the subject is released at the block's end before the local is read.
+Guards `loft-suite/rules/ownership/O-Witness/a-witnessed-locals-view-through-a-value-block-keeps-its-holder-alive.loft`.
+Four more `??` and view switches, each the falsifier of its guard: **`LOFT_NO_NCC_ADVANCE_SUBJECT=1`**
+lifts a `next(g)` subject as a borrowed one (`@FR-G-Own`); **`LOFT_NO_NCC_BOUND_SCOPE=1`** keeps a
+nested first bind's `??` temps at the function's end (`@FR-H-Drop`); **`LOFT_NO_NCC_TUPLE_VIEW=1`**
+leaves a tuple subject's heap members owning; **`LOFT_NO_UNRESOLVED_PASS1_VIEW=1`** reads a pass-1
+bind through an unresolved receiver as an owner, so a literal rebuilds in a viewed store
+(`@FR-O-Borrow-Final`).
 A discarded call whose result owns a store is bound to a temporary the scope frees, also where
 an argument was lifted ahead of it (`pick(q, [i, 2]);`, the `Insert` that lift makes arrives in
 the statement's `Span`) (`@FR-O-Derived`, loft#2677); **`LOFT_NO_DROP_SPAN_PEEL=1`** leaves the <!-- doc-lint: ok -->
@@ -576,6 +611,10 @@ hold for a generator handle a second holder takes while its source keeps one
 (`scopes::handles::retain_shared_handles`, `OpCoroutineRetain`): the second holder's free
 releases the source's frame.  The store records read that free as the caller's store
 released (`wrong-end`; a `match` over an iterator parameter, `tests/scripts/35p-…`).
+**`LOFT_NO_INLINE_GEN_LIFT=1`** (`@FR-G-Hold`, default-ON, scope pass, BOTH backends) leaves an
+inline generator or cursor handle argument (`step(gen())`, `step(held().v as iterator<T>)`, or a
+tuple member `(gen(), 1)`) unlifted in `scopes::args::scan_args`, so an unexhausted coroutine
+frame and the stores its `frame_holds` retain leak past the call (`unfreed` in the store records).
 
 **`LOFT_NO_CAPREBIND_MINT=1`** (`@FR-L-CapRebind`, default-ON, parse time and scope pass, BOTH
 backends) lets a rebind of a captured vector local that reads the local itself (`a = a + [3]`,
@@ -663,7 +702,9 @@ over fresh locals, literal and plain-variable arguments read in place.  Inside t
 body three reductions follow: a redundant all-ones mask and a provably non-null `??` go
 (`@FR-R-MaskRange`), the last temporary moves into its one read (`@FR-R-SingleUse`), and a
 power-of-two scale folds into a literal divisor (`@FR-R-ScaleFold`).  A program parsed against
-again keeps the calls (`Data::open_world`).  **`LOFT_NO_INLINE_LEAF=1`** keeps every call and
+again keeps the calls (`Data::open_world`), except the native live tier's lambda literals
+(`Data::inline_open_lambdas`; **`LOFT_NO_INLINE_OPEN_LAMBDA=1`** keeps those too).
+**`LOFT_NO_INLINE_LEAF=1`** keeps every call and
 is the first bisect step for a wrong answer out of a small scalar function on either backend;
 **`LOFT_NO_MASK_RANGE=1`**, **`LOFT_NO_SINGLE_USE=1`** and **`LOFT_NO_SCALE_FOLD=1`** keep one
 reduction each; **`LOFT_NO_INLINE_APPENDER=1`** keeps the calls of a void leaf that appends to a
@@ -931,6 +972,17 @@ place-returning call.
 **`LOFT_NO_TUPLE_PAR_EX=1`** (`@FR-O-Borrow`, `@FR-C-Det`, default-ON, parse time, BOTH backends)
 skips rooting inline store-carrying tuple context arguments (`par(r = w(x, (cfg, "p")), n)`) into a
 frame `_par_ex` slot, leaving minted tuple member copies as unrooted call temporaries.
+
+**`LOFT_NO_WALK_REPLACE_COPY=1`** (`@FR-I-Replace`, default-ON, post-pass-2, BOTH backends)
+skips copying a walked or cursor-cast collection whose source place is replaced with `=` during
+the walk (`Parser::isolate_replaced_walk_sources`), reproducing the freed-store read and
+switched-collection faults caught by `rules/iteration/I-Replace/`.
+
+**`LOFT_NO_WALK_PLAIN=1`** (`@FR-R-WalkPlain`, `@FR-I-Position`, default-ON, post-pass-2, BOTH
+backends) registers every vector and slice walk in the runtime active-walk table (`OpWalkBegin` /
+`OpWalkStep` / `OpWalkEnd`), even when no element move, `CallRef`, or `yield` can reach the
+walked vector (`Parser::register_moved_vector_walks` in `src/parser/walk_position.rs`); it is the
+first bisect step when a walk skips or repeats an element after a move that `(R-WalkPlain)` missed.
 
 ## Runtime policies
 

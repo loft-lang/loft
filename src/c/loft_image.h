@@ -998,8 +998,10 @@ static int loft_image_gate(loft_cx *cx, const char *path, const loft_sidecar *sc
  * `Store::validate_structure`, the same words): the signature, the header, whole words — every
  * writer pads an image to its last block's end, so a file that is not whole words was cut short
  * (loft#2200) — the length the image records at bytes 4..8 where it records one (0 or 1 is an
- * older writer's, or a live store's: none), and a block chain that tiles the file (`(S-Frame)`). */
-static const char *loft_image_refusal(loft_cx *cx, const uint8_t *bytes, size_t n, char *why, size_t cap) {
+ * older writer's, or a live store's: none), and a block chain that tiles the file (`(S-Frame)`).
+ * With `starts` (a zeroed bit per word) the same pass marks the words a claimed block starts
+ * at — the set `loft_vc_begin` reads off the chain, which on an image this accepts is the same. */
+static const char *loft_image_refusal(loft_cx *cx, const uint8_t *bytes, size_t n, char *why, size_t cap, uint64_t *starts) {
     uint32_t sig, pos = LOFT_ST_PRIMARY, words;
     if (n < 16) return "it is too small to be a store image";
     memcpy(&sig, bytes, 4);
@@ -1031,14 +1033,15 @@ static const char *loft_image_refusal(loft_cx *cx, const uint8_t *bytes, size_t 
                      (unsigned long) span, (unsigned long) words);
             return why;
         }
+        if (starts && claim > 0) starts[pos >> 6] |= (uint64_t) 1 << (pos & 63);
         pos += span;
     }
     return 0;
 }
 
-/* `store_load` (`load_path`), and with `untrusted` `store_load_untrusted`
- * (`load_path_untrusted`): an image whose block structure does not hold is rejected before it is
- * adopted, and the slot keeps the store it had. */
+/* `store_load` (`load_path`): an image whose block structure or numbers do not hold is rejected
+ * before it is adopted (`@FR-S-Sound`, every load walks: @C178), and the slot keeps the store it
+ * had. */
 /* `schema_sidecar::nul_is_null`: a sidecar before version 3, whose image may hold a null text
  * as a record of one NUL byte. */
 static int loft_sidecar_legacy_nul(loft_cx *cx, const char *text) {
@@ -1207,11 +1210,12 @@ static int loft_rebase_refs(loft_cx *cx, const loft_sidecar *sc, uint16_t nr, lo
 }
 
 static uint8_t loft_store_verify(loft_cx *cx, const loft_tdesc *T, uint32_t nt, loft_ref r);
+static uint8_t loft_store_verify_begun(loft_cx *cx, const loft_tdesc *T, uint32_t nt, loft_ref r);
 /* What a stored reference's store number is read against (`image_sound::Own`): -2 for a value
  * in use, whose own references carry its store's number; otherwise an image that is not
  * adopted yet, whose references still carry the slot it was written from — that slot, or -1
  * for an image that records none. */
-static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, int untrusted, const loft_sidecar *sc,
+static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, const loft_sidecar *sc,
                             long recorded, const char *what, const char *who);
 
 /* An image the gate admitted in the old key order (`gate == 2`), adopted at `r`: every collection
@@ -1223,8 +1227,8 @@ static void loft_rekey_image(loft_cx *cx, const loft_sidecar *sc, loft_ref r) {
 }
 
 
-static int loft_image_load(loft_cx *cx, loft_ref r, loft_str path, const loft_sidecar *sc, int untrusted) {
-    const char *who = untrusted ? "store_load_untrusted" : "store_load";
+static int loft_image_load(loft_cx *cx, loft_ref r, loft_str path, const loft_sidecar *sc) {
+    const char *who = "store_load";
     if (r.store_nr == 0xFFFF || r.store_nr >= cx->nstores || loft_path_refused(cx, path)) return 0;
     char *p = loft_cpath(cx, path, 0);
     cx->gate_trie_v1 = 0;
@@ -1258,21 +1262,15 @@ static int loft_image_load(loft_cx *cx, loft_ref r, loft_str path, const loft_si
         char *q = loft_cpath(cx, path, 0);
         char why[200];
         if (!loft_guard_holds(cx, q, bytes, n, why, sizeof why)) {
-            /* The loader for a file from elsewhere refuses; the other reads it with a
-             * warning: a guard a write did not know of would otherwise cost a good save. */
-            if (untrusted) {
-                fprintf(stderr, "%s: refusing %s \xe2\x80\x94 %s; remove %s.guard to load the file as it is.\n", who, q, why, q);
-                free(q);
-                free(bytes);
-                return 0;
-            }
+            /* Read with a warning: a guard a write did not know of would otherwise cost a good
+             * save, and the walk below still holds the image to its numbers. */
             fprintf(stderr, "%s: %s \xe2\x80\x94 %s; it is loaded as it is.  Remove %s.guard if the change was meant.\n", who, q, why, q);
         }
         free(q);
     }
     /* `store_load` asks for at least the header before it reads (`image_at_least`): a shorter
-     * file is no image and says nothing; the untrusted loader reads it and says why. */
-    if (!untrusted && n < 16) {
+     * file is no image and says nothing. */
+    if (n < 16) {
         free(bytes);
         return 0;
     }
@@ -1312,7 +1310,7 @@ static int loft_image_load(loft_cx *cx, loft_ref r, loft_str path, const loft_si
         free(q);
     }
     char *what = loft_cstr_own(cx, path);
-    int ok = loft_image_adopt(cx, r, bytes, n, untrusted, sc, recorded, what, untrusted ? "store_load_untrusted" : "store_load");
+    int ok = loft_image_adopt(cx, r, bytes, n, sc, recorded, what, "store_load");
     free(what);
     if (ok) cx->stores[r.store_nr].legacy_nul = (uint8_t) legacy_nul;
     if (ok && trie_v1) loft_trie_refile(cx, sc->types, sc->tp, r.store_nr);
@@ -1324,20 +1322,30 @@ static int loft_image_load(loft_cx *cx, loft_ref r, loft_str path, const loft_si
  * store `r` names — a store keeps its type and its liveness, its allocator state re-derived from
  * the image's own blocks; with `validate` an image whose block structure does not hold is
  * rejected first and the slot keeps the store it had. */
-static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, int untrusted, const loft_sidecar *sc,
+static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, const loft_sidecar *sc,
                             long recorded, const char *what, const char *who) {
     char reason[160];
-    const char *bad = loft_image_refusal(cx, bytes, n, reason, sizeof reason);
+    /* The walk below reads which words start a claimed block; the frame check marks them in
+     * the pass it makes over the chain anyway. */
+    int walks = loft_T && LOFT_KNOWN(cx->stores[r.store_nr]) != 0xFFFF;
+    uint64_t *starts = 0;
+    if (walks) {
+        starts = (uint64_t *) calloc(n / 8 / 64 + 2, sizeof *starts);
+        if (!starts) { fputs("loft: out of memory\n", stderr); abort(); }
+    }
+    const char *bad = loft_image_refusal(cx, bytes, n, reason, sizeof reason, starts);
     if (bad) {
         fprintf(stderr, "%s: refusing %s \xe2\x80\x94 %s.\n", who, what, bad);
+        free(starts);
         free(bytes);
         return 0;
     }
     uint32_t words = (uint32_t) (n / 8), unrecorded = 1;
-    /* `@FR-S-Sound` — a loader for a file from elsewhere asks the walk before anything follows
-     * a number the image holds, the rebase below included.  The image stands in the slot for
-     * the walk and is taken out again: nothing is adopted yet. */
-    if (untrusted && loft_T && LOFT_KNOWN(cx->stores[r.store_nr]) != 0xFFFF) {
+    /* `@FR-S-Sound` at every load (@C178) — the loader asks the walk before anything follows a
+     * number the image holds, the rebase below included, so no store a program holds has a
+     * length that lies and the accesses reading it need not test one.  The image stands in the
+     * slot for the walk and is taken out again: nothing is adopted yet. */
+    if (walks) {
         loft_store_t *t = &cx->stores[r.store_nr];
         uint8_t *held_buf = t->buf;
         uint32_t held_size = t->size;
@@ -1345,7 +1353,10 @@ static int loft_image_adopt(loft_cx *cx, loft_ref r, uint8_t *bytes, size_t n, i
         t->size = words;
         loft_ref root = { r.store_nr, LOFT_ST_PRIMARY, 8, 0 };
         cx->vc_own = recorded >= 0 ? recorded : -1L;
-        int sound = loft_store_verify(cx, loft_T, loft_T_n, root);
+        free(cx->vc_starts);
+        cx->vc_starts = starts;
+        cx->vc_words = words;
+        int sound = loft_store_verify_begun(cx, loft_T, loft_T_n, root);
         cx->vc_own = LOFT_VC_LIVE;
         t->buf = held_buf;
         t->size = held_size;
@@ -1444,7 +1455,63 @@ static int loft_vc_holds_numbers(loft_cx *cx, const loft_tdesc *T, uint32_t nt, 
     return 0;
 }
 
+/* What the walk does with a value of each type, worked out once for a type table (`loft_T` is
+ * the unit's, fixed) and kept in `cx->vc_kind` across walks: nothing to read, a text checked
+ * in place, or a value walked under its type.  A type past the table is walked, and reported. */
+#define LOFT_VC_NONE 0
+#define LOFT_VC_TEXT 1
+#define LOFT_VC_WALK 2
+static void loft_vc_prepare(loft_cx *cx, const loft_tdesc *T, uint32_t nt) {
+    if (cx->vc_kind_of == T && cx->vc_kind_n == nt) return;
+    free(cx->vc_kind);
+    cx->vc_kind = (uint8_t *) malloc(nt ? nt : 1);
+    if (!cx->vc_kind) { fputs("loft: out of memory\n", stderr); abort(); }
+    for (uint32_t i = 0; i < nt; i++)
+        cx->vc_kind[i] = !loft_vc_holds_numbers(cx, T, nt, (uint16_t) i) ? LOFT_VC_NONE
+                         : T[i].kind == LOFT_T_TEXT                    ? LOFT_VC_TEXT
+                                                                       : LOFT_VC_WALK;
+    cx->vc_kind_of = T;
+    cx->vc_kind_n = nt;
+}
+#define LOFT_VC_KIND(tp) ((tp) < nt ? cx->vc_kind[tp] : LOFT_VC_WALK)
+
 #define LOFT_VC_BAD(...) do { fprintf(stderr, "[cr-check] store_verify: " __VA_ARGS__); fputc('\n', stderr); (*problems)++; } while (0)
+
+/* A text slot at `pos` of record `rec`, the slot already known to lie inside the store: the
+ * record it names is a claimed block that holds its length, and the bytes are UTF-8. */
+static void loft_vc_text(loft_cx *cx, loft_store_t *s, uint32_t rec, uint32_t pos, uint32_t *problems) {
+    uint32_t cur = loft_u32(cx, s, rec, pos);
+    /* 0 and the forms above INT32_MAX name no record. */
+    if (cur == 0 || cur > (uint32_t) INT32_MAX) return;
+    uint32_t words = loft_vc_block(cx, s, cur);
+    if (!words) {
+        LOFT_VC_BAD("text record %u is not a record", cur);
+        return;
+    }
+    uint32_t len = loft_u32(cx, s, cur, 4);
+    if ((uint64_t) 8 + len > (uint64_t) words * 8) LOFT_VC_BAD("text record %u says %u bytes and is %u words", cur, len, words);
+    else if (!loft_utf8_valid(cx, s->buf + (size_t) cur * 8 + 8, len)) LOFT_VC_BAD("text record %u is not UTF-8", cur);
+}
+
+static void loft_validate_claims(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_t tp, loft_ref r, uint32_t *problems);
+
+/* The fields of struct `d` at `r`, the record already found to hold the whole struct — so every
+ * field it lays out lies inside the store: a text field is checked in place, anything that
+ * holds a number is walked, the rest hold none. */
+static void loft_vc_fields(loft_cx *cx, const loft_tdesc *T, uint32_t nt, const loft_tdesc *d, loft_ref r, uint32_t *problems) {
+    loft_store_t *s = &cx->stores[r.store_nr];
+    for (uint16_t i = 0; i < d->n; i++) {
+        uint16_t ft = d->fields[i].type;
+        uint8_t k = LOFT_VC_KIND(ft);
+        if (k == LOFT_VC_NONE) continue;
+        if (k == LOFT_VC_TEXT) {
+            loft_vc_text(cx, s, r.rec, r.pos + d->fields[i].pos, problems);
+            continue;
+        }
+        loft_ref f = { r.store_nr, r.rec, r.pos + d->fields[i].pos, 0 };
+        loft_validate_claims(cx, T, nt, ft, f, problems);
+    }
+}
 
 static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t nt, uint16_t tp, loft_ref r, uint32_t *problems);
 
@@ -1888,26 +1955,11 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
         return;
     }
     switch (d->kind) {
-    case LOFT_T_TEXT: {
-        uint32_t cur = loft_u32(cx, s, r.rec, r.pos);
-        /* 0 and the forms above INT32_MAX name no record. */
-        if (cur == 0 || cur > (uint32_t) INT32_MAX) return;
-        uint32_t words = loft_vc_block(cx, s, cur);
-        if (!words) {
-            LOFT_VC_BAD("text record %u is not a record", cur);
-            return;
-        }
-        uint32_t len = loft_u32(cx, s, cur, 4);
-        if ((uint64_t) 8 + len > (uint64_t) words * 8) LOFT_VC_BAD("text record %u says %u bytes and is %u words", cur, len, words);
-        else if (!loft_utf8_valid(cx, s->buf + (size_t) cur * 8 + 8, len)) LOFT_VC_BAD("text record %u is not UTF-8", cur);
+    case LOFT_T_TEXT:
+        loft_vc_text(cx, s, r.rec, r.pos, problems);
         return;
-    }
     case LOFT_T_STRUCT:
-        for (uint16_t i = 0; i < d->n; i++) {
-            if (!loft_vc_holds_numbers(cx, T, nt, d->fields[i].type)) continue;
-            loft_ref f = { r.store_nr, r.rec, r.pos + d->fields[i].pos, 0 };
-            loft_validate_claims(cx, T, nt, d->fields[i].type, f, problems);
-        }
+        loft_vc_fields(cx, T, nt, d, r, problems);
         return;
     case LOFT_T_VECTOR: {
         uint32_t cur = loft_u32(cx, s, r.rec, r.pos);
@@ -1922,7 +1974,23 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
             LOFT_VC_BAD("vector record %u says %u elements of %u bytes and is %u words", cur, len, size, words);
             return;
         }
-        if (!loft_vc_holds_numbers(cx, T, nt, d->elem)) return;
+        uint8_t k = LOFT_VC_KIND(d->elem);
+        if (k == LOFT_VC_NONE) return;
+        /* The length check above put every element inside the record: a text or a struct
+         * element is checked in place, anything else walked. */
+        if (k == LOFT_VC_TEXT) {
+            for (uint32_t i = 0; i < len && *problems <= 8; i++) loft_vc_text(cx, s, cur, 8 + size * i, problems);
+            return;
+        }
+        /* An element type outside the table (a vector typed before its element, 0xFFFF) has
+         * no fields to read, as its size above is 0. */
+        if (d->elem < nt && T[d->elem].kind == LOFT_T_STRUCT) {
+            for (uint32_t i = 0; i < len && *problems <= 8; i++) {
+                loft_ref e = { r.store_nr, cur, 8 + size * i, 0 };
+                loft_vc_fields(cx, T, nt, &T[d->elem], e, problems);
+            }
+            return;
+        }
         for (uint32_t i = 0; i < len && *problems <= 8; i++) {
             loft_ref e = { r.store_nr, cur, 8 + size * i, 0 };
             loft_validate_claims(cx, T, nt, d->elem, e, problems);
@@ -2083,16 +2151,28 @@ static uint8_t loft_store_verify(loft_cx *cx, const loft_tdesc *T, uint32_t nt, 
     if (r.store_nr >= cx->nstores) return 0;
     uint16_t tp = LOFT_KNOWN(cx->stores[r.store_nr]);
     if (tp == 0xFFFF || tp >= nt) return 0;
-    if (r.pos > 8 && T[tp].kind == LOFT_T_STRUCT) {
-        for (uint16_t i = 0; i < T[tp].n; i++)
-            if (T[tp].fields[i].pos == r.pos - 8 && !T[tp].fields[i].hidden) {
-                tp = T[tp].fields[i].type;
-                break;
-            }
-    }
-    uint32_t problems = 0;
     loft_vc_begin(cx, &cx->stores[r.store_nr]);
-    loft_validate_claims(cx, T, nt, tp, r, &problems);
+    return loft_store_verify_begun(cx, T, nt, r);
+}
+
+/* The walk itself, the claimed-block starts already in `cx->vc_starts` (`loft_vc_begin`, or the
+ * frame check's pass at a load); it frees them. */
+static uint8_t loft_store_verify_begun(loft_cx *cx, const loft_tdesc *T, uint32_t nt, loft_ref r) {
+    uint16_t tp = r.store_nr < cx->nstores ? LOFT_KNOWN(cx->stores[r.store_nr]) : 0xFFFF;
+    uint32_t problems = 1;
+    if (tp != 0xFFFF && tp < nt) {
+        if (r.pos > 8 && T[tp].kind == LOFT_T_STRUCT) {
+            for (uint16_t i = 0; i < T[tp].n; i++)
+                if (T[tp].fields[i].pos == r.pos - 8 && !T[tp].fields[i].hidden) {
+                    tp = T[tp].fields[i].type;
+                    break;
+                }
+        }
+        problems = 0;
+        cx->vc_depth = 0;
+        loft_vc_prepare(cx, T, nt);
+        loft_validate_claims(cx, T, nt, tp, r, &problems);
+    }
     free(cx->vc_starts);
     cx->vc_starts = 0;
     return problems == 0;

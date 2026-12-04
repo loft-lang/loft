@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// `(R-Rebind)` must DECLINE here: the loop variable `p` views `d.rs` and is read after
-// `d = shift(d)`.  Compiled only, by `tests/rebind_own_buffer.rs` — running it meets a
-// separate defect (the walk over `d.rs` reads the vector the rebind released), so its value
-// is not asserted until that is fixed.
+// `@FR-R-Rebind`, `@FR-I-Replace` — under `LOFT_NO_WALK_REPLACE_COPY=1` the loop variable `p`
+// views `d.rs` directly across `d = shift(d)`, so `(R-Rebind)` MUST decline; with `(I-Replace)` on
+// (default), `d.rs` is isolated into an owned snapshot before the loop, so `p` views the
+// snapshot, `(R-Rebind)` admits `d = shift(d)`, and running `plain()` answers `420012003`.
 struct Pt { x: integer, y: integer }
 struct Shape { rs: vector<Pt>, n: integer }
 

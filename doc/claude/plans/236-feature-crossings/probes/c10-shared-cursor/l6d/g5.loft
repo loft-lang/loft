@@ -1,0 +1,10 @@
+struct P { k: text, v: integer }
+struct Db { c: sorted<P[k]> }
+fn main() {
+  db = Db { c: [P { k: "b", v: 2 }, P { k: "a", v: 1 }, P { k: "c", v: 3 }] };
+  mk = fn(c: sorted<P[k]>) -> iterator<P> { for e in c { yield e; } };
+  it = mk(db.c);
+  s = "{(next(it) ?? P { k: "-", v: 0 }).k} |";
+  for p in it { s += " {p.k}"; }
+  println(s);
+}

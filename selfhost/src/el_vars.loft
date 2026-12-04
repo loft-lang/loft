@@ -146,6 +146,8 @@ pub struct Vars {
   // The `SIndex` node an assignment is about to bind, whose vector slice it lowers itself
   // (`materialize_iterator`); -1 for none.
   pub slice_node: integer = -1,
+  // Destructured loop binders (`for (a, b) in …`) waiting for the loop body's block to open.
+  pub pending_loop_binders: vector<integer> = [],
   // `Function::unique`: the counters `create_unique` names `_<name>_<n>` locals by, one per
   // name, per pass
   pub unique: hash<UniqueCount[name]>,
@@ -216,6 +218,7 @@ pub struct Vars {
   // The subject node of a tuple member an assignment writes (`v[i].1 += 5`): its element is
   // read dense there, the write's place.
   pub place_tuple_subject: integer = -1,
+  pub place_tuple_opt: boolean = false,
   // `MemberWalk::only_read`'s answer, approximated: the tuple shadows a body writes a heap
   // member of (their seed is the copy; any other is the alias).
   pub heap_member_written: vector<integer>,
@@ -322,6 +325,7 @@ pub struct Vars {
   // `literal_into_place`'s field notes of the literal being built into `lit_place` (`{field}:staged`).
   pub lit_notes: vector<text> = [],
   pub lit_declined: text = "",
+  pub hint_declined: boolean = false,
   // How many ops at the END of the list `object_fields` answered are the omitted fields'
   // defaults and what follows them (-1: unknown): the staging of `parse_object_field` covers
   // the written fields only.
@@ -498,6 +502,7 @@ pub struct Vars {
   pub match_tail: boolean = false,
   // `mark_pass2_rebuilt`: the locals a second-pass call bind already re-derived the borrows of.
   pub rebuilt: vector<integer>,
+  pub sunk_vectors: vector<integer> = [],
   // The element type the context gives the vector literal at node `lit_hint_node` (an
   // operator's right operand takes its left's), or -1.
   pub lit_hint_node: integer = -1,
@@ -605,7 +610,7 @@ pub fn add_variable(v: Vars, name: text, t: ir::TypeT) -> integer {
     // wins (`add_variable(reuse)`), and so it does for a discharge hoist (`is_discharge_hoist_name`:
     // `__ncc_N`, `_ncr_N`), whose holder a pass-2-only `??` site mints.  (Rust's other `__`
     // families come through paths of their own.)
-    if is_unknown(tp(v, nr)) || ((starts_with(name, "__ref_") || starts_with(name, "__ncc_") || starts_with(name, "_ncr_")) && !is_unknown(t) && tp(v, nr) != t) {
+    if is_unknown(tp(v, nr)) || ((starts_with(name, "__ref_") || starts_with(name, "__kvb_") || starts_with(name, "__ncc_") || starts_with(name, "_ncr_")) && !is_unknown(t) && tp(v, nr) != t) {
       v.vars[nr].type_def = [t];
     }
     return nr;
@@ -1257,9 +1262,10 @@ pub fn create_unique(v: Vars, name: text, t: ir::TypeT) -> integer {
   }
   // `Function::unique`: an element temp or a literal accumulator met again at another shape is a
   // different site of the pass before, whose type is no fact — this pass's wins (loft#2340).
-  if name == "elm" || name == "vec" {
+  if name == "elm" || name == "vec" || name == "_vplace" {
     old = v.names["_{name}_{n}"];
-    if old != null && (name == "vec" || !is_unknown(t)) && shape(tp(v, old!.nr)) != shape(t) {
+    diff = if old == null { false } else if name == "vec" || name == "_vplace" { tp(v, old!.nr) != t } else { shape(tp(v, old!.nr)) != shape(t) };
+    if old != null && (name == "vec" || name == "_vplace" || !is_unknown(t)) && diff {
       v.vars[old!.nr].type_def = [t];
     }
     // `unique_elm_var` gives the element its owner on every pass (`depend`): at one shape the
@@ -1317,6 +1323,12 @@ pub fn work_vec_db(v: Vars, t: ir::TypeT) -> integer {
   nr = add_variable(v, "__vdb_{v.work_vdb}", t);
   v.work_refs = sorted_in(v.work_refs, nr);
   nr
+}
+
+pub fn work_keyed(v: Vars, t: ir::TypeT) -> integer {
+  kvb = create_unique(v, "_kvb", el_types::without_deps(t));
+  register_work_ref(v, kvb);
+  kvb
 }
 
 pub fn sorted_in(l: vector<integer>, nr: integer) -> vector<integer> {

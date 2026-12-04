@@ -49,8 +49,9 @@ Uses [operational.md](operational.md)'s `⟨e, σ⟩ → ⟨e', σ'⟩` and [hea
   (I-Done)     ⟨next(it), σ⟩ → ⟨done, σ⟩                                when i ≥ len(src)
   (I-Index)    in the body, x#index is the position x was read at: the cursor i of (I-Next)
                over a vector; over a slice v[a..b] — and rev of either — the position in v,
-               so v[x#index] reads x whichever part of v is walked.  (A text's c#index is
-               its byte offset, (I-Text).)
+               so v[x#index] reads x whichever part of v is walked.  (A text's or text
+               slice's c#index and c#next are its byte offsets in the underlying text t,
+               (I-Text).)
   (I-Count)    in the body, x#count is the number of passes of THIS loop before this one, and
                x#first ≡ x#count == 0 — on every loop: a collection, a slice, a range, a text,
                a keyed collection, a generator, a type's `operator next`, a filtered loop (its
@@ -62,13 +63,147 @@ Uses [operational.md](operational.md)'s `⟨e, σ⟩ → ⟨e', σ'⟩` and [hea
 **In words.** `for x in src { … }` runs the body once per element, **in index order 0, 1, 2, …**,
 binding `x` to each element, and stops exactly when the cursor reaches the length. The cursor is
 re-read each round, so it observes the length **as it is at that step** (loft does not snapshot
-the length of a collection it walks; a body cannot append to that collection — the parser refuses
-it — but it can remove the current element with `#remove`).  A `hash`, `spatial` or `trie` is
-walked through an ordered snapshot of its records (`Col-Order`), and the same holds there: a
-record removed by key before the walk reaches it is not visited.  The SOURCE is not re-read: see
-*The source is evaluated ONCE* below. The loop is a pure desugaring to
+the length of a collection it walks).  What a write made while the walk runs does to it is
+*Writes while a walk runs* below, per kind: a vector is walked by POSITION (I-Position), a
+`sorted` or an `index` by KEY (I-Resume), a `hash`, `spatial` or `trie` through a snapshot of
+its records (I-Snapshot).  The SOURCE is not
+re-read: see *The source is evaluated ONCE* below. The loop is a pure desugaring to
 [operational.md](operational.md)'s `loop`/`break`/`if`, so its control flow is already pinned;
 `I-For` only fixes the ORDER and the stop condition.
+
+### A walk over a sorted or an index resumes by key
+
+```
+  (I-Resume)   for x in c { body }      over a `sorted` or an `index` — a key range `c[a..b]`, a
+                                        partial-key match `c[k]` and `rev` of each included: once
+                                        the walk gave key k, its next step gives the least key
+                                        ABOVE k (below k, walking `rev`) that c holds AT THAT STEP,
+                                        and the walk ends past c's last key or past its range's
+                                        end bound, compared by key (a bound shorter than the key
+                                        compares its prefix).  So a write between two steps — in
+                                        the body, through a call, by another holder of a cursor
+                                        over c — is defined: a key inserted past the walk's place
+                                        is given in its turn, one inserted behind it is not, a
+                                        removed one is not, and no key is given twice.  So the
+                                        body may append to c (`c += [r]`), which the other kinds
+                                        refuse.  These are writes INTO c (I-Write); a c that is
+                                        REPLACED is walked as it was (I-Replace).
+```
+
+**In words.** The walk's place is the KEY it gave last, not a position: removing that record,
+removing or inserting before it, or growing the collection by many keys moves nothing the walk
+gives.  It keeps the key beside its state and steps from where it stands while that place still
+holds the key — one compare — and seeks the key otherwise.  A body that cannot write a keyed
+collection (no call, no function value, no `yield`, only operators that read, compute, format
+or write a scalar or text field) walks by position, which gives the same items there.  A
+`hash`, a `spatial` and a `trie` have no order to resume in and walk their snapshot (I-For).
+Guards: `loft-suite/rules/iteration/I-Resume/`.
+
+### Writes while a walk runs
+
+```
+  (I-Write)    a write made while a walk over a collection c runs — between two of its steps — is
+                                        either INTO c (an insert, a removal, a same-key replace,
+                                        `clear`, a write to an element's fields) or REPLACES c (an
+                                        assignment to the place the source read, or to a place
+                                        holding it: `c = …`, `db = …` while walking `db.c`).  The
+                                        ROUTE never matters: the body, a function it calls at any
+                                        depth, another holder of a cursor over c, and a member of
+                                        c's linked group (collections.md Col-Group: a write through
+                                        any member is a write to every member) all make the same
+                                        write, and the walk answers it the same way.
+  (I-Replace)  a REPLACED c                the walk goes on over the collection it started with,
+                                        as (I-For) evaluates the source once: it gives what that
+                                        collection holds, and the replacement is not seen.  The
+                                        collection it started with lives until the walk ends.  A
+                                        cursor made over c (I-Cursor) is that walk: rebinding the
+                                        place that held c leaves the cursor on c.
+  (I-Position) for x in v, v a vector or a slice v[a..b] (and rev of each) — the walk's
+                                        place is the ELEMENT it gave last, and it follows that
+                                        element while v changes, whoever changes it (I-Write: the
+                                        body, a call, a cursor's other holder, a linked member).
+                                        An element removed is not given; a removal at or before
+                                        the place — x#remove, `remove`, `clear` — leaves the next
+                                        step on the element that followed, so none is skipped.
+                                        An element inserted behind the walk (`i <= place` forward;
+                                        `i > place` walking `rev`, since `insert(i, x)` inserts
+                                        before index `i`) is not given, and the element given last
+                                        is not given again; one inserted or appended ahead of the
+                                        walk (`i > place` forward; `i <= place` walking `rev`) is
+                                        given in its turn, so a forward walk whose every step
+                                        appends does not end.  After `clear` nothing is ahead, and
+                                        an element appended later is given by a forward walk.
+                                        A slice's end follows the element it ends before: an insert
+                                        or a removal ahead of it moves it.
+                                        A REORDER — `sort`, `sort_by`, `reverse` — moves elements
+                                        across the place, which no walk can follow: it is refused
+                                        at compile time where the walk can step again after it
+                                        (in the body, in a function the body calls with v, through
+                                        a member of v's linked group).  A reorder followed
+                                        directly by `return`, or by `break` of that loop, is
+                                        allowed.  Where the compiler cannot see the walk — a
+                                        cursor stored in a field or an element, a call through a
+                                        function value — the reorder halts the program, naming
+                                        the walk it would break.
+                                        A CURSOR over v (`v as iterator<T>`, I-Cursor) is the same
+                                        walk, and follows v's elements the same way, stored or
+                                        not.  The parser also refuses `v += …` written directly
+                                        in the body to the vector it walks — a diagnostic against
+                                        the walk that never ends, not a part of this rule.
+  (I-Snapshot) for x in c, c a hash, a spatial or a trie — the walk takes a snapshot of c's
+                                        records at its FIRST step (for a cursor, its first
+                                        `next`, not the `as`), and gives, in Col-Order order, each
+                                        snapshot record c still holds at its turn, as it is then.
+                                        A record removed before its turn is not given; a record
+                                        added after the snapshot is not given; a same-key REPLACE
+                                        (collections.md Col-Insert) puts the replacing record in
+                                        the replaced one's place, so that key is given once,
+                                        with the record that holds it at its turn.  A removal
+                                        followed by an add of the same key is a removal and an
+                                        add: the key is not given.  `#remove` and `clear` are
+                                        removals.  A spatial has no same-key replace (two
+                                        records may share a point).
+  (I-Remove)   x#remove                 in the body of a walk over a collection — a vector, a
+                                        slice of one, and each keyed kind; never a range, a
+                                        text, a generator or a type's `next` — removes x from the
+                                        collection, and the walk goes on with the element that
+                                        followed x: none skipped, none given twice.  Over a slice
+                                        the slice's end moves back by one, so it still ends at
+                                        the element it would have ended at.
+               it#remove                on a cursor made by `as` over such a collection
+                                        (I-Cursor), removes the item the cursor gave last; its
+                                        next step gives what followed it; in a loop over the
+                                        cursor, x#remove is it#remove.  Refused on a cursor over
+                                        anything else.  Before the cursor gave an item, and a
+                                        second time for one item, it removes nothing.  A
+                                        removal a locked store discards
+                                        removes nothing, and the walk still goes on with the
+                                        next element (collections.md Col-Remove).
+  (I-Item)     the loop variable x of a walk over a collection of records is a VIEW of the
+                                        element it was given (binding.md B-View).  When the
+                                        collection is disturbed while x is still used (B-Disturb:
+                                        a removal, an insert, a same-key replace, a replacement —
+                                        any route, I-Write), x keeps the value it had when it was
+                                        bound (heap.md H-Materialise): a read gives that value, a
+                                        write reaches x's own copy and not the collection, and
+                                        the author is told.  A write made BEFORE the disturbance
+                                        reaches the collection.  This holds whatever x's place is
+                                        underneath — a position (vector, slice, sorted) or a
+                                        record (index, hash) — so the kinds cannot differ here.
+```
+
+**In words.** A loop and a cursor are one walk, and a write between its steps is classified
+first: into the collection, or replacing it.  Replacing it never changes the walk: it keeps
+the collection it started with, as it keeps a text or a range's bounds.  A write into it is
+answered by the kind's own order — a vector's position, a sorted or index's key, a hash,
+spatial or trie's snapshot — and the route the write took makes no difference, a call or a
+linked sibling included.  The two consequences a reader trips on are stated, not left to be
+derived: a vector walk follows the element it gave last, so a removal, an insert or a `clear`
+by any route skips nothing and gives nothing twice — the vector's twin of a `sorted` or
+`index` resuming by key (I-Resume) — and only a reorder, which no walk can follow, is refused;
+it walks every append, so an append on every step never ends.  A `hash`, `spatial` or `trie`
+walks its snapshot, so a removal there only means the record is not given.  The loop variable is a view of the element and keeps its value
+when that element is moved or removed under it, the same promise every view carries.
 
 ### `while` tests before every round
 
@@ -119,12 +254,106 @@ author wrote, so it is the one place a loop's own operand runs once a step
                                         that declares `operator next` steps T the same way.  A
                                         value-`const` cursor is refused: walk a copy,
                                         `d = c; for x in d`.
+                                        `x as iterator<T>` makes a cursor of any source a `for`
+                                        walks — a vector (a slice, a literal, `rev`), a range
+                                        (`(a..b)`, `(a..=b)`, `(a..)`, `rev(a..b)`, `rev(a..=b)`),
+                                        a plain enum or variant range (`E`, `rev(E)`, `(A..B)`),
+                                        a text or text slice (`T` is `character`), a type with
+                                        `operator next` (stepped in place) — stepping the same
+                                        items in the same order, as the generator that is that
+                                        `for`; `T` must be what the source walks.  A keyed
+                                        collection (a sorted, an index,
+                                        a hash, a spatial, a trie) is a cursor over its records in
+                                        key order, the generator that is the `for` over it, so a
+                                        sorted or an index resumes by key (I-Resume) and a hash
+                                        walks its snapshot (I-Snapshot); `it#remove` removes what
+                                        it gave last, at the statement that asks (I-Remove).  Its
+                                        frame holds the store of every heap source for its life
+                                        (coroutines.md G-Arg-Rebind), so it may outlive the scope
+                                        that made the source and ignores a whole rebind of the
+                                        caller's variable.
+                                        A generic bounds on `Steps` (`type
+                                        Item; operator next`) to walk any type with `operator
+                                        next`.
+  (I-Break)    c#break                  ends the loop that walks the cursor VARIABLE c.  Inside
+                                        that loop it is `break` at its level.  In a function that
+                                        took c as a parameter, outside any loop of its own over
+                                        c, it ends the CALLER's loop: the function returns at
+                                        once (a value it owes is null, and the caller never reads
+                                        it), and the caller leaves the loop walking c right after
+                                        the call, as if `c#break` were written there.  A function
+                                        that hands its parameter c to one that breaks it, outside
+                                        its own loop over c, breaks it too; inside such a loop the
+                                        break ends that loop.  Refused: a call that can break a
+                                        cursor no loop around it walks; `#break` on a field or an
+                                        element; a `pub` function, a lambda or a function value
+                                        that ends its caller's loop without its parameter saying
+                                        so (I-Keep): `p: iterator<T[#break]>` declares it, and
+                                        then each of them may.  A type with `operator next`
+                                        cannot say it in a parameter.
+  (I-Last)     x#last                   in the body of the loop binding x, true when x is the
+                                        loop's last element: the loop's end test with its
+                                        position stepped once more, computed where it is read —
+                                        a loop that never reads it pays nothing.  Answered for a
+                                        vector (a field's, a slice, reversed), a literal, a range
+                                        (`..`, `..=`, reversed) and a text (the next character's
+                                        byte offset at the text's end).  A sorted or an index
+                                        answers it by the walk's own seek from the key it gave
+                                        (I-Resume), without moving the walk.  Refused where the
+                                        end is known only by taking the next element: a filtered
+                                        loop (`for x in v if c`), a hash, a spatial or a trie
+                                        (their snapshot walk).  Over a cursor
+                                        variable whose type keeps `#last` it is that cursor's
+                                        `c#last` (I-Peek); a generator walked unbound is refused.
+  (I-Peek)     peek(c), c.peek()        the item the next step gives, LEFT in the cursor: every
+                                        holder's next step takes it (no resume), a second peek
+                                        answers it again, and the end is null to the look and to
+                                        the step.  The look is a view — a record it answers is
+                                        handed over by the step that takes it (G-Own), a text is a
+                                        copy; `#count` counts the take; a cursor released with an
+                                        item looked at releases it.  `c#last` is `peek(c) ==
+                                        null`, read where asked, on a cursor whose type keeps
+                                        `#last`.  A tuple item is refused (no null to show the
+                                        end); a type with `operator next` is looked into as `c as
+                                        iterator<T[#last]>`.
+  (I-Keep)     iterator<T[k, …]>        lists what a cursor's type keeps, each `k` one of
+                                        `#count`, `#index`, `#last`, `#break`, `#remove`.  `#count` is KEPT by the cursor:
+                                        `it#count` is the items taken from it by any holder since
+                                        it was made, read only through a type that keeps it.
+                                        `#index` is KEPT the same way on a cursor made by `as` from
+                                        a positioned source (vector, slice, text, text slice, `rev`):
+                                        `it#index` is the position of the item last TAKEN (`null`
+                                        before the first take and after the end; never a peeked one,
+                                        I-Peek), on a text cursor `it#next` is the byte offset past
+                                        that codepoint (`it#index + width`, I-Text), and in `for x in
+                                        it` `x#index` and `c#next` read them.
+                                        `#remove` is KEPT on a cursor made by `as` from a mutable
+                                        collection (vector, slice, sorted, index, hash, spatial,
+                                        trie): `it#remove` and `x#remove` in `for x in it` remove
+                                        the item last TAKEN immediately at the statement that asks
+                                        (I-Remove), and are refused on a read-only (`const`) or
+                                        non-collection cursor.
+                                        A generator is made by a call — the generator's return
+                                        type, a binding's declared type or `gen() as
+                                        iterator<T[#count]>` may say it keeps the count there;
+                                        any other cursor arriving where more is kept than it
+                                        keeps is refused (a count or remove capability cannot be
+                                        made up), and a cursor keeping more passes where less is asked.
+                                        `#break` is the parameter's declaration (I-Break): no
+                                        state, no part in that order, and a function type agrees
+                                        on it exactly.  `#last` keeps no state either — it looks
+                                        ahead when read (I-Peek) — so any cursor may be declared
+                                        to answer it; it says, where the cursor is typed, that
+                                        reading it runs the source one item early.  A type with
+                                        `operator next` keeps no attributes.
   (I-Text)     for c in t { body }      binds c : character to each Unicode CODEPOINT of t, left
                                         to right — one iteration PER CODEPOINT, NOT per grapheme
                                         cluster.  The cursor is a BYTE position advanced by the
                                         codepoint's UTF-8 width (1–4), so `c#index` is that
-                                        codepoint's starting byte offset and `c#next = c#index +
-                                        width`.
+                                        codepoint's starting byte offset in t and `c#next = c#index
+                                        + width`.  Over a slice `t[a..b]`, `c#index` and `c#next`
+                                        are the byte offsets in `t` (`t[c#index..c#next] == "{c}"`),
+                                        matching `v[a..b]` under (I-Index).
 ```
 
 **In words.** A range `a..b` yields the half-open integer sequence (never includes `b`); an
@@ -169,9 +398,10 @@ something else), because the program that wrote it expected otherwise — a loop
 is a `while`.  The warning reads the write's TARGET against the places the source read: the
 place itself, or a place holding it (`st` holds `st.n`); a write into the place (`w[0] = …`
 under `len(w)`), a sibling field, and a write through a callee are not reported, and the loop's
-answer is the rule's in all of them.  The cursor over a COLLECTION is the one re-read left, and
-a body cannot grow the collection it walks (`Cannot add elements to 'v' while it is being
-iterated`).  Pinned by `loft-suite/attic/scripts/iter-text-source-once.loft` and
+answer is the rule's in all of them.  A COLLECTION source is evaluated once in the same sense:
+a body, or a function it calls, that replaces the collection leaves the walk on the one it
+started with (I-Replace); what is re-read is the collection's CONTENTS, as each kind's rule
+under *Writes while a walk runs* says.  Pinned by `loft-suite/attic/scripts/iter-text-source-once.loft` and
 `loft-suite/attic/scripts/1619-a-loop-reads-its-bounds-and-its-text-once.loft`.
 
 > **Combinators are vector methods, not text methods.** `t.map(…)` / `t.filter(…)` are **not**

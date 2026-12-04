@@ -1,0 +1,4 @@
+// EXPECT: [q"{}",q"{}"]
+struct Q { a: integer }
+operator to_text(self: Q) -> text { "q\"{{}}\"" }
+fn main() { v = [Q { a: 1 }, Q { a: 2 }]; println("{v}"); }

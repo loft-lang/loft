@@ -167,6 +167,10 @@ pub fn read_value(stores: &Stores, slot: Node) -> Value {
 /// If `slot`'s discriminant byte is not a known `TypeT` variant — only possible
 /// on a record not written by [`crate::ir_store`] (a corrupt or foreign store).
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per `TypeT` variant of the image"
+)]
 pub fn read_type(stores: &Stores, slot: Record) -> Type {
     match type_kind(slot.discriminant(stores)) {
         TypeKind::Unknown => Type::Unknown(slot.field_int(stores, ds::TYUNKNOWN_N) as u32),
@@ -207,6 +211,12 @@ pub fn read_type(stores: &Stores, slot: Record) -> Type {
                 stores,
                 slot.field_child(stores, ds::TYITER_INNER),
             )),
+            // `@FR-I-Keep` — what a cursor keeps is part of its type: a caller compiled against a
+            // signature read from the image is checked against it (`p: iterator<T[#break]>`
+            // declares that the callee may end the caller's loop), so the image carries it.
+            crate::data::CursorKeeps(
+                u8::try_from(slot.field_int(stores, ds::TYITER_KEEPS)).unwrap_or(0),
+            ),
         ),
         TypeKind::Sorted => Type::Sorted(
             slot.field_int(stores, ds::TYSORTED_N) as u32,
@@ -815,6 +825,7 @@ pub fn read_definition(stores: &Stores, r: Record, bodies: bool) -> Definition {
         returned_ref: r.field_bool(stores, ds::DEF_RETURNED_REF),     // @FR-B-RefType-Return
         returned_ref_param: u16::MAX,
         returned_ref_ool: false,
+        store_facts: r.field_str(stores, ds::DEF_STORE_FACTS).to_string(), // @PLN237
         closure_record: r.field_int(stores, ds::DEF_CLOSURE_RECORD) as u32,
         mutated_captures: read_name_list(
             stores,
@@ -1378,6 +1389,15 @@ mod tests {
             Type::Iterator(
                 Box::new(Type::Integer(IntegerSpec::wide())),
                 Box::new(Type::Null),
+                crate::data::CursorKeeps::NONE,
+            ),
+            // `@FR-I-Keep` — a cursor's attributes survive the image.
+            Type::Iterator(
+                Box::new(Type::Integer(IntegerSpec::wide())),
+                Box::new(Type::Null),
+                crate::data::CursorKeeps(
+                    crate::data::CursorKeeps::COUNT | crate::data::CursorKeeps::BREAK,
+                ),
             ),
             Type::Sorted(
                 3,

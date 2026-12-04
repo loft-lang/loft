@@ -18,9 +18,13 @@
 //!
 //! What stays in the function itself: a statement that returns, and `LOFT_HOLD` (its slot
 //! array must live as long as the frame, since the hold list keeps its address).  A `goto`
-//! and its label always land in the same part.  A body this pass cannot read for certain
-//! (a `setjmp`, a preprocessor conditional, a block comment over lines, a label it cannot
-//! place) is written unsplit.
+//! and its label always land in the same part.  No part boundary falls inside a conditional
+//! directive: one inside a statement moves with that statement; a top-level `#if … #endif`
+//! region that only acts moves as one unit, and one that only declares makes its locals
+//! members declared under the same condition, wherever they are written.  A body this pass
+//! cannot read for certain (a `setjmp`, a directive other than a conditional or `#line`, a
+//! region with an `#else` or one that both declares and acts, a block comment over lines, a
+//! label it cannot place) is written unsplit, and `LOFT_TRACE_C_SPLIT=1` says why.
 //!
 //! It runs in every semantics build (`--native-c`, `loft test`, `--emit-c`, the C sweep).  A
 //! shipped unit (`--ship`, an ESP app) keeps every function whole ([`super::functions_whole`];
@@ -220,44 +224,120 @@ impl Stmt {
     }
 }
 
+/// What a directive line does to the conditional nesting: `+1` opens (`#if`, `#ifdef`,
+/// `#ifndef`), `-1` closes (`#endif`), `0` neither (`#else`, `#elif`, `#line`).  `None` for any
+/// other directive (`#define`, `#pragma`, …), whose effect this pass does not follow.
+fn directive_step(t: &str) -> Option<i64> {
+    let word = t[1..].trim_start();
+    match &word[..word.bytes().take_while(|c| ident_char(*c)).count()] {
+        "if" | "ifdef" | "ifndef" => Some(1),
+        "endif" => Some(-1),
+        "else" | "elif" | "line" => Some(0),
+        _ => None,
+    }
+}
+
 /// The body's top-level statements by brace and parenthesis depth.  A line that opens no
 /// statement of its own (`#line`, a statement's continuation) joins the one it belongs to; an
-/// `else` joins the `if` before it.
+/// `else` joins the `if` before it.  A conditional directive inside a statement is part of
+/// that statement, and a conditional that opens where a statement would start is one
+/// statement up to its `#endif` (a REGION, [`region`]): no statement ends inside an open
+/// conditional, so no part boundary can.  `None` for a body whose conditionals or brackets do
+/// not balance, or with a directive this pass does not follow.
 fn statements(lines: &[&str]) -> Option<Vec<Stmt>> {
     let mut out: Vec<Stmt> = Vec::new();
     let mut cur: Option<Stmt> = None;
     let mut depth: i64 = 0;
+    let mut cond: i64 = 0;
+    let mut in_region = false;
     for &l in lines {
         let bare = strip(l)?;
         let t = bare.trim();
-        if t.starts_with('#') && !t.starts_with("#line") {
-            return None;
-        }
-        if cur.is_none() && depth == 0 && t.starts_with("else") {
+        let step = if t.starts_with('#') {
+            Some(directive_step(t)?)
+        } else {
+            None
+        };
+        if cur.is_none() && depth == 0 && cond == 0 && t.starts_with("else") {
             cur = out.pop();
+        }
+        // A region opens where a statement would start: nothing gathered yet but `#line`s.
+        if step == Some(1)
+            && cur
+                .as_ref()
+                .is_none_or(|c| c.bare.iter().all(|b| is_line_marker(b)))
+        {
+            in_region = true;
         }
         let s = cur.get_or_insert_with(|| Stmt {
             orig: Vec::new(),
             bare: Vec::new(),
         });
-        for c in bare.bytes() {
-            match c {
-                b'{' | b'(' => depth += 1,
-                b'}' | b')' => depth -= 1,
-                _ => {}
+        if let Some(step) = step {
+            cond += step;
+        } else {
+            for c in bare.bytes() {
+                match c {
+                    b'{' | b'(' => depth += 1,
+                    b'}' | b')' => depth -= 1,
+                    _ => {}
+                }
             }
         }
         s.orig.push(l.to_string());
         s.bare.push(bare.clone());
-        if depth < 0 {
+        if depth < 0 || cond < 0 {
             return None;
         }
-        if depth == 0 && !t.starts_with('#') && (t.ends_with(';') || t.ends_with('}')) {
+        let ends = if in_region {
+            step == Some(-1) && cond == 0 && depth == 0
+        } else {
+            step.is_none() && cond == 0 && depth == 0 && (t.ends_with(';') || t.ends_with('}'))
+        };
+        if ends {
+            in_region = false;
             out.extend(cur.take());
         }
     }
+    if cond != 0 {
+        return None;
+    }
     out.extend(cur.take());
     Some(out)
+}
+
+fn is_line_marker(bare: &str) -> bool {
+    bare.trim_start().starts_with("#line")
+}
+
+/// A REGION's three pieces: its head (any `#line`s, then the opening directive), the
+/// statements between, and its closing `#endif` — when the region is one conditional with no
+/// `#else` or `#elif` of its own.  `None` for a statement that is no region, or one with an
+/// alternative.
+fn region(s: &Stmt) -> Option<(Vec<String>, Vec<Stmt>, String)> {
+    let k = s.bare.iter().position(|b| !is_line_marker(b))?;
+    let n = s.orig.len();
+    let open = s.bare[k].trim();
+    if n < k + 2 || !open.starts_with('#') || directive_step(open) != Some(1) {
+        return None;
+    }
+    let mut cond = 0i64;
+    for b in &s.bare[k + 1..n - 1] {
+        let t = b.trim();
+        if t.starts_with('#') {
+            let step = directive_step(t)?;
+            if cond == 0 && step == 0 && !is_line_marker(t) {
+                return None;
+            }
+            cond += step;
+        }
+    }
+    let inner: Vec<&str> = s.orig[k + 1..n - 1].iter().map(String::as_str).collect();
+    Some((
+        s.orig[..=k].to_vec(),
+        statements(&inner)?,
+        s.orig[n - 1].clone(),
+    ))
 }
 
 /// One declarator of a top-level declaration.
@@ -545,7 +625,21 @@ fn split_at(
         .unwrap_or(body)
         .split('\n')
         .collect();
-    let stmts = statements(&lines)?;
+    let Some(stmts) = statements(&lines) else {
+        if trace() {
+            let sites: usize = lines
+                .iter()
+                .map(|l| call_sites(&strip(l).unwrap_or_default()))
+                .sum();
+            if sites > budget {
+                eprintln!(
+                    "[c-split] {name}: {sites} sites, kept whole: a body it cannot read line by line \
+                     (a block comment over lines, a directive it does not follow, an unbalanced conditional)"
+                );
+            }
+        }
+        return None;
+    };
     let cost: Vec<usize> = stmts.iter().map(|s| call_sites(&s.bare_text())).collect();
     let total: usize = cost.iter().sum();
     if total <= budget {
@@ -592,8 +686,66 @@ fn split_at(
             names.insert(p[a..e].to_string(), format!("loft_fr->{}", &p[a..e]));
         }
     }
+    // A local declared inside a conditional region: the directives its declaration keeps,
+    // wherever it is written (the frame struct or the one part that uses it).
+    let mut guards: HashMap<String, (Vec<String>, String)> = HashMap::new();
     let mut slot_renames: Vec<(String, String)> = Vec::new();
     for (s, c) in stmts.into_iter().zip(cost) {
+        // A conditional region: one that only acts moves as one unit, its condition with it;
+        // one that only declares gives its locals to the frame under the same condition.
+        let directive_led = |st: &Stmt| {
+            st.bare
+                .iter()
+                .find(|b| !is_line_marker(b))
+                .is_some_and(|b| b.trim_start().starts_with('#'))
+        };
+        if directive_led(&s) && region(&s).is_none() {
+            return refuse("a conditional region with an #else or #elif");
+        }
+        if let Some((head, inner, close)) = region(&s) {
+            if inner.iter().any(directive_led) {
+                return refuse("a conditional region inside another");
+            }
+            let decls: Vec<Option<Vec<Decl>>> = inner.iter().map(declaration).collect();
+            if decls.iter().all(Option::is_none) {
+                if inner.iter().any(|st| {
+                    let b = st.bare_text();
+                    let t = b.trim_start();
+                    t.starts_with("static ") || t.starts_with("LOFT_REF_IN(")
+                }) {
+                    return refuse("a conditional region holding a static or a LOFT_REF_IN");
+                }
+                moved.push(s);
+                moved_cost.push(c);
+                continue;
+            }
+            if decls.iter().any(Option::is_none) {
+                return refuse(
+                    "a conditional region that declares a local beside other statements",
+                );
+            }
+            let guard: Vec<String> = head
+                .iter()
+                .filter(|l| !is_line_marker(l))
+                .cloned()
+                .collect();
+            let mut assigns = Vec::new();
+            for d in decls.into_iter().flatten().flatten() {
+                guards.insert(d.name.clone(), (guard.clone(), close.clone()));
+                members.push((d.name.clone(), d.member));
+                names.insert(d.name.clone(), format!("loft_fr->{}", d.name));
+                assigns.extend(d.assign);
+            }
+            if !assigns.is_empty() {
+                let mut orig = head;
+                orig.push(format!("    {}", assigns.join(" ")));
+                orig.push(close);
+                let bare = orig.iter().map(|l| strip(l)).collect::<Option<Vec<_>>>()?;
+                moved.push(Stmt { orig, bare });
+                moved_cost.push(c);
+            }
+            continue;
+        }
         let bare = s.bare_text();
         let t = bare.trim();
         if let Some(rest) = t.strip_prefix("LOFT_REF_IN(") {
@@ -786,14 +938,25 @@ fn split_at(
             _ => None,
         }
     };
-    let mut part_locals: Vec<Vec<&str>> = vec![Vec::new(); parts.len()];
-    let mut frame_members: Vec<&str> = Vec::new();
+    let mut part_locals: Vec<Vec<(&str, &str)>> = vec![Vec::new(); parts.len()];
+    let mut frame_members: Vec<(&str, &str)> = Vec::new();
     for (m, decl) in &members {
         match own_part(m) {
-            Some(pi) => part_locals[pi].push(decl),
-            None => frame_members.push(decl),
+            Some(pi) => part_locals[pi].push((m, decl)),
+            None => frame_members.push((m, decl)),
         }
     }
+    // A declaration, under the directives of the region it came from.
+    let declare = |out: &mut String, (m, decl): (&str, &str)| {
+        let guard = guards.get(m);
+        for l in guard.iter().flat_map(|g| &g.0) {
+            let _ = writeln!(out, "{l}");
+        }
+        let _ = writeln!(out, "    {decl};");
+        if let Some((_, close)) = guard {
+            let _ = writeln!(out, "{close}");
+        }
+    };
     let part_names: Vec<HashMap<String, String>> = (0..parts.len())
         .map(|pi| {
             let mut n = names.clone();
@@ -817,8 +980,8 @@ fn split_at(
         let _ = writeln!(out, "{}", rewrite(st, &b, &names));
     }
     let _ = writeln!(out, "struct {frame} {{");
-    for m in &frame_members {
-        let _ = writeln!(out, "    {m};");
+    for &m in &frame_members {
+        declare(&mut out, m);
     }
     let returns: Vec<bool> = parts
         .iter()
@@ -836,7 +999,9 @@ fn split_at(
     // `loft_fr->cx`, but a runtime macro names `cx` in its expansion (`LOFT_WRITE_REFUSED`,
     // `LOFT_HOLD`, `LOFT_KNOWN`), which no rewrite of the statement's text can reach.  The
     // parameter is copied into the frame once and never assigned, so the two are one value.
-    let has_cx = frame_members.iter().any(|m| m.trim_end().ends_with("*cx"));
+    let has_cx = frame_members
+        .iter()
+        .any(|(_, d)| d.trim_end().ends_with("*cx"));
     for (pi, p) in parts.iter().enumerate() {
         let kind = if returns[pi] { "int" } else { "void" };
         let _ = writeln!(
@@ -846,8 +1011,8 @@ fn split_at(
         if has_cx {
             let _ = writeln!(out, "    loft_cx *const cx = loft_fr->cx;\n    (void) cx;");
         }
-        for d in &part_locals[pi] {
-            let _ = writeln!(out, "    {d};");
+        for &d in &part_locals[pi] {
+            declare(&mut out, d);
         }
         for &u in p {
             for j in units[u].0..=units[u].1 {
@@ -1043,11 +1208,81 @@ mod tests {
     fn a_body_it_cannot_read_stays_whole() {
         let jump = "    if (setjmp(loft_jb)) {\n        v0_a = loft_one();\n    }\n";
         assert!(split(&body(jump, "")).is_none());
-        assert!(split(&body("#ifdef LOFT_X\n    v0_a = loft_one();\n#endif\n", "")).is_none());
+        // A directive whose effect the pass does not follow, an unbalanced conditional, a
+        // region with an alternative, and one that both declares and acts.
+        assert!(split(&body("#define LOFT_X 1\n", "")).is_none());
+        assert!(split(&body("#ifdef LOFT_X\n    v0_a = loft_one();\n", "")).is_none());
+        let alt = "#ifdef LOFT_X\n    int64_t t9;\n#else\n    int t9;\n#endif\n";
+        assert!(split(&body(alt, "")).is_none());
+        let both = "#ifdef LOFT_X\n    int64_t t9;\n    t9 = loft_one();\n#endif\n";
+        assert!(split(&body(both, "")).is_none());
         let lost = "    if (loft_c(v0_a)) {\n        goto nowhere;\n    }\n";
         assert!(split(&body(lost, "")).is_none());
         let inline = split_at(3, "static inline", "void", "n_f__fr", "void", &body("", ""));
         assert!(inline.is_none());
+    }
+
+    /// The span from the first `from` to the next `to` after it.
+    fn span<'a>(out: &'a str, from: &str, to: &str) -> &'a str {
+        let i = out
+            .find(from)
+            .unwrap_or_else(|| panic!("no {from} in\n{out}"));
+        let e = i + out[i..]
+            .find(to)
+            .unwrap_or_else(|| panic!("no {to} in\n{out}"));
+        &out[i..e]
+    }
+
+    /// A conditional inside a statement is part of it: the statement moves whole, and no part
+    /// ends between the directives.
+    #[test]
+    fn a_directive_inside_a_statement_moves_with_it() {
+        let check = "    if (loft_c(v0_a)) {\n#ifdef LOFT_VERIFY\n        LOFT_PROVED(v0_a == v9_p, \"x\");\n#endif\n        v0_a = loft_one();\n    }\n";
+        let out = split(&body(check, "")).expect("split");
+        let inside = span(&out, "#ifdef LOFT_VERIFY", "#endif");
+        assert!(
+            inside.contains("LOFT_PROVED(loft_fr->v0_a == loft_fr->v9_p"),
+            "{out}"
+        );
+        assert!(!inside.contains("\n}\n"), "{out}");
+        assert!(out.contains("_part"), "{out}");
+    }
+
+    /// A top-level region of statements moves as one unit, its directives with it.
+    #[test]
+    fn a_region_that_acts_moves_as_one_unit() {
+        let check = "#line 7 \"p.loft\"\n#ifdef LOFT_VERIFY\n    LOFT_PROVED(loft_c(v0_a) == v9_p, \"x\");\n    v0_a = loft_one();\n#endif\n";
+        let out = split(&body(check, "")).expect("split");
+        let region = span(&out, "#line 7", "#endif");
+        assert!(region.contains("#ifdef LOFT_VERIFY\n"), "{out}");
+        assert!(region.contains("loft_fr->v0_a = loft_one();"), "{out}");
+        assert!(!region.contains("\n}\n"), "{out}");
+    }
+
+    /// A region that only declares gives its locals to the frame, declared under the region's
+    /// own condition; one part alone using it declares it there, under the condition too.
+    #[test]
+    fn a_region_that_declares_keeps_its_condition_on_the_declaration() {
+        let decl = "#ifdef LOFT_VERIFY\n    int64_t t9;\n    int64_t t8;\n#endif\n";
+        let first = "    if (loft_c(v0_a)) {\n#ifdef LOFT_VERIFY\n        t9 = loft_c(v0_a); t8 = 1;\n#endif\n    }\n";
+        let last = "#ifdef LOFT_VERIFY\n    v0_a = loft_a(loft_b(t9));\n#endif\n";
+        let out = split(&body(&format!("{decl}{first}"), last)).expect("split");
+        let frame = span(&out, "struct n_f__fr__frame {", "char loft_unused");
+        assert!(
+            frame.contains("#ifdef LOFT_VERIFY\n    int64_t t9;\n#endif\n"),
+            "{out}"
+        );
+        assert!(!frame.contains("t8"), "{out}");
+        let part = span(
+            &out,
+            "#ifdef LOFT_VERIFY\n    int64_t t8;\n#endif\n",
+            "\n}\n",
+        );
+        assert!(part.contains("t8 = 1;"), "{out}");
+        assert!(
+            out.contains("loft_fr->t9 = loft_c(loft_fr->v0_a); t8 = 1;"),
+            "{out}"
+        );
     }
 
     #[test]

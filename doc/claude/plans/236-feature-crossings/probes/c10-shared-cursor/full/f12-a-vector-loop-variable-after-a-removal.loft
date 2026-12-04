@@ -1,0 +1,6 @@
+struct P { k: integer, v: text }
+fn main() {
+  ps = [P{k:1,v:"a"}, P{k:2,v:"b"}, P{k:3,v:"c"}];
+  r = ""; for p in ps { if p.k == 2 { ps.remove(0); p.v = "W"; } r += p.v; }
+  println("vp {r} {ps[0].v}{ps[1].v}");
+}

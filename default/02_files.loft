@@ -455,8 +455,13 @@ pub fn store_persist_copy(r: const reference, path: text) -> boolean fs#update;
 /// itself is left as it is.  Returns `false` on a missing / truncated /
 /// wrong-format file, and on a change the conversion cannot carry, such as
 /// one that looks like a rename (no panic; the reason is printed on stderr).
-/// It believes the record numbers and lengths the file holds: for a file from
-/// somewhere else use `store_load_untrusted`, or ask `store_verify` afterwards.
+/// Before it adopts the file it walks the record numbers and lengths inside it
+/// (the walk `store_verify` runs), so a crafted, corrupt or changed file cannot
+/// send a read outside its own data: it is refused (`false`, the reason on
+/// stderr).  A guard beside the file that does not match it is reported on
+/// stderr and the file is read all the same — the walk still holds.  To know
+/// a file is the one its publisher wrote, load it by `store_load_url` with its
+/// SHA-256 pin.
 /// This is the whole-file load that the browser's working-set path builds on.
 ///   h: hash<Rec[id]> = []
 ///   store_load(h, "world.store")   // h now holds the file's records
@@ -567,19 +572,6 @@ pub fn store_load_url(r: reference, url: text, sha256: text, schema_sha256: text
 ///   store_load_url_trusted(world, "https://cdn.internal/world.store")
 pub fn store_load_url_trusted(r: reference, url: text) -> boolean fs#read;
 #rust"stores.load_url((@r).store_nr, @url)"
-#impure(io)
-
-/// Load a store IMAGE from a local file that may be UNTRUSTED into `r` — the
-/// validated counterpart of store_load. Before it adopts the file it checks its
-/// block structure and walks the record numbers and lengths inside it (the walk
-/// `store_verify` runs), so a crafted or corrupt file cannot send a read outside
-/// its own data; it is rejected (false), as is a file that does not match a
-/// guard beside it. store_load skips the walk and is faster for a file you
-/// produced yourself; use this for a file whose provenance you don't control.
-///   h: hash<Rec[id]> = []
-///   if !store_load_untrusted(h, "downloaded.store") { /* rejected — malformed */ }
-pub fn store_load_untrusted(r: reference, path: text) -> boolean fs#read;
-#rust"stores.load_path_untrusted((@r).store_nr, std::path::Path::new(@path))"
 #impure(io)
 
 /// Structural integrity check of a store-rooted collection's heap graph: verify
@@ -1293,6 +1285,99 @@ fn OpDatabaseNP(pos: const u16, db_tp: const u16);
 fn OpNewRecordNP(data: reference, parent_tp: const u16, fld: const u16) -> reference[data];
 #loft" #arm answer: s.new_record_at(parent_tp, fld, false, data_pos);"
 #impure(parent_write)
+// `@FR-I-Keep` — a generator made to keep its count (`iterator<T[#count]>`): from here each item
+// any holder takes from it is counted.  Answers the handle.  Declared last, so it renumbers no
+// earlier operator.  The three cursor operators carry no `#loft` template: the self-hosted
+// runner's `State` has no cursor table yet, so it refuses them (@PLN91 owes the port).
+fn OpCursorKeepCount(gen: reference) -> reference;
+#cold
+#rust"s.cursor_keep_count(@gen)"
+// `@FR-I-Keep` — `it#count`: the items taken from the generator since it was made to keep its
+// count, by any holder.
+fn OpCursorCount(gen: reference) -> integer;
+#cold
+#rust"s.cursor_count(&@gen)"
+// `@FR-I-Peek` — `peek(c)`: the item the next step gives, left in the cursor for that step.  Takes
+// the generator handle as `OpCoroutineNext` does (pushed ahead of the op).
+fn OpCursorPeek(value_size: const u16);
+#rust"s.cursor_peek(u32::from(@value_size));"
+// `@FR-I-Resume` — `OpStep` for a walk over an index (`on` 1), a sorted (2) or an ordered (3)
+// that resumes by KEY: the first step is `OpStep`'s; every later one steps from the walk's place
+// while that place still holds the key it gave last (`at_key` values, all the key's parts), and
+// else seeks the first key past it.  The walk ends at the end of the collection, or past its end
+// bound (`end_key` values: the `till` bound walking forward, the `from` bound walking `rev`).
+// The key values ride the stack above `data` as `OpIterate`'s bounds do.
+fn OpStepKey(
+  state_var: const u16,
+  data: reference,
+  on: const u8,
+  arg: const u16,
+  keys: const keys_definition,
+  at_key: const u8,
+  end_key: const u8
+) -> reference[data];
+// `@FR-I-Last` over a walk that resumes by key (`@FR-I-Resume`): would the walk's next step give
+// nothing?  `OpStepKey`'s own operands, read without moving the walk.
+fn OpWalkLast(
+  state_var: const u16,
+  data: reference,
+  on: const u8,
+  arg: const u16,
+  keys: const keys_definition,
+  at_key: const u8,
+  end_key: const u8
+) -> boolean;
+// `@FR-I-Position` — registered vector and slice walks (`src/walks.rs`, `loft_rt.h`).
+// Declared `#cold` at the end of the operator list so no existing hot, normal or cold opcode
+// renumbers.
+fn OpWalkBegin(vec: vector, lo: integer, hi: integer, flags: const u8, site: const u16) -> integer;
+#cold
+#rust"s.walk_begin(&@vec, @lo, @hi, @flags, @site)"
+fn OpWalkVec(vec: vector, walk: integer) -> vector[vec];
+#cold
+#rust"crate::walks::holder_of(@walk, @vec, &s.database.allocations)"
+fn OpWalkStep(vec: vector, walk: integer) -> integer;
+#cold
+#rust"s.walk_step(&@vec, @walk)"
+fn OpWalkEnd(walk: integer);
+#cold
+#rust"crate::walks::end(@walk, &mut s.database.allocations);"
+fn OpWalkIsLast(vec: vector, walk: integer) -> boolean;
+#cold
+#rust"s.walk_is_last(&@vec, @walk)"
+fn OpWalkItemAt(walk: integer) -> integer;
+#cold
+#rust"crate::walks::item_at(@walk, &s.database.allocations)"
+fn OpWalkEndFrame();
+#cold
+#rust"s.walk_end_frame();"
+fn OpWalkReordered(vec: vector);
+#cold
+#rust"crate::walks::reordered(&@vec, &s.database.allocations);"
+fn OpCursorStageVecRemove(vec: vector, walk: integer, db_tp: const u16);
+#cold
+#rust"s.cursor_stage_vec_remove(@vec, @walk, @db_tp);"
+fn OpCursorStageKeyedRemove(coll: reference, elem: reference, db_tp: const u16);
+#cold
+#rust"s.cursor_stage_keyed_remove(@coll, @elem, @db_tp);"
+fn OpCursorRemove(cur: reference);
+#cold
+#rust"s.cursor_remove(@cur);"
+fn OpTextSliceStart(v1: text, from: __word, till: __word) -> __word;
+#cold
+#rust"s.text_slice_start(@v1, @from, @till)"
+fn OpTextSliceEnd(v1: text, from: __word, till: __word) -> __word;
+#cold
+#rust"s.text_slice_end(@v1, @from, @till)"
+fn OpCursorSetPos(idx: integer, next_pos: integer);
+#cold
+#rust"s.cursor_set_pos(@idx, @next_pos);"
+fn OpCursorIndex(cur: reference) -> integer;
+#cold
+#rust"s.cursor_index(&@cur)"
+fn OpCursorNextPos(cur: reference) -> integer;
+#cold
+#rust"s.cursor_next_pos(&@cur)"
 
 // --- Path helpers ---
 

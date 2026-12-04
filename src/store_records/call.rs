@@ -977,7 +977,12 @@ impl Run<'_> {
             self.user_call_args(args, st)?
         } else if matches!(
             self.data.def(d).name(),
-            "OpEqRef" | "OpNeRef" | "OpStoreLive" | "OpRefIsNull" | "OpConvBoolFromRef"
+            "OpEqRef"
+                | "OpNeRef"
+                | "OpStoreLive"
+                | "OpRefIsNull"
+                | "OpConvBoolFromRef"
+                | "OpFreeScratch"
         ) || (d == self.ops.distinct && identity_test_no_use())
         {
             // A reference COMPARISON reads the two references, never the stores they name:
@@ -985,6 +990,9 @@ impl Run<'_> {
             // identity test (`OpDistinctStore`, `a.store_nr != b.store_nr`) too.  So are the
             // tests of a reference itself — null, naming a record — and the liveness test
             // (`@FR-L-CapOwn`'s guard), which exists to be asked of a store that may be freed.
+            // So is a walk's snapshot release: the runtime declines it once its store is gone
+            // (`Stores::free_iteration_scratch`), as a `return` out of the walk frees the
+            // collection first.
             let mut s = st;
             let mut vals = Vec::with_capacity(args.len());
             for a in args {
@@ -1119,7 +1127,7 @@ impl Run<'_> {
                             && p.contains(&Pt::Store(*k))
                             && (v >= function.count()
                                 || self.released_records.contains(&v)
-                                || !(function.name(v).starts_with("___clos_")
+                                || !(super::decide::is_record_name(function.name(v))
                                     || matches!(
                                         function.tp(v).base(),
                                         crate::data::Type::RefVar(_)
@@ -1134,6 +1142,13 @@ impl Run<'_> {
             if let Some(freed) = freed {
                 let name = self.var_name(f);
                 let f_may_be_null = Self::pts(&s, f).contains(&Pt::Null);
+                // `f` names ONE record at run time, so its drop is one cascade: a store the
+                // slots of two records it may name both hold (two generations of one build
+                // site, after a loop) is ended once, not read as freed again by the second.
+                // `LOFT_RECORDS_NO_DROP_ONCE=1` ends it per record.
+                let once_off =
+                    crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DROP_ONCE").is_some());
+                let mut ended_here = BTreeSet::new();
                 for (k, offs) in freed {
                     let shared_in_live_slot = f_may_be_null
                         && s.slots.iter().any(|(&r, m)| {
@@ -1141,7 +1156,17 @@ impl Run<'_> {
                                 && super::info_of(&s, r).has(super::LIVE)
                                 && m.values().any(|v| v.pts.contains(&Pt::Store(k)))
                         });
-                    self.end_record_slots(&mut s, k, &offs, &name, shared_in_live_slot);
+                    if once_off {
+                        ended_here.clear();
+                    }
+                    self.end_record_slots(
+                        &mut s,
+                        k,
+                        &offs,
+                        &name,
+                        shared_in_live_slot,
+                        &mut ended_here,
+                    );
                 }
             }
         }
@@ -1213,6 +1238,24 @@ impl Run<'_> {
             let strong = recs.len() == 1;
             self.pairs_slot_written(&mut s, w, Some(off), None, true);
             for k in recs {
+                // The slot gives up what it held: the record holds none of it from here, on
+                // the path where `w` names this record (`hold` reads the slot after this).
+                // `LOFT_RECORDS_NO_NULL_SLOT_FORGETS=1` keeps the record as a holder.
+                if !crate::env_once!(
+                    std::env::var_os("LOFT_RECORDS_NO_NULL_SLOT_FORGETS").is_some()
+                ) {
+                    let held: Vec<SKey> = s
+                        .slots
+                        .get(&k)
+                        .and_then(|m| m.get(&off))
+                        .map(|v| Self::stores_of(&v.pts))
+                        .unwrap_or_default();
+                    for old in held {
+                        if let Some(info) = s.stores.get_mut(&old) {
+                            super::forget_holder(info, w);
+                        }
+                    }
+                }
                 if let Some(v) = s.slots.get_mut(&k).and_then(|m| m.get_mut(&off)) {
                     if strong {
                         v.pts = [Pt::Null].into();
@@ -1260,15 +1303,7 @@ impl Run<'_> {
             match Self::first_var(args, 0) {
                 // A capture into a closure record that stays in this frame: the record holds
                 // the store for as long as it lives, and the frame still releases it.
-                Some(w)
-                    if self
-                        .data
-                        .def(self.d_nr)
-                        .variables
-                        .name(w)
-                        .starts_with("___clos_")
-                        && !self.leaving.contains(&w) =>
-                {
+                Some(w) if self.is_closure_record(w) && !self.leaving.contains(&w) => {
                     self.hold(
                         &mut s,
                         w,
@@ -1283,14 +1318,7 @@ impl Run<'_> {
                 // owner still releases the store (`u`'s child linked into `k.to`).
                 // A capture into a record built inside another store (a fn field): the
                 // record takes it over, and its slot still answers a guard that reads it.
-                Some(w)
-                    if self
-                        .data
-                        .def(self.d_nr)
-                        .variables
-                        .name(w)
-                        .starts_with("___clos_") =>
-                {
+                Some(w) if self.is_closure_record(w) => {
                     s.field_captures
                         .entry(w)
                         .or_default()
@@ -1357,6 +1385,16 @@ impl Run<'_> {
                 }
             }
         }
+        // `OpReplaceKeyed(src, dst, tp)` wipes `dst`'s records and any co-located iteration
+        // scratch in place (`@FR-I-Replace`), just as `OpDatabase` re-initialises a host store.
+        if def.name() == "OpReplaceKeyed"
+            && let Some(dst) = Self::first_var(args, 1)
+            && Self::first_var(args, 0) != Some(dst)
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_REMINT_ENDS_PLACED").is_some())
+        {
+            let kept = Self::pts(&s, dst);
+            self.remint_ends_placed(&mut s, dst, &kept);
+        }
         // `OpEvacuate(h, fld, owner, tp)` copies the record `h`'s reference names, where it
         // lives in `owner`'s store, into `h`'s own and re-points the reference there
         // (`@FR-H-RefHome`): from here `h` points into `owner`'s store no more.
@@ -1396,6 +1434,33 @@ impl Run<'_> {
                 self.par_sources.pop();
             }
             _ => {}
+        }
+        // `@FR-G-Hold` — an inline generator handle passed to a call that does not adopt it
+        // (`inline_handle_needs_holder`) has no holder to release an unexhausted frame once
+        // `LOFT_NO_INLINE_GEN_LIFT=1` leaves it unlifted.
+        if crate::use_analysis::inline_handle_needs_holder(self.data, d) {
+            for a in args {
+                self.check_unlifted_inline_generator_arg(a);
+            }
+        }
+        // `@FR-G-Own` — an advance answers a record the consumer owns, fresh, or null once the
+        // cursor is exhausted: whatever takes it releases it, and an inline read nothing takes
+        // leaks it (loft#2740).  The op declares no answer, so it read as no store at all and
+        // an unowned advance was invisible.  `LOFT_RECORDS_NO_ADVANCE_MINT=1` reads it so.
+        if def.name() == "OpCoroutineNext"
+            && self.advances_a_record(args)
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_ADVANCE_MINT").is_some())
+        {
+            let site = self.site(node, Origin::Call(d));
+            self.sites[site as usize].advances = Self::first_var(args, 0);
+            let k = Self::fresh(&mut s, site);
+            return Some((
+                s,
+                Val {
+                    pts: [Pt::Store(k), Pt::Null].into(),
+                    corr: [k].into(),
+                },
+            ));
         }
         let bodied = !matches!(def.code.unspan(), Value::Null) && !def.name().starts_with("Op");
         if def.returned().heap_dep().is_none() && !fn_answer {
@@ -1474,10 +1539,21 @@ impl Run<'_> {
                 // The null reference, or a tagged out-of-line field slot (`@PLN219`): neither
                 // names an independent store of its own.
                 Val::null()
-            } else if def.name() == "OpCopyClosure" {
-                // A fn-ref copied out of a field is a copy (`(L-CapKeep)`): the closure record
-                // is copied into a store of its own, which the copy's holder frees.
-                let site = self.site(node, Origin::Copy);
+            } else if def.name() == "OpCopyClosure"
+                || (def.name() == "OpCoroutineRetain"
+                    && self
+                        .retain_binds
+                        .contains(&(std::ptr::from_ref(node) as usize)))
+            {
+                // A fn-ref copied out of a field (`(L-CapKeep)`) or a generator handle retained
+                // for a binding (`(G-Hold)`, including inside a branch arm): a store / hold of
+                // its own, which the destination's holder frees or hands on.
+                let origin = if def.name() == "OpCopyClosure" {
+                    Origin::Copy
+                } else {
+                    Origin::Call(d)
+                };
+                let site = self.site(node, origin);
                 let k = Self::fresh(&mut s, site);
                 Val {
                     pts: [Pt::Store(k)].into(),
@@ -1619,8 +1695,19 @@ impl Run<'_> {
             {
                 let site = self.site(node, Origin::Call(d));
                 let k = Self::fresh(&mut s, site);
+                // A `-> T?` callee may answer null instead (`if … { return null; } T { … }`),
+                // as `Fresh` says: the store is named only where the answer is present.
+                // `LOFT_RECORDS_NO_BUF_NULL_ANSWER=1` answers the store alone.
+                let mut pts: Pts = [Pt::Store(k)].into();
+                if matches!(def.returned(), crate::data::Type::Optional(_))
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_RECORDS_NO_BUF_NULL_ANSWER").is_some()
+                    )
+                {
+                    pts.insert(Pt::Null);
+                }
                 Val {
-                    pts: [Pt::Store(k)].into(),
+                    pts,
                     corr: [k].into(),
                 }
             }
@@ -1768,6 +1855,12 @@ impl Run<'_> {
             if is_slot_cell(self.data, self.d_nr, *w) {
                 continue;
             }
+            if !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_REMINT_ENDS_PLACED").is_some())
+                && replaces_keyed_in_place(self.data, d, i, 0)
+            {
+                let kept = Self::pts(s, *w);
+                self.remint_ends_placed(s, *w, &kept);
+            }
             let write = write_back_of(self.data, d, i);
             if write == WriteBack::None {
                 continue;
@@ -1822,6 +1915,52 @@ impl Run<'_> {
             }
         }
     }
+
+    /// Does the advance with these operands answer a RECORD (a struct or a struct enum)?  The
+    /// op carries no type: the cursor it advances does (`iterator<R>`).
+    fn advances_a_record(&self, args: &[Value]) -> bool {
+        let frame = &self.data.def(self.d_nr).variables;
+        Self::first_var(args, 0).is_some_and(|c| {
+            c < frame.count()
+                && matches!(frame.tp(c).base(), crate::data::Type::Iterator(step, _, _)
+                    if matches!(step.peel_optional().0,
+                        crate::data::Type::Reference(..) | crate::data::Type::Enum(_, true, _)))
+        })
+    }
+
+    fn check_unlifted_inline_generator_arg(&mut self, arg: &Value) {
+        match arg.unspan() {
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last() {
+                    self.check_unlifted_inline_generator_arg(last);
+                }
+            }
+            Value::Tuple(members) => {
+                for m in members {
+                    self.check_unlifted_inline_generator_arg(m);
+                }
+            }
+            Value::Call(g_nr, cargs) if (*g_nr as usize) < self.data.definitions.len() => {
+                let gdef = self.data.def(*g_nr);
+                if gdef.name().starts_with("OpCursorKeep") {
+                    if let Some(inner) = cargs.first() {
+                        self.check_unlifted_inline_generator_arg(inner);
+                    }
+                } else if gdef.is_loft_defined()
+                    && matches!(gdef.returned.base(), crate::data::Type::Iterator(..))
+                {
+                    let site = self.site(arg, Origin::Call(*g_nr));
+                    self.find(
+                        "leak",
+                        site,
+                        "an inline generator handle argument has no holder to release its frame"
+                            .to_string(),
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Is `w` a compiler slot cell (`__ref_p2_N` / `_slot_…`) bound from `OpSlotTag` (`@PLN219`)?
@@ -1864,6 +2003,11 @@ fn is_null_write_rhs(data: &Data, rhs: &Value) -> bool {
 /// [`writes_back_fresh`] for the top level, and the same write found inside an `if` arm for
 /// `Maybe` (`LOFT_RECORDS_NO_BRANCH_WRITE_BACK=1` reads such a write as none).  A write inside a
 /// loop body counts as `Maybe` too: the loop may run no pass.
+/// Whether the call `d` may write a value back through its `&` argument `i` (`write_back_of`).
+pub(super) fn may_write_back(data: &Data, d: u32, i: usize) -> bool {
+    write_back_of(data, d, i) != WriteBack::None
+}
+
 fn write_back_of(data: &Data, d: u32, i: usize) -> WriteBack {
     write_back_of_depth(data, d, i, 0)
 }
@@ -1901,6 +2045,49 @@ fn write_back_of_depth(data: &Data, d: u32, i: usize, depth: u8) -> WriteBack {
     }
 }
 
+/// Does callee `d` run `OpReplaceKeyed` into its `&` parameter `i` (directly or forwarded)?
+fn replaces_keyed_in_place(data: &Data, d: u32, i: usize, depth: u8) -> bool {
+    if depth > 6 || (d as usize) >= data.definitions.len() {
+        return false;
+    }
+    let def = data.def(d);
+    let Some(p) = def.attributes.get(i).map(|_| i as u16) else {
+        return false;
+    };
+    let crate::data::Type::RefVar(inner) = def.variables.tp(p).base() else {
+        return false;
+    };
+    if !crate::data::is_keyed(inner.base()) {
+        return false;
+    }
+    let mut hit = false;
+    def.code.walk(&mut |n| {
+        if hit {
+            return;
+        }
+        if let Value::Call(callee, args) = n {
+            let name = data.def(*callee).name();
+            if name == "OpReplaceKeyed"
+                && args.len() >= 2
+                && matches!(args[1].unspan(), Value::Var(v) if *v == p)
+                && !matches!(args[0].unspan(), Value::Var(v) if *v == p)
+            {
+                hit = true;
+            } else if !name.starts_with("Op") {
+                for (j, a) in args.iter().enumerate() {
+                    if matches!(a.unspan(), Value::Var(v) if *v == p)
+                        && replaces_keyed_in_place(data, *callee, j, depth + 1)
+                    {
+                        hit = true;
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    hit
+}
+
 /// Is parameter `p` of `d` a `&` link to a store a whole write can replace?
 fn fresh_write_target(data: &Data, d: u32, p: u16) -> bool {
     let vars = &data.def(d).variables;
@@ -1913,7 +2100,9 @@ fn fresh_write_target(data: &Data, d: u32, p: u16) -> bool {
     inner.heap_def_nr().is_some()
         || matches!(
             inner.base(),
-            crate::data::Type::Vector(..) | crate::data::Type::Enum(_, true, _)
+            crate::data::Type::Vector(..)
+                | crate::data::Type::Enum(_, true, _)
+                | crate::data::Type::Iterator(..)
         )
         || crate::data::is_keyed(inner.base())
 }

@@ -331,7 +331,7 @@ binary model; `Modify`/`Insert`/`Free` record + apply/revert; the keystone `clai
 fuzz-verified — probe #6; the recording layer + `Stores` drain). The remaining path to a
 complete, host-agnostic, persistable debugger, ordered by dependency.
 *Correctness is not re-argued per slice — each is built to the reliability discipline
-already homed in [GOALS.md § Purpose](../../GOALS.md#purpose--what-loft-is-for) (the
+already homed in [GOALS_PURPOSE.md § Purpose](../../GOALS_PURPOSE.md#purpose--what-loft-is-for) (the
 "software that doesn't fail" aim), [DESIGN_PROTOCOL.md](../../DESIGN_PROTOCOL.md), and
 the `engineering-rigor` skill; the journal's invariant lives in
 [STORE_JOURNAL.md](STORE_JOURNAL.md).*

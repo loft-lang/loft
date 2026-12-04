@@ -737,13 +737,13 @@ which the store records report; they are silent on `r1`).
 `(F-ParamHeap)` gives `TWO:20`, or `(B-Ref-Reshape)` refuses the call for the
 reassignment — it does neither.  D7 is the same event on a `&S?`.
 
-**Taken into the plan as C11** (the owner's direction, 2026-12-03; not built): E as the destination; A's refusals at once for
+**Taken into the plan as C18** (the owner's direction, 2026-12-03; not built): E as the destination; A's refusals at once for
 the silent rows, as before — D1's re-point, D2's function value, and D12's pair.  In
 order: the link matrix as a gate; D3; the linked variable in field shape, with which D1,
 G3 and the refusal clause of `(B-OutOfLine)` go and the parameter's tag becomes constant;
 the write-into for `&Rec`, with which D5's and D10's non-null rows and D12 go; the
 holder's field out of line; the tagged slot last.  The steps and the probes that guard
-each: [README.md § C11](README.md#c11--one-shape-per-place-no-kind-at-run-time-the-owners-direction).
+each: [README.md § C18](README.md#c18--one-shape-per-place-no-kind-at-run-time-the-owners-direction).
 
 ## The second design note, investigated: the step and the unlink
 
@@ -838,7 +838,7 @@ recorded classes reach further than their rows say.**
 | `velemq` — `vs[0]`, an element of a `vector<L?>` | 18 refused, 1 runaway, 1 crash, 2 wrong | 1 wrong | 20 wrong | 20 wrong |
 | `tuple` — `t.1.next`, a child field of a record that is a tuple member | 13 store faults | 0 | 0 | 0 |
 
-The first two are `holder`'s row: a record stored in line, in two more places, so C11's
+The first two are `holder`'s row: a record stored in line, in two more places, so C18's
 third shape has four homes and not two (a holder's field, a keyed element's field, a
 variant's field, a `vector<L?>` element).  The third is `place`'s row (D6): the answer is
 right and a store is then freed twice, after a re-point and a whole write.  A link to a
@@ -849,7 +849,7 @@ file** (`w32`, 600 cells), on the interpreter and on the C backend: the same 171
 the list, in all four runs.  On the two-child node every cell that is right keeps the
 second child of each node the walk leaves and drops it with a node it removes.  The two
 backends differ only in HOW four cells of one class fail — the whole write at depth 0
-through a link to an in-line record (C11), `replace` and `unlink` from a holder's field and
+through a link to an in-line record (C18), `replace` and `unlink` from a holder's field and
 from a keyed element's field:
 
 | Run | `replace` | `unlink` |
@@ -877,7 +877,7 @@ One defect with five faces, so a fix is checked on both backends and at both wid
 ## The third batch: a library, a browser, and what `par` workers share (2026-12-03)
 
 The three lines the second batch left.  **No new design question; two new defects (D18,
-D19), neither in the link itself, and one more reach of C11.**
+D19), neither in the link itself, and one more reach of C18.**
 
 **The matrix through a library** (`link_matrix_cfg.py lib`): every type, `show`, `mk`, the
 walker and the place return are `pub` items of a library file, the program imports them
@@ -903,11 +903,11 @@ refusal of a write in the worker's body, a copy written.  Seven are D19.  In a b
 and as `#width 32` files each of the 25 answers the same; in the browser the seven run and
 write the parent's data, as on the C backend.
 
-**C11 through a place return** (`uncrossed/r01`–`r03`): a link bound to a place return
+**C18 through a place return** (`uncrossed/r01`–`r03`): a link bound to a place return
 that names an IN-LINE `L?` field, then stepped, is not refused where the direct link
 (`cur = &h.head; cur = &cur.next`) is: a store freed twice from a local holder, a corrupt
 reference from a parameter, on all three configurations; the store records report both.
-Without the step it reads right.  It is C11's refusal missed on one more road, and D6's
+Without the step it reads right.  It is C18's refusal missed on one more road, and D6's
 neighbour (there the field is a child and the fault needs a whole write).  The same in a
 browser and at 32 bits.
 

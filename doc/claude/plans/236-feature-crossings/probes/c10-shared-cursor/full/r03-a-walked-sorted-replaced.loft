@@ -1,0 +1,8 @@
+struct P { k: integer, v: text }
+fn reset(c: &sorted<P[k]>) { c = [P{k:100,v:"z"}]; }
+fn main() {
+  s: sorted<P[k]> = [P{k:2,v:"a"}, P{k:4,v:"b"}, P{k:6,v:"e"}];
+  r = ""; for p in s { r += " {p.k}"; if p.k == 2 { reset(s); } } println("p5 sorted, call reassigns:{r} after={len(s)}");
+  t: sorted<P[k]> = [P{k:2,v:"a"}, P{k:4,v:"b"}, P{k:6,v:"e"}];
+  r = ""; for p in t { r += " {p.k}"; if p.k == 2 { t = [P{k:100,v:"z"}]; } } println("p5b sorted, body reassigns:{r} after={len(t)}");
+}

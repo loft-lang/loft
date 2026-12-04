@@ -156,7 +156,7 @@ examined files dozens in days, and a quiet month can mean nobody ran anything
 ## The wide-release bar — what must be true before loft goes to many people
 
 > This roadmap exists to clear **one** thing: the GOALS.md promise of **"a floor that
-> does not betray you"** ([GOALS.md § The deeper aim](GOALS.md)). The H-register and the
+> does not betray you"** ([GOALS_PURPOSE.md § The deeper aim](GOALS_PURPOSE.md#the-deeper-aim--software-you-can-trust-and-forget-about)). The H-register and the
 > live store-lifetime stream below both serve it. This section is the explicit gate —
 > the bar loft must clear before it is handed to a lot of people (and to AI writing
 > loft). In priority order; **gate 1 is the definition of "stabilized," not one item
@@ -205,7 +205,7 @@ use has exercised the contract — which is why the useful marker is a **soak wi
 (~September), a floor on the declaration, not a ship date to rush toward**. If a consumer
 surfaces a contract-level defect, the freeze waits until it is fixed and re-verified; if the
 breadth stays clean through the soak, the door opens. Consumer coverage is tracked as
-[GOALS.md Goal C](GOALS.md#goal-c--capability-via-dogfood)'s build matrix.
+[GOALS_DOGFOOD.md Goal C](GOALS_DOGFOOD.md#goal-c--capability-via-dogfood)'s build matrix.
 
 ### Reading the soak — measure `wa:`, not the ticket rate
 

@@ -1,8 +1,7 @@
 diff --git a/src/data.rs b/src/data.rs
-index f1d5afa2e..9c9b6a313 100644
 --- a/src/data.rs
 +++ b/src/data.rs
-@@ -9603,40 +9603,6 @@ impl Data {
+@@ -9703,40 +9703,6 @@ impl Data {
      }
  
      /// The parameter types a caller writes for `d_nr` — its hidden buffers left out.
@@ -44,10 +43,9 @@ index f1d5afa2e..9c9b6a313 100644
          self.def(d_nr)
              .attributes
 diff --git a/src/parser/control.rs b/src/parser/control.rs
-index 6e5e154c5..e919844cb 100644
 --- a/src/parser/control.rs
 +++ b/src/parser/control.rs
-@@ -16571,16 +16571,6 @@ impl Parser {
+@@ -15276,16 +15276,6 @@ impl Parser {
                              if self.data.def(*t).name().starts_with("__tuple<")))
              });
              self.prepare_lambda_argument(name, arg_idx, &arg_aliases); // @PLN187
@@ -64,7 +62,7 @@ index 6e5e154c5..e919844cb 100644
              let prev_fwd_init = std::mem::replace(
                  &mut self.pending_reduce_fwd_init,
                  if self.first_pass && name == "reduce" && arg_idx == 2 {
-@@ -16594,7 +16584,6 @@ impl Parser {
+@@ -15299,7 +15289,6 @@ impl Parser {
              if self.first_pass && name == "reduce" && arg_idx == 1 && t.is_unknown() {
                  reduce_fwd_init = self.last_forward_call.take();
              }
@@ -72,8 +70,8 @@ index 6e5e154c5..e919844cb 100644
              self.tuple_place_wanted = prev_place;
              // A member of a call result handed on as an argument is read where it lives
              // (`call_member_view`): the argument binds without copying, so the copy the terminal
-@@ -16654,10 +16643,6 @@ impl Parser {
-             self.note_unsettled_call(&def, &list, &types);
+@@ -15362,10 +15351,6 @@ impl Parser {
+             self.last_forward_call = (named == u32::MAX).then(|| def.clone());
              self.call_def_name = def;
          }
 -        // The untyped lambda refused above is the whole answer (`@FR-Disp-Hint`).
@@ -83,67 +81,7 @@ index 6e5e154c5..e919844cb 100644
          let ret = self.dispatch_call(
              val,
              source,
-@@ -18600,9 +18585,6 @@ impl Parser {
-         let Some(receiver) = types.first().filter(|t| !t.is_unknown()) else {
-             return u32::MAX;
-         };
--        if self.data.receiver_shared_in_set(name, receiver) {
--            return u32::MAX;
--        }
-         match self.data.candidates(u16::MAX, name, receiver).as_slice() {
-             [one] if self.data.def(*one).name().starts_with("t_") => *one,
-             _ => u32::MAX,
-@@ -18745,12 +18727,9 @@ impl Parser {
-                         // The slot holds the SET itself (a `self` set that dispatches past its
-                         // receiver, with no enum-level definition): there is no routine to
-                         // fall back to, and the answer is the bare spelling's refusal.
--                        // Nor is there one when several members take this receiver: the
--                        // slot's routine is only the FIRST of them (`@FR-Disp-Exhaustive`).
-                         if !self.reported_dynamic_refusal
-                             && (*fallback == u32::MAX
--                                || self.data.def(*fallback).def_type == DefType::Dynamic
--                                || self.data.receiver_shared_in_set(name, dispatch))
-+                                || self.data.def(*fallback).def_type == DefType::Dynamic)
-                         {
-                             if !self.first_pass {
-                                 self.report_selection(name, &routed, &sel, None);
-@@ -19009,15 +18988,6 @@ impl Parser {
-             arg_pos.push(*self.lexer.peek_pos());
-             let before = self.method_facts.0.clone();
-             self.prepare_lambda_argument(method, list.len(), &before); // @PLN187
--            // `@FR-Disp-Hint` — as the bare spelling does (`parse_call`).
--            self.unhinted_set = match select {
--                MethodSelect::ByName { name, dispatch, .. }
--                    if !self.first_pass && hint_nr == u32::MAX =>
--                {
--                    self.unhinted_set_names(name, Some(dispatch))
--                }
--                _ => None,
--            };
-             let is_reduce_method = match select {
-                 MethodSelect::ByName { name, .. } => name == "reduce",
-                 MethodSelect::Fixed(d) => {
-@@ -19037,7 +19007,6 @@ impl Parser {
-             if self.first_pass && is_reduce_method && list.len() == 1 && t.is_unknown() {
-                 reduce_fwd_init = self.last_forward_call.take();
-             }
--            self.unhinted_set = None;
-             self.expected = Type::Unknown(0);
-             let fact = std::mem::take(&mut self.operand_fact);
-             self.method_facts.0.push(fact);
-@@ -19050,10 +19019,6 @@ impl Parser {
-         self.lexer.token(")");
-         // @PLN187 — what the arguments called is not this call (a special form records none)
-         self.last_called = u32::MAX;
--        // The untyped lambda refused above is the whole answer (`@FR-Disp-Hint`).
--        if std::mem::take(&mut self.unhinted_set_refused) {
--            return Type::Never;
--        }
-         let selected = self.select_method_def(select, &types);
-         self.refuse_unpublished_method(selected, false);
-         // `Disp-Exhaustive` refused the call inside the selection (loft#1780): the refusal is
 diff --git a/src/parser/dispatch.rs b/src/parser/dispatch.rs
-index 3b87285cc..ede038c77 100644
 --- a/src/parser/dispatch.rs
 +++ b/src/parser/dispatch.rs
 @@ -780,41 +780,6 @@ impl Parser {
@@ -189,10 +127,9 @@ index 3b87285cc..ede038c77 100644
      pub(crate) fn report_selection(
          &mut self,
 diff --git a/src/parser/fields.rs b/src/parser/fields.rs
-index 82620cbad..474603e09 100644
 --- a/src/parser/fields.rs
 +++ b/src/parser/fields.rs
-@@ -1001,11 +1001,7 @@ impl Parser {
+@@ -1002,11 +1002,7 @@ impl Parser {
              // `Disp-Hint` (@PLN162): the arguments parse under the ONE `t_` candidate the name
              // has at this receiver, else under the slot's routine; the definition the call
              // reaches is selected once the argument types exist (`parse_method_selecting`).
@@ -204,11 +141,72 @@ index 82620cbad..474603e09 100644
                  [one] if self.data.def(*one).name.starts_with("t_") => *one,
                  _ => r_nr,
              };
+diff --git a/src/parser/method_calls.rs b/src/parser/method_calls.rs
+--- a/src/parser/method_calls.rs
++++ b/src/parser/method_calls.rs
+@@ -65,9 +65,6 @@ impl Parser {
+         let Some(receiver) = types.first().filter(|t| !t.is_unknown()) else {
+             return u32::MAX;
+         };
+-        if self.data.receiver_shared_in_set(name, receiver) {
+-            return u32::MAX;
+-        }
+         match self.data.candidates(u16::MAX, name, receiver).as_slice() {
+             [one] if self.data.def(*one).name().starts_with("t_") => *one,
+             _ => u32::MAX,
+@@ -210,12 +207,9 @@ impl Parser {
+                         // The slot holds the SET itself (a `self` set that dispatches past its
+                         // receiver, with no enum-level definition): there is no routine to
+                         // fall back to, and the answer is the bare spelling's refusal.
+-                        // Nor is there one when several members take this receiver: the
+-                        // slot's routine is only the FIRST of them (`@FR-Disp-Exhaustive`).
+                         if !self.reported_dynamic_refusal
+                             && (*fallback == u32::MAX
+-                                || self.data.def(*fallback).def_type == DefType::Dynamic
+-                                || self.data.receiver_shared_in_set(name, dispatch))
++                                || self.data.def(*fallback).def_type == DefType::Dynamic)
+                         {
+                             if !self.first_pass {
+                                 self.report_selection(name, &routed, &sel, None);
+@@ -474,15 +468,6 @@ impl Parser {
+             arg_pos.push(*self.lexer.peek_pos());
+             let before = self.method_facts.0.clone();
+             self.prepare_lambda_argument(method, list.len(), &before); // @PLN187
+-            // `@FR-Disp-Hint` — as the bare spelling does (`parse_call`).
+-            self.unhinted_set = match select {
+-                MethodSelect::ByName { name, dispatch, .. }
+-                    if !self.first_pass && hint_nr == u32::MAX =>
+-                {
+-                    self.unhinted_set_names(name, Some(dispatch))
+-                }
+-                _ => None,
+-            };
+             let is_reduce_method = match select {
+                 MethodSelect::ByName { name, .. } => name == "reduce",
+                 MethodSelect::Fixed(d) => {
+@@ -502,7 +487,6 @@ impl Parser {
+             if self.first_pass && is_reduce_method && list.len() == 1 && t.is_unknown() {
+                 reduce_fwd_init = self.last_forward_call.take();
+             }
+-            self.unhinted_set = None;
+             self.expected = Type::Unknown(0);
+             let fact = std::mem::take(&mut self.operand_fact);
+             self.method_facts.0.push(fact);
+@@ -515,10 +499,6 @@ impl Parser {
+         self.lexer.token(")");
+         // @PLN187 — what the arguments called is not this call (a special form records none)
+         self.last_called = u32::MAX;
+-        // The untyped lambda refused above is the whole answer (`@FR-Disp-Hint`).
+-        if std::mem::take(&mut self.unhinted_set_refused) {
+-            return Type::Never;
+-        }
+         let selected = self.select_method_def(select, &types);
+         self.refuse_unpublished_method(selected, false);
+         // `Disp-Exhaustive` refused the call inside the selection (loft#1780): the refusal is
 diff --git a/src/parser/mod.rs b/src/parser/mod.rs
-index d9c2e5709..b0059d0cc 100644
 --- a/src/parser/mod.rs
 +++ b/src/parser/mod.rs
-@@ -1501,13 +1501,6 @@ pub struct Parser {
+@@ -1533,13 +1533,6 @@ pub struct Parser {
      /// Whether the function whose annotations are being read was written with a body: a
      /// `#c` binding has none, a `#c_twin` must have one.
      pub(crate) fn_has_body: bool,
@@ -222,7 +220,7 @@ index d9c2e5709..b0059d0cc 100644
      /// A call refused because two parameters bind one type variable to two types (@PLN165
      /// C1, F9): the refusal names both, and `call` answers nothing further for it.
      pub(crate) reported_binding_clash: bool,
-@@ -2500,8 +2493,6 @@ impl Parser {
+@@ -2546,8 +2539,6 @@ impl Parser {
              expected: Type::Unknown(0),
              reported_dynamic_refusal: false,
              fn_has_body: false,
@@ -232,10 +230,9 @@ index d9c2e5709..b0059d0cc 100644
              declared_fn_names: HashMap::new(),
              positionless_loops: HashSet::new(),
 diff --git a/src/parser/vectors.rs b/src/parser/vectors.rs
-index 4b06357c8..e84f319f5 100644
 --- a/src/parser/vectors.rs
 +++ b/src/parser/vectors.rs
-@@ -2217,10 +2217,7 @@ or build a local and use that."
+@@ -2224,10 +2224,7 @@ or build a local and use that."
          let lambda_name = self.next_lambda_name();
          let stored_name = format!("n_{lambda_name}");
  
@@ -247,7 +244,7 @@ index 4b06357c8..e84f319f5 100644
          let hint_params_ret = self.lambda_hint();
          let (hint_params, hint_consts): (Vec<Type>, crate::data::ConstParams) =
              if let Type::Function(pts, _, _, consts) = &hint_params_ret {
-@@ -2285,35 +2282,7 @@ or build a local and use that."
+@@ -2292,35 +2289,7 @@ or build a local and use that."
          // Error on second pass for any parameter whose type is still Unknown.
          if !self.first_pass {
              for a in &arguments {

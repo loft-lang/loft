@@ -661,6 +661,11 @@ can still REACH (read off the return type's deps) — the second is what keeps
 `LOFT_NO_STEER` (@PLN102 arc C recommended-idiom channel: a call FROM OWNED source to a
 `#superseded "Y"` symbol warns *"`X` is superseded — use `Y`"* + a CI fold-lint; inert until a
 symbol is marked — see [COMPATIBILITY.md § Folding](COMPATIBILITY.md)) ·
+`LOFT_NO_TAIL_WARN` (`tail-call-not-jumped`, `(R-TailSelf)`, @C155: a self-call in tail
+position that stays an ordinary call.  Silences the warning only — `LOFT_NO_TAIL_SELF` is the
+switch that stops the jump itself, so a call that does jump still jumps.  For a run over
+recursion on trees known shallow, an AST walk, where every site would need its
+`r = f(…); r`) ·
 `LOFT_NO_PARAM_COUNT` (≥8 REQUIRED parameters — defaulted and compiler-hidden ones
 excluded; separate from complexity because a caller's burden and a reader's burden have
 different fixes: a struct vs an extracted function) · `LOFT_NO_API_ADVICE` (the two API-design advices, `@FR-R-Escape`: `api-copies-collection`,
@@ -799,6 +804,12 @@ Two tiers, and the difference is contractual rather than cosmetic:
 `--deny-warnings` (or `LOFT_DENY_WARNINGS=1`) is read by `--tests` / `loft test`, where a
 warning no `@EXPECT_WARNING` claims fails the file, and by `--check`, where any warning fails
 the check.  A plain run prints its warnings and runs.
+
+**A warning count is a measure of the language, not only of the program.**  A large, correct
+program built the plain way should meet almost none.  Big programs are how the gaps are found
+(the self-hosted front end meets hundreds); there the findings its authors want are lost in the
+rest, and filtering them is a band-aid.  The owed mechanisms and the measuring command: [WARNING_FIXES.md § When a correct
+program drowns in warnings](WARNING_FIXES.md#when-a-correct-program-drowns-in-warnings--owed-mechanisms).
 
 **The rule for choosing: a diagnostic gates if and only if ignoring it can produce a
 wrong result** — or it is a **slow construct the libraries must not ship**. A lost write,

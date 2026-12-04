@@ -177,6 +177,42 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
         }
         return ex(if len(ops) == 1 { ops[0]! } else { ir::NdInsert { items: ops } }, ir::TyVoid);
       }
+      ev_rd = struct_ref(e, el_types::adopted(e, ev_inner));
+      ev_all_lit = ev_rd >= 0 && len(ev_items) > 0 && len([for evx3 in ev_items if struct_literal_def(e, evx3) != ev_rd { 1 }]) == 0;
+      if el::def(e, evd).name == "OpGetVector" && len(eva) == 3 && ev_all_lit {
+        evr2 = place_root(e, el_ir::unspan(eva[0]!));
+        evelm2 = el_vars::create_unique(vars, "elm", ir::TyReference { n: ev_rd, dep: if evr2 >= 0 { [evr2] } else { [] } });
+        el_vars::set_skip_free(vars, evelm2, "parse_vector_inner");
+        if e.first_pass {
+          for evit in ev_items {
+            el_ex_pattern::literal_field_exprs(e, vars, evit, holder: evelm2);
+          }
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        ev_rows = vector_rows(e, el_types::adopted(e, ev_inner), n, true, appended: true);
+        if ev_rows == null {
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        ops2: vector<ir::Node> = [];
+        recv2 = ev_place;
+        idx2 = el_ir::unspan(eva[2]!);
+        if !(idx2 is NdInt || idx2 is NdVar) {
+          evouter2 = el_types::without_deps(el_types::base(el_ex_place::place_type(e, vars, el_ir::unspan(eva[0]!))));
+          evp2 = el_vars::create_unique(vars, "_place", el_types::with_deps(evouter2, if evr2 >= 0 { [evr2] } else { [] }));
+          ops2 += [el_ir::v_set(evp2, ev_place)];
+          recv2 = ir::NdVar { n: evp2 };
+        }
+        evat2 = ir::NdVar { n: evelm2 };
+        for evit2 in ev_items {
+          evfs = match e.p.nodes[evit2] { SStructLit { fields: lfs } => lfs, _ => [] };
+          evbody = el_ex_into::fields_at(e, vars, evelm2, evat2, ev_rd, evfs);
+          if evbody == null {
+            return ex(ir::NdNull, ir::TyVoid);
+          }
+          ops2 += [el_ir::v_set(evelm2, el_ir::cl(e, "OpNewRecord", [recv2, ir::NdInt { n: ev_rows!.vec_known }, ir::NdInt { n: 65535 }]))] + evbody! + [el_ir::cl(e, "OpFinishRecord", [recv2, evat2, ir::NdInt { n: ev_rows!.vec_known }, ir::NdInt { n: 65535 }])];
+        }
+        return ex(ir::NdInsert { items: ops2 }, ir::TyVoid);
+      }
     },
     _ => {}
   }
@@ -228,7 +264,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
   // (An element type named by a forward reference — `default: vector<Value>` above `enum
   // Value` — is still the stub's on the first pass; it settles at the file's end.)
   forward_elem = e.first_pass && el_types::base(p.tp) is TyVector && el_types::is_unknown(inner);
-  if !forward_elem && ((fnr < 0 && !e.first_pass) || el_types::is_unknown(inner)) {
+  tuple_member_vec = fnr < 0 && pos >= 0 && el_ex_pattern::push_op(inner) != "" && !(el_types::struct_enum_def(el_types::base(el_ex_place::place_type(e, vars, holder))) >= 0);
+  if !forward_elem && ((fnr < 0 && !tuple_member_vec && !e.first_pass) || el_types::is_unknown(inner)) {
     el::refuse(e, "an append to a collection of this type: {type_kind(p.tp)}");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -262,6 +299,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
   at = ir::NdVar { n: elm };
   push = el_ex_pattern::push_op(inner);
   ls: vector<ir::Node> = [];
+  snap_lead: vector<ir::Node> = [];
+  field_snap_src = -1;
   // The first pass makes each item through the record (`OpNewRecord`), scalars too: what
   // `child_allocs` counts there.
   if e.first_pass && elm >= 0 && local {
@@ -525,12 +564,80 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
       ls += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
       continue;
     }
+    in2 = match el_types::base(inner) { TyVector { inner: vi2 } => vi2, _ => ir::TyVoid };
+    if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && el_ex_pattern::push_op(in2) != "" && elm >= 0 {
+      subs = match e.p.nodes[it] { SVecLit { items: si } => si, _ => [] };
+      el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [elm] });
+      sxs: vector<Ex> = [];
+      for sb in subs {
+        sxs += [el_ex_assign::expression(e, vars, sb)];
+      }
+      el_vars::set_var_type(vars, elm, ir::TyVector { inner: in2, dep: [rec] });
+      if e.first_pass {
+        if it#index == 0 {
+          ls += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
+        }
+        continue;
+      }
+      nbody: vector<ir::Node> = [el_ir::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+      if len(subs) > 0 {
+        nbody += [el_ir::cl(e, "OpPreAllocVector", [at, ir::NdInt { n: len(subs) }, ir::NdInt { n: elem_size(in2) }])];
+      }
+      for sx in sxs {
+        sv = stored(e, vars, sx, in2);
+        if sv == null {
+          refuse_known(e, sx.tp, "an item of a nested vector literal of another type: {type_kind(sx.tp)}");
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        nbody += [el_ir::cl(e, el_ex_pattern::push_op(in2), el_ex_pattern::push_args(e, vars, in2, at, sv!))];
+      }
+      ls += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))] + nbody + [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
+      continue;
+    }
+    if !(in2 is TyVoid) && e.p.nodes[it] is SVecLit && struct_ref(e, el_types::adopted(e, in2)) >= 0 && elm >= 0 {
+      el_vars::set_var_type(vars, elm, ir::TyVector { inner: el_types::adopted(e, in2), dep: [rec] });
+      nb2: vector<ir::Node> = [el_ir::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+      if el_ex_place::vec_lit_len(e, it) > 0 {
+        vb2 = el_ex_pattern::vector_build(e, vars, elm, it, el_types::adopted(e, in2), append: true, at_close: true);
+        if e.first_pass {
+          if it#index == 0 {
+            ls += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
+          }
+          continue;
+        }
+        match vb2.x.code {
+          NdInsert { items: vbi } => { nb2 += vbi; },
+          NdNull => { return ex(ir::NdNull, ir::TyVoid); },
+          _ => { nb2 += [vb2.x.code]; }
+        }
+      } else if e.first_pass {
+        continue;
+      }
+      ls += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))] + nb2 + [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
+      continue;
+    }
     x = el_ex_assign::expression(e, vars, it);
     // (A value typed by one of a struct enum's variants — `sh = Circle { … }` — is an item of
     // the enum's vector: Rust's append asks no type of it.)
     if !el_types::is_unknown(x.tp) && !el_types::is_equal(e, el_types::adopted(e, inner), x.tp) && !variant_of(e, inner, x.tp) {
       el::refuse(e, "a vector item of another type than the field's: {display_type_name(e, inner)} then {display_type_name(e, x.tp)}");
       return ex(ir::NdNull, ir::TyVoid);
+    }
+    if !e.first_pass && !el_ex_object::hands_to_call(e, x.code, rec) && el_ex_place::contains_place_node(x.code, place) {
+      if field_snap_src < 0 {
+        known_elem_s = el_types::elem_name(e, inner) != "" && el::def_nr(e, "main_vector<{el_types::elem_name(e, inner)}>") >= 0;
+        rows_s = if known_elem_s { vector_rows(e, inner, 0, true) } else { null };
+        row_s = if known_elem_s { el_ex_vector::append_row(e, inner) } else { -1 };
+        if rows_s != null && row_s >= 0 {
+          field_snap_src = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: inner, dep: [] });
+          el_vars::set_defined(vars, field_snap_src);
+          sst_s = el_ex_pattern::literal_store(e, vars, field_snap_src, rows_s!);
+          snap_lead = sst_s + [el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: field_snap_src }, place, ir::NdInt { n: row_s }])];
+        }
+      }
+      if field_snap_src >= 0 {
+        x = ex(el_ex_place::replace_place_node(x.code, place, field_snap_src), x.tp);
+      }
     }
     // An item handing the record's own local to a function is evaluated before the append
     // (`parse_append_vector`'s staging into a `__ref_N`, a second-pass work ref): a scalar's or a
@@ -574,11 +681,12 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
     // (A function value's element is its four-byte definition number: a local's `FnRefDnr`, a
     // named function's number as it is.  A closure built in place would lose its record.)
     fn_item = if el_types::base(inner) is TyFunction { match el_ir::unspan(x.code) { NdVar { n: fiv } => ir::NdFnRefDnr { n: fiv }, NdInt { n: fin } => ir::NdInt { n: fin }, _ => ir::NdNull } } else { ir::NdNull };
+    enum_holder = el_types::struct_enum_def(el_types::base(el_ex_place::place_type(e, vars, holder))) >= 0;
     if el_types::base(inner) is TyFunction && !(fn_item is NdNull) {
       ls += [el_ir::cl(e, "OpPushInt4", [place, fn_item])];
-    } else if push != "" {
+    } else if push != "" && !enum_holder {
       ls += [el_ir::cl(e, push, el_ex_pattern::push_args(e, vars, inner, place, x.code))];
-    } else if inner is TyText || elem_size(inner) == 2 {
+    } else if push != "" || inner is TyText || elem_size(inner) == 2 {
       ls += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
       ls += [el_ex_pattern::elem_write(e, inner, at, x.code)];
       ls += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
@@ -603,6 +711,23 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
       ls += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
       ls += copy!;
       ls += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
+    } else if el_types::base(inner) is TyVector {
+      inner_elem = match el_types::base(inner) { TyVector { inner: ie } => ie, _ => ir::TyVoid };
+      ivt = el_schema::content_type(e, el_types::base(inner));
+      if ivt < 0 {
+        el::refuse(e, "a record item appended that is not a literal");
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      el_vars::set_var_type(vars, elm, ir::TyVector { inner: inner_elem, dep: [rec] });
+      ls += [el_ir::v_set(elm, el_ir::cl(e, "OpNewRecord", [r, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }]))];
+      ls += [el_ir::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
+      if x.tp is TyNull || el_ir::unspan(x.code) is NdNull {
+        ls += [el_ir::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: if inner is TyOptional { -1 } else { 0 } }])];
+      } else {
+        vcop = el_ir::cl(e, "OpCopyRecord", [x.code, at, ir::NdInt { n: ivt + 16384 }]);
+        ls += [if inner is TyOptional && x.tp is TyOptional { el_ir::v_if(el_ir::cl(e, "OpVectorIsNull", [x.code]), el_ir::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: -1 }]), vcop) } else { vcop }];
+      }
+      ls += [el_ir::cl(e, "OpFinishRecord", [r, at, ir::NdInt { n: pkt }, ir::NdInt { n: fnr }])];
     } else {
       el::refuse(e, "a record item appended that is not a literal");
       return ex(ir::NdNull, ir::TyVoid);
@@ -613,7 +738,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer) -> Ex {
   if !e.first_pass && len(items) > 0 && keyed_kind(el_types::base(p.tp)) {
     el_ex_pattern::vector_of(e, inner);
   }
-  ex(ir::NdInsert { items: ls }, ir::TyVoid)
+  ex(ir::NdInsert { items: snap_lead + ls }, ir::TyVoid)
 }
 
 // A field write `OpSet<kind>(record, position, value)`, or a narrow one with a constant `min`

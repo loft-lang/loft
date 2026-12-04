@@ -41,8 +41,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import census  # noqa: E402  the corpus and the plain-program filter are the census's own
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import baseline  # noqa: E402  one baseline format for every survey
+import verdict_cache  # noqa: E402
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "front"))
 import elab_gate  # noqa: E402  the front layer takes gate E's library directories
+
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def pinned_suite(root):
@@ -76,106 +79,153 @@ def test_functions(files):
     return out
 
 
+def _fast_verify_via_elab(f, loft, runner, libs, front_std, job_tmp, env, timeout):
+    """When `D_backend` already passed `run_front` on Rust's exact pre-scope IR for `f`, check
+    `runner --elab` first; if pre-scope IR, `[contract]`, and `[state]` still match Rust, skip
+    `scope_check` / `ir_passes` / `bgen` / bytecode execution."""
+    ok_oc, img_pair, r_stderr, dr_out, dr_err = verdict_cache.parsed_oracle(
+        ROOT_DIR, loft, [runner, "--defs"], f, libs, front_std, env)
+    if not ok_oc:
+        return None
+    pimg = os.path.join(job_tmp, "parsed.store")
+    verdict_cache.write_image_pair(pimg, img_pair)
+    eenv = {**env, "LOFT_ELAB_LIB": ":".join(libs), "LOFT_REPORT_CONTRACT": "1",
+            "LOFT_REPORT_STATE": "1", "LOFT_TRACE_VARFLAGS": "*"}
+    rc, out, err = proc([runner, "--elab", pimg, f, front_std], eenv, timeout)
+    lines = out.splitlines()
+    refused = [l[len("refused: "):] for l in lines if l.startswith("refused: ")]
+    if refused:
+        verdict_cache.set_elab_verdict(ROOT_DIR, loft, env, f, libs, "refused", refused[0])
+        verdict_cache.set_front_verdict(ROOT_DIR, loft, env, f, libs, "refused", [refused[0][:100]])
+        return "refused", [refused[0][:100]]
+    if rc != 0:
+        return None
+    mine = [l for l in lines if not l.startswith(("refused: ", "refused-in: "))]
+    want = dr_out.splitlines()
+    if mine == want:
+        own = {mm.group(1) for mm in (re.match(r"^#\d+ (\S+) type=[145] ", l) for l in want) if mm}
+        cdiff, _ = elab_gate.contract_compare(elab_gate.contract_facts(r_stderr), elab_gate.contract_facts(err), own)
+        sdiff = elab_gate.state_compare(elab_gate.state_table(dr_err), elab_gate.state_table(err), own)
+        if not cdiff and not sdiff:
+            verdict_cache.set_elab_verdict(ROOT_DIR, loft, env, f, libs, "agree", "")
+            verdict_cache.set_front_verdict(ROOT_DIR, loft, env, f, libs, "agree", [""], exact_elab=True)
+            return "agree", [""]
+    return None
+
+
 def one(f, loft, runner, tmp, env, timeout, written=False, test=None, libargs=(), front_std=None):
-    src_dir = os.path.dirname(f)
-    # A temporary directory of its own: the test functions of one file run at once here, where
-    # `loft test` runs them one after another, and a test that keeps a fixed file under
-    # `temp_dir()` (a trace, a scratch store) would read another test's.
-    job_tmp = tempfile.mkdtemp(prefix="job-", dir=tmp)
-    env = {**env, "TMPDIR": job_tmp}
-    if test:
-        # The test file with a `main` that calls the one test, in the job's own directory, where
-        # it runs.
-        # A file name past the file system's 255 bytes is no file: a long one keeps its end and a hash.
-        # A short name: the program's path is a text constant of it (an `assert`'s file), and
-        # one of 256 bytes or more takes another constant layout — under a long TMPDIR every
-        # test would measure that, not itself.
-        stem = "t" + hashlib.sha1(f"{f}::{test}".encode()).hexdigest()[:16]
-        # In the JOB's own directory: loft resolves a relative path against the program file's
-        # directory, so a test that keeps a fixed relative file (a hook trace, `"x_trace.tmp"`)
-        # would share it with every other test function run at once from one directory — the
-        # test functions of one file race on it (both the interpreter's run and the runner's).
-        prog = os.path.join(job_tmp, stem + ".loft")
-        # Its modules (`use a_lib;` beside the test file) are found where the file is: the source
-        # directory is a library directory of the wrapper.
-        libargs = (*libargs, "--lib", os.path.dirname(f))
-        with open(prog, "w", encoding="utf-8") as fh:
-            fh.write(open(f, encoding="utf-8", errors="replace").read() + f"\n\nfn main() {{\n  {test}();\n}}\n")
-        f = prog
-        # …and both runs work there: the runner resolves a relative path against its working
-        # directory, the interpreter against the program's — the job directory is both.
-        src_dir = job_tmp
-    # A file name past the file system's 255 bytes is no file (a long suite cell under a deep
-    # checkout): a long stem keeps its end and a hash, as a test function's program does.
-    stem = re.sub(r"[^A-Za-z0-9]", "_", f)
-    if len(stem) > 150:
-        stem = stem[-120:] + "_" + hashlib.sha1(stem.encode()).hexdigest()[:12]
-    img = f[:-5] + ".run" if test else os.path.join(tmp, stem + ".run")
+    libs = ()
     if front_std and not test:
         # The front layer runs what gate E elaborated, so both front ends see the libraries gate E
         # gives them: the `--lib` directories of the program's own `@ARGS` line.  A blanket
         # `tests/lib` would let a trigger (`Disp-Trigger`) load a package into Rust's image that
         # the loft elaborator was never shown.
         with open(f, encoding="utf-8", errors="replace") as fh:
-            libargs = tuple(a for d in elab_gate.lib_dirs(fh.read()) for a in ("--lib", d))
-    rc, _, err = proc([loft, *libargs, "--emit-run-image", img, f], env, timeout, cwd=src_dir)
-    if rc != 0:
-        return f, "noimage", err.strip().splitlines()[-1:] or [""]
-    run_env = {**env, "LOFT_NATIVE_LEAK_CHECK": "1"}
-    run_cmd = [runner, img]
-    if front_std:
-        # The front layer: the loft front end elaborates the program over the library of its
-        # post-scope image, the loft scope pass lays out its functions, and the loft writer and
-        # runner run it (`run_front.loft`).
-        store = img[:-4] + ".store"
-        rc, _, err = proc([loft, *libargs, "--emit-image", store, f], env, timeout, cwd=src_dir)
-        if rc != 0:
-            return f, "noimage", err.strip().splitlines()[-1:] or [""]
-        run_cmd = [runner, img, f, store, front_std]
-    if written:
-        # The code is the bytecode writer in loft's, from the program's stored IR.
-        store = img[:-4] + ".store"
-        rc, _, err = proc([loft, *libargs, "--emit-image", store, f], env, timeout, cwd=src_dir)
-        if rc != 0:
-            return f, "noimage", err.strip().splitlines()[-1:] or [""]
-        run_env["LOFT_RUN_PROGRAM"] = store
-    rc, want, err = proc([loft, *libargs, "--interpret", f], env, timeout, cwd=src_dir)
-    # The runner shares one C runtime with the program it runs, so its exit leak check
-    # (`LOFT_NATIVE_LEAK_CHECK`) counts the program's stores left at exit, as the interpreter's
-    # own report does: the two counts are compared too.
-    rc2, got, err2 = proc(run_cmd, run_env, timeout, cwd=src_dir)
-    if front_std and rc2 == 4:
-        # The elaborator refuses the program: gate E's verdict, not this layer's.
-        return f, "refused", [(err2.strip().splitlines() or [""])[0][len("refused: "):][:100]]
-    if front_std and rc2 == 5:
-        # The loft scope pass lays out no frame for one of its functions yet.
-        # By its reason: the function it was met in (`n_main: …`) is the program's own.
-        return f, "unscoped", [(err2.strip().splitlines() or [""])[0][len("unscoped: "):].split(": ", 1)[-1][:100]]
-    if front_std and rc2 == 6:
-        # An IR pass (`ir_passes.loft`) cannot carry one of its functions yet.
-        return f, "unpassed", [(err2.strip().splitlines() or [""])[0][len("unpassed: "):].split(": ", 1)[-1][:100]]
-    if "stopped: not carried by the bytecode writer in loft" in err2:
-        return f, "unwritten", [""]
-    m = re.search(r"stopped: not carried: ([^\n]+)", err2)
-    if m:
-        return f, "stopped", [m.group(1).strip()[:100]]
-    if rc2 == -9:
-        return f, "fault", ["timeout"]
-    if rc2 not in (0, rc):
-        m = re.search(r"stopped: (.*)", err2)
-        return f, "fault", [(m.group(1) if m else f"exit {rc2}")[:90]]
-    if got != want:
-        if STORE_REPORT.sub("", got) == STORE_REPORT.sub("", want):
-            return f, "stores", [""]
-        a, b = want.splitlines(), got.splitlines()
-        k = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
-        return f, "differ", [f"line {k}: {(a[k] if k < len(a) else '(end)')[:60]!r} / {(b[k] if k < len(b) else '(end)')[:60]!r}"
-                             + (f" (stderr: {err2.strip().splitlines()[-1][:80]})" if err2.strip() else "")]
-    leaked = [int(m.group(1)) if m else 0
-              for m in (re.search(r"(\d+) stores not freed at program exit", e) for e in (err, err2))]
-    if leaked[0] != leaked[1]:
-        return f, "leak", [f"interpreter {leaked[0]}, runner {leaked[1]}"]
-    return f, "agree", [""]
+            libs = tuple(elab_gate.lib_dirs(fh.read()))
+            libargs = tuple(a for d in libs for a in ("--lib", d))
+        if verdict_cache.enabled():
+            cfv, cwhat = verdict_cache.get_front_verdict(ROOT_DIR, loft, env, f, libs)
+            if cfv is not None:
+                return f, cfv, cwhat
+    src_dir = os.path.dirname(f)
+    # A temporary directory of its own: the test functions of one file run at once here, where
+    # `loft test` runs them one after another, and a test that keeps a fixed file under
+    # `temp_dir()` (a trace, a scratch store) would read another test's.
+    job_tmp = tempfile.mkdtemp(prefix="job-", dir=tmp)
+    try:
+        jenv = {**env, "TMPDIR": job_tmp}
+        if front_std and not test and verdict_cache.enabled() and verdict_cache.can_fast_verify_via_elab(ROOT_DIR, loft, env, f, libs):
+            fast = _fast_verify_via_elab(f, loft, runner, libs, front_std, job_tmp, env, timeout)
+            if fast is not None:
+                return f, fast[0], fast[1]
+        if test:
+            # The test file with a `main` that calls the one test, in the job's own directory, where
+            # it runs.
+            stem = "t" + hashlib.sha1(f"{f}::{test}".encode()).hexdigest()[:16]
+            prog = os.path.join(job_tmp, stem + ".loft")
+            libargs = (*libargs, "--lib", os.path.dirname(f))
+            with open(prog, "w", encoding="utf-8") as fh:
+                fh.write(open(f, encoding="utf-8", errors="replace").read() + f"\n\nfn main() {{\n  {test}();\n}}\n")
+            f = prog
+            src_dir = job_tmp
+        stem = re.sub(r"[^A-Za-z0-9]", "_", f)
+        if len(stem) > 150:
+            stem = stem[-120:] + "_" + hashlib.sha1(stem.encode()).hexdigest()[:12]
+        img = f[:-5] + ".run" if test else os.path.join(job_tmp, stem + ".run")
+        run_env = {**jenv, "LOFT_NATIVE_LEAK_CHECK": "1", "PWD": src_dir}
+        run_cmd = [runner, img]
+        if front_std:
+            store = img[:-4] + ".store"
+            if not test and verdict_cache.enabled():
+                ok_img, run_pair, store_pair, err_tail = verdict_cache.front_images_oracle(
+                    ROOT_DIR, loft, f, libs, src_dir, jenv, timeout)
+                if not ok_img:
+                    return f, "noimage", [err_tail]
+                verdict_cache.write_image_pair(img, run_pair)
+                verdict_cache.write_image_pair(store, store_pair)
+            else:
+                rc, _, err = proc([loft, *libargs, "--emit-run-image", img, f], jenv, timeout, cwd=src_dir)
+                if rc != 0:
+                    return f, "noimage", err.strip().splitlines()[-1:] or [""]
+                rc, _, err = proc([loft, *libargs, "--emit-image", store, f], jenv, timeout, cwd=src_dir)
+                if rc != 0:
+                    return f, "noimage", err.strip().splitlines()[-1:] or [""]
+            run_cmd = [runner, img, f, store, front_std]
+        else:
+            rc, _, err = proc([loft, *libargs, "--emit-run-image", img, f], jenv, timeout, cwd=src_dir)
+            if rc != 0:
+                return f, "noimage", err.strip().splitlines()[-1:] or [""]
+            if written:
+                store = img[:-4] + ".store"
+                rc, _, err = proc([loft, *libargs, "--emit-image", store, f], jenv, timeout, cwd=src_dir)
+                if rc != 0:
+                    return f, "noimage", err.strip().splitlines()[-1:] or [""]
+                run_env["LOFT_RUN_PROGRAM"] = store
+        if front_std and not test and verdict_cache.enabled():
+            rc, want, err = verdict_cache.interpret_oracle(
+                ROOT_DIR, loft, f, libs, src_dir, (), jenv, timeout, job_tmp=job_tmp)
+        else:
+            rc, want, err = proc([loft, *libargs, "--interpret", f], jenv, timeout, cwd=src_dir)
+        rc2, got, err2 = proc(run_cmd, run_env, timeout, cwd=src_dir)
+        if front_std and rc2 == 4:
+            verdict, what = "refused", [(err2.strip().splitlines() or [""])[0][len("refused: "):][:100]]
+        elif front_std and rc2 == 5:
+            verdict, what = "unscoped", [(err2.strip().splitlines() or [""])[0][len("unscoped: "):].split(": ", 1)[-1][:100]]
+        elif front_std and rc2 == 6:
+            verdict, what = "unpassed", [(err2.strip().splitlines() or [""])[0][len("unpassed: "):].split(": ", 1)[-1][:100]]
+        elif "stopped: not carried by the bytecode writer in loft" in err2:
+            verdict, what = "unwritten", [""]
+        else:
+            m = re.search(r"stopped: not carried: ([^\n]+)", err2)
+            if m:
+                verdict, what = "stopped", [m.group(1).strip()[:100]]
+            elif rc2 == -9:
+                verdict, what = "fault", ["timeout"]
+            elif rc2 not in (0, rc):
+                m = re.search(r"stopped: (.*)", err2)
+                verdict, what = "fault", [(m.group(1) if m else f"exit {rc2}")[:90]]
+            elif got != want:
+                if STORE_REPORT.sub("", got) == STORE_REPORT.sub("", want):
+                    verdict, what = "stores", [""]
+                else:
+                    a, b = want.splitlines(), got.splitlines()
+                    k = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
+                    verdict, what = "differ", [
+                        f"line {k}: {(a[k] if k < len(a) else '(end)')[:60]!r} / {(b[k] if k < len(b) else '(end)')[:60]!r}"
+                        + (f" (stderr: {err2.strip().splitlines()[-1][:80]})" if err2.strip() else "")
+                    ]
+            else:
+                leaked = [int(m.group(1)) if m else 0
+                          for m in (re.search(r"(\d+) stores not freed at program exit", e) for e in (err, err2))]
+                if leaked[0] != leaked[1]:
+                    verdict, what = "leak", [f"interpreter {leaked[0]}, runner {leaked[1]}"]
+                else:
+                    verdict, what = "agree", [""]
+        if front_std and not test and verdict_cache.enabled() and verdict in ("agree", "refused", "unscoped", "unpassed", "unwritten", "stopped"):
+            verdict_cache.set_front_verdict(ROOT_DIR, loft, env, f, libs, verdict, what)
+        return f, verdict, what
+    finally:
+        shutil.rmtree(job_tmp, ignore_errors=True)
 
 
 STORE_REPORT = re.compile(r"^(stores: \d+ live|  #\d+ ).*\n", re.M)
@@ -184,7 +234,7 @@ STORE_REPORT = re.compile(r"^(stores: \d+ live|  #\d+ ).*\n", re.M)
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--loft", default=None, help="the loft binary (default: target/release/loft)")
-    ap.add_argument("--jobs", type=int, default=6)
+    ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 6, 16))
     ap.add_argument("--scripts-only", action="store_true", help="tests/scripts only, not the language suite")
     ap.add_argument("--functions", action="store_true",
                     help="also every test function of the test files, each as a program of its own")
@@ -224,15 +274,14 @@ def main():
         # exhausted`), so it is a development build — a measurement, not what ships.
         # `LOFT_RUNNER_BIN`: a runner already built from this tree (the build is minutes).
         prebuilt = os.environ.get("LOFT_RUNNER_BIN")
-        p = subprocess.CompletedProcess([], 0, "", "") if prebuilt else subprocess.run([loft, "--native-c", *([] if o.front else ["--ship"]), "--out", out,
-                            "--lib", os.path.join(root, "selfhost", "src"),
-                            "--lib", os.path.join(root, "selfhost", "crt", "src"),
-                            os.path.join(root, "selfhost", "bench",
-                                         "run_front.loft" if o.front else "run_image_run.loft")],
-                           capture_output=True, text=True, env=env, timeout=1800)
-        runner = prebuilt or os.path.join(out, "run_front" if o.front else "run_image_run")
-        if not os.path.exists(runner):
-            sys.exit(f"the runner did not build:\n{p.stderr[-2000:]}")
+        libs = (os.path.join(root, "selfhost", "src"), os.path.join(root, "selfhost", "crt", "src"))
+        if prebuilt:
+            runner = prebuilt
+        elif o.front:
+            runner = scratch.unified_front_tool(root, loft, "run_front", env, timeout=1800)
+        else:
+            runner = scratch.cached_tool(root, loft, os.path.join(root, "selfhost", "bench", "run_image_run.loft"),
+                                         env, ship=True, libs=libs, timeout=1800)
         # Absolute: each program runs from its own directory, where a path relative to the
         # working directory (a relative LOFT_SUITE_DIR) does not resolve.
         corpus = [os.path.abspath(f) for f in census.corpus(root, suite if os.path.isdir(suite) else None,
@@ -252,12 +301,9 @@ def main():
         # The front layer's library counts: what an empty program's image holds (as gate E).
         front_std = None
         if o.front:
-            empty = os.path.join(tmp, "empty.loft")
-            with open(empty, "w", encoding="utf-8") as fh:
-                fh.write("fn main() {}\n")
             front_std = os.path.join(tmp, "std.store")
-            subprocess.run([loft, empty], env={**env, "LOFT_EMIT_PARSED": front_std}, capture_output=True,
-                           timeout=300)
+            if not verdict_cache.ensure_std_store(root, loft, env, front_std):
+                sys.exit("the empty program wrote no image")
         counts = collections.Counter()
         ops = collections.Counter()
         shown = []

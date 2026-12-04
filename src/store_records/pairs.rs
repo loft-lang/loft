@@ -463,10 +463,54 @@ impl Run<'_> {
             st.rel.insert(key, cs);
             Some(st)
         };
-        (
-            distinct.and_then(|d| refine(d, &may_distinct, false)),
-            same.and_then(|s| refine(s, &may_same, true)),
-        )
+        let same = same.and_then(|s| refine(s, &may_same, true)).map(|mut s| {
+            self.same_slot_holds(&mut s, key);
+            s
+        });
+        (distinct.and_then(|d| refine(d, &may_distinct, false)), same)
+    }
+
+    /// The SAME arm of a slot's test with a local `q`: the two are one store, so a store the
+    /// record holds through THAT slot wherever it is live, `q` names there too — `q` joins
+    /// each holder set and alternative naming the record.  Only a store no other slot of the
+    /// record may hold.  `LOFT_RECORDS_NO_SAME_SLOT_HOLDS=1` leaves `q` out.
+    fn same_slot_holds(&self, st: &mut State, key: (Place, Place)) {
+        let (Place::Slot(r, off), Place::Var(q)) = key else {
+            return;
+        };
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_SAME_SLOT_HOLDS").is_some()) {
+            return;
+        }
+        let recs = Self::stores_of(&Self::pts(st, r));
+        let mut via_slot: BTreeSet<SKey> = BTreeSet::new();
+        let mut elsewhere: BTreeSet<SKey> = BTreeSet::new();
+        for rk in &recs {
+            // Another OWNER slot (one the record's cascade frees) holding the store; a view
+            // capture beside it holds nothing.
+            let frees = self.cascade_frees(*rk);
+            if let Some(m) = st.slots.get(rk) {
+                for (o, v) in m {
+                    if *o == off {
+                        via_slot.extend(Self::stores_of(&v.pts));
+                    } else if frees.as_ref().is_none_or(|f| f.contains(o)) {
+                        elsewhere.extend(Self::stores_of(&v.pts));
+                    }
+                }
+            }
+        }
+        for (k, info) in &mut st.stores {
+            if !info.has(super::LIVE) || !via_slot.contains(k) || elsewhere.contains(k) {
+                continue;
+            }
+            if info.live.contains(&r) {
+                info.live.insert(q);
+            }
+            for a in &mut info.alts {
+                if a.contains(&r) {
+                    a.insert(q);
+                }
+            }
+        }
     }
 
     /// How the cascade of record local `w` ends store `k`, read off a kept pair of one of its
@@ -540,49 +584,6 @@ impl Run<'_> {
         Some((q, combos.iter().any(|c| c.1 == kp && c.2 == kp)))
     }
 
-    /// After a test narrowed what a record local names (`OpStoreLive(r)`, a null test of it):
-    /// each local a kept pair ties to one of its slots is narrowed to the combinations the
-    /// record still admits.  A local left naming ONE store names it on every path, so it holds
-    /// that store wherever the store is live.
-    pub(super) fn pairs_settle(&self, st: State) -> State {
-        // `LOFT_RECORDS_NO_PAIR_SETTLE=1`: a test narrows only what it names.
-        if self.pairs.is_empty()
-            || st.rel.is_empty()
-            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PAIR_SETTLE").is_some())
-        {
-            return st;
-        }
-        let mut st = st;
-        let keys: Vec<(Place, Place)> = st.rel.keys().copied().collect();
-        for key in keys {
-            let (Place::Slot(..), Place::Var(q)) = key else {
-                continue;
-            };
-            if !st.rel.contains_key(&key) {
-                continue;
-            }
-            let to: Pts = rel_get(&st, key).iter().map(|c| c.2).collect();
-            let from = Self::pts(&st, q);
-            if to.is_empty() || !to.is_subset(&from) {
-                continue;
-            }
-            if to != from {
-                Self::narrow(&mut st, q, to.clone());
-            }
-            if let [k] = Self::stores_of(&to)[..]
-                && to.len() == 1
-                && let Some(info) = st.stores.get_mut(&k)
-                && info.has(super::LIVE)
-            {
-                info.live.insert(q);
-                for a in &mut info.alts {
-                    a.insert(q);
-                }
-            }
-        }
-        st
-    }
-
     /// Narrow a place to `to`; `false` where that leaves no path.
     fn narrow_place(st: &mut State, p: Place, to: Pts) -> bool {
         match p {
@@ -594,10 +595,10 @@ impl Run<'_> {
             }
             Place::Slot(r, off) => {
                 let held = Self::held_by_record(st, r, Some(off));
-                if held.iter().all(|h| to.contains(h)) {
-                    return true;
+                if !held.iter().all(|h| to.contains(h)) {
+                    Self::narrow_slot(st, r, off, |h| to.contains(h));
                 }
-                Self::narrow_slot(st, r, off, |h| to.contains(h))
+                true
             }
         }
     }

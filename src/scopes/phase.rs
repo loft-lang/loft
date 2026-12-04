@@ -152,17 +152,13 @@ pub(super) fn run_scan_phase(
     for w in write_backs {
         let def = data.def(d_nr);
         let at = def.position();
-        let view_tp = orig_vars.tp(w.view).base();
-        let view_type = (
-            data.display_type_name(view_tp),
-            matches!(view_tp, Type::Enum(_, true, _)),
-        );
+        let view_type = data.display_type_name(orig_vars.tp(w.view).base());
         crate::copy_manifest::note_written_back_view(
             data,
             orig_vars.name(w.view),
             orig_vars.name(w.container),
             &def.original_name(),
-            (view_type.0.as_str(), view_type.1),
+            &view_type,
             w.written_at,
             (at.file.as_str(), if w.line == 0 { at.line } else { w.line }),
         );
@@ -190,6 +186,9 @@ pub(super) fn run_scan_phase(
         scan_depth: 0,
         lift_counter: 0,
         lift_vars: Vec::new(),
+        ncc_lifts: Vec::new(),
+        ncc_home: HashMap::default(),
+        ncc_bound: HashMap::default(),
         lift_texts: Vec::new(),
         ret_temp_counter: 0,
         paired_witness: HashMap::default(),

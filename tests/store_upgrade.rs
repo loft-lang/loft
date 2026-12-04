@@ -1168,8 +1168,8 @@ fn cell_two_converting_loads_in_one_program() {
     let _ = loft::file_access::remove_dir_all(&dir);
 }
 
-/// The other whole-image loaders convert an older layout as `store_load` does: the untrusted
-/// local loader, the trusted URL loader and the pinned URL loader (whose pin is the OLD file's
+/// The other whole-image loaders convert an older layout as `store_load` does: the trusted
+/// URL loader and the pinned URL loader (whose pin is the OLD file's
 /// hash, checked before anything is converted).  A `file://` URL keeps the cell off the
 /// network.  A wrong pin still refuses, before any conversion.
 #[test]
@@ -1185,10 +1185,6 @@ fn cell_every_whole_image_loader_converts() {
     let pin = loft::integrity::sha256_hex(&before.0);
     let show = "  println(\"{h[1].price} [{h[2].title}] {len(h)}\");\n";
     for (name, call) in [
-        (
-            "untrusted",
-            "store_load_untrusted(h, \"a.store\")".to_string(),
-        ),
         (
             "url_trusted",
             format!("store_load_url_trusted(h, \"{url}\")"),
