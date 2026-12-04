@@ -63,6 +63,11 @@ this section is their record.
 - **Detail as small structures.**  "the rest of the detail will become smaller versions of
   in world structures placed on top or inside the meshes in a lower scale and possibly a
   rotation."
+- **Goals, not the state of the work.**  "we have not implemented a set of different things
+  yet. But goals do not need to describe the current state of affairs. This is a multi-year
+  project."  Nothing in this section says what is built, and a part that is not built is not
+  a defect of the goal.  loft's own page separates the two the same way: "A Check stays the
+  same over time; its result does not" ([GOALS.md](GOALS.md)).
 
 The same construction is already designed elsewhere in the stack: crawler's
 [STENCILS.md](https://github.com/jjstwerff/crawler/blob/main/STENCILS.md) (layered stencils
