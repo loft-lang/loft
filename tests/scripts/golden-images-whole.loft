@@ -3,7 +3,7 @@
 //
 // THE GOLDEN IMAGES READ WHOLE (formal/structures.md § Conformance, `@FR-S-Format`,
 // `@FR-S-Gate`, `@FR-S-Hash`, `@FR-S-Index`, `@FR-S-Tree`, `@FR-S-Vector`).  Every image in
-// `tests/golden/images/h3-i2-r1-t1/` and `h3-i2-r1-t2/` was written by an EARLIER build
+// `tests/golden/images/h3-i2-r1-t1/`, `h3-i2-r1-t2/` and `h4-i2-r1-t2/` was written by an EARLIER build
 // (`scripts/golden_images.sh`) and is never written again, so this file is the one place a byte layout that moved in writer
 // and reader alike is seen: a same-build test writes and reads under the same rules and passes.
 // Each image is loaded whole (`store_load`) and every record is checked against the formula
@@ -38,8 +38,10 @@ struct GInner { a: integer, b: text }
 struct GRoot { title: text, nums: vector<integer>, inner: GInner, kind: GKind, f: float, small: integer limit(-100, 100) }
 
 // Each set is read by every check: t1 written before loft#2241 (its trie under placement token
-// 1, which a whole load converts and a paged read reads as written), t2 by the build after.
-fn sets() -> vector<text> { ["h3-i2-r1-t1", "h3-i2-r1-t2"] }
+// 1, which a whole load converts and a paged read reads as written), t2 by the build after,
+// h4 with its inline hash dense (`(S-Inline)`; an h3 inline table is converted by a whole load
+// and read as written by a paged one).
+fn sets() -> vector<text> { ["h3-i2-r1-t1", "h3-i2-r1-t2", "h4-i2-r1-t2"] }
 
 fn img(set: text, name: text) -> text { "tests/golden/images/{set}/{name}.store" }
 

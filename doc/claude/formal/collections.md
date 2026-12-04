@@ -567,8 +567,9 @@ loft-suite/rules/collections/Slice-Open/a-spatial-slice-answers-the-records-its-
                 table records its slot width in its header: a table with untagged 4-byte slots
                 is read as it is written and rebuilt tagged when it next grows.
   (Col-Inline)  (@C105, @C152) a hash whose element type T is ADMITTED keeps its entries IN the
-                bucket table, one per bucket beside its tag: a probe and the entry it answers
-                share the table.  An entry MOVES only when the table grows (a keyed add, which
+                bucket table's record, in insertion order, each bucket naming its entry by the
+                insertion number beside its tag (S-Inline): a probe and the entry it answers
+                share the record, and an empty bucket holds no entry space.  An entry MOVES only when the table grows (a keyed add, which
                 ends every view already — binding.md B-Disturb) and when a store is loaded or
                 compacted; a removal leaves a tombstone, so a walk that removes as it goes sees
                 no entry move.  T is admitted when its entries are the table's own: no

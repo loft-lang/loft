@@ -110,9 +110,10 @@ levers of the same pass carry no switch because they have no second answer to bi
 miss on a collection with no lazy binding answers at once (`Stores::lazy_bound`, a lookup
 loop that misses half the time −20 %), and a whole word fed to the hasher on a word boundary
 is one inline round (`SipHasher13::write_u64`, digest pinned by `siphash_std_parity`).
-**`LOFT_NO_HALF_LOAD=1`** (runtime, BOTH backends) rebuilds a `hash` table at three quarters
-full again instead of at half — a writer's policy no reader assumes, so stores written under
-either read under both; with it off a miss walks ~1 bucket where it walked 5 at the old
+**`LOFT_NO_HALF_LOAD=1`** (runtime, the interpreter only: the C runtime has no switch and
+always rebuilds at half) rebuilds an arena `hash` table at three quarters full again instead of
+at half — an inline table's entry area holds half its buckets (`(S-Inline)`), so it keeps the
+half rule — a writer's policy no reader assumes, so stores written under either read under both; with it off a miss walks ~1 bucket where it walked 5 at the old
 threshold (removal −25 %, the vector + hash group −22 %, fill −21 %), for ~3.6 bytes an entry
 more bucket array — and is the bisect step for a `hash` whose table size matters.
 **`LOFT_NO_POW2_BUCKETS=1`** (`@FR-Col-Bucket`, @C146; runtime, BOTH backends) grows and

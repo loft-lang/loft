@@ -457,10 +457,11 @@ Collision resolution is **linear probing**: on collision, advance slot index by 
 length * 2 >= elms        // LOFT_NO_HALF_LOAD=1: length * 4 >= elms * 3
 ```
 
-— a table is rebuilt at HALF full; an inline table counts its tombstones in `length`.  A miss
-walks to the first empty bucket, 2.5 buckets on average at half load against 8.5 at three
-quarters; the price is the bucket array, ~10.7 bytes an entry of 4-byte slots averaged over a
-doubling instead of ~7.1.  It is a WRITER's policy: no reader assumes a load, so stores written
+— a table is rebuilt at HALF full.  An inline table asks `hash::inline_full` instead: its
+entry area holds half its buckets, live entries and tombstones together (`(S-Inline)`), and
+it is rebuilt when that area is full.  A miss walks to the first empty bucket, through every
+tombstone, 2.5 buckets on average at half load against 8.5 at three quarters; a tag rejects a
+wrong bucket without shortening the walk.  It is a WRITER's policy: no reader assumes a load, so stores written
 under either rule read under both.  When it is met after an insertion, the table is rebuilt
 into a new record with doubled capacity, and the arena's four fields travel with it —
 leaving them behind would strand every chunk and hand out index 1 again on top of a live

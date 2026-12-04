@@ -28,8 +28,10 @@
 // So: `tail%` ranks candidates, it does not size the return.  Treat a reading
 // near 11% as "nothing to get back" rather than "a little to get back".
 fn test_store_reclaim_leaves_a_growth_reserve_the_report_does_not_show() {
+  // Labels long enough to be most of the store: the half dropped is then a tail well above
+  // the reserve, whatever room the table itself takes.
   h: hash<Rec947[id]> = [];
-  for i in 0..4000 { h += [Rec947 { id: i, label: "cell-{i}-padding-padding" }] }
+  for i in 0..4000 { h += [Rec947 { id: i, label: "cell-{i}-padding-padding-padding-padding-padding-padding-padding-padding" }] }
   for i in 2000..4000 { h[i] = null }
 
   before = pct947(store_memory(), "tail");
@@ -52,7 +54,7 @@ fn test_store_reclaim_leaves_a_growth_reserve_the_report_does_not_show() {
   for r in h { live = live + 1 - r.id * 0 }
   assert(live == 2000, "every surviving record is still there, got {live}");
   kept = h[7];
-  assert(kept != null && kept.label == "cell-7-padding-padding",
+  assert(kept != null && kept.label == "cell-7-padding-padding-padding-padding-padding-padding-padding-padding",
          "and reads back its own value, not re-faulted bytes");
 
   // a second call with nothing newly dropped gives back nothing

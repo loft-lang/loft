@@ -80,6 +80,13 @@ a read went from about 930 ns to 80 ns.
 **Loading a checked image costs less.**  `store_load`'s check of a large file adds about a
 fifth to the load, where it added up to half again; a small file is unchanged.
 
+**A `hash` of small records takes about a third less memory, and fills faster.**  A table kept
+room for a record beside every empty slot; it now keeps its records packed together.  A
+100,000-record table went from 6 MB to 4 MB and fills about a fifth faster compiled; lookups
+and walks are a few percent faster.  Stores written by earlier releases load as before and are
+saved in the new form.  A store saved by this release can't be read by an earlier one: that
+release refuses it and says so, rather than reading it wrong.
+
 ### Bug fixes
 
 **A store with an `else` that does not fit its slot logs nothing.**  `h: u8 = 250; h += 10

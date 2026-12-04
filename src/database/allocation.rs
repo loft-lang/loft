@@ -6613,8 +6613,8 @@ impl Stores {
         // `@FR-S-Sound` — the loader asks the walk before anything follows a number the
         // image holds, the rebase below included.  Every loader does (@C178); `checked` is
         // false only for an image this runtime produced itself (a layout conversion).
-        let sound = if checked
-            && !self.verify_image_ok(
+        let sound = if checked {
+            match self.verify_image_ok(
                 &DbRef {
                     store_nr: slot,
                     rec: crate::store::PRIMARY,
@@ -6622,7 +6622,15 @@ impl Stores {
                 },
                 recorded,
             ) {
-            Err("a number inside it does not hold (the lines above say which)".to_string())
+                None => {
+                    Err("a number inside it does not hold (the lines above say which)".to_string())
+                }
+                // `(S-Inline)` — an inline table written with its entries at their buckets is
+                // made dense before anything reads it through this build's placement.
+                Some(older) => older.into_iter().try_for_each(|(nr, claim)| {
+                    crate::hash::inline_densify(&mut self.allocations[nr as usize], claim)
+                }),
+            }
         } else {
             Ok(())
         };
@@ -7198,24 +7206,29 @@ impl Stores {
     /// After a `store_load*`, `store_verify(local)` checks that the relocating
     /// working-set copy left no pointer aimed outside the store.
     pub fn verify_graph_ok(&self, r: &DbRef) -> bool {
-        self.verify_as(r, super::image_sound::Own::Live)
+        self.verify_as(r, super::image_sound::Own::Live).is_some()
     }
 
     /// [`Self::verify_graph_ok`] for an image standing in its slot before it is adopted, its
-    /// stored references still naming the slot it was written from (`recorded`).
-    pub(super) fn verify_image_ok(&self, r: &DbRef, recorded: Option<u16>) -> bool {
+    /// stored references still naming the slot it was written from (`recorded`).  Sound, it
+    /// answers the inline hash tables written at their buckets, for the loader to convert.
+    pub(super) fn verify_image_ok(
+        &self,
+        r: &DbRef,
+        recorded: Option<u16>,
+    ) -> Option<Vec<(u16, u32)>> {
         self.verify_as(r, super::image_sound::Own::Image(recorded))
     }
 
-    fn verify_as(&self, r: &DbRef, own: super::image_sound::Own) -> bool {
+    fn verify_as(&self, r: &DbRef, own: super::image_sound::Own) -> Option<Vec<(u16, u32)>> {
         let tp = self.allocations[r.store_nr as usize].known_type;
         if tp == u16::MAX {
-            return false;
+            return None;
         }
         let tp = self.type_at(r, tp);
         let mut problems = 0u32;
-        self.validate_image_claims(r, tp, "store_verify", &mut problems, own);
-        problems == 0
+        let older = self.validate_image_claims(r, tp, "store_verify", &mut problems, own);
+        (problems == 0).then_some(older)
     }
 
     /// loft#790 — the type of what `r` actually POINTS AT, given the type its

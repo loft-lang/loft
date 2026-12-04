@@ -212,7 +212,7 @@ impl Stores {
             // conversion follows a number of it — every loader walks what it loads, this one
             // included.  Its stored references still name the slot it was written from.
             let mut problems = 0u32;
-            self.validate_image_claims(
+            let older = self.validate_image_claims(
                 &DbRef {
                     store_nr: slot,
                     rec: crate::store::PRIMARY,
@@ -228,6 +228,10 @@ impl Stores {
                     "a number inside the stored image does not hold (the lines above say which)"
                         .to_string(),
                 );
+            }
+            // `(S-Inline)` — the conversion reads entries through this build's placement.
+            for (nr, claim) in older {
+                crate::hash::inline_densify(&mut self.allocations[nr as usize], claim)?;
             }
             let mut run = Run {
                 map: &map,

@@ -1,8 +1,11 @@
 """Plan @PLN238 probe. Write a DENSE variant of an emitted unit: an inline hash entry lives at its insertion number
 (seq - 1) in an entries area of count/2 slots, instead of at its bucket's position.  Probe only."""
 import sys
+if len(sys.argv) != 3 or sys.argv[1] in ("-h", "--help"):
+    print(__doc__ + "\nusage: densevar.py <unit.c> <out.c>")
+    sys.exit(0 if sys.argv[1:2] in (["-h"], ["--help"]) else 2)
 src, out = sys.argv[1], sys.argv[2]
-s = open(src).read()
+s = open(src, encoding='utf-8').read()
 def sub(a, b, n=1):
     global s
     c = s.count(a)
@@ -94,5 +97,5 @@ sub('''    uint32_t at = (rec.pos - base) / h.stride;
         at = (at + 1) & mask;
     }''')
 sub('return loft_h_inline_remove(cx, s, claim, rec);', 'return loft_h_inline_remove(cx, s, claim, rec, keys, nk);')
-open(out, 'w').write(s)
+open(out, 'w', encoding='utf-8').write(s)
 print(out, 'ok')

@@ -1101,16 +1101,26 @@ pub fn find_hash_entry<P: PageProvider>(
         crate::hash::SLOT_BYTES
     };
     let stride = crate::hash::stride_of(flags);
-    // `(Col-Inline)` — an inline table's entry is in the table record, at its bucket.
+    // `(Col-Inline)` — an inline table's entry is in the table record: entry number `slot` of
+    // a dense one (`(S-Inline)`), at its bucket in one written before (no `DENSE`), read as
+    // it was written.
     let inline = flags & crate::hash::INLINE != 0;
+    let dense = flags & crate::hash::DENSE != 0;
     let elms = if inline {
         crate::hash::inline_count_of(flags)
     } else {
         crate::hash::slots_in(room - crate::hash::RESERVED_WORDS, sb)
     };
     // An inline table's count comes from its flags: its buckets and entries must fit the record.
+    let places = if dense {
+        crate::hash::inline_capacity(elms)
+    } else {
+        elms
+    };
     if inline
-        && u64::from(crate::hash::BUCKET0) + u64::from(elms) * (8 + u64::from(stride))
+        && u64::from(crate::hash::BUCKET0)
+            + u64::from(elms) * 8
+            + u64::from(places) * u64::from(stride)
             > u64::from(room) * 8
     {
         return (0, 0);
@@ -1125,8 +1135,13 @@ pub fn find_hash_entry<P: PageProvider>(
         }
         let (rec, pos) = if !inline {
             entry_at(reader, claim, slot, stride)
-        } else if slot == crate::hash::TOMB {
+        } else if slot == crate::hash::TOMB || (dense && slot > places) {
             (0, 0)
+        } else if dense {
+            (
+                claim,
+                crate::hash::inline_pos(crate::hash::ent0(elms), slot, stride),
+            )
         } else {
             (claim, crate::hash::ent0(elms) + index * stride)
         };

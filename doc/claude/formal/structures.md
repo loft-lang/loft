@@ -217,7 +217,8 @@ it may place blocks differently, but it must write each kind of block the same w
                   the element's (0 only on an arena table that borrows); an inline table's
                   slots and entries lie inside its record (S-Inline); no more slots are in use
                   than its counts say (an inline table's tombstones included), and the counts
-                  are no more than its slots; an arena (S-Arena) has a chunk record of at
+                  are no more than its slots — an inline table's no more than its entry area's
+                  places, each number named once and the next one to hand out one past them; an arena (S-Arena) has a chunk record of at
                   least its chunk's size for every index below its cursor and names no record
                   twice; each slot names an index below the cursor, once, or a record that
                   holds an element; the free list runs through indices below the cursor that
@@ -329,10 +330,15 @@ from elsewhere refuses on it.
               Index i (1-based) lies in the chunk and at the offset this tiling gives i − 1.
               A freed entry is threaded through its first 4 bytes.
   (S-Inline)  an INLINE table (Col-Inline) holds its entries in its own record: slot i is 8
-              bytes, an insertion sequence number at +0 (0 empty, 0xFFFFFFFF removed) and the
-              tag at +4, and its entry lies at 32 + count·8 + i·stride.  Its count is the largest
-              power of two the record holds at 8 + stride bytes per slot.  A walk yields entries
-              in sequence order; a removal leaves its tombstone until the table is rebuilt.
+              bytes, an insertion number n at +0 (0 empty, 0xFFFFFFFF removed) and the tag at
+              +4, and entry n lies at 32 + count·8 + (n − 1)·stride, in an entry area of
+              ⌈count / 2⌉ places — the entries a table holds, live and removed, before it is
+              rebuilt.  Its count is the largest power of two whose slots and entry area the
+              record holds.  The numbers handed out are 1 … live + removed, each once; a rebuild
+              renumbers the live entries 1 … live in their order.  A walk yields entries in
+              insertion order; a removal leaves its tombstone, and its entry's place, until the
+              table is rebuilt.  The header's DENSE bit says so; a table without it (placement
+              3) kept entry i at 32 + count·8 + i·stride, and a whole-image load converts it.
 ```
 
 **In words.** Five numbers in a fixed header, then a run of slots; a slot names an entry by

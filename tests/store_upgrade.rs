@@ -1694,6 +1694,56 @@ fn cell_an_older_token_image_meets_the_release_floor() {
     }
 }
 
+/// `@FR-S-Inline` × `@FR-S-Format` — an inline hash written under placement 3 (each entry at its
+/// bucket) with tombstones among its buckets reads right through a LAYOUT change: the converter
+/// reads the old table only after the load's walk has made it dense.  The image is
+/// `tests/golden/images/inline-removed-h3` (`inline-removed.loft`): keys 3i for i in 0..500,
+/// those with i mod 4 = 1 removed, `n` = "n{i}"; the reader's `T` gains a field.
+///   375 live: 500 − 125 removed; the lookups find all 375
+///   nsum 1418: the live `n` lengths, 7·2 (i < 10) + 68·3 (i < 100) + 300·4
+///   walk 280875: 3·Σi over the live i = 3·(124750 − 31125)
+///   k 3 (i = 1) is gone, k 6 (i = 2) is there; an add and a remove keep 375
+/// Read on both backends converting in memory, then after `loft layout upgrade`.  Falsified with
+/// `hash::inline_densify` answering at once (the interpreter refuses the image: "not loaded"),
+/// and again with `loft_h_inline_densify` alone (the C runtime refuses it).
+#[test]
+fn cell_an_older_inline_hash_upgrades() {
+    let images = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/golden/images/inline-removed-h3");
+    let dir = cell_dir("inline_h3");
+    for f in ["inline.store", "inline.store.dschema"] {
+        let to = dir.join(f.replace("inline", "a"));
+        loft::file_access::write(to, loft::file_access::read(images.join(f)).unwrap()).unwrap();
+    }
+    let reader = reader(
+        "struct T { k: integer, n: text, x: integer }\nstruct W { h: hash<T[k]> }\n",
+        "  hits = 0; nsum = 0;\n  for i in 0..500 { e = w.h[i * 3]; if e != null { hits += 1; nsum += len(e.n); } }\n  \
+         walk = 0; for t in w.h { walk += t.k; }\n  w.h += [T { k: 9999, n: \"z\", x: 1 }];\n  w.h[0] = null;\n  \
+         println(\"{len(w.h)} {hits} {nsum} {walk} {w.h[3] == null} {w.h[6] != null} {store_verify(w)}\");\n",
+    );
+    loft::file_access::write(dir.join("b.loft"), &reader).unwrap();
+    let expect = "375 375 1418 280875 true true true\n";
+    let before = store_bytes(&dir);
+    for when in ["converting in memory", "after the upgrade"] {
+        for mode in ["--interpret", "--native"] {
+            let (code, out, err) = run_loft(&dir, &[mode, "b.loft"]);
+            assert!(
+                code == 0 && out == expect,
+                "{when} {mode}: ({code})\n{out}\n{err}"
+            );
+        }
+        if when == "converting in memory" {
+            assert!(
+                store_bytes(&dir) == before,
+                "a converting store_load changed the file"
+            );
+            let (code, out, err) = run_loft(&dir, &["layout", "upgrade", "b.loft", "a.store"]);
+            assert_eq!(code, 0, "the upgrade was refused:\n{out}\n{err}");
+        }
+    }
+    let _ = loft::file_access::remove_dir_all(&dir);
+}
+
 /// Case 5: a store that records no release predates the recording and is read, as a sidecar
 /// without a `schema=` line is — an existing store is never newly refused by a floor.
 #[test]

@@ -9,9 +9,11 @@ Issue: [loft-lang/plans#238](https://github.com/loft-lang/plans/issues/238).
 
 ## Status
 
-NEXT.  The layout is probed on the emitted C, with identical results in every program
-measured; nothing is built.  The probes and the scripts that make them are in
-[`probes/`](probes/).
+ACTIVE — P1 is built and validated on both backends; P2 and P3 are open.  P1 measured
+`build_index` 6.94 → 5.32 ms compiled (3.62× → 2.80× Rust), `field_add_cell` −7 %, and no
+routine slower, every hash the twin's ([keyed.md § What the dense inline table
+bought](../../../../bench/portal/analysis/keyed.md)).  The probes
+and the scripts that make them are in [`probes/`](probes/).
 
 ## Goal
 
@@ -114,6 +116,12 @@ The axes the layout touches, each crossed on both backends before P1 closes:
 | P2 | S | removal handed its bucket by the lookup that found the entry | keyed `hash_remove` and the probe's small-table removals stay above today's cost |
 | P3 | S | the crossing pass, probes in `probes/` | any matrix cell, or an outside idiom, answers differently on one backend |
 
+P1's guards: the hash cells and the store suite on both backends; the golden set
+`h4-i2-r1-t2` beside the `h3` sets (`golden-images-{whole,paged}.loft`); the token-3 image
+`inline-removed-h3` read through a layout upgrade (`store_upgrade.rs`
+`cell_an_older_inline_hash_upgrades`, falsified per backend); the placement pins in
+`layout_golden.rs`.
+
 P1 is one phase because the in-memory layout, the image writer and the readers share the
 definition of where an entry lives: splitting them leaves a build that writes images it
 cannot read.
@@ -124,13 +132,16 @@ cannot read.
    probe's way), hand the bucket from the lookup that preceded the removal (P2's plan), or
    store a back-index per entry (4 more bytes per entry).  The lookup hand-over costs no
    memory; check that every removal route has a lookup in front of it.
-2. **The entries area's size** must follow `is_full`'s one rule, not a hard-coded half:
-   the 0.75 switch needs three quarters.  One function should answer "how many entries
-   before a rebuild", and both the sizing and the check should call it.
-3. **An older store.**  `(Col-Inline)` already lets an entry move when a store is loaded,
-   so converting on load needs no second layout in the code.  The `@C152` alternative,
-   both layouts side by side with a header flag, keeps old stores unchanged but carries
-   two layouts forever.  Recommendation: convert on load.
+2. **The entries area's size** — settled in P1: `hash::inline_capacity` (⌈count / 2⌉) is
+   the one answer to "how many entries before a rebuild", and the sizing and the fullness
+   check (`inline_full`) both call it.  `LOFT_NO_HALF_LOAD` keeps applying to arena tables
+   only: an inline table at three quarters would need a larger entry area for a policy the
+   measurements above reject.
+3. **An older store** — settled in P1: converted on load.  A whole-image load and an upgrade
+   make each older inline table dense (`inline_densify`, the C `loft_h_inline_densify`); a
+   paged read reads it in place, telling the two apart by the header's `DENSE` bit.  Both
+   gates read a `HASH` 2 or 3 part as this build's (`placement::read_as_own`,
+   `loft_hash_read_as_own`).
 4. **The bucket's tag width.**  With entries dense, the bucket array is the whole sparse
    part (2 MB at 262,144 buckets).  A narrower tag would shrink it further but rejects
    fewer wrong buckets.  Measure only after P1.
@@ -144,14 +155,16 @@ cannot read.
 
 ## Documentation
 
-- `doc/claude/formal/collections.md` `(Col-Inline)`: "one per bucket beside its tag"
-  becomes the dense area named by insertion number; `structures.md` where it restates it.
-- `src/placement.rs` `HASH` / `HASH_READS` and their doc comment; `doc/claude/PLACEMENT.md`
-  if it names the layout.
-- `src/hash.rs` `is_full`: the load limit's measured reason (the walk length, above).
-- `bench/portal/analysis/keyed.md`: the load-limit and dense measurements.
-- `CHANGELOG.md` and `doc/claude/COMPATIBILITY.md`: the store image format change.  The
-  PR carries `freeze:broken`.
+- DONE (P1) `doc/claude/formal/collections.md` `(Col-Inline)`, `structures.md` `(S-Inline)`
+  and `S-Hash`'s soundness clause.
+- DONE (P1) `src/placement.rs` `HASH` / `HASH_READS` and their doc comment; `PLACEMENT.md`
+  does not name the layout.
+- DONE (P1) `src/hash.rs` `is_full`: the load limit's measured reason;
+  `DATABASE_INDEXES.md` and `BOTH_BACKEND_RUNTIME_SWITCHES.md` (`LOFT_NO_HALF_LOAD` is
+  interpreter-only and arena-only).
+- DONE (P1) `bench/portal/analysis/keyed.md`: the load-limit and dense measurements.
+- DONE (P1) `CHANGELOG.md`; `COMPATIBILITY.md` rule 4 already states what holds (older
+  stores read, an older loft refuses a newer one).  The PR carries `freeze:broken`.
 
 ## See also
 

@@ -39,6 +39,8 @@ doc/claude/plans/236-feature-crossings/probes/p2-recursive/run_probes.sh	--help
 doc/claude/plans/236-feature-crossings/probes/p2-recursive/view_scan.py	--help
 doc/claude/plans/237-record-keyed-holders/probes/shapes_compare.py	--help
 doc/claude/plans/237-record-keyed-holders/probes/stash_matrix.py	--help
+doc/claude/plans/238-dense-inline-hash/probes/densevar.py	--help
+doc/claude/plans/238-dense-inline-hash/probes/loadvar.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/grammar_gen.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/ownership_fuzz.py	--help
 doc/claude/presentations/par/build_par_slides.sh	--help

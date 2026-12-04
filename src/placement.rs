@@ -90,14 +90,20 @@ const BASELINE: &str = "1";
 /// a table may keep its entries in its own record, and each table records which in its
 /// header (`(Col-Layouts)`, @C152).  A build before them reads such a table as untagged and
 /// would misread it, so it must REFUSE a store carrying `3` — which a token it does not know
-/// makes it do.  This build reads a `2` store as it was written ([`HASH_READS`]).
-pub const HASH: &str = "3";
+/// makes it do.
+///
+/// `4` is the dense inline table (`(S-Inline)`, @PLN238): entry number `n` lies at place `n` of
+/// an entry area half the bucket count, where `3` kept each entry at its bucket.  A table says
+/// which in its header (`hash::DENSE`).  This build reads a `2` or `3` store ([`HASH_READS`]):
+/// a whole-image load converts a `3` inline table in place (`hash::inline_densify`), and a
+/// paged read reads it as it was written.
+pub const HASH: &str = "4";
 
 /// The older [`HASH`] tokens this build reads as they were written (@C152): every table of a
 /// `2` store is an arena table of untagged slots, which a `3` table's header can also say, so
 /// such a store is handed over unchanged — no conversion, no refusal.  `1` is not here: a slot
 /// of a `1` store holds a record number, not an arena index.
-pub const HASH_READS: &[&str] = &["2"];
+pub const HASH_READS: &[&str] = &["2", "3"];
 
 /// Does this build read a `hash` written under placement `token`?
 #[must_use]
