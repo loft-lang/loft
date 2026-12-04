@@ -5,9 +5,11 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # LAVITION_GOALS.md — what lavition is for, and the goals that serve it
 
-Our own games are not the goal.  They are the proof: crawler is "the proof and the forcing
-function, not the product", and "The game is there for the engine and the libraries behind
-it".  The real goal is the game **someone else** makes on the libraries and the editor: a
+Our own games are the proof, and that is their point now: crawler is "the proof and the
+forcing function, not the product", and "The game is there for the engine and the libraries
+behind it".  The proof is for us and for the outside world: "It proves what loft/lavition
+can do for them."  Releasing them comes later: "Eventually I want to release games too."
+The goal they prove is the game **someone else** makes on the libraries and the editor: a
 small team, or one person.
 
 This page is a variant of loft's [GOALS.md](GOALS.md): the same aim one layer up, and seven
@@ -98,8 +100,9 @@ named, and never approximated.  "Over-engineer only where others build on it."  
 
 Three engines, all required, none finding the others' faults:
 
-- **The games** ask whether it is useful.  "A library nobody has shipped a game with is a
-  hypothesis", and "A package extracted against one caller has been shown nothing."
+- **The games** ask whether it is useful, and show it: to us, and to a maker outside who
+  wants to see what the stack can do for them.  "A library nobody has shipped a game with is
+  a hypothesis", and "A package extracted against one caller has been shown nothing."
 - **The gates, each with its control,** ask whether it is exact.
 - **The owner's walk** asks whether it is right: whole houses, seen from where a player
   stands.  A piece goes "in a library, verified, then in the game", and skips no stage.
