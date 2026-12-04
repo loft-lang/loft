@@ -84,3 +84,31 @@ So C2 — `reference<T>` only links, `T?` owns — removes the run-time test, th
 copy-out machinery and the `OpEvacuate` copy at a home's end, and changes 7 programs of the
 repository's own, each rewritten with a `T?` field.  C5 keeps the owning-through-a-link use at
 12 bytes per field.  The owner decides between them.
+
+## The owner's rule: a link from a store to a place inside that same store
+
+A `reference<T>` links a store to a place inside the SAME store — a record, a field, an element.
+It is not a general variable concept that crosses stores.  Under that rule a link and its target
+live and die with one store, so nothing decides a lifetime: `(H-RefHome)`'s moved-out homes,
+placement, copy-out and `OpEvacuate`, its refusal list, and the cascade's run-time test all go;
+the cascade never releases through a link.  Inside the store, ownership is the structure's: an
+owned field (`T?`) or a collection owns a record, and links point between them.
+
+**Measured** (every write of a stored reference in the 92 programs that declare one, a temporary
+probe in `Stores::set_db_ref`, closure records left out, since removed):
+
+| | programs |
+|---|---|
+| a link written across stores | 54 |
+| links written only inside one store (records of one collection: a `Bag`, a `vector<Tree>`) | 4 |
+| no stored-reference write reached | 34 |
+
+Cross-store links are the common case today because every local record value mints a store of
+its own: `a.next = b` between two locals always crosses.  Under the rule a linked structure keeps
+its nodes in one store — the elements of a collection, linked by place (an arena), or owned
+children — and a link between two stores is refused where it is written, with a message naming
+those spellings.  The standard library's views — `sorted(h)`, `unordered(h)`, the spatial, trie
+and index ranges, which answer a fresh `vector<reference<T>>` in a store of its own — cross the
+boundary too: they become views or iterators over the collection, or their result lives in the
+collection's store (to decide in P7).  Reach: the 54 programs and 15 calls of those views, all in
+this repository; no library or consumer declares a reference field or calls a view.
