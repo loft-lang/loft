@@ -413,6 +413,37 @@ because a removal found its bucket by walking the key's digest again; @PLN238 P2
 bucket the typed removal's own walk stands on: C `hash_remove` −8.7 % against the build before
 the dense table, 1.61× → 1.47×, no other row moved.  `build_index` remains over the 2× bar: the bucket array is 2 MB on its own.
 
+## What the narrow bucket bought (2026-12-04, @PLN238 P4)
+
+An inline table whose key parts are all fixed-width takes 4-byte buckets at its first rebuild:
+the tag's top byte above a 24-bit insertion number (`(S-Inline)`), each rebuild hashing the
+live keys again in insertion order.  The bucket array of a 100,000-entry table is 1 MiB where it
+was 2 MiB.  `LOFT_NO_HASH_NARROW=1` keeps every table wide.
+
+**Measured** against the build before P4 (`stats.py` with the old build run before and after;
+pinned `perf stat` cycle counts where the box drifted more than the effect):
+
+| routine | C ship | interpreter |
+|---|---|---|
+| gridmesh `build_index` | 5.39 → 3.88 ms (−28 %, drift 0.9 %) | −4.2 % |
+| 100,000-entry lookups (probe, hit and miss) | 416M → 360M cycles (−13 %); wide unchanged | — |
+| keyed bench, whole program (5,000 entries) | +0.9 % narrow, +0.7 % wide | within drift |
+| keyed `hash_update` (5,000 entries) | +5.1 % narrow, +3.5 % wide (drift 0.5 %) | within drift |
+| every other keyed and gridmesh row | within drift | within drift |
+
+Every hash is the old build's.  The prediction written before the build said `build_index` at
+most 4.4 ms (met), lookups on a 100,000-entry table at least 10 % faster (met), and no portal
+hash routine more than 2 % slower: `hash_update` misses it.  Its lookup runs ~20 instructions
+more than before at either width; without P4's inline lookup loop, and with that loop as one
+copy per width, it measured slower still.
+
+**What the first build cost, and why.**  As first built, the interpreter's hash routines ran
+7–22 % slower and C's 5–8 %, at either width: the bucket width, a constant 8 before, was read
+from the header inside loops that had been written without a data-dependent branch, and the
+compilers turned the decode and the dead-bucket select back into branches (the key-order
+walk's branch misses went 0.5M → 2.4M).  Each such loop is now one copy per width, the
+decode is branch-free, and liveness is one compare on the raw word.
+
 ## What is left
 
 A lookup is 444 instructions against Rust's 177, and ~3.5× in time — the time ratio is
@@ -428,7 +459,6 @@ chunk directory → entry) behind a division, where hashbrown reads one control 
 | — | `sorted`'s insert | **declined (owner)**: `sorted` keeps its contiguous layout — slow random inserts are its known cost, and a program that needs them fast uses `index` |
 | — | `index` as a red-black tree of store records | `put` + `balance` are 45 % of the row; a B-tree of inline keys is the structural answer |
 | — | text keys | the key is COPIED into the record per insert and hashed through the byte-slice `write`; the twin borrows `&str` |
-| — | a narrower bucket tag | priced by hand (`plans/238-dense-inline-hash/probes/tagvar.py` N2: a 4-byte bucket of an 8-bit tag and a 24-bit insertion number, the rebuild re-hashing each key — in insertion order when nothing was removed): `build_index` C 5.61 → 4.07 ms (1.91× → 1.38× its twin, both pinned to one core), lookups on a 65,000–114,000-entry table −14 to −21 % (hit) and −8 to −17 % (miss), fill within ±2 %, every answer the base's (`build_index_check.loft`); no change below ~15,000 entries, where the bucket array already fits L2.  Not priced: text keys (the rebuild re-hashes the key text), a rebuild after removals (+6 ns per entry in bucket order), tables past 2^24 entries (a wider bucket then).  Planned as [@PLN238 P4](../../../doc/claude/plans/238-dense-inline-hash/README.md) |
 
 ## Two findings about the measurement itself
 
