@@ -3824,68 +3824,7 @@ use a separate collection or add after the loop"
     /// in after the call ([`Self::place_answer_copy`]).  A store the callee minted is never
     /// such an answer: it would be the caller's to free, and placed it would be nobody's.
     pub(super) fn callee_buffer_exits(&self, d_nr: u32, active: &mut Vec<u32>) -> Option<bool> {
-        if active.contains(&d_nr) {
-            return None;
-        }
-        let callee = self.data.def(d_nr);
-        let cvars = &callee.variables;
-        let mint = self.data.def_nr("OpDatabase");
-        let database = &self.database;
-        if callee.code.any_node(&mut |n| {
-            matches!(n, Value::Call(d, a) if *d == mint
-                && matches!(a.first().map(Value::unspan), Some(Value::Var(w)) if cvars.is_argument(*w))
-                && !matches!(a.get(1).map(Value::unspan),
-                    Some(Value::Int(tp)) if u16::try_from(*tp).is_ok_and(|tp| database.is_vector_wrapper(tp))))
-        }) {
-            return None;
-        }
-        let buf = callee
-            .hidden_return_buffer_attr()
-            .and_then(|i| callee.attributes().get(i))
-            .map(|a| cvars.var(&a.name))
-            .filter(|&v| v != u16::MAX)?;
-        let Value::Block(body) = callee.code.unspan() else {
-            return None;
-        };
-        let mut assigns: std::collections::HashMap<u16, Vec<&Value>> =
-            std::collections::HashMap::new();
-        let mut exits: Vec<&Value> = Vec::new();
-        callee.code.any_node(&mut |n| {
-            match n {
-                Value::Set(v, val) => assigns.entry(*v).or_default().push(val),
-                Value::Return(e) => exits.push(e),
-                _ => {}
-            }
-            false
-        });
-        if let Some(tail) = body.operators.last()
-            && !matches!(tail.unspan(), Value::Return(_))
-        {
-            exits.push(tail);
-        }
-        active.push(d_nr);
-        let mut cx = BufferExits {
-            parser: self,
-            vars: cvars,
-            buf,
-            assigns: &assigns,
-            seen: Vec::new(),
-            active,
-        };
-        let mut foreign = false;
-        let mut placed = !exits.is_empty();
-        for e in &exits {
-            match cx.exit_kind(e) {
-                Some(f) => foreign |= f,
-                None => placed = false,
-            }
-            if !placed {
-                break;
-            }
-        }
-        active.pop();
-        // `LOFT_NO_PLACE_FOREIGN_EXIT` declines the foreign-exit clause, as before it existed.
-        (placed && (!foreign || crate::keys::place_foreign_exit_enabled())).then_some(foreign)
+        buffer_exits(&self.data, &self.database, d_nr, active)
     }
 
     fn clear_vector_field(&mut self, to: &Value, parent_tp: &Type) -> Vec<Value> {
@@ -15111,9 +15050,84 @@ use a separate collection or add after the loop"
     }
 }
 
+/// The callee half of "the buffer IS the place", with the foreign-exit clause — the body of
+/// [`Parser::callee_buffer_exits`], over the program's definitions alone so a pass after the
+/// parser asks the same rule (@PLN239 P1 S5): `None` where the callee may not be placed,
+/// `Some(false)` where every exit answers the buffer, `Some(true)` where some exit instead
+/// answers a store the caller never owns.
+pub(crate) fn buffer_exits(
+    data: &crate::data::Data,
+    database: &crate::database::Stores,
+    d_nr: u32,
+    active: &mut Vec<u32>,
+) -> Option<bool> {
+    if active.contains(&d_nr) {
+        return None;
+    }
+    let callee = data.def(d_nr);
+    let cvars = &callee.variables;
+    let mint = data.def_nr("OpDatabase");
+    if callee.code.any_node(&mut |n| {
+        matches!(n, Value::Call(d, a) if *d == mint
+            && matches!(a.first().map(Value::unspan), Some(Value::Var(w)) if cvars.is_argument(*w))
+            && !matches!(a.get(1).map(Value::unspan),
+                Some(Value::Int(tp)) if u16::try_from(*tp).is_ok_and(|tp| database.is_vector_wrapper(tp))))
+    }) {
+        return None;
+    }
+    let buf = callee
+        .hidden_return_buffer_attr()
+        .and_then(|i| callee.attributes().get(i))
+        .map(|a| cvars.var(&a.name))
+        .filter(|&v| v != u16::MAX)?;
+    let Value::Block(body) = callee.code.unspan() else {
+        return None;
+    };
+    let mut assigns: std::collections::HashMap<u16, Vec<&Value>> = std::collections::HashMap::new();
+    let mut exits: Vec<&Value> = Vec::new();
+    callee.code.any_node(&mut |n| {
+        match n {
+            Value::Set(v, val) => assigns.entry(*v).or_default().push(val),
+            Value::Return(e) => exits.push(e),
+            _ => {}
+        }
+        false
+    });
+    if let Some(tail) = body.operators.last()
+        && !matches!(tail.unspan(), Value::Return(_))
+    {
+        exits.push(tail);
+    }
+    active.push(d_nr);
+    let mut cx = BufferExits {
+        data,
+        database,
+        vars: cvars,
+        buf,
+        assigns: &assigns,
+        seen: Vec::new(),
+        active,
+    };
+    let mut foreign = false;
+    let mut placed = !exits.is_empty();
+    for e in &exits {
+        match cx.exit_kind(e) {
+            Some(f) => foreign |= f,
+            None => placed = false,
+        }
+        if !placed {
+            break;
+        }
+    }
+    active.pop();
+    // `LOFT_NO_PLACE_FOREIGN_EXIT` declines the foreign-exit clause, as before it existed.
+    (placed && (!foreign || crate::keys::place_foreign_exit_enabled())).then_some(foreign)
+}
+
 /// The exit walk of [`Parser::callee_fills_its_buffer`]: does a value answer the buffer?
 struct BufferExits<'a> {
-    parser: &'a Parser,
+    data: &'a crate::data::Data,
+    database: &'a crate::database::Stores,
     vars: &'a crate::variables::Function,
     buf: u16,
     assigns: &'a std::collections::HashMap<u16, Vec<&'a Value>>,
@@ -15159,7 +15173,7 @@ impl BufferExits<'_> {
                 self.seen.pop();
                 all
             }
-            Value::Call(d, args) => match self.parser.data.def(*d).name.as_str() {
+            Value::Call(d, args) => match self.data.def(*d).name.as_str() {
                 "OpConstRef" => true,
                 "OpGetField" => args.first().is_some_and(|a| self.foreign(a)),
                 _ => false,
@@ -15188,13 +15202,13 @@ impl BufferExits<'_> {
             Value::Insert(ls) => ls.last().is_some_and(|last| self.answers(last)),
             Value::If(_, then, other) => self.answers(then) && self.answers(other),
             Value::Call(d, args) => {
-                let def = self.parser.data.def(*d);
+                let def = self.data.def(*d);
                 if def.name == "OpGetField" {
                     matches!(args.get(1).map(Value::unspan), Some(Value::Int(0)))
                         && args.first().is_some_and(|a| self.answers(a))
                 } else if def.name.starts_with("n_") {
                     args.last().is_some_and(|a| self.answers(a))
-                        && self.parser.callee_fills_its_buffer(*d, self.active)
+                        && buffer_exits(self.data, self.database, *d, self.active) == Some(false)
                 } else {
                     false
                 }
