@@ -611,10 +611,53 @@ impl Run<'_> {
         }
     }
 
+    /// A tuple local bound from anything but a literal (a call's answer): what its members
+    /// named before is gone, and what they name now the records do not follow.  A member kept
+    /// naming the store an earlier bind put there reads a later `OpFreeRef(t.i)` as its second
+    /// end (`u = pair(i)` on the next pass, the member still naming the frame the last pass's
+    /// literal bound and freed).  A literal, or a branch whose tails are literals, binds every
+    /// member itself, so a member it displaces is still judged there.
+    fn forget_members(&mut self, x: u16, val: &Value, st: State) -> State {
+        let function = &self.data.def(self.d_nr).variables;
+        let tail = match val.unspan() {
+            Value::Block(b) => b.operators.last().unwrap_or(val),
+            Value::Insert(ops) => ops.last().unwrap_or(val),
+            _ => val,
+        };
+        if !matches!(function.tp(x).base(), crate::data::Type::Tuple(_))
+            || matches!(tail.unspan(), Value::Tuple(_))
+            || branch_ends_in_tuples(val)
+        {
+            return st;
+        }
+        let unknown = Val::unknown();
+        let members: Vec<u16> = (0..16)
+            .filter_map(|i| member_key(x, i))
+            .filter(|k| st.vars.get(k).is_some_and(|p| *p != unknown.pts))
+            .collect();
+        let mut st = st;
+        for k in &members {
+            self.bind(&mut st, *k, &unknown);
+        }
+        st
+    }
+
     /// `x = val`, as the code generator lowers it: the arm `bind_lowering` decides, with its
     /// store meaning — a bind, a copy into a store of `x`'s own, a copy-or-adopt, a move —
     /// and, for a reassignment, the free of the store `x` displaces.
     pub(super) fn assign(
+        &mut self,
+        node: &Value,
+        x: u16,
+        val: &Value,
+        st: State,
+    ) -> Option<(State, Val)> {
+        let st = self.forget_members(x, val, st);
+        self.assign_bound(node, x, val, st)
+    }
+
+    /// [`Self::assign`] once a tuple local's members are settled.
+    fn assign_bound(
         &mut self,
         node: &Value,
         x: u16,
@@ -672,27 +715,6 @@ impl Run<'_> {
             self.shapes_tuple_members(&mut s, x, xs);
             self.shapes_args_done(&mut s, xs);
             return Some((s, Val::null()));
-        }
-        // A tuple local bound from anything else (a call's answer): what its members named
-        // before is gone, and what they name now the records do not follow.  A member kept
-        // naming the store an earlier bind put there reads a later `OpFreeRef(t.i)` as its
-        // second end (`u = pair(i)` on the next pass, the member still naming the frame the
-        // last pass's literal bound and freed).
-        let unknown = Val::unknown();
-        let members: Vec<u16> = if matches!(function.tp(x).base(), crate::data::Type::Tuple(_)) {
-            (0..16)
-                .filter_map(|i| member_key(x, i))
-                .filter(|k| st.vars.get(k).is_some_and(|p| *p != unknown.pts))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        if !members.is_empty() {
-            let mut st = st;
-            for k in &members {
-                self.bind(&mut st, *k, &unknown);
-            }
-            return self.assign(node, x, val, st);
         }
         if self
             .first_sets
