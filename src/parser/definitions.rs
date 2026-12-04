@@ -10493,11 +10493,21 @@ impl Parser {
             // and holds the capture's whole record where the record owns it, so its DROP hooks
             // run here as a capture's do; a copy never duplicates what it owns.  Where it owns
             // nothing the scope pass strips the walk.
-            let owner_slot = a
+            let owner_of = a
                 .name
                 .strip_suffix("__own")
-                .is_some_and(|base| self.data.attr(d_nr, base) != usize::MAX);
+                .filter(|base| self.data.attr(d_nr, base) != usize::MAX);
+            let owner_slot = owner_of.is_some();
             if a.hidden && !(owner_slot && matches!(hook, Hook::Drop)) {
+                continue;
+            }
+            // A shared VECTOR parameter's owner slot (@C180) holds the store the caller handed
+            // over, whose root is the caller's record, not an element: its elements' hooks are
+            // `cascade_shared_vectors`' walk over the capture, and the slot itself is only freed.
+            if owner_of.is_some_and(|base| {
+                self.closure_shared_vectors
+                    .contains_key(&(d_nr, base.to_string()))
+            }) {
                 continue;
             }
             let Some((fd, read_tp)) = self.cascade_field_target(&a.typedef) else {

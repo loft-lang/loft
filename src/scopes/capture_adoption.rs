@@ -38,6 +38,8 @@ use crate::variables::Function;
 /// lives in exactly the frame whose variables decide the verdict.
 pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database::Stores) {
     let mut borrowed: Vec<(u32, usize)> = Vec::new();
+    // @C180 — the borrowed captures whose walk runs where the record took the store over.
+    let mut owned_by_takeover: Vec<(u32, usize)> = Vec::new();
     for d_nr in 0..data.definitions() {
         if !matches!(data.def(d_nr).def_type, DefType::Function) {
             continue;
@@ -45,6 +47,11 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
         let function = &data.def(d_nr).variables;
         let builds = capture_build_backings(data, function, data.def(d_nr).code());
         let (mut adopters, mut never_adopted) = capture_store_adopters(data, function, &builds);
+        owned_by_takeover.extend(
+            never_adopted
+                .iter()
+                .filter(|&&(record, a)| vector_param_with_owner_slot(data, function, record, a)),
+        );
         borrowed.append(&mut never_adopted);
         // `@FR-L-CapOwn`, `@FR-H-FreeTwice` — a JOIN-bound capture reassigned after its build
         // (`c = mk(n) ?? []; h = |…| c…; c = [9]`) whose record STAYS in the frame: the frame
@@ -141,7 +148,10 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
     }
     for &(record, a) in &borrowed {
         data.mark_capture_borrowed(record, a);
-        strip_borrowed_capture_walk(data, database, record, a);
+        let own = owned_by_takeover
+            .contains(&(record, a))
+            .then(|| format!("{}__own", data.attr_name(record, a)));
+        strip_borrowed_capture_walk(data, database, record, a, own.as_deref());
     }
     if crate::keys::borrowed_displaced_strip() {
         strip_borrowed_displaced_releases(data, database, &borrowed);
@@ -594,16 +604,36 @@ fn strip_borrowed_displaced_releases(
 /// shared slot as borrowed (`mark_capture_borrowed` handles the free side), strip every
 /// drop walk guarded on that slot's `OpGetDbRef(self, offset)` from the record's cascade
 /// and its `Except` variant so shared captures drop at most once (loft#1606).
+///
+/// @C180 — with `own`, the capture is a VECTOR parameter whose store the record takes over on
+/// some runs (`capture_takeover`): its walk is kept, under the test that the owner slot `own`
+/// holds a store, so the elements' hooks run once, where the record owns them — and nowhere
+/// else, since that owner slot is released without a walk of its own (`cascade_fields_for`).
 fn strip_borrowed_capture_walk(
     data: &mut Data,
     database: &crate::database::Stores,
     record: u32,
     a: usize,
+    own: Option<&str>,
 ) {
     let kt = data.def(record).known_type();
     let off = database.position(kt, &data.attr_name(record, a));
     let get_dbref = data.def_nr("OpGetDbRef");
     if off == u16::MAX || get_dbref == u32::MAX {
+        return;
+    }
+    let own_off = own.map_or(u16::MAX, |o| database.position(kt, o));
+    let conv_bool = data.def_nr("OpConvBoolFromRef");
+    if own_off != u16::MAX && conv_bool != u32::MAX {
+        let cascade = data.drop_cascade_nr(record);
+        if cascade != u32::MAX {
+            guard_on_owner(
+                &mut data.definitions[cascade as usize].code,
+                (get_dbref, conv_bool),
+                off,
+                own_off,
+            );
+        }
         return;
     }
     fn guards_on_slot(cond: &Value, get_dbref: u32, off: u16) -> bool {
@@ -631,6 +661,60 @@ fn strip_borrowed_capture_walk(
     if cascade != u32::MAX {
         scrub(&mut data.definitions[cascade as usize].code, get_dbref, off);
     }
+}
+
+/// @C180 — is capture `a` of `record` a VECTOR parameter of `function` with an owner slot
+/// (`Parser::add_capture_owner_slots`)?  Its store is the caller's until a take-over moves it
+/// into the slot, so its elements' walk belongs under that slot (`strip_borrowed_capture_walk`).
+fn vector_param_with_owner_slot(data: &Data, function: &Function, record: u32, a: usize) -> bool {
+    let name = data.attr_name(record, a);
+    if data.attr(record, &format!("{name}__own")) == usize::MAX {
+        return false;
+    }
+    let v = function.var(&name);
+    v != u16::MAX
+        && function.is_argument(v)
+        && matches!(function.tp(v).peel_link().base(), Type::Vector(..))
+}
+
+/// Put each cascade walk guarded on the capture slot at `off` under the test that the owner
+/// slot at `own_off` holds a store: `if OpConvBoolFromRef(OpGetDbRef(self, own_off)) { walk }`.
+/// The `self` read is the walk's own (the first argument of its slot read), so the test reads
+/// the same record.  A walk not guarded on `off` is left as it is: it is no walk of this capture.
+fn guard_on_owner(v: &mut Value, (get_dbref, conv_bool): (u32, u32), off: u16, own_off: u16) {
+    let mut base = None;
+    if let Value::If(cond, _, _) = v.unspan() {
+        cond.walk(&mut |n| {
+            if let Value::Call(d, args) = n.unspan()
+                && *d == get_dbref
+                && matches!(args.get(1).map(Value::unspan), Some(Value::Int(o)) if *o == i32::from(off))
+                && base.is_none()
+            {
+                base = args.first().cloned();
+            }
+        });
+    }
+    if let Some(base) = base {
+        // The capture slot's own RELEASE stays stripped, as for every borrowed capture: the
+        // owner slot's release (`push_closure_releases`) is the store's one free.
+        if let Value::If(_, then, _) = v.unspan()
+            && matches!(then.unspan(), Value::Block(b) if b.name == "release")
+        {
+            *v = Value::Null;
+            return;
+        }
+        let owned = Value::Call(
+            conv_bool,
+            vec![Value::Call(
+                get_dbref,
+                vec![base, Value::Int(i32::from(own_off))],
+            )],
+        );
+        let walk = std::mem::replace(v, Value::Null);
+        *v = Value::If(Box::new(owned), Box::new(walk), Box::new(Value::Null));
+        return;
+    }
+    v.for_each_child_mut(&mut |c| guard_on_owner(c, (get_dbref, conv_bool), off, own_off));
 }
 
 /// Does this ARM VALUE hand out closure record `r`?

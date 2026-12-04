@@ -20,8 +20,16 @@
 //! loop re-mints in place each pass (`OpDatabase` reuses the store the slot names) is asked
 //! the same before each mint, and reset to null where a closure took it — a null written into
 //! a compiler temp releases nothing (`bind_lowering`'s `null_reset_of_temp`) — so the mint
-//! makes a fresh store instead of writing over the one the closure owns.  Sharing is unchanged up to that point: a write through `O` after `f = g` in
-//! the same pass is still seen inside the closure.
+//! makes a fresh store instead of writing over the one the closure owns.  Sharing is unchanged
+//! up to that point: a write through `O` after `f = g` in the same pass is still seen inside
+//! the closure.
+//!
+//! A VECTOR parameter is taken over the same way.  Its owner is the record local the argument's
+//! type depends on (`w: vector<τ>["__vdb_2"]`, `store_owner`); a vector literal in a loop is a
+//! loop BUFFER, minted once and cleared on later passes, so the take-over goes before its test
+//! (`buffer_owner`); and where elements have a drop hook, before the displacement that copies
+//! the last pass's elements out to run their hooks (`takeover_before`) — the closure that took
+//! the store runs them at its own release (`scopes::capture_adoption::guard_on_owner`).
 //!
 //! Decided on the settled IR, after the scope pass placed the frees.  A holder assigned only
 //! inside a branch is not asked (it does not dominate the release); a fn field cannot hold a
@@ -99,7 +107,10 @@ fn owners(data: &Data, database: &crate::database::Stores, d_nr: u32) -> Vec<(u1
     data.def(d_nr).code.any_node(&mut |n| {
         if let Value::Call(f, args) = n.unspan() {
             for c in factory_captures(data, database, *f) {
-                if let Some(o) = args.get(c.param).and_then(owner_of)
+                if let Some(o) = args
+                    .get(c.param)
+                    .and_then(owner_of)
+                    .map(|o| store_owner(vars, o))
                     && o < vars.count()
                     && !vars.is_argument(o)
                     && matches!(vars.tp(o).base(), Type::Reference(..))
@@ -129,6 +140,21 @@ fn owner_of(arg: &Value) -> Option<u16> {
         Value::Var(v) => Some(*v),
         Value::Block(b) => b.operators.last().and_then(owner_of),
         _ => None,
+    }
+}
+
+/// The local that owns the store `v` lives in: `v` itself for a record, and for a vector the
+/// one record local its type depends on (`w: vector<τ>["__vdb_2"]`, the vector a field of the
+/// store `__vdb_2` minted).  A vector with no single such owner answers itself, which
+/// `owners` then refuses as no `Reference` — a vector named through a parameter, or one
+/// depending on two stores, has no release here to take over.
+fn store_owner(vars: &crate::variables::Function, v: u16) -> u16 {
+    if v >= vars.count() || !matches!(vars.tp(v).base(), Type::Vector(..)) {
+        return v;
+    }
+    match vars.tp(v).depend().as_slice() {
+        [o] if *o < vars.count() => *o,
+        _ => v,
     }
 }
 
@@ -253,6 +279,13 @@ impl Cx<'_> {
             Value::Block(b) => self.visit_list(&mut b.operators, held, in_loop),
             Value::Loop(b) => self.visit_list(&mut b.operators, held, true),
             Value::Insert(ops) => self.visit_list(ops, held, in_loop),
+            // A loop BUFFER (a vector literal's store, `bind_lowering`'s loop buffer): minted on
+            // the first pass and cleared in place on every later one, so the pass a closure
+            // took is cleared under it.  The take-over goes before the test — the point every
+            // pass goes through — and the reset to null sends the next pass to the mint arm.
+            Value::If(c, t, _) if in_loop && let Some(o) = self.buffer_owner(c, t) => {
+                self.mint_takeover(o, held, node);
+            }
             Value::If(c, t, e) => {
                 self.visit_in(c, held, in_loop);
                 let mark = held.len();
@@ -266,25 +299,8 @@ impl Cx<'_> {
             // included, goes through — a closure that took the last pass's store keeps it, and
             // the temp is reset so the mint makes a fresh one.  A null written into a compiler
             // temp releases nothing (`bind_lowering`'s `null_reset_of_temp`).
-            Value::Call(d, args)
-                if in_loop
-                    && *d == self.ops.database
-                    && let Some(Value::Var(o)) = args.first().map(Value::unspan)
-                    && self.data.def(self.d_nr).variables.is_compiler_generated(*o)
-                    && let Some((_, caps)) = self.owners.iter().find(|(v, _)| v == o) =>
-            {
-                let o = *o;
-                let mut steps = self.takeovers(o, caps, held);
-                if steps.is_empty() {
-                    return;
-                }
-                steps.push(v_if(
-                    self.taken(o, caps, held),
-                    v_set(o, Value::Call(self.ops.null_ref, Vec::new())),
-                    Value::Null,
-                ));
-                steps.push(std::mem::replace(node, Value::Null));
-                *node = v_block(steps, Type::Void, "capture takeover mint");
+            Value::Call(..) if in_loop && let Some(o) = self.mint_owner(node) => {
+                self.mint_takeover(o, held, node);
             }
             Value::Call(d, args) => {
                 if *d == self.ops.free_ref
@@ -311,10 +327,108 @@ impl Cx<'_> {
         }
     }
 
+    /// The compiler temp a loop buffer's test mints: `if OpRefIsNull(o) { … OpDatabase(o, …) … }`.
+    /// Anything else answers `None` — a test of another shape, or a mint arm that does not
+    /// mint `o`, is no buffer this pass resets, so the plain walk handles it.
+    fn buffer_owner(&self, c: &Value, t: &Value) -> Option<u16> {
+        let Value::Call(d, args) = c.unspan() else {
+            return None;
+        };
+        let [Value::Var(o)] = args.as_slice() else {
+            return None;
+        };
+        if *d != self.ops.ref_is_null
+            || !self.data.def(self.d_nr).variables.is_compiler_generated(*o)
+        {
+            return None;
+        }
+        let o = *o;
+        let db = self.ops.database;
+        t.any_node(&mut |n| {
+            matches!(n, Value::Call(f, a) if *f == db
+                && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == o))
+        })
+        .then_some(o)
+    }
+
+    /// The owner a statement mints in place: `OpDatabase(o, …)` of a compiler temp that a
+    /// factory's capture may hold, or a loop buffer's test of one (`buffer_owner`).  Anything
+    /// else answers `None`: no other statement re-mints a store a closure may have taken.
+    fn mint_owner(&self, node: &Value) -> Option<u16> {
+        let o = match node.unspan() {
+            Value::Call(d, args) if *d == self.ops.database => {
+                match args.first().map(Value::unspan) {
+                    Some(Value::Var(o))
+                        if self.data.def(self.d_nr).variables.is_compiler_generated(*o) =>
+                    {
+                        *o
+                    }
+                    _ => return None,
+                }
+            }
+            Value::If(c, t, _) => self.buffer_owner(c, t)?,
+            _ => return None,
+        };
+        self.owners.iter().any(|(v, _)| *v == o).then_some(o)
+    }
+
+    /// `@FR-L-CapOwn`, @C180 — wrap `node` in the take-over of `o`'s last-pass store: a holder
+    /// whose closure names it with an empty owner slot keeps it, and `o` is reset to null so
+    /// the mint makes a fresh store.  A null written into a compiler temp releases nothing
+    /// (`bind_lowering`'s `null_reset_of_temp`).
+    fn mint_takeover(&self, o: u16, held: &[u16], node: &mut Value) {
+        let Some((_, caps)) = self.owners.iter().find(|(v, _)| *v == o) else {
+            return;
+        };
+        let mut steps = self.takeovers(o, caps, held);
+        if steps.is_empty() {
+            return;
+        }
+        steps.push(v_if(
+            self.taken(o, caps, held),
+            v_set(o, Value::Call(self.ops.null_ref, Vec::new())),
+            Value::Null,
+        ));
+        steps.push(std::mem::replace(node, Value::Null));
+        *node = v_block(steps, Type::Void, "capture takeover mint");
+    }
+
+    /// Where a loop re-mints `o` (`mint_owner`), the take-over goes before the FIRST statement
+    /// of the list that reads `o` — not at the mint itself.  A store whose elements have a
+    /// drop hook is displaced first (`if o { __disp = copy of o }`, its hooks run on the copy
+    /// after the rebuild), and a take-over placed after that would hand the closure a store
+    /// whose hooks had already run.  `None` where the mint is that first reader (or is not a
+    /// direct statement here): the mint arm then wraps the mint.
+    fn takeover_before(&self, ops: &[Value]) -> Option<(usize, usize, u16)> {
+        for (i, op) in ops.iter().enumerate() {
+            let Some(o) = self.mint_owner(op) else {
+                continue;
+            };
+            let j = ops[..i]
+                .iter()
+                .position(|s| s.any_node(&mut |n| matches!(n, Value::Var(x) if *x == o)))?;
+            return Some((j, i, o));
+        }
+        None
+    }
+
     fn visit_list(&self, ops: &mut [Value], held: &mut Vec<u16>, in_loop: bool) {
         let mark = held.len();
-        for op in ops.iter_mut() {
-            self.visit_in(op, held, in_loop);
+        let early = if in_loop {
+            self.takeover_before(ops)
+        } else {
+            None
+        };
+        for (k, op) in ops.iter_mut().enumerate() {
+            match early {
+                Some((j, _, o)) if k == j => {
+                    self.visit_in(op, held, in_loop);
+                    self.mint_takeover(o, held, op);
+                }
+                // Taken over before its first reader: the mint itself is left as it is.
+                Some((_, i, _)) if k == i => {}
+                _ => self.visit_in(op, held, in_loop),
+            }
             if let Value::Set(h, _) = op.unspan()
                 && self.is_fn_var(*h)
                 && !held.contains(h)

@@ -3669,16 +3669,29 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 let Type::Reference(d, _) = self.data.attr_type(rec, a).base().clone() else {
                     continue;
                 };
-                if name.starts_with("__")
-                    || self.data.def(d).def_type != DefType::Struct
-                    || self.data.def(d).name.starts_with("__")
-                {
+                if name.starts_with("__") {
                     continue;
                 }
                 let v = self.vars.var(&name);
+                if v == u16::MAX {
+                    continue;
+                }
+                // A captured VECTOR parameter gets one too (@C180, loft#2747): the capture slot
+                // holds the vector's DbRef (`closure_attr_type`), and the owner slot the store
+                // the caller hands over — typed as the capture is, since the cascade releases
+                // it by `OpFreeRef` alone (`push_closure_releases`).  A vector LOCAL is not
+                // given one: its release is the frame's own (`(L-CapOwn)`'s first half).
+                let vector_param = self.vars.is_argument(v)
+                    && matches!(self.vars.tp(v).peel_link().base(), Type::Vector(..));
+                if !vector_param
+                    && (self.data.def(d).def_type != DefType::Struct
+                        || self.data.def(d).name.starts_with("__"))
+                {
+                    continue;
+                }
                 // A captured PARAMETER gets one too (@C180): its caller hands the store over
                 // where the closure outlives the argument's owner (`capture_takeover`).
-                if v == u16::MAX || !matches!(self.vars.tp(v).base(), Type::Reference(_, _)) {
+                if !vector_param && !matches!(self.vars.tp(v).base(), Type::Reference(_, _)) {
                     continue;
                 }
                 slots.push((name, d));
