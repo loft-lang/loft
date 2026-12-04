@@ -160,7 +160,14 @@ The owner's statements in its § What tile-world adds were made in conversation 
 about the work in tile-world-game: a simple tile set taken into a 3D world, and meshes
 deduced from images.  On the same day the owner said that lavition "should eventually be its
 own project but we are not there yet", and that "right now we are too scattered" — the two
-facts behind the page's first open item.
+facts behind the page's first open item as it stood that day: the stack's own statement lived
+in crawler's VISION.md, a game's repository.
+
+That item was closed the same day, on the owner's order to "do the loft half": loft holds
+lavition's documents until lavition is a project of its own.  The seven stack-level sections
+of crawler's VISION.md, at crawler `7979d2d`, were moved word for word into
+[LAVITION_VISION.md](LAVITION_VISION.md).  crawler's copy was not cut, because the loft
+stream does not write in crawler; that cut is the open item that replaced it.
 
 The links the page reports were counted that day as the number of Markdown files in each
 project that cite the other: crawler cited loft's GOALS.md in 2 files and moros in 7; moros
