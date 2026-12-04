@@ -2079,6 +2079,8 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
             for (uint32_t i = 0; i < len && *problems <= 8; i++) loft_vc_text(cx, s, cur, 8 + size * i, problems);
             return;
         }
+        /* An element type outside the table (a vector typed before its element, 0xFFFF) has
+         * no fields to read, as its size above is 0. */
         if (d->elem < nt && T[d->elem].kind == LOFT_T_STRUCT) {
             for (uint32_t i = 0; i < len && *problems <= 8; i++) {
                 loft_ref e = { r.store_nr, cur, 8 + size * i, 0 };

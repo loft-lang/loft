@@ -1690,7 +1690,17 @@ impl Scopes<'_> {
             // stripping only the deps left it owning a store nothing released — one leaked
             // record per call on `--native`, measured.  Two facts, one statement: an owner
             // frees what it owns.
-            function.clear_skip_free(v);
+            // A witnessed local keeps its never-free mark: the witness is the one thing that
+            // frees its stores (`@FR-O-Witness`, `witness::owner_witness_locals`).  Cleared, a
+            // VALUE-BRANCH bind's rebind freed the store it displaced — the arm temp's, which the
+            // temp's exit free released again — and a local rebound to a stored reference read
+            // freed the record it borrowed.  A CAPTURED local's element copy is the exception
+            // outside a value branch: it holds its copy itself, and the capture's record takes it.
+            if function.owner_witness(v).is_none()
+                || function.is_captured(v) && !super::witness::is_value_branch(unspanned_value)
+            {
+                function.clear_skip_free(v);
+            }
             // ...and the VECTOR arm below gives it back, for a different fact: there the
             // local names a buffer that owns the store, so the clear must precede the set or
             // the local frees the buffer's store at scope exit.
@@ -1746,6 +1756,7 @@ impl Scopes<'_> {
                 via.as_deref(),
                 disturbance_site(data, self.d_nr, &cause),
                 self.copy_is_observable(v),
+                function.var_source(v),
             );
         }
         // Companion to the !adopts_fresh_store (deep-copy) branch above for the
@@ -1833,6 +1844,7 @@ impl Scopes<'_> {
                     via.as_deref(),
                     disturbance_site(data, self.d_nr, &cause),
                     self.copy_is_observable(v),
+                    function.var_source(v),
                 );
             }
             rewritten_arms = rw;

@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — field links against their neighbours (p3-field-links.md).
+// EXPECT: ((- 20 -) 30 ((- 40 -) 50 (- 70 -))) ((- 20 -) 30 (- 40 (- 50 (- 70 -))))
+struct Tree { key: integer, left: Tree?, right: Tree? }
+struct Bag { root: Tree?, n: integer }
+fn sh(t: Tree?) -> text { if t == null { return "-"; } "({sh(t.left)} {t.key} {sh(t.right)})" }
+fn rot_right(slot: &Tree?) {
+  if slot == null { return; }
+  if slot.left == null { return; }
+  slot = Tree { key: slot.left.key!, left: slot.left.left, right: Tree { key: slot.key!, left: slot.left.right, right: slot.right } };
+}
+fn main() { b = Bag { n: 0, root: Tree { key: 50, left: Tree { key: 30, left: Tree { key: 20 }, right: Tree { key: 40 } }, right: Tree { key: 70 } } };
+  rot_right(b.root); a = sh(b.root); rot_right(b.root.right); println("{a} {sh(b.root)}"); }

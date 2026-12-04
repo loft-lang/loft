@@ -41,7 +41,7 @@ fn a1(words: const vector<text>) -> integer {
   db = ByWord { rows: [] };
   for i in 0..len(words) {
     w = words[i]?;
-    found = db.rows[w];
+    found = &db.rows[w];
     if found == null { db.rows += [W { word: w, count: 1 }]; } else { found.count += 1; }
   }
   (db.rows["b"]?.count) * 100 + (db.rows["a"]?.count) * 10 + len(db.rows)
@@ -52,7 +52,7 @@ fn a2(words: const vector<text>, salt: integer) -> integer {
   db = ByWord { rows: [] };
   for i in 0..len(words) {
     w = words[i]?;
-    found = db.rows[w];
+    found = &db.rows[w];
     if found == null { db.rows += [W { word: w, count: 1 + salt }]; }
     else { found.count += 1; }
   }
@@ -78,7 +78,7 @@ fn a4(words: const vector<text>) -> integer {
   for i in 0..len(words) {
     w = words[i]?;
     if w == "skip" { w = "other"; }
-    f = db.rows[w];
+    f = &db.rows[w];
     if f == null { db.rows += [W { word: w, count: 1 }]; } else { f.count += 1; }
   }
   (db.rows["other"]?.count) * 10 + len(db.rows)

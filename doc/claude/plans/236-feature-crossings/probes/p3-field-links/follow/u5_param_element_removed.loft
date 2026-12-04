@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link whose own element is removed: the use cases and the alternatives (README.md § C14).
+// Use case: a callee removes the element its `&Rec` parameter names, then writes it.  Refused today.
+// EXPECT: error: cannot pass both `v` and a reference into it to `hit`
+struct Rec { n: integer, t: text }
+fn mk() -> vector<Rec> { [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }, Rec { n: 4, t: "four" }] }
+fn names(v: vector<Rec>) -> text { r = ""; for e in v { if r != "" { r += " "; } r += "{e.t}:{e.n}"; } r }
+fn hit(e: &Rec, v: vector<Rec>, j: integer) { v.remove(j); e.n = 20; }
+fn main() { v = mk(); hit(v[1], v, 1); println(names(v)); }

@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — where a cursor may START: a path through an in-line `S?` field (p3-field-links.md).
+// EXPECT: 6
+struct In { n: integer, t: text }
+struct Out { a: In?, k: integer }
+fn main() { x = Out { a: In { n: 1, t: "one" }, k: 0 }; e = &x.a.n; e += 5; println("{x.a.n ?? -1}"); }

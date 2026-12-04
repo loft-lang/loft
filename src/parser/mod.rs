@@ -1241,6 +1241,10 @@ pub struct Parser {
     /// `(function, variable)`: `true` for a text field or element (the store kind), `false` for
     /// a text variable (the stack kind).  A second bind of the other kind is refused.
     text_link_kinds: std::collections::HashMap<(u32, u16), bool>,
+    /// The spelling of each record or vector local's binds, per `(function, variable)`: `true`
+    /// for a `&` link, `false` for a plain bind (`@FR-B-Ref-Alias`).  Pass 2 only; read by
+    /// [`Self::check_bind_spelling`].
+    bind_spellings: std::collections::HashMap<(u32, u16), bool>,
     /// loft#1371 — vector LOCALS bound by a `&` link (`pe = &e`, `pe: &vector<T> = e`),
     /// keyed `(function, name)`.  The bind SHARES the source's `DbRef`, which already
     /// aliases every element write and every append; a WHOLE-VALUE write is the one
@@ -2473,6 +2477,7 @@ impl Parser {
             pattern_binds_pending: Vec::new(),
             pattern_bind_frames: Vec::new(),
             text_link_kinds: std::collections::HashMap::new(),
+            bind_spellings: std::collections::HashMap::new(),
             amp_vector_locals: std::collections::HashSet::new(),
             amp_vector_link_partners: std::collections::HashMap::new(),
             literal_chain_lhs: std::collections::HashSet::new(),
@@ -3988,6 +3993,28 @@ pub(crate) fn writes_its_first_argument(name: &str) -> bool {
         || name == "OpReplaceVector"
 }
 
+/// The variables a write into the place `target` writes (`@FR-B-Copy`'s written-through set):
+/// a projection's BASE chain — `stack[base + op.a] = x` writes `stack`, never `base` or `op`,
+/// which only choose the element — and every variable of any other shape, the conservative
+/// answer where the place is no plain chain.  Counted as written, an index's local was copied
+/// at its bind by the copy rule, once per pass of a loop that only read it.
+/// `LOFT_NO_WRITE_ROOT_INDEX=1` collects every variable of the place.
+pub(crate) fn collect_write_roots(
+    target: &Value,
+    data: &Data,
+    written: &mut crate::fxhash::FxHashSet<u16>,
+) {
+    if let Value::Call(op, args) = target.unspan()
+        && data.op_sets().projections.contains(op)
+        && let Some(base) = args.first()
+        && !crate::env_once!(std::env::var_os("LOFT_NO_WRITE_ROOT_INDEX").is_some())
+    {
+        collect_write_roots(base, data, written);
+        return;
+    }
+    collect_vars_in(target, written);
+}
+
 /// Like `find_written_vars` but only collects variables that are FIELD-written
 /// (OpSet*, OpCopyRecord, OpNewRecord first-arg).  Excludes plain `Value::Set`
 /// which includes loop-iterator advance — that's not a user-initiated mutation.
@@ -4008,11 +4035,8 @@ pub(crate) fn find_field_written_vars(
             // collection `data` (arg[1]), as OpCopyRecord writes its destination.
             let second_arg_write = matches!(def.name(), "OpCopyRecord" | "OpRemove");
             for (i, arg) in args.iter().enumerate() {
-                if i == 0 && first_arg_write {
-                    collect_vars_in(arg, written);
-                }
-                if i == 1 && second_arg_write {
-                    collect_vars_in(arg, written);
+                if i == 0 && first_arg_write || i == 1 && second_arg_write {
+                    collect_write_roots(arg, data, written);
                 }
                 find_field_written_vars(arg, data, written);
             }

@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — field links against their neighbours (p3-field-links.md).
+// EXPECT: 7,8,1,2,3,. 7,8,.
+struct L { v: integer, next: L? }
+struct List { head: L?, n: integer }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+fn mk(xs: vector<integer>) -> L? { r: L? = null; i = len(xs) - 1; while i >= 0 { r = L { v: xs[i]!, next: r }; i -= 1; } r }
+fn splice(slot: &L?, at: integer, src: L?) { i = 0; while slot != null && i < at { slot = &slot.next; i += 1; }
+  s = src; while s != null { slot = L { v: s.v, next: slot }; slot = &slot.next; s = s.next; } }
+fn main() { a = List { head: mk([1, 2, 3]), n: 0 }; b = List { head: mk([7, 8]), n: 0 }; splice(a.head, 0, b.head); println("{show(a.head)} {show(b.head)}"); }

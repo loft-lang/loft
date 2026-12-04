@@ -691,6 +691,12 @@ pub struct Function {
     /// view means (loft#1665).  Carried like `tuphold_origin`: the scope pass reads it after
     /// parsing.
     pub text_payload_views: std::collections::HashSet<u16>,
+    /// The bindings a PATTERN made: a slice element (`[first, ..]`), a struct field or a
+    /// struct-enum payload field captured in a `match` arm.  A capture is a view of the
+    /// subject's place (`@FR-P-Cap-View`), not a bind, so the copy rule (`@FR-B-Copy`) leaves
+    /// it out (`scopes::view_walk`).  A slice capture keeps the author's name, so no naming
+    /// convention tells it from a bind.  Carried like `text_payload_views`.
+    pub pattern_captures: std::collections::HashSet<u16>,
     /// The locals a plain bind made a VIEW of a keyed collection PROJECTION (`g = n.inn.h`,
     /// `g = vs[0].h` — `(B-View-Depth)`, loft#1759).  The disturbance walk opens each like a
     /// keyed payload view, and where its container is disturbed while it is still used the
@@ -1032,6 +1038,7 @@ impl Function {
             loop_step_views: HashMap::new(),
             walk_replace: None,
             text_payload_views: std::collections::HashSet::new(),
+            pattern_captures: std::collections::HashSet::new(),
             keyed_views: std::collections::HashSet::new(),
             materialised_views: std::collections::HashSet::new(),
             group_write_views: HashMap::new(),
@@ -1298,6 +1305,7 @@ impl Function {
         self.walk_replace = other.walk_replace.take();
         self.text_payload_views
             .clone_from(&other.text_payload_views);
+        self.pattern_captures.clone_from(&other.pattern_captures);
         self.keyed_views.clone_from(&other.keyed_views);
         self.materialised_views
             .clone_from(&other.materialised_views);
@@ -1421,6 +1429,7 @@ impl Function {
             loop_step_views: other.loop_step_views.clone(),
             walk_replace: other.walk_replace.clone(),
             text_payload_views: other.text_payload_views.clone(),
+            pattern_captures: other.pattern_captures.clone(),
             keyed_views: other.keyed_views.clone(),
             materialised_views: other.materialised_views.clone(),
             group_write_views: other.group_write_views.clone(),
@@ -5085,6 +5094,31 @@ impl Function {
         v.iteration_source || v.walk_scratch
     }
 
+    /// `@FR-B-Copy` — did the view walk MATERIALISE `var_nr`: does the copy rule copy its
+    /// projection binds (`scopes::view_walk::collect_views_to_materialise`)?  Kept through the
+    /// IR cache, so the copy arms both backends lower and the owner witness the scope pass
+    /// built read one fact on every run.
+    #[must_use]
+    pub fn is_materialised(&self, var_nr: u16) -> bool {
+        self.materialised_views.contains(&var_nr)
+    }
+
+    /// `@FR-B-Copy`, `@FR-L-CapHeap` — does a projection bound into captured local `var_nr`
+    /// COPY into a store of its own?  So for a capture the copy rule materialised: the capture
+    /// shares the store the local names at the build, so the bind's value cannot be the
+    /// container's.  The one answer the interpreter's first-bind and rebind copy arms
+    /// (`bind_lowering`), the C writer's `element_copy` and the owner witness's reading of the
+    /// bind as a mint (`scopes::witness::witness_set_kind`) all take, so the two backends
+    /// and the witness never disagree on what the bind left in the local.
+    /// `LOFT_NO_CAPTURED_ELEMENT_COPY=1` answers no everywhere: the bind stays the view the
+    /// witness then reads it as.
+    #[must_use]
+    pub fn copies_captured_projection(&self, var_nr: u16) -> bool {
+        self.is_captured(var_nr)
+            && self.is_materialised(var_nr)
+            && !crate::keys::env_set("LOFT_NO_CAPTURED_ELEMENT_COPY")
+    }
+
     pub fn set_amp_link(&mut self, var_nr: u16) {
         self.variables[var_nr as usize].amp_link = true;
     }
@@ -6729,6 +6763,16 @@ impl Function {
         self.variables.get(v as usize).is_some_and(|var| {
             var.copy_bound && !var.amp_link && !var.amp_container_link && !var.store_text_link
         })
+    }
+
+    /// `@FR-B-Copy` — does `v` hold a COPY of the place it was bound from?  The parser's verdict
+    /// ([`Self::copy_bound`]) or the scope pass's ([`Self::is_materialised`]): under the copy
+    /// rule a plain bind the view walk could not prove unobservable is copied there, after the
+    /// parser kept its dep.  The question the lost-write lints ask before they judge a write
+    /// lost — a local neither answers for is a view, whose write reaches its source.
+    #[must_use]
+    pub fn holds_a_copy(&self, v: u16) -> bool {
+        self.copy_bound(v) || self.is_materialised(v)
     }
 
     /// `v` is a pass-1 capture placeholder ([`Self::capture_placeholders`]).

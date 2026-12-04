@@ -2916,7 +2916,11 @@ impl State {
                 }
                 return;
             }
-            if (owned_ref || witnessed || buffer_kept) && !s1_substituted {
+            // A captured local's projection copy (`bind_lowering::re_arm`) is decided outside the
+            // owner gate, which a captured local never passes (`@FR-L-CapHeap`).
+            if ((owned_ref || witnessed || buffer_kept) && !s1_substituted)
+                || matches!(rb.arm, ReArm::ElementCopy { .. })
+            {
                 // when the value is a call whose return is tied to a passed
                 // buffer/param, the callee returns via a hidden __ref_N that is
                 // reused across calls — or a BORROW of a param's store (e.g.

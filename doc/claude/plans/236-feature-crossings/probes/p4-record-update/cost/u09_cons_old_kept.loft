@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Control: the old list is kept beside the new one (OCAML_BAR E1) — two lists, apart.
+// EXPECT: 4 3 -1 2
+enum List { Nil, Cons { head: integer, tail: List } }
+fn length(l: List) -> integer { n = 0; for _i in 0..1000000 { if l is not Cons { tail } { return n; } n += 1; l = tail; } n }
+fn first(l: List) -> integer { match l { Cons { head, tail: _ } => head, Nil => 0 } }
+fn main() {
+  xs: List = Nil;
+  for i in 0..3 { xs = Cons { head: i, tail: xs }; }
+  ys = Cons { head: -1, tail: xs };
+  println("{length(ys)} {length(xs)} {first(ys)} {first(xs)}");
+}

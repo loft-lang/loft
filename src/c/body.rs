@@ -4681,9 +4681,15 @@ impl FnWriter<'_> {
         if crate::env_once!(std::env::var("LOFT_NO_RECPTR_HELD").is_ok_and(|v| v != "0")) {
             return None;
         }
-        let Value::Set(_, value) = op.unspan() else {
+        let Value::Set(bound, value) = op.unspan() else {
             return None;
         };
+        // `@FR-B-Copy` — the element's address is the binding's only while the binding IS the
+        // element: a bind the scope pass gave its own copy (`Function::materialised_views`)
+        // lives at the copy's address, and a write into the element must not reach it.
+        if self.vars.materialised_views.contains(bound) {
+            return None;
+        }
         let data = self.cx.data;
         let read = |node: &Value| -> Option<(String, i64, String, bool)> {
             let Value::Call(def_nr, args) = node.unspan() else {
@@ -6729,8 +6735,10 @@ impl FnWriter<'_> {
         // `__ref_N = __lift.code`, which the bytecode writer binds as the view it is): the copy
         // had no owner and leaked one record per bind (the self-hosted elaborator's
         // `sink_ncc`; C only).  `LOFT_C_SKIPFREE_ELEMENT_COPY=1` copies there too.
+        // A witnessed CAPTURE the copy rule materialised copies too (`bind_lowering::re_arm`'s
+        // captured arm): its witness exists because it is captured, and releases by identity.
         (tp.depend().is_empty()
-            && self.vars.owner_witness(v).is_none()
+            && (self.vars.owner_witness(v).is_none() || self.vars.copies_captured_projection(v))
             && (!self.vars.is_skip_free(v)
                 || crate::env_once!(std::env::var_os("LOFT_C_SKIPFREE_ELEMENT_COPY").is_some()))
             && crate::use_analysis::projection_container_var(self.cx.data, x).is_some())
@@ -6878,8 +6886,16 @@ impl FnWriter<'_> {
         // does — and its slot may hold a VIEW into another store when its declaration runs again
         // in a loop; the bytecode's `OpInitRef` resets it there, so the copy mints a fresh store
         // instead of clearing the viewed one (the hash the view was into, measured).
+        // Any FIRST bind owns nothing in its slot either: a local first bound in a loop whose
+        // value moved on to another name (`again = _ncr_3`, freed through `again` at the pass's
+        // end) still names that released store, and the allocator hands its number to another
+        // live value — swapped or copied into, that value is taken over and later freed twice.
+        // The bytecode's first bind mints a fresh store whatever its slot holds.  A slot a free
+        // already nulled makes this a no-op.  `LOFT_C_FIRST_KEEPS_SLOT=1` keeps the slot.
         let witnessed = self.vars.owner_witness(var).is_some();
-        if (first && witnessed) || (!first && !self.vars.owns_displaced_store(var, x, self.cx.data))
+        let first_resets = !crate::env_once!(std::env::var_os("LOFT_C_FIRST_KEEPS_SLOT").is_some());
+        if (first && (witnessed || first_resets))
+            || (!first && !self.vars.owns_displaced_store(var, x, self.cx.data))
         {
             self.line(ind, &format!("{name} = loft_ref_null(cx);"));
         }
@@ -7329,8 +7345,7 @@ impl FnWriter<'_> {
                 x,
                 first,
             );
-            crate::bind_lowering::trace_row(
-                "LOFT_TRACE_BIND_C",
+            self.cx.trace_bind_row(
                 self.cx.data.def(self.d).name(),
                 self.vars.name(var),
                 first,

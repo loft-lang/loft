@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — field links against their neighbours (p3-field-links.md).
+// EXPECT: 1,2,3,9,7,.
+struct L { v: integer, next: L? }
+struct List { head: L?, n: integer }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+operator plus(self: L, o: L) -> L { n = self.next; if n == null { return L { v: self.v, next: o }; } L { v: self.v, next: n + o } }
+fn main() { l = L { v: 1, next: L { v: 2, next: L { v: 3 } } }; cur = &l.next;
+  if cur != null { cur = cur + L { v: 9 }; } if cur != null { cur += L { v: 7 }; } println(show(l)); }

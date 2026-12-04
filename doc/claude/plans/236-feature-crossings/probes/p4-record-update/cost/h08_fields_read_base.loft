@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// By hand, the in-place form of u08: without the temporaries the swap would read a field it has written.
+// EXPECT: 2 1 | 20 30 10
+struct Pt { x: integer, y: integer }
+struct P3 { a: integer, b: integer, c: integer }
+fn main() {
+  p = Pt { x: 1, y: 2 };
+  a = p.y; b = p.x; p.x = a; p.y = b;
+  r = P3 { a: 10, b: 20, c: 30 };
+  d = r.b; e = r.c; f = r.a; r.a = d; r.b = e; r.c = f;
+  println("{p.x} {p.y} | {r.a} {r.b} {r.c}");
+}

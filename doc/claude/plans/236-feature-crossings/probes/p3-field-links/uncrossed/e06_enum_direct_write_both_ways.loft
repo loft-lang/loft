@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — what the first batch did not cross (p3-field-links.md § The second batch).
+// Control: the same two writes made on the variable itself and on the holder's field itself.
+// EXPECT: Circle {r:9} None {} | Circle {r:9} None {} 7
+enum Sh { None, Circle { r: integer }, Sq { s: integer } }
+struct Hold { s: Sh, n: integer }
+fn set(slot: &Sh) { slot = Circle { r: 9 }; }
+fn clear(slot: &Sh) { slot = None; }
+fn main() { l: Sh = None; l = Circle { r: 9 }; a = "{l}"; l = None; h = Hold { s: None, n: 7 }; h.s = Circle { r: 9 }; b = "{h.s}"; h.s = None; println("{a} {l} | {b} {h.s} {h.n}"); }

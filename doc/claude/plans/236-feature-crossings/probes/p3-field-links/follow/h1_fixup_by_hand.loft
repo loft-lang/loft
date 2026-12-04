@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link that follows its element, as a walk does (p3-field-links.md § A link that follows its element).
+// The fix-up a following link needs, written by hand: the link is (v, i); a removal at j < i takes one off, an insert at j <= i adds one.  Five cells: removal before, removal after, insert before, insert at, insert after.
+// EXPECT: two:20 three:3 four:4 / one:1 two:20 four:4 / zero:0 one:1 two:20 three:3 four:4 / one:1 zero:0 two:20 three:3 four:4 / one:1 two:20 zero:0 three:3 four:4
+struct Rec { n: integer, t: text }
+fn mk() -> vector<Rec> { [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }, Rec { n: 4, t: "four" }] }
+fn names(v: vector<Rec>) -> text { r = ""; for e in v { if r != "" { r += " "; } r += "{e.t}:{e.n}"; } r }
+fn rm(v: vector<Rec>, i: integer, j: integer) -> integer { v.remove(j); if j < i { i - 1 } else { i } }
+fn ins(v: vector<Rec>, i: integer, j: integer) -> integer { v.insert(j, Rec { n: 0, t: "zero" }); if j <= i { i + 1 } else { i } }
+fn main() {
+  a = mk(); i = rm(a, 1, 0); a[i].n = 20;
+  b = mk(); k = rm(b, 1, 2); b[k].n = 20;
+  c = mk(); l = ins(c, 1, 0); c[l].n = 20;
+  d = mk(); m = ins(d, 1, 1); d[m].n = 20;
+  f = mk(); o = ins(f, 1, 2); f[o].n = 20;
+  println("{names(a)} / {names(b)} / {names(c)} / {names(d)} / {names(f)}");
+}

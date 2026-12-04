@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — the step and the unlink on a list differ by one `&` (README.md § C16).
+// `slot#remove` on a link is not taken today: the form exists for a loop variable and a cursor only.
+// EXPECT: error: 'slot#remove' is only valid on a loop iteration variable
+struct L { v: integer, next: L? }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+fn mk() -> L { L { v: 0, next: L { v: 10, next: L { v: 20, next: L { v: 30, next: L { v: 40 } } } } } }
+fn drop_first(slot: &L?) { slot#remove; }
+fn main() { l = mk(); drop_first(l.next); println(show(l)); }

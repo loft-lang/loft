@@ -28,6 +28,7 @@ read by the release checklist's `M-perf-pass`.
 - [Measuring native code](#measuring-native-code)
 - [How the interpreter executes](#how-the-interpreter-executes)
 - [Front-end speed — how it is measured and guarded](#front-end-speed--how-it-is-measured-and-guarded)
+- [Meaning is decided; speed is the default](#meaning-is-decided-speed-is-the-default)
 - [What makes a slow routine a bug](#what-makes-a-slow-routine-a-bug)
 - [Open performance work](#open-performance-work)
 - The startup cache — what is cached, how to turn it off, which loft a benchmark measures:
@@ -683,6 +684,17 @@ and guarded by a COUNT, never by a time (@PLN166).
 What each cut measured, and the leads left, are [PERFORMANCE-history.md § F1](PERFORMANCE-history.md).
 
 ---
+
+## Meaning is decided; speed is the default
+
+**What a construct MEANS is a design decision; how fast it runs is not (owner).**  Among
+implementations that give the same answer for every program, the fast one is the default,
+and nobody is asked to choose it.  A slow implementation found in real code is optimised
+whenever it is found, on one condition: no answer changes.  So a question taken to the
+owner is about meaning — two implementations that answer differently — and a finding that
+is only about cost goes to the builder as work, with the cell that shows the two forms
+answer alike and the one that shows where they would not
+([DESIGN_PROTOCOL.md](DESIGN_PROTOCOL.md), [formal/performance.md](formal/performance.md)).
 
 ## What makes a slow routine a bug
 

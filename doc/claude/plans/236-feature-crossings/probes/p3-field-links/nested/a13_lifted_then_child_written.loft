@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — two `&` arguments, one place inside the other: the use cases and the frame's own answer (README.md § C15).
+// The outer written whole from the inner's value, the inner written after.  Today the write lands on the node that moved into the place (`3 (((- 50 -) 3 -) 1 -)`), silently.  The frame refuses the same body (`b13`).
+// EXPECT: error: cannot
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn sh(t: Tree?) -> text { if t == null { return "-"; } "({sh(t.left)} {t.key} {sh(t.right)})" }
+fn mk() -> Tree { Tree { key: 1, left: Tree { key: 2, left: Tree { key: 3, left: Tree { key: 4 } } } } }
+fn lift2(slot: &Tree?, child: &Tree?) -> integer { slot = child; child.key = 50; slot.key ?? -1 }
+fn main() { t = mk(); k = lift2(t.left, t.left.left); println("{k} {sh(t)}"); }

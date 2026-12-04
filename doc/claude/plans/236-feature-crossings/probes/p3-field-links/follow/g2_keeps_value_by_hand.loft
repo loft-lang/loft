@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link whose own element is removed: the use cases and the alternatives (README.md § C14).
+// G2 by hand: the link keeps the VALUE once its element is removed — it names the element, or its own copy.  Three cells: removed before, removed itself, removed after.
+// EXPECT: two:20 three:3 four:4 [in] / one:1 three:3 four:4 [kept two:20] / one:1 two:20 four:4 [in]
+struct Rec { n: integer, t: text }
+fn mk() -> vector<Rec> { [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }, Rec { n: 4, t: "four" }] }
+fn names(v: vector<Rec>) -> text { r = ""; for e in v { if r != "" { r += " "; } r += "{e.t}:{e.n}"; } r }
+fn cell(j: integer) -> text {
+  v = mk(); i = 1; keep = Rec { n: 0, t: "" }; inside = true;
+  if j == i { keep = v[i]; inside = false; }
+  v.remove(j);
+  if j < i { i -= 1; }
+  if inside { v[i].n = 20; "{names(v)} [in]" } else { keep.n = 20; "{names(v)} [kept {keep.t}:{keep.n}]" }
+}
+fn main() { println("{cell(0)} / {cell(1)} / {cell(2)}"); }

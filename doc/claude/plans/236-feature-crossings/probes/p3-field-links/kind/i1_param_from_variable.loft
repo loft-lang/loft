@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — where a link keeps the kind of its place (p3-field-links.md § The first design note, investigated).
+// Read with `loft introspect`: the parameter's re-point is `OpSlotTag`, a kind written at run time.
+// EXPECT: 1,9,2,3,.
+struct L { v: integer, next: L? }
+struct List { head: L?, n: integer }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+fn mk() -> L { L { v: 1, next: L { v: 2, next: L { v: 3 } } } }
+fn w(slot: &L?) { slot = &slot.next; slot = L { v: 9, next: slot }; }
+fn main() { head: L? = mk(); w(head); println(show(head)); }

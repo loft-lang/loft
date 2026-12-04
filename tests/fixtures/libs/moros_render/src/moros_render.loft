@@ -829,7 +829,7 @@ fn emit_to_material(meshes: vector<Mesh>, mat: integer, q: integer, r: integer, 
     }
   }
   meshes += [mesh(mat_name)];
-  nm = meshes[len(meshes) - 1];
+  nm = &meshes[len(meshes) - 1];
   emit_hex_surface(nm, q, r, height);
 }
 
@@ -985,7 +985,7 @@ fn emit_stair_hex(
     }
   }
   meshes += [mesh(sh_mat_name)];
-  sh_nm = meshes[len(meshes) - 1];
+  sh_nm = &meshes[len(meshes) - 1];
   emit_stair_into(sh_nm, map, q, r, cy, h);
 }
 

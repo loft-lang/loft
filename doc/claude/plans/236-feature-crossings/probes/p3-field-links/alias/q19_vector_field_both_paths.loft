@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — is a `&` parameter a live link DURING the call?  A second path to the same place tells (p3-field-links.md).
+// A vector field through `&vector<integer>`, read through the holder inside the callee.
+// EXPECT: 2 2
+struct C { v: vector<integer>, m: integer }
+fn f(x: &vector<integer>, c: C) -> integer { x = [7, 7]; k = len(c.v); c.m = 1; k }
+fn main() { c = C { v: [1], m: 2 }; inside = f(c.v, c); println("{inside} {len(c.v)}"); }

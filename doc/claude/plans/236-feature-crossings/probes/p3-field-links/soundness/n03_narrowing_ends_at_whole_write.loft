@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a place that ends under a live link: refused, or defined (p3-field-links.md).
+// EXPECT: warning: a nullable `integer?` is stored into parameter 1 of `need`
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn sh(t: Tree?) -> text { if t == null { return "-"; } "({sh(t.left)} {t.key} {sh(t.right)})" }
+fn mk() -> Tree { Tree { key: 1, left: Tree { key: 2, left: Tree { key: 3, left: Tree { key: 4 } } } } }
+fn need(k: integer) -> integer { k }
+fn f(slot: &Tree?) -> integer { if slot != null { slot = slot.left; return need(slot.key); } 0 }
+fn main() { t = Tree { key: 1, left: Tree { key: 2 } }; println("{f(t.left)}"); }

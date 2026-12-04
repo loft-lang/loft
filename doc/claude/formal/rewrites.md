@@ -163,6 +163,37 @@ the two backends the same wrong answer, so their agreement proves nothing.  For 
 only second answer there is, so it is run over everything, every night, rather than only when
 someone already suspects the rewrite.
 
+### The copies a bind means, and the rewrites that spare them
+
+`(B-Copy)` gives every plain bind, field store and element store the source's value AT THE
+store, and `(H-Copy)` makes that a copy whenever the value lives on the heap (binding.md,
+heap.md, @C181).  The copy is the meaning; the rewrites below omit it where no program can
+tell, and each keeps the answer the copy gives.  Each names what it spares, when the copy
+cannot be observed, and the switch that restores the copy.  A copy a rewrite spares is
+observed exactly when the source's bytes change, move or are released while the spared
+binding still reads them, or when something writes through that binding — so every condition
+below is one of those events ruled out over the binding's live range.
+
+| Rule | The copy spared | Unobservable when | Restores the copy |
+|---|---|---|---|
+| `(B-View)` (binding.md) | a plain PROJECTION bind (`c = o.inner`, `e = v[i]`, a place return, a value branch's arm) | nothing writes through the binding, nothing writes its place, and its container is not disturbed while it is in use (the view walk, `scopes::view_walk`) | `LOFT_NO_WRITE_ROOT_INDEX` (an index's locals count as written: `stack[base + op.a] = x` writes `op`), `LOFT_NO_WRITE_CALL_ORDER` (a binding read into a scalar argument counts as read after the call's write); `LOFT_NO_COPY_RULE=1` drops the two write events and is the falsifier of the rule's guards |
+| `(R-CopyView)` | the copy of a record VIEW bound once into a local (`t = a`, a join of such views) | `t` is only read, every source closes over parameters, and nothing in `t`'s live range can change, move or free the record | `LOFT_NO_COPY_VIEW_WALK` |
+| `(R-DeferredCopy)` | a whole-value bind from a variable that is itself a view, read only | until a statement that may write the source's store: a guard takes the copy before it | `LOFT_NO_DEFERRED_COPY` |
+| `(R-WriteBack)` | a plain bind written through and then written back whole into its own place (`e = v[i]?; …; v[i] = e`) | no exit skips the write-back, no variable of the place changes, no other route reads a field the binding wrote or writes the place | `LOFT_NO_WRITE_BACK_VIEW` |
+| `(R-MoveLast)` | the copy of an OWNED local into a field, an element or a literal's field | the local is dead on every path after the store, and source and destination share a store (the bytes are relocated) | `LOFT_NO_TAKE_LOCAL`, `LOFT_NO_LITERAL_HOST` |
+| `(R-Place)` | the copy of a call's result into its one owning destination | the result has one owning destination on every path that keeps it, so it is built in that destination's store | `LOFT_NO_PLACE_RESULT` |
+| `(R-InPlaceLiteral)` | the temporary a record literal is built in before it is copied into an existing place | every field is evaluated before the first write, and the old value's heap is released before its slot is reused | `LOFT_NO_ELEMENT_IN_PLACE`, `LOFT_NO_CHILD_LITERAL`, `LOFT_NO_KEYED_IN_PLACE` |
+| `(R-MoveChild)` | the copy of a surviving subtree into a fresh record (`h.f = h.f.g`) | the subtree lay inside the record the write replaces, which nothing reads afterwards | `LOFT_NO_MOVE_CHILD` |
+| `(R-Compact)` | the vector `t` built from `V`'s own elements in order, and its copy back (`V = t`) | `V` is neither written nor viewed between `t`'s declaration and the bind, and `t` is dead after it | `LOFT_NO_COMPACT` |
+| `(R-SelfReplace)` | a vector replaced by itself (`OpReplaceVector(B, x)` with `x = B`'s field) | neither is assigned, handed to a slot parameter or freed between the bind and the replace | `LOFT_NO_SELF_REPLACE` |
+| `(R-SliceBorrow)` | the copy of a text slice into a local | the sliced text is a parameter, or a borrowed local, that nothing rebinds or writes while the local is read | `LOFT_NO_SLICE_BORROW` (`LOFT_NO_TEXT_BORROW` for every text borrow) |
+| `(R-WorkView)` | the copy of a text build's work buffer into a local | every binding builds into the same work buffer, and the buffer is not rebuilt while the local is read | `LOFT_NO_C_WORK_BORROW` |
+| `(R-TextBorrow)` | the copy of each element of a walked `vector<text>` into the loop variable | the body only reads the variable, and writes no store the walked vector lives in | `LOFT_NO_TEXT_BORROW` |
+| `(R-DecodeView)` | the copy of a byte span into a `text` or `vector<u8>` field at construction | the byte vector is not written from the construction to the field's last read | `LOFT_NO_DECODE_VIEW`, `LOFT_NO_DECODE_STRUCTURE` |
+
+A cheaper COPY is not in this list: `(R-FlatCopy)` and `(R-ByteCopy)` still copy, by a faster
+route.  A `&` link copies nothing to spare (`(B-Ref-Alias)`).
+
 ## Applied by
 
 The phase that applies each rule (`(R-Phase)`), as the census measures it.
@@ -318,6 +349,7 @@ programs are not zero; `make rewrite-census` fails when a set changes.  The phas
 | `(R-WorkView)` | not counted — unbuilt: no code; the C's (R-TextBorrow) format clause covers the shape |
 | `(R-WorkerLean)` | not counted — executor: par workers on the lean loop |
 | `(R-Wrapper)` | `R-Wrapper` ir |
+| `(R-WriteBack)` | `R-WriteBack` ir |
 | `(R-ZeroCount)` | `R-ZeroCount` parse |
 
 <!-- END applied-by -->
@@ -5066,6 +5098,29 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  `bench/portal/analysis/deferred-copy.md`; guard
                  `loft-suite/rules/binding/B-Copy/a-deferred-copy-keeps-the-value-it-was-bound-to-whatever-the-source-does.loft`.
 
+  (R-WriteBack)  (scope pass, both backends) a plain bind of a place under (B-Copy) —
+                 `x = P`, `P` a vector element (`v[i]`, its `?` / `!` discharge) or a
+                 field (`o.f`) — that the function writes through keeps the VIEW of `P`
+                 when `x` is written back whole into `P` (`P = x`, the same spelling) as a
+                 statement of the bind's own block, and between the bind and the write-back:
+                 no exit leaves that block (a `return`; a `break` or `continue` whose loop
+                 encloses the bind; the block's end; a rebind of `x`); no variable of `P`'s
+                 spelling is assigned; no other route reads a field `x` has written — a
+                 field read off an element of `P`'s container (a loop variable over it, a
+                 projection spelled like `P`) is compared offset by offset, its length reads
+                 none, and any other mention of the container or of a local bound to it
+                 whole reads every field; and no other route writes `P` (the walk's
+                 `Written` event: the write-back reads `x` after the write).  A write
+                 through `x` that is not a scalar field set on `x` itself counts as every
+                 field; a write through `x` after its write-back takes the copy.  The
+                 binding's own reads see its writes either way, the place ends holding
+                 `x`'s value either way (the write-back copies `x` home, or the view onto
+                 itself), and nothing else reads what differs between them, so the copy is
+                 unobservable.  `LOFT_NO_WRITE_BACK_VIEW=1` keeps every copy; trace
+                 `LOFT_TRACE_DISTURB=1` (`[write-back]` names why a copy was kept); guard
+                 `rules/binding/B-Copy/a-bind-written-back-into-its-place-answers-as-its-copy.loft`
+                 and `tests/callee_disturb.rs`.
+
   (R-HostStore)  a write-back `t.f = g(t.f, …)` (`write_back_call`) whose callee answers, on
                  every return, only its argument handed the field's child or its return
                  buffer — and uses that buffer only as a buffer: minted by `OpDatabase`, its
@@ -7998,8 +8053,8 @@ every site that can write w, and the parser shares one work buffer between expre
 function, so a missed writer leaves x reading another expression's text with no diagnostic.
 Native only; the interpreter's text locals own their bytes and are the reference.  Reach:
 every text local built by `+` or a format string (the text-build class: `map_json`,
-`render_inline`, `format_iso`), unpriced.  Switch `LOFT_NO_WORK_VIEW`; trace
-`LOFT_TRACE_WORK_VIEW` names each admitted local and the condition each decline failed.
+`render_inline`, `format_iso`), unpriced.  Switch `LOFT_NO_C_WORK_BORROW`; trace
+`LOFT_TRACE_TEXT_BORROW`, which names the store reads the text borrows admit.
 Falsifier: `LOFT_HOIST_VERIFY=1` re-reads x as an owned copy at every read and compares;
 cells on both backends — two locals built into one w with the first read after the second
 build (declines, both values right); a build into w inside a callee handed w; x read in the

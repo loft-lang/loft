@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2-R1 elision probe — a bind COPIES (@FR-B-Copy); where no write can observe the copy the
+// compiler keeps the view.  VIEW lists the binds that must stay views (no `[materialise]` line).
+// read in one arm, source written in the other  VIEW: c  EXPECT: 1
+struct D { x: integer }
+struct I { v: integer, deep: D, xs: vector<integer> }
+struct O { inner: I, other: I }
+struct U { hp: integer, mp: integer }
+struct W { units: vector<U> }
+fn mi(n: integer) -> I { I { v: n, deep: D { x: n }, xs: [n] } }
+fn mo() -> O { O { inner: mi(1), other: mi(2) } }
+fn mw() -> W { W { units: [U { hp: 1, mp: 10 }, U { hp: 2, mp: 20 }] } }
+fn peek(i: I) -> integer { i.v + i.deep.x }
+fn poke_other(i: I, o: O) { i.v = 5; }
+fn set_other(o: O) { o.other.v = 9; }
+fn total(w: W) -> integer { t = 0; for u in w.units { t += u.hp; } t }
+fn main() { o = mo(); c = o.inner; if o.other.v == 2 { println("{c.v}"); } else { o.inner.v = 9; } }

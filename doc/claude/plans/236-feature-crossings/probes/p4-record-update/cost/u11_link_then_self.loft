@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Use case: a link to the local, then the local updated from itself: the link reads the new record.
+// EXPECT: 9 9 orc
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn main() {
+  u = Unit { hp: 7, name: "orc", items: [1, 2, 3] };
+  p = &u;
+  u = Unit { hp: 9, ..u };
+  println("{p.hp} {u.hp} {p.name}");
+}

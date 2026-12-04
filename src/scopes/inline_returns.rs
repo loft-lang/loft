@@ -97,7 +97,7 @@ impl Scopes<'_> {
             let target = data.def(d_nr);
             target.code != Value::Null
                 && if target.returns_borrowed_view() {
-                    instance_copies && target.attr_names.contains_key("__retbuf")
+                    instance_copies && target.hidden_return_buffer_attr().is_some()
                 } else {
                     target.monomorph_return_is_fresh(null_ref, d_nr)
                         || (target.is_instance()
@@ -847,6 +847,27 @@ impl Scopes<'_> {
             }
             return Some(Self::reopt(opt, Type::Reference(*d_nr, Deps::none())));
         }
+        // `@FR-H-Free` — a plain value block whose TAIL is such a call (`vif({ mk(k) }, …)`,
+        // `vif({ if k > 3 { return null; } mk(k) }, …)`): the callee's fresh record is the
+        // block's value, read inline, and owned by nothing — one record per evaluation, on both
+        // backends.  Lifted whole, it is the bound spelling `x = { … }; vif(x, …)`, whose local
+        // the scope frees.  The tail answers by the same question; only a call or another plain
+        // block is asked, so no witness a coalesce tail would set escapes the block's scope.
+        // `LOFT_NO_BLOCK_TAIL_LIFT=1` leaves it inline.
+        if let Value::Block(bl) = val.unspan()
+            && !matches!(bl.name, "ncc" | "ncr" | "Object")
+            && bl.result.depend().is_empty()
+            && let Some(last) = bl.operators.last()
+            && match last.unspan() {
+                Value::Call(..) => true,
+                Value::Block(inner) => !matches!(inner.name, "ncc" | "ncr" | "Object"),
+                _ => false,
+            }
+            && !crate::env_once!(std::env::var_os("LOFT_NO_BLOCK_TAIL_LIFT").is_some())
+            && let Some(tp) = self.inline_struct_return(last, data, outer_call, function)
+        {
+            return Some(tp);
+        }
         // …and a `!` discharge of a loft call's record answer (`{#ncr _ncr_N = f(…); <check>;
         // _ncr_N }`, typed owned by the parser): used INLINE (`schema(b, k)!.name == "y"`), the
         // temporary's store was owned by nothing, one record per evaluation, while the bound
@@ -988,7 +1009,7 @@ impl Scopes<'_> {
                     || def.is_method()
                     || monomorph_returns_a_borrow
                     || ((def.name.starts_with("t_") || def.is_instance())
-                        && (def.attr_names.contains_key("__retbuf")
+                        && (def.hidden_return_buffer_attr().is_some()
                             || def.monomorph_return_is_fresh(data.def_nr("OpNullRefSentinel"), *fn_nr)
                             // loft#1273 — a tail that DELEGATES (`a + b` is `Call(n_OpAdd)`)
                             // is a shape the callee's own body settles.
@@ -1072,7 +1093,7 @@ impl Scopes<'_> {
                 // second bullet above and leaked, while its `Reference` twin did not.
                 if returned.heap_def_nr().is_some()
                     && (!def.returns_borrowed_view()
-                        || def.attr_names.contains_key("__retbuf")
+                        || def.hidden_return_buffer_attr().is_some()
                         // loft#1484 — the monomorph twin of the `__retbuf` exemption beside
                         // it, and it is the SAME reason rather than a second one.  What makes
                         // that exemption safe is not the buffer but the guarded copy the

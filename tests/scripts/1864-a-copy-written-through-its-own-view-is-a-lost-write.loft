@@ -1,17 +1,19 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// A copy written through a VIEW bound off it, and read only through such views, is still a
-// copy nothing reads: the write is lost and `lost-write` must say so (loft#1864).  `es = w.es`
-// copies (`@FR-B-View-Base`); `e = es[0]` binds a view of the copy's element (`(B-View)`), so
-// `e.awake = false` lands in `es`, and `es[0] = e` writes it back into `es` again — `w` never
-// changes, on both backends.  The two reads the lint counted — `es` read to bind `e`, `e` read
-// to write it back into `es` — observe nothing outside the copy.
+// A copy written, and read only to write it back into another copy, is still a copy nothing
+// reads: the write is lost and `lost-write` must say so (loft#1864).  `es = w.es` copies and
+// `e = es[0]` copies again (`@FR-B-Copy`), so `e.awake = false` lands in `e`, and `es[0] = e`
+// writes it into `es` — `w` never changes, on both backends.  The reads the lint counted — `es`
+// read to bind `e`, `e` read to write it back into `es` — observe nothing outside the copies.
+// Where the binding is the one written and nothing reads it (`through_the_view`,
+// `view_of_a_view`, `two_views`), the lost write is the BINDING's, and the lint names it: the
+// base it was copied from is never written at all.
 //
 // Each warning cell names its local after the cell; `tests/dead_code_lint.rs` runs this file
 // and asserts the EXACT set of locals warned — the silent cells are half the claim: a
-// write-back into the SOURCE, a `&` bind, a copy read after the write, and a borrowed base,
-// where the same lines write through.  A view read for its value BEFORE the write observes
+// write-back into the SOURCE, a `&` bind and a copy read after the write, where the same lines
+// write through.  A base borrowed from a `&` parameter is no exception: `bb_es = w.es` copies.  A view read for its value BEFORE the write observes
 // nothing the write did, so `vr_es` warns.
 //
 // One cell found a second defect: `view_of_a_view` wrote `w` — the copy `vv_es = w.es` off a
@@ -41,10 +43,10 @@ fn mk1864() -> W1864 {
 fn read_modify_write(w: W1864) { rmw_es = w.es; e = rmw_es[0]; e.awake = false; rmw_es[0] = e; }
 // @EXPECT_WARNING: 'nv_es' is mutated but its value is never read
 fn view_never_read(w: W1864) { nv_es = w.es; _nv = nv_es[0]; nv_es[0] = E1864 { hp: 7, awake: false, inn: In1864 { x: 0 } }; }
-// @EXPECT_WARNING: 'th_es' is mutated but its value is never read
-fn through_the_view(w: W1864) { th_es = w.es; e = th_es[0]; e.awake = false; }
-// @EXPECT_WARNING: 'vv_es' is mutated but its value is never read
-fn view_of_a_view(w: W1864) { vv_es = w.es; e = vv_es[0]; s = e.inn; s.x = 9; }
+// @EXPECT_WARNING: 'th_e' is mutated but its value is never read
+fn through_the_view(w: W1864) { th_es = w.es; th_e = th_es[0]; th_e.awake = false; }
+// @EXPECT_WARNING: 'vv_s' is mutated but its value is never read
+fn view_of_a_view(w: W1864) { vv_es = w.es; e = vv_es[0]; vv_s = e.inn; vv_s.x = 9; }
 // @EXPECT_WARNING: 'cw_es' is mutated but its value is never read
 fn copy_within_the_copy(w: W1864) { cw_es = w.es; cw_es[1] = cw_es[0]; }
 // A `len` observes the count, which no element write changes.
@@ -59,7 +61,11 @@ fn view_read(w: W1864) -> integer { vr_es = w.es; e = vr_es[0]; v = e.hp; vr_es[
 fn written_to_source(w: W1864) { ws_es = w.es; e = ws_es[0]; e.awake = false; w.es[1] = e; }
 fn linked(w: W1864) { lk_es = &w.es; e = lk_es[0]; e.awake = false; lk_es[0] = e; }
 fn read_after(w: W1864) -> boolean { ra_es = w.es; e = ra_es[0]; e.awake = false; ra_es[0] = e; ra_es[0].awake }
-fn two_views(w: W1864) -> integer { tv_es = w.es; a = tv_es[0]; b = tv_es[1]; a.hp = 5; b.hp }
+// The binding written is a copy of its own, and nothing reads it: its write is lost.
+// @EXPECT_WARNING: 'tv_a' is mutated but its value is never read
+fn two_views(w: W1864) -> integer { tv_es = w.es; tv_a = tv_es[0]; b = tv_es[1]; tv_a.hp = 5; b.hp }
+// A plain bind off a `&` parameter copies too.
+// @EXPECT_WARNING: 'bb_es' is mutated but its value is never read
 fn borrowed_base(w: &W1864) { bb_es = w.es; e = bb_es[0]; e.awake = false; bb_es[0] = e; }
 
 fn main() {
@@ -84,5 +90,6 @@ fn main() {
   assert(!w.es[0].awake, "a & bind writes through");
   v = mk1864();
   borrowed_base(v);
+  assert(v.es[0].awake, "a plain bind off a borrowed base copies: v unchanged");
   println("1864 ok");
 }

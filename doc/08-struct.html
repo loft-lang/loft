@@ -165,11 +165,14 @@
 <pre><code>  q.x = <span class="nm">99</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pts[<span class="nm">0</span>].x == <span class="nm">1</span>, <span class="st">"value struct copy does not write back"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(q.x == <span class="nm">99</span>, <span class="st">"the copy itself did change"</span>);</code></pre>
-<p>A PLAIN struct answers the same two questions differently, so here they are side by side. Reading one out of an element gives a view, and writing the view reaches the element.</p>
+<p>A PLAIN struct binds the same way: reading one out of an element copies it, so the element keeps its stock. Write <code>&amp;</code> to link the element instead, and a write through the link reaches it.</p>
 <pre><code>  shelf =[<span class="en">Product</span> {name: <span class="st">"Pear"</span>, price: <span class="nm">90</span>, stock: <span class="nm">10</span> }];
-  item = shelf[<span class="nm">0</span>];
+  snapshot = shelf[<span class="nm">0</span>];
+  snapshot.stock = <span class="nm">5</span>;
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(snapshot.stock == <span class="nm">5</span> <span class="kw">and</span> shelf[<span class="nm">0</span>].stock == <span class="nm">10</span>, <span class="st">"binding a plain struct element copies it"</span>);
+  item = &amp;shelf[<span class="nm">0</span>];
   item.stock = <span class="nm">7</span>;
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shelf[<span class="nm">0</span>].stock == <span class="nm">7</span>, <span class="st">"a plain struct element read is a view"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shelf[<span class="nm">0</span>].stock == <span class="nm">7</span>, <span class="st">"'&amp;' links the element"</span>);</code></pre>
 <p>Binding the whole value copies it, so the original keeps its own stock.</p>
 <pre><code>  spare = item;
   spare.stock = <span class="nm">3</span>;
@@ -183,16 +186,16 @@
   cx8 = <span class="en">Holder8</span> { v: [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>] };
   <span class="fn-call">touch8</span>(cx8.v);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cx8.v[<span class="nm">0</span>] == <span class="nm">99</span>, <span class="st">"passing the same field shares it"</span>);</code></pre>
-<p>Write <code>&amp;</code> to get a live link where a bind would otherwise copy.</p>
+<p><code>&amp;</code> on a name links the record that name holds.</p>
 <pre><code>  linked = &amp;item;
   linked.stock = <span class="nm">1</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(item.stock == <span class="nm">1</span>, <span class="st">"'&amp;' binds a live link"</span>);</code></pre>
 <p>A <code>-&gt; &amp;Product</code> helper reaches the element inside <code>shelf</code> directly.</p>
 <pre><code>  <span class="fn-call">first_product</span>(shelf).stock = <span class="nm">12</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shelf[<span class="nm">0</span>].stock == <span class="nm">12</span>, <span class="st">"writing through a -&gt; &amp;Product call updates shelf[0]"</span>);
-  viewed = <span class="fn-call">first_product</span>(shelf);
-  viewed.stock -= <span class="nm">2</span>;
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shelf[<span class="nm">0</span>].stock == <span class="nm">10</span>, <span class="st">"a plain bind of -&gt; &amp;Product views the element"</span>);
+  copied = <span class="fn-call">first_product</span>(shelf);
+  copied.stock -= <span class="nm">2</span>;
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(copied.stock == <span class="nm">10</span> <span class="kw">and</span> shelf[<span class="nm">0</span>].stock == <span class="nm">12</span>, <span class="st">"a plain bind of -&gt; &amp;Product copies the element"</span>);
   linked_first = &amp;<span class="fn-call">first_product</span>(shelf);
   linked_first.stock = <span class="nm">6</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shelf[<span class="nm">0</span>].stock == <span class="nm">6</span>, <span class="st">"'&amp;' on a -&gt; &amp;Product call links the element"</span>);</code></pre>
@@ -481,13 +484,16 @@ fn main() {
   q.x = 99;
   assert(pts[0].x == 1, "value struct copy does not write back");
   assert(q.x == 99, "the copy itself did change");
-  // A PLAIN struct answers the same two questions differently, so here they are
-  // side by side. Reading one out of an element gives a view, and writing the
-  // view reaches the element.
+  // A PLAIN struct binds the same way: reading one out of an element copies it, so the
+  // element keeps its stock. Write '&amp;' to link the element instead, and a write through
+  // the link reaches it.
   shelf =[Product {name: "Pear", price: 90, stock: 10 }];
-  item = shelf[0];
+  snapshot = shelf[0];
+  snapshot.stock = 5;
+  assert(snapshot.stock == 5 and shelf[0].stock == 10, "binding a plain struct element copies it");
+  item = &amp;shelf[0];
   item.stock = 7;
-  assert(shelf[0].stock == 7, "a plain struct element read is a view");
+  assert(shelf[0].stock == 7, "'&amp;' links the element");
   // Binding the whole value copies it, so the original keeps its own stock.
   spare = item;
   spare.stock = 3;
@@ -504,16 +510,16 @@ fn main() {
   cx8 = Holder8 { v: [1, 2, 3] };
   touch8(cx8.v);
   assert(cx8.v[0] == 99, "passing the same field shares it");
-  // Write '&amp;' to get a live link where a bind would otherwise copy.
+  // '&amp;' on a name links the record that name holds.
   linked = &amp;item;
   linked.stock = 1;
   assert(item.stock == 1, "'&amp;' binds a live link");
   // A '-&gt; &amp;Product' helper reaches the element inside 'shelf' directly.
   first_product(shelf).stock = 12;
   assert(shelf[0].stock == 12, "writing through a -&gt; &amp;Product call updates shelf[0]");
-  viewed = first_product(shelf);
-  viewed.stock -= 2;
-  assert(shelf[0].stock == 10, "a plain bind of -&gt; &amp;Product views the element");
+  copied = first_product(shelf);
+  copied.stock -= 2;
+  assert(copied.stock == 10 and shelf[0].stock == 12, "a plain bind of -&gt; &amp;Product copies the element");
   linked_first = &amp;first_product(shelf);
   linked_first.stock = 6;
   assert(shelf[0].stock == 6, "'&amp;' on a -&gt; &amp;Product call links the element");

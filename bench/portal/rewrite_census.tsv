@@ -581,6 +581,7 @@
 16_consumer_shapes	-	c	R-WorkBuffer/result	1
 16_consumer_shapes	-	c	R-WorkPark	10
 16_consumer_shapes	-	c	R-Wrapper	28
+16_consumer_shapes	-	c	R-WriteBack	1
 16_consumer_shapes	-	c	R-ZeroCount	8
 17_consumer_moros_dryopea	-	c	H-ClearRelease/plain	1
 17_consumer_moros_dryopea	-	c	R-Alias/versioned	1

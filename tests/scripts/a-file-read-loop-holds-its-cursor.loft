@@ -270,7 +270,7 @@ fn h15() {
   p = path("h15");
   write_i16(p, -50);
   src = Source { input: file(p), count: 0 };
-  g = src.input;
+  g = &src.input;
   g#format = LittleEndian;
   s = 0;
   for _i in 0..5 {

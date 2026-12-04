@@ -4605,13 +4605,14 @@ fn b_ref_reshape_call_site_element_of_another_container_compiles() {
 /// `collect_views_to_materialise` now walks both causes in source order and condemns a view
 /// only where it is USED after the disturbance.  The boundary is
 /// `probes/39-f2-liveness-boundary.loft`; the CI form is
-/// `tests/scripts/148-view-liveness-across-reshape.loft`.
+/// `tests/scripts/148-view-liveness-across-reshape.loft`.  The view is a `&` link: a plain
+/// `c = v[0]` is a copy (`@FR-B-Copy`), so its write never reaches `v` whatever the removal.
 #[test]
 fn f2_dead_view_before_removal_keeps_writing_through() {
     code!(
         "struct Box { n: integer } \
          fn check() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
-           c = v[0]; c.n = 99; v.remove(2); v[0].n }"
+           c = &v[0]; c.n = 99; v.remove(2); v[0].n }"
     )
     .expr("check()")
     .result(Value::Int(99));
@@ -6748,4 +6749,22 @@ fn c174_macro_and_derive_syntax_are_not_part_of_loft() {
          c174_macro_and_derive_syntax_are_not_part_of_loft:1:3",
     )
     .error("Syntax error: unexpected '[' at c174_macro_and_derive_syntax_are_not_part_of_loft:1:3");
+}
+
+/// `@FR-C-Var`, loft#2441 — a field the variants lay out at different offsets reads through the
+/// tag-switching getter, which names no single place: a `&` link to it is refused as a write
+/// is, for that reason, never as "a temporary".  A field one variant declares IS a place and
+/// links (suite `B-Ref-Lvalue/a-field-of-a-variant-not-proven-held-is-a-place-a-link-names`).
+#[test]
+fn a_link_to_a_field_at_different_offsets_names_the_offsets() {
+    code!(
+        "enum Odd { KA { n: integer, s: text }, KB { m: integer, n: integer } }
+fn test() { o: Odd = KB { m: 1, n: 2 }; x = &o.n; x = 9; }"
+    )
+    .error(
+        "this field sits at a different offset in each variant that declares it, so a `&` link \
+         through the enum cannot name one place — declare it FIRST in every variant, so they lay \
+         it out at one offset, or link it where the variant is known (`if e is V { x = &e.f; … }`) \
+         at a_link_to_a_field_at_different_offsets_names_the_offsets:2:50",
+    );
 }

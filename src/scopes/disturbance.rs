@@ -28,6 +28,7 @@ use crate::variables::Function;
 /// for a statement that is not in the function pays for the difference, and a disturbance one
 /// frame down is exactly that — nothing in `c_grow_callee` appends to `sc`.
 ///
+/// `bound` is the binding's own line and column, which the trace names.
 /// `observable` is [`Scopes::copy_is_observable`]: a view nothing writes through reads the same
 /// values from its copy, so the author is told only of one that is written through.  Every
 /// copy is still named under `LOFT_TRACE_DISTURB=1`, which is how a guard sees one the
@@ -45,17 +46,29 @@ pub(super) fn report_materialised_view(
     via: Option<&str>,
     at: (&str, u32),
     observable: bool,
+    bound: (u32, u32),
 ) {
     // The advice is the author's to read, so a payload binding is named as they wrote it.
     let vname = crate::variables::author_spelling(vname);
     let vname = vname.as_str();
     if crate::env_once!(std::env::var_os("LOFT_TRACE_DISTURB").is_some()) {
-        eprintln!("[materialise] {fname} `{vname}` out of `{cname}` ({cause:?})");
+        eprintln!(
+            "[materialise] {fname} `{vname}` out of `{cname}` ({cause:?}) bound at {}:{}:{}, \
+             disturbed at line {}{}",
+            at.0,
+            bound.0,
+            bound.1,
+            at.1,
+            via.map_or(String::new(), |c| format!(" by `{c}`"))
+        );
     }
     if !observable || vname.starts_with('_') || cname.starts_with('_') {
         return;
     }
     match cause {
+        // A plain bind copies (`@FR-B-Copy`): the copy is what the program says, so there is
+        // nothing to tell the author.
+        ViewCause::Written | ViewCause::WrittenThrough => {}
         ViewCause::Reshaped => {
             crate::copy_manifest::note_materialised_view(data, vname, cname, fname, via, at);
         }
@@ -841,6 +854,12 @@ pub enum ViewCause {
     /// A whole record is written into a place, which releases what the old value owned
     /// (@FR-B-Disturb's fifth event, loft#2391).
     Overwritten,
+    /// `@FR-B-Copy` — the place a plain bind names is written by another route while the
+    /// binding is live: the binding holds the value AT THE BIND, so it takes its copy there.
+    Written,
+    /// `@FR-B-Copy` — something writes THROUGH a plain bind: the write lands in the binding's
+    /// own copy, never in the place it was read from.
+    WrittenThrough,
 }
 
 /// One disturbance of a container, as the walk saw it.

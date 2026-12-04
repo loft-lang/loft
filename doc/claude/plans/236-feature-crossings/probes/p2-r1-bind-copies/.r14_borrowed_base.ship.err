@@ -1,0 +1,7 @@
+warning[lost-write]: 'c' is mutated but its value is never read — the write is LOST. A whole-value bind (`c = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p2-r1-bind-copies/r14_borrowed_base.loft:17:52
+   |
+17 | fn main() { bs = [B { xs: [1] }]; for b in bs { c = b.xs; c[0] = 9; } println("{bs[0].xs[0]}"); }
+   |                                                    ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

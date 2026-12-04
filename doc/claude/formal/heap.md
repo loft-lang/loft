@@ -267,17 +267,18 @@ only that local's own store (see `H-Copy`) — the exact fact [capabilities.md](
 ### Copy vs view — a whole-value / vector bind COPIES; a struct-typed projection is a VIEW
 
 ```
-  (H-Copy)   ⟨x = r, ⟨ρ, H⟩⟩ → ⟨r', ⟨ρ[x ↦ r'], H'⟩⟩            when x = r is a PLAIN bind of a
-               WHOLE VALUE — a local variable, or a VECTOR-typed projection (`fv = e.items`) —
-               where r' = (fresh(H),0,0) and H'[store(r')] := deep-copy of the record graph at r.
-               x and the source are then INDEPENDENT (@C86, #415).
+  (H-Copy)   ⟨x = r, ⟨ρ, H⟩⟩ → ⟨r', ⟨ρ[x ↦ r'], H'⟩⟩            when x = r is a PLAIN bind — a
+               whole value (a local variable) or a PROJECTION (`fv = e.items`, `c = o.i`,
+               `s = v[0]`) — where r' = (fresh(H),0,0) and H'[store(r')] := deep-copy of the record
+               graph at r.  x and the source are then INDEPENDENT (@C86, #415, binding.md B-Copy).
   (H-Ref)    ⟨x = &r, ⟨ρ, H⟩⟩ → ⟨r, ⟨ρ[x ↦ r], H⟩⟩              an EXPLICIT `&`-bind aliases: x
                shares r's backing (NO fresh store), so `x[0] = 99` mutates r (@C77).  This is the
                vector twin of a parameter — both reach the source; only a plain bind copies.
-  (H-View)   ⟨x = r, ⟨ρ, H⟩⟩ → ⟨r, ⟨ρ[x ↦ r], H⟩⟩               when r is a STRUCT-TYPED PROJECTION
-               — a struct FIELD (`c = o.i`) or a struct ELEMENT of a vector (`s = v[0]`).  x is a
-               VIEW: it aliases the place inside the container, so a write through x mutates the
-               container (#426, ownership.md).  No store is allocated.
+  (H-View)   ⟨x = r, ⟨ρ, H⟩⟩ → ⟨r, ⟨ρ[x ↦ r], H⟩⟩               when r is a PROJECTION and the
+               copy H-Copy takes CANNOT BE OBSERVED (binding.md B-View): nothing writes through x,
+               and nothing writes x's place, while x is used.  x is then a VIEW of the place inside
+               the container and no store is allocated — the same answers H-Copy gives, without the
+               copy.  This is an optimisation of H-Copy, not a meaning of its own.
   (H-Materialise)  H-View holds only while the PLACE does.  Where the container is DISTURBED
                ([binding.md](binding.md) B-Disturb — a removal, a re-key, or a reassignment of the
                container) while x is still LIVE, the bind takes the H-Copy step instead: x gets a

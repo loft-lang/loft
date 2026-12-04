@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — is a `&` parameter a live link DURING the call?  A second path to the same place tells (p3-field-links.md).
+// A whole record VARIABLE through `&In`, read through a second `&In` naming it.
+// EXPECT: 5 5
+struct In { n: integer, t: text }
+fn f(x: &In, y: &In) -> integer { x = In { n: 5, t: "x" }; k = y.n; y.n = k; k }
+fn main() { a = In { n: 1, t: "old" }; k = f(a, a); println("{k} {a.n}"); }

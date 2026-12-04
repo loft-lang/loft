@@ -61,12 +61,12 @@ fn main() {
   println("bound={store_bind_lazy(w.people, "postgres://localhost/loft")}");
 
   // The fetch, and the retry that follows it.
-  a = w.people[7];
+  a = &w.people[7];
   println("hit={a.nm ?? "-"}");
   // The SAME key again is a resident hit: no driver line between these two, and
   // the two lookups answer the same RECORD. Identity falling out of the
   // collection is the whole model.
-  b = w.people[7];
+  b = &w.people[7];
   println("again={b.nm ?? "-"} same={&a == &b}");
 
   // Reached the source, and it does not hold this key. A genuine absence leaves

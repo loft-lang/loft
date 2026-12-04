@@ -74,7 +74,8 @@ fn h2() {
 }
 
 // h3 — the absent arm's vector APPENDED to in the body: the append lands in the buffer,
-// which the next run of the site clears; nothing else is touched.
+// which the next run of the site clears; nothing else is touched.  The present arm holds a
+// copy (`@FR-B-Copy`), so its append stays there too and `m` keeps its 16 hexes.
 fn grow_absent(m: Map, n: integer) -> integer {
   total = 0;
   for i in 0..n {
@@ -89,7 +90,7 @@ fn h3() {
   m = mk_map(2);
   t = grow_absent(m, 5);
   after = "{len(m.chunks[0]?.hexes)} {len(m.chunks[1]?.hexes)} {len(m.chunks)}";
-  assert(t == 17 + 17 + 1 + 1 + 1 && after == "17 17 2", "h3 {t} {after}");
+  assert(t == 17 + 17 + 1 + 1 + 1 && after == "16 16 2", "h3 {t} {after}");
   println("h3 {t} {after}");
 }
 

@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2-R1 probe — a bind COPIES, `&` links (owner ruling 2026-12-03); the EXPECT is the copy rule's answer.
+// a loop variable handed to a callee that writes its parameter: not a bind, the write reaches the element.  EXPECT: 2 3
+struct U { hp: integer }
+fn bump(u: U) { u.hp += 1; }
+fn main() { w = [U { hp: 1 }, U { hp: 2 }]; for x in w { bump(x); } println("{w[0].hp} {w[1].hp}"); }

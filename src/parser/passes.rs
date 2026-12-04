@@ -581,6 +581,7 @@ impl Parser {
         // A link's text kind is recorded as each parse binds it (`bind_text_link_kind`); left
         // from the parse before, every first bind read as a second one of the other kind.
         self.text_link_kinds.clear();
+        self.bind_spellings.clear();
         // Filled on pass 2 only, as the parse goes, so a parse after it starts them empty too:
         // the `&` links registered so far (a whole-value write to one refills the shared
         // store), and the complexity charged so far (one charge per construct and parse).

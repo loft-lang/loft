@@ -115,69 +115,39 @@ b = take(v[5]?);                       // out of range: the type's default, P { 
 c = (v[n] ?? P { x: 9 }).x;            // a default you give
 ```
 
-**Struct elements: reads are views, writes are copies — never swap
-in-place via a temp (#338).**  For a `vector<STRUCT>`, `tmp = v[j]` yields
-a dep-tracked LINK to slot `j`'s record (writes through `tmp` mutate
-`v[j]`); but `v[j] = v[k]` COPIES `k`'s record bytes into slot `j`'s
-storage.  The classic swap therefore silently corrupts:
+**A bind of an element is a copy; `&` is the link.**  `tmp = v[j]` holds slot `j`'s record as
+it was at the bind (`@C181`), so a write through `tmp` stays in `tmp`, and a later write to the
+slot does not reach it.  The classic swap through a temp therefore swaps:
 
 <!-- from tests/reference/vector-views.loft -->
 ```loft
-tmp = v[j];     // a view of slot j
-v[j] = v[k];    // copies k's record INTO slot j — tmp now reads k's record
-v[k] = tmp;     // writes k's record back: j's record is LOST, k's DUPLICATED
+tmp = v[j];     // a copy of slot j's record
+v[j] = v[k];    // copies k's record into slot j
+v[k] = tmp;     // and j's into slot k: the two records swap
 ```
 
-Swap through scalar temps per field, rebuild into a fresh vector
-(selection sort instead of in-place insertion sort), or copy the record
-explicitly through a fresh struct literal before overwriting the slot.
+The copy costs nothing where it cannot be observed: a bind that is only read, while nothing
+writes its slot or reshapes its container, stays a view of the slot in the compiled program.
 
-**A view lasts only as long as the place it names, and loft tells you when it
-stops.**  `tmp = v[j]` (and a struct-typed field read, `w = o.inner`) is a link
-into the container, so it stays valid only while that place does.  Where the
-compiler can see the place will not survive the binding, it gives `tmp` its own
-copy instead — taken at the bind, so it holds the value you bound — and says so:
-
-```
-advice[view-copied]: in `f`, `c` was copied out of `bx` because `bx` is reassigned
-  while `c` is in use — a view names a place inside `bx`, and giving `bx` a new
-  value leaves nothing for it to point at. Writes through `c` no longer reach `bx`.
-  --> prog.loft:6
-```
-
-The location is the statement that ended the place.
-
-Four things end the place: **removing** from the container (`v.remove(i)`
-renumbers the rest), **growing** it (`v += [x]`, an insert, a keyed add — a
-container that outgrows its room moves every element), **writing a key field**
-through the view on a keyed collection, and **reassigning the container itself**
-(`bx = T{…}`).  Each counts where it happens: in this function, or in a function it
-calls with the container.  After the
-copy, writes through the binding no longer reach the container — which is why it
-is reported where the code writes through the view after the change, and made
-silently where the view is only read (the copy reads the same values).  To keep
-writing through, re-read the view after the change (`c = bx.v[0]`).
-
-The copy happens only when you still USE the view after the change — *"while `c`
-is in use"* is meant literally.  Finish with the view first and it keeps writing
-through, so moving the last use above the removal is a second way out:
+To write the slot, link it with `&`:
 
 <!-- from tests/reference/vector-views.loft -->
 ```loft
-c = v[0];  c.n = 99;  v.remove(2);   // no copy — `c` is done before `v` changes
+c = &v[0];  c.n = 99;  v.remove(2);  // `&` writes the slot; the link is done before `v` changes
 ```
 
-whereas a view still in use after the change is copied first, and the late write lands in the copy:
+A plain bind keeps its own copy through any change to the container, so a write to it never
+reaches the slot.  A write that nothing reads afterwards is reported (`lost-write`):
 
 <!-- from tests/reference/vector-views.loft -->
 ```loft
-c = v[0];  v.remove(2);  c.n = 99;   // copied — `c` is used after `v` changed
+c = v[0];  v.remove(2);  c.n = 99;   // a copy: the write stays in `c`
 ```
 
-Overwriting a place keeps the place: `o.inner = Box{…}` writes into the place
-`o.inner` already occupies, so a view OF it sees the new value and still writes
-through.  What the old value owned is released, though, so a view INTO it
-(`x = o.inner.v[0]`) is copied, as on the changes above.
+Overwriting a place keeps the place: `o.inner = Box{…}` writes into the place `o.inner`
+already occupies, so a link to it (`w = &o.inner`) sees the new value and still writes through.
+What the old value owned is released, though, so a link INTO it (`x = &o.inner.v[0]`) is
+refused, as the changes below are.
 
 **Write `&` and you get an error instead of a copy.**  `c = &v[0]` says *"I want a
 live link"* — an ownership decision, not a hint — so loft will not quietly hand you a

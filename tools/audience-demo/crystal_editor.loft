@@ -146,7 +146,7 @@ fn hold(w: Window, held: &vector<GpuMesh>, verts: const vector<single>) {
     held += [w.upload(verts, 10)];
     return;
   }
-  m = held[0];
+  m = &held[0];
   m.update(verts);
 }
 

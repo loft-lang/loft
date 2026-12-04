@@ -38,6 +38,7 @@ impl Parser {
         let bound = self.pattern_field_value(variant_def_nr, attr_idx, subject_val.clone());
         if v_nr != u16::MAX {
             self.vars.defined(v_nr);
+            self.vars.pattern_captures.insert(v_nr);
             // loft#1160 — remember which field this binding projects, so a
             // write spelled through it can take the field path and reach the
             // linked group the field belongs to.

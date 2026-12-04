@@ -294,7 +294,7 @@ fn c_composite_hash(salt: integer) -> integer {
     for s in 0..50 {
       q = line * 3 + s + salt;
       r = (line * 5 + s * 2) % 97;
-      found = w.painted[q, r];
+      found = &w.painted[q, r];
       if found == null { w.painted += [Painted { q: q, r: r, kind: (line + s) % 7 }]; }
       else { found.kind = (found.kind + 1) % 7; }
     }

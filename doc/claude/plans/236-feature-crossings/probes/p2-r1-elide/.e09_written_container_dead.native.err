@@ -1,0 +1,7 @@
+warning[never-read]: Parameter o is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p2-r1-elide/e09_written_container_dead.loft:15:28
+   |
+15 | fn poke_other(i: I, o: O) { i.v = 5; }
+   |                            ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

@@ -1,7 +1,9 @@
 // @PLN158 R5 — a flag-free copy of a record that owns NO heap is an in-place write
 // (`@FR-R-InPlace`'s copy clause), so the write-back idiom no longer costs a loop its
-// hoists: `e = ents[i]?; …; ents[i] = e`.  In loft `e` is a VIEW of `ents[i]`, so the last
-// statement copies the element onto itself — which the runtime already makes a no-op — but
+// hoists: `e = ents[i]?; …; ents[i] = e`.  In loft `e` holds a COPY of `ents[i]`
+// (`@FR-B-Copy`); kept a view, which the write-back elision of rewrites.md § A bind keeps its
+// view allows and which is not built yet, the last statement copies the element onto itself —
+// which the runtime already makes a no-op — but
 // that whole-record copy was an unclassified store writer: the loop held no header, and
 // `e` no address, so each of the ~20 field accesses per pass resolved the store.  A
 // consumer writes this idiom because it is what a Rust or C author writes.  Priced by
@@ -69,23 +71,24 @@ fn c2() {
   assert(seen == 35 && len(v) == 3 && score(v) == 21000, "c2");
 }
 
-// c3 — a real copy onto ANOTHER element, read back through a view bound outside the loop:
-// nothing of the copied type may be cached across the copy.
+// c3 — a real copy onto ANOTHER element, read back through a `&` link bound outside the loop:
+// nothing of the copied type may be cached across the copy.  A link, because a plain bind is a
+// copy (`@FR-B-Copy`) and would not re-read the place.
 fn c3() {
   v = ents(8);
-  first = v[0]?;
+  first = &v[0];
   t = 0;
   for i in 1..8 { e = v[i]?; e.q = i * 2; v[0] = e; t += first.q + first.speed; }
   println("c3 {t} {v[0]?.id} {first.id}");
   assert(t == 546 && v[0]?.id == 7 && first.id == 7, "c3");
 }
 
-// c3b — the copy is the ONLY whole-type write in the loop: both views are bound outside it,
+// c3b — the copy is the ONLY whole-type write in the loop: both links are bound outside it,
 // so no discharge buffer of the same type evicts `first.speed` on the copy's behalf.
 fn c3b() {
   v = ents(4);
-  first = v[0]?;
-  other = v[1]?;
+  first = &v[0];
+  other = &v[1];
   t = 0;
   for i in 0..6 { other.q = i; v[0] = other; t += first.speed + first.q; }
   println("c3b {t} {first.id} {v[0]?.speed}");

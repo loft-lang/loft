@@ -6163,14 +6163,31 @@ use a separate collection or add after the loop"
         // (`note_late_call_join`) is of ONE binding, and this one is new.
         self.late_join_ended = ended_any;
         let ended_loop_var = ended_bind == Some(var_nr) && self.vars.was_loop_var(var_nr);
-        let (new_binding, new_binding_type);
-        let (to, f_type) = if op == "="
-            && !self.amp_pending
+        // `@FR-B-Scope`, `@FR-B-Ref-Repoint` — a `&` link is part of its BINDING: a bind after
+        // the name's binding ended whose link-ness differs from the ended one's is a new
+        // binding, in another loop as well (`ended_any`, where loft#1145 keeps one binding of a
+        // body local whose kind does not change).  Kept on one variable, the link mark the
+        // earlier `&` set turned the later plain bind into a write through that link — the
+        // copy landed in the place the ended link named (`for … { e = &a[i] } for … { e =
+        // b[i]? }` wrote `b`'s elements into `a`) — and a `&` after a plain binding marked the
+        // plain one a link too.  Records only: a scalar `&` is a `RefVar` of its own type.
+        // `LOFT_NO_LINK_SPLIT=1` keeps the one variable.
+        let link_changes = op == "="
             && var_nr != u16::MAX
-            && ended_bind == Some(var_nr)
-            && (ended_loop_var
-                || (!s_type.is_unknown()
-                    && (self
+            && ended_any == Some(var_nr)
+            && !self.vars.was_loop_var(var_nr)
+            && self.vars.is_amp_link(var_nr) != self.amp_pending
+            && matches!(s_type.base(), Type::Reference(..) | Type::Enum(_, true, _))
+            && !crate::keys::env_set("LOFT_NO_LINK_SPLIT");
+        let (new_binding, new_binding_type);
+        let (to, f_type) = if link_changes
+            || op == "="
+                && !self.amp_pending
+                && var_nr != u16::MAX
+                && ended_bind == Some(var_nr)
+                && (ended_loop_var
+                    || (!s_type.is_unknown()
+                        && (self
                         .vars
                         .retype_would_be_refused(var_nr, &s_type, &self.data)
                         || self.rebind_split_unforced(var_nr, &s_type)
@@ -6198,6 +6215,11 @@ use a separate collection or add after the loop"
         } else {
             (to, f_type)
         };
+        if op == "="
+            && let Value::Var(v) = to
+        {
+            self.check_bind_spelling(*v, &s_type);
+        }
         // `@FR-O-Detach` — a tuple LITERAL rebinding the tuple it reads (`t = (t.1, t.0)`,
         // `t = ([for x in t.0 { x + 1 }], t.1)`) reads a snapshot taken first.  Each member's
         // copy and each fresh member's build lands in a store this literal SITE reuses on every
@@ -10960,8 +10982,10 @@ use a separate collection or add after the loop"
                 && *r < self.vars.count()
                 && !self.vars.is_compiler_generated(*r)
             {
+                // `@FR-N-Shape`: `RW?` of a type pass 1 has not resolved is `Optional(Unknown)`,
+                // as unresolved as `Unknown` itself.
                 let tp = self.vars.tp(*r);
-                if tp.is_unknown()
+                if tp.base().is_unknown()
                     || matches!(tp.base(), Type::Reference(_, _) | Type::Enum(_, true, _))
                 {
                     found = true;

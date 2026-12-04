@@ -89,6 +89,45 @@ one of the index constructions above, or `v[nr]!.name`.
 | `view-written-back` | Bind the saved value as a copy, so it keeps what the place held at the bind; the write-back then restores it.  A struct place: `keep = Lib { ..st.lib }`; a struct-enum place the same way, naming the enum: `saved = Ty { ..v.expect }`.  If the view was meant to follow the place, drop the write-back: it copies the place onto itself. |
 | `avoidable-copy` (advice) | Move the line that reads the source again above the copy, or drop that line when its value is never read.  When neither holds the copy is necessary and nothing is reported. |
 
+## When a correct program drowns in warnings — owed mechanisms
+
+**A large, correct program built the plain way should get almost no warnings.**  Only big and
+complex programs show where loft falls short of that: small programs never meet these
+use-cases, so the self-hosted compiler (loft-in-loft, `selfhost/front`) is where they surface,
+and its warnings are the worklist, not an anomaly of that program.  It gets hundreds, and that
+is a problem in itself: the warnings that matter — the ones its authors are actively looking
+for — are lost in the rest.  Filtering is possible (`--no-warnings`, a code switched off) but is a band-aid: it
+hides the next real finding as well, and it leaves the language without the construction the
+warning should have pointed to.  The cure is on loft's side:
+
+- a construction a program needs and loft lacks is BUILT, so the program can say what it means
+  without a warning;
+- a warning that stays names an EASY construction for the code in front of it — one a
+  programmer reaches for without restructuring a function; a cure such as "rewrite the
+  recursion as a `while` loop" is not one;
+- an advice that fires on most functions of a real program (too many parameters, a literal
+  that leaves fields at their zero) is recalibrated against such programs, or given the
+  construction it implies.
+
+Measure, per code, on the self-hosted front end:
+
+```
+loft introspect selfhost/front/elab.loft 2>&1 >/dev/null | grep -oE '^(warning|advice)\[[a-z-]+\]' | sort | uniq -c | sort -rn
+```
+
+The codes that dominate it, and what is missing for each:
+
+| code | what the program meets | owed |
+|---|---|---|
+| `tail-call-not-jumped` | a tree walk that recurses with a value made for the call (a fresh node, a local) | the jump itself for such an argument (the frame hands the value on), or no warning where the depth is bounded by the data; a loop rewrite is not an easy cure |
+| `too-many-parameters` (advice) | compiler passes that thread a context and several tables through every helper | a cheap way to group them (a context record passed by `&` that costs nothing to read), and a nudge calibrated on code that genuinely needs the values |
+| `omitted-field-zero` (advice) | records with many fields where zero is the intended start | the mechanism exists — a default on the field (`field: T = v`, LOFT.md) — but the advice does not name it; it should, with the field's declaration as the place |
+| `api-redoes-per-field` (advice) | readers that build a value from a node and answer one part of it | the construction it implies, named in the advice (answer the built value, or a tuple), or a narrower trigger |
+| `never-read` | locals assigned and never read (`block = match …`) | to read per site: a dead local is the author's to delete; a binding the code needs for another reason (an effect, a typing) is a construction loft lacks, and the warning should name the one to use |
+
+A row stays here while the self-hosted front end meets the code where its code is correct and
+the warning names no construction its authors would adopt.
+
 ## Where the caret stands
 
 A warning about a stored value stands on the VALUE — the code the cure rewrites — never on the

@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a library's `pub` record built into an optional slot (p3-field-links.md § D18).
+// The same values through a variable first: no literal stands in the optional slot.
+// EXPECT: 9 8 7
+use mlib::*;
+struct Mine { p: P?, n: integer }
+fn main() { x = P { x: 9, y: 1 }; m = Mine { n: 7, p: x }; h = H { n: 7 }; y = P { x: 8, y: 1 }; h.p = y; z = P { x: 7, y: 1 }; vs: vector<P?> = [z, null]; println("{m.p.x ?? -1} {h.p.x ?? -1} {vs[0].x ?? -1}"); }

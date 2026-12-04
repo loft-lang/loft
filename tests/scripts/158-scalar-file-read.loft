@@ -127,7 +127,7 @@ fn r6() {
   p = path("r6");
   write_i16(p);
   rd = Reader { f: file(p), vals: [], n: 0 };
-  g = rd.f;
+  g = &rd.f;
   g#format = LittleEndian;
   for _i in 0..N {
     rd.vals += [g#read(2) as i16 as integer];

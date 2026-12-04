@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Use case: the target of the update IS its base — a field changed on a local, three times.
+// EXPECT: 3 orc 4 3
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn main() {
+  u = Unit { hp: 0, name: "orc", items: [1, 2, 3] };
+  for k in 0..3 { u = Unit { hp: u.hp + 1, items: u.items + [k], ..u }; }
+  u = Unit { items: u.items[2..], ..u };
+  println("{u.hp} {u.name} {len(u.items)} {u.items[0] + u.items[1]}");
+}

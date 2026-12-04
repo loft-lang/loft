@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — two `&` arguments, one place inside the other: the use cases and the frame's own answer (README.md § C15).
+// P3-D4 through a function value.  Today `-1 (- 1 -)`, silently.
+// EXPECT: error: cannot
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn sh(t: Tree?) -> text { if t == null { return "-"; } "({sh(t.left)} {t.key} {sh(t.right)})" }
+fn mk() -> Tree { Tree { key: 1, left: Tree { key: 2, left: Tree { key: 3, left: Tree { key: 4 } } } } }
+fn zap(slot: &Tree?, other: &Tree?) -> integer { slot = null; other.key = 5; other.key ?? -1 }
+fn main() { t = mk(); g = zap; println("{g(t.left, t.left.left)} {sh(t)}"); }

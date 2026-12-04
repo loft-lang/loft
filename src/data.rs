@@ -930,6 +930,26 @@ impl Value {
         }
     }
 
+    /// `@FR-C-Var`, `@FR-B-Ref-Lvalue` — the receiver of a variant-guarded field access, the
+    /// shape `Parser::guard_variant_receiver` puts on a receiver whose variant is not proven:
+    /// `if <tag test> { recv } else { OpNullRefSentinel() }`.  Only the receiver changes, so
+    /// the access is still a place: on the declaring variants it is `recv`'s field, on any
+    /// other a null receiver, which reads as null and swallows a write.  `None` for every
+    /// other value — an `if` whose else side is anything but the bare sentinel is a value
+    /// branch, which names no single place.
+    #[must_use]
+    pub fn variant_guarded_receiver(&self, data: &Data) -> Option<&Value> {
+        if let Value::If(_, recv, absent) = self.unspan()
+            && let Value::Call(d, args) = absent.unspan()
+            && args.is_empty()
+            && data.def(*d).name() == "OpNullRefSentinel"
+        {
+            Some(recv)
+        } else {
+            None
+        }
+    }
+
     /// `@FR-B-RefType-Return` — the underlying `Call` or `CallRef` inside a `place_ref_call` or
     /// `place_ref_ret` block, scanning setup statements in reverse past any `slot_tag_repoint`.
     #[must_use]

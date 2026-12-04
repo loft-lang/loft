@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2-R1 probe — a bind COPIES, `&` links (owner ruling 2026-12-03); the EXPECT is the copy rule's answer.
+// a slice-pattern capture written: a capture is a view (P-Cap-View), outside the copy rule  EXPECT: 100 3
+struct Pt { x: integer, y: integer }
+fn main() { v = [Pt { x: 1, y: 2 }, Pt { x: 3, y: 4 }]; match v { [first, ..] => { first.x = 100; }, _ => {} } println("{v[0].x} {v[1].x}"); }

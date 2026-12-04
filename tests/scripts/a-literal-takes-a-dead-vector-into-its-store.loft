@@ -5,7 +5,7 @@
 //
 // Admitted: c1 (the cursor shape — a call's result, its store a work buffer), c3 (exits before and after the literal),
 // c4 (repeated: the live record count holds once warm), c5 (two vector fields: the first
-// moved, the second copied into the store the first lives in), c7 (a view of the LITERAL's
+// moved, the second copied into the store the first lives in), c7 (a `&` link to the LITERAL's
 // element taken after the move, written through either name), c8 (the cursor matched by
 // slice patterns, `Args::parse`'s shape: the match subject is a view of the literal, not of
 // the vector), c9 (the literal's field bound whole: a copy off an owned base,
@@ -97,9 +97,9 @@ fn ps(n: integer) -> vector<P> {
 fn c7(n: integer) -> text {
   t = ps(n);
   b = Bag { src: t, pos: 0 };
-  e = b.src[1];
+  e = &b.src[1];
   b.src[1].v = 70;
-  f = b.src[2];
+  f = &b.src[2];
   f.v = 55;
   "{e.v} {b.src[1].v} {b.src[2].v} {f.v} {len(b.src)}"
 }

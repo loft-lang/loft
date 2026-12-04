@@ -121,3 +121,4 @@ sm-var	sm	sm
 sm-call	sm	smk(<C>)
 sm-alias	sm	smid(<C>, sm)
 sm-if	sm	if yes(<C>, true) { mksm() } else { sm }
+sm-block-call	sm	{ smk(<C>) }

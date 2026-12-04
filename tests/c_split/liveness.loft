@@ -1,12 +1,13 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // `(R-CSplit)`: a local written in two parts, one read only in a later part, and a view taken
-// in one part and written through in another while its container is written between.
+// in one part and written through in another while its container is written between — the
+// view is a `&` link, the one spelling that writes the slot (`@FR-B-Copy`).
 struct P { x: integer, tag: text }
 
 fn main() {
   v = [P { x: 1, tag: "a" }, P { x: 2, tag: "b" }];
-  e = v[1];
+  e = &v[1];
   later = "late";
   acc = 100;
   v[0].x = 10;

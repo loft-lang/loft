@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link to an element across the growth of its container: the alternatives (README.md § C12).
+// A function value ends an ancestor of a live link into a tree.
+// EXPECT: error: cannot
+struct Rec { n: integer, t: text }
+fn mk() -> vector<Rec> { [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }] }
+fn names(v: vector<Rec>) -> text { r = ""; for e in v { if r != "" { r += " "; } r += "{e.t}:{e.n}"; } r }
+struct T { v: integer, left: T?, right: T? }
+fn cut(t: T) { t.left = null; }
+fn main() { t = T { v: 1, left: T { v: 2, left: T { v: 3 } } }; g = cut; n = &t.left.left; g(t); n = T { v: 9 }; println("{t.left.v ?? -1}"); }

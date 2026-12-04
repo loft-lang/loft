@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a whole write through a `&Node<T>?` parameter of a generic function (p3-field-links.md).
+// EXPECT: 2
+struct Node<T> { v: T, next: Node<T>? }
+fn setv<T>(slot: &Node<T>?, x: T) { slot = Node { v: x }; }
+fn main() { l: Node<integer> = Node { v: 1 }; setv(l.next, 2); println("{l.next.v ?? -1}"); }

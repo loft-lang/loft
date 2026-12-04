@@ -13,9 +13,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 |---|---|
 | P0 — Does the method find what the standing walks miss? | ✅ yes — of @PLN231's 30 pass defects the slot matrix reached 0 and the walk had queued 6 and built 0 ([p0-premise.md](p0-premise.md)) |
 | P1 — The inventory: families, their rules, their idioms | ✅ 11 families, 50 rules, 35 of them naming two or fewer neighbours; `exit`, `contains` and library auto-loading have no rule ([p1-inventory.md](p1-inventory.md)) |
-| P1c — The catalogue pass: every `@F` issue our families touch, its claims against the language | ✅ ~190 claims checked; docs and 12 catalogue issues fixed; defects D1–D7 fixed; C6–C8 and F8 settled.  Waits on merges only: @F53's depth sentence (D4 on main), and @F26's `{x:j}` and keyed `Printable` claims (C11, F6) ([p1c-catalogue.md](p1c-catalogue.md)) |
+| P1c — The catalogue pass: every `@F` issue our families touch, its claims against the language | ✅ ~190 claims checked; docs and 12 catalogue issues fixed; defects D1–D7 fixed; C6–C8 and F8 settled.  Waits on merges only: @F53's depth sentence (D4 on main), and @F26's `{x:j}` and keyed `Printable` claims (C18, F6) ([p1c-catalogue.md](p1c-catalogue.md)) |
 | The families of the whole language — every rule assigned once, each family's examination so far | 🟡 20 surface families, none locked; the rings are a proposal for the owner ([families.md](families.md)) |
-| P2–P12 — One crossing pass per family, zero open before the next | ⬜ next: P2, opening with P0's three debts |
+| P2–P12 — One crossing pass per family, zero open before the next | 🟡 P2 and P3 validated, their defects with the builder stream ([§ P2](#p2--the-validation-batches-what-they-found-and-what-was-ruled), [§ P3](#p3--the-validation-batch-what-it-found)); P3's probes finished (three batches); P4 opened with its design question, its batch **held until P2 is built** (owner, 2026-12-03; [p4-record-update.md](p4-record-update.md)); P0's three debts still open |
 | P13 — Every "cannot" in the user docs is a failing-when-lifted cell | ⬜ not started |
 | Feature & docs check — every claim about the family run as a probe, in every pass from P2 on | ⬜ starts with P2 ([§ Feature & docs check](#feature--docs-check--every-pass)) |
 | Rules and features — evaluated in every pass from P2 on | 🟡 seeded from P0 and P1: five rule candidates, two features to classify ([§ Candidates](#candidates)) |
@@ -52,6 +52,15 @@ policy).  A store-lifetime defect is fixed in the three places (STORE_RECORDS.md
 defect).  A compiler defect is held against the slot matrix (ISSUE_TRACKING.md § Every defect
 is held against the slot matrix).  Only a finding that needs the owner (a gap, a decision to
 reopen) or a design of its own is filed, and then as an issue linked from its pass's row.
+
+**A question for the owner is about MEANING (owner, 2026-12-03).**  *"I am interested in
+semantic interpretations; how we optimize it should normally always be: fast when
+possible."*  A candidate is raised as the owner's call only where its alternatives answer
+differently for some program.  Where they answer alike, the fast one is the default: the
+pass records the cost, the cell that shows the forms equal and the cell where they would
+differ, and hands it to the builder as work, not as a decision
+([PERFORMANCE.md § Meaning is decided](../../PERFORMANCE.md#meaning-is-decided-speed-is-the-default)).
+C17 was such a case and is recorded that way.
 
 **Fixes do not accumulate (owner).**  The plan locks each feature into the language, so its
 fixes are ongoing work, not a backlog: a defect a probe finds is fixed in the same session,
@@ -252,6 +261,13 @@ Seeded from P0 and P1; each pass adds its own.  `C` marks a rule candidate, `F` 
 | C9 | P5 | **Retire the method spelling of every operator definition — measured first (owner).**  `x.to_text()` is a third way to say `x as text`; `(Op-Name)` keeps the method spelling for every operator.  Measured over the stdlib, the self-hosted compiler, the eight library repos, the dogfood programs, tests, suite and docs (370 `operator` definitions; real-code calls by name): **true duplicates** — `plus`, `minus`, `times`, `divided_by`, `remainder`, `negate`, `to_<t>`, `to_text` — have 8 calls in real code (4 `to_text` in the stdlib's `assert_eq`/`assert_ne`, 4 `minus`/`negate` in `time`'s own tests) and ~48 in tests and the suite.  **Not duplicates** — `compare` answers an `Ordering`, which no operator spelling gives (the stdlib's `Release` and `time` build lexicographic orders with `.compare(…).then(…)`, on `integer` too), and `next` takes ONE item (`req = srv.next()` in the `server` library's examples ×10, `Lines` in `lib/process`), which `for` cannot | survey in the session's `scratchpad/opm/` | **taken** (owner, 2026-11-30): named definitions, reached only through their form, in a namespace of their own; `a <=> b` for the `Ordering`; a plain method for taking one item.  § C9 below |
 | C10 | P9 | **The shared cursor — the owner's paradigm.**  One cursor a loop walks and any function handed it takes parts of (`-abc`, `--file <name>`, a token stream, lines, bytes); every holder sees one position | 13 probes, both backends: works over coroutines end to end; `for` over a struct cursor walks a copy and answers wrong silently; no step form for a program's own cursor or in a generic; no lookahead; no source hands out a cursor ([c10-shared-cursor.md](c10-shared-cursor.md)) | **owner: go** (2026-11-30).  **All layers + C10 J..I built** (`tuxedo-loft4`, `iteration.md` `OPEN: 0`, [c10-iterator-issues.md](c10-iterator-issues.md)): L1 + L2 (`for` steps in place, `next(c)` / `c.next()`, `&iterator<T>`, `(I-Cursor)`), L3 (`peek(c)`, `c#last` / `x#last`, `(I-Peek)`), L4 + F + H + L6d (`x as iterator<T>` over vectors, slices, `rev`, ranges `(a..b)` / `(a..=b)` / `(a..)`, plain enums & variant ranges, text & text slices, `operator next`, and keyed collections), L6 + E + I (`iterator<T[#count, #index, #last, #break, #remove]>`, `it#index` / `it#next`, `it#remove`, `(I-Keep)`, `(I-Remove)`), L7 (`c#break`, `(I-Break)`), G (text-slice `#index` / `#next` in `t`, `(I-Text)`), and walk-mutation rules A/B/C/D/J (`(I-Position)`, `(R-WalkPlain)`, `(I-Replace)`, `(I-Item)`, `(I-Snapshot)`, `(G-Arg-Rebind)` — closing `D-iter-20`..`D-iter-24`, loft#2721–loft#2725) |
 | C11 | P9 | **One text rendering; a type's own wins everywhere — the owner's ruling.**  A type's `operator to_text` wins at the top level (`"{m}"`, `as text`, a generic) and loses nested (a vector element, a struct field, a variant's field render the default); the `Printable` bound admits a function value the formatter cannot print | measured 2026-11-30, both backends ([c11-one-rendering.md](c11-one-rendering.md)) | **owner: the override wins everywhere** (2026-11-30).  **Built** (@C177, `(F-Mode)`): DISPLAY renders the override at every depth on both backends, DATA (`:j`) never; the bound admits what the formatter renders.  Open: a width on an overridden type (`{m:5}`) |
+| C12 | P3 | **A link to an element across the growth of its container — the owner's call.**  Today an address, so growth is refused; with P3-R1 the one call that runs through the stored-back copy (`f(v[i], v)`, the callee grows `v` and replaces the element) is refused too.  Four alternatives, validated: refuse; the compiler writes the index form; a wider `&Rec`; a link that follows its element (declined in @PLN130) | the index form by hand is right on both backends in every case tried and costs nothing measurable (487 ms against 505 by address, a hundred million accesses); the refusal would add an error to a running call; existing code with the shape: tests and probes of the rule only | **answered by C13**: growth is a move the link follows; the index form (X2) is its compile-time half — [§ C12](#c12--a-link-to-an-element-across-growth-the-owners-call) |
+| C13 | P3 | **A link follows its element — the owner's direction (2026-12-03).**  An insert, a removal or growth before the element a link names leaves the link on that element, as a walk's place already is `(I-Position)`; where the compiler proves the vector unaltered, the code is today's | the walk's table holds in 10 probes; a registered step costs 5.3 ns against 1.0 ns, and 54 of 2,607 walks in the self-hosted compiler are registered; the fix-up at the move is right by hand in 6 cells; every link that compiles today is already proved | **direction set; not built** — [§ C13](#c13--a-link-follows-its-element-the-owners-direction) |
+| C14 | P3 | **A link whose own element is removed — ruled (owner, 2026-12-03): the variable names the removed object.**  It can be observed and changed; the changes land nowhere unless it is added again before its scope ends.  The alternatives weighed: a halt, refusing the removal, an absent link | the ruling is the only column that breaks no program running today and it turns three lost writes right; its seven probes are right today on both backends, the store records silent; a halt would stop three programs that run | **ruled; not built** — [§ C14](#c14--a-link-whose-own-element-is-removed-ruled) |
+| C15 | P3 | **Two `&` arguments, one inside the other — ruled (owner, 2026-12-03): refused when the callee writes the outer whole.**  `zap(t.left, t.left.left)` is accepted today; when the callee ends the outer, a write through the inner is dropped, lands on another node or crashes (P3-D4).  A callee the call cannot see is taken to write it | the callee's fact exists and is transitive; in one frame the rule answers every shape (7 probes); the ruling costs two shapes that run right today; no call in 5,037 files hands nested tree places, and none outside a test hands any | **ruled; not built** — [§ C15](#c15--two--arguments-one-inside-the-other-ruled) |
+| C16 | P3 | **The step and the unlink on a list differ by one `&` — recommended: removal gets its own word.**  `slot = &slot.next` walks, `slot = slot.next` removes; on a list the slip is silent and is the same loop as an intended program (a search walk one `&` short is "remove the leading run").  Four alternatives: the docs; an advice on two shapes; a warning on every unlink in a loop; removal gets its own word, `slot#remove` | four slips silent on both backends, each deleting nodes; 40 loops move a link in 5,037 files, all tests; the call form of an intended unlink is right in five shapes; `slot#remove` is free on a link | **recommendation recorded** (2026-12-03): `slot#remove` on a list link, then `slot = slot.f` in a loop on a list warns as on a tree; the advice on the two shapes at once — [§ C16](#c16--the-step-and-the-unlink-on-a-list-recommended); not built |
+| C17 | P4 | **A record update whose base ends there — not a decision: the answers are the same, so the code is the fast one (owner, 2026-12-03).**  `T { f: e, ..base }` is a copy by rule.  Three idioms end their base at the update and pay the copy for nothing: the self-update (two copies), the reducer `s = step(s)` (one a step), the persistent insert (the tree at every insert — quadratic).  Six alternatives: by design; an advice; in place in a frame; in place across a call; shared nodes counted at run time; the update consumes its base | 12 use cases right on three configurations and 5 in-place forms by hand answering the same; 2,797 ms against 1 ms for 4,000 keys; 116 updates in 7,012 files, 14 in working code, 13 of them keeping their base; a hook type already moves its base | **work for the builder**: in place in a frame and across a call, wherever the compiler proves the base ends at the update and no named field writes it; the copy otherwise — [§ C17](#c17--a-record-update-whose-base-ends-there-the-fast-code-no-decision); not built |
+| C18 | P3 | **One shape per place, no kind at run time — the owner's direction (2026-12-03).**  A link to a list or tree node is right from a field and wrong from every root, because a parameter tells a variable from a field by a tag read at run time, a local link has the kind fixed at compile time, and a record stored in line has neither.  Direction: fix the shape of the PLACE at compile time, by type, so a link has one kind and the tag goes | the tagged cell is read three times a loop turn in the emitted C; the head node written by hand is right in 500 of 500 matrix cells on both backends; 167 of the 171 failing root cells are at a place whose link holds no kind | **direction set; not built** — [§ C18](#c18--one-shape-per-place-no-kind-at-run-time-the-owners-direction) |
 | F1 | P2 | Classify OCAML_BAR A5: a generic recursive enum still needs `reference<Tree<T>>`, or `(T-Recursive)`'s out-of-line field now covers it | the bar row predates `T-Recursive` | P2 measures it |
 | F2 | P7 | Classify OCAML_BAR C6 (exhaustiveness through nesting, PARTIAL): `(M-Total)` defines totality through nested field patterns, so the PARTIAL is a defect or a deviation rather than a missing feature | the bar row, `(M-Total)` | **classified**: a rule wording defect, settled with C8 (the compiler was sound) |
 | F3 | P7 | Feature: nested exhaustiveness (OCaml's and Rust's pattern-matrix check) — accept arms that cover a variant together, and name the exact hole | measured 2026-11-30: of all the stdlib, self-hosted compiler, library and dogfood code, 4 matches nest a variant or literal sub-pattern, and none would drop its catch-all with nested coverage (2 nest a literal, 1 is a cursor match, 1 keeps `_` for other variants); no consumer note or issue asks for it | **not supported by evidence** — reopen on a consumer workaround or gotcha |
@@ -363,6 +379,244 @@ collection in a store is a view of the store and resumes by key.  It covers ever
 structure, text included (owner): each source's unit, position and `#last` cost are measured.  Design,
 evidence and the steps: [c10-shared-cursor.md](c10-shared-cursor.md); probes:
 [probes/c10-shared-cursor/](probes/c10-shared-cursor/).
+
+## C18 — one shape per place, no kind at run time (the owner's direction)
+
+The principle is the owner's (2026-12-03): **a kind decided at run time blocks
+optimisation**, so a link does not carry one.  What replaces it: every place a link can
+name has ONE shape for its type, chosen at compile time, and a link is then one thing.
+The measurements, the five alternatives and what each was probed with:
+[p3-field-links.md § The first design note,
+investigated](p3-field-links.md#the-first-design-note-investigated-where-a-link-keeps-the-kind-of-its-place).
+
+| Step | What changes | Closes | Its guard — red today, green when built |
+|---|---|---|---|
+| 0 | the link matrix runs as a gate, beside the return matrix and the place matrix | — | `link_matrix.py`, 600 cells; `link_matrix_headnode.py`, 300 cells, green today and to stay so |
+| 1 | refusals at once for the silent rows: a re-point of a link bound to a variable, a record stored in line handed to `&` through a function value, a variable handed over as `&Rec` and as a plain parameter in one call | P3-D1, P3-D2, P3-D12 answer wrong without a word until their step lands; a refusal is dropped later at no cost | `link-root/k17`, `alias/q16`, `q17`, `kind/r1`, `r2` |
+| 2 | the write-then-step loop through a `&` parameter from a root | P3-D3, which lies in the path every later step uses | 4 matrix cells, `link-root/k28` |
+| 3 | a VARIABLE of a recursive type whose link is taken, or that is handed to a `&T?` parameter, is given the field shape by the compiler | P3-D1, P3-G3, the refusal clause of `(B-OutOfLine)` (rule owed 3); the parameter's run-time tag becomes constant and is removed | the `var` rows of the link matrix: 5 cells, and the cells refused by rule today |
+| 4 | a whole write through `&Rec` is written INTO the record the link names — a variable's and a record's stored in line alike | P3-D5 and P3-D10 for a non-null record, P3-D12, P3-D2's double free; P3-R1 for these places | the non-null rows of `alias/q03`–`q08`; `element-link/x1`, `x5`, `x7`; `kind/r1`, `r2` |
+| 5 | a holder's field whose type is recursive is stored out of line | the `holder` and `helem` rows, P2-D7, P3-G2 for such a field | 149 matrix cells |
+| 6 | a nullable record that is not recursive: the link is the tagged slot's address, and a linked variable takes the slot's shape | the rest of P3-D5 and P3-D10 (`x4`), P3-G1; rules owed 4 and 5 need no exception | `link-root/k18`–`k32`, `element-link/x4` |
+
+**Assumed, not measured** — each to be probed by the builder before its step: that the
+tag has no second use that keeps it (the absent exit of a `-> &T?` return shares the
+bit); what writing a large record into place costs against a handle swap (step 4); that
+a variable's shape can depend on whether it is linked without showing in a plain copy or
+a closure's capture (step 3); step 6 has no hand-written form to probe at all.  Sizes
+are the builder's.  C18 does not give the element link: that is C12.
+
+## C12 — a link to an element across growth (the owner's call)
+
+`e = &v[1]; v += [x]; e.n = 20` is refused, and so is the callee that grows the vector
+and writes a field of the element it was handed; the callee that grows it and REPLACES
+the element runs today, through the stored-back copy that P3-R1 removes.  What a
+programmer means, read off 47 programs: growth cannot change which element an index or a
+key picks, so nothing happened to the element
+([the use cases](p3-element-links.md#a-link-to-an-element--what-the-programmer-means-and-what-can-be-built)).
+
+| | Alternative | Validated | Where it stops |
+|---|---|---|---|
+| X1 | refuse, and with P3-R1 refuse the call that runs today | existing code with the shape is tests and probes of the rule only (48 calls in 23 of 6,021 programs) | adds an error to a running call, where COMPATIBILITY.md asks first for a rewrite to correct function; the index kept by hand is silently wrong after a removal and after a callee re-binds its container (`element-link/s6`); the refusal does not reach a function value (P3-D13) |
+| X2 | the compiler writes the index form: in a frame the saved index, across a call a second form of the callee taking the container and the index | by hand it is right on both backends for a field write, a read-back, a thousand appends, a nested path, a keyed element, a second callee (`s1`–`s5`, `c1b`, `c8b`); by index 487 ms, by address 505 ms, a `&Rec` parameter 660 ms for a hundred million accesses at the ship tier | no second form for a callee the call cannot see, no index for an element named by a place return: refused there.  Not measured: the code a second form adds, a keyed lookup at each use |
+| X3 | every `&Rec` is the container's place and an offset | no hand-written form; the `&Rec` parameter is already the slowest access | every link pays |
+| X4 | the link follows its element, as a walk's place does `(I-Position)` | the walk's table exists on `tuxedo-loft2` and holds in 10 probes; a registered step costs 5.3 ns against 1.0 ns; the fix-up by hand is right in 6 cells (`follow/`) | a removal of the linked element itself has no answer for a `&Rec`; a use pays the table where the compiler cannot see the move |
+
+**Recommended: X2**, with the refusal kept where no index exists or the callee is not
+known.  It is chosen at the call site at compile time, only a growth under a live
+element link pays, and P3-R1 then breaks no running program.  A removal, an insert, a
+sort and a re-key stay refused in X1–X3.  The full table:
+[p3-element-links.md § The decision, its alternatives
+validated](p3-element-links.md#the-decision-its-alternatives-validated-2026-12-03).
+
+**X4, asked for by the owner afterwards, measured, and taken as the direction (C13).**  The code is small: every
+operation that moves a vector's elements already reports to the walk table, which has an
+entry for one tracked element.  An INSERT follows at compile time by a fix-up at the move
+(no table, no removed case) and belongs with X2.  A REMOVAL trades the compile-time
+refusal for a run-time halt when the linked element is the one removed, and a use behind
+a call the compiler cannot see pays a table read.  The nearly free step is the loop: a
+walk that moves its own vector is registered already, so its variable and `e#index` can
+read the place it follows (P3-D15).  Where the compiler proves the vector unaltered the
+code stays today's: for walks that proof holds for 2,553 of 2,607 in the self-hosted
+compiler, and for a link every program that compiles today is already proved.  The parts, the timings and the order recommended:
+[p3-element-links.md § A link that follows its
+element](p3-element-links.md#a-link-that-follows-its-element--how-hard-measured-2026-12-03).
+
+## C13 — a link follows its element (the owner's direction)
+
+The direction is the owner's (2026-12-03): a link into a vector behaves as an iterator
+does — an insert or a removal before its element does not change which record it names —
+and **where the vector is proved unaltered, the code is today's code**.  The language
+has this for a walk on `tuxedo-loft2` (`(I-Position)`, the walk table, `(R-WalkPlain)`
+for the proof); C13 gives it to a link.  The measurements:
+[p3-element-links.md § A link that follows its
+element](p3-element-links.md#a-link-that-follows-its-element--how-hard-measured-2026-12-03).
+
+| Step | What changes | Closes | Its guard — red today, green when built |
+|---|---|---|---|
+| 0 | the walk probes run as a gate; `(I-Position)` reaches `main` with its table (the gathering stream's) | — | `follow/w1`–`w9`, `c1`, green on `tuxedo-loft2` and to stay so |
+| 1 | growth and an insert under a link in its own frame: the link is its container and an index, and the compiler emits the fix-up at the move.  Nothing at a use | the refusal of `e = &v[1]; v += [x]; e.n = 20`; C12 in a frame | `element-link/c1a`, `c8a`; by hand `follow/h1`, `element-link/s1`–`s3` |
+| 2 | across a call: a second form of the callee that takes the container and the index, chosen at the call site | C12 across a call; P3-R1 then breaks no running program | `alias/q22`, `element-link/c2a`, `s5` |
+| 3 | a call through a function value inside a link's window counts as a move, as it does for a walk | P3-D13 for an element | `element-link/f1`–`f4`, `s7` |
+| 4 | the loop variable and `e#index` read the place the walk follows; `(I-Item)` copies at the removal of that element only | P3-D15, and the writes `(I-Item)` loses today | `follow/v1`, `v2`, `u1`, `u3`, `u8` — needs C14 |
+| 5 | a removal under a local link, and under a `&Rec` parameter | the last refusal a move causes | `follow/l1`, `u5` — needs C14 |
+
+Steps 1–3 are compile-time and need no table.  Steps 4 and 5 reach the table only where
+the proof fails; step 4 adds no registration, since a walk that moves its own vector is
+registered today.  **Assumed, not measured** — each for the builder to probe before its
+step: the code a second form adds; a keyed element's lookup at each use; that a link's
+proof is the walk's analysis with a shorter window; what a use of a registered link
+costs.  A reorder stays refused or halted, as `(I-Position)` says of a walk.
+
+## C14 — a link whose own element is removed (ruled)
+
+The one move a following link cannot follow.  The index of a removal is a run-time
+value, so the compiler cannot tell a removal before the element from the removal of the
+element.  Eight use cases, each run today, against four alternatives each written by
+hand ([the table](p3-element-links.md#the-next-decision-a-link-whose-own-element-is-removed-2026-12-03)):
+
+| | Alternative | Validated | Where it stops |
+|---|---|---|---|
+| G1 | a halt at the next use | by hand (`follow/g1`); a use costs nothing | halts three programs that run today — the element removes itself and is read (`u2`), is moved to the front (`u4`), the vector is cleared (`u7`) — and a call that may remove any element becomes a crash that depends on the data (`u3`) |
+| G2 | the link keeps the value: `(I-Item)`'s rule, at the removal of that one element in place of any disturbance | right by hand in three cells on both backends (`g2`), across a call with one callee (`g2_param_given_either`); no use case halts or loses its value; three writes lost today turn right (`u1`, `u3`, `u8`) | a write after the removal reaches the kept value, silently; the link has two states — nothing at a use when the address is re-aimed at the move, 0.3 ns when tested at each use (`t3`).  The re-aimed form has no hand-written probe in a frame |
+| G3 | refuse a removal that can be the linked element; inserts and growth follow | no run time, one state | the loop cannot be refused where it runs today, so it keeps the copy and its lost writes: `u1`, `u3`, `u8` stay wrong |
+| G4 | the link becomes absent | right by hand in three cells (`g4`) | takes the value away from `u2`, `u4` and `u7`, which run today; a guard at every use after any removal |
+
+**Ruled (owner, 2026-12-03): G2** — *"the variable points to the removed object.  So it
+can still be observed and even changed.  But those changes will not land anywhere
+unless it is added again to the underlying structure before it ran out of scope."*
+The guards, `follow/k1`–`k7`: all are right today on both backends, since `(I-Item)`
+already keeps the value, and C13's step 4 must keep them so when it narrows the copy to
+this one case.  A change made after the adding-again does not land: an insert copies
+(`k3`).
+
+The three sub-points are settled by the owner's measure (2026-12-03): the simplest rule
+that reads as logical.  **Where several views of one piece of data can be kept correct
+they are, and the plan does not go all the way** — following every case of which change
+is visible through which name is arduous and is not its aim.  Two names of one element
+are one element while it is in the vector; after its removal they may each keep their
+own value, as the code does today (`k7`), or stay one where that costs no machinery, and
+a program relies on neither.  The `view-copied` advice goes; `e#index` keeps the
+position the element was removed at
+([the text](p3-element-links.md#the-next-decision-a-link-whose-own-element-is-removed-2026-12-03)).
+
+**In the stability contract (owner, 2026-12-03): the choice is covered, the delivery is
+best effort.**  [COMPATIBILITY.md § What is
+covered](../../COMPATIBILITY.md#what-is-covered--language-errors-and-libs-and-the-data-underneath)
+states the three points a program may rely on — a name stands for the data, it follows
+its element, and a removed element's name keeps it — and that an answer falling short
+of them is not frozen: bringing it closer is never a regression.  Without that sentence
+the contract's own line on bug fixes would freeze today's answers, the lost writes of
+`follow/u1`, `u3` and `u8` among them, since each is the same on every run and backend.
+Owed by the builder with the first step of C13: the decision's `@C` tag and its guard
+under `tests/`.
+
+## C15 — two `&` arguments, one inside the other (ruled)
+
+`zap(t.left, t.left.left)`: a callee is handed a place and a place inside it.  When it
+ends the outer, a write through the inner is dropped, lands on the node that moved up,
+or crashes (P3-D4; `nested/a04`, `a09`, `a11`–`a13`).  In ONE frame the rule already
+answers every shape as wanted, by liveness: field writes through both run, the inner
+used first and the outer ended last runs, the outer ended and the inner written after
+is refused (`nested/b*`, `c*`).  The hole is one step — a whole write through a `&`
+parameter is not an end of the places inside its argument
+([the use cases](p3-field-links.md#the-next-decision-two--arguments-one-inside-the-other-2026-12-03)).
+
+| | Alternative | Validated | Where it stops |
+|---|---|---|---|
+| N1 | refuse by the shape of the arguments, the same place twice excepted | needs nothing from the callee; the same through a function value; no real code has the shape (below) | refuses four shapes that run right today (`a01`, `a03`, `a06`, `a07`); differs from the vector twin, which accepts a pair the callee does not disturb |
+| N2 | refuse when the callee writes the outer whole anywhere | the fact exists and is transitive (`a15`, `a16`) | refuses `a07` — the inner used first, the outer ended last — which runs right and which the frame accepts (`b07`) |
+| N3 | the frame's rule through the call: refused exactly when the callee's body would be refused had it bound the inner link itself | every use case answers as the frame does: the four right ones run, `a04`, `a11`, `a12`, `a13` are refused | a fact for each ordered pair of `&` parameters; a callee the call cannot see has none, so the pair is refused there, and `a10` (right today) stops — rule owed 7 |
+| N4 | C14's meaning for a node: the ended subtree lives on as a removed object | a node is stored out of line, so the link's address stays good; the answers tabled | **not validated** — no hand-written form; across a call it needs a second form of the callee or run time; it drops the refusal the frame gives today, which cannot be added back |
+
+**Ruled (owner, 2026-12-03): N2.**  The call is refused when the callee writes the outer
+whole, anywhere in its body or in what it calls, and a callee the call cannot see is
+taken to do so.  The owner's measure for a question at this depth: the rule has to read
+as logical, no more — so a refinement of this kind is settled by the simplest such rule
+and is not brought as a decision.  The cost: `a07` and `a10` run right today and are
+refused; no code outside the probes has either shape.  The census: in 5,037 files, 68
+functions take two or more `&` parameters and are called 1,185 times; 22 sites hand the
+same place twice and 6 a vector beside its element, all of them tests; none hands
+nested tree places.  P3-D14 and P3-D16 are holes in the same refusal.
+
+## C16 — the step and the unlink on a list (recommended)
+
+`slot = &slot.next` walks a list and `slot = slot.next` removes a node from it.  On a
+tree the `walk-or-write` lint catches the slip by the sibling it drops; a list node has
+none, so the commonest slip on the commonest recursive shape is silent — and it is the
+same loop as a program someone means: a search walk one `&` short is "remove the leading
+run", a sum one `&` short is "a walk that consumes"
+([the four slips](p3-field-links.md#the-second-design-note-investigated-the-step-and-the-unlink)).
+
+| | Alternative | Validated | Where it stops |
+|---|---|---|---|
+| S1 | the docs say the lint cannot guard a list | the three docs are named | every slip stays silent |
+| S2 | an advice on two loops that are never the best spelling: an empty drain (it is `slot = null`) and a loop whose condition reads the field it unlinks through | neither shape occurs in 5,037 files | catches two of the four slips; the search walk and the visiting walk stay silent |
+| S3 | the warning on every unlink in a loop, a list included; an intended one is written as a call | the call form is right in five shapes on both backends | 9 of 40 loops warn, all intended; a helper is a convention, not a word |
+| S4 | `slot#remove` on a list link, the word a loop variable and a cursor have; then `slot = slot.f` in a loop on a list warns as on a tree | the meaning is S3's call form; the compiler already tells a list node from a tree node; the form is free on a link | a feature to build; a tree keeps `slot = slot.right`; 9 loops rewritten, all in tests |
+
+**Recommended, and recorded as the plan's position: S4, and S2 at once.**  A list gives a
+lint nothing to see, so the only cure that reaches the common walks is an intended removal
+that does not look like a step — and the language has the word already.  For the builder,
+in this order:
+
+| Step | What | Its guard |
+|---|---|---|
+| 1 | S2: `advice` on a drain with nothing else in its body (it is `slot = null`) and on a loop whose condition reads the field its body unlinks through | `step/s1` and `step/s6` report it; no loop in the 5,037 files does |
+| 2 | `slot#remove` on a link to a list node: the node is unlinked and the link stands on the one that moved up | `step/h3`, `h5`, `h7`, `h8`, `h9` rewritten with the word answer as their call forms do |
+| 3 | `slot = slot.f` in a loop through a link to a list node gives `walk-or-write`, as on a tree | `step/s1`, `s2`, `s5`, `s6` warn; `step/m3`, `m4`, `m5`, `m8` written with `slot#remove` are silent |
+| 4 | the 9 loops in the tests and the suite that unlink on purpose are rewritten; the three docs that promise the warning say what it covers | the census (`step/step_census.py`) finds no unlink in a loop on a list |
+
+A tree keeps `slot = slot.right`: which child moves up has to be said, and the lint already
+tells that slip from an intention.  Owed with step 2: the decision's `@C` tag, and
+`(I-Remove)`'s sentence for a link.  **Assumed, not measured:** that `slot#remove` on a link
+is the call form's code and no more.
+
+## C17 — a record update whose base ends there (the fast code; no decision)
+
+`d = Unit { hp: 0, ..u }` is `d = u; d.hp = 0;`: a copy, then the named fields.  That is
+the meaning wanted where the base lives on — a variant of a template, a snapshot — and it
+is how the form is used in working code today.  It is also the spelling of the three
+idioms a programmer from OCaml, Elm or Rust writes first, and in each the base ends at the
+update, so the copy buys nothing
+([the measurements](p4-record-update.md#the-reading)):
+
+| Idiom | Pays today | By hand, in place |
+|---|---|---|
+| `u = Unit { hp: u.hp + 1, ..u }` | two copies of the record | a field write |
+| `s = step(s)`, where `step` answers `State { .., ..s }` | a copy a step | a `&State` parameter |
+| `t = ins(t, k)`, where `ins` answers `Tree { left: ins(t.left, k), ..t }` | the tree at every insert: 2,797 ms for 4,000 keys | a `&Tree?` slot: 1 ms |
+
+Every answer is right; nothing says what it costs.
+
+| | Alternative | Validated | Where it stops |
+|---|---|---|---|
+| U1 | by design: the docs say the cost and name the in-place spelling; tier E of the OCaml bar closes as "no, by design" | today's behaviour; the by-index form shares versions (`cost/e12`, `t12`) | the three idioms stay as they are, silently |
+| U2 | an advice where the target is the base | the site is syntactic; silent on the 14 updates in working code | what it can prove, the compiler can do (U3) |
+| U3 | in a frame: where the target is the base, the fields are computed and written into it; no copy | by hand, the same answers (`h01`, `h02`, `h08`); a view and a link read the same; a hook type comes out right (`d01`–`d03`) | not across a call |
+| U4 | across a call: a function whose every result is an update of one parameter has a second form taking the caller's record, used where the result is stored back into the argument | by hand, the same answers (`h04`, `h05`); 0 and 1 ms against 16 and 2,797 | a second form of a callee, which C13 asks for too; a kept old version is a copy as today |
+| U5 | shared nodes counted at run time, OCaml's answer | not validated; by hand the by-index form gives sharing with no count | run time on every node |
+| U6 | the update consumes its base, Rust's meaning — and loft's already for a type with a hook (`d04`) | — | refuses 5 of the 12 use cases and 13 of the 14 updates in working code |
+
+**Ruled (owner, 2026-12-03): U3 and U4** — *"Do the alternatives have equal semantics?  If
+so I want performant code."*  U1 to U4 give one answer for every program; they differ in
+time, and in a hook count that is wrong today (P4-D1).  U5 gives the same answers at a
+run-time price and U6 gives other answers, so both are out.  The rule: **an update whose
+base ends at the update is written in place; where the compiler cannot prove that, the
+code is today's copy.**  The proof has two parts, and each has a cell:
+
+| The update is written in place when | Else | Its cell |
+|---|---|---|
+| the base ends there: the target of the statement is the base (U3), or the function's result is stored back into the argument it was built from (U4) | the copy | `cost/u06`, `u07`, `u09`, `u10`, `u12` keep their answers |
+| no named field's expression WRITES the base — the base is read before the fields run, so such a write is not in the result today and would be in an in-place one | the copy | `cost/x01` |
+
+The named fields are computed before any is written, so a field that reads the base reads
+the old record (`cost/u08`) and one that leaves early leaves nothing half written
+(`cost/x03`); a view, a link and a closure holding the base read the same either way
+(`cost/u02`, `u11`, `x02`).  U3 is built first; U4 needs the second form of a callee.
+U1's sentence in the docs stays owed, for the copies that are meant.  What was assumed and not
+measured, the defect met on the way (P4-D1: a hook type updated from itself never runs its
+hook at the scope's end) and what is not crossed: [p4-record-update.md](p4-record-update.md).
 
 ## P2 — the validation batches: what they found and what was ruled
 
@@ -481,6 +735,94 @@ it is owed (P2-L1 after P2-R1, owner 2026-12-03):
 Not crossed yet in P2: the extensions listed in
 [p2-recursive-types.md § What the two batches did not cross](p2-recursive-types.md#what-the-two-batches-did-not-cross),
 and P0's rows in RULE_CROSSINGS.md and the slot matrix, which follow the fixes.
+
+## P3 — the validation batch: what it found
+
+The same stream ran P3 without changing loft ([p3-field-links.md](p3-field-links.md), probes
+in [probes/p3-field-links/](probes/p3-field-links/)); measured on `tuxedo-loft2` at
+`a441a9105` and on `main` at `0526fcd0e`, which answer alike but for P3-D7's neighbour and
+one checker verdict.  **Field links hold wherever the cursor stands on a child field** —
+the docs' `take_min`, insert, remove, rotate, splice, the rule's own sentences, record
+update, operators, `match`, `par`, closures, a generator, a library, `#width 32`, a
+browser, and 200 of 200 matrix cells — **and break at every root a walk starts from**: a
+variable, a holder's field, a keyed element's field, 171 of 400 cells.
+
+**A second batch** ran the list the first did not cross
+([p3-field-links.md § The second batch](p3-field-links.md#the-second-batch-the-list-the-first-did-not-cross-2026-12-03)):
+three more start places (300 cells, 139 not ok, both backends alike), a two-child node and
+a `#width 32` file (the same 171 cells each, on both backends), `par`, a generator, an `index` collection,
+an enum's variants, and the hand probes on `main`'s three configurations.  It raised no
+new design question; it found one defect (P3-D17) and showed four recorded classes
+reaching further (P3-X1).
+
+**A third batch** closed the list
+([p3-field-links.md § The third batch](p3-field-links.md#the-third-batch-a-library-a-browser-and-what-par-workers-share-2026-12-03)):
+the matrix through a library and in a browser (the same cells as in one file), and a link
+under `par` into what the workers share (25 programs).  No new design question; two
+defects that are not in the link itself (P3-D18, P3-D19) and one more reach of C18
+(P3-X2).  Nothing of this family's list is left to cross.
+
+| ID | Kind | What | Evidence | Owed |
+|---|---|---|---|---|
+| P3-R1 | **Ruling (owner, 2026-12-03)** | **A write through a `&` parameter lands when the callee makes it, whatever place the argument names.**  The stored-back copy of P3-D5 is a defect, not a second meaning | six of nine argument kinds are live today; the copy loses an update (`alias/q08`) and stores into the wrong element after a removal (`q23`) | the sentence in `(F-ParamRef)` and a `@C` entry; the build of P3-D5; **a `freeze:broken` change**: a call that hands over an element with its vector, where the callee grows the vector and replaces the element, runs today and is refused under it (`q22`).  Reach: 51 call sites in 7 suite cells of 2,776 programs read, none in `lib/` or `tests/`; consumers and published libraries not measured ([the ruling](p3-field-links.md#the-owners-ruling-on-d5-and-what-it-reaches-2026-12-03)).  The break is avoidable under P3-C1 |
+| P3-R2 | **Ruling (owner, 2026-12-03)** | **A link follows its element, and one whose element is removed names the removed object**: observable, changeable, its changes landing nowhere unless it is added again before its scope ends.  Where the vector is proved unaltered the code is today's | `follow/`: 10 walk probes, 8 use cases, 7 probes of the ruling; 54 of 2,607 walks registered in the self-hosted compiler | C13 (the build order), C14 (the sub-rulings) |
+| P3-C1 | **Candidate — answered by P3-R2 (owner, 2026-12-03); carried as C12** | **A link to an element names the element its index or key picks, and an event ends it only when it can change which element that is**: growth at the end and a keyed add disturb nothing; a removal, an insert, a sort and a re-key stay refused.  Today the link is an address, so growth is refused for an allocator fact — and after the same growth a callee may replace the element and may not write one field of it | `element-link/`, 47 programs: ten events under the three meanings (address, position, identity); the index kept by hand answers right in every configuration | answered: P3-R2 goes further than this candidate — the link follows its element through growth, an insert and a removal (C13, C14), so growth disturbs nothing and P3-R1 breaks no running program; the build is the fourth kind of the link value of the first design note ([the use cases](p3-element-links.md#a-link-to-an-element--what-the-programmer-means-and-what-can-be-built)) |
+| P3-D1 | Defect (`silent-wrong`) | re-pointing a local link that was bound to a VARIABLE writes the variable: `cur = &head; cur = &cur.next;` leaves `head` without its first node | 5 matrix cells, `link-root/k17` | the compiler; `(B-Ref-Repoint)` already rules it |
+| P3-D2 | Defect (`silent-wrong`, store lifetime) | a `&Record` parameter called through a function value or a lambda and given a record stored in line reads it absent and loses every write; with a non-null field it frees a store twice; recursion is not needed | 80 matrix cells, `alias/q15`–`q17` | the compiler; P2-D6's channel meeting P2-D7's slot |
+| P3-D3 | Defect (`silent-wrong`, store lifetime) | a loop of write-then-step through a `&` parameter, started at a variable or a holder's field, writes the first node twice; six elements read a freed store; the store records are silent | 4 matrix cells, `link-root/k23`–`k28` | the compiler, the records and the checker |
+| P3-D4 | Defect (`silent-wrong`, a soundness hole) | two `&` arguments naming nested places are admitted (`zap(t.left, t.left.left)`); a whole write through the outer ends the inner, whose write then lands in the next node built; the vector twin is refused | `soundness/r08`–`r08k` (7 probes) | `(B-Ref-Reshape)` names the pair; the refusal |
+| P3-D5 | Defect (`silent-wrong`, by P3-R1) | a `&Record` parameter given a record stored in line — a nullable or non-null record field, a record element — is a temporary stored back at return: stale both ways inside the callee, and a write the callee makes through the holder is undone (`old 5` for `new 5`); a variable, a scalar, text or vector field and a child field are live | `alias/q01`–`q26` | the compiler: a record stored in line is handed to `&` as its place — for a nullable one the slot, which is P2-D7's construction |
+| P3-D6 | Defect (store lifetime) | a link of a place return, re-pointed and written whole, frees a store twice; the store records report it | 13 matrix cells | the compiler |
+| P3-D7 | Defect (store lifetime) | a `&S?` parameter given a variable that a closure in the same call reads: a freed store read, or freed twice; a closure nulling an ancestor of a live link runs silently on `main` and is refused on `tuxedo-loft2` | `alias/q14`, `soundness/r06` | the compiler |
+| P3-D8 | Defect (store lifetime, generics) | a whole write through a `&Node<T>?` parameter of a generic function frees a store twice, and its re-point is refused; the store records report it on `main` and not on `tuxedo-loft2` | `generic/g1`–`g4` | the compiler; the lost checker verdict |
+| P3-D9 | Defect (`silent-wrong`, a backend disagreement) | a small record a callee only reads is passed as its fields: `fn f(x: &integer, c: C) -> integer { x = 5; c.n }` answers 1 on the interpreter and under `--ship`, 5 under `--native` | `alias/q12` | `(F-ParamHeap)`: the three configurations agree |
+| P3-D10 | Defect (`silent-wrong`) | the stored-back copy of P3-D5 evaluates the argument's place a second time: `rep(v[nxt(k)])` runs `nxt` twice and replaces the wrong element; an `L?` field runs it five times and loses the write; a callee that changes the record the index is read from moves the write | `element-link/x1`, `x4`, `x5`, `x7` | goes with P3-D5's cure; a store-back kept anywhere keeps the index value |
+| P3-D11 | Defect (`silent-wrong`, corruption) | a whole write through a local link to a keyed element writes the key field: the element is reachable by neither key and a `sorted` is out of order; the same write on the place keeps the key | `element-link/c10j`, `c10o` | the compiler; `(B-Ref-Uniform)` and `(B-Disturb)`'s re-key already rule |
+| P3-D12 | Defect (`silent-wrong`, store lifetime) | a whole write through `&Rec` to a VARIABLE swaps the variable's handle: a plain parameter of the same variable reads the old record (`both(r, r)` answers `two:2`), a closure reading it reads a freed one or frees a store twice | `kind/r1`, `r2` | `(F-ParamHeap)` or `(B-Ref-Reshape)`'s refusal; goes with the write-into of the first design note |
+| P3-D13 | Defect (`silent-wrong`; a crash) | a function value, a lambda or a function parameter hides the callee's disturbance from `(B-Ref-Reshape)`: the pair `g(v[1], v)` is accepted where the call by name is refused — the write is lost after a growth, lands on another element after a removal, and with `&Rec` reads a corrupt reference | `element-link/f1`–`f4`, `s7` | the compiler; `(O-Opaque)`'s sentence for a disturbance (rule owed 7) |
+| P3-D14 | Defect (a crash) | an ancestor of a live link into a tree ends, and the link's next use is a WHOLE write: not refused, a corrupt reference — in the frame, in a callee by name, through a function value.  A field write or a read as the next use is refused | `element-link/f7`–`f10` | the compiler: the whole write is a use of the link's field address |
+| P3-D15 | Defect (silent) | after a move in the body of a walk, `v[e#index]` names the element that followed `e`: `(I-Index)`'s own consequence fails, while the walk's place follows and the loop variable is copied with an advice.  `tuxedo-loft2` only | `follow/v2`, `v1`, `w1` | the parser: `e#index` reads the frame's copy, not the walk's `item_at` |
+| P3-D16 | Defect (`silent-wrong`; the checker sees it) | a nullable root variable set to NULL under a link to its field is not refused, where a new record is: a read through the link answers an arbitrary number, a write goes to a released record.  Both builds | `nested/r01`–`r03` | the compiler: the refusal of REASSIGNING misses the null |
+| P3-D17 | Defect (a crash: a store freed twice; the records are silent) | a whole write through a `&` enum parameter that gives the place a variant with fields where it held one without, or the reverse: a root variable both ways, a holder's field when the fields go.  The enum list that starts as `Nil` and is appended through `&Ls` is the common case | `uncrossed/e01`–`e06`, `v02a`, `v02c`; both builds, both backends | the compiler; `(B-Ref-Uniform)` gives the direct write's answer |
+| P3-X1 | Reach (second batch) | four recorded classes reach further: the in-line record of C18 is also a variant's field and a `vector<L?>` element (126 cells); D6 is also a link rooted in a tuple member (13 cells); D1 is silent on an enum root, with no refusal (`uncrossed/v01b`); D11 reaches an `index` (`uncrossed/i10j`) | `link_matrix_more.py starts`, 300 cells, both backends alike | with the class each belongs to |
+| P3-D18 | Defect (a refusal the rule does not give; libraries) | a literal of a library's `pub` record, written into an optional slot from outside the library, is refused once the library has a `pub` field of that optional type: *"`__nullable<P>` is not `pub` in `mlib`"* — a name the programmer never wrote.  The slot may be the program's OWN struct's field, a `vector<P?>` element, a variant's field; a value through a variable is taken | `library/optional/o01`–`o08` (five refused, three mark the boundary); both builds, both import spellings, a file and a package | the visibility check: `(F-Visible)` says the literal is built.  No core library has such a field today; the other published libraries not read |
+| P3-D19 | Defect (`silent-wrong` on the C backend: a data race the language rules out) | under `par`, a write through a `&T?` slot parameter of a helper — the field link of this family — given the loop element's child is not refused: the interpreter stops in its run-time guard, `--native` and `--ship` let the workers write and release the parent's records.  Every other `&` shape, and the same write in the worker's body, is refused | `uncrossed/p11`, `p12`, `p15`, `p22`–`p25`; the boundary `p26`–`p28`; both builds; the store records silent | the worker-write analysis (@C93): the slot parameter is the one shape it does not follow |
+| P3-X2 | Reach (third batch) | C18's refusal is missed through a place return: a link to `nx(h)` naming an in-line `L?` field, then stepped, frees a store twice or reads a corrupt reference; and eight matrix cells of C18 are refused with D18's message when the types come from a library | `uncrossed/r01`–`r03`; `link_matrix_cfg.py lib`; the store records report `r01`, `r02` | with C18 |
+| P3-G1 | Gap (refusal) | nothing BELOW a nullable record field stored in line can be linked or handed to `&` — `cur = &b.root.right`, `inc(x.a.n)` — where a non-null field, a child and a view bound first are taken | 32 matrix cells, `link-root/k18`–`k32` | fixed, or `(B-Ref-Lvalue)` lists it |
+| P3-G2 | Gap (refusal) | a keyed element's field is not accepted by a `&` parameter, where a local link binds it | 25 matrix cells | the same |
+| P3-G3 | Gap (a rule to revisit) | `(B-OutOfLine)` refuses a whole write through a local link that went from a variable to a field; the `&` parameter makes that write | `link-root/k05`, `k15`, `k16`, `a02v` | the first design note below |
+| P3-L1 | Lint and docs | `walk-or-write` is silent on a list by design (no sibling is dropped), so `while slot.next != null { slot = slot.next; }` empties one silently; F21, LOFT_DECLARATIONS.md and `00-vs-rust.html` promise the warning without the exception | `lint/w1`–`w3` | the three docs; the catalogue issue |
+
+**Two design notes** (for the owner; none is built here), in full in
+[p3-field-links.md § Design notes](p3-field-links.md#design-notes):
+
+- **A cursor has one meaning and three implementations, and the layout of the place picks.**
+  A child field's link holds the slot; a variable's holds the variable; a record stored in
+  line has no link at all — a `&` parameter gets a temporary stored back at return, a local
+  link gets the payload's address.  `(B-OutOfLine)` says the layout is not observable, and
+  it is in five ways: what `&` can name (G1, G2), when a write lands (D5), whether a
+  function value carries the link (D2), whether a link can walk away from where it was
+  bound (D1, G3), and a loop's second turn (D3).  The refusal clause of `(B-OutOfLine)` is
+  the rule conceding it: the `&` parameter lands the write the clause calls impossible.
+  This is the third note of P2's set arriving from the other side — a place's KIND is
+  missing from the link, as it is from the place return.  Proposed: the link matrix as a
+  gate (600 cells, 1 min 44 s on the interpreter); the four rule sentences of § Rules owed;
+  then a link value that carries its kind at run time, and an in-line record handed to `&`
+  by its address.  **Investigated** ([five
+  alternatives](p3-field-links.md#the-first-design-note-investigated-where-a-link-keeps-the-kind-of-its-place)):
+  a parameter carries the kind at run time and a local link has it fixed at compile time,
+  which accounts for 167 of the 171 failing root cells.  A run-time kind for every link was
+  recommended and is withdrawn on the owner's objection — the emitted C reads the tagged
+  cell three times a loop turn.  **Recommended instead: give the PLACE one shape per type
+  at compile time** — a linked variable of a recursive type takes the field shape (the
+  head node written by hand is right in 500 of 500 cells on both backends), a holder's field of such a type
+  is stored out of line, a whole write through `&Rec` is written into the record — so a
+  link has one kind and the parameter's tag can go.  It does not give P3-C1's element link.
+- **The step and the unlink differ by one `&`, and no lint can guard a list.**  A limit of
+  the spelling the owner chose over Rust's types, to be stated where the feature is taught.
+  **Investigated**: four alternatives, removal's own word recommended and recorded — C16.
+
+Rules owed: seven — the first ruled (P3-R1); the second ruled (C15); the third, fourth and fifth dissolve under C18; the sixth is C13's text for `(B-Disturb)`, with C14 for its last event; the seventh is `(O-Opaque)`'s sentence for a disturbance (P3-D13).  Features wanted: none.
 
 ## P13 — "cannot" claims expire (XS–S)
 

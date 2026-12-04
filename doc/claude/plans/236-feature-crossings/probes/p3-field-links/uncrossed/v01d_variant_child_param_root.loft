@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — what the first batch did not cross (p3-field-links.md § The second batch).
+// The `&` parameter twin of v01b: the walk and the whole write in a function, given a ROOT variable.
+// EXPECT: --0
+enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Neg { e: Expr } }
+struct Box { e: Expr, n: integer }
+fn shape(x: Expr) -> text { match x { Num { v } => "{v}", Add { l, r } => "({shape(l)}+{shape(r)})", Neg { e } => "-{shape(e)}" } }
+fn zero_inner(slot: &Expr) { while slot is Neg { slot = &slot.e; } slot = Num { v: 0 }; }
+fn main() { x: Expr = Neg { e: Neg { e: Num { v: 5 } } }; zero_inner(x); println("{shape(x)}"); }

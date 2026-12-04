@@ -1,0 +1,4 @@
+
+thread 'main' (1666746) panicked at src/database/allocation.rs:2502:34:
+index out of bounds: the len is 4 but the index is 48879
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

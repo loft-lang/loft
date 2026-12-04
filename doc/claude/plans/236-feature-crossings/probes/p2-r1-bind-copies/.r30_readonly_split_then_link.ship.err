@@ -1,0 +1,7 @@
+warning[never-read]: Variable t is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p2-r1-bind-copies/r30_readonly_split_then_link.loft:9:33
+  |
+9 |   for i in 0..2 { e = a[i]?; t = e.a; }
+  |                                 ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

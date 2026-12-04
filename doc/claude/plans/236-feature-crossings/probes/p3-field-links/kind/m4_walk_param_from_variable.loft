@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — where a link keeps the kind of its place (p3-field-links.md § The first design note, investigated).
+// Timing: the same walk through a `&L?` parameter, started at a variable.
+// EXPECT: 249950000000
+struct L { v: integer, next: L? }
+fn build(n: integer) -> L { h = L { v: 0 }; for i in 1..n { h = L { v: i, next: h }; } h }
+fn walk(slot: &L?) -> integer { s = 0; while slot != null { s += slot.v; slot = &slot.next; } if slot != null && slot.v == 12345 { slot.v = 0; } s }
+fn main() { head: L? = build(5000); t = 0; for r in 0..20000 { t += walk(head); } println("{t}"); }

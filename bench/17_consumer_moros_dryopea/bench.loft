@@ -610,7 +610,7 @@ fn emit_to_material(meshes: vector<Mesh>, mat: integer, q: integer, r: integer, 
     }
   }
   meshes += [mesh(mat_name)];
-  nm = meshes[len(meshes) - 1];
+  nm = &meshes[len(meshes) - 1];
   emit_hex_surface(nm, q, r, height);
 }
 

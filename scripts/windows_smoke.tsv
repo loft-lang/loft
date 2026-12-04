@@ -37,6 +37,15 @@ doc/claude/plans/236-feature-crossings/probes/p1c-loft4/run.py	--help
 doc/claude/plans/236-feature-crossings/probes/p2-recursive/place-matrix/place_matrix.py	--help
 doc/claude/plans/236-feature-crossings/probes/p2-recursive/run_probes.sh	--help
 doc/claude/plans/236-feature-crossings/probes/p2-recursive/view_scan.py	--help
+doc/claude/plans/236-feature-crossings/probes/p3-field-links/follow/walk_census.sh	--help
+doc/claude/plans/236-feature-crossings/probes/p3-field-links/link_matrix.py	--help
+doc/claude/plans/236-feature-crossings/probes/p3-field-links/link_matrix_cfg.py	--help
+doc/claude/plans/236-feature-crossings/probes/p3-field-links/link_matrix_headnode.py	--help
+doc/claude/plans/236-feature-crossings/probes/p3-field-links/link_matrix_more.py	--help
+doc/claude/plans/236-feature-crossings/probes/p3-field-links/nested/pair_census.py	--help
+doc/claude/plans/236-feature-crossings/probes/p3-field-links/run_probes.sh	--help
+doc/claude/plans/236-feature-crossings/probes/p3-field-links/step/step_census.py	--help
+doc/claude/plans/236-feature-crossings/probes/p4-record-update/cost/update_census.py	--help
 doc/claude/plans/237-record-keyed-holders/probes/shapes_compare.py	--help
 doc/claude/plans/237-record-keyed-holders/probes/stash_matrix.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/grammar_gen.py	--help

@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — is a `&` parameter a live link DURING the call?  A second path to the same place tells (p3-field-links.md).
+// EXPECT: 5 7 7
+struct C { n: integer, m: integer }
+fn f(x: &integer, c: C) -> text { x = 5; a = c.n; c.n = 7; b = x; "{a} {b}" }
+fn main() { c = C { n: 1, m: 2 }; r = f(c.n, c); println("{r} {c.n}"); }

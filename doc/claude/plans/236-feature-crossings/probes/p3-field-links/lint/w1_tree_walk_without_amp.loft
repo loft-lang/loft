@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — the `walk-or-write` lint: a walk written without `&` unlinks; the lint must say so (p3-field-links.md).
+// EXPECT: warning[walk-or-write]
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn sh(t: Tree?) -> text { if t == null { return "-"; } "({sh(t.left)} {t.key} {sh(t.right)})" }
+fn bad_min(slot: &Tree?) -> integer { while slot.left != null { slot = slot.left; } slot.key! }
+fn main() { t = Tree { key: 5, left: Tree { key: 3, left: Tree { key: 1 } } }; k = bad_min(t.left); println("{k} {sh(t)}"); }
