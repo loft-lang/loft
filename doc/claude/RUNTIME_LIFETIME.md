@@ -27,13 +27,19 @@ way.
    the C backend can emit plain `malloc`/`free` code for a vector, only where the compiler
    knows when the value ends.  Once a run-time mechanism takes over a data structure's
    lifetime, those representations are out of reach for every value it touches.
-3. **They hide bugs in the lifetime code.**  A wrong ownership decision in the compiler
+3. **They slow every parallel routine.**  The bookkeeping — a count, a table of holders, a
+   flag — is written whenever a value is shared or let go, and under `par` several cores
+   write it.  Each write invalidates that cache line in every other core's cache.  There is
+   no good place in memory for it: kept beside the data, it shares the data's cache lines;
+   kept apart, it is one more line every core contends for; kept per thread, it is a thread
+   local and still has to be reconciled.  A release the compiler placed writes nothing shared.
+4. **They hide bugs in the lifetime code.**  A wrong ownership decision in the compiler
    becomes invisible: the mechanism absorbs it at run time instead of surfacing it as a
    refused program, a failing test or a checker finding.  The defect stays, and only its
    symptom moves.  The closure-copy share count is an example: it does not even make its
    own case right (a callee that replaces the field while the caller holds a copy still
    leaks one store), and nothing reported it.
-4. **Each one invites the next.**  A mechanism that already exists is the easiest answer to
+5. **Each one invites the next.**  A mechanism that already exists is the easiest answer to
    the next lifetime bug, so it spreads one "just this case" at a time.  Its presence is a
    reason to remove it, not a pattern to follow.
 
