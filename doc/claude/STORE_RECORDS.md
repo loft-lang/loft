@@ -58,6 +58,12 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   two releases, or a read after one, is a finding — but not through a hand-on into a field, an
   element, a tuple or another generator, whose cascade releases it; so a frame still live at an
   exit is not read as a leak.  `LOFT_RECORDS_NO_GENERATOR_FRAME=1` reads the call as no store.
+- **Call, factory** — a call to a function answering a closure that captures some of its
+  parameters with an owner slot (@C180): the answer names those arguments' stores, so a call
+  through the closure after the owner's release is a read after the end.  The fn-ref's own
+  release frees its closure record, never those stores, and the graphs do not veto a finding
+  about them.  The caller's take-over (`capture_takeover`) reads as the owner's store handed on.
+  `LOFT_RECORDS_NO_FACTORY_CAPTURE=1` and `LOFT_RECORDS_NO_TAKEOVER=1` read them as the ops.
 - **Copy** — a deep copy into a new store.
 - **Foreign** — a parameter's store, a constant or a global: held here, never ended here.
   A free of a foreign store is a fault.

@@ -88,6 +88,28 @@ impl Run<'_> {
                 self.in_field_reset -= 1;
                 out
             }
+            // @C180 (`capture_takeover`) — the release of an owner a closure may have taken over:
+            // freed here, or handed to the record that outlives it; either way it leaves this
+            // frame's hands.  Before a loop's re-mint the owner keeps its store or is reset to a
+            // fresh one: nothing this frame holds changes.  `LOFT_RECORDS_NO_TAKEOVER=1` reads
+            // both as the ops they are.
+            Value::Block(b)
+                if matches!(b.name, "capture takeover" | "capture takeover mint")
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_RECORDS_NO_TAKEOVER").is_some()
+                    ) =>
+            {
+                let mut s = st;
+                if b.name == "capture takeover"
+                    && let Some(Value::If(_, _, free)) = b.operators.last().map(Value::unspan)
+                    && let Value::Call(_, a) = free.unspan()
+                    && let Some(Value::Var(o)) = a.first().map(Value::unspan)
+                {
+                    let v = Self::read(&s, *o);
+                    Self::hand_on_var(&mut s, Some(*o), &v);
+                }
+                Some((s, Val::null()))
+            }
             Value::Block(b) => {
                 let out = self.seq(&b.operators, st);
                 out.map(|(mut s, val)| {
@@ -305,6 +327,11 @@ impl Run<'_> {
             Value::CallRef(g, args) => {
                 let (mut s, _) = self.args(args, st)?;
                 self.shapes_call_ref(&mut s, *g);
+                // @C180 — a closure a FACTORY answered names the arguments it shares (the call's
+                // answer, `captured_params`): calling it reads them.
+                if !self.fn_record.contains_key(g) {
+                    self.use_var(&s, *g, "a closure call");
+                }
                 // A call through a closure reads what its record captured.
                 if let Some(w) = self.fn_record.get(g).copied() {
                     let held: Vec<SKey> = Self::stores_of(&Self::held_by_record(&s, w, None));

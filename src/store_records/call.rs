@@ -1481,6 +1481,36 @@ impl Run<'_> {
             ));
         }
         let bodied = !matches!(def.code.unspan(), Value::Null) && !def.name().starts_with("Op");
+        // @C180 — a factory's closure shares the arguments it captured (`(L-CapHeap)`): the
+        // answer names their stores, so the owner's release before a read through the closure
+        // is a read after the end.  `LOFT_RECORDS_NO_FACTORY_CAPTURE=1` reads it as holding none.
+        let captured = if matches!(def.returned().base(), crate::data::Type::Function(..))
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FACTORY_CAPTURE").is_some())
+        {
+            crate::capture_takeover::captured_params(self.data, d)
+        } else {
+            Vec::new()
+        };
+        if !captured.is_empty() {
+            if bodied {
+                self.call_write_backs(&mut s, node, d, args);
+            }
+            let pts: Pts = captured
+                .iter()
+                .filter_map(|i| vals.get(*i))
+                .flat_map(|v| v.pts.iter().copied())
+                .collect();
+            for k in Self::stores_of(&pts) {
+                self.factory_shared.insert(k.site);
+            }
+            return Some((
+                s,
+                Val {
+                    pts,
+                    corr: BTreeSet::new(),
+                },
+            ));
+        }
         if def.returned().heap_dep().is_none() && !fn_answer {
             if bodied {
                 self.call_write_backs(&mut s, node, d, args);

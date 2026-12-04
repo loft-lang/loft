@@ -132,6 +132,44 @@ fn owner_of(arg: &Value) -> Option<u16> {
     }
 }
 
+/// The parameters of `f` its answered closure captures with an owner slot (`p` beside
+/// `p__own` in the closure record its callee-frame note names): what a call's answer holds of
+/// its arguments, for the store records.
+pub(crate) fn captured_params(data: &Data, f: u32) -> Vec<usize> {
+    if f as usize >= data.definitions.len() {
+        return Vec::new();
+    }
+    let def = data.def(f);
+    if !def.is_loft_defined() || matches!(def.code.unspan(), Value::Null) {
+        return Vec::new();
+    }
+    let Type::Function(_, _, deps, _) = def.returned().base() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in deps.entries() {
+        let DepEntry::CalleeFrame(w) = e else {
+            continue;
+        };
+        if w >= def.variables.count() {
+            continue;
+        }
+        let Type::Reference(record, _) = def.variables.tp(w).base() else {
+            continue;
+        };
+        for (param, a) in def.attributes().iter().enumerate() {
+            if !a.hidden
+                && data.attr(*record, &a.name) != usize::MAX
+                && data.attr(*record, &format!("{}__own", a.name)) != usize::MAX
+                && !out.contains(&param)
+            {
+                out.push(param);
+            }
+        }
+    }
+    out
+}
+
 /// The parameters of `f` its answered closure captures with an owner slot: `f` answers the
 /// lambda whose closure record its callee-frame note names (`Deps::callee_frame1`).
 fn factory_captures(data: &Data, database: &crate::database::Stores, f: u32) -> Vec<Capture> {
@@ -246,7 +284,7 @@ impl Cx<'_> {
                     Value::Null,
                 ));
                 steps.push(std::mem::replace(node, Value::Null));
-                *node = Value::Insert(steps);
+                *node = v_block(steps, Type::Void, "capture takeover mint");
             }
             Value::Call(d, args) => {
                 if *d == self.ops.free_ref

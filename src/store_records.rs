@@ -1128,6 +1128,10 @@ struct Run<'a> {
     released_records: BTreeSet<u16>,
     /// Per fn-ref variable, the closure record its build names (`g = { …; FnRef(_, w) }`).
     fn_record: BTreeMap<u16, u16>,
+    /// @C180 — the sites of the argument stores a factory's closure shares (`captured_params`):
+    /// a fn-ref names them so a call through it reads them, but its own release frees its
+    /// closure record, never them.
+    factory_shared: BTreeSet<u32>,
     /// The closure records that leave the frame: the function returns their fn-ref, or the
     /// record is built inside another store (a fn field).  Such a record adopts what it
     /// captures (`@FR-L-CapOwn`); every other record only holds it.
@@ -1515,6 +1519,7 @@ fn run_fn<'a>(
         standdown_drops: BTreeSet::new(),
         released_records: BTreeSet::new(),
         fn_record: BTreeMap::new(),
+        factory_shared: BTreeSet::new(),
         leaving: BTreeSet::new(),
         protected: Vec::new(),
         call_bracket: None,
@@ -1836,7 +1841,11 @@ fn analyse_all(
                         // The heap graphs veto a store-lifetime finding about a local they
                         // followed there with every target known (@PLN237 H2).
                         let subject = f.detail.split('`').nth(1).unwrap_or_default();
-                        let vetoed = if f.kind == "leak" {
+                        // @C180 — not a store a factory's closure shares: the graphs do not
+                        // follow a call's answer into the arguments it captured.
+                        let vetoed = if run.factory_shared.contains(&f.site) {
+                            false
+                        } else if f.kind == "leak" {
                             run.shape.vetoes_leak(f.site)
                         } else {
                             run.shape.vetoes(f.kind, subject, *line)

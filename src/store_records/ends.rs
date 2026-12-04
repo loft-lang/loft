@@ -16,6 +16,20 @@ impl Run<'_> {
     /// End the stores `v` names.  `report` is off for a guarded free, whose skip the
     /// analysis may not have seen.
     pub(super) fn end(&mut self, st: &mut State, v: u16, how: &str, report: bool) {
+        // @C180 — a fn-ref's release frees its closure record, not the arguments a factory's
+        // closure shares (`factory_shared`).
+        let function = &self.data.def(self.d_nr).variables;
+        if !self.factory_shared.is_empty()
+            && v < function.count()
+            && matches!(function.tp(v).base(), crate::data::Type::Function(..))
+        {
+            let own: BTreeSet<SKey> = Self::stores_of(&Self::pts(st, v))
+                .into_iter()
+                .filter(|k| !self.factory_shared.contains(&k.site))
+                .collect();
+            self.end_only(st, v, how, report, Some(&own));
+            return;
+        }
         self.end_only(st, v, how, report, None);
     }
 
