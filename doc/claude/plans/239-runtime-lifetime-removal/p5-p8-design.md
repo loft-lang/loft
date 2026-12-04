@@ -38,17 +38,12 @@ closure value has one owner per program point, chosen by the compiler (D1, V1–
 single-holder builds) and P3 (one ownership per local).  P4's function-value convention
 (a callee answers its fn-ref parameter, or not, by summary) is used in S6.
 
-**The reading of D1 this design takes.** D3's last paragraph: *the holder the compiler proves
-lives longest owns, the others borrow*.  Applied to closures it splits D1's per-run class in two:
-
-- **static-order holders** — several holders whose ends the compiler can order (two copies in
-  one scope, a host and a copy of its field): the longest-lived owns, the rest borrow, sharing
-  stays.  No answer changes.  2273 n1, n2, n4 and n7 stay `4 5 6`, `4,5,6, 7`, `4 5 7`, `4 5`.
-- **per-run holders** — the ends are known only per run (a keep in one arm of a loop pass, an
-  element of a `vector<fn>`, a returned tuple member, a generator, a callee replacing a field
-  the caller holds a copy of): V2/V3 copies, and only here does an answer change.
-
-D1's table marks n1/n2/n4/n7 as changing; this design keeps them (open question 1).
+**The reading of D1 (owner, settled): uniform values.**  A copy of a closure owns the state its
+record owns, whatever the order of its holders' ends.  Sharing between holders is an
+OPTIMISATION, made only where no program can tell: a copy whose source is dead after it is a
+move, and a closure that is only called is never copied.  Two copies that are both called
+after the copy own a state each: 2273 n1, n2, n4 and n7 change answer (`4 4 5`, `4,4,4, 4`,
+`4 4 6`, `4 4`) in S9, with c8 and e6.
 
 ### Current code (verified)
 
@@ -91,16 +86,16 @@ after.  *Prediction, written first:* no P5 decider in a plain function (P1c remo
 wrong:* a decider in a plain function (P1c is incomplete: back to P1c), or a cell in the other
 class than predicted (the classification is wrong: stop).
 
-**S3 — static-order copies borrow (M).**  `fn_ref_field_copy` keeps emitting `OpCopyClosure`
-only where S2 says per-run; a static-order copy becomes a borrowing copy (every capture slot the
-`dbref_borrow` shape) and raises no share.  Where the host's field is overwritten or the host
-released while such a copy lives, the overwrite MOVES the displaced record's owned captures into
-the longest-lived copy (a static move at that site, `L-CapOne`'s "the one that leaves").  Plain
-functions byte-identical; per-run functions identical (they keep `OpCopyClosure`).  *Cells:*
-2273 entire, unchanged values (d3 `4 5 7`, n1 `4 5 6`, n2 `4,5,6, 7`, n4 `4 5 7`, n7 `4 5`,
-f1–f5, c5, c6, k1–k4); 2512.  *Red if wrong:* a re-free or leak under strict stores, a value
-that diverges, `own_sweep` not CLEAN.  `runtime_lifetime.py`: M1 sites unchanged (the code
-stays), the emitted `OpCopyClosure` count falls to S2's per-run count.
+**S3 — an unobservable copy is a move (M).**  `fn_ref_field_copy` keeps emitting `OpCopyClosure`
+except where the copy cannot be observed: the source closure is dead after the copy (the host's
+field is overwritten, or the host released, before any call through it).  There the copy MOVES
+the record's owned captures to the copy — a static move at that site — and raises no share.
+Every other copy keeps today's lowering until S9 makes it a copy that owns its state.  No answer
+changes in this step.  Plain functions byte-identical.  *Cells:* 2273's d3, n3, f1–f5, c5, c6
+and k1–k4 with their values unchanged (d3 `4 5 7`); n1, n2, n4 and n7 untouched here (they move
+in S9); 2512.  *Red if wrong:* a re-free or leak under strict stores, a value that changes,
+`own_sweep` not CLEAN.  `runtime_lifetime.py`: M1 sites unchanged (the code stays), the emitted
+`OpCopyClosure` count falls by the moves.
 
 **S4 — V3, the move at the escape (S).**  A factory's closure over a parameter that escapes
 (`f = g`, an outer local, a return) at the argument owner's last use takes the store by MOVE at
@@ -162,8 +157,8 @@ share-count paragraph restated as V2.
 **S9 — the meaning change: a write after the keep is not seen (S).**  An escape whose source is
 used after it COPIES at the escape (V3); the rest of `capture_takeover.rs` goes with its call at
 `scopes.rs:926` and `LOFT_NO_CAPTURE_TAKEOVER`.  *Cells re-asserted:* the 2747 cells' c8 and e6
-(`r105` → `r102`; with `&` the old answer stays, a new cell shows it), plus any 2273 n-cell the
-owner's answer to open question 1 moves.  `(L-CapOwn)`'s take-over clause and `(L-CapHeap)`'s
+(`r105` → `r102`; with `&` the old answer stays, a new cell shows it), plus the 2273 cells n1, n2, n4 and n7
+(uniform values: each copy owns its state).  `(L-CapOwn)`'s take-over clause and `(L-CapHeap)`'s
 sharing past an escape restated; @C180 marked superseded by the D1 entry; the PR carries
 `freeze:broken`; a CHANGELOG line: *a closure kept past the owner of a value it captured no
 longer sees writes made to that owner after the keep; capture with `&` to share it.*  *Red if
@@ -359,9 +354,7 @@ companion does not exist yet); M7 keeps its zero row; the fault-path unwind tabl
 
 ## Open questions
 
-1. **D1's table or D3's note for 2273 n1/n2/n4/n7?** D1 lists them as changing (`4 4 5`, …);
-   D3's "the longest-lived holder owns, the others borrow" keeps them shared.  This design
-   takes D3's reading (S3), so only the 2747 c8/e6 move in S9.
+1. *(Settled by the owner: uniform values — n1, n2, n4 and n7 change answer in S9.)*
 2. **Is a borrowing copy plus a static move at the overwrite (S3) "a copy owns its state"?**
    It is unobservable only while every holder's end is static; the owner confirms that the
    semantics of a static-order copy is sharing.

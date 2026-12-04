@@ -55,5 +55,6 @@ generator frames, and a callee summary saying a callee stores a handle parameter
 holder (g5), the sibling of `(L-Escape)`'s "callee keeps its parameter".
 
 What is not measured: how often holders with per-run ends occur — P0's census counts them.  It
-also bears on D1: "the holder that lives longest owns, the others borrow" keeps n1's two
-copies in one scope shared, so D1's per-run class is smaller than its table assumed.
+does not carry over to closure copies: a closure copy is a value (D1, uniform), so two copies
+own their states whatever the order of their ends; "the longest owns, the others borrow" is the
+rule for a generator HANDLE, which `(G-Hold)` defines as a handle to one frame.

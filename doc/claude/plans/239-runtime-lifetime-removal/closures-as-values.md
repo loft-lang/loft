@@ -5,10 +5,12 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 D1 — closure values are values
 
-**Approved by the owner (2026-12-04)**, on the condition that the simple cases carry none of it:
-the rule applies to closures that escape to holders known only per run; a confined closure and
-one that escapes to a single known holder keep their plain lowering, and P5 proves it with an
-empty emission diff over every function that holds only those (README § Phases, P5).
+**Approved by the owner (2026-12-04): uniform values.**  A copy of a closure owns the state its
+record owns, for every closure — the answer never depends on whether the compiler can order its
+holders' ends.  Sharing is spelled `&`.  The compiler skips a copy wherever that is safe and no
+program could tell (a closure that is only called is never copied; a copy whose source is dead
+after it is a move), and P5 proves the simple cases untouched with an empty emission diff over
+every function whose closures are all confined or single-holder.
 
 Cause R4 ([inventory.md](inventory.md)): a closure record, the names that hold it, and the
 stores it captured are shared between holders whose lifetimes are known only per run, so
