@@ -1565,8 +1565,22 @@ impl Parser {
             // not have reached at the value's site.  Name-keyed, idempotent, at the end.
             let lazy_place_value_twin = matches!(dt, DefType::Function)
                 && self.data.def(d as u32).synthetic() == Some("place_value_twin");
+            // The tenth: the tagged `__nullable<τ>` of a struct INSTANCE (and its variants) —
+            // minted where the instance's `τ?` fields are laid out (`@C182`: a recursive
+            // instance links one), which is pass 2 for an instance that is itself lazy.
+            let nullable_of = |e: u32| {
+                self.data.def(e).name.starts_with("__nullable<")
+                    && self
+                        .nullable_payload_struct(e)
+                        .is_some_and(|s| self.data.def(s).instance_of != u32::MAX)
+            };
+            let lazy_instance_nullable = (matches!(dt, DefType::Enum) && nullable_of(d as u32))
+                || (matches!(dt, DefType::EnumValue)
+                    && def.parent != u32::MAX
+                    && nullable_of(def.parent));
             assert!(
                 lazy_wrapper
+                    || lazy_instance_nullable
                     || lazy_place_value_twin
                     || lazy_instantiation
                     || lazy_bound_stub

@@ -828,9 +828,6 @@ pub(super) fn witness_set_kind(
         ),
         _ => false,
     };
-    if std::env::var_os("LOFT_DBG_PLACE").is_some() && function.name(v) == "p" {
-        eprintln!("DBG wsk mints={mints} reads={reads} own={:?} val={value:?}", own(value));
-    }
     if !mints {
         // `LOFT_NO_WITNESS_NULL_BUFFER=1` leaves such a choice `Other`.
         if !reads

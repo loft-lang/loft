@@ -215,7 +215,6 @@ impl Parser {
             // A struct-enum slot is the same rule with the discriminant in its own bytes.
             return self.read_through_enum_slot(code, tp);
         };
-        if std::env::var_os("LOFT_DBG_PLACE").is_some() { eprintln!("DBG rtt tp={tp:?} code={code:?}"); }
         *code = self.emit_nullable_slot_read(syn, code.clone(), tp);
         *tp = pointer;
         true
@@ -299,7 +298,6 @@ impl Parser {
             return v_block(vec![v_set(owner, call), pick], viewed, "nullable_slot_read");
         }
         let named = self.vars.work_refs(src_tp, &mut self.lexer);
-        if std::env::var_os("LOFT_DBG_PLACE").is_some() { eprintln!("DBG named {} src_tp={src_tp:?} slot={slot_ref:?}", self.vars.name(named)); }
         if named == u16::MAX {
             return slot_ref;
         }
@@ -633,6 +631,16 @@ impl Parser {
 
     /// `@C182`, C18 step 5b — the `__nullable<τ>` whose tagged record `val` is, when `val` reads
     /// a LINKED tagged field as it stands (`OpRefFromChildRec(OpGetField(…, kt))`).
+    /// `@C182`, C18 step 5b — the record a value of a LINKED tagged child is: its payload,
+    /// read through the tag (`nullref` when absent); any other value as it is.  A reference
+    /// stored to such a child names that record, never the wrapper around it.
+    pub(crate) fn linked_payload_of(&mut self, val: Value, tp: &Type) -> Value {
+        match self.linked_tag_read(&val) {
+            Some(syn) => self.emit_nullable_slot_read(syn, val, tp),
+            None => val,
+        }
+    }
+
     pub(crate) fn linked_tag_read(&self, val: &Value) -> Option<u32> {
         let Value::Call(r, a) = val.unspan() else {
             return None;

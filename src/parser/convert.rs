@@ -392,9 +392,6 @@ impl Parser {
             return None;
         }
         let d = self.data.slot_link_def(should)?;
-        if std::env::var_os("LOFT_DBG_PLACE").is_some() {
-            eprintln!("DBG cellarg {orig:?}");
-        }
         let (field, relink) = match orig.unspan() {
             Value::Var(v) if !self.vars.is_argument(*v) => {
                 let (slot, _) = *self.slot_vars.get(&(self.context, *v))?;

@@ -4018,9 +4018,6 @@ impl Parser {
                         }
                     }
                     PlaceRoot::NotAPlace => {
-                        if std::env::var_os("LOFT_DBG_PLACE").is_some() {
-                            if let Value::Call(d, _) = leaf.unspan() { let df = self.data.def(*d); eprintln!("DBG NotAPlace {} ref={} p={} ret={:?}", df.name, df.returned_ref, df.returned_ref_param, df.returned); if let Value::Call(_, a) = leaf.unspan() && let Some(Value::Call(g, ga)) = a.first().map(Value::unspan) { eprintln!("DBG arg0 {} {:?} argument={}", self.data.def(*g).name, ga, matches!(ga.first(), Some(Value::Var(x)) if self.vars.is_argument(*x))); if let Some(Value::Var(x)) = ga.first() { for (n, r) in env.iter().filter(|(n, _)| n == x) { if let Value::Call(c, ca) = r.unspan() { eprintln!("DBG env {} = {} {:?}", n, self.data.def(*c).name, ca); } else { eprintln!("DBG env {} = {:?}", n, r); } } } } }
-                        }
                         if !self.first_pass {
                             let fn_name = self.data.def(self.context).original_name();
                             let ret_disp = self
@@ -4783,9 +4780,6 @@ impl Parser {
     /// (`&self`). Replaces the three inline branches the Reference arm of
     /// `block_result` carried; mirrors `classify_vector_delivery`.
     fn classify_reference_delivery(&self, ls: &[u16], l: &[Value], context: &str) -> RefDelivery {
-        if std::env::var_os("LOFT_DBG_PLACE").is_some() && let Some(t) = l.last() {
-            eprintln!("DBG crd fn={} pass1={} ls={ls:?} proj_local={} stored={} views_local={} can_buf={} views_arg={}", self.data.def(self.context).name(), self.first_pass, self.return_projects_into_local(t), self.return_reads_a_stored_reference(t), self.return_views_local(ls), self.ls_can_be_record_buffer(ls), self.return_views_an_argument(ls));
-        }
         if l.last()
             .is_some_and(|tail| Self::tail_calls_a_fnref_parameter(tail, &self.vars))
         {
@@ -16515,7 +16509,6 @@ impl Parser {
             }
         }
         let ret_type = ret_type;
-        if std::env::var_os("LOFT_DBG_PLACE").is_some() { eprintln!("DBG callref ret={ret_type:?} arg={} ", self.vars.is_argument(v_nr)); }
         // P227 — see the zero-argument twin above: the call site pushes the widest
         // candidate's `&text` buffer count and the dispatcher pops the excess, because a
         // `&text` points into the CALLER's frame and only the caller can supply one that

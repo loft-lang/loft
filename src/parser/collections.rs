@@ -1904,7 +1904,8 @@ impl Parser {
             let v = if matches!(val.unspan(), Value::Null) {
                 self.cl("OpNullRefSentinel", &[])
             } else {
-                val.clone()
+                // `@C182` — a linked tagged child is pointed at by its payload.
+                self.linked_payload_of(val.clone(), f_type)
             };
             return self.cl("OpSetDbRef", &[r, p, v]);
         }

@@ -2009,6 +2009,10 @@ impl Parser {
                     // closure records; today's user code paths keep
                     // empty deps and stay on the legacy OpCopyRecord
                     // path above.
+                    // `@C182`, C18 step 5b — a LINKED tagged child names its payload: the
+                    // reference holds the record the value is, never the wrapper around it.
+                    let val_code =
+                        self.linked_payload_of(val_code, &Type::Reference(inner_tp, deps.clone()));
                     self.cl("OpSetDbRef", &[ref_code, pos_val, val_code])
                 }
             }

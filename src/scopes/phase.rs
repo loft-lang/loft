@@ -148,11 +148,6 @@ pub(super) fn run_scan_phase(
     // overlap inside one initialiser.
     let (views_to_materialise, write_backs) =
         collect_views_to_materialise(orig_code, orig_vars, data, database, disturbed);
-    if std::env::var_os("LOFT_DBG_PLACE").is_some() {
-        for (v, c) in &views_to_materialise {
-            eprintln!("DBG mat {} cause={:?} line={} container={}", orig_vars.name(*v), c.cause, c.line, orig_vars.name(c.container));
-        }
-    }
     // `view-written-back` — told where the walk saw it, as a copied view is.
     for w in write_backs {
         let def = data.def(d_nr);
