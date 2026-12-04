@@ -69,6 +69,8 @@ a shipped build) changes no release, and stays.
 | M11 | Fn-ref return hand-up, a table and an allocation-serial test | which frame owns a store a call through a function value returned | `fnref_bufs`, `hand_up_returned` (`src/state/mod.rs`), `loft_fnref_*`, `OpFreeRefOrHandUp`, `OpFreeRefUnlessEntry` |
 | M12 | Liveness skips that mask a defect | a cascade or free skipped because another path already released the store | `drop_fn_ref` (`src/state/mod.rs`), `loft_drop_closure` (`src/c/fnval.rs`), `free_coroutine`'s locals — no pattern counts them: read the diff |
 | M13 | Allocator parking | park or pool a freed carrier instead of freeing it, by a table | `loft_slice_give`, `loft_park_put` (C only) |
+| M14 | A hash table's entry ownership, set at run time | whether a removed entry is freed in place (the table owns its entries) or its own record is deleted (the table borrows them); the state flips during a run when a record the table did not stage joins it (`@FR-Col-Inline`) — to classify (P0): it picks HOW a release happens, from a state the run sets | `loft_h_release_removed`, `loft_hash_owns_entries` (`src/c/loft_hash.h`), the Rust twin in `src/hash.rs` |
+| M15 | A removed record's `referenced` mark | whether a deleted record's bytes are recycled (`@FR-H-Removed`) — to classify (P0): record-level reuse, not a store's release | `src/store.rs` |
 
 How each row goes, by root cause and phase:
 [plans/239-runtime-lifetime-removal](plans/239-runtime-lifetime-removal/README.md) (@PLN239).
@@ -113,8 +115,9 @@ mechanisms did not grow.  So the audit reads the PR's diff for the thing itself:
    scripts/runtime_lifetime.py --sites M2              # every site of one mechanism
    ```
 
-   A site count is a trend, not a proof: a moved site counts once on each side, so a delta
-   is read with `--sites`.
+   A site count is a trend, not a proof: a moved site counts once on each side, and a site
+   that only RECOGNISES an op (a pattern match in an optimiser) counts like one that emits it,
+   so a delta is read with `--sites` and a recogniser is reported as +0.
 4. **Analyse one register row toward its removal**, and put it in the PR body with the
    census table: the row's sites, the static rule that would replace it, and the probe that
    shows the rule holds.
