@@ -97,6 +97,10 @@ mechanism to get through (RUNTIME_LIFETIME.md § The rule).
 
 ## Decisions for the owner
 
+Only a question that changes what a program means goes to the owner; a choice between
+implementations that answer alike is made here, by the principles above (P3's mixed local:
+[p3-mixed-locals.md](p3-mixed-locals.md)).
+
 | | Decision | Recommendation | Why |
 |---|---|---|---|
 | **D1 — approved** | For closures escaping to holders known per run only: closure values are values — a copy owns the state its record owns; sharing past such an escape is spelled `&` | yes | the only static placement for R4; two rare program kinds change answer ([closures-as-values.md](closures-as-values.md) § What it answers) |

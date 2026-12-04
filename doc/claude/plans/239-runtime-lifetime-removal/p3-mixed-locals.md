@@ -5,6 +5,11 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 P3 — a local that owns on one assignment and views on another
 
+**Decided: A2, an implementation choice.**  No candidate but A4 changes what a program answers —
+the choice is internal, so it is made by the plan's principles (no run-time decider, no copy the
+meaning does not ask for, no burden on the simple case), not put to the owner (owner, 2026-12-04:
+"I see only internals here").
+
 Cause R1 ([inventory.md](inventory.md)).  A local can own its value after one assignment and
 only view another value after the next.  Today such a local gets a hidden owner slot,
 `__own_x` (`(O-Witness)`), and after EVERY assignment a run-time test asks whether the local
