@@ -5860,7 +5860,10 @@ impl State {
                         .is_some() =>
                 {
                     stack.add_op("OpGetSlotRef", self);
-                    let d = stack.data.slot_link_def(stack.function.tp(variable)).unwrap_or(u32::MAX);
+                    let d = stack
+                        .data
+                        .slot_link_def(stack.function.tp(variable))
+                        .unwrap_or(u32::MAX);
                     slot_pp = Some(stack.data.slot_tag_rows(d, &self.database).1);
                 }
                 Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Iterator(..) => {

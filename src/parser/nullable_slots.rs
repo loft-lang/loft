@@ -623,13 +623,17 @@ impl Parser {
     pub(crate) fn tag_read_slot(&self, val: &Value) -> Option<Value> {
         let slot = match val.unspan() {
             Value::If(_, t, _) => match t.unspan() {
-                Value::Call(g, ga) if self.data.def(*g).name() == "OpGetField" => ga.first()?.clone(),
+                Value::Call(g, ga) if self.data.def(*g).name() == "OpGetField" => {
+                    ga.first()?.clone()
+                }
                 _ => return None,
             },
-            Value::Block(bl) if bl.name == "nullable_slot_read" => match bl.operators.first()?.unspan() {
-                Value::Set(_, rhs) => (**rhs).clone(),
-                _ => return None,
-            },
+            Value::Block(bl) if bl.name == "nullable_slot_read" => {
+                match bl.operators.first()?.unspan() {
+                    Value::Set(_, rhs) => (**rhs).clone(),
+                    _ => return None,
+                }
+            }
             _ => return None,
         };
         Some(slot)
@@ -673,7 +677,13 @@ impl Parser {
     /// the field already holds (`t.left = insert(t.left, k)` handing its argument back) nothing
     /// moves; otherwise a `Some` record is built from it and copied in, which keeps the write
     /// right when the value lies inside the child it replaces (`t.left = t.left!.left`).
-    pub(crate) fn linked_tag_set(&mut self, field: &Value, kt: i32, syn: u32, val: &Value) -> Value {
+    pub(crate) fn linked_tag_set(
+        &mut self,
+        field: &Value,
+        kt: i32,
+        syn: u32,
+        val: &Value,
+    ) -> Value {
         let k = Value::Int(kt);
         if self.is_null_source(val) {
             self.note_slot_nulled(field);
@@ -719,7 +729,9 @@ impl Parser {
             Some((r, _, _)) => r,
             None => self.vars.work_refs(&src_tp, &mut self.lexer),
         };
-        let wrap = self.vars.work_refs(&Type::Enum(syn, true, Deps::none()), &mut self.lexer);
+        let wrap = self
+            .vars
+            .work_refs(&Type::Enum(syn, true, Deps::none()), &mut self.lexer);
         if src == u16::MAX || wrap == u16::MAX {
             return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
         }
@@ -745,25 +757,33 @@ impl Parser {
         let child = self.cl("OpRefFromChildRec", &[field.clone()]);
         let held = self.cl(
             "OpGetField",
-            &[child, Value::Int(payload_pos), Value::Int(i32::from(struct_kt))],
+            &[
+                child,
+                Value::Int(payload_pos),
+                Value::Int(i32::from(struct_kt)),
+            ],
         );
         let same = self.cl("OpEqRef", &[Value::Var(src), held]);
         let mut build = vec![
             v_set(wrap, Value::Null),
-            self.cl("OpDatabase", &[Value::Var(wrap), Value::Int(i32::from(some_kt))]),
+            self.cl(
+                "OpDatabase",
+                &[Value::Var(wrap), Value::Int(i32::from(some_kt))],
+            ),
         ];
         build.extend(self.build_some_present(some_d, Value::Var(wrap), Value::Var(src)));
-        build.push(self.cl(
-            "OpSetChildRec",
-            &[field.clone(), Value::Var(wrap), k],
-        ));
+        build.push(self.cl("OpSetChildRec", &[field.clone(), Value::Var(wrap), k]));
         let is_null = self.cl("OpRefIsNull", &[Value::Var(src)]);
         let mut ops = vec![
             v_set(src, val.clone()),
             v_if(
                 is_null,
                 release,
-                v_if(same, Value::Null, v_block(build, Type::Void, "linked_tag_some")),
+                v_if(
+                    same,
+                    Value::Null,
+                    v_block(build, Type::Void, "linked_tag_some"),
+                ),
             ),
         ];
         if let Some((r, buf, host)) = written_back {

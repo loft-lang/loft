@@ -453,12 +453,14 @@ impl Cx<'_> {
         let Parts::Enum(vals) = &t.parts else {
             return None;
         };
-        vals.iter().find_map(|(vtp, _)| match self.stores.types.get(*vtp as usize).map(|t| &t.parts) {
-            Some(Parts::EnumValue(_, st)) => st
-                .iter()
-                .find(|f| f.name == "payload")
-                .map(|pf| (pf.content, pf.position)),
-            _ => None,
+        vals.iter().find_map(|(vtp, _)| {
+            match self.stores.types.get(*vtp as usize).map(|t| &t.parts) {
+                Some(Parts::EnumValue(_, st)) => st
+                    .iter()
+                    .find(|f| f.name == "payload")
+                    .map(|pf| (pf.content, pf.position)),
+                _ => None,
+            }
         })
     }
 

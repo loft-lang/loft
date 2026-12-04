@@ -1865,8 +1865,7 @@ impl Stores {
     /// null when `w` is null or its tag says absent (0).
     #[must_use]
     pub fn tagged_payload(&self, w: &DbRef, pp: u16) -> DbRef {
-        if w.store_nr == u16::MAX || w.rec == 0 || self.store(w).get_byte(w.rec, w.pos, 0) == 0
-        {
+        if w.store_nr == u16::MAX || w.rec == 0 || self.store(w).get_byte(w.rec, w.pos, 0) == 0 {
             return DbRef::NULL;
         }
         DbRef {
@@ -1927,7 +1926,14 @@ impl Stores {
     /// into the payload of the record the field holds — given one, marked absent, when the link
     /// is empty — through a fresh record first, because the value may lie inside the payload
     /// it replaces.  The payload the record already holds, written back, is left as it is.
-    pub fn set_tagged_child(&mut self, field: &DbRef, data: &DbRef, raw_tp: u16, wkt: u16, pp: u16) {
+    pub fn set_tagged_child(
+        &mut self,
+        field: &DbRef,
+        data: &DbRef,
+        raw_tp: u16,
+        wkt: u16,
+        pp: u16,
+    ) {
         let free_source = raw_tp & crate::keys::COPY_FREE_SOURCE != 0;
         let tp = raw_tp & crate::keys::COPY_TP_MASK;
         let present = data.store_nr != u16::MAX && data.rec != 0;
@@ -1953,7 +1959,8 @@ impl Stores {
         if !present {
             if held {
                 self.remove_claims(&payload, tp);
-                self.store_mut(field).zero_range(old, 8, u32::from(pp) + size);
+                self.store_mut(field)
+                    .zero_range(old, 8, u32::from(pp) + size);
             }
             return;
         }

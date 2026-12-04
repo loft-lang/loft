@@ -3687,7 +3687,9 @@ impl Parser {
                 self.lower_slot_return_leaf(last, &expected);
             }
         } else if self.data.def(self.context).returned_ref
-            && self.data.is_nullable_wrapper(self.data.def(self.context).returned())
+            && self
+                .data
+                .is_nullable_wrapper(self.data.def(self.context).returned())
             && !had_error
         {
             // `@C182`, C18 step 5b — the tagged slot form: an exit that reads a LINKED tagged

@@ -337,7 +337,11 @@ impl Parser {
     /// The borrow [`Self::write_back_call`] binds a call's result to: `(r, buf, host)` — the
     /// borrow, the call's return buffer and the field's host — when `val` is a call that may
     /// answer its argument, with a buffer it is handed.  `None` for any other value.
-    pub(crate) fn write_back_borrow(&mut self, field: &Value, val: &Value) -> Option<(u16, u16, u16)> {
+    pub(crate) fn write_back_borrow(
+        &mut self,
+        field: &Value,
+        val: &Value,
+    ) -> Option<(u16, u16, u16)> {
         if self.first_pass {
             return None;
         }
