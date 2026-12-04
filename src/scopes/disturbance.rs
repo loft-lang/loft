@@ -378,6 +378,24 @@ pub(super) fn overwritten_records(
 ) -> Vec<Overwrite> {
     let mut out = Vec::new();
     code.walk(&mut |v| {
+        // `@C182`, C18 step 5b — a value written into a LINKED tagged field
+        // (`Parser::linked_tag_set`) lands in the child the field already holds, IN PLACE, as
+        // the untagged `OpSetChildRec` of a literal does: the same event one level down.
+        if let Value::Block(bl) = v
+            && bl.name == "linked_tag_set"
+            && let Some(field) = linked_tag_field(bl, data)
+            && let Some((place, depth)) = named_place_depth(field, data)
+        {
+            out.push(Overwrite {
+                place,
+                at: ContainerAt {
+                    depth: depth.saturating_add(1),
+                    index: crate::use_analysis::root_element_index(data, field),
+                },
+                size: Some(4),
+            });
+            return;
+        }
         let Value::Call(d, args) = v else { return };
         match (data.def(*d).name(), &args[..]) {
             ("OpCopyRecord", [_, dst, tp]) => {
@@ -1348,4 +1366,18 @@ pub fn disturbed_params_map(
         }
     }
     out
+}
+
+/// The field a `linked_tag_set` block writes: the field argument of its first `OpSetChildRec`.
+fn linked_tag_field<'a>(bl: &'a crate::data::Block, data: &Data) -> Option<&'a Value> {
+    fn find<'a>(v: &'a Value, data: &Data) -> Option<&'a Value> {
+        match v.unspan() {
+            Value::Call(d, args) if data.def(*d).name() == "OpSetChildRec" => args.first(),
+            Value::If(_, t, e) => find(t, data).or_else(|| find(e, data)),
+            Value::Block(b) => b.operators.iter().find_map(|o| find(o, data)),
+            Value::Insert(ops) => ops.iter().find_map(|o| find(o, data)),
+            _ => None,
+        }
+    }
+    bl.operators.iter().find_map(|o| find(o, data))
 }
