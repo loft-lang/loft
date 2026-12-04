@@ -58,7 +58,7 @@ a shipped build) changes no release, and stays.
 |---|---|---|---|
 | M1 | The closure-copy share count | which of two closure records sharing a store frees it, when a fn-ref is copied out of a struct field and kept (`@FR-L-CapKeep`) | `src/database/closure_share.rs`, its twin in `src/c/loft_store.h`, `Stores::free_named` |
 | M2 | Store identity test (`OpDistinctStore`) | whether two references name the same store, to skip or move a release: a fn-ref let go while another name holds the record (`@FR-L-CapKeep`), an owner witness (`@FR-O-Witness`), a stored `reference<T>` released only in its holder's store (`@FR-H-RefHome`), the capture take-over | `src/scopes/` (scan_set, get_free_vars, closure_keep, …), `src/capture_takeover.rs`, the cascades in `src/parser/definitions.rs` |
-| M3 | Free unless a witness names it (`OpFreeRefIfDistinct`) | whether a call's result buffer was used by the callee or left as an orphan to free | `src/scopes/get_free_vars.rs`, `free_vars.rs`, `src/opt/` |
+| M3 | Free unless a witness names it (`OpFreeRefIfDistinct`), and its siblings `OpReleaseRecIfDistinct` (a record released unless it is the answer) and the frees the writers synthesise with no IR node (the interpreter's `generate_set_inner`, `free_stashed`, `release_caller_hidden_arg`, `generate_call`, `set_var` in `src/state/codegen.rs`; the C writer's `link_rebind` in `src/c/body.rs`) | whether a call's result buffer was used by the callee or left as an orphan to free | `src/scopes/get_free_vars.rs`, `free_vars.rs`, `src/opt/`; C: `loft_free_var_distinct`, `loft_free_displaced`, `loft_release_rec_if_distinct` |
 | M4 | Store liveness test (`OpStoreLive`) | whether a store is still allocated before it is read, handed on or freed | `src/capture_takeover.rs`, `src/scopes/` (capture_adoption, owner_handover, drops, …) |
 | M5 | Shared fn-ref detach (`OpFnRefDetachShared`) | whether a rebind hands the same closure back, so the displaced value releases nothing | `src/scopes/closure_keep.rs` |
 | M6 | The capture take-over (`@C180`) | whether a closure kept past its argument's owner takes that store over, tested at each release of the owner | `src/capture_takeover.rs` |
@@ -66,11 +66,19 @@ a shipped build) changes no release, and stays.
 | M8 | Call-bracket free protection, a per-store count | whether a copy's source, a keyed write's source or a displaced store is freed while a `const` argument is protected | `n_protect_store_frees` (`src/native.rs`), `loft_protect` (`src/c/loft_rt.h`), `free_displaced`, the keyed writes |
 | M9 | Generator argument holds, a count | a free deferred to the last of the caller's scope and the generator frame (`@FR-G-Arg-Rebind`) | `Store.frame_holds`, `hold_for_frame` (`src/database/allocation.rs`), `loft_hold_for_frame` |
 | M10 | Generator frame holds, a count | a generator frame and its heap locals freed by the last holder (`@FR-G-Hold`) | `OpCoroutineRetain`, `free_coroutine`, `loft_gen_free` |
-| M11 | Fn-ref return hand-up, a table and an allocation-serial test | which frame owns a store a call through a function value returned | `fnref_bufs`, `hand_up_returned` (`src/state/mod.rs`), `loft_fnref_*`, `OpFreeRefOrHandUp`, `OpFreeRefUnlessEntry` |
+| M11 | Fn-ref return hand-up, a table and an allocation-serial test | which frame owns a store a call through a function value returned | `fnref_bufs`, `hand_up_returned` (`src/state/mod.rs`), `loft_fnref_*`, `OpFreeRefOrHandUp`, `OpFreeRefUnlessEntry` (siblings of M3: a free unless the store is the one handed up, or the entry store) |
 | M12 | Liveness skips that mask a defect | a cascade or free skipped because another path already released the store | `drop_fn_ref` (`src/state/mod.rs`), `loft_drop_closure` (`src/c/fnval.rs`), `free_coroutine`'s locals — no pattern counts them: read the diff |
-| M13 | Allocator parking | park or pool a freed carrier instead of freeing it, by a table | `loft_slice_give`, `loft_park_put` (C only) |
-| M14 | A hash table's entry ownership, set at run time | whether a removed entry is freed in place (the table owns its entries) or its own record is deleted (the table borrows them); the state flips during a run when a record the table did not stage joins it (`@FR-Col-Inline`) — to classify (P0): it picks HOW a release happens, from a state the run sets | `loft_h_release_removed`, `loft_hash_owns_entries` (`src/c/loft_hash.h`), the Rust twin in `src/hash.rs` |
-| M15 | A removed record's `referenced` mark | whether a deleted record's bytes are recycled (`@FR-H-Removed`) — to classify (P0): record-level reuse, not a store's release | `src/store.rs` |
+| M13 | Allocator parking: four caches | park or pool a freed carrier instead of freeing it, by a table: the slice carriers (`loft_slice_take`/`give`), the fn-ref park (`loft_park_take`/`put`), the work-text park (`loft_wpark_take`/`put`), the text pool (`loft_tp_take`/`give`) | `src/c/loft_rt.h`, `src/c/loft_text.h` (C only) |
+
+### Watched — counted, not deciders
+
+Two rows the script counts and reports, but which pick no release.  A change that makes one
+pick whether or where a store is released turns it into a decider.
+
+| Id | Mechanism | Why it is not a decider | Where |
+|---|---|---|---|
+| M14 | A hash table's entry ownership, set at run time | the release point is the compiler's; the bit picks only the ROUTE — an arena slot freed in place, or the entry's own record deleted (`@FR-Col-Inline`) | `loft_h_release_removed`, `loft_hash_owns_entries` (`src/c/loft_hash.h`), `hash::owns_entries` (`src/hash.rs`), `Stores::hash_owns_entries` (`src/database/search.rs`) |
+| M15 | A removed record's `referenced` mark | it releases nothing: it is how `(H-Removed)` is met — a link to a removed record reads null, and which record a removal ends is data, so the mark is set where a link is stored and read where a record is removed | `Store::note_referenced` and its field (`src/store.rs`), `loft_st_note_referenced` (`src/c/loft_store.h`) |
 
 How each row goes, by root cause and phase:
 [plans/239-runtime-lifetime-removal](plans/239-runtime-lifetime-removal/README.md) (@PLN239).

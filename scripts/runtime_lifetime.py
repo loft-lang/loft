@@ -34,7 +34,8 @@ MECHANISMS = [
      r"closure_share(s|_use)?\b|c_share_count|release_closure_share|share_with_closure_copy|loft_copy_closure"),
     ("M2", "store identity test (OpDistinctStore)", r'"OpDistinctStore"'),
     ("M3", "free unless a witness names it (OpFreeRefIfDistinct)",
-     r'"OpFreeRefIfDistinct"|"OpReleaseRecIfDistinct"'),
+     r'"OpFreeRefIfDistinct"|"OpReleaseRecIfDistinct"'
+     r"|loft_free_var_distinct|loft_free_displaced|loft_release_rec_if_distinct"),
     ("M4", "store liveness test (OpStoreLive)", r'"OpStoreLive"'),
     ("M5", "shared fn-ref detach (OpFnRefDetachShared)", r'"OpFnRefDetachShared"'),
     ("M6", "capture take-over blocks (C180)", r'"capture takeover'),
@@ -49,8 +50,19 @@ MECHANISMS = [
      r'fnref_bufs|hand_up_returned|fnref_borrowed_return|loft_fnref_(minted|mint|hold|adopt|release)'
      r'|"OpFreeRefOrHandUp"|"OpFreeRefUnlessEntry"'),
     # M12, the liveness skips that mask a defect, has no pattern: read the diff for them.
-    ("M13", "allocator parking", r"loft_slice_give|loft_park_put"),
+    ("M13", "allocator parking (slice carriers, fn-ref and work-text parks, the text pool)",
+     r"loft_slice_(give|take)|loft_park_(put|take)|loft_wpark_(take|put)|loft_tp_(take|give)"),
+    ("M14", "hash entry ownership flip", r"loft_hash_owns_entries|hash::owns_entries|hash_owns_entries|fn owns_entries\b"),
+    ("M15", "referenced mark",
+     # the field's reads and its C twin; `data.rs`'s `referenced` map is another thing
+     r"note_referenced|referenced: Claims|\.referenced\.(remove|is_empty|clear|contains\()"
+     r"|\]\.referenced\b|\.referenced\s*$"),
 ]
+
+# Counted and reported, never a failure: rows that pick no release (RUNTIME_LIFETIME.md §
+# Watched).  A change that makes one pick whether or where a store is released turns it into
+# a decider, which the audit reads for.
+WATCHED = {"M14", "M15"}
 
 PATHS = ["src", "default"]
 EXCLUDE = [":(exclude)src/fill.rs"]
@@ -89,11 +101,13 @@ def main():
         if args.against:
             then = len(count(pattern, args.against))
             delta = now - then
-            print(f"{mid:4} {now:6} {then:7} {delta:+6}  {name}")
-            if delta > 0:
+            mark = "  (watched)" if mid in WATCHED else ""
+            print(f"{mid:4} {now:6} {then:7} {delta:+6}  {name}{mark}")
+            if delta > 0 and mid not in WATCHED:
                 grew.append(f"{mid} {name} (+{delta})")
         else:
-            print(f"{mid:4} {now:6} {'':7} {'':6}  {name}")
+            mark = "  (watched)" if mid in WATCHED else ""
+            print(f"{mid:4} {now:6} {'':7} {'':6}  {name}{mark}")
     if grew:
         print("\nrun-time lifetime code was added — remove it, or record the owner's acceptance "
               "(doc/claude/RUNTIME_LIFETIME.md § Allowed):")

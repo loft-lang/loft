@@ -50,14 +50,16 @@ The comparisons every step reuses, all from outside the compiler (old binary aga
 
 ### Steps
 
-**S1 — the register rows and patterns (XS).**  Add M14 (`loft_hash_owns_entries|
+**S1 — the register rows and patterns (XS). DONE.**  Measured: M3 136 → 153 sites, M13 4 → 26,
+M14 11, M15 23; every site listed below is matched.  Add M14 (`loft_hash_owns_entries|
 hash::owns_entries|hash_owns_entries`) and M15 (`note_referenced`) to `MECHANISMS`.  Widen M3
 with `loft_free_var_distinct|loft_free_displaced|loft_release_rec_if_distinct`.  Widen M13
 with `loft_wpark_(take|put)|loft_tp_(take|give)|loft_slice_take|loft_park_take`.  In
 `RUNTIME_LIFETIME.md`, name the M3 siblings and the writers' synthesized frees in the M3 and
 M11 rows, and the four caches in the M13 row.  Nothing in the compiler or runtime changes.
 *Comparison:* `--sites` for every widened id, read against the sites listed above and in
-inventory.md; `--against HEAD` rises only on M3, M13, M14 and M15.  *Red:* a pattern that
+inventory.md; each widened pattern's count against the old pattern's on the same tree (`--against`
+applies one pattern at both refs, so it reads +0 for a widening and cannot go red here).  *Red:* a pattern that
 misses a listed site, or matches a line that decides nothing (a comment counts as a site, by
 the script's own rule; a recogniser in an optimiser is reported as +0).
 
@@ -289,9 +291,11 @@ with no closure; any decider left on a confined build.
 2. **The C census needs a name for `OpDistinctStore`** (P0 S3).  The C text changes, the
    compiled code does not.  The alternative, a regex over `store_nr !=`, also counts the
    `@FR-R-Alias` version test, which decides no lifetime.
-3. **M14 and M15.**  M14 picks how a removed hash entry is released from a state the run
-   sets: a decider (P4 or P7).  M15 picks whether a removed record's bytes are recycled: an
-   allocator question beside M13, not a store's release.  Is that the classification?
+3. **M14 and M15 — settled in S1: watched, not deciders** (`RUNTIME_LIFETIME.md` § Watched).
+   M14's release point is static and the bit picks only the route (arena slot or record
+   delete).  M15 releases nothing: it is how `(H-Removed)` (a link to a removed record reads
+   null) is met, and which record a removal ends is data.  The script counts both and never
+   fails on them.
 4. **`StoreFacts::distinct` demotes nothing today.**  P1 S2 builds the first demotion from
    it.  So the fact exists, but the demotion is new code on both backends, and S2 is M, not S.
 5. **The "never answers its buffer" half** of `callee_buffer_exits` does not exist.  P1 S5
