@@ -60,3 +60,27 @@ the release.  Its cost is 12 bytes per `reference<T>` field in each holder, in a
 that today is only the repository's own tests.  P7 probes the case C5 must still settle before
 it is built: a record placed in one holder's store that another holder's field links to, whose
 home `(H-RefHome)` must keep alive past the placing holder.
+
+## Where `reference<T>` is needed (owner's question)
+
+Its unique use is a LINK: a stored pointer to a record some other owner keeps.  Nothing else in
+the language expresses it — a `T?` child is owned and copies on write.
+
+- **One record in two places** — a shared tail, a graph edge, a back-pointer, a cycle
+  (`LOFT.md` § Recursive types: "for one node in two places, use a link").
+- **Views of a collection's records** — `sorted(h)`, `unordered(h)`, the spatial, trie and index
+  ranges answer `vector<reference<T>>`: the collection owns, the vector lists without copying.
+
+What D5's run-time test serves is the other thing: a FRESH record written into a reference field,
+which makes the reference its owner (`(H-RefHome)`'s place and copy-out verdicts).  That is a
+`T?` field's job.  Measured over every program that declares a reference field (92: tests and
+suite; a temporary verdict count in `stored_reference_homes`, since removed): **85 use
+references only as links** (or have a literal's home moved out to an enclosing block, which is
+static); **7 place or copy a record into a holder**, and all 7 are the guard cells of that
+machinery itself (`H-RefHome`, 2612, 2621, two binding cells).  No library or consumer is among
+them.
+
+So C2 — `reference<T>` only links, `T?` owns — removes the run-time test, the place and
+copy-out machinery and the `OpEvacuate` copy at a home's end, and changes 7 programs of the
+repository's own, each rewritten with a `T?` field.  C5 keeps the owning-through-a-link use at
+12 bytes per field.  The owner decides between them.
