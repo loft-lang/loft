@@ -3412,7 +3412,7 @@ Assigning null to a hash subscript removes that element. Removing a key that is 
 
 Under the hood the compiler builds a one-shot sorted snapshot of the hash's record-numbers and walks it, so iteration cost is O(n) + O(n log n) per `for`, not amortised across calls.  For a hot loop, pair the hash with a `vector\<T\>` or `sorted\<T\[k\]\>` on the same record type and iterate the companion collection.
 
-`e\#remove` is rejected at compile time — the snapshot is detached from the hash, so removing from it would not actually remove from the hash. Use `h\[key\] = null` to remove an entry. Adding the values up cannot show you the order — a sum is the same whichever way you walk. Collect the keys instead: they come out alphabetically, not in the order they went in.
+`e\#remove` removes the record from the hash itself, as `h\[key\] = null` does, and the walk goes on with the next record of its snapshot; a record added during the walk is not visited. Adding the values up cannot show you the order — a sum is the same whichever way you walk. Collect the keys instead: they come out alphabetically, not in the order they went in.
 
 ```rust
   sum = 0;
@@ -5022,7 +5022,7 @@ Forgetting to escape braces in expected output is a common mistake in assertions
 
 === A hash iterates, and collections over one record type index one table
 
-`for e in my\_hash { }` works and visits the records in ascending key order — the same loop shape as `sorted` and `index`, which yield records too. A hash key runs one way only: the `-` prefix that reverses a `sorted` key is refused on a hash, so reach for `sorted` when the order has to run the other way. The one loop attribute a hash does not carry is `e\#remove`, because the walk is over a sorted snapshot — remove through the key instead, with `my\_hash\[key\] = null`.
+`for e in my\_hash { }` works and visits the records in ascending key order — the same loop shape as `sorted` and `index`, which yield records too. A hash key runs one way only: the `-` prefix that reverses a `sorted` key is refused on a hash, so reach for `sorted` when the order has to run the other way. The walk is over a sorted snapshot: `e\#remove` removes the record from the hash and the walk goes on with the next one, and a record added during the walk is not visited.
 
 loft's store is an in-memory database, and collections over the same record type in one struct are INDEXES ON ONE TABLE — as ordinary here as several indexes on a table are in any database, and declared for the same reason. A vector beside a hash gives you insertion order and keyed lookup over the same rows; add a `sorted` and you have a third way in. The rows live in the table, so filling any one index fills them all, a write through one is visible through the others, and a removal through one removes the row itself.
 

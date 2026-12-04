@@ -105,8 +105,11 @@ struct Iterator {
     /// The ordered snapshot a `hash` / `spatial` / `trie` loop walks (`keyed_snapshot`'s
     /// scratch variable), or `u16::MAX`.  Apart from `coll_var` because the two answer
     /// different questions: an append is refused against the collection the program wrote
-    /// (`coll_var`), a `#remove` is refused because the walk is a snapshot (this).
+    /// (`coll_var`), a `#remove` is lowered against the collection, not this snapshot.
     snapshot_var: u16,
+    /// The database type of the collection a snapshot walk reads (the `tp` its builder was
+    /// handed), or `u16::MAX`: `x#remove` removes `x` from that collection (`@FR-I-Remove`).
+    snapshot_tp: u16,
     /// `@FR-I-Cursor` — the cursor VARIABLE this loop steps in place (`for x in c`), or
     /// `u16::MAX`: `c#break` names the loop by it, and a call handed `c` may end it.
     cursor: u16,
@@ -1509,6 +1512,7 @@ impl Function {
             value: Box::new(Value::Null),
             coll_var: u16::MAX,
             snapshot_var: u16::MAX,
+            snapshot_tp: u16::MAX,
             cursor: u16::MAX,
             counter: u16::MAX,
             len_bound: None,
@@ -1605,8 +1609,10 @@ impl Function {
     }
 
     /// Record the snapshot variable the current loop walks (see `Loop::snapshot_var`).
-    pub fn set_snapshot_var(&mut self, var_nr: u16) {
-        self.loops[self.current_loop as usize].snapshot_var = var_nr;
+    pub fn set_snapshot_var(&mut self, var_nr: u16, db_tp: u16) {
+        let l = &mut self.loops[self.current_loop as usize];
+        l.snapshot_var = var_nr;
+        l.snapshot_tp = db_tp;
     }
 
     /// Override the iterated collection `value` expression after `set_loop`.
@@ -2051,17 +2057,20 @@ impl Function {
     }
 
     /// The snapshot variable of the loop whose loop variable is `var_nr`, or `u16::MAX` when
-    /// that loop walks its collection directly.  Used by `#remove` to refuse a snapshot walk.
+    /// that loop walks its collection directly, with the database type of the collection the
+    /// snapshot was built from (`u16::MAX` when the builder was handed none).  Used by `#remove`
+    /// to remove from that collection rather than the snapshot.
     #[must_use]
-    pub fn loop_snapshot_var(&self, var_nr: u16) -> u16 {
+    pub fn loop_snapshot_var(&self, var_nr: u16) -> (u16, u16) {
         let mut c = self.current_loop;
         while c != u16::MAX {
-            if self.loops[c as usize].variable == var_nr {
-                return self.loops[c as usize].snapshot_var;
+            let l = &self.loops[c as usize];
+            if l.variable == var_nr {
+                return (l.snapshot_var, l.snapshot_tp);
             }
-            c = self.loops[c as usize].inside;
+            c = l.inside;
         }
-        u16::MAX
+        (u16::MAX, u16::MAX)
     }
 
     /// Number of variables declared in this function (arguments + locals).

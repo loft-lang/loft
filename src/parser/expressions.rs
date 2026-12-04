@@ -2007,23 +2007,15 @@ impl Parser {
     }
 
     /// Check for iteration-safety violation on `+=` to collections; emit diagnostics.
-    /// A `sorted` or an `index` is not refused: its walk resumes by key (`@FR-I-Resume`), so
-    /// a key appended past the walk's place is visited and one before it is not, and nothing
-    /// is visited twice.  A vector walks by position and the snapshot kinds (`hash`,
-    /// `spatial`, `trie`) would not see the append (`@FR-I-For`), so those keep the refusal.
+    /// Only a VECTOR walk refuses it: the walk reads each appended element in turn, so a
+    /// body that appends to the vector it walks never ends (`@FR-I-For` states the refusal).
+    /// A keyed walk has a meaning for the append and keeps it: a `sorted` or an `index`
+    /// resumes by key (`@FR-I-Resume`), and a `hash`, `spatial` or `trie` walks the snapshot
+    /// it took at its first step, which a record added later is not in (`@FR-I-Snapshot`).
     pub(crate) fn check_iter_safety(&mut self, to: &Value, f_type: &Type, op: &str) {
         // `@FR-B-Ref-Uniform`: a `&` collection parameter is the collection it links — the
         // shape is asked of the peeled type, or an append to a walked `&vector` went unrefused.
-        if self.first_pass
-            || op != "+="
-            || !matches!(
-                f_type.peel_link(),
-                Type::Vector(_, _)
-                    | Type::Hash(_, _, _)
-                    | Type::Radix(_, _, _)
-                    | Type::Trie(_, _, _)
-            )
-        {
+        if self.first_pass || op != "+=" || !matches!(f_type.peel_link(), Type::Vector(_, _)) {
             return;
         }
         if let Value::Var(lhs_nr) = to

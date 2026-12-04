@@ -1,0 +1,20 @@
+// @FR-I-Remove over a keyed SLICE walk — a spatial range slice and a trie prefix slice remove from
+// the collection they slice.  Points (i, 0) for 0…19; the box (10, 0)..(20, 1) holds x 10…19 and
+// removes the even x (10 12 14 16 18): 15 left, Σx = 190 − 70 = 120.  Words "a0"…"a9", "b0"…"b9" (v = i); the prefix
+// "b" removes v ≥ 5 (b5…b9): 15 left, Σv = 45 + 10 = 55.
+// @EXPECT: slices 15 120 15 55
+struct P { x: integer, y: integer }
+struct W { name: text, v: integer }
+fn main() {
+  xs: spatial<P[x, y]> = [];
+  for i in 0..20 { xs += [P { x: i, y: 0 }]; }
+  for p in xs[(10, 0)..(20, 1)] { if p.x % 2 == 0 { p#remove; } }
+  sx = 0;
+  for p in xs { sx += p.x; }
+  t: trie<W[name]> = [];
+  for i in 0..10 { t += [W { name: "a{i}", v: i }]; t += [W { name: "b{i}", v: i }]; }
+  for w in t["b"..] { if w.v >= 5 { w#remove; } }
+  sv = 0;
+  for w in t { sv += w.v; }
+  println("slices {len(xs)} {sx} {len(t)} {sv}");
+}

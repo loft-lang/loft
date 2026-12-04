@@ -114,27 +114,40 @@ fn run() -> integer {
     .result(loft::data::Value::Int(0));
 }
 
-/// C60 Step 9: `#remove` must be rejected where the loop walks a SNAPSHOT — the
-/// iteration reads a pre-sorted copy of the records, so `#remove` would not reach
-/// the collection.  Three kinds take that substitution (`hash`, `trie`, `spatial`)
-/// and the refusal names whichever one the author wrote; removal is by key
-/// (`h[key] = null`).
+/// `@FR-I-Remove` over a SNAPSHOT walk (`@FR-I-Snapshot`): a `hash`, `trie` or `spatial` loop
+/// reads a sorted copy of the records, and `e#remove` removes the record from the collection the
+/// program wrote — here a struct field — not from the copy (loft#2752).
 #[test]
-fn c60_hash_iter_remove_rejected() {
-    // Parse error expected; format matches other parse-error tests.
+fn snapshot_walk_remove_reaches_a_hash_field() {
     code!(
         "struct Ent { k: text, v: integer }
 struct Bag { data: hash<Ent[k]> }
+fn run() -> integer {
+    b = Bag { data: [Ent{k:\"a\",v:1}, Ent{k:\"b\",v:2}, Ent{k:\"c\",v:3}] };
+    for e in b.data { if e.v != 2 { e#remove; } }
+    s = 0;
+    for e in b.data { s += e.v; }
+    len(b.data) * 100 + s
+}"
+    )
+    .expr("run()")
+    .result(loft::data::Value::Int(102));
+}
+
+/// A walk over a call's answer has no collection for `e#remove` to reach: refused, with the cure.
+#[test]
+fn snapshot_walk_remove_over_a_call_is_refused() {
+    code!(
+        "struct Ent { k: text, v: integer }
+fn make() -> hash<Ent[k]> { [Ent{k:\"a\",v:1}] }
 fn test() {
-    b = Bag { data: [Ent{k:\"a\",v:1}] };
-    for e in b.data { e#remove; }
+    for e in make() { e#remove; }
 }"
     )
     .error(
-        "#remove is not supported when iterating a `hash` — the loop walks a \
-         snapshot of the records, so the removal would not reach the collection; \
-         remove by key instead (`hash[key] = null`) at \
-         c60_hash_iter_remove_rejected:5:32",
+        "'e#remove' has no collection to remove from: the loop walks a collection no \
+         variable or field holds; store it in one, and walk that at \
+         snapshot_walk_remove_over_a_call_is_refused:4:32",
     );
 }
 
@@ -167,44 +180,22 @@ fn a_nullable_collection_is_refused_with_its_discharge() {
     // EXACTLY, so the refusal standing alone is the assertion (loft#1453).
 }
 
-/// loft#1403 — the refusal names the kind the AUTHOR wrote.
-///
-/// `hash`, `trie` and `spatial` all take the snapshot substitution and all reach the one
-/// scratch variable, so a message spelled for the hash told a `trie` author their loop was
-/// "hash iteration" and prescribed `hash[key] = null` for a collection they never wrote.
-/// A `spatial` is keyed by its coordinate axes, so it gets its own cure spelling too.
+/// `@FR-I-Remove` — the same over a `trie` and a `spatial` walk (loft#2752).
 #[test]
-fn remove_refusal_names_a_trie_not_a_hash() {
+fn snapshot_walk_remove_reaches_a_trie_and_a_spatial() {
     code!(
         "struct Ent { k: text, v: integer }
-fn test() {
-    c: trie<Ent[k]> = [Ent{k:\"a\",v:1}];
-    for e in c { e#remove; }
+struct Pt { x: integer, y: integer, v: integer }
+fn run() -> integer {
+    c: trie<Ent[k]> = [Ent{k:\"a\",v:1}, Ent{k:\"b\",v:2}];
+    for e in c { if e.v == 1 { e#remove; } }
+    p: spatial<Pt[x,y]> = [Pt{x:1,y:1,v:1}, Pt{x:2,y:2,v:2}, Pt{x:3,y:3,v:3}];
+    for e in p { if e.v != 3 { e#remove; } }
+    len(c) * 1000 + (c[\"b\"].v ?? 0) * 100 + len(p) * 10 + (p[3, 3].v ?? 0)
 }"
     )
-    .error(
-        "#remove is not supported when iterating a `trie` — the loop walks a \
-         snapshot of the records, so the removal would not reach the collection; \
-         remove by key instead (`trie[key] = null`) at \
-         remove_refusal_names_a_trie_not_a_hash:4:27",
-    );
-}
-
-#[test]
-fn remove_refusal_names_a_spatial_and_its_axes() {
-    code!(
-        "struct Ent { x: integer, y: integer, v: integer }
-fn test() {
-    c: spatial<Ent[x,y]> = [Ent{x:1,y:1,v:1}];
-    for e in c { e#remove; }
-}"
-    )
-    .error(
-        "#remove is not supported when iterating a `spatial` — the loop walks a \
-         snapshot of the records, so the removal would not reach the collection; \
-         remove by key instead (`spatial[x, y] = null`) at \
-         remove_refusal_names_a_spatial_and_its_axes:4:27",
-    );
+    .expr("run()")
+    .result(loft::data::Value::Int(1213));
 }
 
 /// @PLN40 (was @P386): a `const` struct field is accepted — it constructs and
