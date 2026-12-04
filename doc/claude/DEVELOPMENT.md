@@ -84,6 +84,11 @@ The mechanics of rebasing onto a squash and of joining sibling checkouts are
 
 ### Opening a PR is the owner's call
 
+**When** there is a PR is the owner's decision; **one agent runs it**: the merger (the
+`loft3` checkout's session), through § The PR cycle.  Every other agent offers its cut to the
+merger — a sha, what it holds, what it needs at the join — and neither asks the owner for a PR
+nor opens one.
+
 Do not propose a PR, hint that work is ready for one, or treat a finished issue as a milestone
 that wants one.  Fix, gate, push, and say what is done.  A PR is a GATHERING: when the work
 across the agents' active branches is stabilising, the owner asks for it, and it joins those
