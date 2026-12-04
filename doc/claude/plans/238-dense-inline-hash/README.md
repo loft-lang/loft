@@ -7,7 +7,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 Issue: [loft-lang/plans#238](https://github.com/loft-lang/plans/issues/238).
 
-## Status — P1–P3 DONE 2026-12-04; P4 NEXT
+## Status — DONE 2026-12-04
 
 An inline hash table (`(Col-Inline)`, `(S-Inline)`) keeps its entries packed in insertion order,
 each bucket naming its entry by the insertion number it already stored, so an empty bucket costs
@@ -15,8 +15,10 @@ its 8-byte slot and no entry space — on both backends, in memory and in a stor
 layout is additive (COMPATIBILITY.md § What is covered, 4): this build reads every older store,
 and an older loft refuses a store holding `HASH` 4 rather than misreading it.
 
-P4 halves that slot: a 4-byte bucket for every table whose key parts are all fixed-width and whose
-entries fit 24 bits (§ P4).  Priced by hand (P4a done); P4b next.
+P4 halves that slot: a table whose key parts are all fixed-width takes 4-byte buckets at its
+first rebuild while it has at most 2^24 buckets (§ P4), placement `HASH` 5.  It met two of its
+three written predictions; C `hash_update` on a 5,000-entry table is +3.5 % wide and +5.1 %
+narrow, over the 2 % bar ([keyed.md § What the narrow bucket bought](../../../../bench/portal/analysis/keyed.md)).
 
 Where the content of P1–P3 lives:
 - the layout and its rules: `doc/claude/formal/collections.md` `(Col-Inline)`, `(Col-Layouts)`,
@@ -35,7 +37,7 @@ Where the content of P1–P3 lives:
 | P3 (5f658bb2c4, 77e9754247; suite `ba6c054`) | the crossing pass | no defect in the layout; two pre-existing iteration defects fixed (below) |
 | P4a | price what the hand probe left out: text keys, a rebuild after removals | text keys over budget (re-hash alone +7 to +22 % fill): a table with a text key part keeps 8-byte buckets; a rebuild after removals −16 to −18 % churn, in insertion order |
 | P4b + P4c | the 4-byte bucket in `src/hash.rs` and `src/c/loft_hash.h`, behind `LOFT_NO_HASH_NARROW`, and the image keeping it: placement `HASH` 5, `HASH_READS` 2–4, golden set `h5-i2-r1-t2` | `build_index` C 5.39 → 3.88 ms (−28 %), 100,000-entry lookups −13 %; C `hash_update` +3.5 % wide / +5.1 % narrow, over the 2 % bar ([keyed.md § What the narrow bucket bought](../../../../bench/portal/analysis/keyed.md)) |
-| P4d | the crossing pass over P4 | — |
+| P4d | the crossing pass over P4 | no defect: P3's 31 cells under both widths, the 2^24 boundary on both backends (`probes/p4/`); one suite cell (loft-suite `pln238-p4`) |
 
 ## P3 — the crossing pass
 
@@ -125,12 +127,12 @@ of the portal more than 2 % slower; tables under 15,000 entries within noise.
 ### Documentation
 
 - `formal/collections.md` `(Col-Inline)`, `(Col-Layouts)` (a fourth layout, its switch);
-  `formal/structures.md` `(S-Inline)` (the bucket's two fields);
+  `formal/structures.md` `(S-Inline)` (the bucket's two fields) — d2d9f35082;
 - `DATABASE_INDEXES.md` (the hash layouts), `BOTH_BACKEND_RUNTIME_SWITCHES.md`
-  (`LOFT_NO_HASH_NARROW`);
+  (`LOFT_NO_HASH_NARROW`) — d2d9f35082;
 - `bench/portal/analysis/keyed.md` (the narrow-tag row moves from "What is left" to what P4
-  bought), `CHANGELOG.md` (a smaller, faster large hash);
-- the switch-ab workflow's switch list.
+  bought), `CHANGELOG.md` (a smaller, faster large hash) — 8d06f7af1c;
+- the switch-ab workflow's switch list, `RULE_CROSSINGS-history.md` — the P4d commit.
 
 ## See also
 
