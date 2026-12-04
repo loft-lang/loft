@@ -33,11 +33,23 @@ MECHANISMS = [
     ("M1", "closure-copy share count",
      r"closure_share(s|_use)?\b|c_share_count|release_closure_share|share_with_closure_copy|loft_copy_closure"),
     ("M2", "store identity test (OpDistinctStore)", r'"OpDistinctStore"'),
-    ("M3", "free unless a witness names it (OpFreeRefIfDistinct)", r'"OpFreeRefIfDistinct"'),
+    ("M3", "free unless a witness names it (OpFreeRefIfDistinct)",
+     r'"OpFreeRefIfDistinct"|"OpReleaseRecIfDistinct"'),
     ("M4", "store liveness test (OpStoreLive)", r'"OpStoreLive"'),
     ("M5", "shared fn-ref detach (OpFnRefDetachShared)", r'"OpFnRefDetachShared"'),
     ("M6", "capture take-over blocks (C180)", r'"capture takeover'),
     ("M7", "thread locals", r"thread_local!|#\[thread_local\]|_Thread_local"),
+    # Found by the @PLN239 sweeps (doc/claude/plans/239-runtime-lifetime-removal/inventory.md).
+    ("M8", "call-bracket free protection count",
+     r"free_protect|loft_protect\b|loft_unprotect|protect_store_frees"),
+    ("M9", "generator argument holds",
+     r"frame_holds|hold_for_frame|release_frame_hold|(\.|->)orphaned\b|\borphaned:"),
+    ("M10", "generator frame holds", r"OpCoroutineRetain|loft_gen_free|fn free_coroutine|\.holds\b[^(]"),
+    ("M11", "fn-ref return hand-up table",
+     r'fnref_bufs|hand_up_returned|fnref_borrowed_return|loft_fnref_(minted|mint|hold|adopt|release)'
+     r'|"OpFreeRefOrHandUp"|"OpFreeRefUnlessEntry"'),
+    # M12, the liveness skips that mask a defect, has no pattern: read the diff for them.
+    ("M13", "allocator parking", r"loft_slice_give|loft_park_put"),
 ]
 
 PATHS = ["src", "default"]

@@ -1,0 +1,70 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# @PLN239 D1 — closure values are values
+
+Cause R4 ([inventory.md](inventory.md)): a closure record, the names that hold it, and the
+stores it captured are shared between holders whose lifetimes are known only per run, so
+today a count (M1), identity and liveness tests (M2-A, M4, M5) and the take-over (M6) pick
+the release.  No static placement exists while that sharing is the meaning: a holder that
+outlives the shared state's owner on SOME runs is a per-run fact (`(L-CapKeep)` says so in
+its own text).  Lifetime extension does not cure it either: deferring a displaced store to the
+end of every holder that might share it grows memory without bound when the displacement is
+in a loop.  So the cure is a change of meaning, and it is the owner's call.
+
+## The rule proposed
+
+The ownership model records already follow, applied to closure values (P2-R1, @C181: *a bind
+copies; the compiler removes the copy where it cannot be observed; `&` is the link*):
+
+- **V1 — one owner.**  Every store has exactly one owning name at every program point, decided
+  by the compiler.  A transfer is a MOVE that leaves its source null; a release frees what the
+  owning name holds.  The test of a name for null before its own release is the value's
+  presence, not bookkeeping.
+- **V2 — a copy owns its state.**  A closure bound to another name, copied out of a field, or
+  stored in a vector or tuple is a COPY of the value: it copies the stores the record owns and
+  borrows what it borrows.  Where the source is dead after the bind, the copy is a move.
+- **V3 — sharing is with a living frame.**  A closure borrows a captured variable of a frame
+  that statically outlives it.  Where it escapes that frame (a return, an outer local, a
+  field, an element, a link), it takes the variable: by move at the variable's last use, by
+  copy otherwise.  A factory's captured PARAMETER is the same with the argument's owner in the
+  caller.
+- **`&` is the link.**  Shared mutable closure state is spelled with `&`, as it is for records.
+
+The formal text this changes: `(L-CapKeep)` (the per-run last name), `(L-CapRebind)`,
+`(L-CapHeap)`'s sharing past an escape, `(L-CapOwn)`'s take-over clause and @C180.
+
+## What it answers, against today
+
+Every cell is hand-computed; "today" is what the guard cells assert or the probes printed.
+
+| Case (cell) | Shape | Today | V-model | Same? |
+|---|---|---|---|---|
+| C180 c1, B10 e1 | `g = mk(o.h)` / `mk(vs[0])` kept by `f = g` in a loop, owner not written after | r102, each hook once | escape at `f = g` moves the member (o's last use) | yes |
+| C180 c8, element e6 | kept, then `o.h.n = 5` / `vs[0].n = 5` in the same pass | r105 (the write is seen) | owner written after the escape → copy at the escape → r102 | **no** |
+| B15 / B17 / B18 | `f = mk(o); g = mk2(o)`, both kept past `o` | 7702; B17/B18 use after free | first escape copies (o used after), second moves | value yes; B17/B18 become sound |
+| 2273 d3 | `g = h.f; h.f = other; g() g() h.f()` | 4 5 7 | copy elided to a move (h.f not read before overwrite) | yes |
+| 2273 n1 | two copies of a factory closure with its own vector | 4 5 6 (shared) | each copy owns its vector | **no**: 4 4 5 |
+| 2273 n2 | a copy per loop pass | 4,5,6, 7 | each pass's copy independent | **no**: 4,4,4, 4 |
+| 2273 n4 | `g = get(h)`, then `h.f()` | 4 5 7 | independent | **no**: 4 4 6 |
+| 2273 n7 | `g = h.f; k = g; g = get(h)` | 4 5 | `k = g` is a move, `get(h)` a copy | **no**: 4 4 |
+| 2273 n3, c5, c6, f1–f5 | host ends or field overwritten, copy kept | as asserted | move or copy, same values | yes |
+| 2273 k1–k4, 2286 `twice` | a copy over a variable the LIVING frame writes and reads | shared | borrow from the living frame | yes |
+| attic 85 `t5_fire` | `c = k.cb` in a callee over the caller's variable | shared | borrow | yes |
+| s2 vector element, s3 tuple member | a copy kept in a `vector<fn>` / returned tuple | corrupt / use after free (shipped) | the copy owns its state | sound |
+| s7 generator, x1 callee replacement | holder the releasing frame cannot see | right only by the count / leaks | the copy owns its state | sound |
+
+Two kinds of program change their answer, both rare (the share-count census found 4 of 3,736
+corpus programs that copy a closure owning state, and only the 2273 cell among them asserts a
+divergent value):
+
+1. **A write after the keep.**  A closure kept past its argument's owner no longer sees a
+   write to that owner made after the keep (C180 c8, element e6: `r102` where `r105` today).
+   With `&` the sharing stays.
+2. **Copies of a closure with its own state diverge**, as copies of a record do (2273 n1, n2,
+   n4, n7).  With `&` they share.
+
+Everything else keeps its answer, and the defects the run-time mechanisms leave (s2, s3, x1,
+s7) become sound by construction.

@@ -63,7 +63,15 @@ a shipped build) changes no release, and stays.
 | M5 | Shared fn-ref detach (`OpFnRefDetachShared`) | whether a rebind hands the same closure back, so the displaced value releases nothing | `src/scopes/closure_keep.rs` |
 | M6 | The capture take-over (`@C180`) | whether a closure kept past its argument's owner takes that store over, tested at each release of the owner | `src/capture_takeover.rs` |
 | M7 | Thread locals | — none in the tree; the row keeps it at zero | — |
+| M8 | Call-bracket free protection, a per-store count | whether a copy's source, a keyed write's source or a displaced store is freed while a `const` argument is protected | `n_protect_store_frees` (`src/native.rs`), `loft_protect` (`src/c/loft_rt.h`), `free_displaced`, the keyed writes |
+| M9 | Generator argument holds, a count | a free deferred to the last of the caller's scope and the generator frame (`@FR-G-Arg-Rebind`) | `Store.frame_holds`, `hold_for_frame` (`src/database/allocation.rs`), `loft_hold_for_frame` |
+| M10 | Generator frame holds, a count | a generator frame and its heap locals freed by the last holder (`@FR-G-Hold`) | `OpCoroutineRetain`, `free_coroutine`, `loft_gen_free` |
+| M11 | Fn-ref return hand-up, a table and an allocation-serial test | which frame owns a store a call through a function value returned | `fnref_bufs`, `hand_up_returned` (`src/state/mod.rs`), `loft_fnref_*`, `OpFreeRefOrHandUp`, `OpFreeRefUnlessEntry` |
+| M12 | Liveness skips that mask a defect | a cascade or free skipped because another path already released the store | `drop_fn_ref` (`src/state/mod.rs`), `loft_drop_closure` (`src/c/fnval.rs`), `free_coroutine`'s locals — no pattern counts them: read the diff |
+| M13 | Allocator parking | park or pool a freed carrier instead of freeing it, by a table | `loft_slice_give`, `loft_park_put` (C only) |
 
+How each row goes, by root cause and phase:
+[plans/239-runtime-lifetime-removal](plans/239-runtime-lifetime-removal/README.md) (@PLN239).
 Every row is owed a static replacement: the rule that lets the compiler place the release
 itself.  Where the formal rules already state the owner — `(L-CapOne)` and `(L-CapKeep)` in
 [formal/closures.md](formal/closures.md) for M1, M5 and M6 — the replacement starts from that
