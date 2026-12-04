@@ -7,7 +7,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 Issue: [loft-lang/plans#238](https://github.com/loft-lang/plans/issues/238).
 
-## Status — DONE 2026-12-04
+## Status — P1–P3 DONE 2026-12-04; P4 NEXT
 
 An inline hash table (`(Col-Inline)`, `(S-Inline)`) keeps its entries packed in insertion order,
 each bucket naming its entry by the insertion number it already stored, so an empty bucket costs
@@ -15,12 +15,14 @@ its 8-byte slot and no entry space — on both backends, in memory and in a stor
 layout is additive (COMPATIBILITY.md § What is covered, 4): this build reads every older store,
 and an older loft refuses a store holding `HASH` 4 rather than misreading it.
 
-Where the content lives now:
+P4 halves that slot: a 4-byte bucket for every table whose entries fit 24 bits (§ P4).  Priced
+by hand; nothing built.
+
+Where the content of P1–P3 lives:
 - the layout and its rules: `doc/claude/formal/collections.md` `(Col-Inline)`, `(Col-Layouts)`,
   `structures.md` `(S-Inline)`; the load limit's measured reason at `src/hash.rs` `is_full`;
 - the measurements: [keyed.md § What the dense inline table
-  bought](../../../../bench/portal/analysis/keyed.md), and its "What is left" table for the one
-  lever this plan left unmeasured (a narrower bucket tag);
+  bought](../../../../bench/portal/analysis/keyed.md);
 - the crossings: [RULE_CROSSINGS-history.md](../../RULE_CROSSINGS-history.md), the `@FR-S-Inline`
   rows of 2026-12-04.
 
@@ -31,6 +33,10 @@ Where the content lives now:
 | P1 (6c27632515) | the dense layout in `src/hash.rs` and `src/c/loft_hash.h`, the image writer and both readers, placement `HASH` 4 (2 and 3 read as this build's, an older inline table made dense on load) | `build_index` C 6.94 → 5.32 ms (3.62× → 2.80× Rust), `field_add_cell` −7 %, no routine slower, every hash the twin's |
 | P2 (cb19e0b10d) | C's typed integer removal tombstones the bucket its walk found | C `hash_remove` −8.7 % (1.61× → 1.47× Rust); the other removal routes keep the digest walk (a typed interpreter removal would be a fused op) |
 | P3 (5f658bb2c4, 77e9754247; suite `ba6c054`) | the crossing pass | no defect in the layout; two pre-existing iteration defects fixed (below) |
+| P4a | price what the hand probe left out: text keys, a rebuild after removals | — |
+| P4b | the 4-byte bucket in `src/hash.rs` and `src/c/loft_hash.h`, an image saving it as 8-byte | — |
+| P4c | the image keeps the 4-byte bucket: placement `HASH` 5 | — |
+| P4d | the crossing pass over P4 | — |
 
 ## P3 — the crossing pass
 
@@ -51,6 +57,70 @@ it must), `LOFT_NO_HALF_LOAD`, `LOFT_NO_HASH_INLINE`, `LOFT_NO_HASH_TAG`, across
 Graduated: `loft-suite/rules/collections/Col-Inline/` (four cells), `I-Remove/` (two),
 `I-Snapshot/` (one).
 
+## P4 — the narrow bucket
+
+### What changes against P1's layout
+
+| | P1 (today) | P4 |
+|---|---|---|
+| bucket | 8 bytes: insertion number (32 bits) + tag (32 bits, the digest's low half) | 4 bytes: tag (8 bits, the digest's TOP byte) + insertion number (24 bits) |
+| bucket array, 100,000 entries | 2 MiB (past this box's 1.25 MiB L2) | 1 MiB |
+| a wrong bucket | rejected by the tag, all but never wrongly | rejected by the tag but for 1 in 256, which then compares the key |
+| rebuild | re-files each bucket by its stored tag: no key is read | re-hashes each live key from its entry, read in insertion order |
+| largest table | 2^31 entries | 2^24 − 2 entries per generation; a table that must grow past it is rebuilt with 8-byte buckets, P1's layout, which every build keeps |
+| empty / tombstone | `0` / `0xFFFFFFFF` | the same words; insertion number `0xFFFFFF` is never handed out, so a live bucket never reads as a tombstone |
+| store image | placement `HASH` 4 | `HASH` 5; 2, 3 and 4 still read (additive) |
+
+The entry area, the insertion numbering, the tombstones and the load limit are P1's unchanged.
+The tag takes the digest's top byte because the home bucket takes its low bits: taking the tag
+from the same bits would make every bucket of one probe run carry nearly the same tag.
+
+### The price (hand probe, `probes/tagvar.py` N2, one pinned core)
+
+| | today | P4 |
+|---|---|---|
+| `build_index` C, 100,000 entries | 5.61 ms (1.91× its Rust twin) | 4.07 ms (1.38×) |
+| hit, 65,000–114,000 entries | 21–24 ns | 18–20 ns |
+| miss, the same tables | 24–26 ns | 20–23 ns |
+| fill, growing from empty | 36–43 ns | within ±2 % |
+| any table under ~15,000 entries | | unchanged |
+
+Every answer was the base's (`probes/build_index_check.loft`: each key reads back its own value,
+no absent key is found).  Re-hashing in BUCKET order cost 6 ns per insert; insertion order
+removed that.  The probe left out text keys and a rebuild after removals (P4a).
+
+**Prediction for the built form** (written before P4b, checked at its end): `build_index` C at
+most 4.4 ms on this box; lookups on a 100,000-entry table at least 10 % faster; no hash routine
+of the portal more than 2 % slower; tables under 15,000 entries within noise.
+
+### Phases
+
+- **P4a — the two unpriced cases (XS).**  `tagvar.py` extended to a text key and to a rebuild
+  after removals (the live insertion numbers found by one pass over the buckets, the keys then
+  read in insertion order).  It fails if either costs more than 5 % against today; a text-key
+  rebuild over budget would keep text-keyed tables at 8 bytes, a layout choice per table.
+- **P4b — both runtimes (M).**  The 4-byte bucket behind a header flag in `src/hash.rs` and
+  `src/c/loft_hash.h`, with the rebuild reading keys and `LOFT_NO_HASH_NARROW` keeping new
+  tables at 8 bytes.  An image written in P4b saves a narrow table as an 8-byte one, so the
+  store format waits for P4c.  Red on its own: the Col-Inline suite cells under both values of
+  the switch (switch-ab), `c_sweep --keyed-verify`, the lookup and removal walks against the
+  general ones.
+- **P4c — the image (S).**  Placement `HASH` 5; the writer keeps the narrow bucket; both readers
+  and `image_sound` read it; `HASH_READS` gains `4`; a store_upgrade cell loads a `HASH` 4
+  image.  Red on its own: the image round trip of a narrow table.
+- **P4d — the crossing pass.**  P3's cells under the new switch, plus the 2^24 boundary (a table
+  rebuilt into 8-byte buckets as it grows past it) and text keys.
+
+### Documentation
+
+- `formal/collections.md` `(Col-Inline)`, `(Col-Layouts)` (a fourth layout, its switch);
+  `formal/structures.md` `(S-Inline)` (the bucket's two fields);
+- `DATABASE_INDEXES.md` (the hash layouts), `BOTH_BACKEND_RUNTIME_SWITCHES.md`
+  (`LOFT_NO_HASH_NARROW`);
+- `bench/portal/analysis/keyed.md` (the narrow-tag row moves from "What is left" to what P4
+  bought), `CHANGELOG.md` (a smaller, faster large hash);
+- the switch-ab workflow's switch list.
+
 ## See also
 
 - [`probes/`](probes/): `densevar.py` and `loadvar.py` write the patched units of the design
@@ -58,6 +128,7 @@ Graduated: `loft-suite/rules/collections/Col-Inline/` (four cells), `I-Remove/` 
   `build_index.rs` are the routine and its twin.  To rerun one, emit the unit with
   `LOFT_RELEASE_PASS_PROBE=1 loft --emit-c <unit.c> <prog.loft>`, patch it with
   `densevar.py <unit.c> <out.c>`, and build with `cc -std=c11 -O3 … -lm -ldl -pthread`.
-  `tagvar.py W|N|N2` writes the narrower-bucket-tag variants the same way, and
-  `build_index_check.loft` reads `build_index`'s table back key by key (keyed.md § What is left).
+  `tagvar.py W|N|N2` writes P4's variants the same way (W: today's bucket with the tight
+  lookup loop alone; N: the 4-byte bucket; N2: N re-hashing in insertion order), and
+  `build_index_check.loft` reads `build_index`'s table back key by key.
 - [PERFORMANCE.md § Finding what made a routine slower](../../PERFORMANCE.md).
