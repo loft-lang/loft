@@ -15,8 +15,8 @@ its 8-byte slot and no entry space — on both backends, in memory and in a stor
 layout is additive (COMPATIBILITY.md § What is covered, 4): this build reads every older store,
 and an older loft refuses a store holding `HASH` 4 rather than misreading it.
 
-P4 halves that slot: a 4-byte bucket for every table whose entries fit 24 bits (§ P4).  Priced
-by hand; nothing built.
+P4 halves that slot: a 4-byte bucket for every table whose key parts are all fixed-width and whose
+entries fit 24 bits (§ P4).  Priced by hand (P4a done); P4b next.
 
 Where the content of P1–P3 lives:
 - the layout and its rules: `doc/claude/formal/collections.md` `(Col-Inline)`, `(Col-Layouts)`,
@@ -33,7 +33,7 @@ Where the content of P1–P3 lives:
 | P1 (6c27632515) | the dense layout in `src/hash.rs` and `src/c/loft_hash.h`, the image writer and both readers, placement `HASH` 4 (2 and 3 read as this build's, an older inline table made dense on load) | `build_index` C 6.94 → 5.32 ms (3.62× → 2.80× Rust), `field_add_cell` −7 %, no routine slower, every hash the twin's |
 | P2 (cb19e0b10d) | C's typed integer removal tombstones the bucket its walk found | C `hash_remove` −8.7 % (1.61× → 1.47× Rust); the other removal routes keep the digest walk (a typed interpreter removal would be a fused op) |
 | P3 (5f658bb2c4, 77e9754247; suite `ba6c054`) | the crossing pass | no defect in the layout; two pre-existing iteration defects fixed (below) |
-| P4a | price what the hand probe left out: text keys, a rebuild after removals | — |
+| P4a | price what the hand probe left out: text keys, a rebuild after removals | text keys over budget (re-hash alone +7 to +22 % fill): a table with a text key part keeps 8-byte buckets; a rebuild after removals −16 to −18 % churn, in insertion order |
 | P4b | the 4-byte bucket in `src/hash.rs` and `src/c/loft_hash.h`, an image saving it as 8-byte | — |
 | P4c | the image keeps the 4-byte bucket: placement `HASH` 5 | — |
 | P4d | the crossing pass over P4 | — |
@@ -67,6 +67,7 @@ Graduated: `loft-suite/rules/collections/Col-Inline/` (four cells), `I-Remove/` 
 | bucket array, 100,000 entries | 2 MiB (past this box's 1.25 MiB L2) | 1 MiB |
 | a wrong bucket | rejected by the tag, all but never wrongly | rejected by the tag but for 1 in 256, which then compares the key |
 | rebuild | re-files each bucket by its stored tag: no key is read | re-hashes each live key from its entry, read in insertion order |
+| which tables | every inline table | an inline table whose key parts are all fixed-width (no text part) and whose capacity fits 24 bits; the rest keep P1's bucket |
 | largest table | 2^31 entries | 2^24 − 2 entries per generation; a table that must grow past it is rebuilt with 8-byte buckets, P1's layout, which every build keeps |
 | empty / tombstone | `0` / `0xFFFFFFFF` | the same words; insertion number `0xFFFFFF` is never handed out, so a live bucket never reads as a tombstone |
 | store image | placement `HASH` 4 | `HASH` 5; 2, 3 and 4 still read (additive) |
@@ -95,7 +96,14 @@ of the portal more than 2 % slower; tables under 15,000 entries within noise.
 
 ### Phases
 
-- **P4a — the two unpriced cases (XS).**  `tagvar.py` extended to a text key and to a rebuild
+- **P4a — the two unpriced cases (XS) — DONE.**  `text_probe.loft` with `tagvar.py RT` (today's
+  bucket, the rebuild re-hashing each text key: the re-hash alone, before any narrow gain): fill
+  +7 / +13 / +22 % at 8,100 / 65,000 / 114,000 entries, lookups unchanged — over budget, so a
+  table with a text key part keeps 8-byte buckets.  `churn_probe.loft` (a table held at n while
+  keys are removed and added, every rebuild finding tombstones): N2 −16 to −19 %, N3 (the live
+  entries read in insertion order after one pass over the buckets) −16 to −18 % — one in-order
+  loop serves every rebuild.  Every check matched its hand value on every unit.
+  The design, as written before it ran:  `tagvar.py` extended to a text key and to a rebuild
   after removals (the live insertion numbers found by one pass over the buckets, the keys then
   read in insertion order).  It fails if either costs more than 5 % against today; a text-key
   rebuild over budget would keep text-keyed tables at 8 bytes, a layout choice per table.

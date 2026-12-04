@@ -4,19 +4,28 @@
      tight in-place loop, as they already walk an arena table.  Prices the code path alone.
   N2 N whose rebuild, when nothing was removed since the last one (every insertion number
      live), reads the entries in insertion order instead of through the buckets.
+  N3 N whose rebuild ALWAYS reads the live entries in insertion order: after removals, one pass
+     over the buckets marks the live numbers first (the rank the rebuild already computes).
+  RT today's 8-byte bucket whose rebuild re-hashes each live TEXT key from its entry, in
+     insertion order, instead of reading the stored tag: the re-hash cost alone, an upper
+     bound on what a narrow bucket costs a text-keyed table.
   N  W with a 4-byte bucket: `tag8 << 24 | seq24` (tag8 = bits 24-31 of the digest), the entry
      area at `count*4`, and a rebuild that re-hashes each live key from its entry (a 4-byte
      bucket has no room for the full digest that gives an entry its home).  Prices the width.
 
-Probe only: integer-keyed inline tables (`load_probe.loft`, key at entry offset KPOS); every hash
+Probe only: inline tables of ONE key (an integer, or a text for RT), its entry offset read from the
+unit's only hash key table; every hash
 path N leaves unpatched aborts if reached, so a missed site cannot pass silently."""
 import sys
-if len(sys.argv) != 4 or sys.argv[1] not in ("W", "N", "N2"):
-    print(__doc__ + "\nusage: tagvar.py W|N|N2 <unit.c> <out.c>")
+if len(sys.argv) != 4 or sys.argv[1] not in ("W", "N", "N2", "N3", "RT"):
+    print(__doc__ + "\nusage: tagvar.py W|N|N2|N3|RT <unit.c> <out.c>")
     sys.exit(0 if sys.argv[1:2] in (["-h"], ["--help"]) else 2)
 mode, src, out = sys.argv[1], sys.argv[2], sys.argv[3]
-KPOS = 0
 s = open(src, encoding='utf-8').read()
+import re
+_keys = re.findall(r'static const loft_key loft_keys_hash_\w+\[\] = \{ \{ (\d+), (\d+), \d+ \} \};', s)
+assert len(_keys) == 1, _keys
+KTYPE, KPOS = int(_keys[0][0]), int(_keys[0][1])
 
 
 def sub(a, b, n=1):
@@ -26,7 +35,7 @@ def sub(a, b, n=1):
     s = s.replace(a, b)
 
 
-N = mode in ("N", "N2")
+N = mode in ("N", "N2", "N3")
 W8 = "4" if N else "8"  # bucket bytes in the tight loops
 SEQ = "(v & 0xFFFFFFu)" if N else "v"
 TAGOK = "(v >> 24) == (tag >> 24)" if N else "t == tag"
@@ -172,5 +181,65 @@ if mode == "N2":
         }
     } else for (uint32_t i = 0; i < h.count; i++) {
         uint32_t seq = loft_u32(cx, s, claim, LOFT_H_BUCKET0 + i * 4);''')
+
+
+def in_order(width, rehash):
+    """The rebuild's re-filing loop over the live entries in insertion order (rank or not)."""
+    if width == 4:
+        put = 'loft_set_u32(cx, s, grown, LOFT_H_BUCKET0 + at * 4, (tag >> 24) << 24 | now);'
+    else:
+        put = ('loft_set_u32(cx, s, grown, LOFT_H_BUCKET0 + at * 8, now);\n'
+               '        loft_set_u32(cx, s, grown, LOFT_H_BUCKET0 + at * 8 + 4, tag);')
+    return f'''    for (uint32_t q = 1; q <= handed; q++) {{
+        uint32_t now = rank ? rank[q] : q;
+        if (now == 0) continue;
+        uint32_t old_pos = loft_h_inline_pos(cx, old0, q, h.stride), new_pos = loft_h_inline_pos(cx, new0, now, h.stride);
+        {rehash}
+        uint32_t at = tag & mask;
+        while (loft_u32(cx, s, grown, LOFT_H_BUCKET0 + at * {width}) != 0) at = (at + 1) & mask;
+        {put}
+        if (rank) {{
+            uint8_t *to = s->buf + (size_t) grown * 8 + new_pos;
+            const uint8_t *from = s->buf + (size_t) claim * 8 + old_pos;
+            if ((h.stride & 7) == 0 && h.stride <= 64) {{
+                for (uint32_t w = 0; w < h.stride; w += 8) memcpy(to + w, from + w, 8);
+            }} else {{
+                memcpy(to, from, h.stride);
+            }}
+        }}
+        if (cx->nscratches) {{
+            loft_ref old_e = {{ c.store_nr, claim, old_pos, 0 }};
+            loft_ref new_e = {{ c.store_nr, grown, new_pos, 0 }};
+            loft_replace_in_scratches(cx, c, old_e, new_e);
+        }}
+    }}
+    free(rank);'''
+
+
+def replace_loop(width, new):
+    global s
+    head = ('    for (uint32_t i = 0; i < h.count; i++) {\n'
+            f'        uint32_t seq = loft_u32(cx, s, claim, LOFT_H_BUCKET0 + i * {width});')
+    assert s.count(head) == 1, head
+    a = s.index(head)
+    b = s.index('\n    free(rank);', a) + len('\n    free(rank);')
+    s = s[:a] + new + s[b:]
+
+
+REHASH_INT = (f'int64_t key_; memcpy(&key_, s->buf + (size_t) claim * 8 + old_pos + {KPOS}, 8); '
+              'uint32_t tag = (uint32_t) loft_digest_i64(cx, seed_, key_);')
+REHASH_TEXT = (f'loft_str k_ = loft_store_str(cx, s, loft_u32(cx, s, claim, old_pos + {KPOS})); '
+               'loft_kv kv_ = loft_kv_text(cx, k_); uint32_t tag = (uint32_t) loft_kv_digest(cx, &kv_, 1, seed_);')
+if mode == "N3":
+    assert KTYPE != 6, "N3 prices an integer key"
+    replace_loop(4, in_order(4, REHASH_INT))
+if mode == "RT":
+    sub('''    uint32_t handed = loft_u32(cx, s, claim, LOFT_AR_NEXT_FLD);
+    handed = handed ? handed - 1 : 0;
+    uint32_t *rank = NULL, filed = handed;''', '''    uint32_t handed = loft_u32(cx, s, claim, LOFT_AR_NEXT_FLD);
+    handed = handed ? handed - 1 : 0;
+    uint64_t seed_ = loft_h_read_seed(cx, s, claim);
+    uint32_t *rank = NULL, filed = handed;''')
+    replace_loop(8, in_order(8, REHASH_TEXT))
 open(out, 'w', encoding='utf-8').write(s)
 print(f"{mode}: written {out}")
