@@ -12,8 +12,8 @@ Issue: [loft-lang/plans#238](https://github.com/loft-lang/plans/issues/238).
 An inline hash table (`(Col-Inline)`, `(S-Inline)`) keeps its entries packed in insertion order,
 each bucket naming its entry by the insertion number it already stored, so an empty bucket costs
 its 8-byte slot and no entry space — on both backends, in memory and in a store image.  The
-PR that lands it carries `freeze:broken`: placement `HASH` 4 is a store format an older loft
-refuses (COMPATIBILITY.md rule 4).
+layout is additive (COMPATIBILITY.md § What is covered, 4): this build reads every older store,
+and an older loft refuses a store holding `HASH` 4 rather than misreading it.
 
 Where the content lives now:
 - the layout and its rules: `doc/claude/formal/collections.md` `(Col-Inline)`, `(Col-Layouts)`,
