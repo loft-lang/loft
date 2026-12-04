@@ -173,6 +173,12 @@ The owner's sentence under *Goals, not the state of the work* was said that day 
 to this stream's evaluation, which had held the goals against what tile-world-game and its
 libraries had built.
 
+[LAVITION_GOALS.md](LAVITION_GOALS.md) was written on 2026-12-04 by the loft stream, on the
+owner's order: "Write the lavition goals as a variant on the loft goals, make them verifiable
+like the loft ones."  Its quoted sentences are the owner's; the goals' names, the promises and
+the Checks are the stream's wording and had not been ruled on by the owner when it was
+committed.
+
 The links the page reports were counted that day as the number of Markdown files in each
 project that cite the other: crawler cited loft's GOALS.md in 2 files and moros in 7; moros
 cited loft's GOALS.md in 2 and crawler in 2; hexbody cited crawler in 13 and moros in 9, and

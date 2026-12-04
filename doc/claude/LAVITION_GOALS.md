@@ -1,0 +1,139 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# LAVITION_GOALS.md — what lavition is for, and the goals that serve it
+
+Our own games are not the goal.  They are the proof: crawler is "the proof and the forcing
+function, not the product", and "The game is there for the engine and the libraries behind
+it".  The real goal is the game **someone else** makes on the libraries and the editor: a
+small team, or one person.
+
+This page is a variant of loft's [GOALS.md](GOALS.md): the same aim one layer up, and seven
+goals A–G, each varying the loft goal that carries its letter, each with a Check.  A Check
+stays the same over time; its result does not.  This is a multi-year project, so a goal does
+not describe what is built, and many results read "not yet".
+
+Sentences in quotation marks are the owner's, copied from the documents that
+[GOALS_STACK.md](GOALS_STACK.md) links; the other wording is this page's.  Why the stack
+exists, argued in full: [LAVITION_VISION.md](LAVITION_VISION.md).
+
+## What lavition is for
+
+One drive runs through every layer, and it is loft's: **do the hard plumbing yourself,
+deeply, so someone else can just pick it up and have fun.**  loft is built from the maker's
+side of the screen and carries the programmer's concerns out of sight.  lavition does the
+same with the modeller's concerns: the tools, the asset pipeline, and the volume of content
+a world needs.  The maker starts from what they can already do, which is draw a simple
+picture and stack blocks, and thinks about the game.
+
+- **A thing is done when picking it up is fun** — not when it is feature-complete.
+- **The goal is small teams.**  "Everything is judged by whether it hands them a hard part
+  already solved."  It gives "rapid prototyping for senior developers" and "freedom to
+  beginners".
+- **A world that does not fail for world reasons.**  The libraries carry the load of keeping
+  a world correct: "Exact, not approximate", "Measured, not eyeballed", "Falsifiable, with
+  negative controls".  They ask the maker only at the right moment, while editing: "the
+  editor refuses at authoring time", and the running game is never stopped by it.
+- **No tool to learn or to buy.**  "Everything here is to prevent game developers to have to
+  learn new tools or to buy them".  Outside tools stay welcome: "if they want they can use
+  those and we should be able to load them too."
+- **Depth in the derivation, shallow at the interface.**  The maker does not learn how a
+  derivation works in order to use it, as "the player must never have to learn the model to
+  play the game".
+- **Separable and fixable end to end.**  The stack is "each layer usable without the ones
+  above it"; "No first-class project owns a library"; a built game ships without the editor.
+- **A world, with the fewest kinds of thing.**  A world has two sources: blocks in a hex
+  grid, in layers, and images.  What the maker edits, what is stored and what the game reads
+  are one representation, so a world survives being edited while it runs.  Detail is not a
+  third kind: it is "smaller versions of in world structures placed on top or inside the
+  meshes in a lower scale and possibly a rotation."  A new kind of content earns its place
+  only when it cannot be made from these.
+
+## The simple input is the full input
+
+- **The plain drawing is the good one.**  "we use maximally what is possible from (simple)
+  2d art and build our world from that origin."  The maker learns no pipeline idioms; a
+  drawing that gives a worse world than a less obvious equivalent is a defect of the
+  libraries, fixed there.
+- **The default is correct.**  "Real dimensions by default. A game may stylise deliberately;
+  the default it departs from is correct."
+- **The maker's decisions stay the maker's.**  What the world is, how it looks and where
+  things stand are decided by the maker.  What is derived is the volume.
+
+## The goals
+
+Each goal is a promise and a **Check**: something to run or to observe, with a result that
+passes or fails.
+
+| | Goal | Varies loft's | Promise | Check |
+|---|---|---|---|---|
+| **A** | Exactness | A, soundness | no wrong world passes unseen: nothing is approximated, nothing is lost, and two pieces never take the same place | every gate on geometry holds by equality, with no tolerance: a form drawn into cells and rebuilt is byte-equal, and each of the 12 orientations of a stencil is exact.  Every gate has a control: corrupt its input and it turns red |
+| **B** | Pick-up and legibility | B, release | a maker starts from the published documents alone, and the libraries stay readable as the place to learn from | on a clean machine, with those documents only: install, a world on screen, an edit to it.  The editor opens in a browser with no install.  Each library carries the registry's `verified` mark |
+| **C** | Capability | C, capability | games of different kinds keep building on the same libraries, and no shared library has one caller | the consumer matrix, read as `N/total`: each game builds and passes its own tests on the current libraries and loft.  Per library, the number of projects that use it, where one caller counts as not shown |
+| **D** | One world on every machine | D, parity | "One geometry for every machine.  A small machine may restrict the camera and the movement; it does not get a simpler world" | each library's tests pass on the interpreter, the C backend, the browser and a 32-bit machine.  One world document gives byte-equal geometry on each, and the same input twice gives the same bytes |
+| **E** | What you made is what is there | E, predictable memory | the maker's model is the truth: what is edited is what is stored and what the game reads, and an edit shows in the running world | edit, save and load is byte-equal.  Pointing at any drawn face names the block, the pixel or the placed structure it came from.  An edit to a block or an image shows in the running game with no restart and no lost state.  No file in a game's repository is regenerated by hand after an edit |
+| **F** | No tool to learn or to buy | F, friction-free | no tool, file format, annotation or skill exists to feed the libraries; the drawing is presumed right | no design reaches "the maker must do X in tool Y so the libraries can Z".  A census of a game's sources, and of the programs its build runs, finds text, plain images and loft only.  A model made in an outside tool loads |
+| **G** | A world a small team can afford | G, performance | the content bill grows with mechanisms, not with headcount: "Match capability, not volume" | in a game, the world grows by placing, not by making: per release, count the files made by hand and the things placed in the world.  The first does not grow with the second |
+
+All seven point at one destination, the one loft names for lavition: *the engine where the
+hard parts are already done.*
+
+## North star
+
+"Anyone can write a generator; the question is whether you can *trust* it enough to build
+on."  A building placed by hand and slightly wrong is nudged; a generator slightly wrong "is
+wrong ten thousand times, in ways nobody can see and nobody can nudge".  So passing today is
+not the bar: "Tested is not correct."
+
+## Exactness trumps reach
+
+This is loft's [stability trumps features](GOALS.md#stability-trumps-features), one layer up.
+What the model cannot hold exactly is refused at the editor's door, with the supported shape
+named, and never approximated.  "Over-engineer only where others build on it."  The stack is
+"Not a general-purpose engine", and "That narrowness is why the parts can be exact."
+
+## How the goals are worked
+
+Three engines, all required, none finding the others' faults:
+
+- **The games** ask whether it is useful.  "A library nobody has shipped a game with is a
+  hypothesis", and "A package extracted against one caller has been shown nothing."
+- **The gates, each with its control,** ask whether it is exact.
+- **The owner's walk** asks whether it is right: whole houses, seen from where a player
+  stands.  A piece goes "in a library, verified, then in the game", and skips no stage.
+
+## Where a Check is run today
+
+A Check with no line here is run by hand.
+
+- **A, D** — every library's own tests, on the interpreter, the C backend and, where its
+  manifest claims it, `--width 32`, plus a WASM cross-build: `library-ci`, from loft's
+  `.github/workflows/library-ci-reusable.yml`.  The round trips are tests there
+  (`hex_field/tests/02-hex-doc.loft`, `hex_form/tests/01-hex-form.loft`), as are the
+  stencil's orientations (`hex_field/tests/04-stencil.loft`).
+- **A** — the invariants with "control that must fire", in hexbody's
+  [SPEC.md](https://github.com/loft-lang/hexbody/blob/main/SPEC.md); for a guard in loft,
+  `make falsify` ([GUARDS.md](GUARDS.md)).
+- **B** — the `verified` mark: [LIBRARY_CHECKLIST.md](LIBRARY_CHECKLIST.md).  The editor in a
+  browser: the page lavition's
+  [README](https://github.com/lavition/lavition/blob/main/README.md) links.
+- **C** — the published libraries against a loft change: `scripts/revalidate_libs_local.sh`
+  ([REVALIDATE_LIBS.md](REVALIDATE_LIBS.md)).  The games: the consumer build matrix of
+  loft's own Goal C ([GOALS_DOGFOOD.md](GOALS_DOGFOOD.md)).
+- **The owner's walk** — the house review of tile-world-game's
+  [LIBRARY_MOVE.md](https://github.com/loft-lang/tile-world-game/blob/main/LIBRARY_MOVE.md).
+
+## How you would know it worked
+
+The end state is four observations, in
+[LAVITION_VISION.md § How you would know it worked](LAVITION_VISION.md#how-you-would-know-it-worked).
+The goals A–G are what is measured on the way there.
+
+## See also
+
+- [GOALS.md](GOALS.md) — loft's goals, which these vary.
+- [LAVITION_VISION.md](LAVITION_VISION.md) — the problem, the thesis and the principles.
+- [GOALS_STACK.md](GOALS_STACK.md) — where each project states its own part.
+- [LAVITION.md](LAVITION.md) — the brand, the architecture and the library model.

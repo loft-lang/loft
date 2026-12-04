@@ -9,8 +9,9 @@ This document answers *where the goals of the whole stack are written down*: whi
 states which part, in which file, and which statements are made in more than one place.  It
 states no goal of its own; every sentence in quotation marks is copied from the document
 linked beside it.  loft's own goals are [GOALS.md](GOALS.md); the statement of the whole stack
-is [LAVITION_VISION.md](LAVITION_VISION.md); the engine's brand, architecture and library
-model are [LAVITION.md](LAVITION.md).
+is [LAVITION_VISION.md](LAVITION_VISION.md), and its goals with their Checks are
+[LAVITION_GOALS.md](LAVITION_GOALS.md); the engine's brand, architecture and library model
+are [LAVITION.md](LAVITION.md).
 
 ---
 
@@ -33,6 +34,7 @@ games.  Three of its sentences are the ones the other projects quote:
 |---|---|---|---|
 | The language | [loft](https://github.com/loft-lang/loft) | [GOALS.md](GOALS.md) | the drive, the acceptance test, the goals A–G with their Checks |
 | The whole stack as one statement | lavition, kept in loft until it is a project of its own | [LAVITION_VISION.md](LAVITION_VISION.md) | "A rich game world currently costs a studio."  "Variety can be produced instead of stored."  "do the hard algorithmic work once, properly, and hand it over."  Its sections *What is being built*, *The principles*, *What this is not* and *How you would know it worked* cover every layer |
+| The stack's goals, each with a Check | lavition, kept in loft | [LAVITION_GOALS.md](LAVITION_GOALS.md) | seven goals A–G, each a variant of the loft goal with its letter: exactness, pick-up, capability, one world on every machine, what you made is what is there, no tool to learn or to buy, a world a small team can afford |
 | The world libraries | [loft-libs-world](https://github.com/loft-lang/loft-libs-world), with [hexbody](https://github.com/loft-lang/hexbody) as their workshop | hexbody's [VISION.md](https://github.com/loft-lang/hexbody/blob/main/VISION.md), checkable in its [SPEC.md](https://github.com/loft-lang/hexbody/blob/main/SPEC.md) | "hexbody ships libraries; it does not ship a game, an editor, or a demo".  Two exit paths for a team, of which "Indie path — the mission": the produced geometry is refined until it ships, with no art department |
 | The rule for a shared library | crawler | [ADOPTION.md](https://github.com/jjstwerff/crawler/blob/main/ADOPTION.md), [EXTRACTION.md](https://github.com/jjstwerff/crawler/blob/main/EXTRACTION.md) | "No first-class project owns a library. Not loft, not moros, not crawler, not lavition."  The definition of done for an extracted package |
 | The editor | [moros](https://github.com/jjstwerff/moros), [lavition](https://github.com/lavition/lavition) | moros's [EDITOR_SUBSTRATE.md](https://github.com/jjstwerff/moros/blob/main/doc/claude/EDITOR_SUBSTRATE.md); lavition's [README](https://github.com/lavition/lavition/blob/main/README.md) | "What we are building is not a Moros feature. It is the universal hex-world editor".  "Nothing is approximated, and nothing is lost".  hexbody's VISION.md calls the editor "the indie's entire art pipeline" |
@@ -48,7 +50,7 @@ layers.
 ## What tile-world adds, in the owner's words
 
 These statements are the owner's and are written in no project's repository.  Until they are,
-this section is their record.
+this section is their record; [LAVITION_GOALS.md](LAVITION_GOALS.md) quotes them from here.
 
 - **The origin is simple 2D art.**  "What is important for this is that we use maximally
   what is possible from (simple) 2d art and build our world from that origin."

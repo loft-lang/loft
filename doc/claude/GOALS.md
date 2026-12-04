@@ -159,5 +159,7 @@ obligations.
   hide things, engineering re-derivation away.
 - [GOALS_STACK.md](GOALS_STACK.md) — the stack above loft: which project states which part
   of the goals, in which file, and what is said in more than one place.
+- [LAVITION_GOALS.md](LAVITION_GOALS.md) — the goals of the stack above loft, as variants
+  of A–G, each with its Check.
 - [GOALS-history.md](GOALS-history.md) — dated readings, the owner's dated rulings, and where
   each section of this page went.

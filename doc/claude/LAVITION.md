@@ -941,6 +941,8 @@ where SEO is genuinely broken without it.
 
 ## See also
 
+- [LAVITION_GOALS.md](LAVITION_GOALS.md) — lavition's goals A–G, each a variant of loft's,
+  each with its Check.
 - [LAVITION_VISION.md](LAVITION_VISION.md) — what the stack is for: the problem, the thesis,
   what is being built, the principles, how you would know it worked.
 - [GOALS_STACK.md](GOALS_STACK.md) — where each project of the stack states its goals.
