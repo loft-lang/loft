@@ -9,11 +9,13 @@
 #
 # Usage:
 #   scripts/introspect_diff.sh <before-loft> <after-loft> [--env VAR=VALUE]... [--jobs N] [--root DIR]
-#                              [--c] [--extra LIST]
+#                              [--c] [--extra LIST] [--per-fn]
 # `--c` compares the C writer's output instead (`--emit-c`, once checked and once under
 # `LOFT_RELEASE_PASS_PROBE=1`, the ship lane's unit); `--extra LIST` adds the programs LIST
 # names, one path per line, each run from its package root (a library's `bench/bench.loft`
 # is emitted from the directory above `bench/`, as `bench/stats.py` builds it).
+# `--per-fn` follows each differing file with its differing functions, a function that holds a
+# closure record local (`___clos_N`) marked `closure` (`scripts/introspect_fn_diff.py`).
 # Prints one line per DIFFERING file and `IDENTICAL <n>/<m>` or `DIFFERENT <k> of <m>`;
 # exit 0 when identical, 1 when not, 2 on a usage error — read it from the SCRIPT, not
 # from a pipeline: `introspect_diff.sh a b | tail` reports tail's 0 (`PIPESTATUS` is
@@ -33,7 +35,7 @@
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
 before="${1:?before binary}"; after="${2:?after binary}"; shift 2
-jobs=6; envs=(); cmode=0; extra=""
+jobs=6; envs=(); cmode=0; extra=""; perfn=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --env) envs+=("$2"); shift 2 ;;
@@ -41,6 +43,7 @@ while [ $# -gt 0 ]; do
     --root) root="$2"; shift 2 ;;
     --c) cmode=1; shift ;;
     --extra) extra="$2"; shift 2 ;;
+    --per-fn) perfn=1; shift ;;
     *) echo "introspect_diff: unknown option '$1'" >&2; exit 2 ;;
   esac
 done
@@ -84,7 +87,13 @@ while IFS= read -r f; do
   # the work directory is usually a RAM tmpfs.  A differing pair is kept for the reader.
   if cmp -s "$work/$key.a" "$work/$key.b" && cmp -s "$work/$key.a.err" "$work/$key.b.err"; then
     n=$((n+1)); rm -f "$work/$key.a" "$work/$key.b" "$work/$key.a.err" "$work/$key.b.err"
-  else k=$((k+1)); echo "DIFF $f"; fi
+  else
+    k=$((k+1)); echo "DIFF $f"
+    if [ "$perfn" = 1 ]; then
+      if [ "$cmode" = 1 ]; then cflag=--c; else cflag=; fi
+      python3 "$(dirname "$0")/introspect_fn_diff.py" "$work/$key.a" "$work/$key.b" $cflag
+    fi
+  fi
 done < "$work/files"
 # Two binaries that introspect NOTHING agree on every file — a missing stdlib under --root
 # (both fail to load `default/`) read as IDENTICAL.  A refusal file has no stdout either, so
