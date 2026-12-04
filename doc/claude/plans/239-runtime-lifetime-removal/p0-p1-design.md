@@ -224,7 +224,14 @@ P5 with the R3 and R4 questions they ask.  The design as written:  The same pass
 step, because its sites (M2's groups A–F) differ from S2's.  *Comparison and red:* as S2,
 with `M2` the falling group.
 
-**S4 — a storeless witness, at IR level (S, a probe first).**  The hypothesis: a local that
+**S4 — CLOSED, nothing to move.**  The probe (`p = mk(i)` of a flat record, in a loop and
+once) shows the value-record pass (`src/value_record.rs`, run in `close_program` for both
+backends) already makes the carrier a tuple and writes its buffer's guard as the plain free
+(`Part::Free`: "a tuple never is" the result) — the interpreter has what C's `vr_operator`
+arm gives.  That arm's other half, the phantom return buffer, is a C signature fact with no
+interpreter twin.  And the premise "a value local is apart from every placeholder" would
+fail as S2's did wherever such a local were a store bound from a call.  The design as
+written:  The hypothesis: a local that
 `opt::value_records` admits as a value local is named by no other local, so in the
 interpreter its store is apart from every placeholder but itself.  If it holds, the pass of
 S2 also rewrites `OpFreeRefIfDistinct(a, w)` to `OpFreeRef(a)` for such a `w`.  The dead-buffer
