@@ -119,6 +119,22 @@ copy instead: the caller's place is passed by MOVE when the result is stored bac
 and the caller stores it, testing nothing.  That form is checked against `tree_insert`, the
 floor, before P4 adopts it.
 
+**Measured (tester laptop, `--ship`, `tuxedo-work` c08c4e1537, best of 3 at `--n 5`, spread
+under 10 %, hashes equal per size):**
+
+| keys | `tree_insert` ns/key | `build_rec` ns/key | `build_rec_copy` ns/key |
+|---|---|---|---|
+| 250 | 64 | 134 | 91,009 |
+| 500 | 48 | 104 | 219,616 |
+| 1,000 | 60 | 131 | 546,437 |
+| 2,000 | 63 | 147 | 1,281,432 |
+
+The prediction holds.  Option (a) is quadratic on this shape — 1,400× today's lowering at 250
+keys, 8,700× at 2,000 — so (a) applies only to a callee whose odd exit answers a record that is
+NOT its argument.  A callee that answers its argument on some exits (`insert_rec`) takes the
+move form; its target is `tree_insert`, which today's `build_rec` misses by 2.1–2.3× at every
+size.
+
 ## Cross-arc dependencies
 
 - **@PLN236 P2-R1** (a bind copies, @C181) — P3 builds on its `ViewWalk`; the per-local
