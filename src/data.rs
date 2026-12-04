@@ -13465,11 +13465,11 @@ impl Data {
     /// record, `depth` levels below it.  Both, because a member at offset 0 of a nested
     /// record shares its owner's address.
     ///
-    /// `(H-Drop)`'s responsibility clause, field-grained: a copy OUT of one member makes the
-    /// copy that member's owner, so the source record's death must release every OTHER member
-    /// and leave that one to the copy (D-heap-3, loft#1506). `u32::MAX` when the type has no
-    /// such variant — the caller falls back to the full cascade, which is the pre-transfer
-    /// double release rather than anything unsound.
+    /// `(H-Drop)`'s responsibility clause, field-grained: a closure that took a record's store
+    /// over through one member (`@FR-L-CapOwn`, @C180, `capture_takeover`) runs that member's
+    /// hooks at its own release, so the record's end releases every OTHER member.  A struct
+    /// whose cascade releases a member has one (`Parser::synth_drop_cascades`); `u32::MAX` for
+    /// any other type, and the take-over then leaves the record a borrow.
     #[must_use]
     pub fn drop_cascade_except_nr(&self, type_def: u32) -> u32 {
         if type_def == u32::MAX || type_def as usize >= self.definitions.len() {

@@ -37,8 +37,9 @@
 //! type's hooks.  A taken owner's drop hook (`@FR-H-Drop`) goes inside the take-over, with the
 //! free, where the closure runs those hooks itself (`Hooks::Captured`); it stays in front of it
 //! where the captured value owns nothing droppable (`Hooks::Owner`).  An owner that also owns
-//! another droppable beside the captured member is not taken: its end would owe every hook but
-//! that member's.
+//! another droppable beside the captured member, or declares an `OpDrop` of its own, runs its
+//! type's `OpDropAllExcept(self, skip, depth)` where it was taken: every release but the
+//! captured member's, which the closure runs (`Hooks::Except`).
 //!
 //! Decided on the settled IR, after the scope pass placed the frees.  A holder assigned only
 //! inside a branch is not asked (it does not dominate the release); a fn field cannot hold a
@@ -121,6 +122,10 @@ enum Hooks {
     /// The captured value owns nothing droppable: the owner's whole drop still runs at its end,
     /// taken or not, and only the free is the closure's.
     Owner,
+    /// The captured value is the member at byte offset `skip` from the owner's record, `depth`
+    /// embedded records down, and the owner owns more than it: a taken owner runs its type's
+    /// `OpDropAllExcept(self, skip, depth)`, every release but that member's.
+    Except { skip: i32, depth: i32 },
 }
 
 /// The owners in `d_nr` handed to a factory's captured parameter, each with the captures that
@@ -128,7 +133,9 @@ enum Hooks {
 /// the caller's question), named directly, as the tail of the literal block that built it, or
 /// as the base of a field or element projection (`mk(o.inner)`, `mk(vs[0])`).  An owner whose
 /// drop is neither the captured value's nor free of it (`o.inner` where `o` also owns another
-/// droppable) is not taken: that owner's end would owe every hook BUT the captured member's.
+/// droppable) is taken through its except cascade (`Hooks::Except`) where the member is an
+/// embedded field of a user's local; elsewhere (an element with droppable siblings, a compiler
+/// temp a loop re-mints) it is not taken, and stays a borrow.
 fn owners(
     data: &Data,
     database: &crate::database::Stores,
@@ -158,6 +165,15 @@ fn owners(
                     Some(Hooks::Owner)
                 } else if place.exact {
                     Some(Hooks::Captured)
+                } else if place.except
+                    && place.depth > 0
+                    && o == place.var
+                    && !vars.is_compiler_generated(o)
+                {
+                    Some(Hooks::Except {
+                        skip: place.skip,
+                        depth: place.depth,
+                    })
                 } else {
                     None
                 };
@@ -189,12 +205,17 @@ fn owners(
     out
 }
 
-/// Where an argument reads from: the local `var`, the type `tp` of the value handed over, and
-/// whether `var`'s drop is `tp`'s alone (`exact`).
+/// Where an argument reads from: the local `var`, the type `tp` of the value handed over,
+/// whether `var`'s drop is `tp`'s alone (`exact`), and the path to it — `skip` bytes into
+/// `var`'s record, `depth` embedded records down — with whether every record on that path has
+/// an except cascade (`except`, `Hooks::Except`).
 struct Place {
     var: u16,
     tp: Type,
     exact: bool,
+    skip: i32,
+    depth: i32,
+    except: bool,
 }
 
 /// The local an argument names — a variable, the tail of the block that built it, or the base
@@ -215,6 +236,9 @@ fn owner_place(
             var: *v,
             tp: vars.tp(*v).clone(),
             exact: true,
+            skip: 0,
+            depth: 0,
+            except: true,
         }),
         Value::Block(b) => b
             .operators
@@ -240,10 +264,16 @@ fn owner_place(
                 }
             }
             let tp = field?;
+            // A pointer field names a record of its own: no embedded path runs through it.
+            let embedded =
+                !matches!(tp.base(), Type::Reference(_, deps) if deps.is_pointer_marker());
             Some(Place {
                 var: up.var,
-                tp,
                 exact: up.exact && !others && data.drop_hook_nr(r) == u32::MAX,
+                skip: up.skip + off,
+                depth: up.depth + 1,
+                except: up.except && embedded && data.drop_cascade_except_nr(r) != u32::MAX,
+                tp,
             })
         }
         Value::Call(d, args) if data.def(*d).name() == "OpGetVector" => {
@@ -254,10 +284,14 @@ fn owner_place(
             let tp = (**elm).clone();
             // Every other element is a sibling of the one handed over.
             let exact = up.exact && !data.type_owns_droppable_anywhere(&tp);
+            // An element is no embedded member: no except cascade skips it.
             Some(Place {
                 var: up.var,
                 tp,
                 exact,
+                skip: 0,
+                depth: 0,
+                except: false,
             })
         }
         _ => None,
@@ -520,11 +554,18 @@ impl Cx<'_> {
     /// `@FR-L-CapOwn`, @C180 — wrap the release `node` of owner `o` in its take-over: a holder
     /// whose closure names `o`'s store with an empty owner slot keeps it, and the release is
     /// skipped where one did.  `hook` is `o`'s drop hook from in front of the release, when the
-    /// closure's own release runs it instead (`Hooks::Captured`, `@FR-H-Drop`): it runs with
-    /// the free, on the run no holder took the store.
+    /// closure's own release runs it, or the captured member's part of it, instead
+    /// (`Hooks::Captured`, `Hooks::Except`, `@FR-H-Drop`): it runs with the free, on the run no
+    /// holder took the store; where one did, an `Except` owner runs its except cascade.
     fn release_takeover(&self, o: u16, hook: Option<Value>, held: &[u16], node: &mut Value) {
-        let Some((_, caps, _)) = self.owners.iter().find(|(v, _, _)| *v == o) else {
+        let Some((_, caps, plan)) = self.owners.iter().find(|(v, _, _)| *v == o) else {
             return;
+        };
+        let rest = match plan {
+            Hooks::Except { skip, depth } if hook.is_some() => {
+                self.except_release(o, *skip, *depth)
+            }
+            _ => Value::Null,
         };
         let mut steps = self.takeovers(o, caps, held);
         if steps.is_empty() {
@@ -539,8 +580,30 @@ impl Cx<'_> {
             Some(hook) => v_block(vec![hook, free], Type::Void, "owner release"),
             None => free,
         };
-        steps.push(v_if(self.taken(o, caps, held), Value::Null, release));
+        steps.push(v_if(self.taken(o, caps, held), rest, release));
         *node = v_block(steps, Type::Void, "capture takeover");
+    }
+
+    /// What a taken `Hooks::Except` owner's end runs: `if o { <T>_OpDropAllExcept(o, skip,
+    /// depth) }`, every release of its type but the captured member's.  Null where the type
+    /// has none — `owner_place` offers the plan only where it does.
+    fn except_release(&self, o: u16, skip: i32, depth: i32) -> Value {
+        let vars = &self.data.def(self.d_nr).variables;
+        let Type::Reference(r, _) = vars.tp(o).base() else {
+            return Value::Null;
+        };
+        let except = self.data.drop_cascade_except_nr(*r);
+        if except == u32::MAX {
+            return Value::Null;
+        }
+        v_if(
+            Value::Call(self.ops.conv_bool_ref, vec![Value::Var(o)]),
+            Value::Call(
+                except,
+                vec![Value::Var(o), Value::Int(skip), Value::Int(depth)],
+            ),
+            Value::Null,
+        )
     }
 
     /// `@FR-L-CapOwn`, @C180 — wrap `node` in the take-over of `o`'s last-pass store: a holder
@@ -616,7 +679,7 @@ impl Cx<'_> {
                     && self
                         .owners
                         .iter()
-                        .any(|(v, _, h)| *v == o && *h == Hooks::Captured) =>
+                        .any(|(v, _, h)| *v == o && *h != Hooks::Owner) =>
                 {
                     let names_o =
                         |s: &Value| s.any_node(&mut |n| matches!(n, Value::Var(x) if *x == o));

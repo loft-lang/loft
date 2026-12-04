@@ -401,11 +401,14 @@ as a borrow lets the closure read a store its owner has released.  Taking it ove
 `src/capture_takeover.rs` (a captured struct or vector parameter's owner slot, filled by the
 caller at the argument owner's release and before a loop's re-mint of a compiler temp or loop
 buffer; the owner of a field or element argument, `mk(o.inner)`, `mk(vs[0])`, is the local it is
-read from); the store records' "Call, factory" origin; the guards
-`loft-suite/rules/closures/L-CapOwn/2747-…` (a record parameter, a vector parameter, a field or
-element).  Owed: a member whose owner also owns ANOTHER droppable (`O { h: H, k: H }`, `mk(o.h)`)
-is not taken over — the owner's end would owe every hook but the captured member's, a cascade
-`Data::drop_cascade_except_nr` names and nothing builds yet.
+read from, and a taken owner that holds more than the captured member runs its type's
+`OpDropAllExcept(self, skip, depth)`, every release but that member's); the store records' "Call,
+factory" origin; the guards `loft-suite/rules/closures/L-CapOwn/2747-…` (a record parameter, a
+vector parameter, a field or element, an owner holding more than the member).  Owed, each still a
+borrow: an ELEMENT whose siblings own a droppable (`mk(vs[0])` over hooked elements: a loop pass
+runs and clears them at its end, so the kept closure reads null), a member of a compiler temp
+(`mk(O { … }.h)`), a field of a parameter handed on through a second factory (`via(o)` calling
+`mk(o.inner)`), and a tuple element (`mk(t.0)`).
 
 ## C181 — A bind copies; the compiler removes the copy where it cannot be observed; `&` is the link
 
