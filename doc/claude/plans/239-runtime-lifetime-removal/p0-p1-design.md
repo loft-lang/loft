@@ -241,7 +241,24 @@ half stays in the C writer: in the interpreter that buffer is minted, and its fr
 interpreter answers "same store" for a value-local witness in any corpus run, shown as a
 re-free in C-run.
 
-**S5 — `callee_buffer_exits` at the call-buffer guard (S).**  The guard
+**S5 — DONE, by the caller's own fact: the guard over an always-null buffer
+(`opt::buffer_guards`, after `tail_self`).**  Measured first: the callee summary
+(`buffer_exits`, now a free function both the parser and a pass read) decides only 163 guards
+in 52 programs, because a common callee mints into its buffer parameter when handed null and
+the summary excludes such callees.  The caller hands the buffer BY VALUE, so a buffer it never
+fills is null at every guard, whatever the callee does: `OpFreeRefIfDistinct(buf, res)` frees
+null — nothing — and `OpFreeRefIfDistinct(res, buf)` is the plain free of `res`.  "Never
+fills" is a whitelist: mentioned only by its null inits, ONE named call's buffer argument, its
+guards and its own free (a mint, a raw slot write, an `&` pass, a placement, a capture, a call
+through a function value whose buffer C parks, a lazy buffer — each keeps the guard); an
+answer that is `skip_free` keeps its guard.  `LOFT_NO_BUFFER_GUARDS=1` keeps every guard;
+`LOFT_BUFFER_GUARDS=report` lists the decided ones.  Measured against P0's baseline (with S1):
+IR M3 13370 → 7545, bytecode M3 18377 → 12552 and its M2 17494 → 11779 (the null-out halves),
+C M3 14529 → 9001; nothing rises.  The suite on both backends fails the same 162 cells with
+the rule on and off (the tree's own; none new); a build that removes EVERY buffer guard fails
+12 more cells in O-Buffer/O-Move/O-Witness/F-Ret (double frees, a leak), so the whitelist is
+what makes it sound; own_sweep CLEAN on ownership (160), calls (103), heap (171).  The design
+as written:  The guard
 `OpFreeRefIfDistinct(v, av)` (`src/scopes/buffers.rs:26` names its contract; the emitting
 site is unverified) declines exactly when the callee handed the buffer back.  Where the
 callee answers `Some(false)` and `av` is minted before the call, the guard never frees, and

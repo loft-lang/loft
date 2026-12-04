@@ -76,6 +76,10 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     // entry, after the inlining that may leave such a call as a body's tail.
     crate::opt::tail_self::rewrite_program(data);
     laps.lap("tail_self");
+    // @PLN239 P1 S5 — a call-buffer guard over a buffer the caller never fills has one
+    // answer; after the rewrites that inline a call or reshape a body.
+    crate::opt::buffer_guards::rewrite_program(data);
+    laps.lap("buffer_guards");
     // `@FR-R-ZeroCount` — a character count compared with zero reads the byte count, after
     // the inlining that may leave `len` as its operator.
     crate::zero_count::rewrite_program(data);

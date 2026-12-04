@@ -46,6 +46,7 @@ pub mod store_text_borrow;
 pub mod stream;
 pub mod tabulate;
 pub mod tail_self;
+pub mod buffer_guards;
 pub mod text_borrow;
 pub mod value_records;
 pub mod version;
