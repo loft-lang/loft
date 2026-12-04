@@ -109,15 +109,15 @@ pub fn narrow_word(tag: u32, seq: u32) -> u32 {
 
 /// The insertion number a bucket word names: the word itself in a wide bucket; in a narrow one
 /// its low 24 bits, an empty bucket (0) and a tombstone ([`TOMB`]) read as themselves.
+/// Branch-free: the bucket loops it sits in were written without a branch on whether a bucket
+/// is live (a key-order walk mispredicted on most buckets), and a select here put one back.
 #[inline(always)]
 #[allow(clippy::inline_always)]
 #[must_use]
 pub fn bucket_seq(word: u32, narrow: bool) -> u32 {
-    if narrow && word != TOMB {
-        word & NARROW_SEQ
-    } else {
-        word
-    }
+    let tag_byte = 0_u32.wrapping_sub(u32::from(narrow)) & !NARROW_SEQ;
+    let tomb = 0_u32.wrapping_sub(u32::from(word == TOMB));
+    word & !(tag_byte & !tomb)
 }
 
 /// The bytes per entry in `STRIDE_FLD`: an element type's size is a `u16`, so the word's high
@@ -2670,17 +2670,11 @@ fn inline_rebuild(
     let mask = nh.count - 1;
     let (old0, new0) = (ent0(h.count, h.sb), ent0(nh.count, nh.sb));
     let stride = h.stride as usize;
-    let base = store.base_ptr();
-    // Every access through it is `read_unaligned` / `write_unaligned`.
-    #[allow(clippy::cast_ptr_alignment)]
-    let slot = |rec: u32, sb: u32, at: u32| unsafe {
-        base.add(rec as usize * 8 + (BUCKET0 + at * sb) as usize)
-            .cast::<u32>()
-    };
     let filed = renumber
         .as_ref()
         .map_or(handed, |rank| rank.iter().copied().max().unwrap_or(0));
     debug_assert!(filed <= inline_capacity(nh.count));
+    let base = store.base_ptr();
     if renumber.is_none() {
         unsafe {
             std::ptr::copy_nonoverlapping(
@@ -2690,49 +2684,44 @@ fn inline_rebuild(
             );
         }
     }
-    let mut moved: Vec<(u32, u32)> = Vec::new();
-    let mut refile = |seq: u32, tag: u32| {
-        let mut at = tag & mask;
-        while unsafe { slot(new_claim, nh.sb, at).read_unaligned() } != 0 {
-            at = (at + 1) & mask;
-        }
-        let now = renumber.as_ref().map_or(seq, |rank| rank[seq as usize]);
-        let old_pos = inline_pos(old0, seq, h.stride);
-        let new_pos = inline_pos(new0, now, h.stride);
-        unsafe {
-            if nh.narrow {
-                slot(new_claim, 4, at).write_unaligned(narrow_word(tag, now));
-            } else {
-                slot(new_claim, 8, at).write_unaligned(now);
-                slot(new_claim, 8, at).add(1).write_unaligned(tag);
-            }
-            if renumber.is_some() {
-                std::ptr::copy_nonoverlapping(
-                    base.add(claim as usize * 8 + old_pos as usize),
-                    base.add(new_claim as usize * 8 + new_pos as usize),
-                    stride,
-                );
-            }
-        }
-        if !scratches.is_empty() {
-            moved.push((old_pos, new_pos));
-        }
+    let to = Refile {
+        base,
+        claim,
+        new_claim,
+        old0,
+        new0,
+        stride: h.stride,
+        mask,
+        rank: renumber.as_deref(),
+        track: !scratches.is_empty(),
     };
-    if let Some(tags) = &rehashed {
-        for (seq, &tag) in (0u32..).zip(tags).skip(1) {
-            if renumber.as_ref().is_none_or(|rank| rank[seq as usize] != 0) {
-                refile(seq, tag);
-            }
+    // Each pairing of source and width is its own loop (`refile_all`): one loop over a
+    // closure for all four kept the closure a call per entry and the width a runtime value.
+    let moved = if let Some(tags) = &rehashed {
+        let live = |&(seq, _): &(u32, u32)| to.rank.is_none_or(|rank| rank[seq as usize] != 0);
+        let src = (1_u32..).zip(tags.iter().skip(1).copied()).filter(live);
+        if nh.narrow {
+            refile_all::<4>(&to, src)
+        } else {
+            refile_all::<8>(&to, src)
         }
     } else {
-        for i in 0..h.count {
-            let seq = unsafe { slot(claim, 8, i).read_unaligned() };
-            if seq == 0 || seq == TOMB {
-                continue;
-            }
-            refile(seq, unsafe { slot(claim, 8, i).add(1).read_unaligned() });
+        // A wide source keeps the tag beside the insertion number: no key is read.
+        let word = |at: u32| unsafe {
+            base.add(claim as usize * 8 + at as usize)
+                .cast::<u32>()
+                .read_unaligned()
+        };
+        let src = (0..h.count).filter_map(|i| {
+            let seq = word(BUCKET0 + i * 8);
+            (seq != 0 && seq != TOMB).then(|| (seq, word(BUCKET0 + i * 8 + 4)))
+        });
+        if nh.narrow {
+            refile_all::<4>(&to, src)
+        } else {
+            refile_all::<8>(&to, src)
         }
-    }
+    };
     let store = keys::mut_store(hash, stores);
     store.set_u32_raw(new_claim, arena::NEXT_FLD, filed + 1);
     install_table(hash, claim, new_claim, stores);
@@ -2772,6 +2761,66 @@ fn inline_successor(store: &mut Store, claim: u32, stride: u32, want: u32, narro
     store.set_u32_raw(new_claim, arena::FREE_FLD, 0);
     zero_table(store, new_claim);
     new_claim
+}
+
+/// Where [`inline_rebuild`] files a table's live entries: the store's bytes, the old table and
+/// its successor with their first entries, the entry stride, the successor's bucket mask, each
+/// insertion number's new one after a removal (`rank`), and whether the moves are wanted.
+struct Refile<'a> {
+    base: *mut u8,
+    claim: u32,
+    new_claim: u32,
+    old0: u32,
+    new0: u32,
+    stride: u32,
+    mask: u32,
+    rank: Option<&'a [u32]>,
+    track: bool,
+}
+
+/// Files each live `(insertion number, tag)` of `src` into the successor's `SB`-byte buckets
+/// at the tag's home or the first empty bucket past it, moving its entry when `rank` renumbers;
+/// the `(old, new)` entry positions when `track`, for the snapshots to follow.
+fn refile_all<const SB: u32>(
+    to: &Refile,
+    src: impl Iterator<Item = (u32, u32)>,
+) -> Vec<(u32, u32)> {
+    // Every access through it is `read_unaligned` / `write_unaligned`.
+    #[allow(clippy::cast_ptr_alignment)]
+    let slot = |at: u32| unsafe {
+        to.base
+            .add(to.new_claim as usize * 8 + (BUCKET0 + at * SB) as usize)
+            .cast::<u32>()
+    };
+    let mut moved = Vec::new();
+    for (seq, tag) in src {
+        let mut at = tag & to.mask;
+        while unsafe { slot(at).read_unaligned() } != 0 {
+            at = (at + 1) & to.mask;
+        }
+        let now = to.rank.map_or(seq, |rank| rank[seq as usize]);
+        let old_pos = inline_pos(to.old0, seq, to.stride);
+        let new_pos = inline_pos(to.new0, now, to.stride);
+        unsafe {
+            if SB == 4 {
+                slot(at).write_unaligned(narrow_word(tag, now));
+            } else {
+                slot(at).write_unaligned(now);
+                slot(at).add(1).write_unaligned(tag);
+            }
+            if to.rank.is_some() {
+                std::ptr::copy_nonoverlapping(
+                    to.base.add(to.claim as usize * 8 + old_pos as usize),
+                    to.base.add(to.new_claim as usize * 8 + new_pos as usize),
+                    to.stride as usize,
+                );
+            }
+        }
+        if to.track {
+            moved.push((old_pos, new_pos));
+        }
+    }
+    moved
 }
 
 /// The tag of each insertion number `0 … handed` of narrow inline table `claim`, its key hashed
@@ -3162,6 +3211,60 @@ fn inline_remove(
     seq
 }
 
+/// The inline table [`inline_key_pairs`] sweeps: its store and checked base, bucket count,
+/// entry stride, first entry, and the reference to an entry position.
+struct KeySpan<'a> {
+    store: &'a Store,
+    base: *const u8,
+    count: u32,
+    stride: u32,
+    e0: u32,
+    at: &'a dyn Fn(u32) -> DbRef,
+}
+
+/// [`inline_sorted`]'s sweep: `(key, position)` of each live entry of the table, in bucket
+/// order, for buckets of `SB` bytes.  `raw` names each key part's offset and form, `None` for a
+/// part read through [`keys::int_key_part`]; `None` when such a read fails.
+fn inline_key_pairs<const N: usize, const SB: u32>(
+    t: &KeySpan,
+    raw: &[Option<(u32, u8)>; N],
+    keys: &[Key],
+) -> Option<Vec<([i64; N], u32)>> {
+    // Branch-free: every slot's pair is written at the next free place and only a live slot
+    // moves that place on — whether a slot is live follows the key's hash, so a branch on it
+    // mispredicted on most slots.  A dead slot's entry bytes lie inside the checked record.
+    let base = t.base;
+    let mut pairs: Vec<([i64; N], u32)> = Vec::with_capacity(t.count as usize);
+    let spare = pairs.spare_capacity_mut();
+    let mut n = 0;
+    for slot in 0..t.count {
+        // A live word is neither 0 nor a tombstone at either width (a narrow one's number is at
+        // least 1 and never `NARROW_SEQ`), so the number is the word masked, live or not.  One
+        // comparison, `TOMB` wrapping to 0: the two-sided test compiled to a branch.
+        let word = raw_u32(base, BUCKET0 + slot * SB);
+        let live = word.wrapping_add(1) > 1;
+        let seq = if SB == 4 { word & NARROW_SEQ } else { word };
+        // A dead bucket's pair is written and not kept: its read goes to the first place.  The
+        // choice is a mask, not a select: the narrow sweep compiled the select to a branch.
+        let keep = 0_u32.wrapping_sub(u32::from(live));
+        let pos = inline_pos(t.e0, (seq & keep) | (1 & !keep), t.stride);
+        let mut key = [0_i64; N];
+        for ((part, k), r) in key.iter_mut().zip(keys).zip(raw) {
+            *part = match *r {
+                Some((off, 0)) => raw_i64(base, pos + off),
+                Some((off, 1)) => i64::from(raw_u32(base, pos + off).cast_signed()),
+                Some((off, _)) => i64::from(raw_u32(base, pos + off)),
+                None => keys::int_key_part(t.store, &(t.at)(pos), k)?,
+            };
+        }
+        spare[n].write((key, pos));
+        n += usize::from(live);
+    }
+    // SAFETY: the first `n` places were each written above (`n` never passes `slot`).
+    unsafe { pairs.set_len(n) };
+    Some(pairs)
+}
+
 /// [`records_sorted`] for an INLINE table whose key is one to four integer parts: one sweep of
 /// the slots reads each live entry's key parts (the bytes [`keys::int_key_part`] reads) into
 /// `([i64; N], position)`, and the pairs are sorted by key — no list of records first, no
@@ -3210,31 +3313,21 @@ fn inline_sorted<const N: usize>(
         let off = u32::from(k.position);
         (off + width <= stride).then_some((off, form))
     });
-    // Branch-free: every slot's pair is written at the next free place and only a live slot
-    // moves that place on — whether a slot is live follows the key's hash, so a branch on it
-    // mispredicted on most slots.  A dead slot's entry bytes lie inside the checked record.
-    let mut pairs: Vec<([i64; N], u32)> = Vec::with_capacity(count as usize);
-    let spare = pairs.spare_capacity_mut();
-    let mut n = 0;
-    for slot in 0..count {
-        let seq = bucket_seq(raw_u32(base, BUCKET0 + slot * h.sb), h.narrow);
-        let live = seq != 0 && seq != TOMB;
-        // A dead bucket's pair is written and not kept: its read goes to the first place.
-        let pos = inline_pos(e0, if live { seq } else { 1 }, stride);
-        let mut key = [0_i64; N];
-        for ((part, k), r) in key.iter_mut().zip(keys).zip(&raw) {
-            *part = match *r {
-                Some((off, 0)) => raw_i64(base, pos + off),
-                Some((off, 1)) => i64::from(raw_u32(base, pos + off).cast_signed()),
-                Some((off, _)) => i64::from(raw_u32(base, pos + off)),
-                None => keys::int_key_part(store, &at(pos), k)?,
-            };
-        }
-        spare[n].write((key, pos));
-        n += usize::from(live);
-    }
-    // SAFETY: the first `n` places were each written above (`n` never passes `slot`).
-    unsafe { pairs.set_len(n) };
+    // The bucket width is a constant inside the sweep: read from the header, it kept the
+    // compiler from moving the per-part `match` out of the loop, a mispredicted jump per bucket.
+    let span = KeySpan {
+        store,
+        base,
+        count,
+        stride,
+        e0,
+        at: &at,
+    };
+    let mut pairs = if h.narrow {
+        inline_key_pairs::<N, 4>(&span, &raw, keys)?
+    } else {
+        inline_key_pairs::<N, 8>(&span, &raw, keys)?
+    };
     // The key alone: a hash's keys are unique, so the pairs never tie, and the comparison of
     // the key without the position was a third cheaper on a 5,000-entry sort.
     if N == 1 {
