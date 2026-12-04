@@ -742,6 +742,16 @@ empty it.  **`LOFT_NO_HOLDER_OUT_OF_LINE=1`** keeps it a tagged in-line record, 
 fill or a `null` is lost
 (`loft-suite/rules/layout/L-OutOfLine/a-holders-field-of-a-recursive-type-is-a-child-wherever-it-sits.loft`).
 
+**A recursive struct's `τ?` field links a tagged `__nullable<τ>` record (`@C182`,
+`@FR-L-OutOfLine`, `@FR-B-RefType-Return`, default-ON, layout, both backends)**: the place of
+every `τ?` is a record whose tag says whether `τ` is there, so a field, a `vector<τ?>` element
+and a link are one shape, and `pl(h) = Tree { … }` / `pl(h) = null` fill and empty the slot by
+name, through a function value and through a link to the call.  **`LOFT_NO_LINKED_TAG=1`**
+links the field to `τ` itself: those fills and nulls are lost (10 cells of the place matrix,
+`plans/236-feature-crossings/probes/p2-recursive/place-matrix/place_matrix.py`), and a plain
+bind `u = h.next` aliases the node where `@FR-B-Copy` copies it
+(`loft-suite/rules/binding/B-RefType-Return/a-writable-place-return-of-a-recursive-record-fills-and-empties-its-slot.loft`).
+
 **A generic enum's variant binds a type variable through its enum (`@FR-G-Type`, `@FR-C-Var`,
 default-ON, parse time, both backends)**: `o = Yes { v: 5 }; has(o)` binds `has<T>(o: Opt<T>)`'s
 `T` to `integer`, and `has(No)` is refused naming `T`.  **`LOFT_NO_VARIANT_TYPE_BIND=1`** matches

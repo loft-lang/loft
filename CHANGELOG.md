@@ -17,7 +17,7 @@ invariants, internal phase numbers)?  See
 ### May need a change in your code
 
 **A bind copies; `&` is the link.**  `c = o.inner`, `e = v[i]`, `e = v[i]?`, `a = vv[0]` and
-`e = first(s)` now give `c` its own value, as `d = v` always did: a write through `c` no longer
+`e = first(s)` — and `u = t.next` on a recursive record — now give `c` its own value, as `d = v` always did: a write through `c` no longer
 reaches `o`, and a later write to `o.inner` no longer shows in `c`.  Write `c = &o.inner` where
 the program means the place itself.  Nothing is copied where nobody can tell — a binding only
 read stays as cheap as before.  Where `&` cannot be written (on `v[i]!`, a `??` chain or inside a
@@ -163,7 +163,11 @@ write now lands as `p.inner = …` does.
 `struct Holder { u: Tree?, … }`, `pl(h) = Tree { … }` (`pl` declared `-> &Tree?`), `r = &h.u;
 r = …` and `r = null` were silently lost when `h.u` was absent (and the link's write over a
 present one too), while `h.u = …` worked.  Such a field is now stored as a child record, as
-`left` and `right` inside a `Tree` already were, so every place that names it writes it.
+`left` and `right` inside a `Tree` already were, so every place that names it writes it.  The same
+now holds for a `Tree` itself: `g = rkid; g(t) = Tree { … }` and `g(t) = null` (a function
+value of `fn rkid(t: Tree) -> &Tree? { t.right }`), and a place return of a `vector<Tree?>`
+element, fill and empty the slot; they were lost before.  A value read from the slot's own
+tree (`rkid(t) = t.right.right`) moves up as `t.right = t.right.right` does.
 
 **A generic enum's variant names its type argument.**  With `enum Opt<T> { No, Yes { v: T } }`,
 `o = Yes { v: 5 }; has(o)` was refused ("`has` cannot tell what T is") although the field
