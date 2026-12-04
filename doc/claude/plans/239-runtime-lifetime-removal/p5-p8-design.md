@@ -1,0 +1,383 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# @PLN239 P5–P8 — the phases cut into steps
+
+The README's phases P5–P8, each cut into steps that can be compared exactly and can go red on
+their own ([loft-plan-workflow § Cutting a phase](../../../../.claude/skills/loft-plan-workflow/SKILL.md)).
+Every `file:line fn` below was read from the plan's branch; line numbers drift, the function
+names do not.  A static replacement here is a hypothesis: the step that builds it is
+also the step that can show it false, and a false one stops the phase and goes back to the
+owner (README § Phases) — it never adds a mechanism to get through.
+
+## The comparison kit (every step)
+
+No switch inside the compiler checks its own facts; every step is judged from outside.
+
+| Tool | What it answers | Read as |
+|---|---|---|
+| `scripts/introspect_diff.sh OLD NEW` (and `--c`) | is the emission byte-identical, IR+bytecode or C, per corpus file | `IDENTICAL n/m` from the script's exit, never from a pipe |
+| the per-function filter (P5 S1) | the same, restricted to the functions a class list names | P5's gate |
+| `make suite ARGS="<cells> --mode both-c"` | the guard cells' values on both backends | hand-computed values |
+| `LOFT_STRICT_STORES=1 LOFT_POISON=1`, the leak gate | use after free, re-free, leak | clean |
+| `scripts/own_sweep.py --cell <c>` | the store-records checker sees the defect | CLEAN with the cure, CAUGHT with it off |
+| `make falsify GUARD=<cell>` | a new cell fails on the build it guards against | a receipt line in the cell |
+| `scripts/runtime_lifetime.py --against <prev step>` | the floor falls for the step's rows and rises for none | read `--sites` for moves |
+
+"Plain functions" below means a function whose closure builds are all confined or single-holder
+(README § The plain path).  P5's owner condition is that their emission never changes.
+
+## P5 — closure values are values
+
+**Goal.** No count, identity test, liveness test or take-over decides a closure's release: each
+closure value has one owner per program point, chosen by the compiler (D1, V1–V3).
+
+**Prerequisites.** P1c (one class per closure build, the plain lowering for confined and
+single-holder builds) and P3 (one ownership per local).  P4's function-value convention
+(a callee answers its fn-ref parameter, or not, by summary) is used in S6.
+
+**The reading of D1 this design takes.** D3's last paragraph: *the holder the compiler proves
+lives longest owns, the others borrow*.  Applied to closures it splits D1's per-run class in two:
+
+- **static-order holders** — several holders whose ends the compiler can order (two copies in
+  one scope, a host and a copy of its field): the longest-lived owns, the rest borrow, sharing
+  stays.  No answer changes.  2273 n1, n2, n4 and n7 stay `4 5 6`, `4,5,6, 7`, `4 5 7`, `4 5`.
+- **per-run holders** — the ends are known only per run (a keep in one arm of a loop pass, an
+  element of a `vector<fn>`, a returned tuple member, a generator, a callee replacing a field
+  the caller holds a copy of): V2/V3 copies, and only here does an answer change.
+
+D1's table marks n1/n2/n4/n7 as changing; this design keeps them (open question 1).
+
+### Current code (verified)
+
+| Group | Site | What it decides |
+|---|---|---|
+| M1 raise | `src/parser/fields.rs:3364 fn_ref_field_copy` emits `OpCopyClosure`; callers `expressions.rs:6942`, `control.rs:2950/14434` (`copy_returned_fn_field`) | a kept field read is a sharing copy |
+| M1 count | `src/database/closure_share.rs:58 Stores::copy_closure_record`, `:122 share_with_closure_copy`; `allocation.rs:1748` in `free_named` (`release_closure_share`); field `database/mod.rs:566` | the last holder frees |
+| M1 C twin | `src/c/loft_keyed.h:1145 loft_copy_closure` (raise); `loft_store.h:304` field; `loft_rt.h:1893` reset, `:2372` in `loft_free_ref` (take back); `store/layout.rs:63` | same, C |
+| M5 | `src/scopes/closure_keep.rs:390 closure_keep_stand_down` (`:407` detach, `:423` identity); `:780 fnref_call_rebind` (`:831`, the callee half — P4) | which fn-ref name lets go last |
+| M6 | `src/capture_takeover.rs:85 rewrite`, called from `src/scopes.rs:926` | a kept closure takes its argument's store over at each owner release |
+| M2-A1 | `closure_keep.rs:55 closure_keep_unless_shared` (63), `:92 closure_keep_detach` (172, 189), `:230 closure_keep_pass_end` (331), `:441 closure_keep_backing` (465), `:565 closure_keep_handover` (593); `get_free_vars.rs:1631 fnref_stand_down` (1698), `:1742 captured_record_stand_down` (1756), `:1930 fnref_holder_stand_down_stmt` (1937), `:1945 record_stand_down_stmt` (1951); `rebound_captures.rs:301 detach_if_held` (303), `:519 release_unless_named` (520), `:693 keep_leaving_captures` (694); `drops.rs:271 adopted_backing_detach` (334); `parser/vectors.rs:2672 emit_lambda_code_in` (2900) | the last name of a loop-built record |
+| M2-A2 | `capture_builds.rs:1364 free_unless_leaver_holds` (1398); `owner_handover.rs:117 handover` (120); `capture_adoption.rs:378 detach_shared_names` (391/427/431); `scan.rs:138 owner_slot_give_back` (159), `:309 scan_inner` (799, 863); `scan_set.rs:393 scan_set` (2515) | which coexisting record owns (L-CapOne per run) |
+| M2-F | `parser/expressions.rs:5420 keyed_rebind_mint` (5430) | a rebind of a captured keyed local mints while a record shares it |
+| M3-G6 | `vectors.rs:2672 emit_lambda_code_in` (2877); `get_free_vars.rs:223 get_free_vars` (817, 1088, 1111); `capture_builds.rs:1317 free_unless_record_built` (1342) | free a displaced capture unless the rebuild refilled it |
+| M4 A–D | `capture_adoption.rs:170 cascade_before_record_frees` (173), `:227 patch` (281), `:440 guarded`; `get_free_vars.rs` 1941, 1955; `owner_handover.rs:100 live` (104); `rebound_captures.rs:248 record_live` (252), 522 | is the record's store still allocated |
+| M12 | `src/state/mod.rs:1589 State::drop_fn_ref` (the `is_none_or(Store::is_free)` return); `src/c/fnval.rs:330 drop_code`, the emitted `loft_drop_closure`'s `if (!loft_store_live(cx, f.clos)) return;` | a cascade skipped because another path freed the store |
+
+Rules that state the run-time decision: `(L-CapKeep)` (`formal/closures.md:125`, "decided by
+store identity", "the closure-copy share"), `(L-CapRebind)` (:172), `(L-CapHeap)` (:72, sharing
+past an escape), `(L-CapOwn)` (:99, the take-over clause), `(L-CapOne)` (:147), and @C180
+(`DESIGN_DECISIONS_OWNERSHIP.md:387`).  Guard cells: `loft-suite/rules/closures/L-CapKeep/*`
+(2273, 2512, 2719 ×7, two unnumbered), `L-CapOwn/*` (1473–2504, 2747 ×5, seven unnumbered),
+`L-CapRebind/*`, `L-CapOne/*`; `tests/closure_share_use.rs` (three tests pinning M1's sites).
+
+### Steps
+
+**S1 — the per-function gate (S).**  `introspect_diff.sh --functions LIST` compares only the
+named functions' sections of the IR, bytecode and C; LIST comes from the class line P1c prints
+per closure build in `loft introspect` (a report, not a check; if P1c prints none, S1 adds it).
+Nothing in the compiler's emission changes.  *Comparison:* the tool against itself (IDENTICAL),
+then against a scratch build that changes one op in one confined function (must read DIFFERENT
+and name that function), then one that changes a per-run function only (must read IDENTICAL over
+the plain list).  *Red if wrong:* either scratch build reads the other way — the gate is vacuous.
+
+**S2 — the census and its prediction (XS).**  Over the corpus and the suite, each P5-group
+decider site is tagged with the class of the function that emits it, and each per-run build with
+static-order or per-run holders; D1's copy cost is the count of escapes whose source is used
+after.  *Prediction, written first:* no P5 decider in a plain function (P1c removed them); every
+2273 n-cell function in the static-order class; c8/e6 of the 2747 cells per-run.  *Red if
+wrong:* a decider in a plain function (P1c is incomplete: back to P1c), or a cell in the other
+class than predicted (the classification is wrong: stop).
+
+**S3 — static-order copies borrow (M).**  `fn_ref_field_copy` keeps emitting `OpCopyClosure`
+only where S2 says per-run; a static-order copy becomes a borrowing copy (every capture slot the
+`dbref_borrow` shape) and raises no share.  Where the host's field is overwritten or the host
+released while such a copy lives, the overwrite MOVES the displaced record's owned captures into
+the longest-lived copy (a static move at that site, `L-CapOne`'s "the one that leaves").  Plain
+functions byte-identical; per-run functions identical (they keep `OpCopyClosure`).  *Cells:*
+2273 entire, unchanged values (d3 `4 5 7`, n1 `4 5 6`, n2 `4,5,6, 7`, n4 `4 5 7`, n7 `4 5`,
+f1–f5, c5, c6, k1–k4); 2512.  *Red if wrong:* a re-free or leak under strict stores, a value
+that diverges, `own_sweep` not CLEAN.  `runtime_lifetime.py`: M1 sites unchanged (the code
+stays), the emitted `OpCopyClosure` count falls to S2's per-run count.
+
+**S4 — V3, the move at the escape (S).**  A factory's closure over a parameter that escapes
+(`f = g`, an outer local, a return) at the argument owner's last use takes the store by MOVE at
+that statement: the owner slot is filled there and the owner nulled, so its later release frees
+null (the value's presence, V1).  `capture_takeover::rewrite` stops asking for those owners; it
+still runs for an owner used after the escape (S9).  *Cells:* the 2747 cells' c1/e1 and B10 e1
+(`r102`, each hook once), B15 `7702`.  *Red if wrong:* a hook twice or never, a use after free
+under poison.  Plain functions byte-identical.
+
+**S5 — the loop keep is a move (M).**  A record built in a loop pass and kept in an outer local
+(`if i == 1 { f = g; }`) moves into that local at the keep; the displaced value of `f` is
+released at the rebind, and a pass nobody kept releases its record at the pass end, as
+`(L-CapKeep)`'s block rule already says.  Captures borrowed from the living frame stay borrowed
+(k1).  Removes the M2-A1 and M4 sites of `closure_keep_unless_shared`, `closure_keep_detach`,
+`closure_keep_pass_end`, `closure_keep_backing`, `closure_keep_handover`,
+`closure_keep_stand_down` (M5's `:407`), `fnref_stand_down`, `fnref_holder_stand_down_stmt`
+(1937, 1941).  *Hypothesis to falsify first:* a keep inside an arm needs no run-time fact,
+because the move nulls `g` in that arm and `g`'s pass-end release frees what `g` still holds —
+the record on the passes that did not keep it, null on the one that did.  *Cells:*
+`L-CapKeep/2719-*` (7), `each-run-of-a-build-in-a-loop…`, `a-kept-closure-shares…`; confine
+probes c1–c3, e1–e3.  *Red if wrong:* any of them under strict stores; a change in a plain
+function.  `(L-CapKeep)`'s "decided by store identity" sentence is restated here.
+
+**S6 — rebinds and rebuilds (M).**  A whole rebind of a captured local (`(L-CapRebind)`) and a
+rebuild of a closure that displaces its captures decide from P3's per-local ownership fact:
+a rebind after a build in the same path mints fresh and leaves the record its store; a second
+rebind finds the local owning its own store and replaces in place.  Where P2/P3 leave the two
+states joined, the lowering mints in both (an extra store, unobservable) and the displaced store
+is released in the arm that owns it (P2's per-arm placement).  Removes M2-F
+(`keyed_rebind_mint`), M3-G6 (`emit_lambda_code_in` 2877/2900, `get_free_vars` 817/1088/1111,
+`free_unless_record_built` 1342), `rebound_captures.rs` (303, 520, 522, 694, `record_live` 252),
+`record_stand_down_stmt` (1951/1955), and M5's callee half if P4 did not already.  *Cells:*
+`L-CapRebind/*`, `L-CapOwn/a-rebind-releases…`, `a-rebuild-in-a-loop…`, 2354, 2284.  *Red if
+wrong:* a capture reads the rebind's value (should read the build's), a leak of the first fresh
+store.  `(L-CapRebind)` restated without "decided by identity".
+
+**S7 — one owner among coexisting records, per path (M).**  `(L-CapOne)` is already static
+per program text; its run-time half picks the owner when the leaver is known only per run.
+With S4–S6 every leave is a move at a statement, so the leaver is known on each path, and the
+owner is the record built on that path.  Removes M2-A2 (`free_unless_leaver_holds`,
+`handover`, `detach_shared_names`, `owner_slot_give_back`, the two `scan_inner` tests,
+`scan_set` 2515, `adopted_backing_detach`, `captured_record_stand_down`) and M4 A–C
+(`cascade_before_record_frees`, `patch`, `guarded`, `owner_handover::live`).  *Cells:*
+`L-CapOwn/1473, 1474, 1476, 1606, 1609, 1610, 2352, 2487, 2504`, the unnumbered `L-CapOwn`
+cells, `L-CapOne/*`.  *Red if wrong:* a hook twice or never, a leak.
+
+**S8 — V2 for per-run holders; M1 deleted (M).**  `OpCopyClosure` copies the stores the record
+owns and borrows what it borrows; no share is raised anywhere, so the count goes:
+`closure_share.rs`, `ClosureShares` (`database/mod.rs:566/964/1833`, `allocation.rs:3255`), the
+`release_closure_share` branch of `free_named`, the C field, its reset, its take-back in
+`loft_free_ref` and its raise in `loft_copy_closure`, `store/layout.rs:63`.
+`tests/closure_share_use.rs` asserts the names are absent (P8 widens it).  *New cells, each
+`make falsify`'d against the S7 build:* s2 (a copy kept in a `vector<fn>`), s3 (a returned tuple
+member), x1 (a callee replaces the field the caller copied), s7 (a copy kept by a generator) —
+each is a shipped defect today (corruption, use after free, leak) and sound after.  *Red if
+wrong:* those cells, or any 2273 value moving (S3 kept them shared).  `(L-CapKeep)`'s
+share-count paragraph restated as V2.
+
+**S9 — the meaning change: a write after the keep is not seen (S).**  An escape whose source is
+used after it COPIES at the escape (V3); the rest of `capture_takeover.rs` goes with its call at
+`scopes.rs:926` and `LOFT_NO_CAPTURE_TAKEOVER`.  *Cells re-asserted:* the 2747 cells' c8 and e6
+(`r105` → `r102`; with `&` the old answer stays, a new cell shows it), plus any 2273 n-cell the
+owner's answer to open question 1 moves.  `(L-CapOwn)`'s take-over clause and `(L-CapHeap)`'s
+sharing past an escape restated; @C180 marked superseded by the D1 entry; the PR carries
+`freeze:broken`; a CHANGELOG line: *a closure kept past the owner of a value it captured no
+longer sees writes made to that owner after the keep; capture with `&` to share it.*  *Red if
+wrong:* any other cell moves.
+
+**S10 — the closure skips become the re-free check (XS).**  `drop_fn_ref`'s `is_free` return
+and `loft_drop_closure`'s `loft_store_live` return go: a closure store freed before its own
+cascade is a re-free, reported by the existing `@FR-H-FreeTwice` detector (`free_named`'s
+already-free branch, `loft_refree_fail`) — no new run-time error.  *Comparison:* the full suite
+`--mode both-c` and the corpus under strict stores.  *Red if wrong:* a re-free fault names the
+path S3–S9 left releasing early.
+
+P5's gate holds at every step: S1's tool over the plain list reads IDENTICAL, IR and `--c`.
+
+## P6 — generators: the static owner (D3, A1)
+
+**Goal.** No hold count decides when a generator frame, or an argument it was handed, is
+released: among its holders the one the compiler proves lives longest owns, the others borrow.
+
+### Current code (verified)
+
+| Group | Site | What it decides |
+|---|---|---|
+| M9 count | `src/database/allocation.rs:1045 Stores::hold_for_frame`, `:1061 release_frame_hold`, `:1086 orphan_if_frame_held` (called in `free_named` at 1742), `:1099 detach_if_frame_held` (called by `state/io.rs:984 alloc_record_prefill`, 1020); fields `store.rs:751 frame_holds`, `:753 orphaned` | a caller's free only orphans a store a frame holds |
+| M9 take | interpreter `state/mod.rs:2416 hold_arg_stores`, from `:2492 coroutine_create`; C `src/c/body/generator.rs:592 write_creator` emits `loft_hold_for_frame` (618) | every generator call holds every heap argument |
+| M9 C | `loft_rt.h:3105 loft_hold_for_frame`, `:3113 loft_release_frame_hold`, `:2349 loft_free_ref` (orphan at 2366), `:2046 loft_database` (2051) | same, C |
+| M9 readers | `allocation.rs:1195` (content swap), `:4672 reset_pool_root` (4678); C `loft_swap_in` (4743), `loft_database_room` (5796), `loft_reset_pool_root` (8762) | an optimisation skipped on a held store |
+| M10 | `OpCoroutineRetain` (`default/02_files.loft:1175`), emitted by `src/scopes/handles.rs:180 retain_shared_handles`; `state/mod.rs:2890 coroutine_retain` (also counts vector-cursor holders, `cursor_counts`), `coroutine_host.rs:196`; `CoroutineFrame.holds` (`state/mod.rs:509`); `free_coroutine` (2193, the `holds > 1` return at 2197); `loft_gen_free` (`loft_rt.h:3123`, `holds > 1`) | the last holder frees the frame |
+| M12 | `free_coroutine`'s owned-store loop (`state/mod.rs:2236`): skips a store no longer live | a local the generator's own scope already freed |
+
+Rules: `(G-Arg-Rebind)` (`formal/coroutines.md:80`, "released when both the frame and the
+caller's scope are done with it"), `(G-Hold)` (:229, "the frame is released with the last").
+Cells: `rules/coroutines/G-Hold/*` (6), `G-Arg-Rebind/*` (3), `G-Arg-Share/*`; probes `d3/g1–g6`.
+
+### Steps
+
+**S1 — the probes become cells (XS).**  g1–g6 move into `G-Hold`, `G-Arg-Rebind` and
+`G-Arg-Share` with today's values (`6`; `6 1`; `33`; `1 20 3 40`; `a1 b2`; `8`), both backends,
+strict stores; each `make falsify`'d against a scratch build without the hold (g4/g5 also
+against `LOFT_NO_HANDLE_RETAIN=1`).  *Red if wrong:* a cell that passes with the hold gone is
+vacuous and is rewritten before S2.
+
+**S2 — confined generator calls borrow (S).**  P1c's classification applied to `iterator<T>`
+values and generator calls: a call whose iterator is confined to the caller's scope and whose
+heap arguments are not rebound while it lives (g1, g4, g6) uses a creator that takes no hold;
+the scope order already releases the iterator before the argument.  A generator called both
+ways gets one creator per use (D2's rule): no flag reaches the frame.  Programs without a
+generator: whole-corpus IDENTICAL.  *Cells:* g1, g4, g6, `G-Arg-Share/*`.  *Red if wrong:* a
+use after free under poison (an argument released before the frame's last advance).
+
+**S3 — a rebind while borrowed waits in the caller (S).**  `v = …` while a confined iterator
+over `v` lives moves the displaced value into a hidden local of the iterator's scope, released
+after the iterator's end — a placed release.  `detach_if_frame_held`'s use in
+`alloc_record_prefill` and the orphan branches in `free_named`/`loft_free_ref` stop being
+reached.  *Cells:* g2 (`6 1`), `2067-a-caller-rebind…`, `a-re-minted-buffer…`.  *Red if
+wrong:* the frame reads the new value, or the old one leaks.
+
+**S4 — an escaping iterator takes its arguments by move (S).**  An iterator that is returned
+or stored in a longer-lived holder (g3) takes its heap arguments by move at the call (the
+by-move creator); the frame's end releases what it owns.  `(G-Arg-Rebind)` restated: the
+frame borrows from a caller that outlives it, or owns what was moved in.  *Cells:* g3 (`33`),
+`a-vector-cursor-or-generator-outliving-its-caller…`.  *Red if wrong:* a leak, or the
+caller's later use of a moved argument (a refusal the cell expects).
+
+**S5 — the hold readers, then M9 deleted (M).**  The four optimisation gates that read
+`frame_holds` read a static fact instead: the compiler does not apply the content swap or the
+pool reset to a store a live iterator's deps name (unverified: which ops reach `swap` and
+`reset_pool_root`; S5 starts by listing them).  Then the count goes: the two fields,
+`hold_for_frame`, `release_frame_hold`, `orphan_if_frame_held`, `detach_if_frame_held`,
+`is_frame_held`, `hold_arg_stores`, the C twins and `write_creator`'s hold line.  *Comparison:*
+IR IDENTICAL between S4 and S5 builds outside the gated ops; suite.  *Red if wrong:*
+`G-Arg-Share` (a mutation seen at the next advance) or a swap that moved a borrowed store.
+
+**S6 — several handle holders (M).**  `retain_shared_handles`' cases become static: a second
+holder in the same scope borrows (g4: `w` ends before `h`); a holder that outlives the source
+takes by move and the source becomes a view (g5, from a callee summary "stores its handle
+parameter in another holder", the sibling of `(L-Escape)`'s "callee keeps its parameter"); a
+handle handed to a generator is borrowed by its frame when confined, moved otherwise.
+`OpCoroutineRetain`, `CoroutineFrame.holds`, the `holds > 1` returns, `coroutine_retain` (and
+its cursor-holder counting) go.  `(G-Hold)` restated: each frame has one owning holder.
+*Cells:* g4 (`1 20 3 40`), g5 (`a1 b2`), `G-Hold/*`.  *Red if wrong:* a frame released while a
+holder advances it, a moved handle read again.
+
+**S7 — the frame skip becomes the re-free check (XS).**  The generator's scope exit nulls the
+slot of each local it frees (a release nulls its source, V1), so `free_coroutine`'s walk finds
+null and its `live` skip goes; a freed store there is a re-free for the existing detector.
+*Cells:* the early-`break` generator cells (loft#835; unverified cell names), `G-Own/*`.
+*Red if wrong:* a re-free fault.
+
+## P7 — references inside one store (D5)
+
+**Goal.** A `reference<T>` write is admitted only where the compiler proves the target a place
+in the holder's own store; every other write, copy or hand-off is refused where it is written,
+and nothing decides a link's lifetime at run time.
+
+### Current code (verified)
+
+| Piece | Site |
+|---|---|
+| the analysis | `src/scopes/stored_refs.rs:126 stored_reference_homes`; the walk's `:950 write`, `:1157 copy`, `:767 root`, `:818 home`, `:832 chain`; the callee summary `ParamPair` (:37) |
+| its verdicts | `Hoist` (:49) → `:350 insert_hoists`; `Place` (:61) → `:386 apply_places`, `:475 keep_placed_results`; `Evacuation` → `:202 insert_evacuations`, with the M2-E guard `:295 not_evacuated` |
+| where it runs | `src/parser/match_fields.rs:1863 check_reshape_under_reference` (the refusal is a `diagnostic_at!` `Level::Error` at the write's line); `scopes.rs:920/923` |
+| the copy-out | `OpEvacuate` (`default/01_code.loft:2101`), `src/database/structures.rs:4878 Stores::evacuate`, C `loft_rt.h:8685`, `c/body.rs:11722/11911`; `LOFT_NO_REF_HOME` (`keys.rs:2849`) |
+| the cascade test (M2-E) | `src/parser/definitions.rs:11082 push_field_releases`: `if OpDistinctStore(field, self) skip else <hook>` for a pointer field (≈11116) |
+| the views | `hash_sorted`, `hash_unsorted`, `radix_sorted`, `trie_prefix`, `spatial_range` (`default/01_code.loft` 1869–1913), each a fresh `vector<reference<T>>` in a store of its own, emitted by `parser/collections.rs` (~4740) for `for e in h` and the slices |
+
+Rules: `(H-RefHome)` (`formal/heap.md:368`), `(H-RefSet)` (:384), `(H-Removed)` (:358).
+
+### The proof the compiler makes
+
+`store_root(x)` follows `Function::tp(x).depend()` from a place's root variable (`Walk::root`)
+to the variable that owns the store — the end of `Walk::chain`, a parameter included.  A write
+`h.f = t` (`OpSetDbRef` into a user's `reference<T>` field) is **admitted** iff
+`store_root(root(h)) == store_root(root(t))`: the same local, or the same parameter.  So
+`b.items[i].next = b.items[j]` and `g.root = g.nodes[0]` are admitted; a link between two
+locals (`a.next = tail`), between two parameters, to a literal or a call result (each mints
+its own store) is refused.  A value read through another link (`h.r = g.r`) names a place in
+`g`'s store, so it is judged as `g`.  Each write is judged in its own function: the callee
+summary goes, because a callee linking two of its parameters is refused in the callee.  A
+copy of a record whose reference fields are not statically null into another store
+(`out.hs += [h]`) is refused at the copy; a literal with a null link is admitted.
+
+**The refusal** stays where it is raised today — `Walk::write`/`Walk::copy`, reported by
+`check_reshape_under_reference` at the write's line — with this text (no plan tags):
+
+> `a.next` would link to a record in another store: a `reference<L>` can only link records
+> that live in the same store as the holder. Keep the records in one collection and link
+> them there (`list.nodes[0].next = list.nodes[1]`), or give the field the type `L?` so the
+> holder owns its own copy.
+
+### Steps
+
+**S1 — the admission rule measured (XS).**  A temporary probe at `Walk::write` (uncommitted, as
+D5's own count was) prints the verdict per write over the 92 programs that declare a reference
+field.  *Prediction:* the 4 in-store programs all admitted, the 54 cross-store all refused, and
+no admitted write reaches `Hoist`, `Place` or `Evacuation`.  *Red if wrong:* an in-store write
+the deps cannot prove (the proof needs widening: back to the owner before S3).
+
+**S2 — in-store cells (XS).**  New cells under `H-RefHome`, hand-computed, both backends: an
+element linked to an element of one vector field; a holder's field linking an element of its
+own collection; a parameter's collection linked internally; a target removed reads null
+(`H-Removed`); a `for e in h` element linked to another record of `h`.  They pass today and
+must pass after every later step.  Every probe r1–r7 is a cross-store shape, so none of them is
+among these.  *Red if wrong:* a cell fails today (the admitted shape does not work yet).
+
+**S3 — the meaning change: the refusal (M).**  `Walk::write`/`copy` apply the proof above and
+refuse the rest with the message; the `ParamPair` summary goes.  The 54 programs are rewritten
+in an in-store spelling or become refusal cells (`@EXPECT_ERROR`; r1–r7 among them).
+`(H-RefHome)` restated as the in-store rule; `freeze:broken`; CHANGELOG: *a `reference<T>`
+field now links only records in its holder's own store; a link to another variable's record is
+refused — keep linked records in one collection, or use a `T?` field to own one.*  *Red if
+wrong:* an S2 cell refused, or a program outside the 54 refused (S1 under-counted).
+
+**S4 — the home machinery deleted (S).**  `Hoist`/`Place`/`Evacuation`, `insert_hoists`,
+`apply_places`, `keep_placed_results`, `insert_evacuations`, `not_evacuated`, `OpEvacuate` and
+`Stores::evacuate` with its C twin, `mark_ref_home`, `LOFT_NO_REF_HOME`.  *Comparison:*
+whole-corpus `introspect_diff.sh` S3 → S4, IR and `--c`: IDENTICAL, since after S3 no program
+reaches them.  *Red if wrong:* any DIFFERENT file names a reach S1 missed.
+
+**S5 — the cascade never releases through a link (S).**  `push_field_releases` emits nothing
+for a pointer field (the `__closure_` capture release stays unconditional, unchanged).  The
+target's hooks run once, by the collection or `T?` field that owns it.  *Comparison:* the
+diff touches only cascades of types with a reference field.  *Cells:* S2's, with hook counts;
+the remaining `H-RefHome` cells.  *Red if wrong:* a hook twice or never, a leak.
+
+**S6 — the views are views (S).**  The scratch of `for e in h` and of the slices is typed with
+deps on the collection, so an element read from it is a place in the collection's store
+(admitted as a link target inside that store) and the scratch cannot outlive the collection;
+its own store is released by its loop, a placed release.  *Cells:* S2's `for e in h` cell, a
+refused write of such an element into another store's holder.  *Red if wrong:* a refusal of
+the in-store case, or an admitted cross-store one.
+
+## P8 — the end state
+
+**Goal.** Nothing in the register remains outside § Allowed, and a guard keeps it that way.
+
+**S1 — the remaining skips become checks (S).**  Read the diff of P4–P7 for every liveness skip
+left (M12 has no pattern): the closure and frame skips went in P5 S10 and P6 S7; the stale
+`fnref_bufs` skip goes with M11 in P4.  Each one left is removed so that a freed store reaches
+the existing `@FR-H-FreeTwice` detector.  *Red if wrong:* the suite and the corpus under strict
+stores, both backends.
+
+**S2 — the guard (S).**  `tests/closure_share_use.rs` becomes the guard that forbids every
+pattern in `scripts/runtime_lifetime.py`'s `MECHANISMS` in `src/` and `default/`, except the
+rows § Allowed names (read from `RUNTIME_LIFETIME.md`'s Allowed table, so an acceptance is a
+doc row, not a test edit).  `make falsify` with a scratch build that adds one `OpDistinctStore`
+emitter, and one that adds a `frame_holds` field.  *Red if wrong:* either scratch build passes.
+
+**S3 — the register closes (XS).**  `runtime_lifetime.py --against origin/main` reads zero for
+M1–M6 and M8–M13; the emptied rows move to `RUNTIME_LIFETIME-history.md` (created; the
+companion does not exist yet); M7 keeps its zero row; the fault-path unwind tables stay as the
+§ Allowed row with their @C decision; M14/M15 as P0 classified them.
+
+## Open questions
+
+1. **D1's table or D3's note for 2273 n1/n2/n4/n7?** D1 lists them as changing (`4 4 5`, …);
+   D3's "the longest-lived holder owns, the others borrow" keeps them shared.  This design
+   takes D3's reading (S3), so only the 2747 c8/e6 move in S9.
+2. **Is a borrowing copy plus a static move at the overwrite (S3) "a copy owns its state"?**
+   It is unobservable only while every holder's end is static; the owner confirms that the
+   semantics of a static-order copy is sharing.
+3. **The re-free detector as P8's "check that fails the run"**: it is the existing
+   `@FR-H-FreeTwice` fault (`LOFT_ALLOW_REFREE=1` turns it off), not a new run-time error —
+   confirm this squares with the no-run-time-errors ruling (C80).
+4. **An identity test that decides no lifetime** (`(R-Alias)`'s versioned clause compares a
+   parameter's store with a buffer's): S2 of P8 forbids `OpDistinctStore` outright, so those
+   need either a different op or an Allowed row — P0's classification decides.
+5. **P7's copy refusal** (a record with a non-null link copied into another store) may refuse
+   ordinary binds of such records; P2-R1 elides most bind copies, but S1 measures how many
+   remain before S3 commits to it.
+6. **The views' scratch store**: S6 keeps a separate store typed as a view; the alternative
+   builds it inside the collection's store (no crossing at all, but a write into a `const`
+   collection's store).
+7. **One creator per use (P6 S2–S4)** doubles the creator of a generator called both confined
+   and escaping; P0's census counts such generators before S2.
+8. **P6 S5's swap and pool-reset gates**: which ops reach them is unverified; if a gate is a
+   run-time choice the compiler cannot make, it is a P6 stop, not a new test.
