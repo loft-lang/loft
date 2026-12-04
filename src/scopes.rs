@@ -921,6 +921,9 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         // `@FR-H-RefHome` — a record a parameter's reference names is copied out before its
         // home's store is freed: decided on the settled IR, where the pass placed the frees.
         insert_evacuations(data, d_nr);
+        // `@FR-L-CapOwn`, @C180 — a closure that outlives the owner of a parameter it captured
+        // takes that store over: decided on the settled IR, where the pass placed the frees.
+        crate::capture_takeover::rewrite(data, database, d_nr);
         crate::place_result::rewrite(data, d_nr);
         // `(R-ExitVector)` — a local vector returned inside the exit literal is built in the
         // return buffer's store: decided on the same IR, after the placements it may host.

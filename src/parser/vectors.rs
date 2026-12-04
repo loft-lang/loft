@@ -3676,10 +3676,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     continue;
                 }
                 let v = self.vars.var(&name);
-                if v == u16::MAX
-                    || self.vars.is_argument(v)
-                    || !matches!(self.vars.tp(v).base(), Type::Reference(_, _))
-                {
+                // A captured PARAMETER gets one too (@C180): its caller hands the store over
+                // where the closure outlives the argument's owner (`capture_takeover`).
+                if v == u16::MAX || !matches!(self.vars.tp(v).base(), Type::Reference(_, _)) {
                     continue;
                 }
                 slots.push((name, d));

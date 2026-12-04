@@ -395,5 +395,7 @@ after the call is seen inside the closure — and change what existing programs 
 as a borrow lets the closure read a store its owner has released.  Taking it over keeps both.
 
 **Revisit when.** Not stated.  Decided 2026-12-04 (owner, loft#2747).
-**Holds at:** `@C180` — `(L-CapOwn)` in [formal/closures.md](formal/closures.md).  Not built yet:
-the return's borrow of a captured parameter, the take-over at the call site, and its guard.
+**Holds at:** `@C180` — `(L-CapOwn)` in [formal/closures.md](formal/closures.md); the take-over in
+`src/capture_takeover.rs` (a captured struct parameter's owner slot, filled by the caller at the
+argument owner's release and before a loop's re-mint of a compiler temp).  Owed: a captured
+vector parameter (no owner slot yet), the store records' reading of the take-over, and the guard.

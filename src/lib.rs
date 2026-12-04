@@ -282,6 +282,7 @@ pub mod c_signature;
 pub mod cache;
 pub mod cache_gc;
 mod calc;
+pub mod capture_takeover;
 pub mod cargo_layout;
 pub mod compact;
 pub mod const_fn;

@@ -914,6 +914,11 @@ pub(super) fn capture_store_adopters(
             // no witness nothing writes it, and it leaves the cascade.
             if let Some(cap) = super::capture_builds::owner_slot_capture(data, record, a) {
                 let c = function.var(&cap);
+                // @C180 — a captured PARAMETER's owner slot is filled by the CALLER, where the
+                // closure outlives the argument's owner (`capture_takeover`): the record's.
+                if c != u16::MAX && function.is_argument(c) {
+                    continue;
+                }
                 if c == u16::MAX || !owner_slot_takes(data, function, builds, record, c) {
                     never_adopted.push((record, a));
                 }
