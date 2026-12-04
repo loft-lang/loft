@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — is a `&` parameter a live link DURING the call?  What the stored-back copy lets through (p3-field-links.md).
+// The callee removes element 0, then replaces the element the `&Rec` names: the copy is stored
+// back into what is element 0 by then, another record.  Refused by rule; its twin is q25.
+// EXPECT: error: cannot pass both `v` and a reference into it to `f`
+struct Rec { n: integer, t: text }
+fn f(x: &Rec, v: vector<Rec>) { v.remove(0); x = Rec { n: 5, t: "five" }; }
+fn main() { v = [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }]; f(v[0], v); println("{v}"); }

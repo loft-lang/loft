@@ -83,6 +83,32 @@ does not owe it. *(Owner decision 2026-07-14: "warnings are never a contract bre
 there to warn programmers about potential problems; we can learn more of them and have to warn
 about those.")*
 
+**Several views of one piece of data — the CHOICE is covered, its delivery is best effort.**
+A view of a record, a link, a `&` parameter and a loop variable are all names for data that
+lives in a structure.  What loft chose for them is part of the promise, and loft will not
+move to another model:
+
+1. A name stands for the data, not for a copy of it: while the data is in its structure, a
+   change made through one name is the change every other name reads.
+2. A name follows its element: inserting or removing OTHER elements of the collection does
+   not change which element the name stands for.
+3. A name whose element is removed keeps that element.  It can still be read and changed;
+   the changes reach the collection only when the element is added again before the name
+   goes out of scope.
+
+How far a build DELIVERS this in every combination is best effort, and is not a frozen
+surface.  Where a build falls short of the choice — a view copied where it could have
+followed, two names of a removed element that do not share a change, a write that does
+not land — what the program observes there may be brought closer to the choice in any
+release, and that is never a regression, even where the old answer was the same on every
+run and every backend (the exception to *"a stable result — kept"* in § Bug fixes).  A
+program may rely on the three points; it may not rely on its views DISAGREEING.  loft
+keeps several views correct where it can and does not undertake to do so everywhere:
+what happens between names once their data has left its structure is promised only as
+far as point 3 says.  The cases and their probes:
+[plans/236-feature-crossings/README.md § C13](plans/236-feature-crossings/README.md#c13--a-link-follows-its-element-the-owners-direction)
+and § C14.
+
 ## The promise is a ratchet — everything we add is forever
 
 The promise does not stop at the 1.0 baseline. **Every addition from contract 1 onward joins
@@ -680,7 +706,9 @@ on the old result**:
   garbage, an answer that varies with the run, the backend or the reuse of memory: no working
   program depends on it, so the fix changes nothing anyone relied on.
 - **A stable result — kept, even when it is wrong.**  An answer a program gets every run, on every
-  backend, is one a test can pin, so a program may depend on it.  Changing it is a
+  backend, is one a test can pin, so a program may depend on it.  (One area is excepted: several
+  views of one piece of data, § What is covered — there the choice is promised and an answer
+  that falls short of it is not.)  Changing it is a
   **regression**, even when the old result was "wrong" — the promise is to that program, not to
   our sense of correctness. The reconciliation is the escape valve: if
 the behavior genuinely must change, key the new behavior on a newer contract and keep the old

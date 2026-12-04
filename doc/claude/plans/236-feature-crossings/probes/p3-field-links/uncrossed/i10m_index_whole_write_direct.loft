@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — what a link to an ELEMENT means, case by case (p3-field-links.md § Element links).
+// The same write made on the place itself: the selector's key wins.
+// EXPECT: one:1 three:3 two:20 two=20 zzz=-1
+struct Rec { n: integer, t: text }
+struct Book { by: index<Rec[t]>, m: integer }
+fn bk() -> Book { b = Book { by: [], m: 0 }; b.by += [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }]; b }
+fn hn(b: Book) -> text { r = ""; for e in b.by { if r != "" { r += " "; } r += "{e.t}:{e.n}"; } r }
+fn main() { b = bk(); b.by["two"] = Rec { n: 20, t: "zzz" }; println("{hn(b)} two={b.by["two"].n ?? -1} zzz={b.by["zzz"].n ?? -1}"); }

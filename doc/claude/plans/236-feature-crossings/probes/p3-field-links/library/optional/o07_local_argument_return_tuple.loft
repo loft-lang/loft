@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a library's `pub` record built into an optional slot (p3-field-links.md § D18).
+// The literal where the optional is not a stored slot: a local, an argument, a result, a tuple member.
+// EXPECT: 9 8 7 6
+use mlib::*;
+fn ret() -> P? { P { x: 7, y: 1 } }
+fn main() { x: P? = P { x: 9, y: 1 }; t: (integer, P?) = (1, P { x: 6, y: 1 }); r = ret(); println("{x.x ?? -1} {px(P { x: 8, y: 1 })} {r.x ?? -1} {t.1.x ?? -1}"); }

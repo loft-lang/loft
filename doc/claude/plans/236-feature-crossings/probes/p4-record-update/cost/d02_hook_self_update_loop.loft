@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Defect: the same in a loop: the hook never runs, at no update and not at the scope's end.
+// EXPECT: end 3 | drop 1 uses 3
+struct Res { id: integer, uses: integer }
+fn OpDrop(self: Res) { print(" | drop {self.id} uses {self.uses}"); }
+fn work() { r = Res { id: 1, uses: 0 }; for _k in 0..3 { r = Res { uses: r.uses + 1, ..r }; } print("end {r.uses}"); }
+fn main() { work(); println(""); }

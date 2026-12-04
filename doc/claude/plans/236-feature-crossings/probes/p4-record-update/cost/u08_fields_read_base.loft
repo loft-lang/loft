@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Use case: each named field reads the BASE — a swap and a rotation on the target itself.
+// EXPECT: 2 1 | 20 30 10
+struct Pt { x: integer, y: integer }
+struct P3 { a: integer, b: integer, c: integer }
+fn main() {
+  p = Pt { x: 1, y: 2 };
+  p = Pt { x: p.y, y: p.x, ..p };
+  r = P3 { a: 10, b: 20, c: 30 };
+  r = P3 { a: r.b, b: r.c, c: r.a, ..r };
+  println("{p.x} {p.y} | {r.a} {r.b} {r.c}");
+}

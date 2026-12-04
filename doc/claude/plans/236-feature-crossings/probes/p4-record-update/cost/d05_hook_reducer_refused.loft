@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// The reducer over a type with a scope-end hook is refused: a parameter cannot be copied.
+// EXPECT: error[copy-of-droppable]
+struct Res { id: integer, uses: integer }
+fn OpDrop(self: Res) { println("drop {self.id} uses {self.uses}"); }
+fn used(r: Res) -> Res { Res { uses: r.uses + 1, ..r } }
+fn main() { r = Res { id: 1, uses: 0 }; r = used(r); println("end {r.uses}"); }

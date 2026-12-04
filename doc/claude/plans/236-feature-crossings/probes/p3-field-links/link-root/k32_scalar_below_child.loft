@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — where a cursor may START: a path through an in-line `S?` field (p3-field-links.md).
+// EXPECT: 17
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn inc(e: &integer) { e += 5; }
+fn main() { t = Tree { key: 1, left: Tree { key: 2 } }; inc(t.left.key); e = &t.left.key; e += 10; println("{t.left.key ?? -1}"); }

@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// By hand, the in-place form of u05: the recursion takes the slot, and the one new node is written where it belongs.
+// EXPECT: 1 3 4 5 8 9
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn ins(slot: &Tree?, k: integer) {
+  if slot == null { slot = Tree { key: k }; return; }
+  if k < slot.key { ins(slot.left, k); } else { ins(slot.right, k); }
+}
+fn show(t: Tree?) -> text { if t == null { "" } else { "{show(t.left)}{t.key} {show(t.right)}" } }
+fn main() {
+  t: Tree? = null;
+  for k in [5, 3, 8, 1, 4, 9] { ins(t, k); }
+  println(show(t).trim());
+}

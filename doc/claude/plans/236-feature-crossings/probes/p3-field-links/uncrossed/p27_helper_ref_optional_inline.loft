@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link under `par` into what the workers SHARE (p3-field-links.md § The third batch).
+// par: each worker the boundary: the helper takes an optional record stored IN LINE as `&Rec?` and writes it: refused.
+// EXPECT: error: par() worker work
+struct Rec { n: integer, t: text }
+struct W { r: Rec?, k: integer?, n: integer }
+fn bump(slot: &Rec?) { slot.n = 99; }
+fn work(a: W) -> integer { bump(a.r); a.r.n ?? -1 }
+fn main() { ws = [W { n: 1, r: Rec { n: 5, t: "a" }, k: 5 }, W { n: 2, r: Rec { n: 6, t: "b" }, k: 6 }]; out = ""; for a in ws par(r = work(a), 2) { out += "{r} "; } println("{out}| {ws[0].r.n ?? -1} {ws[0].k ?? -1} {ws[1].r.n ?? -1}"); }

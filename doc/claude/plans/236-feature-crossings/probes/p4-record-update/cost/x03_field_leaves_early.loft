@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Where the copy and the in-place write could differ: a named field's expression leaves early, after another field was computed; nothing may be half written.
+// EXPECT: 7 orc | 8 half
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn work(by: integer?) -> text {
+  u = Unit { hp: 7, name: "orc", items: [1, 2, 3] };
+  u = Unit { name: "half", hp: u.hp + (by ?? return "{u.hp} {u.name}"), ..u };
+  "{u.hp} {u.name}"
+}
+fn main() { println("{work(null)} | {work(1)}"); }

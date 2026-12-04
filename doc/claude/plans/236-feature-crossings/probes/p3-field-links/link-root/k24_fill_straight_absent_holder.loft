@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — where a cursor may START: a write-then-step from the root of a list (p3-field-links.md).
+// EXPECT: 7,8,.
+struct L { v: integer, next: L? }
+struct List { head: L?, n: integer }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+fn two(slot: &L?) { slot = L { v: 7 }; slot = &slot.next; slot = L { v: 8 }; }
+fn main() { h = List { n: 0 }; two(h.head); println(show(h.head)); }

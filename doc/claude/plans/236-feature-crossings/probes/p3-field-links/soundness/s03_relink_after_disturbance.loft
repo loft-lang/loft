@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a place that ends under a live link: refused, or defined (p3-field-links.md).
+// EXPECT: 9 ((- 9 -) 1 -)
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn sh(t: Tree?) -> text { if t == null { return "-"; } "({sh(t.left)} {t.key} {sh(t.right)})" }
+fn mk() -> Tree { Tree { key: 1, left: Tree { key: 2, left: Tree { key: 3, left: Tree { key: 4 } } } } }
+fn main() { t = mk(); cur = &t.left.left; k = cur.key ?? -1; t.left = Tree { key: 9 }; cur = &t.left; println("{cur.key ?? -1} {sh(t)}"); }

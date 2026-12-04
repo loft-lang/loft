@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link to an element across the growth of its container: the alternatives (README.md § C12).
+// Timing: the same by index into the container parameter.
+// EXPECT: 743886
+struct Rec { n: integer, t: text }
+fn mk() -> vector<Rec> { [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }] }
+fn work(i: integer, all: vector<Rec>, k: integer) { for r in 0..k { all[i].n = (all[i].n * 3 + r) % 1000003; } }
+fn main() { v = mk(); work(1, v, 100000000); println("{v[1].n}"); }

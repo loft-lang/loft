@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — what the batches did not cross (p3-field-links.md § The third batch).
+// The same with the holder a parameter.
+// EXPECT: 11 10,11,12,.
+struct L { v: integer, next: L? }
+struct Hold { head: L?, n: integer }
+fn mk(a: integer) -> L { L { v: a, next: L { v: a + 1, next: L { v: a + 2 } } } }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+fn nx(h: Hold) -> &L? { h.head }
+fn work(a: Hold) -> integer { e = &nx(a); e = &e.next; e.v ?? -1 }
+fn main() { h = Hold { n: 1, head: mk(10) }; r = work(h); println("{r} {show(h.head)}"); }

@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link under `par` into what the workers SHARE (p3-field-links.md § The third batch).
+// par: each worker the write is in a lambda the link is handed to: refused.
+// EXPECT: error: par() worker work
+struct L { v: integer, next: L? }
+struct Rec { n: integer, t: text }
+struct Book { by: hash<Rec[t]>, m: integer }
+fn mk(a: integer) -> L { L { v: a, next: L { v: a + 1, next: L { v: a + 2 } } } }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+fn work(a: L) -> integer { g = fn(slot: &L?) { slot.v = 99; }; cur = &a.next; g(cur); cur.v ?? -1 }
+fn main() { ls = [L { v: 1, next: mk(10) }, L { v: 2, next: mk(20) }, L { v: 3, next: mk(30) }]; out = ""; for a in ls par(r = work(a), 2) { out += "{r} "; } println("{out}| {show(ls[0].next)} {show(ls[2].next)}"); }

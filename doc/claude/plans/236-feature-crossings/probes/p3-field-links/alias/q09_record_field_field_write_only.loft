@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — is a `&` parameter a live link DURING the call?  A second path to the same place tells (p3-field-links.md).
+// The same with a field write only (no whole write).
+// EXPECT: new 5
+struct In { n: integer, t: text }
+struct Out { a: In, k: integer }
+fn f(x: &In, h: Out) { h.a.t = "new"; x.n = 5; }
+fn main() { o = Out { a: In { n: 1, t: "old" }, k: 0 }; f(o.a, o); println("{o.a.t} {o.a.n}"); }
