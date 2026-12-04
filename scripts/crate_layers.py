@@ -84,7 +84,7 @@ LAYERS: list[tuple[str, list[str]]] = [
         "wrapper_inline", "ws_handshake",
     ]),
     ("front", [
-        "bind_lowering", "const_fn", "const_literal", "copy_manifest", "copy_view",
+        "bind_lowering", "capture_takeover", "const_fn", "const_literal", "copy_manifest", "copy_view",
         "discharge_into", "empty_slot", "forward_walk", "gen_facts", "host_result", "host_store",
         "in_range", "ir_node", "ir_read", "ir_store", "lease", "lifetime_check", "literal_host",
         "loop_kernel_rewrite",
