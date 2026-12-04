@@ -3234,9 +3234,10 @@ pub fn length_character(self: State) {
 // in its place.
 pub fn get_slot_ref(self: State) {
   fld = self.code_u16();
+  pp = self.code_u16();
   r = self.get_stack_dbref();
   io: vector<integer> = [NULL_STORE, 0, 0];
-  crt::slot_get(io, r.store_nr, r.rec, r.pos, fld);
+  crt::slot_get(io, r.store_nr, r.rec, r.pos, fld, pp);
   self.put_stack_dbref(DbRef { store_nr: io[0] ?? NULL_STORE, rec: io[1] ?? 0, pos: io[2] ?? 0 });
 }
 
@@ -3244,16 +3245,20 @@ pub fn get_slot_ref(self: State) {
 // written into the slot cell, or moved there.
 pub fn set_slot_ref(self: State) {
   raw = self.code_u16();
+  wkt = self.code_u16();
+  pp = self.code_u16();
   v = self.get_stack_dbref();
   r = self.get_stack_dbref();
   self.load_table();
-  crt::slot_set(raw, r.store_nr, r.rec, r.pos, v.store_nr, v.rec, v.pos);
+  crt::slot_set(raw, wkt, pp, r.store_nr, r.rec, r.pos, v.store_nr, v.rec, v.pos);
 }
 
 pub fn move_slot_ref(self: State) {
   raw = self.code_u16();
+  wkt = self.code_u16();
+  pp = self.code_u16();
   src = self.get_stack_dbref();
   r = self.get_stack_dbref();
   self.load_table();
-  crt::slot_move(raw, r.store_nr, r.rec, r.pos, src.store_nr, src.rec, src.pos);
+  crt::slot_move(raw, wkt, pp, r.store_nr, r.rec, r.pos, src.store_nr, src.rec, src.pos);
 }

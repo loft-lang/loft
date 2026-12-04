@@ -9622,6 +9622,14 @@ impl Parser {
                 "OpGetField",
                 &[code.clone(), Value::Int(item_pos), Value::Int(enum_kt)],
             );
+            // `@C182`, C18 step 5b — a LINKED tagged field is written through its link, as
+            // `h.f = v` is: the value wrapped into the tagged record the link names.
+            if let Some(a_nr) = self.data.def(td_nr).attr_names.get(field).copied()
+                && self.data.field_is_out_of_line(td_nr, a_nr)
+            {
+                list.push(self.out_of_line_set(field_ref, enum_kt, value));
+                return None;
+            }
             let write = self.emit_nullable_slot_write(syn, &field_ref, value.clone(), false);
             list.extend(write);
             return None;

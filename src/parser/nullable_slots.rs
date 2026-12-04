@@ -215,6 +215,7 @@ impl Parser {
             // A struct-enum slot is the same rule with the discriminant in its own bytes.
             return self.read_through_enum_slot(code, tp);
         };
+        if std::env::var_os("LOFT_DBG_PLACE").is_some() { eprintln!("DBG rtt tp={tp:?} code={code:?}"); }
         *code = self.emit_nullable_slot_read(syn, code.clone(), tp);
         *tp = pointer;
         true
@@ -578,6 +579,78 @@ impl Parser {
         })
     }
 
+    /// `@C182`, C18 step 5b — a `&` link local re-pointed at a LINKED tagged field
+    /// (`cur = &n; …; cur = &cur.next`, the first bind naming a variable): the link names the
+    /// `S?` the field holds, so it is given the payload when the tag says present and null when
+    /// absent — never the tagged record itself, whose bytes are not an `S`.
+    pub(crate) fn link_repoint_through_tag(&mut self, code: &mut Value, to: &Value) {
+        let Value::Var(v) = *to.unspan() else {
+            return;
+        };
+        if !matches!(self.vars.tp(v), Type::RefVar(_)) {
+            return;
+        }
+        let Value::Set(sv, rhs) = code else {
+            return;
+        };
+        if *sv != v {
+            return;
+        }
+        let Some(syn) = self.linked_tag_read(rhs) else {
+            return;
+        };
+        let src = Type::Enum(syn, true, crate::data::Deps::none()).with_deps_of(self.vars.tp(v));
+        let read = self.emit_nullable_slot_read(syn, (**rhs).clone(), &src);
+        **rhs = read;
+    }
+
+    /// `@C182`, C18 step 5b — the LINKED tagged field read a value read through its tag came
+    /// from ([`Self::emit_nullable_slot_read`] over `OpRefFromChildRec(OpGetField(…))`): the
+    /// place the value is, for a site that wants the place rather than what it holds (a `&`
+    /// argument).  `None` for any other value.
+    pub(crate) fn tag_read_place(&self, val: &Value) -> Option<Value> {
+        let slot = self.tag_read_slot(val)?;
+        self.linked_tag_read(&slot).map(|_| slot)
+    }
+
+    /// The tagged slot a value read through its tag ([`Self::emit_nullable_slot_read`]) reads:
+    /// a link variable or a field read, as it was before the read.
+    pub(crate) fn tag_read_slot(&self, val: &Value) -> Option<Value> {
+        let slot = match val.unspan() {
+            Value::If(_, t, _) => match t.unspan() {
+                Value::Call(g, ga) if self.data.def(*g).name() == "OpGetField" => ga.first()?.clone(),
+                _ => return None,
+            },
+            Value::Block(bl) if bl.name == "nullable_slot_read" => match bl.operators.first()?.unspan() {
+                Value::Set(_, rhs) => (**rhs).clone(),
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some(slot)
+    }
+
+    /// `@C182`, C18 step 5b — the `__nullable<τ>` whose tagged record `val` is, when `val` reads
+    /// a LINKED tagged field as it stands (`OpRefFromChildRec(OpGetField(…, kt))`).
+    pub(crate) fn linked_tag_read(&self, val: &Value) -> Option<u32> {
+        let Value::Call(r, a) = val.unspan() else {
+            return None;
+        };
+        if self.data.def(*r).name() != "OpRefFromChildRec" {
+            return None;
+        }
+        let Value::Call(g, ga) = a.first()?.unspan() else {
+            return None;
+        };
+        if self.data.def(*g).name() != "OpGetField" {
+            return None;
+        }
+        match ga.get(2).map(Value::unspan) {
+            Some(Value::Int(kt)) => self.linked_tag_syn(*kt),
+            _ => None,
+        }
+    }
+
     /// `@C182`, C18 step 5b — a whole write of `val` into the LINKED tagged field `field` (its
     /// link names a `__nullable<τ>` record, content row `kt`).  A value already in the tagged
     /// form (a `Some` literal) and a `null` take `OpSetChildRec` as they are.  A dense `τ` is
@@ -595,6 +668,11 @@ impl Parser {
         if let Value::Block(bl) = val.unspan()
             && matches!(&bl.result, Type::Enum(e, true, _) if *e == syn)
         {
+            return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
+        }
+        // Another linked field read whole (`t.left = t.left!.right`): the value is that field's
+        // tagged record, absent or present, and is copied as it is.
+        if self.linked_tag_read(val) == Some(syn) {
             return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
         }
         let Some(struct_d) = self.nullable_payload_struct(syn) else {

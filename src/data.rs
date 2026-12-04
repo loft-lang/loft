@@ -12762,6 +12762,31 @@ impl Data {
         }
     }
 
+    /// `@C182`, C18 step 5b — for a struct `d` whose `d?` fields link a TAGGED record (a struct on
+    /// a size cycle, [`linked_tag_enabled`]), that record's `__nullable<d>` content row and the
+    /// position of its payload: what a slot cell's ops are handed to read and write such a link.
+    /// `(u16::MAX, u16::MAX)` for every other definition, whose links name their content.
+    #[must_use]
+    pub fn slot_tag_rows(&self, d: u32, stores: &crate::database::Stores) -> (u16, u16) {
+        const NONE: (u16, u16) = (u16::MAX, u16::MAX);
+        if !linked_tag_enabled() || self.def_type(d) != DefType::Struct || !self.on_size_cycle(d) {
+            return NONE;
+        }
+        let Some(syn) = self.existing_nullable_enum(d) else {
+            return NONE;
+        };
+        let some = self.variant_of(syn, "Some");
+        if some == u32::MAX {
+            return NONE;
+        }
+        let wkt = self.def(syn).known_type();
+        let pp = stores.position(self.def(some).known_type(), "payload");
+        if wkt == u16::MAX || pp == u16::MAX {
+            return NONE;
+        }
+        (wkt, pp)
+    }
+
     /// The `__nullable<S>` a struct's nullable slots already use, without minting one: `None`
     /// when no field, element or local of the program holds an `S?` in a tagged slot.
     #[must_use]

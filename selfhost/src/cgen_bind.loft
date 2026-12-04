@@ -152,13 +152,13 @@ pub fn link_rebind(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) {
     src = if releases { slot_self_step(b, value, var) } else { null };
     if src != null {
       moved = cgen_fn::expr(x, w, src!, ind);
-      line(w, ind, "loft_slot_move(cx, loft_types, {stp}, {cell}, {as_ref(w, moved)});");
+      line(w, ind, "loft_slot_move(cx, loft_types, {stp}, 65535, 65535, {cell}, {as_ref(w, moved)});");
       flush(w, ind);
       return;
     }
     old = temp(w, "ref");
     line(w, ind, "{old} = (*{cell});");
-    line(w, ind, "loft_slot_write(cx, loft_types, {stp}, &(*{cell}), {r}, {if owned { 1 } else { 0 }});");
+    line(w, ind, "loft_slot_write(cx, loft_types, {stp}, 65535, 65535, &(*{cell}), {r}, {if owned { 1 } else { 0 }});");
     if displaces {
       line(w, ind, "loft_free_displaced(cx, {old}, (*{cell}));");
     }

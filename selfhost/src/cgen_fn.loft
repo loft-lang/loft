@@ -4160,7 +4160,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     // @PLN219 — a `&S` whose `S` is held out of line points at a slot cell, which may name a
     // field: read through the test.
     pointed = v.argument && by_ptr.contains(ordinal);
-    names += [if link && binds::slot_link_def(x.b, v.type_def[0]!) != null { "loft_slot_read(cx, *{own})" } else if link || pointed { "(*{own})" } else { own }];
+    names += [if link && binds::slot_link_def(x.b, v.type_def[0]!) != null { "loft_slot_read(cx, *{own}, 65535)" } else if link || pointed { "(*{own})" } else { own }];
     links += [link];
     is_param += [v.argument];
     if v.argument {

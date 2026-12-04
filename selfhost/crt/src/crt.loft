@@ -617,12 +617,12 @@ fn c_index_group(ps: integer, pr: integer, pp: integer, prim: integer, nullable:
 #c "loft_crt_index_group" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, const int64_t*, int64_t)"
 fn c_move_child_rec(tp: integer, fs: integer, fr: integer, fp: integer, ss: integer, sr: integer, sp: integer);
 #c "loft_crt_move_child_rec" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
-fn c_slot_get(out: vector<integer>, s: integer, r: integer, p: integer, fld: integer) -> integer;
-#c "loft_crt_slot_get" "int64_t(int64_t*, int64_t, int64_t, int64_t, int64_t, int64_t)"
-fn c_slot_move(tp: integer, s: integer, r: integer, p: integer, ss: integer, sr: integer, sp: integer);
-#c "loft_crt_slot_move" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
-fn c_slot_set(raw: integer, s: integer, r: integer, p: integer, vs: integer, vr: integer, vp: integer);
-#c "loft_crt_slot_set" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+fn c_slot_get(out: vector<integer>, s: integer, r: integer, p: integer, fld: integer, pp: integer) -> integer;
+#c "loft_crt_slot_get" "int64_t(int64_t*, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+fn c_slot_move(tp: integer, wkt: integer, pp: integer, s: integer, r: integer, p: integer, ss: integer, sr: integer, sp: integer);
+#c "loft_crt_slot_move" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+fn c_slot_set(raw: integer, wkt: integer, pp: integer, s: integer, r: integer, p: integer, vs: integer, vr: integer, vp: integer);
+#c "loft_crt_slot_set" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_log(sev: integer, m: text, mlen: integer, f: text, flen: integer, line: integer);
 #c "loft_crt_log" "void(int64_t, const char*, int64_t, const char*, int64_t, int64_t)"
 fn c_log_on(sev: integer, f: text, flen: integer) -> integer;
@@ -766,14 +766,14 @@ pub fn place_ref_to(to: integer, store: integer, rec: integer, pos: integer) {
 }
 #c_twin "loft_twin_place_ref_to" "void(int64_t, int64_t, int64_t, int64_t)"
 
-fn c_slot_get_part(part: integer, s: integer, r: integer, p: integer, fld: integer) -> integer;
-#c "loft_crt_slot_get_part" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t)"
+fn c_slot_get_part(part: integer, s: integer, r: integer, p: integer, fld: integer, pp: integer) -> integer;
+#c "loft_crt_slot_get_part" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 
 // `OpGetSlotRef`'s answer (`slot_get`) written at the address `to`.
-pub fn slot_get_to(to: integer, s: integer, r: integer, p: integer, fld: integer) {
-  poke_ref(to, c_slot_get_part(0, s, r, p, fld), c_slot_get_part(1, s, r, p, fld), c_slot_get_part(2, s, r, p, fld));
+pub fn slot_get_to(to: integer, s: integer, r: integer, p: integer, fld: integer, pp: integer) {
+  poke_ref(to, c_slot_get_part(0, s, r, p, fld, pp), c_slot_get_part(1, s, r, p, fld, pp), c_slot_get_part(2, s, r, p, fld, pp));
 }
-#c_twin "loft_twin_slot_get_to" "void(int64_t, int64_t, int64_t, int64_t, int64_t)"
+#c_twin "loft_twin_slot_get_to" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 
 // `n` bytes moved from byte `from` to byte `to` of the address `base`, with no test of the
 // positions, as `peek_*` reads.
@@ -1230,18 +1230,18 @@ pub fn move_child_rec(tp: integer, fs: integer, fr: integer, fp: integer, ss: in
 }
 
 // `OpGetSlotRef`: what the slot cell at field `fld` reads as; in `out`.
-pub fn slot_get(out: vector<integer>, s: integer, r: integer, p: integer, fld: integer) {
-  c_slot_get(out, s, r, p, fld);
+pub fn slot_get(out: vector<integer>, s: integer, r: integer, p: integer, fld: integer, pp: integer) {
+  c_slot_get(out, s, r, p, fld, pp);
 }
 
 // `OpMoveSlotRef`: `slot = slot.f` through the cell at `(s, r, p)`.
-pub fn slot_move(tp: integer, s: integer, r: integer, p: integer, ss: integer, sr: integer, sp: integer) {
-  c_slot_move(tp, s, r, p, ss, sr, sp);
+pub fn slot_move(tp: integer, wkt: integer, pp: integer, s: integer, r: integer, p: integer, ss: integer, sr: integer, sp: integer) {
+  c_slot_move(tp, wkt, pp, s, r, p, ss, sr, sp);
 }
 
 // `OpSetSlotRef`: a whole write through the cell at `(s, r, p)`.
-pub fn slot_set(raw: integer, s: integer, r: integer, p: integer, vs: integer, vr: integer, vp: integer) {
-  c_slot_set(raw, s, r, p, vs, vr, vp);
+pub fn slot_set(raw: integer, wkt: integer, pp: integer, s: integer, r: integer, p: integer, vs: integer, vr: integer, vp: integer) {
+  c_slot_set(raw, wkt, pp, s, r, p, vs, vr, vp);
 }
 
 // `log_info` … `log_fatal` (`sev` 0 … 3) through the C runtime's logger.

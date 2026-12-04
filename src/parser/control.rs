@@ -4018,6 +4018,9 @@ impl Parser {
                         }
                     }
                     PlaceRoot::NotAPlace => {
+                        if std::env::var_os("LOFT_DBG_PLACE").is_some() {
+                            if let Value::Call(d, _) = leaf.unspan() { let df = self.data.def(*d); eprintln!("DBG NotAPlace {} ref={} p={} ret={:?}", df.name, df.returned_ref, df.returned_ref_param, df.returned); if let Value::Call(_, a) = leaf.unspan() && let Some(Value::Call(g, ga)) = a.first().map(Value::unspan) { eprintln!("DBG arg0 {} {:?} argument={}", self.data.def(*g).name, ga, matches!(ga.first(), Some(Value::Var(x)) if self.vars.is_argument(*x))); if let Some(Value::Var(x)) = ga.first() { for (n, r) in env.iter().filter(|(n, _)| n == x) { if let Value::Call(c, ca) = r.unspan() { eprintln!("DBG env {} = {} {:?}", n, self.data.def(*c).name, ca); } else { eprintln!("DBG env {} = {:?}", n, r); } } } } }
+                        }
                         if !self.first_pass {
                             let fn_name = self.data.def(self.context).original_name();
                             let ret_disp = self
@@ -4153,6 +4156,22 @@ impl Parser {
                         })
                 }
             }
+            // A slot cell handed to a `&` parameter (`Parser::slot_cell_argument`): the cell set,
+            // then its address — the place is what the cell was set to.
+            Value::Insert(ops) => {
+                let mut inner_env = env.to_vec();
+                for op in ops {
+                    if let Value::Set(v, rhs) = op.unspan() {
+                        inner_env.push((*v, (**rhs).clone()));
+                    }
+                }
+                ops.iter()
+                    .rev()
+                    .find(|o| !matches!(o.unspan(), Value::Line(_)))
+                    .map_or(PlaceRoot::NotAPlace, |tail| {
+                        self.resolve_place_leaf_root(tail, &inner_env, depth + 1)
+                    })
+            }
             _ => PlaceRoot::NotAPlace,
         }
     }
@@ -4255,6 +4274,22 @@ impl Parser {
     }
 
     pub(super) fn lower_slot_return_leaf(&mut self, node: &mut Value, expected: &Type) {
+        // `@C182`, C18 step 5b — an exit read through the tag of a LINKED tagged field, or of a
+        // local link that keeps one, hands back that field's cell as the untagged read did.
+        if let Some(slot) = self.tag_read_slot(node) {
+            if let Value::Var(v) = slot.unspan()
+                && let Some(&(slot_v, _)) = self.slot_vars.get(&(self.context, *v))
+            {
+                *node = self.cl("OpSlotTag", &[Value::Var(slot_v)]);
+                return;
+            }
+            if self.linked_tag_read(&slot).is_some()
+                && let Some((field, _)) = self.out_of_line_place(&slot)
+            {
+                *node = self.cl("OpSlotTag", &[field]);
+                return;
+            }
+        }
         match node {
             Value::Span(b) => self.lower_slot_return_leaf(&mut b.1, expected),
             Value::If(_, t, e) => {
@@ -15450,12 +15485,12 @@ impl Parser {
                     // @PLN85 L1 — callee-attr-space deps must not leak into the
                     // caller (see `fnref_result_type`), and an index naming no visible
                     // argument names the closure this slot carries (loft#1180).
-                    let consts = match &slot_tp {
-                        Type::Function(.., c) => *c,
-                        _ => crate::data::ConstParams::default(),
+                    let (consts, params) = match &slot_tp {
+                        Type::Function(p, _, _, c) => (*c, p.clone()),
+                        _ => (crate::data::ConstParams::default(), Vec::new()),
                     };
                     let ret_type = Box::new(Self::fnref_result_type(
-                        self.fnref_slot_return(*ret_type, consts),
+                        self.fnref_slot_return(*ret_type, consts, &params),
                         &[],
                         Self::capturing_fnref_var(&self.vars, v_nr),
                     ));
@@ -16422,7 +16457,7 @@ impl Parser {
         // argument types; an index naming no visible argument names the closure this slot
         // carries, and only a CAPTURING slot has one (loft#1180).
         let mut ret_type = Box::new(Self::fnref_result_type(
-            self.fnref_slot_return(*ret_type, param_consts),
+            self.fnref_slot_return(*ret_type, param_consts, &param_types),
             types,
             Self::capturing_fnref_var(&self.vars, v_nr),
         ));
@@ -16470,6 +16505,7 @@ impl Parser {
             }
         }
         let ret_type = ret_type;
+        if std::env::var_os("LOFT_DBG_PLACE").is_some() { eprintln!("DBG callref ret={ret_type:?} arg={} ", self.vars.is_argument(v_nr)); }
         // P227 — see the zero-argument twin above: the call site pushes the widest
         // candidate's `&text` buffer count and the dispatcher pops the excess, because a
         // `&text` points into the CALLER's frame and only the caller can supply one that

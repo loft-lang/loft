@@ -238,6 +238,24 @@ impl Parser {
         self.data.existing_nullable_enum(*s)
     }
 
+    /// `@C182`, C18 step 5b — a `-> &S?` of a recursive `S` with a `&S` / `&S?` parameter hands
+    /// back the parameter's slot cell (`Data::slot_place_return_param`), which names a variable
+    /// or a field at run time until C18 step 3 gives a linked variable the field's shape: that
+    /// form keeps the cell, and the tagged slot form is for every other `-> &S?`.
+    fn hands_back_slot_cell(&self, d_nr: u32, returned: &Type) -> bool {
+        if d_nr as usize >= self.data.definitions.len() {
+            return false;
+        }
+        let Some(s) = self.data.out_of_line_def(returned) else {
+            return false;
+        };
+        self.data
+            .def(d_nr)
+            .attributes
+            .iter()
+            .any(|a| !a.hidden && self.data.slot_link_def(&a.typedef) == Some(s))
+    }
+
     /// The declared spelling of a tagged slot return: the slot's own type, carrying the
     /// borrow list of the `S?` it replaces.
     pub(crate) fn tagged_slot_spelling(syn: u32, returned: &Type) -> Type {
@@ -255,9 +273,13 @@ impl Parser {
             }
             if let Some(syn) =
                 self.tagged_slot_form(&def.returned, def.returned_ref, def.returned_const)
+                && !self.hands_back_slot_cell(d as u32, &def.returned)
             {
                 let tp = Self::tagged_slot_spelling(syn, &def.returned);
                 self.data.definitions[d].returned = tp;
+                // The first pass, before the slot form, saw an out-of-line exit and took the
+                // step to the child; the slot form hands back the place itself (C18 step 5b).
+                self.data.definitions[d].returned_ref_ool = false;
             }
         }
     }
@@ -292,13 +314,25 @@ impl Parser {
 
     /// `@C182` — the result of a call through a function VALUE of a `-> &S?` type: the slot,
     /// when [`Self::tagged_slot_form`] gives every function of that type its slot form.
-    pub(crate) fn fnref_slot_return(&self, ret: Type, consts: crate::data::ConstParams) -> Type {
+    ///
+    /// A type whose parameters include a `&S` / `&S?` of the returned recursive `S` hands back
+    /// that parameter's slot cell, as [`Self::hands_back_slot_cell`] decides for a definition.
+    pub(crate) fn fnref_slot_return(
+        &self,
+        ret: Type,
+        consts: crate::data::ConstParams,
+        params: &[Type],
+    ) -> Type {
         if self.first_pass {
             return ret;
         }
+        let cell = self
+            .data
+            .out_of_line_def(&ret)
+            .is_some_and(|s| params.iter().any(|p| self.data.slot_link_def(p) == Some(s)));
         match self.tagged_slot_form(&ret, consts.ret_ref(), consts.ret_const()) {
-            Some(syn) => Self::tagged_slot_spelling(syn, &ret),
-            None => ret,
+            Some(syn) if !cell => Self::tagged_slot_spelling(syn, &ret),
+            _ => ret,
         }
     }
 
@@ -308,7 +342,9 @@ impl Parser {
     pub(crate) fn parse_def_return_type(&mut self, on_d: u32) -> (Type, bool, bool, bool) {
         let (tp, returned_ref, returned_const, not_null) = self.parse_return_type(on_d);
         let tp = match self.tagged_slot_form(&tp, returned_ref, returned_const) {
-            Some(syn) if !self.first_pass => Self::tagged_slot_spelling(syn, &tp),
+            Some(syn) if !self.first_pass && !self.hands_back_slot_cell(on_d, &tp) => {
+                Self::tagged_slot_spelling(syn, &tp)
+            }
             _ => tp,
         };
         (tp, returned_ref, returned_const, not_null)
