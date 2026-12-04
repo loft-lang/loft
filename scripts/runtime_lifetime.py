@@ -96,8 +96,9 @@ def count(pattern, ref):
 # bytecode (an op loses its `Op` prefix there), `c` the C writer's output.  `builds` is the
 # denominator P1c and P5 read: a closure record built into its `___clos_N` local, counted in the
 # IR only (the bytecode names a slot, not the local, and a displaced copy of the record has the
-# same type).  M3-G8 (a free of a present value, its witness the null sentinel) is a subset of
-# M3, readable only in the IR.
+# same type).  M3-G8 is the KEPT free, `OpFreeRefIfDistinct(v, OpNullRefSentinel())`: both
+# writers lower it to the plain free (@PLN239 P1 S1), so it is reported on its own and not
+# counted in the IR's M3; the bytecode and C see it as the free it is.
 EMITTED = {
     "ir": [
         ("M2", r"\bOpDistinctStore\("),
@@ -203,8 +204,11 @@ def run_one(binary, root, prog, c_too):
     parts, origin = split_dump(out.stdout)
     rows = []
     for (fn, part), lines in parts.items():
-        for group, n in tally(lines, EMITTED[part]).items():
-            rows.append((part, fn, group, n))
+        found = tally(lines, EMITTED[part])
+        found["M3"] -= found.get("M3-G8", 0)
+        for group, n in found.items():
+            if n:
+                rows.append((part, fn, group, n))
     if c_too:
         with tempfile.TemporaryDirectory() as tmp:
             target = os.path.join(tmp, "out.c")

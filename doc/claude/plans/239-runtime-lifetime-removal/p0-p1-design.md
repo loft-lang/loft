@@ -173,7 +173,21 @@ the IR both writers read.
 
 ### Steps
 
-**S1 — M3-G8 as a free of a present value (S).**  `free_unless_null` and `for_jump`'s null
+**S1 — M3-G8 as a free of a present value (S). DONE, lowered in the writers.**  A free of
+null is a no-op on both runtimes (`@FR-H-FreeNull`; `loft_free_ref` returns on `0xFFFF`), so
+`OpFreeRefIfDistinct(v, OpNullRefSentinel())` IS the plain free.  The IR keeps that spelling
+as the KEPT free, and both writers lower it to `OpFreeRef` and its reset — the interpreter
+before its `skip_free` drop (`generate_call`), C as `loft_free_var` — with no identity or
+protection test; `LOFT_NO_KEPT_FREE=1` writes the guarded free.  Not respelled in the IR: the
+sub-rule answer `r` is `skip_free` by the parser's own hand, so a plain `OpFreeRef` of it is
+dropped by the interpreter's chokepoint, and a marker the drop could read is a new op (a
+surface renumbering) or a new variable field (an IR-store schema change) — for 24 sites in 7
+cells.  `tail_self`'s placeholder is an owning local; only the sub-rule needs the kept form.
+Measured: the bytecode's M3 falls by 24 and C's by 25 (C writes five monomorph instances of
+1880's three), nothing rises; IR and bytecode differ in 4 of 3723 files, in exactly the
+functions holding a G8 site once code addresses are normalised; the 92 cells of P-Rule,
+G-Mono, O-Buffer and R-TailSelf pass on both backends; own_sweep CLEAN on matching (66) and
+rewrites (318) and on the three other G8 cells.  The design as written:  `free_unless_null` and `for_jump`'s null
 form emit the null test of the value before its own release (allowed by RUNTIME_LIFETIME.md):
 `if OpConvBoolFromRef(r) { OpFreeRef(r) }`, with the `skip_free` drop in `generate_call` not
 applied to a free the parser marked kept (how the C writer treats it is unverified).  The injection keeps its `(v, v)` spelling and
@@ -306,10 +320,9 @@ with no closure; any decider left on a confined build.
 
 ## Open questions
 
-1. **M3-G8's spelling.**  S1 keeps the free of a `skip_free` local through the writers.  The
-   alternative is a new op (`OpFreeRefPresent`), which renumbers `index/target_surface.json`.
-   Either way the M8 protection test that `free_displaced` ran is gone: is any G8 site
-   reached while its store is protected?
+1. **M3-G8's spelling — settled in S1:** the writers lower the null-witness form to the plain
+   free; a dedicated op waits for the next surface renumbering.  The M8 test is gone at these
+   sites, and the four rules' cells pass and sweep CLEAN.
 2. **The C census's name for `OpDistinctStore` — settled in S3:** `LOFT_DISTINCT_STORE`, a
    macro (a `loft_` function moved the split); the writer's unnamed identity tests are the
    `M2-w` trend group.
