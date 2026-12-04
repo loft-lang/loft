@@ -151,6 +151,27 @@ fn test() {
     );
 }
 
+/// `@FR-I-Remove` — a walk over a call's answer removes from the vector it steps, and ends
+/// (loft#2753): the removal named the written source, ran the call again and removed from a
+/// fresh answer, so the walk stepped back for ever.  A field of a call's answer the same.
+#[test]
+fn remove_in_a_walk_over_a_call_ends() {
+    code!(
+        "struct B { items: vector<integer> }
+fn make() -> vector<integer> { [1, 2, 3, 4] }
+fn mk() -> B { B { items: [5, 6, 7] } }
+fn run() -> integer {
+    n = 0;
+    s = 0;
+    for x in make() { n += 1; s += x; if x % 2 == 0 { x#remove; } }
+    for x in mk().items { n += 1; s += x; x#remove; }
+    n * 100 + s
+}"
+    )
+    .expr("run()")
+    .result(loft::data::Value::Int(728));
+}
+
 /// A NULLABLE collection is refused with the DISCHARGE, not with a list of kinds.
 ///
 /// `(N-Coal)`/`(N-Default)` give an absent collection zero iterations — `for e in c?` and

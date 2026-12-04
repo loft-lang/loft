@@ -3281,7 +3281,16 @@ use #count instead"
             } else {
                 recorded
             };
-            let coll = self.vars.loop_value(index_var).clone();
+            let mut coll = self.vars.loop_value(index_var).clone();
+            // `@FR-I-Remove` (loft#2753) — a source that runs a call (`for x in make()`,
+            // `mk().items`) is walked from the temp that holds its answer, which the loop
+            // records as its collection.  Named here, the removal reaches the vector the walk
+            // steps; the written source would run the call again and remove from a fresh
+            // answer, and the walk, stepped back each time, never ended.
+            let held = self.vars.loop_coll_var(index_var);
+            if held != u16::MAX && self.ir_has_user_call(&coll) {
+                coll = Value::Var(held);
+            }
             // loft#1585 — the element's generator frames go with it (`element_holds_frames`):
             // a handle element is the loop variable's value, a record element its reference.
             // The handle is read out of the element's slot rather than off the loop variable:
