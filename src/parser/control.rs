@@ -3889,6 +3889,21 @@ impl Parser {
                 }
             }
             leaf => {
+                if let Some((what, why)) = self.missing_place_exit(leaf, env) {
+                    let fn_name = self.data.def(self.context).original_name();
+                    let ret = self.fn_value_return(self.context);
+                    let tau = self.data.display_type_name(ret.base());
+                    self.lexer.pos_diagnostic(
+                        Level::Error,
+                        at,
+                        &format!(
+                            "'{fn_name}' returns {what} as a writable `&{tau}?` — the `?` of a \
+                             writable place return is what the place holds{}",
+                            why.replace('τ', &tau)
+                        ),
+                    );
+                    *had_error = true;
+                }
                 if self.out_of_line_place(leaf).is_some() {
                     *has_ool_leaf = true;
                 } else {
@@ -15351,8 +15366,12 @@ impl Parser {
                     // @PLN85 L1 — callee-attr-space deps must not leak into the
                     // caller (see `fnref_result_type`), and an index naming no visible
                     // argument names the closure this slot carries (loft#1180).
+                    let consts = match &slot_tp {
+                        Type::Function(.., c) => *c,
+                        _ => crate::data::ConstParams::default(),
+                    };
                     let ret_type = Box::new(Self::fnref_result_type(
-                        *ret_type,
+                        self.fnref_slot_return(*ret_type, consts),
                         &[],
                         Self::capturing_fnref_var(&self.vars, v_nr),
                     ));
@@ -16319,7 +16338,7 @@ impl Parser {
         // argument types; an index naming no visible argument names the closure this slot
         // carries, and only a CAPTURING slot has one (loft#1180).
         let mut ret_type = Box::new(Self::fnref_result_type(
-            *ret_type,
+            self.fnref_slot_return(*ret_type, param_consts),
             types,
             Self::capturing_fnref_var(&self.vars, v_nr),
         ));

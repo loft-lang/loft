@@ -1023,6 +1023,7 @@ impl Parser {
                 self.data.definitions[d].returned = updated;
             }
         }
+        self.declare_tagged_place_returns();
         self.promote_forward_tuple_returns(&adopted);
         self.promote_forward_ref_tuple_params(&adopted);
         self.record_forward_ref_tuple_links();

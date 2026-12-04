@@ -447,15 +447,20 @@ call, link or parameter carries a kind at run time.  **Why.** One spelling meant
 a slot that can be filled and emptied, and a place that may not exist — and a function value
 of the one type could hold either, so a fill through it had no answer the compiler could
 place; a kind read at run time is the mechanism the owner rules out (2026-12-04, with
-[RUNTIME_LIFETIME.md](RUNTIME_LIFETIME.md)'s rule).  The read-only lookups the libraries
+the rule of `RUNTIME_LIFETIME.md` (the register of run-time lifetime mechanisms)).  The read-only lookups the libraries
 publish (`cbor`'s `get`, `pluginabi`'s `pa_get`) keep their `-> const &τ?`.
 
 **Revisit when.** A writable lookup that must also EMPTY its place (a removal through a place
 return) is asked for by a real consumer — that is a removal operation, not a `?` on the place.
 Decided 2026-12-04 (the owner, on @PLN236 P2-D6/D7: "no runtime mechanic at all … do
 something here in our typing system").
-**Holds at:** `@C182` — the exit check in `Parser::check_place_return_value`
-(`src/parser/control.rs`); `(B-RefType-Return)` in [formal/binding.md](formal/binding.md);
-guard: the `loft-suite` cells under `binding/B-RefType-Return` that cite it.
+**Holds at:** `@C182` — `Parser::missing_place_exit` (the exit check, called from
+`check_place_return_value`) and `Parser::tagged_slot_form` (the slot form from the signature),
+both in `src/parser/place_values.rs`; `(B-RefType-Return)` in
+[formal/binding.md](formal/binding.md), its open deviation D-bind-29 (a `&τ?` parameter handed
+back, until C18 step 6); guards: the `loft-suite` cells
+`binding/B-RefType-Return/a-writable-place-return-fills-and-empties-its-slot` and
+`…/a-writable-place-return-of-a-place-that-may-be-missing-is-refused`.  Built so far for a `τ`
+off every size cycle; a recursive `τ`'s `vector<τ?>` element waits for C18 step 5b.
 **Catalogue:** narrows `(B-RefType-Return)` · C18 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)

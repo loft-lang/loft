@@ -12709,6 +12709,15 @@ impl Data {
         }
     }
 
+    /// The `__nullable<S>` a struct's nullable slots already use, without minting one: `None`
+    /// when no field, element or local of the program holds an `S?` in a tagged slot.
+    #[must_use]
+    pub fn existing_nullable_enum(&self, struct_d: u32) -> Option<u32> {
+        let name = format!("__nullable<{}>", self.def(struct_d).name);
+        self.def_names
+            .get(&name, self.definitions[struct_d as usize].source)
+    }
+
     pub fn nullable_enum_for(&mut self, lexer: &mut Lexer, struct_d: u32) -> u32 {
         let struct_name = self.def(struct_d).name.clone();
         let name = format!("__nullable<{struct_name}>");

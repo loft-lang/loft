@@ -1110,7 +1110,7 @@ impl Parser {
                     // A forward-declared value-returning fn re-resolved on pass 2
                     // reaches here; same buffer-exclusion as the bare-name path.
                     let arg_types = self.fn_ref_arg_types(fn_d_nr);
-                    let ret_type = self.data.def(fn_d_nr).returned().clone();
+                    let ret_type = self.fn_value_return(fn_d_nr);
                     return Type::Function(
                         arg_types,
                         Box::new(ret_type),
@@ -1382,7 +1382,7 @@ impl Parser {
                     self.record_sandbox_fn_ref(fq);
                     self.refuse_breaking_fn_value(fq);
                     let arg_types = self.fn_ref_arg_types(fq);
-                    let ret_type = self.data.def(fq).returned().clone();
+                    let ret_type = self.fn_value_return(fq);
                     t = Type::Function(
                         arg_types,
                         Box::new(ret_type),
@@ -1620,7 +1620,7 @@ impl Parser {
                             self.refuse_breaking_fn_value(member);
                             Type::Function(
                                 self.fn_ref_arg_types(member),
-                                Box::new(self.data.def(member).returned().clone()),
+                                Box::new(self.fn_value_return(member)),
                                 crate::data::Deps::none(),
                                 self.fn_ref_consts(member),
                             )
@@ -1727,7 +1727,7 @@ impl Parser {
                 self.record_sandbox_fn_ref(fn_d_nr);
                 self.refuse_breaking_fn_value(fn_d_nr); // @PLN86 L4
                 let arg_types = self.fn_ref_arg_types(fn_d_nr);
-                let ret_type = self.data.def(fn_d_nr).returned().clone();
+                let ret_type = self.fn_value_return(fn_d_nr);
                 t = Type::Function(
                     arg_types,
                     Box::new(ret_type),

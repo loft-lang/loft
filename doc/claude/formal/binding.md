@@ -568,9 +568,17 @@ checks).
 
 ## Deviations
 
-**OPEN: 0.**
+**OPEN: 1.**
 
-(none)
+**D-bind-29 OPEN — a `&τ?` parameter handed back by a writable `-> &τ?` (@C182, @PLN236 C18
+step 6).**  `(B-RefType-Return)` admits a `&τ?` parameter as a place a writable `-> &τ?`
+returns.  For a record `τ` off every size cycle that function hands back its tagged slot, and
+such a parameter is not one: it holds the caller's VALUE in a cell of the call, stored back into
+a field when the call ends — after which a write through the returned place reaches neither.
+Measured before the refusal, both backends: a field write through `e_link(l)` landed, `=
+null` and a fill of `e_link(h.inner)` were lost.  Refused at compile time
+(`Parser::missing_place_exit`) until a `&τ?` parameter holds the slot itself, which is C18 step
+6; the refusal is dropped then.  A recursive `τ` is unaffected (its parameter is a slot cell).
 
 **D-bind-28 CLOSED 2026-09-07, the collection half of `(B-Ref-Uniform)`.**
 The rule says a `&τ` variable is used *exactly* like a `τ` variable and that no operation is

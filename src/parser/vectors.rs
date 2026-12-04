@@ -1995,7 +1995,7 @@ or build a local and use that."
 
         // Parse optional return type annotation.
         let (result, ret_ref, ret_const) = if self.lexer.has_token("->") {
-            let (tp, rr, rc, _) = self.parse_return_type(d_nr);
+            let (tp, rr, rc, _) = self.parse_def_return_type(d_nr);
             (tp, rr, rc)
         } else {
             (Type::Void, false, false)

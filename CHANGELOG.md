@@ -139,6 +139,15 @@ no diagnostic.  It now answers null.
 **`f(…).field ?? d` on a call's vector field frees it once.**  `len(pick(5).d ?? [9])` read in
 place, where `pick` answers a record, freed that record's store twice on both backends.
 
+**A place return fills and empties a nullable record.**  With `fn pin(h: H) -> &I? { h.inner }`,
+`pin(h) = I { a: 7 }` left an absent `h.inner` absent and `pin(h) = null` left a present one —
+by name and through a function value (`g = pin; g(h) = …`) alike.  Both now write the slot, as
+`h.inner = …` does, for a `vector<I?>` element too.  **Refused now:** a writable `-> &T?` whose
+place may be missing rather than hold a `T?` — an element by index (`s.enemies[i]`), a lookup by
+key, a field that is never null.  Declare it `-> &T` to write it (`!` after the read where the
+program guarantees the element), or `-> const &T?` to read it; read-only lookups such as
+`cbor`'s `get` are unchanged.
+
 **A place return through a function value reads the right record.**  With `fn rkid(t: Tree)
 -> &Tree? { t.right }`, a call by name worked but `g = rkid; g(t).key` printed a garbage number
 (`12884901901` for `6`) and `g(t).key = …` wrote outside the child — through a variable, a

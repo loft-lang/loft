@@ -3409,7 +3409,7 @@ impl Parser {
         self.pending_forward_return = None;
         self.type_fact = AliasFact::Plain;
         let mut result = if self.lexer.has_token("->") {
-            let (tp, rr, rc, rnn) = self.parse_return_type(self.data.def_nr(&fn_name));
+            let (tp, rr, rc, rnn) = self.parse_def_return_type(self.data.def_nr(&fn_name));
             returned_ref = rr;
             returned_const = rc;
             returned_not_null = rnn;
@@ -7826,7 +7826,7 @@ impl Parser {
                 self.lexer.token(")");
             }
             let (return_tp, ret_ref, ret_const, ret_not_null) = if self.lexer.has_token("->") {
-                let (tp, rr, rc, rnn) = self.parse_return_type(d_nr);
+                let (tp, rr, rc, rnn) = self.parse_def_return_type(d_nr);
                 (Some(tp), rr, rc, rnn)
             } else {
                 (None, false, false, false)

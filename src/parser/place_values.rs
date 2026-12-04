@@ -6,6 +6,7 @@
 //! for every function of one type, chosen at compile time when the value is taken.
 
 use super::{Parser, Type, Value, v_block};
+use crate::data::{DefType, Deps};
 
 impl Parser {
     /// The definition a function VALUE of `d_nr` calls (`g = rkid`, a function passed by name).
@@ -82,5 +83,232 @@ impl Parser {
         self.data.def_used(t_nr);
         self.data.def_used(d_nr);
         t_nr
+    }
+
+    /// `@C182`, `@FR-B-RefType-Return` — what an exit of a writable `-> &τ?` names when it is
+    /// a place of a `τ` that may be MISSING rather than a place that holds a `τ?`: an element
+    /// by index, a lookup by key, a field holding a record that is never null.  `None` for a
+    /// slot — the payload read of a tagged `__nullable<τ>` (a field or a `vector<τ?>`
+    /// element, named or not), an out-of-line child, a `&τ?` parameter or link, another
+    /// place return, `null`.  Through a writable `&τ?` a whole write fills the slot and `=
+    /// null` empties it, which a missing place cannot take, and a function value of the type
+    /// may hold either — so the type carries the difference and no call carries a kind.
+    /// Only a record `τ` is asked: a scalar place is one shape whether it may be missing or
+    /// holds a `τ?`.  `LOFT_NO_SLOT_EXIT_CHECK=1` admits every exit, as before @C182.
+    pub(crate) fn missing_place_exit(
+        &self,
+        leaf: &Value,
+        env: &[(u16, Value)],
+    ) -> Option<(&'static str, &'static str)> {
+        let def = self.data.def(self.context);
+        let slot = self.data.is_nullable_wrapper(def.returned());
+        if self.first_pass
+            || !def.returned_ref
+            || def.returned_const
+            || !slot && !matches!(def.returned(), Type::Optional(_))
+            || !slot
+                && !matches!(
+                    def.returned().base(),
+                    Type::Reference(..) | Type::Enum(_, true, _)
+                )
+            || crate::env_once!(std::env::var_os("LOFT_NO_SLOT_EXIT_CHECK").is_some())
+        {
+            return None;
+        }
+        if slot
+            && let Value::Var(v) = leaf.unspan()
+            && self.vars.is_argument(*v)
+            && matches!(self.vars.tp(*v), Type::RefVar(_))
+        {
+            // A `&S?` parameter holds the caller's VALUE in a cell of the call, stored back
+            // into a field when the call ends, so a write through the place handed back —
+            // which comes after that — reaches neither the cell nor the field.  Refused
+            // until such a parameter holds the slot itself (C18 step 6).
+            return Some((
+                "its `&` parameter",
+                ", but a `&` parameter holds the caller's value rather than its slot, so a \
+                 write through the place returned could not reach it; return the field or \
+                 element itself (`h.inner`), with its holder as the parameter",
+            ));
+        }
+        let Value::Call(d, args) = leaf.unspan() else {
+            return None;
+        };
+        match self.data.def(*d).name.as_str() {
+            "OpGetVector" | "OpVectorRef" => Some((
+                "an element by index",
+                ", and this place holds a value that may be missing: declare `-> &τ` to write \
+                 it (`!` after the read says the program guarantees it), or `-> const &τ?` to \
+                 read it",
+            )),
+            "OpGetRecord" | "OpGetHash" | "OpGetSorted" | "OpGetIndex" | "OpGetRadix" => Some((
+                "a lookup by key",
+                ", and this place holds a value that may be missing: declare `-> &τ` to \
+                     write it (`!` after the read says the program guarantees it), or `-> const \
+                     &τ?` to read it",
+            )),
+            "OpGetField" => match args.as_slice() {
+                [inner, _, Value::Int(_)]
+                    if !self.is_tagged_slot(leaf, env, 0)
+                        && !self.is_tagged_slot(inner, env, 0) =>
+                {
+                    Some((
+                        "a field",
+                        ", and this field holds a value that is never null: declare `-> &τ` to \
+                         write it, or `-> const &τ?` to read it",
+                    ))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Is `v` a tagged `__nullable<τ>` slot — its projection (`OpGetField(_, _, kt)` at the
+    /// slot's row), or a variable that names one (the work reference a read through the tag
+    /// binds, a link to a slot)?
+    fn is_tagged_slot(&self, v: &Value, env: &[(u16, Value)], depth: u8) -> bool {
+        let tagged =
+            |kt: u16| kt != u16::MAX && self.database.type_name(kt).starts_with("__nullable<");
+        match v.unspan() {
+            Value::Call(d, a) if self.data.def(*d).name == "OpGetField" => {
+                matches!(a.as_slice(), [_, _, Value::Int(kt)]
+                    if *kt >= 0 && *kt < i32::from(u16::MAX) && tagged(*kt as u16))
+            }
+            Value::Var(var) => {
+                let by_type = match self.vars.tp(*var).base() {
+                    Type::Enum(e, true, _) | Type::Reference(e, _) => {
+                        self.data.def(*e).name.starts_with("__nullable<")
+                    }
+                    _ => false,
+                };
+                by_type
+                    || depth < 8
+                        && env
+                            .iter()
+                            .rev()
+                            .find(|(n, _)| n == var)
+                            .is_some_and(|(_, rhs)| self.is_tagged_slot(rhs, env, depth + 1))
+            }
+            Value::If(_, t, e) => {
+                self.is_tagged_slot(t, env, depth + 1) && self.is_tagged_slot(e, env, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    /// `@C182`, `@FR-B-RefType-Return` — the tagged slot a writable `-> &S?` hands back, for a
+    /// struct `S` off every size cycle: its `__nullable<S>`, or `None` for any other return.
+    /// Such a function names places that hold an `S?` (its exits are refused otherwise,
+    /// [`Self::missing_place_exit`]), and for `S` every such place is one tagged slot — a
+    /// field and a `vector<S?>` element alike — so the call hands back the slot and its caller
+    /// reads it through the tag and writes it as `p.inner` is written: `pin(p) = S { … }`
+    /// fills an absent slot and `pin(p) = null` empties it.  Read through the tag in the
+    /// callee instead, an absent slot answered no place and both writes were lost (@PLN236
+    /// P2-D7).  Decided from the signature alone, so a caller in any order and a function
+    /// value of the type see one form, and nothing is carried at run time.  A recursive `S`
+    /// is out of line instead (`returned_ref_ool`).  `LOFT_NO_SLOT_PLACE_RETURN=1` reads
+    /// through the tag in the callee, as before.
+    pub(crate) fn tagged_slot_form(
+        &self,
+        returned: &Type,
+        returned_ref: bool,
+        returned_const: bool,
+    ) -> Option<u32> {
+        if !returned_ref
+            || returned_const
+            || crate::env_once!(std::env::var_os("LOFT_NO_SLOT_PLACE_RETURN").is_some())
+        {
+            return None;
+        }
+        let Type::Optional(inner) = returned else {
+            return None;
+        };
+        let Type::Reference(s, _) = inner.base() else {
+            return None;
+        };
+        if !matches!(self.data.def_type(*s), DefType::Struct)
+            || self.data.def(*s).synthetic.is_some()
+            || self.data.held_out_of_line(*s)
+        {
+            return None;
+        }
+        self.data.existing_nullable_enum(*s)
+    }
+
+    /// The declared spelling of a tagged slot return: the slot's own type, carrying the
+    /// borrow list of the `S?` it replaces.
+    pub(crate) fn tagged_slot_spelling(syn: u32, returned: &Type) -> Type {
+        Type::Enum(syn, true, Deps::none()).with_deps_of(returned)
+    }
+
+    /// Between the passes, every declaration has been seen: give each writable `-> &S?` of
+    /// [`Self::tagged_slot_form`] its slot spelling, so a caller pass 2 lowers before the
+    /// function itself already reads the form its signature decides.
+    pub(crate) fn declare_tagged_place_returns(&mut self) {
+        for d in 0..self.data.definitions.len() {
+            let def = &self.data.definitions[d];
+            if !matches!(def.def_type, DefType::Function) {
+                continue;
+            }
+            if let Some(syn) =
+                self.tagged_slot_form(&def.returned, def.returned_ref, def.returned_const)
+            {
+                let tp = Self::tagged_slot_spelling(syn, &def.returned);
+                self.data.definitions[d].returned = tp;
+            }
+        }
+    }
+
+    /// A function's return as a function VALUE's type spells it: a tagged slot return
+    /// ([`Self::tagged_slot_form`]) is `S?` again.  The slot spelling is decided between the
+    /// passes, so a variable typed in the first pass (`g = pin`) holds `fn(P) -> &S?` — and
+    /// so does every type a program writes; the call through it decides the form from that
+    /// type ([`Self::fnref_slot_return`]), as a call by name does from its signature.
+    pub(crate) fn fn_value_return(&self, d_nr: u32) -> Type {
+        self.user_spelling(d_nr, self.data.def(d_nr).returned().clone())
+    }
+
+    /// `ret`, `d_nr`'s return, with a tagged slot spelling read back as the `S?` it stands for.
+    pub(crate) fn user_spelling(&self, d_nr: u32, ret: Type) -> Type {
+        if !self.data.def(d_nr).returned_ref {
+            return ret;
+        }
+        let Type::Enum(syn, true, _) = ret.base() else {
+            return ret;
+        };
+        if !self.data.def(*syn).name.starts_with("__nullable<") {
+            return ret;
+        }
+        match self.nullable_payload_struct(*syn) {
+            Some(s) => {
+                Type::Optional(Box::new(Type::Reference(s, Deps::none()))).with_deps_of(&ret)
+            }
+            None => ret,
+        }
+    }
+
+    /// `@C182` — the result of a call through a function VALUE of a `-> &S?` type: the slot,
+    /// when [`Self::tagged_slot_form`] gives every function of that type its slot form.
+    pub(crate) fn fnref_slot_return(&self, ret: Type, consts: crate::data::ConstParams) -> Type {
+        if self.first_pass {
+            return ret;
+        }
+        match self.tagged_slot_form(&ret, consts.ret_ref(), consts.ret_const()) {
+            Some(syn) => Self::tagged_slot_spelling(syn, &ret),
+            None => ret,
+        }
+    }
+
+    /// A definition's own `-> …`: [`Self::parse_return_type`], with a tagged slot return
+    /// given its slot spelling in the second pass.  A function TYPE (`fn(H) -> &I?`) keeps
+    /// the spelling it is written with ([`Self::fnref_slot_return`]).
+    pub(crate) fn parse_def_return_type(&mut self, on_d: u32) -> (Type, bool, bool, bool) {
+        let (tp, returned_ref, returned_const, not_null) = self.parse_return_type(on_d);
+        let tp = match self.tagged_slot_form(&tp, returned_ref, returned_const) {
+            Some(syn) if !self.first_pass => Self::tagged_slot_spelling(syn, &tp),
+            _ => tp,
+        };
+        (tp, returned_ref, returned_const, not_null)
     }
 }

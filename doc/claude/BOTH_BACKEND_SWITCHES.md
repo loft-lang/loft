@@ -709,6 +709,18 @@ answer is there.  **`LOFT_NO_RET_CALL_TEST=1`** copies it untested, so a callee'
 record of defaults (for an enum with fields, a record whose tag is 0): the bisect step for a
 `-> S?` that answers a record for a miss (`loft-suite/rules/types/N-Road/a-record-copied-from-a-calls-answer-is-absent-where-the-answer-is.loft`).
 
+**A writable `-> &S?` of a record off every size cycle hands back its tagged slot (`@C182`,
+`@FR-B-RefType-Return`, default-ON, parse time, both backends)**: the signature decides it
+(`Parser::tagged_slot_form`, made between the passes and repeated where pass 2 parses the
+definition), so `pin(h) = S { … }` fills an absent slot and `pin(h) = null` empties it, and a
+call through a `fn(…) -> &S?` value decides the same from its type (`fnref_slot_return`).
+**`LOFT_NO_SLOT_PLACE_RETURN=1`** reads the slot through its tag in the callee, as before: an
+absent slot takes no write
+(`loft-suite/rules/binding/B-RefType-Return/a-writable-place-return-fills-and-empties-its-slot.loft`).
+**`LOFT_NO_SLOT_EXIT_CHECK=1`** admits every exit of a writable `-> &τ?`, the refusal of a place
+that may be missing included (`Parser::missing_place_exit`;
+`…/a-writable-place-return-of-a-place-that-may-be-missing-is-refused.loft`).
+
 **A function value of an out-of-line place return calls a twin that takes the step to the
 record (`@FR-B-RefType-Return`, `@FR-L-OutOfLine`, default-ON, parse time, both backends)**:
 `g = rkid; g(t).key` reads the child, as `rkid(t).key` does (`Parser::fn_value_def`, the twin
