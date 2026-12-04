@@ -179,6 +179,10 @@ like the loft ones."  Its quoted sentences are the owner's; the goals' names, th
 the Checks are the stream's wording and had not been ruled on by the owner when it was
 committed.
 
+The owner's first correction, the same day, was to the page's opening, which had said that
+our own games are not the goal.  The owner: releasing games is wanted eventually and is not
+their point now, and their proof is also for the outside world.
+
 The links the page reports were counted that day as the number of Markdown files in each
 project that cite the other: crawler cited loft's GOALS.md in 2 files and moros in 7; moros
 cited loft's GOALS.md in 2 and crawler in 2; hexbody cited crawler in 13 and moros in 9, and
