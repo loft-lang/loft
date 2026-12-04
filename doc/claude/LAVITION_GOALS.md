@@ -58,6 +58,15 @@ Check: a boulder let go at the top of a stair rolls down that stair; water put i
 follows it over the viaduct; a glider passes the arch it fits through and is stopped by the
 one it does not.
 
+**The crux.**  "all of this should not land in the hands of a big studio with thousands of
+developers. Those will not create those games at all, they are not viable as an investment
+on that scale."  So these games are made by a small team or they are not made.  That is why
+"The goal is small teams", and why Goal G is about more than cost: a world a small team
+cannot afford is a game that does not exist.  The vision gives the other half, that such a
+world "currently costs a studio"
+([LAVITION_VISION.md § The problem](LAVITION_VISION.md#the-problem)), and its Check: "Two
+people produce a world with the reactivity people praise big-studio games for".
+
 ## What lavition is for
 
 One drive runs through every layer, and it is loft's: **do the hard plumbing yourself,
