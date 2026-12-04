@@ -7,7 +7,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 ## Status
 
-Design.  D1 approved by the owner (2026-12-04), on the condition that the simple cases carry none of it (§ The plain path, P5's gate); D2–D5 await the owner (`status:need-approval`).  Nothing built.  The
+Design.  D1 approved by the owner (2026-12-04), on the condition that the simple cases carry none of it (§ The plain path, P5's gate); D2 approved as (a), the tree case measured first (§ D2's tree measurement); D3–D5 await the owner (`status:need-approval`).  Nothing built.  The
 inventory is measured ([inventory.md](inventory.md)); every static replacement in it is a
 hypothesis that its phase must falsify before building on it.  The #2747 capture take-over
 (@C180, register row M6) stays on `tuxedo-work` and out of every PR: P5 replaces it.
@@ -91,13 +91,33 @@ mechanism to get through (RUNTIME_LIFETIME.md § The rule).
 | | Decision | Recommendation | Why |
 |---|---|---|---|
 | **D1 — approved** | For closures escaping to holders known per run only: closure values are values — a copy owns the state its record owns; sharing past such an escape is spelled `&` | yes | the only static placement for R4; two rare program kinds change answer ([closures-as-values.md](closures-as-values.md) § What it answers) |
-| **D2** | A callee whose exits mix "answers the buffer" and "mints its own" copies into the buffer at the minting exit | yes, measured first | removes the largest group (M3-G1) and M8/M11; costs one copy at those exits only — measured on `--ship` on the tester laptop before P4 builds |
+| **D2 — approved (a), tree case measured first** | A callee whose exits mix "answers the buffer" and "mints its own" copies into the buffer at the minting exit | yes, measured first | removes the largest group (M3-G1) and M8/M11; costs one copy at those exits only — measured on `--ship` on the tester laptop before P4 builds |
 | **D3** | A generator borrows its arguments and its frame's heap until the iterator's static end; no last-holder count | yes, after a probe | `(G-Hold)` and `(G-Arg-Rebind)` state the count as the rule; the probe checks that every iterator's end is static (a stored or returned iterator moves) |
 | **D4** | Allocator parking (M13): reuse of freed carriers, decided by a table | allowed as allocator internals if it never decides whether a LIVE store is freed; otherwise removed | it chooses where freed memory goes, not who owns a value — but P8 verifies that claim before it is allowed |
 | **D5** | A record placed in its holder's store is released with that store, never through the field | yes | makes `(H-RefHome)` a per-type fact, so the cascade needs no run-time test of where the field points |
 
 The fault-path unwind tables (`database/lazy.rs`, `loft_release_stores_since`) run only after
 a fault: proposed for § Allowed as the outward circumstance, with a @C decision.
+
+## D2's tree measurement
+
+Before P4 builds, the owner asked for the tree case: a recursion whose exits answer either its
+argument or a fresh node and whose caller stores the result back (`t.left = insert_rec(t.left,
+k)`, bench 21's `build_rec`).  Option (a) makes the exit that answers `t` answer a copy — of the
+whole subtree, at every level.  The program, [probes/d2-tree/bench.loft](probes/d2-tree/bench.loft),
+runs three lowerings of the same tree at 250, 500, 1,000 and 2,000 keys (one hash per size,
+checked equal on the interpreter under `LOFT_STRICT_STORES`): `tree_insert` (the in-place `&`
+form, the floor), `build_rec` (today), `build_rec_copy` (option (a) by hand).  Run with `--ship`
+on the tester laptop.
+
+**Prediction, written before the run:** `tree_insert` and `build_rec` grow as n log n
+(`ns_px` up by a constant step per doubling); `build_rec_copy` grows as n² (`ns_px` about
+doubling per doubling), several times slower than `build_rec` already at 250 keys.  If it
+holds, (a) stays for buffer-answering callees, and this shape takes a static form with no
+copy instead: the caller's place is passed by MOVE when the result is stored back into it
+(`x.f = g(x.f)`), so every exit answers an owned value — the moved argument or a fresh one —
+and the caller stores it, testing nothing.  That form is checked against `tree_insert`, the
+floor, before P4 adopts it.
 
 ## Cross-arc dependencies
 
