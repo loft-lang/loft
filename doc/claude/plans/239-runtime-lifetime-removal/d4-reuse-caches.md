@@ -5,6 +5,9 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 D4 — the reuse caches in the C runtime
 
+**Approved by the owner (2026-12-04): A1**, reuse placed by the compiler; no A3 interim step —
+the caches stay as they are until P4 replaces each with a static form that matches its gain.
+
 Register row M13.  Four places keep memory a store or text released and hand it to the next
 use instead of freeing it.  The compiler places every take and give, so none of them decides
 who OWNS a live value; each decides, at run time, whether released memory is reused.
