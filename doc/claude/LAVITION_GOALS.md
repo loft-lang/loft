@@ -32,8 +32,15 @@ loft stands on the same ground: "The fun is the point in itself, not a way to at
 crowd", and adoption "is a result, not a steering input"
 ([GOALS_PURPOSE.md](GOALS_PURPOSE.md#purpose--what-loft-is-for)).  The statement also names
 the games the stack is first held against: arcade in style, in 3D, with the depth of puzzle
-and of system those two had.  Its Check is the plainest on this page: such a game exists, and
-the owner plays it.
+and of system those two had.  "That line is already visible in the game projects I started
+here."  Its Check is the plainest on this page: such a game exists, and the owner plays it.
+
+What the picture is for follows from it: "my personal least concern is photo realistic
+imaging. I get a lot of joy out of architecture but that still can be achieved with 16x16
+tiles."  The worth is in what is built in the world, its houses, walls and roofs, and not in
+the fidelity of the image.  The vision says the same of the stack: "Not a photorealism
+project"
+([LAVITION_VISION.md § What this is not](LAVITION_VISION.md#what-this-is-not)).
 
 ## What lavition is for
 
