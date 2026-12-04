@@ -144,3 +144,26 @@ resolves here:
 | The goals at a glance; How the goals relate | GOALS.md itself |
 
 
+
+---
+
+## The stack's goals, as read across the projects on 2026-12-04
+
+[GOALS_STACK.md](GOALS_STACK.md) was written on 2026-12-04, on the owner's order to document
+in loft where each project states its part of the goals, "so we have clear links".  It was
+read from these commits: crawler `7979d2d`, moros `f0b8b03`, hexbody `48f1991`, lavition `81b9492`,
+tile-world-game `64f7df8` and loft-libs-world `e704cbe`.  Of crawler and moros the vision-level
+documents and the openings of crawler's design documents were read, not their designs, plans
+or code.
+
+The owner's statements in its § What tile-world adds were made in conversation on that day,
+about the work in tile-world-game: a simple tile set taken into a 3D world, and meshes
+deduced from images.  On the same day the owner said that lavition "should eventually be its
+own project but we are not there yet", and that "right now we are too scattered" — the two
+facts behind the page's first open item.
+
+The links the page reports were counted that day as the number of Markdown files in each
+project that cite the other: crawler cited loft's GOALS.md in 2 files and moros in 7; moros
+cited loft's GOALS.md in 2 and crawler in 2; hexbody cited crawler in 13 and moros in 9, and
+loft's GOALS.md in none; tile-world-game and loft-libs-world cited loft's GOALS.md in none;
+no project cited `lavition/lavition`.

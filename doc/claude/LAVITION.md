@@ -941,6 +941,7 @@ where SEO is genuinely broken without it.
 
 ## See also
 
+- [GOALS_STACK.md](GOALS_STACK.md) — where each project of the stack states its goals.
 - [`lavition/lavition`](https://github.com/lavition/lavition) — engine
   meta-repo with design vision + roadmap pointer.
 - [`lib_plans/73-universal-editor/`](lib_plans/73-universal-editor)
