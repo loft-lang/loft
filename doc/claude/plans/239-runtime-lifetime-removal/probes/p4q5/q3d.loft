@@ -1,0 +1,4 @@
+// q3d: element + & vector, callee appends in place, then reads c
+struct E { k: integer }
+fn grow(v: &vector<E>, c: const E) -> integer { v += [E { k: 9 }]; c.k * 10 + len(v) }
+fn main() { w = [E { k: 4 }, E { k: 5 }]; x = grow(w, w[1]); println("{x} {len(w)}"); }

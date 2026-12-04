@@ -1,0 +1,4 @@
+// q17: vector element sibling one frame up; k replaces the vector
+fn k(v: &vector<integer>) { v = [7]; }
+fn h(v: &vector<integer>, c: const vector<integer>) -> integer { k(v); len(c) * 10 + c[0] }
+fn main() { w = [1, 2, 3]; x = h(w, w); println("{x} {len(w)}"); }

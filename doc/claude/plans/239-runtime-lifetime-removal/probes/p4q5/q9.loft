@@ -1,0 +1,12 @@
+// q9: loop, repeated call, c read after rebind (leak / reuse visibility)
+struct S { n: integer, t: text }
+fn reset(r: &S, c: const S) -> integer {
+  r = S { n: c.n + 1, t: "x{c.n}" };
+  c.n
+}
+fn main() {
+  a = S { n: 0, t: "a" };
+  s = 0;
+  for _ in 0..5 { s += reset(a, a); }
+  println("{s} {a.n} {a.t}");
+}

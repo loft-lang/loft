@@ -340,8 +340,11 @@ P4 S4 has the speed target (the tree), P4 S8 the speed gate.  A defect a step fi
    parameter of one body: a restatement of the rule, or a second rule beside it?
 4. Mixed callees get two or three bodies.  What code-size growth, measured by P0's census, is
    acceptable before a callee is refused a body and takes the copy body for every bound use?
-5. P4 S6 copies a `const` argument where it may share a store with a rebound `&` argument.
-   Should that case be refused at compile time instead (`(B-Ref-Alias)`'s spirit)?
+5. One place passed to a `&` parameter the callee replaces and to a sibling parameter: what
+   does the sibling read?  A MEANING question; today records, vectors and text each answer
+   differently, and text reads freed memory.  Analysis and cells:
+   [p4-q5-shared-arguments.md](p4-q5-shared-arguments.md) (recommends (L), one place, every
+   write seen).  S6 follows the owner's answer.
 6. `@FR-R-HostStore` (@PLN219) is a shipped rule with its own deciders.  P4 S4 replaces its
    mechanism; does the rule text survive as the store-back lowering, or retire?
 7. A function value's copy body (P4 S7) costs a copy where a closure returns captured state.
