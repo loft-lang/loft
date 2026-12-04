@@ -13460,10 +13460,13 @@ impl Data {
     }
 
     /// The skip-capable variant of the cascade —
-    /// `t_<LEN><Type>_OpDropAllExcept(self, skip, depth)` releases everything the type owns
+    /// `t_<LEN><Type>_OpDropAllExcept(self, skip, depth, at)` releases everything the type owns
     /// EXCEPT the member the PATH `(skip, depth)` names: `skip` byte offsets from this
     /// record, `depth` levels below it.  Both, because a member at offset 0 of a nested
-    /// record shares its owner's address.
+    /// record shares its owner's address.  An ELEMENT has no byte path from its owner (it
+    /// lives in its vector's record): `at` names it by reference, and each element walk of the
+    /// record's own vector members skips the element equal to it — the null reference, and a
+    /// path of depth 0, where nothing is skipped that way.
     ///
     /// `(H-Drop)`'s responsibility clause, field-grained: a closure that took a record's store
     /// over through one member (`@FR-L-CapOwn`, @C180, `capture_takeover`) runs that member's

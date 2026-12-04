@@ -9612,7 +9612,8 @@ impl Parser {
             self.context = c_nr;
             let len = self.cl("OpLengthVector", &[Value::Var(self_var)]);
             let start = self.cl("OpMinInt", &[len, Value::Var(n_var)]);
-            let walk = self.elements_loop_from(&Value::Var(self_var), 0, &elem_tp, target, start);
+            let walk =
+                self.elements_loop_from(&Value::Var(self_var), 0, &elem_tp, target, start, None);
             self.finish_drop_cascade(c_nr, vec![walk], outer_vars, outer_context);
         }
     }
@@ -9851,7 +9852,7 @@ impl Parser {
     }
 
     /// `@FR-L-CapOwn`, @C180 — give each struct among `targets` whose cascade releases a member
-    /// its `OpDropAllExcept(self, skip, depth)`: what a record's end runs when a closure took
+    /// its `OpDropAllExcept(self, skip, depth, at)`: what a record's end runs when a closure took
     /// over its store through one member, whose hooks the closure then runs
     /// (`capture_takeover`).  Declared with the cascades, before any body is filled, because an
     /// except body calls the except of the embedded record the path runs through.
@@ -9876,6 +9877,7 @@ impl Parser {
                 ("self", self_tp),
                 ("skip", crate::data::I32.clone()),
                 ("depth", crate::data::I32.clone()),
+                ("at", Self::except_at_type(&self.data)),
             ] {
                 let _ = self.data.add_attribute(&mut self.lexer, x_nr, arg, tp);
             }
@@ -9884,6 +9886,14 @@ impl Parser {
         for (t, x_nr) in excepts {
             self.fill_drop_cascade(t, x_nr, true);
         }
+    }
+
+    /// The type of an except cascade's `at` argument: the untyped `reference` an `OpEqRef`
+    /// compares, taken from that operator's own signature so the two cannot drift.
+    fn except_at_type(data: &crate::data::Data) -> Type {
+        data.def(data.def_nr("OpEqRef")).attributes()[0]
+            .typedef
+            .clone()
     }
 
     /// @PLN196 — the name of the function that fills field `a_nr` of struct `d_nr` with its
@@ -10740,10 +10750,12 @@ impl Parser {
         elem_tp: &Type,
         target: u32,
     ) -> Value {
-        self.elements_loop_from(field, idx, elem_tp, target, Value::Int(0))
+        self.elements_loop_from(field, idx, elem_tp, target, Value::Int(0), None)
     }
 
-    /// [`Self::drop_elements_loop`] from element `start` on — the copy tail's walk.
+    /// [`Self::drop_elements_loop`] from element `start` on — the copy tail's walk.  With `at`
+    /// (an except cascade's argument), the element whose reference equals `at` is skipped: a
+    /// closure took the store over through that element and runs its hooks itself.
     fn elements_loop_from(
         &mut self,
         field: &Value,
@@ -10751,6 +10763,7 @@ impl Parser {
         elem_tp: &Type,
         target: u32,
         start: Value,
+        at: Option<u16>,
     ) -> Value {
         let int_tp = self
             .data
@@ -10783,6 +10796,11 @@ impl Parser {
         };
         let live = self.cl("OpConvBoolFromRef", &[Value::Var(e_var)]);
         let step = self.cl("OpAddInt", &[Value::Var(i_var), Value::Int(1)]);
+        let mut release = Value::Call(target, vec![Value::Var(e_var)]);
+        if let Some(at) = at {
+            let taken = self.cl("OpEqRef", &[Value::Var(e_var), Value::Var(at)]);
+            release = v_if(taken, Value::Null, release);
+        }
 
         let body = vec![
             v_if(
@@ -10791,11 +10809,7 @@ impl Parser {
                 Value::Null,
             ),
             crate::data::v_set(e_var, read),
-            v_if(
-                live,
-                Value::Call(target, vec![Value::Var(e_var)]),
-                Value::Null,
-            ),
+            v_if(live, release, Value::Null),
             crate::data::v_set(i_var, step),
         ];
         v_block(
@@ -10953,7 +10967,7 @@ impl Parser {
     }
 
     /// Build the body of the cascade declared for `t` — see [`Self::synth_drop_cascades`].
-    /// With `except`, the body of `t`'s `OpDropAllExcept(self, skip, depth)`
+    /// With `except`, the body of `t`'s `OpDropAllExcept(self, skip, depth, at)`
     /// ([`Data::drop_cascade_except_nr`](crate::data::Data::drop_cascade_except_nr)): the same
     /// releases, less the member the path names ([`Self::skip_member`]), and an embedded
     /// record the path runs through released by its own except cascade.
@@ -10978,7 +10992,13 @@ impl Parser {
                 vars.defined(v);
                 v
             };
-            (arg("skip"), arg("depth"))
+            let (skip, depth) = (arg("skip"), arg("depth"));
+            // `at` names the one ELEMENT the closure captured (`mk(vs[0])`), by reference: an
+            // element walk skips it; a path-only except is handed the null reference.
+            let at = vars.add_variable("at", &Self::except_at_type(&self.data), &mut self.lexer);
+            vars.become_argument(at);
+            vars.defined(at);
+            (skip, depth, at)
         });
         // Build the body with the cascade's OWN table current, so anything `get_val` mints
         // for a field read lands in the function that will hold the code.
@@ -11015,7 +11035,8 @@ impl Parser {
                 Value::Var(self_var),
                 u32::MAX,
             );
-            let loop_code = self.drop_elements_loop(&field, n, &elem_tp, target);
+            let at = path.map(|(_, _, at)| at);
+            let loop_code = self.elements_loop_from(&field, n, &elem_tp, target, Value::Int(0), at);
             let loop_code = self.skip_member(path, off, loop_code);
             ops.push(loop_code);
         }
@@ -11032,7 +11053,9 @@ impl Parser {
                 &[Value::Var(self_var), Value::Int(i32::from(off))],
             );
             let live = self.cl("OpConvBoolFromRef", std::slice::from_ref(&field));
-            let walk = self.drop_elements_loop(&field, inline + n, &elem_tp, target);
+            let at = path.map(|(_, _, at)| at);
+            let walk =
+                self.elements_loop_from(&field, inline + n, &elem_tp, target, Value::Int(0), at);
             let release = self.skip_member(path, off, v_if(live, walk, Value::Null));
             ops.push(release);
         }
@@ -11060,7 +11083,7 @@ impl Parser {
         &mut self,
         t: u32,
         self_var: u16,
-        path: Option<(u16, u16)>,
+        path: Option<(u16, u16, u16)>,
         ops: &mut Vec<Value>,
     ) {
         for (off, ftype, fd) in self.cascade_fields(t).into_iter().rev() {
@@ -11116,7 +11139,7 @@ impl Parser {
         &mut self,
         t: u32,
         self_var: u16,
-        path: Option<(u16, u16)>,
+        path: Option<(u16, u16, u16)>,
         ops: &mut Vec<Value>,
     ) {
         // `@FR-L-CapOwn` — a fn field's closure record, built in this record's store: its
@@ -11198,7 +11221,7 @@ impl Parser {
     /// member a path can name, so its release is returned as it is.
     fn except_descend(
         &mut self,
-        (skip, depth): (u16, u16),
+        (skip, depth, elem): (u16, u16, u16),
         (off, fd): (u16, u32),
         field: Value,
         live: Value,
@@ -11221,15 +11244,19 @@ impl Parser {
         );
         let rest = self.cl("OpMinInt", &[Value::Var(skip), at]);
         let up = self.cl("OpMinInt", &[Value::Var(depth), Value::Int(1)]);
-        let part = v_if(live, Value::Call(inner, vec![field, rest, up]), Value::Null);
+        let part = v_if(
+            live,
+            Value::Call(inner, vec![field, rest, up, Value::Var(elem)]),
+            Value::Null,
+        );
         v_if(within, part, release)
     }
 
     /// In an except cascade (`path` holds its `skip` and `depth` arguments), the release of the
     /// member at offset `off` runs unless the path names that member: one level down
     /// (`depth == 1`) at that offset.  Without a path the release is returned as it is.
-    fn skip_member(&mut self, path: Option<(u16, u16)>, off: u16, release: Value) -> Value {
-        let Some((skip, depth)) = path else {
+    fn skip_member(&mut self, path: Option<(u16, u16, u16)>, off: u16, release: Value) -> Value {
+        let Some((skip, depth, _)) = path else {
             return release;
         };
         let level = self.cl("OpEqInt", &[Value::Var(depth), Value::Int(1)]);

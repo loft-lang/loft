@@ -399,16 +399,18 @@ as a borrow lets the closure read a store its owner has released.  Taking it ove
 **Revisit when.** Not stated.  Decided 2026-12-04 (owner, loft#2747).
 **Holds at:** `@C180` — `(L-CapOwn)` in [formal/closures.md](formal/closures.md); the take-over in
 `src/capture_takeover.rs` (a captured struct or vector parameter's owner slot, filled by the
-caller at the argument owner's release and before a loop's re-mint of a compiler temp or loop
-buffer; the owner of a field or element argument, `mk(o.inner)`, `mk(vs[0])`, is the local it is
-read from, and a taken owner that holds more than the captured member runs its type's
-`OpDropAllExcept(self, skip, depth)`, every release but that member's); the store records' "Call,
-factory" origin; the guards `loft-suite/rules/closures/L-CapOwn/2747-…` (a record parameter, a
-vector parameter, a field or element, an owner holding more than the member).  Owed, each still a
-borrow: an ELEMENT whose siblings own a droppable (`mk(vs[0])` over hooked elements: a loop pass
-runs and clears them at its end, so the kept closure reads null), a member of a compiler temp
-(`mk(O { … }.h)`), a field of a parameter handed on through a second factory (`via(o)` calling
-`mk(o.inner)`), and a tuple element (`mk(t.0)`).
+caller at the argument owner's release, at a loop pass's end that empties a vector over its store,
+and before a loop's re-mint of a compiler temp or loop buffer; the owner of a field or element
+argument, `mk(o.inner)`, `mk(vs[0])`, is the local it is read from, and a taken owner that holds
+more than the captured member runs its type's `OpDropAllExcept(self, skip, depth, at)`, every
+release but that member's — an element named by reference, `at`; one holder takes a store, and
+a second closure over it stays a borrow); the store records' "Call, factory" origin; the guards
+`loft-suite/rules/closures/L-CapOwn/2747-…` (a record parameter, a vector parameter, a field or
+element, an owner holding more than the member, an element with hooked siblings).  Owed, each
+still a borrow: a second closure over a store another holder took, when that holder ends first
+(one store, two owners); a member of a compiler temp (`mk(O { … }.h)`); a field of a parameter
+handed on through a second factory (`via(o)` calling `mk(o.inner)`); and a tuple element
+(`mk(t.0)`).
 
 ## C181 — A bind copies; the compiler removes the copy where it cannot be observed; `&` is the link
 

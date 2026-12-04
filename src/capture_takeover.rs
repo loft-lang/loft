@@ -38,8 +38,16 @@
 //! free, where the closure runs those hooks itself (`Hooks::Captured`); it stays in front of it
 //! where the captured value owns nothing droppable (`Hooks::Owner`).  An owner that also owns
 //! another droppable beside the captured member, or declares an `OpDrop` of its own, runs its
-//! type's `OpDropAllExcept(self, skip, depth)` where it was taken: every release but the
-//! captured member's, which the closure runs (`Hooks::Except`).
+//! type's `OpDropAllExcept(self, skip, depth, at)` where it was taken: every release but the
+//! captured member's, which the closure runs (`Hooks::Except`).  An element has no byte path
+//! from its owner, so an element whose siblings own a droppable is skipped by reference: the
+//! holder that takes the store runs the except with `at`, the element it captured
+//! (`Hooks::Element`).  ONE holder takes a store; a second closure over it stays a borrow.
+//!
+//! A loop body's vector over a store minted at the function's head is released and emptied at
+//! its own pass's end (`OpClearVector`, `@FR-H-Drop`'s scope-end clause), before the next
+//! pass's mint: that end is taken over like a release (`clear_owner`), and where a holder took
+//! the store the owner is reset to null, so the next pass mints a fresh one.
 //!
 //! Decided on the settled IR, after the scope pass placed the frees.  A holder assigned only
 //! inside a branch is not asked (it does not dominate the release); a fn field cannot hold a
@@ -126,6 +134,11 @@ enum Hooks {
     /// embedded records down, and the owner owns more than it: a taken owner runs its type's
     /// `OpDropAllExcept(self, skip, depth)`, every release but that member's.
     Except { skip: i32, depth: i32 },
+    /// The captured value is an ELEMENT of a vector the owner's record holds directly, and its
+    /// siblings own a droppable: the holder that takes the store runs the owner type's
+    /// `OpDropAllExcept(o, -1, 0, at)` there, with `at` the element it captured — every release
+    /// but that element's (no byte path names an element: it lives in its vector's record).
+    Element,
 }
 
 /// The owners in `d_nr` handed to a factory's captured parameter, each with the captures that
@@ -134,8 +147,10 @@ enum Hooks {
 /// as the base of a field or element projection (`mk(o.inner)`, `mk(vs[0])`).  An owner whose
 /// drop is neither the captured value's nor free of it (`o.inner` where `o` also owns another
 /// droppable) is taken through its except cascade (`Hooks::Except`) where the member is an
-/// embedded field of a user's local; elsewhere (an element with droppable siblings, a compiler
-/// temp a loop re-mints) it is not taken, and stays a borrow.
+/// embedded field of a user's local, and through the element skip of that except
+/// (`Hooks::Element`) where the member is an element of a vector the owner's except walks;
+/// elsewhere (a compiler temp's member, an element deeper in) it is not taken, and stays a
+/// borrow.
 fn owners(
     data: &Data,
     database: &crate::database::Stores,
@@ -174,6 +189,10 @@ fn owners(
                         skip: place.skip,
                         depth: place.depth,
                     })
+                } else if let Some(vector) = place.element
+                    && element_owner(data, vars, o, vector, place.depth)
+                {
+                    Some(Hooks::Element)
                 } else {
                     None
                 };
@@ -216,6 +235,39 @@ struct Place {
     skip: i32,
     depth: i32,
     except: bool,
+    /// An element of a vector (`mk(vs[0])`, `mk(o.items[0])`): the vector's element type def,
+    /// where the vector is the local itself (`depth == 0`) or a member of the local's record
+    /// (`depth == 1`, every record on the way with an except cascade) — the two places an
+    /// owner's except walks it directly (`element_owner`).
+    element: Option<u32>,
+}
+
+/// Can owner `o` be taken over through an ELEMENT of a vector of element type `elm` read
+/// `depth` members below it (`Place::element`)?  Its record type has an except cascade, and —
+/// for a vector local (`depth == 0`, `o` the record its store hangs from, `store_owner`) — a
+/// member that is a vector of `elm`, so the except's own walk meets the element.  Any other
+/// owner answers no: an except cascade walks only its own vector members (an embedded record's
+/// elements are released by that record's full cascade), so the element's hooks would run
+/// twice, and the take-over is not offered.
+fn element_owner(
+    data: &Data,
+    vars: &crate::variables::Function,
+    o: u16,
+    elm: u32,
+    depth: i32,
+) -> bool {
+    let Type::Reference(r, _) = vars.tp(o).base() else {
+        return false;
+    };
+    if data.drop_cascade_except_nr(*r) == u32::MAX {
+        return false;
+    }
+    depth == 1
+        || data
+            .def(*r)
+            .attributes()
+            .iter()
+            .any(|a| matches!(a.typedef.base(), Type::Vector(e, _) if data.type_def_nr(e) == elm))
 }
 
 /// The local an argument names — a variable, the tail of the block that built it, or the base
@@ -239,6 +291,7 @@ fn owner_place(
             skip: 0,
             depth: 0,
             except: true,
+            element: None,
         }),
         Value::Block(b) => b
             .operators
@@ -273,6 +326,7 @@ fn owner_place(
                 skip: up.skip + off,
                 depth: up.depth + 1,
                 except: up.except && embedded && data.drop_cascade_except_nr(r) != u32::MAX,
+                element: None,
                 tp,
             })
         }
@@ -284,14 +338,19 @@ fn owner_place(
             let tp = (**elm).clone();
             // Every other element is a sibling of the one handed over.
             let exact = up.exact && !data.type_owns_droppable_anywhere(&tp);
-            // An element is no embedded member: no except cascade skips it.
+            // An element is no embedded member: no byte path skips it, but an except cascade's
+            // walk of the vector skips it by reference, where the vector is one the owner's
+            // except walks itself (`element_owner`).
+            let element =
+                (up.depth == 0 || (up.depth == 1 && up.except)).then(|| data.type_def_nr(&tp));
             Some(Place {
                 var: up.var,
                 tp,
                 exact,
                 skip: 0,
-                depth: 0,
+                depth: up.depth,
                 except: false,
+                element,
             })
         }
         _ => None,
@@ -458,7 +517,7 @@ impl Cx<'_> {
                 self.mint_takeover(o, held, node);
             }
             Value::Call(..) if let Some(o) = self.release_owner(node) => {
-                self.release_takeover(o, None, held, node);
+                self.release_takeover(o, None, held, node, false);
             }
             Value::Call(_, args) => {
                 for a in args {
@@ -537,6 +596,31 @@ impl Cx<'_> {
         self.owners.iter().any(|(v, _, _)| v == o).then_some(*o)
     }
 
+    /// The owner whose store a statement empties at a loop pass's end: `OpClearVector(vs)` of a
+    /// vector local whose store hangs from an owner a closure's capture may hold, where that
+    /// owner's hooks are the closure's (`Hooks::Captured`, `Hooks::Element`).  Anything else
+    /// answers `None`: a clear of a field or tuple member names no local whose store a pass
+    /// re-mints, and an `Owner` plan's hooks run at the clear whoever holds the store.
+    fn clear_owner(&self, node: &Value) -> Option<u16> {
+        let Value::Call(d, args) = node.unspan() else {
+            return None;
+        };
+        let [v] = args.as_slice() else {
+            return None;
+        };
+        let Value::Var(v) = v.unspan() else {
+            return None;
+        };
+        if self.data.def(*d).name() != "OpClearVector" {
+            return None;
+        }
+        let o = store_owner(&self.data.def(self.d_nr).variables, *v);
+        self.owners
+            .iter()
+            .any(|(x, _, h)| *x == o && matches!(h, Hooks::Captured | Hooks::Element))
+            .then_some(o)
+    }
+
     /// Is `node` the drop hook of `o`'s release, `if OpConvBoolFromRef(o) <hook>(o)`?  Any
     /// other statement answers no, and its hook (if it is one) stays where the scope pass put
     /// it — a release with no hook in front of it has nothing to move.
@@ -557,17 +641,35 @@ impl Cx<'_> {
     /// closure's own release runs it, or the captured member's part of it, instead
     /// (`Hooks::Captured`, `Hooks::Except`, `@FR-H-Drop`): it runs with the free, on the run no
     /// holder took the store; where one did, an `Except` owner runs its except cascade.
-    fn release_takeover(&self, o: u16, hook: Option<Value>, held: &[u16], node: &mut Value) {
+    ///
+    /// With `clear`, `node` is the end of a loop pass's vector over `o`'s store
+    /// (`OpClearVector`, `clear_owner`): the store stays `o`'s for the next pass, so where a
+    /// holder took it `o` is reset to null and the next pass's mint makes a fresh one.
+    fn release_takeover(
+        &self,
+        o: u16,
+        hook: Option<Value>,
+        held: &[u16],
+        node: &mut Value,
+        clear: bool,
+    ) {
         let Some((_, caps, plan)) = self.owners.iter().find(|(v, _, _)| *v == o) else {
             return;
         };
-        let rest = match plan {
+        let mut rest = match plan {
             Hooks::Except { skip, depth } if hook.is_some() => {
-                self.except_release(o, *skip, *depth)
+                self.except_release(o, *skip, *depth, Value::Call(self.ops.null_ref, Vec::new()))
             }
             _ => Value::Null,
         };
-        let mut steps = self.takeovers(o, caps, held);
+        if clear {
+            rest = v_block(
+                vec![rest, v_set(o, Value::Call(self.ops.null_ref, Vec::new()))],
+                Type::Void,
+                "taken pass store",
+            );
+        }
+        let mut steps = self.takeovers(o, caps, held, hook.is_some());
         if steps.is_empty() {
             if let Some(hook) = hook {
                 let free = std::mem::replace(node, Value::Null);
@@ -581,13 +683,19 @@ impl Cx<'_> {
             None => free,
         };
         steps.push(v_if(self.taken(o, caps, held), rest, release));
-        *node = v_block(steps, Type::Void, "capture takeover");
+        let name = if clear {
+            "capture takeover clear"
+        } else {
+            "capture takeover"
+        };
+        *node = v_block(steps, Type::Void, name);
     }
 
     /// What a taken `Hooks::Except` owner's end runs: `if o { <T>_OpDropAllExcept(o, skip,
-    /// depth) }`, every release of its type but the captured member's.  Null where the type
-    /// has none — `owner_place` offers the plan only where it does.
-    fn except_release(&self, o: u16, skip: i32, depth: i32) -> Value {
+    /// depth, at) }`, every release of its type but the captured member's (`at` the element a
+    /// `Hooks::Element` holder captured, else null).  Null where the type has none —
+    /// `owners` offers either plan only where it does.
+    fn except_release(&self, o: u16, skip: i32, depth: i32, at: Value) -> Value {
         let vars = &self.data.def(self.d_nr).variables;
         let Type::Reference(r, _) = vars.tp(o).base() else {
             return Value::Null;
@@ -600,7 +708,7 @@ impl Cx<'_> {
             Value::Call(self.ops.conv_bool_ref, vec![Value::Var(o)]),
             Value::Call(
                 except,
-                vec![Value::Var(o), Value::Int(skip), Value::Int(depth)],
+                vec![Value::Var(o), Value::Int(skip), Value::Int(depth), at],
             ),
             Value::Null,
         )
@@ -614,7 +722,7 @@ impl Cx<'_> {
         let Some((_, caps, _)) = self.owners.iter().find(|(v, _, _)| *v == o) else {
             return;
         };
-        let mut steps = self.takeovers(o, caps, held);
+        let mut steps = self.takeovers(o, caps, held, true);
         if steps.is_empty() {
             return;
         }
@@ -688,7 +796,21 @@ impl Cx<'_> {
                         .rposition(names_o)
                         .filter(|&h| self.hook_of(&ops[h], o))
                         .map(|h| std::mem::replace(&mut ops[h], Value::Null));
-                    self.release_takeover(o, hook, held, &mut ops[k]);
+                    self.release_takeover(o, hook, held, &mut ops[k], false);
+                }
+                // The end of a loop pass's vector over `o`'s store (`OpClearVector(vs)` after
+                // `o`'s drop hook, `@FR-H-Drop`'s scope-end clause): the pass's elements are
+                // released and emptied, under a closure that captured the vector or one of its
+                // elements.  Taken over here like a release, with the hook moved inside it.
+                _ if let Some(o) = self.clear_owner(&ops[k]) => {
+                    let names_o =
+                        |s: &Value| s.any_node(&mut |n| matches!(n, Value::Var(x) if *x == o));
+                    let hook = ops[..k]
+                        .iter()
+                        .rposition(names_o)
+                        .filter(|&h| self.hook_of(&ops[h], o))
+                        .map(|h| std::mem::replace(&mut ops[h], Value::Null));
+                    self.release_takeover(o, hook, held, &mut ops[k], true);
                 }
                 _ => self.visit_in(&mut ops[k], held, in_loop),
             }
@@ -761,57 +883,67 @@ impl Cx<'_> {
         out
     }
 
-    /// For each holder in `held` and each capture that may hold `o`: move `o`'s store to the
-    /// owner slot where the holder's record names it there.  The owner slot takes the CAPTURE's
-    /// reference, not `o`'s: the same store, at the record the closure holds — for a field
-    /// argument (`mk(o.inner)`) that is the member, where the slot's cascade walks the captured
-    /// type's hooks; freeing it frees the whole store.
-    fn takeovers(&self, o: u16, caps: &[Capture], held: &[u16]) -> Vec<Value> {
+    /// For the first holder in `held` and capture that may hold `o` whose record names `o`'s
+    /// store with an empty owner slot: move the store to that owner slot.  ONE holder takes it
+    /// — the tests form one `if … else if …` chain — so two closures that share the store hand
+    /// it one owner, and the rest stay borrows of it: two owner slots naming one store released
+    /// it twice.  The owner slot takes the CAPTURE's reference, not `o`'s: the same store, at
+    /// the record the closure holds — for a field argument (`mk(o.inner)`) that is the member,
+    /// where the slot's cascade walks the captured type's hooks; freeing it frees the whole
+    /// store.  For a `Hooks::Element` owner the taker then runs `o`'s except cascade with the
+    /// element it captured (`except_release`) — where `hooks` says the owner's hooks run at
+    /// this point.  Empty where no holder can hold `o`.
+    fn takeovers(&self, o: u16, caps: &[Capture], held: &[u16], hooks: bool) -> Vec<Value> {
         let ops = self.ops;
-        let mut out = Vec::new();
-        for &h in held {
-            for c in caps {
+        let element = hooks
+            && self
+                .owners
+                .iter()
+                .any(|(v, _, h)| *v == o && *h == Hooks::Element);
+        let and = |a: Value, b: Value| v_if(a, b, Value::Boolean(false));
+        let not = |a: Value| v_if(a, Value::Boolean(false), Value::Boolean(true));
+        let mut chain = Value::Null;
+        let mut any = false;
+        for &h in held.iter().rev() {
+            for c in caps.iter().rev() {
                 let clos = || Value::Call(ops.fn_ref_closure, vec![Value::Var(h)]);
                 let slot =
                     |pos: u16| Value::Call(ops.get_dbref, vec![clos(), Value::Int(i32::from(pos))]);
-                let take = Value::Call(
+                let mut take = Value::Call(
                     ops.set_dbref,
                     vec![clos(), Value::Int(i32::from(c.own)), slot(c.slot)],
                 );
-                let empty_own = v_if(self.empty(slot(c.own)), take, Value::Null);
-                let names_o = v_if(
-                    Value::Call(ops.distinct, vec![slot(c.slot), Value::Var(o)]),
-                    Value::Null,
-                    empty_own,
+                if element {
+                    let except = self.except_release(o, -1, 0, slot(c.slot));
+                    take = v_block(vec![take, except], Type::Void, "take element");
+                }
+                // Each test guards the reads after it: the lambda first (only its record has
+                // these slots), the owner and the record live, then the slots.
+                let lambda = Value::Call(
+                    ops.eq_int,
+                    vec![
+                        Value::FnRefDnr(h),
+                        Value::Int(i32::try_from(c.lambda).unwrap_or(i32::MAX)),
+                    ],
                 );
-                let live = v_if(
-                    Value::Call(ops.store_live, vec![clos()]),
-                    names_o,
-                    Value::Null,
-                );
-                let has_record = v_if(
-                    Value::Call(ops.ref_is_null, vec![clos()]),
-                    Value::Null,
-                    live,
-                );
-                let owner_live = v_if(
-                    Value::Call(ops.ref_is_null, vec![Value::Var(o)]),
-                    Value::Null,
-                    has_record,
-                );
-                out.push(v_if(
-                    Value::Call(
-                        ops.eq_int,
-                        vec![
-                            Value::FnRefDnr(h),
-                            Value::Int(i32::try_from(c.lambda).unwrap_or(i32::MAX)),
-                        ],
+                let names_o = not(Value::Call(ops.distinct, vec![slot(c.slot), Value::Var(o)]));
+                let test = and(
+                    lambda,
+                    and(
+                        not(Value::Call(ops.ref_is_null, vec![Value::Var(o)])),
+                        and(
+                            not(Value::Call(ops.ref_is_null, vec![clos()])),
+                            and(
+                                Value::Call(ops.store_live, vec![clos()]),
+                                and(names_o, self.empty(slot(c.own))),
+                            ),
+                        ),
                     ),
-                    owner_live,
-                    Value::Null,
-                ));
+                );
+                chain = v_if(test, take, chain);
+                any = true;
             }
         }
-        out
+        if any { vec![chain] } else { Vec::new() }
     }
 }
