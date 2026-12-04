@@ -195,6 +195,12 @@ printf '%s\n' \
    `default/01_code.loft`, means the binaries loaded another checkout's `default/` — a binary
    finds its stdlib from where it SITS, so a worktree sharing another checkout's
    `CARGO_TARGET_DIR` tests the wrong stdlib (RUNNING_TESTS.md § Thousands of failures).
+   The QUIET form: when the two trees' stdlibs differ only a little, everything passes and a
+   rewrite keyed on a stdlib name (`n___log_on` for `(R-QuietLog)`) simply never fires — a
+   census drop, or a count that agrees between an old and a new binary because both read the
+   same old `default/`.  `"Unknown function <name>"` on a program calling the name is the
+   one-line check.  Copy the built binary into the worktree's own `target/<profile>/` before
+   measuring anything with it.
 
 Pattern: a sudden wave of native-compile/link failures right after a rebase / dep /
 toolchain change is almost always 2–6, not a regression. Rebuild fully + re-run
