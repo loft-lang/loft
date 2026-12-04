@@ -54,7 +54,7 @@ question, not an ownership one (README § Decisions, D4).
 | Every exit of a callee answers its buffer | `Parser::callee_buffer_exits` (`parser/expressions.rs:3827`) | R-Place admission only | R3 / M3-G1 for those callees |
 | Two locals live in different stores | `StoreFacts::distinct` (`opt/push_window.rs:151`) | the C emitter only (`c/body.rs:882`) | every guard whose operands it proves apart, on both backends |
 | A witness that is storeless, dead or transient | `c/body/value.rs:136`, `transient.rs:1563` | the C emitter only | the same guards in the interpreter |
-| Per-value ownership `Own::{Owned, Borrowed, Join}` | `use_analysis::ownership_of` (`use_analysis.rs:1923`) | many | `Join` marks exactly what R2/R3 must distribute or make uniform |
+| Per-value ownership `Own::{Owned, Borrowed, Join}` | `use_analysis::ownership_of` (`use_analysis.rs:5915`) | many | `Join` marks exactly what R2/R3 must distribute or make uniform |
 | A bind copies, its copy elided where unobservable | P2-R1 `ViewWalk` (`scopes/view_walk.rs`), @C181 | binds | R1, if the elision is decided per LOCAL, not per assignment |
 | One owner among coexisting records: the leaver, else the first | `(L-CapOne)`, `capture_adoption_owns_free` | adoption | R4 / M2-A2 applied per path |
 | Per-arm hook placement | the #1515 rewrite (`scopes/drops.rs` `scope_end_hook`) | hooks | R2 |

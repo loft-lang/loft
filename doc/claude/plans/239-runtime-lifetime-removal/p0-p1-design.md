@@ -1,0 +1,300 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# @PLN239 P0, P1, P1c — the design of the first three phases
+
+Read from the code at `680a3c7028`; every `file:line fn` was read, and a claim marked
+"(unverified)" was not.  Each step names its comparison and what goes red when it is wrong.
+
+The comparisons every step reuses, all from outside the compiler (old binary against new):
+
+- **C-dec**: the emitted-decider census of P0 S2, run with both binaries, then `--against`.
+- **C-ir**: `scripts/introspect_diff.sh OLD NEW` (IR and bytecode), and again with `--c`.
+- **C-run**: the suite with `--mode both-c`, under `LOFT_STRICT_STORES=1` and the leak gate.
+- **C-own**: `scripts/own_sweep.py` on the step's chapters: CLEAN or CAUGHT, no MISS.
+- **C-fal**: `make falsify GUARD=<cell>` on the cell holding the case the step removes.
+
+## P0 — the complete register and the emitted-decider census
+
+**Goal:** every known decider has a row and a pattern, and a census counts what each program emits.
+
+### Current code
+
+- `scripts/runtime_lifetime.py:33 MECHANISMS` holds M1–M11 and M13.  It has no M14 or M15
+  row, though `RUNTIME_LIFETIME.md` lists both.
+- M3's pattern already matches `"OpReleaseRecIfDistinct"`; M11's already matches
+  `"OpFreeRefOrHandUp"` and `"OpFreeRefUnlessEntry"`.  The register's prose does not name
+  them as M3 siblings.
+- The interpreter's writer adds guarded frees with no IR node, at
+  `src/state/codegen.rs:2840/2844 generate_set_inner`, `:3598/3600 free_stashed`,
+  `:4246 release_caller_hidden_arg`, `:4625/4642 generate_call` and `:6565 set_var`.  M3's
+  pattern counts them, because each one spells `add_op("OpFreeRefIfDistinct", …)`.
+- The C writer's twin, `src/c/body.rs:6998/7013 link_rebind`, spells `loft_free_displaced`.
+  No pattern matches it.  Nor does one match `loft_free_var_distinct`, the C spelling of
+  `OpFreeRefIfDistinct` (`src/c/body.rs:11401 free_operator`).
+- M13 matches only `loft_slice_give|loft_park_put`.  The other D4 caches are
+  `loft_wpark_take`/`loft_wpark_put` (`src/c/loft_text.h:267/279`, emitted at
+  `src/c/body.rs:1546/1552/1586`) and `loft_tp_take`/`loft_tp_give` (`src/c/loft_text.h:60/70`).
+- M14: `loft_hash_owns_entries` (`src/c/loft_hash.h:1579`), read by `loft_h_release_removed`
+  (`:1625`); the Rust twin is `hash::owns_entries` (`src/hash.rs:372`), read by
+  `Stores::hash_owns_entries` (`src/database/search.rs:1006`) and in `src/database/allocation.rs`.
+- M15: `Store::note_referenced` (`src/store.rs:2774`) and its field `referenced` (`:676`).
+- `loft introspect` (`src/introspect.rs:441 emit_bytecode`) prints, per function, the IR
+  (`Data::show_code`) and the bytecode (`compile.rs` `show_code`).  By default it lists only
+  user `n_`/`t_` functions and leaves out `n___lambda_*` bodies; `--all-fns` includes them,
+  and the stdlib too.
+- In C, `OpDistinctStore` has no named helper.  It is written inline as
+  `(a.store_nr != b.store_nr)` (`src/c/body.rs:11930`), the same text as other store tests.
+
+### Steps
+
+**S1 — the register rows and patterns (XS).**  Add M14 (`loft_hash_owns_entries|
+hash::owns_entries|hash_owns_entries`) and M15 (`note_referenced`) to `MECHANISMS`.  Widen M3
+with `loft_free_var_distinct|loft_free_displaced|loft_release_rec_if_distinct`.  Widen M13
+with `loft_wpark_(take|put)|loft_tp_(take|give)|loft_slice_take|loft_park_take`.  In
+`RUNTIME_LIFETIME.md`, name the M3 siblings and the writers' synthesized frees in the M3 and
+M11 rows, and the four caches in the M13 row.  Nothing in the compiler or runtime changes.
+*Comparison:* `--sites` for every widened id, read against the sites listed above and in
+inventory.md; `--against HEAD` rises only on M3, M13, M14 and M15.  *Red:* a pattern that
+misses a listed site, or matches a line that decides nothing (a comment counts as a site, by
+the script's own rule; a recogniser in an optimiser is reported as +0).
+
+**S2 — the emitted-decider census (S).**  A new mode, `runtime_lifetime.py --emitted --bin
+LOFT [--c] [--out TSV]`, runs over `scripts/corpus_files.sh`:
+
+- Interpreter: `loft introspect --all-fns <prog>` with `LOFT_NO_CACHE=1` and
+  `LOFT_TIMEOUT=120`, run from the program's directory as `introspect_diff.sh` does.  The
+  census splits each function's dump into its IR part and its bytecode part.
+- C: `loft --emit-c <out.c> <prog>`, as `introspect_diff.sh --c` runs it.
+- A function whose header names a `default/` file goes to one row, `<stdlib>`, counted once
+  per census and not once per program.
+- Output TSV: `program  backend(ir|bc|c)  function  group  count`.  The groups are
+  `M2` (`OpDistinctStore`), `M3` (`OpFreeRefIfDistinct`, `OpReleaseRecIfDistinct`),
+  `M3-G8` (`OpFreeRefIfDistinct(x, OpNullRefSentinel())`), `M4` (`OpStoreLive`),
+  `M5` (`OpFnRefDetachShared`), `M8` (`n_protect_store_frees`), `M10` (`OpCoroutineRetain`),
+  `M11` (`OpFreeRefOrHandUp`, `OpFreeRefUnlessEntry`), and `builds` (a `___clos_N`
+  record local's build) as the denominator P1c and P5 read.  For C, the runtime names of S1
+  plus `loft_store_live` and `loft_fnref_*`.
+- `--against OLD.tsv` prints each group's delta in total and per program, and exits 1 when a
+  group the caller did not name with `--falls G` rises.
+
+Each op's bytecode spelling and a null witness's IR text are pinned on c1 first (unverified).
+*Comparison:* the census of c1, c3 and e1 (`probes/confine/`) reads 3, 1 and 0 deciders, as
+the README's table states.  Then the instrument is checked to be able to fail: a probe with a
+closure built as a call ARGUMENT inside a loop reads 0 deciders, and reads more under
+`LOFT_NO_ARGUMENT_CLOSURE_CONFINED=1` (`closure_keep.rs:1274`).  *Red:* either reading wrong.
+A gap between a group's IR and bytecode counts is read, not assumed: it names a writer site.
+
+**S3 — the C count of `OpDistinctStore` (XS).**  `src/c/body.rs:11930` writes
+`loft_distinct_store(a, b)`, a `static inline` in `src/c/loft_rt.h` with the same body, so
+the census can count it.  *Comparison:* C-ir with `--c`: every difference is exactly that
+substitution (the diff is empty after one `sed`); IR and bytecode IDENTICAL.  *Red:* any
+other difference, or a C compile error in C-run.  (Open question 2.)
+
+**S4 — `introspect_diff.sh --per-fn` (XS).**  For a differing file, the script names each
+differing function and says whether it holds a `___clos_` local.  P1c's gate reads this
+answer.  *Comparison:* the old and new binary built from one tree reads IDENTICAL.  A binary
+with one known emission change in one function (S3's) names exactly the functions that
+change.  *Red:* a vacuous IDENTICAL on a known difference.
+
+**S5 — the baseline (XS).**  Run S2 over the corpus at P0's sha, both backends.  Record
+in inventory.md, for each group, the programs that emit it (its reach), and per closure build
+the count S2 attributes.  The committed table is a record, not an input: every later phase
+measures both binaries fresh.  *Red:* a group with zero reach that inventory.md lists as
+emitted, or the reverse.
+
+## P1 — the facts the compiler already has, at IR level, on both backends
+
+**Goal:** a guard whose answer a fact already proves becomes the plain release, or nothing, in
+the IR both writers read.
+
+### Current code
+
+- `Parser::callee_buffer_exits` (`src/parser/expressions.rs:3826`) answers `Some(false)` when
+  every exit answers the callee's buffer, and `Some(true)` when some exit answers a store the
+  caller never owns.  It answers `None` when the callee may not be placed.  Its readers are the
+  `(R-Place)` admission (`:3781`), `callee_fills_its_buffer` (`:3816`) and the report
+  `contract_report` (`src/parser/contract.rs:44`).  No release reads it.  It has no "never
+  answers its buffer" half.
+- `StoreFacts::distinct` (`src/opt/push_window.rs:151`) proves two locals' records in
+  different stores.  Its readers are analyses only: `apart_calls` (`src/c/body.rs:864`, line
+  882) drops releases in a COPY of the statements it inspects, never in the emitted code;
+  `src/c/body/deferred.rs:473`, `src/c/body.rs:2554` and `src/opt/apart.rs:701` decide
+  copies and hoists.  **No release on either backend is demoted by it today.**  Its inputs
+  (`placed`, `hosts`, `adopted` from `opt::ret_adopt`, `assumed`) are opt-layer facts both
+  writers can reach (`src/state/codegen.rs:1845 retbuf_adopt`).
+- The C demotions are representation facts.  `vr_operator` (`src/c/body/value.rs:129-143`)
+  turns `OpFreeRefIfDistinct` into `OpFreeRef` when the witness is a value local or a
+  phantom buffer (`vr_storeless`, `:86`), and into nothing when the placeholder is storeless or
+  dead (`vr_dead`, `:92`, from `opt::value_records::dead_buffers`).  `tr_operator`
+  (`src/c/body/transient.rs:1550-1568`) does the same for transient values.  In the
+  interpreter a value local and a dead buffer are real stores.
+- M3-G8: `free_unless_null` (`src/parser/match_fields.rs:1414`) spells
+  `OpFreeRefIfDistinct(r, OpNullRefSentinel())` because `generate_call`
+  (`src/state/codegen.rs:4538-4545`) drops a plain `OpFreeRef` of a `skip_free` local.
+  `for_jump` (`src/opt/tail_self.rs:324`, lines 341-346) rewrites `OpFreeRefIfDistinct` and
+  `OpFreeRefOrHandUp` to the null-witness form; its `OpFreeRefUnlessEntry` arm becomes
+  `OpFreeRefIfDistinct(a, entry)`, a real decider, not G8.
+- The runtime: `Stores::free_displaced` (`src/database/allocation.rs:1440`) skips a free when
+  the two stores are one, when the placeholder is null, and when the store is
+  free-protected (M8, `:1457`).  `Stores::free_named` (`:1733`) skips null (`@FR-H-FreeNull`)
+  but does not read the protection.  So a respelled guard also drops an M8 test.
+- The test-only injection: `get_free_vars.rs:784-789` emits `OpFreeRefIfDistinct(v, v)` for
+  the never-free local `LOFT_OWN_INJECT_FREE_SKIPFREE` names (`inject_free_skipfree`, `:94`),
+  read by `tests/ownership_oracle.rs`.
+- IR rewrites that both backends read run in `compile::close_program` (`src/compile.rs:47`),
+  in order; `opt::tail_self::rewrite_program` is at `:77`.
+
+### Steps
+
+**S1 — M3-G8 as a free of a present value (S).**  `free_unless_null` and `for_jump`'s null
+form emit the null test of the value before its own release (allowed by RUNTIME_LIFETIME.md):
+`if OpConvBoolFromRef(r) { OpFreeRef(r) }`, with the `skip_free` drop in `generate_call` not
+applied to a free the parser marked kept (how the C writer treats it is unverified).  The injection keeps its `(v, v)` spelling and
+its own test.  *Comparison:* C-dec: `M3-G8` falls to 0 and nothing else rises; C-ir: every
+differing function holds a former G8 site; C-run; C-own on the match and tail-call chapters;
+`tests/ownership_oracle.rs` still reports the injected leak.  *Red:* a G8 site whose store
+was protected (a leak or a use after free in C-run, from the lost M8 test), or a kept free
+the writer still drops (a leak).
+
+**S2 — `StoreFacts::distinct` demotes `OpFreeRefIfDistinct` (M).**  A new IR rewrite,
+`opt::known_guards::rewrite_program`, runs in `close_program` after `tail_self`.  It builds
+`StoreFacts` per function from the opt-layer inputs and rewrites
+`OpFreeRefIfDistinct(a, w)` to `OpFreeRef(a)` where `distinct(a, w)` holds.  *Comparison:*
+C-dec: `M3` falls by the rewritten count, on both `ir` and `c`; C-ir: every differing
+function contains a rewritten site; C-run; C-own over all chapters; C-fal on a cell where
+`a` and `w` are one store (an adoption), checked to FAIL on a build that demotes every guard.
+*Red:* a wrong proof frees a store the witness still names: a re-free or a use after free
+under `LOFT_STRICT_STORES`.  A protected placeholder shows the same way.
+
+**S3 — `StoreFacts::distinct` answers `OpDistinctStore` (S).**  The same pass rewrites
+`if OpDistinctStore(a, w) { X } else { Y }` to `X` where `distinct(a, w)` holds.  A separate
+step, because its sites (M2's groups A–F) differ from S2's.  *Comparison and red:* as S2,
+with `M2` the falling group.
+
+**S4 — a storeless witness, at IR level (S, a probe first).**  The hypothesis: a local that
+`opt::value_records` admits as a value local is named by no other local, so in the
+interpreter its store is apart from every placeholder but itself.  If it holds, the pass of
+S2 also rewrites `OpFreeRefIfDistinct(a, w)` to `OpFreeRef(a)` for such a `w`.  The dead-buffer
+half stays in the C writer: in the interpreter that buffer is minted, and its free is real.
+*Comparison:* first a probe matrix on `--interpret` (a value local that is also viewed through
+`OpGetField`, the case `vr_operator` serves at `value.rs:160-182`); then as S2.  *Red:* the
+interpreter answers "same store" for a value-local witness in any corpus run, shown as a
+re-free in C-run.
+
+**S5 — `callee_buffer_exits` at the call-buffer guard (S).**  The guard
+`OpFreeRefIfDistinct(v, av)` (`src/scopes/buffers.rs:26` names its contract; the emitting
+site is unverified) declines exactly when the callee handed the buffer back.  Where the
+callee answers `Some(false)` and `av` is minted before the call, the guard never frees, and
+the pass removes it.  A null-handed buffer keeps the guard: there the callee's mint is a
+fresh store the caller owns.  The "never answers" half does not exist, and goes to P4.
+*Comparison:* C-dec `M3` falls; C-ir; C-run; C-own; C-fal on a cell with a null-handed
+buffer.  *Red:* a leak in C-run where the buffer was not minted before the call.
+
+## P1c — confined and single-holder closures take the plain path
+
+**Goal:** one class per closure build, and no decider on a build in the first two classes.
+
+### Current code
+
+- `pass_confined_records` (`src/scopes/closure_keep.rs:1212`) answers the closure RECORD
+  TYPES confined to one pass of a loop.  `ConfinementWalk::confined` (`:1448`) admits a build
+  only with a loop id: builds are recorded only where `loop_id != usize::MAX` (`:1404`), and
+  argument builds the same (`:1415`).  **A build outside every loop is never confined**,
+  which is why c1 and c3 emit deciders and c2 none.  Readers: `rebound_captures.rs:122`,
+  `capture_builds.rs:383`, `closure_keep.rs:955`, `get_free_vars.rs:1819`.
+- `returns_or_calls` (`closure_keep.rs:1586`) and `ConfinementWalk::only_called` (`:1435`)
+  judge a callee's use of a fn parameter.  `kept_here` (`src/parser/closure_flow.rs:39`)
+  finds the parameters a callee keeps; `check_closure_keeps` (`:163`) refuses those
+  (`(L-Escape)`).
+- c1's three deciders and where they come from:
+  1. The pre-build guard: probably `emit_lambda_code_in` (`src/parser/vectors.rs:2672`; the
+     guard at `:2877`, `if exists(w) { OpFreeRefIfDistinct(w.slot, fill) }`).  Unverified
+     which emitter c1's guard comes from; S1 pins it.
+  2. `OpDistinctStore(OpFnRefClosure(f), ___clos_1)`: `fnref_stand_down`
+     (`src/scopes/get_free_vars.rs:1631`).  It guards the fn-ref's release against a closure
+     written into `f` through a `&fn` link (loft#1463).
+  3. `OpStoreLive(___clos_1)` before the cascade: `ReleaseOps::guarded`
+     (`src/scopes/capture_adoption.rs:440`), placed by `cascade_before_record_frees` (`:170`).
+     The test exists because some release routes free a record twice.
+
+### The classification
+
+One fact per closure build, keyed by its record local `___clos_N`, computed by one pure
+function `closure_class(data, function, code)` beside `pass_confined_records`, from the same
+`ConfinementWalk`.  Like that walk, it is asked before and after the scope pass, and the two
+answers must agree.
+
+- **Confined:** every holder of the record is a local of the scope the build is in.  Each
+  holder is set only in that scope (the function body counts as a scope, `usize::MAX`), is
+  never read as a value, and is never written through a `&fn` link.  The record is only
+  called, or handed to a callee for which `only_called` or `returns_or_calls` holds.
+- **One known holder:** on every path the record leaves to exactly one place the compiler
+  names: the function's return (e1), one outer local set unconditionally once, or one link.
+  The release is that holder's.
+- **Per-run holders:** anything else (e2's conditional keep, e3's copy out of a field).  Its
+  lowering is unchanged until P5.
+
+The plain lowering of the first two classes: the record and its captures are released where
+their owner ends, unconditionally; the fn-ref that names the record releases nothing of its
+own; a cascade runs once, guarded at most by the record's own null test.
+
+### Steps
+
+**S1 — the classification, reported (S).**  `closure_class` exists, and `loft introspect
+--show-ownership` prints one line per build (`build ___clos_1 class=confined`).  No emission
+reads it yet; the census of P0 S2 counts builds per class.  *Comparison:* C-ir IDENTICAL
+(the section is opt-in); the class of every build in `probes/confine/` and in the 2273 and
+2747 cells matches a hand-written table; every record type `pass_confined_records` admits
+is `confined` (none is lost).  *Red:* a mismatch in the table, or a type confined today that
+the new function classifies otherwise.
+
+**S2 — the fn-ref's stand-down (S).**  `fnref_stand_down` drops the fn-ref's release for a
+confined or one-holder build (its closure IS the record) instead of guarding it.
+*Comparison:* C-dec `M2` on c1 falls 1 → 0 and no group rises; C-ir `--per-fn`: every
+differing function holds a `___clos_` local; C-run; C-own on the closures chapter; C-fal on a
+cell that writes `f` through a `&fn` link, which must stay per-run.  *Red:* the link cell
+leaks (the linked closure is never released) or answers wrong.
+
+**S3 — the cascade guard (S).**  `ReleaseOps::guarded` writes
+`if OpConvBoolFromRef(r) { cascade(r) }` for a confined or one-holder record.  *Comparison:*
+C-dec `M4` on c1 and c3 falls to 0; then as S2.  *Red:* a cascade that runs twice: a re-free
+under `LOFT_STRICT_STORES` (the record was released on a second route after all).
+
+**S4 — the pre-build guard (S).**  S1's census names the emitter of c1's first decider.  A
+build outside every loop, whose record local is set once, never finds a record present at
+the build, so its displaced-slot release is dead; that emitter writes none there.
+*Comparison:* C-dec `M3` on c1 falls 1 → 0; then as S2.  *Red:* a function that re-runs the
+build (a recursion re-entering its own frame is a new frame and is not a case; a `goto`-like
+tail-self jump from `R-TailSelf` is) leaks the displaced capture.
+
+**S5 — the one-holder residue (XS, only if S1 finds one).**  A one-holder build the S1 census
+attributes a decider to gets the lowering of S2–S4; with none, the step records that.
+
+**S6 — the gate (S).**  Old binary (P1's end) against new (P1c's end): C-ir `--per-fn`
+shows byte-identical IR, bytecode and C for every function with no `___clos_` local; the
+census has zero deciders on confined and one-holder builds corpus-wide; c1, c3 and e1 read
+0, 0 and 0.  c1, c3 and e1 graduate to suite cells under `(L-CapOwn)`, each with a value
+computed by hand: c1 prints `3 4 2 4`, c3 `9 5`, e1 `3 4`.  *Red:* any differing function
+with no closure; any decider left on a confined build.
+
+## Open questions
+
+1. **M3-G8's spelling.**  S1 keeps the free of a `skip_free` local through the writers.  The
+   alternative is a new op (`OpFreeRefPresent`), which renumbers `index/target_surface.json`.
+   Either way the M8 protection test that `free_displaced` ran is gone: is any G8 site
+   reached while its store is protected?
+2. **The C census needs a name for `OpDistinctStore`** (P0 S3).  The C text changes, the
+   compiled code does not.  The alternative, a regex over `store_nr !=`, also counts the
+   `@FR-R-Alias` version test, which decides no lifetime.
+3. **M14 and M15.**  M14 picks how a removed hash entry is released from a state the run
+   sets: a decider (P4 or P7).  M15 picks whether a removed record's bytes are recycled: an
+   allocator question beside M13, not a store's release.  Is that the classification?
+4. **`StoreFacts::distinct` demotes nothing today.**  P1 S2 builds the first demotion from
+   it.  So the fact exists, but the demotion is new code on both backends, and S2 is M, not S.
+5. **The "never answers its buffer" half** of `callee_buffer_exits` does not exist.  P1 S5
+   takes only the "always" half; the other half is P4's must-summary.
+6. **Where the IR rewrite lives:** after `tail_self` in `close_program` (whose `for_jump` writes
+   guards), or in the scope pass, which runs before the `RetAdopt` that `StoreFacts` reads?
