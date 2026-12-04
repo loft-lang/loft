@@ -110,8 +110,8 @@ picture and stack blocks, and thinks about the game.
 - **No tool to learn or to buy.**  "Everything here is to prevent game developers to have to
   learn new tools or to buy them".  Outside tools stay welcome: "if they want they can use
   those and we should be able to load them too."  One thing is left to learn, and it is ours:
-  loft.  A game with rules of its own is written in it, and loft's Goal F is the promise that
-  keeps that cost low.
+  loft.  A game with rules of its own is written in it, so what loft is like to learn is part
+  of this goal ([§ What the goals stand on](#what-the-goals-stand-on)).
 - **Depth in the derivation, shallow at the interface.**  The maker does not learn how a
   derivation works in order to use it, as "the player must never have to learn the model to
   play the game".
@@ -189,7 +189,18 @@ one of the three, so it is spent only on what an eye must judge.
 
 ## What the goals stand on
 
-**The language floor.**  A wrong answer in loft is wrong in every library above it, so
+**The language floor.**  loft is the one thing a maker has to learn, and the work on its
+edge cases is for that: "I want a language that fully feels logical and still has no runtime
+mechanics that hide problems and introduces performance problems."  The sentence holds three
+of loft's own rules at once: the programmer's model is the truth
+([Goal E](GOALS_MEMORY.md)); a divergence is fixed "by **removing** hidden machinery, not by
+adding cleverness" ([GOALS_METHOD.md](GOALS_METHOD.md)); and robustness "is the compiler's
+work, not a run-time tax"
+([GOALS.md § No gun to shoot yourself in the foot with](GOALS.md#no-gun-to-shoot-yourself-in-the-foot-with)).
+So an edge case is closed by a rule that feels logical and is settled when the program is
+compiled, never by a check that runs with the game.
+
+A wrong answer in loft is also wrong in every library above it, so
 loft's own floors ([GOALS.md § The two floors](GOALS.md#the-two-floors)) come first.  The
 part that weighs most here is linked structures: trees, lists and the links into them,
 since the in-memory structures are where the hard part is.  Its Check: the link matrix
