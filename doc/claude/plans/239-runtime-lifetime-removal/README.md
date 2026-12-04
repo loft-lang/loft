@@ -31,6 +31,15 @@ chose — today ~250 emitter sites in ~60 files.  The phases collapse that towar
 analyses that DECIDE ownership (`use_analysis::ownership_of`, the P2-R1 `ViewWalk`, the
 scope pass's free placement), so a release site reads one fact instead of testing at run time.
 
+## Semantics fixed, implementation free (owner)
+
+D1–D5 define what a program MEANS — what a programmer can observe: a closure copy owns its
+state, a call's result is a value, a link stays inside its store.  Beneath that, the compiler may
+implement anything in any way — share where the meaning copies, place a record in another store,
+keep a view, reuse a buffer — as long as no program can tell the difference.  An optimisation
+the programmer could observe is a change of meaning, and is not made.  The one limit on the
+implementation is this plan's own: it is decided by the compiler, never by a run-time mechanism.
+
 ## The plain path carries nothing of the hard one (owner)
 
 The common case is not burdened with the details of the rare one.  Each value is classified
