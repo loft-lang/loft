@@ -5,10 +5,12 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 D5 — who releases a record a `reference<T>` field names
 
-**Approved by the owner (2026-12-04): the type is reduced to its safe limit** — a link from a
-store to a place inside that same store — **and refused in every other situation**: a write the
-compiler cannot prove stays inside the holder's store is refused where it is written, with no
-move or copy to rescue it.  The candidates below (C1–C5) were the analysis before that rule.
+**Approved by the owner (2026-12-04): the type is reduced to its safe limit, and widened by P7's
+A′ the same day** — a `reference<T>` names a place in its own store, or in a store the compiler
+proves outlives it; a write the compiler cannot prove is refused where it is written.  No valid
+program is refused: the only refusal is a link that would outlive its target, refused today too
+([p7-copies-of-linked-records.md](p7-copies-of-linked-records.md)).  The candidates below (C1–C5)
+were the analysis before that rule.
 
 Cause R6 ([inventory.md](inventory.md)), register row M2 group E.  `(H-RefHome)`: a record a
 stored reference names lives as long as its holder's store — it is moved out to an enclosing

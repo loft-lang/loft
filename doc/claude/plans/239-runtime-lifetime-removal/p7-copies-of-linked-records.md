@@ -5,6 +5,10 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 P7 — what a copy of a linked record means
 
+**Approved by the owner (2026-12-04): A′** — a copy rebases the links whose targets lie inside
+the copied value and keeps the links to records outside it, proved safe at compile time; only a
+link that would outlive its target is refused (k3, as today).  k4's answer changes (`2 20`).
+
 D5 makes a `reference<T>` a link from a store to a place inside that same store.  A COPY of a
 record or a structure that holds such links (P2-R1: a bind copies) puts the copy in a store of
 its own, so each link must either land inside the copy or leave its store — which D5 forbids.
