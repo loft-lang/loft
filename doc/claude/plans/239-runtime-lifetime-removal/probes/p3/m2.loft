@@ -1,0 +1,3 @@
+// m2 alternate in a loop: x views a vector element on even passes, owns a fresh record on odd ones
+struct R { v: integer }
+fn main() { items = [R { v: 1 }, R { v: 2 }]; x = R { v: 0 }; s = 0; for i in 0..4 { if i % 2 == 0 { x = items[0]; } else { x = R { v: 10 + i }; } s += x.v; } println("{s} {items[0].v}"); }
