@@ -1,0 +1,2 @@
+// confined: a frame's counter updated through a closure called in the same scope
+fn main() { count = 0; v = [1, 2]; f = fn() -> integer { count += 1; v += [count]; len(v) }; a = f(); b = f(); println("{a} {b} {count} {len(v)}"); }

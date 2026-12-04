@@ -1,0 +1,2 @@
+// confined: built per loop pass, only called in that pass
+fn main() { t = 0; for i in 0..3 { v = [i, i]; f = fn() -> integer { len(v) + i }; t += f(); } println("{t}"); }

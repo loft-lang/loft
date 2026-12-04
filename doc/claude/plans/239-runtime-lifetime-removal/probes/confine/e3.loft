@@ -1,0 +1,3 @@
+// escapes: an inline lambda in a struct field, read out and kept
+struct H { f: fn() -> integer }
+fn main() { v = [1]; h = H { f: fn() -> integer { v += [2]; len(v) } }; g = h.f; println("{g()} {h.f()}"); }

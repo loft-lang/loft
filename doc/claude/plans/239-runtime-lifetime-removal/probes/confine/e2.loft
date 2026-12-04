@@ -1,0 +1,2 @@
+// escapes: kept from one loop pass in an outer local
+fn main() { f = fn() -> integer { 0 }; for i in 1..4 { v = [i, i]; g = fn() -> integer { len(v) * 10 + i }; if i == 2 { f = g; } } println("{f()}"); }

@@ -31,6 +31,24 @@ chose — today ~250 emitter sites in ~60 files.  The phases collapse that towar
 analyses that DECIDE ownership (`use_analysis::ownership_of`, the P2-R1 `ViewWalk`, the
 scope pass's free placement), so a release site reads one fact instead of testing at run time.
 
+## The plain path carries nothing of the hard one (owner)
+
+The common case is not burdened with the details of the rare one.  Each value is classified
+at compile time, and each class has its own lowering; the plain class never emits a test that
+exists for another class.  For closures:
+
+| Class | Static fact | Lowering | Today (probes `probes/confine/`, interpreter IR) |
+|---|---|---|---|
+| **Confined** — every holder is a local of the defining scope; it is only called, or handed to a callee that only calls it | the scope's end is the record's end | the record and its captures released unconditionally where their owners end | a closure called in its own scope still emits 3 deciders (a re-mint guard, an identity test, a liveness test); one handed to a calling callee, 1; one built and called in one loop pass, 0 |
+| **Escapes to one known holder** — on every path, to one place the compiler names (a return, one outer local, one link) | that holder's end | a move at the escape | 0 (a factory's returned closure) |
+| **Escapes to holders known per run** — on some paths, or copied to several holders | none in the frame | D1 ([closures-as-values.md](closures-as-values.md)) | 40 deciders for a closure kept from one pass of a loop; the share count for a copy out of a field |
+
+The classification exists in parts (`pass_confined_records`, `(L-Escape)`'s refusals); P1c
+makes it one fact per closure build and gives the confined class its plain lowering first.  The
+same rule holds for every value the phases touch: a local the compiler proves owns, a callee
+the summary proves fills its buffer, a join whose arms deliver one source — the plain lowering,
+nothing tested.
+
 ## How a phase is compared
 
 No self-checking switch in the compiler (owner's rule): a phase is validated from outside.
@@ -54,6 +72,7 @@ changed output in step 2, before the next phase starts.
 |---|---|---|---|---|
 | **P0 — the complete register** | S | — | register M8–M13 and the M3 siblings in `RUNTIME_LIFETIME.md` and `runtime_lifetime.py`; build the emitted-decider census; record each group's reach (which corpus programs emit it) | nothing — the baseline every phase is measured against |
 | **P1 — the facts we already have** | S | R1/R3 | at IR level, for both backends: `StoreFacts::distinct` and the dead/storeless-witness demotion the C emitter already does; `callee_buffer_exits` for callees that always (or never) answer their buffer; M3-G8 respelled as a plain free | guards whose answer is already known statically |
+| **P1c — confined closures take the plain path** | M | R4 | one classification per closure build (confined / one known holder / per-run holders, § The plain path); the first two lowered with no decider; P0's census measures how many builds each class holds | every decider on confined and single-holder closures — no meaning change, no decision needed |
 | **P2 — joins distributed into their arms** | M | R2 | every `return` site and join arm releases, copies and hooks for the source it delivers (the #1515 per-arm placement, generalised) | M2-C, M3-G4 |
 | **P3 — one ownership per local** | M | R1 | the P2-R1 copy elision decided per LOCAL: a local whose assignments mix owning and viewing always owns; `(O-Witness)` rewritten; the `__own_` witness slots go | M2-B, M3-G5's own half, the witness's M2/M3/M4 |
 | **P4 — callee summaries and conventions** | L | R3 | a must-summary per callee and parameter (always answers / always mints / always fills the buffer); a callee with mixed exits copies into the buffer at the exit that mints (D2); a rebind fact per path for parameters; function values answer their buffer by type; a `&` argument's place always owns its store | M3-G1/G2/G3, M2-D, M5's callee half, M8, M11 |
@@ -62,7 +81,7 @@ changed output in step 2, before the next phase starts.
 | **P7 — the stored-reference home** | S–M | R6 | after D5: the `(H-RefHome)` verdict gathered per FIELD at compile time | M2-E |
 | **P8 — the end state** | S | — | M12 skips become checks that fail the run; M13 per D4; `tests/closure_share_use.rs` becomes the guard that forbids every registered mechanism outside § Allowed; the register's emptied rows move to `RUNTIME_LIFETIME-history.md` | the last of the floor |
 
-Order: P0 → P1 → P2 → P3 → P4, each on its own; P5–P7 wait on their decision and can run after
+Order: P0 → P1 → P1c → P2 → P3 → P4, each on its own; P5–P7 wait on their decision and can run after
 P3 in any order (P5 needs P3's per-local ownership; P4's fn-value convention helps P5).  A phase
 that finds a static replacement false stops and comes back to the owner — it never adds a
 mechanism to get through (RUNTIME_LIFETIME.md § The rule).
@@ -71,7 +90,7 @@ mechanism to get through (RUNTIME_LIFETIME.md § The rule).
 
 | | Decision | Recommendation | Why |
 |---|---|---|---|
-| **D1** | Closure values are values: a copy owns the state its record owns; sharing past an escape is spelled `&` | yes | the only static placement for R4; two rare program kinds change answer ([closures-as-values.md](closures-as-values.md) § What it answers) |
+| **D1** | For closures escaping to holders known per run only: closure values are values — a copy owns the state its record owns; sharing past such an escape is spelled `&` | yes | the only static placement for R4; two rare program kinds change answer ([closures-as-values.md](closures-as-values.md) § What it answers) |
 | **D2** | A callee whose exits mix "answers the buffer" and "mints its own" copies into the buffer at the minting exit | yes, measured first | removes the largest group (M3-G1) and M8/M11; costs one copy at those exits only — measured on `--ship` on the tester laptop before P4 builds |
 | **D3** | A generator borrows its arguments and its frame's heap until the iterator's static end; no last-holder count | yes, after a probe | `(G-Hold)` and `(G-Arg-Rebind)` state the count as the rule; the probe checks that every iterator's end is static (a stored or returned iterator moves) |
 | **D4** | Allocator parking (M13): reuse of freed carriers, decided by a table | allowed as allocator internals if it never decides whether a LIVE store is freed; otherwise removed | it chooses where freed memory goes, not who owns a value — but P8 verifies that claim before it is allowed |
