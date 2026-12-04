@@ -1245,8 +1245,22 @@ static int loft_h_inline_densify(loft_cx *cx, loft_store_t *s, uint32_t claim) {
     return 1;
 }
 
+/* Bucket `at` of inline table `claim`, which holds a live entry, becomes a tombstone (`(S-Inline)`):
+ * no entry moves, the live count falls and the tombstone count rises.  Its insertion number
+ * answered, the value a release reads the entry's place from. */
+LOFT_HOT_INLINE uint32_t loft_h_inline_tomb(loft_cx *cx, loft_store_t *s, uint32_t claim, uint32_t at) {
+    uint32_t seq = loft_u32(cx, s, claim, LOFT_H_BUCKET0 + at * 8);
+    loft_set_u32(cx, s, claim, LOFT_H_BUCKET0 + at * 8, LOFT_H_TOMB);
+    uint32_t len = loft_u32(cx, s, claim, LOFT_H_INLINE_LEN_FLD);
+    loft_set_u32(cx, s, claim, LOFT_H_INLINE_LEN_FLD, len ? len - 1 : 0);
+    loft_set_u32(cx, s, claim, LOFT_AR_FREE_FLD, loft_u32(cx, s, claim, LOFT_AR_FREE_FLD) + 1);
+    return seq;
+}
+
 /* hash::inline_remove: the entry's bucket becomes a tombstone; its insertion number answered.  The
- * entry's place names its number; its bucket is the one on its key's walk that holds it. */
+ * entry's place names its number; its bucket is the one on its key's walk that holds it — a
+ * removal handed only the record walks the key's digest again; the typed removal, which found
+ * the bucket itself, marks it directly (`loft_hash_remove_i64`). */
 static uint32_t loft_h_inline_remove(loft_cx *cx, loft_store_t *s, uint32_t claim, loft_ref rec, const loft_key *keys, int nk) {
     loft_hhdr h = loft_h_hdr(cx, s, claim);
     uint32_t base = loft_h_ent0(cx, h.count);
@@ -1261,11 +1275,7 @@ static uint32_t loft_h_inline_remove(loft_cx *cx, loft_store_t *s, uint32_t clai
         if (here == want) { seq = here; break; }
     }
     if (seq == 0) return 0;
-    loft_set_u32(cx, s, claim, LOFT_H_BUCKET0 + at * 8, LOFT_H_TOMB);
-    uint32_t len = loft_u32(cx, s, claim, LOFT_H_INLINE_LEN_FLD);
-    loft_set_u32(cx, s, claim, LOFT_H_INLINE_LEN_FLD, len ? len - 1 : 0);
-    loft_set_u32(cx, s, claim, LOFT_AR_FREE_FLD, loft_u32(cx, s, claim, LOFT_AR_FREE_FLD) + 1);
-    return seq;
+    return loft_h_inline_tomb(cx, s, claim, at);
 }
 
 static uint32_t loft_h_remove_at(loft_cx *cx, loft_store_t *s, uint32_t claim, const loft_hents *pents, const loft_key *keys,
@@ -1723,8 +1733,10 @@ static void loft_hash_remove(loft_cx *cx, const loft_tdesc *T, uint16_t elem, lo
 /* `@FR-R-TypedKeyed`'s removal clause: `h[k] = null` for a hash whose ONE key is an 8-byte integer
  * — `loft_h_find_i64`'s walk from the key's home finds the entry's bucket and the removal starts
  * there, one probe where finding the record and then removing it (`loft_h_rec_pos`, by the
- * record's digest) took two.  Every outcome is `loft_hash_remove(…, loft_h_find_i64(…), …)`'s:
- * a miss changes nothing, an inline table and a locked store take that route itself. */
+ * record's digest) took two.  An inline table's bucket becomes a tombstone where the walk found
+ * it (`loft_h_inline_tomb`, @PLN238 P2).  Every outcome is
+ * `loft_hash_remove(…, loft_h_find_i64(…), …)`'s: a miss changes nothing, and a locked store takes
+ * that route itself. */
 /* Entry `e`, whose bucket value was `slot`, has left the table: release it (`@FR-Col-Remove`).
  * Shared by the general removal and the table handle's. */
 LOFT_HOT_INLINE void loft_h_release_removed(loft_cx *cx, const loft_tdesc *T, uint16_t elem, loft_ref c, int view, loft_ref e,
@@ -1756,7 +1768,9 @@ static void loft_hash_remove_i64(loft_cx *cx, const loft_tdesc *T, uint16_t elem
     loft_store_t *s = loft_store_of(cx, c);
     uint32_t claim = loft_collection_rec(cx, s, c.rec, c.pos);
     if (claim == 0 || loft_rec_words(cx, s, claim) == 0) return;
-    if (loft_h_is_inline(cx, s, claim) || LOFT_WRITE_REFUSED(s) || loft_u32(cx, s, claim, LOFT_H_LEN_FLD) == 0) {
+    /* An inline table keeps its live count where an arena table keeps its directory. */
+    uint32_t live_fld = loft_h_is_inline(cx, s, claim) ? LOFT_H_INLINE_LEN_FLD : LOFT_H_LEN_FLD;
+    if (LOFT_WRITE_REFUSED(s) || loft_u32(cx, s, claim, live_fld) == 0) {
         loft_hash_remove(cx, T, elem, c, loft_h_find_i64(cx, c, keys, key), keys, nk, view);
         return;
     }
@@ -1769,7 +1783,7 @@ static void loft_hash_remove_i64(loft_cx *cx, const loft_tdesc *T, uint16_t elem
     for (uint32_t i = 0; i < count; i++) {
         uint32_t slot = loft_u32(cx, s, claim, LOFT_H_BUCKET0 + index * sb);
         if (slot == 0) break;
-        if (!loft_h_tag_differs(cx, s, claim, sb, index, tag)) {
+        if (!(ents.inl && slot == LOFT_H_TOMB) && !loft_h_tag_differs(cx, s, claim, sb, index, tag)) {
             loft_ref f = loft_ref_null(cx);
             int64_t have;
             f.store_nr = c.store_nr;
@@ -1798,6 +1812,11 @@ static void loft_hash_remove_i64(loft_cx *cx, const loft_tdesc *T, uint16_t elem
     }
 #endif
     if (e.rec == 0) return;
+    if (ents.inl) {
+        loft_forget_in_scratches(cx, c, e);
+        loft_h_release_removed(cx, T, elem, c, view, e, loft_h_inline_tomb(cx, s, claim, index));
+        return;
+    }
     loft_h_remove_found(cx, T, elem, c, s, claim, &ents, keys, nk, view, e, index, val);
 }
 

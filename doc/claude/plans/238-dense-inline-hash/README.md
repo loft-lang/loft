@@ -9,7 +9,8 @@ Issue: [loft-lang/plans#238](https://github.com/loft-lang/plans/issues/238).
 
 ## Status
 
-ACTIVE — P1 is built and validated on both backends; P2 and P3 are open.  P1 measured
+ACTIVE — P1 and P2 are built and validated; P3 is open.  P2 measured C `hash_remove` −8.7 %
+against the build before P1 (P1 alone −1.4 %), 1.61× → 1.47× Rust.  P1 measured
 `build_index` 6.94 → 5.32 ms compiled (3.62× → 2.80× Rust), `field_add_cell` −7 %, and no
 routine slower, every hash the twin's ([keyed.md § What the dense inline table
 bought](../../../../bench/portal/analysis/keyed.md)).  The probes
@@ -128,10 +129,17 @@ cannot read.
 
 ## Open design questions
 
-1. **Removal's bucket.**  Three ways: walk the key's hash sequence (one SipHash, the
-   probe's way), hand the bucket from the lookup that preceded the removal (P2's plan), or
-   store a back-index per entry (4 more bytes per entry).  The lookup hand-over costs no
-   memory; check that every removal route has a lookup in front of it.
+1. **Removal's bucket** — settled in P2: the lookup hands it over where one route does both.
+   The census of removal routes:
+
+   | route | knows the bucket | removal |
+   |---|---|---|
+   | C `h[k] = null`, one integer key (`loft_hash_remove_i64`, the handle form falls back to it) | its own walk | the bucket tombstoned where found (`loft_h_inline_tomb`) |
+   | C `h[k] = null`, a compound or text key; a removal inside a walk; an insert displacing its key | no, handed a record | the key's digest walked again |
+   | the interpreter, every route | no: lookup and removal are separate operations | the key's digest walked again |
+
+   The interpreter's routes stay: a typed removal there would be a fused op.  A back-index
+   per entry (4 bytes) is not built; the routes left pay one digest per removal.
 2. **The entries area's size** — settled in P1: `hash::inline_capacity` (⌈count / 2⌉) is
    the one answer to "how many entries before a rebuild", and the sizing and the fullness
    check (`inline_full`) both call it.  `LOFT_NO_HALF_LOAD` keeps applying to arena tables

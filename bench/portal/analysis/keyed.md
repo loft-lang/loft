@@ -408,9 +408,10 @@ one; the two old runs differ by 1–4 %, every hash the twin's):
 | keyed `hash_find`, `hash_update` | −5 % | −1 to −4 % | 1.88× → 1.79×, 1.69× → 1.61× |
 | keyed `hash_remove` | −1.4 % | −5.8 % | 1.61× |
 
-Every other keyed and gridmesh row is within the drift.  `hash_remove` stays level although a
-removal now finds its bucket by walking the key's digest again; @PLN238 P2 hands it the bucket
-the lookup found.  `build_index` remains over the 2× bar: the bucket array is 2 MB on its own.
+Every other keyed and gridmesh row is within the drift.  `hash_remove` stayed level at first,
+because a removal found its bucket by walking the key's digest again; @PLN238 P2 tombstones the
+bucket the typed removal's own walk stands on: C `hash_remove` −8.7 % against the build before
+the dense table, 1.61× → 1.47×, no other row moved.  `build_index` remains over the 2× bar: the bucket array is 2 MB on its own.
 
 ## What is left
 
