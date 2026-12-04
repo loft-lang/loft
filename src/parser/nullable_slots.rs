@@ -709,11 +709,22 @@ impl Parser {
         if src == u16::MAX || wrap == u16::MAX {
             return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
         }
-        if written_back.is_none() && !stash_view_dep_off()
-            && let Some(root) = crate::use_analysis::projection_root(val, &self.data)
-            && root < self.vars.count()
-        {
-            self.vars.depend(src, root);
+        if written_back.is_none() && !stash_view_dep_off() {
+            if let Some(root) = crate::use_analysis::projection_root(val, &self.data)
+                && root < self.vars.count()
+            {
+                self.vars.depend(src, root);
+            } else if let Value::Block(bl) = val.unspan()
+                && bl.name == "nullable_slot_read"
+            {
+                // `@C182` — the tag read of a linked child views what its type says it views
+                // (`c7 = c7.right`): the stash borrows, as the projection's does above.
+                for d in bl.result.depend() {
+                    if d < self.vars.count() {
+                        self.vars.depend(src, d);
+                    }
+                }
+            }
         }
         let null = self.cl("OpNullRefSentinel", &[]);
         let release = self.cl("OpSetChildRec", &[field.clone(), null, k.clone()]);

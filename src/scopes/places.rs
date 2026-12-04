@@ -287,6 +287,7 @@ fn view_place_in<'a>(
             // views what that binding views, the read's own element hops added below it.
             if let Some(((c, _), elems)) = crate::use_analysis::view_source_place_depth(data, other)
                 && function.is_compiler_generated(c)
+                && std::env::var_os("LOFT_DBG_NOVIEW").is_none()
                 && let Some((_, bound)) = env.iter().rev().find(|(v, _)| *v == c)
             {
                 let mut inner = Vec::new();
