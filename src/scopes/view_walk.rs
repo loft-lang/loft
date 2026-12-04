@@ -2477,6 +2477,10 @@ impl ViewWalk<'_> {
             };
             removed.len() == held.len() && removed != held
         };
+        if std::env::var_os("LOFT_DBG_SHAKE").is_some() {
+            let opens: Vec<_> = self.open.iter().flatten().map(|(v, c, f)| (self.function.name(*v), *c, *f, self.view_depth.get(v).copied())).collect();
+            eprintln!("DBG shake {} places={places:?} cause={cause:?} min={min_depth} open={opens:?}", self.function.name);
+        }
         let hit: Vec<(u16, u16, u32)> = self
             .open
             .iter()
