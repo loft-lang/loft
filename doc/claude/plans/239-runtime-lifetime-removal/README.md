@@ -7,7 +7,7 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 ## Status
 
-Design.  D1 approved by the owner (2026-12-04), on the condition that the simple cases carry none of it (§ The plain path, P5's gate); D2 approved as (a), the tree case measured first (§ D2's tree measurement); D3–D5 await the owner (`status:need-approval`).  Nothing built.  The
+Design.  D1 approved by the owner (2026-12-04), on the condition that the simple cases carry none of it (§ The plain path, P5's gate); D2 approved as "the use decides" after the tree measurement (§ D2 — the use decides); D3–D5 await the owner (`status:need-approval`).  Nothing built.  The
 inventory is measured ([inventory.md](inventory.md)); every static replacement in it is a
 hypothesis that its phase must falsify before building on it.  The #2747 capture take-over
 (@C180, register row M6) stays on `tuxedo-work` and out of every PR: P5 replaces it.
@@ -75,7 +75,7 @@ changed output in step 2, before the next phase starts.
 | **P1c — confined closures take the plain path** | M | R4 | one classification per closure build (confined / one known holder / per-run holders, § The plain path); the first two lowered with no decider; P0's census measures how many builds each class holds | every decider on confined and single-holder closures — no meaning change, no decision needed |
 | **P2 — joins distributed into their arms** | M | R2 | every `return` site and join arm releases, copies and hooks for the source it delivers (the #1515 per-arm placement, generalised) | M2-C, M3-G4 |
 | **P3 — one ownership per local** | M | R1 | the P2-R1 copy elision decided per LOCAL: a local whose assignments mix owning and viewing always owns; `(O-Witness)` rewritten; the `__own_` witness slots go | M2-B, M3-G5's own half, the witness's M2/M3/M4 |
-| **P4 — callee summaries and conventions** | L | R3 | a must-summary per callee and parameter (always answers / always mints / always fills the buffer); a callee with mixed exits copies into the buffer at the exit that mints (D2); a rebind fact per path for parameters; function values answer their buffer by type; a `&` argument's place always owns its store | M3-G1/G2/G3, M2-D, M5's callee half, M8, M11 |
+| **P4 — callee summaries and conventions** | L | R3 | a must-summary per callee and parameter (always answers / always mints / always fills the buffer); D2, the use decides: a result stored back into its argument's place passes that argument by move, a result only read is borrowed and the caller frees its own buffer unconditionally, a bind moves when the argument is dead after it and copies (at the exit that answered the argument) only when it is live; a callee used in several of these ways gets one compiled body per use that occurs; a rebind fact per path for parameters; function values answer their buffer by type; a `&` argument's place always owns its store | M3-G1/G2/G3, M2-D, M5's callee half, M8, M11 |
 | **P5 — closure values are values** | L | R4 | D1 approved: V1–V3 of [closures-as-values.md](closures-as-values.md), for the per-run class only.  **Gate (owner's condition): the emission of every function whose closures are all confined or single-holder is byte-identical before and after P5, IR and C** (`introspect_diff.sh`, `--c`); `(L-CapKeep)`, `(L-CapRebind)`, `(L-CapHeap)`, `(L-CapOwn)` and @C180 rewritten; the 2273 and 2747 cells re-asserted where D1 changes them (`freeze:broken`, CHANGELOG) | M1, M5, M6, M2-A1/A2/F, M3-G6, M4 A–D, M12's closure skips |
 | **P6 — generators borrow for a static scope** | M | R5 | after D3: a generator borrows its arguments until the iterator's statically known end; the iterator value has one owner and moves | M9, M10, M12's frame skips |
 | **P7 — the stored-reference home** | S–M | R6 | after D5: the `(H-RefHome)` verdict gathered per FIELD at compile time | M2-E |
@@ -91,7 +91,7 @@ mechanism to get through (RUNTIME_LIFETIME.md § The rule).
 | | Decision | Recommendation | Why |
 |---|---|---|---|
 | **D1 — approved** | For closures escaping to holders known per run only: closure values are values — a copy owns the state its record owns; sharing past such an escape is spelled `&` | yes | the only static placement for R4; two rare program kinds change answer ([closures-as-values.md](closures-as-values.md) § What it answers) |
-| **D2 — approved (a), tree case measured first** | A callee whose exits mix "answers the buffer" and "mints its own" copies into the buffer at the minting exit | yes, measured first | removes the largest group (M3-G1) and M8/M11; costs one copy at those exits only — measured on `--ship` on the tester laptop before P4 builds |
+| **D2 — approved: the use decides** | A call's result is a value, and what the caller does with it sets the lowering: stored back → move, read → borrow, bound → move or the bind's copy (P2-R1) | yes | closest to what the programmer means; static at every use; the copy at the callee, option (a), measured quadratic on the tree shape (§ D2 — the use decides) |
 | **D3** | A generator borrows its arguments and its frame's heap until the iterator's static end; no last-holder count | yes, after a probe | `(G-Hold)` and `(G-Arg-Rebind)` state the count as the rule; the probe checks that every iterator's end is static (a stored or returned iterator moves) |
 | **D4** | Allocator parking (M13): reuse of freed carriers, decided by a table | allowed as allocator internals if it never decides whether a LIVE store is freed; otherwise removed | it chooses where freed memory goes, not who owns a value — but P8 verifies that claim before it is allowed |
 | **D5** | A record placed in its holder's store is released with that store, never through the field | yes | makes `(H-RefHome)` a per-type fact, so the cascade needs no run-time test of where the field points |
@@ -99,7 +99,7 @@ mechanism to get through (RUNTIME_LIFETIME.md § The rule).
 The fault-path unwind tables (`database/lazy.rs`, `loft_release_stores_since`) run only after
 a fault: proposed for § Allowed as the outward circumstance, with a @C decision.
 
-## D2's tree measurement
+## D2 — the use decides
 
 Before P4 builds, the owner asked for the tree case: a recursion whose exits answer either its
 argument or a fresh node and whose caller stores the result back (`t.left = insert_rec(t.left,
@@ -129,11 +129,26 @@ under 10 %, hashes equal per size):**
 | 1,000 | 60 | 131 | 546,437 |
 | 2,000 | 63 | 147 | 1,281,432 |
 
-The prediction holds.  Option (a) is quadratic on this shape — 1,400× today's lowering at 250
-keys, 8,700× at 2,000 — so (a) applies only to a callee whose odd exit answers a record that is
-NOT its argument.  A callee that answers its argument on some exits (`insert_rec`) takes the
-move form; its target is `tree_insert`, which today's `build_rec` misses by 2.1–2.3× at every
-size.
+The prediction holds: option (a), the copy at the callee, is quadratic on this shape —
+1,400× today's lowering at 250 keys, 8,700× at 2,000.
+
+**Ruling (owner, 2026-12-04): the use decides.**  A programmer reads a call's result as a
+value, and the callee's exits do not change that: a result stored back replaces the old value,
+a result read is read, a result bound is the bind's copy (P2-R1).  So the lowering is chosen at
+the USE, all of it at compile time:
+
+| Use | Example | Lowering |
+|---|---|---|
+| stored back into the argument's place | `t.left = insert_rec(t.left, k)`, `t = rebalance(t)` | the argument passes by move; every exit answers an owned value; no copy |
+| read | `find(t, k).v`, `g(a) == null` | borrow; the caller frees its own buffer unconditionally |
+| bound, the argument dead after | `r = g(a)` with `a` unused after | move; no copy |
+| bound, the argument live after | `r = insert_rec(a, k); … a …` | the bind's copy, made only at the exit that answered the argument |
+
+A callee used in more than one of these ways gets one compiled body per use that occurs — no
+flag is passed or tested at run time; the cost is code size, for mixed callees only, and P0's
+census counts them.  The store-back form's target is the in-place floor: Rust's twin of this
+recursion moves its subtree in and out and costs 145 µs against 142 µs for its in-place insert
+(perf portal, arm64), where loft's recursion costs 298 µs and its in-place insert 120 µs.
 
 ## Cross-arc dependencies
 
