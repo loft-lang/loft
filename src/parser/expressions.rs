@@ -8539,7 +8539,21 @@ use a separate collection or add after the loop"
             } else {
                 s_type.clone()
             };
-        if !compound_keeps_place && !text_appends_rendering && !leaves_untyped {
+        // `@FR-B-Ref-Write` — a whole write THROUGH a `&` link writes its place and leaves the
+        // link what it was, so the link keeps its type; only a re-point (`r = &q`, the `&` the
+        // parse saw on the value) binds it anew.  Re-typed to the value, a link of a tagged slot
+        // (`r = &p.inner`, typed `__nullable<I>`) became the pointer `I?` it holds no copy of,
+        // and the slot write `towards_set` emits for it was refused as one ending the link
+        // (@PLN236 P2-D7).
+        let writes_through_link = op == "="
+            && matches!(to.unspan(), Value::Var(v) if self.vars.is_amp_link(*v))
+            && (!self.assign_rhs_link || self.produces_whole_record(code))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_TAGGED_LINK_WRITE").is_some());
+        if !compound_keeps_place
+            && !text_appends_rendering
+            && !leaves_untyped
+            && !writes_through_link
+        {
             self.change_var(to, &append_source);
         }
         // @PLN110 3a — track `n = len(s)` so `for i in 0..n` keeps the strict-index

@@ -1692,6 +1692,32 @@ impl Parser {
                 Self::TV_FIELD_SET,
             );
         }
+        // `@FR-B-Ref-Uniform` — a local link bound to a TAGGED slot (`r = &p.inner`, `inner: I?`;
+        // `r = &v[i]` of a `vector<S?>`) holds the slot's address, and a whole write through it
+        // is written as the slot's own spelling is: `r = x` sets the tag and copies the payload,
+        // `r = null` clears it.  Copied as a record, the payload's address went where the slot's
+        // was meant and the write was lost (@PLN236 P2-D7, C18 step 6).
+        // Both passes: in the first, the plain variable write this replaces re-typed the link to
+        // the value's pointer spelling, and a view so typed is ended by a `null` it survives.
+        if op == "="
+            && let Value::Var(v) = to.unspan()
+            && self.vars.is_amp_link(*v)
+            // the bind `r = &p.inner` is the re-point that defines the link (`rhs_link`, see
+            // the record-link arm below); every other value is written through it
+            && (!rhs_link || self.produces_whole_record(val))
+            // the PLACE's type, which is the slot's spelling; the link variable's own type is
+            // the pointer spelling `S?` its reads answer in
+            && let Type::Enum(syn, true, _) = f_type.base()
+            && self.data.def(*syn).name.starts_with("__nullable<")
+            && !crate::env_once!(std::env::var_os("LOFT_NO_TAGGED_LINK_WRITE").is_some())
+        {
+            let syn = *syn;
+            if self.is_null_source(val) {
+                return self.build_nullable_set_null(syn, to.clone());
+            }
+            let write = self.emit_nullable_slot_write(syn, to, val.clone(), false);
+            return v_block(write, Type::Void, "nullable_link_write");
+        }
         // `@FR-B-OutOfLine` — a write to an out-of-line field copies into the host's store.
         if op == "="
             && let Some((field, kt)) = self.out_of_line_place(to)

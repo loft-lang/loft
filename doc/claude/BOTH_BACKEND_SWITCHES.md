@@ -709,6 +709,20 @@ answer is there.  **`LOFT_NO_RET_CALL_TEST=1`** copies it untested, so a callee'
 record of defaults (for an enum with fields, a record whose tag is 0): the bisect step for a
 `-> S?` that answers a record for a miss (`loft-suite/rules/types/N-Road/a-record-copied-from-a-calls-answer-is-absent-where-the-answer-is.loft`).
 
+**A function value of an out-of-line place return calls a twin that takes the step to the
+record (`@FR-B-RefType-Return`, `@FR-L-OutOfLine`, default-ON, parse time, both backends)**:
+`g = rkid; g(t).key` reads the child, as `rkid(t).key` does (`Parser::fn_value_def`, the twin
+`__pv_rkid`).  **`LOFT_NO_PLACE_VALUE_TWIN=1`** hands the value the callee itself, and its slot
+is read as the record
+(`loft-suite/rules/binding/B-RefType-Return/a-place-return-through-a-function-value-names-the-child.loft`).
+
+**A whole write through a link to a tagged slot is written as the slot is (`@FR-B-Ref-Uniform`,
+`@FR-B-Ref-Write`, default-ON, parse time, both backends)**: `r = &p.inner; r = I { … }` / `r =
+null` set or clear the slot's tag, and the write leaves the link's type alone.
+**`LOFT_NO_TAGGED_LINK_WRITE=1`** re-types the link to the value and copies the record where the
+slot was meant, losing the write
+(`loft-suite/rules/binding/B-Ref-Uniform/a-link-to-a-nullable-slot-fills-and-empties-it.loft`).
+
 **A nullable field of a type on a size cycle is out of line wherever it sits (`@FR-L-OutOfLine`,
 @PLN236 C18 step 5, default-ON, layout, both backends)**: `h.u: Tree?` in a `Holder` that lies
 on no cycle is a child record, so a link, a `-> &Tree?` place return and a link of one fill and

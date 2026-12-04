@@ -1558,8 +1558,15 @@ impl Parser {
                     || name.starts_with("__par_nullable_w_")
                     || name.starts_with("__par_linked_w_")
                     || name.starts_with("__par_narrow_w_"));
+            // The ninth: a function VALUE's twin of an out-of-line place return
+            // (`Parser::fn_value_def`, `__pv_<fn>`) — pass-2-only by design: whether the callee
+            // hands back a child's slot is decided where its body is parsed, which pass 1 may
+            // not have reached at the value's site.  Name-keyed, idempotent, at the end.
+            let lazy_place_value_twin = matches!(dt, DefType::Function)
+                && self.data.def(d as u32).synthetic() == Some("place_value_twin");
             assert!(
                 lazy_wrapper
+                    || lazy_place_value_twin
                     || lazy_instantiation
                     || lazy_bound_stub
                     || lazy_tuple

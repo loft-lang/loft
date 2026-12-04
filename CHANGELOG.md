@@ -139,6 +139,17 @@ no diagnostic.  It now answers null.
 **`f(…).field ?? d` on a call's vector field frees it once.**  `len(pick(5).d ?? [9])` read in
 place, where `pick` answers a record, freed that record's store twice on both backends.
 
+**A place return through a function value reads the right record.**  With `fn rkid(t: Tree)
+-> &Tree? { t.right }`, a call by name worked but `g = rkid; g(t).key` printed a garbage number
+(`12884901901` for `6`) and `g(t).key = …` wrote outside the child — through a variable, a
+parameter of function type, or a lambda.  It now reads and writes the child, as the call by
+name does.
+
+**A link to a nullable record fills and empties it.**  `r = &p.inner; r = I { a: 7 }` (with
+`inner: I?`) left an absent `inner` absent and a present one unchanged, and `r = null` left it
+present, though reads through `r` and `r.a = …` worked; a `vector<I?>` element the same.  The
+write now lands as `p.inner = …` does.
+
 **A nullable field of a recursive type can be filled or emptied through any place.**  With
 `struct Holder { u: Tree?, … }`, `pl(h) = Tree { … }` (`pl` declared `-> &Tree?`), `r = &h.u;
 r = …` and `r = null` were silently lost when `h.u` was absent (and the link's write over a
