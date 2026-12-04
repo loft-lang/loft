@@ -293,14 +293,22 @@ use (`src/scopes/last_use.rs`).  Compare: the gate; the census counts bodies per
 the bound result reading the caller's argument after it was freed, or a copy missing so a write
 through the result reaches the argument (P2-R1's r07–r09 cells).
 
-**S6 — `&` arguments own their place; the protect count goes (S).** With `rebinds(i)` and
-`StoreFacts::distinct` (`src/opt/push_window.rs:151`): a `&` argument provably apart from every
-`const` argument takes no bracket; otherwise, where the callee rebinds it, the caller passes the
-`const` argument as a copy (the value the protected store kept).  The call-copy bracket
+**S6 — `&` arguments own their place; the protect count goes (S).** Question 5's (L): a
+whole-value write through a `&` parameter replaces the place's contents, in the place's own
+store, so a sibling parameter given the same place sees it and nothing is displaced while a
+name can see it.  Where `StoreFacts::distinct` (`src/opt/push_window.rs:151`) proves no other
+name shares the place, the write may swap stores instead (unobservable).  A `const text` that
+may share a `&text` place reads through the place.  A sibling naming a part the write removes
+is refused (`(B-Ref-Reshape)`, extended from the direct `&vector` case to an element of a
+field, cell q3c).  A plain parameter forwarded to `&` (`(F-ParamRebind)`, loft#1287) is decided
+at the call site, which knows it does not own the binding: a fresh place or the swap body that
+leaves the entry store alone.  The meaning change (the record cells q1, q2, q5, q8, q9, q10,
+q13, q15) carries `freeze:broken` and a CHANGELOG line, after P0's census counts the programs
+that reach the shape.  The call-copy bracket
 (`expressions.rs:9473`, `codegen.rs:4319`) goes with S5: the free-source bit only where the
 callee never answers that argument.  `amp_writeback` (`args.rs:951`) by `rebinds(i)` (unverified
 for a link into a vector element).  Then the protect count goes: `n_protect_store_frees`,
-`loft_protect`, `loft_free_protected`.  Compare: the gate; cells P290, loft#2145,
+`loft_protect`, `loft_free_protected`.  Compare: the gate; the q5 cells (`probes/p4q5/`, every (L) value); cells P290, loft#2145,
 `B-Ref-Write/a-whole-value-written-through-a-link-parameter-…`, G-Mono's `addi([], 4)`.  Red: a
 `const` argument read after its store was freed.
 
@@ -343,8 +351,8 @@ P4 S4 has the speed target (the tree), P4 S8 the speed gate.  A defect a step fi
 5. One place passed to a `&` parameter the callee replaces and to a sibling parameter: what
    does the sibling read?  A MEANING question; today records, vectors and text each answer
    differently, and text reads freed memory.  Analysis and cells:
-   [p4-q5-shared-arguments.md](p4-q5-shared-arguments.md) (recommends (L), one place, every
-   write seen).  S6 follows the owner's answer.
+   [p4-q5-shared-arguments.md](p4-q5-shared-arguments.md).  ANSWERED (owner, 2026-12-04): (L),
+   one place, every write seen; S6 is written to it.
 6. `@FR-R-HostStore` (@PLN219) is a shipped rule with its own deciders.  P4 S4 replaces its
    mechanism; does the rule text survive as the store-back lowering, or retire?
 7. A function value's copy body (P4 S7) costs a copy where a closure returns captured state.

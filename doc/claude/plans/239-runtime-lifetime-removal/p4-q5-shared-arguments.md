@@ -110,7 +110,7 @@ to another heap parameter of the same call) before that step lands.
 
 ## Recommendation
 
-(L).  The rule extension, under `(F-ParamHeap)` beside the sibling clause: *a whole-value
+Approved by the owner (2026-12-04): (L).  The rule extension, under `(F-ParamHeap)` beside the sibling clause: *a whole-value
 write through a `&` parameter replaces the place's contents, and a sibling parameter given the
 same place sees it, as it sees a field write; a sibling that names a part the write removes is
 refused (`(B-Ref-Reshape)`).*  Then P4 S6 becomes: the protect count's sibling use goes,
