@@ -397,7 +397,7 @@ investigated](p3-field-links.md#the-first-design-note-investigated-where-a-link-
 | 3 | a VARIABLE of a recursive type whose link is taken, or that is handed to a `&T?` parameter, is given the field shape by the compiler | P3-D1, P3-G3, the refusal clause of `(B-OutOfLine)` (rule owed 3); the parameter's run-time tag becomes constant and is removed | the `var` rows of the link matrix: 5 cells, and the cells refused by rule today |
 | 4 | a whole write through `&Rec` is written INTO the record the link names — a variable's and a record's stored in line alike | P3-D5 and P3-D10 for a non-null record, P3-D12, P3-D2's double free; P3-R1 for these places | the non-null rows of `alias/q03`–`q08`; `element-link/x1`, `x5`, `x7`; `kind/r1`, `r2` |
 | 5 | a holder's field whose type is recursive is stored out of line | the `holder` and `helem` rows, P2-D7's field cells (not its `vector<T?>` element cells, which no step names), P3-G2 for such a field | 149 matrix cells; **built 2026-12-04** for a nullable field (`LOFT_NO_HOLDER_OUT_OF_LINE`): the place matrix's holder row answers like its child row on both backends, suite 3812/3812 |
-| 5b | a `vector<τ?>` element of a recursive `τ` is stored out of line, as its field is, so the place of a `τ?` has one shape for each `τ` (@C182) | P2-D7's element cells; a place return's form then follows from its signature | the place matrix's `elem` rows |
+| 5b | the place of every `τ?` is a record whose tag says whether `τ` is there: a recursive struct's `τ?` field links a `__nullable<τ>` record, so field, element and link are one shape (@C182); elements stay in line | P2-D7's element and function-value cells, the struct-enum `E?` place | the place matrix's `elem`, `child`, `fnvalue` rows and a struct-enum row |
 | 6 | a nullable record that is not recursive: the link is the tagged slot's address, and a linked variable takes the slot's shape | the rest of P3-D5 and P3-D10 (`x4`), P3-G1; rules owed 4 and 5 need no exception | `link-root/k18`–`k32`, `element-link/x4` |
 
 **Assumed, not measured** — each to be probed by the builder before its step: that the
@@ -414,42 +414,55 @@ fill or a `null` through it had no answer short of a kind read at run time, whic
 rules out.  Decided: a writable `-> &τ?` names only places that hold a `τ?` (or `null`); a
 place of a `τ` that may be missing is a `-> &τ`; a `-> const &τ?` may name either, since
 nothing writes through it (the published `cbor.get` and `pluginabi`'s `pa_get` are such
-lookups).  With step 5b the place of a `τ?` has one shape for each `τ`, so every channel's
-fill and `null` is a write the compiler places.  Measured before deciding: of about 40
+lookups).  With step 5b the place of every `τ?` is a record whose tag says whether `τ` is there,
+so every channel's fill and `null` is a write the compiler places.  Measured before deciding: of about 40
 distinct `-> &τ?` in the tree, the suite and the probes, the writable lookups are one suite
 cell (`B-RefType-Return/place-return-records`) and three plan probes; no library or consumer
 has one; [binding.md `(B-RefType-Return)`](../../formal/binding.md).
 
-### Step 5b — a recursive record's `vector<τ?>` element out of line: the design
+### Step 5b — one place for every `τ?`: a record whose tag says whether `τ` is there
 
-**The invariant.** For a `τ` on a size cycle, every place that holds a `τ?` is a four-byte
-child record number in the store of its holder, `0` when absent — the field `h.t` already is
-(`ChildRec(τ)`: read `OpRefFromChildRec(slot)`, written `OpSetChildRec(slot, x, kt)`, built in
-place `OpChildRecInPlace(slot, kt)`).  Today the element is a tagged `__nullable<τ>` in line
-(24 bytes for `Tree`): `nullable_vector_elem` mints it at parse time, so the element TYPE is
-the slot's spelling.  After 5b the element type stays `τ?`, as the field's does, and only the
-layout says `ChildRec(τ)` — `(L-OutOfLine)`: only the bytes differ.
+**Withdrawn first form.**  Moving a recursive `τ`'s `vector<τ?>` element out of line, so it
+matched the field, was refused by the owner (2026-12-04): a vector becomes an array only for
+`@C145`'s reason, a record that must keep a home of its own, and a presence flag is no such
+reason.  Elements stay in line.
 
-**Where it fails if a site is missed** — each a place that now reads the element's bytes as a
-tagged record; every one is a cell of the place matrix's `elem` row or of the list below:
+**The invariant.**  The place of a `τ?` is a record whose byte 0 says whether `τ` is there
+(`0` = absent): `τ`'s own record when `τ` is a struct-enum (its tag), a `__nullable<τ>`
+record otherwise (its tag, `τ` at offset 8).  That record sits where the `τ?` sits: in line in
+its host or its vector, or behind a link when `τ` is on a size cycle.  A link of `0` is absent
+too; taking a writable place of one first gives it a record marked absent.  So a fill is a
+copy into the record with its tag set, a `null` clears the tag and what the payload owns, and
+both are the same code for a field, an element and a link, decided by `τ` alone.
 
-| Site | Today | After 5b |
+**What changes.**  Only a `τ?` field of a STRUCT `τ` on a size cycle (`left: Tree?`): its link
+names a `__nullable<τ>` record instead of a `τ` record.  Everything else already has this
+shape: a `vector<τ?>` element is a `__nullable<τ>` in line, a non-recursive `S?` field is one
+in line (`@FR-L-Null-Tag`), a struct-enum carries its absence in its own tag.
+
+| Site | Today | After |
 |---|---|---|
-| the element type (`nullable_vector_elem`, `copy_unknown_fields`) | `__nullable<τ>` | `τ?`, layout `vector(child_rec(τ))` |
-| a read `v[i]`, a loop's element, `v[a..b]` | read through the tag | `OpRefFromChildRec(OpGetVector(v, 4, i))` |
-| a write `v[i] = x`, `= null` | `emit_nullable_slot_write`, `build_nullable_set_null` | `OpSetChildRec` on the element's slot |
-| an append `v += [x, null]`, a literal `[x, null]` | a `Some`/`Null` record built in line | a slot appended, then the child built in place |
-| `remove`, `insert`, `sort`, `reverse`, `clear` | moves 24-byte records | moves record numbers; a removal frees the child |
-| the vector's free, its copy into another store | the content type's own routine | the `ChildRec` content routine (`equality.rs`, `format.rs` already have its arm) |
-| a link `&v[i]`, a `&τ?` argument, a place return `h.vs[0]` | the tagged slot | the child slot, as `&h.t` — `out_of_line_place` accepts `OpGetVector` |
-| `--native` layout and access | the tagged struct | the child slot, as the field's |
+| the field's type (`synth_nullable_struct_fields`) | skipped: `Optional(Tree)`, link to `Tree` | `__nullable<Tree>`, out of line: `field_is_out_of_line` answers for a `__nullable<τ>` field as for `τ?` |
+| a read `t.left` | `OpRefFromChildRec(slot)` | the tagged read over it: `tag(child) != 0 ? child.8 : null` (a tag read of a null link answers 0) |
+| a write `t.left = x` / `= null` | `OpSetChildRec(slot, x)` / frees, link 0 | `OpSetChildRec(slot, Some(x))` / unchanged |
+| a literal `Tree { left: x }` | `OpChildRecInPlace(slot, kt)` built as `Tree` | built as `Some`, `x` at offset 8 |
+| a place: `-> &Tree?`, `&t.left`, a `&Tree?` argument | the link slot (`SLOT_FIELD_BIT` at a parameter) | the child record, given one marked absent when the link is 0: the tagged slot, as a non-recursive `S?` already is |
+| a struct-enum `E?` place, field or element | refused, or the write lost | `E`'s own record; `null` clears its tag |
+| the database walkers, `--native` | `ChildRec(Tree)` | `ChildRec(__nullable<Tree>)`: the content's own routine, as a struct-enum link already uses |
 
-**Probes before building**, each to falsify a claim: (1) the database's free, copy and format
-walk a vector whose content is `ChildRec` (a Rust unit over `Stores`, no parser); (2) the
-emitted C of a `ChildRec` field read compiles for an element address; (3) the place matrix's
-`elem` row and the `vector<Tree?>` suite cells, all of which must keep their answers.  Not
-measured: the memory of a vector of record numbers against one of tagged records (smaller per
-slot, one record per present element), and a walk's speed over it.
+**Two nulls in a link** — `0` and a record marked absent — read alike by construction: the read
+is the tag test, and a tag read of a null link answers 0.  A `null` written through a PLACE
+keeps the record (the caller may hold the place); one written to the field frees it.  Its
+memory comes back with the host.  Costs accepted (owner): eight more bytes per present child,
+one more step per read, an absent record per place taken of an empty link.
+
+**Probes before building**, each to falsify a claim: (1) the rewritten field is out of line and
+its host has a finite size, on every `fill_all` round; (2) the read, write and literal of
+`left: Tree?` keep every answer of the suite's recursive cells on both backends, with no leak;
+(3) the place matrix's `elem`, `child` and `fnvalue` rows and a struct-enum row answer alike.
+Not measured: what the ownership analyses that match `OpRefFromChildRec` make of the wrapped
+read (`use_analysis`, `host_store`, `copy_view`, `disturbance`); whether a `&Tree?` parameter's
+slot cell (`SLOT_FIELD_BIT`, step 3) is dead afterwards.
 
 ## C12 — a link to an element across growth (the owner's call)
 

@@ -440,10 +440,13 @@ write fills the slot and `= null` empties it, by a call, a link and a function v
 A place of a `τ` that may be missing (an element by index, a keyed lookup) is a `-> &τ`:
 when it misses it names no place, a read gives null and a write is lost.  A `-> const &τ?`
 may name either: nothing writes through it, and a read cannot tell a missing place from an
-empty slot.  The place of a `τ?` has ONE shape for each `τ`, chosen from the declarations:
-out of line for a `τ` on a size cycle (a field and a `vector<τ?>` element alike), the tagged
-slot otherwise.  So the form a place return hands back follows from its signature, and no
-call, link or parameter carries a kind at run time.  **Why.** One spelling meant two things —
+empty slot.  The place of a `τ?` has ONE shape: a record whose tag says whether `τ` is there
+(`τ`'s own record for a struct-enum, a `__nullable<τ>` otherwise), in line where the `τ?` is
+in line (a vector element always is) and behind a link where `τ` is on a size cycle; an empty
+link is given a record marked absent when its place is taken.  So the form a place return
+hands back follows from its signature, and no call, link or parameter carries a kind at run
+time.  A presence flag is no reason to move an element out of line: a vector becomes an
+array only for `@C145` (the owner, 2026-12-04).  **Why.** One spelling meant two things —
 a slot that can be filled and emptied, and a place that may not exist — and a function value
 of the one type could hold either, so a fill through it had no answer the compiler could
 place; a kind read at run time is the mechanism the owner rules out (2026-12-04, with
@@ -460,7 +463,8 @@ both in `src/parser/place_values.rs`; `(B-RefType-Return)` in
 [formal/binding.md](formal/binding.md), its open deviation D-bind-29 (a `&τ?` parameter handed
 back, until C18 step 6); guards: the `loft-suite` cells
 `binding/B-RefType-Return/a-writable-place-return-fills-and-empties-its-slot` and
-`…/a-writable-place-return-of-a-place-that-may-be-missing-is-refused`.  Built so far for a `τ`
-off every size cycle; a recursive `τ`'s `vector<τ?>` element waits for C18 step 5b.
+`…/a-writable-place-return-of-a-place-that-may-be-missing-is-refused`.  Built so far for a struct
+`τ` off every size cycle; a recursive `τ`'s field and a struct-enum's place wait for C18 step
+5b.
 **Catalogue:** narrows `(B-RefType-Return)` · C18 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
