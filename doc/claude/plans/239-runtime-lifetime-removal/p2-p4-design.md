@@ -1,0 +1,350 @@
+<!--
+Copyright (c) 2026 Jurjen Stellingwerff
+SPDX-License-Identifier: LGPL-3.0-or-later
+-->
+
+# @PLN239 P2–P4 — joins, mixed locals, callees: the steps
+
+Design for P2 (R2), P3 (R1) and P4 (R3, D4's A1) of [README.md](README.md).  Each `file:line
+fn` was read on this tree: the line is the decider's, the function the one enclosing it.
+"(unverified)" marks a claim no read settled.  Nothing here is built.
+
+## The step gate (every step)
+
+A step passes when all four hold, on the interpreter and the C backend (`--native`):
+
+1. **Census** — P0's emitted-decider census over the corpus: the step's group falls, no other rises.
+2. **Emission diff** — `scripts/introspect_diff.sh <old> <new>`, and with `--c`: DIFFERENT only
+   in programs with the step's shapes, each read; every other function IDENTICAL (README § The
+   plain path carries nothing).
+3. **Run** — old and new binary over the suite (`make suite ARGS="--mode both-c"`) and the
+   corpus: identical output; `LOFT_STRICT_STORES=1`, `LOFT_POISON=1` and the leak gate clean;
+   `scripts/own_sweep.py` CLEAN.
+4. **Falsify** — `make falsify GUARD=<cell> REF=<commit>`, `<commit>` a throwaway build with the
+   placement moved one arm or one statement wrong: the cell must FAIL there.
+
+The source floor (`scripts/runtime_lifetime.py --against origin/main`) is read per phase.
+
+## The one technique: a transfer nulls its source
+
+Every decider here asks at run time *is the store this name holds the one that was handed
+on?*  The static answer is the invariant's second clause: a transfer is a move that nulls its
+source.  The path that hands a store on nulls the source, or the release is placed only on the
+paths that did not; the release frees what its name holds.  A free of the sentinel is the null
+test RUNTIME_LIFETIME.md allows: a no-op in `loft_free_ref` (`src/c/loft_rt.h:2349`,
+`store_nr == 0xFFFF`), and the interpreter already resets a freed slot to the sentinel so a
+re-entry's free is one (`src/state/codegen.rs:2848` `generate_set_inner`).  Two forms:
+
+- **Per-arm placement** — the join written out per arm (`sink_return_branch`,
+  `src/scopes/free_vars.rs:1702`; `Scopes::sink_set_into_arms`, `src/scopes/arm_lift.rs:151`),
+  each arm releasing, hook then free, the sources it did not deliver: loft#1515's hook rewrite
+  (`move_join_hooks_into_arms`, `src/scopes/returns.rs:232`) extended to the free.
+- **Move by null** — where the join cannot be written out, the delivering arm nulls its source
+  after the value is taken, and the common release frees null on that path.
+
+## P2 — joins distributed into their arms (R2: M2-C, M3-G4)
+
+**Goal:** every return site and join arm releases, hooks and copies for the source it
+delivers, so no release asks which arm ran.
+
+### Current code
+
+| Group | Site | What it decides |
+|---|---|---|
+| G4 | `src/scopes/free_vars.rs:732` `Scopes::free_vars` | at a return whose `ret_var` is a record, EVERY record free of the sweep becomes `OpFreeRefIfDistinct(w, ret_var)` — not only the sources of the join |
+| G4 | `free_vars.rs:801` `free_vars` (loft#2295) | the same, against the hoisted `__ret_N`, in the join leg |
+| G4 | `free_vars.rs:831` `free_vars` | each `null_arm_record_sources` entry freed unless it is `__ret_N` |
+| G4 | `src/scopes/get_free_vars.rs:1032` `get_free_vars` | a literal's buffer whose adopting local is a return source |
+| M2-C | `free_vars.rs:775`/`:822` `free_vars` | the hook of each join source, guarded by `OpDistinctStore(src, __ret_N)` |
+| M2-C | `free_vars.rs:1865` `hooks_follow_returned_frees` | the hook ahead of every G4 free, guarded the same way |
+| M2-C | `get_free_vars.rs:890`, `:945` `get_free_vars` | the hook and free of a lifted `??` result, guarded against each witness and against `lift_extra_witnesses` (loft#2648) |
+| M2-C | `src/parser/control.rs:10315` `unless_source_is_buffer`; `:12689` `materialize_vector_return_into` | the return copy skipped when the joined source IS the buffer (loft#2673, loft#2694) |
+| M2-C | `free_vars.rs:840` `free_vars` | the promoted buffer's entry witness — left to P4 S3 (it is `(O-Buffer)`, R3) |
+
+Static facts already there: `collect_return_sources` (`returns.rs:168`) names a return's
+sources; `return_has_null_arm` (`returns.rs:677`); `join_arm_hand_offs` (`returns.rs:443`)
+classifies each arm as Whole / Member / Nothing; `Own::Join` (`src/use_analysis.rs:1935`) marks
+a value whose arms split.
+
+### Steps
+
+**S1 — probe the join matrix (XS).** `probes/p2/`, one join shape per cell, hand-computed
+output, store and hook counts: `if c {a} else {b}` over owned locals; `if c {S{..}} else
+{null}`; `a ?? b`; `alt(x) ?? x`; `if c {src.h} else {L}`; each in a loop pass; a keyed and a
+`-> vector` join; `palt(p) ?? p` onto the buffer.  Per cell, today's census line and the sites
+that fired; and how many of `:732`/`:801`'s conversions guard a local outside the return's
+alias set (`return_sources` and their deps).  Red: a cell the build answers wrong is a shipped
+defect, fixed or filed first.
+
+**S2 — narrow G4's wholesale conversion to the alias set (S).** `:732` and `:801` convert only a
+free of a local in `return_sources`, a dep of one, or a local the parser renamed onto the return
+buffer (`is_promoted_ret_buffer`, `free_vars.rs:58`); every other record free at a return goes
+back to a plain `OpFreeRef`.  `hooks_follow_returned_frees` follows (it only guards hooks of
+converted frees).  Byte-identical: every function whose return frees only alias-set locals.
+Compare: the gate; the diff is a conditional free turning plain, nothing else.  Red: a use
+after free under `LOFT_POISON` in the cells that motivated `:732` (the 150-i306 `choose` shape,
+the `par` t4 catch) — if one goes red, the alias set misses a route and S2 stops there.
+
+**S3 — per-arm release for a sinkable return join (M).** Where `sink_return_branch` accepts
+the join (arms a variable, a call, a null, nested `if`s), the join leg (`free_vars.rs:750–878`)
+binds per arm and places in each arm the hook and free of every `null_arm_record_sources`
+member it does not deliver; `:822`'s guarded hook and `:831`'s free for them are not emitted.
+A Member arm releases the record whole after its copy, as `inject_per_arm` does for the hook.
+Byte-identical: every non-join return and every join the sink declines.  Compare: the gate, S1's
+cells first.  Red: a leak on an arm that skips a source, a double free on the delivering arm.
+
+**S4 — `??` chains and value blocks (S).** Extend `sink_return_branch`'s `sinkable` to the
+`ncc` block (`free_vars.rs:1707`, today refused) so `return a ?? b` and `return alt(x) ?? x`
+take S3's placement: the present arm delivers the subject, the default arm the default.
+Compare and red as S3; cells `a ?? b`, `alt(x) ?? x`, a three-link chain.
+
+**S5 — the return copy per arm (S).** `unless_source_is_buffer` (`control.rs:10312`) and
+`materialize_vector_return_into` (`control.rs:12656`) copy into the buffer unless the source
+is the buffer.  Where the join is at the return, the parser writes the copy into the arms that
+do not deliver the buffer and none into the arm that does (`(F-Ret)`, the arm is the path).
+Where the source is a LOCAL bound from a join earlier (`x = if k == 0 {mk(32)} else {x}; x`),
+the question is the local's, not the join's: it stays to P3 S5.  Compare: the gate; cells
+loft#2673 and loft#2694.  Red: a zeroed record or `[]` (the copy reading a cleared buffer).
+
+**S6 — bind-site joins of a lifted `??` (S).** `get_free_vars.rs:890`/`:945`: a `??` whose
+result a local binds and whose arms are locals or temps.  Sink the bind into the arms
+(`sink_set_into_arms`); the arm that delivers a temp moves it (the temp is nulled behind the
+bind, the precedent `lift_delivered_move`, `src/scopes/scan_set.rs:2598`); the arm that
+delivers a named local the bind copies (P2-R1) or moves when the local is dead after.  The local
+then owns on every arm and its free is plain.  Compare: the gate; cells loft#2648, loft#2737.
+Red: a double hook (loft#2737's shape) or a leak of the default.
+
+**S7 — retire the guards (XS).** Once the census reads zero, delete `hooks_follow_returned_frees`
+(and `LOFT_NO_RETURNED_HOOK_GUARD`) and `free_vars.rs:822`'s guard.  Byte-identical over the
+corpus (dead code).  Red: any DIFFERENT file — the census missed a shape.
+
+## P3 — one ownership per local (R1: M2-B, M3-G5's own half, the `__own_` witness)
+
+**Goal:** each local either owns on every assignment or views on every assignment, decided once
+per local at compile time; no release asks whether a local still names a temp's or a witness's
+store.
+
+### Current code
+
+| Group | Site | What it decides |
+|---|---|---|
+| M2-B | `src/scopes/scan_set.rs:2239`, `:2274`, `:2290` `Scopes::scan_set` | at a rebind, whether the local names a hoisted lift's store (`lift_viewers`): let go, or free |
+| M2-B | `scan_set.rs:2309` `scan_set` | the displaced free declined where the local names a view temporary's store (`view_temps`, loft#1323) |
+| M2-B | `src/scopes/drops.rs:85` `lift_viewer_guard` | every release leg of the sweep, the same lift test |
+| M2-B | `get_free_vars.rs:922` `get_free_vars` | scope-end twin of `:2309` |
+| M2-B | `get_free_vars.rs:1065` `get_free_vars` | a value-branch local's arm buffers, freed where it names none |
+| M2-B | `src/scopes/tuple_members.rs:208` `claimant_disarms` | a tuple member's claimant disarmed by identity |
+| M2-B | `scan_set.rs:3071` `kept_displaced_free`; `:3339` `disarm_at_release` | a kept local's displaced snapshot; a work-ref disarm |
+| witness | `src/scopes/witness.rs:315` `owner_witness_locals`; `scan_set.rs:2609`, `:2649`, `:2672` `scan_set`; `free_vars.rs:853` | `(O-Witness)`, `doc/claude/formal/ownership.md:448`: the `__own_<name>` slot, released by `OpDistinctStore(w, v)` at a view assignment |
+| G5 | `src/state/codegen.rs:2844` `generate_set_inner` (projection half); `:3600` `free_stashed`; `:6565` `set_var` (a `&` install); C twin `src/c/body.rs:6998`, `:7013` `loft_free_displaced` | a rebind's displaced store freed unless it is the container's / the new store |
+| G5 | `src/parser/objects.rs:8165` `parse_object_inner`; `get_free_vars.rs:1445` (loft#2145 `view_rebound`); `src/scopes/args.rs:1060` `keep_viewed_displaced` | the same question at a construction, a `&` callee's write-back, a call bracket |
+
+The machinery P3 builds on: `collect_views_to_materialise` (`src/scopes/view_walk.rs:426`), the
+P2-R1 `ViewWalk` that decides per ASSIGNMENT whether a bind's copy is elided
+([p2-r1-bind-copies.md](../236-feature-crossings/p2-r1-bind-copies.md)).  The witness exists
+because that decision is per assignment: one assignment owns, another's copy was elided.
+
+### The per-local rule, and its risk
+
+README's rule: a local whose assignments mix owning and viewing always owns — its view
+assignments copy.  The risk is D2's tree result one level down: a descent (`x = mk_tree(); while
+x.child != null { x = x.child }`) copies the remaining subtree at every step, quadratic, where
+the witness keeps a view.  S1 measures it first.  If it holds, the fallback keeps the slot and
+drops the test: `__own_` becomes the local's static OWNER — written at each owning assignment
+(its previous store freed plainly once the value is computed, `(O-Detach)`), untouched at a view
+assignment, freed plainly at scope end.  A store then lives until the next owning assignment:
+more memory held, nothing observable.  Open question 1.
+
+### Steps
+
+**S1 — probe the per-local rule (XS).** Cells in `probes/p3/`, hand-computed, each with store
+count: the walker (`cur: Node? = a; while cur != null { cur = cur.next }`, loft#1336); the
+descent above at 1,000 and 2,000 nodes; mint then projection in a loop; `for … { x = alt(x) ??
+x }` (loft#2699); a captured mixed local with an owner slot (loft#2131); a value-branch bind
+rebound (`B-Copy/a-value-branch-bind-rebound…`).  For each: the copies the "always owns" rule
+adds (`OpCopyRecord` count in `loft introspect`) and the run time on the tester laptop with
+`--ship` at both sizes.  Prediction: the descent's time grows by about 4x per doubling under
+"always owns", about 2x under the owner slot.  Red: the walker or descent cell answering
+differently under either lowering.
+
+**S2 — a witnessed mint releases plainly (XS).** `scan_set.rs:2609`, `WitnessSet::Mint` and
+`MintReading`: the code's own comment says every copy into a witnessed local lands in a fresh
+store, so the guard "declines nothing here".  Emit `release_witness` unguarded on those two
+kinds.  Byte-identical: every function with no witnessed local.  Compare: the gate.  Red: a
+double free in the `O-Witness` cells (the comment is wrong somewhere) — falsified by a build
+that also drops the guard for `WitnessSet::Other`, which must go red.
+
+**S3 — a temp's store moves into the local (S).** Where a bind leaves the local naming a hoisted
+lift's store (`lift_viewers`), the lift is nulled behind the bind — the move
+`lift_delivered_move` already makes for a promoted buffer (`scan_set.rs:2598`) — so the local
+owns it; the guards at `scan_set.rs:2239`, `:2274`, `:2290` and `drops.rs:85` become the plain
+displaced free and the lift's plain exit free (of null on that path).  A projection of the
+lift (`own = mk(n).bounds`) is not a move: the bind copies (P2-R1), or stays a view with a dep
+on the lift and frees nothing.  Byte-identical: every function with an empty `lift_viewers`.
+Compare: the gate; cells loft#2475, loft#2477, loft#2552.  Red: a store freed by both the lift
+and the local, or by neither.
+
+**S4 — view temporaries the same way (S).** `view_temps` (`scan_set.rs:2309`,
+`get_free_vars.rs:922`): the backing a bind of the local viewed (`__vdb_N`, a call buffer) is
+moved into the local at that bind.  Then `kept_displaced_free` (`:3071`), `claimant_disarms`
+(`tuple_members.rs:208`) and `disarm_at_release` (`:3339`), one per sub-step, each with its
+cell (loft#1323, loft#2680, the tuple claimant cell).  Red: as S3.
+
+**S5 — the per-local decision replaces the witness (M).** `owner_witness_locals`
+(`witness.rs:315`) becomes the classifier — all-owning, all-viewing, mixed (S1's lowering).
+Sub-steps: (a) the witness ops (`scan_set.rs:2609`, `:2649`, `:2672`; `free_vars.rs:853`);
+(b) the displaced frees whose witness is a projection's container — `generate_set_inner`
+(`codegen.rs:2844`, the buffer half is P4 S3), `free_stashed` (`:3600`), `set_var` (`:6565`) —
+with the C writer's `loft_free_displaced` (`c/body.rs:6998`, `:7013`) in the same sub-step;
+(c) `objects.rs:8165`, `get_free_vars.rs:1445`, `args.rs:1060`.  Byte-identical: every local
+with no witness and no G5 site.  Compare: the gate; every `O-Witness` suite cell,
+`L-CapHeap/a-projection-bound-into-a-captured-local-…`.  Red: a walker reading a freed node, a
+leak per pass, a captured local's slot holding the wrong store.
+
+**S6 — the slot and the rule (S).** Under "always owns", `__own_<name>` is removed (the stored
+variable field, with the program-cache format version bumped, ownership.md:496); under the
+owner-slot fallback it stays, renamed for what it is.  `(O-Witness)` is restated with no
+identity test, its cells re-asserted.  Byte-identical: the corpus, against S5's binary.
+
+## P4 — callee summaries, conventions, and the reuse caches (R3, D4 A1)
+
+**Goal:** what a callee does with its arguments and buffer is a compile-time summary, and the
+caller's use of the result (D2) picks a lowering — and a compiled body — that needs no test.
+
+### Current code
+
+| Group | Sites | What it decides at run time |
+|---|---|---|
+| G1 — did the callee fill my buffer? | `get_free_vars.rs:970` (`paired_witness`), `:1057` (`witness_buffer`) `get_free_vars`; `:1481` `pair_literal_buffers`; `scan_set.rs:3081` `kept_displaced_free`; `free_vars.rs:1080` (`return <call>`); `codegen.rs:2844`, `:3600` (buffer half, `OpFreeRefUnlessEntry`); `src/host_store.rs:215`, `:223` `literal_clause`; `src/parser/members.rs:359` `write_back_call`; `src/return_field.rs:515` `apply`; `src/host_result.rs:576` `undo_view_returns` | free the buffer unless the result is it |
+| G2 — did the callee rebind its parameter? | `src/parser/expressions.rs:5276` `rebind_local_heap_param`, `:5367` `rebind_param_through_link`; `objects.rs:7726` `parse_object_inner`; `src/parser/vectors.rs:9496` `vector_db_init`; `src/parser/work_buffer.rs:494` `promote_one`; `get_free_vars.rs:1421`, `:694`; `free_vars.rs:876`; `codegen.rs:4246` `release_caller_hidden_arg` | free the parameter unless it is the entry store (`(F-ParamRebind)`) |
+| G3 — did the call answer its argument? | `get_free_vars.rs:913`; `scan_set.rs:1464`, `:2142` `scan_set` (`lift_join_witness`, `Own::Join`) | free the bound result unless it is the argument |
+| M2-D | `members.rs:359`; `src/parser/match_fields.rs:1498` `subrule_run`; `vectors.rs:8257` `new_record`; `drops.rs:219` `vector_call_rebind`; `args.rs:951` `scan_args` (`amp_writeback`) | the same three questions at a write-back, a rule match, an element, a vector rebind, a link argument |
+| M5 (callee half) | `src/scopes/closure_keep.rs:831` `fnref_call_rebind` | `f = keep(f)`: did `keep` hand back the same closure (`OpFnRefDetachShared`) |
+| M8 | `src/native.rs:1602` `n_protect_store_frees`; `src/c/loft_rt.h:4114` `loft_protect`, read by `loft_free_displaced`; emitted at `expressions.rs:9473` (`parse_assign_op_inner`), `args.rs:926` (`amp_foreign`), `args.rs:1050`, `codegen.rs:4319` `gen_set_first_ref_call_copy` | a per-store count that declines a free while a `const` argument is protected |
+| M11 | `src/state/mod.rs:736` `fnref_bufs`, `:2011` `hand_up_returned`, `:2071` `release_fnref_bufs`; `loft_rt.h:4222–4293` `loft_fnref_*`; `free_vars.rs:765` `OpFreeRefOrHandUp` | which frame owns a store a call through a function value returned |
+| D4 | `loft_rt.h:2276` `loft_slice_give` (scanned inside `loft_free_ref`, `:2355`), `:3539` `loft_slice_take`, `:4144`/`:4165` `loft_park_take`/`put`; `src/c/loft_text.h:70` `loft_tp_give`, `:267`/`:279` `loft_wpark_*`; emitters `c/body.rs:1546`/`:1552`/`:1586` (work-text park), `:5757`/`:5774` (fn-ref park), `:11470` (slice carrier) | reuse of released memory, by a table |
+
+The summary to extend: `Parser::callee_buffer_exits` (`expressions.rs:3826`; callers `:3781`,
+`src/parser/contract.rs:44`) — whether every exit answers the buffer, whether one answers a
+foreign store; chain calls recursed with a cycle guard.  The tree shape has a partial static
+form with deciders of its own: `@FR-R-HostStore` (`host_store.rs`, `host_result.rs`, @PLN219)
+hands `t.left = insert_rec(t.left, k)` a buffer in `t`'s store, then frees by identity
+(`literal_clause`) and releases by record identity (`OpReleaseRecIfDistinct`).  P4 S4 replaces it.
+
+### The lowerings (D2, the use decides)
+
+| Use at the call | Callee body | Caller | Tests left |
+|---|---|---|---|
+| read (`find(t,k).v`) | as today | frees its buffer unconditionally after the read | none |
+| bound, the summary says every exit answers the buffer | as today | adopts the buffer | none (P1 for the known cases) |
+| stored back / bound with the argument dead after | **move body**: parameter `i` owned; each exit that does not answer it frees it (P2's per-exit placement); fresh results minted owned, no buffer | moves the place into the call (place nulled), stores the result | none |
+| bound with the argument live after | **copy body**: the exit that answers parameter `i` copies it into the buffer | adopts the buffer | none |
+
+A callee gets one body per use that occurs; the census counts them (README § D2).
+
+### Steps
+
+**S1 — the summary, with its first consumer: G3 for decided callees (S).** Extend
+`callee_buffer_exits` into a per-(callee, parameter) summary: `answers` ∈ {always the buffer,
+always fresh, always parameter `i`, mixed}, `rebinds(i)` ∈ {never, always, on some path},
+`writes(i)`, `stores(i)` (kept elsewhere), computed on the callee's final IR with the existing
+cycle guard (a cycle reads "mixed").  Its first consumer, so the step can go red: a bind of a
+call whose callee answers "always fresh" or "always parameter `i`" takes the plain adopt or the
+plain borrow instead of the `lift_join_witness` leg (`scan_set.rs:1464`, `:2142`,
+`get_free_vars.rs:913`).  Byte-identical: every call to a mixed callee.  Compare: the gate; the
+summary also printed beside `callee_buffer_exits` by `loft introspect` for every callee, and the
+two read against each other where both answer.  Red: a use after free in the loft#1257 and
+loft#2648 cells when "always parameter" is wrong, a leak when "always fresh" is wrong.
+
+**S2 — a rebound parameter not handed out (S).** The common case of G2: a parameter rebound in
+the body and not returned on any exit.  The rebind writes the fresh store to a parameter owner
+slot (its previous store freed plainly — null on the first rebind), the parameter views it, and
+the exit frees the owner slot plainly; `get_free_vars.rs:1421` and the rebind-site frees
+(`expressions.rs:5276`, `:5367`, `objects.rs:7726`, `vectors.rs:9496`, `work_buffer.rs:494`),
+one site per sub-step.  A parameter that an exit returns keeps today's code until S5.
+Byte-identical: every function with no rebound parameter.  Compare: the gate; cells loft#1295,
+loft#1871, the `F-ParamRebind` rule cells.  Red: forty-calls-forty-leaks (loft#1295's shape) or
+a freed caller store.
+
+**S3 — read use: the caller frees its buffer unconditionally (S).** Where the call's result is
+only read (no bind, no store, no return), every G1 leg that frees the buffer unless it is the
+result becomes a plain free after the read; the buffer halves of `codegen.rs:2844`/`:3600` and
+the promoted buffer's entry witness (`free_vars.rs:840`) for such calls.  One site per sub-step,
+in the table's order.  Byte-identical: every call whose result is bound or stored.  Red: a read
+of a freed buffer when the read is not the last use (the use classifier is wrong).
+
+**S4 — the move body, stored-back use first (M).** The variant machinery: a definition compiled
+once per use kind that occurs, named apart, emitted by both writers.  First consumer:
+`t.left = insert_rec(t.left, k)` and `t = rebalance(t)` — the caller nulls the place, calls the
+move body, stores the result.  Then `write_back_call` (`members.rs:359`), `vector_call_rebind`
+(`drops.rs:219`), `fnref_call_rebind` (`closure_keep.rs:831`, M5's `f = keep(f)`), and
+`@FR-R-HostStore`'s rewrites (`host_store.rs`, `host_result.rs`), each its own sub-step.  Compare:
+the gate, plus `probes/d2-tree/bench.loft` on the tester laptop with `--ship`, hashes equal per
+size: `build_rec` against `tree_insert`, the floor (README § D2).  Red: a leak of the moved
+subtree on an exit that answers a fresh node, or a node freed while the tree still links it;
+falsified by a build that frees the moved parameter on the exit that answers it.
+
+**S5 — bound use: the move body when the argument is dead after, the copy body when it is live
+(M).** The rest of G1 and G3 (`get_free_vars.rs:970`, `:1057`, `pair_literal_buffers`,
+`free_vars.rs:1080`, `scan_set.rs:3081`, `return_field.rs:515`), the rebound parameter that an
+exit returns (`get_free_vars.rs:694`, `free_vars.rs:876`, `codegen.rs:4246`), `subrule_run`
+(`match_fields.rs:1498`), `new_record` (`vectors.rs:8257`).  Liveness is the scope pass's last
+use (`src/scopes/last_use.rs`).  Compare: the gate; the census counts bodies per callee.  Red:
+the bound result reading the caller's argument after it was freed, or a copy missing so a write
+through the result reaches the argument (P2-R1's r07–r09 cells).
+
+**S6 — `&` arguments own their place; the protect count goes (S).** With `rebinds(i)` and
+`StoreFacts::distinct` (`src/opt/push_window.rs:151`): a `&` argument provably apart from every
+`const` argument takes no bracket; otherwise, where the callee rebinds it, the caller passes the
+`const` argument as a copy (the value the protected store kept).  The call-copy bracket
+(`expressions.rs:9473`, `codegen.rs:4319`) goes with S5: the free-source bit only where the
+callee never answers that argument.  `amp_writeback` (`args.rs:951`) by `rebinds(i)` (unverified
+for a link into a vector element).  Then the protect count goes: `n_protect_store_frees`,
+`loft_protect`, `loft_free_protected`.  Compare: the gate; cells P290, loft#2145,
+`B-Ref-Write/a-whole-value-written-through-a-link-parameter-…`, G-Mono's `addi([], 4)`.  Red: a
+`const` argument read after its store was freed.
+
+**S7 — function values answer their buffer by type (S).** A function value's code pointer names
+a body whose every exit answers an owned value in the caller's buffer (the copy body, made for
+any definition taken as a value).  A call through a value then adopts its buffer plainly:
+`OpFreeRefOrHandUp` (`free_vars.rs:765`), `OpFreeRefUnlessEntry`'s fn-ref use, `fnref_bufs`,
+`hand_up_returned`, `release_fnref_bufs` and `loft_fnref_*` go.  Cost: a copy at an exit of a
+closure that returns its own captured state (`return_borrows_closure`, `free_vars.rs:71`).
+Compare: the gate; the loft#1186 and @PLN150 cells.  Red: a store a call through a value
+returned owned by nobody, or freed by two frames.
+
+**S8 — the reuse caches, one per sub-step (S each), under D4's gate
+([d4-reuse-caches.md](d4-reuse-caches.md)).** (a) fn-ref buffer park (`c/body.rs:5757`/`:5774`)
+→ a caller-owned buffer handed down (S7's convention), hoisted out of the caller's loop;
+(b) work-text park (`c/body.rs:1546`/`:1552`/`:1586`) → the `&text` work buffer handed down;
+(c) slice carrier pool (`c/body.rs:11470`, the scan in `loft_free_ref`) → a carrier per call
+site in the caller's frame, hoisted; (d) text pool (`loft_tp_give`) last, only if (b) covers it.
+A cache goes only when its static form is at or below its time on the tester laptop (`--ship`;
+pluginabi `check_request` −19.5 %, zttext `flow_layout_full` −16 %).  Compare: the gate, and a
+cell per reuse shape (loop pass, handed-down buffer, recursion, `par` worker), each FAILING on a
+build whose reuse point is one statement early.
+
+## Order
+
+P2 S1–S7, P3 S1–S6, P4 S1–S8, each in the order above; P3 S5 waits on P3 S1 and question 1.
+P4 S4 has the speed target (the tree), P4 S8 the speed gate.  A defect a step finds names its
+`scripts/slot_matrix.py` reach, as the bug policy asks.
+
+## Open questions
+
+1. P3's mixed local: "always owns" is quadratic on the descent if S1's prediction holds; the
+   owner slot has no test and holds a store to the next owning assignment.  Which is the rule?
+2. P2 S2 assumes a local outside a return's alias set is never the returned store; `:732` names
+   one aliased into the buffer (`best = cand`).  Is the renamed-buffer set that whole route?
+3. The move body changes `(F-ParamHeap)` ("a parameter's store is the caller's") for one
+   parameter of one body: a restatement of the rule, or a second rule beside it?
+4. Mixed callees get two or three bodies.  What code-size growth, measured by P0's census, is
+   acceptable before a callee is refused a body and takes the copy body for every bound use?
+5. P4 S6 copies a `const` argument where it may share a store with a rebound `&` argument.
+   Should that case be refused at compile time instead (`(B-Ref-Alias)`'s spirit)?
+6. `@FR-R-HostStore` (@PLN219) is a shipped rule with its own deciders.  P4 S4 replaces its
+   mechanism; does the rule text survive as the store-back lowering, or retire?
+7. A function value's copy body (P4 S7) costs a copy where a closure returns captured state.
+   Is that acceptable, or does such a closure's type say "borrows" and the call site copy?
+8. The text pool (`loft_tp_give`) reuses by size, not by a value's owner.  Is it an allocator
+   internal for § Allowed, or does it go with the other three caches?
