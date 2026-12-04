@@ -1433,7 +1433,8 @@ static int loft_um_leaf(loft_cx *cx, const loft_ln *n) {
 static int loft_um_readable(loft_cx *cx, const loft_ln *n) {
     if (!n->placement || n->kind != LOFT_LN_ITER) return 0;
     if (n->ikind == LOFT_LI_HASH)
-        return strcmp(n->placement, LOFT_PL_HASH) == 0 || strcmp(n->placement, "3") == 0 || strcmp(n->placement, "2") == 0;
+        return strcmp(n->placement, LOFT_PL_HASH) == 0 || strcmp(n->placement, "4") == 0 || strcmp(n->placement, "3") == 0 ||
+               strcmp(n->placement, "2") == 0;
     if (n->ikind == LOFT_LI_TRIE) return strcmp(n->placement, LOFT_PL_TRIE) == 0 || strcmp(n->placement, "1") == 0;
     return 0;
 }

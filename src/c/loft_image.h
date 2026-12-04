@@ -857,7 +857,7 @@ static char *loft_trie_read_as_own(loft_cx *cx, const char *dump) {
 }
 
 /* placement::read_as_own: `dump` with each hash part written under a token this build reads
- * (`placement::HASH_READS`: 2, 3) given this build's own — the dump the same types have when
+ * (`placement::HASH_READS`: 2, 3, 4) given this build's own — the dump the same types have when
  * written now, so an image that differs only there is read as it was written: a paged read
  * reads such a table in place, a whole load's walk converts it (`loft_h_inline_densify`).
  * malloc'd. */
@@ -883,7 +883,7 @@ static char *loft_hash_read_as_own(loft_cx *cx, const char *dump) {
         const char *tok = dump + end + 11, *close = strchr(tok, ')');
         if (!close) continue;
         size_t tl = (size_t) (close - tok);
-        if (!((tl == 1 && (*tok == '2' || *tok == '3')))) continue;
+        if (!((tl == 1 && (*tok == '2' || *tok == '3' || *tok == '4')))) continue;
         memcpy(out + o, dump + from, end - from);
         o += end - from;
         memcpy(out + o, ",placement=" LOFT_PL_HASH, 11 + strlen(LOFT_PL_HASH));
