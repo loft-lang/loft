@@ -31,6 +31,15 @@
 //! the last pass's elements out to run their hooks (`takeover_before`) — the closure that took
 //! the store runs them at its own release (`scopes::capture_adoption::guard_on_owner`).
 //!
+//! A FIELD or ELEMENT argument (`mk(o.inner)`, `mkv(o.items)`, `mk(vs[0])`) lives in the store
+//! of the local it is read from, so that local is its owner (`owner_place`), and the owner slot
+//! takes the capture's own reference — the member, where the slot's cascade walks the captured
+//! type's hooks.  A taken owner's drop hook (`@FR-H-Drop`) goes inside the take-over, with the
+//! free, where the closure runs those hooks itself (`Hooks::Captured`); it stays in front of it
+//! where the captured value owns nothing droppable (`Hooks::Owner`).  An owner that also owns
+//! another droppable beside the captured member is not taken: its end would owe every hook but
+//! that member's.
+//!
 //! Decided on the settled IR, after the scope pass placed the frees.  A holder assigned only
 //! inside a branch is not asked (it does not dominate the release); a fn field cannot hold a
 //! factory's answer (only an inline lambda literal can be stored there).
@@ -50,6 +59,7 @@ struct Capture {
 
 struct Ops {
     free_ref: u32,
+    free_ref_if_distinct: u32,
     fn_ref_closure: u32,
     eq_int: u32,
     conv_bool_ref: u32,
@@ -75,6 +85,7 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
     }
     let ops = Ops {
         free_ref: data.def_nr("OpFreeRef"),
+        free_ref_if_distinct: data.def_nr("OpFreeRefIfDistinct"),
         fn_ref_closure: data.def_nr("OpFnRefClosure"),
         eq_int: data.def_nr("OpEqInt"),
         conv_bool_ref: data.def_nr("OpConvBoolFromRef"),
@@ -98,33 +109,77 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
     data.definitions[d_nr as usize].code = code;
 }
 
+/// What a taken owner's own drop hook does at its release (`@FR-H-Drop`).  The closure that
+/// took the store runs the hooks of what it CAPTURED, at its own release (its owner slot's
+/// cascade, or `capture_adoption::guard_on_owner` for a vector); the owner's end runs the
+/// rest.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hooks {
+    /// The owner's drop is exactly the captured value's (the argument is the owner, or a member
+    /// whose siblings and enclosing records own nothing droppable): a taken owner runs none.
+    Captured,
+    /// The captured value owns nothing droppable: the owner's whole drop still runs at its end,
+    /// taken or not, and only the free is the closure's.
+    Owner,
+}
+
 /// The owners in `d_nr` handed to a factory's captured parameter, each with the captures that
-/// may hold it: a local of this frame (a parameter is the caller's question), named directly
-/// or as the tail of the literal block that built it.
-fn owners(data: &Data, database: &crate::database::Stores, d_nr: u32) -> Vec<(u16, Vec<Capture>)> {
+/// may hold it and what its drop hook does once taken: a local of this frame (a parameter is
+/// the caller's question), named directly, as the tail of the literal block that built it, or
+/// as the base of a field or element projection (`mk(o.inner)`, `mk(vs[0])`).  An owner whose
+/// drop is neither the captured value's nor free of it (`o.inner` where `o` also owns another
+/// droppable) is not taken: that owner's end would owe every hook BUT the captured member's.
+fn owners(
+    data: &Data,
+    database: &crate::database::Stores,
+    d_nr: u32,
+) -> Vec<(u16, Vec<Capture>, Hooks)> {
     let vars = &data.def(d_nr).variables;
-    let mut out: Vec<(u16, Vec<Capture>)> = Vec::new();
+    let mut out: Vec<(u16, Vec<Capture>, Hooks)> = Vec::new();
+    let mut refused: Vec<u16> = Vec::new();
     data.def(d_nr).code.any_node(&mut |n| {
         if let Value::Call(f, args) = n.unspan() {
             for c in factory_captures(data, database, *f) {
-                if let Some(o) = args
+                let Some(place) = args
                     .get(c.param)
-                    .and_then(owner_of)
-                    .map(|o| store_owner(vars, o))
-                    && o < vars.count()
-                    && !vars.is_argument(o)
-                    && matches!(vars.tp(o).base(), Type::Reference(..))
+                    .and_then(|a| owner_place(data, database, vars, a))
+                else {
+                    continue;
+                };
+                let o = store_owner(vars, place.var);
+                if o >= vars.count()
+                    || vars.is_argument(o)
+                    || !matches!(vars.tp(o).base(), Type::Reference(..))
+                    || refused.contains(&o)
                 {
-                    match out.iter_mut().find(|(v, _)| *v == o) {
-                        Some((_, caps)) => {
-                            if !caps
-                                .iter()
-                                .any(|k| k.lambda == c.lambda && k.slot == c.slot)
-                            {
-                                caps.push(c);
-                            }
+                    continue;
+                }
+                let hooks = if !data.type_owns_droppable_anywhere(&place.tp) {
+                    Some(Hooks::Owner)
+                } else if place.exact {
+                    Some(Hooks::Captured)
+                } else {
+                    None
+                };
+                let found = out.iter().position(|(v, _, _)| *v == o);
+                match (hooks, found) {
+                    (Some(h), Some(i)) if out[i].2 == h => {
+                        let caps = &mut out[i].1;
+                        if !caps
+                            .iter()
+                            .any(|k| k.lambda == c.lambda && k.slot == c.slot)
+                        {
+                            caps.push(c);
                         }
-                        None => out.push((o, vec![c])),
+                    }
+                    (Some(h), None) => out.push((o, vec![c], h)),
+                    // Two calls that leave the owner's end different hooks to run, or one that
+                    // leaves it all but the captured member's: no take-over of this owner.
+                    (_, i) => {
+                        if let Some(i) = i {
+                            out.remove(i);
+                        }
+                        refused.push(o);
                     }
                 }
             }
@@ -134,11 +189,77 @@ fn owners(data: &Data, database: &crate::database::Stores, d_nr: u32) -> Vec<(u1
     out
 }
 
-/// The local an argument names: a variable, or the tail of the block that built it.
-fn owner_of(arg: &Value) -> Option<u16> {
+/// Where an argument reads from: the local `var`, the type `tp` of the value handed over, and
+/// whether `var`'s drop is `tp`'s alone (`exact`).
+struct Place {
+    var: u16,
+    tp: Type,
+    exact: bool,
+}
+
+/// The local an argument names — a variable, the tail of the block that built it, or the base
+/// of a field (`OpGetField`) or element (`OpGetVector`) projection of one — with the type it
+/// hands over and whether the local's drop is exactly that value's: at every level of the
+/// projection, the enclosing record declares no `OpDrop` and no other member (no other element)
+/// owns a droppable.  Any other shape answers `None`: a call result, a tuple element or a
+/// projection through another op names no local whose release this frame holds, so the
+/// argument stays a borrow (the take-over is offered only where its owner is known).
+fn owner_place(
+    data: &Data,
+    database: &crate::database::Stores,
+    vars: &crate::variables::Function,
+    arg: &Value,
+) -> Option<Place> {
     match arg.unspan() {
-        Value::Var(v) => Some(*v),
-        Value::Block(b) => b.operators.last().and_then(owner_of),
+        Value::Var(v) if *v < vars.count() => Some(Place {
+            var: *v,
+            tp: vars.tp(*v).clone(),
+            exact: true,
+        }),
+        Value::Block(b) => b
+            .operators
+            .last()
+            .and_then(|l| owner_place(data, database, vars, l)),
+        Value::Call(d, args) if data.def(*d).name() == "OpGetField" => {
+            let [base, Value::Int(off), ..] = args.as_slice() else {
+                return None;
+            };
+            let up = owner_place(data, database, vars, base)?;
+            let Type::Reference(r, _) = up.tp.base() else {
+                return None;
+            };
+            let r = *r;
+            let kt = data.def(r).known_type();
+            let mut field = None;
+            let mut others = false;
+            for a in data.def(r).attributes() {
+                if i32::from(database.position(kt, &a.name)) == *off && field.is_none() {
+                    field = Some(a.typedef.clone());
+                } else if data.type_owns_droppable_anywhere(&a.typedef) {
+                    others = true;
+                }
+            }
+            let tp = field?;
+            Some(Place {
+                var: up.var,
+                tp,
+                exact: up.exact && !others && data.drop_hook_nr(r) == u32::MAX,
+            })
+        }
+        Value::Call(d, args) if data.def(*d).name() == "OpGetVector" => {
+            let up = owner_place(data, database, vars, args.first()?)?;
+            let Type::Vector(elm, _) = up.tp.base() else {
+                return None;
+            };
+            let tp = (**elm).clone();
+            // Every other element is a sibling of the one handed over.
+            let exact = up.exact && !data.type_owns_droppable_anywhere(&tp);
+            Some(Place {
+                var: up.var,
+                tp,
+                exact,
+            })
+        }
         _ => None,
     }
 }
@@ -259,7 +380,7 @@ struct Cx<'a> {
     data: &'a Data,
     d_nr: u32,
     ops: &'a Ops,
-    owners: &'a [(u16, Vec<Capture>)],
+    owners: &'a [(u16, Vec<Capture>, Hooks)],
 }
 
 impl Cx<'_> {
@@ -302,22 +423,10 @@ impl Cx<'_> {
             Value::Call(..) if in_loop && let Some(o) = self.mint_owner(node) => {
                 self.mint_takeover(o, held, node);
             }
-            Value::Call(d, args) => {
-                if *d == self.ops.free_ref
-                    && let [arg] = args.as_slice()
-                    && let Value::Var(o) = arg.unspan()
-                    && let Some((_, caps)) = self.owners.iter().find(|(v, _)| v == o)
-                {
-                    let o = *o;
-                    let mut steps = self.takeovers(o, caps, held);
-                    if steps.is_empty() {
-                        return;
-                    }
-                    let free = std::mem::replace(node, Value::Null);
-                    steps.push(v_if(self.taken(o, caps, held), Value::Null, free));
-                    *node = v_block(steps, Type::Void, "capture takeover");
-                    return;
-                }
+            Value::Call(..) if let Some(o) = self.release_owner(node) => {
+                self.release_takeover(o, None, held, node);
+            }
+            Value::Call(_, args) => {
                 for a in args {
                     self.visit_in(a, held, in_loop);
                 }
@@ -330,25 +439,29 @@ impl Cx<'_> {
     /// The compiler temp a loop buffer's test mints: `if OpRefIsNull(o) { … OpDatabase(o, …) … }`.
     /// Anything else answers `None` — a test of another shape, or a mint arm that does not
     /// mint `o`, is no buffer this pass resets, so the plain walk handles it.
-    fn buffer_owner(&self, c: &Value, t: &Value) -> Option<u16> {
-        let Value::Call(d, args) = c.unspan() else {
+    fn buffer_owner(&self, test: &Value, then: &Value) -> Option<u16> {
+        let Value::Call(op, args) = test.unspan() else {
             return None;
         };
-        let [Value::Var(o)] = args.as_slice() else {
+        let [Value::Var(owner)] = args.as_slice() else {
             return None;
         };
-        if *d != self.ops.ref_is_null
-            || !self.data.def(self.d_nr).variables.is_compiler_generated(*o)
+        if *op != self.ops.ref_is_null
+            || !self
+                .data
+                .def(self.d_nr)
+                .variables
+                .is_compiler_generated(*owner)
         {
             return None;
         }
-        let o = *o;
+        let owner = *owner;
         let db = self.ops.database;
-        t.any_node(&mut |n| {
+        then.any_node(&mut |n| {
             matches!(n, Value::Call(f, a) if *f == db
-                && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == o))
+                && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == owner))
         })
-        .then_some(o)
+        .then_some(owner)
     }
 
     /// The owner a statement mints in place: `OpDatabase(o, …)` of a compiler temp that a
@@ -369,7 +482,65 @@ impl Cx<'_> {
             Value::If(c, t, _) => self.buffer_owner(c, t)?,
             _ => return None,
         };
-        self.owners.iter().any(|(v, _)| *v == o).then_some(o)
+        self.owners.iter().any(|(v, _, _)| *v == o).then_some(o)
+    }
+
+    /// The owner a statement releases: `OpFreeRef(o)`, or `OpFreeRefIfDistinct(o, w)` (a local
+    /// bound from a literal's temp, freed unless the temp still names its store).  Anything
+    /// else answers `None`: no other op ends an owner's store.
+    fn release_owner(&self, node: &Value) -> Option<u16> {
+        let Value::Call(d, args) = node.unspan() else {
+            return None;
+        };
+        let o = match args.as_slice() {
+            [a] if *d == self.ops.free_ref => a,
+            [a, _] if *d == self.ops.free_ref_if_distinct => a,
+            _ => return None,
+        };
+        let Value::Var(o) = o.unspan() else {
+            return None;
+        };
+        self.owners.iter().any(|(v, _, _)| v == o).then_some(*o)
+    }
+
+    /// Is `node` the drop hook of `o`'s release, `if OpConvBoolFromRef(o) <hook>(o)`?  Any
+    /// other statement answers no, and its hook (if it is one) stays where the scope pass put
+    /// it — a release with no hook in front of it has nothing to move.
+    fn hook_of(&self, node: &Value, owner: u16) -> bool {
+        let Value::If(test, then, _) = node.unspan() else {
+            return false;
+        };
+        let names_owner = |args: &[Value]| matches!(args, [arg] if matches!(arg.unspan(), Value::Var(x) if *x == owner));
+        matches!(test.unspan(), Value::Call(op, args)
+                if *op == self.ops.conv_bool_ref && names_owner(args))
+            && matches!(then.unspan(), Value::Call(op, args)
+                if self.data.is_drop_function(*op) && names_owner(args))
+    }
+
+    /// `@FR-L-CapOwn`, @C180 — wrap the release `node` of owner `o` in its take-over: a holder
+    /// whose closure names `o`'s store with an empty owner slot keeps it, and the release is
+    /// skipped where one did.  `hook` is `o`'s drop hook from in front of the release, when the
+    /// closure's own release runs it instead (`Hooks::Captured`, `@FR-H-Drop`): it runs with
+    /// the free, on the run no holder took the store.
+    fn release_takeover(&self, o: u16, hook: Option<Value>, held: &[u16], node: &mut Value) {
+        let Some((_, caps, _)) = self.owners.iter().find(|(v, _, _)| *v == o) else {
+            return;
+        };
+        let mut steps = self.takeovers(o, caps, held);
+        if steps.is_empty() {
+            if let Some(hook) = hook {
+                let free = std::mem::replace(node, Value::Null);
+                *node = v_block(vec![hook, free], Type::Void, "owner release");
+            }
+            return;
+        }
+        let free = std::mem::replace(node, Value::Null);
+        let release = match hook {
+            Some(hook) => v_block(vec![hook, free], Type::Void, "owner release"),
+            None => free,
+        };
+        steps.push(v_if(self.taken(o, caps, held), Value::Null, release));
+        *node = v_block(steps, Type::Void, "capture takeover");
     }
 
     /// `@FR-L-CapOwn`, @C180 — wrap `node` in the take-over of `o`'s last-pass store: a holder
@@ -377,7 +548,7 @@ impl Cx<'_> {
     /// the mint makes a fresh store.  A null written into a compiler temp releases nothing
     /// (`bind_lowering`'s `null_reset_of_temp`).
     fn mint_takeover(&self, o: u16, held: &[u16], node: &mut Value) {
-        let Some((_, caps)) = self.owners.iter().find(|(v, _)| *v == o) else {
+        let Some((_, caps, _)) = self.owners.iter().find(|(v, _, _)| *v == o) else {
             return;
         };
         let mut steps = self.takeovers(o, caps, held);
@@ -437,6 +608,25 @@ impl Cx<'_> {
                     ops[j] = node;
                 }
                 Some((j, i, _)) if k > j && k <= i => {}
+                // The release of an owner whose taken store's hooks the closure runs: its drop
+                // hook — the nearest statement before it that names the owner — goes inside the
+                // take-over, with the free, so a taken store's hooks run once, at the closure's
+                // release (`@FR-H-Drop`).
+                _ if let Some(o) = self.release_owner(&ops[k])
+                    && self
+                        .owners
+                        .iter()
+                        .any(|(v, _, h)| *v == o && *h == Hooks::Captured) =>
+                {
+                    let names_o =
+                        |s: &Value| s.any_node(&mut |n| matches!(n, Value::Var(x) if *x == o));
+                    let hook = ops[..k]
+                        .iter()
+                        .rposition(names_o)
+                        .filter(|&h| self.hook_of(&ops[h], o))
+                        .map(|h| std::mem::replace(&mut ops[h], Value::Null));
+                    self.release_takeover(o, hook, held, &mut ops[k]);
+                }
                 _ => self.visit_in(&mut ops[k], held, in_loop),
             }
             let op = &ops[k];
@@ -509,7 +699,10 @@ impl Cx<'_> {
     }
 
     /// For each holder in `held` and each capture that may hold `o`: move `o`'s store to the
-    /// owner slot where the holder's record names it there.
+    /// owner slot where the holder's record names it there.  The owner slot takes the CAPTURE's
+    /// reference, not `o`'s: the same store, at the record the closure holds — for a field
+    /// argument (`mk(o.inner)`) that is the member, where the slot's cascade walks the captured
+    /// type's hooks; freeing it frees the whole store.
     fn takeovers(&self, o: u16, caps: &[Capture], held: &[u16]) -> Vec<Value> {
         let ops = self.ops;
         let mut out = Vec::new();
@@ -520,7 +713,7 @@ impl Cx<'_> {
                     |pos: u16| Value::Call(ops.get_dbref, vec![clos(), Value::Int(i32::from(pos))]);
                 let take = Value::Call(
                     ops.set_dbref,
-                    vec![clos(), Value::Int(i32::from(c.own)), Value::Var(o)],
+                    vec![clos(), Value::Int(i32::from(c.own)), slot(c.slot)],
                 );
                 let empty_own = v_if(self.empty(slot(c.own)), take, Value::Null);
                 let names_o = v_if(

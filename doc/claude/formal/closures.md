@@ -118,7 +118,10 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  the owner's release is skipped and the record's cascade releases the store,
                  once; on a run where it does not, the owner releases as before and the record
                  borrows (@C180, loft#2747).  Sharing is unchanged: until the owner ends, a
-                 write through it is seen inside the closure (L-CapHeap).
+                 write through it is seen inside the closure (L-CapHeap).  An argument that is
+                 a FIELD or ELEMENT of a local (`mk(o.inner)`, `mk(vs[0])`) has that local as
+                 its owner: the closure takes the local's store over.  The (H-Drop) hooks of
+                 what the closure captured run at its release; the owner's end runs the rest.
   (L-CapKeep)    each RUN of a closure build is its own record.  A fn-ref that still names
                  the record an earlier run built (a pass of a loop kept in a local declared
                  outside it, a `&fn(…)` link, a copy in another local) goes on answering from

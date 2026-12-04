@@ -400,9 +400,12 @@ as a borrow lets the closure read a store its owner has released.  Taking it ove
 **Holds at:** `@C180` — `(L-CapOwn)` in [formal/closures.md](formal/closures.md); the take-over in
 `src/capture_takeover.rs` (a captured struct or vector parameter's owner slot, filled by the
 caller at the argument owner's release and before a loop's re-mint of a compiler temp or loop
-buffer); the store records' "Call, factory" origin; the guards
-`loft-suite/rules/closures/L-CapOwn/2747-…` (a record parameter, a vector parameter).  Owed: an
-argument that is a FIELD of its owner (`mk(o.inner)`, `mkv(o.items)`) — the owner is not found.
+buffer; the owner of a field or element argument, `mk(o.inner)`, `mk(vs[0])`, is the local it is
+read from); the store records' "Call, factory" origin; the guards
+`loft-suite/rules/closures/L-CapOwn/2747-…` (a record parameter, a vector parameter, a field or
+element).  Owed: a member whose owner also owns ANOTHER droppable (`O { h: H, k: H }`, `mk(o.h)`)
+is not taken over — the owner's end would owe every hook but the captured member's, a cascade
+`Data::drop_cascade_except_nr` names and nothing builds yet.
 
 ## C181 — A bind copies; the compiler removes the copy where it cannot be observed; `&` is the link
 
