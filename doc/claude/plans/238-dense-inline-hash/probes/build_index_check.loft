@@ -1,0 +1,30 @@
+// @FR-Col-Inline perf probe (not a test): build_index's table read back key by key — each key
+// answers its own ix (sum 0+…+99,999 = 4,999,950,000, 0 wrong), each absent key misses (0 found)
+use gridmesh::(build_index, enc_coord);
+fn main() {
+  xa: vector<integer> = [];
+  ys: vector<integer> = [];
+  for i in 0..100000 { xa += [i % 400]; ys += [i / 400]; }
+  h = build_index(xa, ys);
+  reps = 20;
+  sum = 0;
+  wrong = 0;
+  found = 0;
+  t0 = ticks();
+  for _ in 0..reps {
+    sum = 0;
+    for i in 0..100000 {
+      e = h[enc_coord(xa[i], ys[i])];
+      if e == null { wrong += 1; } else { sum += e.ix; if e.ix != i { wrong += 1; } }
+    }
+  }
+  t_hit = ticks() - t0;
+  t0 = ticks();
+  for _ in 0..reps {
+    for i in 0..100000 {
+      if h[enc_coord(xa[i] + 400, ys[i])] != null { found += 1; }
+    }
+  }
+  t_miss = ticks() - t0;
+  println("hit {t_hit * 1000 / (reps * 100000)} ns miss {t_miss * 1000 / (reps * 100000)} ns sum {sum} wrong {wrong} found {found} len {len(h)}");
+}

@@ -58,4 +58,6 @@ Graduated: `loft-suite/rules/collections/Col-Inline/` (four cells), `I-Remove/` 
   `build_index.rs` are the routine and its twin.  To rerun one, emit the unit with
   `LOFT_RELEASE_PASS_PROBE=1 loft --emit-c <unit.c> <prog.loft>`, patch it with
   `densevar.py <unit.c> <out.c>`, and build with `cc -std=c11 -O3 … -lm -ldl -pthread`.
+  `tagvar.py W|N|N2` writes the narrower-bucket-tag variants the same way, and
+  `build_index_check.loft` reads `build_index`'s table back key by key (keyed.md § What is left).
 - [PERFORMANCE.md § Finding what made a routine slower](../../PERFORMANCE.md).
