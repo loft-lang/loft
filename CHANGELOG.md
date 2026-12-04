@@ -129,6 +129,23 @@ match x { Num { v } => Num { v: v * 2 }, Add { l, r } => Add { l: dbl(l), r: dbl
 every arm a new variant over its own calls, answered right but left one store behind per child
 call, on both backends.  It now leaves none.
 
+**A `-> S?` that answers a call's answer answers null for a miss.**  `fn find(t: Tree?, k:
+integer) -> Tree? { …; find(t.right, k) }`, and the same with the call in an `if` arm or as
+`hit(c, k) ?? find(c.next, k)`, answered a record of defaults where the call answered null:
+`find(t, 9) == null` was false and `.key` read 0, and for an enum with fields `find(…) == null`
+read in place was false where the same answer bound to a local was null.  Both backends, with
+no diagnostic.  It now answers null.
+
+**`f(…).field ?? d` on a call's vector field frees it once.**  `len(pick(5).d ?? [9])` read in
+place, where `pick` answers a record, freed that record's store twice on both backends.
+
+**A `-> vector<T>?` answered by an early `return` frees what it answers.**  `fn b(…) ->
+vector<integer>? { if … { return [k, 1]; } null }` kept its answer in a store of its own, so a
+function handing it on — `b(c, k) ?? b(c.next, k)`, a call in an `if` arm, a recursive `??`, or
+`x = b(c, k) ?? return null; x` — left one store behind per call, and the recursive form freed one
+twice on the interpreter; whether it leaked also turned on which function was declared first.
+It now leaves none, in either order, on both backends.
+
 **`loft test --native` names an `exit(n)`.**  A test that called `exit(2)` was reported as
 `native run failed (exit 1)`; it now reads `exit(2)`, as on the interpreter.
 

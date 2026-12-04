@@ -696,6 +696,27 @@ at its block's end and emptied the vector, so the second run releases nothing, a
 local outside its block.  Each is the
 bisect step for a hook that ran twice or not at all out of a `??` chain beside a plain record
 (`loft-suite/rules/heap/H-Drop/2552-a-chain-arm-beside-a-plain-record-runs-each-hook-once.loft`).
+**`LOFT_NO_NCC_PROJECTION_VIEW=1`** takes a `??` subject that is a projection of a call's
+answer (`pick(5).d ?? [9]`) for an owned vector again whenever its type names only the call's
+buffer, so the temp frees the field after the call's lift released the record: the bisect step
+for a store freed twice out of a vector field read through `??` in place (`@FR-H-FreeTwice`,
+`loft-suite/rules/heap/H-FreeTwice/a-vector-field-of-a-calls-answer-read-through-coalesce-is-freed-once.loft`).
+
+**A return copy reads a call's answer once and tests it (`@FR-N-Road`, default-ON, parse time,
+both backends).**  A `-> S?` whose value is a call — a tail call, a block ending in one or in the
+work ref a join gave it, a `??` of calls — copies the answer into its buffer only where the
+answer is there.  **`LOFT_NO_RET_CALL_TEST=1`** copies it untested, so a callee's `null` becomes a
+record of defaults (for an enum with fields, a record whose tag is 0): the bisect step for a
+`-> S?` that answers a record for a miss (`loft-suite/rules/types/N-Road/a-record-copied-from-a-calls-answer-is-absent-where-the-answer-is.loft`).
+
+**A `-> vector<T>?` whose tail is `null` delivers into its buffer (`@FR-N-Road`, `@FR-O-Buffer`,
+default-ON, parse time, both backends)**, as every other vector return does: its early
+`return [lit]` fills the caller's buffer and its signature names the buffer, so a caller declared
+above it and one below lower the call alike.  **`LOFT_NO_NULL_TAIL_DELIVERY=1`** returns the
+frame's own store again, and **`LOFT_NO_NCR_COLLAPSE=1`** leaves `x = f() ?? return null; x` on
+the call's own work ref instead of handing it the buffer: the bisect steps for a store left per
+call by a function that hands a nullable vector on
+(`loft-suite/rules/ownership/O-Buffer/a-nullable-vector-answered-by-an-early-return-is-delivered-into-the-buffer.loft`).
 
 **A nested literal is written into its field (@PLN164 C6, `@FR-R-InPlaceLiteral`, default-ON,
 both backends, parse time):** `sc.ops += [Op { paint: Paint { … } }]` writes `Paint`'s fields

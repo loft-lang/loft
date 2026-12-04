@@ -5156,8 +5156,14 @@ impl Parser {
             // caller-minted buffers.  Same predicate `is_struct_returning_call` uses
             // for loft#953, and the same hidden-vs-visible rule as
             // `Definition::returns_borrowed_view` — a hidden attr is not a borrow.
+            // A PROJECTION subject (`pick(5).d ?? [9]`, `t.0`) is not owned whatever its deps
+            // name: the vector lies in the record it is read from, whose own owner (the call's
+            // lift) releases it, so the temp freeing it too freed that store twice (@PLN236
+            // P2-D4).  `LOFT_NO_NCC_PROJECTION_VIEW=1` reads the deps alone.
             let owned_vector = matches!(lhs_type, Type::Vector(_, dep)
-                if dep.iter().all(|&d| self.vars.is_caller_hidden_buf(d)));
+                if dep.iter().all(|&d| self.vars.is_caller_hidden_buf(d)))
+                && (!self.subject_is_a_projection(code)
+                    || crate::env_once!(std::env::var_os("LOFT_NO_NCC_PROJECTION_VIEW").is_some()));
             // A RECORD subject that is a CALL is what a plain bind would leave the local
             // OWNING — a fresh mint is adopted, a borrowed or `Join` return is deep-copied by
             // codegen (`Definition::return_adopts_fresh_store` is the split), and a fn-ref
@@ -5307,6 +5313,24 @@ impl Parser {
                 !deps.is_empty() && deps.iter().all(|&d| self.vars.is_owned_join(d))
             }
             other => self.every_tail_is_an_owned_call(other),
+        }
+    }
+
+    /// Is the value `code` answers a PROJECTION — a read out of a record, an element or a
+    /// tuple member (both spellings: an `OpGet…` call and `Value::TupleGet`) — through the
+    /// tail of a block?  Anything else answers no: a call, a literal or a comprehension makes
+    /// a value of its own, and a branch is asked by its caller arm by arm if at all, so a no
+    /// keeps the dep-based judgement that stood before this question was asked.
+    fn subject_is_a_projection(&self, code: &Value) -> bool {
+        match code.unspan() {
+            Value::Call(d, _) => crate::use_analysis::is_projection_op(&self.data, *d),
+            Value::TupleGet(..) => true,
+            Value::Block(bl) => bl
+                .operators
+                .last()
+                .is_some_and(|l| self.subject_is_a_projection(l)),
+            Value::Insert(ops) => ops.last().is_some_and(|l| self.subject_is_a_projection(l)),
+            _ => false,
         }
     }
 
