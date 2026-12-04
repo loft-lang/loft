@@ -419,16 +419,27 @@ impl Cx<'_> {
         } else {
             None
         };
-        for (k, op) in ops.iter_mut().enumerate() {
+        for k in 0..ops.len() {
             match early {
-                Some((j, _, o)) if k == j => {
-                    self.visit_in(op, held, in_loop);
-                    self.mint_takeover(o, held, op);
+                // The take-over block spans the first reader THROUGH the mint: that whole run is
+                // the re-mint of a store a closure may have taken, which the store records read
+                // as one step (`store_records::eval`, "capture takeover mint").  The statements
+                // it moves leave nulls behind.
+                Some((j, i, o)) if k == j => {
+                    let mut region = Vec::with_capacity(i - j + 1);
+                    for op in &mut ops[j..i] {
+                        self.visit_in(op, held, in_loop);
+                        region.push(std::mem::replace(op, Value::Null));
+                    }
+                    region.push(std::mem::replace(&mut ops[i], Value::Null));
+                    let mut node = v_block(region, Type::Void, "capture takeover region");
+                    self.mint_takeover(o, held, &mut node);
+                    ops[j] = node;
                 }
-                // Taken over before its first reader: the mint itself is left as it is.
-                Some((_, i, _)) if k == i => {}
-                _ => self.visit_in(op, held, in_loop),
+                Some((j, i, _)) if k > j && k <= i => {}
+                _ => self.visit_in(&mut ops[k], held, in_loop),
             }
+            let op = &ops[k];
             if let Value::Set(h, _) = op.unspan()
                 && self.is_fn_var(*h)
                 && !held.contains(h)
