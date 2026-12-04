@@ -709,6 +709,13 @@ answer is there.  **`LOFT_NO_RET_CALL_TEST=1`** copies it untested, so a callee'
 record of defaults (for an enum with fields, a record whose tag is 0): the bisect step for a
 `-> S?` that answers a record for a miss (`loft-suite/rules/types/N-Road/a-record-copied-from-a-calls-answer-is-absent-where-the-answer-is.loft`).
 
+**A nullable field of a type on a size cycle is out of line wherever it sits (`@FR-L-OutOfLine`,
+@PLN236 C18 step 5, default-ON, layout, both backends)**: `h.u: Tree?` in a `Holder` that lies
+on no cycle is a child record, so a link, a `-> &Tree?` place return and a link of one fill and
+empty it.  **`LOFT_NO_HOLDER_OUT_OF_LINE=1`** keeps it a tagged in-line record, through which a
+fill or a `null` is lost
+(`loft-suite/rules/layout/L-OutOfLine/a-holders-field-of-a-recursive-type-is-a-child-wherever-it-sits.loft`).
+
 **A generic enum's variant binds a type variable through its enum (`@FR-G-Type`, `@FR-C-Var`,
 default-ON, parse time, both backends)**: `o = Yes { v: 5 }; has(o)` binds `has<T>(o: Opt<T>)`'s
 `T` to `integer`, and `has(No)` is refused naming `T`.  **`LOFT_NO_VARIANT_TYPE_BIND=1`** matches

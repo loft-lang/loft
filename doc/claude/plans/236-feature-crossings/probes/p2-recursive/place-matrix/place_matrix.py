@@ -14,7 +14,7 @@ included; `(B-RefType-Return)` — `f(a)` IS the place it returns; `(F-ParamRef)
 write to a `&` parameter writes the caller.  So every channel answers what the channel
 `direct` (the slot's own spelling, the control) answers.
 """
-import os, subprocess, sys, tempfile
+import os, resource, subprocess, sys, tempfile
 
 SLOTS = {            # name: (spelling from `h`, nullable, how the slot is laid out)
     "solid":  ("h.solid",       False, "in line, non-null"),
@@ -105,13 +105,16 @@ def cells():
 
 def run(native, verbose):
     loft = os.environ.get("LOFT", "loft")
-    env = dict(os.environ, LOFT_STRICT_STORES="1", LOFT_POISON="1", LOFT_NO_CACHE="1", LOFT_TIMEOUT="240")
+    env = dict(os.environ, LOFT_STRICT_STORES="1", LOFT_POISON="1", LOFT_NO_CACHE="1", LOFT_TIMEOUT="60",
+               LOFT_MEMORY_LIMIT=str(1 << 30))
     res = {}
     with tempfile.TemporaryDirectory() as d:
         for name, text, expect in cells():
             f = os.path.join(d, name.replace(".", "_") + ".loft")
             open(f, "w", encoding="utf-8").write(text)
-            p = subprocess.run([loft, "--native" if native else "--interpret", f], env=env, capture_output=True, text=True, cwd=d)
+            p = subprocess.run([loft, "--native" if native else "--interpret", f], env=env, capture_output=True, text=True, cwd=d,
+                               # a runaway cell is a CRASH, never the machine's memory
+                               preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30)))
             lines = [l for l in p.stdout.splitlines() if l.strip()]
             last = lines[-1] if lines else ""
             err = next((l for l in p.stderr.splitlines() if l.startswith("error") or "panicked" in l), "")

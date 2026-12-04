@@ -8922,8 +8922,41 @@ impl Data {
     /// size cycle answers yes, which is what leaves no cycle behind
     /// ([`has_value_cycle`](Self::has_value_cycle) skips these edges).  A cycle through a
     /// TUPLE member answers no and keeps its refusal: a member has no field to hold the number.
+    ///
+    /// C18 step 5 widens it to every NULLABLE embedded field whose record lies on a size cycle,
+    /// wherever it sits (`h.head: L?` in a holder that is on no cycle): one place shape per type,
+    /// so a `&L?` place — a link, a `&` parameter, a place return and a function value of one —
+    /// is a child slot whatever field it names, and a whole write or `null` through it lands
+    /// (@PLN236 P2-D7).  A non-null field stays in line: it has no absence for a place to write.
+    /// `LOFT_NO_HOLDER_OUT_OF_LINE=1` keeps only the fields that close a cycle.
     #[must_use]
     pub fn field_is_out_of_line(&self, d_nr: u32, a_nr: usize) -> bool {
+        if self.field_closes_cycle(d_nr, a_nr) {
+            return true;
+        }
+        if a_nr == usize::MAX
+            || !crate::keys::out_of_line_enabled()
+            || crate::env_once!(std::env::var_os("LOFT_NO_HOLDER_OUT_OF_LINE").is_some())
+        {
+            return false;
+        }
+        let attr = &self.def(d_nr).attributes[a_nr];
+        if attr.constant || !matches!(attr.typedef, Type::Optional(_)) {
+            return false;
+        }
+        let target = match attr.typedef.base() {
+            Type::Reference(t, deps) if !deps.is_pointer_marker() => *t,
+            Type::Enum(t, true, _) => *t,
+            _ => return false,
+        };
+        !self.def(target).name.starts_with("__") && self.on_size_cycle(target)
+    }
+
+    /// Does field `a_nr` of `d_nr` make its host contain itself — the fields that MUST be out
+    /// of line, which [`held_out_of_line`](Self::held_out_of_line) reads to tell a type on a
+    /// size cycle from a holder of one.
+    #[must_use]
+    fn field_closes_cycle(&self, d_nr: u32, a_nr: usize) -> bool {
         if !crate::keys::out_of_line_enabled() || a_nr == usize::MAX {
             return false;
         }
@@ -8954,6 +8987,14 @@ impl Data {
     /// SLOT CELL ([`crate::keys::SLOT_FIELD_BIT`]).
     #[must_use]
     pub fn held_out_of_line(&self, d_nr: u32) -> bool {
+        self.on_size_cycle(d_nr)
+    }
+
+    /// Does the struct or struct-enum `d_nr` lie on a size cycle: does a field of its own
+    /// close one?  Read from the cycle-closing fields only, so a holder of such a type is not
+    /// on the cycle because its field of that type is out of line.
+    #[must_use]
+    fn on_size_cycle(&self, d_nr: u32) -> bool {
         if d_nr == u32::MAX || !crate::keys::out_of_line_enabled() {
             return false;
         }
@@ -8967,7 +9008,7 @@ impl Data {
         };
         holders
             .into_iter()
-            .any(|h| (0..self.attributes(h)).any(|a| self.field_is_out_of_line(h, a)))
+            .any(|h| (0..self.attributes(h)).any(|a| self.field_closes_cycle(h, a)))
     }
 
     /// @PLN219 — the field address a whole write through slot parameter `var` MOVES from: `Some(X)`

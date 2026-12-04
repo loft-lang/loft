@@ -139,6 +139,12 @@ no diagnostic.  It now answers null.
 **`f(…).field ?? d` on a call's vector field frees it once.**  `len(pick(5).d ?? [9])` read in
 place, where `pick` answers a record, freed that record's store twice on both backends.
 
+**A nullable field of a recursive type can be filled or emptied through any place.**  With
+`struct Holder { u: Tree?, … }`, `pl(h) = Tree { … }` (`pl` declared `-> &Tree?`), `r = &h.u;
+r = …` and `r = null` were silently lost when `h.u` was absent (and the link's write over a
+present one too), while `h.u = …` worked.  Such a field is now stored as a child record, as
+`left` and `right` inside a `Tree` already were, so every place that names it writes it.
+
 **A generic enum's variant names its type argument.**  With `enum Opt<T> { No, Yes { v: T } }`,
 `o = Yes { v: 5 }; has(o)` was refused ("`has` cannot tell what T is") although the field
 names `T`, and only an annotation (`o: Opt<integer>`) cured it; a recursive `Tree<T>` built
