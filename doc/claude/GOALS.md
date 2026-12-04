@@ -25,6 +25,12 @@ the hex-world library handles the world; the editor handles authoring; the serve
 networking.  The destination is lavition's identity: *the engine where the hard parts are
 already done.*
 
+- **A semantically clean view; any trickery inside** — the leading guideline.  The programmer
+  sees one clean meaning for every construct, and loft weeds out the strange corner cases that
+  most programmers would not know about, and should not have to.  Beneath that meaning the
+  compiler and the runtime may do any trickery — share where the meaning copies, keep a view,
+  place a value elsewhere, reuse a buffer — as long as no program can observe it.  An
+  optimisation a programmer could observe is a change of meaning, and is not made.
 - **A thing is done when picking it up is fun** — not when it is feature-complete.
 - **Adoption is a result, not a steering input.**  Every decision is made on two things
   only: staying true to the idea, and depth.
