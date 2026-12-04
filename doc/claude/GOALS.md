@@ -157,5 +157,7 @@ obligations.
 - [GOALS_SURFACE.md](GOALS_SURFACE.md) — Goal F.
 - [GOALS_METHOD.md](GOALS_METHOD.md) — the three engines, the method mirrors the goals, bugs
   hide things, engineering re-derivation away.
+- [GOALS_STACK.md](GOALS_STACK.md) — the stack above loft: which project states which part
+  of the goals, in which file, and what is said in more than one place.
 - [GOALS-history.md](GOALS-history.md) — dated readings, the owner's dated rulings, and where
   each section of this page went.
