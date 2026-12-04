@@ -94,8 +94,10 @@ def count(pattern, ref):
 
 # The emitted deciders, by group, in each dump.  `ir` is `loft introspect`'s IR, `bc` its
 # bytecode (an op loses its `Op` prefix there), `c` the C writer's output.  `builds` is the
-# denominator P1c and P5 read: a closure record built.  M3-G8 (a free of a present value, its
-# witness the null sentinel) is a subset of M3, readable only in the IR.
+# denominator P1c and P5 read: a closure record built into its `___clos_N` local, counted in the
+# IR only (the bytecode names a slot, not the local, and a displaced copy of the record has the
+# same type).  M3-G8 (a free of a present value, its witness the null sentinel) is a subset of
+# M3, readable only in the IR.
 EMITTED = {
     "ir": [
         ("M2", r"\bOpDistinctStore\("),
@@ -116,7 +118,6 @@ EMITTED = {
         ("M8", r"n_protect_store_frees"),
         ("M10", r": CoroutineRetain\("),
         ("M11", r": (FreeRefOrHandUp|FreeRefUnlessEntry)\("),
-        ("builds", r": Database\w*\(.*type=__closure_"),
     ],
     "c": [
         ("M2", r"\bLOFT_DISTINCT_STORE\("),
@@ -168,13 +169,15 @@ def split_dump(text):
 
 def split_c(text):
     """The C writer's output -> {function: lines}: a definition opens at the margin and ends
-    in `{`; everything up to the next one is its body."""
+    in `{`; everything up to the next one is its body.  A large function is written twice, whole
+    and as `__partN` pieces under `#if LOFT_C_SPLIT_ABOVE` (`src/c/split.rs`): only the whole
+    form counts, or its deciders would count twice."""
     parts = collections.defaultdict(list)
     name = None
     for line in text.split("\n"):
         m = re.match(r"[A-Za-z_][\w\s\*]*?\b(\w+)\([^;]*\)\s*\{\s*$", line)
         if m:
-            name = m.group(1)
+            name = None if re.search(r"__part\d+$", m.group(1)) else m.group(1)
             continue
         if name:
             parts[name].append(line)
