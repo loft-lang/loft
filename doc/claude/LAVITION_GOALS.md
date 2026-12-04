@@ -21,6 +21,20 @@ Sentences in quotation marks are the owner's, copied from the documents that
 [GOALS_STACK.md](GOALS_STACK.md) links; the other wording is this page's.  Why the stack
 exists, argued in full: [LAVITION_VISION.md](LAVITION_VISION.md).
 
+## Why it is built, in the owner's words
+
+"My selfish reasons to create this language and engine is not monetary. But to get to play
+the games that get possible by this. I want arcade style games in 3d that have the complexity
+and puzzles of the early games like Repton and Zangband but brought into the current reality
+with the benefits of our time."
+
+loft stands on the same ground: "The fun is the point in itself, not a way to attract a
+crowd", and adoption "is a result, not a steering input"
+([GOALS_PURPOSE.md](GOALS_PURPOSE.md#purpose--what-loft-is-for)).  The statement also names
+the games the stack is first held against: arcade in style, in 3D, with the depth of puzzle
+and of system those two had.  Its Check is the plainest on this page: such a game exists, and
+the owner plays it.
+
 ## What lavition is for
 
 One drive runs through every layer, and it is loft's: **do the hard plumbing yourself,

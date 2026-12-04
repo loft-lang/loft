@@ -181,7 +181,8 @@ committed.
 
 The owner's first correction, the same day, was to the page's opening, which had said that
 our own games are not the goal.  The owner: releasing games is wanted eventually and is not
-their point now, and their proof is also for the outside world.
+their point now, and their proof is also for the outside world.  The statement under *Why
+it is built, in the owner's words* was made in the same conversation.
 
 The links the page reports were counted that day as the number of Markdown files in each
 project that cite the other: crawler cited loft's GOALS.md in 2 files and moros in 7; moros
