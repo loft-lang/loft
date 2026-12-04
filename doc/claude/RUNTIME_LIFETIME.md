@@ -23,6 +23,10 @@ way.
 2. **They make optimisations impossible in many cases.**  An optimiser can move, merge or
    elide a release only when it knows where the release is.  A release that depends on a
    count or a run-time test cannot be reasoned about, so the code around it stays as written.
+   The data structures themselves depend on it: a record can be placed in stack memory, and
+   the C backend can emit plain `malloc`/`free` code for a vector, only where the compiler
+   knows when the value ends.  Once a run-time mechanism takes over a data structure's
+   lifetime, those representations are out of reach for every value it touches.
 3. **They hide bugs in the lifetime code.**  A wrong ownership decision in the compiler
    becomes invisible: the mechanism absorbs it at run time instead of surfacing it as a
    refused program, a failing test or a checker finding.  The defect stays, and only its
