@@ -23,6 +23,14 @@ exists, argued in full: [LAVITION_VISION.md](LAVITION_VISION.md).
 
 ## Why it is built, in the owner's words
 
+**The summary.**  "To bring the games I love to this age. An arcade game did not took 6 years
+for a big studio to create or an investment of 150 million."  That is why the owner spends
+this much time on it, and the paragraphs below are its parts.  The measure it sets is the
+arcade game's own: a few people and a short time.  Its Check: what a game of this kind costs
+to make on the stack, in people and in months, read against that measure and not against the
+"roughly four hundred people six years" the vision cites
+([LAVITION_VISION.md § The problem](LAVITION_VISION.md#the-problem)).
+
 "My selfish reasons to create this language and engine is not monetary. But to get to play
 the games that get possible by this. I want arcade style games in 3d that have the complexity
 and puzzles of the early games like Repton and Zangband but brought into the current reality
