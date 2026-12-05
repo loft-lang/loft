@@ -1468,6 +1468,7 @@ impl Parser {
             // it for call args / return body.  This only feeds parse_var's
             // last-resort variant branch — a name that resolves as a variable,
             // field, function, or `$` is handled by an earlier branch unaffected.
+            let outer = parent_tp.clone();
             if !self.enum_context(parent_tp) {
                 if self.enum_context(var_tp) {
                     *parent_tp = var_tp.clone();
@@ -1475,7 +1476,18 @@ impl Parser {
                     *parent_tp = self.enum_hint();
                 }
             }
-            self.parse_var(val, &name, parent_tp, &name_pos)
+            let t = self.parse_var(val, &name, parent_tp, &name_pos);
+            // …and ONLY that branch: a name that resolved as anything but a value of the
+            // supplied enum hands the caller back the context it came with.  Left behind, the
+            // seed outlived the name: the target `w` of `w: Way = Up` took the function's
+            // return enum from the leaving-value hint (the statement is not known not to be
+            // the tail), the assignment handed that context to its value, and `Up` was
+            // resolved against the return enum and refused (loft#2768, `@FR-T-Chk-Var`: a
+            // bare variant is checked against its TARGET's enum).
+            if *parent_tp != outer && self.enum_def_of(&t) != self.enum_def_of(parent_tp) {
+                *parent_tp = outer;
+            }
+            t
         } else if self.lexer.peek_token("$") {
             let name_pos = *self.lexer.peek_pos();
             self.lexer.has_token("$");

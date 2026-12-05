@@ -371,6 +371,16 @@ impl Parser {
     /// itself ("cannot change type from Shape? to Circle") — while the same literal in a
     /// bare `Shape` slot beside it was accepted. Whether the slot may be ABSENT says
     /// nothing about which variants it can hold.
+    /// The enum a type names (through a link), for asking whether two types are the SAME
+    /// enum context; `None` for a type that is no enum.
+    pub(crate) fn enum_def_of(&self, tp: &Type) -> Option<u32> {
+        match tp.peel_link() {
+            Type::Enum(d_nr, _, _) => Some(*d_nr),
+            Type::Reference(d_nr, _) if self.data.def_type(*d_nr) == DefType::Enum => Some(*d_nr),
+            _ => None,
+        }
+    }
+
     pub(crate) fn enum_context(&self, tp: &Type) -> bool {
         match tp.peel_link() {
             Type::Enum(_, _, _) => true,
