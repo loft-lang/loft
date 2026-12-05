@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// The TLS half reads the crypto provider `loft::tls_provider` answers, built with the features
+// that build the TLS module (as `tests/c_https.rs` and `tests/tls_trust.rs` are).
+#![cfg(any(feature = "registry", feature = "remote-store"))]
 
 //! The server library's natives, loft's `net` component (`[native] component = "net"`;
 //! `src/c/loft_server.h` in `src/c/components/net.c`, built by `loft-components`), answer the
