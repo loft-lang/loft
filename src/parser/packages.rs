@@ -244,31 +244,6 @@ impl Parser {
             .package_declared_deps(cur_dir)
             .filter(|(_, deps)| deps.contains(id))
             .map(|(root, _)| root);
-        // loft#963 — except where the declaration points INTO the package.  A
-        // `{ path = "lib/mylib" }` dep is in-tree by definition, so the guard above
-        // matched the very directory the declaration named: `probe_manifest_path_dep`
-        // resolved it, the next sweep wiped it, `--lib lib/` resolved it again, and the
-        // sweep after that wiped it too.  The declaration was therefore strictly worse
-        // than saying nothing — without it `--lib` worked — and the error still read
-        // "searched lib/, lib_dirs, and sibling packages" while lib_dirs held the answer.
-        //
-        // The rule the guard is for is a stray same-named MODULE FILE (`use server` in a
-        // package that also has `server.loft`); a nested package the manifest points at
-        // is the opposite case, and it is named by exactly the path being exempted here.
-        let dep_root = self.declared_path_dep_root(id, cur_dir);
-        let blocked = |candidate: &str| {
-            let cand = std::path::Path::new(candidate);
-            let cand = crate::file_access::plain_canonical(cand);
-            if dep_root.as_ref().is_some_and(|r| cand.starts_with(r)) {
-                return false;
-            }
-            shadow_root
-                .as_deref()
-                // Canonicalize so relative candidates (cwd inside the
-                // package) and the canonical root compare in one space.
-                .is_some_and(|root| cand.starts_with(root))
-        };
-
         // `@C173` — which copy a name loads: what this run says, then what the project
         // declares, then what merely lies in a directory.
         //   0. the importing package's own name;
@@ -292,12 +267,46 @@ impl Parser {
         let pin = self.pin_for(id, &scope, &cur_script);
         let mut f = String::new();
         self.probe_own_package(id, cur_dir, &mut f);
-        if !file_exists(&f) && !Self::module_beside(id, cur_dir) {
-            self.probe_flag_lib_dirs(id, &mut f);
-            if file_exists(&f) {
-                self.lib_flag_overrides(id, &f, cur_dir, pin.as_deref());
-            }
+        let flag_hit = if file_exists(&f) || Self::module_beside(id, cur_dir) {
+            None
+        } else {
+            self.flag_lib_hit(id)
+        };
+        if let Some(hit) = &flag_hit {
+            f.clone_from(hit);
+            self.lib_flag_overrides(id, &f, cur_dir, pin.as_deref());
         }
+        // loft#963 — except where the declaration points INTO the package.  A
+        // `{ path = "lib/mylib" }` dep is in-tree by definition, so the guard above
+        // matched the very directory the declaration named: `probe_manifest_path_dep`
+        // resolved it, the next sweep wiped it, `--lib lib/` resolved it again, and the
+        // sweep after that wiped it too.  The declaration was therefore strictly worse
+        // than saying nothing — without it `--lib` worked — and the error still read
+        // "searched lib/, lib_dirs, and sibling packages" while lib_dirs held the answer.
+        //
+        // The rule the guard is for is a stray same-named MODULE FILE (`use server` in a
+        // package that also has `server.loft`); a nested package the manifest points at
+        // is the opposite case, and it is named by exactly the path being exempted here.
+        let dep_root = self.declared_path_dep_root(id, cur_dir);
+        // `@C173` — what this run's `--lib` answered is never a stray module of the package,
+        // wherever the flag's directory lies: under the package root it was read as one, and
+        // the pin answered after the advice had said the flag's copy runs (loft#2755).
+        let blocked = |candidate: &str| {
+            if flag_hit.as_deref() == Some(candidate) {
+                return false;
+            }
+            let cand = std::path::Path::new(candidate);
+            let cand = crate::file_access::plain_canonical(cand);
+            if dep_root.as_ref().is_some_and(|r| cand.starts_with(r)) {
+                return false;
+            }
+            shadow_root
+                .as_deref()
+                // Canonicalize so relative candidates (cwd inside the
+                // package) and the canonical root compare in one space.
+                .is_some_and(|root| cand.starts_with(root))
+        };
+
         self.probe_manifest_path_dep(id, cur_dir, &mut f);
         self.probe_root_path_dep(id, &cur_script, &mut f);
         if blocked(&f) {
@@ -431,6 +440,13 @@ impl Parser {
     /// its own directory).
     fn beside_dir(cur_dir: &str) -> &str {
         if cur_dir.is_empty() { "." } else { cur_dir }
+    }
+
+    /// `@C173` — the copy a `--lib` directory of this run holds for `id`, if any.
+    fn flag_lib_hit(&mut self, id: &str) -> Option<String> {
+        let mut f = String::new();
+        self.probe_flag_lib_dirs(id, &mut f);
+        file_exists(&f).then_some(f)
     }
 
     /// `@C173` — the `--lib` directories of this command line, both layouts: the flat
