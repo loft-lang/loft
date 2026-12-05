@@ -10113,7 +10113,7 @@ use a separate collection or add after the loop"
             let syn = self.data.nullable_enum_for(&mut self.lexer, *was);
             return Type::Enum(syn, true, Deps::none());
         }
-        let Type::Reference(struct_d, _) = &elem else {
+        let Type::Reference(struct_d, elem_deps) = &elem else {
             // @PLN25 — a SCALAR nullable element (`vector<integer?>`, `vector<float?>`,
             // `vector<text?>`, …) has no `__nullable<S>` synth (that's for a struct /
             // enum ref); it rides the `Optional(τ)` marker instead, which shares the
@@ -10159,6 +10159,7 @@ use a separate collection or add after the loop"
             return elem;
         };
         let struct_d = *struct_d;
+        let pointer_marker = elem_deps.is_pointer_marker();
         // @PLN25 E2 — a generic `vector<T>` must stay dense: `T` is an opaque
         // type-variable stub (registered as a `DefType::Struct` so `parse_type`
         // resolves it), not a real struct, and nullability is decided at
@@ -10174,10 +10175,7 @@ use a separate collection or add after the loop"
         // `0` when absent (`Data::element_is_link_word`: the vector is an `array`),
         // so it rides the `Optional` marker as an enum element does: absence has its own bit
         // pattern and needs no `__nullable<τ>` tag.
-        if let Type::Reference(_, deps) = &elem
-            && !deps.is_pointer_marker()
-            && self.data.element_is_link_word(struct_d)
-        {
+        if !pointer_marker && self.data.element_is_link_word(struct_d) {
             return Type::optional(elem);
         }
         // The eligibility (non-stdlib, non-synthetic struct) and the synth-enum

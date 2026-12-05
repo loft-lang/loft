@@ -9052,10 +9052,10 @@ impl Data {
         content: &Type,
         database: &mut crate::database::Stores,
     ) -> Option<u16> {
-        let Type::Optional(inner) = content else {
+        if !content.is_optional() {
             return None;
-        };
-        let Type::Reference(d, deps) = &**inner else {
+        }
+        let Type::Reference(d, deps) = content.base() else {
             return None;
         };
         if deps.is_pointer_marker() || !self.element_is_link_word(*d) {
@@ -9122,17 +9122,16 @@ impl Data {
         if d_nr == u32::MAX || !crate::keys::out_of_line_enabled() {
             return false;
         }
-        let holders: Vec<u32> = match self.def_type(d_nr) {
-            DefType::Struct | DefType::EnumValue => vec![d_nr],
+        // Asked of every struct at layout (`Data::element_is_link_word`): no allocation.
+        let closes = |h: u32| (0..self.attributes(h)).any(|a| self.field_closes_cycle(h, a));
+        match self.def_type(d_nr) {
+            DefType::Struct | DefType::EnumValue => closes(d_nr),
             DefType::Enum => self
                 .children_of(d_nr)
                 .filter(|&c| self.def_type(c) == DefType::EnumValue)
-                .collect(),
-            _ => return false,
-        };
-        holders
-            .into_iter()
-            .any(|h| (0..self.attributes(h)).any(|a| self.field_closes_cycle(h, a)))
+                .any(closes),
+            _ => false,
+        }
     }
 
     /// @PLN219 — the field address a whole write through slot parameter `var` MOVES from: `Some(X)`

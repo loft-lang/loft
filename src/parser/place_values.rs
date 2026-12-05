@@ -263,8 +263,7 @@ impl Parser {
         if !returned.is_optional() {
             return None;
         }
-        let inner = returned.base();
-        let Type::Reference(s, deps) = inner else {
+        let Type::Reference(s, deps) = returned.base() else {
             return None;
         };
         if deps.is_pointer_marker()
@@ -273,7 +272,7 @@ impl Parser {
         {
             return None;
         }
-        let kt = self.out_of_line_kt(inner);
+        let kt = self.out_of_line_kt(returned.base());
         (kt > 0 && kt != i32::from(u16::MAX)).then_some(kt)
     }
 
@@ -281,14 +280,14 @@ impl Parser {
     /// element is a link word ([`crate::data::Data::element_is_link_word`]): `τ?` of a struct
     /// `τ` on a size cycle.  `u16::MAX` in the first pass, as an out-of-line field's is.
     pub(crate) fn link_word_elem_kt(&self, etp: &Type) -> Option<i32> {
-        let Type::Optional(inner) = etp else {
+        if !etp.is_optional() {
             return None;
-        };
-        let Type::Reference(d, deps) = &**inner else {
+        }
+        let Type::Reference(d, deps) = etp.base() else {
             return None;
         };
         (!deps.is_pointer_marker() && self.data.element_is_link_word(*d))
-            .then(|| self.out_of_line_kt(inner))
+            .then(|| self.out_of_line_kt(etp.base()))
     }
 
     /// `@C182` — element `index` of a vector of link words, read as an out-of-line field is:
