@@ -53,6 +53,7 @@ Every cell is hand-computed; "today" is what the guard cells assert or the probe
 | C180 c8, element e6 | kept, then `o.h.n = 5` / `vs[0].n = 5` in the same pass | r105 (the write is seen) | owner written after the escape → copy at the escape → r102 | **no** |
 | B15 / B17 / B18 | `f = mk(o); g = mk2(o)`, both kept past `o` | 7702; B17/B18 use after free | first escape copies (o used after), second moves | value yes; B17/B18 become sound |
 | 2273 d3 | `g = h.f; h.f = other; g() g() h.f()` | 4 5 7 | copy elided to a move (h.f not read before overwrite) | yes |
+| p5 q2 `d4` | `g = h.f; if c { h.f = other }; g() h.f()` | `4 7` / `4 5` (shared) | moved in the arm that overwrites; on the other path a copy that owns its vector | `c` true yes; **no** on `c` false: 4 4 |
 | 2273 n1 | two copies of a factory closure with its own vector | 4 5 6 (shared) | each copy owns its vector | **no**: 4 4 5 |
 | 2273 n2 | a copy per loop pass | 4,5,6, 7 | each pass's copy independent | **no**: 4,4,4, 4 |
 | 2273 n4 | `g = get(h)`, then `h.f()` | 4 5 7 | independent | **no**: 4 4 6 |
@@ -71,7 +72,8 @@ divergent value):
    write to that owner made after the keep (C180 c8, element e6: `r102` where `r105` today).
    With `&` the sharing stays.
 2. **Copies of a closure with its own state diverge**, as copies of a record do (2273 n1, n2,
-   n4, n7).  With `&` they share.
+   n4, n7), and so does a copy whose source is replaced on some paths only, on the paths
+   where the source lives (`probes/p5/q2-…` `d4(false)`).  With `&` they share.
 
 Everything else keeps its answer, and the defects the run-time mechanisms leave (s2, s3, x1,
 s7) become sound by construction.
