@@ -637,6 +637,8 @@ release that appeared with that pass.  The falsifiers are `LOFT_STRICT_STORES=1`
 | `LOFT_NO_PREBUILD_GUARDS=1` | `opt::prebuild_guards` | a closure build's displaced-capture release where the build runs once per frame: the guard goes | — |
 | `LOFT_NO_ALIAS_GUARDS=1` | `opt::alias_guards` | a guard between two names that no route in the function can make one store (Sets, calls naming two stores, type deps; every argument and captured local counted as one): the free plain, the hook unguarded | `LOFT_ALIAS_GUARDS=report` |
 | `LOFT_NO_ARM_RELEASE=1` | `Scopes::join_released_per_arm` (scope pass) | a return join of locals: each source released, hook then store, in the arms that do not hand it up, instead of after the join under a store test | — |
+| `LOFT_NO_NCC_ARM_COPY=1` | `Parser::block_result` (parse time) | a `??` tail whose subject is the return buffer: its default arm copied into the buffer where it stands, instead of the join bound whole and copied under a store test | — |
+| `LOFT_NO_NCC_SUBJECT_OWNER=1` | `Scopes::lift_set` (scope pass) | a lifted keyed `??` whose subject call was handed no store: the subject temp released plainly at the lift's scope, the lift a view, instead of the lift freed against its default's holder | — |
 
 ## Layout: out-of-line fields
 

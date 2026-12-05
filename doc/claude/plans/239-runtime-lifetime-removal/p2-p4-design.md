@@ -74,7 +74,9 @@ a value whose arms split.
 | S2 | BUILT, gated | `0c974d0226`, `77580ebc00` | run gate clean over the 52 changed corpus files; falsified; census below |
 | S3 | BUILT, cut, gated | `fb321ae956` | probes and cells right on both backends; falsified; the S2+S3 run gate is clean over 225 files (52 corpus, 173 suite cells); reach in the corpus: 1 decider |
 | S4 | BUILT, gated | `ff1d4a2d08`, `ad2cd57ae4` | `a ?? b` over a local subject takes S3's placement (`f() ?? b` does not, S4's record); the run gate is clean over the 15 files S4 changes (3 corpus, 12 suite cells); the release placement is the code S3's falsifier went red on; the alias check is inert (S4's record) |
-| S5–S7 | open | — | |
+| S5 | BUILT, gated | `e946ac8677` | a `??` tail whose subject is the buffer copies its default arm in place; the corpus emission is identical (no program has the shape), 2 suite cells change, run gate clean; falsified on the 2673 cell |
+| S6 | BUILT | `025a7c63fd` | a lifted keyed `??` whose subject call was handed no store releases its subject temp plainly; the gate is running |
+| S7 | open | — | |
 
 Census, S2 against `d073ae48fd` (`runtime_lifetime.py --emitted --c`): IR M3 1682 → 1074,
 C M3 2377 → 1338, bytecode M2 1734 → 1127 and M3 2454 → 1846; IR M2 and C M2 −1 each; no
@@ -242,6 +244,36 @@ do not deliver the buffer and none into the arm that does (`(F-Ret)`, the arm is
 Where the source is a LOCAL bound from a join earlier (`x = if k == 0 {mk(32)} else {x}; x`),
 the question is the local's, not the join's: it stays to P3 S5.  Compare: the gate; cells
 loft#2673 and loft#2694.  Red: a zeroed record or `[]` (the copy reading a cleared buffer).
+
+*Record (2026-12-05).*  Reach first: across the corpus and the suite (2,525 programs) the
+return copy's store test against a hoisted join (`OpDistinctStore(___ret_join_N, buffer)`)
+appears 8 times, in 2 programs, both cells written for it (2673, 2671).  The shape is
+`palt(p) ?? p` returned: the `??` temp is renamed onto the buffer in pass 1, so the join's
+present arm IS the buffer, and loft#1368's hoist (`___ret_join_N`, a borrowing branch bound
+whole) copied the join into the buffer under a test of which arm ran.
+
+Built at that hoist (`block_result`, `control.rs`): a `??` tail whose present arm is the
+promoted buffer has its default arm copied into the buffer where it stands
+(`materialize_return_into` with `ret_buffer_tested_absent` set, so the copy takes no self-copy
+test — the buffer has just tested absent there), and both arms then answer the buffer, so the
+hoist is not taken:
+
+```text
+__ret_1 = { __ncc_1 = palt(p); if OpConvBoolFromRef(__ncc_1) __ncc_1
+            else if OpRefIsNull(p) null else { OpDatabase(__ncc_1); OpCopyRecord(p, __ncc_1); __ncc_1 } };
+```
+
+`materialize_return_into` also leaves a leaf that IS the buffer alone (`@FR-F-Ret`, loft#2673:
+copying the buffer into itself cleared it first).  `LOFT_NO_NCC_ARM_COPY=1` binds the join
+whole again.
+
+- A first cut excluded the buffer from `is_borrowing_branch`'s count, so the hoist was not
+  taken — and then nothing copied the default arm: the delivery read a `??` that yields the
+  buffer and handed `p` up raw, the loft#1368 aliasing.  The copy belongs where the hoist is
+  declined.
+- Falsified: a build that skips both the arm copy and the hoist fails the 2673 cell.  j16
+  (`palt(p) ?? p` written through) stays green under it, because the caller's bind copies.
+- 2673's deciders 47 → 31; the corpus census does not move (no corpus program has the shape).
 
 **S6 — bind-site joins of a lifted `??` (S).** `get_free_vars.rs:890`/`:945`: a `??` whose
 result a local binds and whose arms are locals or temps.  Sink the bind into the arms
