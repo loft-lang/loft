@@ -560,9 +560,26 @@ build whose reuse point is one statement early.
 and free (`free_vars.rs`, the `null_arm_record_sources` loop).  Byte-identical over the corpus.
 Red: any DIFFERENT file — a shape still needs the guard.
 
+**S10 — the write-back deciders accepted for one PR (M).**  The owner let five sites through
+the PR of 2026-12-05 as temporary (RUNTIME_LIFETIME.md § Accepted until their phase removes
+them); P4 removes them with the rule they already fall under — a result stored back into its
+argument's place passes that argument by move, and a `&` argument's place always owns its store:
+- `src/host_store.rs` (R-MoveC, C18 5b): the `OpDistinctStore(answer, host)` around a tagged
+  write-back's move — the callee summary says whether the answer is the host's store.
+- `src/parser/nullable_slots.rs` (`linked_tag_set`): the distinct test and `OpFreeRefIfDistinct`
+  of a written-back record against its buffer — the same fact, at the write.
+- `src/scopes/args.rs` (`&` write-back, @PLN236 P2-R1): the `OpDistinctStore(v, w)` before a link
+  handed to a `&` parameter is copied back — the place owns its store, so the copy-back is
+  decided by the parameter's convention.
+- `src/c/loft_keyed.h`, the two `!loft_free_protected(cx, src)` frees of a re-point over a linked
+  tagged field — M8: the caller's bracket says statically whether a `const` argument holds the
+  source's store.
+*Cells:* the C18 5b and P2-R1 cells with their values unchanged.  *Red if wrong:* a leak or
+re-free under strict stores; `runtime_lifetime.py --against` shows the five sites gone.
+
 ## Order
 
-P2 S1–S6, P3 S1–S6, P4 S1–S9, each in the order above; P3 S5 waits on P3 S1 and question 1.
+P2 S1–S6, P3 S1–S6, P4 S1–S10, each in the order above; P3 S5 waits on P3 S1 and question 1.
 P4 S4 has the speed target (the tree), P4 S8 the speed gate.  A defect a step finds names its
 `scripts/slot_matrix.py` reach, as the bug policy asks.
 

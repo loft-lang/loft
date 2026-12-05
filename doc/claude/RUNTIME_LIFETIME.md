@@ -95,6 +95,20 @@ process does with a store).  The acceptance is a `@C` decision
 ([DESIGN_DECISIONS.md](DESIGN_DECISIONS.md)) whose **Why** names that circumstance, and a row
 here that cites it.  No row carries one now.
 
+### Accepted until their phase removes them
+
+The owner let these through ONE PR as temporary, each owned by the @PLN239 phase that removes
+it; none is a circumstance outside the program.  **No decider is added this way again**: a new
+one is removed before its PR opens, and a stream that needs one adds the case to @PLN239 instead.
+
+| site | mechanism | what it decides at run time | removed by |
+|---|---|---|---|
+| `src/capture_takeover.rs` (loft#2747) | M6, with its M2–M5 tests | whether a kept closure takes its owner's store at the owner's end | @PLN239 P5 S9 |
+| `src/host_store.rs` (R-MoveC, C18 5b) | M2 | whether the answered store is the host's before a tagged write-back moves | @PLN239 P4 |
+| `src/parser/nullable_slots.rs` (`linked_tag_set`) | M2 + M3 | whether a written-back record is the host's before its buffer is freed | @PLN239 P4 |
+| `src/scopes/args.rs` (`&` write-back, @PLN236 P2-R1) | M2 | whether a link handed to a `&` parameter still names its source's store | @PLN239 P4 |
+| `src/c/loft_keyed.h` (re-point over a linked tagged field) | M8 ×2 | whether the source is freed while a `const` argument protects its store | @PLN239 P4 |
+
 ## The PR phase
 
 Every PR runs the run-time lifetime audit before it opens
