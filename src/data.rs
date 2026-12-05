@@ -9079,7 +9079,7 @@ impl Data {
         // which the move takes by number and the write-back reads the payload of.
         let mut value = value.unspan();
         if let Value::If(c, t, e) = value
-            && let Some(payload) = crate::use_analysis::tag_read_payload(self, c, t, e)
+            && let Some(payload) = tag_read_payload(self, c, t, e)
             && let Value::Call(_, pa) = payload.unspan()
         {
             value = pa.first()?.unspan();
@@ -11741,6 +11741,15 @@ impl Data {
         if types.is_empty() {
             return vec![Type::Unknown(0)];
         }
+        // `@FR-L-Null-Which` — a tagged `__nullable<S>` is a slot's spelling of `S?` (a vector
+        // element, a field linking one, `@C182`): the call is chosen by the `S?` its read gives.
+        if types.iter().any(|t| self.tagged_pointer_type(t).is_some()) {
+            let read: Vec<Type> = types
+                .iter()
+                .map(|t| self.tagged_pointer_type(t).map_or_else(|| t.clone(), |(_, p)| p))
+                .collect();
+            return self.routed_types(&read);
+        }
         if types.iter().any(|t| matches!(t, Type::Optional(_))) {
             types
                 .iter()
@@ -11778,6 +11787,41 @@ impl Data {
     /// The definition a BARE call `name(arg, …)` reaches: [`Self::select`] over the argument
     /// types as parsed.
     #[must_use]
+    /// The struct `S` a tagged `__nullable<S>` enum `syn` carries in its `Some` payload, or
+    /// `None` for any other definition.
+    #[must_use]
+    pub fn nullable_payload_struct(&self, syn: u32) -> Option<u32> {
+        if !self.def(syn).name.starts_with("__nullable<") {
+            return None;
+        }
+        let some_d = self.variant_of(syn, "Some");
+        if some_d == u32::MAX {
+            return None;
+        }
+        let payload_attr = self.attr(some_d, "payload");
+        if payload_attr == usize::MAX {
+            return None;
+        }
+        match self.attr_type(some_d, payload_attr) {
+            Type::Reference(struct_d, _) => Some(struct_d),
+            _ => None,
+        }
+    }
+
+    /// `@FR-L-Null-Which` — for a tagged `__nullable<S>` type, its enum and the pointer `S?`
+    /// a read through its tag gives (with `tp`'s deps); `None` for any other type.
+    #[must_use]
+    pub fn tagged_pointer_type(&self, tp: &Type) -> Option<(u32, Type)> {
+        let Type::Enum(syn, true, _) = tp else {
+            return None;
+        };
+        let struct_d = self.nullable_payload_struct(*syn)?;
+        let pointer = Type::Optional(Box::new(
+            Type::Reference(struct_d, Deps::none()).with_deps_of(tp),
+        ));
+        Some((*syn, pointer))
+    }
+
     pub fn select_fn(&self, source: u16, fn_name: &str, types: &[Type]) -> u32 {
         self.select(source, fn_name, types)
     }
@@ -17434,4 +17478,43 @@ mod package_tests {
         assert!(data.shares_internals("mem/a.loft", "mem/b.loft"));
         assert!(!data.shares_internals("mem/a.loft", "elsewhere/b.loft"));
     }
+}
+
+/// The present arm of a tagged nullable slot's read — `Parser::nullable_pick`'s
+/// `if tag(slot) != 0 { slot.payload } else { OpNullRefSentinel() }` — or `None` for any
+/// other `if`.
+///
+/// Recognised by what the builder BUILDS: the absent arm is the sentinel, the present arm a
+/// field read of a slot, and the condition the discriminant test of that SAME slot.  A
+/// user's `if` with a sentinel arm is not a projection (see `use_analysis::variant_check_subject`).
+pub(crate) fn tag_read_payload<'a>(
+    data: &Data,
+    cond: &Value,
+    then_arm: &'a Value,
+    else_arm: &Value,
+) -> Option<&'a Value> {
+    fn call<'v>(data: &Data, v: &'v Value, op: &str) -> Option<&'v [Value]> {
+        match v.unspan() {
+            Value::Call(d, args) if data.def(*d).name() == op => Some(args),
+            _ => None,
+        }
+    }
+    let is_zero = |v: &Value| matches!(v.unspan(), Value::Int(0));
+    if !call(data, else_arm, "OpNullRefSentinel").is_some_and(<[Value]>::is_empty) {
+        return None;
+    }
+    let slot = call(data, then_arm, "OpGetField")?.first()?;
+    let [absent] = call(data, cond, "OpNot")? else {
+        return None;
+    };
+    let [as_int, zero] = call(data, absent, "OpEqInt")? else {
+        return None;
+    };
+    let [disc] = call(data, as_int, "OpConvIntFromEnum")? else {
+        return None;
+    };
+    let [tag_slot, at] = call(data, disc, "OpGetEnum")? else {
+        return None;
+    };
+    (is_zero(zero) && is_zero(at) && tag_slot.unspan() == slot.unspan()).then_some(then_arm)
 }

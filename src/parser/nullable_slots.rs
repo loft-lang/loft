@@ -37,21 +37,7 @@ impl Parser {
     /// Reads it off the `Some` variant's `payload` field rather than parsing the enum's
     /// NAME, so it answers with the def the layout actually uses.
     pub(crate) fn nullable_payload_struct(&self, syn: u32) -> Option<u32> {
-        if !self.data.def(syn).name.starts_with("__nullable<") {
-            return None;
-        }
-        let some_d = self.data.variant_of(syn, "Some");
-        if some_d == u32::MAX {
-            return None;
-        }
-        let payload_attr = self.data.attr(some_d, "payload");
-        if payload_attr == usize::MAX {
-            return None;
-        }
-        match self.data.attr_type(some_d, payload_attr) {
-            Type::Reference(struct_d, _) => Some(struct_d),
-            _ => None,
-        }
+        self.data.nullable_payload_struct(syn)
     }
 
     /// Write a value that is spelled `S?` into a slot that is STORED as the tagged
@@ -213,14 +199,7 @@ impl Parser {
     /// tagged nullable.  The type half of [`Self::read_through_tag`], for a site that has
     /// to know the local's type before the value's read exists (the tuple destructure).
     pub(crate) fn tagged_pointer_type(&self, tp: &Type) -> Option<(u32, Type)> {
-        let Type::Enum(syn, true, _) = tp else {
-            return None;
-        };
-        let struct_d = self.nullable_payload_struct(*syn)?;
-        let pointer = Type::Optional(Box::new(
-            Type::Reference(struct_d, crate::data::Deps::none()).with_deps_of(tp),
-        ));
-        Some((*syn, pointer))
+        self.data.tagged_pointer_type(tp)
     }
 
     /// `@FR-L-Null-Which` — a tagged `__nullable<S>` is a SLOT's spelling of `S?` (an

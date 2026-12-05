@@ -4497,6 +4497,8 @@ use a separate collection or add after the loop"
         }
         self.slot_vars.get(&(self.context, v))?;
         let d = self.data.type_def_nr(self.vars.tp(v).base());
+        // A link to a field holding a tagged `__nullable<S>` record (`@C182`) names an `S` node.
+        let d = self.data.nullable_payload_struct(d).unwrap_or(d);
         (d != u32::MAX).then_some(d)
     }
 
@@ -4512,15 +4514,16 @@ use a separate collection or add after the loop"
         if self.data.def(*g).name() != "OpGetField" {
             return;
         }
-        let (Some(Value::Var(v)), Some(Value::Int(pos))) = (
-            args.first().map(Value::unspan),
-            args.get(1).map(Value::unspan),
-        ) else {
+        let (Some(base), Some(Value::Int(pos))) = (args.first(), args.get(1).map(Value::unspan))
+        else {
             return;
         };
-        if self.slot_link_node(*v).is_some() {
+        let Some(v) = self.link_root(base) else {
+            return;
+        };
+        if self.slot_link_node(v).is_some() {
             self.slot_nulled
-                .entry((self.context, *v))
+                .entry((self.context, v))
                 .or_default()
                 .push(*pos);
         }
@@ -4546,6 +4549,25 @@ use a separate collection or add after the loop"
             }
         }
         (!dropped.is_empty() && !written.is_empty()).then_some((written, dropped))
+    }
+
+    /// The local a field read's host names: itself, or — for a link to a field that holds a
+    /// tagged `__nullable<S>` record (`@C182`) — the link read through its tag.
+    fn link_root(&self, base: &Value) -> Option<u16> {
+        match base.unspan() {
+            Value::Var(b) => Some(*b),
+            Value::If(c, t, e) => {
+                let payload = crate::data::tag_read_payload(&self.data, c, t, e)?;
+                let Value::Call(_, pa) = payload.unspan() else {
+                    return None;
+                };
+                match pa.first()?.unspan() {
+                    Value::Var(b) => Some(*b),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     /// @PLN219 `walk-or-write` — inside a loop, a whole write `cur = cur.f` through a field link
@@ -4577,7 +4599,7 @@ use a separate collection or add after the loop"
                 .and_then(|(f, _)| match f.unspan() {
                     Value::Call(_, a) => a
                         .first()
-                        .map(|b| matches!(b.unspan(), Value::Var(b) if *b == v)),
+                        .map(|b| self.link_root(b) == Some(v)),
                     _ => None,
                 })
                 .unwrap_or(false);
@@ -4604,13 +4626,12 @@ use a separate collection or add after the loop"
         let Value::Call(_, gargs) = field.unspan() else {
             return;
         };
-        let (Some(Value::Var(base)), Some(Value::Int(pos))) = (
-            gargs.first().map(Value::unspan),
-            gargs.get(1).map(Value::unspan),
-        ) else {
+        let (Some(base), Some(Value::Int(pos))) =
+            (gargs.first(), gargs.get(1).map(Value::unspan))
+        else {
             return;
         };
-        if *base != v {
+        if self.link_root(base) != Some(v) {
             return;
         }
         let Some((written, dropped)) = self.dropped_siblings(d, *pos, &nulled) else {

@@ -282,7 +282,16 @@ impl Parser {
     /// record's child is read through the same operator with row 0, inside its
     /// `fn_ref_field_read` block, and is never an assignment target, so it answers `None`.
     pub(crate) fn out_of_line_place(&self, to: &Value) -> Option<(Value, i32)> {
-        let Value::Call(d, args) = to.unspan() else {
+        // A field linking a tagged `__nullable<S>` record (`@C182`) reads as its payload
+        // (`if tag { payload } else { null }`): the place is the field the record hangs from.
+        let mut to = to.unspan();
+        if let Value::If(c, t, e) = to
+            && let Some(payload) = crate::data::tag_read_payload(&self.data, c, t, e)
+            && let Value::Call(_, pa) = payload.unspan()
+        {
+            to = pa.first()?.unspan();
+        }
+        let Value::Call(d, args) = to else {
             return None;
         };
         if self.data.def(*d).name() != "OpRefFromChildRec" {
