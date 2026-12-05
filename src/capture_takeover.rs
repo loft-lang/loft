@@ -159,6 +159,18 @@ fn after_escape(
         })
     };
     match st.unspan() {
+        // A block is its statements, in order: the first that is not neutral decides.
+        Value::Block(b) => b
+            .operators
+            .iter()
+            .map(|op| after_escape(op, o, frees, presence, database))
+            .find(|a| *a != After::Neutral)
+            .unwrap_or(After::Neutral),
+        Value::Insert(ops) => ops
+            .iter()
+            .map(|op| after_escape(op, o, frees, presence, database))
+            .find(|a| *a != After::Neutral)
+            .unwrap_or(After::Neutral),
         Value::Call(d, a) if (*d == frees.0 || *d == frees.1) && a.first().is_some_and(is_o) => {
             if a.iter().skip(1).any(names) {
                 After::Read
