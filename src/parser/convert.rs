@@ -1458,7 +1458,7 @@ impl Parser {
                         code,
                         &what,
                         &inner.source_name(&self.data),
-                        matches!(should, Type::RefVar(_)),
+                        matches!(should.base(), Type::RefVar(_)),
                     );
                     let at = cure
                         .as_ref()
