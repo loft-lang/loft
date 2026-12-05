@@ -843,14 +843,13 @@
 21_tree	-	c	R-FormatAppend	2
 21_tree	-	c	R-Fuse	96
 21_tree	-	c	R-Fuse/jump	47
-21_tree	-	c	R-Fuse/tag	6
+21_tree	-	c	R-Fuse/tag	4
 21_tree	-	c	R-Fuse/text	37
 21_tree	-	c	R-GuardFree	26
 21_tree	-	c	R-GuardedChain	7
 21_tree	-	c	R-GuardedChain/operators	28
 21_tree	-	c	R-Header	1
 21_tree	-	c	R-HostStore	2
-21_tree	-	c	R-InPlaceLiteral	2
 21_tree	-	c	R-InPlaceLiteral/child	1
 21_tree	-	c	R-Inline	4
 21_tree	-	c	R-InlineLeaf	16
@@ -862,6 +861,7 @@
 21_tree	-	c	R-NonSentinelParam	21
 21_tree	-	c	R-Range	91
 21_tree	-	c	R-RangedCall	17
+21_tree	-	c	R-RecPtr	2
 21_tree	-	c	R-RefParam	30
 21_tree	-	c	R-RetAdopt	3
 21_tree	-	c	R-Rotate	34
