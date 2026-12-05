@@ -9155,9 +9155,7 @@ impl Data {
             _ => return None,
         };
         match tail.unspan() {
-            Value::Var(b) if *b < vars.count()
-                && vars.name(*b).starts_with("__ref_p2_") =>
-            {
+            Value::Var(b) if *b < vars.count() && vars.name(*b).starts_with("__ref_p2_") => {
                 Some(*b)
             }
             _ => None,

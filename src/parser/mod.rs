@@ -2859,6 +2859,11 @@ impl Parser {
     /// field has no position until the instance is known, so each instance lowers it through
     /// `get_field` on the instance its bindings name.
     pub(crate) const TV_FIELD: &'static str = "tvfield";
+    /// @PLN236 P3-D8 — the ADDRESS of an out-of-line child field of an OPEN instance, the
+    /// operand of the `OpSlotTag` a `&` parameter's re-point stores into its cell
+    /// (`slot = &slot.next` with `slot: &Node<T>?`): `[tvfield]`.  Each instance lowers it to
+    /// the field read the twin's `OpSlotTag(OpGetField(slot, …))` takes.
+    pub(crate) const TV_SLOT_FIELD: &'static str = "tvslotfield";
     /// A field WRITE of an open instance: `[Int(open instance), Int(field), Text(op),
     /// receiver, TV_SELECT_ARG(value)]`, lowered through `towards_set` per instance.
     pub(crate) const TV_FIELD_SET: &'static str = "tvfieldset";
