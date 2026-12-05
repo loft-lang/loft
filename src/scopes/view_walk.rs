@@ -2844,8 +2844,13 @@ fn established_stores(
                 ),
                 Value::Call(f, _) => {
                     // A native's result is established as a loft body's is; a method's too.
+                    // `@FR-B-Disturb` — and a NULL written into a nullable record local
+                    // (`t = null`, P3-D16): the old record is released as by a new value, so a
+                    // link into it ends.
                     let def = data.def(*f);
-                    def.name.starts_with("n_") || def.is_loft_defined()
+                    def.name.starts_with("n_")
+                        || def.is_loft_defined()
+                        || def.name() == "OpNullRefSentinel"
                 }
                 // A struct-ENUM literal builds into a work-ref and hands the variable that
                 // block: `sh = { OpDatabase(__ref_p2_2, …); …; __ref_p2_2 }`.  The tail is
