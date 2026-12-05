@@ -731,7 +731,7 @@ fn map_through(
             let Some(Value::Var(x)) = a.first().map(Value::unspan) else {
                 return false;
             };
-            if matches!(vars.tp(*x).base(), Type::RefVar(_)) {
+            if matches!(vars.tp(*x), Type::RefVar(_)) {
                 return false;
             }
             if let Some(tp) = plain_record_type(data, vars.tp(*x)) {

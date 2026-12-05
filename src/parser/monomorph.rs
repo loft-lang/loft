@@ -2300,7 +2300,7 @@ impl Parser {
         if !self.param_writes_into(v, &val.result) {
             return self.rewrite_generic_type_defaults(lowered);
         }
-        let Type::RefVar(inner) = self.vars.tp(v).base().clone() else {
+        let Type::RefVar(inner) = self.vars.tp(v).clone() else {
             return self.rewrite_generic_type_defaults(lowered);
         };
         let value = self

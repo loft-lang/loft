@@ -648,13 +648,13 @@ pub(crate) fn in_place_copy_enabled() -> bool {
 pub(crate) fn through_ref_param(vars: &crate::variables::Function, v: u16) -> bool {
     v < vars.count()
         && vars.is_argument(v)
-        && matches!(vars.tp(v).base(), Type::RefVar(_))
+        && matches!(vars.tp(v), Type::RefVar(_))
         && !no_ref_param_writes()
 }
 
 /// …of a fixed-width scalar, whose write moves nothing a header describes.
 pub(crate) fn scalar_ref_param(vars: &crate::variables::Function, v: u16) -> bool {
-    matches!(vars.tp(v).base(), Type::RefVar(inner) if matches!(inner.base(),
+    matches!(vars.tp(v), Type::RefVar(inner) if matches!(inner.base(),
         Type::Integer(..) | Type::Float | Type::Single | Type::Boolean | Type::Character
             | Type::Enum(_, false, _)))
 }

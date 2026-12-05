@@ -1055,7 +1055,7 @@ impl Walk<'_> {
             let Some(&param) = params.get(i) else {
                 continue;
             };
-            let by_ref = matches!(def.variables.tp(param).base(), Type::RefVar(_));
+            let by_ref = matches!(def.variables.tp(param), Type::RefVar(_));
             let written = written.get_or_insert_with(|| {
                 crate::use_analysis::params_written_through(self.data, callee)
                     .into_iter()

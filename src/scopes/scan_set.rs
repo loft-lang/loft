@@ -3302,7 +3302,7 @@ impl Scopes<'_> {
         // so it is reset to null behind it, as a literal a local takes is (loft#2594).  A tuple
         // is written member by member into its place and its buffer keeps the store.
         if at_bind
-            && matches!(function.tp(v).base(), Type::RefVar(inner)
+            && matches!(function.tp(v), Type::RefVar(inner)
                 if matches!(inner.base(), Type::Reference(t, _) | Type::Enum(t, true, _)
                     if !data.is_tuple_def(*t)))
             && crate::keys::linked_literal_move()
