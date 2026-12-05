@@ -78,8 +78,10 @@ def one(src: Path, libs: list) -> tuple:
     out = read_file(a, pkg, "loft-stdout.txt")
     # What the program wrote to stderr, and what the platform said about the app (a library
     # that failed to load, a crash) — the failure line is the only place a runner shows it.
-    _, log, _ = run([a, "logcat", "-d", "-v", "brief", "-s", "loft-stderr:*", "AndroidRuntime:E",
-                     "linker:*", "DEBUG:*", "libc:F"], 30)
+    # `loft:I` carries "android_main reached" and "program returned N": two of each say the
+    # activity was started twice, and the second start truncated the stdout copy (loft#1772).
+    _, log, _ = run([a, "logcat", "-d", "-v", "brief", "-s", "loft:I", "loft-stderr:*",
+                     "AndroidRuntime:E", "linker:*", "DEBUG:*", "libc:F"], 30)
     said = "\n      ".join(log.decode(errors="replace").strip().splitlines()[-12:])
     said = f"\n    stderr and platform log:\n      {said}" if said else ""
     run([a, "shell", "am", "force-stop", pkg], 30)
