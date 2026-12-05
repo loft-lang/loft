@@ -674,7 +674,14 @@ impl Scopes<'_> {
                 // and at D-own-13, `deps_mut`, `is_keyed`, `depend`), which is why it is a
                 // call and not a `matches!` written out again.
                 let captured_ref =
-                    capture_adoption_owns_free(data, function, &self.capture_build_backing, v);
+                    capture_adoption_owns_free(data, function, &self.capture_build_backing, v)
+                        && !super::capture_adoption::shared_slot_keeps_frame_release(
+                            data,
+                            function,
+                            self.d_nr,
+                            &self.capture_build_backing,
+                            v,
+                        );
                 // @PLN94 TEST-ONLY over-free injection (never set in production): force the scope-exit
                 // free of a NAMED borrowed var (owns=false) so the over-free check has a firing
                 // true-positive. Subject to the same !leaves_frame/!skip_free/!captured guards as a real free.

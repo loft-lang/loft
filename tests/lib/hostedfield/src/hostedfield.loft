@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The fixture of `tests/hosted_unit.rs` `a_unit_never_reads_a_struct_the_program_lays_out`
+// (`@FR-L-Escape`, loft#2749): a record with a fn field the library never writes a capturing
+// closure into, and a function that calls through it.
+
+pub struct Ctx { pub n: integer, pub f: fn(float) -> float, pub tag: text }
+
+pub fn run(c: const Ctx, x: float) -> float {
+  c.f(x) + c.n as float
+}

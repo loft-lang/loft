@@ -1,0 +1,150 @@
+diff --git b/src/parser/mod.rs a/src/parser/mod.rs
+index 45c2bf9c9..e66cbfce2 100644
+--- b/src/parser/mod.rs
++++ a/src/parser/mod.rs
+@@ -850,10 +850,6 @@ pub struct Parser {
+     /// `@FR-L-Escape` (loft#2749) — the first definition whose layout pass 1 deferred to
+     /// `between_passes`, so a fn field's split layout sees every file's assignments.
+     pub(super) deferred_layout_from: Option<u32>,
+-    /// loft#2763 — `(type stub, field, lambda)` for each capturing lambda pass 1 met in a
+-    /// literal of a type declared further down: recorded on the field (`assigned_lambda_d_nr`)
+-    /// in `between_passes`, before the layout that gives the field its closure half.
+-    pub(super) deferred_lambda_fields: Vec<(u32, String, u32)>,
+     /// The definition that is currently parsed (function or struct)
+     context: u32,
+     /// Extra library directories for 'use' resolution (from --lib / --project flags)
+@@ -2445,7 +2441,6 @@ impl Parser {
+             diagnostics: Diagnostics::new(),
+             default: false,
+             deferred_layout_from: None,
+-            deferred_lambda_fields: Vec::new(),
+             context: u32::MAX,
+             first_pass: true,
+             limit_refused: false,
+diff --git b/src/parser/objects.rs a/src/parser/objects.rs
+index 3dbf599e2..dde423b52 100644
+--- b/src/parser/objects.rs
++++ a/src/parser/objects.rs
+@@ -3354,22 +3354,12 @@ impl Parser {
+             // a fresh record, meeting the `..`, and abandoning it (pass 1's other literals record
+             // the same at their `..`).
+             let literal_pos = *self.lexer.pos();
+-            // loft#2763 — pass 1 PARSES the entries it can, against no field type: what they
+-            // define is named by the order pass 1 meets it (a lambda is `__lambda_<fn>_<k>`,
+-            // the def pass 2 looks up by that name), so a value stepped over here left pass 2
+-            // a lambda with no def and every later lambda of the function one name off.
+-            let entry_start = if self.first_pass {
+-                let stub = self.data.def_nr(name);
+-                self.defer_literal_entries(literal_pos, stub)
+-            } else {
+-                true
+-            };
+             let mut depth = 1u32;
+             // A spread starts an ENTRY of this literal: right after its `{` or a `,` of its own,
+             // with no bracket or parenthesis open — a range's `..` (`[for i in 0..n { i }]`)
+             // starts none.
+             let mut nested = 0u32;
+-            let mut entry_start = entry_start;
++            let mut entry_start = true;
+             while depth > 0 {
+                 let before = self.lexer.peek().position;
+                 if self.lexer.has_token("{") {
+@@ -3436,59 +3426,6 @@ impl Parser {
+         Type::Null
+     }
+ 
+-    /// loft#2763 — the entries of a literal whose type pass 1 cannot name yet, each value
+-    /// parsed against no field type and discarded, so the definitions inside it (a lambda,
+-    /// a nested literal's) exist and are named as pass 2 will name them.  A `..base` is
+-    /// recorded as the update it is (`update_literals`).  Stops before the closing `}`, or at
+-    /// the first entry it cannot read, leaving the caller's skip to step over the rest;
+-    /// answers whether that rest starts an entry.  A capturing lambda written into a field is
+-    /// recorded against the type's stub (`deferred_lambda_fields`): the field's split layout
+-    /// needs it, and the field cannot be named until the type is declared.
+-    fn defer_literal_entries(&mut self, literal_pos: crate::lexer::Position, stub: u32) -> bool {
+-        loop {
+-            if self.lexer.peek_token("}") {
+-                return false;
+-            }
+-            let mut value = Value::Null;
+-            let outer = std::mem::replace(&mut self.expected, Type::Unknown(0));
+-            if self.lexer.has_token("..") {
+-                if self.context != u32::MAX {
+-                    self.update_literals
+-                        .insert((self.context, literal_pos.line, literal_pos.pos));
+-                }
+-                self.expression(&mut value);
+-            } else {
+-                let field_link = self.lexer.link();
+-                let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
+-                    (id, true)
+-                } else if let Some(s) = self.lexer.has_cstring() {
+-                    (s, false)
+-                } else {
+-                    self.expected = outer;
+-                    return true;
+-                };
+-                if self.lexer.has_token(":") {
+-                    self.expression(&mut value);
+-                    if stub != u32::MAX
+-                        && let Some((lambda, _)) = super::find_capturing_fn_ref(&self.data, &value)
+-                    {
+-                        self.deferred_lambda_fields
+-                            .push((stub, field, lambda as u32));
+-                    }
+-                } else if !(is_ident && (self.lexer.peek_token(",") || self.lexer.peek_token("}")))
+-                {
+-                    self.lexer.revert(field_link);
+-                    self.expected = outer;
+-                    return true;
+-                }
+-            }
+-            self.expected = outer;
+-            if !self.lexer.has_token(",") {
+-                return true;
+-            }
+-        }
+-    }
+-
+     /// Peek past a `{` to decide whether it opens a struct literal (`{ field:
+     /// … }` / `{ field, … }` / `{ }`) rather than a control-flow block.
+     /// Non-consuming (uses a lexer link/revert); mirrors the disambiguation in
+diff --git b/src/parser/passes.rs a/src/parser/passes.rs
+index 25398b264..37b64d99e 100644
+--- b/src/parser/passes.rs
++++ a/src/parser/passes.rs
+@@ -994,34 +994,9 @@ impl Parser {
+     /// hidden buffer there and two in the running program; a body generated from the shadow
+     /// and called from the running program's sites read its return buffer off the wrong slot
+     /// and faulted at the first `OpAppendText`.
+-    /// loft#2763, `@FR-L-Escape` — record each capturing lambda pass 1 met in a literal of a
+-    /// type declared further down on the field it was written into, as `set_field` records one
+-    /// for a type already declared: the field's split layout (`typedef::fill_database`) and the
+-    /// union of several lambdas' records (`unite_field_closure_records`) read it.
+-    fn record_deferred_lambda_fields(&mut self) {
+-        for (d_nr, field, lambda) in std::mem::take(&mut self.deferred_lambda_fields) {
+-            if self.data.def_type(d_nr) != DefType::Struct {
+-                continue;
+-            }
+-            let f_nr = self.data.attr(d_nr, &field);
+-            if f_nr == usize::MAX
+-                || !matches!(self.data.attr_type(d_nr, f_nr).base(), Type::Function(..))
+-            {
+-                continue;
+-            }
+-            let prev = self.data.def(d_nr).attributes()[f_nr].assigned_lambda_d_nr;
+-            if prev == u32::MAX {
+-                self.data.definitions[d_nr as usize].attributes[f_nr].assigned_lambda_d_nr = lambda;
+-            } else if prev != lambda {
+-                self.unite_field_closure_records(prev, lambda);
+-            }
+-        }
+-    }
+-
+     pub(super) fn between_passes(&mut self) {
+         // @FR-L-Escape (loft#2749) — the layout pass 1 deferred, now that every file's
+         // assignments into a fn field are recorded (`Parser::lay_out_types`).
+-        self.record_deferred_lambda_fields();
+         if let Some(start) = self.deferred_layout_from.take() {
+             self.lay_out_types(start);
+         }

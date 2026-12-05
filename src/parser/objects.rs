@@ -3354,12 +3354,22 @@ impl Parser {
             // a fresh record, meeting the `..`, and abandoning it (pass 1's other literals record
             // the same at their `..`).
             let literal_pos = *self.lexer.pos();
+            // loft#2763 — pass 1 PARSES the entries it can, against no field type: what they
+            // define is named by the order pass 1 meets it (a lambda is `__lambda_<fn>_<k>`,
+            // the def pass 2 looks up by that name), so a value stepped over here left pass 2
+            // a lambda with no def and every later lambda of the function one name off.
+            let entry_start = if self.first_pass {
+                let stub = self.data.def_nr(name);
+                self.defer_literal_entries(literal_pos, stub)
+            } else {
+                true
+            };
             let mut depth = 1u32;
             // A spread starts an ENTRY of this literal: right after its `{` or a `,` of its own,
             // with no bracket or parenthesis open — a range's `..` (`[for i in 0..n { i }]`)
             // starts none.
             let mut nested = 0u32;
-            let mut entry_start = true;
+            let mut entry_start = entry_start;
             while depth > 0 {
                 let before = self.lexer.peek().position;
                 if self.lexer.has_token("{") {
@@ -3424,6 +3434,59 @@ impl Parser {
             return Type::Never;
         }
         Type::Null
+    }
+
+    /// loft#2763 — the entries of a literal whose type pass 1 cannot name yet, each value
+    /// parsed against no field type and discarded, so the definitions inside it (a lambda,
+    /// a nested literal's) exist and are named as pass 2 will name them.  A `..base` is
+    /// recorded as the update it is (`update_literals`).  Stops before the closing `}`, or at
+    /// the first entry it cannot read, leaving the caller's skip to step over the rest;
+    /// answers whether that rest starts an entry.  A capturing lambda written into a field is
+    /// recorded against the type's stub (`deferred_lambda_fields`): the field's split layout
+    /// needs it, and the field cannot be named until the type is declared.
+    fn defer_literal_entries(&mut self, literal_pos: crate::lexer::Position, stub: u32) -> bool {
+        loop {
+            if self.lexer.peek_token("}") {
+                return false;
+            }
+            let mut value = Value::Null;
+            let outer = std::mem::replace(&mut self.expected, Type::Unknown(0));
+            if self.lexer.has_token("..") {
+                if self.context != u32::MAX {
+                    self.update_literals
+                        .insert((self.context, literal_pos.line, literal_pos.pos));
+                }
+                self.expression(&mut value);
+            } else {
+                let field_link = self.lexer.link();
+                let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
+                    (id, true)
+                } else if let Some(s) = self.lexer.has_cstring() {
+                    (s, false)
+                } else {
+                    self.expected = outer;
+                    return true;
+                };
+                if self.lexer.has_token(":") {
+                    self.expression(&mut value);
+                    if stub != u32::MAX
+                        && let Some((lambda, _)) = super::find_capturing_fn_ref(&self.data, &value)
+                    {
+                        self.deferred_lambda_fields
+                            .push((stub, field, lambda as u32));
+                    }
+                } else if !(is_ident && (self.lexer.peek_token(",") || self.lexer.peek_token("}")))
+                {
+                    self.lexer.revert(field_link);
+                    self.expected = outer;
+                    return true;
+                }
+            }
+            self.expected = outer;
+            if !self.lexer.has_token(",") {
+                return true;
+            }
+        }
     }
 
     /// Peek past a `{` to decide whether it opens a struct literal (`{ field:
