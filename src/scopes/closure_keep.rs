@@ -417,7 +417,32 @@ impl Scopes<'_> {
         } else {
             &[]
         };
+        // `@PLN239` P1c S5 — a Confined or OneHolder record is held by its own build targets
+        // and by no other fn-ref: for one of them the test's answer is "the same store", for
+        // any other "distinct", on every run.  `LOFT_NO_CLASSED_KEEP=1` keeps the test.
+        let classed = |r: u16| {
+            !crate::env_once!(std::env::var_os("LOFT_NO_CLASSED_KEEP").is_some())
+                && self.closure_keep.classes.iter().any(|&(c, k)| {
+                    c == r
+                        && matches!(
+                            k,
+                            crate::scopes::ClosureClass::Confined
+                                | crate::scopes::ClosureClass::OneHolder
+                        )
+                })
+        };
         for &r in self.closure_keep.records.iter().chain(confined) {
+            if classed(r) {
+                let own = self
+                    .closure_keep
+                    .targets
+                    .get(&r)
+                    .is_some_and(|hs| hs.contains(&v));
+                if own {
+                    out.push(v_set(v, Value::Null));
+                }
+                continue;
+            }
             out.push(v_if(
                 Value::Call(
                     data.def_nr("OpDistinctStore"),
@@ -898,7 +923,7 @@ pub(crate) struct ClosureKeep {
     /// Every fn-ref closure half a build writes: `(record, offset)`.
     captured_fn_slots: Vec<(u16, Value)>,
     /// The fn-ref locals each record's build is bound to directly (`f = fn() {…}`).
-    targets: HashMap<u16, Vec<u16>>,
+    pub(super) targets: HashMap<u16, Vec<u16>>,
     /// The `&fn(…)` parameters: a record written through one is the CALLER's name for it.
     pub(super) links: Vec<u16>,
     /// Per `(fn-ref local, record local)`, a typed VIEW of the record of that build site the
@@ -1152,7 +1177,11 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
     out.gated = loop_or_shared || multi_bound || plain_rebound;
     out.plain_rebound = plain_rebound;
     if !out.gated {
-        return ClosureKeep::default();
+        // Nothing to keep; the classes still hold (@PLN239 P1c).
+        return ClosureKeep {
+            classes: std::mem::take(&mut out.classes),
+            ..ClosureKeep::default()
+        };
     }
     let set_dbref = data.def_nr("OpSetDbRef");
     let fn_closure = data.def_nr("OpFnRefClosure");
@@ -1292,8 +1321,10 @@ pub fn closure_classes(data: &Data, function: &Function, code: &Value) -> Vec<(u
         |rec: u16| matches!(function.tp(rec).base(), Type::Reference(r, _) if pass.contains(r));
     // A holder set once and read ONLY by returning it — `__ret = fn…; return __ret`, the
     // scope pass's spelling of `return fn…` — hands the record to the caller alone.
+    let written_once = |f: u16| walk.writes.get(&f).copied().unwrap_or(0) == 1;
     let returned_only = |f: u16| {
-        walk.reads.get(&f).copied().unwrap_or(0) > 0
+        written_once(f)
+            && walk.reads.get(&f).copied().unwrap_or(0) > 0
             && walk.reads.get(&f) == walk.returned.get(&f)
             && walk.sets.get(&f).is_some_and(|ids| ids.len() == 1)
             && !function.is_argument(f)
@@ -1322,10 +1353,11 @@ pub fn closure_classes(data: &Data, function: &Function, code: &Value) -> Vec<(u
             } else {
                 ClosureClass::PerRun
             }
-        } else if walk
-            .sets
-            .get(&f)
-            .is_some_and(|ids| ids.len() == 1 && ids.contains(&scope))
+        } else if written_once(f)
+            && walk
+                .sets
+                .get(&f)
+                .is_some_and(|ids| ids.len() == 1 && ids.contains(&scope))
             && !walk.read_as_value.contains(&f)
             // A flow `g = callee(…, f, …)` hides the read of `f` only where the scope pass
             // lifted the call into a temp: read either side as an escape, so both agree.
@@ -1429,6 +1461,7 @@ fn confinement_walk(data: &Data, function: &Function) -> ConfinementWalk {
         next_id: 0,
         reads: HashMap::default(),
         returned: HashMap::default(),
+        writes: HashMap::default(),
         all_builds: Vec::new(),
         all_argument_builds: Vec::new(),
         every_build: HashSet::default(),
@@ -1498,6 +1531,9 @@ struct ConfinementWalk {
     /// only by returning it hands its record to the caller and nobody else.
     reads: HashMap<u16, usize>,
     returned: HashMap<u16, usize>,
+    /// Per local, its non-null writes: a holder written twice is rebound, and which name lets
+    /// go of its record is then decided per run (`RUNTIME_LIFETIME.md` R4).
+    writes: HashMap<u16, usize>,
 }
 
 impl ConfinementWalk {
@@ -1580,6 +1616,7 @@ impl ConfinementWalk {
                     && matches!(rhs.unspan(), Value::Call(d, _) if self.loft_fns.contains(d)) =>
             {
                 self.sets.entry(*g).or_default().insert(loop_id);
+                *self.writes.entry(*g).or_default() += 1;
                 let Value::Call(d, args) = rhs.unspan() else {
                     return;
                 };
@@ -1599,6 +1636,7 @@ impl ConfinementWalk {
             }
             Value::Set(v, rhs) => {
                 self.sets.entry(*v).or_default().insert(loop_id);
+                *self.writes.entry(*v).or_default() += 1;
                 if let Some(rec) = Self::built_record(rhs) {
                     self.all_builds.push((*v, rec, loop_id));
                     if loop_id != usize::MAX {
