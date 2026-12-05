@@ -4415,6 +4415,7 @@ use a separate collection or add after the loop"
             return;
         }
         let field = self.child_rec_place(rhs).is_some()
+            || self.tagged_element_place(rhs)
             || matches!(rhs.unspan(), Value::Call(d, _)
             if (*d as usize) < self.data.definitions.len()
                 && self.data.def(*d).returned_ref
@@ -4430,6 +4431,34 @@ use a separate collection or add after the loop"
         } else {
             facts.other = true;
         }
+    }
+
+    /// `@C182` — is `place` an element of a `vector<τ?>` for a struct `τ` on a size cycle?  The
+    /// element is a tagged `__nullable<τ>` record held in line, which a link names as it names a
+    /// place return's: a re-point from it into a child is a step from field to field.
+    fn tagged_element_place(&self, place: &Value) -> bool {
+        let Value::Call(d, args) = place.unspan() else {
+            return false;
+        };
+        if self.data.def(*d).name() != "OpGetVector" {
+            return false;
+        }
+        let Some(Value::Var(vec)) = args.first().map(Value::unspan) else {
+            return false;
+        };
+        let Type::Vector(elm, _) = self.vars.tp(*vec).base() else {
+            return false;
+        };
+        let (inner, nullable) = elm.peel_optional();
+        let d = match inner.base() {
+            Type::Reference(t, _) => *t,
+            Type::Enum(t, true, _) => self.data.nullable_payload_struct(*t).unwrap_or(u32::MAX),
+            _ => return false,
+        };
+        (nullable || matches!(inner.base(), Type::Enum(..)))
+            && d != u32::MAX
+            && self.data.def_type(d) == DefType::Struct
+            && self.data.on_size_cycle(d)
     }
 
     /// `@FR-B-Ref-Write` (loft#2433) — a `&` bind of `var` to an out-of-line field: the link
