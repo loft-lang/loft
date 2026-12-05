@@ -53,6 +53,13 @@ captured to a `&` parameter the function may give a new record (it writes `null`
 nullable place): the closure would go on sharing the old record.  Build the closure after the
 call, or keep the value in a field of a struct the closure captures.
 
+**A link keeps naming places of one kind.**  `p = &l; p = &h[k]` — a link to a variable
+re-pointed to an element of a hash, a `sorted` or an `index` — is now refused, as the same
+re-point to a field or a vector element already was.  It used to put the element itself into
+`l`.  Bind a second link for the element.  Also refused: a link to an element of a keyed
+collection handed to a `&` parameter the function writes whole, which would store the new
+record under the wrong key.  Write the record through the link instead.
+
 ### New
 
 **A vector built only to be walked once is not built.**  `sum([for x in v if x % 3 == 0 { x * 2
@@ -112,6 +119,16 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**A record written through a link to a local is a copy, wherever it was read from.**  After
+`p = &l`, `p = v[0]` (or a hash element, an element of a `sorted` or an `index`, an optional
+field) made `l` the element itself: a later write through `p` changed the collection, and the
+program could fail at exit or read a freed record.  `l` now gets a copy, as it already did from a
+field or another local.
+
+**A whole write through a link to a keyed element keeps its key.**  `e = &h["two"]; e = R { … }`
+stored the new record's key, so neither `h["two"]` nor the new key found it.  The element now
+keeps the key it sits under, as `h["two"] = R { … }` does.
 
 **A write through a `&integer` (or other scalar) parameter is seen by the caller's loop.**  In
 `for … { inc(c.n); s += c.n; }` the compiled program could keep reading the value of `c.n` from

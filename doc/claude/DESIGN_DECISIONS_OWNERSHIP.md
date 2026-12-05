@@ -603,3 +603,34 @@ and `binding/B-Disturb/a-whole-write-through-a-ref-parameter-ends-what-the-recor
 the @PLN236 probes `p3-field-links/alias/`, `kind/r1` `r2`, `element-link/x1` `x5`.
 **Catalogue:** narrows `(F-ParamRef)` · P3-R1 and C18 step 4 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C186 — A link to an element of a keyed collection names a place under its key
+
+**Decision.** `e = &c[k]` names the element under `k` of a hash, a `sorted` or an `index`.  A
+whole write through it, `e = v`, is `c[k] = v` written at that element: `v` is copied into the
+record and its key fields stay `k` — the fields a write through the link may not change — so
+the link still names the element under its key (`(Col-Assign)`, `(B-Ref-Uniform)`).  Such a
+link handed to a `&` parameter the callee writes whole is refused at the call: the callee
+cannot know its place is keyed.  A record link names places of one kind, so `p = &l; p =
+&c[k]` — a link to a variable re-pointed to a keyed element — is refused (`record-link-kind`,
+`(B-Ref-Repoint)`), as the re-point to a field or a vector element already was.  **Why.** The
+whole write copied the new record's key into the element, which no key found afterwards, and
+the re-point was taken as a whole write of the element's own record into the variable, which
+then released it under the collection — both in silence (P3-D31, P3-D32).  The rules gave the
+answer: a link is used exactly as its place, and `c[k] = v` keeps `k`.
+
+**Revisit when.** A program needs a keyed link handed to a callee that writes it whole: that
+waits for the callee to learn the place's keys, a second form of it (C13's step 2).
+Decided 2026-12-05 by the rules (`(B-Ref-Uniform)` with `(Col-Assign)`), building @PLN236 K6.
+**Holds at:** `@C186` — `Parser::keyed_link_write` (`src/parser/collections.rs`, switch
+`LOFT_NO_KEYED_LINK_WRITE=1`, the flag `Variables::is_keyed_link`); `keyed_link_refusal`
+(`src/scopes/nested_ref_args.rs`); the `record-link-kind` refusal in the `&` bind lowering
+(`src/parser/expressions.rs`, switch `LOFT_NO_RECORD_LINK_KIND=1`); `(Col-Assign)` in
+[formal/collections.md](formal/collections.md), `(B-Ref-Repoint)` in
+[formal/binding.md](formal/binding.md); guards: `tests/e1_code_set.rs` (`record-link-kind`), the
+`loft-suite` cells `collections/Col-Assign/a-whole-write-through-a-link-to-a-keyed-element-keeps-its-key`,
+`collections/Col-Assign/a-link-to-a-keyed-element-handed-to-a-callee-that-writes-it-whole-is-refused`
+and `binding/B-Ref-Repoint/a-record-link-to-a-variable-re-pointed-to-a-keyed-element-is-refused`;
+the @PLN236 probes `p3-field-links/element-link/c10j` `c10o`, `uncrossed/i10j`.
+**Catalogue:** narrows `(Col-Assign)` · K6 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
