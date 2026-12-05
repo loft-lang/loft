@@ -507,6 +507,13 @@ impl Scopes<'_> {
             return put(value);
         }
         let claim = member_mint(&value, function, data);
+        // `@FR-H-FreeTwice` — a null leaves the member owning nothing, so the tuple still owns
+        // it alone: the pairing stays, and the next value written is released and disarmed as
+        // the first was.  Dropped, the next write took a fresh record as a plain put while its
+        // work-ref still owned it, and both freed it.
+        let null = data.def_nr("OpNullRefSentinel");
+        let writes_null = matches!(value.unspan(), Value::Null)
+            || matches!(value.unspan(), Value::Call(d, a) if *d == null && a.is_empty());
         let mut ops = Vec::new();
         if !value.reads_var(v) {
             ops.extend(release);
@@ -521,6 +528,7 @@ impl Scopes<'_> {
                 Value::Call(data.def_nr("OpNullRefSentinel"), vec![]),
             )),
             Some(MemberMint::Adopted) => {}
+            None if writes_null => {}
             None => {
                 if let Some(m) = self.tuple_call_mint.get_mut(&v) {
                     m.remove(&idx);
