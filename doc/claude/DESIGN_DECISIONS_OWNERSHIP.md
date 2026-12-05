@@ -521,3 +521,33 @@ in a hot loop.
 @PLN236 probes `p3-field-links/kind/i3`–`i5`.
 **Catalogue:** narrows `(B-OutOfLine)` · C18 step 3 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C184 — Two `&` arguments, one inside the other, are refused where the callee writes the outer whole
+
+**Decision.** A call that hands two `&` parameters a place and a place inside it
+(`zap(t.left, t.left.left)`) is refused when the callee writes the OUTER parameter whole —
+anywhere in its body or in what it calls, at any depth — and a call through a function value,
+whose callee the call cannot see, is taken to do so.  The same place handed twice is one place
+(`(B-Ref-Alias)`) and runs; so do two siblings, and a pair whose callee writes only the inner
+one whole or neither.  The fact is one bit per parameter, closed over the call graph when every
+body is parsed, and the pair is read off the two arguments' places at the call; nothing is
+tested at run time.  **Why.** A whole write of the outer place ends every place inside it, so a
+write through the inner parameter after it was dropped, landed on the node that moved up, or
+read a released record, in silence (P3-D4); inside the callee the two are unrelated parameters,
+so only the call can see the pair.  Of the four alternatives tabled (refuse by shape alone; this;
+the frame's liveness rule seen through the call; the ended subtree living on), this is the
+simplest rule that reads as logical (the owner).
+
+**Revisit when.** Real code needs the pair where the callee ends the outer only after its last
+use of the inner (`nested/a07`): the frame accepts that order, and seeing it through a call needs
+a fact per ordered pair of parameters.
+Decided 2026-12-03 (the owner, on @PLN236 C15: "N2").
+**Holds at:** `@C184` — `src/scopes/nested_ref_args.rs` (`whole_written_ref_params`, the fact;
+`nested_ref_arg_refusals`, the call), run from `reshape_refusals`; `(F-ParamRef)` in
+[formal/calls.md](formal/calls.md); switch `LOFT_NO_NESTED_REF_ARGS=1`; guards: the
+`loft-suite` cells
+`calls/F-ParamRef/two-ref-arguments-one-inside-the-other-are-refused-where-the-callee-writes-the-outer-whole`
+and its control `…-run-where-the-callee-writes-neither-whole`; the @PLN236 probes
+`p3-field-links/nested/a04`–`a13`.
+**Catalogue:** narrows `(F-ParamRef)` · C15 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
