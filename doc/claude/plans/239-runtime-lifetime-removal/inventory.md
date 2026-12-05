@@ -89,7 +89,10 @@ later phase measures its two binaries fresh.  Total = sites emitted, reach = pro
 | M11 hand-up | 1 / 1 | 975 / 225 | 2750 / 503 | 43 c |
 | M13 parks and pools | — | — | 168244 / 2988 | 116 c |
 
-M9 (generator argument holds) and M12 emit no op: they live in the runtime alone.
+M9 (generator argument holds) and M12 emit no op: they live in the runtime alone.  The C
+column counts a split function's dispatcher beside its whole form (a census fault fixed in
+P1c S4): it over-reads functions large enough to split, and a later phase re-measures both
+binaries with the fixed census.
 
 **Where the backends differ, read.**  The bytecode's extra M3 are the interpreter writer's
 synthesized frees (`src/state/codegen.rs` `set_var`, `generate_set_inner`, …), its extra M2

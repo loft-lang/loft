@@ -80,6 +80,9 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     // answer; after the rewrites that inline a call or reshape a body.
     crate::opt::buffer_guards::rewrite_program(data);
     laps.lap("buffer_guards");
+    // @PLN239 P1c S4 — a closure build that runs once per frame displaces no capture.
+    crate::opt::prebuild_guards::rewrite_program(data);
+    laps.lap("prebuild_guards");
     // `@FR-R-ZeroCount` — a character count compared with zero reads the byte count, after
     // the inlining that may leave `len` as its operator.
     crate::zero_count::rewrite_program(data);

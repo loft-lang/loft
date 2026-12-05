@@ -379,7 +379,20 @@ the agreement fix's caution, measured on its own binary.)  The design as written
 C-dec `M4` on c1 and c3 falls to 0; then as S2.  *Red:* a cascade that runs twice: a re-free
 under `LOFT_STRICT_STORES` (the record was released on a second route after all).
 
-**S4 — the pre-build guard (S).**  S1's census names the emitter of c1's first decider.  A
+**S4 — the pre-build guard (S). DONE, by the build's own fact.**  The guard is
+`emit_lambda_code_in`'s (`src/parser/vectors.rs:2877`, `if <w holds a store>
+OpFreeRefIfDistinct(OpGetDbRef(w, off), fill)` ahead of the build's mint).  `opt::prebuild_guards`
+(after `tail_self`, whose jump re-runs a body as a loop) removes the guards right before the
+one mint of a `___clos_N` local minted at ONE site outside every loop and written otherwise
+only with nulls: that local holds no store when the site runs, on any run (a recursion is a
+new frame, a generator resumes).  It needs no class.  `LOFT_NO_PREBUILD_GUARDS=1` keeps them.
+Measured: c1 now emits no decider (c1, c3, e1 read 0); census M3 −529 (IR, bytecode), −527
+(C); suite the same 162 on and off; closures sweep CLEAN.  A closure built each pass of a loop
+keeps its guard (probe: `66 22` on both backends); `R-TailSelf` declines a body that builds a
+closure over a record (probe: the recursion stays a call, `15`), so the loop case is the
+guard's only re-run.  C's M2 "+10" was a census fault: a split function's dispatcher shares
+its name with the whole form, and both were counted; now only the last definition is.  The
+design as written:  S1's census names the emitter of c1's first decider.  A
 build outside every loop, whose record local is set once, never finds a record present at
 the build, so its displaced-slot release is dead; that emitter writes none there.
 *Comparison:* C-dec `M3` on c1 falls 1 → 0; then as S2.  *Red:* a function that re-runs the

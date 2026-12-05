@@ -171,14 +171,19 @@ def split_dump(text):
 def split_c(text):
     """The C writer's output -> {function: lines}: a definition opens at the margin and ends
     in `{`; everything up to the next one is its body.  A large function is written twice, whole
-    and as `__partN` pieces under `#if LOFT_C_SPLIT_ABOVE` (`src/c/split.rs`): only the whole
-    form counts, or its deciders would count twice."""
+    and as `__partN` pieces with a dispatcher of the same name under `#if LOFT_C_SPLIT_ABOVE`
+    (`src/c/split.rs`): only the whole form — the last definition of the name — counts, or
+    its deciders would count twice."""
     parts = collections.defaultdict(list)
     name = None
     for line in text.split("\n"):
         m = re.match(r"[A-Za-z_][\w\s\*]*?\b(\w+)\([^;]*\)\s*\{\s*$", line)
         if m:
             name = None if re.search(r"__part\d+$", m.group(1)) else m.group(1)
+            # A split function's dispatcher (under `#if`) and its whole form (under `#else`)
+            # share one name: the last definition, the whole form, is the one counted.
+            if name:
+                parts[name] = []
             continue
         if name:
             parts[name].append(line)
