@@ -110,6 +110,14 @@ impl Parser {
                                 if matches!(t.unspan(), Value::Block(tb) if tb.name == "slot_tag_repoint")
                         )
                 }),
+            // `@FR-B-Ref-Lvalue`, `@FR-L-OutOfLine` — the tag read of a child slot below another
+            // (`b.root.right` read off `b.root`) names its slot into a borrowed temp first
+            // (`Parser::emit_nullable_slot_read`); the record it picks is the place the slot
+            // holds, so a field of it is a place when the slot it read is one.
+            Value::Block(bl) if bl.name == "nullable_slot_read" => matches!(
+                bl.operators.first().map(Value::unspan),
+                Some(Value::Set(_, read)) if Self::is_amp_place(read, data)
+            ),
             Value::CallRef(_, args) => args.iter().any(|a| Self::is_amp_place(a, data)),
             // `@FR-B-Ref-Lvalue` — a field of a variant not proven held reads off a GUARDED
             // receiver; the guard changes the receiver only, so the field is the place it was.
