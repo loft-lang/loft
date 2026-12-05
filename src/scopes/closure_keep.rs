@@ -417,35 +417,7 @@ impl Scopes<'_> {
         } else {
             &[]
         };
-        // `@PLN239` P1c S5 — a Confined or OneHolder record that no fn-ref but its own build
-        // targets can hold: for one of them the test's answer is "the same store", for any
-        // other "distinct", on every run.  The class alone does not say so: `g = pass(f)` in a
-        // pass, or `f` captured by another closure, is confined and still has a second name
-        // (`kept_elsewhere`).  `LOFT_NO_CLASSED_KEEP=1` keeps the test.
-        let classed = |r: u16| {
-            !crate::env_once!(std::env::var_os("LOFT_NO_CLASSED_KEEP").is_some())
-                && !self.closure_keep.kept_elsewhere(r)
-                && self.closure_keep.classes.iter().any(|&(c, k)| {
-                    c == r
-                        && matches!(
-                            k,
-                            crate::scopes::ClosureClass::Confined
-                                | crate::scopes::ClosureClass::OneHolder
-                        )
-                })
-        };
         for &r in self.closure_keep.records.iter().chain(confined) {
-            if classed(r) {
-                let own = self
-                    .closure_keep
-                    .targets
-                    .get(&r)
-                    .is_some_and(|hs| hs.contains(&v));
-                if own {
-                    out.push(v_set(v, Value::Null));
-                }
-                continue;
-            }
             out.push(v_if(
                 Value::Call(
                     data.def_nr("OpDistinctStore"),
@@ -926,7 +898,7 @@ pub(crate) struct ClosureKeep {
     /// Every fn-ref closure half a build writes: `(record, offset)`.
     captured_fn_slots: Vec<(u16, Value)>,
     /// The fn-ref locals each record's build is bound to directly (`f = fn() {…}`).
-    pub(super) targets: HashMap<u16, Vec<u16>>,
+    targets: HashMap<u16, Vec<u16>>,
     /// The `&fn(…)` parameters: a record written through one is the CALLER's name for it.
     pub(super) links: Vec<u16>,
     /// Per `(fn-ref local, record local)`, a typed VIEW of the record of that build site the
