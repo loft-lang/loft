@@ -428,6 +428,14 @@ fn rule_out_holder(info: &mut SInfo, x: u16) {
     }
 }
 
+/// `LOFT_RECORDS_NO_BORROWED_CAPTURE_HOLD=1`: a capture written into a fn field's record hands
+/// the store over even where the record's cascade does not release that slot (a borrowed
+/// capture, loft#2764), so the frame's missing release reads as the record's.
+fn borrowed_capture_hold() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_BORROWED_CAPTURE_HOLD").is_none())
+}
+
 /// `LOFT_RECORDS_NO_FIELD_RECORD_HOLDS=1`: a fn field's record is no holder of a store its slot
 /// was found to name, and leaves nothing with its host (the records' bisect switch).
 fn field_record_holds() -> bool {

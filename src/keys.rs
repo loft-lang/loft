@@ -3701,6 +3701,16 @@ pub fn held_fn_skip_free() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_HELD_FN_SKIP_FREE"))
 }
 
+/// `LOFT_NO_SHARED_SLOT_FRAME_RELEASE=1` — two closure records of ONE record type that adopted
+/// one store by the same capture slot (a fn field's union record, loft#2764) demote the second
+/// to a borrow as any pair does; the borrow marker is the type's, so the first stops releasing
+/// too, the frame had given its release away, and the store leaks.
+#[must_use]
+pub fn shared_slot_frame_release() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_SHARED_SLOT_FRAME_RELEASE"))
+}
+
 /// `LOFT_NO_LOOP_CAPTURE_GROUP=1` — two closure records built over a capture the loop
 /// re-assigns are never grouped by the store they adopt (`capture_adoption`), so each owns it
 /// and both cascades free it.
