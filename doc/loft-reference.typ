@@ -2342,7 +2342,7 @@ value struct Point {
 
 === A struct that contains itself
 
-A field may have the struct's own type: a tree node holds its children. Write the field nullable — 'left: Tree?' — so a branch can end. A 'Tree' that must always hold another 'Tree' would never end, and the compiler refuses it: "'Tree.left: Tree' makes every Tree contain another Tree — make it 'Tree?'". A child is a value like any other field. Reading 't.left' gives a view, writing it copies the new subtree in, 'null' removes the subtree, and a copy of the tree copies its children too. It prints, compares and converts to JSON as a nested record. When one node must be SHARED by two places, use 'reference\<Tree\>' instead — that field holds a link, not a copy. To test a child and pass it on, bind it to a local first: 'l = t.left; if l { ... }'. The test narrows 'l' to a present 'Tree'.
+A field may have the struct's own type: a tree node holds its children. Write the field nullable — 'left: Tree?' — so a branch can end. A 'Tree' that must always hold another 'Tree' would never end, and the compiler refuses it: "'Tree.left: Tree' makes every Tree contain another Tree — make it 'Tree?'". A child is a value like any other field. Reading 't.left' gives a view, writing it copies the new subtree in, 'null' removes the subtree, and a copy of the tree copies its children too. It prints, compares and converts to JSON as a nested record. When one node must be SHARED by two places, use 'reference\<Tree\>' instead — that field holds a link, not a copy. To test a child and pass it on to be changed, link it first: 'l = &t.left; if l { ... }'. The test narrows 'l' to a present 'Tree'; a plain 'l = t.left' would be a copy of the child.
 
 ```rust
 struct Tree {
@@ -2364,10 +2364,10 @@ fn tree_sum(t: Tree?) -> integer {
 ```rust
 fn insert(t: Tree, key: integer) {
   if key < t.key {
-    l = t.left;
+    l = &t.left;
     if l { insert(l, key); } else { t.left = Tree { key: key }; }
   } else {
-    r = t.right;
+    r = &t.right;
     if r { insert(r, key); } else { t.right = Tree { key: key }; }
   }
 }

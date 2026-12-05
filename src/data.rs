@@ -11746,7 +11746,10 @@ impl Data {
         if types.iter().any(|t| self.tagged_pointer_type(t).is_some()) {
             let read: Vec<Type> = types
                 .iter()
-                .map(|t| self.tagged_pointer_type(t).map_or_else(|| t.clone(), |(_, p)| p))
+                .map(|t| {
+                    self.tagged_pointer_type(t)
+                        .map_or_else(|| t.clone(), |(_, p)| p)
+                })
                 .collect();
             return self.routed_types(&read);
         }

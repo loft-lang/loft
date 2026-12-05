@@ -4597,9 +4597,7 @@ use a separate collection or add after the loop"
             let step = self
                 .out_of_line_place(rhs)
                 .and_then(|(f, _)| match f.unspan() {
-                    Value::Call(_, a) => a
-                        .first()
-                        .map(|b| self.link_root(b) == Some(v)),
+                    Value::Call(_, a) => a.first().map(|b| self.link_root(b) == Some(v)),
                     _ => None,
                 })
                 .unwrap_or(false);
@@ -4626,8 +4624,7 @@ use a separate collection or add after the loop"
         let Value::Call(_, gargs) = field.unspan() else {
             return;
         };
-        let (Some(base), Some(Value::Int(pos))) =
-            (gargs.first(), gargs.get(1).map(Value::unspan))
+        let (Some(base), Some(Value::Int(pos))) = (gargs.first(), gargs.get(1).map(Value::unspan))
         else {
             return;
         };

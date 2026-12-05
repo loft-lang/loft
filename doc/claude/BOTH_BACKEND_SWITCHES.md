@@ -340,6 +340,14 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
 - **`LOFT_NO_WRITE_CALL_ORDER=1`** (scope pass, BOTH backends) leaves a call that writes through an
   argument in the view walk's coarse order (`ViewWalk::call_writes_below`): a plain bind read
   only into one of the call's scalar arguments counts as read after the write, and copies.
+- **`LOFT_NO_PAYLOAD_VIEW_FRAME=1`** (`@FR-B-Disturb`, scope pass, BOTH backends) closes a `match`
+  payload binding's view with its arm, so a bind of an element read through it
+  (`bl = match code { V { block } => block[0], … }`) names no root of its own.
+- **`LOFT_NO_TEMP_VIEW_PLACE=1`** (`@FR-B-Disturb`, scope pass, BOTH backends) leaves a read rooted
+  at a compiler temp naming no place, where it otherwise views what the temp's bind views — the
+  tag read of a linked `__nullable<S>` child (`@C182`) and a `match` payload binding.  The two
+  reach the payload bind each on its own: a view of the subject reassigned while the bind is
+  live reads a freed store only with both set.
 
 ## Lowering: branches, locals and counted loops
 

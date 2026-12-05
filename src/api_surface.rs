@@ -294,6 +294,10 @@ pub fn signature_of(data: &Data, d: u32, kind: &str) -> String {
         })
     };
     let ty = |t: &Type| {
+        // A field stored as the tagged `__nullable<S>` (a recursive struct's `S?`, `@C182`) is
+        // spelled as the author wrote it.
+        let declared = data.tagged_pointer_type(t).map(|(_, p)| p);
+        let t = declared.as_ref().unwrap_or(t);
         if generic(t) {
             t.source_name(data)
         } else {

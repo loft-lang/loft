@@ -737,7 +737,7 @@
   y: <span class="ty"><a href="stdlib-types.html">integer</a></span>
 }</code></pre>
 <h2 id="a-struct-that-contains-itself">A struct that contains itself</h2>
-<p>A field may have the struct's own type: a tree node holds its children. Write the field nullable — <code>left: Tree?</code> — so a branch can end. A <code>Tree</code> that must always hold another <code>Tree</code> would never end, and the compiler refuses it: "<code>Tree.left: Tree</code> makes every Tree contain another Tree — make it <code>Tree?</code>". A child is a value like any other field. Reading <code>t.left</code> gives a view, writing it copies the new subtree in, <code>null</code> removes the subtree, and a copy of the tree copies its children too. It prints, compares and converts to JSON as a nested record. When one node must be SHARED by two places, use <code>reference&lt;Tree&gt;</code> instead — that field holds a link, not a copy. To test a child and pass it on, bind it to a local first: <code>l = t.left; if l { ... }</code>. The test narrows <code>l</code> to a present <code>Tree</code>.</p>
+<p>A field may have the struct's own type: a tree node holds its children. Write the field nullable — <code>left: Tree?</code> — so a branch can end. A <code>Tree</code> that must always hold another <code>Tree</code> would never end, and the compiler refuses it: "<code>Tree.left: Tree</code> makes every Tree contain another Tree — make it <code>Tree?</code>". A child is a value like any other field. Reading <code>t.left</code> gives a view, writing it copies the new subtree in, <code>null</code> removes the subtree, and a copy of the tree copies its children too. It prints, compares and converts to JSON as a nested record. When one node must be SHARED by two places, use <code>reference&lt;Tree&gt;</code> instead — that field holds a link, not a copy. To test a child and pass it on to be changed, link it first: <code>l = &amp;t.left; if l { ... }</code>. The test narrows <code>l</code> to a present <code>Tree</code>; a plain <code>l = t.left</code> would be a copy of the child.</p>
 <pre><code><span class="kw">struct</span> <span class="en">Tree</span> {
   key: <span class="ty"><a href="stdlib-types.html">integer</a></span>,
   left: <span class="en">Tree</span>?,
@@ -751,10 +751,10 @@
 }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call"><a href="stdlib-vector-aggregates.html">insert</a></span>(t: <span class="en">Tree</span>, key: <span class="ty"><a href="stdlib-types.html">integer</a></span>) {
   <span class="kw">if</span> key &lt; t.key {
-    l = t.left;
+    l = &amp;t.left;
     <span class="kw">if</span> l { <span class="fn-call"><a href="stdlib-vector-aggregates.html">insert</a></span>(l, key); } <span class="kw">else</span> { t.left = <span class="en">Tree</span> { key: key }; }
   } <span class="kw">else</span> {
-    r = t.right;
+    r = &amp;t.right;
     <span class="kw">if</span> r { <span class="fn-call"><a href="stdlib-vector-aggregates.html">insert</a></span>(r, key); } <span class="kw">else</span> { t.right = <span class="en">Tree</span> { key: key }; }
   }
 }</code></pre>

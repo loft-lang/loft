@@ -6032,12 +6032,28 @@ impl State {
                     pos: off,
                 };
                 let c = self.database.ref_from_child_rec(&at);
-                if c.rec == 0 || !self.database.is_struct(child) {
+                if c.rec == 0 {
+                    return None;
+                }
+                // A tagged `__nullable<S>` child (`@C182`): its payload when the tag says
+                // present; an absent one has no fields to reach.
+                let (pos, value_tp) = if self.database.nullable_some_variant(child).is_some() {
+                    if self.database.store(&c).get_byte(c.rec, c.pos, 0) == 0 {
+                        return None;
+                    }
+                    (
+                        c.pos + u32::from(self.database.key_base(child)),
+                        self.database.key_owner(child),
+                    )
+                } else {
+                    (c.pos, child)
+                };
+                if !self.database.is_struct(value_tp) {
                     return None;
                 }
                 rec = c.rec;
-                off = c.pos;
-                tp_known = child;
+                off = pos;
+                tp_known = value_tp;
                 continue;
             }
             // Intermediate fields must be inline nested structs (summed offset, same
