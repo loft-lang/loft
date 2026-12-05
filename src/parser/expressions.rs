@@ -11019,6 +11019,7 @@ use a separate collection or add after the loop"
         // at the `&` (the cursor has drifted to `;`/`}` by detection time).
         let stmt_start_pos = *self.lexer.peek_pos();
         let started_with_amp = self.lexer.peek_token("&");
+        self.amp_present = None;
         // loft#756 — mark the names in a `( … ) =` LHS as bindings for the whole
         // LHS parse.  Only ever SET here (never cleared): a nested parse_assign
         // inside the list must not un-mark the elements around it.  Restored
@@ -12352,6 +12353,31 @@ use a separate collection or add after the loop"
                     );
                 }
                 self.last_closure_lambda = u32::MAX;
+                // `@FR-B-Ref-Lvalue` — `x = &E!` links the place `E` and then halts where it is
+                // absent, as `!` does; past the check the rest of the block reads `x` present,
+                // the guard clause's narrowing (`if x == null { panic(…) }`).
+                if let Some(halt) = self.amp_present.take()
+                    && op == "="
+                    && var_nr != u16::MAX
+                    && let tp = self.vars.tp(var_nr).clone()
+                    && let Some(test) = self.null_test(Value::Var(var_nr), &tp, false).or_else(|| {
+                        // A record whose type says present (an index loft bounds) still names
+                        // no record past the end: the link itself is tested.
+                        matches!(tp.base(), Type::Reference(..))
+                            .then(|| self.cl("OpRefIsNull", &[Value::Var(var_nr)]))
+                    })
+                {
+                    let check = Value::If(
+                        Box::new(test),
+                        Box::new(v_block(vec![halt], Type::Void, "present")),
+                        Box::new(Value::Null),
+                    );
+                    let assign = std::mem::replace(code, Value::Null);
+                    *code = Value::Insert(vec![assign, check]);
+                    if !self.narrowed_non_null.contains(&var_nr) {
+                        self.narrowed_non_null.push(var_nr);
+                    }
+                }
                 if op == "=" && self.last_closure_work_var != u16::MAX && var_nr != u16::MAX {
                     // The one home: the FUNCTION's own map.  A parser-wide map keyed by variable
                     // number outlived the function that filled it, so a later function's
