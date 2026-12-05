@@ -4579,6 +4579,9 @@ use a separate collection or add after the loop"
     /// out-of-line field (a list) drops nothing; `cur.g = null;` before the write says the
     /// drop is meant.  Every `=` to the link ends what was recorded for it.
     fn warn_walk_or_write(&mut self, op: &str, to: &Value, rhs: &Value) {
+        // A read of a field that holds a tagged `__nullable<S>` record (`@C182`) arrives stashed
+        // (`{ tmp = <field read>; <tag test of tmp> }`): the walk names the field the stash reads.
+        let rhs = stashed_slot_read(rhs).unwrap_or(rhs);
         if self.first_pass || op != "=" {
             return;
         }
@@ -15274,6 +15277,21 @@ fn fresh_bind_beside_buffer() -> bool {
 /// be freed as an owner — the re-free the store records must then report.
 fn link_never_free_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_LINK_NEVER_FREE").is_some())
+}
+
+/// The read a `nullable_slot_read` block stashes into its temp before testing that temp's
+/// tag, or `None` for any other value.
+fn stashed_slot_read(v: &Value) -> Option<&Value> {
+    let Value::Block(bl) = v.unspan() else {
+        return None;
+    };
+    if bl.name != "nullable_slot_read" {
+        return None;
+    }
+    match bl.operators.first()?.unspan() {
+        Value::Set(_, read) => Some(read),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

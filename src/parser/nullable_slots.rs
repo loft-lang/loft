@@ -519,32 +519,16 @@ impl Parser {
     /// names no place a disturbance reaches: a reassignment of `x` released the record the
     /// view still read (loft#2447).  Kept off `is_repeatable_place`, whose other callers read
     /// its answer as "this is a handle or a place" and not only as "this may be repeated".
-    ///
-    /// A tagged child's payload read of a repeatable place (`if tag(c) { c.payload } else {
-    /// null }`, a link `c` to a field holding a `__nullable<S>` record, `@C182`) is such a root
-    /// too: it reads the tag and projects, minting nothing.
     fn is_place_through_discharge(data: &crate::data::Data, v: &Value) -> bool {
         match v.unspan() {
             Value::Call(d, args) if crate::use_analysis::is_projection_op(data, *d) => {
                 args.first().is_some_and(|a| {
                     crate::use_analysis::discharged_variable(a).is_some()
-                        || Self::is_tag_read_of_place(data, a)
                         || Self::is_place_through_discharge(data, a)
                 })
             }
             _ => false,
         }
-    }
-
-    /// Is `v` the payload read of a tagged slot at a repeatable place?
-    fn is_tag_read_of_place(data: &crate::data::Data, v: &Value) -> bool {
-        let Value::If(c, t, e) = v.unspan() else {
-            return false;
-        };
-        crate::data::tag_read_payload(data, c, t, e).is_some_and(|payload| {
-            matches!(payload.unspan(), Value::Call(_, pa)
-                if pa.first().is_some_and(|slot| Self::is_repeatable_place(data, slot)))
-        })
     }
 
     /// The SOURCE spelling of a stored element type — the one the author wrote.

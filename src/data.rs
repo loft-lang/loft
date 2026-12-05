@@ -11787,9 +11787,6 @@ impl Data {
         }
     }
 
-    /// The definition a BARE call `name(arg, …)` reaches: [`Self::select`] over the argument
-    /// types as parsed.
-    #[must_use]
     /// The struct `S` a tagged `__nullable<S>` enum `syn` carries in its `Some` payload, or
     /// `None` for any other definition.
     #[must_use]
@@ -11825,6 +11822,9 @@ impl Data {
         Some((*syn, pointer))
     }
 
+    /// The definition a BARE call `name(arg, …)` reaches: [`Self::select`] over the argument
+    /// types as parsed.
+    #[must_use]
     pub fn select_fn(&self, source: u16, fn_name: &str, types: &[Type]) -> u32 {
         self.select(source, fn_name, types)
     }
