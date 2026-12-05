@@ -47,6 +47,11 @@ beside its field, the same variable passed by value, a closure) sees the new rec
 and an index with a side effect (`f(v[next(k)])`) is evaluated once.  One call that ran is now
 refused: an element handed with its own vector to a function that grows or shrinks the vector
 and then replaces the element (`f(v[0], v)`).  Pass the index instead, as the message says.
+Nullable records (`&R?`) and struct-enums are written into the same way, and a nullable place
+that was empty gets the record.  Also refused now: handing a local that a closure has already
+captured to a `&` parameter the function may give a new record (it writes `null`, or a
+nullable place): the closure would go on sharing the old record.  Build the closure after the
+call, or keep the value in a field of a struct the closure captures.
 
 ### New
 

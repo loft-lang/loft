@@ -202,6 +202,11 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
                    parameter lands in the place WHEN THE CALLEE MAKES IT: a whole write of a
                    record is written into the record the link names, so a second path to the
                    place reads it at once and nothing is stored back after the call (@C185).
+                   A nullable record and a struct-enum are written into alike; an empty
+                   nullable place is given a fresh record first, which the place then holds
+                   and releases (a `&S?` of a struct held out of line is a slot link, whose
+                   write is the slot's own).  A local a closure captures is refused at a call
+                   that may give it a new record (L-CapHeap).
                    A whole write into the outer of the two places above ends only what hangs
                    below an out-of-line step inside it — a child record, an element — and an
                    in-line place inside it stays a place.

@@ -562,8 +562,17 @@ lands there when the callee makes it.  A WHOLE write of a record (`p = R { … }
 `p: &R`) is written INTO the record the link names, as `h.f = R { … }` writes into the field:
 the link still names the same place, so the holder handed beside it, the same record handed
 by value, and a closure read the new record at once, and nothing is stored back after the
-call.  A call that hands an element with its vector to a callee that grows or shrinks the
-vector and then replaces the element is refused, as its field-write twin is.  **Why.** The
+call.  A nullable record and a struct-enum are written into alike; an empty nullable place is
+given a fresh record first, which the place holds and releases as any record it holds (a
+`&S?` of a struct held out of line is a slot link, whose write is the slot's own).  Only the
+record's owned parts end with the write: an in-line place inside it, and the record itself
+handed by value beside the link, read the new value (`(B-Disturb)` as the same overwrite
+written in the caller).  A call that hands an element with its vector to a callee that grows
+or shrinks the vector and then replaces the element is refused, as its field-write twin is;
+so is a call that may give a NEW record to a local a closure built before it captures (a
+null or a may-be-null value written whole, any whole write into a nullable place): the
+closure shares the record the local held at its build, and which record that is after the
+call is a run-time fact (`(L-CapHeap)`).  **Why.** The
 caller used to hand a record stored in line over as a copy and store it back at return, and a
 whole write swapped the parameter's handle: a write through a second path was undone, an
 index with an effect ran twice, the store-back landed in another element after a removal,
@@ -571,16 +580,26 @@ and a by-value parameter of the same record read the displaced one — each in s
 (P3-D5, D10, D12).  The owner ruled the live meaning the one programmers expect.
 
 **Revisit when.** A program needs an element handed with its vector to a callee that grows
-it and replaces the element: that waits for a link to an element to follow its element (C12).
+it and replaces the element: that waits for a link to an element to follow its element (C12);
+or a captured local given a new record through `&`: that waits for a capture whose release
+follows the local's record statically.
 Decided 2026-12-03 (the owner, @PLN236 P3-R1: "the one the programmers expect").
 **Holds at:** `@C185` — `Parser::param_written_into` (`src/parser/expressions.rs`) and its arm
 in `towards_set` (`src/parser/collections.rs`); the template instance's whole write,
-`Parser::lower_instance_param_write` (`src/parser/monomorph.rs`); the call-site guards a swap
-needed, `Scopes::call_may_displace` (`src/scopes/args.rs`); `(F-ParamRef)` in
-[formal/calls.md](formal/calls.md); switch `LOFT_NO_PARAM_WRITE_INTO=1`; guards: the
+`Parser::lower_instance_param_write` (`src/parser/monomorph.rs`); the empty nullable place,
+`Parser::install_into_empty_param` (`src/parser/collections.rs`); the call-site guards a swap
+needed, `Scopes::call_may_displace` (`src/scopes/args.rs`); the captured-local refusal,
+`captured_local_refusal` (`src/scopes/nested_ref_args.rs`); the record itself beside its link,
+`names_only_the_record` (`src/scopes/reshape_refusals.rs`); `(F-ParamRef)` in
+[formal/calls.md](formal/calls.md), `(B-Disturb)` in [formal/binding.md](formal/binding.md),
+`(L-CapHeap)` in [formal/closures.md](formal/closures.md); switches `LOFT_NO_PARAM_WRITE_INTO=1`,
+`LOFT_NO_ENUM_NULLABLE_WRITE_INTO=1` (the nullable and struct-enum half),
+`LOFT_NO_CAPTURED_REF_REFUSAL=1`; guards: the
 `loft-suite` cells
 `calls/F-ParamRef/a-whole-write-through-a-ref-parameter-lands-in-the-place-when-the-callee-makes-it`
-and `binding/B-Ref-Reshape/an-element-handed-with-its-vector-to-a-callee-that-reshapes-it-and-replaces-the-element-is-refused`;
+`binding/B-Ref-Reshape/an-element-handed-with-its-vector-to-a-callee-that-reshapes-it-and-replaces-the-element-is-refused`,
+`closures/L-CapHeap/a-captured-local-a-callee-may-give-a-new-record-through-a-ref-parameter-is-refused`
+and `binding/B-Disturb/a-whole-write-through-a-ref-parameter-ends-what-the-record-owned-for-a-view-beside-it`;
 the @PLN236 probes `p3-field-links/alias/`, `kind/r1` `r2`, `element-link/x1` `x5`.
 **Catalogue:** narrows `(F-ParamRef)` · P3-R1 and C18 step 4 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)

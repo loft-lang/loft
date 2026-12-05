@@ -8831,7 +8831,7 @@ use a separate collection or add after the loop"
         .then(|| code.clone());
         // Rewrites `code` into an owned copy and returns false, so the general path
         // still emits the `Set(out, …)` that transfers it (loft#775).
-        self.assign_refvar_reference(code, f_type, op, var_nr);
+        self.assign_refvar_reference(code, f_type, &s_type, op, var_nr);
         self.assign_refvar_keyed(code, f_type, op, var_nr);
         if var_nr != u16::MAX && self.create_vector(code, f_type, op, var_nr, snapshot_len) {
             return Type::Void;
@@ -14101,6 +14101,7 @@ use a separate collection or add after the loop"
         &mut self,
         code: &mut Value,
         f_type: &Type,
+        s_type: &Type,
         op: &str,
         var_nr: u16,
     ) -> bool {
@@ -14109,7 +14110,7 @@ use a separate collection or add after the loop"
         };
         // C18 step 4 — the write is copied into the linked record (`towards_set`), straight from
         // the source: nothing is installed, so nothing is materialised for it.
-        if var_nr != u16::MAX && self.param_written_into(var_nr) {
+        if var_nr != u16::MAX && self.param_writes_into(var_nr, s_type) {
             return false;
         }
         // The bind that declares a link to a heap PLACE made the variable the place's VIEW
@@ -14208,12 +14209,6 @@ use a separate collection or add after the loop"
 
     /// Materialise a `&`-KEYED-parameter write-back's right-hand side into its own store.
     ///
-    /// C18 step 4, @C185, `@FR-F-ParamRef` — is a whole write to `v` written INTO the record its link
-    /// names?  A `&Rec` PARAMETER of a plain record type: its link names the caller's place
-    /// (a variable, a field or an element stored in line, a link's source), and the write
-    /// copies into it instead of swapping the parameter's handle.  A nullable record, a
-    /// struct-enum and a collection keep their own lowering.  The same answer on both passes:
-    /// it reads the parameter's declared type only.  `LOFT_NO_PARAM_WRITE_INTO=1` answers no.
     /// Is `v` a `&T` parameter of a template, `T` a type variable?  Its whole write is
     /// deferred to each instance ([`Parser::TV_PARAM_SET`]), where [`Self::param_written_into`]
     /// answers with the instance's type (@C185, @PLN236 P3-D29).
@@ -14224,13 +14219,43 @@ use a separate collection or add after the loop"
             && !crate::env_once!(std::env::var_os("LOFT_NO_PARAM_WRITE_INTO").is_some())
     }
 
+    /// C18 step 4, @C185, `@FR-F-ParamRef` — is a whole write to `v` written INTO the record its link
+    /// names?  A `&R`, `&R?`, `&E` or `&E?` PARAMETER of a record or struct-enum type: its link
+    /// names the caller's place (a variable, a field or an element stored in line, a link's
+    /// source), and the write copies into it instead of swapping the parameter's handle.  A
+    /// collection keeps its own lowering.  The same answer on both passes: it reads the
+    /// parameter's declared type only.  `LOFT_NO_PARAM_WRITE_INTO=1` answers no.
     pub(crate) fn param_written_into(&self, v: u16) -> bool {
         // A template's TYPE VARIABLE (`slot: &B.Item`) is no record yet: its instances take the
         // lowering the template chose, and an `integer` instance cannot take a record copy.
+        let record = |tp: &Type| match tp {
+            Type::Reference(d, _) => !self.data.is_type_var_placeholder(*d),
+            Type::Enum(_, true, _) => {
+                !crate::env_once!(std::env::var_os("LOFT_NO_ENUM_NULLABLE_WRITE_INTO").is_some())
+            }
+            _ => false,
+        };
+        // A `&S?` of a struct held out of line is a SLOT link: its whole write is the slot's
+        // own (`linked_tag_set`, @C182), which already lands in the place.
         self.vars.is_argument(v)
-            && matches!(self.vars.tp(v), Type::RefVar(inner)
-                if matches!(**inner, Type::Reference(d, _) if !self.data.is_type_var_placeholder(d)))
+            && matches!(self.vars.tp(v), Type::RefVar(inner) if match &**inner {
+                Type::Optional(rec) => {
+                    record(rec)
+                        && self.data.slot_link_def(self.vars.tp(v)).is_none()
+                        && !crate::env_once!(std::env::var_os("LOFT_NO_ENUM_NULLABLE_WRITE_INTO").is_some())
+                }
+                rec => record(rec),
+            })
             && !crate::env_once!(std::env::var_os("LOFT_NO_PARAM_WRITE_INTO").is_some())
+    }
+
+    /// Does `x = <a value of type src>` through parameter `v` write INTO its place?  As
+    /// [`Self::param_written_into`], and for a `&R?` only a value that cannot be null: a
+    /// nullable value may end the record, which the place's own release does (the swap).
+    pub(crate) fn param_writes_into(&self, v: u16, src: &Type) -> bool {
+        self.param_written_into(v)
+            && (!matches!(self.vars.tp(v), Type::RefVar(inner) if matches!(**inner, Type::Optional(_)))
+                || !matches!(src, Type::Optional(_) | Type::Null))
     }
 
     /// The keyed sibling of [`Self::assign_refvar_reference`], and the same rule: a
