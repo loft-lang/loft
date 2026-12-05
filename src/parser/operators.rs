@@ -3669,15 +3669,21 @@ impl Parser {
                             }
                         }
                         let mut converted = list;
+                        self.pending_arg_pres.clear();
+                        self.pending_arg_posts.clear();
                         for (i, expected) in param_types.iter().enumerate() {
                             if i < converted.len() {
                                 self.convert(&mut converted[i], &types[i], expected);
                             }
                         }
                         self.push_fnref_text_buffers(&mut converted, &work_vars);
+                        let pres = std::mem::take(&mut self.pending_arg_pres);
+                        let posts = std::mem::take(&mut self.pending_arg_posts);
+                        let mut call = Value::CallRef(fn_work, converted);
+                        self.wrap_arg_write_backs(&mut call, &ret_type, pres, posts);
                         let orig = std::mem::replace(code, Value::Null);
                         *code = v_block(
-                            vec![v_set(fn_work, orig), Value::CallRef(fn_work, converted)],
+                            vec![v_set(fn_work, orig), call],
                             *ret_type.clone(),
                             "fn_call_tmp",
                         );
