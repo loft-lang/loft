@@ -9140,6 +9140,29 @@ impl Data {
     /// node the parameter names (`slot = slot.right`), which lies inside the record the write
     /// replaces — read directly.  `None` for
     /// any other value, or under `LOFT_NO_MOVE_CHILD=1`.
+    /// `@FR-F-ParamRef`, P3-D3 — the pass-2 construction buffer (`__ref_p2_N`) an owned whole
+    /// write through a slot cell takes its record from (`slot = L { v: x }`).  The write gives
+    /// that record up — a field cell copies it into the child and releases it, a variable's
+    /// cell takes it — so the buffer must not name it after: a loop's next turn would build
+    /// its literal by clearing the record the caller now holds.  Both backends store the null
+    /// sentinel into the buffer after the write; nothing is tested at run time.
+    #[must_use]
+    pub fn slot_write_buffer(value: &Value, vars: &crate::variables::Function) -> Option<u16> {
+        let tail = match value.unspan() {
+            Value::Block(bl) => bl.operators.last()?,
+            Value::Insert(ops) => ops.last()?,
+            _ => return None,
+        };
+        match tail.unspan() {
+            Value::Var(b) if *b < vars.count()
+                && vars.name(*b).starts_with("__ref_p2_") =>
+            {
+                Some(*b)
+            }
+            _ => None,
+        }
+    }
+
     #[must_use]
     pub fn slot_self_step(&self, value: &Value, var: u16) -> Option<Value> {
         if std::env::var("LOFT_NO_MOVE_CHILD").is_ok_and(|v| v != "0") {

@@ -16524,6 +16524,7 @@ impl Parser {
         let work_vars = self.fnref_text_buffer_vars(param_types.len(), ret_type.as_ref());
         if self.first_pass {
             // Pass 1 answers the call's shape, as the zero-argument twin above does.
+            self.note_fn_value_hand_ons(&param_types, list);
             let mut callref_pres = Vec::new();
             for (i, expected) in param_types.iter().enumerate() {
                 if matches!(expected.base(), Type::RefVar(_))

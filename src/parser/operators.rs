@@ -3651,6 +3651,9 @@ impl Parser {
                         types.push(arg_tp);
                     }
                     self.lexer.token(")");
+                    if self.first_pass {
+                        self.note_fn_value_hand_ons(&param_types, &list);
+                    }
                     if !self.first_pass {
                         for (i, expected) in param_types.iter().enumerate() {
                             if let Some(arg) = list.get(i) {
