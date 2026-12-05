@@ -402,9 +402,10 @@ witness and the new value are distinct stores, so their half is owed before it r
 argument's element — yet `witness_set_kind` classifies it `Mint`.  The plain release then frees
 `__own_prog`, which aliases a store inside the caller's `ps`: the records were right, and the
 run stayed clean only because the run-time free protection (M8) refused the argument's store.
-So S2 stays off; what it owes first is a `Mint` that is never a view bind (the classifier), and
-the function's end, which releases `__own_prog` plainly while it may alias that argument store,
-is read for the same defect before S5 builds on the classification.  The
+So S2 stays off; what it owes first is a `Mint` that is never a view bind (the classifier).  The
+function's end, which releases `__own_prog` plainly, is no defect with S2 off: a caller that
+reads its `ps` after two calls answers `22 22 10 3 1` on both backends (strict stores, poison,
+leak check clean), and the records report nothing.  The
 O-Witness cells pass on both backends (68 runs); the falsifier that also drops the guard on
 `WitnessSet::Other` goes red on 2689 and 2699, both backends.  Over 600 `tests/scripts`
 programs only witnessed functions change; elsewhere only the absolute bytecode addresses after
