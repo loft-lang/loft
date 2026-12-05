@@ -417,11 +417,14 @@ impl Scopes<'_> {
         } else {
             &[]
         };
-        // `@PLN239` P1c S5 — a Confined or OneHolder record is held by its own build targets
-        // and by no other fn-ref: for one of them the test's answer is "the same store", for
-        // any other "distinct", on every run.  `LOFT_NO_CLASSED_KEEP=1` keeps the test.
+        // `@PLN239` P1c S5 — a Confined or OneHolder record that no fn-ref but its own build
+        // targets can hold: for one of them the test's answer is "the same store", for any
+        // other "distinct", on every run.  The class alone does not say so: `g = pass(f)` in a
+        // pass, or `f` captured by another closure, is confined and still has a second name
+        // (`kept_elsewhere`).  `LOFT_NO_CLASSED_KEEP=1` keeps the test.
         let classed = |r: u16| {
             !crate::env_once!(std::env::var_os("LOFT_NO_CLASSED_KEEP").is_some())
+                && !self.closure_keep.kept_elsewhere(r)
                 && self.closure_keep.classes.iter().any(|&(c, k)| {
                     c == r
                         && matches!(
