@@ -451,7 +451,12 @@ offset, keeps the captured value, and the captured stores are handed on only whe
 naming the record leaves (a return, a store into another owner).  Which record owns a capture
 is a per-run fact (`@FR-L-CapOne`) the code generator settles at each return by emptying the
 slots of the records that stay, so the records read that choice instead of guessing it.  A
-record built inside another store (a fn field) takes its captures over at the capture.  Where
+record built inside another store (a fn field) takes its captures over at the capture, unless
+its cascade never frees that slot: two closures written into one fn field share the field's
+union record type, so each borrows a store they all capture and the frame keeps its release
+(`@FR-L-CapOwn`; `LOFT_NO_SHARED_SLOT_FRAME_RELEASE=1` demotes all but one owner, which marks
+the TYPE's slot borrowed for the owner too, and the store leaks).  The records hold such a
+capture (`LOFT_RECORDS_NO_BORROWED_CAPTURE_HOLD=1` hands it over, and that leak reads clean).  Where
 the frame frees a capture only on the paths a record does not hold it, the records keep the
 correlation: the records at least one of which names a record wherever the store is live, and
 those null there.

@@ -133,6 +133,16 @@ pub(super) fn mark_borrowed_captures(data: &mut Data, database: &crate::database
                 continue;
             }
             let owner = adoption_owner_index(data, function, d_nr, &group);
+            // loft#2764 — the borrow marker is the record TYPE's, so a member sharing the
+            // owner's type and slot (a fn field's union record) cannot be demoted alone: the
+            // owner would stop releasing too.  Every member borrows, and the frame keeps its
+            // own release (`shared_slot_keeps_frame_release`).
+            if shared_owner_slot(&group, owner) {
+                for (_, record, a) in group {
+                    borrowed.push((record, a));
+                }
+                continue;
+            }
             group.remove(owner);
             for (_, record, a) in group {
                 borrowed.push((record, a));
@@ -1101,7 +1111,15 @@ pub(super) fn owning_record_locals(
         {
             (0..group.len()).collect()
         } else {
-            vec![adoption_owner_index(data, function, d_nr, group)]
+            let owner = adoption_owner_index(data, function, d_nr, group);
+            // loft#2764 — a group whose owner shares its type and slot owns nothing: every
+            // member borrows and the frame releases the store itself.
+            if shared_owner_slot(group, owner)
+                && !group_every_record_leaves(data, function, d_nr, group)
+            {
+                continue;
+            }
+            vec![owner]
         };
         let mut locals = Vec::new();
         for owner in owners {
@@ -1119,6 +1137,48 @@ pub(super) fn owning_record_locals(
         }
     }
     Vec::new()
+}
+
+/// `@FR-L-CapOwn` (loft#2764) — does another member of an adopting group share the owner's
+/// record TYPE and capture slot?  Two closures written into one fn field share its union record
+/// (`__closure_u_…`), so their records are two instances of one type, and the borrow marker
+/// ([`Data::mark_capture_borrowed`]) is the type's: demoting one demotes the owner as well.
+/// Such a group cannot be split between an owner and borrowers; none of it can leave the frame
+/// either, since a struct holding a capturing closure is not returned (#318).
+pub(super) fn shared_owner_slot(group: &[(u16, u32, usize)], owner: usize) -> bool {
+    if !crate::keys::shared_slot_frame_release() {
+        return false;
+    }
+    let (_, record, a) = group[owner];
+    group
+        .iter()
+        .enumerate()
+        .any(|(i, &(_, r, b))| i != owner && r == record && b == a)
+}
+
+/// `@FR-L-CapOwn` (loft#2764) — does the frame keep its own release of `v`, because the records
+/// that adopted it form a group no single member can own ([`shared_owner_slot`])?  Then every
+/// member borrows, and the release the build would have taken over stays the frame's.
+pub(super) fn shared_slot_keeps_frame_release(
+    data: &Data,
+    function: &Function,
+    d_nr: u32,
+    builds: &CaptureBuilds,
+    v: u16,
+) -> bool {
+    let name = function.name(v).to_string();
+    let (adopters, _) = capture_store_adopters(data, function, builds);
+    adopters.values().any(|group| {
+        group.len() > 1
+            && !group_is_pairwise_exclusive(data.def(d_nr).code(), group)
+            && !group_every_record_leaves(data, function, d_nr, group)
+            && !group_leaver_is_per_run(data, function, d_nr, group)
+            && shared_owner_slot(group, adoption_owner_index(data, function, d_nr, group))
+            && group.iter().any(|&(_, record, a)| {
+                let attr = super::capture_builds::capture_name(data, record, a);
+                attr == name || builds.backing.get(&function.var(&attr)) == Some(&v)
+            })
+    })
 }
 
 /// The STORE a record adopted for capture attribute `a`, as a grouping key.

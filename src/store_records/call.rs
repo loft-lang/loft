@@ -1316,6 +1316,29 @@ impl Run<'_> {
                 // unless a variable the program named still holds it, or it is the host's own
                 // store.  A stored reference then only points (`reference<T>`), and the named
                 // owner still releases the store (`u`'s child linked into `k.to`).
+                // A capture into a fn field's record whose cascade does not release that slot
+                // (a BORROWED capture, `@FR-L-CapOwn`, loft#2764): the record takes nothing
+                // over, and the frame still owes the store its release.
+                Some(w)
+                    if self.is_closure_record(w)
+                        && super::borrowed_capture_hold()
+                        && Self::const_offset(args.get(1)).is_some_and(|at| {
+                            let recs = Self::stores_of(&Self::pts(&s, w));
+                            !recs.is_empty()
+                                && recs.iter().all(|&k| {
+                                    self.cascade_frees(k)
+                                        .is_some_and(|offs| !offs.contains(&at))
+                                })
+                        }) =>
+                {
+                    self.hold(
+                        &mut s,
+                        w,
+                        Self::const_offset(args.get(1)),
+                        value,
+                        Self::first_var(args, 2),
+                    );
+                }
                 // A capture into a record built inside another store (a fn field): the
                 // record takes it over, and its slot still answers a guard that reads it.
                 Some(w) if self.is_closure_record(w) => {
