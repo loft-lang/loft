@@ -1117,7 +1117,15 @@ fn walker_copy(
         if x == site.param || map.contains_key(&x) {
             continue;
         }
-        let t = vars.add_unique(&format!("iw_{}", callee.name(x)), callee.tp(x), scope);
+        // A compiler local's copy stays a compiler local (`__`-named: no user can name it, and
+        // codegen's store-span check exempts it as it exempts the original).
+        let name = callee.name(x);
+        let prefix = if name.starts_with("__") {
+            format!("_iw{name}")
+        } else {
+            format!("iw_{name}")
+        };
+        let t = vars.add_unique(&prefix, callee.tp(x), scope);
         map.insert(x, t);
     }
     let mut operators = Vec::new();
