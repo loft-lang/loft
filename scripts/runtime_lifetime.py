@@ -113,6 +113,8 @@ EMITTED = {
     ],
     "bc": [
         ("M2", r": DistinctStore\("),
+        # the join bind's adopt-or-copy compare (`bind_or_copy`), with no IR node
+        ("M2-J", r": BindOrCopy\("),
         ("M3", r": (FreeRefIfDistinct|ReleaseRecIfDistinct)\("),
         ("M4", r": StoreLive\("),
         ("M5", r": FnRefDetachShared\("),

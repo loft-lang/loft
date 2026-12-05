@@ -397,15 +397,19 @@ that also drops the guard for `WitnessSet::Other`, which must go red.
 records ratchet read 15 findings in `a-view-taken-through-a-local-that-copies-on-a-later-pass-…`
 (runs clean on both backends either way) — the guard is what tells the store records the
 witness and the new value are distinct stores, so their half is owed before it runs by default.
-*S2's premise is false (2026-12-05, read off those findings):* the bind there, `prog = callee`
-(line 46, `in_loop`), is no copy — `prog`'s deps are `["_ncr_1", "ps"]`, a VIEW of the
-argument's element — yet `witness_set_kind` classifies it `Mint`.  The plain release then frees
-`__own_prog`, which aliases a store inside the caller's `ps`: the records were right, and the
-run stayed clean only because the run-time free protection (M8) refused the argument's store.
-So S2 stays off; what it owes first is a `Mint` that is never a view bind (the classifier).  The
-function's end, which releases `__own_prog` plainly, is no defect with S2 off: a caller that
-reads its `ps` after two calls answers `22 22 10 3 1` on both backends (strict stores, poison,
-leak check clean), and the records report nothing.  The
+*S2's premise holds; its findings are the records' (2026-12-05, measured):* with S2 on, the
+records report 32 findings in 11 functions of four programs (2333, 2523, 2687 and
+`a-view-taken-through-a-local-that-copies-on-a-later-pass-materialises`), every one "a copy made
+at line N … freed".  All four pass on both backends under `LOFT_STRICT_STORES`, `LOFT_POISON` and
+the native leak check.  Read at `in_loop` line 46: `prog = callee` lowers to `OpBindOrCopy` with
+`callee` as both source and witness, so it takes the copy arm every pass — a mint, as the
+classifier says; `__own_prog` still names the previous pass's copy, and the plain free releases
+exactly that.  The records keep `__own_prog` aliased to `prog` across `prog`'s rebind to a fresh
+copy, so they see the free end `prog`'s new store.  S2's records half is therefore: a rebind that
+copies breaks the witness's alias (`store_records`), after which S2 runs by default — 377 fewer
+IR identity tests (`__own_` witnesses 792 → 415 over the corpus).  (An earlier reading here took
+`prog`'s deps on `ps` for a view bind; the deps are the union over every bind of `prog`, and the
+line-46 bind always copies.)  The
 O-Witness cells pass on both backends (68 runs); the falsifier that also drops the guard on
 `WitnessSet::Other` goes red on 2689 and 2699, both backends.  Over 600 `tests/scripts`
 programs only witnessed functions change; elsewhere only the absolute bytecode addresses after
@@ -452,6 +456,14 @@ buffer, one rebound.  A vector lives inside its backing's record, so the backing
 on that path, which is S5's per-site classification (A2), not a move.  S4 as written reaches
 the one rebound record local; its guards go with S5's sub-step (a), and `kept_displaced_free`,
 `claimant_disarms` and `disarm_at_release` with (b).
+
+*P3 re-cut (2026-12-05), from the attribution in [inventory.md § Attribution by
+witness](inventory.md#attribution-by-witness).*  P3 owns 30 % of the IR deciders left (1991 of
+6699): the lift witnesses 738, the `__own_` witnesses 792 (415 with S2), the view temporaries
+410, the `_ncr_` temps 51.  Its order from here: **S2's records half, then S2 by default**
+(XS, −377); **S5 per site over the lift witnesses and the view temporaries first** (they are
+twice the `__own_` residue), the `__own_` residue after; S6 as written.  P4 owns 62 % and is
+ranked ahead of P3's S5 (README § Phases).
 
 **S5 — the per-local decision replaces the witness (M).** `owner_witness_locals`
 (`witness.rs:315`) becomes the classifier — all-owning, all-viewing, mixed (S1's lowering).
