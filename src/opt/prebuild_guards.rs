@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps): a guard whose answer the compiler knows
 //! A closure build's displaced-capture release where no capture can be displaced (@PLN239
 //! P1c S4).
 //!

@@ -344,7 +344,7 @@ impl Run<'_> {
     /// The pairs of `x` with a local `t` some arm of the value branch `val` hands over as its
     /// tail (`b = if c { …; _ncr_1 } else { g() }`), with what `t` names before the branch —
     /// for [`Self::pairs_branch_bound`] once `x` is bound.  Empty when `val` is no branch, or
-    /// when an arm that does not end in `t` assigns `t`: such an arm's `t` is no longer the
+    /// when an arm that does not end in `t` assigns `t`: such an arm's `t` is not the
     /// value read here, and the plain product stands.
     pub(super) fn branch_tail_pairs(
         &self,

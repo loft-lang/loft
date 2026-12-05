@@ -1273,7 +1273,7 @@ fn place_source(v: &mut Value, p: u16, comp: &mut Option<Value>) {
     v.for_each_child_mut(&mut |c| place_source(c, p, comp));
 }
 
-/// `@FR-R-Stream` over every function: answers how many vectors are no longer built.
+/// `@FR-R-Stream` over every function: answers how many vector builds it removes.
 pub fn rewrite_program(data: &mut Data) -> usize {
     if off() {
         return 0;

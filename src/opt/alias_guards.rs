@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps): a guard whose answer the compiler knows
 //! A store guard between two names that can never share a store (@PLN239 P2 S2).
 //!
 //! At a return, the scope pass guards EVERY record free of the sweep against the value
