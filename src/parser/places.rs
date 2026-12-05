@@ -179,6 +179,35 @@ impl Parser {
         }
     }
 
+    /// P3-D8 — `slot = &slot.f` in a generic template, `slot` a `&` parameter of an open
+    /// instance held out of line and `slot.f` its child (`Parser::TV_FIELD`): the one link to
+    /// an open instance's field the instances lower (`Parser::repoint_slot_param`).  Any other
+    /// `&` of such a field stays refused.
+    pub(super) fn is_open_slot_repoint(&self, val: &Value) -> bool {
+        let target = self.assign_target;
+        target != u16::MAX
+            && self.vars.is_argument(target)
+            && self.data.slot_link_def(self.vars.tp(target)).is_some()
+            && matches!(val.unspan(), Value::Block(bl)
+                if bl.name == Self::TV_FIELD
+                    && matches!(bl.operators.last().map(Value::unspan), Some(Value::Var(r)) if *r == target))
+    }
+
+    /// P3-D8 — refuse a `&` to a field of a generic type's instance other than
+    /// [`Self::is_open_slot_repoint`]: the field has no position until the instance is known,
+    /// and only that step is lowered per instance.
+    pub(super) fn refuse_open_field_link(&mut self) {
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "inside a generic function a `&` link to a field of a generic type is \
+             taken only by a `&` parameter stepping into its own child \
+             (`slot = &slot.next`) — take this link in a function written for the \
+             concrete type"
+        );
+        self.amp_pending = false;
+    }
+
     /// Is this a read of a text FIELD or ELEMENT — `OpGetText(<place>, fld)` over a variable, a
     /// field or an element, the spelling `o.s` and `v[i]` of a `text` take?
     pub(super) fn is_text_place(&self, code: &Value) -> bool {

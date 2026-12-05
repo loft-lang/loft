@@ -2062,6 +2062,7 @@ impl Parser {
             // generic (a type still a variable) re-stamps through the same call.
             Value::Block(bl) if bl.name == Self::TV_SELECT => self.lower_set_call(&bl),
             Value::Block(bl) if bl.name == Self::TV_FIELD => self.lower_open_field(*bl),
+            Value::Block(bl) if bl.name == Self::TV_SLOT_FIELD => self.lower_open_slot_field(*bl),
             Value::Block(bl) if bl.name == Self::TV_FIELD_SET => self.lower_open_field_set(*bl),
             Value::Block(bl) if bl.name == Self::TV_OBJECT => self.lower_open_object(&bl),
             // A template lambda, non-capturing: the instance calls its own instance of it.
@@ -2223,6 +2224,32 @@ impl Parser {
             self.read_through_tag(&mut read, &mut tp);
         }
         read
+    }
+
+    /// Lower a [`Parser::TV_SLOT_FIELD`]: the ADDRESS of the instance's out-of-line child
+    /// field, `OpGetField(receiver, pos, kt)` — what the twin's re-point tags
+    /// (`Parser::repoint_slot_param`), not the record the field holds.
+    pub(super) fn lower_open_slot_field(&mut self, mut bl: crate::data::Block) -> Value {
+        let Some(Value::Block(field)) = bl.operators.pop() else {
+            return Value::Null;
+        };
+        let mut ops = field.operators.into_iter();
+        let (Some(Value::Int(open)), Some(Value::Int(f_nr)), Some(receiver)) =
+            (ops.next(), ops.next(), ops.next())
+        else {
+            return Value::Null;
+        };
+        let receiver = self.rewrite_generic_type_defaults(receiver);
+        let d = self.bound_instance(open as u32);
+        let read = self.get_field(d, f_nr as usize, receiver);
+        match read {
+            Value::Call(c, mut args)
+                if self.data.def(c).name() == "OpRefFromChildRec" && !args.is_empty() =>
+            {
+                args.swap_remove(0)
+            }
+            other => other,
+        }
     }
 
     /// Lower a [`Parser::TV_FIELD_SET`] write: the instance's field read, turned into its
