@@ -7005,6 +7005,11 @@ impl FnWriter<'_> {
                     u8::from(owned)
                 ),
             );
+            // P3-D3 — the buffer gave its record up (`Data::slot_write_buffer`).
+            if owned && let Some(b) = crate::data::Data::slot_write_buffer(x, self.vars) {
+                let buf = self.var(b);
+                self.null_into(&buf, CType::Ref, ind);
+            }
             if displaces {
                 self.line(ind, &format!("loft_free_displaced(cx, {old}, {raw});"));
             }
