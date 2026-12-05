@@ -936,7 +936,7 @@ destination's dependency on its `__ncc_N`, and a `?? return` chain's `_ncr_N`, r
 outer scope, makes the destination's drop and free run only where it names another store.
 **`LOFT_NO_CHAIN_ARM_VIEW=1`** reads the destination as an owner beside the temp again, and is
 the bisect step for a record released twice out of `r = if c { f() ?? d } else { … }`
-(`loft-suite/rules/heap/H-FreeTwice/2550-a-coalesce-arm-of-a-bound-branch-is-released-once.loft`).
+(`loft-suite/rules/heap/H-FreeTwice/2550-a-coalesce-arm-of-a-bound-branch-is-released-once.loft`).  When a closure captures that destination, its record takes the destination's release over, and the temp stands down — hook and free — where it holds the store the destination named at the build (`scopes::capture_builds::lift_viewed_capture`, `@FR-L-CapOwn`); **`LOFT_NO_LIFT_VIEW_CAPTURE=1`** frees it there again, the record's cascade and the temp each releasing it (loft#2756, `…/H-FreeTwice/2756-a-coalesce-return-arm-a-closure-captures-is-released-once.loft`).
 Three more decide who runs the HOOK of such a value (`@FR-H-Drop`, default-ON, both backends).
 **`LOFT_NO_NCR_ARM_MOVE=1`** joins the bind on a `?? return` chain's `_ncr_N` again, so the
 binding takes a deep copy and the copy and the temp each run the type's `OpDrop`.

@@ -676,6 +676,7 @@ so a write lands per combination even where the local may name several records:
 | Event | The relation |
 |---|---|
 | a bind of a local | its pairs are forgotten (`bind`); a plain copy (`x = u`, `OpRefAlias(u)`) then takes `u`'s combinations, or the identity with `u` |
+| a bind from a value branch an arm of which hands a local `t` over as its tail (`b = if c { …; _ncr_1 } else { g() }`), `t` assigned on no other arm | the pair of `b` and `t` takes the union: `b` IS `t` on that arm, and `t` names what it named before the branch beside anything `b` names on the others (`pairs_branch_bound`, loft#2756; `LOFT_RECORDS_NO_BRANCH_PAIRS=1` keeps the product) |
 | a bind from a slot read (`x = OpGetDbRef(r, off)`, a give-back) | `x` takes the slot's combinations; where they show `x` and a local naming ONE store on every path, `x` is a copy of that local (`copies`, its must-holder sets) |
 | a slot write `OpSetDbRef(r, off, u)` into one record | the slot's pairs take `u`'s combinations, read from that record |
 | any other change of what a place names | the pairs are forgotten; a narrowing needs nothing, as every read filters by the places' current values |

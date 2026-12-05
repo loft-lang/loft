@@ -3863,6 +3863,17 @@ pub fn join_backing_disarm() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_JOIN_BACKING_DISARM"))
 }
 
+/// `LOFT_NO_LIFT_VIEW_CAPTURE=1` — a temp a captured local VIEWS on one path (a `?? return`
+/// chain's `_ncr_N`, the arm of the branch the local is bound from) releases its store and runs
+/// its hook at the frame's end even where the closure record adopted that store, as before
+/// loft#2756: the record's cascade and the temp both release it
+/// (`scopes::capture_builds::lift_viewed_capture`).
+#[must_use]
+pub fn lift_view_capture() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LIFT_VIEW_CAPTURE"))
+}
+
 /// `LOFT_NO_LITERAL_MEMBER_VIEW=1` — a droppable member of a struct-literal temp handed as an
 /// argument or read through (`take(O { h: H { … } }.h)`) is copied out again, as before loft#2751:
 /// the copy and the literal's cascade both release the member (`Parser::call_member_view`).
