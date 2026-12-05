@@ -76,7 +76,8 @@ a value whose arms split.
 | S4 | BUILT, gated | `ff1d4a2d08`, `ad2cd57ae4` | `a ?? b` over a local subject takes S3's placement (`f() ?? b` does not, S4's record); the run gate is clean over the 15 files S4 changes (3 corpus, 12 suite cells); the release placement is the code S3's falsifier went red on; the alias check is inert (S4's record) |
 | S5 | BUILT, gated | `e946ac8677` | a `??` tail whose subject is the buffer copies its default arm in place; the corpus emission is identical (no program has the shape), 2 suite cells change, run gate clean; falsified on the 2673 cell |
 | S6 | measured, built, red, reverted | `025a7c63fd`, reverted `8cb68634b6` | the residue is keyed `??` lifts that own on one arm and view on the other — P3's mixed local (S6's record) |
-| S7 | open | — | |
+| S3/S4 widened | BUILT, gated | `04bffb4717` | a literal record arm, and a sweep that names a source only as the witness of a guard on a local of another alias class, take the per-arm releases; run gate clean over 112 files (19 corpus, 93 suite); IR M3 −23 over the joined tree |
+| S7 | moved to P4's end | — | its condition (the census at zero for P2's groups) cannot hold inside P2: what is left is P3's and P4's (S7's record) |
 
 Census, S2 against `d073ae48fd` (`runtime_lifetime.py --emitted --c`): IR M3 1682 → 1074,
 C M3 2377 → 1338, bytecode M2 1734 → 1127 and M3 2454 → 1846; IR M2 and C M2 −1 each; no
@@ -315,6 +316,25 @@ did not move.
 **S7 — retire the guards (XS).** Once the census reads zero, delete `hooks_follow_returned_frees`
 (and `LOFT_NO_RETURNED_HOOK_GUARD`) and `free_vars.rs:822`'s guard.  Byte-identical over the
 corpus (dead code).  Red: any DIFFERENT file — the census missed a shape.
+
+*Record (2026-12-05) — P2 closes; S7 runs at P4's end.*  Measured with a logged decline per return
+join over all 3,784 programs (374 with a join, 1,028 join legs): 61 took the per-arm placement
+before the widening.  The declines, by cause:
+- an arm that is not a local or `null` (543): ~340 literal record arms, now taken (S3/S4
+  widened, falsified on j2); 180 user calls, P4's (a call's answer is G1/G3); 21 projections, a
+  view's, P3's;
+- the sweep names a source (249): every one as a guard's WITNESS (601 `OpFreeRefIfDistinct(w,
+  src)`, 79 `if OpDistinctStore(w, src)`), now taken where `w` is of another alias class.  That
+  class condition is inert today: no lowering produces a witness sharing a source's store (the
+  block-bound local of loft#2194 is handed over by a path flag and guarded against `__ret_N`;
+  probe `e2-a-source-adopted-from-a-block-bound-local.loft`); kept as the stated invariant;
+- a source that is not the frame's own record (117), a bare arm (32), a rebound parameter, a
+  view-guarded buffer, a witnessed source or a hand-up return (23): P3's, P4's and P5's.
+
+The widening adds IR M2 +15 and C M2 +12: the buffer's entry witness written in each arm that
+does not hand the buffer up (P4 S3's; each run tests less).  What remains of P2's groups (M2-C,
+M3-G4) is the other phases' to remove, so S7 — deleting the guard machinery once the census reads
+zero — moves to the end of P4, the last phase whose shapes it waits on.
 
 ## P3 — one ownership per local (R1: M2-B, M3-G5's own half, the `__own_` witness)
 
