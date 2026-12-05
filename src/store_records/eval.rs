@@ -530,12 +530,19 @@ impl Run<'_> {
     /// per pass (loft-suite O-Borrow/2338's `looped`).  `LOFT_RECORDS_NO_COPY_IN_PLACE=1` mints
     /// every copy.
     pub(super) fn copied(&mut self, st: &mut State, node: &Value) -> Val {
+        self.copied_into(st, node, true)
+    }
+
+    /// [`Self::copied`], with `in_place` false where the writers reset the variable before the
+    /// copy, so it lands in a store of its own on every pass.
+    pub(super) fn copied_into(&mut self, st: &mut State, node: &Value, in_place: bool) -> Val {
         self.lease_copy(st, node);
         let site = self.site(node, Origin::Copy);
         // A loop's head joins the null of the first pass with the store an earlier pass copied
         // in here: the null path mints that same store and the others re-initialise it, so the
         // copy names this site's current store, as `OpDatabase`'s loop case does.
-        if let Value::Set(x, _) = node.unspan()
+        if in_place
+            && let Value::Set(x, _) = node.unspan()
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_COPY_IN_PLACE").is_some())
         {
             let cur = Self::pts(st, *x);
@@ -869,7 +876,11 @@ impl Run<'_> {
         let mut owned = value.clone();
         owned.corr.retain(|k| !held.contains(k));
         Self::consume(s, &owned);
-        let mut bound = self.copied(s, node);
+        // `@FR-B-Copy` — both writers reset `x` to the null sentinel before the copy arm
+        // (`gen_set_first_ref_join`, the C writer's `loft_ref_null`), so the copy is a store of
+        // its own on every pass, never the earlier pass's refilled: a witness still naming that
+        // one names the OLDER store ([`reset_copies_fresh`]).
+        let mut bound = self.copied_into(s, node, !reset_copies_fresh());
         // Adopted on the paths where the value names them, so they stay correlated with the
         // bound value as they were with the source.
         bound
@@ -1412,7 +1423,13 @@ impl Run<'_> {
                 let mut owned = value.clone();
                 owned.corr.retain(|k| !held.contains(k));
                 Self::consume(&mut s, &owned);
-                let mut bound = self.copied(&mut s, node);
+                // `@FR-B-Copy` — with the old store stashed for its free after the bind, both
+                // writers reset `x` before the copy arm (`OpInitRefSentinel`, the C writer's
+                // `loft_ref_null`), so the copy is a store of its own on every pass and the
+                // stashed one is not refilled: a witness still naming it names the OLDER
+                // store ([`reset_copies_fresh`]).
+                let fresh = rb.free == DisplacedFree::Stash && reset_copies_fresh();
+                let mut bound = self.copied_into(&mut s, node, !fresh);
                 bound
                     .corr
                     .extend(held.iter().copied().filter(|k| value.corr.contains(k)));
@@ -1466,8 +1483,22 @@ impl Run<'_> {
                         corr: Self::stores_of(&old).into_iter().collect(),
                     }
                 } else {
-                    self.copied(&mut s, node)
+                    // Outside the in-place case (a stash re-initialised in place, an exchange) the
+                    // code generator resets the slot before the copy's `OpDatabase` — before the
+                    // call (`OpInitRef`), or after it on the fresh path — so the copy is a store
+                    // of its own ([`reset_copies_fresh`]).
+                    self.copied_into(&mut s, node, in_place || !reset_copies_fresh())
                 }
+            }
+            // `@FR-O-Witness` — a witnessed local owns nothing its slot names (its witness does),
+            // so both writers reset the slot before the copy (`OpInitRef`, the C writer's
+            // `fresh_unless_owned`): the copy is a store of its own, never the one the witness
+            // still names ([`reset_copies_fresh`]).
+            ReArm::VarCopy { .. }
+                if reset_copies_fresh()
+                    && data.def(self.d_nr).variables.owner_witness(x).is_some() =>
+            {
+                self.copied_into(&mut s, node, false)
             }
             ReArm::VarCopy { .. } | ReArm::ElementCopy { .. } => self.copied(&mut s, node),
             ReArm::Plain => value,
@@ -2089,4 +2120,12 @@ impl Run<'_> {
             _ => None,
         }
     }
+}
+
+/// A copy the writers make after resetting the variable's slot lands in a store of its own:
+/// the join binds (`OpBindOrCopy`'s copy arm, first bind and stashed rebind), a witnessed
+/// local's whole-value copy, and a call copy that does not re-initialise its stashed store.  `LOFT_RECORDS_NO_RESET_COPY_FRESH=1` reads them as refilled in
+/// place, as every other copy is.
+fn reset_copies_fresh() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_RESET_COPY_FRESH").is_some())
 }
