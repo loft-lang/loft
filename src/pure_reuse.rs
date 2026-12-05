@@ -260,7 +260,14 @@ pub(crate) fn effect_confined(
                     ok = false;
                 } else {
                     let name = data.def(*d).name();
-                    if name.starts_with("Op") || matches!(data.def(*d).code(), Value::Null) {
+                    if matches!(name, "OpFreeRef" | "OpFreeRefIfDistinct") {
+                        // Releasing a store a local of `f` holds (a closure's record, a
+                        // temporary) reaches nothing outside `f`.
+                        ok = args
+                            .first()
+                            .and_then(|a| root(a, data))
+                            .is_some_and(|x| !def.variables.is_argument(x));
+                    } else if name.starts_with("Op") || matches!(data.def(*d).code(), Value::Null) {
                         if !(reads_only(name) || crate::shared_call::pure_native(data, *d)) {
                             // A write lands in a store a variable of `f` holds: its own, or one
                             // it was handed.  Any other operator may reach the outside.

@@ -9,19 +9,22 @@
 // expression) as a read of every copy, kept the next pass of a loop that only writes the copy
 // as an observer, took a call's fresh answer for a view of the copy, and counted the next pass
 // of a loop whose call writes the copy and answers a value kept elsewhere as a reader, when that
-// answer keeps nothing of the copy (the stair's guards: `out.do_guards += [balustrade_quads(q, …)]`).
+// answer keeps nothing of the copy (the stair's guards: `out.do_guards += [balustrade_quads(q, …)]`),
+// also when its arguments call a closure that holds no part of the copy, and when the callee
+// computes its answer with a closure of its own.
 //
 // Each warning cell names its local after the cell; `tests/dead_code_lint.rs` runs this file
 // and asserts the EXACT set of locals warned — the silent cells are half the claim: the copy
 // read after the call, handed to a callee that only reads it, a `&` link (it writes through),
 // a literal of its own, a link INDEXED by one of the copy's fields (a write through it is not
 // into the copy), the copy read in the next pass of the loop, a callee that prints what
-// it is handed (the print observes the copy on every pass but the last), and a kept answer
-// that carries the copy's count — returned, or stored into the answer by a field write.
+// it is handed (the print observes the copy on every pass but the last), a kept answer
+// that carries the copy's count — returned, or stored into the answer by a field write — and
+// a closure that captured the copy, called for an argument.
 //
-// @falsified-at: 30ad06189d — BY HAND, because `make falsify` cannot see a warning: 0 of the
-//   six `lost-write` reports there (cw_call cw_hand cw_meth cw_loop fl_loop cw_kept), all six
-//   here, on both backends; `tests/dead_code_lint.rs` asserts the exact set.
+// @falsified-at: 069666603e — BY HAND, because `make falsify` cannot see a warning: 6 of the
+//   eight `lost-write` reports there (no kp_loop, kz_loop), all eight here, on both backends;
+//   `tests/dead_code_lint.rs` asserts the exact set.
 //   CHANNEL: the warnings.  ARMED: nothing.
 //   HOLDS: exit 0 and every assertion on both trees and both backends.
 
@@ -43,6 +46,13 @@ fn guard(b: Bag, x: integer, y: integer) -> G {
   line = G { a: x, b: y };
   put(b, x);
   put(b, y);
+  line
+}
+// writes the bag; its answer is computed by a closure of its own
+fn guard_mid(b: Bag, x: integer, y: integer) -> G {
+  mid = fn(t: integer) -> integer { (x + y) * t };
+  line = G { a: mid(1), b: y };
+  put(b, x);
   line
 }
 // writes the bag; its answer carries the bag's count, by a field write
@@ -88,6 +98,11 @@ fn c_kept_loop(o: Out) {
   kp_loop = o.bag;
   for i in 0..3 { o.gs += [guard(kp_loop, i, i + 1)]; }
 }
+fn c_closure_loop(o: Out, k: integer) {
+  kz_loop = o.bag;
+  f = fn(t: integer) -> integer { t * k };
+  for i in 0..3 { o.gs += [guard_mid(kz_loop, f(i), i)]; }
+}
 
 // --- SILENT ---
 fn s_read(o: Out) -> integer {
@@ -130,6 +145,11 @@ fn s_field(o: Out) {
   kf = o.bag;
   for i in 0..3 { o.gs += [put_line(kf, i)]; }
 }
+fn s_captured(o: Out) {
+  ks = o.bag;
+  f = fn(t: integer) -> integer { t + ks.n };
+  for i in 0..3 { o.gs += [guard(ks, f(i), i)]; }
+}
 fn s_printed(o: Out) {
   pr = o.bag;
   for i in 0..2 { told(pr, i); }
@@ -144,12 +164,14 @@ fn main() {
   c_field_loop(o);
   c_kept(o);
   c_kept_loop(o);
+  c_closure_loop(o, 2);
   // every copy above was written and dropped: the source is as it was
   assert(o.bag.n == 0 && len(o.bag.items) == 0, "the copies reached the source: {o.bag.n}");
   // put_at answered the copy's count before its write: 0
   assert(o.marks == [0], "marks {o.marks}");
   // the guards were kept, their writes into the copy were not
-  assert(len(o.gs) == 3 && o.gs[2]!.b == 3, "guards {len(o.gs)}");
+  // and the closure guards' answers: f(2) = 4, the callee's closure 4 + 2
+  assert(len(o.gs) == 6 && o.gs[2]!.b == 3 && o.gs[5]!.a == 6 && o.bag.n == 0, "guards {len(o.gs)}");
   assert(s_read(o) == 1, "read after");
   assert(s_reader(o) == 0, "reader");
   s_link(o);
@@ -168,6 +190,9 @@ fn main() {
   assert(o.marks == [0, 1, 2, 3], "counted {o.marks}");
   // the count after each pass's write: 2, 3, 4
   s_field(o);
-  assert(len(o.gs) == 6 && o.gs[5]!.b == 4 && o.bag.n == 1, "field {len(o.gs)}");
+  assert(len(o.gs) == 9 && o.gs[8]!.b == 4 && o.bag.n == 1, "field {len(o.gs)}");
+  // the closure reads the copy's count, from the link's 1 up two a pass: 2 + 5
+  s_captured(o);
+  assert(len(o.gs) == 12 && o.gs[11]!.a == 7 && o.bag.n == 1, "captured {len(o.gs)} {o.gs[11]!.a}");
   println("call-copy ok");
 }

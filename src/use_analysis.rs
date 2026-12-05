@@ -8983,8 +8983,6 @@ impl PathLive<'_> {
             }
             !ok
         });
-        if std::env::var_os("LOFT_DBG_WOC").is_some() && outward { if let Value::Set(_, rhs) = top && let Value::Call(d, _) = rhs.unspan() { let c = crate::pure_reuse::effect_confined(data, *d, &mut self.confined, &mut Vec::new()); let a = answer_apart_from(data, *d, 0, &mut self.params); eprintln!("WOC-CALL {} confined={c} apart0={a}", data.def(*d).name()); } }
-        if std::env::var_os("LOFT_DBG_WOC").is_some() && outward { eprintln!("WOC {} ok={ok} named={} excused={excused} reach={:?}", self.func.name(v), group_namings(node, group), self.reach); }
         ok && (!outward || group_namings(node, group) == excused)
     }
 
