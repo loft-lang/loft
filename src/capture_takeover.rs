@@ -237,7 +237,7 @@ fn dead_after_every(
     frees: (u32, u32),
     presence: (u32, u32),
     database: u32,
-    bind_escape: bool,
+    bind: &dyn Fn(&Value) -> bool,
 ) -> bool {
     // Each level: the statement list, the index of the statement holding the escape, and
     // whether the list is a loop body.
@@ -245,7 +245,7 @@ fn dead_after_every(
         n: &'a Value,
         f: u16,
         holders: &[u16],
-        bind_escape: bool,
+        bind: &dyn Fn(&Value) -> bool,
         path: &mut Vec<(&'a [Value], usize, bool)>,
         out: &mut Vec<Vec<(&'a [Value], usize, bool)>>,
     ) {
@@ -255,36 +255,35 @@ fn dead_after_every(
             Value::Insert(ops) => (ops, false),
             Value::If(c, t, e) => {
                 for k in [&**c, &**t, &**e] {
-                    find(k, f, holders, bind_escape, path, out);
+                    find(k, f, holders, bind, path, out);
                 }
                 return;
             }
             Value::Set(x, v) => {
                 if *x == f
-                    && (matches!(v.unspan(), Value::Var(g) if holders.contains(g))
-                        || (bind_escape && !matches!(v.unspan(), Value::Var(_))))
+                    && (matches!(v.unspan(), Value::Var(g) if holders.contains(g)) || bind(v))
                 {
                     out.push(path.clone());
                 }
-                return find(v, f, holders, bind_escape, path, out);
+                return find(v, f, holders, bind, path, out);
             }
             Value::Call(_, a) => {
                 for k in a {
-                    find(k, f, holders, bind_escape, path, out);
+                    find(k, f, holders, bind, path, out);
                 }
                 return;
             }
-            Value::Return(v) => return find(v, f, holders, bind_escape, path, out),
+            Value::Return(v) => return find(v, f, holders, bind, path, out),
             _ => return,
         };
         for (i, st) in list.iter().enumerate() {
             path.push((list, i, is_loop));
-            find(st, f, holders, bind_escape, path, out);
+            find(st, f, holders, bind, path, out);
             path.pop();
         }
     }
     let mut paths = Vec::new();
-    find(code, f, holders, bind_escape, &mut Vec::new(), &mut paths);
+    find(code, f, holders, bind, &mut Vec::new(), &mut paths);
     paths.iter().all(|path| {
         for &(list, idx, is_loop) in path.iter().rev() {
             for st in &list[idx + 1..] {
@@ -373,6 +372,21 @@ fn escape_moves(
     // block, `f` declared outside it) escapes at that bind, a shape this move does not place:
     // each `g = factory(O)` must sit in a statement list that later drops `g` (`OpDropFnRef(g)`),
     // so the closure ends with that block.  A bind nested in an expression is refused too.
+    // Holders the function returns: a return is their escape, placed at their bind.
+    let mut returned: Vec<u16> = Vec::new();
+    code.any_node(&mut |n| {
+        if let Value::Return(r) = n.unspan()
+            && let Value::Var(g) = r.unspan()
+            && holders.iter().any(|&(h, _)| h == *g)
+            && !returned.contains(g)
+        {
+            returned.push(*g);
+        }
+        false
+    });
+    // A bind is itself the escape when its holder outlives the statement list holding it
+    // (`f = mk(o)` in an inner block, `f` declared outside) or leaves by a return: (g, O).
+    let mut bind_escapes: Vec<(u16, u16)> = Vec::new();
     {
         let drop_fn = data.def_nr("OpDropFnRef");
         let mut bound_in_list: Vec<(u16, u16)> = Vec::new();
@@ -413,21 +427,14 @@ fn escape_moves(
                 };
                 for (o, _) in holds(v) {
                     let dropped = list[i + 1..].iter().any(|later| {
-                        later.any_node(&mut |m| match m.unspan() {
-                            Value::Call(d, a) => {
-                                *d == drop_fn
-                                    && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if x == g)
-                            }
-                            // Returned: the closure leaves by the return, its escape.
-                            Value::Return(r) => matches!(r.unspan(), Value::Var(x) if x == g),
-                            _ => false,
-                        })
+                        later.any_node(&mut |m| matches!(m.unspan(), Value::Call(d, a)
+                            if *d == drop_fn
+                                && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if x == g)))
                     });
-                    if dropped {
-                        bound_in_list.push((*g, o));
-                    } else {
-                        refused.push(o);
+                    if returned.contains(g) || !dropped {
+                        bind_escapes.push((*g, o));
                     }
+                    bound_in_list.push((*g, o));
                 }
             }
         }
@@ -437,18 +444,6 @@ fn escape_moves(
             }
         }
     }
-    // Holders the function returns: a return is their escape, placed at their bind.
-    let mut returned: Vec<u16> = Vec::new();
-    code.any_node(&mut |n| {
-        if let Value::Return(r) = n.unspan()
-            && let Value::Var(g) = r.unspan()
-            && holders.iter().any(|&(h, _)| h == *g)
-            && !returned.contains(g)
-        {
-            returned.push(*g);
-        }
-        false
-    });
     let owners_of = |g: u16| -> Vec<u16> {
         holders
             .iter()
@@ -518,7 +513,7 @@ fn escape_moves(
         candidates: &'a [u16],
         holder_of: &'a dyn Fn(u16) -> Option<u16>,
         owners_of: &'a dyn Fn(u16) -> Vec<u16>,
-        returned: &'a [u16],
+        bind_escapes: &'a [(u16, u16)],
         escapes: Vec<(u16, u16, Capture)>,
         refused: Vec<u16>,
     }
@@ -572,7 +567,7 @@ fn escape_moves(
                     facts.retain(|(x, _, _)| x != g);
                     if let Some((o, c)) = self.holds(v) {
                         facts.push((*g, o, c));
-                        if self.returned.contains(g) {
+                        if self.bind_escapes.contains(&(*g, o)) {
                             self.escapes.push((*g, o, c));
                         }
                     }
@@ -620,7 +615,7 @@ fn escape_moves(
         candidates: &candidates,
         holder_of: &holder_of,
         owners_of: &owners_of,
-        returned: &returned,
+        bind_escapes: &bind_escapes,
         escapes: Vec::new(),
         refused,
     };
@@ -648,7 +643,7 @@ fn escape_moves(
             ops,
             presence,
             database,
-            returned.contains(&f),
+            &|v: &Value| bind_escapes.contains(&(f, o)) && holds(v).iter().any(|&(p, _)| p == o),
         ) {
             refused.push(o);
         }
@@ -682,14 +677,16 @@ fn escape_moves(
                 .iter()
                 .find(|(x, p, _)| x == f && moved.contains(p) && owners_of(*g).contains(p))
                 .copied(),
-            // The bind of a returned holder: its escape is the return.
-            _ if returned.contains(f) => holds(v).into_iter().find_map(|(o, _)| {
+            // A bind that is itself the escape.
+            _ => holds(v).into_iter().find_map(|(o, _)| {
+                if !bind_escapes.contains(&(*f, o)) {
+                    return None;
+                }
                 escapes
                     .iter()
                     .find(|(x, p, _)| x == f && *p == o && moved.contains(p))
                     .copied()
             }),
-            _ => None,
         };
         let Some((_, o, c)) = found else {
             return Vec::new();
