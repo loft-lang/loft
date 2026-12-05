@@ -64,6 +64,11 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   release frees its closure record, never those stores, and the graphs do not veto a finding
   about them.  The caller's take-over (`capture_takeover`) reads as the owner's store handed on.
   `LOFT_RECORDS_NO_FACTORY_CAPTURE=1` and `LOFT_RECORDS_NO_TAKEOVER=1` read them as the ops.
+  The static escape move (a "capture escape move" block: the closure's owner slot takes the
+  capture's store, then the owner lets go) reads the same way, and only where the block does
+  that hand-over; from then on the owner's re-mint ends no alias of its store and its free —
+  plain or guarded — reads as the store handed on: on the path the move ran the owner is null
+  and the closure holds the store, on the others the owner is its only name.
 - **Copy** — a deep copy into a new store.
 - **Foreign** — a parameter's store, a constant or a global: held here, never ended here.
   A free of a foreign store is a fault.

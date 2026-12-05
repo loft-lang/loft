@@ -127,9 +127,25 @@ impl Run<'_> {
             // above hands it on; the ops then run as they are.
             Value::Block(b) if b.name == crate::capture_takeover::ESCAPE_MOVE => {
                 let mut s = st;
-                if let Some(Value::Set(o, _)) = b.operators.last().map(Value::unspan) {
+                // Read as a hand-over only where the block does one: its first statement copies
+                // a closure's capture slot into that closure's owner slot.  A block without it
+                // is read as the ops it is, so a move that lost its hand-over is still caught.
+                let names = |n: &Value, op: &str| {
+                    matches!(n.unspan(), Value::Call(d, _)
+                    if self.data.def(*d).name() == op)
+                };
+                let hands_over = b.operators.first().is_some_and(|op| {
+                    matches!(op.unspan(), Value::Call(d, a)
+                        if self.data.def(*d).name() == "OpSetDbRef"
+                            && a.len() == 3
+                            && names(&a[0], "OpFnRefClosure")
+                            && names(&a[2], "OpGetDbRef"))
+                });
+                if hands_over && let Some(Value::Set(o, _)) = b.operators.last().map(Value::unspan)
+                {
                     let v = Self::read(&s, *o);
                     Self::hand_on_var(&mut s, Some(*o), &v);
+                    self.escape_moved.insert(*o);
                 }
                 self.seq(&b.operators, s)
             }

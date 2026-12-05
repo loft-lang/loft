@@ -1096,6 +1096,9 @@ struct Run<'a> {
     /// The ended generations a re-mint made of a store records were placed in
     /// (`remint_ends_placed`): a reference to one written into a field is a use after its end.
     reminted: BTreeSet<SKey>,
+    /// The owners an escape move took on some path (`capture_takeover::ESCAPE_MOVE`): a re-mint
+    /// of one ends no alias of its store — the names holding it are the closure that took it.
+    escape_moved: BTreeSet<u16>,
     /// The `OpDistinctStore(v, w)` tests whose THEN branch is being read, `(v, w)`.
     distinct_guards: Vec<(u16, u16)>,
     /// The function's answer, joined over every return.
@@ -1531,6 +1534,7 @@ fn run_fn<'a>(
         line: 0,
         end_lines: BTreeMap::new(),
         reminted: BTreeSet::new(),
+        escape_moved: BTreeSet::new(),
         distinct_guards: Vec::new(),
         answer: Summary::Bottom,
         imprecise: false,

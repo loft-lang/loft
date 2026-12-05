@@ -209,7 +209,16 @@ impl Run<'_> {
                 // record stores (`u.2` of `(s, w, (h, w))`) are their work-refs' to free.
                 let text_of_member = d == ops.text_free && x >= MEMBER_BASE;
                 if !dropped && !text_of_member {
-                    self.end(&mut st, x, &name, true);
+                    // An owner an escape move took on some path: there it is null and the
+                    // closure holds the store; on the others it is the store's only name.
+                    // Either way the store leaves this frame's hands, as the take-over's
+                    // release reads (`capture_takeover::ESCAPE_MOVE`, "capture takeover").
+                    if self.escape_moved.contains(&x) && name == "OpFreeRef" {
+                        let v = Self::read(&st, x);
+                        Self::hand_on_var(&mut st, Some(x), &v);
+                    } else {
+                        self.end(&mut st, x, &name, true);
+                    }
                 }
             }
             return st;
@@ -220,6 +229,15 @@ impl Run<'_> {
             let mut st = st;
             // A capture SLOT freed unless the witness names its store.
             if self.free_slot_unless_witness(args, &name, &mut st) {
+                return st;
+            }
+            // A moved owner's guarded release leaves the store with the closure or frees it, as
+            // its plain free does above (`capture_takeover::ESCAPE_MOVE`).
+            if let Some(x) = Self::first_var(args, 0)
+                && self.escape_moved.contains(&x)
+            {
+                let v = Self::read(&st, x);
+                Self::hand_on_var(&mut st, Some(x), &v);
                 return st;
             }
             if let Some(x) = Self::first_var(args, 0) {
@@ -362,7 +380,16 @@ impl Run<'_> {
                 .copied()
                 .filter(|r| Self::pts(st, *r).contains(&Pt::Store(k)))
                 .collect();
-            if aliases_end && held_by_x && record && !is_link(x) && info_of(st, k).has(LIVE) {
+            // An owner an escape move took on some path: on that path it holds nothing and the
+            // closure holding the store is its receiver; on the others it is the store's only
+            // name — so its re-mint ends no alias (`capture_takeover::ESCAPE_MOVE`).
+            if aliases_end
+                && held_by_x
+                && record
+                && !is_link(x)
+                && !self.escape_moved.contains(&x)
+                && info_of(st, k).has(LIVE)
+            {
                 for (&r, p) in &st.vars {
                     if r != x
                         && !gone.contains(&r)

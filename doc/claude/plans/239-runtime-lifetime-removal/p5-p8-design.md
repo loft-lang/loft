@@ -116,7 +116,7 @@ temp (a literal's work reference) with an `Owner` or `Captured` hook plan, the e
 a closure `g = factory(O)` known on that path is followed by the move — `OpSetDbRef(closure(f),
 own, OpGetDbRef(closure(f), slot))`, then `O = null` (a null into a compiler temp releases
 nothing) — and `O` leaves the run-time take-over.  An owner with any other use of a holder (a
-return, a field, an argument) stays with the take-over.  It runs under `LOFT_ESCAPE_MOVE=1` only (see the record below).
+return, a field, an argument) stays with the take-over.  `LOFT_NO_ESCAPE_MOVE=1` keeps it all.
 - The issue's program answers `101` on both backends with no take-over block (strict stores,
   poison, leak check clean); the 94 closure cells answer as before on both backends.
 - Take-over blocks per 2747 cell: parameter 36 → 10, field/element 42 → 30, element 76 → 60,
@@ -157,11 +157,14 @@ return, a field, an argument) stays with the take-over.  It runs under `LOFT_ESC
   before on both backends (strict stores, poison, leak check); the issue's program answers
   `101` with none.
 - Falsified: no move placed → a use after free (field cell) and `303` (parameter cell).
-- **Opt-in for now** (PR #2770): the store records do not yet read every move the pass places —
-  the escape-move block is handed on (`store_records::eval`, "capture escape move"), but the
-  2747 cells still read STATIC under `own_sweep --cell` with the move on, CLEAN with it off.
-  The records' half is owed (STORE_RECORDS.md § Every new defect) before the move runs by
-  default; until then `LOFT_ESCAPE_MOVE=1` turns it on and the take-over carries every shape.
+- **The records' half** (after PR #2770's first run, where the records ratchet read 68 findings
+  in the 2747 cells and the move went opt-in): an owner leaves the take-over only where a move
+  is placed for it (a holder that never escapes keeps it); the records read a "capture escape
+  move" block that does the hand-over as the owner's store handed on, and from then on the
+  owner's re-mint ends no alias and its free, plain or guarded, reads as the store handed on
+  (STORE_RECORDS.md § The record, *Call, factory*).  All seven 2747 cells read CLEAN under
+  `own_sweep --cell` with the move on; a build whose block drops the hand-over reads CAUGHT
+  (field, parameter and vector cells).  The move runs by default again.
 - **What stays is S9's**, by kind: an owner used after the escape (the parameter cell's c6,
   the field cell's c8, the vector cell's c1, the new vector cell), and an owner whose end still
   owes hooks the closure does not run (the `Except` and `Element` plans: the element and except

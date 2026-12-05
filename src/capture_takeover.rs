@@ -94,10 +94,8 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
     }
     // @PLN239 P5 S4 (loft#2747): the owners whose every escape is decided here take the move
     // at the escape and leave the run-time take-over below.
-    // Opt-in until the store records read every move it places (@PLN239 P5 S4, owed: the
-    // records' half — STORE_RECORDS.md § Every new defect); the take-over carries each shape
-    // meanwhile.  `LOFT_ESCAPE_MOVE=1` turns it on.
-    if crate::env_once!(std::env::var_os("LOFT_ESCAPE_MOVE").is_some()) {
+    // `LOFT_NO_ESCAPE_MOVE=1` leaves every owner to the take-over.
+    if !crate::env_once!(std::env::var_os("LOFT_NO_ESCAPE_MOVE").is_some()) {
         let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
         let moved = escape_moves(data, database, d_nr, &owners, &mut code);
         data.definitions[d_nr as usize].code = code;
@@ -342,7 +340,7 @@ fn dead_after_every(
 /// `OpFreeRef`, `OpFnRefDetachShared`) and escapes into function-value locals, and at every escape
 /// the holder's `g = factory(O)` is known on that path, with `O` not minted again since.  Any
 /// other use — a return, a field, an argument — leaves `O` to the run-time take-over.  Answers
-/// the owners it moved.  Runs only under `LOFT_ESCAPE_MOVE=1` (see the call in `rewrite`).
+/// the owners it moved.  `LOFT_NO_ESCAPE_MOVE=1` leaves every owner to the take-over.
 #[expect(
     clippy::too_many_lines,
     reason = "one pass over the function: candidates, holders, facts, liveness and placement share their tables; @PLN239 P5 S9 removes most of it"
@@ -687,7 +685,13 @@ fn escape_moves(
     let mut moved: Vec<u16> = candidates
         .iter()
         .copied()
-        .filter(|o| !refused.contains(o) && holders.iter().any(|&(_, p)| p == *o))
+        // Only an owner the move is placed for leaves the take-over: one whose holders never
+        // escape (`f = mk(o)` kept in scope to the end) still needs it at the owner's end.
+        .filter(|o| {
+            !refused.contains(o)
+                && holders.iter().any(|&(_, p)| p == *o)
+                && escapes.iter().any(|&(_, p, _)| p == *o)
+        })
         .collect();
     moved.sort_unstable();
     moved.dedup();
