@@ -133,7 +133,8 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
 /// is the owner itself (a record named directly) or a field of it (`mk(o.inner)`, any depth).
 /// A vector names the record local its store hangs from (`store_owner`: `w` of `__vdb_1`), and
 /// that local is the owner.  Which hooks the owner's end still owes is the candidate filter's
-/// test (`escape_moves`).  An element lives in its vector: it keeps the run-time take-over.
+/// test (`escape_moves`); for an element (`mk(vs[0])`) that admits only a vector whose
+/// elements own nothing droppable, so no sibling's hook is skipped.
 fn escape_holds(
     data: &Data,
     database: &crate::database::Stores,
@@ -149,7 +150,6 @@ fn escape_holds(
         if let Some(place) = args
             .get(c.param)
             .and_then(|a| owner_place(data, database, vars, a))
-            && place.element.is_none()
             && candidates.contains(&store_owner(vars, place.var))
         {
             out.push((store_owner(vars, place.var), c));
