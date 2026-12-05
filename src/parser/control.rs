@@ -10323,7 +10323,11 @@ impl Parser {
     /// The source of [`Self::unless_source_is_buffer`]'s guard, where there is one.
     fn copy_source_may_be_buffer(&self, orig: &Value) -> Option<u16> {
         match orig.unspan() {
-            Value::Var(src) if self.ret_copy_may_alias && crate::keys::self_copy_guard() => {
+            Value::Var(src)
+                if self.ret_copy_may_alias
+                    && !self.ret_buffer_tested_absent
+                    && crate::keys::self_copy_guard() =>
+            {
                 Some(*src)
             }
             _ => None,
@@ -10334,6 +10338,33 @@ impl Parser {
         let td = self.return_copy_type(td);
         if let Value::Return(inner) = tail {
             return self.materialize_return_into(td, inner, w);
+        }
+        // `@FR-F-Ret`, loft#2673 — a leaf that IS the buffer is already where the copy would put
+        // it; copied, `OpDatabase(w)` cleared the record and the copy read the cleared record.
+        if matches!(tail.unspan(), Value::Var(v) if *v == w) {
+            return;
+        }
+        // @PLN239 P2 S5 — a `??` whose subject is the buffer itself (`palt(p) ?? p`, the `??`
+        // temp renamed onto it) answers the buffer on its present arm and copies only on its
+        // default arm, where the buffer has just tested absent: per arm, with no store test.
+        let tests = PresenceTests {
+            conv: self.data.def_nr("OpConvBoolFromRef"),
+            not: self.data.def_nr("OpNot"),
+            is_null: self.data.def_nr("OpRefIsNull"),
+        };
+        if !crate::env_once!(std::env::var_os("LOFT_NO_NCC_ARM_COPY").is_some())
+            && let Some(f) = ncc_default_arm_of_buffer(tail, w, &tests)
+        {
+            self.state_route("materialize_return_into=ncc-arms");
+            let outer = std::mem::replace(&mut self.ret_buffer_tested_absent, true);
+            self.materialize_return_into(td, f, w);
+            self.ret_buffer_tested_absent = outer;
+            if let Value::Block(bl) = tail.unspan_mut()
+                && matches!(bl.result.base(), Type::Reference(_, _))
+            {
+                bl.result = Type::Reference(td, Deps::frame1(w));
+            }
+            return;
         }
         // A branch that can yield null is copied ARM BY ARM, and a null arm is left as it
         // is: `OpCopyRecord` of the whole branch filled `w` on the null path too, so
@@ -17562,4 +17593,38 @@ fn assigns_var(op: &Value, v: u16) -> bool {
         }
     });
     found
+}
+
+/// The operators a presence test is spelled with, by definition number.
+struct PresenceTests {
+    conv: u32,
+    not: u32,
+    is_null: u32,
+}
+
+/// @PLN239 P2 S5 — the default arm of a `??` block (`ncc`) whose subject is the return buffer
+/// `w`: `{ w = <call>; if OpConvBoolFromRef(w) w else <default> }`.  `None` for any other shape.
+fn ncc_default_arm_of_buffer<'a>(
+    tail: &'a mut Value,
+    w: u16,
+    tests: &PresenceTests,
+) -> Option<&'a mut Value> {
+    let Value::Block(bl) = tail.unspan_mut() else {
+        return None;
+    };
+    if bl.name != "ncc" {
+        return None;
+    }
+    let Value::If(c, t, f) = bl.operators.last_mut()?.unspan_mut() else {
+        return None;
+    };
+    let is_w = |v: &Value| matches!(v.unspan(), Value::Var(x) if *x == w);
+    let tested = match c.unspan() {
+        Value::Call(d, a) if *d == tests.conv && a.len() == 1 => is_w(&a[0]),
+        Value::Call(d, a) if *d == tests.not && a.len() == 1 => {
+            matches!(a[0].unspan(), Value::Call(n, b) if *n == tests.is_null && b.len() == 1 && is_w(&b[0]))
+        }
+        _ => false,
+    };
+    (tested && is_w(t)).then_some(&mut **f)
 }
