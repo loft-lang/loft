@@ -75,7 +75,7 @@ a value whose arms split.
 | S3 | BUILT, cut, gated | `fb321ae956` | probes and cells right on both backends; falsified; the S2+S3 run gate is clean over 225 files (52 corpus, 173 suite cells); reach in the corpus: 1 decider |
 | S4 | BUILT, gated | `ff1d4a2d08`, `ad2cd57ae4` | `a ?? b` over a local subject takes S3's placement (`f() ?? b` does not, S4's record); the run gate is clean over the 15 files S4 changes (3 corpus, 12 suite cells); the release placement is the code S3's falsifier went red on; the alias check is inert (S4's record) |
 | S5 | BUILT, gated | `e946ac8677` | a `??` tail whose subject is the buffer copies its default arm in place; the corpus emission is identical (no program has the shape), 2 suite cells change, run gate clean; falsified on the 2673 cell |
-| S6 | BUILT | `025a7c63fd` | a lifted keyed `??` whose subject call was handed no store releases its subject temp plainly; the gate is running |
+| S6 | measured, built, red, reverted | `025a7c63fd`, reverted `8cb68634b6` | the residue is keyed `??` lifts that own on one arm and view on the other — P3's mixed local (S6's record) |
 | S7 | open | — | |
 
 Census, S2 against `d073ae48fd` (`runtime_lifetime.py --emitted --c`): IR M3 1682 → 1074,
@@ -282,6 +282,35 @@ bind, the precedent `lift_delivered_move`, `src/scopes/scan_set.rs:2598`); the a
 delivers a named local the bind copies (P2-R1) or moves when the local is dead after.  The local
 then owns on every arm and its free is plain.  Compare: the gate; cells loft#2648, loft#2737.
 Red: a double hook (loft#2737's shape) or a leak of the default.
+
+*Record (2026-12-05).*  Reach first.  Lifts freed against a witness, over the 2,525 programs:
+602 sites in 143 files, by witness — a call's buffer `__ref_N` 376 (G1, P4), a named local 139,
+`__ret_N`/`__retbuf` 70, the rest 17.  Of the named-local ones, 56 lifts hold a `??`.  The
+canonical bind `x = mk() ?? d` already has no store test (the default arm hands `d` over under
+a path flag, `__hoff_d`, loft#1515); records and owned vectors already take the parser's view
+model (`parse_ncc`, @PLN102 and loft#1506): the `??` temp owns, the consumer borrows.  What
+remains is the KEYED kinds (hash, sorted, index, spatial, trie), which `parse_ncc` marks
+never-free on purpose: a bind's `OpReplaceKeyed` takes the store and frees its source.  A
+keyed `??` handed to a call (`ch(maybe(c) ?? d)`, cells 2643 and `Col-Group`) leaves the lift
+owning on the present arm and viewing `d` on the default arm, released by
+`OpFreeRefIfDistinct(lift, d)`.
+
+Built and reverted: at `lift_set`, a lifted keyed `??` whose subject call was handed no store
+gave the subject temp the lift's scope, cleared its never-free mark and dropped the lift's
+witness, so the subject's plain release freed the call's store or null.  k2 and 2643 went
+clean, guarded lifts 3 → 0 and 7 → 3.  The gate went red on two suite cells, each a double
+free, falsifying the premise that a lift only reads:
+
+- `N-Coal/a-spatial-or-trie-call-result-outlives-its-coalesce`: the lift is handed to a bind
+  (`a = spatial() ?? d`), which frees what the subject now frees too.
+- `L-CapHeap/a-lambda-reads-its-captures-inside-a-comprehension-…`: another leg still frees the
+  lift under its own guard.
+
+What consumes a lift is decided after `lift_set`, so the lift cannot make the subject the owner
+there.  A local that owns on one arm and views on the other is P3's subject (one ownership per
+local, S5's classifier), and the keyed `??` lift is one such local: it moves to P3, with
+probes k1–k3 and the two red cells.  Corpus reach was nil (`IDENTICAL 638/638`); the census
+did not move.
 
 **S7 — retire the guards (XS).** Once the census reads zero, delete `hooks_follow_returned_frees`
 (and `LOFT_NO_RETURNED_HOOK_GUARD`) and `free_vars.rs:822`'s guard.  Byte-identical over the
