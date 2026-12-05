@@ -76,7 +76,7 @@ impl Parser {
             } else {
                 crate::keys::literal_member_copy()
             })
-            && let Type::Reference(_, deps) = &bl.result
+            && let Type::Reference(_, deps) = bl.result.base()
             && !deps.is_empty()
         {
             let tp = Type::Reference(d_nr, deps.clone());

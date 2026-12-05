@@ -1650,7 +1650,7 @@ fn adopting_record(data: &Data, function: &Function, c: u16) -> Option<u16> {
     let name = function.name(c);
     (0..function.next_var()).find(|&w| {
         is_record_local(function, w)
-            && matches!(function.tp(w), Type::Reference(r, _)
+            && matches!(function.tp(w).base(), Type::Reference(r, _)
                 if data.def(*r).name.starts_with("__closure_")
                     && (0..data.attributes(*r)).any(|a| capture_name(data, *r, a) == name))
     })
