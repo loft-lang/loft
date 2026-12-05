@@ -227,6 +227,62 @@ pub fn effect_free(data: &Data) -> HashSet<u32> {
     })
 }
 
+/// Does user function `f` act on nothing but what it is handed and the stores it makes — a body
+/// of read, arithmetic and write operators, pure natives and calls of such functions, with no
+/// output, no closure call and no recursion?  The `lost-write` lint's question (`@FR-B-Copy`):
+/// a call of one whose written parameters are all handed the copy lets nothing of the copy out,
+/// so the copy's read inside it observes nothing.  A recursive, native or unknown callee answers
+/// no, so the lint misses a lost write rather than reports one that is not.
+pub(crate) fn effect_confined(
+    data: &Data,
+    f: u32,
+    memo: &mut crate::fxhash::FxHashMap<u32, bool>,
+    visiting: &mut Vec<u32>,
+) -> bool {
+    if let Some(&c) = memo.get(&f) {
+        return c;
+    }
+    let def = data.def(f);
+    if !matches!(def.def_type, DefType::Function)
+        || matches!(def.code(), Value::Null)
+        || visiting.contains(&f)
+    {
+        return false;
+    }
+    visiting.push(f);
+    let mut ok = true;
+    def.code().any_node(&mut |n| {
+        match n {
+            Value::Call(d, args) => {
+                if (*d as usize) >= data.definitions.len() {
+                    ok = false;
+                } else {
+                    let name = data.def(*d).name();
+                    if name.starts_with("Op") || matches!(data.def(*d).code(), Value::Null) {
+                        if !(reads_only(name) || crate::shared_call::pure_native(data, *d)) {
+                            // A write lands in a store a variable of `f` holds: its own, or one
+                            // it was handed.  Any other operator may reach the outside.
+                            ok = own_writes(name).is_some_and(|ts| {
+                                ts.iter()
+                                    .flatten()
+                                    .all(|&t| args.get(t).and_then(|a| root(a, data)).is_some())
+                            });
+                        }
+                    } else {
+                        ok = effect_confined(data, *d, memo, visiting);
+                    }
+                }
+            }
+            Value::CallRef(..) | Value::Yield(_) | Value::Parallel(_) => ok = false,
+            _ => {}
+        }
+        !ok
+    });
+    visiting.pop();
+    memo.insert(f, ok);
+    ok
+}
+
 /// What a wrapper's call is: a read of one call of `inner`.
 #[derive(Clone)]
 pub struct Projection {

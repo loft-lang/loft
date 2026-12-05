@@ -8345,8 +8345,10 @@ fn report_lost_field_writes(
 /// lands in the copy and is freed with it.  Answers whether it reported.
 ///
 /// A backward liveness pass over the body for `v` and every local bound from it.  Anything the
-/// pass cannot follow — a jump inside an expression, an iterator, a generator — counts as a
-/// read, so it under-approximates: a write it reports is lost on every run that reaches it.
+/// pass cannot follow — a jump inside an expression that names the copy, an iterator, a
+/// generator — counts as a read, so it under-approximates: a write it reports is lost on every
+/// run that reaches it.  A statement that writes the copy and nothing else is no read of it
+/// (`for … { box_add(q, …) }`): the next pass reads the copy only to write it again.
 fn report_writes_dead_after(
     data: &Data,
     def: &crate::data::Definition,
@@ -8416,6 +8418,7 @@ fn report_writes_dead_after(
                         | Type::Enum(_, false, _)
                 )
                 && mentions_any(rhs, &group)
+                && !answers_apart(data, rhs, &group)
             {
                 group.insert(*to);
             }
@@ -8437,6 +8440,8 @@ fn report_writes_dead_after(
         line: None,
         lost: Vec::new(),
         acc: Vec::new(),
+        params: HashMap::default(),
+        confined: HashMap::default(),
     };
     walk.live_in(&def.code, false, true);
     if walk.lost.is_empty() {
@@ -8457,6 +8462,30 @@ fn report_writes_dead_after(
         report_dead_after_write(func.name(v), file, (line, col), diags);
     }
     true
+}
+
+/// Is `rhs` a call whose result views none of `group` (`@FR-B-Copy`, `@FR-F-Ret`)?  A loft
+/// function's result views only the parameters its return type's deps name — the borrow fact
+/// the scope pass trusts — so `g = balustrade_quads(q, …)`, built in the caller's own return
+/// buffer, holds no part of the copy `q` and reading `g` is no read of `q`.  A function that
+/// returns a place (`returned_ref`) or has no loft body answers no: its result may be the copy.
+fn answers_apart(data: &Data, rhs: &Value, group: &HashSet<u16>) -> bool {
+    let Value::Call(fn_nr, args) = rhs.unspan() else {
+        return false;
+    };
+    let def = data.def(*fn_nr);
+    if def.returned_ref
+        || def.name().starts_with("Op")
+        || *def.code() == Value::Null
+        || !matches!(def.def_type, DefType::Function)
+    {
+        return false;
+    }
+    !def
+        .returned()
+        .depend()
+        .iter()
+        .any(|&j| args.get(j as usize).is_none_or(|a| mentions_any(a, group)))
 }
 
 /// One [`report_writes_dead_after`] finding, with the `&` cure.
@@ -8557,6 +8586,10 @@ struct PathLive<'a> {
     /// [`Self::stmt`]'s per-variable access counts, reset for each statement: one buffer for
     /// the walk, not one per statement (`tests/frontend_counts.rs`).
     acc: Vec<(u16, u16)>,
+    /// [`callee_written_params`]' memo, for [`Self::call_writes`].
+    params: HashMap<u32, HashSet<u16>>,
+    /// [`crate::pure_reuse::effect_confined`]'s memo, for [`Self::writes_only_the_copy`].
+    confined: HashMap<u32, bool>,
 }
 
 impl PathLive<'_> {
@@ -8652,7 +8685,7 @@ impl PathLive<'_> {
     /// One statement the walk treats as a unit.
     fn stmt(&mut self, node: &Value, out: bool, report: bool) -> bool {
         if holds_jump(node) {
-            return true;
+            return self.jump_live(node, out);
         }
         self.acc.clear();
         self.acc.resize(self.func.var_count(), (0, 0));
@@ -8664,6 +8697,7 @@ impl PathLive<'_> {
                 writes += u32::from(w);
             }
         }
+        writes += self.call_writes(node);
         if report && writes > 0 && !out {
             let at = match (self.span, self.line) {
                 (Some(p), Some(l)) if p.line != l => Some(Position {
@@ -8681,11 +8715,120 @@ impl PathLive<'_> {
             };
             self.lost.push(at);
         }
+        // A statement that writes the copy and nothing else reads it only to write it: the
+        // next pass of a loop (`for … { box_add(q, …) }`, `q.n += i`) observes nothing.
+        if writes > 0 && self.writes_only_the_copy(node) {
+            return out;
+        }
         // A whole rebind of `v` to a fresh copy ends the old one, when nothing else views it.
         let kills = self.group.len() == 1
             && matches!(node.unspan(), Value::Set(to, rhs) if *to == self.v
                 && place_root(rhs, self.data) != Some(self.v));
         reads > 0 || (out && !kills)
+    }
+
+    /// Liveness before a statement that jumps from inside an expression — a `for` header's
+    /// `i = {… if done break …}`.  One that never names the copy is live where its successors
+    /// are: after it, at each loop it breaks or continues, and nowhere past a `return`.  One
+    /// that names the copy, or holds a loop of its own (whose jumps count from it), counts as
+    /// a read: the walk cannot follow it, so it keeps every write before it quiet.
+    fn jump_live(&self, node: &Value, out: bool) -> bool {
+        let mut live = out || mentions_any(node, self.group);
+        node.walk(&mut |n| match n {
+            Value::Loop(_) | Value::Iter(..) | Value::Yield(_) => live = true,
+            Value::Break(k) => live |= Self::jump(&self.breaks, *k),
+            Value::Continue(k) => live |= Self::jump(&self.continues, *k),
+            _ => {}
+        });
+        live
+    }
+
+    /// Does `node` act on the copy and on nothing else (`@FR-B-Copy`)?  A statement that writes
+    /// it — an operator store or a call that answers nothing — whose every operator only reads
+    /// or writes into the copy's own variable, whose every call is [`crate::pure_reuse::effect_confined`] with
+    /// each parameter it writes handed the copy, and which binds no other local: what it reads
+    /// of the copy goes back into the copy.  Any other shape answers no, so a read stays a read.
+    fn writes_only_the_copy(&mut self, node: &Value) -> bool {
+        let data = self.data;
+        let top_quiet = match node.unspan() {
+            Value::Call(d, _) if data.def(*d).name().starts_with("Op") => {
+                crate::pure_reuse::write_target(data.def(*d).name()).is_some()
+            }
+            Value::Call(d, _) => data.def(*d).returned == Type::Void,
+            _ => false,
+        };
+        if !top_quiet {
+            return false;
+        }
+        let (v, group) = (self.v, self.group);
+        let (params, confined) = (&mut self.params, &mut self.confined);
+        let in_copy = |a: &Value| {
+            let roots = arg_roots(data, a);
+            !roots.is_empty() && roots.iter().all(|r| *r == v)
+        };
+        let mut ok = true;
+        node.any_node(&mut |n| {
+            match n {
+                Value::Call(d, args) => {
+                    let name = data.def(*d).name();
+                    if name.starts_with("Op") || *data.def(*d).code() == Value::Null {
+                        if let Some(t) = crate::pure_reuse::write_target(name) {
+                            ok = args.get(t).is_some_and(in_copy);
+                        } else {
+                            ok = crate::pure_reuse::reads_only(name)
+                                || crate::shared_call::pure_native(data, *d);
+                        }
+                    } else if crate::pure_reuse::effect_confined(data, *d, confined, &mut Vec::new())
+                    {
+                        let written = callee_written_params(data, *d, params, &mut Vec::new());
+                        ok = args
+                            .iter()
+                            .enumerate()
+                            .all(|(i, a)| !written.contains(&(i as u16)) || in_copy(a));
+                    } else {
+                        ok = false;
+                    }
+                }
+                Value::Set(to, _) => ok = group.contains(to),
+                Value::CallRef(..)
+                | Value::Yield(_)
+                | Value::Parallel(_)
+                | Value::Iter(..)
+                | Value::Return(_)
+                | Value::Break(_)
+                | Value::Continue(_) => ok = false,
+                _ => {}
+            }
+            !ok
+        });
+        ok
+    }
+
+    /// The writes `node` makes through a CALL (`@FR-B-Copy`): the copy handed to a parameter the
+    /// callee writes through (`q = out.quads; box_add(q, …)`) is written as surely as by a field
+    /// store — [`classify_access`] counts the argument a read only.  Only the copy itself counts:
+    /// the group is wide for READS, and a local whose bind merely mentions the copy — a link
+    /// indexed by one of its fields (`b = &s.buffers[old.at]`), a plain bind of a part, which is
+    /// a copy of its own — is not written into it.  A callee with no loft body, or a parameter
+    /// it only reads, counts as no write: a write the walk misses is never reported.
+    fn call_writes(&mut self, node: &Value) -> u32 {
+        let (data, v) = (self.data, self.v);
+        let params = &mut self.params;
+        let mut writes = 0u32;
+        node.walk(&mut |n| {
+            if let Value::Call(callee, args) = n
+                && !data.def(*callee).name().starts_with("Op")
+                && *data.def(*callee).code() != Value::Null
+            {
+                let written = callee_written_params(data, *callee, params, &mut Vec::new());
+                for (i, arg) in args.iter().enumerate() {
+                    if written.contains(&(i as u16)) && arg_roots(data, arg).contains(&v) {
+                        writes += 1;
+                    }
+                }
+            }
+        });
+        writes
     }
 }
 
