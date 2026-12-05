@@ -55,89 +55,32 @@ fn the_selfhost_tests_pass_on_an_emitted_image() {
 
     let kernels = tmp.join("kernels");
     fa::create_dir_all(&kernels).expect("kernel images");
-    for entry in fa::read_dir(root().join("selfhost/kernels")).expect("selfhost/kernels") {
-        let source = entry.os_spelling();
-        // Only the kernels: a run beside them leaves a `.loft/` cache directory there.
-        if fa::extension(&source).as_deref() != Some("loft") {
-            continue;
+    // Only the kernels: a run beside them leaves a `.loft/` cache directory there.
+    let sources: Vec<(PathBuf, String)> = fa::read_dir(root().join("selfhost/kernels"))
+        .expect("selfhost/kernels")
+        .into_iter()
+        .map(|entry| entry.os_spelling())
+        .filter(|source| fa::extension(source).as_deref() == Some("loft"))
+        .filter_map(|source| fa::file_stem(&source).map(|stem| (source, stem)))
+        .collect();
+    // Four `loft` runs a kernel, each independent of every other kernel's: run the kernels side
+    // by side.  In a row they were the test's whole time (309 s on the Windows runner, past the
+    // duration gate's 300 s).
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(2, 8));
+    std::thread::scope(|s| {
+        for _ in 0..workers {
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some((source, stem)) = sources.get(i) else {
+                        break;
+                    };
+                    emit_kernel(source, stem, &kernels);
+                }
+            });
         }
-        let Some(stem) = fa::file_stem(&source) else {
-            continue;
-        };
-        let emitted = loft::platform::process::harness_command(loft())
-            .arg("--emit-image")
-            .arg(kernels.join(format!("{stem}.store")))
-            .arg(&source)
-            .env("LOFT_NO_CACHE", "1")
-            .output()
-            .expect("run loft --emit-image");
-        assert!(
-            emitted.status.success(),
-            "emit-image {stem}: {}",
-            String::from_utf8_lossy(&emitted.stderr)
-        );
-        // The Rust compiler's bytecode for the same program, which the generated operator table
-        // runs (`selfhost/tests/fill.loft`, @PLN91 1b-fill-port.md).
-        let run_image = loft::platform::process::harness_command(loft())
-            .arg("--emit-run-image")
-            .arg(kernels.join(format!("{stem}.run")))
-            .arg(&source)
-            .env("LOFT_NO_CACHE", "1")
-            .output()
-            .expect("run loft --emit-run-image");
-        assert!(
-            run_image.status.success(),
-            "emit-run-image {stem}: {}",
-            String::from_utf8_lossy(&run_image.stderr)
-        );
-        // The Rust interpreter's frame for the same program — every variable's slot as the
-        // compiler laid it out: the oracle `selfhost/tests/frame.loft` compares with (@PLN91
-        // F-1 probe PF1).
-        let slots = loft::platform::process::harness_command(loft())
-            .arg("introspect")
-            .arg("--show-slots")
-            .arg("--slots-out")
-            .arg(kernels.join(format!("{stem}.slots")))
-            .arg(&source)
-            .env("LOFT_NO_CACHE", "1")
-            .output()
-            .expect("run loft introspect");
-        assert!(
-            slots.status.success(),
-            "introspect {stem}: {}",
-            String::from_utf8_lossy(&slots.stderr)
-        );
-        // The C generator's type table for the same program: the oracle the loft-derived
-        // table is compared with (@PLN91 S3, `selfhost/tests/types.loft`).
-        // Kept beside the image: the units are also what the loft-written generator's passes
-        // are checked on (`selfhost/tests/cgen_tidy.loft`).
-        let c = kernels.join(format!("{stem}.c"));
-        // `LOFT_NO_COMPLETE_WRITE` (values unchanged, (R-Switch)) makes the C generator fill
-        // every appended record from its default image, so each element type's image is
-        // there for P6 to compare.
-        let emitted_c = loft::platform::process::harness_command(loft())
-            .arg("--emit-c")
-            .arg(&c)
-            .arg(&source)
-            .env("LOFT_NO_CACHE", "1")
-            .env("LOFT_NO_COMPLETE_WRITE", "1")
-            .output()
-            .expect("run loft --emit-c");
-        assert!(
-            emitted_c.status.success(),
-            "emit-c {stem}: {}",
-            String::from_utf8_lossy(&emitted_c.stderr)
-        );
-        let emitted_source = fa::read_to_string(&c).expect("the emitted C");
-        let table = c_type_table(&emitted_source);
-        fa::write(kernels.join(format!("{stem}.ctypes")), table).expect("the C type table");
-        // And its default images (P6): what `OpNewRecord` fills an element with.
-        fa::write(
-            kernels.join(format!("{stem}.cdflt")),
-            c_default_images(&emitted_source),
-        )
-        .expect("the C default images");
-    }
+    });
 
     let tested = loft::platform::process::harness_command(loft())
         .arg("test")
@@ -156,6 +99,84 @@ fn the_selfhost_tests_pass_on_an_emitted_image() {
         tested.status.success() && out.contains("passed") && !out.contains("FAIL"),
         "selfhost tests:\n{out}\n{err}"
     );
+}
+
+/// One kernel's artefacts in `kernels`: its image, the Rust compiler's bytecode, the Rust
+/// interpreter's frame, and the C generator's type table and default images.
+fn emit_kernel(source: &std::path::Path, stem: &str, kernels: &std::path::Path) {
+    let emitted = loft::platform::process::harness_command(loft())
+        .arg("--emit-image")
+        .arg(kernels.join(format!("{stem}.store")))
+        .arg(source)
+        .env("LOFT_NO_CACHE", "1")
+        .output()
+        .expect("run loft --emit-image");
+    assert!(
+        emitted.status.success(),
+        "emit-image {stem}: {}",
+        String::from_utf8_lossy(&emitted.stderr)
+    );
+    // The Rust compiler's bytecode for the same program, which the generated operator table
+    // runs (`selfhost/tests/fill.loft`, @PLN91 1b-fill-port.md).
+    let run_image = loft::platform::process::harness_command(loft())
+        .arg("--emit-run-image")
+        .arg(kernels.join(format!("{stem}.run")))
+        .arg(source)
+        .env("LOFT_NO_CACHE", "1")
+        .output()
+        .expect("run loft --emit-run-image");
+    assert!(
+        run_image.status.success(),
+        "emit-run-image {stem}: {}",
+        String::from_utf8_lossy(&run_image.stderr)
+    );
+    // The Rust interpreter's frame for the same program — every variable's slot as the
+    // compiler laid it out: the oracle `selfhost/tests/frame.loft` compares with (@PLN91
+    // F-1 probe PF1).
+    let slots = loft::platform::process::harness_command(loft())
+        .arg("introspect")
+        .arg("--show-slots")
+        .arg("--slots-out")
+        .arg(kernels.join(format!("{stem}.slots")))
+        .arg(source)
+        .env("LOFT_NO_CACHE", "1")
+        .output()
+        .expect("run loft introspect");
+    assert!(
+        slots.status.success(),
+        "introspect {stem}: {}",
+        String::from_utf8_lossy(&slots.stderr)
+    );
+    // The C generator's type table for the same program: the oracle the loft-derived
+    // table is compared with (@PLN91 S3, `selfhost/tests/types.loft`).
+    // Kept beside the image: the units are also what the loft-written generator's passes
+    // are checked on (`selfhost/tests/cgen_tidy.loft`).
+    let c = kernels.join(format!("{stem}.c"));
+    // `LOFT_NO_COMPLETE_WRITE` (values unchanged, (R-Switch)) makes the C generator fill
+    // every appended record from its default image, so each element type's image is
+    // there for P6 to compare.
+    let emitted_c = loft::platform::process::harness_command(loft())
+        .arg("--emit-c")
+        .arg(&c)
+        .arg(source)
+        .env("LOFT_NO_CACHE", "1")
+        .env("LOFT_NO_COMPLETE_WRITE", "1")
+        .output()
+        .expect("run loft --emit-c");
+    assert!(
+        emitted_c.status.success(),
+        "emit-c {stem}: {}",
+        String::from_utf8_lossy(&emitted_c.stderr)
+    );
+    let emitted_source = fa::read_to_string(&c).expect("the emitted C");
+    let table = c_type_table(&emitted_source);
+    fa::write(kernels.join(format!("{stem}.ctypes")), table).expect("the C type table");
+    // And its default images (P6): what `OpNewRecord` fills an element with.
+    fa::write(
+        kernels.join(format!("{stem}.cdflt")),
+        c_default_images(&emitted_source),
+    )
+    .expect("the C default images");
 }
 
 /// The default images in an emitted C program
