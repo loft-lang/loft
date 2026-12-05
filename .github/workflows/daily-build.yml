@@ -203,7 +203,7 @@ jobs:
           # The same artefact checks as release.yml's smoke: dynamically linked, so it can
           # load a library's native code, and no glibc newer than the row's floor.
           if [ -n "${{ matrix.glibc }}" ]; then
-            readelf -l "$exe" | grep -q 'program interpreter' \
+            grep -q 'program interpreter' <<< "$(readelf -l "$exe")" \
               || { echo "$exe is statically linked, so it cannot load a library's native code"; exit 1; }
             newest=$(objdump -T "$exe" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -1)
             [ "$(printf '%s\n%s\n' "$newest" "${{ matrix.glibc }}" | sort -V | tail -1)" = "${{ matrix.glibc }}" ] \

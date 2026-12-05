@@ -106,7 +106,7 @@ jobs:
           # by hand makes every later run a force-push onto it (the branch above already
           # short-circuits on an open PR).  Surface the one command that does it and stay
           # green; any OTHER `gh pr create` failure is still a real red.
-          if printf '%s' "$out" | grep -q 'not permitted to create or approve pull requests'; then
+          if grep -q 'not permitted to create or approve pull requests' <<< "$out"; then
             {
               echo "### Library-branches doc refreshed on \`$branch\` — PR not opened"
               echo

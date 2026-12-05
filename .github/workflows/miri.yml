@@ -215,7 +215,7 @@ jobs:
           out=$(scripts/audit-stale-plans.sh 2>&1); rc=$?
           set -e
           echo "$out"
-          if echo "$out" | grep -q DRIFT; then
+          if grep -q DRIFT <<< "$out"; then
             echo "::warning::stale plans found — close directive on main but issue still status:active; run scripts/close-shipped-plans.sh"
           fi
           case "$rc" in
@@ -1792,7 +1792,7 @@ jobs:
           out=$(scripts/lib_audit.sh --no-native 2>&1 || true)
           echo "$out"
           { echo '## interpreter tier'; echo '```'; echo "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          echo "$out" | grep -q "NOT GREEN" && \
+          grep -q "NOT GREEN" <<< "$out" && \
             echo "::warning::library audit not green — orphaned branches / drift / correctness (see job summary)" || true
 
       # @PLN20 P6 / open question 3 — the NATIVE tier, nightly only.
@@ -1822,7 +1822,7 @@ jobs:
           { echo '## native tier'; echo '```'; echo "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           if [ "$rc" = 124 ]; then
             echo "::warning::library audit NATIVE tier hit the 45m bound and was cut short — the sweep is INCOMPLETE, not green"
-          elif echo "$out" | grep -q "NOT GREEN"; then
+          elif grep -q "NOT GREEN" <<< "$out"; then
             echo "::warning::library audit (native) not green — see job summary"
           fi
       - name: Save cargo cache (main only)
