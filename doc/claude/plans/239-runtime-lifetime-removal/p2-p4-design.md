@@ -565,6 +565,23 @@ its `Set`s: the 90 row was first read as "null only", and its locals are minted 
 `OpDatabase(v)`; a raw `OpPutRef(v, …)` and a callee's `&` write are the other spellings to
 count before any guard is dropped.
 
+*The XS step, built (2026-12-05).*  `opt::buffer_guards` decides two more guards
+(`LOFT_NO_ANSWER_GUARDS=1` keeps them; `tests/answer_guards.rs`).  **The answer is the buffer:**
+`v = {…; buf}` then `OpFreeRefIfDistinct(v, buf)` in the same statement list, neither slot
+written between, goes — 64 sites over `tests/scripts` and the suite.  **The minted pair:** a local
+whose slot only ever receives nulls and its own mints, guarded against a witness of the same kind
+or a by-value parameter never rebound, is the plain free — 838 sites, 6 of them the standard
+library's.  The 90 row was a narrow view of this class: its widest shapes are a call buffer, a
+vector backing or a reuse buffer guarded against the function's own return buffer (159, 136,
+122).  "Written" counts every spelling (`writes_slot`: a `Set`, a mint, an init, a free, a clear,
+an append, `OpPut*`, `OpCreateStack`, a `&` argument, a call through a function value).  A guard
+that goes is REMOVED from its statement list: replaced by `null` it was the value of
+`{v = …; OpEqInt(…); guard}` on the C backend (`E-Eq/a-value-struct-with-methods-…` answered
+false), and the always-null rule now removes too.  Over the 205 suite files and 56 scripts the
+two rules reach: both backends green on and off, `own_sweep` 522 runs CLEAN.  Not reached: a
+local whose `&` is passed between the bind and the guard (`899-unbound-file-read-temp`), and
+every function that calls through a function value.
+
 **S2 — a rebound parameter not handed out (S).** The common case of G2: a parameter rebound in
 the body and not returned on any exit.  The rebind writes the fresh store to a parameter owner
 slot (its previous store freed plainly — null on the first rebind), the parameter views it, and

@@ -1,0 +1,99 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//! @PLN239 P4 S1, the XS step (`@FR-O-Buffer`, `@FR-H-FreeNull`): two call-buffer guards over
+//! the answer whose answer the IR states, decided by `opt::buffer_guards`.
+//!
+//! - The answer IS the buffer: `_comp_1 = {…; __ref_p2_1}` (a construction into the reuse
+//!   buffer) and then `OpFreeRefIfDistinct(_comp_1, __ref_p2_1)` with neither slot written
+//!   between never frees, and goes.
+//! - The answer is minted and the witness never holds it: `cv = null; OpDatabase(cv, …)` guarded
+//!   against the function's own buffer parameter always frees, and is the plain free.
+//!
+//! `LOFT_NO_ANSWER_GUARDS=1` keeps both guards; the values and the store census of both cells are
+//! the scripts' own (`158-mint-window.loft`, `1550-a-view-of-one-of-several-arguments-is-copied.loft`).
+use std::path::{Path, PathBuf};
+
+fn script(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/scripts")
+        .join(name)
+}
+
+fn introspect(file: &str, env: &[(&str, &str)]) -> String {
+    let mut cmd =
+        loft::platform::process::harness_command(PathBuf::from(env!("CARGO_BIN_EXE_loft")));
+    cmd.env("LOFT_TIMEOUT", "120")
+        .env("LOFT_NO_CACHE", "1")
+        .env_remove("LOFT_NO_ANSWER_GUARDS")
+        .env_remove("LOFT_NO_BUFFER_GUARDS")
+        .arg("introspect")
+        .arg(script(file));
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    let out = cmd.output().expect("spawn loft introspect");
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// The IR listing of one function.
+fn ir_section<'a>(listing: &'a str, name: &str) -> &'a str {
+    let start = listing
+        .find(&format!("\nfn {name}("))
+        .unwrap_or_else(|| panic!("{name} is not in the introspect listing"));
+    let rest = &listing[start + 1..];
+    let end = rest.find("\n}").map_or(rest.len(), |i| i + 2);
+    &rest[..end]
+}
+
+const OFF: &[(&str, &str)] = &[("LOFT_NO_ANSWER_GUARDS", "1")];
+
+#[test]
+fn a_guard_over_an_answer_that_is_the_buffer_goes() {
+    let file = "158-mint-window.loft";
+    let guard = "OpFreeRefIfDistinct(_comp_1(6), __ref_p2_1(1));";
+    let kept = introspect(file, OFF);
+    assert!(
+        ir_section(&kept, "n_m4b").contains(guard),
+        "m4b IR under the switch: the scope pass's guard"
+    );
+    let on = introspect(file, &[]);
+    let m4b = ir_section(&on, "n_m4b");
+    assert!(
+        m4b.contains("_comp_1(6):ref(P) = {#block"),
+        "m4b IR: the construction into the reuse buffer\n{m4b}"
+    );
+    assert!(
+        !m4b.contains("OpFreeRefIfDistinct(_comp_1(6)"),
+        "m4b IR: the guard that never frees is gone\n{m4b}"
+    );
+    assert!(
+        !m4b.contains("OpFreeRef(_comp_1(6))"),
+        "m4b IR: and no plain free took its place\n{m4b}"
+    );
+}
+
+#[test]
+fn a_guard_over_a_minted_answer_is_the_plain_free() {
+    let file = "1550-a-view-of-one-of-several-arguments-is-copied.loft";
+    let guard = "OpFreeRefIfDistinct(cv(1), __ref_2(0));";
+    let kept = introspect(file, OFF);
+    assert!(
+        ir_section(&kept, "n_pick_one").contains(guard),
+        "pick_one IR under the switch: the scope pass's guard"
+    );
+    let on = introspect(file, &[]);
+    let pick = ir_section(&on, "n_pick_one");
+    assert!(
+        pick.contains("OpDatabase(cv(1), "),
+        "pick_one IR: cv is minted in place\n{pick}"
+    );
+    assert!(
+        !pick.contains(guard) && pick.contains("OpFreeRef(cv(1));"),
+        "pick_one IR: the guard that always frees is the plain free\n{pick}"
+    );
+    // The answer bound from a call returning a parameter is the 606 row, not this step's.
+    assert!(
+        pick.contains("OpFreeRefIfDistinct(pick(1), __ref_2(0));"),
+        "pick_one IR: the guard over `either`'s answer stays\n{pick}"
+    );
+}
