@@ -2158,7 +2158,19 @@ impl Parser {
         {
             Self::keep_returned_tuple_reads(&mut code, true, &returned);
         }
+        let before_refs: std::collections::HashSet<u16> =
+            self.vars.work_references().into_iter().collect();
         let mut code = self.rewrite_generic_type_defaults(code);
+        // P3-D8 — every work ref the rewrite mints is declared at the instance's top, as the
+        // twin's parse declares its own: a nullable slot write lowered here (a field of an
+        // open instance's literal, `Node { v: x, next: slot }`) stashes into work refs that,
+        // declared inside its block, were freed there before the write that displaced the
+        // record they name.
+        for r in self.vars.work_references() {
+            if !before_refs.contains(&r) && !self.set_call_refs.contains(&r) {
+                self.set_call_refs.push(r);
+            }
+        }
         self.settle_boxed_callback_calls(&mut code, d_nr);
         self.settle_parametric_yield_copies(&mut code);
         self.stage_text_self_reads(&mut code, tmpl_vars);

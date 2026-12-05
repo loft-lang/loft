@@ -4386,6 +4386,21 @@ use a separate collection or add after the loop"
         }
     }
 
+    /// P3-D8 — `slot.f` read off an OPEN instance in a generic template (`Parser::TV_FIELD`),
+    /// wrapped as the field address its instances lower (`Parser::TV_SLOT_FIELD`).
+    fn open_slot_field(place: &Value) -> Option<Value> {
+        let Value::Block(bl) = place.unspan() else {
+            return None;
+        };
+        (bl.name == Self::TV_FIELD).then(|| {
+            v_block(
+                vec![place.unspan().clone()],
+                bl.result.clone(),
+                Self::TV_SLOT_FIELD,
+            )
+        })
+    }
+
     /// Pass 1 — what each `&` link is bound to and whether it is written whole
     /// ([`Parser::slot_links`], loft#2433).
     fn note_slot_link(&mut self, op: &str, to: &Value, rhs: &Value) {
@@ -4508,7 +4523,8 @@ use a separate collection or add after the loop"
             let link = self.cl("OpGetInt4", &[Value::Var(slot), Value::Int(0)]);
             let empty = self.cl("OpEqInt", &[link, Value::Int(0)]);
             let made = self.cl("OpChildRec", &[Value::Var(slot), Value::Int(kt)]);
-            self.pending_link_slot.push(v_if(empty, v_set(given, made), Value::Null));
+            self.pending_link_slot
+                .push(v_if(empty, v_set(given, made), Value::Null));
         }
     }
 
@@ -4713,8 +4729,15 @@ use a separate collection or add after the loop"
         let Some(d) = self.data.slot_link_def(self.vars.tp(var)) else {
             return;
         };
-        let Some((field, kt)) = self.child_rec_place(code) else {
-            return;
+        let (field, kt) = if let Some(open) = Self::open_slot_field(code) {
+            // P3-D8 — a template's child field of an open instance has no position yet: the
+            // instance lowers the marker to the field the twin's tag takes.
+            (open, -1)
+        } else {
+            let Some((field, kt)) = self.child_rec_place(code) else {
+                return;
+            };
+            (field, kt)
         };
         if kt == 0 {
             return;

@@ -2571,7 +2571,12 @@ impl Parser {
                          where the variant is known (`if e is V {{ x = &e.f; … }}`)"
                     );
                     self.amp_pending = false;
-                } else if !Self::is_amp_place(code, &self.data) {
+                } else if matches!(code.unspan(), Value::Block(bl) if bl.name == Self::TV_FIELD)
+                    && !self.is_open_slot_repoint(code)
+                {
+                    self.refuse_open_field_link();
+                } else if !Self::is_amp_place(code, &self.data) && !self.is_open_slot_repoint(code)
+                {
                     // #1 — a valid binding RHS still needs a PLACE operand.
                     diagnostic!(
                         self.lexer,
