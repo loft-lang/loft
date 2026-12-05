@@ -1076,6 +1076,31 @@ impl Scopes<'_> {
                         // read/process): drop the scope-exit free for the NAMED owned var, injecting
                         // a genuine leak. The store records must report it — the true-positive
                         // gate. Mirrors LOFT_NO_A1B / LOFT_STORE_GUARD_INJECT.
+                    } else if let Some(c) = super::capture_builds::lift_viewed_capture(
+                        data,
+                        function,
+                        &self.capture_build_backing,
+                        &self.lift_viewers,
+                        v,
+                    ) {
+                        // loft#2756 — a temp a captured local views on one path: the closure
+                        // record releases the store the local named at its build, so the temp
+                        // releases — hook and free — only where it holds another
+                        // (`lift_viewed_capture`, `@FR-H-FreeTwice`).
+                        if let Some(hook) = unless_moved(v, self.scope_end_hook(function, v, data, arm_dropped)) {
+                            ls.push(v_if(
+                                Value::Call(
+                                    data.def_nr("OpDistinctStore"),
+                                    vec![Value::Var(v), Value::Var(c)],
+                                ),
+                                hook,
+                                Value::Null,
+                            ));
+                        }
+                        ls.push(Value::Call(
+                            data.def_nr("OpFreeRefIfDistinct"),
+                            vec![Value::Var(v), Value::Var(c)],
+                        ));
                     } else if let Some(c) =
                         join_capture_witness(data, function, &self.capture_build_backing, v)
                     {

@@ -442,6 +442,14 @@ fn copy_alias() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_COPY_ALIAS").is_none())
 }
 
+/// `LOFT_RECORDS_NO_BRANCH_PAIRS=1`: a value branch bound to a local leaves the pairs of that
+/// local with a temp one arm hands over as the plain product (`pairs_branch_bound`, the
+/// records' bisect switch).
+fn branch_pairs_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_BRANCH_PAIRS").is_none())
+}
+
 /// `LOFT_RECORDS_NO_SLOT_NULL=1`: a null written into a capture slot leaves the slot as it was,
 /// and a presence test of a slot decides nothing (the records' bisect switch).
 fn slot_null() -> bool {
