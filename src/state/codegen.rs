@@ -5880,11 +5880,7 @@ impl State {
                         .is_some() =>
                 {
                     stack.add_op("OpGetSlotRef", self);
-                    let d = stack
-                        .data
-                        .slot_link_def(stack.function.tp(variable))
-                        .unwrap_or(u32::MAX);
-                    slot_pp = Some(stack.data.slot_tag_rows(d, &self.database).1);
+                    slot_pp = Some(crate::data::Data::NO_SLOT_TAG_ROWS.1);
                 }
                 Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Iterator(..) => {
                     stack.add_op("OpGetStackRef", self);
@@ -6477,7 +6473,7 @@ impl State {
                 self.generate(&src, stack, false);
                 stack.add_op("OpMoveSlotRef", self);
                 self.code_add(stack.data.def(d).known_type());
-                let (wkt, pp) = stack.data.slot_tag_rows(d, &self.database);
+                let (wkt, pp) = crate::data::Data::NO_SLOT_TAG_ROWS;
                 self.code_add(wkt);
                 self.code_add(pp);
                 return;
@@ -6562,7 +6558,7 @@ impl State {
                         kt |= crate::keys::COPY_FREE_SOURCE;
                     }
                     self.code_add(kt);
-                    let (wkt, pp) = stack.data.slot_tag_rows(d, &self.database);
+                    let (wkt, pp) = crate::data::Data::NO_SLOT_TAG_ROWS;
                     self.code_add(wkt);
                     self.code_add(pp);
                     false

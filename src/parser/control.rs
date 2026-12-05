@@ -3719,6 +3719,12 @@ impl Parser {
             self.data.definitions[self.context as usize].returned = updated_ret;
         }
 
+        // A tagged slot place return (`-> &S?` of a struct off every size cycle) hands back the
+        // tagged record as it is.
+        let tagged_slot_return = self.data.def(self.context).returned_ref
+            && self
+                .data
+                .is_nullable_wrapper(self.data.def(self.context).returned());
         if self.data.is_slot_place_return(self.context) && !had_error {
             let expected = self.data.def(self.context).returned().clone();
             for op in l.iter_mut() {
@@ -3733,27 +3739,7 @@ impl Parser {
             {
                 self.lower_slot_return_leaf(last, &expected);
             }
-        } else if self.data.def(self.context).returned_ref
-            && self
-                .data
-                .is_nullable_wrapper(self.data.def(self.context).returned())
-            && !had_error
-        {
-            // `@C182`, C18 step 5b — the tagged slot form: an exit that reads a LINKED tagged
-            // field hands back the child record, given one marked absent when the link is empty.
-            for op in l.iter_mut() {
-                self.ensure_linked_in_returns(op);
-            }
-            if !matches!(tail_tp.base(), Type::Void | Type::Never)
-                && let Some(last) = l
-                    .iter_mut()
-                    .rev()
-                    .find(|o| !matches!(o.unspan(), Value::Line(_)))
-                && !matches!(last.unspan(), Value::Return(_))
-            {
-                self.ensure_linked_leaf(last);
-            }
-        } else if has_ool_leaf && !has_non_ool_leaf && !had_error {
+        } else if has_ool_leaf && !has_non_ool_leaf && !had_error && !tagged_slot_return {
             self.data.definitions[self.context as usize].returned_ref_ool = true;
             let null_sentinel = self.cl("OpNullRefSentinel", &[]);
             for op in l.iter_mut() {
@@ -4253,89 +4239,7 @@ impl Parser {
     /// `is_slot_place_return` function to the raw 12-byte slot `DbRef`: `*slot` via
     /// `OpGetStackRef(OpVarRef(slot), 0)` for a `&S?` slot link, `OpSlotTag(field)` for a direct
     /// or `slot_vars` out-of-line field, and `OpSlotTag(OpNullRefSentinel())` for `null`.
-    /// [`Self::ensure_linked_leaf`] on every `return` inside `node`.
-    fn ensure_linked_in_returns(&mut self, node: &mut Value) {
-        if let Value::Return(inner) = node {
-            self.ensure_linked_leaf(inner);
-            return;
-        }
-        node.for_each_child_mut(&mut |c| self.ensure_linked_in_returns(c));
-    }
-
-    /// `@C182`, C18 step 5b — the exit leaf of a tagged slot place return that reads a LINKED
-    /// tagged field (`OpRefFromChildRec(OpGetField(t, pos, kt))`) becomes the child record
-    /// itself, made marked absent when the link is empty: the place a fill or a `null` through
-    /// the returned place writes, as a field in line is one.
-    fn ensure_linked_leaf(&mut self, node: &mut Value) {
-        match node {
-            Value::Span(b) => self.ensure_linked_leaf(&mut b.1),
-            Value::If(_, t, e) => {
-                self.ensure_linked_leaf(t);
-                self.ensure_linked_leaf(e);
-            }
-            Value::Block(bl) => {
-                if let Some(last) = bl
-                    .operators
-                    .iter_mut()
-                    .rev()
-                    .find(|o| !matches!(o.unspan(), Value::Line(_)))
-                {
-                    self.ensure_linked_leaf(last);
-                }
-            }
-            Value::Insert(ops) => {
-                if let Some(last) = ops
-                    .iter_mut()
-                    .rev()
-                    .find(|o| !matches!(o.unspan(), Value::Line(_)))
-                {
-                    self.ensure_linked_leaf(last);
-                }
-            }
-            Value::Call(d, args)
-                if self.data.def(*d).name() == "OpRefFromChildRec" && args.len() == 1 =>
-            {
-                let field = args[0].clone();
-                let Value::Call(g, ga) = field.unspan() else {
-                    return;
-                };
-                if self.data.def(*g).name() != "OpGetField" {
-                    return;
-                }
-                let Some(Value::Int(kt)) = ga.get(2).map(Value::unspan) else {
-                    return;
-                };
-                let kt = *kt;
-                if self.linked_tag_syn(kt).is_none() {
-                    return;
-                }
-                let link = self.cl("OpGetInt4", &[field.clone(), Value::Int(0)]);
-                let empty = self.cl("OpEqInt", &[link, Value::Int(0)]);
-                let made = self.cl("OpChildRec", &[field.clone(), Value::Int(kt)]);
-                let held = self.cl("OpRefFromChildRec", &[field]);
-                *node = v_if(empty, made, held);
-            }
-            _ => {}
-        }
-    }
-
     pub(super) fn lower_slot_return_leaf(&mut self, node: &mut Value, expected: &Type) {
-        // `@C182`, C18 step 5b — an exit read through the tag of a LINKED tagged field, or of a
-        // local link that keeps one, hands back that field's cell as the untagged read did.
-        if let Some(slot) = self.tag_read_slot(node) {
-            if let Value::Var(v) = slot.unspan()
-                && let Some(&(slot_v, _)) = self.slot_vars.get(&(self.context, *v))
-            {
-                *node = self.cl("OpSlotTag", &[Value::Var(slot_v)]);
-                return;
-            }
-            if self.linked_tag_read(&slot).is_some()
-                && let Some((field, _)) = self.out_of_line_place(&slot)
-            {
-                *node = self.cl("OpSlotTag", &[field]);
-                return;
-            }
-        }
         match node {
             Value::Span(b) => self.lower_slot_return_leaf(&mut b.1, expected),
             Value::If(_, t, e) => {
@@ -12102,8 +12006,8 @@ impl Parser {
                     Some(inner @ Value::Call(bd, _)) if *bd == get_field || *bd == get_vector => {
                         self.return_projects_into_local(inner)
                     }
-                    // A child record is read in its host's store (`is_projection_op`): the
-                    // payload of a linked tagged field (C18 step 5b) roots where the field does.
+                    // A child record is read in its host's store (`is_projection_op`): an
+                    // out-of-line field roots where its host does.
                     Some(Value::Call(bd, ba))
                         if ba.len() == 1 && self.data.def(*bd).name() == "OpRefFromChildRec" =>
                     {

@@ -7116,13 +7116,6 @@ pub(crate) fn builtin_type_alias(name: &str) -> Option<&'static str> {
     })
 }
 
-/// `@C182`, C18 step 5b — is a recursive struct's `τ?` field a link to a tagged `__nullable<τ>`
-/// record?  `LOFT_NO_LINKED_TAG=1` keeps it a link to `τ` (BOTH_BACKEND_SWITCHES.md).
-#[must_use]
-pub fn linked_tag_enabled() -> bool {
-    !crate::env_once!(std::env::var_os("LOFT_NO_LINKED_TAG").is_some())
-}
-
 impl Data {
     /// The definitions the C backend works from: each `#c_twin`'s loft body taken out, so the
     /// function is, to every pass of that backend, the `#c` binding it is there — the C routine
@@ -8970,12 +8963,6 @@ impl Data {
         if attr.constant {
             return false;
         }
-        // `@C182` — a recursive struct's `τ?` field is rewritten to the tagged `__nullable<τ>`
-        // (`synth_nullable_struct_fields`) and stays out of line: the wrapper is asked for
-        // its payload, as the `τ?` it spells.
-        if let Some(payload) = self.linked_nullable_payload(&attr.typedef) {
-            return self.on_size_cycle(payload);
-        }
         if !matches!(attr.typedef, Type::Optional(_)) {
             return false;
         }
@@ -9048,12 +9035,10 @@ impl Data {
     /// `τ?` field already one (`field_is_out_of_line`), and so its `vector<τ?>` element too:
     /// the vector is an `array<τ>` (`Stores` lays every collection of such a struct out by
     /// reference) and the element rides the `Optional` marker, so a writable `-> &τ?` names
-    /// a field and an element through the same steps.  `LOFT_NO_LINKED_TAG` unset keeps the
-    /// tagged `__nullable<τ>` wrapper instead.
+    /// a field and an element through the same steps.
     #[must_use]
     pub fn element_is_link_word(&self, d_nr: u32) -> bool {
-        !linked_tag_enabled()
-            && d_nr != u32::MAX
+        d_nr != u32::MAX
             && self.def_type(d_nr) == DefType::Struct
             && !self.def(d_nr).name.starts_with("__")
             && self.on_size_cycle(d_nr)
@@ -9091,24 +9076,6 @@ impl Data {
         parent != u32::MAX && self.def(parent).name.starts_with("__nullable<")
     }
 
-    /// `@C182`, C18 step 5b — the struct a field of type `tp` holds through a LINKED tagged
-    /// slot: `tp` is the `__nullable<τ>` wrapper and the rewrite gives it to fields of a
-    /// struct `τ` on a size cycle (`LOFT_NO_LINKED_TAG=1` keeps such a field a link to `τ`).
-    /// `None` for any other type.
-    #[must_use]
-    pub fn linked_nullable_payload(&self, tp: &Type) -> Option<u32> {
-        if !linked_tag_enabled() {
-            return None;
-        }
-        let Type::Enum(syn, true, _) = tp.base() else {
-            return None;
-        };
-        if !self.def(*syn).name.starts_with("__nullable<") {
-            return None;
-        }
-        self.nullable_struct_payload(tp)
-    }
-
     /// Does field `a_nr` of `d_nr` make its host contain itself — the fields that MUST be out
     /// of line, which [`held_out_of_line`](Self::held_out_of_line) reads to tell a type on a
     /// size cycle from a holder of one.
@@ -9126,18 +9093,10 @@ impl Data {
             Type::Enum(t, true, _) => *t,
             _ => return false,
         };
-        // A linked tagged slot (`@C182`) closes the cycle its payload closes: the wrapper
-        // holds the payload in line, so the walk goes through it.  The wrapper's own payload
-        // field lies on the same cycle and is never the edge that breaks it: the author's
-        // field is.
-        let wrapper = self.linked_nullable_payload(&attr.typedef).is_some();
-        if linked_tag_enabled() && self.is_nullable_wrapper_variant(d_nr) {
-            return false;
-        }
         if !matches!(
             self.def_type(target),
             DefType::Struct | DefType::Enum | DefType::EnumValue
-        ) || (self.def(target).name.starts_with("__") && !wrapper)
+        ) || self.def(target).name.starts_with("__")
         {
             return false;
         }
@@ -9179,24 +9138,14 @@ impl Data {
     /// @PLN219 — the field address a whole write through slot parameter `var` MOVES from: `Some(X)`
     /// for the value `OpRefFromChildRec(X)` with `X = OpGetField(var, pos, kt)` — a child of the
     /// node the parameter names (`slot = slot.right`), which lies inside the record the write
-    /// replaces — read directly, or as the payload of the tagged record `X` links.  `None` for
+    /// replaces — read directly.  `None` for
     /// any other value, or under `LOFT_NO_MOVE_CHILD=1`.
     #[must_use]
     pub fn slot_self_step(&self, value: &Value, var: u16) -> Option<Value> {
         if std::env::var("LOFT_NO_MOVE_CHILD").is_ok_and(|v| v != "0") {
             return None;
         }
-        // A field that links a tagged `__nullable<τ>` record (`@C182`) is read as its payload
-        // (`if tag { payload } else { null }`): the step is the field the wrapper hangs from,
-        // which the move takes by number and the write-back reads the payload of.
-        let mut value = value.unspan();
-        if let Value::If(c, t, e) = value
-            && let Some(payload) = tag_read_payload(self, c, t, e)
-            && let Value::Call(_, pa) = payload.unspan()
-        {
-            value = pa.first()?.unspan();
-        }
-        let Value::Call(rf, a) = value else {
+        let Value::Call(rf, a) = value.unspan() else {
             return None;
         };
         if self.def(*rf).name() != "OpRefFromChildRec" {
@@ -12932,30 +12881,11 @@ impl Data {
         }
     }
 
-    /// `@C182`, C18 step 5b — for a struct `d` whose `d?` fields link a TAGGED record (a struct on
-    /// a size cycle, [`linked_tag_enabled`]), that record's `__nullable<d>` content row and the
-    /// position of its payload: what a slot cell's ops are handed to read and write such a link.
-    /// `(u16::MAX, u16::MAX)` for every other definition, whose links name their content.
-    #[must_use]
-    pub fn slot_tag_rows(&self, d: u32, stores: &crate::database::Stores) -> (u16, u16) {
-        const NONE: (u16, u16) = (u16::MAX, u16::MAX);
-        if !linked_tag_enabled() || self.def_type(d) != DefType::Struct || !self.on_size_cycle(d) {
-            return NONE;
-        }
-        let Some(syn) = self.existing_nullable_enum(d) else {
-            return NONE;
-        };
-        let some = self.variant_of(syn, "Some");
-        if some == u32::MAX {
-            return NONE;
-        }
-        let wkt = self.def(syn).known_type();
-        let pp = stores.position(self.def(some).known_type(), "payload");
-        if wkt == u16::MAX || pp == u16::MAX {
-            return NONE;
-        }
-        (wkt, pp)
-    }
+    /// `@C182` — the tag rows a slot cell's operators take (`OpGetSlotRef`, `OpSetSlotRef`,
+    /// `OpMoveSlotRef`, `OpDemoteRec`): none, since a `τ?` slot of a recursive struct is the
+    /// link word itself and no tagged record stands between it and `τ`.  The operands remain
+    /// on the operators (their removal changes the operator surface and the self-host port).
+    pub const NO_SLOT_TAG_ROWS: (u16, u16) = (u16::MAX, u16::MAX);
 
     /// The `__nullable<S>` a struct's nullable slots already use, without minting one: `None`
     /// when no field, element or local of the program holds an `S?` in a tagged slot.

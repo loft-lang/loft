@@ -6482,33 +6482,7 @@ impl Parser {
         if nr == usize::MAX || !self.data.field_is_out_of_line(td_nr, nr) {
             return None;
         }
-        // `@C182` — a field linking a TAGGED `__nullable<S>` record names `S` through its
-        // payload: the old record moves into a fresh wrapper's payload (`demote_tagged`).
         let attr_tp = self.data.attr_type(td_nr, nr);
-        if let Some(payload) = self.data.linked_nullable_payload(&attr_tp) {
-            let Type::Enum(syn, true, _) = attr_tp.base() else {
-                return None;
-            };
-            if payload != td_nr || self.data.def_type(td_nr) != DefType::Struct {
-                return None;
-            }
-            let syn = *syn;
-            let off = i32::from(self.field_position(td_nr, fname));
-            let demote = self.demote_tagged(h, off, td_nr, syn)?;
-            let mut fresh = prelude.to_vec();
-            fresh.push(self.cl(
-                "OpSetInt4",
-                &[Value::Var(h), Value::Int(off), Value::Int(0)],
-            ));
-            let is_null = self.cl("OpRefIsNull", &[Value::Var(h)]);
-            let has_rec = self.cl("OpConvBoolFromRef", &[Value::Var(h)]);
-            let present = v_if(is_null, Value::Boolean(false), has_rec);
-            return Some(vec![v_if(
-                present,
-                demote,
-                v_block(fresh, Type::Void, "demote_fresh"),
-            )]);
-        }
         let content = match attr_tp.base() {
             Type::Reference(d, _) | Type::Enum(d, true, _) => *d,
             _ => return None,
@@ -6563,66 +6537,6 @@ impl Parser {
             demote,
             v_block(fresh, Type::Void, "demote_fresh"),
         )])
-    }
-
-    /// `@FR-R-Demote` over a field that links a tagged `__nullable<S>` record (`@C182`): a
-    /// wrapper record of `h`'s store, marked present, takes `h`'s bytes into its payload (the
-    /// field's old link with them, leaving `h` zeroed) and the field names it — one record
-    /// claimed and one move, nothing below the head copied.  One `OpDemoteRec`; under
-    /// `LOFT_NO_DIRECT_DEMOTE=1` the wrapper is placed, marked, filled and adopted op by op.
-    fn demote_tagged(&mut self, h: u16, off: i32, s_d: u32, syn: u32) -> Option<Value> {
-        let some_d = self.data.variant_of(syn, "Some");
-        if some_d == u32::MAX {
-            return None;
-        }
-        let some_kt = self.data.def(some_d).known_type();
-        let wkt = self.data.def(syn).known_type();
-        let tp = self.data.def(s_d).known_type();
-        if some_kt == u16::MAX || wkt == u16::MAX || tp == u16::MAX {
-            return None;
-        }
-        let pp = i32::from(self.database.position(some_kt, "payload"));
-        let (wkt, tp) = (i32::from(wkt), i32::from(tp));
-        if direct_demote() {
-            let d = self.cl(
-                "OpDemoteRec",
-                &[
-                    Value::Var(h),
-                    Value::Int(off),
-                    Value::Int(tp),
-                    Value::Int(wkt),
-                    Value::Int(pp),
-                ],
-            );
-            return Some(v_block(vec![d], Type::Void, "demote"));
-        }
-        let wview = Type::Enum(syn, true, crate::data::Deps::frame1(h));
-        let wrap = self.create_unique("demote_child", &wview);
-        self.vars.defined(wrap);
-        self.vars.set_skip_free(wrap);
-        let place = self.cl("OpPlaceRecord", &[Value::Var(h), Value::Int(wkt)]);
-        let tag = self.cl(
-            "OpSetEnum",
-            &[Value::Var(wrap), Value::Int(0), Value::Enum(2, u16::MAX)],
-        );
-        let payload = self.cl(
-            "OpGetField",
-            &[Value::Var(wrap), Value::Int(pp), Value::Int(tp)],
-        );
-        let out = self.cl("OpMoveField", &[Value::Var(h), payload, Value::Int(tp)]);
-        let field = self.cl(
-            "OpGetField",
-            &[Value::Var(h), Value::Int(off), Value::Int(wkt)],
-        );
-        let adopt = self.cl(
-            "OpAdoptChildRec",
-            &[field, Value::Var(wrap), Value::Int(wkt)],
-        );
-        Some(v_block(
-            vec![v_set(wrap, place), tag, out, adopt],
-            Type::Void,
-            "demote",
-        ))
     }
 
     /// The demote as five ops — `OpPlaceRecord`, `OpMoveField` out, `OpChildRec`, `OpMoveField`
@@ -9752,17 +9666,7 @@ impl Parser {
                 "OpGetField",
                 &[code.clone(), Value::Int(item_pos), Value::Int(enum_kt)],
             );
-            // `@C182` — a LINKED tagged field holds a record number, not the tag: absent is
-            // the link's own `0`, which `OpSetChildRec` writes (and the release of a child the
-            // record held, when the literal is built into one).
-            let clear = if let Some(a_nr) = self.data.def(td_nr).attr_names.get(field).copied()
-                && self.data.field_is_out_of_line(td_nr, a_nr)
-            {
-                let null = self.cl("OpNullRefSentinel", &[]);
-                self.cl("OpSetChildRec", &[field_ref, null, Value::Int(enum_kt)])
-            } else {
-                self.build_nullable_set_null(syn, field_ref)
-            };
+            let clear = self.build_nullable_set_null(syn, field_ref);
             list.push(clear);
             return None;
         }
@@ -9816,14 +9720,6 @@ impl Parser {
                 "OpGetField",
                 &[code.clone(), Value::Int(item_pos), Value::Int(enum_kt)],
             );
-            // `@C182`, C18 step 5b — a LINKED tagged field is written through its link, as
-            // `h.f = v` is: the value wrapped into the tagged record the link names.
-            if let Some(a_nr) = self.data.def(td_nr).attr_names.get(field).copied()
-                && self.data.field_is_out_of_line(td_nr, a_nr)
-            {
-                list.push(self.out_of_line_set(field_ref, enum_kt, value));
-                return None;
-            }
             let write = self.emit_nullable_slot_write(syn, &field_ref, value.clone(), false);
             list.extend(write);
             return None;

@@ -5008,7 +5008,6 @@ use a separate collection or add after the loop"
         let counted = counted && target != u16::MAX;
         if op == "=" {
             self.fix_place_before_value(code, to);
-            self.link_repoint_through_tag(code, to);
         }
         self.prefix_tuple_snapshot(code, outer_snapshot);
         let value_fact = std::mem::take(&mut self.operand_fact);

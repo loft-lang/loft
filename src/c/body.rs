@@ -1700,10 +1700,8 @@ impl FnWriter<'_> {
         let name = var_name(self.vars.name(v), v);
         // @PLN219 — a `&S` parameter whose `S` is held out of line points at a slot cell, which
         // may name a field: read through the test.  Written only by `link_rebind`.
-        if self.links[v as usize]
-            && let Some(d) = self.cx.data.slot_link_def(self.vars.tp(v))
-        {
-            let pp = self.cx.data.slot_tag_rows(d, self.cx.stores).1;
+        if self.links[v as usize] && self.cx.data.slot_link_def(self.vars.tp(v)).is_some() {
+            let pp = crate::data::Data::NO_SLOT_TAG_ROWS.1;
             format!("loft_slot_read(cx, *{name}, {pp})")
         } else if self.links[v as usize] || self.vr_ptr[v as usize] {
             format!("(*{name})")
@@ -6973,10 +6971,7 @@ impl FnWriter<'_> {
             && let Some(src) = self.cx.data.slot_self_step(x, var)
         {
             let tp = self.copyable(self.cx.data.def(d).known_type())?;
-            let (wkt, pp) = self.cx.data.slot_tag_rows(d, self.cx.stores);
-            if wkt != u16::MAX {
-                self.copyable(wkt)?;
-            }
+            let (wkt, pp) = crate::data::Data::NO_SLOT_TAG_ROWS;
             let e = self.expr(&src, ind)?;
             let name = var_name(self.vars.name(var), var);
             self.line(
@@ -6992,10 +6987,7 @@ impl FnWriter<'_> {
         if let Some(d) = self.cx.data.slot_link_def(self.vars.tp(var)) {
             let raw = format!("(*{})", var_name(self.vars.name(var), var));
             let tp = self.copyable(self.cx.data.def(d).known_type())?;
-            let (wkt, pp) = self.cx.data.slot_tag_rows(d, self.cx.stores);
-            if wkt != u16::MAX {
-                self.copyable(wkt)?;
-            }
+            let (wkt, pp) = crate::data::Data::NO_SLOT_TAG_ROWS;
             let old = self.temp(CType::Ref);
             self.line(ind, &format!("{old} = {raw};"));
             self.line(

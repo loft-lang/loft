@@ -233,11 +233,10 @@ impl Parser {
         let Type::Reference(s, _) = inner.base() else {
             return None;
         };
-        // A recursive `S`'s `S?` field links a tagged record too (C18 step 5b), so its place
-        // is the same slot.
+        // A recursive `S`'s `S?` slot is a link word (`Self::link_slot_kt`), not a tagged record.
         if !matches!(self.data.def_type(*s), DefType::Struct)
             || self.data.def(*s).synthetic.is_some()
-            || self.data.held_out_of_line(*s) && !crate::data::linked_tag_enabled()
+            || self.data.held_out_of_line(*s)
         {
             return None;
         }
@@ -250,16 +249,15 @@ impl Parser {
     /// the slot, by name and as a function value alike, and the caller takes the step to the
     /// record (`OpRefFromChildRec`) or fills and empties the slot through it.  Decided from the
     /// signature, so a call through a function value of the type reads the same form a call by
-    /// name does and nothing is carried at run time.  `None` for every other return, in the
-    /// first pass (before the layout exists) and while the slot is the tagged record
-    /// (`Data::linked_tag_enabled`).
+    /// name does and nothing is carried at run time.  `None` for every other return and in the
+    /// first pass (before the layout exists).
     pub(crate) fn link_slot_kt(
         &self,
         returned: &Type,
         ret_ref: bool,
         ret_const: bool,
     ) -> Option<i32> {
-        if self.first_pass || !ret_ref || ret_const || crate::data::linked_tag_enabled() {
+        if self.first_pass || !ret_ref || ret_const {
             return None;
         }
         if !returned.is_optional() {
