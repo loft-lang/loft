@@ -74,6 +74,7 @@ use crate::variables::{Function, compute_intervals, size};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::collections::BTreeMap;
 
+pub(crate) mod alias_partition;
 pub(crate) mod args;
 mod arm_lift;
 mod backings;

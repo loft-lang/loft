@@ -1956,6 +1956,11 @@ impl Scopes<'_> {
         if !crate::keys::env_set("LOFT_NO_NCR_ARM_MOVE")
             && !self.owner_witness.contains_key(&v)
             && !function.is_captured(v)
+            // A record's store moves; a text value is copied, its temp owns no store to hand on.
+            && matches!(
+                function.tp(v).base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            )
             && tails.iter().all(|&t| function.name(t).starts_with("_ncr_"))
         {
             viewed.retain(|&t| {
