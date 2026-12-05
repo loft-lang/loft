@@ -90,6 +90,12 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**`loft compat check` no longer charges a dependency's record changes to your package.**  It
+compares the records your package stores: its own, and the ones its `pub` functions take or
+return or its records hold.  A dependency that reshaped some other record and declared that
+with its own data floor used to make every package depending on it fail the check, unless it
+declared a break of its own.
+
 **`#remove` and `+=` work in a loop over a `hash`, `trie` or `spatial`.**  `for e in h { if …
 { e#remove; } }` removes the record from the collection, as `h[e.k] = null` does, and the loop
 goes on with the next one; it works on a box or prefix slice too (`for p in xs[(0, 0)..(9, 9)]`).
