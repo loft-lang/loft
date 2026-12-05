@@ -784,7 +784,10 @@ fn def_reshape_refusals(
             .and_then(|d| d.get(callee))
             .map(|m| {
                 m.iter()
-                    .filter(|(_, d)| d.at.depth == 0 || d.cause == ViewCause::Reshaped)
+                    .filter(|(_, d)| {
+                        d.at.depth == 0
+                            || matches!(d.cause, ViewCause::Reshaped | ViewCause::Released)
+                    })
                     .map(|(p, d)| (*p, d.cause))
                     .collect()
             })
@@ -872,7 +875,14 @@ fn def_reshape_refusals(
                 let vparam = &attr.name;
                 // An overwrite moves no element: it releases the old value's records, so the
                 // cure is a value that does not live inside the container.
-                let reason = if cause == ViewCause::Overwritten {
+                let reason = if cause == ViewCause::Released {
+                    format!(
+                        "`{fname}` writes null into a slot of `{cparam}`, which frees the \
+                         record that slot held while `{vparam}` still references it, so \
+                         `{vparam}` would read a freed record. Pass a value that does not \
+                         live inside `{cname}` instead"
+                    )
+                } else if cause == ViewCause::Overwritten {
                     format!(
                         "`{fname}` gives a part of `{cparam}` a whole new value, which releases \
                          what the old value owned while `{vparam}` still references part of \

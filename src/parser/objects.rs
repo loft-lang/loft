@@ -8834,6 +8834,19 @@ impl Parser {
                 Value::Int(i32::from(struct_kt)),
             ],
         );
+        // `@FR-H-Removed` — a payload with a home of its own is a child record: claim it in
+        // `w`'s store and build the body there, through a view of `w` named once.
+        if self.data.payload_has_home(struct_d) {
+            let child_tp = Type::Reference(struct_d, crate::data::Deps::frame1(w));
+            let c = self.vars.work_refs(&child_tp, &mut self.lexer);
+            self.vars.set_skip_free(c);
+            let claim = self.cl(
+                "OpChildRecInPlace",
+                &[payload_ref, Value::Int(i32::from(struct_kt))],
+            );
+            list.push(v_set(c, claim));
+            payload_ref = Value::Var(c);
+        }
         self.parse_object(struct_d, &mut payload_ref);
         list.push(payload_ref);
         list.push(Value::Var(w));

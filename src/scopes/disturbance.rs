@@ -393,6 +393,7 @@ pub(super) fn overwritten_records(
                     index: crate::use_analysis::root_element_index(data, field),
                 },
                 size: Some(4),
+                homed: None,
             });
             return;
         }
@@ -412,6 +413,7 @@ pub(super) fn overwritten_records(
                             index: crate::use_analysis::root_element_index(data, dst),
                         },
                         size: database.map(|db| u32::from(db.size(tp))),
+                        homed: None,
                     });
                 }
             }
@@ -424,6 +426,7 @@ pub(super) fn overwritten_records(
                             index: crate::use_analysis::root_element_index(data, field),
                         },
                         size: Some(4),
+                        homed: None,
                     });
                 }
             }
@@ -438,6 +441,7 @@ pub(super) fn overwritten_records(
                             index: crate::use_analysis::root_element_index(data, field),
                         },
                         size: Some(4),
+                        homed: None,
                     });
                 }
             }
@@ -495,12 +499,30 @@ pub(super) fn cleared_tagged_slots(
                         index: crate::use_analysis::root_element_index(data, slot),
                     },
                     size: Some(u32::from(db.size(kt))),
+                    homed: homed_payload_pos(data, db, kt),
                 },
                 value_clears.contains(&at) || inner.contains(&at),
             ));
         }
     });
     out
+}
+
+/// The payload's byte offset inside a `__nullable<τ>` slot (row `kt`) whose payload is a
+/// record of its own ([`crate::data::Data::nullable_row_payload_homed`]); `None` for an inline
+/// payload.
+fn homed_payload_pos(data: &Data, db: &crate::database::Stores, kt: u16) -> Option<u32> {
+    if !data.nullable_row_payload_homed(kt) {
+        return None;
+    }
+    let syn = (0..data.definitions())
+        .find(|&d| data.def(d).known_type() == kt && data.def(d).name.starts_with("__nullable<"))?;
+    let some = data.variant_of(syn, "Some");
+    if some == u32::MAX {
+        return None;
+    }
+    let some_kt = data.def(some).known_type();
+    (some_kt != u16::MAX).then(|| u32::from(db.position(some_kt, "payload")))
 }
 
 /// The tagged-slot clears in `ops` that open a VALUE write: a may-be-null write's present arm
@@ -540,6 +562,10 @@ pub(super) struct Overwrite {
     pub(super) place: (u16, u32),
     pub(super) at: ContainerAt,
     pub(super) size: Option<u32>,
+    /// A cleared tagged slot whose payload is a record of its own
+    /// ([`crate::data::Data::nullable_row_payload_homed`]): the payload's byte offset in the
+    /// slot.  The clear frees that record, which a view of the payload names there.
+    pub(super) homed: Option<u32>,
 }
 
 /// Every container variable `code` GROWS — @FR-B-Disturb's fourth place-ending event.
@@ -1110,6 +1136,24 @@ fn disturbed_param_places(
                 span: w.size,
             };
             record_param(&mut out, w.place, d);
+        }
+    }
+    // `@FR-H-Removed`, `@FR-B-OutOfLine` — a null written into a tagged slot of a parameter
+    // whose payload is a record of its own frees that record, as `t.left = null` frees an
+    // out-of-line child: a view of the payload the caller handed in beside the holder ends.
+    // An inline payload's bytes stay, and its view reads them (`@FR-L-Null-Which`).
+    for (w, value_write) in cleared_tagged_slots(&def.code, data, database, &HashSet::default()) {
+        if let Some(pos) = w.homed
+            && !value_write
+            && visible(w.place.0)
+            && w.place.1 != ANY_FIELD
+        {
+            let d = ParamDisturbance {
+                cause: ViewCause::Released,
+                at: w.at,
+                span: None,
+            };
+            record_param(&mut out, (w.place.0, w.place.1 + pos), d);
         }
     }
     if def.closure_record() != u32::MAX {

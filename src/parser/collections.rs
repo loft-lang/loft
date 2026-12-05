@@ -2059,6 +2059,27 @@ impl Parser {
             let write = self.emit_nullable_slot_write(syn, to, read, false);
             return v_block(write, Type::Void, "nullable_elem_convert");
         }
+        // `@FR-H-Removed` — a tagged value (a literal `S { … }` built as the slot's spelling,
+        // another slot) written into a slot whose payload has a home of its own is read
+        // through its tag and written as a value is: in place over a present child, so a
+        // stored reference to it reads the new value.  Copied as the wrapper record, the copy
+        // released the child first and the reference read null after a plain overwrite.
+        if op == "="
+            && !self.first_pass
+            && !matches!(to, Value::Var(_))
+            && let Type::Enum(syn, true, _) = f_type.base()
+            && matches!(src_tp.base(), Type::Enum(s, true, _) if s == syn)
+            && self
+                .nullable_payload_struct(*syn)
+                .is_some_and(|d| self.data.payload_has_home(d))
+        {
+            let syn = *syn;
+            let mut read = val.clone();
+            let mut read_tp = src_tp.clone();
+            self.read_through_tag(&mut read, &mut read_tp);
+            let write = self.emit_nullable_slot_write(syn, to, read, false);
+            return v_block(write, Type::Void, "nullable_elem_convert");
+        }
         if op == "="
             && !self.first_pass
             && !matches!(to, Value::Var(_))

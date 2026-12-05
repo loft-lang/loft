@@ -5778,10 +5778,16 @@ static void loft_vec_clear_release_body(loft_cx *cx, const loft_tdesc *T, uint32
             if (one_field && s->nplaced == 0) {
                 uint32_t reached = loft_vec_reached(cx, v, size);
                 loft_walk_cleared(cx, v, 1);
+                /* `@FR-H-Removed`: a record a stored reference named is removed with the rest,
+                 * and its position stays out of every later claim. */
+                uint32_t nkept = 0;
+                uint32_t *kept = loft_st_kept_positions(cx, s, &nkept);
                 loft_st_init(cx, s);
                 uint32_t root = loft_st_claim(cx, s, 1 + (T[kt].size + 7u) / 8);
                 memset(s->buf + (size_t) root * 8 + 4, 0, (size_t) loft_st_i32(cx, s, root, 0) * 8 - 4);
                 loft_set_u32(cx, s, root, 4, kt);
+                loft_st_entomb_kept(cx, s, kept, nkept);
+                free(kept);
                 loft_vec_prealloc(cx, v, reached, size);
                 return;
             }

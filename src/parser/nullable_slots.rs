@@ -148,7 +148,13 @@ impl Parser {
         // `@FR-H-Claim` — a FRESH slot, an element the construction just minted, holds no value yet, so
         // there is nothing to release and nothing to read: its bytes are not zero by any
         // promise.  Every other slot may hold a previous value whose payload is released.
-        if kt != u16::MAX && !fresh {
+        // `@FR-H-Removed` — a payload with a home of its own is written by `OpSetChildRec`, in
+        // place over a present child, so a stored reference to it reads the new value as any
+        // overwrite's does; a clear here would end the child and the reference with it.
+        let homed = self
+            .nullable_payload_struct(syn)
+            .is_some_and(|d| self.data.payload_has_home(d));
+        if kt != u16::MAX && !fresh && !homed {
             present.push(self.cl(
                 "OpClearKeyed",
                 &[slot_ref.clone(), Value::Int(i32::from(kt))],
@@ -273,7 +279,7 @@ impl Parser {
         if Self::is_repeatable_place(&self.data, &slot_ref)
             || Self::is_place_through_discharge(&self.data, &slot_ref)
         {
-            let pick = self.nullable_pick(slot_ref.clone(), slot_ref, payload_pos, struct_kt);
+            let pick = self.nullable_pick(slot_ref.clone(), slot_ref, payload_pos, struct_d);
             return pick;
         }
         // loft#2577 — a slot read off a CALL's answer (`f().0` of a `(S?, …)`) views a store no
@@ -301,7 +307,7 @@ impl Parser {
                 struct_d,
                 crate::data::Deps::frame1(owner),
             )));
-            let pick = self.nullable_pick(rooted.clone(), rooted, payload_pos, struct_kt);
+            let pick = self.nullable_pick(rooted.clone(), rooted, payload_pos, struct_d);
             return v_block(vec![v_set(owner, call), pick], viewed, "nullable_slot_read");
         }
         let named = self.vars.work_refs(src_tp, &mut self.lexer);
@@ -312,7 +318,7 @@ impl Parser {
         // scope-exit sweep must not free it, and it allocates nothing of its own.
         self.vars.set_skip_free(named);
         self.vars.mark_inline_ref(named);
-        let pick = self.nullable_pick(Value::Var(named), Value::Var(named), payload_pos, struct_kt);
+        let pick = self.nullable_pick(Value::Var(named), Value::Var(named), payload_pos, struct_d);
         v_block(
             vec![v_set(named, slot_ref), pick],
             result_tp,
@@ -461,13 +467,14 @@ impl Parser {
         for_tag: Value,
         for_payload: Value,
         payload_pos: i32,
-        struct_kt: u16,
+        struct_d: u32,
     ) -> Value {
+        let struct_kt = self.data.def(struct_d).known_type();
         let disc = self.cl("OpGetEnum", &[for_tag, Value::Int(0)]);
         let as_int = self.cl("OpConvIntFromEnum", &[disc]);
         let is_absent = self.cl("OpEqInt", &[as_int, Value::Int(0)]);
         let present = self.cl("OpNot", &[is_absent]);
-        let payload = self.cl(
+        let mut payload = self.cl(
             "OpGetField",
             &[
                 for_payload,
@@ -475,6 +482,11 @@ impl Parser {
                 Value::Int(i32::from(struct_kt)),
             ],
         );
+        // `@FR-H-Removed` — a payload with a home of its own (`Data::payload_has_home`) is a
+        // child record: the field holds its number, read as every out-of-line field is.
+        if self.data.payload_has_home(struct_d) {
+            payload = self.cl("OpRefFromChildRec", &[payload]);
+        }
         let absent = self.cl("OpNullRefSentinel", &[]);
         v_if(present, payload, absent)
     }

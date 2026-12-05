@@ -3154,11 +3154,16 @@ impl Stores {
                 crate::walks::cleared_mode(db, &mut self.allocations, true);
                 {
                     let store = &mut self.allocations[db.store_nr as usize];
+                    // `@FR-H-Removed` — a record a stored reference named is removed with the
+                    // rest, and its position stays out of every later claim, as the reset of
+                    // a store `OpDatabase` makes again keeps it.
+                    let kept = store.kept_positions();
                     store.init();
                     let root = store.claim(words);
                     debug_assert_eq!(root, 1, "a fresh store's first claim is its root record");
                     store.zero_fill(root);
                     store.set_u32_raw(root, 4, u32::from(kt));
+                    store.entomb_kept(&kept);
                 }
                 // The vector's own record comes back through its one constructor, so the
                 // capacity ladder and the length word are not re-spelled here.

@@ -1921,8 +1921,10 @@ impl Stores {
     }
 
     /// `@C182`, C18 step 5b — a whole write of the `tp` value `data` into the field `field`
-    /// that links a tagged `__nullable<τ>` record (`wkt`, payload at `pp`).  A null marks the
-    /// record absent and releases what its payload held, keeping the record; a value is copied
+    /// that links a tagged `__nullable<τ>` record (`wkt`, payload at `pp`).  A null is the
+    /// field's own null (`t.left = null`, [`Self::set_child_rec`]): it releases what the
+    /// payload held and the record itself, and empties the link, so a stored reference to the
+    /// payload reads null (`@FR-H-Removed`) whichever channel wrote it; a value is copied
     /// into the payload of the record the field holds — given one, marked absent, when the link
     /// is empty — through a fresh record first, because the value may lie inside the payload
     /// it replaces.  The payload the record already holds, written back, is left as it is.
@@ -1957,10 +1959,12 @@ impl Stores {
         };
         let size = u32::from(self.enum_parent_size(tp));
         if !present {
-            if held {
-                self.remove_claims(&payload, tp);
-                self.store_mut(field)
-                    .zero_range(old, 8, u32::from(pp) + size);
+            if old != 0 {
+                if held {
+                    self.remove_claims(&payload, tp);
+                }
+                self.store_mut(field).set_u32_raw(field.rec, field.pos, 0);
+                self.store_mut(field).delete(old);
             }
             return;
         }
