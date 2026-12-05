@@ -84,7 +84,12 @@ fn add_poly_places_its_paint_in_the_scene_and_moves_it_at_every_store() {
 
 #[test]
 fn the_switch_restores_the_copy_shape() {
-    let ir = add_poly_ir(&[("LOFT_NO_PLACE_RESULT", "1")]);
+    // `opt::buffer_guards` off too: it drops the guard over a buffer no path mints, which this
+    // copy shape's count reads (pinned in `adopt_first_bind`).
+    let ir = add_poly_ir(&[
+        ("LOFT_NO_PLACE_RESULT", "1"),
+        ("LOFT_NO_BUFFER_GUARDS", "1"),
+    ]);
     assert!(
         ir.contains("__ref_1(1):ref(Paint) = null;"),
         "with the switch the buffer keeps its null init:\n{ir}"

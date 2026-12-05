@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps): a guard whose answer the compiler knows
 //! A closure build's displaced-capture release where no capture can be displaced (@PLN239
 //! P1c S4).
 //!
@@ -21,6 +22,10 @@ use crate::data::{Data, DefType, Value};
 fn built_once(code: &Value, w: u16, data: &Data) -> bool {
     let mut mints = 0usize;
     let mut bad = false;
+    #[expect(
+        clippy::many_single_char_names,
+        reason = "IR walk in the plan's notation: f holder, g closure, o owner, c capture, v value"
+    )]
     fn walk(n: &Value, w: u16, data: &Data, in_loop: bool, mints: &mut usize, bad: &mut bool) {
         let in_loop = in_loop || matches!(n, Value::Loop(_));
         match n {

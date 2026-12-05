@@ -32,6 +32,9 @@ def functions(path, c_mode):
 
 
 def main():
+    if any(a in ("-h", "--help") for a in sys.argv[1:]):
+        print(__doc__.strip())
+        return
     args = [a for a in sys.argv[1:] if a != "--c"]
     if len(args) != 2:
         sys.exit(__doc__.strip().splitlines()[-1].strip())

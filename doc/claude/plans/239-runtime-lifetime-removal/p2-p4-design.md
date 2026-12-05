@@ -392,6 +392,13 @@ kinds.  Byte-identical: every function with no witnessed local.  Compare: the ga
 double free in the `O-Witness` cells (the comment is wrong somewhere) — falsified by a build
 that also drops the guard for `WitnessSet::Other`, which must go red.
 
+*Record (2026-12-05) — S2 built* (tuxedo-pr2770-next 0e45e01ebc): `WitnessSet::Mint` and
+`MintReading` release the witness plainly (`LOFT_NO_WITNESS_PLAIN_MINT=1` keeps the guard).  The
+O-Witness cells pass on both backends (68 runs); the falsifier that also drops the guard on
+`WitnessSet::Other` goes red on 2689 and 2699, both backends.  Over 600 `tests/scripts`
+programs only witnessed functions change; elsewhere only the absolute bytecode addresses after
+them move.
+
 **S3 — a temp's store moves into the local (S).** Where a bind leaves the local naming a hoisted
 lift's store (`lift_viewers`), the lift is nulled behind the bind — the move
 `lift_delivered_move` already makes for a promoted buffer (`scan_set.rs:2598`) — so the local
@@ -587,6 +594,9 @@ P4 S4 has the speed target (the tree), P4 S8 the speed gate.  A defect a step fi
 
 1. P3's mixed local: "always owns" is quadratic on the descent if S1's prediction holds; the
    owner slot has no test and holds a store to the next owning assignment.  Which is the rule?
+   ANSWERED (2026-12-04, an implementation choice): A2, the owner slot classified per site —
+   [p3-mixed-locals.md](p3-mixed-locals.md).  S1's "always owns" measurement is moot; its
+   probes (`probes/p3/m1`–`m5`) are A2's cells.
 2. P2 S2 assumes a local outside a return's alias set is never the returned store; `:732` names
    one aliased into the buffer (`best = cand`).  Is the renamed-buffer set that whole route?
    ANSWERED by S2 (2026-12-05): no set is needed — `opt::alias_guards` partitions every route a

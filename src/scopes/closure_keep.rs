@@ -1271,6 +1271,10 @@ pub enum ClosureClass {
 /// a loop; a build in a position the walk does not recognise — a field of a literal, a value
 /// handed on — is `PerRun`, the reading that changes nothing.
 #[must_use]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one walk whose arms share its state; a split would pass that state through every part"
+)]
 pub fn closure_classes(data: &Data, function: &Function, code: &Value) -> Vec<(u16, ClosureClass)> {
     if !(0..function.count()).any(|v| function.name(v).starts_with("___clos_")) {
         return Vec::new();

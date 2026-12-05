@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps): a guard whose answer the compiler knows
 //! A store guard between two names that can never share a store (@PLN239 P2 S2).
 //!
 //! At a return, the scope pass guards EVERY record free of the sweep against the value
@@ -164,6 +165,10 @@ fn value_names(e: &Value, vars: &Function, data: &Data, out: &mut Vec<u16>) {
 
 /// The classes over `codes` (a body, or a body and the expression a pass is rewriting): two
 /// locals in different classes can never name one store.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "IR walk in the plan's notation: f holder, g closure, o owner, c capture, v value"
+)]
 pub(crate) fn partition(codes: &[&Value], vars: &Function, data: &Data) -> Partition {
     let n = vars.count() as usize;
     let mut p = Partition {

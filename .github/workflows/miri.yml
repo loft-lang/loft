@@ -215,7 +215,7 @@ jobs:
           out=$(scripts/audit-stale-plans.sh 2>&1); rc=$?
           set -e
           echo "$out"
-          if echo "$out" | grep -q DRIFT; then
+          if grep -q DRIFT <<< "$out"; then
             echo "::warning::stale plans found — close directive on main but issue still status:active; run scripts/close-shipped-plans.sh"
           fi
           case "$rc" in
@@ -522,7 +522,9 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: pr-ci-started
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # The hosted HANG guard (CI_BUDGET.md): the macOS leg ran 51-69 minutes in the first week of
+    # 2026-12 on the same tree, so 60 cancelled it on a slow runner and threw its output away.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -839,7 +841,9 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: pr-ci-started
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The hosted HANG guard (CI_BUDGET.md), not a budget: an ASan shard ran 32-60 minutes on one
+    # tree in the first week of 2026-12 (loft#2750), so 60 cancelled a shard that had found nothing.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       # Every program compiles its whole C unit, the runtime pasted in, so a shard's time
@@ -1788,7 +1792,7 @@ jobs:
           out=$(scripts/lib_audit.sh --no-native 2>&1 || true)
           echo "$out"
           { echo '## interpreter tier'; echo '```'; echo "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          echo "$out" | grep -q "NOT GREEN" && \
+          grep -q "NOT GREEN" <<< "$out" && \
             echo "::warning::library audit not green — orphaned branches / drift / correctness (see job summary)" || true
 
       # @PLN20 P6 / open question 3 — the NATIVE tier, nightly only.
@@ -1818,7 +1822,7 @@ jobs:
           { echo '## native tier'; echo '```'; echo "$out"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           if [ "$rc" = 124 ]; then
             echo "::warning::library audit NATIVE tier hit the 45m bound and was cut short — the sweep is INCOMPLETE, not green"
-          elif echo "$out" | grep -q "NOT GREEN"; then
+          elif grep -q "NOT GREEN" <<< "$out"; then
             echo "::warning::library audit (native) not green — see job summary"
           fi
       - name: Save cargo cache (main only)

@@ -54,6 +54,24 @@ fn fill_file(path: &crate::file_access::PathText, store: &mut Store, file: &DbRe
     }
 }
 
+/// The value a narrow integer's file bytes name: the one in `[min, min + 2^bits)` congruent to
+/// `raw`, the bytes read unsigned (`@FR-L-Narrow-Decode`).  `min` 0 answers `raw`; `i16`'s
+/// -32768 answers the bytes read signed.
+fn wire_value(raw: i32, min: i32, bits: u32) -> i32 {
+    let span = 1i64 << bits;
+    (i64::from(min) + (i64::from(raw) - i64::from(min)).rem_euclid(span)) as i32
+}
+
+/// Two file bytes read unsigned, in the file's order.
+fn short_from(data: &[u8], little_endian: bool) -> u16 {
+    let d: [u8; 2] = data[0..2].try_into().unwrap();
+    if little_endian {
+        u16::from_le_bytes(d)
+    } else {
+        u16::from_be_bytes(d)
+    }
+}
+
 impl Stores {
     /// The width of a value of type `tp` when [`Self::read_data`] writes exactly the bytes
     /// the store holds for it, in the host's byte order — a plain 8-byte `integer`, `long`
@@ -199,11 +217,17 @@ impl Stores {
                 Parts::Enum(_) => {
                     data.push(store.get_byte(r.rec, r.pos, 0) as u8);
                 }
-                Parts::Byte(_, _) => {
-                    data.push(store.get_byte(r.rec, r.pos, 0) as u8);
+                // @FR-L-Narrow-Decode — a narrow integer's file form is its VALUE, the bias
+                // undone, in the width's two's-complement bytes: an `i8` holding -5 writes 251,
+                // as `f += x as i8` does, never the stored code 123.
+                Parts::Byte(min, _) => {
+                    data.push(store.get_byte(r.rec, r.pos, min) as u8);
                 }
-                Parts::Short(_, _) => {
-                    let v = store.get_short(r.rec, r.pos, 0) as i16;
+                Parts::Short(min, _) => {
+                    let v = match store.get_short(r.rec, r.pos, min) {
+                        i32::MIN => 0,
+                        v => v as u16,
+                    };
                     (if little_endian {
                         v.to_le_bytes()
                     } else {
@@ -424,25 +448,22 @@ impl Stores {
                         offset += self.binary_size(f.content);
                     }
                 }
-                Parts::Enum(_) | Parts::Byte(_, _) => {
+                Parts::Enum(_) => {
                     store.set_byte(r.rec, r.pos, 0, i32::from(data[0]));
                 }
-                Parts::Short(_, _) => {
-                    let d: [u8; 2] = data[0..2].try_into().unwrap();
-                    let v = if little_endian {
-                        i32::from(i16::from_le_bytes(d))
-                    } else {
-                        i32::from(i16::from_be_bytes(d))
-                    };
-                    store.set_short(r.rec, r.pos, 0, v);
+                // @FR-L-Narrow-Decode — the file bytes are the VALUE modulo the width; the one
+                // value in the declared range `[min, min + 2^bits)` they name is the one stored.
+                // A `u16` reads 40000 from 0x9C40, an `i16` -25536 (loft#2757: the decode was
+                // signed for every 2-byte type, so a `u16` from 32768 up fell out of range).
+                Parts::Byte(min, _) => {
+                    store.set_byte(r.rec, r.pos, min, wire_value(i32::from(data[0]), min, 8));
+                }
+                Parts::Short(min, _) => {
+                    let v = wire_value(i32::from(short_from(data, little_endian)), min, 16);
+                    store.set_short(r.rec, r.pos, min, v);
                 }
                 Parts::ShortRaw(from, _) => {
-                    let d: [u8; 2] = data[0..2].try_into().unwrap();
-                    let v = if little_endian {
-                        i32::from(i16::from_le_bytes(d))
-                    } else {
-                        i32::from(i16::from_be_bytes(d))
-                    };
+                    let v = wire_value(i32::from(short_from(data, little_endian)), from, 16);
                     store.set_i16_raw(r.rec, r.pos, from, v);
                 }
                 Parts::Int(_, _) => {

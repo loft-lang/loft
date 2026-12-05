@@ -77,11 +77,43 @@ pub fn nullability_schema(data: &crate::data::Data, roots: &[u16]) -> String {
 /// to build the identity the baseline (Phase F) or the `.dschema` (Phase D) records.
 #[must_use]
 pub fn program_roots(data: &crate::data::Data) -> Vec<u16> {
+    root_defs(data)
+        .map(|d_nr| data.def(d_nr).known_type)
+        .collect()
+}
+
+/// The roots of ONE package's layout identity: the struct / enum types declared in a file under
+/// `own_dir`, and the types of other packages its `pub` items name — taken or answered by a
+/// `pub fn`, or held in a `pub` field.  A dependency's record that no `pub` item names is that
+/// dependency's own layout, held against its own data floor: counting it here made a
+/// dependency's declared break read as a break of every dependent (LIBRARY_DEPENDENCIES.md
+/// § What moves, 3).  A type an own record holds in any field is still reached, through the
+/// layout closure of that record.
+#[must_use]
+pub fn package_roots(data: &crate::data::Data, own_dir: &std::path::Path) -> Vec<u16> {
+    let own_dir = crate::file_access::plain_canonical(own_dir);
+    let mut under: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    let mut own = |d: u32| {
+        let file = data.def(d).position.file.as_str().to_string();
+        *under.entry(file).or_insert_with_key(|f| {
+            crate::file_access::plain_canonical(std::path::Path::new(f)).starts_with(&own_dir)
+        })
+    };
+    let owned: std::collections::HashSet<u32> =
+        (0..data.definitions()).filter(|&d| own(d)).collect();
+    let named = crate::api_surface::defs_named_by_pub_items(data, &owned);
+    root_defs(data)
+        .filter(|d| owned.contains(d) || named.contains(d))
+        .map(|d_nr| data.def(d_nr).known_type)
+        .collect()
+}
+
+/// The user-declared struct / enum definitions [`program_roots`] and [`package_roots`] choose from.
+fn root_defs(data: &crate::data::Data) -> impl Iterator<Item = u32> + '_ {
     use crate::data::DefType;
-    (0..data.definitions())
-        .map(|d_nr| data.def(d_nr))
-        .filter(|def| {
-            matches!(def.def_type, DefType::Struct | DefType::Enum)
+    (0..data.definitions()).filter(move |&d_nr| {
+        let def = data.def(d_nr);
+        matches!(def.def_type, DefType::Struct | DefType::Enum)
                 // User-declared types have plain-identifier names. Compiler-
                 // generated ones (`__tuple<…>`, `main_vector<…>`, closures) carry
                 // `__` or a `<…>` instantiation suffix; the layout closure reaches
@@ -90,9 +122,7 @@ pub fn program_roots(data: &crate::data::Data) -> Vec<u16> {
                 && !def.name.contains('<')
                 && !crate::file_access::is_stdlib_source(def.position.file.as_str())
                 && def.known_type != u16::MAX
-        })
-        .map(|def| def.known_type)
-        .collect()
+    })
 }
 
 /// The roots of a release baseline: the user types whose values outlive the program

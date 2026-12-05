@@ -1635,6 +1635,10 @@ impl Scopes<'_> {
     /// nothing it reads (loft#2194: a sweep witnessed by the buffer read it after its release
     /// had reset it).  Otherwise `None`, and the join keeps
     /// its guarded releases.  `LOFT_NO_ARM_RELEASE=1` keeps them everywhere.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one walk whose arms share its state; a split would pass that state through every part"
+    )]
     fn join_released_per_arm(
         &self,
         expr: &Value,
@@ -1645,6 +1649,17 @@ impl Scopes<'_> {
         sweep: &[Value],
     ) -> Option<Value> {
         if sources.is_empty() || crate::keys::env_set("LOFT_NO_ARM_RELEASE") {
+            return None;
+        }
+        // A materialised field return is `return_field`'s to hand over (`R-ReturnField`): that
+        // pass reads the present arm's copy beside a bare null arm and replaces both with the
+        // root's store, copy and guards gone — better than releasing per arm, so the join keeps
+        // the form it reads.
+        if crate::keys::return_field_enabled()
+            && expr.any_node(
+                &mut |n| matches!(n, Value::Block(bl) if bl.name == "materialized_view_return"),
+            )
+        {
             return None;
         }
         let mut arms = Vec::new();
@@ -1725,8 +1740,9 @@ impl Scopes<'_> {
             body_ok && classes.find(*w) != classes.find(*src)
         };
         for op in sweep {
-            let names = op.any_node(&mut |n| matches!(n, Value::Var(v) if sources.contains(v)));
-            if names && !witness_only(op) {
+            let mentions_source =
+                op.any_node(&mut |n| matches!(n, Value::Var(v) if sources.contains(v)));
+            if mentions_source && !witness_only(op) {
                 return None;
             }
         }

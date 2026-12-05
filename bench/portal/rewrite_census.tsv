@@ -877,7 +877,7 @@
 22_expr	-	c	R-BoundedNest/kernel	1
 22_expr	-	c	R-BufferReturn	9
 22_expr	-	c	R-BufferReturn/bind	1
-22_expr	-	c	R-CTail	1
+22_expr	-	c	R-CTail	2
 22_expr	-	c	R-CharWalk	1
 22_expr	-	c	R-CompleteWrite	6
 22_expr	-	c	R-Counter	12

@@ -428,6 +428,14 @@ fn rule_out_holder(info: &mut SInfo, x: u16) {
     }
 }
 
+/// `LOFT_RECORDS_NO_BORROWED_CAPTURE_HOLD=1`: a capture written into a fn field's record hands
+/// the store over even where the record's cascade does not release that slot (a borrowed
+/// capture, loft#2764), so the frame's missing release reads as the record's.
+fn borrowed_capture_hold() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_BORROWED_CAPTURE_HOLD").is_none())
+}
+
 /// `LOFT_RECORDS_NO_FIELD_RECORD_HOLDS=1`: a fn field's record is no holder of a store its slot
 /// was found to name, and leaves nothing with its host (the records' bisect switch).
 fn field_record_holds() -> bool {
@@ -440,6 +448,14 @@ fn field_record_holds() -> bool {
 fn copy_alias() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_COPY_ALIAS").is_none())
+}
+
+/// `LOFT_RECORDS_NO_BRANCH_PAIRS=1`: a value branch bound to a local leaves the pairs of that
+/// local with a temp one arm hands over as the plain product (`pairs_branch_bound`, the
+/// records' bisect switch).
+fn branch_pairs_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_BRANCH_PAIRS").is_none())
 }
 
 /// `LOFT_RECORDS_NO_SLOT_NULL=1`: a null written into a capture slot leaves the slot as it was,
@@ -1080,6 +1096,9 @@ struct Run<'a> {
     /// The ended generations a re-mint made of a store records were placed in
     /// (`remint_ends_placed`): a reference to one written into a field is a use after its end.
     reminted: BTreeSet<SKey>,
+    /// The owners an escape move took on some path (`capture_takeover::ESCAPE_MOVE`): a re-mint
+    /// of one ends no alias of its store — the names holding it are the closure that took it.
+    escape_moved: BTreeSet<u16>,
     /// The `OpDistinctStore(v, w)` tests whose THEN branch is being read, `(v, w)`.
     distinct_guards: Vec<(u16, u16)>,
     /// The function's answer, joined over every return.
@@ -1515,6 +1534,7 @@ fn run_fn<'a>(
         line: 0,
         end_lines: BTreeMap::new(),
         reminted: BTreeSet::new(),
+        escape_moved: BTreeSet::new(),
         distinct_guards: Vec::new(),
         answer: Summary::Bottom,
         imprecise: false,

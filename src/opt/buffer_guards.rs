@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps): a guard whose answer the compiler knows
 //! The call-buffer guard over a buffer that is null on every run (@PLN239 P1 S5).
 //!
 //! A call that may build its answer in the caller's hidden buffer `buf` is bound

@@ -121,6 +121,34 @@ impl Run<'_> {
                 }
                 Some((s, Val::null()))
             }
+            // @PLN239 P5 S4 (`capture_takeover::escape_moves`) — a static escape move: the
+            // closure's owner slot takes the owner's store, then the owner lets it go with a
+            // null.  The store leaves this frame's hands to the closure record, as the take-over
+            // above hands it on; the ops then run as they are.
+            Value::Block(b) if b.name == crate::capture_takeover::ESCAPE_MOVE => {
+                let mut s = st;
+                // Read as a hand-over only where the block does one: its first statement copies
+                // a closure's capture slot into that closure's owner slot.  A block without it
+                // is read as the ops it is, so a move that lost its hand-over is still caught.
+                let names = |n: &Value, op: &str| {
+                    matches!(n.unspan(), Value::Call(d, _)
+                    if self.data.def(*d).name() == op)
+                };
+                let hands_over = b.operators.first().is_some_and(|op| {
+                    matches!(op.unspan(), Value::Call(d, a)
+                        if self.data.def(*d).name() == "OpSetDbRef"
+                            && a.len() == 3
+                            && names(&a[0], "OpFnRefClosure")
+                            && names(&a[2], "OpGetDbRef"))
+                });
+                if hands_over && let Some(Value::Set(o, _)) = b.operators.last().map(Value::unspan)
+                {
+                    let v = Self::read(&s, *o);
+                    Self::hand_on_var(&mut s, Some(*o), &v);
+                    self.escape_moved.insert(*o);
+                }
+                self.seq(&b.operators, s)
+            }
             Value::Block(b) => {
                 let out = self.seq(&b.operators, st);
                 out.map(|(mut s, val)| {
@@ -180,6 +208,11 @@ impl Run<'_> {
                 };
                 let child_rec = matches!(val.unspan(), Value::Call(n, _)
                     if self.data.def(*n).name() == "OpChildRec");
+                let branch_pairs = if branch_pairs_on() {
+                    self.branch_tail_pairs(&st, *x, val)
+                } else {
+                    Vec::new()
+                };
                 let (mut st, out) = self.assign(v, *x, val, st)?;
                 if child_rec {
                     st.nonnull.insert(*x);
@@ -211,6 +244,7 @@ impl Run<'_> {
                 // A slot read the pair relation shows naming one store with a local is a copy
                 // of that local (`pairs.rs`).
                 let twin = self.pairs_bound(&mut st, *x, val);
+                Self::pairs_branch_bound(&mut st, *x, branch_pairs);
                 if let Some(q) = twin
                     && copied.is_none()
                     && copy_alias()

@@ -788,6 +788,12 @@ fn app_ident(out_apk: &Path) -> String {
 /// The generated `AndroidManifest.xml` for a code-less `NativeActivity` APK
 /// (`hasCode="false"`, no dex). `min`/`target` sdk come from `aapt2` flags, so no
 /// `<uses-sdk>` here (aapt2 rejects the duplicate).
+///
+/// The activity takes every configuration change itself (`configChanges`): without it Android
+/// DESTROYS and recreates the activity on a rotation, a resize or a keyboard, which starts
+/// `android_main` again — the program runs a second time from its first line, and its stdout copy
+/// is truncated under a reader that has already seen the first run's exit status.  A loft
+/// program owns one run; a resize reaches it as a window event (`APP_CMD_CONFIG_CHANGED`).
 fn android_manifest(app: &str, lib_name: &str, debuggable: bool, internet: bool) -> String {
     // A debuggable app lets `adb shell run-as` read its private files: a build that is not
     // `--ship` keeps a copy of its stdout there (c-backend.md, A1).
@@ -805,7 +811,8 @@ fn android_manifest(app: &str, lib_name: &str, debuggable: bool, internet: bool)
         r#"<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.loft.{app}">{internet}
     <application android:label="{app}" android:hasCode="false" android:extractNativeLibs="true"{debuggable}>
-        <activity android:name="android.app.NativeActivity" android:exported="true" android:label="{app}">
+        <activity android:name="android.app.NativeActivity" android:exported="true" android:label="{app}"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection|touchscreen|colorMode|mcc|mnc">
             <meta-data android:name="android.app.lib_name" android:value="{lib_name}"/>
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>

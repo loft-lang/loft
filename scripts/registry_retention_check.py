@@ -120,7 +120,7 @@ def check_history(repo: Path) -> "tuple[list[dict], int, int]":
     revisions = [line.split("\t", 2) for line in log.split("\n")]
 
     drops, unparseable = [], 0
-    prev, prev_sha = None, None
+    prev, prev_sha, last = None, None, None
     for sha, date, subject in revisions:
         current = version_sets(git(repo, "show", f"{sha}:index.json"))
         if current is None:
@@ -137,7 +137,11 @@ def check_history(repo: Path) -> "tuple[list[dict], int, int]":
                         "date": date,
                         "subject": subject,
                     })
-        prev, prev_sha = current, sha
+        prev, prev_sha, last = current, sha, current
+    # A drop the newest revision lists again was repaired (re-added, as EXEMPT's note says a
+    # drop normally is): it is reported as restored, and only a version still missing fails.
+    for d in drops:
+        d["restored"] = d["version"] in (last or {}).get(d["package"], set())
     return drops, len(revisions), unparseable
 
 
@@ -209,7 +213,8 @@ def main() -> int:
         broken, listed = ([], 0) if args.skip_artifacts else check_artifacts(repo, args.timeout)
 
         exempted = [d for d in drops if (d["package"], d["version"]) in EXEMPT]
-        drops = [d for d in drops if (d["package"], d["version"]) not in EXEMPT]
+        restored = [d for d in drops if d["restored"] and (d["package"], d["version"]) not in EXEMPT]
+        drops = [d for d in drops if not d["restored"] and (d["package"], d["version"]) not in EXEMPT]
 
         scope = "history only" if args.skip_artifacts else f"{listed} versions listed"
         print(f"registry-retention: {revisions} index.json revisions, {scope}")
@@ -223,6 +228,9 @@ def main() -> int:
                   f"(dropped in {e['dropped_in']}, {e['date']})")
             print(f"    {EXEMPT[(e['package'], e['version'])]}")
 
+        for d in restored:
+            print(f"registry-retention: RESTORED {d['package']} {d['version']} — gone in "
+                  f"{d['dropped_in']} ({d['date']}: {d['subject']}), listed again since")
         for d in drops:
             print(f"registry-retention: DROPPED {d['package']} {d['version']} — listed at "
                   f"{d['last_seen']}, gone in {d['dropped_in']} ({d['date']}: {d['subject']})",
@@ -237,6 +245,7 @@ def main() -> int:
                 "listed": listed,
                 "unparseable_revisions": unparseable,
                 "dropped": drops,
+                "restored": restored,
                 "unresolvable": broken,
                 "exempt": [{**e, "reason": EXEMPT[(e["package"], e["version"])]} for e in exempted],
             }, indent=2) + "\n", encoding="utf-8")

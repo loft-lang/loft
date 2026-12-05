@@ -94,6 +94,7 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
     }
     // @PLN239 P5 S4 (loft#2747): the owners whose every escape is decided here take the move
     // at the escape and leave the run-time take-over below.
+    // `LOFT_NO_ESCAPE_MOVE=1` leaves every owner to the take-over.
     if !crate::env_once!(std::env::var_os("LOFT_NO_ESCAPE_MOVE").is_some()) {
         let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
         let moved = escape_moves(data, database, d_nr, &owners, &mut code);
@@ -128,6 +129,10 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
     cx.visit(&mut code, &mut held);
     data.definitions[d_nr as usize].code = code;
 }
+
+/// The block the escape move places after an escape: the closure's owner slot takes the
+/// store, then the owner lets it go.  The store records read it as the owner's store handed on.
+pub(crate) const ESCAPE_MOVE: &str = "capture escape move";
 
 /// The owners a factory call `v` hands a closure that the escape move may take: the argument
 /// is the owner itself (a record named directly) or a field of it (`mk(o.inner)`, any depth).
@@ -233,6 +238,10 @@ fn after_escape(
 /// Is `o` dead after every escape `f = <holder of o>` in `code`: from that statement on, through
 /// the rest of each enclosing statement list (and, for an enclosing loop, its next pass from the
 /// top), is `o` minted again before anything reads it?
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the liveness walk's tables, passed down unchanged"
+)]
 fn dead_after_every(
     code: &Value,
     f: u16,
@@ -245,6 +254,10 @@ fn dead_after_every(
 ) -> bool {
     // Each level: the statement list, the index of the statement holding the escape, and
     // whether the list is a loop body.
+    #[expect(
+        clippy::many_single_char_names,
+        reason = "IR walk in the plan's notation: f holder, g closure, o owner, c capture, v value"
+    )]
     fn find<'a>(
         n: &'a Value,
         f: u16,
@@ -328,6 +341,10 @@ fn dead_after_every(
 /// the holder's `g = factory(O)` is known on that path, with `O` not minted again since.  Any
 /// other use — a return, a field, an argument — leaves `O` to the run-time take-over.  Answers
 /// the owners it moved.  `LOFT_NO_ESCAPE_MOVE=1` leaves every owner to the take-over.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over the function: candidates, holders, facts, liveness and placement share their tables; @PLN239 P5 S9 removes most of it"
+)]
 fn escape_moves(
     data: &Data,
     database: &crate::database::Stores,
@@ -638,9 +655,7 @@ fn escape_moves(
         // The owner and every user's local that views its store (`w` of `__vdb_1`): a moved
         // store is read through either only while the closure lives.
         let watched: Vec<u16> = (0..vars.count())
-            .filter(|&v| {
-                !vars.is_compiler_generated(v) && (v == o || (v != o && store_owner(vars, v) == o))
-            })
+            .filter(|&v| !vars.is_compiler_generated(v) && (v == o || store_owner(vars, v) == o))
             .collect();
         if watched.is_empty() {
             continue;
@@ -670,7 +685,13 @@ fn escape_moves(
     let mut moved: Vec<u16> = candidates
         .iter()
         .copied()
-        .filter(|o| !refused.contains(o) && holders.iter().any(|&(_, p)| p == *o))
+        // Only an owner the move is placed for leaves the take-over: one whose holders never
+        // escape (`f = mk(o)` kept in scope to the end) still needs it at the owner's end.
+        .filter(|o| {
+            !refused.contains(o)
+                && holders.iter().any(|&(_, p)| p == *o)
+                && escapes.iter().any(|&(_, p, _)| p == *o)
+        })
         .collect();
     moved.sort_unstable();
     moved.dedup();
@@ -706,24 +727,30 @@ fn escape_moves(
             return Vec::new();
         };
         let clos = || Value::Call(fn_closure, vec![Value::Var(*f)]);
-        vec![
-            Value::Call(
-                set,
-                vec![
-                    clos(),
-                    Value::Int(i32::from(c.own)),
-                    Value::Call(get, vec![clos(), Value::Int(i32::from(c.slot))]),
-                ],
-            ),
-            // A compiler temp's null releases nothing (`null_reset_of_temp`); a user's local
-            // lets go with a bare null, which no backend reads as a rebind
-            // (`Function::owns_displaced_store`): either way the store stays the closure's.
-            if vars.is_compiler_generated(o) {
-                v_set(o, Value::Call(null, Vec::new()))
-            } else {
-                v_set(o, Value::Null)
-            },
-        ]
+        // One block, so the store records read the move as the owner's store handed on
+        // (`store_records::eval`, "capture escape move"), not as a write and a null.
+        vec![v_block(
+            vec![
+                Value::Call(
+                    set,
+                    vec![
+                        clos(),
+                        Value::Int(i32::from(c.own)),
+                        Value::Call(get, vec![clos(), Value::Int(i32::from(c.slot))]),
+                    ],
+                ),
+                // A compiler temp's null releases nothing (`null_reset_of_temp`); a user's local
+                // lets go with a bare null, which no backend reads as a rebind
+                // (`Function::owns_displaced_store`): either way the store stays the closure's.
+                if vars.is_compiler_generated(o) {
+                    v_set(o, Value::Call(null, Vec::new()))
+                } else {
+                    v_set(o, Value::Null)
+                },
+            ],
+            Type::Void,
+            ESCAPE_MOVE,
+        )]
     };
     fn place(n: &mut Value, after: &dyn Fn(&Value) -> Vec<Value>) {
         let list = match n {

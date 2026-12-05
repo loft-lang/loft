@@ -18,6 +18,23 @@ fn int_literal(n: i64) -> Value {
 }
 
 impl Parser {
+    /// loft#2765, `@FR-H-Drop`, binding.md B-Copy — does `code` project a member straight out
+    /// of a struct-literal temp (`Q { g: G { … } }.g`)?  The literal's block delivers its record
+    /// into a work-ref that releases it whole; a member bound out of it is a member of a
+    /// container (heap.md H-Copy-Refuse lists `mk().h`), so the bind COPIES it — the terminal
+    /// wrap below, typed without deps on both passes.  Left an alias, the binding adopted the
+    /// literal's record as its own and the binding and the work-ref each freed the store.  A
+    /// call result needs none of this: it is lifted into a local first, so its member binds as
+    /// a view of that local.  A member that owns a droppable takes the wrap already; a bind of
+    /// it is then refused by the lease census (`lease::literal_member_root`).
+    fn projects_a_literal_temp(&self, code: &Value) -> bool {
+        crate::keys::literal_member_copy()
+            && matches!(code.unspan(), Value::Call(pd, args)
+                if self.data.def(*pd).name() == "OpGetField"
+                    && matches!(args.first().map(Value::unspan),
+                        Some(Value::Block(bl)) if bl.name == "Object"))
+    }
+
     /// `(H-Elide)` / @PLN163 P6 — a READ THROUGH a member of a call result as a VIEW: when `proj`
     /// projects a member (of type `d_nr`, owning a droppable) straight out of a user function's
     /// fresh record, bind that record to a work-ref that adopts it and read the member where it
@@ -27,11 +44,14 @@ impl Parser {
     /// which keeps whatever lowering it had.  Asked for a projection a chain reads on
     /// (`mk_s(130).h.id`) and for one handed to a call as an argument (`take(mk().h)`) — an
     /// argument binds without copying (`(F-ParamHeap)`); never for one BOUND to a name, which is a
-    /// written copy the rules refuse or lease.
+    /// written copy the rules refuse or lease.  A member of a struct-literal temp
+    /// (`take(O { … }.h)`) is read through the work-ref the literal already delivers into
+    /// (loft#2751).
     pub(crate) fn call_member_view(&mut self, proj: &Value, d_nr: u32) -> Option<(Value, Type)> {
-        if self.first_pass || !self.data.owns_droppable(d_nr) {
+        if self.first_pass {
             return None;
         }
+        let droppable = self.data.owns_droppable(d_nr);
         let Value::Call(pd, pargs) = proj.unspan() else {
             return None;
         };
@@ -39,6 +59,30 @@ impl Parser {
             self.data.def(*pd).name(),
             "OpGetField" | "OpGetVector" | "OpVectorRef"
         ) {
+            return None;
+        }
+        // loft#2751 — a member of a STRUCT-LITERAL temp (`take(O { h: H { … } }.h)`) is the
+        // same shape one step earlier: the literal's block already delivers its record into a
+        // work-ref that owns it and releases it, whole, at that work-ref's scope end (the block's
+        // type names it).  So the member is read where it lives, through that owner, and the
+        // copy that made a second `H` — released by the copy AND by the literal's cascade — is
+        // not made (`@FR-H-Drop`, `(H-Lease)`: one structure, one release).  A member that owns
+        // no droppable is read the same way (loft#2765): only a BIND copies it out
+        // (`projects_a_literal_temp`), so handing it on stays the alias it always was.
+        if let Some(Value::Block(bl)) = pargs.first().map(Value::unspan)
+            && bl.name == "Object"
+            && (if droppable {
+                crate::keys::literal_member_view()
+            } else {
+                crate::keys::literal_member_copy()
+            })
+            && let Type::Reference(_, deps) = bl.result.base()
+            && !deps.is_empty()
+        {
+            let tp = Type::Reference(d_nr, deps.clone());
+            return Some((Value::Call(*pd, pargs.clone()), tp));
+        }
+        if !droppable {
             return None;
         }
         let Some(Value::Call(fd, _)) = pargs.first().map(Value::unspan) else {
@@ -2359,6 +2403,10 @@ impl Parser {
             if level < precedence || level >= ceiling {
                 return current_type;
             }
+            // loft#2754 — `??` after a run of `||`, `&&` or a comparison at THIS operand: its
+            // left side is that whole test, unparenthesised (a parenthesised one is a primary
+            // and leaves `ceiling` untouched).  Levels 1–3 of `OPERATORS`.
+            self.coalesce_lhs_is_test = level == 0 && (1..=3).contains(&ceiling);
             current_type = self.level_run(
                 var_tp,
                 code,
@@ -2369,6 +2417,7 @@ impl Parser {
                 orig_dest.as_ref(),
                 operand_pos,
             );
+            self.coalesce_lhs_is_test = false;
             ceiling = level;
         }
     }
@@ -3413,7 +3462,8 @@ impl Parser {
                         || (self.data.owns_droppable(*d_nr)
                             && matches!(code.unspan(), Value::Call(pd, _)
                                 if matches!(self.data.def(*pd).name(),
-                                    "OpGetField" | "OpGetVector" | "OpVectorRef" | "OpGetDbRef"))))
+                                    "OpGetField" | "OpGetVector" | "OpVectorRef" | "OpGetDbRef")))
+                        || self.projects_a_literal_temp(code))
                 {
                     let d_nr = *d_nr;
                     // `(H-Elide)` / @PLN163 P6 — a READ THROUGH a member of a call result
@@ -4704,6 +4754,43 @@ impl Parser {
             }
             _ => lhs_type,
         };
+        // `@FR-N-Coal` — `e ?? d` discharges a `τ?`, and a TEST is never null: a comparison,
+        // `&&` or `||` answers `true` or `false`.  So a `??` whose left side is one has nothing
+        // to discharge and its default never runs — and it is nearly always the precedence
+        // trap, `??` binding looser than all three: `y > 0.0 && x / l ?? 0.0 > 9.0` reads
+        // `(y > 0.0 && x / l) ?? (0.0 > 9.0)`, a test that is true for `x / l` = 1.5 (loft#2754).
+        // A warning, not a refusal (Goal F: the program has one meaning — a dead default — and
+        // shipped code compiles on); it gates under `LOFT_DENY_WARNINGS`, since ignoring it can
+        // leave a wrong answer.  A default of another type is still the mismatch error below.
+        // A PARENTHESISED test (`(a && b) ?? d`) is written on purpose and stays a dead default.
+        let test_coalesced = std::mem::take(&mut self.coalesce_lhs_is_test)
+            && self.pending_default_src.is_none()
+            && self.pending_default_rhs.is_none()
+            && matches!(lhs_type.base(), Type::Boolean);
+        if test_coalesced && !self.first_pass {
+            diagnostic!(
+                self.lexer,
+                Level::Warning,
+                code = "coalesce-of-a-test",
+                "the left side of this `??` is a whole test — a comparison, `&&` or `||` — which \
+                 is never null, so its default never runs; `??` binds looser than all three, so \
+                 parenthesise the coalesce where its default belongs: `a && (b ?? d) > c`",
+            );
+            // No `edit`: which operand the default belongs to is the author's to say.
+            self.lexer.fix_last(crate::diagnostics::Fix {
+                kind: crate::diagnostics::FixKind::Conditional,
+                title: "parenthesise the coalesce around the operand it gives a default to"
+                    .to_string(),
+                condition: Some(
+                    "the default is meant for the last operand of the test — if the whole test \
+                     was meant, the `?? <default>` can never run and is deleted instead"
+                        .to_string(),
+                ),
+                edit: None,
+                concept: "null coalescing",
+                concept_ref: "@F2",
+            });
+        }
         let mut rhs = Value::Null;
         let rhs_pos = *self.lexer.peek_pos();
         // Thread the LHS BASE type as the default's hint when the context gives

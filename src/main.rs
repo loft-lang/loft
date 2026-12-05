@@ -5232,7 +5232,10 @@ fn api_surface_of(
     // Layout axis (@PLN97): the per-type store-layout identity, computed from the COMPILED
     // database — kept OUT of the descriptor so a layout-only edit (a field reorder) does not
     // perturb the API-axis determinism, and compared as its own axis in `--diff`.
-    let roots = loft::layout_schema::program_roots(&p.data);
+    // The package's own records and the ones its `pub` items name — not every record of
+    // every dependency the parse reached (LIBRARY_DEPENDENCIES.md § What moves, 3).
+    let own_dir = entry.parent().unwrap_or(std::path::Path::new("."));
+    let roots = loft::layout_schema::package_roots(&p.data, own_dir);
     // @PLN102 arc-E F9 — `Data` is live here, so pin full-width nullability too
     // (`integer` vs `integer?` share a byte layout; the schema axis distinguishes them).
     let identity = loft::layout_schema::of_scoped(&p.database, &roots, &p.data);

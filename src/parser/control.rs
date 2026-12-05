@@ -9870,9 +9870,16 @@ impl Parser {
     fn var_bound_from_fresh_call(&self, l: &[Value], v: u16) -> bool {
         fn fresh_call(rhs: &Value, this: &Parser) -> bool {
             match rhs.unspan() {
+                // A file read (`f#read(n) as vector<T>`) fills a temp of its own and answers it:
+                // renamed onto the buffer, the bind re-pointed the caller's handle at that store,
+                // which no one released — one leak per call (loft#2760).
                 Value::Block(bl) => matches!(
                     bl.name,
-                    "Vector comprehension" | "reduce" | "iter_vec" | "predicted_vec_call"
+                    "Vector comprehension"
+                        | "reduce"
+                        | "iter_vec"
+                        | "predicted_vec_call"
+                        | "reading file"
                 ),
                 Value::CallRef(_, _) => true,
                 Value::Call(d, args) => {
@@ -17971,6 +17978,10 @@ struct PresenceTests {
 
 /// @PLN239 P2 S5 — the default arm of a `??` block (`ncc`) whose subject is the return buffer
 /// `w`: `{ w = <call>; if OpConvBoolFromRef(w) w else <default> }`.  `None` for any other shape.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "IR walk in the plan's notation: f holder, g closure, o owner, c capture, v value"
+)]
 fn ncc_default_arm_of_buffer<'a>(
     tail: &'a mut Value,
     w: u16,

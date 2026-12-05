@@ -674,7 +674,14 @@ impl Scopes<'_> {
                 // and at D-own-13, `deps_mut`, `is_keyed`, `depend`), which is why it is a
                 // call and not a `matches!` written out again.
                 let captured_ref =
-                    capture_adoption_owns_free(data, function, &self.capture_build_backing, v);
+                    capture_adoption_owns_free(data, function, &self.capture_build_backing, v)
+                        && !super::capture_adoption::shared_slot_keeps_frame_release(
+                            data,
+                            function,
+                            self.d_nr,
+                            &self.capture_build_backing,
+                            v,
+                        );
                 // @PLN94 TEST-ONLY over-free injection (never set in production): force the scope-exit
                 // free of a NAMED borrowed var (owns=false) so the over-free check has a firing
                 // true-positive. Subject to the same !leaves_frame/!skip_free/!captured guards as a real free.
@@ -1076,6 +1083,23 @@ impl Scopes<'_> {
                         // read/process): drop the scope-exit free for the NAMED owned var, injecting
                         // a genuine leak. The store records must report it — the true-positive
                         // gate. Mirrors LOFT_NO_A1B / LOFT_STORE_GUARD_INJECT.
+                    } else if let Some(c) = super::capture_builds::lift_viewed_capture(
+                        data,
+                        function,
+                        &self.capture_build_backing,
+                        &self.lift_viewers,
+                        v,
+                    ) {
+                        // loft#2756 — a temp a captured local views on one path: the closure
+                        // record adopting the local releases that store from its build on, so
+                        // the temp is let go with a null right after the build
+                        // (`insert_lift_let_go`) and every exit releases it plainly — the store
+                        // before the build, nothing after it (`@FR-H-FreeTwice`).
+                        self.lift_let_go.push((v, c));
+                        if let Some(hook) = unless_moved(v, self.scope_end_hook(function, v, data, arm_dropped)) {
+                            ls.push(hook);
+                        }
+                        ls.push(Value::Call(data.def_nr("OpFreeRef"), vec![Value::Var(v)]));
                     } else if let Some(c) =
                         join_capture_witness(data, function, &self.capture_build_backing, v)
                     {
@@ -1484,6 +1508,10 @@ impl Scopes<'_> {
     /// itself — handed to the caller, or freed by identity against the value returned after
     /// this sweep (`free_vars`' join leg) — so it holds no free in `ls` and still releases
     /// what it names on this path.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one walk whose arms share its state; a split would pass that state through every part"
+    )]
     fn pair_literal_buffers(
         &mut self,
         ls: &mut Vec<Value>,
@@ -1553,7 +1581,18 @@ impl Scopes<'_> {
                 i += 1;
                 continue;
             };
-            let released_here = ls.iter().any(|op| frees(op, w)) || rebound_params.contains(&w);
+            // loft#2766 — …and a CAPTURED adopter is released by the closure record that adopted
+            // it (`@FR-L-CapOwn`): the record's cascade frees the store the adopter named at the
+            // build, so the buffer releases only where it holds another
+            // (`captured_adopter_released`).
+            let released_here = ls.iter().any(|op| frees(op, w))
+                || rebound_params.contains(&w)
+                || super::capture_builds::captured_adopter_released(
+                    data,
+                    function,
+                    &self.capture_build_backing,
+                    w,
+                );
             // `@FR-H-FreeTwice`, `@FR-O-Owner` — a RETURN SOURCE of this exit is released by
             // the return, not by this sweep, so it holds no free here; it still releases on
             // every path what it names, and only the disarm below applies to it.  Read as

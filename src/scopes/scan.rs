@@ -229,6 +229,8 @@ impl Scopes<'_> {
 
     fn enter_scope(&mut self) -> u16 {
         self.stack.push(self.scope);
+        self.cond_stack
+            .push(std::mem::replace(&mut self.cond_in_scope, false));
         self.scope = self.max_scope;
         self.max_scope += 1;
         self.scope
@@ -237,6 +239,9 @@ impl Scopes<'_> {
     fn exit_scope(&mut self) {
         if let Some(scope) = self.stack.pop() {
             self.scope = scope;
+        }
+        if let Some(cond) = self.cond_stack.pop() {
+            self.cond_in_scope = cond;
         }
     }
 
@@ -580,6 +585,12 @@ impl Scopes<'_> {
                         self.var_scope.insert(ret_v, self.scope);
                         self.var_order.push(ret_v);
                         hoisted_ref = Some(ret_v);
+                        // On a path only some runs of this scope take — the right side of a
+                        // `&&` — the in-place init below is skipped by the others, while the
+                        // scope's end releases the temp on every path (`@FR-H-Free`).
+                        if self.cond_in_scope && crate::keys::cond_hoist_entry_init() {
+                            self.entry_inits.push(ret_v);
+                        }
                     }
                 }
                 // @FR-F-Call / @FR-F-Block — the TEXT twin of the hoist above.  A text value

@@ -995,7 +995,37 @@ impl Parser {
     /// hidden buffer there and two in the running program; a body generated from the shadow
     /// and called from the running program's sites read its return buffer off the wrong slot
     /// and faulted at the first `OpAppendText`.
+    /// loft#2763, `@FR-L-Escape` — record each capturing lambda pass 1 met in a literal of a
+    /// type declared further down on the field it was written into, as `set_field` records one
+    /// for a type already declared: the field's split layout (`typedef::fill_database`) and the
+    /// union of several lambdas' records (`unite_field_closure_records`) read it.
+    fn record_deferred_lambda_fields(&mut self) {
+        for (d_nr, field, lambda) in std::mem::take(&mut self.deferred_lambda_fields) {
+            if self.data.def_type(d_nr) != DefType::Struct {
+                continue;
+            }
+            let f_nr = self.data.attr(d_nr, &field);
+            if f_nr == usize::MAX
+                || !matches!(self.data.attr_type(d_nr, f_nr).base(), Type::Function(..))
+            {
+                continue;
+            }
+            let prev = self.data.def(d_nr).attributes()[f_nr].assigned_lambda_d_nr;
+            if prev == u32::MAX {
+                self.data.definitions[d_nr as usize].attributes[f_nr].assigned_lambda_d_nr = lambda;
+            } else if prev != lambda {
+                self.unite_field_closure_records(prev, lambda);
+            }
+        }
+    }
+
     pub(super) fn between_passes(&mut self) {
+        // @FR-L-Escape (loft#2749) — the layout pass 1 deferred, now that every file's
+        // assignments into a fn field are recorded (`Parser::lay_out_types`).
+        self.record_deferred_lambda_fields();
+        if let Some(start) = self.deferred_layout_from.take() {
+            self.lay_out_types(start);
+        }
         self.close_cursor_breaks();
         self.promote_par_worker_tuple_returns();
         // loft#944 — every declaration has now been seen, so a forward reference the parser

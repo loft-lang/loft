@@ -2605,22 +2605,29 @@ impl Scopes<'_> {
         }
         if let Some(&w) = self.owner_witness.get(&v) {
             let kind = self.witness_kind(value, v, ov, function, data);
+            let plain_release = release_witness(w, self.witness_hook(function, data, v, w), data);
             let guarded_release = v_if(
                 Value::Call(
                     data.def_nr("OpDistinctStore"),
                     vec![Value::Var(w), Value::Var(v)],
                 ),
-                release_witness(w, self.witness_hook(function, data, v, w), data),
+                plain_release.clone(),
                 Value::Null,
             );
             match kind {
                 // `(H-Drop)`: the record a reassignment displaces is released AFTER the new
                 // value has been computed — so a mint releases what the witness held exactly as
                 // a mint that reads the local does.  Every copy into a witnessed local lands in
-                // a fresh store (`(O-Witness)`), so the identity guard declines nothing here.
+                // a fresh store (`(O-Witness)`), so the witness never names the new value's store
+                // and the release is plain (@PLN239 P3 S2); `LOFT_NO_WITNESS_PLAIN_MINT=1` keeps
+                // the identity guard.
                 WitnessSet::Mint | WitnessSet::MintReading => {
                     self.transfer_lift_to_witness(&set_value, data);
-                    witness_ops.push(guarded_release);
+                    witness_ops.push(if crate::keys::env_set("LOFT_NO_WITNESS_PLAIN_MINT") {
+                        guarded_release
+                    } else {
+                        plain_release
+                    });
                     witness_ops.push(witness_points_at(w, v, data));
                 }
                 WitnessSet::Other => {

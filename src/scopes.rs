@@ -260,6 +260,16 @@ struct Scopes<'s> {
     /// still borrowed").  Each gets a `Set(tmp, Text(""))` prepended at the
     /// function root (the `lift_vars` mechanism, text-typed).
     lift_texts: Vec<u16>,
+    /// loft#2761 (`@FR-H-Free`): whether the node being scanned runs on only SOME
+    /// paths through the current scope — an `if` arm, or the right side of `&&` / `||`, that
+    /// opens no scope of its own.  A null-init placed there does not reach the scope's end on
+    /// the other paths.  Saved and cleared by [`Scopes::enter_scope`], restored on exit.
+    cond_in_scope: bool,
+    cond_stack: Vec<bool>,
+    /// The value-block hoists whose in-place null-init sits in a conditional position
+    /// (`cond_in_scope`): each also gets its init at the head of its own scope's block, so
+    /// the release at that scope's end reads a written slot on every path.
+    entry_inits: Vec<u16>,
     /// Counter for `__ret_N` temporaries used by `free_vars` to hold a
     /// non-trivial tail expression's value while free ops run (B5-L3 fix).
     ret_temp_counter: u16,
@@ -306,6 +316,11 @@ struct Scopes<'s> {
     /// store on that path and must not free it a second time: `get_free_vars` and a rebind's
     /// displaced free decline where `d` names one of them (`keys::lift_view_guard`).
     lift_viewers: HashMap<u16, Vec<u16>>,
+    /// loft#2756, `@FR-H-FreeTwice` — `(temp, captured local)`: a temp a captured local views,
+    /// let go with a null right after the closure build that adopts the local
+    /// (`capture_builds::insert_lift_let_go`), so every exit releases it plainly: before the
+    /// build it holds its store, after it the closure record does.
+    lift_let_go: Vec<(u16, u16)>,
     /// Locals a scope sweep treats as owners although their deps still name a view where it
     /// runs: the scan strips those deps at a LATER bind (a view materialised across its
     /// container's rebind), so an early `return` scanned before that bind would otherwise
