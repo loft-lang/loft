@@ -298,15 +298,15 @@ impl Parser {
             return None;
         }
         let field = args.first()?;
+        // @FR-B-RefType-Return — a call that hands back an out-of-line field's link word, by
+        // name or through a function value (`Parser::link_slot_call`).
+        if let Some(kt) = self.link_slot_call(field) {
+            return (kt != 0).then(|| (field.clone(), kt));
+        }
         let Value::Call(g, gargs) = field.unspan() else {
             return None;
         };
         let gdef = self.data.def(*g);
-        if gdef.returned_ref && gdef.returned_ref_ool {
-            // @FR-B-RefType-Return — a place-returning function returning an out-of-line field.
-            let kt = self.out_of_line_kt(gdef.returned());
-            return (kt != 0).then(|| (field.clone(), kt));
-        }
         if gdef.name() != "OpGetField" {
             return None;
         }

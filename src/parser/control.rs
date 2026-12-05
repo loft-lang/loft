@@ -7005,7 +7005,7 @@ impl Parser {
     /// `@FR-B-Ref-Uniform` — a `&τ` variable is used exactly like a τ variable, so a
     /// `&fn(…)` local names a fn-ref slot and is callable.  Both indirect-call sites ask
     /// through this rather than each peeling for itself.
-    fn fn_slot_type(tp: &Type) -> &Type {
+    pub(crate) fn fn_slot_type(tp: &Type) -> &Type {
         match tp {
             Type::RefVar(inner) => inner.base(),
             other => other.base(),
@@ -15594,11 +15594,12 @@ impl Parser {
                         for &cv in &std::mem::take(&mut self.last_closure_captured_vars) {
                             self.var_usages(cv, true);
                         }
-                        *val = if through_link {
+                        let call = if through_link {
                             self.call_through_fn_link(v_nr, &slot_tp, args, ret_type.as_ref())
                         } else {
                             Value::CallRef(v_nr, args)
                         };
+                        *val = self.step_from_link_slot(call, ret_type.as_ref(), consts);
                     }
                     return *ret_type;
                 }
@@ -16730,6 +16731,10 @@ impl Parser {
                 Value::CallRef(v_nr, converted)
             };
             self.wrap_break_checks(&mut call_ir, &ret_type, break_mark);
+            // `@C182` — a function value of a link-slot return hands back the link word.
+            if slot_ret_param.is_none() {
+                call_ir = self.step_from_link_slot(call_ir, ret_type.as_ref(), param_consts);
+            }
             // P215: detect "this name was captured from outer scope" by
             // checking `captured_names` (populated either in this turn
             // through Step 1 above, or in a prior pass).  `name_exists`
