@@ -28,6 +28,15 @@
 //! holds.  Measured on loft#2636's shape with its fix reversed: the integer and text locals
 //! answered right, the vector local answered empty.
 //!
+//! **The release of an unwritten local** (`unwritten_releases`, loft#2759).  A release reads the
+//! slot it frees, so every path from the function's entry to it must have written the variable
+//! first — its null-init, a bind, a lowering's write.  A path that never did hands the free the
+//! frame's leftover bytes: the interpreter refuses a stack store (`BUG (#306)`), and a stale
+//! reference there is freed outright (`@FR-H-Free`: release the store a reference NAMES).  The
+//! walk is a must-write analysis over the IR's own control flow: an `if` keeps what both arms
+//! wrote, a loop body's writes do not reach past the loop, a `return`/`break`/`continue` ends
+//! its path.  Reported as `store-unwritten-free`.
+//!
 //! **Independence.**  The check reads only the IR's block nesting (`Block::scope`) and the
 //! variable table's `scope`, never a predicate of `src/scopes/`, the pass whose result it
 //! checks.  It runs under `LOFT_OWN_ORACLE=check-records`, the mode `scripts/own_sweep.py`
@@ -79,6 +88,208 @@ pub fn findings(data: &Data) -> Vec<(u32, Finding)> {
     out
 }
 
+/// Every release of an unwritten local in the closed program, `(definition, finding)` — for the
+/// lifetime check (`crate::lifetime_check`).
+pub fn unwritten_findings(data: &Data) -> Vec<(u32, Unwritten)> {
+    let releases = release_ops(data);
+    let mut out = Vec::new();
+    for d in 0..data.definitions() {
+        let def = data.def(d);
+        if !matches!(def.def_type, DefType::Function) || matches!(def.code.unspan(), Value::Null) {
+            continue;
+        }
+        out.extend(
+            unwritten_releases(&def.variables, &def.code, &releases)
+                .into_iter()
+                .map(|u| (d, u)),
+        );
+    }
+    out
+}
+
+/// One release of a variable some path from the function's entry never wrote.
+pub struct Unwritten {
+    pub var: u16,
+    /// The source line of the statement holding the release, 0 when none precedes it.
+    pub line: u32,
+}
+
+impl Unwritten {
+    /// The one-line reason the report prints.
+    #[must_use]
+    pub fn reason(&self, vars: &Function) -> String {
+        format!(
+            "`{}` is released where a path from the function's entry never wrote it: the free \
+             reads the frame's leftover bytes",
+            vars.name(self.var)
+        )
+    }
+}
+
+/// Every variable of `vars` whose release in `code` some path reaches without a write of it
+/// first, first release each.
+fn unwritten_releases(vars: &Function, code: &Value, releases: &[u32]) -> Vec<Unwritten> {
+    let mut walk = MustWrite {
+        vars,
+        releases,
+        line: 0,
+        found: Vec::new(),
+    };
+    let mut written = vec![false; vars.count() as usize];
+    walk.flow(code, &mut written);
+    walk.found
+}
+
+struct MustWrite<'a> {
+    vars: &'a Function,
+    releases: &'a [u32],
+    line: u32,
+    found: Vec<Unwritten>,
+}
+
+impl MustWrite<'_> {
+    fn write(written: &mut [bool], v: u16) {
+        if let Some(w) = written.get_mut(v as usize) {
+            *w = true;
+        }
+    }
+
+    /// A release of `v` here, after the writes in `written`.
+    fn release(&mut self, v: u16, written: &[bool]) {
+        if written.get(v as usize).copied().unwrap_or(true)
+            || self.vars.is_argument(v)
+            || holds_no_store(self.vars.tp(v))
+            || self.vars.scope(v) == u16::MAX
+            || self.found.iter().any(|u| u.var == v)
+        {
+            return;
+        }
+        self.found.push(Unwritten {
+            var: v,
+            line: self.line,
+        });
+    }
+
+    fn all(&mut self, list: &[Value], written: &mut Vec<bool>) -> bool {
+        for n in list {
+            if !self.flow(n, written) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Walk `n` with `written` the variables every path to it wrote; false when no path
+    /// continues past it (a `return`, `break` or `continue` on every path).
+    fn flow(&mut self, n: &Value, written: &mut Vec<bool>) -> bool {
+        match n {
+            Value::Set(v, val) | Value::TuplePut(v, _, val) => {
+                let on = self.flow(val, written);
+                Self::write(written, *v);
+                on
+            }
+            // The FIRST operand is the one released; a later one is a witness the free compares
+            // against (`OpFreeRefIfDistinct(placeholder, witness)`), which frees nothing of it.
+            Value::Call(op, args) if self.releases.contains(op) => {
+                for (i, a) in args.iter().enumerate() {
+                    match a.unspan() {
+                        Value::Var(v) | Value::TupleGet(v, _) if i == 0 => {
+                            self.release(*v, written);
+                        }
+                        _ => {
+                            if !self.flow(a, written) {
+                                return false;
+                            }
+                        }
+                    }
+                }
+                true
+            }
+            Value::Call(_, args) | Value::Insert(args) | Value::Tuple(args) => {
+                self.all(args, written)
+            }
+            Value::Parallel(args) => {
+                for a in args {
+                    let mut arm = written.clone();
+                    self.flow(a, &mut arm);
+                }
+                true
+            }
+            Value::CallRef(_, args) => self.all(args, written),
+            Value::Block(bl) => self.all(&bl.operators, written),
+            Value::Loop(bl) => {
+                // The body may run any number of times: its writes reach its own later
+                // operators, never the code after the loop, which a `break` reaches.
+                let mut body = written.clone();
+                self.all(&bl.operators, &mut body);
+                true
+            }
+            Value::Iter(v, source, next, body) => {
+                if !self.flow(source, written) {
+                    return false;
+                }
+                let mut inner = written.clone();
+                Self::write(&mut inner, *v);
+                if self.flow(next, &mut inner) {
+                    self.flow(body, &mut inner);
+                }
+                true
+            }
+            Value::If(c, t, e) => {
+                if !self.flow(c, written) {
+                    return false;
+                }
+                let mut wt = written.clone();
+                let mut we = written.clone();
+                let on_t = self.flow(t, &mut wt);
+                let on_e = self.flow(e, &mut we);
+                match (on_t, on_e) {
+                    (true, true) => {
+                        for (i, w) in written.iter_mut().enumerate() {
+                            *w = wt[i] && we[i];
+                        }
+                        true
+                    }
+                    (true, false) => {
+                        *written = wt;
+                        true
+                    }
+                    (false, true) => {
+                        *written = we;
+                        true
+                    }
+                    (false, false) => false,
+                }
+            }
+            Value::Return(v) => {
+                self.flow(v, written);
+                false
+            }
+            Value::Break(_) | Value::Continue(_) => false,
+            Value::Drop(v) | Value::Yield(v) => self.flow(v, written),
+            Value::Span(s) => self.flow(&s.1, written),
+            Value::Line(l) => {
+                self.line = *l;
+                true
+            }
+            Value::Var(_)
+            | Value::TupleGet(_, _)
+            | Value::FnRefDnr(_)
+            | Value::FnRef(_, _, _)
+            | Value::Null
+            | Value::Int(_)
+            | Value::Enum(_, _)
+            | Value::Boolean(_)
+            | Value::Float(_)
+            | Value::Long(_)
+            | Value::Single(_)
+            | Value::Text(_)
+            | Value::Keys(_)
+            | Value::RawExpr(_) => true,
+        }
+    }
+}
+
 /// The `OpFree*` operators: a release of a variable reads no value of it.
 fn release_ops(data: &Data) -> Vec<u32> {
     (0..data.definitions())
@@ -109,6 +320,17 @@ pub fn observe(data: &Data) {
                 f.var,
                 f.var_scope,
                 f.use_scope
+            );
+            reds += 1;
+        }
+        for u in unwritten_releases(&def.variables, &def.code, &releases) {
+            eprintln!(
+                "RED {}: store-unwritten-free {} (v{}) released where a path never wrote it \
+                 (line {}) (@FR-H-Free)",
+                def.name(),
+                def.variables.name(u.var),
+                u.var,
+                u.line
             );
             reds += 1;
         }
@@ -339,6 +561,80 @@ mod tests {
             .iter()
             .map(|x| (x.var, x.var_scope, x.use_scope))
             .collect()
+    }
+
+    fn unwritten(f: &Function, code: &Value) -> Vec<u16> {
+        super::unwritten_releases(f, code, &[FREE])
+            .iter()
+            .map(|u| u.var)
+            .collect()
+    }
+
+    /// loft#2759's shape: `o` lifted to the function's scope, its null-init placed inside the
+    /// `else` of the first `if`, its release at the function's end — the first arm reaches the
+    /// release with the slot unwritten.
+    #[test]
+    fn a_release_some_path_reaches_unwritten_is_reported() {
+        let mut f = Function::new("n_t", "t.loft");
+        let o = f.add_unique("o", &vec_tp(), 1);
+        let code = block(
+            1,
+            vec![
+                Value::If(
+                    Box::new(Value::Boolean(true)),
+                    Box::new(block(2, vec![])),
+                    Box::new(Value::Insert(vec![
+                        Value::Set(o, Box::new(Value::Null)),
+                        Value::If(
+                            Box::new(Value::Boolean(true)),
+                            Box::new(block(3, vec![Value::Set(o, Box::new(Value::Var(o)))])),
+                            Box::new(block(4, vec![Value::Set(o, Box::new(Value::Var(o)))])),
+                        ),
+                    ])),
+                ),
+                free(o),
+            ],
+        );
+        assert_eq!(unwritten(&f, &code), vec![o]);
+    }
+
+    /// The forms that are not reported: a write ahead of the `if`, a write in both arms, an arm
+    /// that returns instead, and a loop whose body writes and releases on each pass.
+    #[test]
+    fn releases_every_path_reaches_written_are_not_reported() {
+        let mut f = Function::new("n_t", "t.loft");
+        let a = f.add_unique("a", &vec_tp(), 1);
+        let b = f.add_unique("b", &vec_tp(), 1);
+        let c = f.add_unique("c", &vec_tp(), 1);
+        let l = f.add_unique("l", &vec_tp(), 5);
+        let set = |v: u16| Value::Set(v, Box::new(Value::Null));
+        let code = block(
+            1,
+            vec![
+                set(a),
+                Value::If(
+                    Box::new(Value::Boolean(true)),
+                    Box::new(block(2, vec![set(b)])),
+                    Box::new(block(3, vec![set(b)])),
+                ),
+                Value::If(
+                    Box::new(Value::Boolean(true)),
+                    Box::new(block(4, vec![set(c)])),
+                    Box::new(Value::Return(Box::new(Value::Null))),
+                ),
+                Value::Loop(Box::new(Block {
+                    name: "test",
+                    operators: vec![set(l), free(l), Value::Break(0)],
+                    result: Type::Void,
+                    scope: 5,
+                    var_size: 0,
+                })),
+                free(a),
+                free(b),
+                free(c),
+            ],
+        );
+        assert_eq!(unwritten(&f, &code), Vec::<u16>::new());
     }
 
     /// loft#2636's shape: `v` homed in the `if`'s first arm (scope 2) and released at its end,
