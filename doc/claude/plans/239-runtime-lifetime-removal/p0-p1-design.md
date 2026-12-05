@@ -317,7 +317,18 @@ own; a cascade runs once, guarded at most by the record's own null test.
 
 ### Steps
 
-**S1 — the classification, reported (S).**  `closure_class` exists, and `loft introspect
+**S1 — the classification, reported (S). DONE.**  `closure_classes` (`src/scopes/closure_keep.rs`)
+reads the same walk as `pass_confined_records`, now built by one `confinement_walk` and settled
+by one `settle` (the `held_in` fixpoint): a build in a loop takes the per-pass verdict as it
+stands (flows and captures included), a build at function scope the same reading at its own
+scope, a build the walk does not recognise (a field's child record, `OpChildRec`) is `PerRun`.
+`loft introspect --show-ownership` prints `build ___clos_N class=…` (with `pass` where today's
+verdict admits the record type); the census counts `class-*` per function.  Measured: the six
+probes read c1/c2/c3 Confined, e1 OneHolder, e2/e3 PerRun, as the table; 2273's sixteen builds
+PerRun (stored in or copied out of fields) and 2747's factory OneHolder, by hand; corpus-wide
+1508 builds — 890 Confined, 65 OneHolder, 553 PerRun — and none that today's verdict admits is
+lost (two the first cut lost were flows, `g = callee(fn…)`, now settled by the shared verdict);
+IR, bytecode and C IDENTICAL on 3723 programs.  The design as written:  `closure_class` exists, and `loft introspect
 --show-ownership` prints one line per build (`build ___clos_1 class=confined`).  No emission
 reads it yet; the census of P0 S2 counts builds per class.  *Comparison:* C-ir IDENTICAL
 (the section is opt-in); the class of every build in `probes/confine/` and in the 2273 and

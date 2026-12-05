@@ -199,8 +199,8 @@ def run_one(binary, root, prog, c_too):
     """Every (backend, function, group, count) of one program, and the origin map."""
     prog_dir, name = os.path.split(prog)
     env = dict(os.environ, LOFT_NO_CACHE="1", LOFT_TIMEOUT="120")
-    out = subprocess.run([binary, "--path", root, "introspect", "--all-fns", name], cwd=prog_dir or ".",
-                         capture_output=True, text=True, env=env, check=False)
+    out = subprocess.run([binary, "--path", root, "introspect", "--all-fns", "--show-bytecode", "--show-ownership", name],
+                         cwd=prog_dir or ".", capture_output=True, text=True, env=env, check=False)
     parts, origin = split_dump(out.stdout)
     rows = []
     for (fn, part), lines in parts.items():
@@ -209,6 +209,24 @@ def run_one(binary, root, prog, c_too):
         for group, n in found.items():
             if n:
                 rows.append((part, fn, group, n))
+    # @PLN239 P1c — the class of each closure build (`build ___clos_N class=…` in the
+    # ownership section), one row per class and function: the denominator the closure
+    # phases read their deciders against.
+    owner_fn = None
+    in_ownership = False
+    for line in out.stdout.split("\n"):
+        if line.startswith("=== "):
+            in_ownership = line.strip() == "=== ownership ==="
+            continue
+        if not in_ownership:
+            continue
+        m = re.match(r"fn (\S+) ->", line)
+        if m:
+            owner_fn = m.group(1)
+            continue
+        m = re.match(r"\s+build ___clos_\d+ class=(\w+)", line)
+        if m and owner_fn:
+            rows.append(("ir", owner_fn, f"class-{m.group(1)}", 1))
     if c_too:
         with tempfile.TemporaryDirectory() as tmp:
             target = os.path.join(tmp, "out.c")
