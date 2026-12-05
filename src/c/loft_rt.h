@@ -2335,6 +2335,13 @@ static void loft_refree_fail(loft_cx *cx, uint32_t nr) {
     snprintf(m, sizeof m,
              "a store was freed twice: store #%u (a defect in the loft compiler; please report it)",
              (unsigned) nr);
+    /* `@C66`, `@C80`: a production run never exits, an internal error included.  The fault is
+     * logged and the run goes on; the caller then returns without freeing — the refusal
+     * `@FR-H-FreeTwice` states — as the interpreter's `raise_runtime` does in production. */
+    if (!cx->in_test && loft_fault_logger &&
+        /* 3 = `LOFT_SEV_FATAL`, the level the interpreter logs `StoreFreedTwice` at. */
+        loft_fault_logger(cx, 3, "store_freed_twice", "", loft_lit(cx, m, strlen(m)), loft_lit(cx, "", 0), 0))
+        return;
     fflush(stdout);
     fprintf(stderr, "error: %s\n", m);
     cx->fail_msg.len = 0;

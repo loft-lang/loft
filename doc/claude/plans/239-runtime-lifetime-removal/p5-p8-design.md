@@ -359,8 +359,10 @@ refuses is the release CALL of a store already marked free (the allocation table
 the cascade's reads before it, and a stale free whose slot was handed out again, are not
 refused, and a strict-store run (no slot reused) is what reports those.  The owner's ruling:
 the case is hypothetical — a compiler defect, caught by the strict-store runs of S1's red line —
-so the plan stands, with no production detector kept for it.  Found on the way and left for
-the same reason: the C runtime's `loft_refree_fail` exits in a production run as well.
+so the plan stands, with no production detector kept for it.  Found on the way and fixed
+(loft#2767, owner: a production run never exits, an internal error included): the C runtime's
+`loft_refree_fail` exited in a production run; it now logs `[store_freed_twice]` and refuses, as
+the interpreter does (`panic_halts_both_backends.rs`).
 
 **S2 — the guard (S).**  `tests/closure_share_use.rs` becomes the guard that forbids every
 pattern in `scripts/runtime_lifetime.py`'s `MECHANISMS` in `src/` and `default/`, except the
