@@ -10275,6 +10275,35 @@ fn callee_written_params(
     written
 }
 
+/// `@FR-B-View` — a write through a LINK local reaches the place the link names
+/// (`cur = &t.left; cur = Tree {…}` writes `t`): every written local that is a link — one the
+/// compiler made (`_slot_cur_1`, a field temp), a `&` binding, a `RefVar` — adds the variables
+/// its type depends on, to a fixpoint (a link re-pointed from another link).  A user's plain
+/// bind is no link: it copies (`@FR-B-Copy`), and a write through it reaches nothing else.
+fn links_reach_their_places(func: &crate::variables::Function, written: &mut HashSet<u16>) {
+    let mut todo: Vec<u16> = written.iter().copied().collect();
+    while let Some(v) = todo.pop() {
+        // A table the scope pass holds out of `data` while it rewrites that function reads
+        // empty: nothing to follow there.
+        if v >= func.count() {
+            continue;
+        }
+        let link = !func.is_argument(v)
+            && (func.is_compiler_generated(v)
+                || func.is_amp_link(v)
+                || func.is_amp_container_link(v)
+                || matches!(func.tp(v).base(), Type::RefVar(_)));
+        if !link {
+            continue;
+        }
+        for d in func.tp(v).depend() {
+            if written.insert(d) {
+                todo.push(d);
+            }
+        }
+    }
+}
+
 /// Which of `callee`'s parameters does its body WRITE THROUGH — `fn hurt(e: E) { e.taken = … }`?
 ///
 /// Answered from the callee's own emitted body, so it covers any depth of field or element
@@ -10290,6 +10319,7 @@ fn write_through_params(data: &Data, callee: u32) -> HashSet<u16> {
     let mut written = HashSet::default();
     crate::parser::find_field_written_vars(&def.code, data, &mut written);
     let func = &def.variables;
+    links_reach_their_places(func, &mut written);
     written.retain(|&v| {
         func.is_argument(v)
             && !matches!(func.tp(v), Type::RefVar(_))

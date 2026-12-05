@@ -3992,6 +3992,15 @@ pub(crate) fn writes_its_first_argument(name: &str) -> bool {
         // (a `__retbuf = call(…)` Set, or the BlockTail path's `OpClearVector`), so
         // the omission is masked INCIDENTALLY rather than by design.
         || name == "OpReplaceVector"
+        // The child-record rewrites (`@FR-R-InPlaceLiteral`, `@FR-R-Demote`, `@FR-B-OutOfLine`'s
+        // move) write the field they claim, reset or move into — a callee that writes its
+        // parameter's child only through one of them still writes that parameter
+        // (`@FR-B-View`: a caller's bind of the child is copied).
+        || name == "OpChildRecInPlace"
+        || name == "OpChildRec"
+        || name == "OpMoveChildRec"
+        || name == "OpDemoteRec"
+        || name == "OpMoveField"
 }
 
 /// The variables a write into the place `target` writes (`@FR-B-Copy`'s written-through set):
@@ -4034,7 +4043,9 @@ pub(crate) fn find_field_written_vars(
             let first_arg_write = writes_its_first_argument(def.name());
             // OpRemove(state_var, data, on, tp) — a walk's `x#remove` — removes from the walked
             // collection `data` (arg[1]), as OpCopyRecord writes its destination.
-            let second_arg_write = matches!(def.name(), "OpCopyRecord" | "OpRemove");
+            // OpMoveField(src, dst, tp) moves a record's bytes into `dst` as it empties `src`.
+            let second_arg_write =
+                matches!(def.name(), "OpCopyRecord" | "OpRemove" | "OpMoveField");
             for (i, arg) in args.iter().enumerate() {
                 if i == 0 && first_arg_write || i == 1 && second_arg_write {
                     collect_write_roots(arg, data, written);

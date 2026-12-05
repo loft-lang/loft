@@ -18,7 +18,7 @@ invariants, internal phase numbers)?  See
 
 **A bind copies; `&` is the link.**  `c = o.inner`, `e = v[i]`, `e = v[i]?`, `a = vv[0]` and
 `e = first(s)` — and `u = t.next` on a recursive record — now give `c` its own value, as `d = v` always did: a write through `c` no longer
-reaches `o`, and a later write to `o.inner` no longer shows in `c`.  Write `c = &o.inner` where
+reaches `o`, and a later write to `o.inner` no longer shows in `c` — in this function or in one it calls.  Write `c = &o.inner` where
 the program means the place itself.  Nothing is copied where nobody can tell — a binding only
 read stays as cheap as before.  Where `&` cannot be written (on `v[i]!`, a `??` chain or inside a
 `match` arm), change the copy and write it back: `e = v[i]!; e.n = 5; v[i] = e;`.  A loop
