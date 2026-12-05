@@ -7,7 +7,10 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 ## Status
 
-Design.  D1 approved by the owner (2026-12-04): closure values are values, uniformly, and the simple cases carry none of the cost (§ The plain path, P5's gate); D2 approved as "the use decides" after the tree measurement (§ D2 — the use decides); D3 approved as A1, the static owner ([d3-generators.md](d3-generators.md)); D4 approved as A1, reuse placed by the compiler ([d4-reuse-caches.md](d4-reuse-caches.md)); D5 approved and widened by P7 A′: a `reference<T>` names a place in its own store or in one the compiler proves outlives it ([d5-stored-references.md](d5-stored-references.md), [p7-copies-of-linked-records.md](p7-copies-of-linked-records.md)); all five decisions taken.  Nothing built.  The
+Active: P0, P1 and P1c done; P2 in progress (S2–S5 built, S6's residue moved to P3, S7 waits
+on P3 and P4); P3 next.  Each phase's row below links its step records; what is open is listed
+on the plan issue ([loft-lang/plans#239](https://github.com/loft-lang/plans/issues/239)).
+D1 approved by the owner (2026-12-04): closure values are values, uniformly, and the simple cases carry none of the cost (§ The plain path, P5's gate); D2 approved as "the use decides" after the tree measurement (§ D2 — the use decides); D3 approved as A1, the static owner ([d3-generators.md](d3-generators.md)); D4 approved as A1, reuse placed by the compiler ([d4-reuse-caches.md](d4-reuse-caches.md)); D5 approved and widened by P7 A′: a `reference<T>` names a place in its own store or in one the compiler proves outlives it ([d5-stored-references.md](d5-stored-references.md), [p7-copies-of-linked-records.md](p7-copies-of-linked-records.md)); all five decisions taken.  The
 inventory is measured ([inventory.md](inventory.md)); every static replacement in it is a
 hypothesis that its phase must falsify before building on it.  The #2747 capture take-over
 (@C180, register row M6) stays on `tuxedo-work` and out of every PR: P5 replaces it.
