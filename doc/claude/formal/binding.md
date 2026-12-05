@@ -105,7 +105,10 @@ parameters, and calling it stands for that place everywhere. There is no `&` ope
                      It records "b's type is a link to a" — it does NOT evaluate `a`
                      into a fresh value.
   (B-Ref-Lvalue)     the linked source is an lvalue (variable / field / element, or a
-                     `-> &τ` call, B-RefType-Return).
+                     `-> &τ` call, B-RefType-Return).  An lvalue asserted present
+                     (`x = &v[i]!`, N-Present) is one: the bind links the lvalue, then
+                     halts where it is absent, and the rest of the block reads `x`
+                     present, as after a guard (N-Guard).
   (B-Ref-AnnotationOnly)  ⚑ VITAL.  `&` occurs ONLY as a reference-type annotation — in a
                      type (`&τ`, including a parameter or `-> &τ` return signature) or at
                      the bind site that gives a variable that type.  A

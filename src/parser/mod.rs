@@ -663,6 +663,10 @@ pub struct Parser {
     /// `parse_assign_op` to lower a SCALAR reference to `OpCreateStack`. Cleared per
     /// binding so it never leaks into the next statement.
     pub(crate) amp_pending: bool,
+    /// `@FR-B-Ref-Lvalue` — `x = &E!`: the halt the `!` stands for, kept by `handle_present`
+    /// while the `&` operand stays the place `E`; the bind follows its `Set` with the presence
+    /// check and reads `x` present for the rest of the block.  Cleared per statement.
+    pub(crate) amp_present: Option<Value>,
     /// The variables whose FIRST binding is the assignment being parsed, innermost last.  A
     /// lambda on that right-hand side is created before the variable holds anything, so the
     /// name is not a capture there (`go = fn(i) { go(i - 1) }`); a rebinding is not listed and
@@ -2435,6 +2439,7 @@ impl Parser {
             postfix_member: String::new(),
             pending_param_positions: Vec::new(),
             amp_pending: false,
+            amp_present: None,
             first_bind_targets: Vec::new(),
             first_bind_at: HashMap::new(),
             update_literals: HashSet::new(),

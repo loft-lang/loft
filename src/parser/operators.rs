@@ -5775,6 +5775,20 @@ impl Parser {
                 Value::Int(at.line as i32),
             ],
         );
+        // `@FR-B-Ref-Lvalue` — the `!` closing a `&` bind's operand (`x = &v[i]!`) keeps the
+        // PLACE, which a link needs and `E ?? halt` is not; the bind checks presence after
+        // linking (`amp_present`).  A record is checked even where its type says present: an
+        // index past the end still names no record.  Any other `!` inside the operand
+        // (`&v[i!]`, `&a!.b`) is followed by more of it and discharges as usual.
+        if self.amp_pending
+            && (self.lexer.peek_token(";") || self.lexer.peek_token("}"))
+            && Self::is_amp_place(code, &self.data)
+        {
+            if matches!(ctp, Type::Optional(_)) || matches!(ctp.base(), Type::Reference(..)) {
+                self.amp_present = Some(halt);
+            }
+            return;
+        }
         let base = ctp.peel_link().clone();
         *ctp = base;
         let lhs_type = ctp.clone();
