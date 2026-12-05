@@ -91,14 +91,17 @@ fn value_names(e: &Value, vars: &Function, data: &Data, out: &mut Vec<u16>) {
                 out.push(*v);
             }
         }
+        // A block's value is not always its last operator: a scope-exit free can follow it
+        // (`{ …; __ref_p2_1; OpFreeRef(__lift_1) }`).  Every operator is read — a statement
+        // or a void call names nothing, so this costs nearly no precision.
         Value::Block(bl) => {
-            if let Some(last) = bl.operators.last() {
-                value_names(last, vars, data, out);
+            for op in &bl.operators {
+                value_names(op, vars, data, out);
             }
         }
         Value::Insert(ops) => {
-            if let Some(last) = ops.last() {
-                value_names(last, vars, data, out);
+            for op in ops {
+                value_names(op, vars, data, out);
             }
         }
         Value::If(_, t, f) => {

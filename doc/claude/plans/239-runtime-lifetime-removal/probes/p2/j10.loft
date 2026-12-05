@@ -1,0 +1,6 @@
+// best = cand onto the return buffer (the 150-i306 choose shape, records)
+struct M { depth: integer }
+fn OpDrop(self: M) { println("drop{self.depth}"); }
+fn pick(k: integer) -> M { M { depth: k } }
+fn choose(salt: integer) -> M { best = M { depth: 5 }; cand = pick(salt); if cand.depth > best.depth { best = cand; } best }
+fn main() { for k in 3..8 { if k % 2 == 1 { r = choose(k); println("got{r.depth}"); } } }

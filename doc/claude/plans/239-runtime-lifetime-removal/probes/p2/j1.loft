@@ -1,0 +1,5 @@
+// if c {a} else {b} over two owned locals, returned
+struct D { id: integer }
+fn OpDrop(self: D) { println("drop{self.id}"); }
+fn pick(c: boolean, k: integer) -> D { a = D { id: k * 10 + 1 }; b = D { id: k * 10 + 2 }; if c { a } else { b } }
+fn main() { for k in 1..3 { r = pick(k % 2 == 1, k); println("got{r.id}"); } }

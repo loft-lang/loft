@@ -1,0 +1,5 @@
+// explicit return of a join inside a loop body, early exit
+struct D { id: integer }
+fn OpDrop(self: D) { println("drop{self.id}"); }
+fn first(n: integer) -> D? { for i in 0..n { a = D { id: i * 10 + 1 }; b = D { id: i * 10 + 2 }; if i == 2 { return if n % 2 == 0 { a } else { b }; } } null }
+fn main() { for n in 2..5 { r = first(n); if r != null { println("got{r.id}"); } else { println("null"); } } }
