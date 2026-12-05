@@ -174,14 +174,18 @@ fn escape_moves(
         };
         let mut out = Vec::new();
         for c in factory_captures(data, database, *f) {
+            // The argument must BE the owner (a record named directly): a vector's store hangs
+            // from another record and is emptied at a pass's end, a field or element lives in
+            // its local's store — those keep the run-time take-over.
             if let Some(place) = args
                 .get(c.param)
                 .and_then(|a| owner_place(data, database, vars, a))
+                && place.depth == 0
+                && place.element.is_none()
+                && store_owner(vars, place.var) == place.var
+                && candidates.contains(&place.var)
             {
-                let o = store_owner(vars, place.var);
-                if candidates.contains(&o) {
-                    out.push((o, c));
-                }
+                out.push((place.var, c));
             }
         }
         out
@@ -283,8 +287,11 @@ fn escape_moves(
                 .find_map(|c| {
                     let place =
                         owner_place(self.data, self.database, self.vars, args.get(c.param)?)?;
-                    let o = store_owner(self.vars, place.var);
-                    self.candidates.contains(&o).then_some((o, c))
+                    (place.depth == 0
+                        && place.element.is_none()
+                        && store_owner(self.vars, place.var) == place.var
+                        && self.candidates.contains(&place.var))
+                    .then_some((place.var, c))
                 })
         }
         /// `facts`: holder → (owner, capture) known at this point on this path.
