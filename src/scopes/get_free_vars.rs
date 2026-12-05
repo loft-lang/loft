@@ -1585,7 +1585,18 @@ impl Scopes<'_> {
                 i += 1;
                 continue;
             };
-            let released_here = ls.iter().any(|op| frees(op, w)) || rebound_params.contains(&w);
+            // loft#2766 — …and a CAPTURED adopter is released by the closure record that adopted
+            // it (`@FR-L-CapOwn`): the record's cascade frees the store the adopter named at the
+            // build, so the buffer releases only where it holds another
+            // (`captured_adopter_released`).
+            let released_here = ls.iter().any(|op| frees(op, w))
+                || rebound_params.contains(&w)
+                || super::capture_builds::captured_adopter_released(
+                    data,
+                    function,
+                    &self.capture_build_backing,
+                    w,
+                );
             // `@FR-H-FreeTwice`, `@FR-O-Owner` — a RETURN SOURCE of this exit is released by
             // the return, not by this sweep, so it holds no free here; it still releases on
             // every path what it names, and only the disarm below applies to it.  Read as

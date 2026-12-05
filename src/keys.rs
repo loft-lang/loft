@@ -3919,6 +3919,16 @@ pub fn lift_view_capture() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_LIFT_VIEW_CAPTURE"))
 }
 
+/// `LOFT_NO_CAPTURED_ADOPTER_PAIR=1` — a literal's work-ref whose store a captured local adopted
+/// outside a join (`r = { …; S { … } }`, `r = id(S { … })`) keeps its plain free, as before
+/// loft#2766: the closure record's cascade and the work-ref both release the store
+/// (`scopes::capture_builds::captured_adopter_released`).
+#[must_use]
+pub fn captured_adopter_pair() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_ADOPTER_PAIR"))
+}
+
 /// `LOFT_NO_LITERAL_MEMBER_VIEW=1` — a droppable member of a struct-literal temp handed as an
 /// argument or read through (`take(O { h: H { … } }.h)`) is copied out again, as before loft#2751:
 /// the copy and the literal's cascade both release the member (`Parser::call_member_view`).
