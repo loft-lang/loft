@@ -4632,6 +4632,11 @@ static void loft_copy_claims_one(loft_cx *cx, const loft_tdesc *T, uint16_t tp, 
                 views = 1;
                 continue;
             }
+            /* `@FR-R-FlatCopy` per field: a field whose type owns no heap came with the block
+             * copy, so only the fields that own a claim are walked, as the release walk does
+             * (`loft_remove_claims_one`); a record of many scalars and one text paid a call per
+             * scalar field. */
+            if (!T[f->type].owns_heap) continue;
             loft_copy_claims(cx, T, f->type, loft_field(cx, from, f->pos), loft_field(cx, to, f->pos));
         }
         if (views && loft_relink_hook) loft_relink_hook(cx, T, tp, to);

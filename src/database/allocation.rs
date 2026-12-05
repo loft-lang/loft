@@ -4295,6 +4295,11 @@ impl Stores {
                 }
                 continue;
             }
+            // `@FR-R-FlatCopy` per field: a field whose type owns no heap came with the
+            // block copy, so only the fields that own a claim are walked.
+            if !self.type_owns_heap(f.content) {
+                continue;
+            }
             self.copy_claims(&from, &into, f.content);
         }
         self.relink_group_views(to, tp);
