@@ -396,7 +396,15 @@ that also drops the guard for `WitnessSet::Other`, which must go red.
 `MintReading` release the witness plainly — opt-in under `LOFT_WITNESS_PLAIN_MINT=1`: PR #2770's
 records ratchet read 15 findings in `a-view-taken-through-a-local-that-copies-on-a-later-pass-…`
 (runs clean on both backends either way) — the guard is what tells the store records the
-witness and the new value are distinct stores, so their half is owed before it runs by default.  The
+witness and the new value are distinct stores, so their half is owed before it runs by default.
+*S2's premise is false (2026-12-05, read off those findings):* the bind there, `prog = callee`
+(line 46, `in_loop`), is no copy — `prog`'s deps are `["_ncr_1", "ps"]`, a VIEW of the
+argument's element — yet `witness_set_kind` classifies it `Mint`.  The plain release then frees
+`__own_prog`, which aliases a store inside the caller's `ps`: the records were right, and the
+run stayed clean only because the run-time free protection (M8) refused the argument's store.
+So S2 stays off; what it owes first is a `Mint` that is never a view bind (the classifier), and
+the function's end, which releases `__own_prog` plainly while it may alias that argument store,
+is read for the same defect before S5 builds on the classification.  The
 O-Witness cells pass on both backends (68 runs); the falsifier that also drops the guard on
 `WitnessSet::Other` goes red on 2689 and 2699, both backends.  Over 600 `tests/scripts`
 programs only witnessed functions change; elsewhere only the absolute bytecode addresses after
