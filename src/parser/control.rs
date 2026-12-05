@@ -17978,6 +17978,10 @@ struct PresenceTests {
 
 /// @PLN239 P2 S5 — the default arm of a `??` block (`ncc`) whose subject is the return buffer
 /// `w`: `{ w = <call>; if OpConvBoolFromRef(w) w else <default> }`.  `None` for any other shape.
+#[expect(
+    clippy::many_single_char_names,
+    reason = "IR walk in the plan's notation: f holder, g closure, o owner, c capture, v value"
+)]
 fn ncc_default_arm_of_buffer<'a>(
     tail: &'a mut Value,
     w: u16,

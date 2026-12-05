@@ -233,6 +233,10 @@ fn after_escape(
 /// Is `o` dead after every escape `f = <holder of o>` in `code`: from that statement on, through
 /// the rest of each enclosing statement list (and, for an enclosing loop, its next pass from the
 /// top), is `o` minted again before anything reads it?
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the liveness walk's tables, passed down unchanged"
+)]
 fn dead_after_every(
     code: &Value,
     f: u16,
@@ -245,6 +249,10 @@ fn dead_after_every(
 ) -> bool {
     // Each level: the statement list, the index of the statement holding the escape, and
     // whether the list is a loop body.
+    #[expect(
+        clippy::many_single_char_names,
+        reason = "IR walk in the plan's notation: f holder, g closure, o owner, c capture, v value"
+    )]
     fn find<'a>(
         n: &'a Value,
         f: u16,
@@ -328,6 +336,10 @@ fn dead_after_every(
 /// the holder's `g = factory(O)` is known on that path, with `O` not minted again since.  Any
 /// other use — a return, a field, an argument — leaves `O` to the run-time take-over.  Answers
 /// the owners it moved.  `LOFT_NO_ESCAPE_MOVE=1` leaves every owner to the take-over.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over the function: candidates, holders, facts, liveness and placement share their tables; @PLN239 P5 S9 removes most of it"
+)]
 fn escape_moves(
     data: &Data,
     database: &crate::database::Stores,
@@ -638,9 +650,7 @@ fn escape_moves(
         // The owner and every user's local that views its store (`w` of `__vdb_1`): a moved
         // store is read through either only while the closure lives.
         let watched: Vec<u16> = (0..vars.count())
-            .filter(|&v| {
-                !vars.is_compiler_generated(v) && (v == o || (v != o && store_owner(vars, v) == o))
-            })
+            .filter(|&v| !vars.is_compiler_generated(v) && (v == o || store_owner(vars, v) == o))
             .collect();
         if watched.is_empty() {
             continue;

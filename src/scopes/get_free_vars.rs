@@ -1508,6 +1508,10 @@ impl Scopes<'_> {
     /// itself — handed to the caller, or freed by identity against the value returned after
     /// this sweep (`free_vars`' join leg) — so it holds no free in `ls` and still releases
     /// what it names on this path.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one walk whose arms share its state; a split would pass that state through every part"
+    )]
     fn pair_literal_buffers(
         &mut self,
         ls: &mut Vec<Value>,

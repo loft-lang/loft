@@ -21,6 +21,10 @@ use crate::data::{Data, DefType, Value};
 fn built_once(code: &Value, w: u16, data: &Data) -> bool {
     let mut mints = 0usize;
     let mut bad = false;
+    #[expect(
+        clippy::many_single_char_names,
+        reason = "IR walk in the plan's notation: f holder, g closure, o owner, c capture, v value"
+    )]
     fn walk(n: &Value, w: u16, data: &Data, in_loop: bool, mints: &mut usize, bad: &mut bool) {
         let in_loop = in_loop || matches!(n, Value::Loop(_));
         match n {

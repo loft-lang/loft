@@ -181,6 +181,10 @@ impl MustWrite<'_> {
 
     /// Walk `n` with `written` the variables every path to it wrote; false when no path
     /// continues past it (a `return`, `break` or `continue` on every path).
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one walk whose arms share its state; a split would pass that state through every part"
+    )]
     fn flow(&mut self, n: &Value, written: &mut Vec<bool>) -> bool {
         match n {
             Value::Set(v, val) | Value::TuplePut(v, _, val) => {
@@ -601,6 +605,10 @@ mod tests {
     /// The forms that are not reported: a write ahead of the `if`, a write in both arms, an arm
     /// that returns instead, and a loop whose body writes and releases on each pass.
     #[test]
+    #[expect(
+        clippy::many_single_char_names,
+        reason = "IR walk in the plan's notation: f holder, g closure, o owner, c capture, v value"
+    )]
     fn releases_every_path_reaches_written_are_not_reported() {
         let mut f = Function::new("n_t", "t.loft");
         let a = f.add_unique("a", &vec_tp(), 1);
