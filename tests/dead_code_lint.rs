@@ -1226,7 +1226,7 @@ fn assert_call_into_a_copy(backend: &str) {
     warned.dedup();
     assert_eq!(
         warned,
-        ["cw_call", "cw_hand", "cw_kept", "cw_loop", "cw_meth", "fl_loop"],
+        ["cw_call", "cw_hand", "cw_kept", "cw_loop", "cw_meth", "fl_loop", "kp_loop"],
         "[{backend}] the copies written by a call or a loop and dropped, and nothing else\n{diag}"
     );
 }
