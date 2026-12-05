@@ -81,14 +81,18 @@ the plain list).  *Red if wrong:* either scratch build reads the other way — t
 **S2 — the census and its prediction (XS).**  Over the corpus and the suite, each P5-group
 decider site is tagged with the class of the function that emits it, and each per-run build with
 static-order or per-run holders; D1's copy cost is the count of escapes whose source is used
-after.  *Prediction, written first:* no P5 decider in a plain function (P1c removed them); every
+after, and S9's reach is that count plus the copies whose source dies on some paths only (a
+field overwritten in one arm, `probes/p5/q2-…` d4): each such program changes answer on the
+paths where the source lives.  *Prediction, written first:* no P5 decider in a plain function (P1c removed them); every
 2273 n-cell function in the static-order class; c8/e6 of the 2747 cells per-run.  *Red if
 wrong:* a decider in a plain function (P1c is incomplete: back to P1c), or a cell in the other
 class than predicted (the classification is wrong: stop).
 
 **S3 — an unobservable copy is a move (M).**  `fn_ref_field_copy` keeps emitting `OpCopyClosure`
 except where the copy cannot be observed: the source closure is dead after the copy (the host's
-field is overwritten, or the host released, before any call through it).  There the copy MOVES
+field is overwritten, or the host released, before any call through it) — decided PER PATH, and
+the move placed on the paths where it holds (question 2): a source overwritten in one arm moves
+in that arm only, and on the other paths the copy keeps today's lowering.  There the copy MOVES
 the record's owned captures to the copy — a static move at that site — and raises no share.
 Every other copy keeps today's lowering until S9 makes it a copy that owns its state.  No answer
 changes in this step.  Plain functions byte-identical.  *Cells:* 2273's d3, n3, f1–f5, c5, c6
@@ -158,7 +162,9 @@ share-count paragraph restated as V2.
 used after it COPIES at the escape (V3); the rest of `capture_takeover.rs` goes with its call at
 `scopes.rs:926` and `LOFT_NO_CAPTURE_TAKEOVER`.  *Cells re-asserted:* the 2747 cells' c8 and e6
 (`r105` → `r102`; with `&` the old answer stays, a new cell shows it), plus the 2273 cells n1, n2, n4 and n7
-(uniform values: each copy owns its state).  `(L-CapOwn)`'s take-over clause and `(L-CapHeap)`'s
+(uniform values: each copy owns its state), plus a copy whose source dies on one path only:
+`probes/p5/q2-a-copy-whose-source-dies-on-one-path.loft`'s `d4(false)` (`4 5` → `4 4`; `d3` and
+`d4(true)` keep `4 5 7` and `4 7`), graduated as a cell beside 2273's.  `(L-CapOwn)`'s take-over clause and `(L-CapHeap)`'s
 sharing past an escape restated; @C180 marked superseded by the D1 entry; the PR carries
 `freeze:broken`; a CHANGELOG line: *a closure kept past the owner of a value it captured no
 longer sees writes made to that owner after the keep; capture with `&` to share it.*  *Red if
@@ -358,6 +364,12 @@ companion does not exist yet); M7 keeps its zero row; the fault-path unwind tabl
 2. **Is a borrowing copy plus a static move at the overwrite (S3) "a copy owns its state"?**
    It is unobservable only while every holder's end is static; the owner confirms that the
    semantics of a static-order copy is sharing.
+   ANSWERED (owner, 2026-12-05): yes — S3's move implements D1's uniform values (a copy owns its
+   state), it is no second meaning; sharing is never the meaning, only an unobservable
+   optimisation (the question's last clause predates D1's settled reading).  The condition holds
+   PER PATH: a source that dies on some paths only moves on those, and on the others the copy
+   changes answer in S9 like n1 (`probes/p5/q2-…`: `4 5 7 | 4 7 | 4 5` today on both backends,
+   `d4(false)` → `4 4` after S9).
 3. **The re-free detector as P8's "check that fails the run"**: it is the existing
    `@FR-H-FreeTwice` fault (`LOFT_ALLOW_REFREE=1` turns it off), not a new run-time error —
    confirm this squares with the no-run-time-errors ruling (C80).
