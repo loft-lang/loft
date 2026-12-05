@@ -888,10 +888,7 @@ impl Parser {
         let skt = i32::from(skt);
         let literal = self.tagged_place_literal(field, pp, bl)?;
         let wview = Type::Enum(syn, true, crate::data::Deps::frame1(literal.host));
-        let view = Type::Reference(struct_d, crate::data::Deps::frame1(literal.host));
         let wrap = self.demote_local("demote_wrap", &wview);
-        let placed = self.demote_local("demote_old", &view);
-        let child = self.demote_local("demote_child", &wview);
         let k = Value::Int(kt);
         let sk = Value::Int(skt);
         let read = self.cl("OpRefFromChildRec", std::slice::from_ref(field));
@@ -903,37 +900,13 @@ impl Parser {
         let absent = self.cl("OpEqInt", &[tag, Value::Int(0)]);
         let clear = self.cl("OpClearKeyed", &[Value::Var(wrap), k.clone()]);
         let fresh = vec![clear, self.mark_present(wrap)];
+        // The present payload moves into a fresh wrapper of the same store, which the payload's
+        // `g` (zeroed by the move) then names.
         let payload = self.cl(
             "OpGetField",
             &[Value::Var(wrap), Value::Int(pp), sk.clone()],
         );
-        let place = self.cl("OpPlaceRecord", &[payload.clone(), sk.clone()]);
-        let out = self.cl(
-            "OpMoveField",
-            &[payload.clone(), Value::Var(placed), sk.clone()],
-        );
-        let g = self.cl(
-            "OpGetField",
-            &[payload, Value::Int(literal.g_off), k.clone()],
-        );
-        let claim_g = self.cl("OpChildRec", &[g, k]);
-        let child_payload = self.cl(
-            "OpGetField",
-            &[Value::Var(child), Value::Int(pp), sk.clone()],
-        );
-        let back = self.cl(
-            "OpMoveField",
-            &[Value::Var(placed), child_payload, sk.clone()],
-        );
-        let free = self.cl("OpFreeRecordIn", &[Value::Var(placed), sk]);
-        let demote = vec![
-            v_set(placed, place),
-            out,
-            v_set(child, claim_g),
-            self.mark_present(child),
-            back,
-            free,
-        ];
+        let demote = self.demote_payload(payload, literal.g_off, &k, &sk, pp, &wview);
         let mut list = vec![
             v_set(wrap, read),
             given,
@@ -950,6 +923,42 @@ impl Parser {
         }));
         crate::rewrite_census::fired("R-Demote/place", 1);
         Some(v_block(list, Type::Void, "demote_place_write"))
+    }
+
+    /// The demote of [`Self::place_demote_tagged`]'s present payload: one `OpDemoteRec` of the
+    /// payload into a fresh tagged record its `g` field names; under `LOFT_NO_DIRECT_DEMOTE=1`
+    /// that record is placed, marked present, filled and adopted op by op.
+    fn demote_payload(
+        &mut self,
+        payload: Value,
+        g_off: i32,
+        k: &Value,
+        sk: &Value,
+        pp: i32,
+        wview: &Type,
+    ) -> Vec<Value> {
+        if crate::parser::objects::direct_demote() {
+            return vec![self.cl(
+                "OpDemoteRec",
+                &[
+                    payload,
+                    Value::Int(g_off),
+                    sk.clone(),
+                    k.clone(),
+                    Value::Int(pp),
+                ],
+            )];
+        }
+        let child = self.demote_local("demote_child", wview);
+        let place = self.cl("OpPlaceRecord", &[payload.clone(), k.clone()]);
+        let child_payload = self.cl(
+            "OpGetField",
+            &[Value::Var(child), Value::Int(pp), sk.clone()],
+        );
+        let out = self.cl("OpMoveField", &[payload.clone(), child_payload, sk.clone()]);
+        let g = self.cl("OpGetField", &[payload, Value::Int(g_off), k.clone()]);
+        let adopt = self.cl("OpAdoptChildRec", &[g, Value::Var(child), k.clone()]);
+        vec![v_set(child, place), self.mark_present(child), out, adopt]
     }
 
     /// The literal [`Self::place_demote_tagged`] rewrites, read off its `Some` record: the

@@ -1696,11 +1696,12 @@ int64_t loft_crt_copy_closure(int64_t *out, int64_t no, int64_t tp, int64_t stor
 }
 
 /* OpDemoteRec (`Stores::demote_rec`): the record's field `fld` of type `tp` demoted to a child
- * record. */
-void loft_crt_demote_rec(int64_t tp, int64_t store, int64_t rec, int64_t pos, int64_t fld) {
+ * record — a tagged `wkt` record holding it at `pp` where the field links one (0xFFFF: none). */
+void loft_crt_demote_rec(int64_t tp, int64_t wkt, int64_t pp, int64_t store, int64_t rec, int64_t pos, int64_t fld) {
     loft_cx *cx = &loft_main_cx;
-    if (!LOFT_CRT_TP_OK(tp)) return;
-    loft_demote_rec(cx, loft_crt_types, (uint16_t) tp, loft_crt_ref(cx, store, rec, pos), (uint32_t) fld);
+    if (!LOFT_CRT_TP_OK(tp) || (wkt != 0xFFFF && !LOFT_CRT_TP_OK(wkt))) return;
+    loft_demote_rec(cx, loft_crt_types, (uint16_t) tp, loft_crt_ref(cx, store, rec, pos), (uint32_t) fld, (uint16_t) wkt,
+                    (uint32_t) pp);
 }
 
 /* OpStoreBuf / OpStoreBufOnly (`Stores::store_buf`, `store_buf_only`): a return buffer in the

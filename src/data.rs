@@ -9067,13 +9067,24 @@ impl Data {
     /// @PLN219 — the field address a whole write through slot parameter `var` MOVES from: `Some(X)`
     /// for the value `OpRefFromChildRec(X)` with `X = OpGetField(var, pos, kt)` — a child of the
     /// node the parameter names (`slot = slot.right`), which lies inside the record the write
-    /// replaces.  `None` for any other value, or under `LOFT_NO_MOVE_CHILD=1`.
+    /// replaces — read directly, or as the payload of the tagged record `X` links.  `None` for
+    /// any other value, or under `LOFT_NO_MOVE_CHILD=1`.
     #[must_use]
     pub fn slot_self_step(&self, value: &Value, var: u16) -> Option<Value> {
         if std::env::var("LOFT_NO_MOVE_CHILD").is_ok_and(|v| v != "0") {
             return None;
         }
-        let Value::Call(rf, a) = value.unspan() else {
+        // A field that links a tagged `__nullable<τ>` record (`@C182`) is read as its payload
+        // (`if tag { payload } else { null }`): the step is the field the wrapper hangs from,
+        // which the move takes by number and the write-back reads the payload of.
+        let mut value = value.unspan();
+        if let Value::If(c, t, e) = value
+            && let Some(payload) = crate::use_analysis::tag_read_payload(self, c, t, e)
+            && let Value::Call(_, pa) = payload.unspan()
+        {
+            value = pa.first()?.unspan();
+        }
+        let Value::Call(rf, a) = value else {
             return None;
         };
         if self.def(*rf).name() != "OpRefFromChildRec" {

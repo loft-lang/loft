@@ -2138,10 +2138,12 @@ fn OpFreeRecordIn(rec: reference, tp: const u16);
 // `@FR-R-Demote`, emitted directly: the record at `r` moves into a fresh child record of its own
 // store, `r`'s record is left zeroed and its out-of-line field at `fld` names the child — what
 // `OpPlaceRecord`, two `OpMoveField`s, `OpChildRec` and `OpFreeRecordIn` leave, with no
-// temporary record.  A null `r` is left as it is.
-fn OpDemoteRec(r: reference, fld: const u16, tp: const u16);
-#rust"stores.demote_rec(&@r, @fld, @tp);"
-#loft"s.load_table(); crt::demote_rec(tp, r.store_nr, r.rec, r.pos, fld);"
+// temporary record.  A null `r` is left as it is.  A field linking a tagged `__nullable<τ>`
+// record (`@C182`) names it in `wkt` and its payload position in `payload` (`u16::MAX` for a
+// direct link): the child is such a record, marked present, holding the bytes in its payload.
+fn OpDemoteRec(r: reference, fld: const u16, tp: const u16, wkt: const u16, payload: const u16);
+#rust"stores.demote_rec(&@r, @fld, @tp, @wkt, @payload);"
+#loft"s.load_table(); crt::demote_rec(tp, wkt, payload, r.store_nr, r.rec, r.pos, fld);"
 #impure(parent_write)
 // `@FR-B-OutOfLine`, the move: `field` takes the child record `src` names — a field inside the
 // record `field` holds — by its number: `src` is cleared, the replaced record released with

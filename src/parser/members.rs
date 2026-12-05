@@ -529,7 +529,13 @@ impl Parser {
         let mut present_ops = if crate::parser::objects::direct_demote() {
             vec![self.cl(
                 "OpDemoteRec",
-                &[Value::Var(r), Value::Int(g_off), Value::Int(kt)],
+                &[
+                    Value::Var(r),
+                    Value::Int(g_off),
+                    Value::Int(kt),
+                    Value::Int(i32::from(u16::MAX)),
+                    Value::Int(i32::from(u16::MAX)),
+                ],
             )]
         } else {
             vec![v_set(placed, place), out, v_set(child, claim), back, free]

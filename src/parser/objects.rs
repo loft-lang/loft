@@ -6450,7 +6450,13 @@ impl Parser {
         let demote = if direct_demote() {
             let d = self.cl(
                 "OpDemoteRec",
-                &[Value::Var(h), Value::Int(off), Value::Int(tp)],
+                &[
+                    Value::Var(h),
+                    Value::Int(off),
+                    Value::Int(tp),
+                    Value::Int(i32::from(u16::MAX)),
+                    Value::Int(i32::from(u16::MAX)),
+                ],
             );
             v_block(vec![d], Type::Void, "demote")
         } else {
@@ -6471,10 +6477,11 @@ impl Parser {
         )])
     }
 
-    /// `@FR-R-Demote` over a field that links a tagged `__nullable<S>` record (`@C182`): `h`'s
-    /// record moves out to a placed record of its store, the field is given a fresh wrapper
-    /// (`OpChildRec`) marked present, the placed record moves into its payload and is released
-    /// — every step inside `h`'s store, so nothing below the head is copied.
+    /// `@FR-R-Demote` over a field that links a tagged `__nullable<S>` record (`@C182`): a
+    /// wrapper record of `h`'s store, marked present, takes `h`'s bytes into its payload (the
+    /// field's old link with them, leaving `h` zeroed) and the field names it — one record
+    /// claimed and one move, nothing below the head copied.  One `OpDemoteRec`; under
+    /// `LOFT_NO_DIRECT_DEMOTE=1` the wrapper is placed, marked, filled and adopted op by op.
     fn demote_tagged(&mut self, h: u16, off: i32, s_d: u32, syn: u32) -> Option<Value> {
         let some_d = self.data.variant_of(syn, "Some");
         if some_d == u32::MAX {
@@ -6488,46 +6495,43 @@ impl Parser {
         }
         let pp = i32::from(self.database.position(some_kt, "payload"));
         let (wkt, tp) = (i32::from(wkt), i32::from(tp));
-        let view = Type::Reference(s_d, crate::data::Deps::frame1(h));
+        if direct_demote() {
+            let d = self.cl(
+                "OpDemoteRec",
+                &[
+                    Value::Var(h),
+                    Value::Int(off),
+                    Value::Int(tp),
+                    Value::Int(wkt),
+                    Value::Int(pp),
+                ],
+            );
+            return Some(v_block(vec![d], Type::Void, "demote"));
+        }
         let wview = Type::Enum(syn, true, crate::data::Deps::frame1(h));
-        let placed = self.create_unique("demote_old", &view);
-        self.vars.defined(placed);
-        self.vars.set_skip_free(placed);
-        let child = self.create_unique("demote_child", &wview);
-        self.vars.defined(child);
-        self.vars.set_skip_free(child);
-        let place = self.cl("OpPlaceRecord", &[Value::Var(h), Value::Int(tp)]);
-        let out = self.cl(
-            "OpMoveField",
-            &[Value::Var(h), Value::Var(placed), Value::Int(tp)],
+        let wrap = self.create_unique("demote_child", &wview);
+        self.vars.defined(wrap);
+        self.vars.set_skip_free(wrap);
+        let place = self.cl("OpPlaceRecord", &[Value::Var(h), Value::Int(wkt)]);
+        let tag = self.cl(
+            "OpSetEnum",
+            &[Value::Var(wrap), Value::Int(0), Value::Enum(2, u16::MAX)],
         );
+        let payload = self.cl(
+            "OpGetField",
+            &[Value::Var(wrap), Value::Int(pp), Value::Int(tp)],
+        );
+        let out = self.cl("OpMoveField", &[Value::Var(h), payload, Value::Int(tp)]);
         let field = self.cl(
             "OpGetField",
             &[Value::Var(h), Value::Int(off), Value::Int(wkt)],
         );
-        let claim = self.cl("OpChildRec", &[field, Value::Int(wkt)]);
-        let tag = self.cl(
-            "OpSetEnum",
-            &[Value::Var(child), Value::Int(0), Value::Enum(2, u16::MAX)],
+        let adopt = self.cl(
+            "OpAdoptChildRec",
+            &[field, Value::Var(wrap), Value::Int(wkt)],
         );
-        let payload = self.cl(
-            "OpGetField",
-            &[Value::Var(child), Value::Int(pp), Value::Int(tp)],
-        );
-        let back = self.cl(
-            "OpMoveField",
-            &[Value::Var(placed), payload, Value::Int(tp)],
-        );
-        let free = self.cl("OpFreeRecordIn", &[Value::Var(placed), Value::Int(tp)]);
         Some(v_block(
-            vec![
-                v_set(placed, place),
-                out,
-                v_set(child, claim),
-                tag,
-                back,
-                free,
-            ],
+            vec![v_set(wrap, place), tag, out, adopt],
             Type::Void,
             "demote",
         ))

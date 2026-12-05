@@ -1209,13 +1209,23 @@ static void loft_set_child_rec(loft_cx *cx, const loft_tdesc *T, uint16_t tp, lo
 }
 
 /* OpDemoteRec (Stores::demote_rec, `@FR-R-Demote`): `r`'s record bytes move into a fresh child of
- * r's store (its handles with them), r's record is zeroed and its field at `fld` names the child. */
-static void loft_demote_rec(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft_ref r, uint32_t fld) {
+ * r's store (its handles with them), r's record is zeroed and its field at `fld` names the child.
+ * `wkt`/`pp`: the tagged `__nullable<τ>` record a linking field holds (`@C182`, 0xFFFF for a
+ * direct link) — the child is one, marked present, the bytes in its payload at `pp`. */
+static void loft_demote_rec(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft_ref r, uint32_t fld, uint16_t wkt,
+                            uint32_t pp) {
     if (r.store_nr == 0xFFFF || r.rec == 0) return;
     uint32_t size = T[tp].size;
+    uint32_t csize = wkt == 0xFFFF ? size : T[wkt].size;
     loft_store_t *s = loft_store_of(cx, r);
-    uint32_t c = loft_claim(cx, s, 1 + (size + 7) / 8);
+    uint32_t c = loft_claim(cx, s, 1 + (csize + 7) / 8);
     loft_ref child = { r.store_nr, c, 8, 0 };
+    if (wkt != 0xFFFF) {
+        uint8_t *w = loft_at(cx, s, c, 8);
+        memset(w, 0, csize);
+        w[0] = 2;
+        child.pos = 8 + pp;
+    }
     loft_copy_bytes(cx, child, 0, r, 0, size);
     if (size) memset(loft_at(cx, s, r.rec, r.pos), 0, size);
     loft_set_u32(cx, s, r.rec, r.pos + fld, c);

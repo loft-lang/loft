@@ -11,6 +11,7 @@
 // so they are ported here beside the walk that calls them.
 use ir;
 use crt;
+use ptypes;
 
 // What a format of type `tp` reaches that the C renderer does not write either, or "" when the
 // whole value renders (`Cx::show_type`).  `seen` stops a recursive type.
@@ -89,6 +90,8 @@ struct Ctx {
   at_ptr: vector<text>,
   targets: vector<integer>,
   tail_rec: integer,
+  // Where in `tail_rec` the chained value starts: 8, or a tagged child's payload (`@C182`).
+  tail_pos: integer,
   tail_tp: integer,
   tail_ind: integer,
   tail_path: vector<text>,
@@ -180,7 +183,7 @@ fn place_of(c: Ctx, s: integer, r: integer, p: integer) -> text? {
 // under `$refs` — an object gains it as its last member, any other value is wrapped as
 // `{"$value": …, "$refs": […]}`.  A value that reaches no reference renders as it is.
 pub fn render(ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: integer, ind: integer, o: &text) {
-  c = Ctx { on: reaches_reference(ts, tp, []), path: [], at_key: [], at_ptr: [], targets: [], tail_rec: 0, tail_tp: 0, tail_ind: 0, tail_path: [], tail_pathed: false, closers: [], buf: [for _ in 0..64 { 0 as u8 }] };
+  c = Ctx { on: reaches_reference(ts, tp, []), path: [], at_key: [], at_ptr: [], targets: [], tail_rec: 0, tail_pos: 8, tail_tp: 0, tail_ind: 0, tail_path: [], tail_pathed: false, closers: [], buf: [for _ in 0..64 { 0 as u8 }] };
   if !c.on {
     write(c, ts, tp, at, fmt, ind, o);
     return;
@@ -279,6 +282,7 @@ fn write_chain(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: i
   write_one(c, ts, tp, at, fmt, ind, o);
   while c.tail_rec != 0 {
     rec = c.tail_rec;
+    tpos = c.tail_pos;
     ttp = c.tail_tp;
     tind = c.tail_ind;
     c.tail_rec = 0;
@@ -287,7 +291,7 @@ fn write_chain(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: i
       c.path = c.tail_path;
       c.tail_pathed = false;
     }
-    write_one(c, ts, ttp, crt::Pos { s: at.s, r: rec, p: 8 }, fmt, tind, o);
+    write_one(c, ts, ttp, crt::Pos { s: at.s, r: rec, p: tpos }, fmt, tind, o);
   }
   while len(c.closers) > mark {
     o += c.closers[len(c.closers) - 1] ?? "";
@@ -379,8 +383,37 @@ fn write_one(c: Ctx, ts: vector<ir::DbType>, tp: integer, at: crt::Pos, fmt: int
 
 // `Stores::child_rec_is_value`: a child record of a type the program names, not a closure's.
 fn child_is_value(ts: vector<ir::DbType>, content: integer) -> boolean {
-  t = ts[content];
-  t != null && !t!.name.starts_with("__")
+  ptypes::child_rec_is_value(ts, content)
+}
+
+// `ShowDb::child_value_at` (`@C182`): where the value of the child record `rec` of type
+// `content` lives, as `[position, type]` — a tagged `__nullable<S>`'s payload when its tag says
+// present, nothing when it says absent, and the record itself for any other type.
+fn child_value_at(ts: vector<ir::DbType>, content: integer, s: integer, rec: integer) -> vector<integer> {
+  t = ts[content]!;
+  if !t.name.starts_with("__nullable<") {
+    return [8, content];
+  }
+  values = match t.parts[0]! { PtEnum { values: vs } => vs, _ => [] };
+  v = crt::get_w(crt::W_BYTE, s, rec, 8, 0, 0) ?? 0;
+  if v <= 0 || v > len(values) {
+    return [];
+  }
+  vt = values[v - 1];
+  if vt == null || vt.nr == 65535 {
+    return [];
+  }
+  match ts[vt.nr]!.parts[0]! {
+    PtEnumValue { value: _, fields } => {
+      for f in fields {
+        if f.name == "payload" {
+          return [8 + f.position, f.content];
+        }
+      }
+    }
+    _ => {}
+  }
+  []
 }
 
 // A reference field as a marker its target's pointer replaces at the end of the render
@@ -464,9 +497,13 @@ fn show_fields(c: Ctx, ts: vector<ir::DbType>, fields: vector<ir::DbField>, at: 
       };
       if content >= 0 && child_is_value(ts, content) {
         child = crt::get_w(8, at.s, at.r, at.p + f.position, 0, 0) ?? 0;
-        if child != 0 {
+        // A linked tagged child continues the chain at its payload when present; an absent one
+        // renders `null` in place (`@C182`).
+        value_at: vector<integer> = if child != 0 { child_value_at(ts, content, at.s, child) } else { [] };
+        if len(value_at) == 2 {
           c.tail_rec = child;
-          c.tail_tp = content;
+          c.tail_pos = value_at[0] ?? 8;
+          c.tail_tp = value_at[1] ?? content;
           c.tail_ind = ind + 1;
           if c.on {
             c.tail_path = [];

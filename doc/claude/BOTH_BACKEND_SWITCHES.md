@@ -646,7 +646,7 @@ a leak or a double release in a user's tree or list at the shape it names; the f
 |---|---|---|---|
 | `LOFT_NO_MOVE_CHILD=1` | `@FR-R-MoveChild` (parse time) | the surviving subtree is copied into a fresh record and the old one released (`OpSetChildRec`) | an unlink: `h.f = h.f.g`, `cur = cur.left` through a field link, `slot = slot.right` through a slot parameter |
 | `LOFT_NO_CHILD_LITERAL=1` | `@FR-R-InPlaceLiteral`, out-of-line clause (parse time) | the literal is built in a store of its own, copied in and the store freed | an insert: `t.left = Tree { … }`, `cur = Tree { … }` through a field link |
-| `LOFT_NO_DIRECT_DEMOTE=1` | `@FR-R-Demote` (parse time) | the demote runs as its five-op form through a temporary record, not `OpDemoteRec` | a front push: `h = T { …, f: h }` |
+| `LOFT_NO_DIRECT_DEMOTE=1` | `@FR-R-Demote` (parse time) | the demote runs as its five-op form through a temporary record, not `OpDemoteRec`; over a field linking a tagged `__nullable<T>` record (`@C182`), its wrapper is placed, marked present, filled and adopted op by op | a front push: `h = T { …, f: h }`; a place push `h.f = T { …, f: h.f }` |
 | `LOFT_NO_COPY_VIEW_WALK=1` | `@FR-R-CopyView`, walk clause (scope pass) | a cursor that only walks (`t = t.left`, a `match` payload stepped into it) is a copy again | a read-only lookup or a walk over a list |
 | `LOFT_NO_HOST_STORE=1` | `@FR-R-HostStore` (after every body is settled) | a write-back `t.f = g(t.f, …)` mints a store per call and copies the result into `t`'s | the textbook recursion that builds a tree |
 | `LOFT_NO_HOST_RESULT=1` | `@FR-R-HostStore`, literal clause | a call's answer handed to a literal's out-of-line field is copied in, not adopted by its number | `Add { l: gen(…), r: gen(…) }` |

@@ -1051,12 +1051,15 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
     line(w, ind, "{t} = loft_child_rec_in_place(cx, loft_types, {tp}, {as_ref(w, f)}, {image}, {x.b.types[tp].size});");
     return E { code: t, kind: K_REF };
   }
-  if name == "OpDemoteRec" && count == 3 {
+  if name == "OpDemoteRec" && count == 5 {
     fld = cgen_fn::literal(w, args[1], "field") ?? return none();
     tp = cgen_fn::literal(w, args[2], "type") ?? return none();
+    wkt = cgen_fn::literal(w, args[3], "type") ?? return none();
+    pp = cgen_fn::literal(w, args[4], "field") ?? return none();
     cgen_tables::copy_type(x, tp);
+    if wkt != 65535 { cgen_tables::copy_type(x, wkt); }
     r = cgen_fn::expr(x, w, args[0], ind);
-    return E { code: "loft_demote_rec(cx, loft_types, {tp}, {as_ref(w, r)}, {fld})", kind: K_VOID };
+    return E { code: "loft_demote_rec(cx, loft_types, {tp}, {as_ref(w, r)}, {fld}, {wkt}, {pp})", kind: K_VOID };
   }
   // `misc_operator`'s integer arithmetic: the null-preserving absolute value and power.
   if name == "OpAbsInt" && count == 1 {

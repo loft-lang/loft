@@ -65,9 +65,12 @@ fn any_field_reaches(ts: vector<ir::DbType>, fields: vector<ir::DbField>, seen: 
   false
 }
 
-// `Stores::child_rec_is_value`: an out-of-line field whose content is a value of its own.
+// `Stores::child_rec_is_value`: an out-of-line field whose content is a value of its own — a
+// type the program names, or the tagged `__nullable<S>` a recursive struct's `S?` field links
+// (`@C182`).
 pub fn child_rec_is_value(ts: vector<ir::DbType>, c: integer) -> boolean {
-  c < len(ts) && !(ts[c]?.name ?? "__").starts_with("__")
+  n = ts[c]?.name ?? "__";
+  c < len(ts) && (!n.starts_with("__") || n.starts_with("__nullable<"))
 }
 
 // The record type a stored `reference<T>` field names, when the parse can build it

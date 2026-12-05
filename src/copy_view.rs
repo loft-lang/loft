@@ -834,15 +834,23 @@ fn walk_disturbs(s: &Value, cx: &WalkCx, sources: &[u16]) -> Option<&'static str
                 return;
             }
             let owners_only = !data.def(*op).is_loft_defined() || name.starts_with("Op");
-            let foreign_owner = |a: &Value| match a.unspan() {
-                Value::Var(x) => {
-                    *x != t
-                        && !steps.contains(x)
-                        && !sources.contains(x)
-                        && !vars.is_argument(*x)
-                        && walk_record(vars.tp(*x)).is_some_and(|(_, deps)| deps.is_empty())
+            let other = |x: u16| {
+                x != t && !steps.contains(&x) && !sources.contains(&x) && !vars.is_argument(x)
+            };
+            let owner = |x: u16| {
+                other(x) && walk_record(vars.tp(x)).is_some_and(|(_, deps)| deps.is_empty())
+            };
+            // An operand rooted at such an owner, or at a view whose every dep is one (a
+            // temporary of a rewrite over that owner — R-Demote's placed record and the child
+            // it claims): the write lands in that owner's store.
+            let foreign_owner = |a: &Value| match operand_root(a, data) {
+                Some(x) if owner(x) => true,
+                Some(x) => {
+                    other(x)
+                        && walk_record(vars.tp(x))
+                            .is_some_and(|(_, deps)| !deps.is_empty() && deps.iter().all(|&d| owner(d)))
                 }
-                _ => false,
+                None => false,
             };
             let reaching: Vec<&Value> = args
                 .iter()
@@ -873,6 +881,25 @@ fn walk_disturbs(s: &Value, cx: &WalkCx, sources: &[u16]) -> Option<&'static str
         }
     });
     why
+}
+
+/// The local an operand names a record through: itself, or the root of a field read, a child
+/// read or a linked tagged child's payload read (`@C182`) rooted at it.  `None` for anything
+/// else.
+fn operand_root(a: &Value, data: &Data) -> Option<u16> {
+    let mut cur = a;
+    loop {
+        match cur.unspan() {
+            Value::Var(x) => return Some(*x),
+            Value::Call(f, args)
+                if matches!(data.def(*f).name(), "OpGetField" | "OpRefFromChildRec") =>
+            {
+                cur = args.first()?;
+            }
+            Value::If(c, t, e) => cur = crate::use_analysis::tag_read_payload(data, c, t, e)?,
+            _ => return None,
+        }
+    }
 }
 
 /// `disturbs` asked of one call node only, its operands not descended into (the walk above

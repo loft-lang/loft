@@ -579,8 +579,8 @@ fn c_fill_keyed(elem: integer, tp: integer, cs: integer, cr: integer, cp: intege
 #c "loft_crt_fill_keyed" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, const int64_t*, int64_t)"
 fn c_copy_closure(out: vector<integer>, tp: integer, store: integer, rec: integer, pos: integer, owned: vector<integer>) -> integer;
 #c "loft_crt_copy_closure" "int64_t(int64_t*, int64_t, int64_t, int64_t, int64_t, int64_t, const int64_t*, int64_t)"
-fn c_demote_rec(tp: integer, store: integer, rec: integer, pos: integer, fld: integer);
-#c "loft_crt_demote_rec" "void(int64_t, int64_t, int64_t, int64_t, int64_t)"
+fn c_demote_rec(tp: integer, wkt: integer, pp: integer, store: integer, rec: integer, pos: integer, fld: integer);
+#c "loft_crt_demote_rec" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_store_buf(out: vector<integer>, store: integer, rec: integer, pos: integer, only: integer) -> integer;
 #c "loft_crt_store_buf" "int64_t(int64_t*, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_adopt_child_rec(tp: integer, fs: integer, fr: integer, fp: integer, vs: integer, vr: integer, vp: integer);
@@ -1121,9 +1121,10 @@ pub fn copy_closure(out: vector<integer>, tp: integer, store: integer, rec: inte
   c_copy_closure(out, tp, store, rec, pos, owned);
 }
 
-// `OpDemoteRec`: the record's field `fld` of type `tp` demoted to a child record.
-pub fn demote_rec(tp: integer, store: integer, rec: integer, pos: integer, fld: integer) {
-  c_demote_rec(tp, store, rec, pos, fld);
+// `OpDemoteRec`: the record's field `fld` of type `tp` demoted to a child record — a tagged
+// `wkt` record holding it at `pp` where the field links one (65535: none).
+pub fn demote_rec(tp: integer, wkt: integer, pp: integer, store: integer, rec: integer, pos: integer, fld: integer) {
+  c_demote_rec(tp, wkt, pp, store, rec, pos, fld);
 }
 
 // `OpStoreBuf` / `OpStoreBufOnly`: a return buffer in the host's store, or (`only`) the buffer
