@@ -401,6 +401,12 @@ gh run list --workflow ci.yml --branch <branch> --limit 1      # its run id
 gh run watch <run-id> --exit-status         # or poll: gh run view <run-id>
 ```
 
+Dispatch ONCE.  `gh workflow run` returns before the run is listed, and `ci.yml`'s concurrency
+group cancels a branch's running dispatch for a newer one, so a second dispatch "because nothing
+showed" cancels the first, and cancelling that "duplicate" leaves the commit with no run at all.
+Wait for the listing instead (`until gh run list … --json status --jq '.[0].status' | grep -qv
+completed; do sleep 5; done`).
+
 `os=ubuntu-latest` is the local gate's twin: the PR matrix is Linux-only (macOS and
 Windows are placeholders there), and so is `make ci`.  One dispatch per push: the
 workflow's concurrency group cancels an in-progress run on the same ref (every ref but
