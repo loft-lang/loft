@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
 
 //! `@C184`, `@FR-F-ParamRef` — a call handed two `&` arguments, one place inside the other
 //! (`zap(t.left, t.left.left)`), is refused when the callee writes the OUTER whole: anywhere in

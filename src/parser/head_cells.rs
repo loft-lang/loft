@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): a part of src/parser/mod.rs
 
 //! `@C183`, C18 step 3 (@PLN236, `@FR-B-OutOfLine`, `@FR-B-Ref-Uniform`) — a LINKED local of a type on a
 //! size cycle lives in a head node.
