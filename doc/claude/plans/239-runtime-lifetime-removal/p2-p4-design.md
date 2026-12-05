@@ -73,7 +73,7 @@ a value whose arms split.
 | S1 | DONE | `77580ebc00` | `probes/p2/j1–j10`, every cell right on both backends at `d073ae48fd` |
 | S2 | BUILT, gated | `0c974d0226`, `77580ebc00` | run gate clean over the 52 changed corpus files; falsified; census below |
 | S3 | BUILT, cut, gated | `fb321ae956` | probes and cells right on both backends; falsified; the S2+S3 run gate is clean over 225 files (52 corpus, 173 suite cells); reach in the corpus: 1 decider |
-| S4 | BUILT, gated | `ff1d4a2d08`, `ad2cd57ae4` | `a ?? b` and `f() ?? b` take S3's placement; the run gate is clean over the 15 files S4 changes (3 corpus, 12 suite cells); the release placement is the code S3's falsifier went red on; the alias check is inert (S4's record) |
+| S4 | BUILT, gated | `ff1d4a2d08`, `ad2cd57ae4` | `a ?? b` over a local subject takes S3's placement (`f() ?? b` does not, S4's record); the run gate is clean over the 15 files S4 changes (3 corpus, 12 suite cells); the release placement is the code S3's falsifier went red on; the alias check is inert (S4's record) |
 | S5–S7 | open | — | |
 
 Census, S2 against `d073ae48fd` (`runtime_lifetime.py --emitted --c`): IR M3 1682 → 1074,
@@ -226,8 +226,14 @@ __ret_1 = if OpConvBoolFromRef(a) { hook(b); OpFreeRef(b); a }
   entry witness is now written in each arm that does not hand the buffer up, where it was once
   after the join.  On each run the frame tests less: one test on a null arm, none on the
   delivering arm, where it made two.  The entry witness is P4 S3's.
-- Reach: IR M3 −16 over S3.  The remainder of G4 is joins whose arms are calls, or whose sweep
-  names a source.  S5–S6 take the calls, from the parser side.
+- **`f() ?? b` is not reached (j14).**  The sweep after the join holds the guard on `f`'s call
+  buffer, `OpFreeRefIfDistinct(__ref_1, __ncc_1)`, with the subject as its witness, and `f` may
+  answer its buffer, so `__ref_1` and `__ncc_1` share a class.  Releasing the subject ahead of
+  that guard is not provably harmless, so the join keeps its guarded leg.  `buffer_guards` (P1
+  S5) removes that guard only later, on the final IR, once the buffer proves never filled.  The
+  call's buffer is G1's question, P4 S1's summary.
+- Reach: IR M3 −16 over S3.  What remains of G4 is joins whose arms are calls, or whose sweep
+  names a source (j14's shape among them).  S5–S6 take the calls, from the parser side.
 
 **S5 — the return copy per arm (S).** `unless_source_is_buffer` (`control.rs:10312`) and
 `materialize_vector_return_into` (`control.rs:12656`) copy into the buffer unless the source
