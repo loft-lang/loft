@@ -56,7 +56,7 @@ def main():
     root = os.path.abspath(a.root)
     files = subprocess.run(["scripts/corpus_files.sh"], cwd=root, capture_output=True,
                            text=True, check=True).stdout.split()
-    files = [f for f in files if re.search(r"fn *\(", open(os.path.join(root, f), errors="replace").read())]
+    files = [f for f in files if re.search(r"fn *\(", open(os.path.join(root, f), encoding="utf-8", errors="replace").read())]
     env = dict(os.environ, LOFT_NO_CACHE="1", LOFT_TIMEOUT="120")
 
     def one(f):

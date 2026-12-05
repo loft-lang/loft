@@ -51,6 +51,7 @@ doc/claude/plans/237-record-keyed-holders/probes/stash_matrix.py	--help
 doc/claude/plans/238-dense-inline-hash/probes/densevar.py	--help
 doc/claude/plans/238-dense-inline-hash/probes/loadvar.py	--help
 doc/claude/plans/238-dense-inline-hash/probes/tagvar.py	--help
+doc/claude/plans/239-runtime-lifetime-removal/probes/p5_gate_baseline.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/grammar_gen.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/ownership_fuzz.py	--help
 doc/claude/presentations/par/build_par_slides.sh	--help
@@ -94,6 +95,7 @@ scripts/image_probe.py	--help
 scripts/install.sh	--help
 scripts/install_main_ci.sh	--help
 scripts/interp_gap.py	--help
+scripts/introspect_fn_diff.py	--help
 scripts/join.py	--help
 scripts/lean_build.sh	--help
 scripts/lib-branch-audit.sh	--help
@@ -138,6 +140,7 @@ scripts/rule_depth.py	--help
 scripts/rule_phases.py	--help
 scripts/run_scratch.py	--help
 scripts/runtime_bundle.sh	--help
+scripts/runtime_lifetime.py	--help
 scripts/scaling-guard.sh	--help
 scripts/script_twins.sh	--list
 scripts/scripts_named.py	--help
