@@ -1,0 +1,399 @@
+diff --git b/src/keys.rs a/src/keys.rs
+index e21bc4a741..aa2918c79f 100644
+--- b/src/keys.rs
++++ a/src/keys.rs
+@@ -3436,15 +3436,6 @@ pub fn arm_frees_param_deps() -> bool {
+ /// loft#2688: a loop body's literal whose name is bound again after the loop (another binding)
+ /// was moved into the loop's binding, which the later bind typed as a view, and each pass's
+ /// record leaked.
+-/// P3-D17 — a once-bound local a `&` links takes its literal's store by move
+-/// (`literal_moves_in`); `LOFT_NO_LINKED_LITERAL_MOVE=1` pairs it with the buffer again, whose
+-/// guarded free then releases the store a write through the link already released.
+-#[must_use]
+-pub fn linked_literal_move() -> bool {
+-    static ON: OnceLock<bool> = OnceLock::new();
+-    *ON.get_or_init(|| !env_set("LOFT_NO_LINKED_LITERAL_MOVE"))
+-}
+-
+ #[must_use]
+ pub fn move_per_binding() -> bool {
+     static ON: OnceLock<bool> = OnceLock::new();
+diff --git b/src/parser/calls.rs a/src/parser/calls.rs
+index 01033df685..0f7eeaaf54 100644
+--- b/src/parser/calls.rs
++++ a/src/parser/calls.rs
+@@ -1533,7 +1533,29 @@ impl Parser {
+             };
+             tp = self.wrap_refvar_place_call(code, &tp, store_text_ret, pre_ops);
+         }
+-        self.wrap_arg_write_backs(code, &tp, pres, posts);
++        // loft#2146 — an argument linked through a temp is stored back once the call returns.
++        if !posts.is_empty() {
++            let call = std::mem::replace(code, Value::Null);
++            if matches!(tp.base(), Type::Void) {
++                let mut ops = pres;
++                ops.push(call);
++                ops.extend(posts);
++                *code = crate::data::v_block(ops, Type::Void, "amp slot write-back");
++            } else {
++                let r = self.create_unique("amp_ret", &tp);
++                self.vars.defined(r);
++                let mut ops = pres;
++                ops.push(crate::data::v_set(r, call));
++                ops.extend(posts);
++                ops.push(Value::Var(r));
++                *code = crate::data::v_block(ops, tp.clone(), "amp slot write-back");
++            }
++        } else if !pres.is_empty() {
++            let call = std::mem::replace(code, Value::Null);
++            let mut ops = pres;
++            ops.push(call);
++            *code = crate::data::v_block(ops, tp.clone(), "amp arg setup");
++        }
+         self.warn_text_len_byte_index(d_nr, code);
+         // @PLN102 arc C step 3 — the recommended-idiom STEER.  A resolved call FROM
+         // OWNED source (the entry project) to a `#superseded "Y"` symbol warns the
+@@ -1720,40 +1742,6 @@ impl Parser {
+         out_tp
+     }
+ 
+-    /// loft#2146 — an argument linked through a temp (`Self::convert`'s `pending_arg_pres` /
+-    /// `pending_arg_posts`) is set up before the call `code` and stored back once it returns;
+-    /// `tp` is what the call answers.  A call by name and a call through a function value alike.
+-    pub(crate) fn wrap_arg_write_backs(
+-        &mut self,
+-        code: &mut Value,
+-        tp: &Type,
+-        pres: Vec<Value>,
+-        posts: Vec<Value>,
+-    ) {
+-        if !posts.is_empty() {
+-            let call = std::mem::replace(code, Value::Null);
+-            if matches!(tp.base(), Type::Void) {
+-                let mut ops = pres;
+-                ops.push(call);
+-                ops.extend(posts);
+-                *code = crate::data::v_block(ops, Type::Void, "amp slot write-back");
+-            } else {
+-                let r = self.create_unique("amp_ret", tp);
+-                self.vars.defined(r);
+-                let mut ops = pres;
+-                ops.push(crate::data::v_set(r, call));
+-                ops.extend(posts);
+-                ops.push(Value::Var(r));
+-                *code = crate::data::v_block(ops, tp.clone(), "amp slot write-back");
+-            }
+-        } else if !pres.is_empty() {
+-            let call = std::mem::replace(code, Value::Null);
+-            let mut ops = pres;
+-            ops.push(call);
+-            *code = crate::data::v_block(ops, tp.clone(), "amp arg setup");
+-        }
+-    }
+-
+     /// `@FR-B-RefType-Return`, `@FR-B-OutOfLine` — bind a `-> &S` / `-> &S?` out-of-line slot-place
+     /// call (`is_slot_place_return`) into a caller-frame slot pair: `_plink_N: &S?` (defaulting to
+     /// the caller's `arg_p` slot for depth-0 returns) and `_pslot_N: S` (`skip_free`, holding the
+diff --git b/src/parser/control.rs a/src/parser/control.rs
+index 776808abd5..aa17747f71 100644
+--- b/src/parser/control.rs
++++ a/src/parser/control.rs
+@@ -16667,8 +16667,6 @@ impl Parser {
+             }
+             let mut converted = list.to_vec();
+             let mut callref_pres = Vec::new();
+-            self.pending_arg_pres.clear();
+-            self.pending_arg_posts.clear();
+             for (i, expected) in param_types.iter().enumerate() {
+                 if matches!(expected.base(), Type::RefVar(_))
+                     && let Some((setup, call, tail)) = Self::peel_place_ref_call(&converted[i])
+@@ -16687,9 +16685,6 @@ impl Parser {
+                 }
+                 self.convert(&mut converted[i], &types[i], expected);
+             }
+-            // loft#2146 — the temps `convert` linked an argument through, set up and stored back.
+-            let arg_pres = std::mem::take(&mut self.pending_arg_pres);
+-            let arg_posts = std::mem::take(&mut self.pending_arg_posts);
+             // `@FR-F-ParamText` — a closure may grow the store a text argument views.
+             self.copy_store_text_args_to(&param_types, &mut converted);
+             // inject hidden work-buffer DbRef args for text-returning lambdas.
+@@ -16736,7 +16731,6 @@ impl Parser {
+                 Value::CallRef(v_nr, converted)
+             };
+             self.wrap_break_checks(&mut call_ir, &ret_type, break_mark);
+-            self.wrap_arg_write_backs(&mut call_ir, &ret_type, arg_pres, arg_posts);
+             // P215: detect "this name was captured from outer scope" by
+             // checking `captured_names` (populated either in this turn
+             // through Step 1 above, or in a prior pass).  `name_exists`
+diff --git b/src/parser/expressions.rs a/src/parser/expressions.rs
+index fbfa7478aa..48d34a943b 100644
+--- b/src/parser/expressions.rs
++++ a/src/parser/expressions.rs
+@@ -4415,7 +4415,6 @@ use a separate collection or add after the loop"
+             return;
+         }
+         let field = self.child_rec_place(rhs).is_some()
+-            || self.tagged_element_place(rhs)
+             || matches!(rhs.unspan(), Value::Call(d, _)
+             if (*d as usize) < self.data.definitions.len()
+                 && self.data.def(*d).returned_ref
+@@ -4433,34 +4432,6 @@ use a separate collection or add after the loop"
+         }
+     }
+ 
+-    /// `@C182` — is `place` an element of a `vector<τ?>` for a struct `τ` on a size cycle?  The
+-    /// element is a tagged `__nullable<τ>` record held in line, which a link names as it names a
+-    /// place return's: a re-point from it into a child is a step from field to field.
+-    fn tagged_element_place(&self, place: &Value) -> bool {
+-        let Value::Call(d, args) = place.unspan() else {
+-            return false;
+-        };
+-        if self.data.def(*d).name() != "OpGetVector" {
+-            return false;
+-        }
+-        let Some(Value::Var(vec)) = args.first().map(Value::unspan) else {
+-            return false;
+-        };
+-        let Type::Vector(elm, _) = self.vars.tp(*vec).base() else {
+-            return false;
+-        };
+-        let (inner, nullable) = elm.peel_optional();
+-        let d = match inner.base() {
+-            Type::Reference(t, _) => *t,
+-            Type::Enum(t, true, _) => self.data.nullable_payload_struct(*t).unwrap_or(u32::MAX),
+-            _ => return false,
+-        };
+-        (nullable || matches!(inner.base(), Type::Enum(..)))
+-            && d != u32::MAX
+-            && self.data.def_type(d) == DefType::Struct
+-            && self.data.on_size_cycle(d)
+-    }
+-
+     /// `@FR-B-Ref-Write` (loft#2433) — a `&` bind of `var` to an out-of-line field: the link
+     /// keeps the FIELD in a slot local, set before the bind's statement, and views the record
+     /// the field holds through it.  Only for a link bound to such fields alone and written
+@@ -4496,20 +4467,6 @@ use a separate collection or add after the loop"
+         self.vars.defined(slot);
+         self.pending_link_slot.push(v_set(slot, field));
+         *code = self.cl("OpRefFromChildRec", &[Value::Var(slot)]);
+-        // `@C182` — a field that links a tagged `__nullable<τ>` record is given one, marked
+-        // absent, when the link takes it empty: the link names a record on every turn of a
+-        // loop, so a whole write lowered before this bind (`cur = L { … }; cur = &cur.next`)
+-        // has the record to fill.
+-        if self.linked_tag_syn(kt).is_some() {
+-            let given = self.create_unique(&format!("given_{}", self.vars.name(var)), view);
+-            self.vars.set_type(given, view.clone());
+-            self.vars.set_skip_free(given);
+-            self.vars.defined(given);
+-            let link = self.cl("OpGetInt4", &[Value::Var(slot), Value::Int(0)]);
+-            let empty = self.cl("OpEqInt", &[link, Value::Int(0)]);
+-            let made = self.cl("OpChildRec", &[Value::Var(slot), Value::Int(kt)]);
+-            self.pending_link_slot.push(v_if(empty, v_set(given, made), Value::Null));
+-        }
+     }
+ 
+     /// The link a slot-link or slot-parameter write names: a local that keeps an out-of-line
+diff --git b/src/parser/operators.rs a/src/parser/operators.rs
+index 8b47ff2daf..a220419f6c 100644
+--- b/src/parser/operators.rs
++++ a/src/parser/operators.rs
+@@ -3669,21 +3669,15 @@ impl Parser {
+                             }
+                         }
+                         let mut converted = list;
+-                        self.pending_arg_pres.clear();
+-                        self.pending_arg_posts.clear();
+                         for (i, expected) in param_types.iter().enumerate() {
+                             if i < converted.len() {
+                                 self.convert(&mut converted[i], &types[i], expected);
+                             }
+                         }
+                         self.push_fnref_text_buffers(&mut converted, &work_vars);
+-                        let pres = std::mem::take(&mut self.pending_arg_pres);
+-                        let posts = std::mem::take(&mut self.pending_arg_posts);
+-                        let mut call = Value::CallRef(fn_work, converted);
+-                        self.wrap_arg_write_backs(&mut call, &ret_type, pres, posts);
+                         let orig = std::mem::replace(code, Value::Null);
+                         *code = v_block(
+-                            vec![v_set(fn_work, orig), call],
++                            vec![v_set(fn_work, orig), Value::CallRef(fn_work, converted)],
+                             *ret_type.clone(),
+                             "fn_call_tmp",
+                         );
+diff --git b/src/scopes.rs a/src/scopes.rs
+index 5cd0fdda50..6dc4ead289 100644
+--- b/src/scopes.rs
++++ a/src/scopes.rs
+@@ -385,11 +385,6 @@ struct Scopes<'s> {
+     /// loft#2594 — the locals whose literal store is MOVED in at the bind rather than paired
+     /// with its buffer (`literal_moves_in`), decided once before the scan.
+     literal_moves: HashSet<u16>,
+-    /// P3-D17 — the `literal_moves` a `&` links and that are bound once: moved in their own
+-    /// scope too, where a once-bound local otherwise pairs with its buffer (`literal_buffer`),
+-    /// because a whole write through the link replaces and releases the store the pairing
+-    /// would release again.
+-    linked_moves: HashSet<u16>,
+     /// loft#2594 — `(local, buffer)` of the bind being scanned that moves the buffer's store
+     /// into `local`; that bind's `Set` call site appends `OpInitRefSentinel(buffer)`.  Keyed by
+     /// the local: the literal's own `Set(buffer, null)` is scanned inside the bind.
+diff --git b/src/scopes/par_writes.rs a/src/scopes/par_writes.rs
+index 5a44c9d383..a3fe45d973 100644
+--- b/src/scopes/par_writes.rs
++++ a/src/scopes/par_writes.rs
+@@ -56,18 +56,10 @@ pub fn worker_calls_parent_write_deep(data: &Data, worker_d_nr: u32) -> Option<S
+ fn collect_refvar_links(def: &Definition, data: &Data) -> RefVarLinks {
+     let mut links: RefVarLinks = HashMap::default();
+     def.code.walk(&mut |node| {
+-        // A slot cell (`cell = OpSlotTag(a.next)`, @PLN219) is handed to a `&` parameter as
+-        // `OpCreateStack(cell)`: it names the field of `a` the way a `&` link does.
+-        let slot_cell = |rhs: &Value| {
+-            matches!(rhs.unspan(), Value::Call(d, _)
+-                if (*d as usize) < data.definitions.len()
+-                    && data.definitions[*d as usize].name == "OpSlotTag")
+-        };
+         if let Value::Set(v, rhs) = node.unspan()
+             && *v < def.variables.count()
+-            && ((matches!(def.variables.tp(*v).base(), Type::RefVar(_))
+-                && crate::scopes::link_set_repoints(data, &def.variables, *v, rhs))
+-                || slot_cell(rhs))
++            && matches!(def.variables.tp(*v).base(), Type::RefVar(_))
++            && crate::scopes::link_set_repoints(data, &def.variables, *v, rhs)
+         {
+             let entry = links.entry(*v).or_default();
+             if let Some(root) = accessor_root_var(rhs, data) {
+diff --git b/src/scopes/phase.rs a/src/scopes/phase.rs
+index af8ca2355f..2106355e44 100644
+--- b/src/scopes/phase.rs
++++ a/src/scopes/phase.rs
+@@ -165,8 +165,7 @@ pub(super) fn run_scan_phase(
+     }
+     // Read by `literal_moves_in` as well as kept in the scan's state: computed once.
+     let null_led_first = null_led_first_binds_in(orig_code, data);
+-    let (literal_moves, linked_moves) =
+-        literal_moves_in(orig_code, orig_vars, data, &null_led_first);
++    let literal_moves = literal_moves_in(orig_code, orig_vars, data, &null_led_first);
+     let mut scopes = Scopes {
+         database,
+         d_nr,
+@@ -218,7 +217,6 @@ pub(super) fn run_scan_phase(
+         null_led: null_led_in(orig_code, data),
+         null_led_first,
+         literal_moves,
+-        linked_moves,
+         moved_buffer: None,
+         split_binds: HashMap::default(),
+         mentions: var_mentions_in(orig_code),
+@@ -1379,7 +1377,7 @@ fn literal_moves_in(
+     vars: &Function,
+     data: &Data,
+     null_led_first: &HashSet<u16>,
+-) -> (HashSet<u16>, HashSet<u16>) {
++) -> HashSet<u16> {
+     fn owning_bind(rhs: &Value, v: u16, vars: &Function, data: &Data) -> bool {
+         match rhs.unspan() {
+             Value::Null => true,
+@@ -1404,10 +1402,6 @@ fn literal_moves_in(
+         path: Vec<usize>,
+         next: usize,
+         binds: HashMap<u16, (Vec<usize>, usize, bool)>,
+-        /// P3-D17 — the locals a `&` links (`OpCreateStack(l)`, a `&` argument or a local
+-        /// link): a whole write through the link rebinds the local, so its one bind is not
+-        /// its last.
+-        linked: HashSet<u16>,
+     }
+     fn walk(n: &Value, vars: &Function, data: &Data, w: &mut Walk) {
+         if let Value::Set(v, rhs) = n.unspan()
+@@ -1425,13 +1419,6 @@ fn literal_moves_in(
+             }
+             e.2 &= owning;
+         }
+-        if let Value::Call(d, args) = n.unspan()
+-            && data.def(*d).name == "OpCreateStack"
+-            && let Some(Value::Var(v)) = args.first().map(Value::unspan)
+-            && (w.candidate)(*v)
+-        {
+-            w.linked.insert(*v);
+-        }
+         let block = matches!(n.unspan(), Value::Block(_) | Value::Loop(_));
+         if block {
+             w.path.push(w.next);
+@@ -1452,33 +1439,20 @@ fn literal_moves_in(
+             )
+     };
+     if !(0..vars.count()).any(candidate) {
+-        return (HashSet::default(), HashSet::default());
++        return HashSet::default();
+     }
+     let mut w = Walk {
+         candidate: &candidate,
+         path: Vec::new(),
+         next: 0,
+         binds: HashMap::default(),
+-        linked: HashSet::default(),
+     };
+     walk(code, vars, data, &mut w);
+-    let mut moves = HashSet::default();
+-    let mut linked = HashSet::default();
+-    for (v, (_, count, owning)) in w.binds {
+-        if !owning || null_led_first.contains(&v) {
+-            continue;
+-        }
+-        if count >= 2 {
+-            moves.insert(v);
+-        } else if w.linked.contains(&v)
+-            && crate::keys::linked_literal_move()
+-            && !matches!(vars.tp(v).base(), Type::Reference(t, _) if data.is_tuple_def(*t))
+-        {
+-            moves.insert(v);
+-            linked.insert(v);
+-        }
+-    }
+-    (moves, linked)
++    w.binds
++        .into_iter()
++        .filter(|(v, (_, count, owning))| *owning && *count >= 2 && !null_led_first.contains(v))
++        .map(|(v, _)| v)
++        .collect()
+ }
+ 
+ /// loft#2761 — put `Set(v, Null)` at the head of the block whose scope is `s`, for
+diff --git b/src/scopes/scan_set.rs a/src/scopes/scan_set.rs
+index 3586251647..4f099ca6ba 100644
+--- b/src/scopes/scan_set.rs
++++ a/src/scopes/scan_set.rs
+@@ -3266,24 +3266,6 @@ impl Scopes<'_> {
+         function: &mut Function,
+         data: &Data,
+     ) {
+-        // P3-D17, `@FR-F-ParamRef` — a whole write through a `&` link or parameter of a struct or
+-        // struct-enum record built in a buffer (`slot = None`, `slot = Circle { r: 9 }`) hands the buffer's store
+-        // over: written back it moves into the place the link names, written into a field it
+-        // is copied there and released.  Either way the buffer owns nothing after the write,
+-        // so it is reset to null behind it, as a literal a local takes is (loft#2594).  A tuple
+-        // is written member by member into its place and its buffer keeps the store.
+-        if at_bind
+-            && matches!(function.tp(v), Type::RefVar(inner)
+-                if matches!(inner.base(), Type::Reference(t, _) | Type::Enum(t, true, _)
+-                    if !data.is_tuple_def(*t)))
+-            && crate::keys::linked_literal_move()
+-            && !crate::scopes::link_set_repoints(data, function, v, rhs)
+-            && let Some(av) = construction_work_ref(rhs.unspan(), function)
+-            && av != v
+-        {
+-            self.moved_buffer = Some((ov, av));
+-            return;
+-        }
+         if !matches!(
+             function.tp(v).base(),
+             Type::Reference(_, _) | Type::Enum(_, true, _)
+@@ -3330,9 +3312,7 @@ impl Scopes<'_> {
+             else {
+                 continue;
+             };
+-            let linked_move = (self.linked_moves.contains(&ov) || self.linked_moves.contains(&v))
+-                && construction_work_ref(unspanned, function) == Some(av);
+-            if v_scope <= av_scope && !linked_move {
++            if v_scope <= av_scope {
+                 self.literal_buffer.entry(av).or_insert(v);
+             } else if (self.literal_moves.contains(&ov) || self.literal_moves.contains(&v))
+                 && construction_work_ref(unspanned, function) == Some(av)
