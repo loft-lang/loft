@@ -460,8 +460,11 @@ one more step per read, an absent record per place taken of an empty link.
 its host has a finite size, on every `fill_all` round; (2) the read, write and literal of
 `left: Tree?` keep every answer of the suite's recursive cells on both backends, with no leak;
 (3) the place matrix's `elem`, `child` and `fnvalue` rows and a struct-enum row answer alike.
-Not measured: whether a `&Tree?` parameter's slot cell (`SLOT_FIELD_BIT`, step 3) is dead
-afterwards.
+A `&Tree?` parameter's slot cell (`SLOT_FIELD_BIT`, step 3) is still live afterwards: a
+sentinel on `OpSlotTag` fires, under the linked tag, in the five suite programs that hand a
+field to a `&Tree?` parameter or return such a parameter as a `-> &Tree?` place
+(`F-ParamRef`, `B-RefType-Return/2709-*`).  It retires with C18 step 6, when the parameter
+holds the slot itself.
 
 **Built (2026-12-05, `tuxedo-loft2`, `LOFT_NO_LINKED_TAG=1` restores the link to `τ`).**  Each
 site that met the wrapper had to learn it; every one is a reader of the wrapped read:
