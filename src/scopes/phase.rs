@@ -165,7 +165,8 @@ pub(super) fn run_scan_phase(
     }
     // Read by `literal_moves_in` as well as kept in the scan's state: computed once.
     let null_led_first = null_led_first_binds_in(orig_code, data);
-    let literal_moves = literal_moves_in(orig_code, orig_vars, data, &null_led_first);
+    let (literal_moves, linked_moves) =
+        literal_moves_in(orig_code, orig_vars, data, &null_led_first);
     let mut scopes = Scopes {
         database,
         d_nr,
@@ -217,6 +218,7 @@ pub(super) fn run_scan_phase(
         null_led: null_led_in(orig_code, data),
         null_led_first,
         literal_moves,
+        linked_moves,
         moved_buffer: None,
         moved_temps: Vec::new(),
         split_binds: HashMap::default(),
@@ -1378,7 +1380,7 @@ fn literal_moves_in(
     vars: &Function,
     data: &Data,
     null_led_first: &HashSet<u16>,
-) -> HashSet<u16> {
+) -> (HashSet<u16>, HashSet<u16>) {
     fn owning_bind(rhs: &Value, v: u16, vars: &Function, data: &Data) -> bool {
         match rhs.unspan() {
             Value::Null => true,
@@ -1403,6 +1405,10 @@ fn literal_moves_in(
         path: Vec<usize>,
         next: usize,
         binds: HashMap<u16, (Vec<usize>, usize, bool)>,
+        /// P3-D17 — the locals a `&` links (`OpCreateStack(l)`, a `&` argument or a local
+        /// link): a whole write through the link rebinds the local, so its one bind is not
+        /// its last.
+        linked: HashSet<u16>,
     }
     fn walk(n: &Value, vars: &Function, data: &Data, w: &mut Walk) {
         if let Value::Set(v, rhs) = n.unspan()
@@ -1419,6 +1425,13 @@ fn literal_moves_in(
                 e.1 += 1;
             }
             e.2 &= owning;
+        }
+        if let Value::Call(d, args) = n.unspan()
+            && data.def(*d).name == "OpCreateStack"
+            && let Some(Value::Var(v)) = args.first().map(Value::unspan)
+            && (w.candidate)(*v)
+        {
+            w.linked.insert(*v);
         }
         let block = matches!(n.unspan(), Value::Block(_) | Value::Loop(_));
         if block {
@@ -1440,20 +1453,30 @@ fn literal_moves_in(
             )
     };
     if !(0..vars.count()).any(candidate) {
-        return HashSet::default();
+        return (HashSet::default(), HashSet::default());
     }
     let mut w = Walk {
         candidate: &candidate,
         path: Vec::new(),
         next: 0,
         binds: HashMap::default(),
+        linked: HashSet::default(),
     };
     walk(code, vars, data, &mut w);
-    w.binds
-        .into_iter()
-        .filter(|(v, (_, count, owning))| *owning && *count >= 2 && !null_led_first.contains(v))
-        .map(|(v, _)| v)
-        .collect()
+    let mut moves = HashSet::default();
+    let mut linked = HashSet::default();
+    for (v, (_, count, owning)) in w.binds {
+        if !owning || null_led_first.contains(&v) {
+            continue;
+        }
+        if count >= 2 {
+            moves.insert(v);
+        } else if w.linked.contains(&v) && crate::keys::linked_literal_move() {
+            moves.insert(v);
+            linked.insert(v);
+        }
+    }
+    (moves, linked)
 }
 
 /// loft#2761 — put `Set(v, Null)` at the head of the block whose scope is `s`, for

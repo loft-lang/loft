@@ -3436,6 +3436,15 @@ pub fn arm_frees_param_deps() -> bool {
 /// loft#2688: a loop body's literal whose name is bound again after the loop (another binding)
 /// was moved into the loop's binding, which the later bind typed as a view, and each pass's
 /// record leaked.
+/// P3-D17 — a once-bound local a `&` links takes its literal's store by move
+/// (`literal_moves_in`); `LOFT_NO_LINKED_LITERAL_MOVE=1` pairs it with the buffer again, whose
+/// guarded free then releases the store a write through the link already released.
+#[must_use]
+pub fn linked_literal_move() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LINKED_LITERAL_MOVE"))
+}
+
 #[must_use]
 pub fn move_per_binding() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
