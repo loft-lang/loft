@@ -72,12 +72,13 @@ a value whose arms split.
 |---|---|---|---|
 | S1 | DONE | `77580ebc00` | `probes/p2/j1–j10`, every cell right on both backends at `d073ae48fd` |
 | S2 | BUILT, gated | `0c974d0226`, `77580ebc00` | run gate clean over the 52 changed corpus files; falsified; census below |
-| S3 | BUILT, cut | `fb321ae956` | probes and cells right on both backends; falsified; the combined S2+S3 gate over corpus and suite is running |
+| S3 | BUILT, cut, gated | `fb321ae956` | probes and cells right on both backends; falsified; the S2+S3 run gate is clean over 225 files (52 corpus, 173 suite cells); reach in the corpus: 1 decider |
 | S4–S7 | open | — | S4 starts from S3's finding about bare arms |
 
 Census, S2 against `d073ae48fd` (`runtime_lifetime.py --emitted --c`): IR M3 1682 → 1074,
 C M3 2377 → 1338, bytecode M2 1734 → 1127 and M3 2454 → 1846; IR M2 and C M2 −1 each; no
-other group moves except C M13 +1 (S2's record).
+other group moves except C M13 +1 (S2's record).  S3 on top: IR M3 1074 → 1073, C M3
+1338 → 1337 (S3's record says why so few).
 
 ### Steps
 
@@ -181,8 +182,13 @@ are the entry witness alone.
   double release and j7 with six stores never freed.
 - Not reached: j3's `a ?? b` lowers to `if OpConvBoolFromRef(a) a else b`, bare variables
   with no block to take a statement.  A bare arm needs a block of its own, with a scope (S4).
-- The combined S2+S3 run gate is running: base against S3 over every corpus file and suite cell
-  whose emission changes.
+- Gated: base against S2+S3 over every file whose emission changes (52 corpus files, 173 suite
+  cells), interpreter under STRICT and POISON and native with the leak check: no output differs.
+  The 8 interpreter and 7 native failures in that set fail the same way on base.
+- Reach: one decider in the corpus (IR M3 1074 → 1073).  A return join in real programs is
+  rarely two locals: its arms are calls or `??` subjects, or its sweep names a source.  What
+  S3 declines is what remains of G4, so S4–S6 carry P2's weight; each first counts the joins
+  it reaches, from the census, before it is built.
 
 **S4 — `??` chains and value blocks (S).** Extend `sink_return_branch`'s `sinkable` to the
 `ncc` block (`free_vars.rs:1707`, today refused) so `return a ?? b` and `return alt(x) ?? x`
