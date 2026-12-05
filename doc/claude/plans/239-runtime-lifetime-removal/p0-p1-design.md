@@ -336,6 +336,17 @@ reads it yet; the census of P0 S2 counts builds per class.  *Comparison:* C-ir I
 is `confined` (none is lost).  *Red:* a mismatch in the table, or a type confined today that
 the new function classifies otherwise.
 
+**The two readings agree (measured after S2).**  The classes the scope pass reads (before it,
+`LOFT_TRACE_CLOSURE_CLASS=1`) and the ones `--show-ownership` prints (after it) first differed
+on 67 of 1508 builds, all in how a closure leaves: the scope pass turns a body's tail closure
+into `return`, and `return fn…` into `__ret = fn…; return { …; __ret }`; and it lifts a call a
+function-scope fn-ref flows into, which the walk then reads as a flow, not a value read.  Now
+one reading: the body's tail leaves as a `return` does, a holder set once and read only by
+returning it (through blocks and inserts) is OneHolder, and a function-scope holder that flows
+into a call is PerRun on both sides.  Corpus: 0 of 1508 disagree, 869 Confined, 200 OneHolder,
+439 PerRun, none that today's per-pass verdict admits lost; S2 re-verified on these classes
+(the same 162 suite failures on and off, closures sweep CLEAN).
+
 **S2 — the fn-ref's stand-down (S). DONE.**  `ClosureKeep` carries the classes read before the
 scope pass (one early return dropped them, so c1's was lost: fixed); `fnref_stand_down` writes
 no fn-ref release where every record the fn-ref carries is Confined or OneHolder

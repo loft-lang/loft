@@ -960,6 +960,17 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         classes: closure_classes(data, function, code),
         ..ClosureKeep::default()
     };
+    // `LOFT_TRACE_CLOSURE_CLASS=1` names each build's class as the scope pass reads it, to set
+    // beside `loft introspect --show-ownership`'s reading after it: the two must agree.
+    if crate::env_once!(std::env::var_os("LOFT_TRACE_CLOSURE_CLASS").is_some()) {
+        for (rec, class) in &out.classes {
+            crate::loft_eprintln!(
+                "[class-pre] {} {} {class:?}",
+                function.name,
+                function.name(*rec)
+            );
+        }
+    }
     for v in 0..function.count() {
         if function.is_argument(v) {
             if let Type::RefVar(inner) = function.tp(v).base()
@@ -1262,11 +1273,31 @@ pub fn closure_classes(data: &Data, function: &Function, code: &Value) -> Vec<(u
     }
     let mut walk = confinement_walk(data, function);
     walk.walk(code, usize::MAX);
+    // The body's tail value leaves the function as its `return` does: before the scope pass a
+    // closure the body ends in is that tail, after it an explicit `return` — one reading.
+    if let Value::Block(b) = code.unspan()
+        && let Some(tail) = b.operators.last()
+    {
+        if let Some(rec) = ConfinementWalk::built_record(tail) {
+            walk.leaving.insert(rec);
+        }
+        if let Some(x) = ConfinementWalk::tail_var(tail) {
+            *walk.returned.entry(x).or_default() += 1;
+        }
+    }
     // In a loop the class IS today's per-pass verdict, flows and captures settled; at function
     // scope the same reading, with the escapes `settle` found (`read_as_value` grows there).
     let pass = walk.settle(data, function);
     let type_confined =
         |rec: u16| matches!(function.tp(rec).base(), Type::Reference(r, _) if pass.contains(r));
+    // A holder set once and read ONLY by returning it — `__ret = fn…; return __ret`, the
+    // scope pass's spelling of `return fn…` — hands the record to the caller alone.
+    let returned_only = |f: u16| {
+        walk.reads.get(&f).copied().unwrap_or(0) > 0
+            && walk.reads.get(&f) == walk.returned.get(&f)
+            && walk.sets.get(&f).is_some_and(|ids| ids.len() == 1)
+            && !function.is_argument(f)
+    };
     let mut out: Vec<(u16, ClosureClass)> = Vec::new();
     let put = |rec: u16, class: ClosureClass, out: &mut Vec<(u16, ClosureClass)>| {
         match out.iter_mut().find(|(r, _)| *r == rec) {
@@ -1280,7 +1311,7 @@ pub fn closure_classes(data: &Data, function: &Function, code: &Value) -> Vec<(u
         }
     };
     for &(f, rec, scope) in &walk.all_builds {
-        let class = if walk.leaving.contains(&rec) {
+        let class = if walk.leaving.contains(&rec) || returned_only(f) {
             ClosureClass::OneHolder
         } else if function.is_argument(f) {
             // A `&fn` parameter: the build lands in the CALLER's variable.
@@ -1296,6 +1327,9 @@ pub fn closure_classes(data: &Data, function: &Function, code: &Value) -> Vec<(u
             .get(&f)
             .is_some_and(|ids| ids.len() == 1 && ids.contains(&scope))
             && !walk.read_as_value.contains(&f)
+            // A flow `g = callee(…, f, …)` hides the read of `f` only where the scope pass
+            // lifted the call into a temp: read either side as an escape, so both agree.
+            && !walk.flows.iter().any(|&(g, _, _, _)| g == f)
             && walk.held_in.iter().all(|&(g, r)| {
                 g != f || {
                     matches!(function.tp(r).base(), Type::Reference(t, _) if pass.contains(t))
@@ -1393,6 +1427,8 @@ fn confinement_walk(data: &Data, function: &Function) -> ConfinementWalk {
             })
             .collect(),
         next_id: 0,
+        reads: HashMap::default(),
+        returned: HashMap::default(),
         all_builds: Vec::new(),
         all_argument_builds: Vec::new(),
         every_build: HashSet::default(),
@@ -1458,6 +1494,10 @@ struct ConfinementWalk {
     all_argument_builds: Vec<(u16, u32, usize, usize)>,
     /// Every record local a closure build names, wherever it stands.
     every_build: HashSet<u16>,
+    /// Per local, its value reads, and how many of them are `return x` itself: a holder read
+    /// only by returning it hands its record to the caller and nobody else.
+    reads: HashMap<u16, usize>,
+    returned: HashMap<u16, usize>,
 }
 
 impl ConfinementWalk {
@@ -1478,6 +1518,16 @@ impl ConfinementWalk {
             if !grew {
                 return out;
             }
+        }
+    }
+
+    /// The local a value delivers as its tail — `x`, or the last of a block or an `Insert`.
+    fn tail_var(v: &Value) -> Option<u16> {
+        match v.unspan() {
+            Value::Var(x) => Some(*x),
+            Value::Block(bl) => bl.operators.last().and_then(Self::tail_var),
+            Value::Insert(ops) => ops.last().and_then(Self::tail_var),
+            _ => None,
         }
     }
 
@@ -1558,6 +1608,7 @@ impl ConfinementWalk {
             }
             Value::Var(v) => {
                 self.read_as_value.insert(*v);
+                *self.reads.entry(*v).or_default() += 1;
             }
             Value::Call(d, _) if self.release_ops.contains(d) => return,
             // A lambda written as an argument (`each(xs, fn(x) { seen[x] += 1; })`).
@@ -1577,6 +1628,11 @@ impl ConfinementWalk {
             Value::Return(v) | Value::Yield(v) => {
                 if let Some(rec) = Self::built_record(v) {
                     self.leaving.insert(rec);
+                }
+                if matches!(node.unspan(), Value::Return(_))
+                    && let Some(x) = Self::tail_var(v)
+                {
+                    *self.returned.entry(x).or_default() += 1;
                 }
             }
             _ => {}
