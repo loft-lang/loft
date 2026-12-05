@@ -585,6 +585,14 @@ pass kept again.  It is the first bisect step for a double free at such a `retur
 cure switch of `loft-suite/rules/rewrites/R-LoopRecord/2681-…` (`@catches:`).  The family's
 other switches are in [NATIVE_SWITCHES.md](NATIVE_SWITCHES.md) (`LOFT_NO_LOOP_RECORD`).
 
+**`LOFT_NO_ARM_SCOPE_NEEDS_A_SCOPE=1`** (`@FR-H-Drop`, default-ON, the scope pass, BOTH backends)
+declares a local in an `if` arm that opens no scope (an `else if`) as in one that does; a local
+both inner arms bind is then pre-inited inside the `else` at the function's scope and released
+at its end unwritten when an earlier arm ran (loft#2759).  **`LOFT_NO_COND_HOIST_ENTRY_INIT=1`**
+(`@FR-H-Free`, the same pass) keeps a value block's hoisted temp's null-init in place on the
+right of `&&` / `||`, where the other path skips it (loft#2761).  The records report both as
+`store-unwritten-free`; guards `loft-suite/rules/heap/H-Drop/2759-…`, `H-Free/2761-…`.
+
 ## Lowering: adopting and minting call buffers
 
 The switches over a call's result buffer — minted, adopted, handed back — are in
@@ -879,13 +887,5 @@ first bisect step when a walk skips or repeats an element after a move that `(R-
 ## Runtime policies
 
 The runtime switches — repeat fills and self-appends, keyed collections, store claims and
-clears, the free tree — are in [BOTH_BACKEND_RUNTIME_SWITCHES.md](BOTH_BACKEND_RUNTIME_SWITCHES.md).
-
-## Instrument: the test ledger
-
-**`LOFT_LEDGER=<file>`** makes a run record, per fault site, how often it ran and how often the
-processor's answer would have differed from the checked one (an overflow, a null operand, a
-zero divisor), merged into `<file>` at exit (@PLN201 step 2, `src/ledger.rs`).  The run is the
-ordinary checked run on either backend and answers the same; it is slower, since every integer
-operator is a call, and it neither reads nor writes the program cache.  Both backends write the
-same file for the same runs.  `--ship` ignores it.  Guards: `tests/ledger.rs`.
+clears, the free tree — and the test ledger (`LOFT_LEDGER`) are in
+[BOTH_BACKEND_RUNTIME_SWITCHES.md](BOTH_BACKEND_RUNTIME_SWITCHES.md).

@@ -99,6 +99,7 @@ One walk over the control-flow graph `src/ownership_cfg.rs` already builds:
 | **use after end** | a use of a store is reachable from one of its ends |
 | **wrong end** | a free of a foreign store, or of a view |
 | **out of scope** | a use of a variable lies outside the variable's scope (`@FR-B-Scope`) |
+| **unwritten free** | a release some path from the function's entry reaches before any write of the variable (`@FR-H-Free`) |
 
 The last kind is not read off a record.  `src/scope_check.rs` walks the closed program's block
 nesting against the variable table's scopes, under `LOFT_OWN_ORACLE=check-records` and in the
@@ -115,6 +116,17 @@ released value.  What the check does not report, and why:
 
 The run-time fault this answers is a wrong value, which no detector sees, so
 `own_sweep.py --wrong` counts a failed test as one.
+
+The unwritten free is the same file's second walk (`unwritten_releases`), a must-write analysis
+over the IR's control flow: an `if` keeps what both arms wrote, a loop body's writes do not reach
+past the loop, and a `return`, `break` or `continue` ends its path.  A release reads the slot it
+frees, so a path that never wrote it frees the frame's leftover bytes: the stack store, which the
+interpreter refuses (`BUG (#306)`), or a stale reference's store, freed outright.  loft#2759 is
+the shape: a local both arms of an `else if` bind is the outer `if`'s, and its null-init was
+placed inside the `else` while its release sat at the function's end; loft#2761, the first the
+check found over the corpus, a `!` discharge's temp on the right of `&&`.  Only a release's FIRST
+operand is checked (a witness the free compares against frees nothing of it); arguments,
+variables that hold no store and ones never placed (scope `u16::MAX`) are not checked.
 
 **One report: `LOFT_LIFETIME_CHECK=<file>`** (`-` for standard error) runs every check of this
 table on any compile, `--emit-image` included, which runs no program, and writes one sorted line

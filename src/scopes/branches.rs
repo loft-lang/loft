@@ -270,6 +270,7 @@ impl Scopes<'_> {
         let views_before = self.view_backing.clone();
         let mints_before = self.tuple_call_mint.clone();
         let now_before = self.tuple_member_now.clone();
+        let cond_before = std::mem::replace(&mut self.cond_in_scope, true);
         let scanned_true = self.scan(t_val, function, data);
         let owned_after_true = std::mem::replace(&mut self.owned_refs, owned_before);
         let backing_after_true = std::mem::replace(&mut self.construction_backing, backing_before);
@@ -278,6 +279,7 @@ impl Scopes<'_> {
         let mut mints_after_true = std::mem::replace(&mut self.tuple_call_mint, mints_before);
         let now_after_true = std::mem::replace(&mut self.tuple_member_now, now_before);
         let scanned_false = self.scan(f_val, function, data);
+        self.cond_in_scope = cond_before;
         self.owned_refs
             .retain(|k, depth| owned_after_true.get(k) == Some(depth));
         self.construction_backing
@@ -424,6 +426,16 @@ impl Scopes<'_> {
         if in_t + in_f != total || (collection && in_t > 0 && in_f > 0 && !per_arm_backing) {
             return false;
         }
+        // `@FR-H-Drop`'s scope-end clause needs a scope to end: an arm that opens none (an
+        // `else if`, a lowering's `Insert`) declares the local at THIS `if`'s scope, in a
+        // position only that arm reaches, while the release sits at the scope's end on every
+        // path — the exit freed a slot nothing wrote when another arm ran (loft#2759).
+        if crate::keys::arm_scope_needs_a_scope()
+            && ((in_t > 0 && !self.arm_opens_scope(v, t_val, function, data))
+                || (in_f > 0 && !self.arm_opens_scope(v, f_val, function, data)))
+        {
+            return false;
+        }
         // A local the arm hands OUT — as the arm's value (`w = if c { a = …; a } else { … }`) or
         // through a `return` — leaves the arm, so the arm's end is not its owner's death.
         if leaves_as_value(t_val, v)
@@ -441,6 +453,19 @@ impl Scopes<'_> {
                     .get(&x)
                     .is_none_or(|&n| mentions_of(t_val, x) + mentions_of(f_val, x) == n)
         })
+    }
+
+    /// Whether `arm` gives a local confined to it a scope of its own: a block does, and a bare
+    /// `else if` does when its own `if` confines the local to arms that do — that `if`'s scan
+    /// then declares it there.  Anything else declares it at the enclosing `if`'s scope.
+    fn arm_opens_scope(&self, v: u16, arm: &Value, function: &Function, data: &Data) -> bool {
+        match arm.unspan() {
+            Value::Block(_) => true,
+            Value::If(test, t, f) => {
+                mentions_of(test, v) == 0 && self.confined_to_one_arm(v, t, f, function, data)
+            }
+            _ => false,
+        }
     }
 
     /// Collect the variables an `if` branch ASSIGNS, so the caller can emit their

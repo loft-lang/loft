@@ -1826,6 +1826,30 @@ pub fn arm_scope_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_ARM_SCOPE"))
 }
 
+/// loft#2759 (`@FR-H-Drop`'s scope-end clause), **DEFAULT ON**, both backends: a local is
+/// declared in an `if` arm ([`arm_scope_enabled`]) only when that arm opens a scope of its own
+/// — a block, or an `else if` whose own `if` gives it one.  `LOFT_NO_ARM_SCOPE_NEEDS_A_SCOPE=1`
+/// confines it to a scopeless arm as before: an `else if` whose arms both bind the local pre-inits
+/// it inside the `else`, at the function's scope, and the exit frees the unwritten slot when an
+/// earlier arm ran (the interpreter refuses the stack store; a stale ref there is freed).
+#[must_use]
+pub fn arm_scope_needs_a_scope() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_ARM_SCOPE_NEEDS_A_SCOPE"))
+}
+
+/// loft#2761 (`@FR-H-Free`), **DEFAULT ON**, both backends: a value block's hoisted
+/// temp (a `!` discharge's `_ncr_N`) whose null-init stands where only some paths through its
+/// scope run — the right side of `&&` / `||`, an `if` arm that opens no block — also gets that
+/// init at the head of its scope's block.  `LOFT_NO_COND_HOIST_ENTRY_INIT=1` keeps the in-place
+/// init alone: `c && f()!.v == 1` with `c` false reaches the temp's release at the scope's end
+/// with its slot unwritten and frees the frame's leftover (a re-free of another call's store).
+#[must_use]
+pub fn cond_hoist_entry_init() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_COND_HOIST_ENTRY_INIT"))
+}
+
 /// `@FR-O-Buffer` in the C writer's joined rebind (loft#2686): a promoted return buffer — an
 /// argument — frees the store it displaces only with its entry witness and never the store the
 /// caller handed, as the bytecode writer's `re_bind` and the C writer's `displacing_rebind` do —
