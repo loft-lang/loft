@@ -451,9 +451,9 @@ answer.
    takes only the "always" half; the other half is P4's must-summary.
 6. **Where the IR rewrite lives:** after `tail_self` in `close_program` (whose `for_jump` writes
    guards), or in the scope pass, which runs before the `RetAdopt` that `StoreFacts` reads?
-7. **P5's gate and the residue — the owner's condition, open.**  P5's gate keeps the emission
-   of "every function whose closures are all confined or single-holder" byte-identical.  Of
-   the 720 such functions in the corpus, 555 carry no decider, and 165 still do (the captured
-   locals' tests in S6), which P3 and P5 exist to remove.  Read literally, the gate forbids
-   that.  The reading that keeps the condition's intent ("the simple cases carry none of the
-   cost") is: the gate covers the functions P1c left with no decider.
+7. **P5's gate and the residue — settled by the owner: by intent.**  P5's gate covers the
+   functions whose closures are all confined or single-holder AND that P1c left with no
+   decider: 556 at P1c's end, listed in [p5-gate-baseline.tsv](p5-gate-baseline.tsv)
+   (`probes/p5_gate_baseline.py` regenerates it).  The 165 such functions that still carry a
+   decider test a captured local, and P3 and P5 clear them; read literally, the gate would
+   have pinned those tests.
