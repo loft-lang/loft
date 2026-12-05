@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2-R1 probe — a bind COPIES, `&` links (owner ruling 2026-12-03); the EXPECT is the copy rule's answer.
+// the boundary of an elision: written back into another element  EXPECT: 1 9
+struct U { hp: integer, mp: integer }
+struct W { units: vector<U> }
+fn mw() -> W { W { units: [U { hp: 1, mp: 10 }, U { hp: 2, mp: 20 }] } }
+fn total(w: W) -> integer { t = 0; for u in w.units { t += u.hp; } t }
+fn hit(w: W) { e = w.units[0]; e.hp = 9; }
+fn main() { w = mw(); e = w.units[0]; e.hp = 9; w.units[1] = e; println("{w.units[0].hp} {w.units[1].hp}"); }

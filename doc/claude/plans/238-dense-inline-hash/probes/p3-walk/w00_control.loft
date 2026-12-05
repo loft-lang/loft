@@ -1,0 +1,10 @@
+// @FR-I-Remove P3 walk control: the expectation is wrong on purpose (3 remain).
+// @CONTROL
+// @EXPECT: control 2
+struct S16 { k: integer, v: integer }
+fn main() {
+  h: hash<S16[k]> = [];
+  for i in 0..6 { h += [S16 { k: i, v: i }]; }
+  for e in h { if e.k % 2 == 0 { e#remove; } }
+  println("control {len(h)}");
+}

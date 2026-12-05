@@ -401,7 +401,7 @@ def main():
     ap.add_argument("--check", action="store_true",
                     help="exit 1 when a count is below this configuration's baseline, on any "
                          "differ, or when the switches are not the baseline's")
-    ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 6, 16))
+    ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 4, 6))
     ap.add_argument("--scripts-only", action="store_true", help="tests/scripts only, not the language suite")
     ap.add_argument("--tests", action="store_true",
                     help="the corpus's programs WITHOUT a main instead — a suite cell's tests' unit "
@@ -435,7 +435,7 @@ def main():
         if o.cgen:
             o.generator = scratch.cached_tool(
                 root, loft, os.path.join(root, "selfhost", "front", "cgen.loft"), env,
-                ship=True,
+                ship=True, split_ship=True,
                 libs=(os.path.join(root, "selfhost", "src"), os.path.join(root, "selfhost", "crt", "src")),
                 timeout=900)
         files = [os.path.abspath(f) for f in census.corpus(root, suite if os.path.isdir(suite) else None,

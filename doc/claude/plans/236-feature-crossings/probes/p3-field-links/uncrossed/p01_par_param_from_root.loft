@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — what the first batch did not cross (p3-field-links.md § The second batch).
+// par: each worker builds a tree from a ROOT variable of its own through a `&` parameter; the same build in a plain loop beside it.
+// EXPECT: 42 82 122 | 42 82 122
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn insert(slot: &Tree?, k: integer) {
+  if slot == null { slot = Tree { key: k }; return; }
+  if k < slot.key { insert(slot.left, k); } else { insert(slot.right, k); }
+}
+fn tsum(t: Tree?) -> integer { if t == null { return 0; } t.key + tsum(t.left) + tsum(t.right) }
+fn build(a: integer) -> integer { t: Tree? = null; for k in [a, a + 2, a - 1, a + 1] { insert(t, k); } tsum(t) }
+fn main() {
+  out = ""; for a in [10, 20, 30] par(b = build(a), 2) { if out != "" { out += " "; } out += "{b}"; }
+  seq = ""; for a in [10, 20, 30] { if seq != "" { seq += " "; } seq += "{build(a)}"; }
+  println("{out} | {seq}");
+}

@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
+// A generator given a place must take it by value: (G-NoRefParam) refuses the `&` parameter.
+// EXPECT: error: a generator cannot take the `&` parameter `t`
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn kid(t: Tree) -> &Tree? { t.left }
+fn keys(t: &Tree?) -> iterator<integer> { if t != null { yield t.key; t = null; } }
+fn main() { t = Tree { key: 4, left: Tree { key: 2 } }; s = 0; for k in keys(kid(t)) { s += k; } println("{s}"); }

@@ -17,6 +17,7 @@ use binds;
 use scope_capture_builds;
 use scope_capture_adoption;
 use scope_drops;
+use scope_handles;
 use ir_pass_tree;
 
 // A build, a flow or an argument build of the confinement walk: the record (or fn-ref) `a`,
@@ -441,14 +442,41 @@ pub struct ClosureKeep {
   pub capture_offsets: vector<ir::Node>,
   pub capture_locals: vector<integer>,
   pub targets: vector<scope_scan::VarList>,
-  pub links: vector<integer>
+  pub links: vector<integer>,
+  // Keyed `v * 65536 + r` -> `h` (`kept_k`, `kept_h`).
+  pub kept_k: vector<integer>,
+  pub kept_h: vector<integer>
 }
 
 pub fn no_closure_keep() -> ClosureKeep {
   ClosureKeep {
     gated: false, records: [], plain_rebound: false, confined_records: [], holders: [], owning: [],
-    capture_records: [], capture_offsets: [], capture_locals: [], targets: [], links: []
+    capture_records: [], capture_offsets: [], capture_locals: [], targets: [], links: [], kept_k: [], kept_h: []
   }
+}
+
+pub fn kept_elsewhere(k: ClosureKeep, r: integer) -> boolean {
+  own = scope_scan::list_of(k.targets, r);
+  has_own = scope_scan::list_has_key(k.targets, r);
+  for h in k.holders {
+    if !has_own || !scope_fn::has(own, h) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn kept_captures(k: ClosureKeep) -> vector<integer> {
+  if !k.gated {
+    return [];
+  }
+  out: vector<integer> = [];
+  for ci in 0..len(k.capture_records) {
+    if kept_elsewhere(k, k.capture_records[ci]!) {
+      scope_scan::set_add(out, k.capture_locals[ci]!);
+    }
+  }
+  scope_handles::sorted(out)
 }
 
 // port: closure_keep.rs fn ClosureKeep::decides_link
@@ -1028,8 +1056,153 @@ pub fn closure_keep_backing(s: scope_scan::Scopes, stmt: ir::Node, f: ir::Functi
   out
 }
 
+fn owned_capture_pair(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, r: integer, view: ir::Node, x: integer) -> vector<ir::Node> {
+  oh = scope_scan::owner_slot_handoff(s, b, f, r, x);
+  if oh != null {
+    return [ir::NdInt { n: oh!.own }, view];
+  }
+  record = match scope_fn::base(scope_fn::tp(f, r)) {
+    TyReference { n } => n,
+    _ => return []
+  };
+  xm = scope_scan::mapped(s, x);
+  a = scope_capture_builds::attr(b, record, scope_fn::name(f, xm));
+  if a < 0 {
+    return [];
+  }
+  at = scope_fn::base(b.data.definitions[record]!.attributes[a]!.typedef[0] ?? ir::TyVoid);
+  match at {
+    TyReference { dep } => if len(dep) > 0 && !(len(dep) == 1 && dep[0]! == 65534) {
+      return [view, view];
+    },
+    _ => {}
+  }
+  []
+}
+
+fn kept_handle(s: scope_scan::Scopes, v: integer, r: integer, f: ir::Function) -> integer {
+  key = v * 65536 + r;
+  for kk in s.closure_keep.kept_k {
+    if kk == key {
+      return s.closure_keep.kept_h[kk#index]!;
+    }
+  }
+  tp = scope_fn::without_deps(scope_fn::base(scope_fn::tp(f, r)));
+  s.lift_counter += 1;
+  h = scope_fn::add_temp_var(f, "__kept_{s.lift_counter}", tp);
+  f.variables[h].skip_free = true;
+  scope_scan::set_scope_of(s, h, 1);
+  s.var_order += [h];
+  s.lift_vars += [h];
+  s.closure_keep.kept_k += [key];
+  s.closure_keep.kept_h += [h];
+  h
+}
+
+fn live_ref_node(s: scope_scan::Scopes, x: integer) -> ir::Node {
+  ir::NdIf {
+    cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [ir::NdVar { n: x }] },
+    t: ir::NdBoolean { b: false },
+    f: ir::NdCall { def_nr: s.ops.conv_bool_from_ref, args: [ir::NdVar { n: x }] }
+  }
+}
+
+fn closure_keep_handover(s: scope_scan::Scopes, b: ir::Bundle, v: integer, disp: integer, f: ir::Function, handover: vector<ir::Node>, track: vector<ir::Node>) {
+  if len(env_variable("LOFT_NO_KEPT_RECORD_HANDOVER")) > 0 {
+    return;
+  }
+  recs0: vector<integer> = [];
+  for ci in 0..len(s.closure_keep.capture_records) {
+    rec = s.closure_keep.capture_records[ci]!;
+    if kept_elsewhere(s.closure_keep, rec) && len(owned_capture_pair(s, b, f, rec, s.closure_keep.capture_offsets[ci]!, s.closure_keep.capture_locals[ci]!)) == 2 {
+      scope_scan::set_add(recs0, rec);
+    }
+  }
+  records = scope_handles::sorted(recs0);
+  holders = scope_handles::sorted([for o in s.closure_keep.owning { o }]);
+  for r in records {
+    h = kept_handle(s, v, r, f);
+    takers: vector<integer> = [r];
+    for t in holders {
+      if t != v {
+        takers += [kept_handle(s, t, r, f)];
+      }
+    }
+    moves: vector<ir::Node> = [];
+    for ci in 0..len(s.closure_keep.capture_records) {
+      if s.closure_keep.capture_records[ci]! != r {
+        continue;
+      }
+      pair = owned_capture_pair(s, b, f, r, s.closure_keep.capture_offsets[ci]!, s.closure_keep.capture_locals[ci]!);
+      if len(pair) != 2 {
+        continue;
+      }
+      own_off = pair[0]!;
+      view_off = pair[1]!;
+      let_go = ir::NdCall { def_nr: s.ops.set_dbref, args: [ir::NdVar { n: h }, own_off, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] }] };
+      h_own = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: h }, own_off] };
+      for t in takers {
+        t_view = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: t }, view_off] };
+        t_own = ir::NdCall { def_nr: s.ops.get_dbref, args: [ir::NdVar { n: t }, own_off] };
+        take = ir::NdInsert { items: [
+          ir::NdCall { def_nr: s.ops.set_dbref, args: [ir::NdVar { n: t }, own_off, h_own] },
+          let_go
+        ] };
+        decide = ir::NdIf {
+          cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [h_own] },
+          t: ir::NdNull,
+          f: ir::NdIf {
+            cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [t_view, h_own] },
+            t: ir::NdNull,
+            f: ir::NdIf {
+              cond: ir::NdCall { def_nr: s.ops.ref_is_null, args: [t_own] },
+              t: take,
+              f: ir::NdIf {
+                cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [t_own, h_own] },
+                t: ir::NdNull,
+                f: let_go
+              }
+            }
+          }
+        };
+        moves += [ir::NdIf {
+          cond: live_ref_node(s, t),
+          t: ir::NdIf {
+            cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: t }, ir::NdVar { n: h }] },
+            t: decide,
+            f: ir::NdNull
+          },
+          f: ir::NdNull
+        }];
+      }
+    }
+    if len(moves) > 0 {
+      disp_clos = ir::NdCall { def_nr: s.ops.fn_ref_closure, args: [ir::NdVar { n: disp }] };
+      handover += [ir::NdIf {
+        cond: live_ref_node(s, h),
+        t: ir::NdIf {
+          cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [disp_clos, ir::NdVar { n: h }] },
+          t: ir::NdNull,
+          f: ir::NdInsert { items: moves }
+        },
+        f: ir::NdNull
+      }];
+    }
+    v_clos = ir::NdCall { def_nr: s.ops.fn_ref_closure, args: [ir::NdVar { n: v }] };
+    track += [ir::NdIf {
+      cond: live_ref_node(s, r),
+      t: ir::NdIf {
+        cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [v_clos, ir::NdVar { n: r }] },
+        t: scope_fn::v_set(h, ir::NdNull),
+        f: scope_fn::v_set(h, ir::NdVar { n: r })
+      },
+      f: scope_fn::v_set(h, ir::NdNull)
+    }];
+  }
+}
+
 // port: closure_keep.rs fn closure_keep_rebind
-pub fn closure_keep_rebind(s: scope_scan::Scopes, stmt: ir::Node, f: ir::Function) -> scope_drops::PrePost {
+pub fn closure_keep_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir::Function) -> scope_drops::PrePost {
   if !s.closure_keep.gated {
     return scope_drops::no_pre_post();
   }
@@ -1057,11 +1230,15 @@ pub fn closure_keep_rebind(s: scope_scan::Scopes, stmt: ir::Node, f: ir::Functio
   }
   release += [scope_drops::free_ref(s, tmp)];
   closure = ir::NdCall { def_nr: s.ops.fn_ref_closure, args: [ir::NdVar { n: tmp }] };
-  post: vector<ir::Node> = [];
+  handover: vector<ir::Node> = [];
+  track: vector<ir::Node> = [];
+  closure_keep_handover(s, b, v, tmp, f, handover, track);
+  post: vector<ir::Node> = handover;
   post += kl.pre;
   post += [closure_keep_unless_shared(s, closure, holders, records, ir::NdInsert { items: release }, ir::NdNull)];
   post += kl.post;
   post += [scope_fn::v_set(tmp, ir::NdNull)];
+  post += track;
   scope_drops::PrePost { some: true, pre: pre, post: post, waits: false }
 }
 
@@ -1277,7 +1454,8 @@ pub fn hand_over_owned_captures(b: ir::Bundle, from: integer, settled: vector<bo
     for h in holds {
       scope_scan::set_add(caps, h.cap);
     }
-    b.data.definitions[i].code = [insert_handovers(b, d.code[0]!, holds, caps, ops)];
+    nc = insert_handovers(b, d.code[0]!, holds, caps, ops);
+    b.data.definitions[i].code = [nc];
   }
 }
 

@@ -2124,6 +2124,7 @@ pub(crate) fn native_c(name: &str) -> Option<&'static str> {
         "n_exit" => Some("loft_exit"),
         // The test ledger's instrumented operators (`loft_ledger.h`).
         "n___ledger" => Some("loft_ledger"),
+        "n___log_on" => Some("loft_log_on"),
         "n___ledger_div" => Some("loft_ledger_div"),
         "n_protect_store_frees" => Some("loft_protect"),
         "t_4text_to_lowercase" | "t_4text_to_uppercase" => Some("loft_unicode"),
@@ -2266,7 +2267,6 @@ fn host_native_c(name: &str) -> Option<&'static str> {
         "n_directory" => Some("loft_directory"),
         "n_user_directory" => Some("loft_user_directory"),
         "n_program_directory" => Some("loft_program_directory"),
-        "n_set_store_lock" => Some("loft_set_store_lock"),
         "n_store_reclaim" => Some("loft_store_reclaim"),
         "n_yield_frame" => Some("loft_yield_frame"),
         "n_reflect_type" => Some("loft_reflect_type"),
@@ -3310,24 +3310,6 @@ fn unit_defines(
     }) {
         cx.unicode_case(false);
         out.push_str("#define LOFT_PATH_FOLD 1\n");
-    }
-    // `@FR-R-NoLocks`: a store is read-only only through `#lock = …`, a mapped file
-    // (`file_map`) or a constant store; a unit that reaches none of them meets no locked write.
-    let locks = reaches_std("n_set_store_lock")
-        || reaches_std("n_file_map")
-        || cx
-            .consts
-            .borrow()
-            .iter()
-            .any(|&d| data.def(d).const_ref.is_some());
-    if !locks && !crate::env_once!(std::env::var("LOFT_NO_LOCK_FACT").is_ok_and(|v| v != "0")) {
-        out.push_str("#define LOFT_NO_LOCKS 1\n");
-        // The unit is the site: credited to the C writer, no function.
-        let _census_unit = crate::rewrite_census::InBody::enter("c", "");
-        // @no-decline: match only: the pattern is a unit that reaches no lock source (`#lock =
-        //   …`, a mapped file, a constant store); a unit that reaches one is not the pattern,
-        //   and no test follows the match
-        crate::rewrite_census::fired("R-NoLocks", 1);
     }
     // `@FR-R-NoThreads`: a unit with no `par` loop on threads and no engine kernel (whose HTTP
     // workers are threads) runs loft code on one thread: it starts no thread and links none.
@@ -5815,6 +5797,28 @@ fn strip_safepoints(body: &str) -> String {
     out
 }
 
+/// The statement that pushes the frame a call of loft function `d` keeps: the call chain a
+/// halt prints and, in a development build, the call-depth cap (`loft_frame_push`).  Every
+/// form a call of `d` can take keeps it — [`framed`]'s wrapper and each twin's (the work
+/// twin's `__wr`, the transient twin's `__tr…`): a twin that pushes none drops its function
+/// from the chain and recurses past the cap (`@FR-F-Rec`).  Its name as the interpreter
+/// spells it: a plain function by its source name, a method by its definition name
+/// (`t_4Tick_go`).
+pub(crate) fn frame_push(cx: &Cx, d: u32) -> String {
+    let def = cx.data.def(d);
+    let frame_name = if def.name().starts_with("n_") {
+        def.original_name()
+    } else {
+        def.name().to_string()
+    };
+    format!(
+        "    loft_frame_push(cx, {}, {}, {});\n",
+        body::c_string(&frame_name),
+        body::c_string(&cx.source_name(&def.position().file)),
+        def.position().line
+    )
+}
+
 /// [`framed`] for a function of no other variant: a positional twin of
 /// `@FR-R-DecodeView`'s structure clause.
 pub(crate) fn framed_plain(
@@ -5937,19 +5941,7 @@ fn framed(
         ),
         None => (String::new(), String::new()),
     };
-    // The frame's name as `--native`'s `cr_call_push` and the interpreter spell it: a plain
-    // function by its source name, a method by its definition name (`t_4Tick_go`).
-    let frame_name = if def.name().starts_with("n_") {
-        def.original_name()
-    } else {
-        def.name().to_string()
-    };
-    let push = format!(
-        "    loft_frame_push(cx, {}, {}, {});\n",
-        body::c_string(&frame_name),
-        body::c_string(&cx.source_name(&def.position().file)),
-        def.position().line
-    );
+    let push = frame_push(cx, d);
     // The body names the texts it holds (`LOFT_HOLD`); the frame drops them on its return.
     let push = format!("{push}    LOFT_HOLD_MARK(hm);\n");
     // What calls through function values handed back and no bind adopted is the frame's, freed

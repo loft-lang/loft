@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// neighbour: closures — a captured heap value is SHARED (L-CapHeap): a write through the source after capture is seen.  EXPECT: 2 77
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn mk() -> Tree { Tree { key: 4, left: Tree { key: 2, left: Tree { key: 1 }, right: Tree { key: 3 } }, right: Tree { key: 6, left: Tree { key: 5 }, right: Tree { key: 7 } } } }
+fn main() { t = mk(); f = fn() -> integer { t.left.key }; a = f(); t.left.key = 77; println("{a} {f()}"); }

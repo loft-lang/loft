@@ -155,10 +155,223 @@ fn rewrite(n: &mut Value, data: &Data, ids: &Ids, me: &Me, count: &mut usize) {
         }
         *count += 1;
     }
+    if let Value::Block(bl) = n.unspan_mut()
+        && bl.name == "linked_tag_set"
+        && tagged_write_back(&mut bl.operators, data, ids, me)
+    {
+        *count += 1;
+    }
     if let Value::Block(bl) = n.unspan_mut() {
         literal_clause(&mut bl.operators, data, ids, me, count);
     }
     n.for_each_child_mut(&mut |c| rewrite(c, data, ids, me, count));
+}
+
+/// The write-back over a LINKED tagged field (`@C182`): `t.left = insert_rec(t.left, k)` where
+/// `left` links a `__nullable<Tree>` wrapper.  The parser's `linked_tag_set` binds the call's
+/// answer `r` and then releases the field (a null), leaves it (the payload handed back), or
+/// wraps `r` in a `Some` record of its own and copies that in.  Where every answer of the
+/// callee is its argument — the field child's payload — or its buffer, the call is handed a
+/// buffer naming the host's STORE, and the wrap becomes a MOVE where `r` lies there: the
+/// field's wrapper is claimed or reset in place (`OpChildRecInPlace`), tagged present, `r`'s
+/// bytes moved into its payload and `r`'s own record freed, `r` and the wrapper temporary
+/// left null.  The children `r` links are
+/// records of that store, named by number, so nothing below the node is copied.  An answer
+/// in another store keeps the copy.
+fn tagged_write_back(ops: &mut [Value], data: &Data, ids: &Ids, me: &Me) -> bool {
+    let trace = std::env::var("LOFT_TRACE_HOST_STORE").is_ok();
+    let Some(site) = tagged_site(ops, data, ids) else {
+        return false;
+    };
+    let child = Value::Call(ids.from_child, vec![site.field.clone()]);
+    // The argument that is the field child's payload: `if tag(W) W.payload else sentinel`
+    // with `W = OpRefFromChildRec(field)`.
+    let arg_at = site.args.iter().position(|arg| match arg.unspan() {
+        Value::If(cond, then_arm, else_arm) => crate::use_analysis::tag_read_payload(
+            data, cond, then_arm, else_arm,
+        )
+        .is_some_and(|payload| {
+            matches!(payload.unspan(), Value::Call(g, pa) if *g == ids.get_field
+                    && pa.first().is_some_and(|x| same(x, &child)))
+        }),
+        _ => false,
+    });
+    let Some(arg_at) = arg_at else {
+        if trace {
+            eprintln!("[host-store] tagged write-back: no argument is the field's payload");
+        }
+        return false;
+    };
+    let (Ok(buf), Ok(arg)) = (u16::try_from(site.buf_at), u16::try_from(arg_at)) else {
+        return false;
+    };
+    if !answers_only(code_of(data, me, site.callee), arg, buf, data) {
+        if trace {
+            eprintln!("[host-store] tagged write-back: the callee answers something else");
+        }
+        return false;
+    }
+    let moved = adopt_arm(&site, data);
+    let distinct = Value::Call(
+        data.def_nr("OpDistinctStore"),
+        vec![Value::Var(site.answer), Value::Var(site.host)],
+    );
+    let new_wrap = Value::If(
+        Box::new(distinct),
+        Box::new(site.wrap.clone()),
+        Box::new(moved),
+    );
+    if let Value::Set(_, call) = ops[0].unspan_mut()
+        && let Value::Call(_, call_args) = call.unspan_mut()
+    {
+        call_args[site.buf_at] = Value::Call(ids.store_buf, vec![Value::Var(site.host)]);
+    }
+    if let Value::If(_, _, rest) = ops[1].unspan_mut()
+        && let Value::If(_, _, wrap) = rest.unspan_mut()
+    {
+        **wrap = new_wrap;
+    }
+    if trace {
+        eprintln!("[host-store] tagged write-back: admitted");
+    }
+    true
+}
+
+/// What [`tagged_write_back`] reads off a `linked_tag_set` block.
+struct TaggedSite {
+    /// The answer's local and the call's arguments, callee and buffer position.
+    answer: u16,
+    args: Vec<Value>,
+    callee: u32,
+    buf_at: usize,
+    /// The `linked_tag_some` arm, its wrapper temporary, the payload's offset and type.
+    wrap: Value,
+    wrapper: u16,
+    payload_pos: Value,
+    payload_tp: Value,
+    /// The field written, its content row, and the host variable it is a field of.
+    field: Value,
+    field_tp: Value,
+    host: u16,
+}
+
+/// The shape of a write-back over a linked tagged field: `r = f(…)`, then
+/// `if null(r) release else if r == payload(field) {} else { OpDatabase(w); tag;
+/// OpCopyRecord(r, w.payload); OpSetChildRec(field, w) }`, the field a field of a variable.
+fn tagged_site(ops: &[Value], data: &Data, ids: &Ids) -> Option<TaggedSite> {
+    let Value::Set(answer, call) = ops.first()?.unspan() else {
+        return None;
+    };
+    let Value::Call(callee, args) = call.unspan() else {
+        return None;
+    };
+    if data.def_type(*callee) != DefType::Function {
+        return None;
+    }
+    let buf_at = data.def(*callee).hidden_return_buffer_attr()?;
+    let Value::If(_, _, rest) = ops.get(1)?.unspan() else {
+        return None;
+    };
+    let Value::If(_, _, wrap) = rest.unspan() else {
+        return None;
+    };
+    let Value::Block(some) = wrap.unspan() else {
+        return None;
+    };
+    if some.name != "linked_tag_some" || some.operators.len() != 4 {
+        return None;
+    }
+    let named = |at: usize, name: &str| match some.operators[at].unspan() {
+        Value::Call(d, a) if data.def(*d).name() == name => Some(a.clone()),
+        _ => None,
+    };
+    let db = named(0, "OpDatabase")?;
+    let copy = named(2, "OpCopyRecord")?;
+    let set = named(3, "OpSetChildRec")?;
+    let Some(Value::Var(wrapper)) = db.first().map(Value::unspan) else {
+        return None;
+    };
+    let Some(Value::Call(gf, ga)) = copy.get(1).map(Value::unspan) else {
+        return None;
+    };
+    if *gf != ids.get_field
+        || !matches!(copy.first().map(Value::unspan), Some(Value::Var(x)) if x == answer)
+    {
+        return None;
+    }
+    let field = set.first()?.clone();
+    let Value::Call(fg, fa) = field.unspan() else {
+        return None;
+    };
+    let Some(Value::Var(host)) = fa.first().map(Value::unspan) else {
+        return None;
+    };
+    if *fg != ids.get_field {
+        return None;
+    }
+    Some(TaggedSite {
+        answer: *answer,
+        args: args.clone(),
+        callee: *callee,
+        buf_at,
+        wrap: (**wrap).clone(),
+        wrapper: *wrapper,
+        payload_pos: ga.get(1)?.clone(),
+        payload_tp: copy.get(2)?.clone(),
+        host: *host,
+        field_tp: set.get(2)?.clone(),
+        field,
+    })
+}
+
+/// The MOVE arm of an admitted tagged write-back: the field's wrapper claimed or reset in
+/// place, tagged present, the answer's bytes moved into its payload and its record freed.
+fn adopt_arm(site: &TaggedSite, data: &Data) -> Value {
+    let op = |name: &str, args: Vec<Value>| Value::Call(data.def_nr(name), args);
+    let wrapper = Value::Var(site.wrapper);
+    let payload = op(
+        "OpGetField",
+        vec![
+            wrapper.clone(),
+            site.payload_pos.clone(),
+            site.payload_tp.clone(),
+        ],
+    );
+    Value::Block(Box::new(crate::data::Block {
+        name: "linked_tag_adopt",
+        operators: vec![
+            Value::Set(
+                site.wrapper,
+                Box::new(op(
+                    "OpChildRecInPlace",
+                    vec![site.field.clone(), site.field_tp.clone()],
+                )),
+            ),
+            op(
+                "OpSetEnum",
+                vec![wrapper, Value::Int(0), Value::Enum(2, u16::MAX)],
+            ),
+            op(
+                "OpMoveField",
+                vec![Value::Var(site.answer), payload, site.payload_tp.clone()],
+            ),
+            op(
+                "OpFreeRecordIn",
+                vec![Value::Var(site.answer), site.payload_tp.clone()],
+            ),
+            // Both are spent: the wrapper temporary names the field's wrapper, which its own
+            // free must not reach, and the answer's record is freed, so a free of the answer
+            // (an owned answer is freed at its scope's end) must not reach the host's store.
+            Value::Set(site.wrapper, Box::new(Value::Null)),
+            Value::Set(site.answer, Box::new(Value::Null)),
+        ],
+        result: crate::data::Type::Void,
+        scope: match site.wrap.unspan() {
+            Value::Block(b) => b.scope,
+            _ => u16::MAX,
+        },
+        var_size: 0,
+    }))
 }
 
 /// The LITERAL clause: in one block, `lift = f(…, buf)` followed by

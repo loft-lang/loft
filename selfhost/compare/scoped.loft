@@ -10,6 +10,7 @@ use report;
 use el;
 use scope;
 use scope_check;
+use store_records;
 
 fn main() {
   a = arguments();
@@ -27,4 +28,8 @@ fn main() {
     println("unscoped: {r}");
   }
   print(report::defs_report(b!, upto));
+  if env_variable("LOFT_REPORT_STATE") == "1" {
+    eprintln(report::state_report(b!, upto));
+  }
+  store_records::observe(b!, upto);
 }

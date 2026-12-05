@@ -1,0 +1,4 @@
+// EXPECT silentrun: warning
+struct Doc { t: text }
+fn edit(d: Doc) -> Doc { Doc { t: "{d.t}!" } }
+fn main() { doc = Doc { t: "a" }; edit(doc); println("{doc.t}"); }

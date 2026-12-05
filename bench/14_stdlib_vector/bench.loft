@@ -54,6 +54,15 @@ fn v_write(v: vector<integer>, salt: integer) -> integer {
   (v[len(v) / 2] ?? 0) + (v[len(v) - 1] ?? 0)
 }
 
+// `single` element WRITES from another vector's elements: the arithmetic in 32 bits, each
+// element written through the held header.  Halving is exact, so the answer is the same
+// bits on every backend and in the twin.
+fn s_scale(src: const vector<single>, dst: vector<single>, salt: integer) -> integer {
+  k = salt as single;
+  for i in 0..len(dst) { dst[i] = (src[i] ?? 0.0f) * 0.5f + k; }
+  ((dst[len(dst) / 2] ?? 0.0f) * 8.0f) as integer + ((dst[len(dst) - 1] ?? 0.0f) * 8.0f) as integer
+}
+
 // a whole-vector COPY.
 fn v_copy(v: const vector<integer>, salt: integer) -> integer {
   w = v;
@@ -130,6 +139,8 @@ fn main() {
   pa = make_points(count, 0);
   pb = make_points(count, 1);
   pw = make_points(count, 0);
+  sa: vector<single> = [for i in 0..count { ((i * 7919) % 1024) as single }];
+  sw: vector<single> = [0.0f; count];
   println("routine\titers\tus\tns_op\tpx\tns_px\thash");
   sink = 0;
 
@@ -180,6 +191,10 @@ fn main() {
   t0 = ticks();
   for r in 0..n { sink += r_update(pw, r & 1); }
   row("record_update", n, ticks() - t0, count, r_update(pw, 0));
+
+  t0 = ticks();
+  for r in 0..n { sink += s_scale(sa, sw, r & 1); }
+  row("single_scale", n, ticks() - t0, count, s_scale(sa, sw, 0));
 
   println("time: 0ms sink={sink}");
 }

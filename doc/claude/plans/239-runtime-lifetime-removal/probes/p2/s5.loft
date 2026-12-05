@@ -1,0 +1,4 @@
+struct P { v: integer }
+fn palt(p: P) -> P? { if p.v > 3 { P { v: p.v + 100 } } else { null } }
+fn by_param(p: P) -> P { palt(p) ?? p }
+fn main() { a = by_param(P { v: 5 }); b = by_param(P { v: 2 }); println("{a.v} {b.v}"); }

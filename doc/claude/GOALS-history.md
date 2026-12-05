@@ -144,3 +144,66 @@ resolves here:
 | The goals at a glance; How the goals relate | GOALS.md itself |
 
 
+
+---
+
+## The stack's goals, as read across the projects on 2026-12-04
+
+[GOALS_STACK.md](GOALS_STACK.md) was written on 2026-12-04, on the owner's order to document
+in loft where each project states its part of the goals, "so we have clear links".  It was
+read from these commits: crawler `7979d2d`, moros `f0b8b03`, hexbody `48f1991`, lavition `81b9492`,
+tile-world-game `64f7df8` and loft-libs-world `e704cbe`.  Of crawler and moros the vision-level
+documents and the openings of crawler's design documents were read, not their designs, plans
+or code.
+
+The owner's statements in its § What tile-world adds were made in conversation on that day,
+about the work in tile-world-game: a simple tile set taken into a 3D world, and meshes
+deduced from images.  On the same day the owner said that lavition "should eventually be its
+own project but we are not there yet", and that "right now we are too scattered" — the two
+facts behind the page's first open item as it stood that day: the stack's own statement lived
+in crawler's VISION.md, a game's repository.
+
+That item was closed the same day, on the owner's order to "do the loft half": loft holds
+lavition's documents until lavition is a project of its own.  The seven stack-level sections
+of crawler's VISION.md, at crawler `7979d2d`, were moved word for word into
+[LAVITION_VISION.md](LAVITION_VISION.md).  crawler's copy was not cut, because the loft
+stream does not write in crawler; that cut is the open item that replaced it.
+
+The owner's sentence under *Goals, not the state of the work* was said that day too, in answer
+to this stream's evaluation, which had held the goals against what tile-world-game and its
+libraries had built.
+
+[LAVITION_GOALS.md](LAVITION_GOALS.md) was written on 2026-12-04 by the loft stream, on the
+owner's order: "Write the lavition goals as a variant on the loft goals, make them verifiable
+like the loft ones."  Its quoted sentences are the owner's; the goals' names, the promises and
+the Checks are the stream's wording and had not been ruled on by the owner when it was
+committed.
+
+The owner's first correction, the same day, was to the page's opening, which had said that
+our own games are not the goal.  The owner: releasing games is wanted eventually and is not
+their point now, and their proof is also for the outside world.  The statement under *Why
+it is built, in the owner's words* was made in the same conversation.
+
+On 2026-12-04 the owner asked whether the whole picture, loft and the libraries, is a
+consistent story and reachable, and ordered the answer into the docs.  The readings behind
+LAVITION_GOALS.md § What the goals stand on, taken that day and the day before:
+
+- the link matrix of plan 236, on recursive records: in its second batch 139 of 300 cells
+  were not right, the same on both backends, several answering wrong with no diagnostic
+  ([plans/236-feature-crossings/README.md](plans/236-feature-crossings/README.md));
+- tile-world-game's own tests on that day's loft, on the interpreter: 535 of 536 passed in
+  61 files; the one failure was a network function not loaded in the scratch setup;
+- one test file of `hex_edge`, on the branch `details-at-scale`, passed on the interpreter,
+  on `--native`, and on both under `--width 32`.
+
+The same answer found three sentences missing from the story, which the page then gained:
+loft is the one tool left to learn; exact is the promise for what stands and determined the
+promise for what moves; and the stack is itself more than a small team's work, so the
+owner's review is the scarce step.  The first wording of Goal A had promised equality for
+everything.
+
+The links the page reports were counted that day as the number of Markdown files in each
+project that cite the other: crawler cited loft's GOALS.md in 2 files and moros in 7; moros
+cited loft's GOALS.md in 2 and crawler in 2; hexbody cited crawler in 13 and moros in 9, and
+loft's GOALS.md in none; tile-world-game and loft-libs-world cited loft's GOALS.md in none;
+no project cited `lavition/lavition`.

@@ -2026,6 +2026,11 @@ pub fn log_error(message: text, file: text, line: integer) io#append;
 /// Like log_info, at fatal severity.
 pub fn log_fatal(message: text, file: text, line: integer) io#append;
 #impure(host_io)
+// Whether a log record of `severity` (0 info, 1 warn, 2 error, 3 fatal) from `file` would be
+// written now: the test `(R-QuietLog)` puts before a log call whose message has no effect, so
+// a record below the level is not formatted.  Compiler-generated; loft source never names it.
+fn __log_on(severity: integer, file: text) -> boolean io#append;
+#impure(host_io)
 fn OpPrint(v1: text) io#append;
 #cold
 #rust"#[cfg(all(target_arch = \"wasm32\", not(target_os = \"wasi\"), not(feature = \"wasm\")))]\ncrate::loft_host_print(@v1.as_ptr(), @v1.len());\n#[cfg(all(not(feature = \"wasm\"), not(target_arch = \"wasm32\")))]\nstores.print_or_host(@v1);\n#[cfg(all(not(feature = \"wasm\"), target_arch = \"wasm32\", target_os = \"wasi\"))]\ncrate::host_print::host_print(@v1);\n#[cfg(feature = \"wasm\")]\nstores.print_or_host(@v1);"
@@ -2133,10 +2138,12 @@ fn OpFreeRecordIn(rec: reference, tp: const u16);
 // `@FR-R-Demote`, emitted directly: the record at `r` moves into a fresh child record of its own
 // store, `r`'s record is left zeroed and its out-of-line field at `fld` names the child — what
 // `OpPlaceRecord`, two `OpMoveField`s, `OpChildRec` and `OpFreeRecordIn` leave, with no
-// temporary record.  A null `r` is left as it is.
-fn OpDemoteRec(r: reference, fld: const u16, tp: const u16);
-#rust"stores.demote_rec(&@r, @fld, @tp);"
-#loft"s.load_table(); crt::demote_rec(tp, r.store_nr, r.rec, r.pos, fld);"
+// temporary record.  A null `r` is left as it is.  A field linking a tagged `__nullable<τ>`
+// record (`@C182`) names it in `wkt` and its payload position in `payload` (`u16::MAX` for a
+// direct link): the child is such a record, marked present, holding the bytes in its payload.
+fn OpDemoteRec(r: reference, fld: const u16, tp: const u16, wkt: const u16, payload: const u16);
+#rust"stores.demote_rec(&@r, @fld, @tp, @wkt, @payload);"
+#loft"s.load_table(); crt::demote_rec(tp, wkt, payload, r.store_nr, r.rec, r.pos, fld);"
 #impure(parent_write)
 // `@FR-B-OutOfLine`, the move: `field` takes the child record `src` names — a field inside the
 // record `field` holds — by its number: `src` is cleared, the replaced record released with
@@ -2346,15 +2353,18 @@ fn OpSetStackRef(r: reference, v1: reference);
 // `@FR-F-ParamRef` — read / whole-write through a slot cell (a `&S` parameter whose
 // `S` is held out of line): a cell naming a field (`OpSlotTag`) reads the child the field
 // holds and is written as the field (`OpSetChildRec`, `tp` with its free-source bit); any
-// other cell is read and written as `OpGetStackRef` / `OpSetStackRef` do.
-fn OpGetSlotRef(r: reference, fld: const u16) -> reference;
-#loft" #arm crt::slot_get_to(out_at, r.store_nr, r.rec, r.pos, fld);"
+// other cell is read and written as `OpGetStackRef` / `OpSetStackRef` do.  `wkt` and `pp` name
+// a field that links a TAGGED `__nullable<S>` record and its payload's position (`@C182`, C18
+// step 5b): such a child reads null when marked absent, a write fills or empties it; `u16::MAX`
+// for a field that links its content directly.
+fn OpGetSlotRef(r: reference, fld: const u16, pp: const u16) -> reference;
+#loft" #arm crt::slot_get_to(out_at, r.store_nr, r.rec, r.pos, fld, pp);"
 // The move twin of `OpSetSlotRef` (`slot = slot.right`): a field-naming cell takes the child `src`
 // (a field inside its node) by number (`OpMoveChildRec`); any other cell takes the child's view.
-fn OpMoveSlotRef(r: reference, src: reference, tp: const u16);
-#loft" #arm guard(s.table_loaded): crt::slot_move(tp, r.store_nr, r.rec, r.pos, src.store_nr, src.rec, src.pos);"
-fn OpSetSlotRef(r: reference, v1: reference, tp: const u16);
-#loft" #arm guard(s.table_loaded): crt::slot_set(tp, r.store_nr, r.rec, r.pos, v1.store_nr, v1.rec, v1.pos);"
+fn OpMoveSlotRef(r: reference, src: reference, tp: const u16, wkt: const u16, pp: const u16);
+#loft" #arm guard(s.table_loaded): crt::slot_move(tp, wkt, pp, r.store_nr, r.rec, r.pos, src.store_nr, src.rec, src.pos);"
+fn OpSetSlotRef(r: reference, v1: reference, tp: const u16, wkt: const u16, pp: const u16);
+#loft" #arm guard(s.table_loaded): crt::slot_set(tp, wkt, pp, r.store_nr, r.rec, r.pos, v1.store_nr, v1.rec, v1.pos);"
 // Write a fn-ref THROUGH a `&fn(…)` link.  The link's own slot holds a DbRef to the
 // caller's fn-ref slot, so this is the two-step `&text` already performs: read the link
 // at this frame slot, then write the 20-byte blob where it points.  A fn-ref has two
@@ -2391,18 +2401,9 @@ fn OpAppendStackCharacter(pos: const u16, v1: character);
 // Clear a stack text variable.
 fn OpClearStackText(pos: const u16);
 #loft" #arm guard(pos >= 16 && pos <= sp): crt::ref_text_clear(crt::peek_u32(base, sp - pos) & 65535, crt::peek_u32(base, sp - pos + 4), crt::peek_u32(base, sp - pos + 8));"
-// Read the lock state of the store containing a reference.
-// Returns true when the store is locked against writes.
+// Whether the store containing a reference is read-only: the test a write's `else` arm makes
+// (`place = v else { … }`).  Compiler-generated; loft source never names it.
 fn get_store_lock(r: reference) -> boolean;
-#pure
-// Lock the store containing a reference, preventing further writes.
-// Only `true` is accepted from loft code via d#lock = true.
-// A non-const variable may also use d#lock = false to unlock.
-// #pure from a par-safety standpoint — workers
-// receive their own cloned stores, and (un)locking a worker-local
-// store cannot affect parent state.  Compiler-generated `const`
-// wrappers call this around every `const` ref param.
-fn set_store_lock(r: reference, locked: boolean);
 #pure
 // Soft "don't free" marker for the fn-call deep-copy bracket.
 // Only suppresses `OpCopyRecord`'s `0x8000` source-free (and explicit
@@ -2629,7 +2630,7 @@ pub fn max_of < T: Ordered > (v: const vector<T>) -> T? {
 /// Example: @STD-005
 pub fn sum < T: Addable > (v: const vector<T>, init: T? = null) -> T {
   result = init?;
-  for i in 0..v.len() { result = result + v[i] };
+  for x in v { result = result + x };
   result
 }
 #pure

@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — what a link to an ELEMENT means, case by case (p3-field-links.md § Element links).
+// The callee removes a key and writes the element it was handed; it cannot know which key.  A refusal is the answer.
+// EXPECT: error: cannot pass both
+struct Rec { n: integer, t: text }
+struct Book { by: index<Rec[t]>, m: integer }
+fn bk() -> Book { b = Book { by: [], m: 0 }; b.by += [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }]; b }
+fn hn(b: Book) -> text { r = ""; for e in b.by { if r != "" { r += " "; } r += "{e.t}:{e.n}"; } r }
+fn drop_one(e: Rec, b: Book) { b.by["one"] = null; e.n = 20; }
+fn main() { b = bk(); drop_one(b.by["two"], b); println(hn(b)); }

@@ -34,7 +34,7 @@ struct Holder { id: integer, w: World }
 fn c1() -> integer {
   w = World { painted: [] };
   for k in [(1, 2), (2, 1), (1, 2), (-1, -1), (2, 1), (1, 2)] {
-    f = w.painted[k.0, k.1];
+    f = &w.painted[k.0, k.1];
     if f == null { w.painted += [P { q: k.0, r: k.1, kind: 1 }]; } else { f.kind += 1; }
   }
   miss = if w.painted[3, 3] == null { 1 } else { 0 };
@@ -60,7 +60,7 @@ fn c3() -> integer {
   w = World { painted: [] };
   for _r in 0..2 {
     for i in 0..400 {
-      f = w.painted[i, i % 13];
+      f = &w.painted[i, i % 13];
       if f == null { w.painted += [P { q: i, r: i % 13, kind: 1 }]; } else { f.kind += 1; }
     }
   }
@@ -73,7 +73,7 @@ fn c3() -> integer {
 fn c4() -> integer {
   w = W3 { rows: [] };
   for c in [2, 2, 3] {
-    f = w.rows[1, 5000000000, c];
+    f = &w.rows[1, 5000000000, c];
     if f == null { w.rows += [P3 { a: 1, b: 5000000000, c: c, v: 1 }]; } else { f.v += 1; }
   }
   w.rows[1, 5000000000, 2]?.v * 10 + w.rows[1, 5000000000, 3]?.v + len(w.rows) * 100

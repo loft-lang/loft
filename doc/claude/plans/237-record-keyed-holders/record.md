@@ -175,7 +175,7 @@ Built: the value register (each graph keeps the value of the expression evaluate
 bind of an `if` or a call reads it), a user call's answer from its summary (one graph per
 alternative), a projection naming its root's store, and the reduced product (a bind never
 takes a node of a site the records rule out for that local).  The debugging output
-(STORE_RECORDS.md § The graph set beside the records) is the instrument: each finding prints
+(STORE_GRAPHS.md) is the instrument: each finding prints
 a path to it.
 
 The lifts: a node the graphs do not follow (a call through a fn-ref, a tuple, a loop) leaves

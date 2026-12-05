@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — field links against their neighbours (p3-field-links.md).
+// EXPECT: 31 41 61
+struct Tree { key: integer, left: Tree?, right: Tree? }
+struct Bag { root: Tree?, n: integer }
+fn sh(t: Tree?) -> text { if t == null { return "-"; } "({sh(t.left)} {t.key} {sh(t.right)})" }
+struct Forest { ts: vector<Tree>, n: integer }
+fn kid(t: Tree) -> &Tree? { t.left }
+fn main() { t = Tree { key: 1, left: Tree { key: 2, right: Tree { key: 3 } } };
+  a = &t.left.right; a.key = 31; x = t.left.right.key ?? -1;
+  f = Forest { n: 0, ts: [Tree { key: 1 }, Tree { key: 2, left: Tree { key: 4 } }] }; b = &f.ts[1].left; b.key = 41;
+  d = &kid(t); d = &d.right; d.key = 61;
+  println("{x} {f.ts[1].left.key ?? -1} {t.left.right.key ?? -1}"); }

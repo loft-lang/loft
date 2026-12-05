@@ -120,7 +120,8 @@ pub fn prune_empty_cascades(b: ir::Bundle, settled: vector<boolean>) -> vector<i
   for d in b.data.definitions {
     i = d#index;
     if (settled[i] ?? false) && !(lo[i] ?? false) && !scope_fn::has(unsettled, i) && calls_marked(d.code[0]!, lo) {
-      b.data.definitions[i].code = [drop_calls(d.code[0]!, lo)];
+      nc = drop_calls(d.code[0]!, lo);
+      b.data.definitions[i].code = [nc];
     }
   }
   for d in b.data.definitions {
@@ -296,7 +297,8 @@ pub fn mark_borrowed_captures(b: ir::Bundle, ops: scope_scan::Ops, settled: vect
   if env_variable("LOFT_NO_BORROWED_DISPLACED_STRIP") == null && len(borrowed) > 0 {
     for d in b.data.definitions {
       if d.def_type == 1 && len(d.code) > 0 && (settled[d#index] ?? false) {
-        b.data.definitions[d#index].code = [strip_displaced(b, ops, d.code[0]!, d.variables, borrowed)];
+        nc = strip_displaced(b, ops, d.code[0]!, d.variables, borrowed);
+        b.data.definitions[d#index].code = [nc];
       }
     }
   }
@@ -433,7 +435,8 @@ fn strip_borrowed_capture_walk(b: ir::Bundle, ops: scope_scan::Ops, record: inte
   }
   cascade = opt_names::drop_cascade_nr(b, record);
   if cascade != opt_names::NONE && len(b.data.definitions[cascade]!.code) > 0 {
-    b.data.definitions[cascade].code = [scrub_slot(b.data.definitions[cascade]!.code[0]!, ops.get_dbref, off)];
+    nc = scrub_slot(b.data.definitions[cascade]!.code[0]!, ops.get_dbref, off);
+    b.data.definitions[cascade].code = [nc];
   }
 }
 

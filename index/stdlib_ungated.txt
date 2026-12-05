@@ -426,7 +426,6 @@ n_radix_sorted
 n_reflect_field
 n_reflect_field_path
 n_reflect_type
-n_set_store_lock
 n_single_from_bits
 n_spatial_range
 n_stack_trace

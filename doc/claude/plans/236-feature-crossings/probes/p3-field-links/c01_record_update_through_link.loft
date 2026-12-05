@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — field links against their neighbours (p3-field-links.md).
+// EXPECT: (((- 3 -) 9 -) 1 -)
+struct Tree { key: integer, left: Tree?, right: Tree? }
+struct Bag { root: Tree?, n: integer }
+fn sh(t: Tree?) -> text { if t == null { return "-"; } "({sh(t.left)} {t.key} {sh(t.right)})" }
+fn main() { t = Tree { key: 1, left: Tree { key: 2, left: Tree { key: 3 } } };
+  cur = &t.left; if cur != null { cur = Tree { key: 9, ..cur }; } println(sh(t)); }

@@ -47,6 +47,66 @@ code nobody was running; the gate that sees that is the consumer nightly, not th
 
 ---
 
+## The owner's directive as it read from 2026-11-12 to 2026-12-03
+
+Superseded on 2026-12-03, when the owner ruled that zero known defects describes a stale project
+and not a stable one: its meter table gave each row a "stable when" value and called the rows
+together *the definition of "stable" the owner uses*.
+
+**The stabilisation runs through the C backend and the self-hosted loft now.**  The rustc
+writer is retired (`@C170`, [@PLN225](plans/225-retire-rustc-writer/README.md)):
+the C99 backend is the one compiled target, and the optimisation goals are reached on its
+lanes — a routine over 3× its Rust twin on the ship lane is a bug, not a stream
+([PERF_PORTAL.md](PERF_PORTAL.md), [plans/203-c99-default-backend.md](plans/203-c99-default-backend.md)).
+So the perf stream is no longer the inflow of core changes.  What continues the stabilisation
+is the **dogfood loop at its hardest**: loft written in loft ([@PLN91](https://github.com/loft-lang/plans/issues/91)),
+the interpreter first and the C generator after it, each a faithful port compared with the
+Rust implementation byte for byte at every layer under
+[@PLN91 § The port method](plans/91-self-host/README.md#the-port-method--the-diff-is-the-work-the-reference-is-the-truth):
+a mismatch is first a question to the formal rule, a defect in the reference is fixed in the
+reference with its cell, and the port follows the corrected result exactly.  Every aspect of
+loft is evaluated and tested there; it is not hurried.  The store-lifetime rules moved into the
+IR ([@PLN211](plans/211-rule-phases/README.md), finished) drove most of the cycle's core fixes:
+a decision made once, where every backend reads it.
+The aim at the end: the defects left are shallow — each a disagreement between two independent
+implementations of a written rule, caught by a diff, pinned by a cell.
+
+**Owner interrupts stay minimised.**  A question the written rules already answer is answered
+by the agent that meets it (the standing ruling in [DEVELOPMENT.md § Where a rule's letter and
+the code disagree](DEVELOPMENT.md#where-a-rules-letter-and-the-code-disagree)); three kinds
+reach the owner: a rule that does not exist yet, a change to a shipped surface, or two rules in
+conflict.  The language walk continues through what the ports find; the library pass the
+freeze doc owes ([COMPATIBILITY.md § The road to contract 1](COMPATIBILITY.md)) is still owed.
+
+**The meters, read weekly — together they are the definition of "stable" the owner uses.**
+No figure is written here: each is a query, and a figure in prose is stale the day after.
+`make stability-read` computes every row below for each week and `--record` keeps them in
+`index/stability_weekly.tsv` ([STABILITY_METHOD.md § The weekly read](STABILITY_METHOD.md)).
+**The tracker meters read the outflow of defects and not the inflow of code** (owner,
+2026-11-12): the code that destabilises loft and the code that stabilises it again arrive in
+the same weeks, so the read carries both halves, the last two rows below.  The read is run by
+the gathering stream with each join and READ by the owner's passes
+([STABILITY_METHOD.md § The weekly read](STABILITY_METHOD.md#the-weekly-read--make-stability-read)).
+
+| meter | stable when | read it with |
+|---|---|---|
+| `contract:strained` share of the week's judged fixes | **0 for two consecutive weeks** | `make bug-review` § 5 (weekly window) |
+| owner rulings asked for | **0** — a ruling the rules already gave is a process defect | the week's `Contract: strained — letter applied` trailers, read in one sitting |
+| the consumer gate | **green with no cure needed, two weeks running** | the `consumer-main-health` nightly |
+| `silent-wrong` open **on main** | **0** — `fixed-pending-merge` does not count; the freeze binds what main ships | `gh issue list -R loft-lang/loft --state open --label silent-wrong` minus `fixed-pending-merge` |
+| open deviations with a dead or missing tracking reference | **0** — an entry nobody can find from the tracker is deferred work nobody was told about | `make stability-read` (`deviations_stale`, named in the summary line); `scripts/rule_tags.py registers --issues` by hand |
+| script tests nothing in the repository names, and script tests added beside suite cells added | **0**, and the first far below the second — the suite is the main container of loft's tests | `make stability-read` (`scripts_unpinned`, `scripts_added`, `cells_added`); `scripts/scripts_named.py check` is the PR gate |
+| the C ship lane against the Rust twins | **no routine over 3×**; one over it is a bug issue | `python3 bench/stats.py --lanes rust,c,cship`, the committed row in `bench/portal/results/` |
+| lines into the core per week (`src/` outside `src/c/`, `src/opt/`, `src/lower/`), beside the lines into tests | **falling, with the test lines not falling faster** — the inflow the other meters cannot see | `git log --numstat` over the week's commits on every branch; a `make stability-read` column still to add |
+| share of the week's fixes that land with a guard (a suite cell, a `tests/` change or a suite pin) | **not falling while the core inflow holds** | the `Fixes #N` commits of the week against the paths they touch; a `make stability-read` column still to add |
+
+**The raw issue count is not a meter.** It is effort-driven: a walk reaching a chapter nobody
+had read files dozens in days, and a quiet month can mean nobody ran anything.  The gate that
+sees a consumer going quiet is the consumer nightly, not the tracker
+([STABILITY_ROADMAP-history.md § The measured case](STABILITY_ROADMAP-history.md#the-owners-directive-as-it-read-from-2026-09-23-to-2026-11-12)).
+
+---
+
 ## The evaluation reads of 2026-09-28, 2026-09-29 and 2026-10-19
 
 ## Evaluation (2026-09-28) — the position read against the meters, and what it changes

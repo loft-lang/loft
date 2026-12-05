@@ -1,0 +1,12 @@
+// @FR-I-Remove over a trie walk — "w0"…"w29" (v = i), those with v ≡ 0 mod 3 removed (10):
+// 20 left; Σ v = 435 − 135 = 300.
+// @EXPECT: trie 20 300
+struct W { name: text, v: integer }
+fn main() {
+  t: trie<W[name]> = [];
+  for i in 0..30 { t += [W { name: "w{i}", v: i }]; }
+  for e in t { if e.v % 3 == 0 { e#remove; } }
+  s = 0;
+  for e in t { s += e.v; }
+  println("trie {len(t)} {s}");
+}

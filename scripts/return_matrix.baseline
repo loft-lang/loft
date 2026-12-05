@@ -1,0 +1,2 @@
+# The cells of scripts/return_matrix.py that are not ok, by backend (`static`: the store
+# records).  Written by `return_matrix.py gate --update`; a line leaves with its fix.

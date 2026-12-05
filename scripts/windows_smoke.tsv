@@ -1,5 +1,7 @@
 # @PLN184 D4 — each script's cheapest invocation, run nightly on windows-latest (.github/workflows/windows-scripts.yml).
 # A script not listed is counted by src/platform_census.rs (only falls).  Format: <script><TAB><arguments>
+bench/pitfalls/pitfalls.py	--help
+bench/pitfalls/run.py	--help
 bench/portal/ab.py	--help
 bench/portal/analysis/gap-sweep/mechanisms.py	--help
 bench/portal/analysis/gap-sweep/summary.py	--help
@@ -30,8 +32,26 @@ doc/claude/plans/218-tanmatsu-stage-engine/kit/tlog.py	--help
 doc/claude/plans/223-drawing-api/probes/census.sh	doc/claude/plans/223-drawing-api
 doc/claude/plans/236-feature-crossings/probes/c10-shared-cursor/l1_forcopy_scan.py	--help
 doc/claude/plans/236-feature-crossings/probes/c4-declaration-order/gen.py	--help
+doc/claude/plans/236-feature-crossings/probes/f7-tuple-by-value/run.sh	--help
+doc/claude/plans/236-feature-crossings/probes/p1c-loft4/run.py	--help
+doc/claude/plans/236-feature-crossings/probes/p2-recursive/place-matrix/place_matrix.py	--help
+doc/claude/plans/236-feature-crossings/probes/p2-recursive/run_probes.sh	--help
+doc/claude/plans/236-feature-crossings/probes/p2-recursive/view_scan.py	--help
+doc/claude/plans/236-feature-crossings/probes/p3-field-links/follow/walk_census.sh	--help
+doc/claude/plans/236-feature-crossings/probes/p3-field-links/link_matrix.py	--help
+doc/claude/plans/236-feature-crossings/probes/p3-field-links/link_matrix_cfg.py	--help
+doc/claude/plans/236-feature-crossings/probes/p3-field-links/link_matrix_headnode.py	--help
+doc/claude/plans/236-feature-crossings/probes/p3-field-links/link_matrix_more.py	--help
+doc/claude/plans/236-feature-crossings/probes/p3-field-links/nested/pair_census.py	--help
+doc/claude/plans/236-feature-crossings/probes/p3-field-links/run_probes.sh	--help
+doc/claude/plans/236-feature-crossings/probes/p3-field-links/step/step_census.py	--help
+doc/claude/plans/236-feature-crossings/probes/p4-record-update/cost/update_census.py	--help
 doc/claude/plans/237-record-keyed-holders/probes/shapes_compare.py	--help
 doc/claude/plans/237-record-keyed-holders/probes/stash_matrix.py	--help
+doc/claude/plans/238-dense-inline-hash/probes/densevar.py	--help
+doc/claude/plans/238-dense-inline-hash/probes/loadvar.py	--help
+doc/claude/plans/238-dense-inline-hash/probes/tagvar.py	--help
+doc/claude/plans/239-runtime-lifetime-removal/probes/p5_gate_baseline.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/grammar_gen.py	--help
 doc/claude/plans/85-store-lifetime-retirement/fuzz/ownership_fuzz.py	--help
 doc/claude/presentations/par/build_par_slides.sh	--help
@@ -40,6 +60,7 @@ scripts/android_guards.py	--help
 scripts/audit-stale-plans.sh	--help
 scripts/bind_census.py	--help
 scripts/bug-review.py	--help
+scripts/build_deps.py	--help
 scripts/c_alloc_diff.py	--help
 scripts/c_lint_census.py	--help
 scripts/c_release_share.py	--help
@@ -74,6 +95,7 @@ scripts/image_probe.py	--help
 scripts/install.sh	--help
 scripts/install_main_ci.sh	--help
 scripts/interp_gap.py	--help
+scripts/introspect_fn_diff.py	--help
 scripts/join.py	--help
 scripts/lean_build.sh	--help
 scripts/lib-branch-audit.sh	--help
@@ -112,11 +134,13 @@ scripts/repeat-test.sh	--help
 scripts/repro-output.sh	--help
 scripts/repro-verify.sh	--help
 scripts/return_drift.py	--help
+scripts/return_matrix.py	--help
 scripts/revalidate_libs_local.sh	--help
 scripts/rule_depth.py	--help
 scripts/rule_phases.py	--help
 scripts/run_scratch.py	--help
 scripts/runtime_bundle.sh	--help
+scripts/runtime_lifetime.py	--help
 scripts/scaling-guard.sh	--help
 scripts/script_twins.sh	--list
 scripts/scripts_named.py	--help

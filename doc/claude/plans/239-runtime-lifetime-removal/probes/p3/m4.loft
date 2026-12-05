@@ -1,0 +1,3 @@
+// m4 a view written through after the bind (P2-R1: the bind is a copy, the source keeps its value)
+struct R { v: integer }
+fn main() { items = [R { v: 1 }]; x = items[0]; x.v = 99; println("{x.v} {items[0].v}"); }

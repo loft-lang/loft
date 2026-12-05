@@ -1,0 +1,14 @@
+// @FR-I-Remove — a 48-byte record holding a vector and a text: 0…299, k ≡ 0 mod 4 removed
+// (75, Σ 4·2775 = 11100): 225 left, Σk = 44850 − 11100 = 33750, Σ tags (k + 1) = 33975.
+// Σ len("n{k}") over the live: k < 10, 7 keys × 2 = 14; 10…99, 90 − 22 = 68 keys × 3 = 204;
+// 100…299, 200 − 50 = 150 keys × 4 = 600 — 818.
+// @EXPECT: big 225 33975 818
+struct Big { k: integer, tags: vector<integer>, name: text, a: integer }
+fn main() {
+  h: hash<Big[k]> = [];
+  for i in 0..300 { h += [Big { k: i, tags: [i + 1], name: "n{i}", a: 0 }]; }
+  for e in h { if e.k % 4 == 0 { e#remove; } }
+  t = 0; l = 0;
+  for e in h { t += e.tags[0]; l += len(e.name); }
+  println("big {len(h)} {t} {l}");
+}

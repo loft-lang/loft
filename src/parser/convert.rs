@@ -399,7 +399,12 @@ impl Parser {
                 (Value::Var(slot), Some(v_set(*v, read)))
             }
             Value::Var(_) => return None,
-            _ => (self.out_of_line_place(orig)?.0, None),
+            // A linked tagged field arrives read through its tag (C18 step 5b): its place is
+            // the link the read came from.
+            _ => match self.tag_read_place(orig) {
+                Some(place) => (self.out_of_line_place(&place)?.0, None),
+                None => (self.out_of_line_place(orig)?.0, None),
+            },
         };
         let tp = Type::Reference(d, Deps::none());
         let cell = self.vars.work_refs_p2(&tp, &mut self.lexer);
@@ -1275,7 +1280,11 @@ impl Parser {
         // the two types are the same and nothing else would convert it.  Only a STORE: a
         // comparison or a null test asks the slot itself.
         if !self.store_ctx.is_empty() && matches!(should, Type::Optional(_)) {
-            self.read_through_enum_slot(code, is_type);
+            if self.returning_enum_slot() {
+                self.enum_slot_exit(code, is_type);
+            } else {
+                self.read_through_enum_slot(code, is_type);
+            }
         }
         // A tuple's members are narrow slots of their own (`narrow_tuple_members`).
         if !self.first_pass
@@ -1720,6 +1729,20 @@ impl Parser {
             && self.convert(code, ref_tp, should)
         {
             return true;
+        }
+        // `@C182`, C18 step 5b — a LINKED tagged field (`slot.left` of a recursive `Tree`) handed
+        // to a `&Tree?` parameter: the parameter's cell names the field, as before the link was
+        // tagged, and the cell's ops read and write the tagged record it links.
+        if let Type::RefVar(_) = should.base()
+            && let Type::Enum(_, true, _) = is_type.base()
+            && self.data.slot_link_def(should).is_some()
+            && self.linked_tag_read(code).is_some()
+        {
+            let orig = code.clone();
+            if let Some(linked) = self.slot_cell_argument(should, &orig) {
+                *code = linked;
+                return true;
+            }
         }
         // loft#2146, `@FR-B-Ref-Lvalue` — a nullable struct SLOT (a field `b.s`, an element of
         // a `vector<S?>`, stored inline as `__nullable<S>`) handed to a `&S?` parameter.  The

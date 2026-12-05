@@ -1,0 +1,4 @@
+// k3 the copy outlives the vector it links into
+struct N { v: integer, next: reference<N>? }
+fn first() -> N { ns = [N { v: 1, next: null }, N { v: 2, next: null }]; ns[0].next = ns[1]; ns[0] }
+fn main() { x = first(); println("{x.v} {x.next!.v}"); }

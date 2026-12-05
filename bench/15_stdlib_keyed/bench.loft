@@ -57,7 +57,7 @@ fn k_hash_find(db: const ByHash, count: integer, salt: integer) -> integer {
 // found and WRITTEN: a lookup followed by a field store.
 fn k_hash_update(db: ByHash, count: integer, salt: integer) -> integer {
   for i in 0..count {
-    e = db.rows[key_of(i, 0)];
+    e = &db.rows[key_of(i, 0)];
     if e != null { e.val = i + salt; }
   }
   (db.rows[key_of(count - 1, 0)]?.val) + (db.rows[key_of(3, 0)]?.val)
@@ -82,7 +82,7 @@ fn k_text_keys(words: const vector<text>, salt: integer) -> integer {
   db = ByWord { rows: [] };
   for i in 0..len(words) {
     w = words[i]?;
-    found = db.rows[w];
+    found = &db.rows[w];
     if found == null { db.rows += [W { word: w, count: 1 + salt }]; }
     else { found.count += 1; }
   }

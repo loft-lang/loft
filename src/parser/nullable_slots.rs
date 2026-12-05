@@ -37,21 +37,7 @@ impl Parser {
     /// Reads it off the `Some` variant's `payload` field rather than parsing the enum's
     /// NAME, so it answers with the def the layout actually uses.
     pub(crate) fn nullable_payload_struct(&self, syn: u32) -> Option<u32> {
-        if !self.data.def(syn).name.starts_with("__nullable<") {
-            return None;
-        }
-        let some_d = self.data.variant_of(syn, "Some");
-        if some_d == u32::MAX {
-            return None;
-        }
-        let payload_attr = self.data.attr(some_d, "payload");
-        if payload_attr == usize::MAX {
-            return None;
-        }
-        match self.data.attr_type(some_d, payload_attr) {
-            Type::Reference(struct_d, _) => Some(struct_d),
-            _ => None,
-        }
+        self.data.nullable_payload_struct(syn)
     }
 
     /// Write a value that is spelled `S?` into a slot that is STORED as the tagged
@@ -104,16 +90,44 @@ impl Parser {
         // it views the projection's root and frees nothing; typed as the owner it was freed
         // at the scope's end beside the root's own release of that member
         // (`@FR-H-FreeTwice`).  `LOFT_NO_STASH_VIEW_DEP=1` leaves it typed as an owner.
-        if !self.first_pass
-            && !stash_view_dep_off()
-            && let Some(root) = crate::use_analysis::projection_root(&value, &self.data)
-            && root < self.vars.count()
-        {
-            self.vars.depend(src_var, root);
+        // A RECURSIVE payload (`@C182`'s linked child) is the exception: its source may hold
+        // the slot itself (`child(e) = e.solid` writes a record into its own child), so the
+        // stash stays an owner — a copy taken at the bind, `@FR-B-Copy`'s — and the slot's
+        // clear cannot reach what is copied.  Borrowed, the copy walked into the subtree it
+        // was writing and never ended.
+        if !self.first_pass && !stash_view_dep_off() && !self.data.on_size_cycle(struct_d) {
+            self.stash_views(src_var, &value);
         }
         let mut list = vec![v_set(src_var, value)];
         list.push(self.nullable_slot_write_from(syn, slot_ref, src_var, fresh));
         list
+    }
+
+    /// `@FR-B-View` — a stash `src` of `val` views what `val` views: the root of a projection
+    /// (`a.1`, `s.h`), or what the tag read of a slot says it views (`c7 = c7.right`, and a
+    /// literal wrapped as the slot's record and read back, `w = I { … }` through `w = &p.inner`).
+    /// Typed as an owner, the stash was freed at the scope's end beside the root's own release
+    /// (`@FR-H-FreeTwice`), and the store records read its bind as a copy left to leak.
+    fn stash_views(&mut self, src: u16, val: &Value) {
+        if let Some(root) = crate::use_analysis::projection_root(val, &self.data)
+            && root < self.vars.count()
+        {
+            self.vars.depend(src, root);
+        } else if let Value::Block(bl) = val.unspan()
+            && bl.name == "nullable_slot_read"
+        {
+            let mut deps = bl.result.depend();
+            // The read picks its payload out of the name its first bind sets (`named`, or the
+            // call's `owner`): the answer views that name.
+            if let Some(Value::Set(named, _)) = bl.operators.first() {
+                deps.push(*named);
+            }
+            for d in deps {
+                if d < self.vars.count() {
+                    self.vars.depend(src, d);
+                }
+            }
+        }
     }
 
     /// [`Self::emit_nullable_slot_write`] from a value already held in `src_var`, a reference
@@ -134,7 +148,13 @@ impl Parser {
         // `@FR-H-Claim` — a FRESH slot, an element the construction just minted, holds no value yet, so
         // there is nothing to release and nothing to read: its bytes are not zero by any
         // promise.  Every other slot may hold a previous value whose payload is released.
-        if kt != u16::MAX && !fresh {
+        // `@FR-H-Removed` — a payload with a home of its own is written by `OpSetChildRec`, in
+        // place over a present child, so a stored reference to it reads the new value as any
+        // overwrite's does; a clear here would end the child and the reference with it.
+        let homed = self
+            .nullable_payload_struct(syn)
+            .is_some_and(|d| self.data.payload_has_home(d));
+        if kt != u16::MAX && !fresh && !homed {
             present.push(self.cl(
                 "OpClearKeyed",
                 &[slot_ref.clone(), Value::Int(i32::from(kt))],
@@ -185,14 +205,7 @@ impl Parser {
     /// tagged nullable.  The type half of [`Self::read_through_tag`], for a site that has
     /// to know the local's type before the value's read exists (the tuple destructure).
     pub(crate) fn tagged_pointer_type(&self, tp: &Type) -> Option<(u32, Type)> {
-        let Type::Enum(syn, true, _) = tp else {
-            return None;
-        };
-        let struct_d = self.nullable_payload_struct(*syn)?;
-        let pointer = Type::Optional(Box::new(
-            Type::Reference(struct_d, crate::data::Deps::none()).with_deps_of(tp),
-        ));
-        Some((*syn, pointer))
+        self.data.tagged_pointer_type(tp)
     }
 
     /// `@FR-L-Null-Which` — a tagged `__nullable<S>` is a SLOT's spelling of `S?` (an
@@ -266,7 +279,7 @@ impl Parser {
         if Self::is_repeatable_place(&self.data, &slot_ref)
             || Self::is_place_through_discharge(&self.data, &slot_ref)
         {
-            let pick = self.nullable_pick(slot_ref.clone(), slot_ref, payload_pos, struct_kt);
+            let pick = self.nullable_pick(slot_ref.clone(), slot_ref, payload_pos, struct_d);
             return pick;
         }
         // loft#2577 — a slot read off a CALL's answer (`f().0` of a `(S?, …)`) views a store no
@@ -294,7 +307,7 @@ impl Parser {
                 struct_d,
                 crate::data::Deps::frame1(owner),
             )));
-            let pick = self.nullable_pick(rooted.clone(), rooted, payload_pos, struct_kt);
+            let pick = self.nullable_pick(rooted.clone(), rooted, payload_pos, struct_d);
             return v_block(vec![v_set(owner, call), pick], viewed, "nullable_slot_read");
         }
         let named = self.vars.work_refs(src_tp, &mut self.lexer);
@@ -305,7 +318,7 @@ impl Parser {
         // scope-exit sweep must not free it, and it allocates nothing of its own.
         self.vars.set_skip_free(named);
         self.vars.mark_inline_ref(named);
-        let pick = self.nullable_pick(Value::Var(named), Value::Var(named), payload_pos, struct_kt);
+        let pick = self.nullable_pick(Value::Var(named), Value::Var(named), payload_pos, struct_d);
         v_block(
             vec![v_set(named, slot_ref), pick],
             result_tp,
@@ -319,7 +332,7 @@ impl Parser {
     /// sub-reference into the holder and never itself null.  The two shapes are exactly the
     /// two slot branches of [`Parser::null_test`], which is where the question was first
     /// answered: an `OpGetField` read (a field, and an element, which is read as a field at
-    /// offset 0) and a variable [`Parser::views_a_nullable_element_slot`] says is one.
+    /// offset 0) and a variable [`Parser::var_holds_enum_slot`] says is one.
     /// The tagged `__nullable<S>` has its own reader ([`Self::read_through_tag`]).
     pub(crate) fn enum_slot_view(&self, code: &Value, tp: &Type) -> bool {
         if !matches!(tp, Type::Optional(_)) {
@@ -332,7 +345,32 @@ impl Parser {
             return false;
         }
         self.inline_slot_word(code).is_some()
-            || (matches!(code.unspan(), Value::Var(_)) && self.views_a_nullable_element_slot(tp))
+            || matches!(code.unspan(), Value::Var(v) if self.var_holds_enum_slot(*v, tp))
+            || self.call_returns_enum_slot(code)
+    }
+
+    /// A call handing back an `E?` slot ([`Parser::call_returns_enum_slot`]), named once — a
+    /// borrow of the holder's slot — with its absence test: the slot's word is 0, or the call
+    /// named no place at all (a `null` exit).
+    pub(crate) fn named_slot_call(
+        &mut self,
+        call: &Value,
+        tp: &Type,
+    ) -> Option<(Value, u16, Value)> {
+        let named = self.vars.work_refs(tp.base(), &mut self.lexer);
+        if named == u16::MAX {
+            return None;
+        }
+        self.vars.set_skip_free(named);
+        self.vars.mark_inline_ref(named);
+        let no_place = self.cl("OpRefIsNull", &[Value::Var(named)]);
+        let word = self.cl("OpGetInt4", &[Value::Var(named), Value::Int(0)]);
+        let empty = self.cl("OpEqInt", &[word, Value::Int(0)]);
+        Some((
+            v_set(named, call.clone()),
+            named,
+            v_if(no_place, Value::Boolean(true), empty),
+        ))
     }
 
     /// `(L-Null-Which)` for a nullable struct-enum slot: a value LEAVING the slot for a
@@ -356,6 +394,18 @@ impl Parser {
             };
             let null = self.cl("OpNullRefSentinel", &[]);
             *code = v_if(absent, null, code.clone());
+            return true;
+        }
+        if self.call_returns_enum_slot(code) {
+            let Some((bind, named, absent)) = self.named_slot_call(code, tp) else {
+                return false;
+            };
+            let null = self.cl("OpNullRefSentinel", &[]);
+            *code = v_block(
+                vec![bind, v_if(absent, null, Value::Var(named))],
+                tp.clone(),
+                "enum_slot_read_named",
+            );
             return true;
         }
         let Value::Call(get_d, args) = code.unspan().clone() else {
@@ -417,13 +467,14 @@ impl Parser {
         for_tag: Value,
         for_payload: Value,
         payload_pos: i32,
-        struct_kt: u16,
+        struct_d: u32,
     ) -> Value {
+        let struct_kt = self.data.def(struct_d).known_type();
         let disc = self.cl("OpGetEnum", &[for_tag, Value::Int(0)]);
         let as_int = self.cl("OpConvIntFromEnum", &[disc]);
         let is_absent = self.cl("OpEqInt", &[as_int, Value::Int(0)]);
         let present = self.cl("OpNot", &[is_absent]);
-        let payload = self.cl(
+        let mut payload = self.cl(
             "OpGetField",
             &[
                 for_payload,
@@ -431,6 +482,11 @@ impl Parser {
                 Value::Int(i32::from(struct_kt)),
             ],
         );
+        // `@FR-H-Removed` — a payload with a home of its own (`Data::payload_has_home`) is a
+        // child record: the field holds its number, read as every out-of-line field is.
+        if self.data.payload_has_home(struct_d) {
+            payload = self.cl("OpRefFromChildRec", &[payload]);
+        }
         let absent = self.cl("OpNullRefSentinel", &[]);
         v_if(present, payload, absent)
     }
@@ -563,6 +619,226 @@ impl Parser {
         }
     }
 
+    /// `@C182`, C18 step 5b — the `__nullable<τ>` a LINKED tagged field's content row `kt`
+    /// names, when `kt` is one: a recursive struct's `τ?` field links a tagged record.
+    pub(crate) fn linked_tag_syn(&self, kt: i32) -> Option<u32> {
+        if self.first_pass || kt <= 0 || !crate::data::linked_tag_enabled() {
+            return None;
+        }
+        let kt = u16::try_from(kt).ok()?;
+        if !self.database.type_name(kt).starts_with("__nullable<") {
+            return None;
+        }
+        (0..self.data.definitions()).find(|&d| {
+            self.data.def(d).known_type() == kt && self.data.def(d).name.starts_with("__nullable<")
+        })
+    }
+
+    /// `@C182`, C18 step 5b — a `&` link local re-pointed at a LINKED tagged field
+    /// (`cur = &n; …; cur = &cur.next`, the first bind naming a variable): the link names the
+    /// `S?` the field holds, so it is given the payload when the tag says present and null when
+    /// absent — never the tagged record itself, whose bytes are not an `S`.
+    pub(crate) fn link_repoint_through_tag(&mut self, code: &mut Value, to: &Value) {
+        let Value::Var(v) = *to.unspan() else {
+            return;
+        };
+        if !matches!(self.vars.tp(v).base(), Type::RefVar(_)) {
+            return;
+        }
+        let Value::Set(sv, rhs) = code else {
+            return;
+        };
+        if *sv != v {
+            return;
+        }
+        let Some(syn) = self.linked_tag_read(rhs) else {
+            return;
+        };
+        let src = Type::Enum(syn, true, crate::data::Deps::none()).with_deps_of(self.vars.tp(v));
+        let read = self.emit_nullable_slot_read(syn, (**rhs).clone(), &src);
+        **rhs = read;
+    }
+
+    /// `@C182`, C18 step 5b — the LINKED tagged field read a value read through its tag came
+    /// from ([`Self::emit_nullable_slot_read`] over `OpRefFromChildRec(OpGetField(…))`): the
+    /// place the value is, for a site that wants the place rather than what it holds (a `&`
+    /// argument).  `None` for any other value.
+    pub(crate) fn tag_read_place(&self, val: &Value) -> Option<Value> {
+        let slot = self.tag_read_slot(val)?;
+        self.linked_tag_read(&slot).map(|_| slot)
+    }
+
+    /// The tagged slot a value read through its tag ([`Self::emit_nullable_slot_read`]) reads:
+    /// a link variable or a field read, as it was before the read.
+    pub(crate) fn tag_read_slot(&self, val: &Value) -> Option<Value> {
+        let slot = match val.unspan() {
+            Value::If(_, t, _) => match t.unspan() {
+                Value::Call(g, ga) if self.data.def(*g).name() == "OpGetField" => {
+                    ga.first()?.clone()
+                }
+                _ => return None,
+            },
+            Value::Block(bl) if bl.name == "nullable_slot_read" => {
+                match bl.operators.first()?.unspan() {
+                    Value::Set(_, rhs) => (**rhs).clone(),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        Some(slot)
+    }
+
+    /// `@C182`, C18 step 5b — the `__nullable<τ>` whose tagged record `val` is, when `val` reads
+    /// a LINKED tagged field as it stands (`OpRefFromChildRec(OpGetField(…, kt))`).
+    /// `@C182`, C18 step 5b — the record a value of a LINKED tagged child is: its payload,
+    /// read through the tag (`nullref` when absent); any other value as it is.  A reference
+    /// stored to such a child names that record, never the wrapper around it.
+    pub(crate) fn linked_payload_of(&mut self, val: Value, tp: &Type) -> Value {
+        match self.linked_tag_read(&val) {
+            Some(syn) => self.emit_nullable_slot_read(syn, val, tp),
+            None => val,
+        }
+    }
+
+    pub(crate) fn linked_tag_read(&self, val: &Value) -> Option<u32> {
+        let Value::Call(r, a) = val.unspan() else {
+            return None;
+        };
+        if self.data.def(*r).name() != "OpRefFromChildRec" {
+            return None;
+        }
+        let Value::Call(g, ga) = a.first()?.unspan() else {
+            return None;
+        };
+        if self.data.def(*g).name() != "OpGetField" {
+            return None;
+        }
+        match ga.get(2).map(Value::unspan) {
+            Some(Value::Int(kt)) => self.linked_tag_syn(*kt),
+            _ => None,
+        }
+    }
+
+    /// `@C182`, C18 step 5b — a whole write of `val` into the LINKED tagged field `field` (its
+    /// link names a `__nullable<τ>` record, content row `kt`).  A value already in the tagged
+    /// form (a `Some` literal) and a `null` take `OpSetChildRec` as they are.  A dense `τ` is
+    /// wrapped: when it is null the child is released; when it is the payload of the child
+    /// the field already holds (`t.left = insert(t.left, k)` handing its argument back) nothing
+    /// moves; otherwise a `Some` record is built from it and copied in, which keeps the write
+    /// right when the value lies inside the child it replaces (`t.left = t.left!.left`).
+    pub(crate) fn linked_tag_set(
+        &mut self,
+        field: &Value,
+        kt: i32,
+        syn: u32,
+        val: &Value,
+    ) -> Value {
+        let k = Value::Int(kt);
+        if self.is_null_source(val) {
+            self.note_slot_nulled(field);
+            let null = self.cl("OpNullRefSentinel", &[]);
+            return self.cl("OpSetChildRec", &[field.clone(), null, k]);
+        }
+        if let Value::Block(bl) = val.unspan()
+            && matches!(bl.result.base(), Type::Enum(e, true, _) if *e == syn)
+        {
+            if let Some(demoted) = self.place_demote_tagged(field, kt, syn, bl) {
+                return demoted;
+            }
+            if let Some(built) = self.tagged_literal_in_child(field, kt, bl) {
+                return built;
+            }
+            return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
+        }
+        // A tagged record already named (a literal's field value bound first): copied as it is,
+        // its tag included.
+        if let Value::Var(v) = val.unspan()
+            && matches!(self.vars.tp(*v).base(), Type::Enum(e, true, _) if *e == syn)
+        {
+            return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
+        }
+        if let Some(done) = self.linked_tag_move_or_build(field, kt, syn, val) {
+            return done;
+        }
+        // Another linked field read whole (`t.left = t.left!.right`): the value is that field's
+        // tagged record, absent or present, and is copied as it is.
+        if self.linked_tag_read(val) == Some(syn) {
+            return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
+        }
+        let Some(struct_d) = self.nullable_payload_struct(syn) else {
+            return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
+        };
+        let some_d = self.data.variant_of(syn, "Some");
+        let some_kt = self.data.def(some_d).known_type();
+        let struct_kt = self.data.def(struct_d).known_type();
+        if some_d == u32::MAX || some_kt == u16::MAX || struct_kt == u16::MAX {
+            return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
+        }
+        let payload_pos = i32::from(self.database.position(some_kt, "payload"));
+        // The stash, as a tagged slot's write names its source (`emit_nullable_slot_write`):
+        // a projection's stash views its root, a call's owns the call's store.
+        // `@FR-B-OutOfLine` — a call that may answer its argument (`t.left = insert(t.left, k)`)
+        // is bound as a BORROW, never copied at the bind: the write is a no-op where the call
+        // answered the field's own payload, and a store the callee minted is copied once and
+        // released (`Parser::write_back_call`'s rule, for the tagged link).
+        let written_back = self.write_back_borrow(field, val);
+        let src_tp = Type::Reference(struct_d, Deps::none());
+        let src = match written_back {
+            Some((r, _, _)) => r,
+            None => self.vars.work_refs(&src_tp, &mut self.lexer),
+        };
+        let wrap = self
+            .vars
+            .work_refs(&Type::Enum(syn, true, Deps::none()), &mut self.lexer);
+        if src == u16::MAX || wrap == u16::MAX {
+            return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
+        }
+        if written_back.is_none() && !stash_view_dep_off() {
+            self.stash_views(src, val);
+        }
+        let null = self.cl("OpNullRefSentinel", &[]);
+        let release = self.cl("OpSetChildRec", &[field.clone(), null, k.clone()]);
+        let child = self.cl("OpRefFromChildRec", std::slice::from_ref(field));
+        let held = self.cl(
+            "OpGetField",
+            &[
+                child,
+                Value::Int(payload_pos),
+                Value::Int(i32::from(struct_kt)),
+            ],
+        );
+        let same = self.cl("OpEqRef", &[Value::Var(src), held]);
+        let mut build = vec![
+            v_set(wrap, Value::Null),
+            self.cl(
+                "OpDatabase",
+                &[Value::Var(wrap), Value::Int(i32::from(some_kt))],
+            ),
+        ];
+        build.extend(self.build_some_present(some_d, Value::Var(wrap), Value::Var(src)));
+        build.push(self.cl("OpSetChildRec", &[field.clone(), Value::Var(wrap), k]));
+        let is_null = self.cl("OpRefIsNull", &[Value::Var(src)]);
+        let mut ops = vec![
+            v_set(src, val.clone()),
+            v_if(
+                is_null,
+                release,
+                v_if(
+                    same,
+                    Value::Null,
+                    v_block(build, Type::Void, "linked_tag_some"),
+                ),
+            ),
+        ];
+        if let Some((r, buf, host)) = written_back {
+            let distinct = self.cl("OpDistinctStore", &[Value::Var(r), Value::Var(host)]);
+            let free = self.cl("OpFreeRefIfDistinct", &[Value::Var(r), Value::Var(buf)]);
+            ops.push(v_if(distinct, free, Value::Null));
+        }
+        v_block(ops, Type::Void, "linked_tag_set")
+    }
+
     /// @PLN25 E2a.5 / loft#896 — emit "this `__nullable<S>` slot is ABSENT" against `to`, the
     /// slot's own `OpGetField`/element ref.
     ///
@@ -603,4 +879,374 @@ fn stash_view_dep_off() -> bool {
 /// record is typed as an owner of that record — the re-free the store records must then report.
 fn slot_read_view_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_SLOT_READ_VIEW").is_some())
+}
+
+impl Parser {
+    /// `@FR-R-Demote`'s PLACE clause over a linked tagged field (`@C182`):
+    /// `h.next = Node { …, next: h.next }`.  The literal arrives as its `Some` record `tmp` built
+    /// in a store of its own, its fields written into `tmp`'s payload and the place's own
+    /// wrapper linked into its `g` field.  Built so, both links copy what the place holds.
+    /// Instead the literal is written into the wrapper the place holds: given one, marked
+    /// present, where the place is empty or absent; where it is present, its payload first
+    /// moves into a fresh wrapper of the same store, which becomes the payload's own `g`.
+    /// Nothing the place holds is copied.  `None` — the copy stands — for any other shape:
+    /// a literal that reads the place's root anywhere else, or names `tmp` other than as
+    /// the root of a payload write.
+    fn place_demote_tagged(
+        &mut self,
+        field: &Value,
+        kt: i32,
+        syn: u32,
+        bl: &crate::data::Block,
+    ) -> Option<Value> {
+        if self.first_pass || !crate::keys::demote_enabled() {
+            return None;
+        }
+        let struct_d = self.nullable_payload_struct(syn)?;
+        let some_d = self.data.variant_of(syn, "Some");
+        if some_d == u32::MAX {
+            return None;
+        }
+        let some_kt = self.data.def(some_d).known_type();
+        let skt = self.data.def(struct_d).known_type();
+        if some_kt == u16::MAX || skt == u16::MAX {
+            return None;
+        }
+        let pp = i32::from(self.database.position(some_kt, "payload"));
+        let skt = i32::from(skt);
+        let literal = self.tagged_place_literal(field, pp, bl)?;
+        let wview = Type::Enum(syn, true, crate::data::Deps::frame1(literal.host));
+        let wrap = self.demote_local("demote_wrap", &wview);
+        let k = Value::Int(kt);
+        let sk = Value::Int(skt);
+        let read = self.cl("OpRefFromChildRec", std::slice::from_ref(field));
+        let claim = self.cl("OpChildRec", &[field.clone(), k.clone()]);
+        let is_null = self.cl("OpRefIsNull", &[Value::Var(wrap)]);
+        let given = v_if(is_null, v_set(wrap, claim), Value::Null);
+        let tag = self.cl("OpGetEnum", &[Value::Var(wrap), Value::Int(0)]);
+        let tag = self.cl("OpConvIntFromEnum", &[tag]);
+        let absent = self.cl("OpEqInt", &[tag, Value::Int(0)]);
+        let clear = self.cl("OpClearKeyed", &[Value::Var(wrap), k.clone()]);
+        let fresh = vec![clear, self.mark_present(wrap)];
+        // The present payload moves into a fresh wrapper of the same store, which the payload's
+        // `g` (zeroed by the move) then names.
+        let payload = self.cl(
+            "OpGetField",
+            &[Value::Var(wrap), Value::Int(pp), sk.clone()],
+        );
+        let demote = self.demote_payload(payload, literal.g_off, &k, &sk, pp, &wview);
+        let mut list = vec![
+            v_set(wrap, read),
+            given,
+            v_if(
+                absent,
+                v_block(fresh, Type::Void, "demote_place_fresh"),
+                v_block(demote, Type::Void, "demote_place"),
+            ),
+        ];
+        list.extend(literal.writes.iter().map(|wr| {
+            let mut c = wr.clone();
+            rename_var(&mut c, literal.tmp, wrap);
+            c
+        }));
+        crate::rewrite_census::fired("R-Demote/place", 1);
+        Some(v_block(list, Type::Void, "demote_place_write"))
+    }
+
+    /// The demote of [`Self::place_demote_tagged`]'s present payload: one `OpDemoteRec` of the
+    /// payload into a fresh tagged record its `g` field names; under `LOFT_NO_DIRECT_DEMOTE=1`
+    /// that record is placed, marked present, filled and adopted op by op.
+    fn demote_payload(
+        &mut self,
+        payload: Value,
+        g_off: i32,
+        k: &Value,
+        sk: &Value,
+        pp: i32,
+        wview: &Type,
+    ) -> Vec<Value> {
+        if crate::parser::objects::direct_demote() {
+            return vec![self.cl(
+                "OpDemoteRec",
+                &[
+                    payload,
+                    Value::Int(g_off),
+                    sk.clone(),
+                    k.clone(),
+                    Value::Int(pp),
+                ],
+            )];
+        }
+        let child = self.demote_local("demote_child", wview);
+        let place = self.cl("OpPlaceRecord", &[payload.clone(), k.clone()]);
+        let child_payload = self.cl(
+            "OpGetField",
+            &[Value::Var(child), Value::Int(pp), sk.clone()],
+        );
+        let out = self.cl("OpMoveField", &[payload.clone(), child_payload, sk.clone()]);
+        let g = self.cl("OpGetField", &[payload, Value::Int(g_off), k.clone()]);
+        let adopt = self.cl("OpAdoptChildRec", &[g, Value::Var(child), k.clone()]);
+        vec![v_set(child, place), self.mark_present(child), out, adopt]
+    }
+
+    /// The literal [`Self::place_demote_tagged`] rewrites, read off its `Some` record: the
+    /// record `tmp`, the offset of the field that links the place's own wrapper, the other
+    /// writes (each rooted at `tmp`'s payload `OpGetField(tmp, pp, _)`) and the place's root.
+    /// `None` for any other shape.
+    fn tagged_place_literal(
+        &self,
+        field: &Value,
+        pp: i32,
+        bl: &crate::data::Block,
+    ) -> Option<TaggedPlaceLiteral> {
+        let ops: Vec<&Value> = bl.operators.iter().map(Value::unspan).collect();
+        let last = ops.len().checked_sub(1)?;
+        if last < 3 {
+            return None;
+        }
+        let at_db =
+            usize::from(matches!(ops[0], Value::Set(_, v) if matches!(v.unspan(), Value::Null)));
+        let Value::Call(db, dargs) = ops[at_db] else {
+            return None;
+        };
+        let Some(Value::Var(tmp)) = dargs.first().map(Value::unspan) else {
+            return None;
+        };
+        let tmp = *tmp;
+        if self.data.def(*db).name() != "OpDatabase" || ops[last] != &Value::Var(tmp) {
+            return None;
+        }
+        let set_child = self.data.def_nr("OpSetChildRec");
+        let get_field = self.data.def_nr("OpGetField");
+        let set_enum = self.data.def_nr("OpSetEnum");
+        let from_child = self.data.def_nr("OpRefFromChildRec");
+        let payload_of_tmp = |v: &Value| {
+            matches!(v.unspan(), Value::Call(gf, ga) if *gf == get_field
+                && ga.len() == 3
+                && ga[0].unspan() == &Value::Var(tmp)
+                && ga[1].unspan() == &Value::Int(pp))
+        };
+        // The literal's field writes, an `Insert` group flattened.
+        let mut body: Vec<&Value> = Vec::new();
+        for op in &ops[at_db + 1..last] {
+            match op {
+                Value::Insert(group) => body.extend(group.iter().map(Value::unspan)),
+                other => body.push(other),
+            }
+        }
+        let mut g_off: Option<i32> = None;
+        let mut writes: Vec<Value> = Vec::new();
+        for op in &body {
+            if let Value::Call(d, args) = op {
+                // the tag the literal sets: the rewrite sets it itself
+                if *d == set_enum && args.first().map(Value::unspan) == Some(&Value::Var(tmp)) {
+                    continue;
+                }
+                // the one link of the place's own wrapper into the payload's `g`
+                if *d == set_child
+                    && args.len() == 3
+                    && matches!(args[1].unspan(), Value::Call(rf, ra) if *rf == from_child
+                        && ra.first().map(Value::unspan) == Some(field.unspan()))
+                    && let Value::Call(gf, ga) = args[0].unspan()
+                    && *gf == get_field
+                    && ga.first().is_some_and(payload_of_tmp)
+                    && let Some(Value::Int(off)) = ga.get(1).map(Value::unspan)
+                    && g_off.is_none()
+                {
+                    g_off = Some(*off);
+                    continue;
+                }
+            }
+            writes.push((*op).clone());
+        }
+        let g_off = g_off?;
+        let mut roots: Vec<u16> = Vec::new();
+        field.walk(&mut |nd| {
+            if let Value::Var(v) = nd {
+                roots.push(*v);
+            }
+        });
+        let host = *roots.first()?;
+        // No write reads the place's root, and every mention of `tmp` roots a payload write.
+        fn bare(v: &Value, tmp: u16, ok: &dyn Fn(&Value) -> bool) -> bool {
+            if ok(v) {
+                return false;
+            }
+            if v.names_var_here(tmp) {
+                return true;
+            }
+            let mut hit = false;
+            v.for_each_child(&mut |c| hit |= bare(c, tmp, ok));
+            hit
+        }
+        for wr in &writes {
+            if roots.iter().any(|v| wr.reads_var(*v)) || bare(wr, tmp, &payload_of_tmp) {
+                return None;
+            }
+        }
+        Some(TaggedPlaceLiteral {
+            tmp,
+            g_off,
+            writes,
+            host,
+        })
+    }
+
+    /// `@FR-R-InPlaceLiteral` for a linked tagged field (`@C182`) — the `Some` literal `bl`
+    /// written whole into `field` is built IN the wrapper the field holds
+    /// (`OpChildRecInPlace`: the present wrapper reset, its number kept, or a fresh one),
+    /// where it was built in a store of its own and copied in.  Only for a literal whose field
+    /// values read no record and no collection: the wrapper is reset before they are
+    /// evaluated.  `LOFT_NO_CHILD_LITERAL=1` keeps the copy.
+    fn tagged_literal_in_child(
+        &mut self,
+        field: &Value,
+        kt: i32,
+        bl: &crate::data::Block,
+    ) -> Option<Value> {
+        if self.first_pass || kt <= 0 || !crate::parser::members::child_literal_enabled() {
+            return None;
+        }
+        if bl.name != "NullableSome" {
+            return None;
+        }
+        let Some(Value::Var(w)) = bl.operators.last().map(Value::unspan) else {
+            return None;
+        };
+        let w = *w;
+        let db = self.data.def_nr("OpDatabase");
+        let at = bl.operators.iter().position(|op| {
+            matches!(op.unspan(), Value::Call(d, a) if *d == db
+                && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == w))
+        })?;
+        let mut plain = true;
+        for op in &bl.operators {
+            op.walk(&mut |nd| {
+                if let Value::Var(x) = nd
+                    && *x != w
+                {
+                    let tp = self.vars.tp(*x);
+                    if !(crate::data::is_scalar(tp) || matches!(tp.base(), Type::Text(_))) {
+                        plain = false;
+                    }
+                }
+                if let Value::Block(b) = nd
+                    && (b.name == "Object" || b.name == "NullableSome")
+                {
+                    plain = false;
+                }
+            });
+        }
+        if !plain {
+            return None;
+        }
+        let claim = self.cl("OpChildRecInPlace", &[field.clone(), Value::Int(kt)]);
+        let last = bl.operators.len() - 1;
+        let ops: Vec<Value> = bl
+            .operators
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != last)
+            .map(|(i, op)| {
+                if i == at {
+                    v_set(w, claim.clone())
+                } else {
+                    op.clone()
+                }
+            })
+            .collect();
+        self.vars.set_skip_free(w);
+        crate::rewrite_census::fired("R-InPlaceLiteral/child", 1);
+        Some(Value::Insert(ops))
+    }
+
+    /// The two forms of [`Self::linked_tag_set`] that copy nothing: `@FR-B-OutOfLine`'s MOVE
+    /// over the wrapper — a child read rooted at the field's own child (`cur = cur.left`
+    /// through a link, `t.left = t.left!.right`), whole or read back through a slot read,
+    /// installs that child's wrapper by its number — and a `Some` literal wrapped and read
+    /// back (`cur = Tree { … }` through a `&Tree?` link), built in the field's wrapper.
+    fn linked_tag_move_or_build(
+        &mut self,
+        field: &Value,
+        kt: i32,
+        syn: u32,
+        val: &Value,
+    ) -> Option<Value> {
+        let whole = (self.linked_tag_read(val) == Some(syn)).then_some(val);
+        if let Some(src) = whole.or_else(|| Self::slot_read_source(val))
+            && let Some(moved) = self.move_child(field, kt, src)
+        {
+            return Some(moved);
+        }
+        let lit = Self::slot_read_of_literal(val)?;
+        self.tagged_literal_in_child(field, kt, &lit)
+    }
+
+    /// The value a tagged slot read unwraps: `{ x = <src>; if tag(x) … payload(x) else
+    /// sentinel }` answers `src`.
+    fn slot_read_source(val: &Value) -> Option<&Value> {
+        let Value::Block(rd) = val.unspan() else {
+            return None;
+        };
+        if rd.name != "nullable_slot_read" || rd.operators.len() != 2 {
+            return None;
+        }
+        match rd.operators[0].unspan() {
+            Value::Set(_, src) => Some(src),
+            _ => None,
+        }
+    }
+
+    /// The `Some` literal a tagged slot read reads back: `{ x = NullableSome{…}; if tag(x) …
+    /// payload(x) else sentinel }`, the literal's wrap undone at once.
+    fn slot_read_of_literal(val: &Value) -> Option<crate::data::Block> {
+        let Value::Block(rd) = val.unspan() else {
+            return None;
+        };
+        if rd.name != "nullable_slot_read" || rd.operators.len() != 2 {
+            return None;
+        }
+        let Value::Set(_, src) = rd.operators[0].unspan() else {
+            return None;
+        };
+        match src.unspan() {
+            Value::Block(lit) if lit.name == "NullableSome" => Some((**lit).clone()),
+            _ => None,
+        }
+    }
+
+    /// A compiler local of the demote that borrows: it views `h`'s store and frees nothing.
+    fn demote_local(&mut self, name: &str, tp: &Type) -> u16 {
+        let v = self.create_unique(name, tp);
+        self.vars.defined(v);
+        self.vars.set_skip_free(v);
+        v
+    }
+
+    /// `OpSetEnum(v, 0, Some)`: a tagged record marked present.
+    fn mark_present(&mut self, v: u16) -> Value {
+        self.cl(
+            "OpSetEnum",
+            &[Value::Var(v), Value::Int(0), Value::Enum(2, u16::MAX)],
+        )
+    }
+}
+
+/// What [`Parser::tagged_place_literal`] reads off a literal written into a linked field.
+struct TaggedPlaceLiteral {
+    tmp: u16,
+    g_off: i32,
+    writes: Vec<Value>,
+    host: u16,
+}
+
+/// `v` with every `Var(from)` renamed `to`.
+fn rename_var(v: &mut Value, from: u16, to: u16) {
+    if let Value::Var(x) = v
+        && *x == from
+    {
+        *x = to;
+        return;
+    }
+    v.for_each_child_mut(&mut |c| rename_var(c, from, to));
 }

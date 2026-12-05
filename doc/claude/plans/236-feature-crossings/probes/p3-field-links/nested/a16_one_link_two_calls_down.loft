@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — two `&` arguments, one place inside the other: the use cases and the frame's own answer (README.md § C15).
+// The same, the end two calls down: the summary is transitive.
+// EXPECT: error: cannot
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn sh(t: Tree?) -> text { if t == null { return "-"; } "({sh(t.left)} {t.key} {sh(t.right)})" }
+fn mk() -> Tree { Tree { key: 1, left: Tree { key: 2, left: Tree { key: 3, left: Tree { key: 4 } } } } }
+fn cut(s: &Tree?) { s = null; }
+fn outer(s: &Tree?) { cut(s); }
+fn main() { t = mk(); n = &t.left.left; outer(t.left); n.key = 5; println(sh(t)); }

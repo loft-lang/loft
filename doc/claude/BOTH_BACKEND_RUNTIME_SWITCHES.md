@@ -110,9 +110,10 @@ levers of the same pass carry no switch because they have no second answer to bi
 miss on a collection with no lazy binding answers at once (`Stores::lazy_bound`, a lookup
 loop that misses half the time −20 %), and a whole word fed to the hasher on a word boundary
 is one inline round (`SipHasher13::write_u64`, digest pinned by `siphash_std_parity`).
-**`LOFT_NO_HALF_LOAD=1`** (runtime, BOTH backends) rebuilds a `hash` table at three quarters
-full again instead of at half — a writer's policy no reader assumes, so stores written under
-either read under both; with it off a miss walks ~1 bucket where it walked 5 at the old
+**`LOFT_NO_HALF_LOAD=1`** (runtime, the interpreter only: the C runtime has no switch and
+always rebuilds at half) rebuilds an arena `hash` table at three quarters full again instead of
+at half — an inline table's entry area holds half its buckets (`(S-Inline)`), so it keeps the
+half rule — a writer's policy no reader assumes, so stores written under either read under both; with it off a miss walks ~1 bucket where it walked 5 at the old
 threshold (removal −25 %, the vector + hash group −22 %, fill −21 %), for ~3.6 bytes an entry
 more bucket array — and is the bisect step for a `hash` whose table size matters.
 **`LOFT_NO_POW2_BUCKETS=1`** (`@FR-Col-Bucket`, @C146; runtime, BOTH backends) grows and
@@ -123,7 +124,9 @@ table whose count the mask does not serve.
 **`LOFT_NO_HASH_TAG=1`** (`@FR-Col-Tag`; runtime, BOTH backends) makes and rebuilds every
 `hash` table with untagged 4-byte slots, the layout a store written before the tag carries;
 it implies **`LOFT_NO_HASH_INLINE=1`** (`@FR-Col-Inline`), which keeps the entries of a table
-that owns them in the arena instead of in the table.  Both are a WRITER's policy (@C152): each table
+that owns them in the arena instead of in the table.  **`LOFT_NO_HASH_NARROW=1`** (`@FR-S-Inline`)
+keeps a rebuilt inline table's buckets at 8 bytes, where it would take 4 (a tag byte above the
+insertion number) for a table with no text key part.  All three are a WRITER's policy (@C152): each table
 records its layout in its header, so one store holds tables of every layout side by side and
 every build reads and writes all of them (`tests/store_persist_loft.rs`
 `every_hash_layout_lives_beside_the_others_in_one_store`).  **`LOFT_TRACE_HASH_LAYOUT=1`**
@@ -325,3 +328,12 @@ reassignment of a local vector such a reference names into empties it in place.
 in-place reassignment stays).  It is the bisect step when a program that compiled before is
 refused, or reads a stored reference differently, and the A/B that shows what such a shape
 reads without it.
+
+## Instrument: the test ledger
+
+**`LOFT_LEDGER=<file>`** makes a run record, per fault site, how often it ran and how often the
+processor's answer would have differed from the checked one (an overflow, a null operand, a
+zero divisor), merged into `<file>` at exit (@PLN201 step 2, `src/ledger.rs`).  The run is the
+ordinary checked run on either backend and answers the same; it is slower, since every integer
+operator is a call, and it neither reads nor writes the program cache.  Both backends write the
+same file for the same runs.  `--ship` ignores it.  Guards: `tests/ledger.rs`.

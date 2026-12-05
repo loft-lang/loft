@@ -1,0 +1,12 @@
+// @FR-I-Remove — the walked hash is a struct field: 0…19, odd keys removed: 10 left, Σ 90.
+// @EXPECT: field 10 90
+struct S16 { k: integer, v: integer }
+struct Box { name: text, h: hash<S16[k]> }
+fn main() {
+  b = Box { name: "b" };
+  for i in 0..20 { b.h += [S16 { k: i, v: i }]; }
+  for e in b.h { if e.k % 2 == 1 { e#remove; } }
+  s = 0;
+  for e in b.h { s += e.v; }
+  println("field {len(b.h)} {s}");
+}

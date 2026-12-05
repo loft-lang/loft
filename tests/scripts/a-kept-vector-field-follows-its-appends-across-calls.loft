@@ -123,10 +123,10 @@ fn g3() -> text {
   "g3 {r} {total(m)}"
 }
 
-// g4 — an append through a local VIEW of the field, in a callee: the caller's walk after it
+// g4 — an append through a local `&` link to the field, in a callee: the caller's walk after it
 // sees 3 chunks (cx 1, 2, 4), sum of cx 7.
 fn via_view(m: &Mp, cx: integer) {
-  v = m.cs;
+  v = &m.cs;
   v += [mk(cx)];
 }
 

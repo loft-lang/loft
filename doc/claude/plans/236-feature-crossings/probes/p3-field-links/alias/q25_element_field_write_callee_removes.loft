@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — is a `&` parameter a live link DURING the call?  What the stored-back copy lets through (p3-field-links.md).
+// The twin of q23 with a field write: refused.
+// EXPECT: error: cannot pass both `v` and a reference into it to `f`
+struct Rec { n: integer, t: text }
+fn f(x: &Rec, v: vector<Rec>) { v.remove(0); x.n = 5; }
+fn main() { v = [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }]; f(v[0], v); println("{v[0].n} {len(v)}"); }

@@ -849,8 +849,10 @@ fn walk_block(x: Cx, w: W, p: Producer, c: Consumer, ops: vector<ir::Node>, wk: 
   // The closure's statements, written by this writer into a body of their own.
   temps_before = len(w.temps);
   decls_before = len(w.decls);
-  saved_body = w.body;
-  w.body = "";
+  saved_lines = w.lines;
+  saved_numbered = w.numbered;
+  w.lines = [];
+  w.numbered = 0;
   saved_pending = w.pending;
   w.pending = [];
   w.ps.walk += 1;
@@ -866,8 +868,9 @@ fn walk_block(x: Cx, w: W, p: Producer, c: Consumer, ops: vector<ir::Node>, wk: 
   }
   flush(w, 1);
   w.ps.walk -= 1;
-  body = w.body;
-  w.body = saved_body;
+  body = w.lines.join("");
+  w.lines = saved_lines;
+  w.numbered = saved_numbered;
   w.pending = saved_pending;
   if w.why != "" {
     return;

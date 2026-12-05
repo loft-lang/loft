@@ -1,0 +1,24 @@
+// @FR-S-Inline × @FR-Col-Unordered P3 — keys 50 down to 0 (v = k), 49 removed, 100 added, then
+// 200…1199 added past rebuilds that drop the tombstone.  The slot-order walk is the program's to
+// leave to loft: where 100 lands depends on whether the layout reuses 49's slot (an arena table
+// does, the dense inline one appends), so only what every layout keeps is asserted — the walk
+// starts at 50 (the first insert) and ends at 1199 (the last), gives each of the 1051 keys once
+// (Σ = 1275 − 49 + 100 + 699500 = 700826), and a copy walks as its source.
+// @EXPECT: unordered 50 1199 1051 700826 true
+struct S16 { k: integer, v: integer }
+fn main() {
+  h: hash<S16[k]> = [];
+  for i in 0..51 { h += [S16 { k: 50 - i, v: 50 - i }]; }
+  h[49] = null;
+  h += [S16 { k: 100, v: 100 }];
+  for i in 200..1200 { h += [S16 { k: i, v: i }]; }
+  walk: vector<integer> = [];
+  s = 0;
+  for e in unordered(h) { walk += [e.k]; s += e.k; }
+  c = h;
+  again: vector<integer> = [];
+  for e in unordered(c) { again += [e.k]; }
+  same = len(walk) == len(again);
+  for i in 0..len(walk) { if walk[i] != again[i] { same = false; } }
+  println("unordered {walk[0]} {walk[len(walk) - 1]} {len(walk)} {s} {same}");
+}

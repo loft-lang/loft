@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — the ruling on a removed element: the variable names the removed object (README.md § C14).
+// The removed object ends with its scope: a thousand turns each remove, change and drop one element with a text field; the store records report nothing.
+// EXPECT: 0 500500
+struct Rec { n: integer, t: text }
+fn mk() -> vector<Rec> { [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }, Rec { n: 4, t: "four" }] }
+fn names(v: vector<Rec>) -> text { r = ""; for e in v { if r != "" { r += " "; } r += "{e.t}:{e.n}"; } r }
+fn main() { v: vector<Rec> = []; for i in 0..1000 { v += [Rec { n: i + 1, t: "name {i}" }]; }
+  sum = 0; for e in v { e#remove; e.n += 0; e.t += "!"; sum += e.n; } println("{len(v)} {sum}"); }

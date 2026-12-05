@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// MEASURED on tuxedo-loft2 b455543ba: early returns + a tail self-call in a `-> S?` function answer a default record for a miss (both backends); LOFT_NO_NULLABLE_RETBUF=1 cures it.
+struct P { v: integer }
+fn pick(n: integer) -> P? { if n == 0 { return null; } if n == 1 { return P { v: 1 }; } pick(n - 2) }
+fn main() { a = pick(3); b = pick(4); println("{a.v ?? -1} {b == null}"); }

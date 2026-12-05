@@ -28,6 +28,7 @@ use crate::variables::Function;
 /// for a statement that is not in the function pays for the difference, and a disturbance one
 /// frame down is exactly that — nothing in `c_grow_callee` appends to `sc`.
 ///
+/// `bound` is the binding's own line and column, which the trace names.
 /// `observable` is [`Scopes::copy_is_observable`]: a view nothing writes through reads the same
 /// values from its copy, so the author is told only of one that is written through.  Every
 /// copy is still named under `LOFT_TRACE_DISTURB=1`, which is how a guard sees one the
@@ -45,17 +46,29 @@ pub(super) fn report_materialised_view(
     via: Option<&str>,
     at: (&str, u32),
     observable: bool,
+    bound: (u32, u32),
 ) {
     // The advice is the author's to read, so a payload binding is named as they wrote it.
     let vname = crate::variables::author_spelling(vname);
     let vname = vname.as_str();
     if crate::env_once!(std::env::var_os("LOFT_TRACE_DISTURB").is_some()) {
-        eprintln!("[materialise] {fname} `{vname}` out of `{cname}` ({cause:?})");
+        eprintln!(
+            "[materialise] {fname} `{vname}` out of `{cname}` ({cause:?}) bound at {}:{}:{}, \
+             disturbed at line {}{}",
+            at.0,
+            bound.0,
+            bound.1,
+            at.1,
+            via.map_or(String::new(), |c| format!(" by `{c}`"))
+        );
     }
     if !observable || vname.starts_with('_') || cname.starts_with('_') {
         return;
     }
     match cause {
+        // A plain bind copies (`@FR-B-Copy`): the copy is what the program says, so there is
+        // nothing to tell the author.
+        ViewCause::Written | ViewCause::WrittenThrough => {}
         ViewCause::Reshaped => {
             crate::copy_manifest::note_materialised_view(data, vname, cname, fname, via, at);
         }
@@ -365,6 +378,25 @@ pub(super) fn overwritten_records(
 ) -> Vec<Overwrite> {
     let mut out = Vec::new();
     code.walk(&mut |v| {
+        // `@C182`, C18 step 5b — a value written into a LINKED tagged field
+        // (`Parser::linked_tag_set`) lands in the child the field already holds, IN PLACE, as
+        // the untagged `OpSetChildRec` of a literal does: the same event one level down.
+        if let Value::Block(bl) = v
+            && bl.name == "linked_tag_set"
+            && let Some(field) = linked_tag_field(bl, data)
+            && let Some((place, depth)) = named_place_depth(field, data)
+        {
+            out.push(Overwrite {
+                place,
+                at: ContainerAt {
+                    depth: depth.saturating_add(1),
+                    index: crate::use_analysis::root_element_index(data, field),
+                },
+                size: Some(4),
+                homed: None,
+            });
+            return;
+        }
         let Value::Call(d, args) = v else { return };
         match (data.def(*d).name(), &args[..]) {
             ("OpCopyRecord", [_, dst, tp]) => {
@@ -381,6 +413,7 @@ pub(super) fn overwritten_records(
                             index: crate::use_analysis::root_element_index(data, dst),
                         },
                         size: database.map(|db| u32::from(db.size(tp))),
+                        homed: None,
                     });
                 }
             }
@@ -393,6 +426,7 @@ pub(super) fn overwritten_records(
                             index: crate::use_analysis::root_element_index(data, field),
                         },
                         size: Some(4),
+                        homed: None,
                     });
                 }
             }
@@ -407,6 +441,7 @@ pub(super) fn overwritten_records(
                             index: crate::use_analysis::root_element_index(data, field),
                         },
                         size: Some(4),
+                        homed: None,
                     });
                 }
             }
@@ -464,12 +499,30 @@ pub(super) fn cleared_tagged_slots(
                         index: crate::use_analysis::root_element_index(data, slot),
                     },
                     size: Some(u32::from(db.size(kt))),
+                    homed: homed_payload_pos(data, db, kt),
                 },
                 value_clears.contains(&at) || inner.contains(&at),
             ));
         }
     });
     out
+}
+
+/// The payload's byte offset inside a `__nullable<τ>` slot (row `kt`) whose payload is a
+/// record of its own ([`crate::data::Data::nullable_row_payload_homed`]); `None` for an inline
+/// payload.
+fn homed_payload_pos(data: &Data, db: &crate::database::Stores, kt: u16) -> Option<u32> {
+    if !data.nullable_row_payload_homed(kt) {
+        return None;
+    }
+    let syn = (0..data.definitions())
+        .find(|&d| data.def(d).known_type() == kt && data.def(d).name.starts_with("__nullable<"))?;
+    let some = data.variant_of(syn, "Some");
+    if some == u32::MAX {
+        return None;
+    }
+    let some_kt = data.def(some).known_type();
+    (some_kt != u16::MAX).then(|| u32::from(db.position(some_kt, "payload")))
 }
 
 /// The tagged-slot clears in `ops` that open a VALUE write: a may-be-null write's present arm
@@ -509,6 +562,10 @@ pub(super) struct Overwrite {
     pub(super) place: (u16, u32),
     pub(super) at: ContainerAt,
     pub(super) size: Option<u32>,
+    /// A cleared tagged slot whose payload is a record of its own
+    /// ([`crate::data::Data::nullable_row_payload_homed`]): the payload's byte offset in the
+    /// slot.  The clear frees that record, which a view of the payload names there.
+    pub(super) homed: Option<u32>,
 }
 
 /// Every container variable `code` GROWS — @FR-B-Disturb's fourth place-ending event.
@@ -841,6 +898,12 @@ pub enum ViewCause {
     /// A whole record is written into a place, which releases what the old value owned
     /// (@FR-B-Disturb's fifth event, loft#2391).
     Overwritten,
+    /// `@FR-B-Copy` — the place a plain bind names is written by another route while the
+    /// binding is live: the binding holds the value AT THE BIND, so it takes its copy there.
+    Written,
+    /// `@FR-B-Copy` — something writes THROUGH a plain bind: the write lands in the binding's
+    /// own copy, never in the place it was read from.
+    WrittenThrough,
 }
 
 /// One disturbance of a container, as the walk saw it.
@@ -1073,6 +1136,24 @@ fn disturbed_param_places(
                 span: w.size,
             };
             record_param(&mut out, w.place, d);
+        }
+    }
+    // `@FR-H-Removed`, `@FR-B-OutOfLine` — a null written into a tagged slot of a parameter
+    // whose payload is a record of its own frees that record, as `t.left = null` frees an
+    // out-of-line child: a view of the payload the caller handed in beside the holder ends.
+    // An inline payload's bytes stay, and its view reads them (`@FR-L-Null-Which`).
+    for (w, value_write) in cleared_tagged_slots(&def.code, data, database, &HashSet::default()) {
+        if let Some(pos) = w.homed
+            && !value_write
+            && visible(w.place.0)
+            && w.place.1 != ANY_FIELD
+        {
+            let d = ParamDisturbance {
+                cause: ViewCause::Released,
+                at: w.at,
+                span: None,
+            };
+            record_param(&mut out, (w.place.0, w.place.1 + pos), d);
         }
     }
     if def.closure_record() != u32::MAX {
@@ -1329,4 +1410,18 @@ pub fn disturbed_params_map(
         }
     }
     out
+}
+
+/// The field a `linked_tag_set` block writes: the field argument of its first `OpSetChildRec`.
+fn linked_tag_field<'a>(bl: &'a crate::data::Block, data: &Data) -> Option<&'a Value> {
+    fn find<'a>(v: &'a Value, data: &Data) -> Option<&'a Value> {
+        match v.unspan() {
+            Value::Call(d, args) if data.def(*d).name() == "OpSetChildRec" => args.first(),
+            Value::If(_, t, e) => find(t, data).or_else(|| find(e, data)),
+            Value::Block(b) => b.operators.iter().find_map(|o| find(o, data)),
+            Value::Insert(ops) => ops.iter().find_map(|o| find(o, data)),
+            _ => None,
+        }
+    }
+    bl.operators.iter().find_map(|o| find(o, data))
 }

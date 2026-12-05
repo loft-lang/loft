@@ -123,6 +123,11 @@ against.
                 enum                the variant name          null (0xFF disc) → "null"
                 struct-enum         "V {field:value,…}"  — the variant's name, then its fields
                 vector              "[e₀,e₁,…]"  (compact, elements rendered by F-Render)
+                hash, sorted, index, spatial, trie
+                                    "[r₀,r₁,…]"  — the list of its records, as a vector renders: a
+                                    sorted / index in its key order, a hash in key order, a spatial
+                                    or trie in its tree's order; the same as a struct's field of
+                                    that type, and under every spec a vector takes (`:j`, `:#`)
                 struct              "{field:value,…}"  (compact loft form; the `:j` spec → JSON)
               A struct-enum value renders by the value, never by the type it is held as: a
               variant held as itself (`c = NdInt { n: 7 }`, a `-> NdInt` result) renders as it

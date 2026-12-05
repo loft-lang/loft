@@ -27,7 +27,7 @@ deps = ["server", "web"]
 
 [[package]]
 name = "hex_world"
-version = "0.2.4"
-url = "https://github.com/loft-lang/loft-libs-world/releases/download/hex_world-v0.2.4/hex_world-0.2.4.tar.gz"
-sha256 = "70dba44b999cdc71bdf7a66c3bef6801de0f9597c4686e82412d5bd98cf57237"
+version = "0.2.5"
+url = "https://github.com/loft-lang/loft-libs-world/releases/download/hex_world-v0.2.5/hex_world-0.2.5.tar.gz"
+sha256 = "b9a64bb862b29b7a70371b604aad51f3194d3634b9e82e8b490307c77cc3aa10"
 source = "registry"

@@ -1,0 +1,5 @@
+// a source bound from a call that answers another source: if c {a} else {b} with a = id(b)
+struct D { id: integer }
+fn id(d: D) -> D { d }
+fn pick(c: boolean, k: integer) -> D { b = D { id: k }; a = id(b); if c { a } else { b } }
+fn main() { for k in 1..3 { r = pick(k % 2 == 1, k); println("got{r.id}"); } }

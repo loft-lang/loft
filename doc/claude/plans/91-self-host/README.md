@@ -335,6 +335,24 @@ column still does: the mirror then only repeats what the language already knows.
 week with many design calls is the double implementation earning its keep, not a reason to
 stop.
 
+## After parity — which compiler leads (owner)
+
+Three stages, in order:
+
+1. **Until parity** — a change lands in the Rust compiler first and loft-in-loft follows (the
+   porter's backlog: the `loft in loft — listed` legs).  Those legs are advisory; no change or
+   release is held to them.
+2. **At parity** — every loft change is also tested on loft-in-loft: its legs become a required
+   check and a release-gate leg, and a new difference is a red the change itself fixes.
+3. **Once the tooling is ported too** — about a month after parity, because the Rust compiler
+   carries much more than the compiler: the checkers, censuses, the test runner and the rest
+   of loft-main's tooling are ported to loft-in-loft in that month.  Then a change is made in
+   loft-in-loft FIRST and the Rust compiler catches up: the Rust writer's differences become
+   the reds.
+
+The porter's report of parity starts stage 2; the CLAUDE.md and DEVELOPMENT.md rules, the
+required check and the gate leg change then.
+
 ## Honest floors + costs (do not design these away)
 
 - **Irreducible bootstrap floor remains** — after stage 4 it is a C compiler and loft's own committed C; never zero.

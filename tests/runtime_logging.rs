@@ -200,6 +200,51 @@ fn main() {
     );
 }
 
+/// `@FR-E-Report`: "a store with an `else` reports nothing (the arm owns the failure)" — a
+/// narrow slot's `range_defaulted` included.  The slot still takes its default and the arm
+/// runs; only the log line goes.  Axes moved: the place (a local, a struct field, a vector
+/// element), the slot (`u8`, `i8`, a `limit` range whose default is its LOWEST value, not 0),
+/// how the value misses (above, below, a null from an overflowing sum), and a control that
+/// fits.  The one unarmed store at the end must still report, once, naming its value — so
+/// the cell fails both on the defect (six lines: the five armed misfits that are not null,
+/// and the control) and on a cure that silenced every store.
+/// ⚠ Asserted on the LOG: every value is the same with and without the defect.
+/// @falsified-at: 7a8fcc3863 — by hand, the program run on the installed main (2026.11.20261130)
+/// and on this tree: `range_defaulted` lines 6 -> 1 on `--interpret` and on `--native`.
+#[test]
+fn a_narrow_store_with_an_else_reports_nothing() {
+    let source = "\
+struct S { f: u8, g: integer }
+struct T { a: i8, b: i8 }
+fn main() {
+  t = \"\";
+  h: u8 = 250; h += 10 else { t += \"a\" };
+  s = S { f: 7, g: 3 }; s.f += 300 else { t += \"b\" };
+  v: vector<u8> = [1, 2]; v[0] += 999 else { t += \"c\" };
+  w: integer limit(10, 20) = 12; n = 87; w += n else { t += \"d\" };
+  big = 9223372036854775807; k: u8 = 9; k += big else { t += \"e\" };
+  ok: u8 = 250; ok += 5 else { t += \"X\" };
+  r = T { a: 1, b: 1 }; r.a -= 300 else { t += \"f\" };
+  r.b -= 300;
+  assert(t == \"abcdef\", \"arms: {t}\");
+  assert(h == 0 && s.f == 0 && s.g == 3 && v[0] == 0 && v[1] == 2 && w == 10, \"slots: {h} {s.f} {v} {w}\");
+  assert(k == 0 && ok == 255 && r.a == 0 && r.b == 0, \"slots: {k} {ok} {r.a} {r.b}\");
+}
+";
+    for leg in LEGS {
+        let log = run_logged("narrow_store_else", source, leg);
+        assert_eq!(
+            log.matches("[range_defaulted]").count(),
+            1,
+            "({leg}) only the unarmed store reports; got {log:?}"
+        );
+        assert!(
+            log.contains("value -299"),
+            "({leg}) the unarmed store names its value; got {log:?}"
+        );
+    }
+}
+
 /// Production: vector positive-index OOB logs Warn + returns null DbRef
 /// sentinel + continues.  The post-fault read of `x.something` would
 /// see null too, so just verify the post-fault stdout reaches.

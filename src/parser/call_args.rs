@@ -771,6 +771,7 @@ impl Parser {
     /// every out-of-range index anyway; what it buys is that the one index left over means
     /// what the caller reads it to mean.
     pub(super) fn published_ret_type(&self, d_nr: u32, ret: Type) -> Type {
+        let ret = self.user_spelling(d_nr, ret);
         let Some(dep) = ret.deps_ref() else {
             return ret;
         };

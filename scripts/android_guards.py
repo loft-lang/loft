@@ -78,8 +78,10 @@ def one(src: Path, libs: list) -> tuple:
     out = read_file(a, pkg, "loft-stdout.txt")
     # What the program wrote to stderr, and what the platform said about the app (a library
     # that failed to load, a crash) — the failure line is the only place a runner shows it.
-    _, log, _ = run([a, "logcat", "-d", "-v", "brief", "-s", "loft-stderr:*", "AndroidRuntime:E",
-                     "linker:*", "DEBUG:*", "libc:F"], 30)
+    # `loft:I` carries "android_main reached" and "program returned N": two of each say the
+    # activity was started twice, and the second start truncated the stdout copy (loft#1772).
+    _, log, _ = run([a, "logcat", "-d", "-v", "brief", "-s", "loft:I", "loft-stderr:*",
+                     "AndroidRuntime:E", "linker:*", "DEBUG:*", "libc:F"], 30)
     said = "\n      ".join(log.decode(errors="replace").strip().splitlines()[-12:])
     said = f"\n    stderr and platform log:\n      {said}" if said else ""
     run([a, "shell", "am", "force-stop", pkg], 30)
@@ -89,6 +91,14 @@ def one(src: Path, libs: list) -> tuple:
     if status != b"0" or out != expected:
         return False, f"exit {status.decode()}, stdout {out!r}, expected {expected!r}{said}"
     return True, ""
+
+
+def emulator_lost(why: str) -> bool:
+    """A run the device lost rather than one the program answered: no exit status, or an exit
+    with nothing written.  Under load the emulator drops its GPU's colour buffer or goes offline
+    for a moment, and the app then ends without output.  A program that answers wrongly writes
+    its wrong answer, and one that writes nothing fails the retry as well."""
+    return why.startswith("no exit status") or why.startswith("exit 0, stdout b''")
 
 
 def main(argv) -> int:
@@ -115,6 +125,10 @@ def main(argv) -> int:
     failed = 0
     for g in guards:
         ok, why = one(g, libs)
+        if not ok and emulator_lost(why):
+            print(f"RETRY {g.relative_to(ROOT)} — the emulator lost the run ({why.splitlines()[0][:120]})")
+            run([a, "wait-for-device"], 120)
+            ok, why = one(g, libs)
         if not ok:
             failed += 1
             print(f"FAIL  {g.relative_to(ROOT)} — {why}")

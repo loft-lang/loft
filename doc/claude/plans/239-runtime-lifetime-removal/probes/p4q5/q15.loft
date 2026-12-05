@@ -1,0 +1,5 @@
+// q15: the sibling is one frame UP: h's b and a share; k (no sibling) replaces a
+struct S { n: integer, t: text }
+fn k(r: &S) { r = S { n: 0, t: "fresh" }; }
+fn h(a: &S, b: const S) -> text { k(a); "{b.n}/{b.t}" }
+fn main() { x = S { n: 5, t: "old" }; y = h(x, x); println("{y} {x.n} {x.t}"); }

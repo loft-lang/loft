@@ -233,6 +233,24 @@ def http(url, data=None, headers=None, ttl=DAY):
 
 # ── trees ────────────────────────────────────────────────────────────────────────────────────
 
+def is_loft_tree(root):
+    """Whether `root` is loft's own source: this checkout, or a copy of it anywhere — the
+    release's `loft-<v>-src.zip` unpacked by the registry signer.  A copy is recognised by what
+    only loft's tree holds: the `thirdparty.toml` register at its root, beside a `Cargo.toml`
+    whose package is `loft`.  Read as a library package instead, loft's own runtime headers
+    look undeclared and its register is never read."""
+    root = os.path.abspath(root)
+    if root == ROOT:
+        return True
+    cargo = os.path.join(root, "Cargo.toml")
+    if not (os.path.isfile(os.path.join(root, "thirdparty.toml")) and os.path.isfile(cargo)):
+        return False
+    with open(cargo, encoding="utf-8") as f:
+        text = f.read()
+    package = re.search(r"^\[package\]\s*$(.*?)(?=^\[|\Z)", text, re.M | re.S)
+    return bool(package and re.search(r'^name\s*=\s*"loft"\s*$', package.group(1), re.M))
+
+
 class Tree:
     """A directory and the files in it that count (git-tracked when it is a checkout)."""
 
@@ -1381,7 +1399,7 @@ def main():
         except (urllib.error.URLError, RuntimeError, OSError, tarfile.TarError) as e:
             a.need(label, f"could not be fetched ({e})")
             continue
-        t = Tree(label, r, is_loft=os.path.abspath(r) == ROOT)
+        t = Tree(label, r, is_loft=is_loft_tree(r))
         audit_tree(t, a, args.offline)
     if args.release:
         for k, (t, why) in sorted(TIERS.items()):

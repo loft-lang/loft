@@ -97,9 +97,13 @@ impl Cx<'_> {
                     );
                 }
             }
-            Parts::Short(..) => out.push_str(
-                "    uint16_t raw;\n    memcpy(&raw, loft_at(cx, s, r.rec, r.pos), 2);\n    loft_put(cx, b, raw ? (uint16_t) (raw - 1) : 0, 2, le);\n",
-            ),
+            // @FR-L-Narrow-Decode — a narrow integer's file form is its value, the bias undone.
+            Parts::Short(min, _) => {
+                let _ = writeln!(
+                    out,
+                    "    uint16_t raw;\n    memcpy(&raw, loft_at(cx, s, r.rec, r.pos), 2);\n    loft_put(cx, b, raw ? (uint16_t) (uint32_t) ((int64_t) raw - 1 + ({min})) : 0, 2, le);"
+                );
+            }
             Parts::ShortRaw(from, _) => {
                 let _ = writeln!(
                     out,
@@ -121,7 +125,11 @@ impl Cx<'_> {
                 if let Some(w) = self.raw_width(*elem)
                     && w == size as usize
                 {
-                    let order = if w == 1 { "1".to_string() } else { "le == loft_host_le(cx)".to_string() };
+                    let order = if w == 1 {
+                        "1".to_string()
+                    } else {
+                        "le == loft_host_le(cx)".to_string()
+                    };
                     let _ = writeln!(
                         out,
                         "    if (n && {order}) {{ loft_push(cx, b, (const char *) loft_at(cx, s, v, 8), (size_t) n * {w}); return; }}"
@@ -132,7 +140,13 @@ impl Cx<'_> {
                     "    for (uint32_t i = 0; i < n; i++) {{\n        loft_ref e = {{ r.store_nr, v, 8 + i * {size}, 0 }};\n        loft_ser{elem}(cx, b, e, le);\n    }}"
                 );
             }
-            // A plain enum and a byte: the stored byte.
+            Parts::Byte(min, _) if *min != 0 => {
+                let _ = writeln!(
+                    out,
+                    "    loft_push_char(cx, b, (char) (uint8_t) (uint32_t) ((int64_t) *loft_at(cx, s, r.rec, r.pos) + ({min})));"
+                );
+            }
+            // A plain enum and a byte from zero: the stored byte.
             _ => out.push_str("    loft_push_char(cx, b, (char) *loft_at(cx, s, r.rec, r.pos));\n"),
         }
     }
@@ -150,7 +164,7 @@ impl Cx<'_> {
                 _ => None,
             },
             Parts::Int(..) | Parts::IntRaw(..) => Some(4),
-            Parts::Byte(..) | Parts::Enum(..) => Some(1),
+            Parts::Byte(0, _) | Parts::Enum(..) => Some(1),
             _ => None,
         }
     }
@@ -172,13 +186,19 @@ impl Cx<'_> {
                     off += self.stores.binary_size(f.content);
                 }
             }
-            Parts::Short(..) => out.push_str(
-                "    uint16_t u = (uint16_t) loft_take(cx, d, 2, le);\n    loft_set_short(cx, r, 0, 0, u >= 0x8000 ? (int64_t) u - 0x10000 : (int64_t) u);\n",
-            ),
+            // @FR-L-Narrow-Decode — the file bytes are the value modulo the width: the one
+            // value in `[min, min + 65536)` they name is stored (loft#2757: the decode was
+            // signed, so a `u16` from 32768 up fell out of range).
+            Parts::Short(min, _) => {
+                let _ = writeln!(
+                    out,
+                    "    uint16_t u = (uint16_t) loft_take(cx, d, 2, le);\n    loft_set_short(cx, r, 0, {min}, (int64_t) ({min}) + (int64_t) (uint16_t) (u - (uint16_t) (int64_t) ({min})));"
+                );
+            }
             Parts::ShortRaw(from, _) => {
                 let _ = writeln!(
                     out,
-                    "    uint16_t u = (uint16_t) loft_take(cx, d, 2, le);\n    loft_set_short_raw(cx, r, 0, {from}, u >= 0x8000 ? (int64_t) u - 0x10000 : (int64_t) u);"
+                    "    uint16_t u = (uint16_t) loft_take(cx, d, 2, le);\n    loft_set_short_raw(cx, r, 0, {from}, (int64_t) ({from}) + (int64_t) (uint16_t) (u - (uint16_t) (int64_t) ({from})));"
                 );
             }
             Parts::Int(..) | Parts::IntRaw(..) => out.push_str(
@@ -196,6 +216,13 @@ impl Cx<'_> {
                         "    for (size_t i = 0; i < n / {wire}; i++) {{\n        loft_ref e = loft_vec_append(cx, r, {size});\n        loft_de{elem}(cx, e, le, d + i * {wire}, {wire});\n        loft_vec_finish(cx, r);\n    }}"
                     );
                 }
+            }
+            // The stored code of the value the byte names: `value - min`, modulo 256.
+            Parts::Byte(min, _) if *min != 0 => {
+                let _ = writeln!(
+                    out,
+                    "    *loft_at(cx, s, r.rec, r.pos) = (uint8_t) (uint32_t) ((int64_t) d[0] - ({min}));"
+                );
             }
             _ => out.push_str("    *loft_at(cx, s, r.rec, r.pos) = d[0];\n"),
         }

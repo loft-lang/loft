@@ -38,6 +38,8 @@ pub fn elide_borrows(b: ir::Bundle, o: scope_use_analysis::Ops, d_nr: integer) {
       scope_fn::make_independent(f, e, p.var);
       depend(f, e, p.source_base);
     }
+    scope_fn::make_independent(f, p.var, p.vdb);
+    depend(f, p.var, p.source_base);
     ev += [p.var];
     srcs += [p.source];
     evdb += [p.vdb];
@@ -52,7 +54,8 @@ pub fn elide_borrows(b: ir::Bundle, o: scope_use_analysis::Ops, d_nr: integer) {
     srcs: srcs,
     evdb: evdb
   };
-  b.data.definitions[d_nr].code = [elide_rewrite(d.code[0]!, x)];
+  nc = elide_rewrite(d.code[0]!, x);
+  b.data.definitions[d_nr].code = [nc];
 }
 
 // port: variables/mod.rs fn depend — `v`'s deps become exactly `[on]` (`Type::depending`).
@@ -104,7 +107,7 @@ fn first_var(args: vector<ir::Node>) -> integer {
 // port: move_elide.rs fn idiom_drop
 fn idiom_drop(s: ir::Node, x: ElideOps) -> boolean {
   match scope_fn::unspan(s) {
-    NdSet { var: v } => scope_fn::has(x.ev, v) || scope_fn::has(x.evdb, v),
+    NdSet { var: v } => scope_fn::has(x.evdb, v),
     NdCall { def_nr: d, args } => {
       t = first_var(args);
       if d == x.op_database || d == x.op_set_int4 || d == x.op_set_int {
@@ -123,10 +126,11 @@ fn idiom_drop(s: ir::Node, x: ElideOps) -> boolean {
 
 // port: move_elide.rs fn elide_rewrite
 fn elide_rewrite(n: ir::Node, x: ElideOps) -> ir::Node {
-  match scope_fn::unspan(n) {
-    NdVar { n: v } => for i in 0..len(x.ev) {
+  // The elided var's definition binds the source's place itself: one view, read in place.
+  match n {
+    NdSet { var: v } => for i in 0..len(x.ev) {
       if x.ev[i] == v {
-        return x.srcs[i]!;
+        return ir::NdSet { var: v, inner: x.srcs[i]! };
       }
     },
     _ => {}

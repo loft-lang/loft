@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — is a `&` parameter a live link DURING the call?  A second path to the same place tells (p3-field-links.md).
+// A scalar field through `&integer` (the callee reads the field through a second, read-only parameter).
+// EXPECT: 5 5
+struct L { v: integer, next: L? }
+struct List { head: L?, n: integer }
+struct Solid { head: L, n: integer }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+struct C { n: integer, m: integer }
+fn f(x: &integer, c: C) -> integer { x = 5; c.n }
+fn main() { c = C { n: 1, m: 2 }; inside = f(c.n, c); println("{inside} {c.n}"); }

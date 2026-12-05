@@ -29,8 +29,8 @@ pub struct Writes {
   active: vector<boolean>,
   // What a split table's writer never emits (`as_emitted_by_tables`), read as nothing: the
   // binds of these variables, and the mints and frees of these buffers.  Empty: nothing.
-  skip_sets: vector<boolean>,
-  skip_bufs: vector<boolean>,
+  pub skip_sets: vector<boolean>,
+  pub skip_bufs: vector<boolean>,
   // The functions known to write only in place (`in_place_only_writer`'s kept answers).
   in_place: vector<boolean>,
   // The definitions `callee_writes_only_its_buffer` is answering (`Facts::buffer_guard`).
@@ -62,7 +62,7 @@ fn pure_nullary(name: text) -> boolean {
 }
 
 fn read_only_collection(name: text) -> boolean {
-  for n in ["OpVectorIsNull", "OpRefIsNull", "OpConvBoolFromRef", "OpDistinctStore", "OpRefAlias", "OpEqRef", "OpNeRef", "OpGetVector", "OpGetVectorNullable", "OpLengthVector", "OpLengthSorted", "OpLengthHash", "OpLengthIndex", "OpLengthSpatial", "OpLengthTrie", "OpSizeVector", "OpSizeHash", "OpSizeIndex", "OpSizeSpatial", "OpSizeTrie", "OpSizeStruct", "OpGetInt", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetByte", "OpGetByteNullable", "OpGetSingle", "OpGetFloat", "OpGetBoolean", "OpGetCharacter", "OpGetEnum", "OpGetRef", "OpGetField", "OpGetDbRef", "OpGetText"] {
+  for n in ["OpVectorIsNull", "OpWalkBegin", "OpWalkVec", "OpWalkStep", "OpWalkIsLast", "OpWalkReordered", "OpCursorStageVecRemove", "OpCursorStageKeyedRemove", "OpRefIsNull", "OpConvBoolFromRef", "OpDistinctStore", "OpRefAlias", "OpEqRef", "OpNeRef", "OpGetVector", "OpGetVectorNullable", "OpVectorRef", "OpVectorRefNullable", "OpLengthVector", "OpLengthSorted", "OpLengthHash", "OpLengthIndex", "OpLengthSpatial", "OpLengthTrie", "OpSizeVector", "OpSizeHash", "OpSizeIndex", "OpSizeSpatial", "OpSizeTrie", "OpSizeStruct", "OpGetInt", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetByte", "OpGetByteNullable", "OpGetSingle", "OpGetFloat", "OpGetBoolean", "OpGetCharacter", "OpGetEnum", "OpGetRef", "OpGetField", "OpGetDbRef", "OpGetText"] {
     if n == name {
       return true;
     }

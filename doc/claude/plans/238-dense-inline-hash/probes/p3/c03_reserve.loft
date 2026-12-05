@@ -1,0 +1,24 @@
+// @FR-S-Inline P3 — growth from a reserve: 1000 into a reserve of 1000, 1000 into a reserve of
+// 100, and a reserve of 5000 taken after removing the 50 even keys of 0…99 then filling
+// 100…199: 150 live, Σ = 2500 (odd 1…99) + 14950 (100…199) = 17450.
+// @EXPECT: reserve 1000 499500 1000 499500 150 17450
+struct S16 { k: integer, v: integer }
+fn total(h: hash<S16[k]>) -> integer {
+  s = 0;
+  for e in h { s += e.v; }
+  s
+}
+fn main() {
+  a: hash<S16[k]> = [];
+  reserve(a, 1000);
+  for i in 0..1000 { a += [S16 { k: i, v: i }]; }
+  b: hash<S16[k]> = [];
+  reserve(b, 100);
+  for i in 0..1000 { b += [S16 { k: i, v: i }]; }
+  c: hash<S16[k]> = [];
+  for i in 0..100 { c += [S16 { k: i, v: i }]; }
+  for i in 0..100 { if i % 2 == 0 { c[i] = null; } }
+  reserve(c, 5000);
+  for i in 100..200 { c += [S16 { k: i, v: i }]; }
+  println("reserve {len(a)} {total(a)} {len(b)} {total(b)} {len(c)} {total(c)}");
+}

@@ -1,0 +1,5 @@
+// if c {S{..}} else {null}, returned
+struct D { id: integer }
+fn OpDrop(self: D) { println("drop{self.id}"); }
+fn maybe(c: boolean, k: integer) -> D? { if c { D { id: k } } else { null } }
+fn main() { for k in 1..5 { r = maybe(k % 2 == 1, k); if r != null { println("got{r.id}"); } else { println("null"); } } }

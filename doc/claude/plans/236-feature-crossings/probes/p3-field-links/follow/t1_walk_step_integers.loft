@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link that follows its element, as a walk does (p3-field-links.md § A link that follows its element).
+// Timing: the price of a REGISTERED walk: run it plain, then with LOFT_NO_WALK_PLAIN=1, on the ship tier.  The line before the last is the time in ms.
+// EXPECT: 299999700
+fn main() {
+  v: vector<integer> = [];
+  for i in 0..1000000 { v += [i % 7]; }
+  s = 0;
+  t0 = ticks();
+  for k in 0..100 { for x in v { s += x; } }
+  t1 = ticks();
+  println("{(t1 - t0) / 1000}");
+  println("{s}");
+}

@@ -36,7 +36,7 @@ fn place(rs: vector<Run>, base: integer) -> text {
 fn rewrite(rs: vector<Run>, w: Run) -> text {
   t = "";
   for rj in 0..len(rs) {
-    r = rs[rj]?;
+    r = &rs[rj];
     a = 100 + len(r.str);
     r.str = w.str;
     b = 100 + len(r.str);

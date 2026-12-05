@@ -23,8 +23,8 @@
 <nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-cursors.html">Cursors</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-json-the-struct-bridge.html">JSON: the struct bridge</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
 <h1>audio_bus source</h1>
 <article>
-<p><a href="lib-audio_bus.html">← audio_bus</a> · <a href="lib-audio_bus-api.html">API reference</a> · version 0.2.0</p>
-<p class="lib-legend">2 file(s), 479 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
+<p><a href="lib-audio_bus.html">← audio_bus</a> · <a href="lib-audio_bus-api.html">API reference</a> · version 0.2.1</p>
+<p class="lib-legend">2 file(s), 482 lines. This is the source the published version ships, and it is loft — the library is written in the same language you call it from.</p>
 <h2 id="items">Public items</h2>
 <p class="lib-legend">A <em>worked example</em> is a call site the author chose as the thing to read first. <em>Call sites</em> are every line naming the item, found mechanically over the source with comments excluded — so an item with no worked example is not an item nobody uses.</p>
 <table class="lib-table">
@@ -33,24 +33,24 @@
 <tr><td><code>Voice</code> <span class="search-kind">struct</span></td><td><a href="#src-audio-bus-loft-L49">49</a></td><td>—</td><td><a href="#src-audio-bus-loft-L62">62</a> <a href="#src-audio-bus-loft-L132">132</a></td></tr>
 <tr><td><code>Mixer</code> <span class="search-kind">struct</span></td><td><a href="#src-audio-bus-loft-L60">60</a></td><td>—</td><td><a href="#src-audio-bus-loft-L76">76</a> <a href="#src-audio-bus-loft-L77">77</a> <a href="#src-audio-bus-loft-L87">87</a> <a href="#src-audio-bus-loft-L100">100</a> <a href="#src-audio-bus-loft-L118">118</a> <a href="#src-audio-bus-loft-L129">129</a> … (20 total)</td></tr>
 <tr><td><code>MASTER</code> <span class="search-kind">const</span></td><td><a href="#src-audio-bus-loft-L66">66</a></td><td>—</td><td><a href="#src-audio-bus-loft-L78">78</a> <a href="#src-audio-bus-loft-L87">87</a> <a href="#tests-bus-loft-L15">15</a> <a href="#tests-bus-loft-L16">16</a> <a href="#tests-bus-loft-L23">23</a> <a href="#tests-bus-loft-L26">26</a> … (10 total)</td></tr>
-<tr><td><code>MAX_DEPTH</code> <span class="search-kind">const</span></td><td><a href="#src-audio-bus-loft-L73">73</a></td><td>—</td><td><a href="#src-audio-bus-loft-L103">103</a> <a href="#src-audio-bus-loft-L261">261</a></td></tr>
-<tr><td><code>mixer</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L76">76</a></td><td>—</td><td><a href="#tests-bus-loft-L14">14</a> <a href="#tests-bus-loft-L46">46</a> <a href="#tests-bus-loft-L105">105</a> <a href="#tests-bus-loft-L115">115</a> <a href="#tests-bus-loft-L125">125</a> <a href="#tests-bus-loft-L132">132</a> … (7 total)</td></tr>
-<tr><td><code>add</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L87">87</a></td><td>—</td><td><a href="#tests-bus-loft-L15">15</a> <a href="#tests-bus-loft-L16">16</a> <a href="#tests-bus-loft-L17">17</a> <a href="#tests-bus-loft-L36">36</a> <a href="#tests-bus-loft-L37">37</a> <a href="#tests-bus-loft-L133">133</a> … (7 total)</td></tr>
+<tr><td><code>MAX_DEPTH</code> <span class="search-kind">const</span></td><td><a href="#src-audio-bus-loft-L73">73</a></td><td>—</td><td><a href="#src-audio-bus-loft-L103">103</a> <a href="#src-audio-bus-loft-L263">263</a></td></tr>
+<tr><td><code>mixer</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L76">76</a></td><td>—</td><td><a href="#tests-bus-loft-L14">14</a> <a href="#tests-bus-loft-L46">46</a> <a href="#tests-bus-loft-L106">106</a> <a href="#tests-bus-loft-L116">116</a> <a href="#tests-bus-loft-L126">126</a> <a href="#tests-bus-loft-L133">133</a> … (7 total)</td></tr>
+<tr><td><code>add</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L87">87</a></td><td>—</td><td><a href="#tests-bus-loft-L15">15</a> <a href="#tests-bus-loft-L16">16</a> <a href="#tests-bus-loft-L17">17</a> <a href="#tests-bus-loft-L36">36</a> <a href="#tests-bus-loft-L37">37</a> <a href="#tests-bus-loft-L134">134</a> … (7 total)</td></tr>
 <tr><td><code>gain</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L100">100</a></td><td>—</td><td><a href="#src-audio-bus-loft-L121">121</a> <a href="#src-audio-bus-loft-L150">150</a> <a href="#src-audio-bus-loft-L159">159</a> <a href="#tests-bus-loft-L23">23</a> <a href="#tests-bus-loft-L24">24</a> <a href="#tests-bus-loft-L25">25</a> … (10 total)</td></tr>
 <tr><td><code>level</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L118">118</a></td><td>—</td><td><a href="#src-audio-bus-loft-L133">133</a> <a href="#tests-bus-loft-L23">23</a> <a href="#tests-bus-loft-L28">28</a> <a href="#tests-bus-loft-L43">43</a> <a href="#tests-bus-loft-L45">45</a> <a href="#tests-bus-loft-L46">46</a> … (14 total)</td></tr>
-<tr><td><code>attach</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L129">129</a></td><td>—</td><td><a href="#src-audio-bus-loft-L152">152</a> <a href="#tests-bus-loft-L42">42</a> <a href="#tests-bus-loft-L47">47</a> <a href="#tests-bus-loft-L81">81</a> <a href="#tests-bus-loft-L99">99</a> <a href="#tests-bus-loft-L100">100</a> … (9 total)</td></tr>
-<tr><td><code>detach</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L138">138</a></td><td>—</td><td><a href="#tests-bus-loft-L114">114</a></td></tr>
-<tr><td><code>play</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L147">147</a></td><td>—</td><td><a href="#src-audio-bus-loft-L150">150</a> <a href="#tests-bus-loft-L147">147</a> <a href="#tests-bus-loft-L150">150</a> <a href="#tests-bus-loft-L173">173</a> <a href="#tests-bus-loft-L183">183</a> <a href="#tests-bus-loft-L193">193</a> … (8 total)</td></tr>
-<tr><td><code>set_volume</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L168">168</a></td><td>—</td><td><a href="#src-audio-bus-loft-L133">133</a> <a href="#src-audio-bus-loft-L159">159</a> <a href="#tests-bus-loft-L26">26</a> <a href="#tests-bus-loft-L35">35</a> <a href="#tests-bus-loft-L44">44</a> <a href="#tests-bus-loft-L55">55</a> … (9 total)</td></tr>
+<tr><td><code>attach</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L129">129</a></td><td>—</td><td><a href="#src-audio-bus-loft-L152">152</a> <a href="#tests-bus-loft-L42">42</a> <a href="#tests-bus-loft-L47">47</a> <a href="#tests-bus-loft-L82">82</a> <a href="#tests-bus-loft-L100">100</a> <a href="#tests-bus-loft-L101">101</a> … (9 total)</td></tr>
+<tr><td><code>detach</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L138">138</a></td><td>—</td><td><a href="#tests-bus-loft-L115">115</a></td></tr>
+<tr><td><code>play</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L147">147</a></td><td>—</td><td><a href="#src-audio-bus-loft-L150">150</a> <a href="#tests-bus-loft-L148">148</a> <a href="#tests-bus-loft-L151">151</a> <a href="#tests-bus-loft-L174">174</a> <a href="#tests-bus-loft-L184">184</a> <a href="#tests-bus-loft-L194">194</a> … (8 total)</td></tr>
+<tr><td><code>set_volume</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L168">168</a></td><td>—</td><td><a href="#src-audio-bus-loft-L133">133</a> <a href="#src-audio-bus-loft-L159">159</a> <a href="#tests-bus-loft-L26">26</a> <a href="#tests-bus-loft-L35">35</a> <a href="#tests-bus-loft-L44">44</a> <a href="#tests-bus-loft-L56">56</a> … (9 total)</td></tr>
 <tr><td><code>volume</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L177">177</a></td><td>—</td><td><a href="#src-audio-bus-loft-L87">87</a> <a href="#src-audio-bus-loft-L91">91</a> <a href="#src-audio-bus-loft-L129">129</a> <a href="#src-audio-bus-loft-L132">132</a> <a href="#src-audio-bus-loft-L147">147</a> <a href="#src-audio-bus-loft-L150">150</a> … (18 total)</td></tr>
-<tr><td><code>duck</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L190">190</a></td><td>—</td><td><a href="#tests-bus-loft-L58">58</a> <a href="#tests-bus-loft-L70">70</a> <a href="#tests-bus-loft-L71">71</a> <a href="#tests-bus-loft-L72">72</a> <a href="#tests-bus-loft-L75">75</a> <a href="#tests-bus-loft-L83">83</a> … (10 total)</td></tr>
-<tr><td><code>unduck</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L204">204</a></td><td>—</td><td><a href="#tests-bus-loft-L60">60</a> <a href="#tests-bus-loft-L73">73</a> <a href="#tests-bus-loft-L76">76</a> <a href="#tests-bus-loft-L85">85</a> <a href="#tests-bus-loft-L196">196</a></td></tr>
-<tr><td><code>ducked</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L215">215</a></td><td>—</td><td><a href="#tests-bus-loft-L58">58</a> <a href="#tests-bus-loft-L59">59</a> <a href="#tests-bus-loft-L64">64</a> <a href="#tests-bus-loft-L195">195</a></td></tr>
-<tr><td><code>pan</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L223">223</a></td><td>—</td><td><a href="#src-audio-bus-loft-L148">148</a> <a href="#src-audio-bus-loft-L150">150</a> <a href="#tests-bus-loft-L122">122</a> <a href="#tests-bus-loft-L123">123</a></td></tr>
-<tr><td><code>stop</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L229">229</a></td><td>—</td><td><a href="#src-audio-bus-loft-L231">231</a> <a href="#src-audio-bus-loft-L243">243</a> <a href="#tests-bus-loft-L116">116</a> <a href="#tests-bus-loft-L124">124</a> <a href="#tests-bus-loft-L126">126</a></td></tr>
-<tr><td><code>stop_bus</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L239">239</a></td><td>—</td><td><a href="#tests-bus-loft-L104">104</a> <a href="#tests-bus-loft-L116">116</a> <a href="#tests-bus-loft-L207">207</a></td></tr>
-<tr><td><code>stop_all</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L250">250</a></td><td>—</td><td><a href="#src-audio-bus-loft-L253">253</a> <a href="#tests-bus-loft-L107">107</a> <a href="#tests-bus-loft-L108">108</a> <a href="#tests-bus-loft-L127">127</a> <a href="#tests-bus-loft-L149">149</a></td></tr>
-<tr><td><code>under</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L259">259</a></td><td>—</td><td><a href="#src-audio-bus-loft-L241">241</a> <a href="#tests-bus-loft-L24">24</a> <a href="#tests-bus-loft-L102">102</a> <a href="#tests-bus-loft-L103">103</a> <a href="#tests-bus-loft-L137">137</a> <a href="#tests-bus-loft-L207">207</a></td></tr>
+<tr><td><code>duck</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L191">191</a></td><td><a href="#tests-bus-loft-L50">BUS-001</a></td><td><a href="#tests-bus-loft-L59">59</a> <a href="#tests-bus-loft-L71">71</a> <a href="#tests-bus-loft-L72">72</a> <a href="#tests-bus-loft-L73">73</a> <a href="#tests-bus-loft-L76">76</a> <a href="#tests-bus-loft-L84">84</a> … (10 total)</td></tr>
+<tr><td><code>unduck</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L206">206</a></td><td><a href="#tests-bus-loft-L50">BUS-001</a></td><td><a href="#tests-bus-loft-L61">61</a> <a href="#tests-bus-loft-L74">74</a> <a href="#tests-bus-loft-L77">77</a> <a href="#tests-bus-loft-L86">86</a> <a href="#tests-bus-loft-L197">197</a></td></tr>
+<tr><td><code>ducked</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L217">217</a></td><td>—</td><td><a href="#tests-bus-loft-L59">59</a> <a href="#tests-bus-loft-L60">60</a> <a href="#tests-bus-loft-L65">65</a> <a href="#tests-bus-loft-L196">196</a></td></tr>
+<tr><td><code>pan</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L225">225</a></td><td>—</td><td><a href="#src-audio-bus-loft-L148">148</a> <a href="#src-audio-bus-loft-L150">150</a> <a href="#tests-bus-loft-L123">123</a> <a href="#tests-bus-loft-L124">124</a></td></tr>
+<tr><td><code>stop</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L231">231</a></td><td>—</td><td><a href="#src-audio-bus-loft-L233">233</a> <a href="#src-audio-bus-loft-L245">245</a> <a href="#tests-bus-loft-L117">117</a> <a href="#tests-bus-loft-L125">125</a> <a href="#tests-bus-loft-L127">127</a></td></tr>
+<tr><td><code>stop_bus</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L241">241</a></td><td>—</td><td><a href="#tests-bus-loft-L105">105</a> <a href="#tests-bus-loft-L117">117</a> <a href="#tests-bus-loft-L208">208</a></td></tr>
+<tr><td><code>stop_all</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L252">252</a></td><td>—</td><td><a href="#src-audio-bus-loft-L255">255</a> <a href="#tests-bus-loft-L108">108</a> <a href="#tests-bus-loft-L109">109</a> <a href="#tests-bus-loft-L128">128</a> <a href="#tests-bus-loft-L150">150</a></td></tr>
+<tr><td><code>under</code> <span class="search-kind">fn</span></td><td><a href="#src-audio-bus-loft-L261">261</a></td><td>—</td><td><a href="#src-audio-bus-loft-L243">243</a> <a href="#tests-bus-loft-L24">24</a> <a href="#tests-bus-loft-L103">103</a> <a href="#tests-bus-loft-L104">104</a> <a href="#tests-bus-loft-L138">138</a> <a href="#tests-bus-loft-L208">208</a></td></tr>
 </table>
 <h2 id="src-audio-bus-loft">src/audio_bus.loft</h2>
 <pre class="src"><code><span id="src-audio-bus-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -221,7 +221,7 @@
 <span id="src-audio-bus-loft-L166"><span class="cm">/// negative gain inverts a waveform rather than quietening it, which is not what</span></span>
 <span id="src-audio-bus-loft-L167"><span class="cm">/// any caller of a volume control means.</span></span>
 <span id="src-audio-bus-loft-L168"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">set_volume</span>(m: <span class="en">Mixer</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>, volume: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
-<span id="src-audio-bus-loft-L169">  sv_b = m.buses[name];</span>
+<span id="src-audio-bus-loft-L169">  sv_b = &amp;m.buses[name];</span>
 <span id="src-audio-bus-loft-L170">  <span class="kw">if</span> sv_b == <span class="kw">null</span> { <span class="kw">return</span> <span class="kw">false</span> }</span>
 <span id="src-audio-bus-loft-L171">  sv_b.bs_volume = <span class="kw">if</span> volume &lt; <span class="nm">0.0</span> { <span class="nm">0.0</span> } <span class="kw">else</span> { volume };</span>
 <span id="src-audio-bus-loft-L172">  <span class="fn-call">reapply</span>(m);</span>
@@ -242,86 +242,88 @@
 <span id="src-audio-bus-loft-L187"><span class="cm">/// to: a duck inside a duck must not make the first one's restore a guess.</span></span>
 <span id="src-audio-bus-loft-L188"><span class="cm">///</span></span>
 <span id="src-audio-bus-loft-L189"><span class="cm">/// Answers false for a bus that does not exist.</span></span>
-<span id="src-audio-bus-loft-L190"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">duck</span>(m: <span class="en">Mixer</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>, to: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
-<span id="src-audio-bus-loft-L191">  dk_b = m.buses[name];</span>
-<span id="src-audio-bus-loft-L192">  <span class="kw">if</span> dk_b == <span class="kw">null</span> { <span class="kw">return</span> <span class="kw">false</span> }</span>
-<span id="src-audio-bus-loft-L193">  <span class="kw">if</span> dk_b.bs_before &lt; <span class="nm">0.0</span> { dk_b.bs_before = dk_b.bs_volume; }</span>
-<span id="src-audio-bus-loft-L194">  dk_b.bs_volume = <span class="kw">if</span> to &lt; <span class="nm">0.0</span> { <span class="nm">0.0</span> } <span class="kw">else</span> { to };</span>
-<span id="src-audio-bus-loft-L195">  <span class="fn-call">reapply</span>(m);</span>
-<span id="src-audio-bus-loft-L196">  <span class="kw">true</span></span>
-<span id="src-audio-bus-loft-L197">}</span>
-<span id="src-audio-bus-loft-L198"></span>
-<span id="src-audio-bus-loft-L199"><span class="cm">/// Lift a duck, putting back the exact level it replaced.</span></span>
-<span id="src-audio-bus-loft-L200"><span class="cm">///</span></span>
-<span id="src-audio-bus-loft-L201"><span class="cm">/// Answers false for a bus that does not exist or is not ducked — the second is</span></span>
-<span id="src-audio-bus-loft-L202"><span class="cm">/// worth an answer rather than a shrug, because an unduck that finds nothing to</span></span>
-<span id="src-audio-bus-loft-L203"><span class="cm">/// lift means a duck and its lift have come apart somewhere.</span></span>
-<span id="src-audio-bus-loft-L204"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">unduck</span>(m: <span class="en">Mixer</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
-<span id="src-audio-bus-loft-L205">  ud_b = m.buses[name];</span>
-<span id="src-audio-bus-loft-L206">  <span class="kw">if</span> ud_b == <span class="kw">null</span> { <span class="kw">return</span> <span class="kw">false</span> }</span>
-<span id="src-audio-bus-loft-L207">  <span class="kw">if</span> ud_b.bs_before &lt; <span class="nm">0.0</span> { <span class="kw">return</span> <span class="kw">false</span> }</span>
-<span id="src-audio-bus-loft-L208">  ud_b.bs_volume = ud_b.bs_before;</span>
-<span id="src-audio-bus-loft-L209">  ud_b.bs_before = -<span class="nm">1.0</span>;</span>
-<span id="src-audio-bus-loft-L210">  <span class="fn-call">reapply</span>(m);</span>
-<span id="src-audio-bus-loft-L211">  <span class="kw">true</span></span>
-<span id="src-audio-bus-loft-L212">}</span>
-<span id="src-audio-bus-loft-L213"></span>
-<span id="src-audio-bus-loft-L214"><span class="cm">/// Is this bus ducked right now?</span></span>
-<span id="src-audio-bus-loft-L215"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">ducked</span>(m: const <span class="en">Mixer</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
-<span id="src-audio-bus-loft-L216">  dd_b = m.buses[name];</span>
-<span id="src-audio-bus-loft-L217">  <span class="kw">if</span> dd_b == <span class="kw">null</span> { <span class="kw">return</span> <span class="kw">false</span> }</span>
-<span id="src-audio-bus-loft-L218">  dd_b.bs_before &gt;= <span class="nm">0.0</span></span>
-<span id="src-audio-bus-loft-L219">}</span>
-<span id="src-audio-bus-loft-L220"></span>
-<span id="src-audio-bus-loft-L221"><span class="cm">/// Move one playing sound across the stereo field. The mixer keeps the voice</span></span>
-<span id="src-audio-bus-loft-L222"><span class="cm">/// list, so this is where a caller already is.</span></span>
-<span id="src-audio-bus-loft-L223"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">pan</span>(m: const <span class="en">Mixer</span>, sink: <span class="ty"><a href="stdlib-types.html">integer</a></span>, position: <span class="ty"><a href="stdlib-types.html">float</a></span>) {</span>
-<span id="src-audio-bus-loft-L224">  <span class="kw">if</span> m.voices[sink] == <span class="kw">null</span> { <span class="kw">return</span> }</span>
-<span id="src-audio-bus-loft-L225">  audio::<span class="fn-call">set_pan</span>(sink, position);</span>
-<span id="src-audio-bus-loft-L226">}</span>
-<span id="src-audio-bus-loft-L227"></span>
-<span id="src-audio-bus-loft-L228"><span class="cm">/// Stop one sound and forget it.</span></span>
-<span id="src-audio-bus-loft-L229"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">stop</span>(m: <span class="en">Mixer</span>, sink: <span class="ty"><a href="stdlib-types.html">integer</a></span>) {</span>
-<span id="src-audio-bus-loft-L230">  <span class="kw">if</span> m.voices[sink] == <span class="kw">null</span> { <span class="kw">return</span> }</span>
-<span id="src-audio-bus-loft-L231">  audio::<span class="fn-call">stop</span>(sink);</span>
-<span id="src-audio-bus-loft-L232">  m.voices[sink] = <span class="kw">null</span>;</span>
-<span id="src-audio-bus-loft-L233">}</span>
-<span id="src-audio-bus-loft-L234"></span>
-<span id="src-audio-bus-loft-L235"><span class="cm">/// Stop every sound on a bus — and on the buses under it.</span></span>
-<span id="src-audio-bus-loft-L236"><span class="cm">///</span></span>
-<span id="src-audio-bus-loft-L237"><span class="cm">/// Answers how many it stopped, because "the scene is over, silence its sounds"</span></span>
-<span id="src-audio-bus-loft-L238"><span class="cm">/// is a claim a caller may want to check rather than assume.</span></span>
-<span id="src-audio-bus-loft-L239"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">stop_bus</span>(m: <span class="en">Mixer</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-audio-bus-loft-L240">  sb_gone: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-audio-bus-loft-L241">  <span class="kw">for</span> v <span class="kw">in</span> m.voices <span class="kw">if</span> <span class="fn-call">under</span>(m, v.vc_bus, name) { sb_gone += [v.vc_sink]; }</span>
-<span id="src-audio-bus-loft-L242">  <span class="kw">for</span> s <span class="kw">in</span> sb_gone {</span>
-<span id="src-audio-bus-loft-L243">    audio::<span class="fn-call">stop</span>(s);</span>
-<span id="src-audio-bus-loft-L244">    m.voices[s] = <span class="kw">null</span>;</span>
-<span id="src-audio-bus-loft-L245">  }</span>
-<span id="src-audio-bus-loft-L246">  <span class="bi"><a href="stdlib-text.html">len</a></span>(sb_gone)</span>
-<span id="src-audio-bus-loft-L247">}</span>
-<span id="src-audio-bus-loft-L248"></span>
-<span id="src-audio-bus-loft-L249"><span class="cm">/// Stop everything, on every bus.</span></span>
-<span id="src-audio-bus-loft-L250"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">stop_all</span>(m: <span class="en">Mixer</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="src-audio-bus-loft-L251">  sa_gone: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
-<span id="src-audio-bus-loft-L252">  <span class="kw">for</span> v <span class="kw">in</span> m.voices { sa_gone += [v.vc_sink]; }</span>
-<span id="src-audio-bus-loft-L253">  audio::<span class="fn-call">stop_all</span>();</span>
-<span id="src-audio-bus-loft-L254">  <span class="kw">for</span> s <span class="kw">in</span> sa_gone { m.voices[s] = <span class="kw">null</span>; }</span>
-<span id="src-audio-bus-loft-L255">  <span class="bi"><a href="stdlib-text.html">len</a></span>(sa_gone)</span>
-<span id="src-audio-bus-loft-L256">}</span>
-<span id="src-audio-bus-loft-L257"></span>
-<span id="src-audio-bus-loft-L258"><span class="cm">/// Is `name` at or below `ancestor` in the tree?</span></span>
-<span id="src-audio-bus-loft-L259"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">under</span>(m: const <span class="en">Mixer</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>, ancestor: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
-<span id="src-audio-bus-loft-L260">  un_at = name;</span>
-<span id="src-audio-bus-loft-L261">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span><span class="en">MAX_DEPTH</span> {</span>
-<span id="src-audio-bus-loft-L262">    <span class="kw">if</span> un_at == ancestor { <span class="kw">return</span> <span class="kw">true</span> }</span>
-<span id="src-audio-bus-loft-L263">    <span class="kw">if</span> un_at == <span class="st">""</span> { <span class="kw">return</span> <span class="kw">false</span> }</span>
-<span id="src-audio-bus-loft-L264">    un_b = m.buses[un_at];</span>
-<span id="src-audio-bus-loft-L265">    <span class="kw">if</span> un_b == <span class="kw">null</span> { <span class="kw">return</span> <span class="kw">false</span> }</span>
-<span id="src-audio-bus-loft-L266">    un_at = un_b.bs_parent?;</span>
-<span id="src-audio-bus-loft-L267">  }</span>
-<span id="src-audio-bus-loft-L268">  <span class="kw">false</span></span>
-<span id="src-audio-bus-loft-L269">}</span>
+<span id="src-audio-bus-loft-L190"><span class="cm">// Example: @BUS-001</span></span>
+<span id="src-audio-bus-loft-L191"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">duck</span>(m: <span class="en">Mixer</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>, to: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-audio-bus-loft-L192">  dk_b = &amp;m.buses[name];</span>
+<span id="src-audio-bus-loft-L193">  <span class="kw">if</span> dk_b == <span class="kw">null</span> { <span class="kw">return</span> <span class="kw">false</span> }</span>
+<span id="src-audio-bus-loft-L194">  <span class="kw">if</span> dk_b.bs_before &lt; <span class="nm">0.0</span> { dk_b.bs_before = dk_b.bs_volume; }</span>
+<span id="src-audio-bus-loft-L195">  dk_b.bs_volume = <span class="kw">if</span> to &lt; <span class="nm">0.0</span> { <span class="nm">0.0</span> } <span class="kw">else</span> { to };</span>
+<span id="src-audio-bus-loft-L196">  <span class="fn-call">reapply</span>(m);</span>
+<span id="src-audio-bus-loft-L197">  <span class="kw">true</span></span>
+<span id="src-audio-bus-loft-L198">}</span>
+<span id="src-audio-bus-loft-L199"></span>
+<span id="src-audio-bus-loft-L200"><span class="cm">/// Lift a duck, putting back the exact level it replaced.</span></span>
+<span id="src-audio-bus-loft-L201"><span class="cm">///</span></span>
+<span id="src-audio-bus-loft-L202"><span class="cm">/// Answers false for a bus that does not exist or is not ducked — the second is</span></span>
+<span id="src-audio-bus-loft-L203"><span class="cm">/// worth an answer rather than a shrug, because an unduck that finds nothing to</span></span>
+<span id="src-audio-bus-loft-L204"><span class="cm">/// lift means a duck and its lift have come apart somewhere.</span></span>
+<span id="src-audio-bus-loft-L205"><span class="cm">// Example: @BUS-001</span></span>
+<span id="src-audio-bus-loft-L206"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">unduck</span>(m: <span class="en">Mixer</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-audio-bus-loft-L207">  ud_b = &amp;m.buses[name];</span>
+<span id="src-audio-bus-loft-L208">  <span class="kw">if</span> ud_b == <span class="kw">null</span> { <span class="kw">return</span> <span class="kw">false</span> }</span>
+<span id="src-audio-bus-loft-L209">  <span class="kw">if</span> ud_b.bs_before &lt; <span class="nm">0.0</span> { <span class="kw">return</span> <span class="kw">false</span> }</span>
+<span id="src-audio-bus-loft-L210">  ud_b.bs_volume = ud_b.bs_before;</span>
+<span id="src-audio-bus-loft-L211">  ud_b.bs_before = -<span class="nm">1.0</span>;</span>
+<span id="src-audio-bus-loft-L212">  <span class="fn-call">reapply</span>(m);</span>
+<span id="src-audio-bus-loft-L213">  <span class="kw">true</span></span>
+<span id="src-audio-bus-loft-L214">}</span>
+<span id="src-audio-bus-loft-L215"></span>
+<span id="src-audio-bus-loft-L216"><span class="cm">/// Is this bus ducked right now?</span></span>
+<span id="src-audio-bus-loft-L217"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">ducked</span>(m: const <span class="en">Mixer</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-audio-bus-loft-L218">  dd_b = m.buses[name];</span>
+<span id="src-audio-bus-loft-L219">  <span class="kw">if</span> dd_b == <span class="kw">null</span> { <span class="kw">return</span> <span class="kw">false</span> }</span>
+<span id="src-audio-bus-loft-L220">  dd_b.bs_before &gt;= <span class="nm">0.0</span></span>
+<span id="src-audio-bus-loft-L221">}</span>
+<span id="src-audio-bus-loft-L222"></span>
+<span id="src-audio-bus-loft-L223"><span class="cm">/// Move one playing sound across the stereo field. The mixer keeps the voice</span></span>
+<span id="src-audio-bus-loft-L224"><span class="cm">/// list, so this is where a caller already is.</span></span>
+<span id="src-audio-bus-loft-L225"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">pan</span>(m: const <span class="en">Mixer</span>, sink: <span class="ty"><a href="stdlib-types.html">integer</a></span>, position: <span class="ty"><a href="stdlib-types.html">float</a></span>) {</span>
+<span id="src-audio-bus-loft-L226">  <span class="kw">if</span> m.voices[sink] == <span class="kw">null</span> { <span class="kw">return</span> }</span>
+<span id="src-audio-bus-loft-L227">  audio::<span class="fn-call">set_pan</span>(sink, position);</span>
+<span id="src-audio-bus-loft-L228">}</span>
+<span id="src-audio-bus-loft-L229"></span>
+<span id="src-audio-bus-loft-L230"><span class="cm">/// Stop one sound and forget it.</span></span>
+<span id="src-audio-bus-loft-L231"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">stop</span>(m: <span class="en">Mixer</span>, sink: <span class="ty"><a href="stdlib-types.html">integer</a></span>) {</span>
+<span id="src-audio-bus-loft-L232">  <span class="kw">if</span> m.voices[sink] == <span class="kw">null</span> { <span class="kw">return</span> }</span>
+<span id="src-audio-bus-loft-L233">  audio::<span class="fn-call">stop</span>(sink);</span>
+<span id="src-audio-bus-loft-L234">  m.voices[sink] = <span class="kw">null</span>;</span>
+<span id="src-audio-bus-loft-L235">}</span>
+<span id="src-audio-bus-loft-L236"></span>
+<span id="src-audio-bus-loft-L237"><span class="cm">/// Stop every sound on a bus — and on the buses under it.</span></span>
+<span id="src-audio-bus-loft-L238"><span class="cm">///</span></span>
+<span id="src-audio-bus-loft-L239"><span class="cm">/// Answers how many it stopped, because "the scene is over, silence its sounds"</span></span>
+<span id="src-audio-bus-loft-L240"><span class="cm">/// is a claim a caller may want to check rather than assume.</span></span>
+<span id="src-audio-bus-loft-L241"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">stop_bus</span>(m: <span class="en">Mixer</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-audio-bus-loft-L242">  sb_gone: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-audio-bus-loft-L243">  <span class="kw">for</span> v <span class="kw">in</span> m.voices <span class="kw">if</span> <span class="fn-call">under</span>(m, v.vc_bus, name) { sb_gone += [v.vc_sink]; }</span>
+<span id="src-audio-bus-loft-L244">  <span class="kw">for</span> s <span class="kw">in</span> sb_gone {</span>
+<span id="src-audio-bus-loft-L245">    audio::<span class="fn-call">stop</span>(s);</span>
+<span id="src-audio-bus-loft-L246">    m.voices[s] = <span class="kw">null</span>;</span>
+<span id="src-audio-bus-loft-L247">  }</span>
+<span id="src-audio-bus-loft-L248">  <span class="bi"><a href="stdlib-text.html">len</a></span>(sb_gone)</span>
+<span id="src-audio-bus-loft-L249">}</span>
+<span id="src-audio-bus-loft-L250"></span>
+<span id="src-audio-bus-loft-L251"><span class="cm">/// Stop everything, on every bus.</span></span>
+<span id="src-audio-bus-loft-L252"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">stop_all</span>(m: <span class="en">Mixer</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="src-audio-bus-loft-L253">  sa_gone: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];</span>
+<span id="src-audio-bus-loft-L254">  <span class="kw">for</span> v <span class="kw">in</span> m.voices { sa_gone += [v.vc_sink]; }</span>
+<span id="src-audio-bus-loft-L255">  audio::<span class="fn-call">stop_all</span>();</span>
+<span id="src-audio-bus-loft-L256">  <span class="kw">for</span> s <span class="kw">in</span> sa_gone { m.voices[s] = <span class="kw">null</span>; }</span>
+<span id="src-audio-bus-loft-L257">  <span class="bi"><a href="stdlib-text.html">len</a></span>(sa_gone)</span>
+<span id="src-audio-bus-loft-L258">}</span>
+<span id="src-audio-bus-loft-L259"></span>
+<span id="src-audio-bus-loft-L260"><span class="cm">/// Is `name` at or below `ancestor` in the tree?</span></span>
+<span id="src-audio-bus-loft-L261"><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">under</span>(m: const <span class="en">Mixer</span>, name: <span class="ty"><a href="stdlib-types.html">text</a></span>, ancestor: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> {</span>
+<span id="src-audio-bus-loft-L262">  un_at = name;</span>
+<span id="src-audio-bus-loft-L263">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..</span><span class="en">MAX_DEPTH</span> {</span>
+<span id="src-audio-bus-loft-L264">    <span class="kw">if</span> un_at == ancestor { <span class="kw">return</span> <span class="kw">true</span> }</span>
+<span id="src-audio-bus-loft-L265">    <span class="kw">if</span> un_at == <span class="st">""</span> { <span class="kw">return</span> <span class="kw">false</span> }</span>
+<span id="src-audio-bus-loft-L266">    un_b = m.buses[un_at];</span>
+<span id="src-audio-bus-loft-L267">    <span class="kw">if</span> un_b == <span class="kw">null</span> { <span class="kw">return</span> <span class="kw">false</span> }</span>
+<span id="src-audio-bus-loft-L268">    un_at = un_b.bs_parent?;</span>
+<span id="src-audio-bus-loft-L269">  }</span>
+<span id="src-audio-bus-loft-L270">  <span class="kw">false</span></span>
+<span id="src-audio-bus-loft-L271">}</span>
 </code></pre>
 <h2 id="tests-bus-loft">tests/bus.loft</h2>
 <pre class="src"><code><span id="tests-bus-loft-L1"><span class="cm">// Copyright (c) 2026 Jurjen Stellingwerff</span></span>
@@ -373,166 +375,167 @@
 <span id="tests-bus-loft-L47">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!audio_bus::<span class="fn-call">attach</span>(m, <span class="nm">3</span>, <span class="st">"voices"</span>, <span class="nm">1.0</span>), <span class="st">"and a bus nobody declared takes none"</span>);</span>
 <span id="tests-bus-loft-L48">}</span>
 <span id="tests-bus-loft-L49"></span>
-<span id="tests-bus-loft-L50"><span class="kw">fn</span> <span class="fn-call">test_a_duck_restores_exactly</span>() {</span>
-<span id="tests-bus-loft-L51">  <span class="cm">// The one thing this package exists to get right.  0.35 is chosen because</span></span>
-<span id="tests-bus-loft-L52">  <span class="cm">// dividing the gain back out is EXACTLY where the drift would be visible:</span></span>
-<span id="tests-bus-loft-L53">  <span class="cm">// 0.35 has no exact binary form, so a restore that computes cannot land.</span></span>
-<span id="tests-bus-loft-L54">  m = <span class="fn-call">a_mixer</span>();</span>
-<span id="tests-bus-loft-L55">  _ = audio_bus::<span class="fn-call">set_volume</span>(m, <span class="st">"music"</span>, <span class="nm">0.35</span>);</span>
-<span id="tests-bus-loft-L56">  before = audio_bus::<span class="fn-call">volume</span>(m, <span class="st">"music"</span>);</span>
-<span id="tests-bus-loft-L57">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..1000</span> {</span>
-<span id="tests-bus-loft-L58">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">duck</span>(m, <span class="st">"music"</span>, <span class="nm">0.1</span>), <span class="st">"ducked"</span>);</span>
-<span id="tests-bus-loft-L59">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">ducked</span>(m, <span class="st">"music"</span>), <span class="st">"…and says so"</span>);</span>
-<span id="tests-bus-loft-L60">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">unduck</span>(m, <span class="st">"music"</span>), <span class="st">"lifted"</span>);</span>
-<span id="tests-bus-loft-L61">  }</span>
-<span id="tests-bus-loft-L62">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">volume</span>(m, <span class="st">"music"</span>) == before,</span>
-<span id="tests-bus-loft-L63">         <span class="st">"a thousand ducks later it is the SAME number: {audio_bus::volume(m, \"</span>music\<span class="st">")} vs {before}"</span>);</span>
-<span id="tests-bus-loft-L64">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!audio_bus::<span class="fn-call">ducked</span>(m, <span class="st">"music"</span>), <span class="st">"and nothing is ducking it"</span>);</span>
-<span id="tests-bus-loft-L65">}</span>
-<span id="tests-bus-loft-L66"></span>
-<span id="tests-bus-loft-L67"><span class="kw">fn</span> <span class="fn-call">test_a_duck_inside_a_duck_comes_home_to_the_original</span>() {</span>
-<span id="tests-bus-loft-L68">  m = <span class="fn-call">a_mixer</span>();</span>
-<span id="tests-bus-loft-L69">  _ = audio_bus::<span class="fn-call">set_volume</span>(m, <span class="st">"music"</span>, <span class="nm">0.9</span>);</span>
-<span id="tests-bus-loft-L70">  _ = audio_bus::<span class="fn-call">duck</span>(m, <span class="st">"music"</span>, <span class="nm">0.3</span>);</span>
-<span id="tests-bus-loft-L71">  _ = audio_bus::<span class="fn-call">duck</span>(m, <span class="st">"music"</span>, <span class="nm">0.1</span>);      <span class="cm">// a second speaker starts</span></span>
-<span id="tests-bus-loft-L72">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">volume</span>(m, <span class="st">"music"</span>) == <span class="nm">0.1</span>, <span class="st">"the deeper duck wins while it lasts"</span>);</span>
-<span id="tests-bus-loft-L73">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">unduck</span>(m, <span class="st">"music"</span>), <span class="st">"and one lift is enough"</span>);</span>
-<span id="tests-bus-loft-L74">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">volume</span>(m, <span class="st">"music"</span>) == <span class="nm">0.9</span>,</span>
-<span id="tests-bus-loft-L75">         <span class="st">"back to the level before ANY duck, got {audio_bus::volume(m, \"</span>music\<span class="st">")}"</span>);</span>
-<span id="tests-bus-loft-L76">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!audio_bus::<span class="fn-call">unduck</span>(m, <span class="st">"music"</span>), <span class="st">"a second lift finds nothing to lift"</span>);</span>
-<span id="tests-bus-loft-L77">}</span>
-<span id="tests-bus-loft-L78"></span>
-<span id="tests-bus-loft-L79"><span class="kw">fn</span> <span class="fn-call">test_ducking_a_parent_moves_the_children</span>() {</span>
-<span id="tests-bus-loft-L80">  m = <span class="fn-call">a_mixer</span>();</span>
-<span id="tests-bus-loft-L81">  _ = audio_bus::<span class="fn-call">attach</span>(m, <span class="nm">11</span>, <span class="st">"steps"</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-bus-loft-L82">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">level</span>(m, <span class="nm">11</span>) == <span class="nm">0.4</span>, <span class="st">"0.8 * 0.5"</span>);</span>
-<span id="tests-bus-loft-L83">  _ = audio_bus::<span class="fn-call">duck</span>(m, <span class="st">"sfx"</span>, <span class="nm">0.5</span>);</span>
-<span id="tests-bus-loft-L84">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">level</span>(m, <span class="nm">11</span>) == <span class="nm">0.25</span>, <span class="st">"a duck two levels up reaches the voice"</span>);</span>
-<span id="tests-bus-loft-L85">  _ = audio_bus::<span class="fn-call">unduck</span>(m, <span class="st">"sfx"</span>);</span>
-<span id="tests-bus-loft-L86">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">level</span>(m, <span class="nm">11</span>) == <span class="nm">0.4</span>, <span class="st">"and lifting it puts the voice back exactly"</span>);</span>
-<span id="tests-bus-loft-L87">}</span>
-<span id="tests-bus-loft-L88"></span>
-<span id="tests-bus-loft-L89"><span class="kw">fn</span> <span class="fn-call">test_a_negative_level_is_silence_not_an_inversion</span>() {</span>
-<span id="tests-bus-loft-L90">  m = <span class="fn-call">a_mixer</span>();</span>
-<span id="tests-bus-loft-L91">  _ = audio_bus::<span class="fn-call">set_volume</span>(m, <span class="st">"music"</span>, -<span class="nm">1.0</span>);</span>
-<span id="tests-bus-loft-L92">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">volume</span>(m, <span class="st">"music"</span>) == <span class="nm">0.0</span>, <span class="st">"a negative gain inverts a waveform"</span>);</span>
-<span id="tests-bus-loft-L93">  _ = audio_bus::<span class="fn-call">duck</span>(m, <span class="st">"sfx"</span>, -<span class="nm">0.5</span>);</span>
-<span id="tests-bus-loft-L94">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">volume</span>(m, <span class="st">"sfx"</span>) == <span class="nm">0.0</span>, <span class="st">"…and a duck is no different"</span>);</span>
-<span id="tests-bus-loft-L95">}</span>
-<span id="tests-bus-loft-L96"></span>
-<span id="tests-bus-loft-L97"><span class="kw">fn</span> <span class="fn-call">test_stopping_a_bus_takes_its_children_with_it</span>() {</span>
-<span id="tests-bus-loft-L98">  m = <span class="fn-call">a_mixer</span>();</span>
-<span id="tests-bus-loft-L99">  _ = audio_bus::<span class="fn-call">attach</span>(m, <span class="nm">1</span>, <span class="st">"music"</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-bus-loft-L100">  _ = audio_bus::<span class="fn-call">attach</span>(m, <span class="nm">2</span>, <span class="st">"sfx"</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-bus-loft-L101">  _ = audio_bus::<span class="fn-call">attach</span>(m, <span class="nm">3</span>, <span class="st">"steps"</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-bus-loft-L102">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">under</span>(m, <span class="st">"steps"</span>, <span class="st">"sfx"</span>), <span class="st">"steps hangs under sfx"</span>);</span>
-<span id="tests-bus-loft-L103">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!audio_bus::<span class="fn-call">under</span>(m, <span class="st">"sfx"</span>, <span class="st">"steps"</span>), <span class="st">"and not the other way round"</span>);</span>
-<span id="tests-bus-loft-L104">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">stop_bus</span>(m, <span class="st">"sfx"</span>) == <span class="nm">2</span>, <span class="st">"sfx and steps, not music"</span>);</span>
-<span id="tests-bus-loft-L105">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">level</span>(m, <span class="nm">3</span>) == <span class="nm">0.0</span>, <span class="st">"a stopped voice is off the mixer"</span>);</span>
-<span id="tests-bus-loft-L106">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">level</span>(m, <span class="nm">1</span>) == <span class="nm">0.5</span>, <span class="st">"and music is untouched"</span>);</span>
-<span id="tests-bus-loft-L107">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">stop_all</span>(m) == <span class="nm">1</span>, <span class="st">"one left, and now none"</span>);</span>
-<span id="tests-bus-loft-L108">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">stop_all</span>(m) == <span class="nm">0</span>, <span class="st">"stopping nothing is not an error"</span>);</span>
-<span id="tests-bus-loft-L109">}</span>
-<span id="tests-bus-loft-L110"></span>
-<span id="tests-bus-loft-L111"><span class="kw">fn</span> <span class="fn-call">test_detaching_leaves_the_sound_alone</span>() {</span>
-<span id="tests-bus-loft-L112">  m = <span class="fn-call">a_mixer</span>();</span>
-<span id="tests-bus-loft-L113">  _ = audio_bus::<span class="fn-call">attach</span>(m, <span class="nm">5</span>, <span class="st">"music"</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-bus-loft-L114">  audio_bus::<span class="fn-call">detach</span>(m, <span class="nm">5</span>);</span>
-<span id="tests-bus-loft-L115">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">level</span>(m, <span class="nm">5</span>) == <span class="nm">0.0</span>, <span class="st">"the mixer has forgotten it"</span>);</span>
-<span id="tests-bus-loft-L116">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">stop_bus</span>(m, audio_bus::<span class="en">MASTER</span>) == <span class="nm">0</span>, <span class="st">"so a stop no longer reaches it"</span>);</span>
-<span id="tests-bus-loft-L117">}</span>
-<span id="tests-bus-loft-L118"></span>
-<span id="tests-bus-loft-L119"><span class="kw">fn</span> <span class="fn-call">test_stopping_and_panning_one_voice</span>() {</span>
-<span id="tests-bus-loft-L120">  m = <span class="fn-call">a_mixer</span>();</span>
-<span id="tests-bus-loft-L121">  _ = audio_bus::<span class="fn-call">attach</span>(m, <span class="nm">4</span>, <span class="st">"music"</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-bus-loft-L122">  audio_bus::<span class="fn-call">pan</span>(m, <span class="nm">4</span>, -<span class="nm">1.0</span>);          <span class="cm">// reaches audio; nothing here to read back</span></span>
-<span id="tests-bus-loft-L123">  audio_bus::<span class="fn-call">pan</span>(m, <span class="nm">404</span>, -<span class="nm">1.0</span>);        <span class="cm">// …and a sink nobody attached is a no-op</span></span>
-<span id="tests-bus-loft-L124">  audio_bus::<span class="fn-call">stop</span>(m, <span class="nm">4</span>);</span>
-<span id="tests-bus-loft-L125">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">level</span>(m, <span class="nm">4</span>) == <span class="nm">0.0</span>, <span class="st">"a stopped voice is off the mixer"</span>);</span>
-<span id="tests-bus-loft-L126">  audio_bus::<span class="fn-call">stop</span>(m, <span class="nm">4</span>);               <span class="cm">// stopping it twice is not an error</span></span>
-<span id="tests-bus-loft-L127">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">stop_all</span>(m) == <span class="nm">0</span>, <span class="st">"and it is not counted again"</span>);</span>
-<span id="tests-bus-loft-L128">}</span>
-<span id="tests-bus-loft-L129"></span>
-<span id="tests-bus-loft-L130"><span class="kw">fn</span> <span class="fn-call">test_a_cycle_answers_silence_rather_than_hanging</span>() {</span>
-<span id="tests-bus-loft-L131">  <span class="cm">// A caller can build one, so the answer has to be a number.</span></span>
-<span id="tests-bus-loft-L132">  m = audio_bus::<span class="fn-call">mixer</span>();</span>
-<span id="tests-bus-loft-L133">  _ = audio_bus::<span class="fn-call">add</span>(m, <span class="st">"a"</span>, audio_bus::<span class="en">MASTER</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-bus-loft-L134">  _ = audio_bus::<span class="fn-call">add</span>(m, <span class="st">"b"</span>, <span class="st">"a"</span>, <span class="nm">1.0</span>);</span>
-<span id="tests-bus-loft-L135">  m.buses[<span class="st">"a"</span>].bs_parent = <span class="st">"b"</span>;</span>
-<span id="tests-bus-loft-L136">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">gain</span>(m, <span class="st">"a"</span>) == <span class="nm">0.0</span>, <span class="st">"a chain that will not end is silence"</span>);</span>
-<span id="tests-bus-loft-L137">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!audio_bus::<span class="fn-call">under</span>(m, <span class="st">"a"</span>, audio_bus::<span class="en">MASTER</span>), <span class="st">"and reaches no ancestor"</span>);</span>
-<span id="tests-bus-loft-L138">}</span>
-<span id="tests-bus-loft-L139"></span>
-<span id="tests-bus-loft-L140"><span class="kw">fn</span> <span class="fn-call">test_playing_without_a_device_attaches_nothing</span>() {</span>
-<span id="tests-bus-loft-L141">  <span class="cm">// `audio_load` needs an output stream, and CI has none — so this is the path</span></span>
-<span id="tests-bus-loft-L142">  <span class="cm">// every machine that gates this package takes.  The claim is that a sound</span></span>
-<span id="tests-bus-loft-L143">  <span class="cm">// which never started leaves no voice behind: a mixer whose list fills up with</span></span>
-<span id="tests-bus-loft-L144">  <span class="cm">// handles that are not playing reports a scene as noisy when it is silent.</span></span>
-<span id="tests-bus-loft-L145">  m = <span class="fn-call">a_mixer</span>();</span>
-<span id="tests-bus-loft-L146">  clip = audio::<span class="fn-call">load</span>(<span class="st">"no-such-file.wav"</span>) ?? <span class="nm">0</span>;</span>
-<span id="tests-bus-loft-L147">  sink = audio_bus::<span class="fn-call">play</span>(m, <span class="st">"music"</span>, clip, <span class="nm">1.0</span>);</span>
-<span id="tests-bus-loft-L148">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sink &lt; <span class="nm">0</span>, <span class="st">"no clip, no sound"</span>);</span>
-<span id="tests-bus-loft-L149">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">stop_all</span>(m) == <span class="nm">0</span>, <span class="st">"and no voice on the mixer"</span>);</span>
-<span id="tests-bus-loft-L150">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">play</span>(m, <span class="st">"voices"</span>, clip, <span class="nm">1.0</span>) &lt; <span class="nm">0</span>, <span class="st">"a bus nobody declared plays nothing"</span>);</span>
-<span id="tests-bus-loft-L151">}</span>
-<span id="tests-bus-loft-L152"></span>
-<span id="tests-bus-loft-L153"><span class="cm">// --- What is heard ---</span></span>
-<span id="tests-bus-loft-L154"><span class="cm">//</span></span>
-<span id="tests-bus-loft-L155"><span class="cm">// A clip of 0.5 at 8000 Hz, played hard left (pan -1: the left gain is exactly 1), so the left</span></span>
-<span id="tests-bus-loft-L156"><span class="cm">// sample is round(level * 0.5 * 32767), halves away from zero.</span></span>
-<span id="tests-bus-loft-L157"></span>
-<span id="tests-bus-loft-L158"><span class="kw">fn</span> <span class="fn-call">heard</span>() -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="tests-bus-loft-L159">  out = audio::<span class="fn-call">render</span>(<span class="nm">1</span>);</span>
-<span id="tests-bus-loft-L160">  out[<span class="nm">0</span>] ?? -<span class="nm">99999</span></span>
-<span id="tests-bus-loft-L161">}</span>
-<span id="tests-bus-loft-L162"></span>
-<span id="tests-bus-loft-L163"><span class="kw">fn</span> <span class="fn-call">half_clip</span>() -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
-<span id="tests-bus-loft-L164">  audio::<span class="fn-call">init</span>(<span class="nm">8000</span>);</span>
-<span id="tests-bus-loft-L165">  samples: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">single</a></span>&gt; = [<span class="nm">0.5f</span>; <span class="nm">64</span>];</span>
-<span id="tests-bus-loft-L166">  audio::<span class="fn-call">load_samples</span>(samples, <span class="nm">8000</span>) ?? <span class="nm">0</span></span>
-<span id="tests-bus-loft-L167">}</span>
-<span id="tests-bus-loft-L168"></span>
-<span id="tests-bus-loft-L169"><span class="cm">// music 0.5 under master 1.0: 0.5 * 0.5 = 0.25 -&gt; 8191.75 -&gt; 8192.</span></span>
-<span id="tests-bus-loft-L170"><span class="kw">fn</span> <span class="fn-call">test_heard_through_the_bus</span>() {</span>
-<span id="tests-bus-loft-L171">  c = <span class="fn-call">half_clip</span>();</span>
-<span id="tests-bus-loft-L172">  m = <span class="fn-call">a_mixer</span>();</span>
-<span id="tests-bus-loft-L173">  v = audio_bus::<span class="fn-call">play</span>(m, <span class="st">"music"</span>, c, <span class="nm">1.0</span>, <span class="kw">false</span>, -<span class="nm">1.0</span>);</span>
-<span id="tests-bus-loft-L174">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(v &gt; <span class="nm">0</span>, <span class="st">"playing"</span>);</span>
-<span id="tests-bus-loft-L175">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">heard</span>() == <span class="nm">8192</span>, <span class="st">"0.25 heard: {heard()}"</span>);</span>
-<span id="tests-bus-loft-L176">}</span>
-<span id="tests-bus-loft-L177"></span>
-<span id="tests-bus-loft-L178"><span class="cm">// steps 0.5 under sfx 0.8 under master: 0.5 * 0.8 * 0.5 (the clip) = 0.2 -&gt; 6553.4 -&gt; 6553;</span></span>
-<span id="tests-bus-loft-L179"><span class="cm">// master to 0.5 halves it: 0.1 -&gt; 3276.7 -&gt; 3277.</span></span>
-<span id="tests-bus-loft-L180"><span class="kw">fn</span> <span class="fn-call">test_heard_through_two_buses_and_master</span>() {</span>
-<span id="tests-bus-loft-L181">  c = <span class="fn-call">half_clip</span>();</span>
-<span id="tests-bus-loft-L182">  m = <span class="fn-call">a_mixer</span>();</span>
-<span id="tests-bus-loft-L183">  _ = audio_bus::<span class="fn-call">play</span>(m, <span class="st">"steps"</span>, c, <span class="nm">1.0</span>, <span class="kw">false</span>, -<span class="nm">1.0</span>);</span>
-<span id="tests-bus-loft-L184">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">heard</span>() == <span class="nm">6553</span>, <span class="st">"0.2 heard: {heard()}"</span>);</span>
-<span id="tests-bus-loft-L185">  _ = audio_bus::<span class="fn-call">set_volume</span>(m, audio_bus::<span class="en">MASTER</span>, <span class="nm">0.5</span>);</span>
-<span id="tests-bus-loft-L186">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">heard</span>() == <span class="nm">3277</span>, <span class="st">"0.1 heard: {heard()}"</span>);</span>
-<span id="tests-bus-loft-L187">}</span>
-<span id="tests-bus-loft-L188"></span>
-<span id="tests-bus-loft-L189"><span class="cm">// A duck to 0.1 on music: 0.1 * 0.5 = 0.05 -&gt; 1638.35 -&gt; 1638; lifted, exactly 8192 again.</span></span>
-<span id="tests-bus-loft-L190"><span class="kw">fn</span> <span class="fn-call">test_a_lifted_duck_is_heard_exactly</span>() {</span>
-<span id="tests-bus-loft-L191">  c = <span class="fn-call">half_clip</span>();</span>
-<span id="tests-bus-loft-L192">  m = <span class="fn-call">a_mixer</span>();</span>
-<span id="tests-bus-loft-L193">  _ = audio_bus::<span class="fn-call">play</span>(m, <span class="st">"music"</span>, c, <span class="nm">1.0</span>, <span class="kw">false</span>, -<span class="nm">1.0</span>);</span>
-<span id="tests-bus-loft-L194">  _ = audio_bus::<span class="fn-call">duck</span>(m, <span class="st">"music"</span>, <span class="nm">0.1</span>);</span>
-<span id="tests-bus-loft-L195">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">heard</span>() == <span class="nm">1638</span>, <span class="st">"ducked: {heard()}"</span>);</span>
-<span id="tests-bus-loft-L196">  _ = audio_bus::<span class="fn-call">unduck</span>(m, <span class="st">"music"</span>);</span>
-<span id="tests-bus-loft-L197">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">heard</span>() == <span class="nm">8192</span>, <span class="st">"restored: {heard()}"</span>);</span>
-<span id="tests-bus-loft-L198">}</span>
-<span id="tests-bus-loft-L199"></span>
-<span id="tests-bus-loft-L200"><span class="cm">// stop_bus silences what is under it and nothing else: sfx stops, music plays on.</span></span>
-<span id="tests-bus-loft-L201"><span class="kw">fn</span> <span class="fn-call">test_stop_bus_is_heard</span>() {</span>
-<span id="tests-bus-loft-L202">  c = <span class="fn-call">half_clip</span>();</span>
-<span id="tests-bus-loft-L203">  m = <span class="fn-call">a_mixer</span>();</span>
-<span id="tests-bus-loft-L204">  _ = audio_bus::<span class="fn-call">play</span>(m, <span class="st">"music"</span>, c, <span class="nm">1.0</span>, <span class="kw">true</span>, -<span class="nm">1.0</span>);</span>
-<span id="tests-bus-loft-L205">  _ = audio_bus::<span class="fn-call">play</span>(m, <span class="st">"steps"</span>, c, <span class="nm">1.0</span>, <span class="kw">true</span>, -<span class="nm">1.0</span>);</span>
-<span id="tests-bus-loft-L206">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">heard</span>() == <span class="nm">8192</span> + <span class="nm">6553</span>, <span class="st">"both: {heard()}"</span>);</span>
-<span id="tests-bus-loft-L207">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">stop_bus</span>(m, <span class="st">"sfx"</span>) == <span class="nm">1</span>, <span class="st">"one voice under sfx"</span>);</span>
-<span id="tests-bus-loft-L208">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">heard</span>() == <span class="nm">8192</span>, <span class="st">"music alone: {heard()}"</span>);</span>
-<span id="tests-bus-loft-L209">}</span>
+<span id="tests-bus-loft-L50"><span class="cm">// @BUS-001 — ducking and lifting a thousand times restores the exact level without drift.</span></span>
+<span id="tests-bus-loft-L51"><span class="kw">fn</span> <span class="fn-call">test_a_duck_restores_exactly</span>() {</span>
+<span id="tests-bus-loft-L52">  <span class="cm">// The one thing this package exists to get right.  0.35 is chosen because</span></span>
+<span id="tests-bus-loft-L53">  <span class="cm">// dividing the gain back out is EXACTLY where the drift would be visible:</span></span>
+<span id="tests-bus-loft-L54">  <span class="cm">// 0.35 has no exact binary form, so a restore that computes cannot land.</span></span>
+<span id="tests-bus-loft-L55">  m = <span class="fn-call">a_mixer</span>();</span>
+<span id="tests-bus-loft-L56">  _ = audio_bus::<span class="fn-call">set_volume</span>(m, <span class="st">"music"</span>, <span class="nm">0.35</span>);</span>
+<span id="tests-bus-loft-L57">  before = audio_bus::<span class="fn-call">volume</span>(m, <span class="st">"music"</span>);</span>
+<span id="tests-bus-loft-L58">  <span class="kw">for</span> _ <span class="kw">in</span> <span class="nm">0..1000</span> {</span>
+<span id="tests-bus-loft-L59">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">duck</span>(m, <span class="st">"music"</span>, <span class="nm">0.1</span>), <span class="st">"ducked"</span>);</span>
+<span id="tests-bus-loft-L60">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">ducked</span>(m, <span class="st">"music"</span>), <span class="st">"…and says so"</span>);</span>
+<span id="tests-bus-loft-L61">    <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">unduck</span>(m, <span class="st">"music"</span>), <span class="st">"lifted"</span>);</span>
+<span id="tests-bus-loft-L62">  }</span>
+<span id="tests-bus-loft-L63">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">volume</span>(m, <span class="st">"music"</span>) == before,</span>
+<span id="tests-bus-loft-L64">         <span class="st">"a thousand ducks later it is the SAME number: {audio_bus::volume(m, \"</span>music\<span class="st">")} vs {before}"</span>);</span>
+<span id="tests-bus-loft-L65">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!audio_bus::<span class="fn-call">ducked</span>(m, <span class="st">"music"</span>), <span class="st">"and nothing is ducking it"</span>);</span>
+<span id="tests-bus-loft-L66">}</span>
+<span id="tests-bus-loft-L67"></span>
+<span id="tests-bus-loft-L68"><span class="kw">fn</span> <span class="fn-call">test_a_duck_inside_a_duck_comes_home_to_the_original</span>() {</span>
+<span id="tests-bus-loft-L69">  m = <span class="fn-call">a_mixer</span>();</span>
+<span id="tests-bus-loft-L70">  _ = audio_bus::<span class="fn-call">set_volume</span>(m, <span class="st">"music"</span>, <span class="nm">0.9</span>);</span>
+<span id="tests-bus-loft-L71">  _ = audio_bus::<span class="fn-call">duck</span>(m, <span class="st">"music"</span>, <span class="nm">0.3</span>);</span>
+<span id="tests-bus-loft-L72">  _ = audio_bus::<span class="fn-call">duck</span>(m, <span class="st">"music"</span>, <span class="nm">0.1</span>);      <span class="cm">// a second speaker starts</span></span>
+<span id="tests-bus-loft-L73">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">volume</span>(m, <span class="st">"music"</span>) == <span class="nm">0.1</span>, <span class="st">"the deeper duck wins while it lasts"</span>);</span>
+<span id="tests-bus-loft-L74">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">unduck</span>(m, <span class="st">"music"</span>), <span class="st">"and one lift is enough"</span>);</span>
+<span id="tests-bus-loft-L75">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">volume</span>(m, <span class="st">"music"</span>) == <span class="nm">0.9</span>,</span>
+<span id="tests-bus-loft-L76">         <span class="st">"back to the level before ANY duck, got {audio_bus::volume(m, \"</span>music\<span class="st">")}"</span>);</span>
+<span id="tests-bus-loft-L77">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!audio_bus::<span class="fn-call">unduck</span>(m, <span class="st">"music"</span>), <span class="st">"a second lift finds nothing to lift"</span>);</span>
+<span id="tests-bus-loft-L78">}</span>
+<span id="tests-bus-loft-L79"></span>
+<span id="tests-bus-loft-L80"><span class="kw">fn</span> <span class="fn-call">test_ducking_a_parent_moves_the_children</span>() {</span>
+<span id="tests-bus-loft-L81">  m = <span class="fn-call">a_mixer</span>();</span>
+<span id="tests-bus-loft-L82">  _ = audio_bus::<span class="fn-call">attach</span>(m, <span class="nm">11</span>, <span class="st">"steps"</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-bus-loft-L83">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">level</span>(m, <span class="nm">11</span>) == <span class="nm">0.4</span>, <span class="st">"0.8 * 0.5"</span>);</span>
+<span id="tests-bus-loft-L84">  _ = audio_bus::<span class="fn-call">duck</span>(m, <span class="st">"sfx"</span>, <span class="nm">0.5</span>);</span>
+<span id="tests-bus-loft-L85">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">level</span>(m, <span class="nm">11</span>) == <span class="nm">0.25</span>, <span class="st">"a duck two levels up reaches the voice"</span>);</span>
+<span id="tests-bus-loft-L86">  _ = audio_bus::<span class="fn-call">unduck</span>(m, <span class="st">"sfx"</span>);</span>
+<span id="tests-bus-loft-L87">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">level</span>(m, <span class="nm">11</span>) == <span class="nm">0.4</span>, <span class="st">"and lifting it puts the voice back exactly"</span>);</span>
+<span id="tests-bus-loft-L88">}</span>
+<span id="tests-bus-loft-L89"></span>
+<span id="tests-bus-loft-L90"><span class="kw">fn</span> <span class="fn-call">test_a_negative_level_is_silence_not_an_inversion</span>() {</span>
+<span id="tests-bus-loft-L91">  m = <span class="fn-call">a_mixer</span>();</span>
+<span id="tests-bus-loft-L92">  _ = audio_bus::<span class="fn-call">set_volume</span>(m, <span class="st">"music"</span>, -<span class="nm">1.0</span>);</span>
+<span id="tests-bus-loft-L93">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">volume</span>(m, <span class="st">"music"</span>) == <span class="nm">0.0</span>, <span class="st">"a negative gain inverts a waveform"</span>);</span>
+<span id="tests-bus-loft-L94">  _ = audio_bus::<span class="fn-call">duck</span>(m, <span class="st">"sfx"</span>, -<span class="nm">0.5</span>);</span>
+<span id="tests-bus-loft-L95">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">volume</span>(m, <span class="st">"sfx"</span>) == <span class="nm">0.0</span>, <span class="st">"…and a duck is no different"</span>);</span>
+<span id="tests-bus-loft-L96">}</span>
+<span id="tests-bus-loft-L97"></span>
+<span id="tests-bus-loft-L98"><span class="kw">fn</span> <span class="fn-call">test_stopping_a_bus_takes_its_children_with_it</span>() {</span>
+<span id="tests-bus-loft-L99">  m = <span class="fn-call">a_mixer</span>();</span>
+<span id="tests-bus-loft-L100">  _ = audio_bus::<span class="fn-call">attach</span>(m, <span class="nm">1</span>, <span class="st">"music"</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-bus-loft-L101">  _ = audio_bus::<span class="fn-call">attach</span>(m, <span class="nm">2</span>, <span class="st">"sfx"</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-bus-loft-L102">  _ = audio_bus::<span class="fn-call">attach</span>(m, <span class="nm">3</span>, <span class="st">"steps"</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-bus-loft-L103">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">under</span>(m, <span class="st">"steps"</span>, <span class="st">"sfx"</span>), <span class="st">"steps hangs under sfx"</span>);</span>
+<span id="tests-bus-loft-L104">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!audio_bus::<span class="fn-call">under</span>(m, <span class="st">"sfx"</span>, <span class="st">"steps"</span>), <span class="st">"and not the other way round"</span>);</span>
+<span id="tests-bus-loft-L105">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">stop_bus</span>(m, <span class="st">"sfx"</span>) == <span class="nm">2</span>, <span class="st">"sfx and steps, not music"</span>);</span>
+<span id="tests-bus-loft-L106">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">level</span>(m, <span class="nm">3</span>) == <span class="nm">0.0</span>, <span class="st">"a stopped voice is off the mixer"</span>);</span>
+<span id="tests-bus-loft-L107">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">level</span>(m, <span class="nm">1</span>) == <span class="nm">0.5</span>, <span class="st">"and music is untouched"</span>);</span>
+<span id="tests-bus-loft-L108">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">stop_all</span>(m) == <span class="nm">1</span>, <span class="st">"one left, and now none"</span>);</span>
+<span id="tests-bus-loft-L109">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">stop_all</span>(m) == <span class="nm">0</span>, <span class="st">"stopping nothing is not an error"</span>);</span>
+<span id="tests-bus-loft-L110">}</span>
+<span id="tests-bus-loft-L111"></span>
+<span id="tests-bus-loft-L112"><span class="kw">fn</span> <span class="fn-call">test_detaching_leaves_the_sound_alone</span>() {</span>
+<span id="tests-bus-loft-L113">  m = <span class="fn-call">a_mixer</span>();</span>
+<span id="tests-bus-loft-L114">  _ = audio_bus::<span class="fn-call">attach</span>(m, <span class="nm">5</span>, <span class="st">"music"</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-bus-loft-L115">  audio_bus::<span class="fn-call">detach</span>(m, <span class="nm">5</span>);</span>
+<span id="tests-bus-loft-L116">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">level</span>(m, <span class="nm">5</span>) == <span class="nm">0.0</span>, <span class="st">"the mixer has forgotten it"</span>);</span>
+<span id="tests-bus-loft-L117">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">stop_bus</span>(m, audio_bus::<span class="en">MASTER</span>) == <span class="nm">0</span>, <span class="st">"so a stop no longer reaches it"</span>);</span>
+<span id="tests-bus-loft-L118">}</span>
+<span id="tests-bus-loft-L119"></span>
+<span id="tests-bus-loft-L120"><span class="kw">fn</span> <span class="fn-call">test_stopping_and_panning_one_voice</span>() {</span>
+<span id="tests-bus-loft-L121">  m = <span class="fn-call">a_mixer</span>();</span>
+<span id="tests-bus-loft-L122">  _ = audio_bus::<span class="fn-call">attach</span>(m, <span class="nm">4</span>, <span class="st">"music"</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-bus-loft-L123">  audio_bus::<span class="fn-call">pan</span>(m, <span class="nm">4</span>, -<span class="nm">1.0</span>);          <span class="cm">// reaches audio; nothing here to read back</span></span>
+<span id="tests-bus-loft-L124">  audio_bus::<span class="fn-call">pan</span>(m, <span class="nm">404</span>, -<span class="nm">1.0</span>);        <span class="cm">// …and a sink nobody attached is a no-op</span></span>
+<span id="tests-bus-loft-L125">  audio_bus::<span class="fn-call">stop</span>(m, <span class="nm">4</span>);</span>
+<span id="tests-bus-loft-L126">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">level</span>(m, <span class="nm">4</span>) == <span class="nm">0.0</span>, <span class="st">"a stopped voice is off the mixer"</span>);</span>
+<span id="tests-bus-loft-L127">  audio_bus::<span class="fn-call">stop</span>(m, <span class="nm">4</span>);               <span class="cm">// stopping it twice is not an error</span></span>
+<span id="tests-bus-loft-L128">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">stop_all</span>(m) == <span class="nm">0</span>, <span class="st">"and it is not counted again"</span>);</span>
+<span id="tests-bus-loft-L129">}</span>
+<span id="tests-bus-loft-L130"></span>
+<span id="tests-bus-loft-L131"><span class="kw">fn</span> <span class="fn-call">test_a_cycle_answers_silence_rather_than_hanging</span>() {</span>
+<span id="tests-bus-loft-L132">  <span class="cm">// A caller can build one, so the answer has to be a number.</span></span>
+<span id="tests-bus-loft-L133">  m = audio_bus::<span class="fn-call">mixer</span>();</span>
+<span id="tests-bus-loft-L134">  _ = audio_bus::<span class="fn-call">add</span>(m, <span class="st">"a"</span>, audio_bus::<span class="en">MASTER</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-bus-loft-L135">  _ = audio_bus::<span class="fn-call">add</span>(m, <span class="st">"b"</span>, <span class="st">"a"</span>, <span class="nm">1.0</span>);</span>
+<span id="tests-bus-loft-L136">  m.buses[<span class="st">"a"</span>].bs_parent = <span class="st">"b"</span>;</span>
+<span id="tests-bus-loft-L137">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">gain</span>(m, <span class="st">"a"</span>) == <span class="nm">0.0</span>, <span class="st">"a chain that will not end is silence"</span>);</span>
+<span id="tests-bus-loft-L138">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!audio_bus::<span class="fn-call">under</span>(m, <span class="st">"a"</span>, audio_bus::<span class="en">MASTER</span>), <span class="st">"and reaches no ancestor"</span>);</span>
+<span id="tests-bus-loft-L139">}</span>
+<span id="tests-bus-loft-L140"></span>
+<span id="tests-bus-loft-L141"><span class="kw">fn</span> <span class="fn-call">test_playing_without_a_device_attaches_nothing</span>() {</span>
+<span id="tests-bus-loft-L142">  <span class="cm">// When `audio::load` answers null (here, a missing file, so `clip` is 0), `play`</span></span>
+<span id="tests-bus-loft-L143">  <span class="cm">// starts no voice and answers -1.  A sound that never started leaves no voice</span></span>
+<span id="tests-bus-loft-L144">  <span class="cm">// behind: a mixer whose list fills up with handles that are not playing would</span></span>
+<span id="tests-bus-loft-L145">  <span class="cm">// report a scene as noisy when it is silent.</span></span>
+<span id="tests-bus-loft-L146">  m = <span class="fn-call">a_mixer</span>();</span>
+<span id="tests-bus-loft-L147">  clip = audio::<span class="fn-call">load</span>(<span class="st">"no-such-file.wav"</span>) ?? <span class="nm">0</span>;</span>
+<span id="tests-bus-loft-L148">  sink = audio_bus::<span class="fn-call">play</span>(m, <span class="st">"music"</span>, clip, <span class="nm">1.0</span>);</span>
+<span id="tests-bus-loft-L149">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(sink &lt; <span class="nm">0</span>, <span class="st">"no clip, no sound"</span>);</span>
+<span id="tests-bus-loft-L150">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">stop_all</span>(m) == <span class="nm">0</span>, <span class="st">"and no voice on the mixer"</span>);</span>
+<span id="tests-bus-loft-L151">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">play</span>(m, <span class="st">"voices"</span>, clip, <span class="nm">1.0</span>) &lt; <span class="nm">0</span>, <span class="st">"a bus nobody declared plays nothing"</span>);</span>
+<span id="tests-bus-loft-L152">}</span>
+<span id="tests-bus-loft-L153"></span>
+<span id="tests-bus-loft-L154"><span class="cm">// --- What is heard ---</span></span>
+<span id="tests-bus-loft-L155"><span class="cm">//</span></span>
+<span id="tests-bus-loft-L156"><span class="cm">// A clip of 0.5 at 8000 Hz, played hard left (pan -1: the left gain is exactly 1), so the left</span></span>
+<span id="tests-bus-loft-L157"><span class="cm">// sample is round(level * 0.5 * 32767), halves away from zero.</span></span>
+<span id="tests-bus-loft-L158"></span>
+<span id="tests-bus-loft-L159"><span class="kw">fn</span> <span class="fn-call">heard</span>() -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="tests-bus-loft-L160">  out = audio::<span class="fn-call">render</span>(<span class="nm">1</span>);</span>
+<span id="tests-bus-loft-L161">  out[<span class="nm">0</span>] ?? -<span class="nm">99999</span></span>
+<span id="tests-bus-loft-L162">}</span>
+<span id="tests-bus-loft-L163"></span>
+<span id="tests-bus-loft-L164"><span class="kw">fn</span> <span class="fn-call">half_clip</span>() -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span> {</span>
+<span id="tests-bus-loft-L165">  audio::<span class="fn-call">init</span>(<span class="nm">8000</span>);</span>
+<span id="tests-bus-loft-L166">  samples: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">single</a></span>&gt; = [<span class="nm">0.5f</span>; <span class="nm">64</span>];</span>
+<span id="tests-bus-loft-L167">  audio::<span class="fn-call">load_samples</span>(samples, <span class="nm">8000</span>) ?? <span class="nm">0</span></span>
+<span id="tests-bus-loft-L168">}</span>
+<span id="tests-bus-loft-L169"></span>
+<span id="tests-bus-loft-L170"><span class="cm">// music 0.5 under master 1.0: 0.5 * 0.5 = 0.25 -&gt; 8191.75 -&gt; 8192.</span></span>
+<span id="tests-bus-loft-L171"><span class="kw">fn</span> <span class="fn-call">test_heard_through_the_bus</span>() {</span>
+<span id="tests-bus-loft-L172">  c = <span class="fn-call">half_clip</span>();</span>
+<span id="tests-bus-loft-L173">  m = <span class="fn-call">a_mixer</span>();</span>
+<span id="tests-bus-loft-L174">  v = audio_bus::<span class="fn-call">play</span>(m, <span class="st">"music"</span>, c, <span class="nm">1.0</span>, <span class="kw">false</span>, -<span class="nm">1.0</span>);</span>
+<span id="tests-bus-loft-L175">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(v &gt; <span class="nm">0</span>, <span class="st">"playing"</span>);</span>
+<span id="tests-bus-loft-L176">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">heard</span>() == <span class="nm">8192</span>, <span class="st">"0.25 heard: {heard()}"</span>);</span>
+<span id="tests-bus-loft-L177">}</span>
+<span id="tests-bus-loft-L178"></span>
+<span id="tests-bus-loft-L179"><span class="cm">// steps 0.5 under sfx 0.8 under master: 0.5 * 0.8 * 0.5 (the clip) = 0.2 -&gt; 6553.4 -&gt; 6553;</span></span>
+<span id="tests-bus-loft-L180"><span class="cm">// master to 0.5 halves it: 0.1 -&gt; 3276.7 -&gt; 3277.</span></span>
+<span id="tests-bus-loft-L181"><span class="kw">fn</span> <span class="fn-call">test_heard_through_two_buses_and_master</span>() {</span>
+<span id="tests-bus-loft-L182">  c = <span class="fn-call">half_clip</span>();</span>
+<span id="tests-bus-loft-L183">  m = <span class="fn-call">a_mixer</span>();</span>
+<span id="tests-bus-loft-L184">  _ = audio_bus::<span class="fn-call">play</span>(m, <span class="st">"steps"</span>, c, <span class="nm">1.0</span>, <span class="kw">false</span>, -<span class="nm">1.0</span>);</span>
+<span id="tests-bus-loft-L185">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">heard</span>() == <span class="nm">6553</span>, <span class="st">"0.2 heard: {heard()}"</span>);</span>
+<span id="tests-bus-loft-L186">  _ = audio_bus::<span class="fn-call">set_volume</span>(m, audio_bus::<span class="en">MASTER</span>, <span class="nm">0.5</span>);</span>
+<span id="tests-bus-loft-L187">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">heard</span>() == <span class="nm">3277</span>, <span class="st">"0.1 heard: {heard()}"</span>);</span>
+<span id="tests-bus-loft-L188">}</span>
+<span id="tests-bus-loft-L189"></span>
+<span id="tests-bus-loft-L190"><span class="cm">// A duck to 0.1 on music: 0.1 * 0.5 = 0.05 -&gt; 1638.35 -&gt; 1638; lifted, exactly 8192 again.</span></span>
+<span id="tests-bus-loft-L191"><span class="kw">fn</span> <span class="fn-call">test_a_lifted_duck_is_heard_exactly</span>() {</span>
+<span id="tests-bus-loft-L192">  c = <span class="fn-call">half_clip</span>();</span>
+<span id="tests-bus-loft-L193">  m = <span class="fn-call">a_mixer</span>();</span>
+<span id="tests-bus-loft-L194">  _ = audio_bus::<span class="fn-call">play</span>(m, <span class="st">"music"</span>, c, <span class="nm">1.0</span>, <span class="kw">false</span>, -<span class="nm">1.0</span>);</span>
+<span id="tests-bus-loft-L195">  _ = audio_bus::<span class="fn-call">duck</span>(m, <span class="st">"music"</span>, <span class="nm">0.1</span>);</span>
+<span id="tests-bus-loft-L196">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">heard</span>() == <span class="nm">1638</span>, <span class="st">"ducked: {heard()}"</span>);</span>
+<span id="tests-bus-loft-L197">  _ = audio_bus::<span class="fn-call">unduck</span>(m, <span class="st">"music"</span>);</span>
+<span id="tests-bus-loft-L198">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">heard</span>() == <span class="nm">8192</span>, <span class="st">"restored: {heard()}"</span>);</span>
+<span id="tests-bus-loft-L199">}</span>
+<span id="tests-bus-loft-L200"></span>
+<span id="tests-bus-loft-L201"><span class="cm">// stop_bus silences what is under it and nothing else: sfx stops, music plays on.</span></span>
+<span id="tests-bus-loft-L202"><span class="kw">fn</span> <span class="fn-call">test_stop_bus_is_heard</span>() {</span>
+<span id="tests-bus-loft-L203">  c = <span class="fn-call">half_clip</span>();</span>
+<span id="tests-bus-loft-L204">  m = <span class="fn-call">a_mixer</span>();</span>
+<span id="tests-bus-loft-L205">  _ = audio_bus::<span class="fn-call">play</span>(m, <span class="st">"music"</span>, c, <span class="nm">1.0</span>, <span class="kw">true</span>, -<span class="nm">1.0</span>);</span>
+<span id="tests-bus-loft-L206">  _ = audio_bus::<span class="fn-call">play</span>(m, <span class="st">"steps"</span>, c, <span class="nm">1.0</span>, <span class="kw">true</span>, -<span class="nm">1.0</span>);</span>
+<span id="tests-bus-loft-L207">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">heard</span>() == <span class="nm">8192</span> + <span class="nm">6553</span>, <span class="st">"both: {heard()}"</span>);</span>
+<span id="tests-bus-loft-L208">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(audio_bus::<span class="fn-call">stop_bus</span>(m, <span class="st">"sfx"</span>) == <span class="nm">1</span>, <span class="st">"one voice under sfx"</span>);</span>
+<span id="tests-bus-loft-L209">  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">heard</span>() == <span class="nm">8192</span>, <span class="st">"music alone: {heard()}"</span>);</span>
+<span id="tests-bus-loft-L210">}</span>
 </code></pre>
 
   </article>

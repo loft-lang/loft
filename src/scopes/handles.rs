@@ -260,6 +260,17 @@ impl RetainCx<'_> {
         })
     }
 
+    /// Is `val` a handle a holder shares with its source: a handle variable or link — a local
+    /// keeps its own hold and releases it at its scope end, a parameter or a view is the
+    /// caller's or the member's — or a source that keeps its hold ([`Self::kept`]).  A fresh
+    /// call is none of these: it hands its one hold over.
+    fn shared(&self, val: &Value) -> bool {
+        match val.unspan() {
+            Value::Var(y) => self.is_handle_var(*y) || self.is_handle_link(*y),
+            _ => self.kept(val),
+        }
+    }
+
     fn wrap(&self, v: &mut Value) {
         let inner = std::mem::replace(v, Value::Null);
         *v = Value::Call(self.retain, vec![inner]);
@@ -310,11 +321,7 @@ impl RetainCx<'_> {
                 }
             }
             leaf => {
-                let shared = match leaf.unspan() {
-                    Value::Var(y) => self.is_handle_var(*y) || self.is_handle_link(*y),
-                    _ => self.kept(leaf),
-                };
-                if shared {
+                if self.shared(leaf) {
                     self.wrap(leaf);
                 }
             }
@@ -332,11 +339,7 @@ impl RetainCx<'_> {
             // A generator HOLDS every handle it is handed, to its end or its abandonment.
             Value::Call(d, args) if self.is_generator(*d) => {
                 for a in args.iter_mut() {
-                    let handle = match a.unspan() {
-                        Value::Var(x) => self.is_handle_var(*x) || self.is_handle_link(*x),
-                        _ => self.kept(a),
-                    };
-                    if handle {
+                    if self.shared(a) {
                         self.wrap(a);
                     }
                 }
@@ -346,16 +349,19 @@ impl RetainCx<'_> {
             Value::Set(x, val) if self.is_handle_link(*x) && self.vars.link_write_releases(*x) => {
                 self.wrap_link_rhs(val);
             }
-            // A LOCAL that will release (not a view, `skip_free`) and is bound from a parameter or
-            // a view VARIABLE.  A member read into such a local is the parser's move out of the
-            // member — a destructuring binder of a temp — and the local's own flag already says
-            // it owns; retaining there leaked the frame.
+            // A LOCAL that will release (not a view, `skip_free`) and is bound from another handle
+            // VARIABLE: a parameter, a view, or a local that releases its own hold at its own
+            // scope end (loft#2748: `held = g` inside a block, an `if` arm or a loop pass, `g`'s
+            // free released the frame `held` still named; in one scope the frame was released
+            // twice).  A member read into such a local is the parser's move out of the member —
+            // a destructuring binder of a temp — and the local's own flag already says it owns;
+            // retaining there leaked the frame.
             Value::Set(x, val) => {
                 if self.is_handle_var(*x)
                     && !self.vars.is_argument(*x)
                     && !self.vars.is_skip_free(*x)
-                    && matches!(val.unspan(), Value::Var(_))
-                    && self.kept(val)
+                    && matches!(val.unspan(), Value::Var(y) if *y != *x)
+                    && self.shared(val)
                 {
                     self.wrap(val);
                 } else if matches!(self.vars.tp(*x).base(), Type::Tuple(_)) {

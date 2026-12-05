@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — one function type, two representations of its place (p2-recursive-types.md).
+// EXPECT: 8 6
+struct Tree { key: integer, left: Tree?, right: Tree? }
+struct Holder { n: integer, t: Tree, u: Tree? }
+fn inl(h: Holder) -> &Tree? { h.u }
+fn slot(h: Holder) -> &Tree? { h.t.right }
+fn mk() -> Holder { Holder { n: 1, t: Tree { key: 4, right: Tree { key: 6 } }, u: Tree { key: 8 } } }
+fn rd(h: Holder, pick: fn(Holder) -> &Tree?) -> integer { pick(h).key ?? -1 }
+fn main() { h = mk(); println("{rd(h, inl)} {rd(h, slot)}"); }

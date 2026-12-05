@@ -50,7 +50,7 @@ fn user_conversion(e: el::El, from: ir::TypeT, to: ir::TypeT) -> integer {
     return -1;
   }
   for d in e.b.data.definitions {
-    if d.operator_form && contains(d.name, "_to_") && (!ends_with(d.name, "_to_text") || fb is TyReference || fb is TyEnum) && len(d.attributes) >= 1 && len(d.returned) > 0 {
+    if d.operator_form && (contains(d.name, "_#to_") || contains(d.name, "_to_")) && (!(ends_with(d.name, "_#to_text") || ends_with(d.name, "_to_text")) || fb is TyReference || fb is TyEnum) && len(d.attributes) >= 1 && len(d.returned) > 0 {
       st = el_types::base(d.attributes[0]!.typedef[0] ?? ir::TyVoid);
       rt = el_types::base(d.returned[0]!);
       if el_types::is_equal(e, el_types::without_deps(st), el_types::without_deps(fb)) && el_types::is_equal(e, el_types::without_deps(rt), el_types::without_deps(tb)) {
@@ -269,7 +269,7 @@ fn variant_cast(e: el::El, vars: el_vars::Vars, x: Ex, to: ir::TypeT, ae: intege
   place = el_ir::unspan(x.code);
   proven = checked;
   for pv in vars.proven {
-    if pv.disc == disc && el_ex_base::same_expression(pv.place, place) {
+    if (pv.disc == disc || (len(pv.discs) == 1 && pv.discs[0]! == disc)) && el_ex_base::same_expression(pv.place, place) {
       proven = true;
     }
   }

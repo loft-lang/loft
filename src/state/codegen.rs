@@ -2916,7 +2916,11 @@ impl State {
                 }
                 return;
             }
-            if (owned_ref || witnessed || buffer_kept) && !s1_substituted {
+            // A captured local's projection copy (`bind_lowering::re_arm`) is decided outside the
+            // owner gate, which a captured local never passes (`@FR-L-CapHeap`).
+            if ((owned_ref || witnessed || buffer_kept) && !s1_substituted)
+                || matches!(rb.arm, ReArm::ElementCopy { .. })
+            {
                 // when the value is a call whose return is tied to a passed
                 // buffer/param, the callee returns via a hidden __ref_N that is
                 // reused across calls — or a BORROW of a param's store (e.g.
@@ -4531,6 +4535,26 @@ impl State {
             crate::rewrite_census::fired("R-FirstClaim", 1);
             return Type::Void;
         }
+        // `@FR-H-FreeNull` — `OpFreeRefIfDistinct(v, OpNullRefSentinel())` is a free the
+        // generator KEEPS: the parser releases a `skip_free` local itself
+        // (`match_fields::free_unless_null`), and a tail jump releases its placeholder
+        // (`tail_self::for_jump`).  No store is the null witness's, so it is the plain free, and
+        // a free of null is a no-op: written as `OpFreeRef` and its reset, with no identity or
+        // protection test, and before the `skip_free` drop below, which must not take it
+        // (@PLN239 P1 S1).  `LOFT_NO_KEPT_FREE=1` writes the guarded free as before.
+        if stack.data.def(op).name() == "OpFreeRefIfDistinct"
+            && let [Value::Var(v), w] = parameters
+            && matches!(w.unspan(), Value::Call(n, a) if a.is_empty()
+                && stack.data.def(*n).name() == "OpNullRefSentinel")
+            && !crate::keys::env_set("LOFT_NO_KEPT_FREE")
+        {
+            let var_pos = stack.var_pos(*v);
+            self.generate(&parameters[0], stack, false);
+            stack.add_op("OpFreeRef", self);
+            stack.add_op("OpInitRefSentinel", self);
+            self.code_add(var_pos);
+            return Type::Void;
+        }
         // S34: suppress OpFreeRef for variables moved to a shared slot by Option A.
         // The outer variable at the same slot emits its own OpFreeRef; emitting a
         // second one would produce a double-free of the same database record.
@@ -5789,6 +5813,7 @@ impl State {
             let tp = tp.base();
             // A fn-ref reads like `text` in the one respect this cares about: its op takes no
             // FIELD operand, because the blob sits at the link's own position.
+            let mut slot_pp: Option<u16> = None;
             let txt = matches!(tp, Type::Text(_) | Type::Function(..));
             match tp {
                 Type::Integer(_) if narrow_link.is_some() => {
@@ -5855,6 +5880,11 @@ impl State {
                         .is_some() =>
                 {
                     stack.add_op("OpGetSlotRef", self);
+                    let d = stack
+                        .data
+                        .slot_link_def(stack.function.tp(variable))
+                        .unwrap_or(u32::MAX);
+                    slot_pp = Some(stack.data.slot_tag_rows(d, &self.database).1);
                 }
                 Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Iterator(..) => {
                     stack.add_op("OpGetStackRef", self);
@@ -5866,6 +5896,9 @@ impl State {
             }
             if !txt {
                 self.code_add(0u16);
+            }
+            if let Some(pp) = slot_pp {
+                self.code_add(pp);
             }
             if let Some(slot) = narrow_link
                 && slot.kind.takes_min()
@@ -6444,6 +6477,9 @@ impl State {
                 self.generate(&src, stack, false);
                 stack.add_op("OpMoveSlotRef", self);
                 self.code_add(stack.data.def(d).known_type());
+                let (wkt, pp) = stack.data.slot_tag_rows(d, &self.database);
+                self.code_add(wkt);
+                self.code_add(pp);
                 return;
             }
             let var_pos = stack.var_pos(var);
@@ -6526,6 +6562,9 @@ impl State {
                         kt |= crate::keys::COPY_FREE_SOURCE;
                     }
                     self.code_add(kt);
+                    let (wkt, pp) = stack.data.slot_tag_rows(d, &self.database);
+                    self.code_add(wkt);
+                    self.code_add(pp);
                     false
                 }
                 Type::Vector(_, _)

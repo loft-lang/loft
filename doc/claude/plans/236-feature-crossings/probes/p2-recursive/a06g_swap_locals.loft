@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// the swap over two LOCAL records (no container): tmp = a is a plain bind of a whole value.  (B-Copy): a copy.  EXPECT: 2 1
+struct P { v: integer }
+fn main() { a = P { v: 1 }; b = P { v: 2 }; tmp = a; a = b; b = tmp; println("{a.v} {b.v}"); }

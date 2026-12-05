@@ -1,0 +1,18 @@
+// @FR-S-Inline × @FR-Col-Order P3 — keys inserted out of order (k = 7919·i mod 1000, v = i, a
+// permutation), keys ≡ 0 mod 5 removed (exactly the i ≡ 0 mod 5: 200, Σv 99500): 800 live,
+// Σv = 499500 − 99500 = 400000.  A copy (a plain bind copies, @FR-B-Copy), then k 1 removed from the copy only (7919·679 ≡ 1, so
+// v 679): 799 and 399321.  Both walk in ascending key order, the original from 1, the copy from 2.
+// @EXPECT: order 800 799 true true 1 2 400000 399321
+struct S16 { k: integer, v: integer }
+fn main() {
+  h: hash<S16[k]> = [];
+  for i in 0..1000 { h += [S16 { k: (i * 7919) % 1000, v: i }]; }
+  for i in 0..1000 { if i % 5 == 0 { h[i] = null; } }
+  c = h;
+  c[1] = null;
+  okh = true; prev = -1; fh = -1; sh = 0;
+  for e in h { if e.k <= prev { okh = false; } if fh < 0 { fh = e.k; } prev = e.k; sh += e.v; }
+  okc = true; prev = -1; fc = -1; sc = 0;
+  for e in c { if e.k <= prev { okc = false; } if fc < 0 { fc = e.k; } prev = e.k; sc += e.v; }
+  println("order {len(h)} {len(c)} {okh} {okc} {fh} {fc} {sh} {sc}");
+}

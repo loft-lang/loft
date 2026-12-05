@@ -1,0 +1,6 @@
+// if c {src.h} else {L}, returned (a member of a source vs a local)
+struct D { id: integer }
+struct Box { h: D }
+
+fn part(c: boolean, k: integer) -> D { src = Box { h: D { id: k * 10 + 1 } }; l = D { id: k * 10 + 2 }; if c { src.h } else { l } }
+fn main() { for k in 1..3 { r = part(k % 2 == 1, k); println("got{r.id}"); } }

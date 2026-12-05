@@ -38,6 +38,7 @@ fn rule_of(kind: &str) -> &'static str {
         "re-free" => "@FR-H-FreeTwice",
         "use-after-end" => "@FR-H-Read",
         "out-of-scope" => "@FR-B-Scope",
+        "unwritten-free" => "@FR-H-Free",
         "copied-lease" => "@FR-H-Lease",
         // A double end and a wrong end both break the single owner's one release.
         _ => "@FR-O-Borrow",
@@ -90,6 +91,17 @@ pub fn observe(data: &Data) {
             kind: "out-of-scope".to_string(),
             rule: rule_of("out-of-scope"),
             reason: f.reason(&def.variables),
+        });
+    }
+    for (d, u) in crate::scope_check::unwritten_findings(data) {
+        let def = data.def(d);
+        rows.push(Row {
+            file: def.variables.file.clone(),
+            function: def.name().to_string(),
+            line: u.line,
+            kind: "unwritten-free".to_string(),
+            rule: rule_of("unwritten-free"),
+            reason: u.reason(&def.variables),
         });
     }
     rows.sort();

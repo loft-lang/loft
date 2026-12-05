@@ -130,7 +130,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(doubled.g == <span class="nm">200</span> &amp;&amp; doubled.b == <span class="nm">100</span>, <span class="st">"the channels that stayed in range are kept"</span>);
 }</code></pre>
 <h2 id="where-to-go-next">Where to go next</h2>
-<p>The API reference lists every signature with its contract. The package's own tests are the best-explained calls in it — <code>tests/worked-examples.loft</code> carries <code>@IMG-001</code> (whole-image-or-null, and the addressing rule), <code>@IMG-002</code> (every colour type arrives as RGBA), <code>@IMG-003</code> (replacing a pixel, and why the local you read one into is a view of its slot rather than a snapshot) and <code>@IMG-004</code> (the range that is not a clamp, above).</p>
+<p>The API reference lists every signature with its contract. The package's own tests are the best-explained calls in it — <code>tests/worked-examples.loft</code> carries <code>@IMG-001</code> (whole-image-or-null, and the addressing rule), <code>@IMG-002</code> (every colour type arrives as RGBA), <code>@IMG-003</code> (replacing a pixel, and how a <code>&amp;</code> link follows its slot while the channels you copy out remember the old colour) and <code>@IMG-004</code> (the range that is not a clamp, above).</p>
 
   </article>
 <script src="search-index.js"></script>

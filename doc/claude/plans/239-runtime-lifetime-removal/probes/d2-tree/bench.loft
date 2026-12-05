@@ -1,0 +1,143 @@
+// @PLN239 D2 — the tree case, measured before P4 builds: `insert_rec`'s exits answer either its
+// argument `t` or a fresh node, and its caller stores the result back (`t.left = insert_rec(t.left, k)`).
+// Three lowerings of the same tree, each at four sizes so the growth shows:
+//   tree_insert     the in-place form (a `&` link to the empty field): the floor a static lowering can reach
+//   build_rec       today's lowering of the recursion, with its run-time deciders
+//   build_rec_copy  option (a) written by hand: the exit that answers `t` returns a deep copy of it,
+//                   so every exit answers a store of its own
+// Same keys, so the three print the same hash per size.  Run with `--ship` on the tester laptop:
+//   loft --ship doc/claude/plans/239-runtime-lifetime-removal/probes/d2-tree/bench.loft --n 5
+// Copied from bench/21_tree/bench.loft: Tree, key, insert, height, walk, checksum, build,
+// tree_insert, insert_rec, build_rec, arg_n, row.
+
+struct Tree { k: integer, left: Tree?, right: Tree? }
+
+/// A scrambled key: an LCG step of `i`, so the tree is one a random insertion order builds
+/// (height about 3 ln n), never the chain a progression of keys would build.
+fn key(i: integer, salt: integer) -> integer { ((i * 1103515245 + 12345 + salt * 7919) % 2147483648) % 100000 }
+
+/// Insert `k` below `t`; false when the key is present.  A `&` link walks to the empty field
+/// the key belongs in, and a whole write through it fills that field.
+fn insert(t: Tree, k: integer) -> boolean {
+  if k == t.k { return false; }
+  cur = &t.right;
+  if k < t.k { cur = &t.left; }
+  while cur != null {
+    if k == cur.k { return false; }
+    if k < cur.k { cur = &cur.left; } else { cur = &cur.right; }
+  }
+  cur = Tree { k: k, left: null, right: null };
+  true
+}
+
+fn height(t: Tree?) -> integer {
+  if t == null { return 0; }
+  l = height(t.left);
+  r = height(t.right);
+  1 + if l > r { l } else { r }
+}
+
+/// In-order: a weighted sum, -1 when a key is out of order.
+fn walk(t: Tree?, prev: integer, acc: integer) -> (integer, integer) {
+  if t == null { return (prev, acc); }
+  (p, a) = walk(t.left, prev, acc);
+  if a < 0 || t.k <= p { return (t.k, -1); }
+  walk(t.right, t.k, (a * 31 + t.k) % 1000000007)
+}
+
+fn checksum(t: Tree) -> integer { (_, a) = walk(t, -1, 7); a }
+
+fn build(total: integer, salt: integer) -> Tree {
+  t = Tree { k: key(0, salt), left: null, right: null };
+  for i in 1..total { insert(t, key(i, salt)); }
+  t
+}
+
+fn tree_insert(total: integer, salt: integer) -> integer {
+  t = build(total, salt);
+  height(t) * 1000003 + checksum(t)
+}
+
+/// Insert `k` below `t` by the textbook recursion: the subtree comes back and is written into
+/// the field it came from.
+fn insert_rec(t: Tree?, k: integer) -> Tree? {
+  if t == null { return Tree { k: k, left: null, right: null }; }
+  if k < t.k {
+    t.left = insert_rec(t.left, k);
+  } else if k > t.k {
+    t.right = insert_rec(t.right, k);
+  }
+  t
+}
+
+fn build_rec(total: integer, salt: integer) -> integer {
+  t: Tree? = null;
+  for i in 0..total { t = insert_rec(t, key(i, salt)); }
+  height(t) * 1000003 + checksum(t!)
+}
+
+/// A deep copy of `t`: what option (a) makes the exit that answers its argument do.
+fn copy_tree(t: Tree?) -> Tree? {
+  if t == null { return null; }
+  Tree { k: t.k, left: copy_tree(t.left), right: copy_tree(t.right) }
+}
+
+/// `insert_rec` under option (a): the exit that answers `t` answers a copy of it.
+fn insert_rec_copy(t: Tree?, k: integer) -> Tree? {
+  if t == null { return Tree { k: k, left: null, right: null }; }
+  if k < t.k {
+    t.left = insert_rec_copy(t.left, k);
+  } else if k > t.k {
+    t.right = insert_rec_copy(t.right, k);
+  }
+  copy_tree(t)
+}
+
+fn build_rec_copy(total: integer, salt: integer) -> integer {
+  t: Tree? = null;
+  for i in 0..total { t = insert_rec_copy(t, key(i, salt)); }
+  height(t) * 1000003 + checksum(t!)
+}
+
+/// `--n N`: how many ops the timed loop runs (the harness calibrates it per lane).
+fn arg_n(dflt: integer) -> integer {
+  an_args = arguments();
+  an_n = dflt;
+  an_i = 0;
+  while an_i < len(an_args) {
+    if an_args[an_i]? == "--n" && an_i + 1 < len(an_args) {
+      an_n = (an_args[an_i + 1]? as integer?)?;
+      an_i += 1;
+    }
+    an_i += 1;
+  }
+  if an_n < 2 { an_n = 2; }
+  an_n
+}
+
+/// One measured routine, in the row format every lane prints (bench/README.md).
+fn row(name: text, iters: integer, us: integer, items: integer, result: integer, sink: integer) {
+  rw_ns = ((us * 1000) / iters) ?? 0;
+  rw_it = (((us * 1000) as float) / ((iters * items) as float)) ?? 0.0;
+  println("routine\titers\tus\tns_op\tpx\tns_px\thash");
+  println("{name}\t{iters}\t{us}\t{rw_ns}\t{items}\t{rw_it:.3}\t{result:x}");
+  println("time: {us / 1000}ms sink={sink}");
+}
+
+fn main() {
+  n = arg_n(5);
+  for size in [250, 500, 1000, 2000] {
+    t0 = ticks();
+    sink = 0;
+    for r in 0..n { sink += tree_insert(size, r & 1); }
+    row("tree_insert_{size}", n, ticks() - t0, size, tree_insert(size, 0), sink);
+    t0 = ticks();
+    sink = 0;
+    for r in 0..n { sink += build_rec(size, r & 1); }
+    row("build_rec_{size}", n, ticks() - t0, size, build_rec(size, 0), sink);
+    t0 = ticks();
+    sink = 0;
+    for r in 0..n { sink += build_rec_copy(size, r & 1); }
+    row("build_rec_copy_{size}", n, ticks() - t0, size, build_rec_copy(size, 0), sink);
+  }
+}

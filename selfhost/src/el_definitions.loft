@@ -113,7 +113,7 @@ fn top_item(e: el::El, it: integer) {
     SCapability { at } => {},
     SAlias { at, name, tp, size } => { parse_typedef(e, at, name, tp, size); },
     SEnum { at, name, tvars, variants } => { parse_enum(e, at, name, tvars, variants); },
-    SInterface { at, name, members, end } => { parse_interface(e, at, name, members, end); },
+    SInterface { at, name, supers, members, end } => { parse_interface(e, at, name, supers, members, end); },
     SFn { at, is_op, name, tvars, params, ret, ret_const, ret_amp, body, annots } => {
       key = parse_function(e, at, name, params, ret, body, is_op, tvars, ret_const, annots, ret_amp: ret_amp);
       e.type_vars = [];
@@ -127,10 +127,32 @@ fn top_item(e: el::El, it: integer) {
   }
 }
 
-// `Data::resolve_adopted_stubs`, between the passes: every forward reference's stub a
-// declaration adopted names the type it became in each attribute and in each function's variable
-// table (pass 1 stored `Unknown(stub)` there; a function's result is pass 2's to recompute).
+// `Parser::resolve_deferred_unknowns`, after a pass: re-apply applied imports with overwrite
+// semantics and retry deferred imports from cyclic `use` partners; between the passes, rewrite
+// every adopted forward-reference stub in attributes, variable tables, and pending layouts.
+pub fn finish_deferred_imports(e: el::El) {
+  for pi in e.applied_imports {
+    el::import_operators(e, pi.lib_source, pi.for_source);
+    if pi.star {
+      el::import_all(e, pi.lib_source, pi.for_source, pi.public, over_stub: true);
+    } else {
+      for n in pi.names {
+        el::import_name(e, pi.lib_source, pi.for_source, n.name, n.bind, pi.public, over_stub: true);
+      }
+    }
+  }
+  for di in e.deferred_imports {
+    for n in di.names {
+      if !el::import_name(e, di.lib_source, di.for_source, n.name, n.bind, di.public, over_stub: true) {
+        el::refuse(e, "an imported name the library does not pass on");
+      }
+    }
+  }
+  e.deferred_imports = [];
+}
+
 pub fn resolve_adopted_stubs(e: el::El) {
+  finish_deferred_imports(e);
   for st in e.adopted {
     target = el::def(e, st).returned[0] ?? ir::TyUnknown { n: st };
     if el::def(e, st).def_type == el::DT_TYPE_TEMPLATE || target is TyUnknown {
@@ -152,6 +174,44 @@ pub fn resolve_adopted_stubs(e: el::El) {
     }
   }
   e.adopted = [];
+  dn = len(e.b.data.definitions);
+  di = 0;
+  while di < dn {
+    if el::def(e, di).def_type == el::DT_TYPE_TEMPLATE {
+      el_types::refresh_instances(e, di);
+    } else if el::def(e, di).def_type == el::DT_INTERFACE {
+      for sb in el::def(e, di).bounds {
+        if sb < 0 || el::def(e, sb).def_type != el::DT_INTERFACE {
+          el::refuse(e, "a superinterface that names no interface");
+        } else if el::interface_extends(e, sb, di) {
+          el::refuse(e, "a cyclic superinterface hierarchy");
+        }
+      }
+    }
+    di += 1;
+  }
+  for fh in e.forward_bound_holders {
+    ok_b = true;
+    for hb in el::def(e, fh).bounds {
+      if hb < 0 || el::def(e, hb).def_type != el::DT_INTERFACE {
+        el::refuse(e, "a bound that names no interface");
+        ok_b = false;
+      }
+    }
+    if ok_b && len(el::def(e, fh).bounds) > 0 {
+      _ = bound_stubs(e, fh, ir::Position { ..el::def(e, fh).position });
+    }
+  }
+  e.forward_bound_holders = [];
+  sh = 0;
+  sh_end = len(e.b.data.definitions);
+  while sh < sh_end {
+    if el::def(e, sh).def_type == el::DT_STRUCT && el::def(e, sh).name.starts_with("Self#") && len(el::def(e, sh).bounds) > 0 {
+      _ = bound_stubs(e, sh, ir::Position { ..el::def(e, sh).position });
+    }
+    sh += 1;
+  }
+  el_schema::fill_all(e, 0);
 }
 
 // `Function::rewrite_unknown`: `t` with `Unknown(stub)` replaced by `target` at any depth of a
@@ -255,10 +315,6 @@ fn use_decl(e: el::El, it: integer) {
         return;
       }
       ksrc = el::get_source(e, key);
-      if e.loading.contains(ksrc) {
-        el::refuse(e, "a cyclic `use`");
-        return;
-      }
       kimports: vector<el::ImportName> = [];
       for kn in names {
         match e.p.nodes[kn] {
@@ -293,10 +349,6 @@ fn use_decl(e: el::El, it: integer) {
     }
   }
   src = el::get_source(e, lib);
-  if e.loading.contains(src) {
-    el::refuse(e, "a cyclic `use`");
-    return;
-  }
   if alias != "" {
     el::use_alias(e, alias, src);
   }
@@ -478,13 +530,21 @@ fn apply_pending_imports(e: el::El) {
     el::note_source_file(e, cur, e.file);
   }
   for pi in now {
+    e.applied_imports += [pi];
     el::import_operators(e, pi.lib_source, cur);
     if pi.star {
       el::import_all(e, pi.lib_source, cur, pi.public);
     } else {
+      suspended = e.loading.contains(pi.lib_source);
       for n in pi.names {
         if !el::import_name(e, pi.lib_source, cur, n.name, n.bind, pi.public) {
-          el::refuse(e, "an imported name the library does not pass on");
+          if suspended {
+            if e.first_pass {
+              e.deferred_imports += [el::PendingImport { for_source: cur, lib_source: pi.lib_source, star: false, names: [n], public: pi.public }];
+            }
+          } else {
+            el::refuse(e, "an imported name the library does not pass on");
+          }
         }
       }
     }
@@ -1145,6 +1205,9 @@ fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vecto
             if th < 0 {
               bound = false;
             } else {
+              if len(tvb) > 0 {
+                _ = bound_stubs(e, th, tpos);
+              }
               e.type_vars += [el::TypeVar { spelling: tvn, holder: th }];
               params += [th];
             }
@@ -1158,6 +1221,7 @@ fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vecto
       }
       if bound {
         parse_fields(e, td, fields);
+        el_types::refresh_instances(e, td);
       } else {
         el::refuse(e, "a value struct or a struct template");
       }
@@ -1179,6 +1243,7 @@ fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: vecto
       }
     }
     parse_fields(e, td, fields);
+    el_types::refresh_instances(e, td);
     e.type_vars = saved_tv;
     return;
   }
@@ -1986,11 +2051,16 @@ fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: integer
   nt = el::name_tok(e, at, name);
   d = el::def_nr(e, name);
   if e.first_pass {
-    if d >= 0 {
+    if d >= 0 && el::def(e, d).def_type == el::DT_UNKNOWN && el::def(e, d).source == e.source {
+      e.b.data.definitions[d].def_type = el::DT_TYPE;
+      e.b.data.definitions[d].position = el::pos_at(e, nt + 1);
+      e.adopted += [d];
+    } else if d >= 0 {
       el::refuse(e, "a type alias over an existing name");
       return;
+    } else {
+      d = el::add_def(e, name, el::pos_at(e, nt + 1), el::DT_TYPE);
     }
-    d = el::add_def(e, name, el::pos_at(e, nt + 1), el::DT_TYPE);
   }
   if d < 0 {
     return;
@@ -2046,34 +2116,51 @@ fn parse_enum(e: el::El, at: integer, name: text, tvars: vector<integer>, varian
   // minted where a type names them (`el_types::instance_def`).
   saved_tv = e.type_vars;
   if len(tvars) > 0 {
-    params: vector<integer> = [];
-    for tv in tvars {
-      match e.p.nodes[tv] {
-        STVar { name: tvn, bounds: tvb } => {
-          th = header_var(e, tvn, tvb, dpos);
-          if th >= 0 {
-            e.type_vars += [el::TypeVar { spelling: tvn, holder: th }];
-            params += [th];
-          }
-        },
-        _ => {}
-      }
-    }
     if e.first_pass {
+      params: vector<integer> = [];
+      for tv in tvars {
+        match e.p.nodes[tv] {
+          STVar { name: tvn, bounds: tvb } => {
+            th = header_var(e, tvn, tvb, dpos);
+            if th >= 0 {
+              if len(tvb) > 0 {
+                _ = bound_stubs(e, th, dpos);
+              }
+              e.type_vars += [el::TypeVar { spelling: tvn, holder: th }];
+              params += [th];
+            }
+          },
+          _ => {}
+        }
+      }
       e.b.data.definitions[d].def_type = el::DT_TYPE_TEMPLATE;
       if len(params) == len(tvars) {
         e.b.data.definitions[d].type_params = params;
       }
+    } else {
+      tparams = el::def(e, d).type_params;
+      if len(tparams) != len(tvars) {
+        e.type_vars = saved_tv;
+        return;
+      }
+      for tv in tvars {
+        match e.p.nodes[tv] {
+          STVar { name: tvn } => {
+            e.type_vars += [el::TypeVar { spelling: tvn, holder: tparams[tv#index]! }];
+          },
+          _ => {}
+        }
+      }
     }
   }
   parse_enum_values(e, d, variants);
+  if len(tvars) > 0 {
+    el_types::refresh_instances(e, d);
+  }
   if e.first_pass {
     el::complete_definition(e, d);
   }
   e.type_vars = saved_tv;
-  if len(tvars) > 0 {
-    el::refuse(e, "an enum template");
-  }
 }
 
 // The token closing the type-variable header that opens after name token `nt` (its `>`).
@@ -2185,11 +2272,18 @@ fn tail_names_one_of(e: el::El, n: integer, names: vector<text>) -> boolean {
 // (`<Interface>.<Name>`, registered above); anything else as any type is read.
 fn iface_type(e: el::El, d: integer, tn: integer) -> ir::TypeT? {
   match e.p.nodes[tn] {
-    STy { name: sn, assoc: sm } => {
+    STy { name: sn, assoc: sm, nullable: snull } => {
       if sn == "Self" && sm != "" && d >= 0 {
-        ad = el::def_nr(e, "{el::def(e, d).name}.{sm}");
-        if ad >= 0 {
-          return ir::TyReference { n: ad, dep: [] };
+        for b_if in el::expand_interface_bounds(e, [d]) {
+          ad = el::def_nr(e, "{el::def(e, b_if).name}.{sm}");
+          if ad >= 0 {
+            art = ir::TyReference { n: ad, dep: [] };
+            return if snull { ir::TyOptional { inner: art } } else { art };
+          }
+        }
+        if e.first_pass {
+          au = ir::TyUnknown { n: 0 };
+          return if snull { ir::TyOptional { inner: au } } else { au };
         }
       }
     },
@@ -2198,26 +2292,49 @@ fn iface_type(e: el::El, d: integer, tn: integer) -> ir::TypeT? {
   el_types::parse_type(e, tn)
 }
 
-// `interface Name { member… }`                                     Parser::parse_interface
-fn parse_interface(e: el::El, at: integer, name: text, members: vector<integer>, end: integer) {
+// `interface Name (: Super (+ Super)*)? { member… }`               Parser::parse_interface
+fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, members: vector<integer>, end: integer) {
   nt = el::name_tok(e, at, name);
+  ipos = el::pos_at(e, nt + 1);
   d = el::def_nr(e, name);
   if d < 0 {
     if e.first_pass {
-      d = el::add_def(e, name, el::pos_at(e, nt + 1), el::DT_INTERFACE);
+      d = el::add_def(e, name, ipos, el::DT_INTERFACE);
     }
+  } else if e.first_pass && el::def(e, d).def_type == el::DT_UNKNOWN && el::def(e, d).source != el::STD_SOURCE {
+    e.b.data.definitions[d].def_type = el::DT_INTERFACE;
+    e.b.data.definitions[d].position = ipos;
   } else if e.first_pass {
     el::refuse(e, "an interface over an existing name");
   }
+  if e.first_pass && d >= 0 {
+    for sname in supers {
+      if sname == name {
+        el::refuse(e, "an interface inheriting from itself");
+        return;
+      }
+      sd = el::def_nr(e, sname);
+      if sd < 0 {
+        sd = el::add_def(e, sname, ipos, el::DT_UNKNOWN);
+      } else if el::def(e, sd).def_type != el::DT_INTERFACE && el::def(e, sd).def_type != el::DT_UNKNOWN {
+        el::refuse(e, "a superinterface that names no interface");
+        return;
+      } else if el::def(e, sd).def_type == el::DT_INTERFACE && el::interface_extends(e, sd, d) {
+        el::refuse(e, "a cyclic superinterface hierarchy");
+        return;
+      }
+      if !el::def(e, d).bounds.contains(sd) {
+        e.b.data.definitions[d].bounds += [sd];
+      }
+    }
+  }
   if e.first_pass && el::def_nr(e, "Self") < 0 {
-    s = el::add_def(e, "Self", el::pos_at(e, nt + 1), el::DT_STRUCT);
+    s = el::add_def(e, "Self", ipos, el::DT_STRUCT);
     el::set_returned(e, s, ir::TyReference { n: s, dep: [] });
   }
   for m in members {
     match e.p.nodes[m] {
       SIType { at: mat, name: aname, bounds: abounds } => {
-        // Refused, but registered first as Rust's `parse_interface` makes it: `<Interface>.<Name>`,
-        // a struct answering itself, the interface its parent, at the token after its bounds.
         if e.first_pass && d >= 0 {
           an = "{el::def(e, d).name}.{aname}";
           if el::def_nr(e, an) < 0 {
@@ -2225,13 +2342,21 @@ fn parse_interface(e: el::El, at: integer, name: text, members: vector<integer>,
             ad = el::add_def(e, an, apos, el::DT_STRUCT);
             el::set_returned(e, ad, ir::TyReference { n: ad, dep: [] });
             e.b.data.definitions[ad].parent = d;
-            // (A bounded associated type carries its bounds' method stubs, as a bounded type
-            // variable does: `t_14Source.Rows#g1_width` for `type Rows: Cursor`.)
+            has_fwd = false;
             for ab in abounds {
               abd = el::def_nr(e, ab);
-              if abd >= 0 && el::def(e, abd).def_type == el::DT_INTERFACE {
+              if abd < 0 {
+                abd = el::add_def(e, ab, apos, el::DT_UNKNOWN);
+                has_fwd = true;
+              } else if el::def(e, abd).def_type == el::DT_UNKNOWN {
+                has_fwd = true;
+              }
+              if abd >= 0 && (el::def(e, abd).def_type == el::DT_INTERFACE || el::def(e, abd).def_type == el::DT_UNKNOWN) {
                 e.b.data.definitions[ad].bounds += [abd];
               }
+            }
+            if has_fwd && !e.forward_bound_holders.contains(ad) {
+              e.forward_bound_holders += [ad];
             }
             if len(el::def(e, ad).bounds) > 0 {
               _ = bound_stubs(e, ad, apos);
@@ -2240,7 +2365,7 @@ fn parse_interface(e: el::El, at: integer, name: text, members: vector<integer>,
         }
       },
       SIFn { kind, name: method, params, ret, ret_amp, ret_const, body, end: mend } => {
-        member = if kind == "op" { "Op{op_rename(method)}" } else { method };
+        member = if kind == "op" { "Op{op_rename(method)}" } else if kind == "operator" { el::op_key(method) } else { method };
         if e.first_pass && d >= 0 {
           // The member's signature: its parameters as declared (`self: Self` among them) and
           // its result, `void` where it writes no `->` (loft#734).
@@ -2304,7 +2429,7 @@ fn parse_interface(e: el::El, at: integer, name: text, members: vector<integer>,
             e.b.data.definitions[sn].returned_const = ret_const;
             el::set_returned(e, sn, rt);
           }
-          sym = symbolic_member(member, len(params));
+          sym = symbolic_member(method, len(params));
           if kind == "operator" && sym != "" {
             alias = "__iface_{d}#{len(params)}_{sym}";
             if el::def_nr(e, alias) < 0 {
@@ -2317,7 +2442,7 @@ fn parse_interface(e: el::El, at: integer, name: text, members: vector<integer>,
               e.b.data.definitions[an].parent = d;
               // `operator compare` answers its order as a boolean `<`; the others answer what
               // the member does.
-              el::set_returned(e, an, if member == "compare" { ir::TyBoolean } else { rt });
+              el::set_returned(e, an, if method == "compare" { ir::TyBoolean } else { rt });
             }
           }
         }
@@ -2434,6 +2559,13 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
   }
   e.context = tmpl_nr;
   el_vars::take_over(vars, el::def(e, tmpl_nr).variables);
+  if !e.first_pass {
+    for up in e.unresolved_pass1 {
+      if up / 65536 == tmpl_nr {
+        vars.unresolved_pass1 += [up % 65536];
+      }
+    }
+  }
   for so in e.step_over {
     if so.d == tmpl_nr && el_vars::var(vars, so.name) >= 0 {
       vars.step_over += [el_vars::RefSite { nr: el_vars::var(vars, so.name), site: so.site }];
@@ -2458,6 +2590,8 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
         _ => {}
       }
     }
+  } else if el_types::type_has_unresolved(el::def(e, tmpl_nr).returned[0] ?? ir::TyVoid) && !el_types::type_has_unresolved(rt) {
+    el::set_returned(e, tmpl_nr, rt);
   }
   for a in arguments {
     if e.first_pass {
@@ -2470,8 +2604,16 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
       if a.constant {
         el_vars::set_value_const(vars, v, "parse_function");
       }
-    } else if a.constant {
-      el_vars::set_value_const(vars, a#index, "parse_function");
+    } else {
+      if a#index < len(el::def(e, tmpl_nr).attributes) && el_types::type_has_unresolved(el::def(e, tmpl_nr).attributes[a#index]!.typedef[0] ?? ir::TyVoid) && !el_types::type_has_unresolved(a.typedef) {
+        e.b.data.definitions[tmpl_nr].attributes[a#index].typedef = [a.typedef];
+      }
+      if a#index < len(vars.vars) && el_types::type_has_unresolved(el_vars::tp(vars, a#index)) && !el_types::type_has_unresolved(a.typedef) {
+        vars.vars[a#index].type_def = [a.typedef];
+      }
+      if a.constant {
+        el_vars::set_value_const(vars, a#index, "parse_function");
+      }
     }
   }
   rp = match rt { TyOptional { inner } => inner, _ => rt };
@@ -2519,6 +2661,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
     }
   }
   e.b.data.definitions[tmpl_nr].variables = el_vars::stored(vars);
+  el::body_end(e, tmpl_nr);
   e.type_vars = saved_tvs;
   e.context = saved_ctx;
 }
@@ -2663,7 +2806,8 @@ fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
 // The plain path: no type variables, no operator form, no annotation, no `both`.
 // A first `self` parameter makes it a method, keyed by its receiver (`Data::fn_key`).  Answers
 // the definition's key, or "" where the declaration was refused before one was known.
-pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer>, ret: integer?, body: integer?, is_op: boolean = false, tvars: vector<integer> = [], ret_const: boolean = false, annots: vector<integer> = [], short_names: vector<text> = [], hint: ir::TypeT = ir::TyVoid, short: boolean = false, ret_amp: boolean = false, pre_args: vector<Argument> = []) -> text {
+pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<integer>, ret: integer?, body: integer?, is_op: boolean = false, tvars: vector<integer> = [], ret_const: boolean = false, annots: vector<integer> = [], short_names: vector<text> = [], hint: ir::TypeT = ir::TyVoid, short: boolean = false, ret_amp: boolean = false, pre_args: vector<Argument> = []) -> text {
+  name = if is_op { el::op_key(name_in) } else { name_in };
   // A capability (`fs#read`) and a `-> const` result are checks at the call and the return; the
   // definition's image is the plain one, so both are read past.  An `operator` form is the
   // method of its name, marked (`operator_form`) so the form it backs reaches it.
@@ -2950,6 +3094,13 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
     }
   }
   el_vars::take_over(vars, el::def(e, e.context).variables);
+  if !e.first_pass {
+    for up in e.unresolved_pass1 {
+      if up / 65536 == e.context {
+        vars.unresolved_pass1 += [up % 65536];
+      }
+    }
+  }
   for so in e.step_over {
     if so.d == e.context && el_vars::var(vars, so.name) >= 0 {
       vars.step_over += [el_vars::RefSite { nr: el_vars::var(vars, so.name), site: so.site }];
@@ -2957,6 +3108,7 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
   }
   // A short lambda whose hint names no result answers what its body does: the first pass reads
   // the body and records that, the second finds it on the definition.
+  entry_rt = el::def(e, e.context).returned[0] ?? ir::TyVoid;
   infers = hint is TyFunction && el_types::is_unknown(hint_ret) && ret == null && (len(short_names) > 0 || short);
   if infers && !e.first_pass {
     rt = el::def(e, e.context).returned[0] ?? ir::TyVoid;
@@ -2991,9 +3143,12 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
     // `parse_lambda_short_body`: on the second pass a short lambda's result is reset to the
     // hint's, so its body is parsed against the bare result the first pass met.
     el::set_returned(e, e.context, rt);
+  } else if !e.first_pass && el_types::type_has_unresolved(entry_rt) && !el_types::type_has_unresolved(rt) {
+    el::set_returned(e, e.context, rt);
   }
   if body != null {
     for a in arguments {
+      lam_site = if starts_with(name, "__lambda_") { if len(short_names) > 0 || short { "parse_lambda_short_body" } else { "parse_lambda_body" } } else { "parse_function" };
       if e.first_pass {
         v = el_vars::add_variable(vars, a.name, a.typedef);
         el_vars::become_argument(vars, v);
@@ -3007,11 +3162,17 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
           el_vars::in_use(vars, v, false);
         }
         if a.constant {
-          el_vars::set_value_const(vars, v, if starts_with(name, "__lambda_") { "parse_lambda_body" } else { "parse_function" });
+          el_vars::set_value_const(vars, v, lam_site);
         }
       } else {
+        if a#index < len(el::def(e, e.context).attributes) && el_types::type_has_unresolved(el::def(e, e.context).attributes[a#index]!.typedef[0] ?? ir::TyVoid) && !el_types::type_has_unresolved(a.typedef) {
+          e.b.data.definitions[e.context].attributes[a#index].typedef = [a.typedef];
+        }
+        if a#index < len(vars.vars) && el_types::type_has_unresolved(el_vars::tp(vars, a#index)) && !el_types::type_has_unresolved(a.typedef) {
+          vars.vars[a#index].type_def = [a.typedef];
+        }
         if a.constant {
-          el_vars::set_value_const(vars, a#index, if starts_with(name, "__lambda_") { "parse_lambda_body" } else { "parse_function" });
+          el_vars::set_value_const(vars, a#index, lam_site);
         }
         match a.typedef {
           TyVector { inner } => {
@@ -3180,12 +3341,14 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
       }
     }
     // A body answering a function value is typed as the declared function type: the closure
-    // slot its value names is the result's dep (`callee_frame1`), not the block's.
+    // slot its value names is the result's dep (`callee_frame1`), not the block's; pass 2 keeps
+    // pass 1's `callee_frame_seen` (`65534`) note on the block (`@FR-O-Borrow-Final`).
     if el_types::base(rt) is TyFunction {
       match code {
         NdBlock { block } => {
           bl = block[0];
-          bl.result = [el_types::without_deps(rt)];
+          keep_cf = [for d0 in el_types::deps(entry_rt) if d0 == 65534 { d0 }];
+          bl.result = [el_types::with_deps(el_types::without_deps(rt), keep_cf)];
           code = ir::NdBlock { block: [bl] };
         },
         _ => {}
@@ -3274,6 +3437,7 @@ pub fn parse_function(e: el::El, at: integer, name: text, params: vector<integer
     el_trace::fn_end(e, vars, e.context);
   }
   e.b.data.definitions[e.context].variables = el_vars::stored(vars);
+  el::body_end(e, e.context);
   if len(annots) > 0 && !apply_annotations(e, e.context, annots) {
     e.context = -1;
     return "";
@@ -3403,6 +3567,31 @@ fn add_capture_owner_slots(e: el::El, vars: el_vars::Vars, parent: integer) {
   }
 }
 
+fn type_mentions_assoc(e: el::El, t: ir::TypeT) -> boolean {
+  match t {
+    TyReference { n } => {
+      if n < 0 || n >= len(e.b.data.definitions) {
+        return false;
+      }
+      p = el::def(e, n).parent;
+      p >= 0 && p < len(e.b.data.definitions) && el::def(e, p).def_type == el::DT_INTERFACE
+    },
+    TyVector { inner } => type_mentions_assoc(e, inner),
+    TyRefVar { inner } => type_mentions_assoc(e, inner),
+    TyRewritten { inner } => type_mentions_assoc(e, inner),
+    TyOptional { inner } => type_mentions_assoc(e, inner),
+    TyTuple { elems } => {
+      for el0 in elems {
+        if type_mentions_assoc(e, el0) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
 // Does `t` name a header variable of the function being read?
 pub fn mentions_type_var(e: el::El, t: ir::TypeT) -> boolean {
   for tv in e.type_vars {
@@ -3410,7 +3599,7 @@ pub fn mentions_type_var(e: el::El, t: ir::TypeT) -> boolean {
       return true;
     }
   }
-  false
+  type_mentions_assoc(e, t)
 }
 
 // `Parser::type_var_bounds_key`: the bound names sorted, each once, joined by `+`.
@@ -3468,13 +3657,22 @@ fn header_var(e: el::El, spelling: text, bounds: vector<text>, pos: ir::Position
   el::set_returned(e, h, ir::TyReference { n: h, dep: [] });
   // `resolve_bound_names`: the bounds are recorded on the placeholder (@PLN165 C2), which is
   // what a later header asks of it.
+  has_fwd = false;
   for b in bounds {
     bd = el::def_nr(e, b);
-    if bd < 0 || el::def(e, bd).def_type != el::DT_INTERFACE {
+    if bd < 0 {
+      bd = el::add_def(e, b, pos, el::DT_UNKNOWN);
+      has_fwd = true;
+    } else if el::def(e, bd).def_type == el::DT_UNKNOWN {
+      has_fwd = true;
+    } else if el::def(e, bd).def_type != el::DT_INTERFACE {
       el::refuse(e, "a bound that names no interface declared above it");
       return -1;
     }
     e.b.data.definitions[h].bounds += [bd];
+  }
+  if has_fwd && !e.forward_bound_holders.contains(h) {
+    e.forward_bound_holders += [h];
   }
   h
 }
@@ -3492,8 +3690,7 @@ fn placeholder_taken(e: el::El, name: text) -> boolean {
 // `Parser::create_bound_method_stubs` for a header's bounded variable: each method an interface
 // of its bounds declares gets a stub on the holder, `t_<LEN><holder>#g<arity>_<method>`
 // (`bound_stub_name`), the interface method's signature with `Self` replaced by the holder
-// (`set_bound_stub_signature`) and no body, at `pos` — made once, on the first pass.  Carried for
-// a method answering no text and no heap value (those take hidden buffers): refused by name.
+// (`set_bound_stub_signature`) and no body, at `pos` — made once, on the first pass.
 fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
   self_nr = el::def_nr(e, "Self");
   if self_nr < 0 {
@@ -3501,7 +3698,10 @@ fn bound_stubs(e: el::El, holder: integer, pos: ir::Position) -> boolean {
   }
   hname = el::def(e, holder).name;
   href = ir::TyReference { n: holder, dep: [] };
-  for iface in el::def(e, holder).bounds {
+  for iface in el::expand_interface_bounds(e, el::def(e, holder).bounds) {
+    if iface < 0 || el::def(e, iface).def_type != el::DT_INTERFACE {
+      continue;
+    }
     for c in e.b.data.definitions {
       if c.parent != iface || c.def_type != el::DT_FUNCTION {
         continue;
@@ -3623,6 +3823,9 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
           if marks[0] == -1 { marks[0] = pa; } else if marks[0] != pa { marks[0] = -2; }
           return;
         }
+      }
+      if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument {
+        el_vars::set_amp_link(vars, v);
       }
       for op in env {
         match el_ir::unspan(op) {
@@ -3810,7 +4013,7 @@ pub fn fn_key(e: el::El, name: text, arguments: vector<Argument>) -> text {
   // take the program's methods as its own types do.
   // (A standard type — `integer`, `text`, `vector` — takes the program's method as the
   // program's own types do: `t_7integer_double`, the member on the type's definition.)
-  sig = if t is TyOptional { "{td.name}?" } else { td.name };
+  sig = if el_types::unlink(t) is TyOptional { "{td.name}?" } else { td.name };
   "t_{len(sig)}{sig}_{name}"
 }
 
@@ -3868,8 +4071,8 @@ pub fn add_fn(e: el::El, key: text, name: text, arguments: vector<Argument>, pos
           }
           // `@FR-F-Recv`: `m(τ)` and `m(τ?)` are one method's two receiver spellings, two keys
           // sharing the type's slot — which the DENSE one owns, in either declaration order.
-          slot_nullable = slot >= 0 && (el::def(e, slot).attributes[0]!.typedef[0] ?? ir::TyVoid) is TyOptional;
-          new_nullable = t is TyOptional;
+          slot_nullable = slot >= 0 && el_types::unlink(el::def(e, slot).attributes[0]!.typedef[0] ?? ir::TyVoid) is TyOptional;
+          new_nullable = el_types::unlink(t) is TyOptional;
           if slot >= 0 && slot_nullable != new_nullable {
             take_slot = if new_nullable { -1 } else { a#index };
             tn = -1;

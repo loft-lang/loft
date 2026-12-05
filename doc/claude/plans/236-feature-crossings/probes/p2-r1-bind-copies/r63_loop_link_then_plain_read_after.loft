@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2-R1 probe — @FR-B-Scope, @FR-B-Ref-Repoint, @FR-B-Copy: one name, a `&` binding and a plain one
+// a `&` loop then a plain loop whose copy is read after its write  EXPECT: 50 51 1 2 201
+struct E { a: integer }
+fn mk() -> vector<E> { [E { a: 1 }, E { a: 2 }] }
+fn main() {
+  a = mk(); b = mk(); s = 0;
+  for i in 0..2 { e = &a[i]; e.a = 50 + i; }
+  for i in 0..2 { e = b[i]!; e.a = 100 + i; s += e.a; }
+  println("{a[0]!.a} {a[1]!.a} {b[0]!.a} {b[1]!.a} {s}");
+}

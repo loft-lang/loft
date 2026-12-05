@@ -4141,6 +4141,66 @@ Suggested order when this work unpauses:
 Items are independent — order can shift based on which consumer
 (interpreter / native / wasm) needs the win first.
 
+## Pitfall readings
+
+`python3 bench/pitfalls/run.py`, 2026-12-03, laptop, tuxedo-performance @ 6f3a03b040, two runs
+agreeing within a few percent (the second shown).  ns per unit; `/form` is the spelling that
+avoids the pitfall.
+
+| routine | interp | ship | python | int/ship | int/py |
+|---|---:|---:|---:|---:|---:|
+| text_index (`s[i]`) | 20.7 | 1.1 | 20.1 | 19× | 1.0× |
+| text_index/byte_at | 25.0 | 0.4 | – | 61× | – |
+| bytes_slice | 231.8 | 41.9 | 71.0 | 6× | 3.3× |
+| bytes_slice/byte_range | 147.9 | 41.8 | – | 4× | – |
+| contains | 147.4 | 6.2 | 55.0 | 24× | 2.7× |
+| contains/find | 119.7 | 6.4 | – | 19× | – |
+| accessor | 136.3 | 1.1 | 73.9 | 123× | 1.8× |
+| accessor/hoisted | 56.1 | 0.9 | – | 61× | – |
+| fusion_text | 268.7 | 27.4 | 37.1 | 10× | 7.2× |
+| fusion_text/direct | 62.4 | 2.3 | – | 28× | – |
+| fusion_records | 418.8 | 20.6 | 43.1 | 20× | 9.7× |
+| fusion_records/direct | 13.8 | 0.4 | – | 33× | – |
+| log_record | 235.7 | 27.0 | 141.2 | 9× | 1.7× |
+| log_record/scalar | 24.9 | 12.1 | – | 2× | – |
+
+Read per pitfall: a comprehension of records walked once costs 30× the direct walk on the
+interpreter and 50× shipped (texts: 4× and 12×); a log message with a record helper costs 9×
+a skipped one interpreted, 2× shipped; the record accessor 2.4× its hand-hoisted form
+interpreted and the same shipped, 123× the shipped build; `text_from_bytes(b[lo..hi])` 1.6×
+`text_from_byte_range` interpreted, equal shipped; `contains` 1.2× its inlined `find`.  `s[i]`
+on text runs at Python's speed interpreted and is not a pitfall.  The binary-write pair was
+dropped the same day: per-value writes are unbuffered by design, and a program that needs the
+speed maps the file (owner).
+
+After the `(R-Stream)` record clause, the same day @ fdb289e2f0, one run on a box reading
+about a fifth slower across the unchanged rows (`text_index` 27.0, `accessor` 170.7,
+`contains` 177.5 interpreted):
+
+| routine | interp | ship | python | int/ship | int/py |
+|---|---:|---:|---:|---:|---:|
+| fusion_records | 134.8 | 16.4 | 47.2 | 8× | 2.9× |
+| fusion_records/direct | 18.4 | 0.4 | – | 44× | – |
+| fusion_text | 317.0 | 28.2 | 40.1 | 11× | 7.9× |
+
+A comprehension of records walked once went from 30× the direct walk to 7× interpreted, and
+from 9.7× Python to 2.9×; shipped from 50× to 41×.  What is left is the record each turn
+builds and frees, which the walk now reads in place.  Texts are unchanged.
+
+After `(R-LoopRecord)`'s literal clause (the literal's store kept across the turns), the same
+day @ 07728cbbba, two runs agreeing (the second shown):
+
+| routine | interp | ship | python | int/ship | int/py |
+|---|---:|---:|---:|---:|---:|
+| fusion_records | 78.3 | 1.3 | 46.3 | 62× | 1.7× |
+| fusion_records/direct | 15.9 | 0.4 | – | 40× | – |
+
+Shipped, a record element went from 16.4 ns to 1.3 ns, the cost of the plain loop that builds
+the same record into one local (about 1 ns): each turn had made the literal's store again —
+re-initialise, claim, zero — where the literal now writes its fields over the kept record.
+Interpreted, 135 ns to 78 ns.  `bytes_slice` read 77 ns shipped on the first run and 42 ns on
+the second: noise, its routine builds no record.
+
 ## Dispatch loop: costs measured before the lean loop's current form
 
 Moved from PERFORMANCE.md § Dispatch loop.  Testing the five rare events (a runtime error, a

@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — field links against their neighbours (p3-field-links.md).
+// EXPECT: 60 70 30 (- 50 -)
+struct Tree { k: integer, left: Tree?, right: Tree? }
+fn sh(t: Tree?) -> text { if t == null { return "-"; } "({sh(t.left)} {t.k} {sh(t.right)})" }
+// remove the smallest key below a slot and answer it — doc/00-vs-rust.html § 15, verbatim
+fn take_min(slot: &Tree?) -> integer {
+    while slot.left != null { slot = &slot.left; }   // walk: `&`
+    k = slot.k!;
+    slot = slot.right;                                // write: unlinks the node
+    k
+}
+fn main() { t = Tree { k: 50, left: Tree { k: 30 }, right: Tree { k: 70, left: Tree { k: 60 } } };
+  a = take_min(t.right); b = take_min(t.right); c = take_min(t.left); println("{a} {b} {c} {sh(t)}"); }

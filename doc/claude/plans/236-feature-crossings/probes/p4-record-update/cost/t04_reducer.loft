@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Timing: the reducer over a state that holds 10,000 integers, 8,000 steps, against its in-place form.  The line before the last is the two times in ms.
+// EXPECT: 8000 31996000 8000 31996000
+struct State { tick: integer, score: integer, log: vector<integer> }
+fn step(s: State) -> State { State { tick: s.tick + 1, score: s.score + s.tick, ..s } }
+fn step_in(s: &State) { a = s.tick + 1; b = s.score + s.tick; s.tick = a; s.score = b; }
+fn big() -> State { s = State { tick: 0, score: 0, log: [] }; for i in 0..10000 { s.log += [i]; } s }
+fn main() {
+  s = big(); w = big();
+  t0 = ticks();
+  for _k in 0..8000 { s = step(s); }
+  t1 = ticks();
+  for _k in 0..8000 { step_in(w); }
+  t2 = ticks();
+  println("update {(t1 - t0) / 1000}  in place {(t2 - t1) / 1000}");
+  println("{s.tick} {s.score} {w.tick} {w.score}");
+}

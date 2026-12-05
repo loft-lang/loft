@@ -189,6 +189,7 @@ open plan.  Silent-wrong defects are issues, not plans: `gh issue list --label s
 | [@PLN200](https://github.com/loft-lang/plans/issues/200) | next | The interpreter and the code generators as defined parts — `opt` (what every backend asks, the interpreter's optimisations), `interp` (a contract), `lower` (a compiled target's decisions as data) apart from any one writer: the base the C backend stands on ([plan](plans/200-backend-structure.md)) |
 | [@PLN203](https://github.com/loft-lang/plans/issues/203) | active | The C99 backend as the only compiled target — the driver, diagnostics parity, the stdlib census, `par` with threads, libraries and hosts without rustc, the wasm and browser targets from C, the perf lane, three platforms, then the flip that makes it the default ([plan](plans/203-c99-default-backend.md)) |
 | [@PLN236](plans/236-feature-crossings/README.md) | active | Feature crossings — the recent additions probed against idioms from outside loft, their neighbours and every configuration, each defect fixed before the next pass |
+| [@PLN239](https://github.com/loft-lang/plans/issues/239) | active | Every release placed by the compiler — no count, table of holders, thread local or per-run identity test picks a store's release ([plan](plans/239-runtime-lifetime-removal/README.md)) |
 | [@PLN82](https://github.com/loft-lang/plans/issues/82) | parked | Constant store, phases B and C |
 
 ### N — Niche / opportunistic

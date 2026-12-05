@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// A write into a local that holds a COPY of a place, or into a view of that copy, is a lost
+// A write into a local that holds a COPY of a place, or through a `&` link into that copy, is a lost
 // write when no path from it reads the copy again — even though the copy is read before it
 // (`@FR-B-Copy`).  The cursor walk is the case people write: `cur = t` copies the tree, the walk
 // reads `cur` on every step, and the one write it makes, `cur.left = Tree {…}; return`, lands in
@@ -11,7 +11,7 @@
 // Each warning cell names its local after the cell; `tests/dead_code_lint.rs` runs this file
 // and asserts the EXACT set of locals warned — the silent cells are half the claim: a `&`
 // cursor, a write read back, read by the loop head, returned, passed on, read after a `break`,
-// read after a `continue`, a read through a view, and a fresh literal.
+// read after a `continue`, a read through a `&` link, and a fresh literal.
 //
 // @falsified-at: b8db68cc4 — BY HAND, because `make falsify` cannot see a warning: 0 path
 //   `lost-write` reports there, 5 here (bk_c cu_c rb_c vc_v vw_c), on both backends;
@@ -53,7 +53,7 @@ fn after_break(t: Tree) -> integer {
 // @EXPECT_WARNING: 'vw_c' holds a COPY, and nothing reads it after this write
 fn through_a_view(t: Tree) -> integer {
   vw_c = t;
-  if vw_c.k > 0 { n = vw_c.q; n.x = 5; }
+  if vw_c.k > 0 { n = &vw_c.q; n.x = 5; }
   t.q.x
 }
 // @EXPECT_WARNING: 'rb_c' holds a COPY, and nothing reads it after this write
@@ -100,7 +100,7 @@ fn read_after_continue(t: Tree) -> integer {
 }
 fn view_read(t: Tree) -> integer {
   vr_c = t;
-  if vr_c.k > 0 { n = vr_c.q; n.x = 5; }
+  if vr_c.k > 0 { n = &vr_c.q; n.x = 5; }
   vr_c.q.x
 }
 fn literal() -> integer { li_c = leaf(3); li_c.k = li_c.k + 1; li_c.q.x = 4; li_c.k }

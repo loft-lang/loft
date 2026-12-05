@@ -101,10 +101,10 @@ fn two(t: Outer) -> integer {
 
 fn bump(t: Outer) -> integer {
   a = Outer { inner: t.inner, tag: 1 };
-  e = a.inner.ks[1];
+  e = &a.inner.ks[1];
   e.n = 50;
   f = t.inner.ks[1];
-  f.n
+  f.n * 1000 + (a.inner.ks[1]?.n ?? -1)
 }
 
 fn w4() -> integer {
@@ -143,6 +143,6 @@ fn main() {
   assert(w1c() == -1, "w1 -4: {w1c()}");
   assert(w2() == 99, "w2: {w2()}");
   assert(w3() == 1020, "w3: {w3()}");
-  assert(w4() == 1, "w4: {w4()}");
+  assert(w4() == 1050, "w4: {w4()}");
   println("ok");
 }

@@ -1,0 +1,13 @@
+warning[never-read]: Variable i is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p2-r1-bind-copies/r28_split_after_a_removal.loft:10:18
+   |
+10 |   for i in 0..1 { e = a[0]?; a.remove(2); t += e.a; }
+   |                  ^
+
+warning[lost-write]: 'e' is mutated but its value is never read — the write is LOST. A whole-value bind (`e = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p2-r1-bind-copies/r28_split_after_a_removal.loft:10:22
+   |
+10 |   for i in 0..1 { e = a[0]?; a.remove(2); t += e.a; }
+   |                      ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`

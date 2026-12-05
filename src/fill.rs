@@ -5817,11 +5817,13 @@ fn free_record_in_r(s: &mut State, r: Regs) -> Regs {
 
 #[inline(always)]
 fn demote_rec<const F: bool>(s: &mut State) {
-    let operands = s.operands(4);
+    let operands = s.operands(8);
     let v_fld = operands.get::<u16>(0);
     let v_tp = operands.get::<u16>(2);
+    let v_wkt = operands.get::<u16>(4);
+    let v_payload = operands.get::<u16>(6);
     let v_r = s.get_stack_m::<F, DbRef>();
-    s.database.demote_rec(&v_r, v_fld, v_tp);
+    s.database.demote_rec(&v_r, v_fld, v_tp, v_wkt, v_payload);
 }
 
 fn demote_rec_r(s: &mut State, r: Regs) -> Regs {

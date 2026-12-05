@@ -74,6 +74,7 @@ use crate::variables::{Function, compute_intervals, size};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::collections::BTreeMap;
 
+pub(crate) mod alias_partition;
 pub(crate) mod args;
 mod arm_lift;
 mod backings;
@@ -124,6 +125,8 @@ pub(crate) use backings::tuple_projection_of;
 use capture_adoption::mark_borrowed_captures;
 pub(crate) use capture_builds::CaptureBuilds;
 use closure_keep::ClosureKeep;
+pub(crate) use closure_keep::pass_confined_records;
+pub use closure_keep::{ClosureClass, closure_classes};
 use confinement::{relocate_null_init, rest_store_oracle, store_confinement, store_lifetime_guard};
 use disturbance::Disturbance;
 pub use disturbance::{DisturbedParams, ViewCause, disturbed_params_map};
@@ -258,6 +261,16 @@ struct Scopes<'s> {
     /// still borrowed").  Each gets a `Set(tmp, Text(""))` prepended at the
     /// function root (the `lift_vars` mechanism, text-typed).
     lift_texts: Vec<u16>,
+    /// loft#2761 (`@FR-H-Free`): whether the node being scanned runs on only SOME
+    /// paths through the current scope — an `if` arm, or the right side of `&&` / `||`, that
+    /// opens no scope of its own.  A null-init placed there does not reach the scope's end on
+    /// the other paths.  Saved and cleared by [`Scopes::enter_scope`], restored on exit.
+    cond_in_scope: bool,
+    cond_stack: Vec<bool>,
+    /// The value-block hoists whose in-place null-init sits in a conditional position
+    /// (`cond_in_scope`): each also gets its init at the head of its own scope's block, so
+    /// the release at that scope's end reads a written slot on every path.
+    entry_inits: Vec<u16>,
     /// Counter for `__ret_N` temporaries used by `free_vars` to hold a
     /// non-trivial tail expression's value while free ops run (B5-L3 fix).
     ret_temp_counter: u16,
@@ -304,6 +317,11 @@ struct Scopes<'s> {
     /// store on that path and must not free it a second time: `get_free_vars` and a rebind's
     /// displaced free decline where `d` names one of them (`keys::lift_view_guard`).
     lift_viewers: HashMap<u16, Vec<u16>>,
+    /// loft#2756, `@FR-H-FreeTwice` — `(temp, captured local)`: a temp a captured local views,
+    /// let go with a null right after the closure build that adopts the local
+    /// (`capture_builds::insert_lift_let_go`), so every exit releases it plainly: before the
+    /// build it holds its store, after it the closure record does.
+    lift_let_go: Vec<(u16, u16)>,
     /// Locals a scope sweep treats as owners although their deps still name a view where it
     /// runs: the scan strips those deps at a LATER bind (a view materialised across its
     /// container's rebind), so an early `return` scanned before that bind would otherwise
@@ -372,6 +390,10 @@ struct Scopes<'s> {
     /// into `local`; that bind's `Set` call site appends `OpInitRefSentinel(buffer)`.  Keyed by
     /// the local: the literal's own `Set(buffer, null)` is scanned inside the bind.
     moved_buffer: Option<(u16, u16)>,
+    /// @PLN239 P3 S3 — `(local, temp)` of a bind whose value hands the local a `?? return`
+    /// arm's `_ncr_N` temp whole: the temp is reset behind the bind (`OpInitRefSentinel`,
+    /// freeing nothing), so the local owns the store on every path and releases it plainly.
+    moved_temps: Vec<(u16, u16)>,
     /// The scope pass's SPLIT COPIES (`var_mapping`) — each copy to the variable it was split
     /// from — with how many source binds each copy took.  The whole-body counts above are
     /// keyed by the ORIGINAL variable, so a copy is never in them; a question about the copy's
@@ -921,6 +943,9 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         // `@FR-H-RefHome` — a record a parameter's reference names is copied out before its
         // home's store is freed: decided on the settled IR, where the pass placed the frees.
         insert_evacuations(data, d_nr);
+        // `@FR-L-CapOwn`, @C180 — a closure that outlives the owner of a parameter it captured
+        // takes that store over: decided on the settled IR, where the pass placed the frees.
+        crate::capture_takeover::rewrite(data, database, d_nr);
         crate::place_result::rewrite(data, d_nr);
         // `(R-ExitVector)` — a local vector returned inside the exit literal is built in the
         // return buffer's store: decided on the same IR, after the placements it may host.
@@ -958,9 +983,6 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         // vector's own run IN PLACE — better than any exchange — and matches the rebind
         // this would otherwise consume.
         crate::take_local::rewrite(data, d_nr);
-        // A reduction loop a loop kernel covers is one call of it (@PLN180 § Kernels): decided
-        // on the same settled IR, so both backends run the kernel and neither the loop.
-        crate::loop_kernel_rewrite::rewrite(data, d_nr);
         // `@FR-R-ByteCopy` — a text copied into a byte vector one byte at a time is one
         // append behind an in-range guard: decided on the same settled IR.
         crate::byte_copy::rewrite(data, database, d_nr);

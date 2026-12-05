@@ -249,9 +249,11 @@ pub fn first_arm(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Va
     // (@FR-O-Witness, loft#1336): its deps are empty only because a later copy stripped them.
     // Through `heap_def_nr` and `base()`, so a struct-enum or nullable element view
     // materialises too (loft#1693, loft#1456).
+    // A witnessed CAPTURE the copy rule materialised copies too: its witness exists because it
+    // is captured (`scopes::witness`), and its deps are empty because the walk stripped them.
     if let Some(rec) = tp.base().heap_def_nr()
         && tp.depend().is_empty()
-        && function.owner_witness(v).is_none()
+        && (function.owner_witness(v).is_none() || function.copies_captured_projection(v))
         && crate::use_analysis::projection_container_var(data, value).is_some()
     {
         return FirstArm::ElementCopy { d_nr: rec };
@@ -1165,6 +1167,28 @@ fn re_arm(
         && let Some(rec) = join_record(join_shape)
     {
         return ReArm::Join { d_nr: rec, base };
+    }
+    // `@FR-B-Copy`, `@FR-L-CapHeap` — a CAPTURED local owns nothing by the proxy
+    // (`Function::owns_its_binding`), since a closure may share what it displaces, yet its
+    // projection rebind still copies: the capture shares the store the local names AT THE
+    // BUILD, and a bind's value is independent of who frees.  The copy lands in a fresh store
+    // and frees nothing, as the C writer's `element_copy` does (`@FR-O-NoDiverge`); bound
+    // plainly, the local aliased the container and the record's cascade released it.  A
+    // WITNESSED capture copies too: the copy rule's materialised capture is witnessed
+    // (`scopes::witness`), and the witness releases what the rebind displaces by identity.
+    let captured_copies = function.copies_captured_projection(v)
+        && tp.depend().is_empty()
+        && !function.is_skip_free(v);
+    if captured_copies
+        && !rb.owned_ref
+        && !rb.buffer_kept
+        && !rb.s1_substituted
+        && !rb.rhs_reads_v
+        && !rb.rhs_is_new_record
+        && let Some(rec) = tp.base().heap_def_nr()
+        && crate::use_analysis::projection_container_var(data, value).is_some()
+    {
+        return ReArm::ElementCopy { d_nr: rec };
     }
     if !((rb.owned_ref || rb.witnessed || rb.buffer_kept) && !rb.s1_substituted) {
         return ReArm::Plain;

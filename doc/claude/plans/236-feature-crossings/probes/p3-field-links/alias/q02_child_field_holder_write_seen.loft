@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — is a `&` parameter a live link DURING the call?  A second path to the same place tells (p3-field-links.md).
+// Child field (control).
+// EXPECT: 7 0,8,.
+struct L { v: integer, next: L? }
+struct List { head: L?, n: integer }
+struct Solid { head: L, n: integer }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+fn f(slot: &L?, l: L) -> integer { l.next = L { v: 7 }; k = slot.v ?? -1; slot.v = 8; k }
+fn main() { l = L { v: 0, next: L { v: 1 } }; k = f(l.next, l); println("{k} {show(l)}"); }

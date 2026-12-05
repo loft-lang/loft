@@ -167,14 +167,21 @@ impl Parser {
             // so the slot's own top code (`@FR-N-Reserve`) is never mistaken for a misfit.
             let fv = self.create_unique("store_value", &crate::parser::fit::fit_var_type());
             self.vars.defined(fv);
-            if let Some(inner) = take_range_default_operand(&mut steps[at], &Value::Var(fv)) {
+            let below = self.cl("OpLtInt", &[Value::Var(fv), Value::Long(lo)]);
+            let above = self.cl("OpLtInt", &[Value::Long(hi), Value::Var(fv)]);
+            let present = self.cl("OpConvBoolFromInt", &[Value::Var(fv)]);
+            let null = self.cl("OpNot", &[present]);
+            let out = v_if(below, Value::Boolean(true), above);
+            let cond = v_if(null, Value::Boolean(true), out);
+            // `@FR-E-Report`: a store with an `else` reports nothing — the arm owns the
+            // failure.  The range check is handed the null for a value that does not fit, so
+            // it answers the slot's default by its silent null branch: the slot holds what it
+            // holds with no arm, and the one `range_defaulted` line is not written.
+            let null_int = self.cl("OpConvIntFromNull", &[]);
+            let checked = v_if(cond.clone(), null_int, Value::Var(fv));
+            if let Some(inner) = take_range_default_operand(&mut steps[at], &checked) {
                 inserts.push((at, 1, vec![v_set(fv, inner)]));
-                let below = self.cl("OpLtInt", &[Value::Var(fv), Value::Long(lo)]);
-                let above = self.cl("OpLtInt", &[Value::Long(hi), Value::Var(fv)]);
-                let present = self.cl("OpConvBoolFromInt", &[Value::Var(fv)]);
-                let null = self.cl("OpNot", &[present]);
-                let out = v_if(below, Value::Boolean(true), above);
-                misfit = Some(v_if(null, Value::Boolean(true), out));
+                misfit = Some(cond);
             }
         }
         inserts.sort_by_key(|&(at, order, _)| std::cmp::Reverse((at, order)));

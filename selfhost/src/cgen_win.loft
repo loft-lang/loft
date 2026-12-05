@@ -53,6 +53,12 @@ fn window_loop(x: Cx, w: W, lp: ir::Block) -> opt_window::PushLoop? {
   m
 }
 
+fn window_record_flag(w: W, win: text, ind: integer) {
+  w.decls += ["int pr_{win} = 0;"];
+  line(w, ind, "pr_{win} = {win}.rec == 0;");
+  w.window_flags += [win];
+}
+
 // `open_window`: opens the window of push loop `lp`; answers whether it did.
 pub fn open_window(x: Cx, w: W, lp: ir::Block, ind: integer) -> boolean {
   if w.gen_elem != "" || cgen_transient::lean(w) || cgen_apart::av_any(w) || (env_variable("LOFT_NO_PUSH_FILL") ?? "0") != "0" || (env_variable("LOFT_NO_PUSH_WINDOW") ?? "0") != "0" {
@@ -76,6 +82,7 @@ pub fn open_window(x: Cx, w: W, lp: ir::Block, ind: integer) -> boolean {
     w.decls += ["loft_win {copy} = {{ 0, 0, 0, 0, 0xFFFF }};"];
     line(w, ind, "{copy} = {parent};");
     w.window_parents += [copy, parent];
+    window_record_flag(w, copy, ind);
     w.windows += [Window { path: p.path, name: copy, pv: w.windows[at]!.pv, size: p.size }];
     return true;
   }
@@ -92,6 +99,7 @@ pub fn open_window(x: Cx, w: W, lp: ir::Block, ind: integer) -> boolean {
   flush(w, ind);
   line(w, ind, "loft_vec_reserve_more(cx, {pv}, loft_mul(cx, loft_add(cx, loft_sub(cx, {hi}, {lo}), INT64_C({if p.inclusive { 1 } else { 0 }})), INT64_C({p.pushes})), {p.size});");
   line(w, ind, "{win} = loft_win_of(cx, {pv}, {p.size});");
+  window_record_flag(w, win, ind);
   w.windows += [Window { path: p.path, name: win, pv: pv, size: p.size }];
   true
 }
@@ -148,6 +156,7 @@ fn deep_window(x: Cx, w: W, lp: ir::Block, ind: integer) -> boolean {
   line(w, ind, "{pv} = {vector};");
   flush(w, ind);
   line(w, ind, "{win} = loft_win_of(cx, {pv}, {sizes[0]});");
+  window_record_flag(w, win, ind);
   w.windows += [Window { path: paths[0], name: win, pv: pv, size: sizes[0] }];
   true
 }
@@ -195,7 +204,19 @@ pub fn windowed(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, d
     }
     n = cgen_fn::literal(w, args[1], "count") ?? return none();
     size = cgen_fn::literal(w, args[2], "element size") ?? return none();
-    return E { code: "loft_win_prealloc(cx, &{w.windows[at].name}, {w.windows[at].pv}, {n}, {size})", kind: K_VOID };
+    wn = w.windows[at].name;
+    call = "loft_win_prealloc(cx, &{wn}, {w.windows[at].pv}, {n}, {size})";
+    has_flag = false;
+    for wf in w.window_flags {
+      if wf == wn {
+        has_flag = true;
+        break;
+      }
+    }
+    if has_flag {
+      call = "(LOFT_UNLIKELY(pr_{wn}) ? {call} : (void) 0)";
+    }
+    return E { code: call, kind: K_VOID };
   }
   path = "";
   root = -1;

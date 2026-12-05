@@ -717,7 +717,14 @@ impl Parser {
                 if let Value::Var(nr) = code {
                     t = t.depending(*nr);
                 }
-                if self.first_pass {
+                if self.first_pass && self.amp_pending {
+                    // `@FR-B-Ref-Lvalue` — under a `&` bind the first pass needs the field as
+                    // the PLACE it is, because a scalar or text link is typed from the read's
+                    // shape (`scalar_place_ref`, `is_text_place`): a placeholder there typed
+                    // `x = &sh.n` as `integer` on this pass and `&integer` on the next.  The
+                    // read's offset is the struct path's first-pass one; only its shape is used.
+                    *code = self.get_field(found_d_nr, found_fnr, code.clone());
+                } else if self.first_pass {
                     // Type-only: leave a non-Var placeholder so the caller's
                     // `change_var` does not re-type the receiver.
                     *code = Value::Null;

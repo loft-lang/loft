@@ -282,6 +282,27 @@ fn view_place_in<'a>(
         // (`@FR-P-Cap-View`).  Only a vector: a record temp of the `&`-walk lowering borrows
         // too, and naming its places would refuse writes no program made through a view.
         other => {
+            // `@C182`, C18 step 5b — a read rooted at a temp the surrounding block bound (the
+            // tag read of a linked `__nullable<S>` child, `Parser::emit_nullable_slot_read`; a
+            // `match` payload binding, `_mv_<field>_N`) views what that binding views, the
+            // read's own element hops added below it.  `LOFT_NO_TEMP_VIEW_PLACE=1` leaves such
+            // a read naming no place.
+            if let Some(((c, _), elems)) = crate::use_analysis::view_source_place_depth(data, other)
+                && function.is_compiler_generated(c)
+                && !crate::env_once!(std::env::var_os("LOFT_NO_TEMP_VIEW_PLACE").is_some())
+                && let Some((_, bound)) = env.iter().rev().find(|(v, _)| *v == c)
+            {
+                let mut inner = Vec::new();
+                view_place_in(bound, data, function, env, depth + 1, &mut inner);
+                for (place, d) in inner {
+                    let d = d.saturating_add(elems);
+                    match out.iter_mut().find(|(p, _)| *p == place) {
+                        Some((_, e)) => *e = (*e).max(d),
+                        None => out.push((place, d)),
+                    }
+                }
+                return;
+            }
             if let Some((place, elems)) = crate::use_analysis::view_source_place_depth(data, other)
                 .filter(|((c, _), _)| {
                     !function.is_compiler_generated(*c)

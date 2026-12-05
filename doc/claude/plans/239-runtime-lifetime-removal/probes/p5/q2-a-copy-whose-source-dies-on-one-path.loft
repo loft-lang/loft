@@ -1,0 +1,8 @@
+// P5 Q2: S3's move needs the source dead on EVERY path.  mkh's closure appends to its own
+// captured vector [1,2,3] and answers its length.  d3: source overwritten before any call (dead).
+// d4(c): overwritten on one path only; on the other the source is called after the copy.
+struct H { tag: integer, f: fn() -> integer }
+fn mkh() -> H { v = [1, 2, 3]; H { tag: 0, f: fn() -> integer { v += [9]; len(v) } } }
+fn d3() -> text { h = mkh(); g = h.f; h.f = fn() -> integer { 7 }; "{g()} {g()} {h.f()}" }
+fn d4(c: boolean) -> text { h = mkh(); g = h.f; if c { h.f = fn() -> integer { 7 }; } "{g()} {h.f()}" }
+fn main() { println("{d3()} | {d4(true)} | {d4(false)}"); }

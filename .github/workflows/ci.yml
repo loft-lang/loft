@@ -222,7 +222,12 @@ jobs:
             echo "code=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git diff --name-only "$base"...HEAD | grep -qvE '^(doc/|\.claude/)|\.md$'; then
+          # No pipe into `grep -q`: the step runs with `-o pipefail`, and on a large diff `git diff`
+          # is still writing when `grep -q` exits at its first match — SIGPIPE (141) failed the
+          # pipeline, the `if` read false, and a 1978-file PR was classified docs-only, its test
+          # matrix skipped and reported green.  A here-string has no writer to kill.
+          files="$(git diff --name-only "$base"...HEAD)"
+          if grep -qvE '^(doc/|\.claude/)|\.md$' <<< "$files"; then
             echo "code=true" >> "$GITHUB_OUTPUT"
           else
             echo "code=false" >> "$GITHUB_OUTPUT"
@@ -1455,12 +1460,14 @@ jobs:
   # @PLN203 C8 — the C backend against the interpreter over the whole corpus, in its three
   # macro modes (`-DLOFT_STRICT -pedantic -Werror`, the default, `-DLOFT_VERIFY`): a program
   # that differs, or whose C does not compile, fails its shard (`scripts/c_sweep.py`, exit 1).
-  # Four shards because one eighth of the corpus measured 301 s on this runner (2026-10-27),
-  # so a quarter is ten minutes of sweep beside the release build.  ADVISORY until the owner
+  # Six shards, dealt by each program's measured time (`scripts/c_sweep_costs.tsv`,
+  # refreshed with `c_sweep.py --write-costs`), so a sweep where every C result misses the cache
+  # (a runtime change alters every unit) still ends well inside the job's limit; an ordinary
+  # commit reuses most results (`LOFT_CSWEEP_CACHE`) and ends in minutes.  ADVISORY until the owner
   # makes it required; the poison and sanitizer sweeps (`--poison`, `--asan`) are nightly.
   c-sweep:
     # @windows-exempt: the Linux leg of C8; MinGW and MSVC sweeps are C8's Windows half
-    name: C backend sweep (${{ matrix.shard }}/4)
+    name: C backend sweep (${{ matrix.shard }}/6)
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -1468,7 +1475,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v5
 
@@ -1497,8 +1504,27 @@ jobs:
             ${{ runner.os }}-cargo-
       - name: Build the release loft binary
         run: cargo build --release --bin loft
+      # Each program's C result, reused while its unit, links, compiler and flags are unchanged
+      # (`LOFT_CSWEEP_CACHE`, scripts/c_sweep.py): the interpreter, the oracle, always runs.
+      - name: Restore this shard's C results
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/csweep
+          key: csweep-${{ runner.os }}-${{ matrix.shard }}-${{ github.sha }}
+          restore-keys: |
+            csweep-${{ runner.os }}-${{ matrix.shard }}-
+            csweep-${{ runner.os }}-
       - name: Sweep this shard of the corpus through the C backend
-        run: python3 scripts/c_sweep.py --shard ${{ matrix.shard }}/4
+        env:
+          LOFT_CSWEEP_CACHE: ${{ runner.temp }}/csweep
+          LOFT_CSWEEP_PRUNE: '1'
+        run: python3 scripts/c_sweep.py --shard ${{ matrix.shard }}/6
+      - name: Save this shard's C results
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/csweep
+          key: csweep-${{ runner.os }}-${{ matrix.shard }}-${{ github.sha }}
       # @PLN229 — what loft PRODUCES is reproducible: one program built twice and built from
       # another directory gives the same C and the same executable.  One shard is enough.
       - name: Reproducible output

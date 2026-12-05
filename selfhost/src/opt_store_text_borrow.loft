@@ -10,12 +10,21 @@
 
 use ir;
 use binds;
+use own;
 use loop_shape;
 use opt_lazy_split;
 use opt_non_sentinel;
+use opt_split_table;
 use opt_text_borrow;
 use opt_writes;
 use cgen_types;
+
+// A versioned walk borrow (`versioned_text_walks`): the walk element variable and the
+// parameter whose store its bind tests against the return buffer's.
+pub struct VersionedWalk {
+  pub var: integer,
+  pub root: integer,
+}
 
 // A tested borrow (`StoreTextBorrows::tested`): the local and the parameters whose stores its
 // bind tests against the return buffer's.
@@ -44,6 +53,7 @@ struct St {
   local_temp: vector<integer>,
   // `temps ∪ locals` of the round being judged (without the tested ones in the last pass).
   admitted: vector<boolean>,
+  has_walk: vector<boolean>,
   local_roots: boolean,
   no_slice: boolean,
   no_local: boolean,
@@ -362,7 +372,7 @@ fn source_ok(b: ir::Bundle, st: St, body: ir::Node, to: ir::Node) -> boolean {
         return true;
       }
       s = slice_of(b, to);
-      !st.no_slice && s >= 0 && (plain_text_arg(b, st, s) || (st.admitted[s] ?? false))
+      !st.no_slice && s >= 0 && (plain_text_arg(b, st, s) || (st.admitted[s] ?? false) || (st.has_walk[s] ?? false))
     },
   }
 }
@@ -615,12 +625,26 @@ fn foreign_store_writer(b: ir::Bundle, w: opt_writes::Writes, node: ir::Node, mi
     NdCallRef { var: _, args: _ } => true,
     NdParallel { arms: _ } => true,
     NdYield { inner: _ } => true,
-    NdCall { def_nr, args } => foreign_call(b, w, def_nr, args, minted, vd) || any_foreign(b, w, args, minted, vd),
+    NdCall { def_nr, args } => {
+      if len(w.skip_bufs) > 0 && def_nr >= 0 && def_nr < len(b.data.definitions) {
+        nm = b.data.definitions[def_nr]!.name;
+        buf = opt_writes::first_var(args);
+        if buf >= 0 && (w.skip_bufs[buf] ?? false) && (nm == "OpDatabase" || nm == "OpDatabaseNP" || nm == "OpFreeRef" || nm == "OpFreeRefIfDistinct") {
+          return false;
+        }
+      }
+      foreign_call(b, w, def_nr, args, minted, vd) || any_foreign(b, w, args, minted, vd)
+    },
     NdBlock { block } => any_foreign(b, w, block[0].operators, minted, vd),
     NdLoop { block } => any_foreign(b, w, block[0].operators, minted, vd),
     NdInsert { items } => any_foreign(b, w, items, minted, vd),
     NdTuple { items } => any_foreign(b, w, items, minted, vd),
-    NdSet { var: _, inner } => foreign_store_writer(b, w, inner, minted, vd),
+    NdSet { var, inner } => {
+      if w.skip_sets[var] ?? false {
+        return false;
+      }
+      foreign_store_writer(b, w, inner, minted, vd)
+    },
     NdReturn { inner } => foreign_store_writer(b, w, inner, minted, vd),
     NdDrop { inner } => foreign_store_writer(b, w, inner, minted, vd),
     NdTuplePut { var: _, idx: _, inner } => foreign_store_writer(b, w, inner, minted, vd),
@@ -823,6 +847,7 @@ pub fn borrowed_store_texts(b: ir::Bundle, d: integer, already: vector<boolean>,
     locals: [for _ in 0..count { false }],
     local_temp: [for _ in 0..count { -1 }],
     admitted: [for _ in 0..count { false }],
+    has_walk: [for _ in 0..count { false }],
     local_roots: local_roots,
     no_slice: env_on("LOFT_NO_SLICE_BORROW"),
     no_local: env_on("LOFT_NO_LOCAL_TEXT_BORROW"),
@@ -875,6 +900,79 @@ pub fn borrowed_store_texts(b: ir::Bundle, d: integer, already: vector<boolean>,
   for v in 0..count {
     if st.temps[v]! && binds_of[v]! != 1 {
       st.temps[v] = false;
+    }
+  }
+  // `@FR-R-SliceBorrow`'s walk clause and `slice_roots`: each local whose every bind is a
+  // literal or a slice of a plain parameter, of a walk variable in `already`, or of another
+  // rooted local (`-2` unrooted, `-1` parameter/literal, `>= 0` walk variable).
+  walk_ops: vector<vector<ir::Node>> = [for _ in 0..count { [] }];
+  opt_non_sentinel::walk(body, fn(n: ir::Node) {
+    match n {
+      NdLoop { block } => {
+        if block[0].name == "For loop" && len(block[0].operators) > 0 {
+          hd = opt_text_borrow::text_walk_head(b, block[0].operators[0]!);
+          if hd != null && (already[hd!.loop_var] ?? false) {
+            p = hd!.loop_var;
+            st.has_walk[p] = true;
+            walk_ops[p] = [for k in 1..len(block[0].operators) { block[0].operators[k]! }];
+          }
+        }
+      },
+      _ => {},
+    }
+  });
+  roots: vector<integer> = [for _ in 0..count { -2 }];
+  if !st.no_slice {
+    for _ in 0..count + 1 {
+      grew = false;
+      for v in 0..count {
+        if !st.locals[v]! || roots[v]! != -2 {
+          continue;
+        }
+        root = -2;
+        ok = true;
+        saw = false;
+        for sn in sets {
+          match sn {
+            NdSet { var, inner } => {
+              if var == v {
+                saw = true;
+                if loop_shape::unspan(inner) is NdText {
+                } else {
+                  sv = slice_of(b, inner);
+                  this = if sv < 0 { -2 } else if plain_text_arg(b, st, sv) { -1 } else if st.has_walk[sv]! { sv } else { roots[sv]! };
+                  if this == -2 {
+                    ok = false;
+                  } else if root == -2 {
+                    root = this;
+                  } else if root != this {
+                    ok = false;
+                  }
+                }
+              }
+            },
+            _ => {},
+          }
+        }
+        if saw && ok {
+          roots[v] = if root == -2 { -1 } else { root };
+          grew = true;
+        }
+      }
+      if !grew {
+        break;
+      }
+    }
+  }
+  for v in 0..count {
+    if st.locals[v]! && roots[v]! >= 0 {
+      in_walk = 0;
+      for op in walk_ops[roots[v]!]! {
+        in_walk += mentions(op, v);
+      }
+      if in_walk != mentions(body, v) {
+        st.locals[v] = false;
+      }
     }
   }
   // The format clause: a local bound to a format string borrows the format's own work text.
@@ -958,8 +1056,9 @@ pub fn borrowed_store_texts(b: ir::Bundle, d: integer, already: vector<boolean>,
       out.work[v] = true;
       continue;
     }
-    // A slice of a plain parameter names no store either.
-    if !st.no_slice && bound_only_by(b, st, body, v, false) {
+    // `@FR-R-SliceBorrow` — a slice rooted at a plain parameter (or literals) names no store;
+    // one rooted at a walk was judged by the walk's own loop-body condition.
+    if roots[v]! != -2 {
       continue;
     }
     // `mention_scope`: the smallest block answering nothing that holds every mention.
@@ -1081,4 +1180,116 @@ fn sets_var(node: ir::Node, v: integer) -> boolean {
     }
   });
   hit[0]!
+}
+
+fn single_dep_param_root(vars: vector<ir::Variable>, v: integer) -> integer {
+  cur = v;
+  for _ in 0..16 {
+    if cur < 0 || cur >= len(vars) {
+      return -1;
+    }
+    if vars[cur]!.argument {
+      return cur;
+    }
+    deps = own::depend_of(vars[cur]!.type_def[0]!);
+    if len(deps) != 1 {
+      return -1;
+    }
+    cur = deps[0]!;
+  }
+  -1
+}
+
+// `versioned_text_walks` (`@FR-R-TextBorrow`'s versioned clause): a walk declined only for
+// writing the return buffer or stores the frame minted borrows its element while its root
+// parameter's store is not the return buffer's.
+pub fn versioned_text_walks(b: ir::Bundle, d: integer, sliced: vector<boolean>, tables: vector<opt_split_table::SplitTable>) -> vector<VersionedWalk> {
+  out: vector<VersionedWalk> = [];
+  def = b.data.definitions[d]!;
+  if len(def.code) == 0 {
+    return out;
+  }
+  rb = retbuf_var(b, d);
+  if rb < 0 {
+    return out;
+  }
+  body = def.code[0]!;
+  yields = [false];
+  loops: vector<ir::Block> = [];
+  opt_non_sentinel::walk(body, fn(n: ir::Node) {
+    match n {
+      NdYield { inner: _ } => { yields[0] = true; },
+      NdLoop { block } => { if block[0].name == "For loop" && len(block[0].operators) > 0 { loops += [block[0]]; } },
+      _ => {},
+    }
+  });
+  if yields[0]! {
+    return out;
+  }
+  vars = def.variables.variables;
+  count = len(vars);
+  minted = frame_minted_locals(b, d, body, rb);
+  sets: vector<boolean> = [];
+  bufs: vector<boolean> = [];
+  if len(tables) > 0 {
+    sets = [for _ in 0..count { false }];
+    bufs = [for _ in 0..count { false }];
+    for t in tables {
+      sets[t.var] = true;
+      if t.dead {
+        bufs[t.buf] = true;
+      }
+    }
+  }
+  w = opt_writes::new_writes(b);
+  for lp in loops {
+    head = opt_text_borrow::text_walk_head(b, lp.operators[0]!) ?? continue;
+    p = head.loop_var;
+    if p < 0 || p >= count || (sliced[head.vec] ?? false) || !is_text(vars[p]!.type_def[0]!) {
+      continue;
+    }
+    writes = false;
+    for s in lp.operators {
+      if s#index > 0 && !writes && opt_writes::may_write_store_without(b, w, s, sets, bufs) {
+        writes = true;
+      }
+    }
+    if !writes {
+      continue;
+    }
+    r = single_dep_param_root(vars, head.vec);
+    if r < 0 || r == rb || !names_a_store(vars[r]!.type_def[0]!) {
+      continue;
+    }
+    ok = true;
+    for s in lp.operators {
+      if s#index > 0 && ok && opt_text_borrow::text_escapes(b, s, p) {
+        ok = false;
+      }
+    }
+    if ok {
+      w.skip_sets = sets;
+      w.skip_bufs = bufs;
+      for s in lp.operators {
+        if s#index > 0 && ok && foreign_store_writer(b, w, s, minted, d) {
+          ok = false;
+        }
+      }
+      w.skip_sets = [];
+      w.skip_bufs = [];
+    }
+    if ok {
+      replaced = false;
+      for vw in out {
+        if vw.var == p {
+          vw.root = r;
+          replaced = true;
+        }
+      }
+      if !replaced {
+        out += [VersionedWalk { var: p, root: r }];
+      }
+    }
+  }
+  out
 }

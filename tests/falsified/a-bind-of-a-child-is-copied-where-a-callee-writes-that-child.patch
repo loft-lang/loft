@@ -1,0 +1,78 @@
+diff --git b/src/parser/mod.rs a/src/parser/mod.rs
+index 520174d7a8..ea32f39532 100644
+--- b/src/parser/mod.rs
++++ a/src/parser/mod.rs
+@@ -3992,15 +3992,6 @@ pub(crate) fn writes_its_first_argument(name: &str) -> bool {
+         // (a `__retbuf = call(…)` Set, or the BlockTail path's `OpClearVector`), so
+         // the omission is masked INCIDENTALLY rather than by design.
+         || name == "OpReplaceVector"
+-        // The child-record rewrites (`@FR-R-InPlaceLiteral`, `@FR-R-Demote`, `@FR-B-OutOfLine`'s
+-        // move) write the field they claim, reset or move into — a callee that writes its
+-        // parameter's child only through one of them still writes that parameter
+-        // (`@FR-B-View`: a caller's bind of the child is copied).
+-        || name == "OpChildRecInPlace"
+-        || name == "OpChildRec"
+-        || name == "OpMoveChildRec"
+-        || name == "OpDemoteRec"
+-        || name == "OpMoveField"
+ }
+ 
+ /// The variables a write into the place `target` writes (`@FR-B-Copy`'s written-through set):
+@@ -4043,8 +4034,7 @@ pub(crate) fn find_field_written_vars(
+             let first_arg_write = writes_its_first_argument(def.name());
+             // OpRemove(state_var, data, on, tp) — a walk's `x#remove` — removes from the walked
+             // collection `data` (arg[1]), as OpCopyRecord writes its destination.
+-            // OpMoveField(src, dst, tp) moves a record's bytes into `dst` as it empties `src`.
+-            let second_arg_write = matches!(def.name(), "OpCopyRecord" | "OpRemove" | "OpMoveField");
++            let second_arg_write = matches!(def.name(), "OpCopyRecord" | "OpRemove");
+             for (i, arg) in args.iter().enumerate() {
+                 if i == 0 && first_arg_write || i == 1 && second_arg_write {
+                     collect_write_roots(arg, data, written);
+diff --git b/src/use_analysis.rs a/src/use_analysis.rs
+index 904ba56636..63e18f9fb3 100644
+--- b/src/use_analysis.rs
++++ a/src/use_analysis.rs
+@@ -10275,35 +10275,6 @@ fn callee_written_params(
+     written
+ }
+ 
+-/// `@FR-B-View` — a write through a LINK local reaches the place the link names
+-/// (`cur = &t.left; cur = Tree {…}` writes `t`): every written local that is a link — one the
+-/// compiler made (`_slot_cur_1`, a field temp), a `&` binding, a `RefVar` — adds the variables
+-/// its type depends on, to a fixpoint (a link re-pointed from another link).  A user's plain
+-/// bind is no link: it copies (`@FR-B-Copy`), and a write through it reaches nothing else.
+-fn links_reach_their_places(func: &crate::variables::Function, written: &mut HashSet<u16>) {
+-    let mut todo: Vec<u16> = written.iter().copied().collect();
+-    while let Some(v) = todo.pop() {
+-        // A table the scope pass holds out of `data` while it rewrites that function reads
+-        // empty: nothing to follow there.
+-        if v >= func.count() {
+-            continue;
+-        }
+-        let link = !func.is_argument(v)
+-            && (func.is_compiler_generated(v)
+-                || func.is_amp_link(v)
+-                || func.is_amp_container_link(v)
+-                || matches!(func.tp(v).base(), Type::RefVar(_)));
+-        if !link {
+-            continue;
+-        }
+-        for d in func.tp(v).depend() {
+-            if written.insert(d) {
+-                todo.push(d);
+-            }
+-        }
+-    }
+-}
+-
+ /// Which of `callee`'s parameters does its body WRITE THROUGH — `fn hurt(e: E) { e.taken = … }`?
+ ///
+ /// Answered from the callee's own emitted body, so it covers any depth of field or element
+@@ -10319,7 +10290,6 @@ fn write_through_params(data: &Data, callee: u32) -> HashSet<u16> {
+     let mut written = HashSet::default();
+     crate::parser::find_field_written_vars(&def.code, data, &mut written);
+     let func = &def.variables;
+-    links_reach_their_places(func, &mut written);
+     written.retain(|&v| {
+         func.is_argument(v)
+             && !matches!(func.tp(v), Type::RefVar(_))

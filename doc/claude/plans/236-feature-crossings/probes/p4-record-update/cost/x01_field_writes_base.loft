@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Where the copy and the in-place write could differ: a named field's expression WRITES the base.  The base is read before the fields run, so the write is not in the result.
+// EXPECT: 1 orc 3
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn bump(u: &Unit) -> integer { u.name = "changed"; u.items += [9]; 1 }
+fn main() {
+  u = Unit { hp: 0, name: "orc", items: [1, 2, 3] };
+  u = Unit { hp: bump(u), ..u };
+  println("{u.hp} {u.name} {len(u.items)}");
+}

@@ -112,13 +112,13 @@ fn main() {
   ncc_rounds(200);
   assert(store_memory() == before, "no store leaked across 200 rounds");
 
-  // And it must not have become a COPY. A borrow out of a local vector takes the
-  // same `__ncc_N` path; writing through the binding has to reach the source.
+  // A bind out of a local vector takes the same `__ncc_N` path, and holds a COPY
+  // (`@FR-B-Copy`): the write stays in `b` every round, the source keeps its 8.
   v: vector<NccP> = [NccP { a: 9, b: 8, c: 1.0 }];
   for i in 0..3 {
     b = v[0] ?? NccP {};
     b.b = 40 + i;
     back = v[0] ?? NccP {};
-    assert(back.b == 40 + i, "the write reaches the source vector on round {i}");
+    assert(b.b == 40 + i && back.b == 8, "the write stays in the copy on round {i}");
   }
 }

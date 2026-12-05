@@ -1,0 +1,4 @@
+// EXPECT err: A
+struct A { id: integer, n: integer }
+struct B { id: integer, n: integer }
+fn main() { b0 = B { id: 1, n: 2 }; a = A { n: 5, ..b0 }; println("{a.n}"); }

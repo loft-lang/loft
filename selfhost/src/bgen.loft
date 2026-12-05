@@ -2326,6 +2326,10 @@ fn variable(g: Gen, v: integer) -> ir::TypeT {
     if operand {
       put_u16(g.o, 0);
     }
+    if through == "OpGetSlotRef" {
+      // A tagged link's payload position (`@C182`, C18 step 5b); none in this port's layout.
+      put_u16(g.o, 65535);
+    }
     if link_sl != null && narrow::takes_min(link_sl!.kind) {
       put_i32(g.o, link_sl!.min);
     }

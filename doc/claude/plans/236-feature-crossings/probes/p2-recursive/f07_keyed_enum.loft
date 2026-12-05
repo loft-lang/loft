@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
+// EXPECT: -54 1000 1000 3 true
+enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Neg { e: Expr } }
+fn ev(x: Expr) -> integer { match x { Num { v } => v, Add { l, r } => ev(l) + ev(r), Neg { e } => 0 - ev(e) } }
+struct Rule { name: text, body: Expr }
+struct Book { by_name: hash<Rule[name]>, ordered: sorted<Rule[name]> }
+fn main() { b = Book { by_name: [], ordered: [] };
+  for i in 1..4 { b.by_name += [Rule { name: "r{i}", body: Add { l: Num { v: i }, r: Neg { e: Num { v: i * 10 } } } }]; }
+  s = 0; n = 0; for r in b.ordered { s += ev(r.body); n += 1; }
+  b.by_name["r2"].body = Num { v: 1000 };
+  println("{s} {ev(b.by_name["r2"].body ?? Num { v: -1 })} {ev(b.ordered["r2"].body ?? Num { v: -1 })} {n} {b.by_name["r9"] == null}"); }

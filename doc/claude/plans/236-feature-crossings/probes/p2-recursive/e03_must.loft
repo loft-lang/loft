@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// neighbour: x! on an absent child halts and names it; a present one reads.  The LAST line printed before the halt is the check (the runner reads a non-zero exit as rc).  EXPECT: 2 — then a halt that names `t.right` (exit 1 is the expected outcome here)
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn main() { t = Tree { key: 4, left: Tree { key: 2 } }; println("{t.left!.key}"); println("{t.right!.key}"); }

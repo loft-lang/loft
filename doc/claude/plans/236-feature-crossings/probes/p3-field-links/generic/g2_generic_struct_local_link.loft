@@ -1,0 +1,6 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a local link into a generic node (p3-field-links.md).
+// EXPECT: 3
+struct Node<T> { v: T, next: Node<T>? }
+fn main() { l: Node<integer> = Node { v: 1, next: Node { v: 2 } }; cur = &l.next; cur = &cur.next; cur = Node { v: 3 }; println("{l.next.next.v ?? -1}"); }

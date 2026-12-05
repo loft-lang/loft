@@ -440,6 +440,9 @@ impl Scopes<'_> {
         let mut postamble: Vec<Value> = Vec::new();
         // loft#1287 — the rebind witnesses to mark protected-from-free for THIS call.
         let mut amp_foreign: Vec<u16> = Vec::new();
+        // `@FR-B-Ref-Write` — the record `&` links handed to a `&` parameter, with the snapshot of
+        // the place each names: a whole-value write the callee makes is copied INTO that place.
+        let mut amp_writeback: Vec<(u16, u16)> = Vec::new();
         // #248 (interpreter arg-layout) — when the call's first argument is a
         // borrowed receiver pushed via `OpCreateStack(Var(_))` (a `&self` / `&T`
         // method or free-function call), a LATER argument that is an inline
@@ -581,6 +584,13 @@ impl Scopes<'_> {
                     .is_some_and(|at| at.typedef.is_amp_rebindable_heap())
             {
                 amp_foreign.push(w);
+                if function.is_amp_link(*v)
+                    && matches!(function.tp(*v).base(), Type::Reference(..))
+                    && !crate::keys::env_set("LOFT_NO_LINK_ARG_WRITE_BACK")
+                    && !amp_writeback.iter().any(|(x, _)| x == v)
+                {
+                    amp_writeback.push((*v, w));
+                }
             }
             if let Value::Insert(ops) = scanned {
                 // Existing A5.6 hoisting: lift Set(w, Null) for owned Reference.
@@ -921,6 +931,37 @@ impl Scopes<'_> {
                 data.def_nr("n_unprotect_store_frees"),
                 vec![Value::Var(*orig)],
             ));
+        }
+        // `@FR-B-Ref-Write` — a `&` link handed to a `&` parameter names its SOURCE, so a
+        // whole-value write through the parameter replaces the source's contents and does not
+        // re-point the link.  The callee writes the new record into the link's slot (it cannot
+        // tell a link from an owner), so the call site finishes the write: where the slot names
+        // another store after the call, that record is copied into the place the snapshot
+        // (`Scopes::view_rebind`) names, its store released, and the link pointed back.  The
+        // store a callee's whole-value write leaves is always the caller's own — a literal, a
+        // call's result, a copy of a parameter (`@FR-B-Copy`) — so the copy may consume it.
+        // `LOFT_NO_LINK_ARG_WRITE_BACK=1` leaves the link re-pointed and the source unwritten.
+        for (v, w) in amp_writeback {
+            let Some(rec) = function.tp(v).base().heap_def_nr() else {
+                continue;
+            };
+            let kt =
+                i32::from(data.def(rec).known_type()) | i32::from(crate::keys::COPY_FREE_SOURCE);
+            let distinct = Value::Call(
+                data.def_nr("OpDistinctStore"),
+                vec![Value::Var(v), Value::Var(w)],
+            );
+            let back = Value::Insert(vec![
+                Value::Call(
+                    data.def_nr("OpCopyRecord"),
+                    vec![Value::Var(v), Value::Var(w), Value::Int(kt)],
+                ),
+                v_set(
+                    v,
+                    Value::Call(data.def_nr("OpRefAlias"), vec![Value::Var(w)]),
+                ),
+            ]);
+            postamble.push(crate::data::v_if(distinct, back, Value::Null));
         }
         (preamble, ls, postamble)
     }

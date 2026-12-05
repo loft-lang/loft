@@ -25,6 +25,12 @@ the hex-world library handles the world; the editor handles authoring; the serve
 networking.  The destination is lavition's identity: *the engine where the hard parts are
 already done.*
 
+- **A semantically clean view; any trickery inside** — the leading guideline.  The programmer
+  sees one clean meaning for every construct, and loft weeds out the strange corner cases that
+  most programmers would not know about, and should not have to.  Beneath that meaning the
+  compiler and the runtime may do any trickery — share where the meaning copies, keep a view,
+  place a value elsewhere, reuse a buffer — as long as no program can observe it.  An
+  optimisation a programmer could observe is a change of meaning, and is not made.
 - **A thing is done when picking it up is fun** — not when it is feature-complete.
 - **Adoption is a result, not a steering input.**  Every decision is made on two things
   only: staying true to the idea, and depth.
@@ -57,6 +63,13 @@ already done.*
   visible and in the programmer's hands; the bookkeeping that is not performance-critical
   is automated deterministically, and robustness is the compiler's work, not a run-time
   tax.
+- **No run-time machinery papers over a lifetime question.**  Who owns and who frees a value
+  is decided by the compiler — never by a reference count, a garbage collector, a thread
+  local or a per-run test that picks the release.  Such machinery costs every program that
+  reaches it, blocks optimisations, hides the defects in the lifetime code that a static
+  decision would surface, and invites the next one.  Swapping one for another is not a
+  removal.  The register of the ones still in the tree, and the audit every PR runs:
+  [RUNTIME_LIFETIME.md](RUNTIME_LIFETIME.md).
 
 ## The goals
 
@@ -157,5 +170,9 @@ obligations.
 - [GOALS_SURFACE.md](GOALS_SURFACE.md) — Goal F.
 - [GOALS_METHOD.md](GOALS_METHOD.md) — the three engines, the method mirrors the goals, bugs
   hide things, engineering re-derivation away.
+- [GOALS_STACK.md](GOALS_STACK.md) — the stack above loft: which project states which part
+  of the goals, in which file, and what is said in more than one place.
+- [LAVITION_GOALS.md](LAVITION_GOALS.md) — the goals of the stack above loft, as variants
+  of A–G, each with its Check.
 - [GOALS-history.md](GOALS-history.md) — dated readings, the owner's dated rulings, and where
   each section of this page went.

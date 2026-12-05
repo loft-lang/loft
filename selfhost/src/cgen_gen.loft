@@ -502,6 +502,109 @@ pub fn gen_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
     g = cgen_fn::expr(x, w, args[0]!, ind);
     return E { code: "loft_gen_exhausted(cx, {as_ref(w, g)})", kind: K_BOOL };
   }
+  if name == "OpCursorPeek" && len(args) >= 2 {
+    tp = held_type(x, w, args[0]!);
+    if tp == null {
+      refuse(w, "a peek at a value of no known type");
+      return none();
+    }
+    elem = match cgen_types::base(tp!) {
+      TyIterator { step, inner: _ } => step,
+      _ => {
+        refuse(w, "a peek at a value that is not an iterator");
+        return none();
+      },
+    };
+    c = cgen_types::ctype(elem) ?? "";
+    if c == "" || c == "void" {
+      refuse(w, "a peek at a generator of nothing");
+      return none();
+    }
+    v = loop_shape::var_of(loop_shape::unspan(args[0]!));
+    g = if v >= 0 { w.names[v]! } else { as_ref(w, cgen_fn::expr(x, w, args[0]!, ind)) };
+    t = temp(w, c);
+    if c == "text" {
+      line(w, ind, "loft_text_set(cx, &{t}, loft_null_text(cx));");
+      line(w, ind, "loft_gen_peek(cx, {g}, &{t}, (uint32_t) sizeof {t}, 1);");
+      return held_value(w, t, "text");
+    }
+    leaves: vector<text> = [];
+    if is_tuple(c) {
+      tuple_text_leaves(t, c, leaves);
+    }
+    if len(leaves) > 0 {
+      refuse(w, "a peek at a generator of tuples holding text");
+      return none();
+    }
+    cgen_fn::null_into(w, t, c, ind);
+    kind = if c == "ref" { 2 } else { 0 };
+    line(w, ind, "loft_gen_peek(cx, {g}, &{t}, (uint32_t) sizeof {t}, {kind});");
+    return E { code: t, kind: kind_of(c), tup: if is_tuple(c) { c } else { "" } };
+  }
+  if name == "OpCursorKeepCount" && len(args) == 1 {
+    g = cgen_fn::expr(x, w, args[0]!, ind);
+    return E { code: "loft_cursor_keep_count(cx, {as_ref(w, g)})", kind: K_REF };
+  }
+  if name == "OpCursorCount" && len(args) == 1 {
+    g = cgen_fn::expr(x, w, args[0]!, ind);
+    return E { code: "loft_cursor_count(cx, {as_ref(w, g)})", kind: K_INT };
+  }
+  if name == "OpCursorSetPos" && len(args) == 2 {
+    idx = cgen_fn::expr(x, w, args[0]!, ind);
+    nxt = cgen_fn::expr(x, w, args[1]!, ind);
+    line(w, ind, "loft_cursor_set_pos(cx, {as_int(w, idx)}, {as_int(w, nxt)});");
+    return E { code: "", kind: K_VOID };
+  }
+  if name == "OpCursorIndex" && len(args) == 1 {
+    g = cgen_fn::expr(x, w, args[0]!, ind);
+    return E { code: "loft_cursor_index(cx, {as_ref(w, g)})", kind: K_INT };
+  }
+  if name == "OpCursorNextPos" && len(args) == 1 {
+    g = cgen_fn::expr(x, w, args[0]!, ind);
+    return E { code: "loft_cursor_next_pos(cx, {as_ref(w, g)})", kind: K_INT };
+  }
+  if name == "OpWalkBegin" && len(args) == 5 {
+    flags = cgen_fn::literal(w, args[3]!, "walk flags") ?? return none();
+    site = cgen_fn::literal(w, args[4]!, "walk site") ?? return none();
+    v = cgen_fn::expr(x, w, args[0]!, ind);
+    lo = cgen_fn::expr(x, w, args[1]!, ind);
+    hi = cgen_fn::expr(x, w, args[2]!, ind);
+    return E { code: "loft_walk_begin(cx, {as_ref(w, v)}, {as_int(w, lo)}, {as_int(w, hi)}, {flags}u, {site}u)", kind: K_INT };
+  }
+  if name == "OpWalkVec" && len(args) == 2 {
+    v = cgen_fn::expr(x, w, args[0]!, ind);
+    wk = cgen_fn::expr(x, w, args[1]!, ind);
+    return E { code: "loft_walk_vec(cx, {as_ref(w, v)}, {as_int(w, wk)})", kind: K_REF };
+  }
+  if name == "OpWalkStep" && len(args) == 2 {
+    v = cgen_fn::expr(x, w, args[0]!, ind);
+    wk = cgen_fn::expr(x, w, args[1]!, ind);
+    return E { code: "loft_walk_step(cx, {as_ref(w, v)}, {as_int(w, wk)})", kind: K_INT };
+  }
+  if name == "OpWalkIsLast" && len(args) == 2 {
+    v = cgen_fn::expr(x, w, args[0]!, ind);
+    wk = cgen_fn::expr(x, w, args[1]!, ind);
+    return E { code: "loft_walk_is_last(cx, {as_ref(w, v)}, {as_int(w, wk)})", kind: K_BOOL };
+  }
+  if name == "OpWalkItemAt" && len(args) == 1 {
+    wk = cgen_fn::expr(x, w, args[0]!, ind);
+    return E { code: "loft_walk_item_at(cx, {as_int(w, wk)})", kind: K_INT };
+  }
+  if name == "OpWalkEnd" && len(args) == 1 {
+    wk = cgen_fn::expr(x, w, args[0]!, ind);
+    return E { code: "loft_walk_end(cx, {as_int(w, wk)})", kind: K_VOID };
+  }
+  if name == "OpWalkEndFrame" && len(args) == 0 {
+    return E { code: "loft_walk_end_frame(cx, cx->walk_depth)", kind: K_VOID };
+  }
+  if name == "OpWalkReordered" && len(args) == 1 {
+    v = cgen_fn::expr(x, w, args[0]!, ind);
+    return E { code: "loft_walk_reordered(cx, {as_ref(w, v)})", kind: K_VOID };
+  }
+  if name == "OpCursorRemove" && len(args) == 1 {
+    g = cgen_fn::expr(x, w, args[0]!, ind);
+    return E { code: "loft_cursor_remove(cx, {as_ref(w, g)})", kind: K_VOID };
+  }
   done = false;
   none()
 }

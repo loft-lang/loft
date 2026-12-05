@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a place that ends under a live link: refused, or defined (p3-field-links.md).
+// EXPECT: 7 (- 1 ((- 8 -) 7 -))
+// `deep` is a plain view: it is copied out at its bind, with the advice `view-copied` (B-View).
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn sh(t: Tree?) -> text { if t == null { return "-"; } "({sh(t.left)} {t.key} {sh(t.right)})" }
+fn mk() -> Tree { Tree { key: 1, left: Tree { key: 2, left: Tree { key: 3, left: Tree { key: 4 } } } } }
+fn zap(slot: &Tree?, inner: Tree, host: Tree) -> integer { slot = null; host.right = Tree { key: 7, left: Tree { key: 8 } }; inner.key = 5; host.right.key ?? -1 }
+fn main() { t = mk(); deep = t.left.left; if deep != null { k = zap(t.left, deep, t); println("{k} {sh(t)}"); } }

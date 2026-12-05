@@ -1,0 +1,18 @@
+// @FR-S-Inline × @FR-I-Remove P3 — over 0…999 the walk removes each even key with `e#remove` and
+// adds k + 10000 for each odd one (500 adds, past rebuilds that drop the tombstones, not given):
+// 1000 given; 500 odd keys stay (Σ 250000) and 500 added (Σ 250000 + 5000000): 1000 records,
+// Σk = 5500000.
+// @EXPECT: remove-walk 1000 1000 5500000
+struct S16 { k: integer, v: integer }
+fn main() {
+  h: hash<S16[k]> = [];
+  for i in 0..1000 { h += [S16 { k: i, v: i }]; }
+  n = 0;
+  for e in h {
+    n += 1;
+    if e.k % 2 == 0 { e#remove; } else { h += [S16 { k: e.k + 10000, v: 0 }]; }
+  }
+  s = 0;
+  for e in h { s += e.k; }
+  println("remove-walk {n} {len(h)} {s}");
+}

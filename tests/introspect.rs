@@ -226,11 +226,19 @@ fn show_ownership_renders_each_fact_kind() {
         out.contains("_mv_items_1") && out.contains("Borrowed(base=e)"),
         "K1: borrowed field projection not flagged as Borrowed(base=e):\n{out}"
     );
-    // K2 — a whole-value bind COPIES (Owned); a projection read is a VIEW (Borrowed).
+    // K2 — a whole-value bind nothing writes is the elided copy, a VIEW of its source
+    // (`@FR-O-Borrow`); written, it is a COPY bound to its own store; a projection read is a
+    // VIEW (Borrowed).
     let k2 = section_fn(&out, "n_k2_copy_vs_view");
     assert!(
-        k2.contains("\n  1         b                      Owned"),
-        "K2: `b = src` should be an Owned copy:\n{k2}"
+        k2.contains("\n  1         b                      Borrowed(base=src)"),
+        "K2: an unwritten `b = src` should be the elided copy, a view of src:\n{k2}"
+    );
+    let k2w = section_fn(&out, "n_k2_written_copy");
+    assert!(
+        k2w.contains("\n  1         b                      ")
+            && !k2w.contains("b                      Borrowed"),
+        "K2: a written `b = src` should be a copy, not a view of src:\n{k2w}"
     );
     assert!(
         k2.contains("first") && k2.contains("Borrowed(base="),

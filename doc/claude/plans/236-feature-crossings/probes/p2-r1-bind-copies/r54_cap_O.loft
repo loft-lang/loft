@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2-R1 probe — @FR-B-Copy, @FR-L-CapWrite: a captured bind written by its closure
+// the closure writes its capture through a callee  EXPECT: 4009 40
+struct In { v: integer }
+struct Box { inner: In, id: integer }
+fn mk(v: integer) -> In { In { v: v } }
+fn bx() -> Box { Box { inner: In { v: 40 }, id: 1 } }
+fn poke(p: In) { p.v = 9; }
+fn t(base: Box) -> integer { x = base.inner; f = fn() -> integer { poke(x); x.v }; base.inner.v * 100 + f() }
+fn main() { b = bx(); for _i in 0..2 { r = t(b); j = mk(99); println("{r} {b.inner.v}"); } }

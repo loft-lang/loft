@@ -128,7 +128,7 @@ source line that makes them, holders by source names, ends by their cause in sou
 (`end(x)`, `rebind(x)`, `with(record@L)`, `temp`), and who holds a store by the formal
 rules' categories — `owners=` (`@FR-B-Copy`), `views=` (`@FR-B-View`, `@FR-I-Item`, a `&`),
 `elided=` a copy the rules require that the lowering shares.  No lowering temp (`__own_x`,
-`__fkeep_N`, `___clos_N`) appears.  The full vocabulary is STORE_RECORDS.md § The graph set
+`__fkeep_N`, `___clos_N`) appears.  The full vocabulary is STORE_GRAPHS.md
 beside the records.  Two front ends whose scope passes lower differently agree here where
 they mean the same; agreement says the port matches Rust, not that either is right.
 

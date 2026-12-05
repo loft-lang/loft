@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Use case: the persistent insert of OCaml and Elm — a new node from the old one with one child replaced.
+// EXPECT: 1 3 4 5 8 9
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn ins(t: Tree?, k: integer) -> Tree {
+  if t == null { return Tree { key: k }; }
+  if k < t.key { Tree { left: ins(t.left, k), ..t } } else { Tree { right: ins(t.right, k), ..t } }
+}
+fn show(t: Tree?) -> text { if t == null { "" } else { "{show(t.left)}{t.key} {show(t.right)}" } }
+fn main() {
+  t: Tree? = null;
+  for k in [5, 3, 8, 1, 4, 9] { t = ins(t, k); }
+  println(show(t).trim());
+}

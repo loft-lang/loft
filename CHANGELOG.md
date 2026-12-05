@@ -12,6 +12,213 @@ invariants, internal phase numbers)?  See
 
 ---
 
+## 2027-01
+
+### May need a change in your code
+
+**A bind copies; `&` is the link.**  `c = o.inner`, `e = v[i]`, `e = v[i]?`, `a = vv[0]` and
+`e = first(s)` — and `u = t.next` on a recursive record — now give `c` its own value, as `d = v` always did: a write through `c` no longer
+reaches `o`, and a later write to `o.inner` no longer shows in `c` — in this function or in one it calls.  Write `c = &o.inner` where
+the program means the place itself.  Nothing is copied where nobody can tell — a binding only
+read stays as cheap as before.  Where `&` cannot be written (on `v[i]!`, a `??` chain or inside a
+`match` arm), change the copy and write it back: `e = v[i]!; e.n = 5; v[i] = e;`.  A loop
+variable, a `match` capture, a parameter and a closure's capture are unchanged: they still name
+the place they were given.  A program that read a write through a plain binding now reads the
+value at the bind; the `lost-write` warning names a copy that is written and then dropped.
+
+**`#lock` is removed.**  `x#lock = true` and reading `x#lock` no longer build; the message says
+what to write instead: declare the value `const` (a parameter `p: const T`, a local `const x =
+…`), and every write through it is refused when the program is built — wherever it would have
+happened — instead of stopping the program when it runs.  To change a copy, bind one
+(`w = x`).
+
+**A value you `expose` to a browser page must not be written until you `release` it.**  A
+compiled program no longer checks this: such a write goes through, and a push, insert, clear or
+text append may move the data the page is reading.  `--interpret` still stops at the write and
+says to `release` the value first or write a copy, and building a program warns
+(`exposed-write`) at each such write a function makes itself, libraries included.  In return,
+no write in a compiled program checks for a lock any more: a loop that updates record fields
+runs about a quarter faster.
+
+### New
+
+**A vector built only to be walked once is not built.**  `sum([for x in v if x % 3 == 0 { x * 2
+}])`, `v.filter(…).map(…).reduce(…)`, a `for` over a comprehension, and a call of your own
+function that walks its vector argument once (`total([for …])`, with the parameter declared
+`const`) now run as the plain loop they mean, with no vector in between: on a million
+numbers, the chain went from about 2.5 times the loop's time to the loop's time, and
+`sum([for …])` from 1.4 times to the same.  The answers, the output and its order are the
+same as before; a step that could show the difference (one that prints while the next one
+stops early, say) keeps its vector.
+
+A comprehension of records walked once is not built either: `for p in [for y in v { P { a: y }
+}] { t += p.a; }` reads each record as its turn builds it, and every turn builds it in the same
+place.  On 1000 records an element went from about 420 ns to 80 ns interpreted (Python: about
+45 ns) and from 21 ns to 1.3 ns compiled.  A comprehension of texts still builds its vector.
+
+**A record literal inside a loop reuses its storage.**  `total += cost(P { x: i, y: 2 })` in a
+loop, and a comprehension of records, now write each turn's record over the last one instead of
+setting up its storage again: compiled, the call in that loop went from about 15 ns a turn
+to 2 ns.  This holds for records
+of numbers, booleans and characters; a record holding a text or a vector is built as before.
+
+**A function answering a tuple from an `if` or `match` costs what a struct costs, compiled.**
+`fn f(i: integer) -> (text, integer) { if … { ("ab", i) } else { ("abc", i) } }`, read as
+`x = f(i); … x.0 … x.1` or destructured as `(s, n) = f(i)`, now builds its answer in the
+caller's frame under `--native` and `--ship`, as an answer of a struct type already did,
+instead of in a store record copied out again.  Reading by `x.0` / `x.1` went from 37 ns a
+call to 3 ns; destructuring from 32 ns to 9 ns (the bound text is still copied).  The answers
+are the same.
+
+**A log message that calls a helper is not built below the log level.**  `log_info("{describe(p)}
+{len(name)} {name.size()}")` is now skipped whole when the level drops it, where before only a
+message of plain reads and arithmetic was: a function the message calls qualifies when it only
+reads and formats — no loop, no recursion, nothing printed or written outside itself, nothing
+that may report a fault.  A message calling anything else is built at every level, as before,
+so what a program prints and logs does not depend on the level.
+
+**A loop over a vector a record field holds is faster when interpreted.**
+`vis = s.vis` followed by `vis[i]` in a loop, where nothing changes `s`, no longer copies the
+vector and no longer reads `s.vis` again for every element: `vis` reads the field's vector in
+place.  An element read went from about 53 ns to 41 ns.
+
+**Reading a binary file value by value is about 12 times faster when interpreted.**
+`f#read(2) as i16` in a loop looked the file's path up on disk before every read, although the
+file was already open; it now does so once, when it opens the file.  On 20,000 two-byte reads
+a read went from about 930 ns to 80 ns.
+
+**Loading a checked image costs less.**  `store_load`'s check of a large file adds about a
+fifth to the load, where it added up to half again; a small file is unchanged.
+
+**A `hash` of small records takes about a third less memory, and fills faster.**  A table kept
+room for a record beside every empty slot; it now keeps its records packed together, and a
+table keyed by numbers keeps half as many bytes per slot.  A 100,000-record table went from
+6 MB to 3 MB and fills about two fifths faster compiled; looking a key up in it is about an
+eighth faster, removing by an integer key about a tenth, and walks a few percent.  Stores written by earlier releases load as before and are
+saved in the new form.  A store saved by this release can't be read by an earlier one: that
+release refuses it and says so, rather than reading it wrong.
+
+### Bug fixes
+
+**`loft compat check` no longer charges a dependency's record changes to your package.**  It
+compares the records your package stores: its own, and the ones its `pub` functions take or
+return or its records hold.  A dependency that reshaped some other record and declared that
+with its own data floor used to make every package depending on it fail the check, unless it
+declared a break of its own.
+
+**`#remove` and `+=` work in a loop over a `hash`, `trie` or `spatial`.**  `for e in h { if …
+{ e#remove; } }` removes the record from the collection, as `h[e.k] = null` does, and the loop
+goes on with the next one; it works on a box or prefix slice too (`for p in xs[(0, 0)..(9, 9)]`).
+Adding to the collection in the loop body is allowed: a record added while the loop runs is not
+visited.  Both used to be refused when the program was built.
+
+**`#remove` in a loop over a function's answer ends.**  `for x in make() { … x#remove … }` called
+`make()` again at every removal and ran for ever; it now removes from the vector the loop walks.
+
+**A store with an `else` that does not fit its slot logs nothing.**  `h: u8 = 250; h += 10
+else { … }` ran the arm and also wrote a `range_defaulted` line to the log; with an `else`, the
+arm is the whole answer, as it already was for an index past the end or an absent key.  Without
+an `else` the line is written as before.
+
+**`--native` keeps every function in the call chain.**  A function answering a text, a
+struct or a tuple had no frame in a compiled development build: an `assert` or `panic` inside
+it printed no `in fn … ← called from` lines (or left the function out of the middle of the
+chain), and a recursion through it was not counted, so it ran past the 10 000-call limit where
+the interpreter stops.  Both now behave as on the interpreter.  A `--ship` build is unchanged.
+
+**A `sorted`, `index`, `hash`, `spatial` or `trie` collection can be printed.**  `"{c}"` on one
+was refused ("Cannot format type sorted<B[key]>") unless it was a struct's field.  It now renders
+as the list of its records, in key order, as a vector does — `:j` and `:#` included — and it
+satisfies `Printable`, so `c as text` and a `<T: Printable>` generic take it.
+
+**A recursive function answering a tuple from an `if` or `match` arm runs to any depth.**
+`fn f(n, s) -> (text, integer) { if n == 0 { (s, n) } else { f(n - 1, s) } }` stopped at 10 000
+frames (or crashed under `--native`) for a tuple with a text, struct or vector member, while the
+same call as the body's last line ran to any depth.  The arm form now runs to any depth too.
+
+**A bare builder call loads its library on its own.**  A program that named a trigger-enabled
+library only through a declared builder (`b = bag(words)`, then `len(b)` or a `for` over it)
+halted with "Incorrect var … on n_bag"; one that also called a method of the result worked.  It
+now works either way, on both backends.
+
+**A generic enum's variant in a record update gets one refusal with a cure that compiles.**
+`P { a: 9, ..b }` on an `enum G<T>` suggested `x: P<integer> = …`, a type that does not exist; it
+now names `x: G<integer> = …`.  `b as P` read `Unknown cast from G<integer> to P` and, as an update
+base, set off four more errors; it now says once that a generic enum's variant has no type of its
+own and names the `match`.
+
+**A recursion that rebuilds every node frees what it builds.**  `fn dbl(x: Expr) -> Expr {
+match x { Num { v } => Num { v: v * 2 }, Add { l, r } => Add { l: dbl(l), r: dbl(r) }, … } }`,
+every arm a new variant over its own calls, answered right but left one store behind per child
+call, on both backends.  It now leaves none.
+
+**A `-> S?` that answers a call's answer answers null for a miss.**  `fn find(t: Tree?, k:
+integer) -> Tree? { …; find(t.right, k) }`, and the same with the call in an `if` arm or as
+`hit(c, k) ?? find(c.next, k)`, answered a record of defaults where the call answered null:
+`find(t, 9) == null` was false and `.key` read 0, and for an enum with fields `find(…) == null`
+read in place was false where the same answer bound to a local was null.  Both backends, with
+no diagnostic.  It now answers null.
+
+**`f(…).field ?? d` on a call's vector field frees it once.**  `len(pick(5).d ?? [9])` read in
+place, where `pick` answers a record, freed that record's store twice on both backends.
+
+**A place return fills and empties a nullable record.**  With `fn pin(h: H) -> &I? { h.inner }`,
+`pin(h) = I { a: 7 }` left an absent `h.inner` absent and `pin(h) = null` left a present one —
+by name and through a function value (`g = pin; g(h) = …`) alike.  Both now write the slot, as
+`h.inner = …` does, for a `vector<I?>` element too.  **Refused now:** a writable `-> &T?` whose
+place may be missing rather than hold a `T?` — an element by index (`s.enemies[i]`), a lookup by
+key, a field that is never null.  Declare it `-> &T` to write it (`!` after the read where the
+program guarantees the element), or `-> const &T?` to read it; read-only lookups such as
+`cbor`'s `get` are unchanged.
+
+**A place return through a function value reads the right record.**  With `fn rkid(t: Tree)
+-> &Tree? { t.right }`, a call by name worked but `g = rkid; g(t).key` printed a garbage number
+(`12884901901` for `6`) and `g(t).key = …` wrote outside the child — through a variable, a
+parameter of function type, or a lambda.  It now reads and writes the child, as the call by
+name does.
+
+**A link to a nullable record fills and empties it.**  `r = &p.inner; r = I { a: 7 }` (with
+`inner: I?`) left an absent `inner` absent and a present one unchanged, and `r = null` left it
+present, though reads through `r` and `r.a = …` worked; a `vector<I?>` element the same.  The
+write now lands as `p.inner = …` does.
+
+**A nullable field of a recursive type can be filled or emptied through any place.**  With
+`struct Holder { u: Tree?, … }`, `pl(h) = Tree { … }` (`pl` declared `-> &Tree?`), `r = &h.u;
+r = …` and `r = null` were silently lost when `h.u` was absent (and the link's write over a
+present one too), while `h.u = …` worked.  Such a field is now stored as a child record, as
+`left` and `right` inside a `Tree` already were, so every place that names it writes it.  The same
+now holds for a `Tree` itself: `g = rkid; g(t) = Tree { … }` and `g(t) = null` (a function
+value of `fn rkid(t: Tree) -> &Tree? { t.right }`), and a place return of a `vector<Tree?>`
+element, fill and empty the slot; they were lost before.  A value read from the slot's own
+tree (`rkid(t) = t.right.right`) moves up as `t.right = t.right.right` does.
+
+**A generic enum's variant names its type argument.**  With `enum Opt<T> { No, Yes { v: T } }`,
+`o = Yes { v: 5 }; has(o)` was refused ("`has` cannot tell what T is") although the field
+names `T`, and only an annotation (`o: Opt<integer>`) cured it; a recursive `Tree<T>` built
+inline the same.  The variant now binds `T` as its enum does.  `has(No)`, whose value names no
+`T`, said "Unknown definition n_has"; it now names `T` and the annotation that cures it.
+
+**A function returns a tuple field as a place.**  `fn pair(h: Holder) -> &(integer, integer) {
+h.p }` was refused ("must return an addressable place in one parameter") although `q = &h.p`
+links the same field; so were an element of a `vector<(…)>` parameter and a `&(…)` parameter
+returned whole.  Each is now the place it names: `pair(h).0 = 5` writes `h.p`.
+
+**An operator takes a variant on its left.**  `a = Num { v: 2 }; b = Num { v: 3 }; a + b` was
+refused ("No matching operator '+' on 'Num' and 'Num'") where `Expr` declares `operator plus`,
+though `a.dbl()` found `Expr`'s method; `-a`, `a < b` and `Num { v: 2 } + Num { v: 3 }` the same.
+A variant on the left now takes its enum's operator, and one the variant declares itself is
+still chosen first.
+
+**A `-> vector<T>?` answered by an early `return` frees what it answers.**  `fn b(…) ->
+vector<integer>? { if … { return [k, 1]; } null }` kept its answer in a store of its own, so a
+function handing it on — `b(c, k) ?? b(c.next, k)`, a call in an `if` arm, a recursive `??`, or
+`x = b(c, k) ?? return null; x` — left one store behind per call, and the recursive form freed one
+twice on the interpreter; whether it leaked also turned on which function was declared first.
+It now leaves none, in either order, on both backends.
+
+**`loft test --native` names an `exit(n)`.**  A test that called `exit(2)` was reported as
+`native run failed (exit 1)`; it now reads `exit(2)`, as on the interpreter.
+
 ## 2026-12
 
 ### May need a change in your setup

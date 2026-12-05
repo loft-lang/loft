@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Use case: an ELEMENT updated from itself, with a view of it bound before: the view reads the new record.
+// EXPECT: 0 0 7 orc 2
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn main() {
+  v = [Unit { hp: 7, name: "elf", items: [1] }, Unit { hp: 8, name: "orc", items: [1, 2] }];
+  e = v[1];
+  v[1] = Unit { hp: 0, ..v[1] };
+  println("{e.hp} {v[1].hp} {v[0].hp} {v[1].name} {len(v[1].items)}");
+}

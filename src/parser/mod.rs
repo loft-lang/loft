@@ -847,6 +847,13 @@ pub struct Parser {
     file: u32,
     pub diagnostics: Diagnostics,
     default: bool,
+    /// `@FR-L-Escape` (loft#2749) — the first definition whose layout pass 1 deferred to
+    /// `between_passes`, so a fn field's split layout sees every file's assignments.
+    pub(super) deferred_layout_from: Option<u32>,
+    /// loft#2763 — `(type stub, field, lambda)` for each capturing lambda pass 1 met in a
+    /// literal of a type declared further down: recorded on the field (`assigned_lambda_d_nr`)
+    /// in `between_passes`, before the layout that gives the field its closure half.
+    pub(super) deferred_lambda_fields: Vec<(u32, String, u32)>,
     /// The definition that is currently parsed (function or struct)
     context: u32,
     /// Extra library directories for 'use' resolution (from --lib / --project flags)
@@ -1241,6 +1248,10 @@ pub struct Parser {
     /// `(function, variable)`: `true` for a text field or element (the store kind), `false` for
     /// a text variable (the stack kind).  A second bind of the other kind is refused.
     text_link_kinds: std::collections::HashMap<(u32, u16), bool>,
+    /// The spelling of each record or vector local's binds, per `(function, variable)`: `true`
+    /// for a `&` link, `false` for a plain bind (`@FR-B-Ref-Alias`).  Pass 2 only; read by
+    /// [`Self::check_bind_spelling`].
+    bind_spellings: std::collections::HashMap<(u32, u16), bool>,
     /// loft#1371 — vector LOCALS bound by a `&` link (`pe = &e`, `pe: &vector<T> = e`),
     /// keyed `(function, name)`.  The bind SHARES the source's `DbRef`, which already
     /// aliases every element write and every append; a WHOLE-VALUE write is the one
@@ -1349,6 +1360,10 @@ pub struct Parser {
     /// the present arm of a discharge (`if OpConvBoolFromRef(x) x else …`) copies `x` with
     /// no absence test of its own (`materialize_return_into`).
     ret_proven_present: Option<u16>,
+    /// @PLN239 P2 S5 — set while the DEFAULT arm of a `??` whose subject is the return buffer
+    /// is copied: the buffer has just tested absent there, so no source is the buffer and the
+    /// copy needs no store test (`copy_source_may_be_buffer`).
+    ret_buffer_tested_absent: bool,
     /// loft#2673 — set while a return is copied into a buffer that pass 1 renamed onto a local
     /// the body still assigns: the copy's source may be that very store
     /// (`materialize_return_into`).
@@ -1833,6 +1848,10 @@ pub struct Parser {
     /// so `x?` reuses the whole `??` emission path and is bytecode-identical to a
     /// hand-written `x ?? <default>`.  Set at the `?` site, taken exactly once.
     pub(crate) pending_default_rhs: Option<(Value, Type)>,
+    /// loft#2754 — the `??` about to be read has, as its left side, an UNPARENTHESISED `||`,
+    /// `&&` or comparison that `parse_operators` just combined: a test, never null, that the
+    /// coalesce cannot discharge (`build_null_coalesce_default_inner` takes it).
+    pub(crate) coalesce_lhs_is_test: bool,
     /// @PLN116 `x?` — a synthetic default-value SOURCE for the postfix operator, used
     /// when the default must be parsed IN the `??` right-operand context rather than
     /// pre-built (an empty collection `[]`, whose ownership view-model depends on that
@@ -2199,6 +2218,7 @@ mod compare;
 mod condition_facts;
 mod contract;
 mod convert;
+pub(super) mod exposed_write;
 mod generic_writes;
 mod generics;
 mod hints;
@@ -2216,6 +2236,7 @@ mod nullable_slots;
 mod packages;
 mod parallel;
 mod passes;
+mod place_values;
 mod places;
 mod sandbox;
 mod state_trace;
@@ -2433,6 +2454,8 @@ impl Parser {
             file: 1,
             diagnostics: Diagnostics::new(),
             default: false,
+            deferred_layout_from: None,
+            deferred_lambda_fields: Vec::new(),
             context: u32::MAX,
             first_pass: true,
             limit_refused: false,
@@ -2472,6 +2495,7 @@ impl Parser {
             pattern_binds_pending: Vec::new(),
             pattern_bind_frames: Vec::new(),
             text_link_kinds: std::collections::HashMap::new(),
+            bind_spellings: std::collections::HashMap::new(),
             amp_vector_locals: std::collections::HashSet::new(),
             amp_vector_link_partners: std::collections::HashMap::new(),
             literal_chain_lhs: std::collections::HashSet::new(),
@@ -2496,6 +2520,7 @@ impl Parser {
             rev_cursor_pending: false,
             loop_lasts: Vec::new(),
             ret_proven_present: None,
+            ret_buffer_tested_absent: false,
             ret_copy_may_alias: false,
             iterable_context: false,
             last_range_from: None,
@@ -2647,6 +2672,7 @@ impl Parser {
             store_ctx: Vec::new(),
             admit_unwrap: 0,
             pending_default_rhs: None,
+            coalesce_lhs_is_test: false,
             pending_default_src: None,
             pending_link_slot: Vec::new(),
             slot_nulled: HashMap::new(),
@@ -3351,10 +3377,12 @@ impl Parser {
             if !bare_calls.is_empty() {
                 let _ = self.trigger_map(auto_use_scan_file.as_str());
                 let mut catalog: Option<std::collections::HashMap<String, String>> = None;
+                // No second look at whether the name is defined: the scan filtered the stdlib's
+                // and the loaded files' names when this file was FIRST read, and its cache is
+                // what every later visit reads.  A look here sees the builder's own definition —
+                // on the visit after the load, and on all of pass 2, which then never loaded the
+                // package, so the builder was called with its pass-1 body (@PLN236 D7).
                 for f in bare_calls {
-                    if self.data.def_nr(&format!("n_{f}")) != u32::MAX {
-                        continue;
-                    }
                     let pkg = if let Some(p) = self.auto_use_builder_map.get(&f) {
                         Some(p.clone())
                     } else {
@@ -3499,6 +3527,46 @@ impl Parser {
             start_def,
             Some(&mut self.deferred_unknown),
         );
+        // @FR-L-Escape (loft#2749) — on pass 1 of a program the layout waits for the whole
+        // program: a fn field's split layout comes from a capturing lambda ASSIGNED to it
+        // (`assigned_lambda_d_nr`), and that assignment may sit in any later file.  Laid out
+        // here, a struct declared in a library or a sibling module had its fn field fixed at
+        // four bytes before the program that stores a capturing closure in it was read.  Pass 1
+        // of a single-file program already reads no layout of its own types, so deferring the
+        // rest makes every file of a program read pass 1 as that one file does.  The stdlib's
+        // own parse keeps laying out per file: nothing after it can assign into its types.
+        if self.first_pass && !self.default {
+            self.deferred_layout_from = Some(
+                self.deferred_layout_from
+                    .map_or(start_def, |d| d.min(start_def)),
+            );
+        } else {
+            self.lay_out_types(start_def);
+        }
+        self.enum_fn();
+        let lvl = self.lexer.diagnostics().level();
+        // FATAL stops; a plain Error does not.  `todo_files` holds the files SUSPENDED at
+        // a `use` — the importer, waiting for the module it pulled in — and they have not
+        // been parsed at all yet, so abandoning them does not avoid a cascade, it invents
+        // one: the definitions those files carry never register, and every later question
+        // about them is answered "undefined".  That is how one error in a module produced
+        // a second saying `Colour` was undefined while it was declared two lines away in
+        // the importer (loft#801).  Draining them can only ADD real information; any
+        // diagnostic that then appears is one the author's own code earned.
+        if lvl == Level::Fatal {
+            return;
+        }
+        // Parse all files left in the todo_files list, as they are halted to parse a use file.
+        while let Some((t, s)) = self.todo_files.pop() {
+            self.lexer.switch(&t);
+            self.data.source = s;
+            self.parse_file();
+        }
+    }
+
+    /// Lay out every type registered from `start_def` on: resolve the fields, refuse a
+    /// type that contains itself, finish the record shapes and validate them.
+    pub(super) fn lay_out_types(&mut self, start_def: u32) {
         let cyclic_type = typedef::fill_all(
             &mut self.data,
             &mut self.database,
@@ -3529,25 +3597,6 @@ impl Parser {
             for issue in self.database.validate_all_layouts() {
                 diagnostic!(self.lexer, Level::Error, "type layout: {}", issue);
             }
-        }
-        self.enum_fn();
-        let lvl = self.lexer.diagnostics().level();
-        // FATAL stops; a plain Error does not.  `todo_files` holds the files SUSPENDED at
-        // a `use` — the importer, waiting for the module it pulled in — and they have not
-        // been parsed at all yet, so abandoning them does not avoid a cascade, it invents
-        // one: the definitions those files carry never register, and every later question
-        // about them is answered "undefined".  That is how one error in a module produced
-        // a second saying `Colour` was undefined while it was declared two lines away in
-        // the importer (loft#801).  Draining them can only ADD real information; any
-        // diagnostic that then appears is one the author's own code earned.
-        if lvl == Level::Fatal {
-            return;
-        }
-        // Parse all files left in the todo_files list, as they are halted to parse a use file.
-        while let Some((t, s)) = self.todo_files.pop() {
-            self.lexer.switch(&t);
-            self.data.source = s;
-            self.parse_file();
         }
     }
 
@@ -3983,6 +4032,37 @@ pub(crate) fn writes_its_first_argument(name: &str) -> bool {
         // (a `__retbuf = call(…)` Set, or the BlockTail path's `OpClearVector`), so
         // the omission is masked INCIDENTALLY rather than by design.
         || name == "OpReplaceVector"
+        // The child-record rewrites (`@FR-R-InPlaceLiteral`, `@FR-R-Demote`, `@FR-B-OutOfLine`'s
+        // move) write the field they claim, reset or move into — a callee that writes its
+        // parameter's child only through one of them still writes that parameter
+        // (`@FR-B-View`: a caller's bind of the child is copied).
+        || name == "OpChildRecInPlace"
+        || name == "OpChildRec"
+        || name == "OpMoveChildRec"
+        || name == "OpDemoteRec"
+        || name == "OpMoveField"
+}
+
+/// The variables a write into the place `target` writes (`@FR-B-Copy`'s written-through set):
+/// a projection's BASE chain — `stack[base + op.a] = x` writes `stack`, never `base` or `op`,
+/// which only choose the element — and every variable of any other shape, the conservative
+/// answer where the place is no plain chain.  Counted as written, an index's local was copied
+/// at its bind by the copy rule, once per pass of a loop that only read it.
+/// `LOFT_NO_WRITE_ROOT_INDEX=1` collects every variable of the place.
+pub(crate) fn collect_write_roots(
+    target: &Value,
+    data: &Data,
+    written: &mut crate::fxhash::FxHashSet<u16>,
+) {
+    if let Value::Call(op, args) = target.unspan()
+        && data.op_sets().projections.contains(op)
+        && let Some(base) = args.first()
+        && !crate::env_once!(std::env::var_os("LOFT_NO_WRITE_ROOT_INDEX").is_some())
+    {
+        collect_write_roots(base, data, written);
+        return;
+    }
+    collect_vars_in(target, written);
 }
 
 /// Like `find_written_vars` but only collects variables that are FIELD-written
@@ -4003,13 +4083,12 @@ pub(crate) fn find_field_written_vars(
             let first_arg_write = writes_its_first_argument(def.name());
             // OpRemove(state_var, data, on, tp) — a walk's `x#remove` — removes from the walked
             // collection `data` (arg[1]), as OpCopyRecord writes its destination.
-            let second_arg_write = matches!(def.name(), "OpCopyRecord" | "OpRemove");
+            // OpMoveField(src, dst, tp) moves a record's bytes into `dst` as it empties `src`.
+            let second_arg_write =
+                matches!(def.name(), "OpCopyRecord" | "OpRemove" | "OpMoveField");
             for (i, arg) in args.iter().enumerate() {
-                if i == 0 && first_arg_write {
-                    collect_vars_in(arg, written);
-                }
-                if i == 1 && second_arg_write {
-                    collect_vars_in(arg, written);
+                if i == 0 && first_arg_write || i == 1 && second_arg_write {
+                    collect_write_roots(arg, data, written);
                 }
                 find_field_written_vars(arg, data, written);
             }

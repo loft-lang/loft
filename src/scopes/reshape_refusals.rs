@@ -6,7 +6,7 @@
 //! names an element of — found per definition and reported with the line they were written on.
 
 use super::disturbance::{
-    ContainerAt, DisturbedParams, RemovedParams, ViewCause, disturbed_params_map,
+    ContainerAt, Disturbance, DisturbedParams, RemovedParams, ViewCause, disturbed_params_map,
     removed_params_map,
 };
 use super::places::{
@@ -481,10 +481,11 @@ fn param_dead_at_disturbance(
             Some(database),
             cdef.position.line,
             seeds,
+            None,
         )
     };
-    let (plain, _, _) = walk(&[]);
-    let (seeded, reached, _) = walk(&[(param, place.0, place.1)]);
+    let (plain, _, _, _) = walk(&[]);
+    let (seeded, reached, _, _) = walk(&[(param, place.0, place.1)]);
     reached.contains(&param)
         && !seeded.contains_key(&param)
         && seeded.keys().all(|v| plain.contains_key(v))
@@ -527,17 +528,37 @@ fn def_reshape_refusals(
     // is what the refusal consumes.  A link TO one (`d = &cv.data`) stays spared, which keeps
     // `157-view-header`'s `grown_between` reading 11 — `(B-Ref-Alias)`'s in-versus-to
     // distinction, closed as D-bind-46.
-    for (view, d) in ViewWalk::run(
-        &def.code,
-        function,
-        data,
-        Some(removed),
-        disturbed,
-        Some(database),
-        def.position.line,
-    )
-    .0
+    let walk = |copy_rule| {
+        ViewWalk::run_seeded(
+            &def.code,
+            function,
+            data,
+            Some(removed),
+            disturbed,
+            Some(database),
+            def.position.line,
+            &[],
+            copy_rule,
+        )
+        .0
+    };
+    let mut views: Vec<(u16, Disturbance)> = walk(None).into_iter().collect();
+    // `@FR-H-View-Drop`, `@FR-B-Copy` — a plain bind of a droppable that is written through, or
+    // whose place is written while it is used, would be COPIED there as the materialise copies
+    // any other type, and that copy is the one this refusal exists to stop.  So the walk runs a
+    // second time with the copy rule's set, in a function that holds a droppable at all, for
+    // the views the disturbances above did not already end: a view both reach keeps the
+    // disturbance's message, which names the act on the container.
+    if (0..function.count()).any(|v| data.type_owns_droppable_anywhere(function.tp(v)))
+        && let Some(set) = super::view_walk::copy_rule_locals(&def.code, data)
     {
+        let seen: HashSet<u16> = views.iter().map(|(v, _)| *v).collect();
+        views.extend(walk(Some(set)).into_iter().filter(|(v, d)| {
+            !seen.contains(v) && matches!(d.cause, ViewCause::Written | ViewCause::WrittenThrough)
+        }));
+    }
+    views.sort_by_key(|(v, d)| (d.line, *v));
+    for (view, d) in views {
         // @FR-H-View-Drop — two populations, one walk.  An `&` link asked for a reference and
         // must get one or the program is refused.  A PLAIN view of a member that owns a
         // droppable is refused for a different reason, and one the author cannot escape by
@@ -572,11 +593,15 @@ fn def_reshape_refusals(
                 || is_place_link(function, view)
                 || function.is_amp_container_link(view));
         let drops = data.type_owns_droppable_anywhere(function.tp(view));
-        if !amp && !drops {
+        // The copy rule's two events are a PLAIN bind's: a `&` link written through is what it
+        // asked for, so it is refused only for the disturbances that end its place.
+        let copy_event = matches!(d.cause, ViewCause::Written | ViewCause::WrittenThrough);
+        if (!amp && !drops) || (amp && copy_event) {
             continue;
         }
-        let view_name = function.name(view);
-        let container = function.name(d.container);
+        // The names the author wrote: a second binding of one name carries a `#N` suffix.
+        let view_name = function.written_name(view);
+        let container = function.written_name(d.container);
         // A removal destroys the place for a DIFFERENT reason depending on the kind, and
         // this split only became necessary WITH loft#1460 — before it, only a `sorted`
         // reached this refusal and "renumbers" was right for the one kind that could see
@@ -640,7 +665,7 @@ fn def_reshape_refusals(
                      `{container}` leaves that place with nothing to point at"
                 ),
             ),
-            ViewCause::Overwritten => (
+            ViewCause::Overwritten | ViewCause::Written | ViewCause::WrittenThrough => (
                 format!("overwrite the part of `{container}` that holds `{view_name}`"),
                 format!(
                     "the write releases what the old value owned, so a write through \
@@ -694,6 +719,29 @@ fn def_reshape_refusals(
         // with a continuation.  The inline form needs no joiner — it reaches `why` straight off
         // the dash — which is why the run-on appears only once the disturbance is a call.
         let joiner = if amp { "and" } else { "so" };
+        // `@FR-B-Copy` × `@FR-H-View-Drop` — a plain bind that is written through, or whose
+        // place is written while it is used, holds a copy of its own; for a droppable that copy
+        // cannot exist, so the program is refused at the write, and the `&` spelling that keeps
+        // the value in its place is the way out.
+        if copy_event {
+            let tp = data.display_type_name(function.tp(view));
+            let event = if d.cause == ViewCause::WrittenThrough {
+                "is written through here".to_string()
+            } else {
+                format!("is read after `{container}` is written here")
+            };
+            out.push(ReshapeRefusal {
+                file: file.to_string(),
+                line: d.line,
+                message: format!(
+                    "`{view_name}` {event}, so its plain bind gives it its own copy of `{tp}`, \
+                     and a copy of a value that owns a resource is a second structure releasing \
+                     that resource a second time. Bind it with `&` to work on the value in \
+                     `{container}`"
+                ),
+            });
+            continue;
+        }
         let message = match d.via {
             Some(callee) => format!(
                 "cannot call `{callee_name}` while `{view_name}` references a place inside \
@@ -736,7 +784,10 @@ fn def_reshape_refusals(
             .and_then(|d| d.get(callee))
             .map(|m| {
                 m.iter()
-                    .filter(|(_, d)| d.at.depth == 0 || d.cause == ViewCause::Reshaped)
+                    .filter(|(_, d)| {
+                        d.at.depth == 0
+                            || matches!(d.cause, ViewCause::Reshaped | ViewCause::Released)
+                    })
                     .map(|(p, d)| (*p, d.cause))
                     .collect()
             })
@@ -824,7 +875,14 @@ fn def_reshape_refusals(
                 let vparam = &attr.name;
                 // An overwrite moves no element: it releases the old value's records, so the
                 // cure is a value that does not live inside the container.
-                let reason = if cause == ViewCause::Overwritten {
+                let reason = if cause == ViewCause::Released {
+                    format!(
+                        "`{fname}` writes null into a slot of `{cparam}`, which frees the \
+                         record that slot held while `{vparam}` still references it, so \
+                         `{vparam}` would read a freed record. Pass a value that does not \
+                         live inside `{cname}` instead"
+                    )
+                } else if cause == ViewCause::Overwritten {
                     format!(
                         "`{fname}` gives a part of `{cparam}` a whole new value, which releases \
                          what the old value owned while `{vparam}` still references part of \

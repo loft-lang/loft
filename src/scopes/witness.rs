@@ -322,6 +322,15 @@ pub(super) fn owner_witness_locals(
     let mut defs: Option<crate::use_analysis::Defs> = None;
     let mut minted: HashSet<u16> = HashSet::default();
     let mut viewed: HashSet<u16> = HashSet::default();
+    // The locals with a bind that views storage the copy rule does NOT copy: a call that answers
+    // a borrow — a stored reference read (`s = a.next`), a place-returning call.  The materialise
+    // copies a projection, a whole local and a value branch's arm; a call's result reaches the
+    // local as it is.
+    let mut viewed_uncopied: HashSet<u16> = HashSet::default();
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one recursive walk, its three answer sets"
+    )]
     fn walk(
         node: &Value,
         function: &Function,
@@ -330,6 +339,7 @@ pub(super) fn owner_witness_locals(
         defs: &mut Option<crate::use_analysis::Defs>,
         minted: &mut HashSet<u16>,
         viewed: &mut HashSet<u16>,
+        viewed_uncopied: &mut HashSet<u16>,
     ) {
         if let Value::Set(t, val) = node.unspan()
             && (*t as usize) < function.count() as usize
@@ -339,7 +349,7 @@ pub(super) fn owner_witness_locals(
             // like any other: the build hands the witness to that slot.
             && (!function.is_captured(*t) || has_owner_slot(data, function, *t))
             && !function.was_loop_var(*t)
-            && !matches!(function.tp(*t), Type::RefVar(_))
+            && !matches!(function.tp(*t).base(), Type::RefVar(_))
             && function.tp(*t).base().heap_def_nr().is_some()
         {
             match witness_set_kind(val, *t, *t, function, data, d_nr, &mut |v| {
@@ -370,12 +380,27 @@ pub(super) fn owner_witness_locals(
                     // is not a VIEW and does not make the ownership mixed on its own.
                     if is_view_of_storage(val, function, data, d_nr) {
                         viewed.insert(*t);
+                        if matches!(val.unspan(), Value::Call(..))
+                            && crate::use_analysis::projection_container_var(data, val).is_none()
+                        {
+                            viewed_uncopied.insert(*t);
+                        }
                     }
                 }
             }
         }
-        node.unspan()
-            .for_each_child(&mut |c| walk(c, function, data, d_nr, defs, minted, viewed));
+        node.unspan().for_each_child(&mut |c| {
+            walk(
+                c,
+                function,
+                data,
+                d_nr,
+                defs,
+                minted,
+                viewed,
+                viewed_uncopied,
+            );
+        });
     }
     walk(
         code,
@@ -385,6 +410,7 @@ pub(super) fn owner_witness_locals(
         &mut defs,
         &mut minted,
         &mut viewed,
+        &mut viewed_uncopied,
     );
     // @FR-O-Latest / @FR-O-Witness — a CAPTURED local reassigned after its build has mixed
     // ownership too, and between the same two parties the witness exists for: the closure
@@ -403,6 +429,17 @@ pub(super) fn owner_witness_locals(
     // the stdlib and most programs have no closure in most functions (the front end's pinned
     // allocation count, tests/frontend_counts.rs).
     let any_capture = (0..function.count()).any(|v| function.is_captured(v));
+    // `@FR-B-Copy`, `@FR-L-CapHeap` — a CAPTURED local the copy rule materialised is admitted
+    // too, where every other materialised local is not.  Materialised, every bind of it mints a
+    // store, and the reason this witness exists holds unchanged: what a rebind displaces before
+    // a build is the frame's, what the local holds at the build is the record's, and only
+    // store identity tells them apart.  Left out, its rebinds kept the capture's per-BINDING
+    // veto (`Function::owns_its_binding`) and leaked what they displaced, and a record kept
+    // across loop passes freed the store the frame's exit free released too (P2-R1 r33–r53).
+    // `LOFT_NO_MATERIALISED_CAPTURE_WITNESS=1` leaves such a local unwitnessed.
+    let admit_materialised = !crate::keys::env_set("LOFT_NO_MATERIALISED_CAPTURE_WITNESS");
+    let admits = |v: u16| admit_materialised || !materialised_views.contains_key(&v);
+    let mut captured_witnesses: HashSet<u16> = HashSet::default();
     let multi = if any_capture {
         super::phase::multi_assigned_in(code)
     } else {
@@ -417,9 +454,9 @@ pub(super) fn owner_witness_locals(
                 && !function.is_argument(v)
                 && !function.name(v).starts_with("__")
                 && !function.was_loop_var(v)
-                && !matches!(function.tp(v), Type::RefVar(_))
+                && !matches!(function.tp(v).base(), Type::RefVar(_))
                 && function.tp(v).base().heap_def_nr().is_some()
-                && !materialised_views.contains_key(&v)
+                && admits(v)
         })
         .collect();
     // loft#2699, `@FR-O-Witness` — a local that outlives a loop pass and is rebound in it from a
@@ -443,8 +480,34 @@ pub(super) fn owner_witness_locals(
         }
     }
     for v in reassigned_captures {
-        minted.insert(v);
-        viewed.insert(v);
+        captured_witnesses.insert(v);
+    }
+    // `@FR-L-CapKeep`, `@FR-L-CapOne` — a local captured by a record a fn-ref can keep from one
+    // loop pass to the next (`first = f`): the records of two passes coexist, and among records
+    // adopting one store exactly one may own it.  Without a witness each build's capture slot
+    // owns, so two kept records free one store twice; witnessed, the capture slot borrows and
+    // the one owner slot carries the store from record to record (`closure_keep_handover`).
+    // `LOFT_NO_KEPT_CAPTURE_WITNESS=1` leaves such a local unwitnessed.
+    if any_capture && crate::keys::kept_capture_witness() {
+        // Only a local whose store outlives a pass: one bound inside a loop gives each run's
+        // record a store of its own, and the capture slot's ownership is right for it.
+        let mut in_loops: HashSet<u16> = HashSet::default();
+        set_in_loops(code, false, &mut in_loops);
+        for v in super::closure_keep::closure_keep_set(data, function, code).kept_captures() {
+            if v < function.count()
+                && !in_loops.contains(&v)
+                && function.is_captured(v)
+                && has_owner_slot(data, function, v)
+                && !function.is_argument(v)
+                && !function.name(v).starts_with("__")
+                && !function.was_loop_var(v)
+                && !matches!(function.tp(v).base(), Type::RefVar(_))
+                && function.tp(v).base().heap_def_nr().is_some()
+                && admits(v)
+            {
+                captured_witnesses.insert(v);
+            }
+        }
     }
     // `@FR-L-CapKeep`, `@FR-L-CapOne` — a local captured by a record a fn-ref can keep from one
     // loop pass to the next (`first = f`): the records of two passes coexist, and among records
@@ -494,18 +557,53 @@ pub(super) fn owner_witness_locals(
             // keeps one store (values right on both backends) until the release the record
             // owes is decided per SLOT rather than per local.
             && function.tp(v).base().heap_def_nr().is_some()
-            && !materialised_views.contains_key(&v)
+            && admits(v)
         {
-            minted.insert(v);
-            viewed.insert(v);
+            captured_witnesses.insert(v);
         }
     }
+    // A materialised local owns the copy its bind took, so it is not mixed — except where that
+    // bind is a VALUE BRANCH: the copy is taken in the arm, into the arm's own temp (`__lift_`),
+    // which releases it, and the local only borrows it there.  Any other bind of the local then
+    // gives it a store the arm's temp does not hold — a mint, a parameter's copy, a literal
+    // delivered through its work-ref — so the local is mixed whatever that bind is, and without
+    // the witness the exit released one store twice: the rebind's, or the arm temp's when the
+    // rebind was copied into the store the local held (`@FR-B-Copy`, P2-R1 finding C-D2).
+    // `LOFT_NO_BRANCH_COPY_WITNESS=1` leaves such a local unwitnessed.
+    let branch_copies: Vec<u16> =
+        if materialised_views.is_empty() || crate::keys::env_set("LOFT_NO_BRANCH_COPY_WITNESS") {
+            Vec::new()
+        } else {
+            let multi = super::phase::multi_assigned_in(code);
+            branch_bound_locals(code)
+                .into_iter()
+                .filter(|v| {
+                    materialised_views.contains_key(v)
+                        && multi.contains(v)
+                        && !function.is_argument(*v)
+                        && !function.name(*v).starts_with("__")
+                        && !function.was_loop_var(*v)
+                        && (!function.is_captured(*v) || has_owner_slot(data, function, *v))
+                        && !matches!(function.tp(*v).base(), Type::RefVar(_))
+                        && function.tp(*v).base().heap_def_nr().is_some()
+                })
+                .collect()
+        };
+    // A materialised local is mixed after all where another bind hands it a borrow the copy
+    // does not reach — a stored reference read (`s: Node? = a; s.value = 11; s = a.next`): the
+    // first bind's copy is the local's, the second names a record another binding owns, so the
+    // release has to go by store identity (loft#1336's case, under `@FR-B-Copy`, P2-R1 finding
+    // C-D3).  `LOFT_NO_UNCOPIED_BIND_WITNESS=1` leaves such a local unwitnessed.
+    let uncopied = !crate::keys::env_set("LOFT_NO_UNCOPIED_BIND_WITNESS");
     let mut out: Vec<u16> = minted
         .intersection(&viewed)
         .copied()
-        .filter(|v| !materialised_views.contains_key(v))
+        .filter(|v| !materialised_views.contains_key(v) || uncopied && viewed_uncopied.contains(v))
+        .chain(captured_witnesses)
+        .chain(branch_copies)
         .collect();
     out.sort_unstable();
+    out.dedup();
     out
 }
 
@@ -693,6 +791,16 @@ pub(super) fn witness_set_kind(
     let reads = value.reads_var(v) || value.reads_var(ov);
     if held_by_compiler_temp(value, function, data) {
         return WitnessSet::Other;
+    }
+    // `@FR-B-Copy` — a projection bound into a CAPTURED local the copy rule materialised is
+    // copied into a fresh store at the bind by both backends (`bind_lowering::re_arm`'s captured
+    // arm, the C writer's `element_copy`): a mint the witness takes over.  Read as the view it
+    // spells, the witness released the store it held and never took the copy.
+    if !reads
+        && function.copies_captured_projection(v)
+        && crate::use_analysis::projection_container_var(data, value).is_some()
+    {
+        return WitnessSet::Mint;
     }
     let mints = match value.unspan() {
         Value::Var(src) => {
@@ -1109,4 +1217,29 @@ fn loop_coalesce_locals(code: &Value, function: &Function) -> Vec<u16> {
     let mut out = Vec::new();
     walk(code, function, 0, &mut first, &mut out);
     out
+}
+
+/// The locals some statement binds from a value branch (`x = if c { a } else { b }`, a `match`
+/// lowers to the same `If` chain): the arms deliver into a temp of their own, so what the local
+/// holds after the bind is the arm's.  A block whose value is such a branch counts too.
+fn branch_bound_locals(code: &Value) -> HashSet<u16> {
+    let mut out: HashSet<u16> = HashSet::default();
+    code.walk(&mut |n| {
+        if let Value::Set(x, rhs) = n.unspan()
+            && is_value_branch(rhs)
+        {
+            out.insert(*x);
+        }
+    });
+    out
+}
+
+/// A value branch — an `If`, or a block whose value is one: what [`branch_bound_locals`] and the
+/// materialise strip (`Scopes::scan_set`) both ask of a bind's right-hand side.
+pub(super) fn is_value_branch(v: &Value) -> bool {
+    match v.unspan() {
+        Value::If(..) => true,
+        Value::Block(b) => b.operators.last().is_some_and(is_value_branch),
+        _ => false,
+    }
 }

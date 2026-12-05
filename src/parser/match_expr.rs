@@ -2308,6 +2308,8 @@ impl Parser {
         }
         let v = self.vars.loop_variable(&id, tp, &mut self.lexer);
         if v != u16::MAX {
+            // A capture, not a bind: `@FR-B-Copy` leaves it out (`@FR-P-Cap-View`).
+            self.vars.pattern_captures.insert(v);
             self.name_capture(name, v);
             self.pattern_binds_pending
                 .push((name.to_string(), (before != u16::MAX).then_some(before)));

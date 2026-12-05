@@ -1,0 +1,19 @@
+// @FR-S-Inline × @FR-I-Snapshot P3 — a walk over 0…9 (v = k) that grows the table past several
+// rebuilds at key 2, removes key 7 at key 3, and replaces key 5 (v 500) at key 4.  Given, in key
+// order: 0 1 2 3 4 5(500) 6 8 9 — 9 records, Σ = 0+1+2+3+4+500+6+8+9 = 533; the 2000 added are
+// not given.  After: 10 − 1 + 2000 = 2009.
+// @EXPECT: snapshot 9 533 2009
+struct S16 { k: integer, v: integer }
+fn main() {
+  h: hash<S16[k]> = [];
+  for i in 0..10 { h += [S16 { k: i, v: i }]; }
+  n = 0; s = 0;
+  for e in h {
+    n += 1;
+    s += e.v;
+    if e.k == 2 { for j in 100..2100 { h += [S16 { k: j, v: 1 }]; } }
+    if e.k == 3 { h[7] = null; }
+    if e.k == 4 { h += [S16 { k: 5, v: 500 }]; }
+  }
+  println("snapshot {n} {s} {len(h)}");
+}

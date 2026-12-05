@@ -1,0 +1,24 @@
+// @FR-S-Inline P3 — churn: a steady 100 records, 4900 added and removed through many rebuilds
+// with tombstones; keys 4900…4999 remain, Σv = 100·4949.5 = 494950; the walk in key order starts
+// at 4900 and ends at 4999.  Then all removed and 0…9 added: 10 records, Σ = 45.
+// @EXPECT: churn 100 494950 true true 4900 4999
+// @EXPECT: churn2 0 10 45
+struct S16 { k: integer, v: integer }
+fn main() {
+  h: hash<S16[k]> = [];
+  for i in 0..5000 {
+    h += [S16 { k: i, v: i }];
+    if i >= 100 { h[i - 100] = null; }
+  }
+  s = 0;
+  for e in h { s += e.v; }
+  first = -1; last = -1;
+  for e in h { if first < 0 { first = e.k; } last = e.k; }
+  println("churn {len(h)} {s} {h[4899] == null} {h[4950].v == 4950} {first} {last}");
+  for i in 4900..5000 { h[i] = null; }
+  n0 = len(h);
+  for i in 0..10 { h += [S16 { k: i, v: i }]; }
+  t = 0;
+  for e in h { t += e.v; }
+  println("churn2 {n0} {len(h)} {t}");
+}

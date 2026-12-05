@@ -8,16 +8,16 @@
 // key while iteration still yielded it. Measured identically on `sorted`, `hash` and `index`.
 //
 // A true re-index is the obvious fix and is wrong: it needs the OLD key captured before the
-// write, and for a `sorted` the record MOVES to its new position — invalidating the very view
-// doing the writing. So a key-field write is treated as a RESHAPE of the collection: the view
-// materialises, the author is told, and the collection keeps a consistent reachable entry.
-// Changing a key keeps its supported spelling, `s[key] = value`, which re-indexes properly.
+// write, and for a `sorted` the record MOVES to its new position — invalidating the very binding
+// doing the writing. So `c = s[30]` holds a COPY (`@FR-B-Copy`) and the key write stays in it,
+// while the collection keeps a consistent reachable entry; a key write through a `&` link is
+// refused at compile time (`tests/parse_errors.rs`). Changing a key keeps its supported
+// spelling, `s[key] = value`, which re-indexes properly.
 //
 // Guards all three keyed kinds, because the defect was uniform across them.
 //
-// @FR-H-Materialise: `c = s[30]; c.key = 5` re-keys, so `c` becomes its own copy and `s[30]` stays
-//   reachable.
-// @FR-B-View: `c = s[30]; c.tag = 999` writes through to the collection's record.
+// @FR-B-Copy: `c = s[30]; c.key = 5` writes the copy, so `s[30]` stays reachable.
+// @FR-B-Ref-Alias: `c = &s[30]; c.tag = 999` writes through to the collection's record.
 
 struct Elm { key: integer, tag: integer = 0 }
 
@@ -48,11 +48,11 @@ fn check_index() {
   assert(i[10].tag == 111, "146 index i[10] {i[10].tag ?? -1} want 111");
 }
 
-// A NON-key field written through a view must still write through — the trigger is deliberately
-// narrow, and widening it would take write-through away from keyed elements generally.
+// A NON-key field written through a `&` link must still write through — the key refusal is
+// deliberately narrow, and widening it would take write-through away from keyed elements.
 fn check_non_key_still_aliases() {
   s: sorted<Elm[key]> = [Elm { key: 10, tag: 111 }, Elm { key: 30, tag: 333 }];
-  c = s[30];
+  c = &s[30];
   c.tag = 999;
   assert(s[30].tag == 999, "146 non-key s[30].tag {s[30].tag ?? -1} want 999 — alias must survive");
 }

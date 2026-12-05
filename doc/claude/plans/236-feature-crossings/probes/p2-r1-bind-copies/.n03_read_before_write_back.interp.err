@@ -1,0 +1,7 @@
+warning[lost-write]: 'e' is mutated but its value is never read — the write is LOST. A whole-value bind (`e = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p2-r1-bind-copies/n03_read_before_write_back.loft:9:19
+  |
+9 | fn hit(w: W) { e = w.units[0]; e.hp = 9; }
+  |                   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

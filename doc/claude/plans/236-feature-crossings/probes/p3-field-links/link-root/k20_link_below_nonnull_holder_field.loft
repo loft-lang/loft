@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — where a cursor may START: a path through an in-line `S?` field (p3-field-links.md).
+// EXPECT: (- 1 (- 2 -))
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn sh(t: Tree?) -> text { if t == null { return "-"; } "({sh(t.left)} {t.key} {sh(t.right)})" }
+fn set(slot: &Tree?, k: integer) { slot = Tree { key: k }; }
+struct Bag { root: Tree, n: integer }
+fn main() { b = Bag { root: Tree { key: 1 }, n: 0 }; cur = &b.root.right; cur = Tree { key: 2 }; println(sh(b.root)); }

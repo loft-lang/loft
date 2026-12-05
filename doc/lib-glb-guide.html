@@ -25,7 +25,7 @@
 <article>
 <p><a href="lib-glb.html">← glb</a> · <a href="lib-glb-api.html">API reference</a> · <a href="lib-glb-src.html">source</a></p>
 <p><code>glb</code> writes a <code>mesh3d</code> <code>Mesh</code> or <code>Scene</code> as a glTF 2.0 binary (<code>.glb</code>) that Blender, three.js and gltf-validator open: positions, normals and texture coordinates, indexed triangles, PBR materials, node transforms and punctual lights.</p>
-<p>It only writes. It does not read a <code>.glb</code> back, draw anything, or convert other formats — and it writes no cameras: a <code>Scene</code><code>s cameras stay in the scene. The types it writes are `mesh3d`'s; drawing them is `graphics`</code> job.</p>
+<p>It also reads a <code>.glb</code> file — its own, or one a modelling tool wrote — into the same types: the meshes, the materials, and each node at its world transform.  It does not draw anything or convert other formats; it writes no cameras, and reads no skins, animations, cameras, lights or textures. The types are <code>mesh3d</code><code>s; drawing them is `graphics`</code> job.</p>
 <pre><code><span class="kw">use</span> mesh3d::*;
 <span class="kw">use</span> glb::*;</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">out_path</span>(name: <span class="ty"><a href="stdlib-types.html">text</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">text</a></span> { <span class="st">"{temp_dir() ?? "</span>.<span class="st">"}/loft_glb_guide_{name}.glb"</span> }</code></pre>
@@ -49,6 +49,7 @@
 <p>Every section below is a function, and <code>main</code> calls each one: a section nothing calls still compiles, but its assertions never run.</p>
 <pre><code>  <span class="fn-call">the_save_answers_nothing</span>();
   <span class="fn-call">a_scene_carries_what_a_mesh_cannot</span>();
+  <span class="fn-call">reading_a_file_back</span>();
 }</code></pre>
 <p>That prints:</p>
 <pre><code>  cube    : 1788 bytes, version 2
@@ -86,10 +87,28 @@
   _ = <span class="fn-call"><a href="stdlib-files-and-directories.html">delete</a></span>(path);
   <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(<span class="st">"scene   : materials, transforms and lights travel with save_scene_glb"</span>);
 }</code></pre>
+<h2 id="reading-a-file-back">Reading a file back</h2>
+<p><code>load_scene_glb(path)</code> answers a <code>GlbScene</code>: the scene, and <code>why</code>, which is "" when the file was read and otherwise names the first thing wrong with it — the scene is empty then. Each node of the file that draws a mesh becomes a scene node at its WORLD transform, its parents' matrices multiplied in. <code>load_glb(path)</code> bakes all of it into one mesh, for a model a game draws whole. Both stay in glTF's axes, +y up.</p>
+<pre><code><span class="kw">fn</span> <span class="fn-call">reading_a_file_back</span>() {
+  sc = <span class="fn-call">scene</span>(<span class="st">"shelf"</span>);
+  box = sc.<span class="fn-call">add_mesh</span>(<span class="fn-call">cube</span>());
+  oak = sc.<span class="fn-call">add_material</span>(<span class="fn-call">material_color</span>(<span class="st">"oak"</span>, <span class="nm">0.6</span>, <span class="nm">0.4</span>, <span class="nm">0.2</span>));
+  sc.<span class="fn-call">add_node</span>(<span class="fn-call">node_at</span>(<span class="st">"crate"</span>, box, oak, <span class="fn-call">mat4_translate</span>(<span class="nm">0.0</span>, <span class="nm">1.0</span>, <span class="nm">0.0</span>)));
+  path = <span class="fn-call">out_path</span>(<span class="st">"shelf"</span>);
+  glb::<span class="fn-call">save_scene_glb</span>(sc, path);
+  back = glb::<span class="fn-call">load_scene_glb</span>(path);
+  _ = <span class="fn-call"><a href="stdlib-files-and-directories.html">delete</a></span>(path);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(back.why == <span class="st">""</span>, <span class="st">"the file reads back: {back.why}"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(back.scene.materials[<span class="nm">0</span>].name == <span class="st">"oak"</span> &amp;&amp; back.scene.nodes[<span class="nm">0</span>].transform.m[<span class="nm">13</span>] == <span class="nm">1.0</span>,
+         <span class="st">"with its material and its node's place"</span>);
+  <span class="fn-call"><a href="stdlib-output-and-diagnostics.html">println</a></span>(<span class="st">"read    : {back.scene.meshes[0].vertices.len()} vertices, material {back.scene.materials[0].name}"</span>);</code></pre>
+<pre><code>  missing = glb::<span class="fn-call">load_scene_glb</span>(<span class="fn-call">out_path</span>(<span class="st">"nowhere"</span>));
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(missing.why != <span class="st">""</span> &amp;&amp; missing.scene.meshes.<span class="bi"><a href="stdlib-text.html">len</a></span>() == <span class="nm">0</span>, <span class="st">"a missing file says why"</span>);
+}</code></pre>
 <h2 id="where-to-go-next">Where to go next</h2>
 <ul>
-<li><code>README.md</code> — the four contracts a signature does not carry, each linked to its test.</li>
-<li><code>tests/worked-examples.loft</code> — <code>@GLB-001</code> … <code>@GLB-004</code>, including the out-of-range index and the empty mesh that both write a well-formed container around an invalid glTF.</li>
+<li><code>README.md</code> — the contracts a signature does not carry, each linked to its test.</li>
+<li><code>tests/worked-examples.loft</code> — <code>@GLB-001</code> … <code>@GLB-004</code>, including the out-of-range index and the empty mesh that both write a well-formed container around an invalid glTF, and <code>@GLB-010</code> / <code>@GLB-011</code> for reading.</li>
 </ul>
 
   </article>

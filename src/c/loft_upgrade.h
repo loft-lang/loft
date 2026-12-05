@@ -330,10 +330,10 @@ static int loft_ldp_flagged_keys(loft_cx *cx, loft_ldp *p, loft_ln *n, const cha
 /* This build's placement token of each keyed kind (`crate::placement`), and the baseline that
  * renders as no suffix. */
 #define LOFT_PL_BASELINE "1"
-#define LOFT_PL_HASH "3"
 #define LOFT_PL_INDEX "2"
 #define LOFT_PL_RADIX "1"
 #define LOFT_PL_TRIE "2"
+/* LOFT_PL_HASH lives in loft_hash.h, beside the layout it names: the image gate reads it too. */
 
 /* `placement_of`: 1 with `*foreign` set to a malloc'd token when the suffix records another
  * build's placement (0 when it is this build's), 0 when the suffix is malformed. */
@@ -1432,7 +1432,9 @@ static int loft_um_leaf(loft_cx *cx, const loft_ln *n) {
  * build can still walk. */
 static int loft_um_readable(loft_cx *cx, const loft_ln *n) {
     if (!n->placement || n->kind != LOFT_LN_ITER) return 0;
-    if (n->ikind == LOFT_LI_HASH) return strcmp(n->placement, LOFT_PL_HASH) == 0 || strcmp(n->placement, "2") == 0;
+    if (n->ikind == LOFT_LI_HASH)
+        return strcmp(n->placement, LOFT_PL_HASH) == 0 || strcmp(n->placement, "4") == 0 || strcmp(n->placement, "3") == 0 ||
+               strcmp(n->placement, "2") == 0;
     if (n->ikind == LOFT_LI_TRIE) return strcmp(n->placement, LOFT_PL_TRIE) == 0 || strcmp(n->placement, "1") == 0;
     return 0;
 }
@@ -2111,6 +2113,100 @@ static void loft_up_run_free(loft_cx *cx, loft_urun *run) {
     memset(run, 0, sizeof *run);
 }
 
+/* `materialize_layout`'s twin for the walk (`@FR-S-Sound`, @C178): the old layout `od` as rows
+ * of a type table, so the old image is walked under its own types before the conversion follows a
+ * number of it.  The seven base rows are the program's own (a base type is laid out alike in every
+ * build); node `i` that is not a base is row `7 + i`.  Only what the walk reads is filled in: the
+ * kind, the size, the element, a struct's fields with their reference targets, a value enum's
+ * variants, and whether an index's first key is a text. */
+typedef struct { loft_tdesc *T; uint32_t nt; } loft_up_table;
+
+static uint16_t loft_up_row(const loft_ld *od, uint16_t node) {
+    if (node == LOFT_LD_NONE || node >= od->count) return 0xFFFF;
+    return od->n[node].kind == LOFT_LN_BASE ? od->n[node].base : (uint16_t) (7 + node);
+}
+
+static loft_up_table loft_up_old_table(loft_cx *cx, const loft_ld *od) {
+    loft_up_table t = { 0, 7u + od->count };
+    t.T = (loft_tdesc *) calloc(t.nt, sizeof *t.T);
+    if (!t.T || !loft_T) { fputs("loft: out of memory\n", stderr); abort(); }
+    for (uint32_t b = 0; b < 7; b++) t.T[b] = loft_T[b];
+    for (uint16_t i = 0; i < od->count; i++) {
+        const loft_ln *n = &od->n[i];
+        loft_tdesc *d = &t.T[7 + i];
+        d->kind = LOFT_T_SCALAR;
+        d->size = n->size;
+        d->elem = loft_up_row(od, n->elem);
+        switch (n->kind) {
+        case LOFT_LN_RECORD:
+        case LOFT_LN_EVALUE: {
+            loft_fld *f = (loft_fld *) calloc(n->nf ? n->nf : 1, sizeof *f);
+            if (!f) { fputs("loft: out of memory\n", stderr); abort(); }
+            for (uint16_t j = 0; j < n->nf; j++) {
+                f[j].pos = n->f[j].pos;
+                f[j].type = loft_up_row(od, n->f[j].content);
+                f[j].target = loft_up_row(od, n->f[j].target);
+            }
+            d->kind = LOFT_T_STRUCT;
+            d->n = n->nf;
+            d->fields = f;
+            break;
+        }
+        case LOFT_LN_VECTOR: d->kind = LOFT_T_VECTOR; break;
+        case LOFT_LN_ARRAY: d->kind = LOFT_T_ORDERED; break;
+        case LOFT_LN_CHILD: d->kind = LOFT_T_CHILD; break;
+        case LOFT_LN_REF: d->kind = LOFT_T_DBREF; break;
+        case LOFT_LN_ITER:
+            switch (n->ikind) {
+            case LOFT_LI_SORTED: d->kind = LOFT_T_VECTOR; break;
+            case LOFT_LI_ORDERED: d->kind = LOFT_T_ORDERED; break;
+            case LOFT_LI_HASH: d->kind = LOFT_T_HASH; break;
+            case LOFT_LI_RADIX: d->kind = LOFT_T_RADIX; break;
+            case LOFT_LI_TRIE: d->kind = LOFT_T_TRIE; break;
+            case LOFT_LI_INDEX: {
+                d->kind = LOFT_T_INDEX;
+                if (n->nk && n->elem < od->count && n->keys[0] < od->n[n->elem].nf) {
+                    loft_key *k = (loft_key *) calloc(1, sizeof *k);
+                    if (!k) { fputs("loft: out of memory\n", stderr); abort(); }
+                    uint16_t c = od->n[n->elem].f[n->keys[0]].content;
+                    int text = c < od->count && od->n[c].kind == LOFT_LN_BASE && od->n[c].base == 5;
+                    k->type = (int8_t) ((text ? 6 : 1) * (n->asc[0] ? 1 : -1));
+                    d->keys = k;
+                    d->nk = 1;
+                }
+                break;
+            }
+            default: break;
+            }
+            break;
+        case LOFT_LN_CHOICES: {
+            int payload = 0;
+            for (uint16_t v = 0; v < n->nv; v++) payload |= n->vt[v] != LOFT_LD_NONE;
+            if (!payload) break;
+            uint16_t *vs = (uint16_t *) malloc((n->nv ? n->nv : 1) * sizeof *vs);
+            if (!vs) { fputs("loft: out of memory\n", stderr); abort(); }
+            for (uint16_t v = 0; v < n->nv; v++) vs[v] = loft_up_row(od, n->vt[v]);
+            d->kind = LOFT_T_ENUM;
+            d->n = n->nv;
+            d->variants = vs;
+            break;
+        }
+        default: break; /* a narrow number or a name: nothing in it to follow */
+        }
+    }
+    return t;
+}
+
+static void loft_up_table_free(loft_up_table *t) {
+    for (uint32_t i = 7; i < t->nt; i++) {
+        free((void *) t->T[i].fields);
+        free((void *) t->T[i].variants);
+        free((void *) t->T[i].keys);
+    }
+    free(t->T);
+    t->T = 0;
+}
+
 /* `load_upgraded_from`: the image `bytes` (`n` long, taken over), whose `.dschema` text is
  * `sidecar` and records another layout, converted into the store `r` names.  1 when it took;
  * 0 with `why` set, `r`'s store left as it was and nothing owed. */
@@ -2171,6 +2267,16 @@ static int loft_up_load(loft_cx *cx, loft_ref r, const loft_sidecar *sc, const c
         bytes = 0;
         if (!loft_image_adopt(cx, o, own, n, 0, -1, what, "store upgrade")) {
             loft_ub_printf(cx, why, "%s is not a store image", what);
+            goto done;
+        }
+        /* `@FR-S-Sound` (@C178): every loader walks what it loads, this one included — the old
+         * image under its own layout, its stored references naming the slot it was written
+         * from, before the conversion follows a number of it. */
+        loft_up_table ot = loft_up_old_table(cx, &od);
+        uint8_t sound = loft_store_verify_image(cx, ot.T, ot.nt, o, loft_up_row(&od, h.root), h.slot);
+        loft_up_table_free(&ot);
+        if (!sound) {
+            loft_ub_printf(cx, why, "a number inside %s does not hold (the lines above say which)", what);
             goto done;
         }
         /* The conversion reads an older image's NUL-record null as null (`@FR-L-Null-Text`). */

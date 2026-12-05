@@ -247,10 +247,10 @@ fn arg_with(x: Cx, w: W, operand: ir::Node, later_writes: boolean, ind: integer)
     return value;
   }
   shape = shape_of_kind(value.kind);
-  if value.kind == K_TUP {
+  if value.kind == K_TUP || value.kind == K_PTR {
     held_tuple = temp(w, value.tup);
     line(w, ind, "{held_tuple} = {value.code};");
-    return E { code: held_tuple, kind: K_TUP, tup: value.tup };
+    return E { code: held_tuple, kind: value.kind, tup: value.tup };
   }
   code = if shape == "bool" { as_bool(w, value) } else { value.code };
   t = temp(w, shape);
@@ -394,6 +394,10 @@ fn narrow32(x: Cx, w: W, v: ir::Node, ind: integer) -> E {
     NdInt { n } => if n != -2147483648 { return E { code: "INT32_C({n})", kind: K_INT32 }; },
     NdCall { def_nr, args } => {
       name = def_name(x.b, def_nr);
+      if name == "OpCastIntFromSingle" && len(args) == 1 && !cgen_types::no_c_int32() {
+        a = expr(x, w, args[0]!, ind);
+        return E { code: "loft_s2i32_at(cx, {as_single(w, a)}, {site(w)})", kind: K_INT32 };
+      }
       op32 = if name == "OpAddInt" || name == "OpAddIntNullable" { "loft_add32" } else if name == "OpMinInt" || name == "OpMinIntNullable" { "loft_sub32" } else if name == "OpMulInt" || name == "OpMulIntNullable" { "loft_mul32" } else if name == "OpDivInt" || name == "OpDivIntNullable" { "loft_div32" } else if name == "OpRemInt" || name == "OpRemIntNullable" { "loft_rem32" } else { "" };
       if op32 != "" && len(args) == 2 {
         first = literal32(args[0]!, arg(x, w, args, 0, ind));
@@ -427,11 +431,19 @@ fn op_call(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
   if name == "OpNarrow32" && len(args) == 1 {
     return narrow32(x, w, args[0]!, ind);
   }
-  // A store link's place (`OpVarRef(v)`): the `loft_ref` it holds.
+  // A store link's place (`OpVarRef(v)`): the `loft_ref` it holds; a stack link's: its C pointer.
   if name == "OpVarRef" && len(args) == 1 {
     lv = loop_shape::var_of(loop_shape::unspan(args[0]));
     if lv >= 0 && (w.store_links[lv] ?? false) {
       return E { code: w.raw[lv]!, kind: K_REF };
+    }
+    if lv >= 0 && (w.links[lv] ?? false) {
+      ls = w.shapes[lv] ?? "";
+      if !cgen_types::is_link_target(ls) {
+        refuse(w, "a stack link of no pointer shape");
+        return none();
+      }
+      return E { code: w.raw[lv]!, kind: K_PTR, tup: "ptr({ls})" };
     }
   }
   if name == "OpGetStackRef" && len(args) == 2 {
@@ -862,7 +874,7 @@ fn float_conversion(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
 // The character operators that touch no text and no store (`char_operator`).
 fn char_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
   count = len(args);
-  if name.starts_with("OpCoroutine") {
+  if name.starts_with("OpCoroutine") || name.starts_with("OpWalk") || name.starts_with("OpCursor") {
     is_gen_op = false;
     stepped = cgen_gen::gen_operator(x, w, name, args, ind, is_gen_op);
     if is_gen_op {
@@ -892,9 +904,9 @@ fn char_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) 
 // The C shape an operator's value is held in (`op_shape`), for the operators carried; "" for
 // any other.
 fn op_shape(name: text) -> text {
-  ints = ["OpAddInt", "OpAddLong", "OpMinInt", "OpMinLong", "OpMulInt", "OpMulLong", "OpDivInt", "OpDivLong", "OpRemInt", "OpRemLong", "OpGetInt", "OpLengthVector", "OpLengthText", "OpSizeText", "OpMinSingleInt", "OpBitNotSingleInt", "OpSizeStruct", "OpSizeHash", "OpMinSingleLong", "OpConvIntFromNull", "OpConvLongFromNull", "OpConvIntFromEnum", "OpLengthSorted", "OpRangeDefault", "OpGetByte", "OpGetByteNullable", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetInt4", "OpLandInt", "OpLandLong", "OpLorInt", "OpLorLong", "OpEorInt", "OpEorLong", "OpSLeftInt", "OpSLeftLong", "OpSRightInt", "OpSRightLong", "OpConvIntFromCharacter", "OpLengthCharacter", "OpAddIntNullable", "OpMinIntNullable", "OpMulIntNullable", "OpDivIntNullable", "OpRemIntNullable", "OpCastIntFromText", "OpCastLongFromText", "OpCastIntFromFloat", "OpCastIntFromSingle", "OpFloatBits", "OpSingleBits"];
-  bools = ["OpEqInt", "OpEqLong", "OpNeInt", "OpNeLong", "OpLtInt", "OpLtLong", "OpLeInt", "OpLeLong", "OpEqBool", "OpNeBool", "OpNot", "OpEqText", "OpNeText", "OpRefIsNull", "OpConvBoolFromInt", "OpConvBoolFromLong", "OpConvBoolFromEnum", "OpConvBoolFromRef", "OpGetBoolean", "OpVectorIsNull", "OpDistinctStore", "OpConvBoolFromText", "OpConvBoolFromCharacter", "OpConvBoolFromNull", "OpRemoveVector", "OpStoreLive", "OpEqContent", "OpNeContent", "OpEqRef", "OpNeRef", "OpEqFloat", "OpNeFloat", "OpLtFloat", "OpLeFloat", "OpEqSingle", "OpNeSingle", "OpLtSingle", "OpLeSingle", "OpConvBoolFromFloat", "OpConvBoolFromSingle"];
-  refs = ["OpPlaceRecord", "OpConstRef", "OpGetDbRef", "OpGetField", "OpGetVector", "OpGetVectorNullable", "OpNullRefSentinel", "OpInsertVector", "OpRefFromChildRec", "OpSlotTag", "OpGetStackRef", "OpStoreBuf", "OpStoreBufOnly", "OpChildRecInPlace", "OpChildRec", "OpCopyClosure", "OpCoroutineRetain"];
+  ints = ["OpAddInt", "OpAddLong", "OpMinInt", "OpMinLong", "OpMulInt", "OpMulLong", "OpDivInt", "OpDivLong", "OpRemInt", "OpRemLong", "OpGetInt", "OpLengthVector", "OpLengthText", "OpSizeText", "OpTextSliceStart", "OpTextSliceEnd", "OpMinSingleInt", "OpBitNotSingleInt", "OpSizeStruct", "OpSizeHash", "OpMinSingleLong", "OpConvIntFromNull", "OpConvLongFromNull", "OpConvIntFromEnum", "OpLengthSorted", "OpRangeDefault", "OpGetByte", "OpGetByteNullable", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetInt4", "OpLandInt", "OpLandLong", "OpLorInt", "OpLorLong", "OpEorInt", "OpEorLong", "OpSLeftInt", "OpSLeftLong", "OpSRightInt", "OpSRightLong", "OpConvIntFromCharacter", "OpLengthCharacter", "OpAddIntNullable", "OpMinIntNullable", "OpMulIntNullable", "OpDivIntNullable", "OpRemIntNullable", "OpCastIntFromText", "OpCastLongFromText", "OpCastIntFromFloat", "OpCastIntFromSingle", "OpFloatBits", "OpSingleBits", "OpWalkBegin", "OpWalkStep", "OpWalkItemAt", "OpCursorCount", "OpCursorIndex", "OpCursorNextPos"];
+  bools = ["OpEqInt", "OpEqLong", "OpNeInt", "OpNeLong", "OpLtInt", "OpLtLong", "OpLeInt", "OpLeLong", "OpEqBool", "OpNeBool", "OpNot", "OpEqText", "OpNeText", "OpRefIsNull", "OpConvBoolFromInt", "OpConvBoolFromLong", "OpConvBoolFromEnum", "OpConvBoolFromRef", "OpGetBoolean", "OpVectorIsNull", "OpDistinctStore", "OpConvBoolFromText", "OpConvBoolFromCharacter", "OpConvBoolFromNull", "OpRemoveVector", "OpStoreLive", "OpEqContent", "OpNeContent", "OpEqRef", "OpNeRef", "OpEqFloat", "OpNeFloat", "OpLtFloat", "OpLeFloat", "OpEqSingle", "OpNeSingle", "OpLtSingle", "OpLeSingle", "OpConvBoolFromFloat", "OpConvBoolFromSingle", "OpWalkIsLast", "OpWalkLast"];
+  refs = ["OpPlaceRecord", "OpConstRef", "OpGetDbRef", "OpGetRef", "OpGetField", "OpGetVector", "OpGetVectorNullable", "OpNullRefSentinel", "OpInsertVector", "OpRefFromChildRec", "OpSlotTag", "OpGetStackRef", "OpStoreBuf", "OpStoreBufOnly", "OpChildRecInPlace", "OpChildRec", "OpCopyClosure", "OpCoroutineRetain", "OpWalkVec", "OpStepKey", "OpCursorKeepCount"];
   enums = ["OpGetEnum", "OpCastEnumFromInt", "OpConvEnumFromNull", "OpConstEnum"];
   texts = ["OpGetText", "OpCastTextFromEnum", "OpCastEnumFromText", "OpCastVectorFromText", "OpConvTextFromNull", "OpCastTextFromBool", "OpGetTextSub"];
   floats = ["OpFloatFromBits", "OpAddFloat", "OpMinFloat", "OpMulFloat", "OpDivFloat", "OpDivFloatNullable", "OpRemFloat", "OpRemFloatNullable", "OpPowFloat", "OpMinSingleFloat", "OpAbsFloat", "OpConvFloatFromNull", "OpConvFloatFromInt", "OpConvFloatFromLong", "OpConvFloatFromSingle", "OpMathPiFloat", "OpMathEFloat", "OpMathFuncFloat", "OpMathFunc2Float", "OpGetFloat"];
@@ -1005,8 +1017,168 @@ fn ranged_call(x: Cx, w: W, d: integer, args: vector<ir::Node>, inv: boolean) ->
   !inv || cgen_inputs::inputs_ranged(x, w, d, args, facts)
 }
 
+// port: body.rs fn null_select — `@FR-R-NullSelect`: in a straight counted loop a float's or a
+// single's `x ?? d`, `x` the element the turn reads at the counter, as the mask select; "" else.
+fn null_select(x: Cx, w: W, cond: ir::Node, t: ir::Node, e: ir::Node, ind: integer) -> text {
+  if (env_variable("LOFT_NO_NULL_SELECT") ?? "0") != "0" {
+    return "";
+  }
+  single = [false];
+  v = null_default(x.b, cond, t, e, single);
+  if v < 0 || len(w.select_at) == 0 {
+    return "";
+  }
+  if !w.select_vars[w.select_at[len(w.select_at) - 1]!..len(w.select_vars)].contains(v) {
+    return "";
+  }
+  d = expr(x, w, e, ind);
+  if single[0]! { "loft_nn_or_f32({w.names[v]!}, {as_single(w, d)})" } else { "loft_nn_or_float({w.names[v]!}, {as_float(w, d)})" }
+}
+
+// port: body.rs fn null_default — `if x != null { x } else { d }` over a float or a single `x`
+// with `d` a literal or a variable: `x` (and in `single[0]` whether it is a single), else -1.
+pub fn null_default(b: ir::Bundle, cond: ir::Node, t: ir::Node, e: ir::Node, single: vector<boolean>) -> integer {
+  x = -1;
+  match loop_shape::unspan(cond) {
+    NdCall { def_nr, args } => {
+      name = def_name(b, def_nr);
+      if len(args) != 1 || !(name == "OpConvBoolFromSingle" || name == "OpConvBoolFromFloat") {
+        return -1;
+      }
+      single[0] = name == "OpConvBoolFromSingle";
+      x = match loop_shape::unspan(args[0]) { NdVar { n } => n, _ => -1 };
+    },
+    _ => return -1
+  }
+  y = match loop_shape::unspan(t) { NdVar { n } => n, _ => -2 };
+  cheap = match loop_shape::unspan(e) { NdFloat => true, NdSingle => true, NdVar => true, _ => false };
+  if x >= 0 && x == y && cheap { x } else { -1 }
+}
+
+// port: body.rs fn element_at_counter — is `v` a number read from a vector's element at one of
+// `counters`?
+pub fn element_at_counter(b: ir::Bundle, v: ir::Node, counters: vector<integer>) -> boolean {
+  match loop_shape::unspan(v) {
+    NdCall { def_nr, args } => {
+      name = def_name(b, def_nr);
+      if !(name == "OpGetFloat" || name == "OpGetSingle") || len(args) == 0 {
+        return false;
+      }
+      match loop_shape::unspan(args[0]) {
+        NdCall { def_nr: elem, args: at } => {
+          en = def_name(b, elem);
+          if !(en == "OpGetVector" || en == "OpGetVectorNullable") || len(at) < 3 {
+            return false;
+          }
+          i = match loop_shape::unspan(at[2]) { NdVar { n } => n, _ => -1 };
+          i >= 0 && counters.contains(i)
+        },
+        _ => false
+      }
+    },
+    _ => false
+  }
+}
+
 // A call of function `d` (`call`): its arguments evaluated in order, then the function or the
 // twin this site's facts admit.  A callee this writer does not carry is refused by name.
+// port: body.rs fn vr_args_after — are a call's tuple arguments read after its other
+// arguments?  When some other argument may write, every tuple argument only reads, and no other
+// argument assigns a variable a tuple argument names.
+fn vr_args_after(x: Cx, args: vector<ir::Node>, vr_tps: vector<integer>) -> boolean {
+  if len(vr_tps) == 0 {
+    return false;
+  }
+  writer = false;
+  for a in args {
+    if !is_tuple_param(vr_tps, a#index) && may_write(x.b, a) {
+      writer = true;
+    }
+  }
+  if !writer {
+    return false;
+  }
+  named: vector<integer> = [];
+  for tpi in vr_tps {
+    if tpi#index % 2 != 0 {
+      continue;
+    }
+    if tpi >= len(args) || !only_reads(x.b, args[tpi]!) {
+      return false;
+    }
+    vars_in(args[tpi]!, named);
+  }
+  for a in args {
+    if !is_tuple_param(vr_tps, a#index) && sets_any(a, named) {
+      return false;
+    }
+  }
+  true
+}
+
+// Is `v` a read only: variables and literals combined by the reading operators?
+fn only_reads(b: ir::Bundle, v: ir::Node) -> boolean {
+  match loop_shape::unspan(v) {
+    NdVar => true,
+    NdInt => true,
+    NdLong => true,
+    NdFloat => true,
+    NdSingle => true,
+    NdBoolean => true,
+    NdText => true,
+    NdNull => true,
+    NdCall { def_nr, args } => {
+      if !def_name(b, def_nr).starts_with("OpGet") {
+        return false;
+      }
+      for a in args {
+        if !only_reads(b, a) {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+fn vars_in(v: ir::Node, out: &vector<integer>) {
+  found: vector<integer> = [];
+  opt_non_sentinel::walk(v, fn(n: ir::Node) {
+    match n {
+      NdVar { n: y } => { found += [y]; },
+      _ => {},
+    }
+  });
+  out += found;
+}
+
+fn sets_any(v: ir::Node, named: vector<integer>) -> boolean {
+  hit = [false];
+  opt_non_sentinel::walk(v, fn(n: ir::Node) {
+    match n {
+      NdSet { var: y, inner: _ } => { if named.contains(y) { hit[0] = true; } },
+      _ => {},
+    }
+  });
+  hit[0]!
+}
+
+// Each tuple parameter's struct into `xs`, by pointer where the callee takes it so.
+fn vr_write_args(x: Cx, w: W, args: vector<ir::Node>, vr_tps: vector<integer>, vr_ptr: vector<integer>, xs: vector<text>, ind: integer) {
+  for tpi in vr_tps {
+    if tpi#index % 2 == 0 && tpi < len(args) {
+      xs[tpi] = cgen_vr::arg(x, w, args[tpi]!, vr_tps[tpi#index + 1]!, ind);
+      if vr_ptr.contains(tpi) {
+        xs[tpi] = cgen_vr::arg_address(x, w, args, tpi, xs[tpi]!, vr_tps[tpi#index + 1]!, ind);
+      }
+      if w.why != "" {
+        return;
+      }
+    }
+  }
+}
+
 fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   // `@FR-R-AppendTwin`: the statement-level site's own call, taken before its arguments are.
   // `@FR-R-ValueRecord`: the forward mark of this call's own node, taken before its arguments.
@@ -1229,16 +1401,14 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     ret = cgen_types::return_ctype(def, places) ?? ret;
   }
   // `@FR-R-ValueRecord`: each tuple parameter's struct, by pointer where the callee takes it so.
+  // Its fields are read after the arguments that may write, when every tuple argument only reads
+  // (`vr_args_after`): read first, a later argument writing the record would be missed.
   vr_ptr = cgen_value::vr_ptr_params(x, d);
-  for tpi in vr_tps {
-    if tpi#index % 2 == 0 && tpi < len(args) {
-      xs[tpi] = cgen_vr::arg(x, w, args[tpi]!, vr_tps[tpi#index + 1]!, ind);
-      if vr_ptr.contains(tpi) {
-        xs[tpi] = cgen_vr::arg_address(x, w, args, tpi, xs[tpi]!, vr_tps[tpi#index + 1]!, ind);
-      }
-      if w.why != "" {
-        return none();
-      }
+  defer = vr_args_after(x, args, vr_tps);
+  if !defer {
+    vr_write_args(x, w, args, vr_tps, vr_ptr, xs, ind);
+    if w.why != "" {
+      return none();
     }
   }
   // `@FR-R-Transient`: the arguments handed transient values, each a pointer, the call going to
@@ -1263,7 +1433,9 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     }
     // Only the arguments this loop writes count (`value_args`' `rest`): a tuple, transient or
     // dropped argument, a bare null and a function literal are written elsewhere or not at all.
-    later_writes = false;
+    // `defer`: an argument that may write is evaluated here, in order, never inside the call's
+    // own expression — tuple arguments are read after it.
+    later_writes = defer && may_write(x.b, a);
     for j in i + 1..len(args) {
       plain_j = !linked[j]! && (trc.params >> j) & 1 == 0 && j != trc.dropped && j != vr_dropped && !is_tuple_param(vr_tps, j) && loop_shape::unspan(args[j]!) != NdNull && !(shapes[j]! == "fn" && function_literal(x.b, args[j]!) >= 0);
       if plain_j && may_write(x.b, args[j]!) {
@@ -1280,6 +1452,12 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     }
   }
   w.slice_carriers = w.slice_carriers[0..carriers];
+  if defer {
+    vr_write_args(x, w, args, vr_tps, vr_ptr, xs, ind);
+    if w.why != "" {
+      return none();
+    }
+  }
   // An IR tuple the callee takes by pointer (`Cx::vr_ptr_params`): its address.
   call_dropped = if vr_dropped >= 0 { vr_dropped } else { trc.dropped };
   for i in cgen_value::vr_ptr_params(x, d) {
@@ -1442,7 +1620,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     line(w, ind, "{held} = {code};");
     return held_value(w, held, "text");
   }
-  E { code: code, kind: kind_of(ret), tup: if is_tuple(ret) { ret } else { "" } }
+  E { code: code, kind: kind_of(ret), tup: if is_tuple(ret) || is_ptr(ret) { ret } else { "" } }
 }
 
 // Is `d` a leaf the fast twin being written walked inline (its plan's callees)?
@@ -1711,15 +1889,15 @@ fn call_site_buffer(arg: ir::Node) -> boolean {
   if len(ops) != 2 {
     return false;
   }
-  work = match ops[0] {
+  work = match loop_shape::unspan(ops[0]) {
     NdSet { var, inner } => if loop_shape::unspan(inner) == NdText { s: "" } { var } else { -1 },
     _ => -1,
   };
   if work < 0 {
     return false;
   }
-  match ops[1] {
-    NdCall { def_nr: _, args } => len(args) == 1 && args[0] == NdVar { n: work },
+  match loop_shape::unspan(ops[1]) {
+    NdCall { def_nr: _, args } => len(args) == 1 && loop_shape::unspan(args[0]) == NdVar { n: work },
     _ => false,
   }
 }
@@ -1870,10 +2048,12 @@ fn fn_ref_field_read(x: Cx, w: W, all: vector<ir::Node>, target: text, ind: inte
 fn call_ref(x: Cx, w: W, v: integer, args: vector<ir::Node>, ind: integer) -> E {
   params: vector<ir::TypeT> = [];
   result = ir::TyVoid;
+  fn_consts = 0;
   match cgen_types::base(x.b.data.definitions[w.index]!.variables.variables[v]!.type_def[0]!) {
-    TyFunction { args: ps, result: r, dep: _, consts: _ } => {
+    TyFunction { args: ps, result: r, dep: _, consts } => {
       params = ps;
       result = r;
+      fn_consts = consts;
     },
     _ => {
       refuse(w, "a call through a value that is not a function");
@@ -1902,17 +2082,13 @@ fn call_ref(x: Cx, w: W, v: integer, args: vector<ir::Node>, ind: integer) -> E 
     shapes += [shape];
     links += [link];
   }
-  ret = cgen_types::ctype(result) ?? "";
-  if ret == "" || held(ret) == "" {
-    refuse(w, "a function value returning shape {ret}");
-    return none();
-  }
   if len(args) < len(shapes) {
     refuse(w, "a call through a function value with arguments left out");
     return none();
   }
   xs: vector<text> = [for _ in 0..len(shapes) { "" }];
   modes: vector<text> = [];
+  mode_nums: vector<integer> = [];
   // Each parameter's mode: a value (0), a link to a variable (1), a store place (2) — the last
   // reaches each function through its place twin (`twin_name`).
   for s in shapes {
@@ -1925,6 +2101,7 @@ fn call_ref(x: Cx, w: W, v: integer, args: vector<ir::Node>, ind: integer) -> E 
       if pa != "" {
         xs[i] = pa;
         modes += ["{s}:2"];
+        mode_nums += [2];
         continue;
       }
       xs[i] = link_arg(x, w, args[i]!, s, true, ind);
@@ -1932,9 +2109,32 @@ fn call_ref(x: Cx, w: W, v: integer, args: vector<ir::Node>, ind: integer) -> E 
         return none();
       }
       modes += ["{s}:1"];
+      mode_nums += [1];
     } else {
       modes += ["{s}:0"];
+      mode_nums += [0];
     }
+  }
+  ret_ref = ((fn_consts >> 32) & 1) != 0;
+  ret = match cgen_types::base(result) {
+    TyRefVar { inner: r_inner } => if ret_ref {
+      rdeps = own::depend_of(result);
+      rp = if len(rdeps) > 0 && rdeps[0]! >= 65536 { rdeps[0]! - 65536 } else { 0 };
+      is_store = if rp >= 0 && rp < len(mode_nums) { mode_nums[rp]! != 1 } else { true };
+      if is_store {
+        "ref"
+      } else {
+        ic = cgen_types::ctype(r_inner) ?? "";
+        if cgen_types::is_link_target(ic) { "ptr({ic})" } else { "" }
+      }
+    } else {
+      cgen_types::ctype(result) ?? ""
+    },
+    _ => cgen_types::ctype(result) ?? "",
+  };
+  if ret == "" || held(ret) == "" {
+    refuse(w, "a function value returning shape {ret}");
+    return none();
   }
   sig = fn_sig(x, "{modes.join(",")}->{ret}");
   for s in shapes {
@@ -1984,7 +2184,7 @@ fn call_ref(x: Cx, w: W, v: integer, args: vector<ir::Node>, ind: integer) -> E 
     line(w, ind, "{held_t} = {code};");
     return held_value(w, held_t, "text");
   }
-  E { code: code, kind: kind_of(ret), tup: if is_tuple(ret) { ret } else { "" } }
+  E { code: code, kind: kind_of(ret), tup: if is_tuple(ret) || is_ptr(ret) { ret } else { "" } }
 }
 
 // One member, or a whole tuple, copied from `from` to `to` (`copy_member`): a text into the
@@ -2210,7 +2410,7 @@ fn expr_value(x: Cx, w: W, v: ir::Node, ind: integer) -> E {
       if text_held(w, n) {
         return E { code: "loft_view(cx, &{w.names[n]!})", kind: K_VIEW };
       }
-      E { code: w.names[n]!, kind: kind_of(shape), tup: if is_tuple(shape) { shape } else { "" } }
+      E { code: w.names[n]!, kind: kind_of(shape), tup: if is_tuple(shape) || is_ptr(shape) { shape } else { "" } }
     },
     NdTupleGet { var, idx } => {
       members = tuple_members(w.shapes[var] ?? "");
@@ -2223,7 +2423,7 @@ fn expr_value(x: Cx, w: W, v: ir::Node, ind: integer) -> E {
       if member == "text" {
         return E { code: "loft_view(cx, &{place})", kind: K_VIEW };
       }
-      E { code: place, kind: kind_of(member), tup: if is_tuple(member) { member } else { "" } }
+      E { code: place, kind: kind_of(member), tup: if is_tuple(member) || is_ptr(member) { member } else { "" } }
     },
     NdCall { def_nr, args } => {
       name = def_name(x.b, def_nr);
@@ -2299,7 +2499,7 @@ fn expr_value(x: Cx, w: W, v: ir::Node, ind: integer) -> E {
       for r in w.raw_exprs {
         if r == code {
           shape = w.raw_shapes[r#index]!;
-          return E { code: code, kind: kind_of(shape), tup: if is_tuple(shape) { shape } else { "" } };
+          return E { code: code, kind: kind_of(shape), tup: if is_tuple(shape) || is_ptr(shape) { shape } else { "" } };
         }
       }
       refuse(w, "the value {construct(node)}");
@@ -2435,7 +2635,7 @@ fn is_free(b: ir::Bundle, v: ir::Node) -> boolean {
   match loop_shape::unspan(v) {
     NdCall { def_nr, args: _ } => {
       name = def_name(b, def_nr);
-      name.starts_with("OpFree") || name == "OpDropFnRef" || (name.starts_with("t_") && (name.ends_with("_OpDrop") || name.ends_with("_OpDropAll"))) || name == "n_set_store_lock"
+      name.starts_with("OpFree") || name == "OpDropFnRef" || (name.starts_with("t_") && (name.ends_with("_OpDrop") || name.ends_with("_OpDropAll")))
     },
     NdIf { cond: _, t, f } => {
       if loop_shape::unspan(f) != NdNull {
@@ -2493,7 +2693,7 @@ fn null_into(w: W, target: text, shape: text, ind: integer) {
     line(w, ind, "{target} = loft_ref_null(cx);");
   } else if shape == "fn" {
     line(w, ind, "{target} = loft_fn_of(cx, LOFT_NULL);");
-  } else if cgen_transient::is_tr_shape(shape) {
+  } else if cgen_transient::is_tr_shape(shape) || is_ptr(shape) {
     line(w, ind, "{target} = 0;");
   } else if shape != "void" {
     refuse(w, "a null of shape {shape}");
@@ -2573,6 +2773,11 @@ fn assign_value(x: Cx, w: W, v: ir::Node, target: text, shape: text, ind: intege
       decided = cgen_version::decided(w, cond);
       if decided >= 0 {
         assign(x, w, if decided == 1 { t } else { f }, target, shape, ind);
+        return;
+      }
+      select = null_select(x, w, cond, t, f, ind);
+      if select != "" {
+        line(w, ind, "{target} = {select};");
         return;
       }
       cold = null_test(x.b, cond) && !int_literal_fallback_value(x.b, cond, f);
@@ -3157,8 +3362,11 @@ fn link_set_repoints(b: ir::Bundle, w: W, var: integer, value: ir::Node) -> bool
     NdCall { def_nr, args: _ } => {
       callee = b.data.definitions[def_nr]!;
       ret_base = if len(callee.returned) == 0 { ir::TyVoid } else { cgen_types::base(callee.returned[0]!) };
-      answers_ref = (ret_base is TyReference) || (callee.returned_ref && (ret_base is TyRefVar));
-      callee.name == "OpCreateStack" || callee.name == "OpVarRef" || (scalar_link && answers_ref) || def.variables.variables[var]!.store_text_link
+      callee.name == "OpCreateStack" || callee.name == "OpVarRef" || (callee.returned_ref && (ret_base is TyRefVar)) || (scalar_link && (ret_base is TyReference)) || def.variables.variables[var]!.store_text_link
+    },
+    NdCallRef { var: fv, args: _ } => match cgen_types::base(def.variables.variables[fv]!.type_def[0] ?? ir::TyVoid) {
+      TyFunction { args: _, result, dep: _, consts } => ((consts >> 32) & 1) != 0 && (cgen_types::base(result) is TyRefVar),
+      _ => false,
     },
     _ => false,
   }
@@ -3380,7 +3588,23 @@ fn stmt_kind(x: Cx, w: W, v: ir::Node, ind: integer) {
       // every later read and write of it goes through.
       if w.links[var]! && (!w.params[var]! || link_set_repoints(x.b, w, var, inner)) {
         to = stack_target(x.b, w, inner);
-        if to == "" && shape != "ref" {
+        checked_ptr = false;
+        if to == "" && cgen_types::is_link_target(shape) && ((loop_shape::unspan(inner) is NdCall) || (loop_shape::unspan(inner) is NdCallRef)) && !(w.store_links[var] ?? false) {
+          checked_ptr = true;
+          pe = expr(x, w, inner, ind);
+          if w.why != "" {
+            return;
+          }
+          if pe.kind == K_PTR && pe.tup == "ptr({shape})" {
+            to = pe.code;
+          } else if shape != "ref" {
+            to = direct_place(x, w, var, inner, ind);
+            if w.why != "" {
+              return;
+            }
+          }
+        }
+        if !checked_ptr && to == "" && shape != "ref" {
           to = direct_place(x, w, var, inner, ind);
           if w.why != "" {
             return;
@@ -3936,7 +4160,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     // @PLN219 — a `&S` whose `S` is held out of line points at a slot cell, which may name a
     // field: read through the test.
     pointed = v.argument && by_ptr.contains(ordinal);
-    names += [if link && binds::slot_link_def(x.b, v.type_def[0]!) != null { "loft_slot_read(cx, *{own})" } else if link || pointed { "(*{own})" } else { own }];
+    names += [if link && binds::slot_link_def(x.b, v.type_def[0]!) != null { "loft_slot_read(cx, *{own}, 65535)" } else if link || pointed { "(*{own})" } else { own }];
     links += [link];
     is_param += [v.argument];
     if v.argument {
@@ -3986,7 +4210,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     line: d.position.line,
     shapes: shapes,
     ret: ret,
-    body: "",
+    lines: [],
     numbered: 0,
     numbered_temps: 0,
     why_body: 0,
@@ -4105,6 +4329,8 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     av_twin: false,
     av_rb: -1,
     loop_call_at: [],
+    select_vars: [],
+    select_at: [],
     ap_buf: -1,
     ap_views: [],
     apw: 0,
@@ -4112,6 +4338,7 @@ fn write_body(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: boolean
     ap_memo: opt_append_twin::new_memo(x.b),
     ap_site: -1,
     window_parents: [],
+    window_flags: [],
     ds: opt_destination::Shape { rb: -1, vo: 0, vend: 0, vt: 0, scalars: [] },
     ds_site: -1,
     text_windows: [],

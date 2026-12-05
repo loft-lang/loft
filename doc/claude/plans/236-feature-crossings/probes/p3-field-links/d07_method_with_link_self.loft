@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — field links against their neighbours (p3-field-links.md).
+// EXPECT: 60 70 ((- 30 -) 50 -)
+struct Tree { key: integer, left: Tree?, right: Tree? }
+struct Bag { root: Tree?, n: integer }
+fn sh(t: Tree?) -> text { if t == null { return "-"; } "({sh(t.left)} {t.key} {sh(t.right)})" }
+fn pop_min(self: &Tree?) -> integer { while self.left != null { self = &self.left; } k = self.key!; self = self.right; k }
+fn main() { t = Tree { key: 50, left: Tree { key: 30 }, right: Tree { key: 70, left: Tree { key: 60 } } }; a = t.right.pop_min(); b = pop_min(t.right); println("{a} {b} {sh(t)}"); }

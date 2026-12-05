@@ -14,6 +14,8 @@ use el_ex_base;
 use el_ex_assign;
 use el_ex_match;
 use el_ex_loop;
+use el_ex_object;
+use el_ex_call;
 
 // The vector walk `for_expr` set up: the loop's spelling (`src_id`) and binding (`id`), the
 // source `x` hoisted into `vec`, its element and the loop variable's type borrowing `vec`.
@@ -166,18 +168,19 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
         el::refuse(e, "a `par` worker with a `&` parameter");
         return void;
       }
+      is_gen_w = el::def(e, d).def_type == el::DT_GENERIC;
       for k in 1..len(vis) {
         pt = el::def(e, d).attributes[vis[k]!]!.typedef[0] ?? ir::TyVoid;
         if el_types::base(pt) is TyRefVar {
           el::refuse(e, "a `par` worker with a `&` parameter");
           return void;
         }
-        if !supported_extra_type(e, pt) {
+        if !is_gen_w && !supported_extra_type(e, pt) {
           el::refuse(e, "a `par` worker with an unsupported extra argument: {el_ex_base::type_kind(pt)}");
           return void;
         }
         at = extra_tps[k - 1] ?? ir::TyVoid;
-        if !el_types::is_unknown(at) && !el_types::is_equal(e, at, pt) {
+        if !is_gen_w && !el_types::is_unknown(at) && !el_types::is_equal(e, at, pt) {
           c = el_convert::convert_store(e, vars, extras[k - 1]!, at, pt);
           if c == null {
             el::refuse(e, "a `par` extra argument converted to its parameter: {el_ex_base::type_kind(at)} to {el_ex_base::type_kind(pt)}");
@@ -195,6 +198,19 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
       }
     }
   }
+  if d >= 0 && el::def(e, d).def_type == el::DT_GENERIC {
+    all_w_tps = [elem] + extra_tps;
+    ret = predict_worker_ret(e, d, all_w_tps);
+    in_gen_ctx = e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC;
+    if !e.first_pass && !(in_gen_ctx && el_types::any_names_type_var(e, all_w_tps)) {
+      winst = el_ex_call::instance_for(e, d, all_w_tps);
+      if winst >= 0 {
+        d = winst;
+        ret = el::def(e, d).returned[0] ?? ret;
+      }
+    }
+  }
+  defer = e.context >= 0 && el::def(e, e.context).def_type == el::DT_GENERIC && el_types::any_names_type_var(e, [ret, elem] + extra_tps);
   ex_inits: vector<ir::Node> = [];
   if !e.first_pass {
     for j in 0..len(extras) {
@@ -211,7 +227,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   th = el_ex_assign::expression(e, vars, threads).code;
   ln = lane(ret);
   es = element_size(e, elem);
-  if !e.first_pass && (ln.queue == "" || es < 0) {
+  if !e.first_pass && !defer && (ln.queue == "" || es < 0) {
     el::refuse(e, if ln.queue == "" { "a `par` worker answering this type: {el_ex_base::type_kind(ret)}" } else { "a `par` loop over this element: {el_ex_base::type_kind(elem)}" });
     return void;
   }
@@ -237,6 +253,26 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   }
   vars.active_values = vars.active_values[..-1];
   el_vars::restore_name(vars, result, prior);
+  if defer {
+    def_id = len(e.par_deferred);
+    e.par_deferred += [el::DeferredPar {
+      result_name: result,
+      worker: d,
+      loop_nr: w.loop_nr,
+      elem_var: lv,
+      elem_tp: elem,
+      extra_tps: extra_tps
+    }];
+    marker = par_marker_def(e, body);
+    if e.first_pass {
+      return void;
+    }
+    dv = ir::NdVar { n: vec };
+    dbase_fill = if x.code is NdInsert { x.code } else { el_ir::v_set(vec, x.code) };
+    dfill = if len(ex_inits) == 0 { dbase_fill } else { ir::NdInsert { items: [dbase_fill] + ex_inits } };
+    mcall = ir::NdCall { def_nr: marker, args: [ir::NdInt { n: def_id }, b.code, dv, th, dfill] + extras };
+    return el_ex_base::Ex { code: el_ir::v_block([mcall], ir::TyVoid, "par (deferred to the monomorph)"), tp: ir::TyVoid };
+  }
   if e.first_pass {
     return void;
   }
@@ -393,7 +429,7 @@ fn worker_def(e: el::El, worker: integer) -> integer {
             return -1;
           }
           d = el::def_nr(e, "n_{name}");
-          if d < 0 || el::def(e, d).def_type != el::DT_FUNCTION {
+          if d < 0 || (el::def(e, d).def_type != el::DT_FUNCTION && el::def(e, d).def_type != el::DT_GENERIC) {
             return -1;
           }
           d
@@ -881,4 +917,196 @@ fn synth_destructure_par_wrapper(e: el::El, vars: el_vars::Vars, par: integer, w
   e.b.data.definitions[w_d_nr].code = [el_ir::v_block(ops, ret, "destructure_wrapper")];
   e.b.data.definitions[w_d_nr].variables = el_vars::stored(wvars);
   w_d_nr
+}
+
+fn predict_worker_ret(e: el::El, d: integer, arg_tps: vector<ir::TypeT>) -> ir::TypeT {
+  ret = el::def(e, d).returned[0] ?? ir::TyUnknown { n: 0 };
+  vis = visible_params(e, d);
+  b = el_ex_object::Binding { vars: [], types: [], ok: true };
+  for k in 0..len(vis) {
+    if k < len(arg_tps) {
+      el_ex_object::bind_type_vars(e, el::def(e, d).attributes[vis[k]!]!.typedef[0] ?? ir::TyVoid, arg_tps[k]!, b);
+    }
+  }
+  for h in b.vars {
+    ret = el_ex_object::substitute_var(ret, h, el_types::without_deps(b.types[h#index] ?? ir::TyVoid));
+  }
+  ret
+}
+
+fn par_marker_def(e: el::El, body: integer) -> integer {
+  have = el::def_nr(e, "n___par_template");
+  if have >= 0 {
+    return have;
+  }
+  bend = match e.p.nodes[body] { SBlock { end: rbe } => rbe + 1, _ => 0 };
+  md = el::add_def(e, "n___par_template", el::pos_at(e, bend), el::DT_FUNCTION);
+  e.b.data.definitions[md].pub_visible = true;
+  el::set_returned(e, md, ir::TyVoid);
+  md
+}
+
+struct DeferredSite {
+  id: integer,
+  args: vector<ir::Node>
+}
+
+fn collect_deferred_par_sites(n: ir::Node, marker: integer, out: &vector<DeferredSite>) {
+  match n {
+    NdCall { def_nr, args } => {
+      if def_nr == marker && len(args) >= 5 {
+        id = match el_ir::unspan(args[0]!) { NdInt { n: cid } => cid, _ => -1 };
+        if id >= 0 && len([for s in out if s.id == id { 1 }]) == 0 {
+          out += [DeferredSite { id: id, args: args }];
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    collect_deferred_par_sites(c, marker, out);
+  }
+}
+
+fn replace_deferred_par_sites(n: ir::Node, marker: integer, ids: vector<integer>, built: vector<ir::Node>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_deferred_par_sites(inner, marker, ids, built) },
+    NdCall { def_nr, args } => {
+      if def_nr == marker && len(args) >= 5 {
+        id = match el_ir::unspan(args[0]!) { NdInt { n: cid } => cid, _ => -1 };
+        for bid in ids {
+          if bid == id {
+            return built[bid#index]!;
+          }
+        }
+      }
+      ir::NdCall { def_nr: def_nr, args: [for a in args { replace_deferred_par_sites(a, marker, ids, built) }] }
+    },
+    NdBlock { block } => {
+      b0 = block[0]!;
+      b0.operators = [for op in b0.operators { replace_deferred_par_sites(op, marker, ids, built) }];
+      ir::NdBlock { block: [b0] }
+    },
+    NdLoop { block } => {
+      b0 = block[0]!;
+      b0.operators = [for op in b0.operators { replace_deferred_par_sites(op, marker, ids, built) }];
+      ir::NdLoop { block: [b0] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { replace_deferred_par_sites(x, marker, ids, built) }] },
+    NdIf { cond, t, f } => ir::NdIf { cond: replace_deferred_par_sites(cond, marker, ids, built), t: replace_deferred_par_sites(t, marker, ids, built), f: replace_deferred_par_sites(f, marker, ids, built) },
+    NdReturn { inner } => ir::NdReturn { inner: replace_deferred_par_sites(inner, marker, ids, built) },
+    _ => n
+  }
+}
+
+// port: generics.rs expand_deferred_par (loft#1040)
+pub fn expand_deferred_par(e: el::El, d_nr: integer, h: integer, bound: ir::TypeT) {
+  marker = el::def_nr(e, "n___par_template");
+  if marker < 0 || len(e.par_deferred) == 0 {
+    return;
+  }
+  code0 = el::def(e, d_nr).code[0] ?? ir::NdNull;
+  sites: vector<DeferredSite> = [];
+  collect_deferred_par_sites(code0, marker, sites);
+  if len(sites) == 0 {
+    return;
+  }
+  workers: vector<integer> = [];
+  rets: vector<ir::TypeT> = [];
+  elems: vector<ir::TypeT> = [];
+  for s in sites {
+    if s.id < 0 || s.id >= len(e.par_deferred) {
+      return;
+    }
+    plan = e.par_deferred[s.id]!;
+    elem_tp = el_ex_object::substitute_var(plan.elem_tp, h, bound);
+    extra_tps = [for et in plan.extra_tps { el_ex_object::substitute_var(et, h, bound) }];
+    if el_types::any_names_type_var(e, [elem_tp] + extra_tps) {
+      return;
+    }
+    w_d = plan.worker;
+    if w_d >= 0 && el::def(e, w_d).def_type == el::DT_GENERIC {
+      winst = el_ex_call::instance_for(e, w_d, [elem_tp] + extra_tps);
+      if winst < 0 {
+        return;
+      }
+      w_d = winst;
+    }
+    workers += [w_d];
+    rets += [if w_d >= 0 { el::def(e, w_d).returned[0] ?? ir::TyVoid } else { ir::TyVoid }];
+    elems += [elem_tp];
+  }
+  vars = el_vars::load(el::def(e, d_nr).variables);
+  ids: vector<integer> = [];
+  built: vector<ir::Node> = [];
+  for s in sites {
+    plan = e.par_deferred[s.id]!;
+    w_d = workers[s#index]!;
+    ret = rets[s#index]!;
+    elem = elems[s#index]!;
+    ln = lane(ret);
+    es = element_size(e, elem);
+    if ln.queue == "" || es < 0 {
+      el::refuse(e, if ln.queue == "" { "a `par` worker answering this type: {el_ex_base::type_kind(ret)}" } else { "a `par` loop over this element: {el_ex_base::type_kind(elem)}" });
+      return;
+    }
+    body_node = s.args[1]!;
+    v = s.args[2]!;
+    th = s.args[3]!;
+    fill = s.args[4]!;
+    extras = s.args[5..];
+    int_t = el_ex_base::count_type(e);
+    idx = el_vars::add_variable(vars, "{plan.result_name}#index", int_t);
+    el_vars::set_defined(vars, idx);
+    len_var = el_vars::create_unique(vars, "par_len", int_t);
+    el_vars::set_defined(vars, len_var);
+    b_tp = par_result_borrows(vars, if el_types::base(ret) is TyText { el_types::with_deps(ret, []) } else { ret }, plan.elem_var, extras);
+    bv = el_vars::add_variable(vars, "_{plan.result_name}_par{plan.loop_nr}", b_tp);
+    if el_types::without_deps(el_vars::tp(vars, bv)) == el_types::without_deps(b_tp) {
+      el_vars::set_type(vars, bv, b_tp);
+    }
+    el_vars::set_defined(vars, bv);
+    fn_args: vector<ir::Node> = [v, ir::NdInt { n: es }, ir::NdInt { n: ln.size }, th, ir::NdInt { n: w_d }];
+    if empty_body(body_node) {
+      discard = ir::NdCall { def_nr: el::def_nr(e, "n_parallel_discard"), args: fn_args + extras + [ir::NdInt { n: len(extras) }] };
+      ids += [s.id];
+      built += [el_ir::v_block([fill, discard], ir::TyVoid, "par_discard")];
+      continue;
+    }
+    i = ir::NdVar { n: idx };
+    res_read = lane_read(e, ln, i);
+    code = if ln.label == " fn" {
+      match body_node { NdBlock { block: fbl } => { fb0 = fbl[0]; fb0.operators = [el_ir::v_set(bv, res_read)] + fb0.operators; ir::NdBlock { block: [fb0] } }, _ => body_node }
+    } else {
+      rviews: vector<integer> = [];
+      rc0 = lower_whole_binds(e, vars, body_node, bv, res_read, rviews);
+      rc = el_ir::replace_var(rc0, bv, res_read);
+      for rvv in rviews {
+        el_vars::set_skip_free(vars, rvv, "build_parallel_for_ir");
+      }
+      rc
+    };
+    row = el_ir::cl(e, "OpGetVectorNullable", [v, ir::NdInt { n: es }, i]);
+    acc = if (elem is TyReference) { row } else { el_ex_base::elem_read(e, elem, row) };
+    views: vector<integer> = [];
+    code = lower_whole_binds(e, vars, code, plan.elem_var, acc, views);
+    code = el_ir::replace_var(code, plan.elem_var, acc);
+    for bvv in views {
+      el_vars::set_skip_free(vars, bvv, "build_parallel_for_ir");
+    }
+    stop = el_ir::v_if(el_ir::cl(e, "OpLeInt", [ir::NdVar { n: len_var }, i]), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull);
+    step = el_ir::v_set(idx, el_ir::cl(e, "OpAddInt", [i, ir::NdInt { n: 1 }]));
+    queue = ir::NdCall { def_nr: el::def_nr(e, ln.queue), args: fn_args + extras + [ir::NdInt { n: len(extras) }] };
+    ops = [
+      fill,
+      el_ir::v_set(len_var, queue),
+      el_ir::v_set(idx, ir::NdInt { n: 0 }),
+      el_ir::v_loop([stop, code, step], "Parallel for loop (queue{ln.label})"),
+      ir::NdCall { def_nr: el::def_nr(e, ln.drop), args: [] }
+    ];
+    ids += [s.id];
+    built += [el_ir::v_block(ops, ir::TyVoid, "Parallel for block (queue{ln.label})")];
+  }
+  e.b.data.definitions[d_nr].variables = el_vars::stored(vars);
+  e.b.data.definitions[d_nr].code = [replace_deferred_par_sites(code0, marker, ids, built)];
 }

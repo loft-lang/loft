@@ -316,6 +316,14 @@ pub(crate) const VAR_WAS_LOOP_VAR: u32 = 72;
 /// variable: the scope pass reads both.
 pub(crate) const VAR_PLACE_BUFFER: u32 = 73;
 pub(crate) const VAR_REF_HOME: u32 = 74;
+/// @PLN237 `Function::is_iteration_source`, `Function::is_walk_scratch` (`is_walk_hold`) and
+/// `Function::is_amp_link`, per variable: the scope pass and the store checker read them.
+pub(crate) const VAR_ITERATION_SOURCE: u32 = 75;
+pub(crate) const VAR_WALK_SCRATCH: u32 = 76;
+pub(crate) const VAR_AMP_LINK: u32 = 77;
+/// `Function::is_materialised`, per variable: the copy arms of both backends and the scope
+/// pass's owner witness read it.
+pub(crate) const VAR_MATERIALISED: u32 = 78;
 
 /// `Function` field offsets, relative to a `Function` base (it is inlined in
 /// `Definition`, never stored in a vector).
@@ -392,6 +400,7 @@ pub(crate) const DATA_IMPORTS: u32 = 12; // vector<AppliedImport> (loft#1359)
 pub(crate) const DATA_USE_NAMES: u32 = 16; // vector<UseName> (loft#1359)
 pub(crate) const DATA_TYPE_VAR_BOUNDS: u32 = 20; // vector<TypeVarBound>
 pub(crate) const DATA_SOURCE_LABELS: u32 = 24; // vector<UseName> (@PLN199 G0b-2)
+pub(crate) const DATA_WALK_REPLACED: u32 = 28; // vector<integer> (@PLN237 H4)
 /// The root record's size in bytes.
 pub(crate) const DATA_STRIDE: u32 = 32;
 /// What a `Data` root CLAIMS: `Store::claim` counts 8-byte words and the block
@@ -1805,6 +1814,10 @@ mod tests {
         assert_eq!(pos(ids.variable, "was_loop_var"), VAR_WAS_LOOP_VAR);
         assert_eq!(pos(ids.variable, "place_buffer"), VAR_PLACE_BUFFER);
         assert_eq!(pos(ids.variable, "ref_home"), VAR_REF_HOME);
+        assert_eq!(pos(ids.variable, "iteration_source"), VAR_ITERATION_SOURCE);
+        assert_eq!(pos(ids.variable, "walk_scratch"), VAR_WALK_SCRATCH);
+        assert_eq!(pos(ids.variable, "amp_link"), VAR_AMP_LINK);
+        assert_eq!(pos(ids.variable, "materialised"), VAR_MATERIALISED);
         assert_eq!(pos(ids.variable, "viewed"), VAR_VIEWED);
         assert_eq!(pos(ids.variable, "join_owners"), VAR_JOIN_OWNERS);
 
@@ -1884,6 +1897,7 @@ mod tests {
         assert_eq!(pos(ids.data, "use_names"), DATA_USE_NAMES);
         assert_eq!(pos(ids.data, "type_var_bounds"), DATA_TYPE_VAR_BOUNDS);
         assert_eq!(pos(ids.data, "source_labels"), DATA_SOURCE_LABELS);
+        assert_eq!(pos(ids.data, "walk_replaced"), DATA_WALK_REPLACED);
         assert_eq!(u32::from(stores.size(ids.data)), DATA_STRIDE);
         assert_eq!(pos(ids.applied_import, "lib_source"), IMPORT_LIB_SOURCE);
         assert_eq!(pos(ids.applied_import, "into_source"), IMPORT_INTO_SOURCE);

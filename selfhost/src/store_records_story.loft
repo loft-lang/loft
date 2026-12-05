@@ -1,0 +1,1017 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN237 — `Graph` primitives, `Story` store-fact accumulation & formatting, debugging
+// path rendering, and heap-graph vetoes (`src/store_records/shapes.rs` second half).
+
+use ir;
+use binds;
+use store_records_types::*;
+use store_records_state::*;
+
+// ── `Graph` field accessors (sorted maps) ──
+
+fn names_pos(names: vector<VarTgt>, x: integer) -> integer {
+  lo = 0;
+  hi = len(names);
+  while lo < hi {
+    mid = (lo + hi) >> 1;
+    v = names[mid]!.v;
+    if v < x {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  lo
+}
+
+pub fn g_get(g: Graph, x: integer) -> integer {
+  n = len(g.names);
+  if n == 0 {
+    return TGT_UNKNOWN;
+  }
+  le = g.names[n - 1]!;
+  if le.v == x {
+    return le.tgt;
+  }
+  if le.v < x {
+    return TGT_UNKNOWN;
+  }
+  p = names_pos(g.names, x);
+  if p < n && g.names[p]!.v == x {
+    g.names[p]!.tgt
+  } else {
+    TGT_UNKNOWN
+  }
+}
+
+pub fn g_has_name(g: Graph, x: integer) -> boolean {
+  n = len(g.names);
+  if n == 0 {
+    return false;
+  }
+  le = g.names[n - 1]!;
+  if le.v == x {
+    return true;
+  }
+  if le.v < x {
+    return false;
+  }
+  p = names_pos(g.names, x);
+  p < n && g.names[p]!.v == x
+}
+
+pub fn g_put(g: Graph, x: integer, tgt: integer) {
+  n = len(g.names);
+  if n == 0 {
+    g.names = [VarTgt { v: x, tgt: tgt }];
+    return;
+  }
+  le = g.names[n - 1]!;
+  if le.v == x {
+    if le.tgt != tgt {
+      g.names[n - 1] = VarTgt { v: x, tgt: tgt };
+    }
+    return;
+  }
+  if le.v < x {
+    g.names += [VarTgt { v: x, tgt: tgt }];
+    return;
+  }
+  p = names_pos(g.names, x);
+  if p < n && g.names[p]!.v == x {
+    if g.names[p]!.tgt != tgt {
+      g.names[p] = VarTgt { v: x, tgt: tgt };
+    }
+    return;
+  }
+  out: vector<VarTgt> = [];
+  for i in 0..p {
+    out += [g.names[i]!];
+  }
+  out += [VarTgt { v: x, tgt: tgt }];
+  for i in p..n {
+    out += [g.names[i]!];
+  }
+  g.names = out;
+}
+
+pub fn g_rem(g: Graph, x: integer) {
+  if !g_has_name(g, x) {
+    return;
+  }
+  out: vector<VarTgt> = [];
+  for e in g.names {
+    if e.v != x {
+      out += [e];
+    }
+  }
+  g.names = out;
+}
+
+pub fn g_arg_get(g: Graph, nid: integer) -> integer {
+  for e in g.args {
+    if e.nid == nid {
+      return e.tgt;
+    }
+    if e.nid > nid {
+      return TGT_UNKNOWN;
+    }
+  }
+  TGT_UNKNOWN
+}
+
+pub fn g_arg_put(g: Graph, nid: integer, tgt: integer) {
+  n = len(g.args);
+  if n == 0 || g.args[n - 1]!.nid < nid {
+    g.args += [ArgTgt { nid: nid, tgt: tgt }];
+    return;
+  }
+  for i in 0..n {
+    if g.args[i]!.nid == nid {
+      if g.args[i]!.tgt != tgt {
+        g.args[i] = ArgTgt { nid: nid, tgt: tgt };
+      }
+      return;
+    }
+  }
+  out: vector<ArgTgt> = [];
+  placed = false;
+  for e in g.args {
+    if !placed && nid < e.nid {
+      out += [ArgTgt { nid: nid, tgt: tgt }];
+      placed = true;
+    }
+    out += [e];
+  }
+  if !placed {
+    out += [ArgTgt { nid: nid, tgt: tgt }];
+  }
+  g.args = out;
+}
+
+pub fn g_arg_rem(g: Graph, nid: integer) {
+  has = false;
+  for e in g.args {
+    if e.nid == nid {
+      has = true;
+    }
+  }
+  if !has {
+    return;
+  }
+  out: vector<ArgTgt> = [];
+  for e in g.args {
+    if e.nid != nid {
+      out += [e];
+    }
+  }
+  g.args = out;
+}
+
+pub fn g_add_node(g: Graph, site: integer) -> integer {
+  idx = len(g.nodes);
+  if idx >= TGT_UNKNOWN {
+    return TGT_UNKNOWN;
+  }
+  g.nodes += [GraphNode { site: site, freed: ND_LIVE, slots: [], param: VMAX }];
+  idx
+}
+
+pub fn g_slot(g: Graph, t: integer, off: integer) -> integer {
+  if !is_node_tgt(t) || t >= len(g.nodes) {
+    return TGT_UNKNOWN;
+  }
+  for s in g.nodes[t]!.slots {
+    if s.off == off {
+      return s.tgt;
+    }
+    if s.off > off {
+      return TGT_NULL;
+    }
+  }
+  TGT_NULL
+}
+
+pub fn g_set_slot(g: Graph, n: integer, off: integer, tgt: integer) {
+  if !is_node_tgt(n) || n >= len(g.nodes) {
+    return;
+  }
+  nd = g.nodes[n]!;
+  out: vector<SlotTgt> = [];
+  placed = false;
+  for s in nd.slots {
+    if s.off == off {
+      if !placed {
+        out += [SlotTgt { off: off, tgt: tgt }];
+        placed = true;
+      }
+    } else {
+      if !placed && off < s.off {
+        out += [SlotTgt { off: off, tgt: tgt }];
+        placed = true;
+      }
+      out += [s];
+    }
+  }
+  if !placed {
+    out += [SlotTgt { off: off, tgt: tgt }];
+  }
+  g.nodes[n] = GraphNode { site: nd.site, freed: nd.freed, slots: out, param: nd.param };
+}
+
+pub fn g_freed(g: Graph, t: integer) -> boolean {
+  is_node_tgt(t) && t < len(g.nodes) && g.nodes[t]!.freed == ND_FREED
+}
+
+pub fn g_hold_get(g: Graph, k: integer) -> WalkHold? {
+  for h in g.holds {
+    if h.k == k {
+      return h;
+    }
+    if h.k > k {
+      return null;
+    }
+  }
+  null
+}
+
+pub fn g_hold_put(g: Graph, wh: WalkHold) {
+  out: vector<WalkHold> = [];
+  placed = false;
+  for h in g.holds {
+    if h.k == wh.k {
+      if !placed {
+        out += [wh];
+        placed = true;
+      }
+    } else {
+      if !placed && wh.k < h.k {
+        out += [wh];
+        placed = true;
+      }
+      out += [h];
+    }
+  }
+  if !placed {
+    out += [wh];
+  }
+  g.holds = out;
+}
+
+pub fn g_hold_rem(g: Graph, k: integer) {
+  if g_hold_get(g, k) == null {
+    return;
+  }
+  out: vector<WalkHold> = [];
+  for h in g.holds {
+    if h.k != k {
+      out += [h];
+    }
+  }
+  g.holds = out;
+}
+
+pub fn g_kind_get(g: Graph, x: integer) -> integer {
+  for km in g.kind_meta {
+    if km.v == x {
+      return km.hold;
+    }
+  }
+  HOLD_OWNS
+}
+
+pub fn g_kind_put(g: Graph, x: integer, hold: integer) {
+  for i in 0..len(g.kind_meta) {
+    if g.kind_meta[i]!.v == x {
+      if g.kind_meta[i]!.hold != hold {
+        g.kind_meta[i] = KindMeta { v: x, hold: hold };
+      }
+      return;
+    }
+  }
+  g.kind_meta += [KindMeta { v: x, hold: hold }];
+}
+
+pub fn g_left_get(g: Graph, node: integer) -> LeftMeta? {
+  for lf in g.left {
+    if lf.node == node {
+      return lf;
+    }
+  }
+  null
+}
+
+pub fn g_left_put(g: Graph, node: integer, v: integer, rebind: boolean) {
+  for i in 0..len(g.left) {
+    if g.left[i]!.node == node {
+      g.left[i] = LeftMeta { node: node, v: v, rebind: rebind };
+      return;
+    }
+  }
+  g.left += [LeftMeta { node: node, v: v, rebind: rebind }];
+}
+
+pub fn g_replaced_get(g: Graph, k: integer) -> ReplacedMeta? {
+  for rm in g.replaced_meta {
+    if rm.k == k {
+      return rm;
+    }
+  }
+  null
+}
+
+pub fn g_replaced_or_insert(g: Graph, k: integer, line: integer, cause: text) {
+  if g_replaced_get(g, k) != null {
+    return;
+  }
+  g.replaced_meta += [ReplacedMeta { k: k, line: line, cause: cause }];
+}
+
+pub fn g_replaced_rem(g: Graph, k: integer) {
+  out: vector<ReplacedMeta> = [];
+  for rm in g.replaced_meta {
+    if rm.k != k {
+      out += [rm];
+    }
+  }
+  g.replaced_meta = out;
+}
+
+pub fn g_born_get(g: Graph, node: integer) -> BornMeta? {
+  for b in g.born {
+    if b.node == node {
+      return b;
+    }
+  }
+  null
+}
+
+pub fn g_from_get(g: Graph, node: integer, off: integer) -> text? {
+  for fm in g.from_meta {
+    if fm.node == node && fm.off == off {
+      return fm.name;
+    }
+  }
+  null
+}
+
+pub fn g_from_put(g: Graph, node: integer, off: integer, name: text) {
+  for i in 0..len(g.from_meta) {
+    fm = g.from_meta[i]!;
+    if fm.node == node && fm.off == off {
+      if fm.name != name {
+        g.from_meta[i] = FromMeta { node: node, off: off, name: name };
+      }
+      return;
+    }
+  }
+  g.from_meta += [FromMeta { node: node, off: off, name: name }];
+}
+
+pub fn g_reach(g: Graph, roots: vector<integer>) -> vector<integer> {
+  if len(g.nodes) == 0 || len(roots) == 0 {
+    return [];
+  }
+  seen: vector<integer> = [];
+  todo = [for rt in roots { rt }];
+  ti = 0;
+  while ti < len(todo) {
+    t = todo[ti]!;
+    ti += 1;
+    if is_node_tgt(t) && t < len(g.nodes) && !iset_has(seen, t) {
+      seen = iset_add(seen, t);
+      for s in g.nodes[t]!.slots {
+        todo += [s.tgt];
+      }
+    }
+  }
+  seen
+}
+
+pub fn g_reaches_unknown(g: Graph, roots: vector<integer>) -> boolean {
+  for rt in roots {
+    if rt == TGT_UNKNOWN {
+      return true;
+    }
+  }
+  for n in g_reach(g, roots) {
+    for s in g.nodes[n]!.slots {
+      if s.tgt == TGT_UNKNOWN {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+pub fn own_live_nodes(g: Graph) -> vector<integer> {
+  out: vector<integer> = [];
+  for i in 0..len(g.nodes) {
+    nd = g.nodes[i]!;
+    if nd.freed != ND_FREED && nd.param == VMAX && nd.site != UMAX {
+      out += [i];
+    }
+  }
+  out
+}
+
+// ── `ShapeRun` vetoes, minting, notes, labels, and `Story` facts ──
+
+pub fn vetoes_leak(r: Run, site: integer) -> boolean {
+  !env_on("LOFT_RECORDS_NO_VETO")
+    && !env_on("LOFT_RECORDS_NO_LEAK_VETO")
+    && !r.shape.top
+    && !r.shape.forgot
+    && iset_has(r.shape.seen, site)
+    && !iset_has(r.shape.lost, site)
+    && !iset_has(r.shape.exit_live, site)
+    && !iset_has(r.shape.exit_unsure, site)
+}
+
+pub fn leak_kept_by(r: Run, site: integer) -> text? {
+  if r.shape.top {
+    return "the graphs gave up";
+  }
+  if r.shape.forgot {
+    return "the graphs forgot a local";
+  }
+  if !iset_has(r.shape.seen, site) {
+    return "the graphs made no store of the site";
+  }
+  if iset_has(r.shape.lost, site) {
+    return "a graph let a store of the site go live";
+  }
+  if iset_has(r.shape.exit_live, site) {
+    return "a graph reaches an exit with a store of the site live";
+  }
+  if iset_has(r.shape.exit_unsure, site) {
+    return "a graph reaches an exit with a store of the site live, maybe handed out";
+  }
+  null
+}
+
+pub fn vetoes_finding(r: Run, kind: text, name: text, line: integer) -> boolean {
+  if env_on("LOFT_RECORDS_NO_VETO") || r.shape.top || r.shape.forgot {
+    return false;
+  }
+  if kind != "use-after-end" && kind != "re-free" && kind != "double-end" && kind != "wrong-end" {
+    return false;
+  }
+  ev_ok = false;
+  for ev in r.shape.events {
+    if ev.line == line && ev.subj == name {
+      ev_ok = ev.ok;
+    }
+  }
+  if !ev_ok {
+    return false;
+  }
+  for sf in r.shape.findings {
+    if sf.line == line {
+      return false;
+    }
+  }
+  true
+}
+
+pub fn shape_find(r: Run, kind: text, detail: text) {
+  for sf in r.shape.findings {
+    if sf.kind == kind && sf.line == r.line {
+      return;
+    }
+  }
+  r.shape.findings += [ShapeFinding { kind: kind, line: r.line, detail: detail }];
+}
+
+pub fn shape_event(r: Run, g: Graph, t: integer) {
+  if !r.shape.has_subject {
+    return;
+  }
+  nm = r.shape.subject;
+  known = if t == TGT_NULL {
+    true
+  } else if is_node_tgt(t) && t < len(g.nodes) {
+    g.nodes[t]!.freed != ND_MAYBE
+  } else {
+    false
+  };
+  for i in 0..len(r.shape.events) {
+    ev = r.shape.events[i]!;
+    if ev.line == r.line && ev.subj == nm {
+      if ev.ok && !known {
+        r.shape.events[i] = ShapeEvent { line: ev.line, subj: ev.subj, ok: false };
+      }
+      return;
+    }
+  }
+  r.shape.events += [ShapeEvent { line: r.line, subj: nm, ok: known }];
+}
+
+pub fn minted_line_get(r: Run, site: integer) -> integer? {
+  for ml in r.shape.minted {
+    if ml.site == site {
+      return ml.line;
+    }
+  }
+  null
+}
+
+pub fn mint_node(r: Run, g: Graph, site: integer) -> integer {
+  t = g_add_node(g, site);
+  r.shape.seen = iset_add(r.shape.seen, site);
+  if r.facts_enabled && site != UMAX && minted_line_get(r, site) == null {
+    r.shape.minted += [MintLine { site: site, line: r.line }];
+  }
+  if r.shape.explain && is_node_tgt(t) {
+    r.shape.serial += 1;
+    g.born += [BornMeta { node: t, serial: r.shape.serial, line: r.line }];
+  }
+  t
+}
+
+pub fn note_step(r: Run, g: Graph, main: boolean, msg: text) {
+  if r.shape.explain {
+    g.path += [PathStep { line: r.line, main: main, msg: msg }];
+  }
+}
+
+pub fn source_local(r: Run, x: integer) -> boolean {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  vars = f.variables;
+  vx = if x >= len(vars) && x != RESULT_VAR {
+    (x & 32752) >> 4
+  } else {
+    x
+  };
+  vx >= 0 && vx < len(vars) && !binds::is_compiler_generated(f, vx) && vars[vx]!.name.find("#") == null
+}
+
+pub fn source_test(r: Run, v: ir::Node) -> boolean {
+  flags: vector<boolean> = [false, true];
+  walk_source_test(r, v, flags);
+  flags[0]! && flags[1]!
+}
+
+fn walk_source_test(r: Run, n: ir::Node, flags: vector<boolean>) {
+  match n {
+    NdVar { n: x } => {
+      flags[0] = true;
+      if !source_local(r, x) {
+        flags[1] = false;
+      }
+    }
+    NdSpan { pos: _, inner } => { walk_source_test(r, inner, flags); }
+    NdCall { def_nr: _, args } => { for a in args { walk_source_test(r, a, flags); } }
+    NdCallRef { var: _, args } => { for a in args { walk_source_test(r, a, flags); } }
+    NdBlock { block } => { for op in block[0]!.operators { walk_source_test(r, op, flags); } }
+    NdLoop { block } => { for op in block[0]!.operators { walk_source_test(r, op, flags); } }
+    NdInsert { items } => { for it in items { walk_source_test(r, it, flags); } }
+    NdTuple { items } => { for it in items { walk_source_test(r, it, flags); } }
+    NdSet { var: _, inner } => { walk_source_test(r, inner, flags); }
+    NdReturn { inner } => { walk_source_test(r, inner, flags); }
+    NdDrop { inner } => { walk_source_test(r, inner, flags); }
+    NdYield { inner } => { walk_source_test(r, inner, flags); }
+    NdIf { cond, t, f } => {
+      walk_source_test(r, cond, flags);
+      walk_source_test(r, t, flags);
+      walk_source_test(r, f, flags);
+    }
+    NdIter { var: _, create, next, init } => {
+      walk_source_test(r, create, flags);
+      walk_source_test(r, next, flags);
+      walk_source_test(r, init, flags);
+    }
+    NdTuplePut { var: _, idx: _, inner } => { walk_source_test(r, inner, flags); }
+    NdParallel { arms } => { for a in arms { walk_source_test(r, a, flags); } }
+    _ => {}
+  }
+}
+
+pub fn origin_of(r: Run, site: integer) -> text {
+  if site < 0 || site >= len(r.sites) {
+    return "store";
+  }
+  if cascade_frees(r, skey(site, false)) != null {
+    return "record";
+  }
+  sr = r.sites[site]!;
+  if sr.origin_kind == OR_CALL {
+    if sr.origin_nr >= 0 && sr.origin_nr < len(r.b.data.definitions) {
+      f = r.b.data.definitions[sr.origin_nr]!.name;
+      if f.starts_with("n_") {
+        return f[2..f.size()];
+      }
+      return f;
+    }
+    return "new";
+  }
+  if sr.origin_kind == OR_COPY {
+    return "copy";
+  }
+  if sr.origin_kind == OR_PLACE {
+    return "placed";
+  }
+  "new"
+}
+
+pub fn label_tgt(r: Run, g: Graph, t: integer) -> text {
+  if t == TGT_NULL {
+    return "null";
+  }
+  if !is_node_tgt(t) || t >= len(g.nodes) {
+    return "?";
+  }
+  nd = g.nodes[t]!;
+  origin = if nd.param != VMAX {
+    "param `{var_name(r, nd.param)}`"
+  } else if nd.site == UMAX {
+    "store"
+  } else {
+    origin_of(r, nd.site)
+  };
+  bmeta = g_born_get(g, t);
+  born = if bmeta != null { "@{bmeta!.line}#{bmeta!.serial}" } else { "" };
+  st_suf = if nd.freed == ND_FREED {
+    " (freed)"
+  } else if nd.freed == ND_MAYBE {
+    " (maybe freed)"
+  } else {
+    ""
+  };
+  "{origin}{born}{st_suf}"
+}
+
+pub fn story_cmp_key(s1: integer, p1: integer, s2: integer, p2: integer) -> integer {
+  if s1 != s2 {
+    return if s1 < s2 { -1 } else { 1 };
+  }
+  if p1 != p2 {
+    return if p1 < p2 { -1 } else { 1 };
+  }
+  0
+}
+
+pub fn story_find_idx(stories: vector<Story>, site: integer, param: integer) -> integer {
+  for s in stories {
+    if s.site == site && s.param == param {
+      return s#index;
+    }
+  }
+  -1
+}
+
+pub fn ensure_story(r: Run, site: integer, param: integer) -> integer {
+  idx = story_find_idx(r.shape.stories, site, param);
+  if idx >= 0 {
+    return idx;
+  }
+  ln = if param == VMAX { minted_line_get(r, site) ?? r.line } else { 0 };
+  ns = Story {
+    site: site,
+    param: param,
+    line: ln,
+    owners: [],
+    views: [],
+    unsure: [],
+    elided: [],
+    walks: [],
+    held_in: [],
+    holds: [],
+    ends: [],
+    returned: false
+  };
+  out: vector<Story> = [];
+  placed = false;
+  res_idx = 0;
+  for s in r.shape.stories {
+    if !placed && story_cmp_key(site, param, s.site, s.param) < 0 {
+      res_idx = len(out);
+      out += [ns];
+      placed = true;
+    }
+    out += [s];
+  }
+  if !placed {
+    res_idx = len(out);
+    out += [ns];
+  }
+  r.shape.stories = out;
+  res_idx
+}
+
+pub fn node_story_idx(r: Run, g: Graph, t: integer) -> integer {
+  if !is_node_tgt(t) || t >= len(g.nodes) {
+    return -1;
+  }
+  nd = g.nodes[t]!;
+  if nd.site == UMAX && nd.param == VMAX {
+    return -1;
+  }
+  ensure_story(r, nd.site, nd.param)
+}
+
+pub fn key_name(r: Run, site: integer, param: integer) -> text {
+  if param != VMAX {
+    return "param:{var_name(r, param)}";
+  }
+  idx = story_find_idx(r.shape.stories, site, param);
+  ln = if idx >= 0 { r.shape.stories[idx]!.line } else { minted_line_get(r, site) ?? r.line };
+  "{origin_of(r, site)}@{ln}"
+}
+
+pub fn store_name(r: Run, g: Graph, t: integer) -> text {
+  if !is_node_tgt(t) || t >= len(g.nodes) {
+    return "?";
+  }
+  nd = g.nodes[t]!;
+  if nd.site == UMAX && nd.param == VMAX {
+    return "?";
+  }
+  key_name(r, nd.site, nd.param)
+}
+
+pub fn end_fact_add(ends: vector<EndFact>, line: integer, cause: text) -> vector<EndFact> {
+  out: vector<EndFact> = [];
+  placed = false;
+  for e in ends {
+    if e.line == line && e.cause == cause {
+      return ends;
+    }
+    before = e.line > line || (e.line == line && cause < e.cause);
+    if !placed && before {
+      out += [EndFact { line: line, cause: cause }];
+      placed = true;
+    }
+    out += [e];
+  }
+  if !placed {
+    out += [EndFact { line: line, cause: cause }];
+  }
+  out
+}
+
+pub fn fold_local(r: Run, g: Graph, x: integer) -> text {
+  if source_local(r, x) {
+    return var_name(r, x);
+  }
+  t = g_get(g, x);
+  if !is_node_tgt(t) {
+    return "?";
+  }
+  for e in g.names {
+    if e.tgt == t && e.v != RESULT_VAR && source_local(r, e.v) {
+      return var_name(r, e.v);
+    }
+  }
+  store_name(r, g, t)
+}
+
+pub fn end_cause(r: Run, g: Graph, x: integer) -> text {
+  t = g_get(g, x);
+  if source_local(r, x) {
+    return "end({fold_local(r, g, x)})";
+  }
+  for e in g.names {
+    if e.tgt == t && e.v != RESULT_VAR && source_local(r, e.v) {
+      return "end({fold_local(r, g, x)})";
+    }
+  }
+  never_named = false;
+  if is_node_tgt(t) && t < len(g.nodes) {
+    nd = g.nodes[t]!;
+    if nd.site != UMAX || nd.param != VMAX {
+      idx = story_find_idx(r.shape.stories, nd.site, nd.param);
+      if idx < 0 {
+        never_named = true;
+      } else {
+        st = r.shape.stories[idx]!;
+        never_named = len(st.owners) == 0 && len(st.views) == 0 && len(st.unsure) == 0 && len(st.elided) == 0;
+      }
+    }
+    lf = g_left_get(g, t);
+    if lf != null {
+      how = if lf!.rebind { "rebind" } else { "end" };
+      return "{how}({var_name(r, lf!.v)})";
+    }
+    return if never_named { "temp" } else { "released" };
+  }
+  "released"
+}
+
+pub fn rebind_cause(r: Run, g: Graph, x: integer) -> text {
+  if source_local(r, x) {
+    return "rebind({var_name(r, x)})";
+  }
+  end_cause(r, g, x)
+}
+
+struct StoryRow {
+  line: integer,
+  row: text,
+}
+
+pub fn story_lines(r: Run) -> vector<text> {
+  for ml in r.shape.minted {
+    ensure_story(r, ml.site, VMAX);
+  }
+  rows: vector<StoryRow> = [];
+  for s in r.shape.stories {
+    if s.param != VMAX && !source_local(r, s.param) {
+      continue;
+    }
+    l = "store={key_name(r, s.site, s.param)}";
+    if len(s.owners) > 0 {
+      l += " owners={tset_join(s.owners, ",")}";
+    }
+    if len(s.views) > 0 {
+      l += " views={tset_join(s.views, ",")}";
+    }
+    if len(s.elided) > 0 {
+      l += " elided={tset_join(s.elided, ",")}";
+    }
+    if len(s.unsure) > 0 {
+      l += " unsure={tset_join(s.unsure, ",")}";
+    }
+    if len(s.walks) > 0 {
+      ws = "";
+      for w in s.walks {
+        if !w#first { ws += ","; }
+        ws += "{w}";
+      }
+      l += " walks={ws}";
+    }
+    if len(s.held_in) > 0 {
+      l += " in={tset_join(s.held_in, ",")}";
+    }
+    if len(s.holds) > 0 {
+      l += " holds={tset_join(s.holds, ",")}";
+    }
+    if len(s.ends) > 0 {
+      es = "";
+      for ef in s.ends {
+        if !ef#first { es += ","; }
+        es += "{ef.line}:{ef.cause}";
+      }
+      l += " ends={es}";
+    }
+    if s.returned {
+      l += " returned";
+    }
+    placed = false;
+    next_rows: vector<StoryRow> = [];
+    for rw in rows {
+      before = s.line < rw.line || (s.line == rw.line && l < rw.row);
+      if !placed && before {
+        next_rows += [StoryRow { line: s.line, row: l }];
+        placed = true;
+      }
+      next_rows += [rw];
+    }
+    if !placed {
+      next_rows += [StoryRow { line: s.line, row: l }];
+    }
+    rows = next_rows;
+  }
+  [for rw in rows { rw.row }]
+}
+
+pub fn graph_text(r: Run, g: Graph) -> text {
+  parts: vector<text> = [];
+  nulls: vector<text> = [];
+  for e in g.names {
+    if e.tgt == TGT_UNKNOWN {
+      continue;
+    }
+    if e.tgt == TGT_NULL && e.v != RESULT_VAR {
+      nulls += [var_name(r, e.v)];
+    } else if e.v == RESULT_VAR {
+      parts += ["<value> = {label_tgt(r, g, e.tgt)}"];
+    } else {
+      parts += ["{var_name(r, e.v)} = {label_tgt(r, g, e.tgt)}"];
+    }
+  }
+  for i in 0..len(g.nodes) {
+    nd = g.nodes[i]!;
+    if len(nd.slots) == 0 {
+      continue;
+    }
+    sl: vector<text> = [];
+    for s in nd.slots {
+      fm = g_from_get(g, i, s.off);
+      fsuf = if fm != null { " ({fm!})" } else { "" };
+      sl += ["@{s.off}{fsuf} = {label_tgt(r, g, s.tgt)}"];
+    }
+    parts += ["{label_tgt(r, g, i)} {{{tset_join(sl, ", ")}}}"];
+  }
+  if len(nulls) > 0 {
+    parts += ["null: {tset_join(nulls, " ")}"];
+  }
+  tset_join(parts, ";  ")
+}
+
+pub fn witness_graph(r: Run, kind: text, g: Graph) {
+  if !r.shape.explain {
+    return;
+  }
+  for sw in r.shape.witnesses {
+    if sw.kind == kind && sw.line == r.line {
+      return;
+    }
+  }
+  all = env_on("LOFT_STORE_EXPLAIN_ALL");
+  out = "\n    a path the code's guards allow:";
+  last = 0;
+  for ps in g.path {
+    if !ps.main && !all {
+      continue;
+    }
+    if ps.line < last {
+      out += "\n        -- back to line {ps.line}: the next pass";
+    }
+    if ps.line == last {
+      out += "\n            {ps.msg}";
+    } else {
+      out += "\n      {ps.line:>5} {ps.msg}";
+      last = ps.line;
+    }
+  }
+  out += "\n    the heap there: {graph_text(r, g)}";
+  r.shape.witnesses += [ShapeWitness { kind: kind, line: r.line, text_out: out }];
+}
+
+pub fn witness_get(r: Run, kind: text, line: integer) -> text {
+  for sw in r.shape.witnesses {
+    if sw.kind == kind && sw.line == line {
+      return sw.text_out;
+    }
+  }
+  ""
+}
+
+pub fn render_val(r: Run, v: ir::Node) -> text {
+  u = binds::unspan_node(v);
+  out = match u {
+    NdVar { n: x } => var_name(r, x),
+    NdTupleGet { var, idx } => "{var_name(r, var)}.{idx}",
+    NdInt { n } => "{n}",
+    NdBoolean { b: bv } => "{bv}",
+    NdNull => "null",
+    NdIf { cond, t, f } => {
+      ut = binds::unspan_node(t);
+      uf = binds::unspan_node(f);
+      t_false = match ut { NdBoolean { b: bv } => !bv, _ => false };
+      f_false = match uf { NdBoolean { b: bv } => !bv, _ => false };
+      t_true = match ut { NdBoolean { b: bv } => bv, _ => false };
+      if t_false {
+        "!{render_val(r, cond)} && {render_val(r, f)}"
+      } else if f_false {
+        "{render_val(r, cond)} && {render_val(r, t)}"
+      } else if t_true {
+        "{render_val(r, cond)} || {render_val(r, f)}"
+      } else {
+        "({render_val(r, cond)} ? {render_val(r, t)} : {render_val(r, f)})"
+      }
+    }
+    NdCall { def_nr, args } => {
+      nm = if def_nr >= 0 && def_nr < len(r.b.data.definitions) { r.b.data.definitions[def_nr]!.name } else { "" };
+      a0 = if len(args) > 0 { render_val(r, args[0]!) } else { "" };
+      a1 = if len(args) > 1 { render_val(r, args[1]!) } else { "" };
+      if nm == "OpDistinctStore" {
+        "{a0} is not {a1}"
+      } else if nm == "OpRefIsNull" {
+        "{a0} is null"
+      } else if nm == "OpConvBoolFromRef" {
+        "{a0} is set"
+      } else if nm == "OpStoreLive" {
+        "{a0} is live"
+      } else if nm == "OpFnRefClosure" {
+        a0
+      } else if nm == "OpGetDbRef" {
+        "{a0}@{a1}"
+      } else if nm == "OpNot" {
+        "!{a0}"
+      } else if nm == "OpEqInt" {
+        "{a0} == {a1}"
+      } else if nm == "OpNeInt" {
+        "{a0} != {a1}"
+      } else if nm == "OpLtInt" {
+        "{a0} < {a1}"
+      } else if nm == "OpLeInt" {
+        "{a0} <= {a1}"
+      } else {
+        fn_nm = if nm.starts_with("n_") { nm[2..nm.size()] } else { nm };
+        rendered = [for a in args { render_val(r, a) }];
+        "{fn_nm}({tset_join(rendered, ", ")})"
+      }
+    }
+    _ => "...",
+  };
+  if len(out) > 90 {
+    "{out.char_slice(0, 87)}..."
+  } else {
+    out
+  }
+}

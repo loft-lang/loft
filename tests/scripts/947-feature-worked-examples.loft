@@ -28,8 +28,10 @@
 // So: `tail%` ranks candidates, it does not size the return.  Treat a reading
 // near 11% as "nothing to get back" rather than "a little to get back".
 fn test_store_reclaim_leaves_a_growth_reserve_the_report_does_not_show() {
+  // Labels long enough to be most of the store: the half dropped is then a tail well above
+  // the reserve, whatever room the table itself takes.
   h: hash<Rec947[id]> = [];
-  for i in 0..4000 { h += [Rec947 { id: i, label: "cell-{i}-padding-padding" }] }
+  for i in 0..4000 { h += [Rec947 { id: i, label: "cell-{i}-padding-padding-padding-padding-padding-padding-padding-padding" }] }
   for i in 2000..4000 { h[i] = null }
 
   before = pct947(store_memory(), "tail");
@@ -52,7 +54,7 @@ fn test_store_reclaim_leaves_a_growth_reserve_the_report_does_not_show() {
   for r in h { live = live + 1 - r.id * 0 }
   assert(live == 2000, "every surviving record is still there, got {live}");
   kept = h[7];
-  assert(kept != null && kept.label == "cell-7-padding-padding",
+  assert(kept != null && kept.label == "cell-7-padding-padding-padding-padding-padding-padding-padding-padding",
          "and reads back its own value, not re-faulted bytes");
 
   // a second call with nothing newly dropped gives back nothing
@@ -66,8 +68,8 @@ fn test_store_reclaim_leaves_a_growth_reserve_the_report_does_not_show() {
 // filter applied across the set).  They do not reclaim the same:
 //
 //                     free-blk  mergeable | after reclaim: free-blk  bytes back
-//   contiguous 2000          7          0 |                       7      25 400
-//   scattered  2000       1997          0 |                    1997      16 312
+//   contiguous 2000          3          0 |                       3      90 000
+//   scattered  2000       2002          0 |                    2002           0
 //
 // A contiguous drop COALESCES AS IT HAPPENS: each delete finds its freed
 // neighbour through the free-block footer and merges backward on the spot
@@ -86,15 +88,19 @@ fn test_store_reclaim_leaves_a_growth_reserve_the_report_does_not_show() {
 fn test_what_reclaim_gives_back_depends_on_where_you_dropped() {
   // Both tables are sized before they fill, so the records follow their table in the
   // order they were added and the last half dropped is the store's tail.  A table that
-  // GROWS is claimed again past them, and then the tail is the table, not the drop.
+  // GROWS is claimed again past them, and then the tail is the table, not the drop.  Each
+  // store is reclaimed once before the drop: the room a store grew by while it filled
+  // depends on how big its table is, and that room is not the drop's to give back.
   contiguous: hash<Rec947[id]> = [];
   reserve(contiguous, 4000);
   for i in 0..4000 { contiguous += [Rec947 { id: i, label: "cell-{i}-padding-padding" }] }
+  store_reclaim(contiguous);
   for i in 2000..4000 { contiguous[i] = null }
 
   scattered: hash<Frag947[id]> = [];
   reserve(scattered, 4000);
   for i in 0..4000 { scattered += [Frag947 { id: i, label: "cell-{i}-padding-padding" }] }
+  store_reclaim(scattered);
   for i in 0..4000 { if i % 2 == 0 { scattered[i] = null } }
 
   rep = store_memory();

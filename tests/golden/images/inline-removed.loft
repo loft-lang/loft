@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Writes the INLINE-REMOVED image: an inline hash (`(Col-Inline)`) of 500 records, every fourth
+// one from the second removed, so its buckets hold tombstones beside live entries — written ONCE
+// by a build of placement token 3 (tuxedo-performance @ c9eaa7a376, each entry at its bucket) into
+// `inline-removed-h3/`, and never written again.  `tests/store_upgrade.rs`
+// (`cell_an_older_inline_hash_upgrades`) reads it with every later build, through a layout change.
+//
+// Env: LOFT_GOLDEN_DIR (the directory the image goes to).
+
+struct T { k: integer, n: text }
+struct W { h: hash<T[k]> }
+
+fn main() {
+  dir = env_variable("LOFT_GOLDEN_DIR") ?? "";
+  assert(dir != "", "LOFT_GOLDEN_DIR names the directory");
+  w = W {};
+  for i in 0..500 { w.h += [T { k: i * 3, n: "n{i}" }]; }
+  for i in 0..500 { if i % 4 == 1 { w.h[i * 3] = null; } }
+  println("written: len {len(w.h)}");
+  assert(store_persist_copy(w, "{dir}/inline.store"), "writing the hash");
+}

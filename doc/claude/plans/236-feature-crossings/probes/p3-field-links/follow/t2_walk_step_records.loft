@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link that follows its element, as a walk does (p3-field-links.md § A link that follows its element).
+// Timing: the same over records, one field read per step.
+// EXPECT: 299999700
+struct Rec { n: integer, m: integer }
+fn main() {
+  v: vector<Rec> = [];
+  for i in 0..1000000 { v += [Rec { n: i % 7, m: i }]; }
+  s = 0;
+  t0 = ticks();
+  for k in 0..100 { for e in v { s += e.n; } }
+  t1 = ticks();
+  println("{(t1 - t0) / 1000}");
+  println("{s}");
+}

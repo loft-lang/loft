@@ -1,0 +1,5 @@
+// EXPECT out: <2>|{"n":2}
+struct V { n: integer }
+operator to_text(self: V) -> text { "<{self.n}>" }
+fn show<T: Printable>(x: T) -> text { "{x}" }
+fn main() { v = V { n: 2 }; println(show(v)); println("{v:j}"); }

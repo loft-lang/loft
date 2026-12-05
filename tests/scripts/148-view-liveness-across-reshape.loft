@@ -22,8 +22,10 @@
 //
 // @FR-H-Materialise: a view still used after `v.remove(…)` is materialised, so its later writes
 //   leave `v` alone.
-// @FR-B-View: a view whose last use precedes the removal aliases `v[0]`, so `c.n = 99` lands in
-//   `v`.
+// @FR-B-Ref-Reshape: a `&` link whose last use precedes the removal is legal and names `v[0]`,
+//   so `c.n = 99` lands in `v`.  The bindings that must write through are links because a plain
+//   bind is a copy (`@FR-B-Copy`); the ones live across a removal stay plain binds, which a
+//   link there would turn into a refusal.
 
 struct Box { n: integer, tag: integer = 0 }
 
@@ -31,23 +33,23 @@ fn three() -> vector<Box> {
   return [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }];
 }
 
-// The view's last use is a write BEFORE the removal, so it is dead at the removal and there is
+// The link's last use is a write BEFORE the removal, so it is dead at the removal and there is
 // nothing to invalidate. The write must reach `v`.
 fn dead_before_removal() -> integer {
   v = three();
-  c = v[0];
+  c = &v[0];
   c.n = 99;
   v.remove(2);
   assert(len(v) == 2, "148 dead len {len(v)} want 2");
   return v[0].n;
 }
 
-// The removal happens BEFORE the bind. Nothing was viewing `v` when it shrank, so the later
-// view is sound and its write must land.
+// The removal happens BEFORE the bind. Nothing was linked into `v` when it shrank, so the later
+// link is sound and its write must land.
 fn removal_before_bind() -> integer {
   v = three();
   v.remove(2);
-  c = v[0];
+  c = &v[0];
   c.n = 99;
   return v[0].n;
 }
@@ -58,19 +60,19 @@ fn removal_before_bind() -> integer {
 fn bind_in_closed_block() -> integer {
   v = three();
   if len(v) == 3 {
-    c = v[0];
+    c = &v[0];
     c.n = 99;
   }
   v.remove(2);
   return v[0].n;
 }
 
-// Two views of the SAME container: `d` is dead before the removal and must write through,
-// `c` is live across it and must materialise. A per-container set cannot tell them apart —
+// Two bindings into the SAME container: the link `d` is dead before the removal and must write
+// through, the plain bind `c` is live across it and holds its copy. A per-container set cannot tell them apart —
 // it strips both. Asserted on both elements so half a fix cannot read as a pass.
 fn one_dead_one_live() -> integer {
   v = three();
-  d = v[0];
+  d = &v[0];
   d.n = 99;
   c = v[1];
   v.remove(2);

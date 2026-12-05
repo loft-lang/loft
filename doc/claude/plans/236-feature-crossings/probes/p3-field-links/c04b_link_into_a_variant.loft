@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — field links against their neighbours (p3-field-links.md).
+// EXPECT: --0 7
+enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Neg { e: Expr } }
+struct Box { e: Expr, n: integer }
+fn shape(x: Expr) -> text { match x { Num { v } => "{v}", Add { l, r } => "({shape(l)}+{shape(r)})", Neg { e } => "-{shape(e)}" } }
+fn zero_inner(slot: &Expr) { while slot is Neg { slot = &slot.e; } slot = Num { v: 0 }; }
+fn main() { b = Box { n: 7, e: Neg { e: Neg { e: Num { v: 5 } } } }; zero_inner(b.e); println("{shape(b.e)} {b.n}"); }

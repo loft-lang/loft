@@ -137,7 +137,7 @@ fn handle_seed(world: World, cid: integer, q: integer, r: integer, color: intege
   // Empty: paint.
   world.cells += [Cell{ck: k, color: color}];
   // Update player's last-active location.
-  p = world.players[cid];
+  p = &world.players[cid];
   if p != null {
     p.lq = q;
     p.lr = r;
@@ -198,7 +198,7 @@ fn main() {
       } else if ev.msg_id == 3 {
         // color_select: "color"
         c = ev.payload as integer ?? 0;
-        p = world.players[ev.cid];
+        p = &world.players[ev.cid];
         if p == null {
           world.players += [Player{pk: ev.cid, color: c, lq: 0, lr: 0}];
         } else {
