@@ -42,6 +42,9 @@ enum Seg<'a> {
 struct Targets {
     queue: Vec<(DbRef, u16)>,
     seen: std::collections::HashSet<(u16, u32, u32, u16)>,
+    /// `(store, table)` of each inline hash table written with its entries at their buckets
+    /// (`hash::DENSE` absent): sound as written, and converted by the loader that adopts it.
+    older_inline: Vec<(u16, u32)>,
 }
 
 impl std::fmt::Display for Path<'_> {
@@ -99,10 +102,12 @@ impl Stores {
     /// `[cr-check] <path>: …`) each number that does not hold, counting them in `problems`;
     /// the walk stops past eight.  It dereferences nothing it has not checked.
     pub fn validate_claims(&self, rec: &DbRef, tp: u16, path: &str, problems: &mut u32) {
-        self.validate_image_claims(rec, tp, path, problems, Own::Live);
+        let _ = self.validate_image_claims(rec, tp, path, problems, Own::Live);
     }
 
     /// [`Self::validate_claims`], told what a stored reference's store number means ([`Own`]).
+    /// Answers the inline hash tables the walk found written with their entries at their
+    /// buckets, as `(store, table)`: the loader converts them (`hash::inline_densify`).
     pub fn validate_image_claims(
         &self,
         rec: &DbRef,
@@ -110,7 +115,7 @@ impl Stores {
         path: &str,
         problems: &mut u32,
         own: Own,
-    ) {
+    ) -> Vec<(u16, u32)> {
         let root = Path {
             up: None,
             at: Seg::Root(path),
@@ -130,6 +135,7 @@ impl Stores {
             };
             self.claims_walk(&to, t, &target, problems, 0, own, &targets);
         }
+        targets.into_inner().older_inline
     }
 
     /// Whether a value of `tp` holds anything the walk reads: a vector of plain numbers is
@@ -388,6 +394,9 @@ impl Stores {
                 };
                 match crate::hash::sound(store, cur, room, u32::from(self.size(*v))) {
                     Ok(entries) => {
+                        if crate::hash::written_at_buckets(store, cur) {
+                            targets.borrow_mut().older_inline.push((rec.store_nr, cur));
+                        }
                         for (entry, pos) in entries {
                             let seg = if entry == cur {
                                 Seg::Inline

@@ -1353,6 +1353,10 @@ pub struct Parser {
     /// the present arm of a discharge (`if OpConvBoolFromRef(x) x else …`) copies `x` with
     /// no absence test of its own (`materialize_return_into`).
     ret_proven_present: Option<u16>,
+    /// @PLN239 P2 S5 — set while the DEFAULT arm of a `??` whose subject is the return buffer
+    /// is copied: the buffer has just tested absent there, so no source is the buffer and the
+    /// copy needs no store test (`copy_source_may_be_buffer`).
+    ret_buffer_tested_absent: bool,
     /// loft#2673 — set while a return is copied into a buffer that pass 1 renamed onto a local
     /// the body still assigns: the copy's source may be that very store
     /// (`materialize_return_into`).
@@ -2503,6 +2507,7 @@ impl Parser {
             rev_cursor_pending: false,
             loop_lasts: Vec::new(),
             ret_proven_present: None,
+            ret_buffer_tested_absent: false,
             ret_copy_may_alias: false,
             iterable_context: false,
             last_range_from: None,

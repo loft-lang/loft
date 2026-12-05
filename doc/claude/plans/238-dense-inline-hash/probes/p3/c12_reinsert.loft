@@ -1,0 +1,13 @@
+// Idiom (remove then put back the same key, a cache refresh) × @FR-S-Inline P3 — keys 0…9, then
+// 1000 rounds of removing key 5 and adding it again with v = round: tombstones pile up between
+// rebuilds.  10 records, k 5 holds 999, Σv = 45 − 5 + 999 = 1039, walked 10 times.
+// @EXPECT: reinsert 10 999 1039 10
+struct S16 { k: integer, v: integer }
+fn main() {
+  h: hash<S16[k]> = [];
+  for i in 0..10 { h += [S16 { k: i, v: i }]; }
+  for r in 0..1000 { h[5] = null; h += [S16 { k: 5, v: r }]; }
+  s = 0; n = 0;
+  for e in h { s += e.v; n += 1; }
+  println("reinsert {len(h)} {h[5].v} {s} {n}");
+}

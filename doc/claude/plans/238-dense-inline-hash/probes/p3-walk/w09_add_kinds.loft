@@ -1,0 +1,21 @@
+// @FR-I-Snapshot — `+=` in the body of a hash, spatial and trie walk: the added records are not
+// given.  Each starts with 5 (given 5), adds 5 more: 10 each.
+// @EXPECT: add 5 10 5 10 5 10
+struct S16 { k: integer, v: integer }
+struct P { x: integer, y: integer }
+struct W { name: text, v: integer }
+fn main() {
+  h: hash<S16[k]> = [];
+  for i in 0..5 { h += [S16 { k: i, v: i }]; }
+  a = 0;
+  for e in h { a += 1; h += [S16 { k: e.k + 100, v: 0 }]; }
+  sp: spatial<P[x, y]> = [];
+  for i in 0..5 { sp += [P { x: i, y: i }]; }
+  b = 0;
+  for p in sp { b += 1; sp += [P { x: p.x + 100, y: 0 }]; }
+  t: trie<W[name]> = [];
+  for i in 0..5 { t += [W { name: "a{i}", v: i }]; }
+  c = 0;
+  for e in t { c += 1; t += [W { name: "z{e.v}", v: 0 }]; }
+  println("add {a} {len(h)} {b} {len(sp)} {c} {len(t)}");
+}

@@ -1,0 +1,4 @@
+// m1 descent: x owns the chain, then views deeper and deeper into it
+struct T { v: integer, child: T? }
+fn chain(n: integer) -> T? { if n == 0 { return null; } T { v: n, child: chain(n - 1) } }
+fn main() { x = chain(5)!; s = 0; while true { s += x.v; if x.child == null { break; } x = x.child!; } println("{s}"); }

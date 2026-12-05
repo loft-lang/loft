@@ -574,6 +574,26 @@ Both are REPORTS.  A routine on a 200 ns twin swings 10 % between two runs (`ben
 flags those rows noisy and coarse), so a move is one that repeats; and the density of the
 history is the density of the commits, which is why `--record` exists.
 
+### Finding what made a routine slower
+
+Two steps, in this order: the first is cheap and usually answers, the second is sure.
+
+1. **The rewrites first.**  Diff the program's rows in `bench/portal/rewrite_census.tsv`
+   between the commit of the old measurement and now
+   (`git show <old>:bench/portal/rewrite_census.tsv`).  A rewrite that stopped firing, or
+   fires less, is the lead: two rewrites can interact so that one now declines the shape the
+   other produces.  Confirm it with that rewrite's `LOFT_NO_*` switch
+   ([NATIVE_SWITCHES.md](NATIVE_SWITCHES.md)) and its trace.
+2. **With equal rewrites, diff the emitted C.**  Build `loft` at the old commit in its own
+   worktree (`git worktree add --detach <dir> <old>`, then `cargo build --release --bin loft`
+   there): a binary that cannot be tied to the commit proves nothing.  Emit the bench's unit
+   with each binary exactly as its lane does (`LOFT_RELEASE_PASS_PROBE=1 loft --emit-c out.c …`
+   for `cship`, with the bench's own `--path` or package directory).  Compare the two units
+   function by function, ignoring the renumbering of temporaries: the routine's own body
+   first, then every runtime function it reaches that changed (a lost `LOFT_HOT_INLINE`, a
+   new check on the hot path).  That names what actually changed, where a profile only says
+   where the time goes now.
+
 ---
 
 ## Measuring native code

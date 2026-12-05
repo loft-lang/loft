@@ -4535,6 +4535,26 @@ impl State {
             crate::rewrite_census::fired("R-FirstClaim", 1);
             return Type::Void;
         }
+        // `@FR-H-FreeNull` — `OpFreeRefIfDistinct(v, OpNullRefSentinel())` is a free the
+        // generator KEEPS: the parser releases a `skip_free` local itself
+        // (`match_fields::free_unless_null`), and a tail jump releases its placeholder
+        // (`tail_self::for_jump`).  No store is the null witness's, so it is the plain free, and
+        // a free of null is a no-op: written as `OpFreeRef` and its reset, with no identity or
+        // protection test, and before the `skip_free` drop below, which must not take it
+        // (@PLN239 P1 S1).  `LOFT_NO_KEPT_FREE=1` writes the guarded free as before.
+        if stack.data.def(op).name() == "OpFreeRefIfDistinct"
+            && let [Value::Var(v), w] = parameters
+            && matches!(w.unspan(), Value::Call(n, a) if a.is_empty()
+                && stack.data.def(*n).name() == "OpNullRefSentinel")
+            && !crate::keys::env_set("LOFT_NO_KEPT_FREE")
+        {
+            let var_pos = stack.var_pos(*v);
+            self.generate(&parameters[0], stack, false);
+            stack.add_op("OpFreeRef", self);
+            stack.add_op("OpInitRefSentinel", self);
+            self.code_add(var_pos);
+            return Type::Void;
+        }
         // S34: suppress OpFreeRef for variables moved to a shared slot by Option A.
         // The outer variable at the same slot emits its own OpFreeRef; emitting a
         // second one would produce a double-free of the same database record.

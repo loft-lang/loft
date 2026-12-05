@@ -1,0 +1,5 @@
+// g5 one handle, two holders, the second outliving the first: a callee stores its parameter in an outer struct's field
+fn from(k: integer) -> iterator<integer> { for i in k..k + 100 { yield i; } }
+struct Task { g: iterator<integer>, id: integer }
+fn put(t: Task, g: iterator<integer>) { t.g = g; }
+fn main() { t = Task { g: from(100), id: 1 }; { h = from(1); put(t, h); a = next(h); println("a{a}"); } b = next(t.g); println("b{b}"); }

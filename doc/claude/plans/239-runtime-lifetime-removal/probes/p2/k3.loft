@@ -1,0 +1,5 @@
+// S6 excluded: the subject call is handed the default, so it may answer it (`pick(c, d) ?? e`)
+struct D { id: integer }
+fn pick(c: boolean, d: D) -> D? { if c { d } else { null } }
+fn see(x: D) -> integer { x.id }
+fn main() { d = D { id: 3 }; e = D { id: 4 }; t = 0; for k in 0..4 { t += see(pick(k % 2 == 0, d) ?? e) * 10 + see(d); } println("t{t} {d.id} {e.id}"); }

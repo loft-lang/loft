@@ -2335,6 +2335,13 @@ static void loft_refree_fail(loft_cx *cx, uint32_t nr) {
     snprintf(m, sizeof m,
              "a store was freed twice: store #%u (a defect in the loft compiler; please report it)",
              (unsigned) nr);
+    /* `@C66`, `@C80`: a production run never exits, an internal error included.  The fault is
+     * logged and the run goes on; the caller then returns without freeing — the refusal
+     * `@FR-H-FreeTwice` states — as the interpreter's `raise_runtime` does in production. */
+    if (!cx->in_test && loft_fault_logger &&
+        /* 3 = `LOFT_SEV_FATAL`, the level the interpreter logs `StoreFreedTwice` at. */
+        loft_fault_logger(cx, 3, "store_freed_twice", "", loft_lit(cx, m, strlen(m)), loft_lit(cx, "", 0), 0))
+        return;
     fflush(stdout);
     fprintf(stderr, "error: %s\n", m);
     cx->fail_msg.len = 0;
@@ -3187,6 +3194,12 @@ static int loft_ref_eq(loft_cx *cx, loft_ref a, loft_ref b) {
     if (a.rec == 0 || b.rec == 0) return a.rec == 0 && b.rec == 0;
     return a.store_nr == b.store_nr && a.rec == b.rec && a.pos == b.pos;
 }
+
+/* OpDistinctStore: the two references name different stores.  Named so that
+ * `scripts/runtime_lifetime.py --emitted --c` counts the decider (@PLN239 M2); a macro, not a
+ * `loft_` function, because the C split counts `loft_*(` calls as runtime-call sites
+ * (`src/c/split.rs` call_sites) and the name must change no split. */
+#define LOFT_DISTINCT_STORE(a, b) ((a).store_nr != (b).store_nr)
 
 /* OpStoreLive (Stores::store_live): the reference names a record of a store not freed. */
 static int loft_store_live(loft_cx *cx, loft_ref r) {

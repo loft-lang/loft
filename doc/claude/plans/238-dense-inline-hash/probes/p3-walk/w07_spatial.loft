@@ -1,0 +1,12 @@
+// @FR-I-Remove over a spatial walk — points (i, i mod 7) for 0…49, x ≡ 0 mod 5 removed (10):
+// 40 left; Σ x = 1225 − 225 = 1000.
+// @EXPECT: spatial 40 1000
+struct P { x: integer, y: integer, n: integer }
+fn main() {
+  sp: spatial<P[x, y]> = [];
+  for i in 0..50 { sp += [P { x: i, y: i % 7, n: i }]; }
+  for p in sp { if p.x % 5 == 0 { p#remove; } }
+  s = 0;
+  for p in sp { s += p.x; }
+  println("spatial {len(sp)} {s}");
+}

@@ -1,0 +1,20 @@
+// @FR-S-Inline P3 — a hash field in each record of a vector: bag b holds k in 0…500(b+1) − 1 with
+// v = k(b+1); bag 1 loses its odd keys.  bag 0: 500, Σ 124750; bag 1: 500 even keys, Σ 2·249500 =
+// 499000; bag 2: 1500, Σ 3·1124250 = 3372750.
+// @EXPECT: nested 500 500 1500 124750 499000 3372750
+struct S16 { k: integer, v: integer }
+struct Bag { name: text, h: hash<S16[k]> }
+fn total(h: hash<S16[k]>) -> integer {
+  s = 0;
+  for e in h { s += e.v; }
+  s
+}
+fn main() {
+  bags: vector<Bag> = [];
+  for b in 0..3 {
+    bags += [Bag { name: "b{b}" }];
+    for k in 0..500 * (b + 1) { bags[b].h += [S16 { k: k, v: k * (b + 1) }]; }
+  }
+  for k in 0..1000 { if k % 2 == 1 { bags[1].h[k] = null; } }
+  println("nested {len(bags[0].h)} {len(bags[1].h)} {len(bags[2].h)} {total(bags[0].h)} {total(bags[1].h)} {total(bags[2].h)}");
+}

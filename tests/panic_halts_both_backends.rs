@@ -480,6 +480,82 @@ fn production_mode_logs_and_continues_on_both_backends() {
     }
 }
 
+/// @C66, @C80, `@FR-H-FreeTwice` — an INTERNAL error never stops a production run either: a
+/// store freed twice (a defect in the compiler) halts a development run and a test, and in
+/// production is logged (`[store_freed_twice]`), refused, and the program goes on — on both
+/// backends.  The C runtime's `loft_refree_fail` exited in production too, while the
+/// interpreter's `raise_runtime` logged and continued.
+///
+/// No program reaches a re-free on its own, so the run forces one: `LOFT_NO_FNREF_STAND_DOWN=1`
+/// restores a defect that releases a closure record twice (@PLN239 P1c, probe `confine/c1`).
+/// The development leg is the control that the switch still forces it: should the switch stop
+/// doing so, that leg fails rather than this test passing with nothing to refuse.
+///
+/// @falsified-at: 2026-12-05 — the build before the fix (`loft_refree_fail` without its
+///   production branch) stops the native production leg before `after`: "error: a store was
+///   freed twice: store #2", exit 1, nothing printed.
+#[test]
+fn a_store_freed_twice_stops_development_and_is_logged_in_production_on_both_backends() {
+    if !have_rustc() {
+        println!("a_store_freed_twice_…: skipped (no rustc)");
+        return;
+    }
+    let prog = "fn run() -> integer {\n  count = 0;\n  v = [1, 2];\n  \
+                f = fn() -> integer { count += 1; v += [count]; len(v) };\n  \
+                a = f();\n  b = f();\n  a + b\n}\n\
+                fn main() {\n  println(\"got {run()}\");\n  println(\"after\");\n}\n";
+    for (tag, backend) in [("pi", "--interpret"), ("pn", "--native")] {
+        for production in [false, true] {
+            let dir = std::env::temp_dir().join(format!(
+                "loft_refree_{}_{tag}_{production}",
+                std::process::id()
+            ));
+            let _ = fa::remove_dir_all(&dir);
+            fa::create_dir_all(&dir).expect("mkdir");
+            fa::write(dir.join("p.loft"), prog).expect("write prog");
+            fa::write(
+                dir.join("log.conf"),
+                format!("[log]\nfile = log.txt\nlevel = info\nproduction = {production}\n"),
+            )
+            .expect("write conf");
+            let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+                .args([backend, dir.join("p.loft").to_str().unwrap()])
+                .env("LOFT_TIMEOUT", "180")
+                .env("LOFT_NO_FNREF_STAND_DOWN", "1")
+                .current_dir(&dir)
+                .output()
+                .expect("spawn loft");
+            let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+            let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+            let log = fa::read_to_string(dir.join("log.txt")).unwrap_or_default();
+            let _ = fa::remove_dir_all(&dir);
+            // A fault, in either mode: the run fails.
+            assert_eq!(
+                out.status.code().unwrap_or(-1),
+                1,
+                "[{backend} production={production}]"
+            );
+            if production {
+                // a + b = 3 + 4, hand-computed: the run went past the re-free and on.
+                assert_eq!(
+                    stdout, "got 7\nafter\n",
+                    "[{backend}] production must continue past the re-free; stderr: {stderr:?}"
+                );
+                assert!(
+                    log.contains("[store_freed_twice]"),
+                    "[{backend}] production must log the re-free; log: {log:?}"
+                );
+            } else {
+                assert!(
+                    stderr.contains("a store was freed twice") && !stdout.contains("after"),
+                    "[{backend}] development must stop at the re-free (if it does not, the \
+                     forcing switch no longer forces one); stdout: {stdout:?} stderr: {stderr:?}"
+                );
+            }
+        }
+    }
+}
+
 /// `exit(code)` is the program's own verdict (@PLN179 finding 009): it ends the program with
 /// `code` as the status, says nothing, and keeps what was printed — on BOTH backends, and
 /// from inside a method called in a loop, where the interpreter's halt is a dispatch-loop

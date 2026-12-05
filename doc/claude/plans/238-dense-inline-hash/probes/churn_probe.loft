@@ -1,0 +1,26 @@
+// @FR-Col-Inline perf probe (not a test): an integer-keyed hash held at n entries while one key
+// is removed and a new one added, so every rebuild finds tombstones (the rank path)
+struct E { id: integer, val: integer }
+struct ByHash { rows: hash<E[id]> }
+
+fn key_of(i: integer) -> integer { (i * 7919) % 1000003 + (i / 1000003) * 2000006 }
+
+fn main() {
+  sizes = [8100, 65000, 114000];
+  for n in sizes {
+    db = ByHash { rows: [] };
+    for i in 0..n { db.rows += [E { id: key_of(i), val: i }]; }
+    steps = 4000000;
+    t0 = ticks();
+    for i in 0..steps {
+      db.rows[key_of(i)] = null;
+      db.rows += [E { id: key_of(i + n), val: i + n }];
+    }
+    t = ticks() - t0;
+    sum = 0;
+    for i in steps..steps + n { e = db.rows[key_of(i)]; if e != null { sum += e.val; } }
+    gone = 0;
+    for i in 0..steps { if db.rows[key_of(i)] != null { gone += 1; } }
+    println("n {n} churn {t * 1000 / steps} check {sum} {gone} {len(db.rows)}");
+  }
+}

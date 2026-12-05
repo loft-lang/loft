@@ -1,0 +1,6 @@
+// r6 placed for real: a holder returned out of its function, its field written a literal
+struct N { v: integer, tag: vector<integer> }
+fn OpDrop(self: N) { println("d{self.v}"); }
+struct H { id: integer, r: reference<N>? }
+fn mk(k: integer) -> H { H { id: k, r: N { v: k, tag: [k] } } }
+fn main() { { h = mk(6); println("in {h.r!.v} {len(h.r!.tag)}"); } println("end"); }

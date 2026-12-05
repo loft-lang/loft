@@ -909,6 +909,9 @@ pub(crate) struct ClosureKeep {
     /// The `___clos_N` locals whose build lies inside a loop: only such a site builds twice in
     /// one frame, so only its records can coexist and need a hand-over (`closure_keep_handover`).
     loop_built: HashSet<u16>,
+    /// `@PLN239` P1c — each build's class ([`closure_classes`]), read off the body before the
+    /// scope pass: a release that only one holder can reach takes the plain path.
+    pub(super) classes: Vec<(u16, ClosureClass)>,
 }
 
 impl ClosureKeep {
@@ -953,7 +956,21 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         return ClosureKeep::default();
     }
     let confined = pass_confined_records(data, function, code);
-    let mut out = ClosureKeep::default();
+    let mut out = ClosureKeep {
+        classes: closure_classes(data, function, code),
+        ..ClosureKeep::default()
+    };
+    // `LOFT_TRACE_CLOSURE_CLASS=1` names each build's class as the scope pass reads it, to set
+    // beside `loft introspect --show-ownership`'s reading after it: the two must agree.
+    if crate::env_once!(std::env::var_os("LOFT_TRACE_CLOSURE_CLASS").is_some()) {
+        for (rec, class) in &out.classes {
+            crate::loft_eprintln!(
+                "[class-pre] {} {} {class:?}",
+                function.name,
+                function.name(*rec)
+            );
+        }
+    }
     for v in 0..function.count() {
         if function.is_argument(v) {
             if let Type::RefVar(inner) = function.tp(v).base()
@@ -1083,7 +1100,11 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         });
     }
     if !loop_or_shared && out.records.len() < 2 && !plain_holder {
-        return ClosureKeep::default();
+        // Nothing to keep; the classes still hold (@PLN239 P1c).
+        return ClosureKeep {
+            classes: std::mem::take(&mut out.classes),
+            ..ClosureKeep::default()
+        };
     }
     let mut targets: HashMap<u16, Vec<u16>> = HashMap::default();
     code.walk(&mut |n| {
@@ -1131,7 +1152,11 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
     out.gated = loop_or_shared || multi_bound || plain_rebound;
     out.plain_rebound = plain_rebound;
     if !out.gated {
-        return ClosureKeep::default();
+        // Nothing to keep; the classes still hold (@PLN239 P1c).
+        return ClosureKeep {
+            classes: std::mem::take(&mut out.classes),
+            ..ClosureKeep::default()
+        };
     }
     let set_dbref = data.def_nr("OpSetDbRef");
     let fn_closure = data.def_nr("OpFnRefClosure");
@@ -1209,7 +1234,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
 /// The operands of a release (`OpFreeRef`, `OpConvBoolFromRef`, `OpRefIsNull`, …) are not
 /// escapes: this is asked of the body before the scope pass and after it, and the two readings
 /// must agree.
-pub(super) fn pass_confined_records(
+pub(crate) fn pass_confined_records(
     data: &Data,
     function: &Function,
     code: &Value,
@@ -1222,6 +1247,158 @@ pub(super) fn pass_confined_records(
     }) {
         return HashSet::default();
     }
+    let mut walk = confinement_walk(data, function);
+    walk.walk(code, usize::MAX);
+    walk.settle(data, function)
+}
+
+/// `@PLN239` P1c — what releasing one closure build has to decide (`RUNTIME_LIFETIME.md` R4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClosureClass {
+    /// Every holder is a local of the scope the build is in, set only there, never read as a
+    /// value; or the build is an argument of a call that only calls it.  The record and its
+    /// captures end with that scope.
+    Confined,
+    /// The record leaves on every path to one place the compiler names: the function's
+    /// `return`.
+    OneHolder,
+    /// Anything else: which holder lets go last is decided per run until P5.
+    PerRun,
+}
+
+/// One class per closure build in `code`, keyed by its record local `___clos_N` (@PLN239 P1c
+/// S1).  Read off the same walk as [`pass_confined_records`], at function scope as well as in
+/// a loop; a build in a position the walk does not recognise — a field of a literal, a value
+/// handed on — is `PerRun`, the reading that changes nothing.
+#[must_use]
+pub fn closure_classes(data: &Data, function: &Function, code: &Value) -> Vec<(u16, ClosureClass)> {
+    if !(0..function.count()).any(|v| function.name(v).starts_with("___clos_")) {
+        return Vec::new();
+    }
+    let mut walk = confinement_walk(data, function);
+    walk.walk(code, usize::MAX);
+    // The body's tail value leaves the function as its `return` does: before the scope pass a
+    // closure the body ends in is that tail, after it an explicit `return` — one reading.
+    if let Value::Block(b) = code.unspan()
+        && let Some(tail) = b.operators.last()
+    {
+        if let Some(rec) = ConfinementWalk::built_record(tail) {
+            walk.leaving.insert(rec);
+        }
+        if let Some(x) = ConfinementWalk::tail_var(tail) {
+            *walk.returned.entry(x).or_default() += 1;
+        }
+    }
+    // In a loop the class IS today's per-pass verdict, flows and captures settled; at function
+    // scope the same reading, with the escapes `settle` found (`read_as_value` grows there).
+    let pass = walk.settle(data, function);
+    let type_confined =
+        |rec: u16| matches!(function.tp(rec).base(), Type::Reference(r, _) if pass.contains(r));
+    // A holder set once and read ONLY by returning it — `__ret = fn…; return __ret`, the
+    // scope pass's spelling of `return fn…` — hands the record to the caller alone.
+    let written_once = |f: u16| walk.writes.get(&f).copied().unwrap_or(0) == 1;
+    let returned_only = |f: u16| {
+        written_once(f)
+            && walk.reads.get(&f).copied().unwrap_or(0) > 0
+            && walk.reads.get(&f) == walk.returned.get(&f)
+            && walk.sets.get(&f).is_some_and(|ids| ids.len() == 1)
+            && !function.is_argument(f)
+    };
+    let mut out: Vec<(u16, ClosureClass)> = Vec::new();
+    let put = |rec: u16, class: ClosureClass, out: &mut Vec<(u16, ClosureClass)>| {
+        match out.iter_mut().find(|(r, _)| *r == rec) {
+            // Two builds into one record local: the weaker reading stands.
+            Some((_, c)) => {
+                if *c != class {
+                    *c = ClosureClass::PerRun;
+                }
+            }
+            None => out.push((rec, class)),
+        }
+    };
+    for &(f, rec, scope) in &walk.all_builds {
+        let class = if walk.leaving.contains(&rec) || returned_only(f) {
+            ClosureClass::OneHolder
+        } else if function.is_argument(f) {
+            // A `&fn` parameter: the build lands in the CALLER's variable.
+            ClosureClass::PerRun
+        } else if scope != usize::MAX {
+            if type_confined(rec) {
+                ClosureClass::Confined
+            } else {
+                ClosureClass::PerRun
+            }
+        } else if written_once(f)
+            && walk
+                .sets
+                .get(&f)
+                .is_some_and(|ids| ids.len() == 1 && ids.contains(&scope))
+            && !walk.read_as_value.contains(&f)
+            // A flow `g = callee(…, f, …)` hides the read of `f` only where the scope pass
+            // lifted the call into a temp: read either side as an escape, so both agree.
+            && !walk.flows.iter().any(|&(g, _, _, _)| g == f)
+            && walk.held_in.iter().all(|&(g, r)| {
+                g != f || {
+                    matches!(function.tp(r).base(), Type::Reference(t, _) if pass.contains(t))
+                }
+            })
+        {
+            ClosureClass::Confined
+        } else {
+            ClosureClass::PerRun
+        };
+        put(rec, class, &mut out);
+    }
+    for &(rec, callee, arg, scope) in &walk.all_argument_builds {
+        let class = if walk.leaving.contains(&rec) {
+            ClosureClass::OneHolder
+        } else if scope != usize::MAX {
+            if type_confined(rec) {
+                ClosureClass::Confined
+            } else {
+                ClosureClass::PerRun
+            }
+        } else if walk.only_called(data, callee, arg) {
+            ClosureClass::Confined
+        } else {
+            ClosureClass::PerRun
+        };
+        put(rec, class, &mut out);
+    }
+    // A record built some other way — into a field's child record (`___clos_N =
+    // OpChildRec(…)`), with no `FnRef` naming it — is a build the walk does not read.
+    let mut rest: Vec<u16> = walk
+        .every_build
+        .iter()
+        .copied()
+        .chain(
+            walk.sets
+                .keys()
+                .copied()
+                .filter(|&v| function.name(v).starts_with("___clos_")),
+        )
+        .filter(|r| !out.iter().any(|(o, _)| o == r))
+        .collect();
+    rest.sort_unstable();
+    rest.dedup();
+    for rec in rest {
+        // A build in a flow (`g = callee(fn…)` in a loop) is settled by the per-pass verdict.
+        let class = if walk.leaving.contains(&rec) {
+            ClosureClass::OneHolder
+        } else if type_confined(rec) {
+            ClosureClass::Confined
+        } else {
+            ClosureClass::PerRun
+        };
+        out.push((rec, class));
+    }
+    out.sort_unstable_by_key(|(r, _)| *r);
+    out
+}
+
+/// The walk [`pass_confined_records`] and [`closure_classes`] read their facts from, set up
+/// for `function`.
+fn confinement_walk(data: &Data, function: &Function) -> ConfinementWalk {
     let ops = |names: &[&str]| -> HashSet<u32> {
         names
             .iter()
@@ -1229,7 +1406,7 @@ pub(super) fn pass_confined_records(
             .filter(|&d| d != u32::MAX)
             .collect()
     };
-    let mut walk = ConfinementWalk {
+    ConfinementWalk {
         release_ops: ops(&[
             "OpFreeRef",
             "OpFreeRefIfDistinct",
@@ -1257,6 +1434,12 @@ pub(super) fn pass_confined_records(
             })
             .collect(),
         next_id: 0,
+        reads: HashMap::default(),
+        returned: HashMap::default(),
+        writes: HashMap::default(),
+        all_builds: Vec::new(),
+        all_argument_builds: Vec::new(),
+        every_build: HashSet::default(),
         builds: Vec::new(),
         sets: HashMap::default(),
         read_as_value: HashSet::default(),
@@ -1279,23 +1462,6 @@ pub(super) fn pass_confined_records(
                 .filter(|&d| data.def(d).is_loft_defined())
                 .collect()
         },
-    };
-    walk.walk(code, usize::MAX);
-    // A fn-ref held in a record that is not confined escapes with it; repeat until nothing
-    // more escapes (each round only grows `read_as_value`).
-    loop {
-        let out = walk.confined(data, function);
-        let mut grew = false;
-        for &(f, r) in &walk.held_in {
-            let holder_confined =
-                matches!(function.tp(r).base(), Type::Reference(rec, _) if out.contains(rec));
-            if !holder_confined && walk.read_as_value.insert(f) {
-                grew = true;
-            }
-        }
-        if !grew {
-            return out;
-        }
     }
 }
 
@@ -1330,9 +1496,52 @@ struct ConfinementWalk {
     loft_fns: HashSet<u32>,
     /// The frame's fn-typed locals: an argument that is one of these is a flow (`flows`).
     fn_refs: HashSet<u16>,
+    /// `builds`, at function scope too (`usize::MAX`): what [`closure_classes`] reads.
+    all_builds: Vec<(u16, u16, usize)>,
+    /// `argument_builds`, at function scope too.
+    all_argument_builds: Vec<(u16, u32, usize, usize)>,
+    /// Every record local a closure build names, wherever it stands.
+    every_build: HashSet<u16>,
+    /// Per local, its value reads, and how many of them are `return x` itself: a holder read
+    /// only by returning it hands its record to the caller and nobody else.
+    reads: HashMap<u16, usize>,
+    returned: HashMap<u16, usize>,
+    /// Per local, its non-null writes: a holder written twice is rebound, and which name lets
+    /// go of its record is then decided per run (`RUNTIME_LIFETIME.md` R4).
+    writes: HashMap<u16, usize>,
 }
 
 impl ConfinementWalk {
+    /// The confined record types once every escape is known: a fn-ref held in a record that is
+    /// not confined escapes with it; repeat until nothing more escapes (each round only grows
+    /// `read_as_value`).
+    fn settle(&mut self, data: &Data, function: &Function) -> HashSet<u32> {
+        loop {
+            let out = self.confined(data, function);
+            let mut grew = false;
+            for &(f, r) in &self.held_in {
+                let holder_confined =
+                    matches!(function.tp(r).base(), Type::Reference(rec, _) if out.contains(rec));
+                if !holder_confined && self.read_as_value.insert(f) {
+                    grew = true;
+                }
+            }
+            if !grew {
+                return out;
+            }
+        }
+    }
+
+    /// The local a value delivers as its tail — `x`, or the last of a block or an `Insert`.
+    fn tail_var(v: &Value) -> Option<u16> {
+        match v.unspan() {
+            Value::Var(x) => Some(*x),
+            Value::Block(bl) => bl.operators.last().and_then(Self::tail_var),
+            Value::Insert(ops) => ops.last().and_then(Self::tail_var),
+            _ => None,
+        }
+    }
+
     fn built_record(v: &Value) -> Option<u16> {
         match v.unspan() {
             Value::FnRef(_, rec, _) if *rec != u16::MAX => Some(*rec),
@@ -1382,6 +1591,7 @@ impl ConfinementWalk {
                     && matches!(rhs.unspan(), Value::Call(d, _) if self.loft_fns.contains(d)) =>
             {
                 self.sets.entry(*g).or_default().insert(loop_id);
+                *self.writes.entry(*g).or_default() += 1;
                 let Value::Call(d, args) = rhs.unspan() else {
                     return;
                 };
@@ -1401,27 +1611,41 @@ impl ConfinementWalk {
             }
             Value::Set(v, rhs) => {
                 self.sets.entry(*v).or_default().insert(loop_id);
-                if loop_id != usize::MAX
-                    && let Some(rec) = Self::built_record(rhs)
-                {
-                    self.builds.push((*v, rec, loop_id));
+                *self.writes.entry(*v).or_default() += 1;
+                if let Some(rec) = Self::built_record(rhs) {
+                    self.all_builds.push((*v, rec, loop_id));
+                    if loop_id != usize::MAX {
+                        self.builds.push((*v, rec, loop_id));
+                    }
                 }
             }
             Value::Var(v) => {
                 self.read_as_value.insert(*v);
+                *self.reads.entry(*v).or_default() += 1;
             }
             Value::Call(d, _) if self.release_ops.contains(d) => return,
             // A lambda written as an argument (`each(xs, fn(x) { seen[x] += 1; })`).
-            Value::Call(d, args) if loop_id != usize::MAX && self.loft_fns.contains(d) => {
+            Value::Call(d, args) if self.loft_fns.contains(d) => {
                 for (i, a) in args.iter().enumerate() {
                     if let Some(rec) = Self::built_record(a) {
-                        self.argument_builds.push((rec, *d, i, loop_id));
+                        self.all_argument_builds.push((rec, *d, i, loop_id));
+                        if loop_id != usize::MAX {
+                            self.argument_builds.push((rec, *d, i, loop_id));
+                        }
                     }
                 }
+            }
+            Value::FnRef(_, rec, _) if *rec != u16::MAX => {
+                self.every_build.insert(*rec);
             }
             Value::Return(v) | Value::Yield(v) => {
                 if let Some(rec) = Self::built_record(v) {
                     self.leaving.insert(rec);
+                }
+                if matches!(node.unspan(), Value::Return(_))
+                    && let Some(x) = Self::tail_var(v)
+                {
+                    *self.returned.entry(x).or_default() += 1;
                 }
             }
             _ => {}

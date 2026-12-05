@@ -11403,6 +11403,20 @@ impl FnWriter<'_> {
                     K::Void,
                 ))
             }
+            // `@FR-H-FreeNull` — the kept free (`OpFreeRefIfDistinct(v, OpNullRefSentinel())`,
+            // see the interpreter's `generate_call`): the plain free of a variable and its reset,
+            // with no identity or protection test (@PLN239 P1 S1).
+            ("OpFreeRefIfDistinct", [Value::Var(v), w])
+                if self.shapes[*v as usize] == CType::Ref
+                    && matches!(w.unspan(), Value::Call(n, a) if a.is_empty()
+                        && self.cx.data.def(*n).name() == "OpNullRefSentinel")
+                    && !crate::keys::env_set("LOFT_NO_KEPT_FREE") =>
+            {
+                Ok(E::new(
+                    format!("loft_free_var(cx, &{})", self.var(*v)),
+                    K::Void,
+                ))
+            }
             ("OpFreeRefIfDistinct", [Value::Var(v), w])
                 if self.shapes[*v as usize] == CType::Ref =>
             {
@@ -11941,7 +11955,7 @@ impl FnWriter<'_> {
             ("OpDistinctStore", [_, _]) => {
                 let (a, b) = self.two(name, args, ind)?;
                 Ok(E::new(
-                    format!("({}.store_nr != {}.store_nr)", as_ref(a)?, as_ref(b)?),
+                    format!("LOFT_DISTINCT_STORE({}, {})", as_ref(a)?, as_ref(b)?),
                     K::Cond,
                 ))
             }

@@ -1,0 +1,3 @@
+// q16: text, replace with a LONGER text, sibling read after
+fn reset(r: &text, c: const text) -> text { r = "a considerably longer replacement"; "[{c}]" }
+fn main() { s = "old"; x = reset(s, s); println("{x} {s}"); }

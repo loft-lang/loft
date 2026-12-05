@@ -10,7 +10,7 @@ use super::capture_builds::{CaptureBuilds, capture_build_backings};
 use super::insert_free::expr_ends_in_return;
 use super::returns::{collect_return_sources, last_non_free_result};
 use crate::data::{Data, DefType, Type, Value, v_if, v_set};
-use crate::fxhash::FxHashMap as HashMap;
+use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
 
 /// #682 — decide, per closure-record capture, whether the record ADOPTS the
@@ -191,7 +191,28 @@ fn cascade_before_record_frees(data: &mut Data, database: &crate::database::Stor
         {
             let data: &Data = data;
             let vars = &data.def(d).variables;
-            patch_statement_lists(&mut code, &mut |list| ops.patch(list, data, vars, database));
+            // `@PLN239` P1c S3 — a Confined or OneHolder record is released on one route only,
+            // so its cascade needs no liveness test: its own null test says whether it holds a
+            // store.  `LOFT_NO_CLASSED_CASCADE=1` keeps the liveness test.
+            let plain: HashSet<u16> =
+                if crate::env_once!(std::env::var_os("LOFT_NO_CLASSED_CASCADE").is_some()) {
+                    HashSet::default()
+                } else {
+                    crate::scopes::closure_classes(data, vars, &code)
+                        .into_iter()
+                        .filter(|&(_, k)| {
+                            matches!(
+                                k,
+                                crate::scopes::ClosureClass::Confined
+                                    | crate::scopes::ClosureClass::OneHolder
+                            )
+                        })
+                        .map(|(r, _)| r)
+                        .collect()
+                };
+            patch_statement_lists(&mut code, &mut |list| {
+                ops.patch(list, data, vars, database, &plain);
+            });
         }
         data.definitions[d as usize].code = code;
     }
@@ -230,6 +251,7 @@ impl ReleaseOps {
         data: &Data,
         vars: &Function,
         database: &crate::database::Stores,
+        plain: &HashSet<u16>,
     ) {
         let owes = list.iter().any(|op| {
             self.owed(data, vars, op).is_some() || Self::old_record(op, data, vars).is_some()
@@ -279,9 +301,13 @@ impl ReleaseOps {
                     let reguard = matches!(prev.unspan(), Value::If(test, _, _)
                         if matches!(test.unspan(), Value::Call(d, _)
                             if *d == self.conv || *d == self.live));
-                    out.push(if reguard { self.guarded(v, c) } else { prev });
+                    out.push(if reguard {
+                        self.guarded(v, c, plain.contains(&v))
+                    } else {
+                        prev
+                    });
                 } else {
-                    out.push(self.guarded(v, c));
+                    out.push(self.guarded(v, c, plain.contains(&v)));
                 }
             }
             out.push(op);
@@ -437,9 +463,12 @@ impl ReleaseOps {
         out
     }
 
-    fn guarded(&self, v: u16, c: u32) -> Value {
+    /// The cascade of record `v` as its release runs it: behind the store's liveness test, or
+    /// — `plain`, a record only one route releases — behind its own null test.
+    fn guarded(&self, v: u16, c: u32, plain: bool) -> Value {
+        let test = if plain { self.conv } else { self.live };
         v_if(
-            Value::Call(self.live, vec![Value::Var(v)]),
+            Value::Call(test, vec![Value::Var(v)]),
             Value::Call(c, vec![Value::Var(v)]),
             Value::Null,
         )

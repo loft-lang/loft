@@ -1,0 +1,12 @@
+// S6: an inline `f() ?? d` over a hash and a vector, d live after, outside a loop and inside one
+struct H { k: integer, v: integer }
+fn mk(c: boolean, n: integer) -> hash<H[k]>? { if c { [H { k: 1, v: n }] } else { null } }
+fn mv(c: boolean, n: integer) -> vector<integer>? { if c { [n, n + 1] } else { null } }
+fn hsum(x: hash<H[k]>) -> integer { n = 0; for r in x { n += r.v; } n }
+fn vsum(x: vector<integer>) -> integer { n = 0; for e in x { n += e; } n }
+fn main() {
+  d: hash<H[k]> = [H { k: 9, v: 900 }]; w = [5, 6];
+  a = "{hsum(mk(true, 7) ?? d)} {hsum(mk(false, 7) ?? d)} {vsum(mv(true, 3) ?? w)} {vsum(mv(false, 3) ?? w)}";
+  for i in 0..4 { a += " {hsum(mk(i % 2 == 0, i) ?? d)}/{vsum(mv(i % 2 == 1, i) ?? w)}"; }
+  println("{a} | {hsum(d)} {vsum(w)}");
+}

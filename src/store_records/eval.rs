@@ -91,17 +91,28 @@ impl Run<'_> {
             // @C180 (`capture_takeover`) — the release of an owner a closure may have taken over:
             // freed here, or handed to the record that outlives it; either way it leaves this
             // frame's hands.  Before a loop's re-mint the owner keeps its store or is reset to a
-            // fresh one: nothing this frame holds changes.  `LOFT_RECORDS_NO_TAKEOVER=1` reads
-            // both as the ops they are.
+            // fresh one, and at a pass's end it keeps its store, emptied, or is reset where a
+            // closure took it ("capture takeover clear"): nothing this frame holds changes.
+            // `LOFT_RECORDS_NO_TAKEOVER=1` reads each as the ops it is.
             Value::Block(b)
-                if matches!(b.name, "capture takeover" | "capture takeover mint")
-                    && !crate::env_once!(
-                        std::env::var_os("LOFT_RECORDS_NO_TAKEOVER").is_some()
-                    ) =>
+                if matches!(
+                    b.name,
+                    "capture takeover" | "capture takeover mint" | "capture takeover clear"
+                ) && !crate::env_once!(
+                    std::env::var_os("LOFT_RECORDS_NO_TAKEOVER").is_some()
+                ) =>
             {
                 let mut s = st;
+                // The release arm is the free, or the owner's drop hook then the free (a taken
+                // store whose hooks the closure runs, "owner release"): the free is last.
                 if b.name == "capture takeover"
                     && let Some(Value::If(_, _, free)) = b.operators.last().map(Value::unspan)
+                    && let free = match free.unspan() {
+                        Value::Block(r) if r.name == "owner release" => {
+                            r.operators.last().map_or(&Value::Null, Value::unspan)
+                        }
+                        f => f,
+                    }
                     && let Value::Call(_, a) = free.unspan()
                     && let Some(Value::Var(o)) = a.first().map(Value::unspan)
                 {

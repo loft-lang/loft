@@ -310,6 +310,7 @@ struct loft_cx {
     int h_policy_read;
     int h_untagged;
     int h_no_inline;
+    int h_no_narrow;
     int h_trace;
     /* the typed parse (`loft_parse.h`) */
     int rd_on;

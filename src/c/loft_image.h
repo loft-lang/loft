@@ -856,6 +856,46 @@ static char *loft_trie_read_as_own(loft_cx *cx, const char *dump) {
     return out;
 }
 
+/* placement::read_as_own: `dump` with each hash part written under a token this build reads
+ * (`placement::HASH_READS`: 2, 3, 4) given this build's own — the dump the same types have when
+ * written now, so an image that differs only there is read as it was written: a paged read
+ * reads such a table in place, a whole load's walk converts it (`loft_h_inline_densify`).
+ * malloc'd. */
+static char *loft_hash_read_as_own(loft_cx *cx, const char *dump) {
+    size_t n = strlen(dump);
+    char *out = (char *) malloc(n + 1);
+    if (!out) { fputs("loft: out of memory\n", stderr); abort(); }
+    size_t o = 0, from = 0, at = 0;
+    for (;;) {
+        const char *hit = strstr(dump + at, "hash<");
+        if (!hit) break;
+        size_t start = (size_t) (hit - dump);
+        at = start + 5;
+        /* A row names its hash type and then lays it out: both reach the same part, rewritten once. */
+        char before = start > 0 ? dump[start - 1] : ' ';
+        int word = (before >= '0' && before <= '9') || (before >= 'a' && before <= 'z') || (before >= 'A' && before <= 'Z');
+        if (start < from || word) continue;
+        const char *e = strstr(dump + start, ",elem_size=");
+        if (!e) break;
+        size_t end = (size_t) (e - dump) + 11;
+        while (end < n && dump[end] >= '0' && dump[end] <= '9') end++;
+        if (strncmp(dump + end, ",placement=", 11) != 0) continue;
+        const char *tok = dump + end + 11, *close = strchr(tok, ')');
+        if (!close) continue;
+        size_t tl = (size_t) (close - tok);
+        if (!((tl == 1 && (*tok == '2' || *tok == '3' || *tok == '4')))) continue;
+        memcpy(out + o, dump + from, end - from);
+        o += end - from;
+        memcpy(out + o, ",placement=" LOFT_PL_HASH, 11 + strlen(LOFT_PL_HASH));
+        o += 11 + strlen(LOFT_PL_HASH);
+        from = end + 11 + tl;
+        at = from;
+    }
+    memcpy(out + o, dump + from, n - from);
+    out[o + n - from] = 0;
+    return out;
+}
+
 /* `classify` over a sidecar's TEXT (`verdict_for_sidecar_text`): its layout must be this
  * program's for the type, else the image is refused, saying why; `text` is consumed.  1 when it
  * may be read as it is; 2 when `convert` (a whole load) and it differs only by the key order
@@ -916,19 +956,22 @@ static int loft_image_gate_text(loft_cx *cx, const char *path, char *text, const
     }
     ok = hash == sc->hash && strcmp(dump, sc->dump) == 0;
     cx->gate_trie_v1 = 0;
-    /* A trie written under placement token 1 reads as this build's (loft#2241): a paged read
-     * reads it as written, a whole load converts it once it can walk the type (`sc->types`,
-     * loft_trie_refile).  The key-order verdict is asked of the dump with its tries read as
-     * this build's, so an image old in both ways converts in both. */
-    if (!ok && (cx->gate_paged || sc->types)) {
-        char *own = loft_trie_read_as_own(cx, dump);
-        int trie_v1 = strcmp(own, dump) != 0;
-        if (trie_v1 && strcmp(own, sc->dump) == 0) ok = 1;
+    /* A hash written under placement token 2 or 3, and a trie under token 1, read as this
+     * build's (`placement::HASH_READS`, loft#2241): a paged read reads either as written; a whole
+     * load's walk makes an older inline table dense (`loft_h_inline_densify`) and converts a trie
+     * once it can walk the type (`sc->types`, loft_trie_refile).  The key-order verdict is asked
+     * of the dump with those parts read as this build's, so an image old in both ways converts
+     * in both. */
+    if (!ok) {
+        /* A hash part needs no walk of the type to be read as this build's; a trie part does. */
+        char *hash_own = loft_hash_read_as_own(cx, dump);
+        char *own = cx->gate_paged || sc->types ? loft_trie_read_as_own(cx, hash_own) : hash_own;
+        int trie_v1 = own != hash_own && strcmp(own, hash_own) != 0, older = strcmp(own, dump) != 0;
+        if (older && strcmp(own, sc->dump) == 0) ok = 1;
         else if (convert && sc->rekey && loft_dump_old_order(cx, own, sc->dump)) ok = 2;
         cx->gate_trie_v1 = ok && trie_v1;
-        free(own);
-    } else if (!ok && convert && sc->rekey && loft_dump_old_order(cx, dump, sc->dump)) {
-        ok = 2;
+        if (own != hash_own) free(own);
+        free(hash_own);
     }
     /* Any other layout is converted by a whole load that carries the program's own description
      * (`layout_changed`, then `load_upgraded`); 3 says so. */
@@ -1698,28 +1741,54 @@ static uint32_t *loft_vc_hash_entries(loft_cx *cx, loft_store_t *s, uint32_t cla
     }
     uint64_t used = 0;
     if (inl) {
-        uint32_t count = 1u << ((flags >> LOFT_H_COUNT_SHIFT) & 31);
-        if ((uint64_t) LOFT_H_RESERVED + (uint64_t) count * (8 + stride) / 8 > room) {
+        /* A table without `DENSE` is read as it was written, each entry at its bucket. */
+        int dense = (flags & LOFT_H_DENSE) != 0, narrow = (flags & LOFT_H_NARROW) != 0;
+        uint32_t count = 1u << ((flags >> LOFT_H_COUNT_SHIFT) & 31), sb = narrow ? 4 : 8;
+        if (narrow && (!dense || count > LOFT_H_NARROW_MAX)) {
+            LOFT_VC_BAD("hash table record %u says narrow buckets with %u buckets%s", claim, count,
+                        dense ? "" : " and entries at their buckets");
+            return 0;
+        }
+        uint32_t places = dense ? loft_h_inline_capacity(cx, count) : count;
+        if ((uint64_t) LOFT_H_RESERVED + ((uint64_t) count * sb + (uint64_t) places * stride + 7) / 8 > room) {
             LOFT_VC_BAD("hash table record %u says %u buckets and is %u words", claim, count, room);
             return 0;
         }
         uint32_t *out = (uint32_t *) malloc(((size_t) count + 1) * 2 * sizeof(uint32_t));
-        if (!out) { fputs("loft: out of memory\n", stderr); abort(); }
-        uint32_t e0 = loft_h_ent0(cx, count);
+        uint8_t *named = dense ? (uint8_t *) calloc((size_t) places + 1, 1) : NULL;
+        if (!out || (dense && !named)) { fputs("loft: out of memory\n", stderr); abort(); }
+        uint32_t e0 = loft_h_ent0(cx, count, sb);
         for (uint32_t at = 0; at < count; at++) {
-            uint32_t seq = loft_u32(cx, s, claim, LOFT_H_BUCKET0 + at * 8);
+            uint32_t seq = loft_h_bucket_seq(loft_u32(cx, s, claim, LOFT_H_BUCKET0 + at * sb), narrow);
             if (seq != 0) used++;
-            if (seq != 0 && seq != LOFT_H_TOMB) {
-                out[2 * *n] = claim;
-                out[2 * *n + 1] = e0 + at * stride;
-                (*n)++;
+            if (seq == 0 || seq == LOFT_H_TOMB) continue;
+            if (dense && (seq > places || named[seq])) {
+                LOFT_VC_BAD("hash table record %u names entry %u twice or past its %u places", claim, seq, places);
+                free(out);
+                free(named);
+                *n = 0;
+                return 0;
             }
+            if (dense) named[seq] = 1;
+            out[2 * *n] = claim;
+            out[2 * *n + 1] = dense ? loft_h_inline_pos(cx, e0, seq, stride) : e0 + at * stride;
+            (*n)++;
         }
+        free(named);
         uint32_t live = loft_u32(cx, s, claim, LOFT_H_INLINE_LEN_FLD), tombs = loft_u32(cx, s, claim, LOFT_AR_FREE_FLD);
         uint64_t said = (uint64_t) live + tombs;
-        if (used > said || said > count) {
+        if (used > said || said > places) {
             LOFT_VC_BAD("hash table record %u has %llu buckets in use of %u and says %u entries and %u removed", claim,
                         (unsigned long long) used, count, live, tombs);
+            free(out);
+            *n = 0;
+            return 0;
+        }
+        /* The next insertion number follows the ones handed out: an insert files at it, so one
+         * past the entry area would write outside the record. */
+        uint32_t next = loft_u32(cx, s, claim, LOFT_AR_NEXT_FLD);
+        if (dense && (uint64_t) (next ? next : 1) - 1 != said) {
+            LOFT_VC_BAD("hash table record %u hands out entry %u next and says %llu filed", claim, next, (unsigned long long) said);
             free(out);
             *n = 0;
             return 0;
@@ -2131,6 +2200,10 @@ static void loft_validate_claims_at(loft_cx *cx, const loft_tdesc *T, uint32_t n
             loft_ref e = { r.store_nr, ents[2 * i], ents[2 * i + 1], 0 };
             loft_validate_claims(cx, T, nt, d->elem, e, problems);
         }
+        /* `(S-Inline)` — a table written with its entries at their buckets, sound as written, is
+         * made dense before anything reads it through this build's placement. */
+        if (ents && *problems == 0 && loft_h_written_at_buckets(cx, s, cur) && !loft_h_inline_densify(cx, s, cur))
+            LOFT_VC_BAD("hash table record %u holds more entries than its buckets keep", cur);
         free(ents);
         return;
     }

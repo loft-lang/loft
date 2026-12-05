@@ -9612,7 +9612,8 @@ impl Parser {
             self.context = c_nr;
             let len = self.cl("OpLengthVector", &[Value::Var(self_var)]);
             let start = self.cl("OpMinInt", &[len, Value::Var(n_var)]);
-            let walk = self.elements_loop_from(&Value::Var(self_var), 0, &elem_tp, target, start);
+            let walk =
+                self.elements_loop_from(&Value::Var(self_var), 0, &elem_tp, target, start, None);
             self.finish_drop_cascade(c_nr, vec![walk], outer_vars, outer_context);
         }
     }
@@ -9711,24 +9712,32 @@ impl Parser {
             }
             let cascade = self.data.drop_cascade_nr(t);
             let target = if cascade == u32::MAX { hook } else { cascade };
-            let self_var = self.data.def(target).variables.var("self");
-            let code = &mut self.data.definitions[target as usize].code;
-            let armed = matches!(code, Value::Block(bl)
-                if matches!(bl.operators.first(), Some(Value::Call(d, _)) if *d == enter));
-            if armed || self_var == u16::MAX {
-                continue;
-            }
-            let tp = Value::Int(i32::from(kt));
-            let first = Value::Call(enter, vec![Value::Var(self_var), tp.clone()]);
-            let last = Value::Call(leave, vec![Value::Var(self_var), tp]);
-            match code {
-                Value::Block(bl) if matches!(bl.result.base(), Type::Void) => {
-                    bl.operators.insert(0, first);
-                    bl.operators.push(last);
+            // The except cascade is the outermost release of a record whose store a closure
+            // took over through one member (`capture_takeover`): bracketed the same.
+            let except = self.data.drop_cascade_except_nr(t);
+            for target in [target, except] {
+                if target == u32::MAX {
+                    continue;
                 }
-                _ => {
-                    let body = std::mem::replace(code, Value::Null);
-                    *code = v_block(vec![first, body, last], Type::Void, "drop_once");
+                let self_var = self.data.def(target).variables.var("self");
+                let code = &mut self.data.definitions[target as usize].code;
+                let armed = matches!(code, Value::Block(bl)
+                    if matches!(bl.operators.first(), Some(Value::Call(d, _)) if *d == enter));
+                if armed || self_var == u16::MAX {
+                    continue;
+                }
+                let tp = Value::Int(i32::from(kt));
+                let first = Value::Call(enter, vec![Value::Var(self_var), tp.clone()]);
+                let last = Value::Call(leave, vec![Value::Var(self_var), tp]);
+                match code {
+                    Value::Block(bl) if matches!(bl.result.base(), Type::Void) => {
+                        bl.operators.insert(0, first);
+                        bl.operators.push(last);
+                    }
+                    _ => {
+                        let body = std::mem::replace(code, Value::Null);
+                        *code = v_block(vec![first, body, last], Type::Void, "drop_once");
+                    }
                 }
             }
         }
@@ -9828,17 +9837,63 @@ impl Parser {
                 .add_attribute(&mut self.lexer, c_nr, "self", self_tp);
             made.push((t, c_nr));
         }
+        self.synth_drop_excepts(&targets);
         for (t, c_nr) in made {
             if t == self.data.iterator_def() {
                 self.fill_handle_release(t, c_nr);
             } else if self.data.def_type(t) == DefType::Enum {
                 self.fill_enum_drop_cascade(t, c_nr);
             } else {
-                self.fill_drop_cascade(t, c_nr);
+                self.fill_drop_cascade(t, c_nr, false);
             }
         }
         // After the cascades exist: the bracket goes around the outermost release.
         self.arm_drop_marks();
+    }
+
+    /// `@FR-L-CapOwn`, @C180 — give each struct among `targets` whose cascade releases a member
+    /// its `OpDropAllExcept(self, skip, depth, at)`: what a record's end runs when a closure took
+    /// over its store through one member, whose hooks the closure then runs
+    /// (`capture_takeover`).  Declared with the cascades, before any body is filled, because an
+    /// except body calls the except of the embedded record the path runs through.
+    fn synth_drop_excepts(&mut self, targets: &[u32]) {
+        let mut excepts: Vec<(u32, u32)> = Vec::new();
+        for &t in targets {
+            if self.data.def_type(t) != DefType::Struct
+                || self.data.def(t).name().starts_with("__closure_")
+                || (self.cascade_fields(t).is_empty()
+                    && self.cascade_vectors(t).is_empty()
+                    && self.cascade_shared_vectors(t).is_empty()
+                    && self.cascade_keyed(t).is_empty()
+                    && self.cascade_fn_fields(t).is_empty())
+            {
+                continue;
+            }
+            let name = self.data.drop_cascade_key(t, "OpDropAllExcept");
+            let x_nr = self.declare_cascade(t, &name);
+            self.data.set_returned(x_nr, Type::Void);
+            let self_tp = self.cascade_self_type(t);
+            for (arg, tp) in [
+                ("self", self_tp),
+                ("skip", crate::data::I32.clone()),
+                ("depth", crate::data::I32.clone()),
+                ("at", Self::except_at_type(&self.data)),
+            ] {
+                let _ = self.data.add_attribute(&mut self.lexer, x_nr, arg, tp);
+            }
+            excepts.push((t, x_nr));
+        }
+        for (t, x_nr) in excepts {
+            self.fill_drop_cascade(t, x_nr, true);
+        }
+    }
+
+    /// The type of an except cascade's `at` argument: the untyped `reference` an `OpEqRef`
+    /// compares, taken from that operator's own signature so the two cannot drift.
+    fn except_at_type(data: &crate::data::Data) -> Type {
+        data.def(data.def_nr("OpEqRef")).attributes()[0]
+            .typedef
+            .clone()
     }
 
     /// @PLN196 — the name of the function that fills field `a_nr` of struct `d_nr` with its
@@ -10695,10 +10750,12 @@ impl Parser {
         elem_tp: &Type,
         target: u32,
     ) -> Value {
-        self.elements_loop_from(field, idx, elem_tp, target, Value::Int(0))
+        self.elements_loop_from(field, idx, elem_tp, target, Value::Int(0), None)
     }
 
-    /// [`Self::drop_elements_loop`] from element `start` on — the copy tail's walk.
+    /// [`Self::drop_elements_loop`] from element `start` on — the copy tail's walk.  With `at`
+    /// (an except cascade's argument), the element whose reference equals `at` is skipped: a
+    /// closure took the store over through that element and runs its hooks itself.
     fn elements_loop_from(
         &mut self,
         field: &Value,
@@ -10706,6 +10763,7 @@ impl Parser {
         elem_tp: &Type,
         target: u32,
         start: Value,
+        at: Option<u16>,
     ) -> Value {
         let int_tp = self
             .data
@@ -10738,6 +10796,11 @@ impl Parser {
         };
         let live = self.cl("OpConvBoolFromRef", &[Value::Var(e_var)]);
         let step = self.cl("OpAddInt", &[Value::Var(i_var), Value::Int(1)]);
+        let mut release = Value::Call(target, vec![Value::Var(e_var)]);
+        if let Some(at) = at {
+            let taken = self.cl("OpEqRef", &[Value::Var(e_var), Value::Var(at)]);
+            release = v_if(taken, Value::Null, release);
+        }
 
         let body = vec![
             v_if(
@@ -10746,11 +10809,7 @@ impl Parser {
                 Value::Null,
             ),
             crate::data::v_set(e_var, read),
-            v_if(
-                live,
-                Value::Call(target, vec![Value::Var(e_var)]),
-                Value::Null,
-            ),
+            v_if(live, release, Value::Null),
             crate::data::v_set(i_var, step),
         ];
         v_block(
@@ -10908,8 +10967,16 @@ impl Parser {
     }
 
     /// Build the body of the cascade declared for `t` — see [`Self::synth_drop_cascades`].
-    fn fill_drop_cascade(&mut self, t: u32, c_nr: u32) {
-        let name = Self::drop_cascade_name(&self.data, t);
+    /// With `except`, the body of `t`'s `OpDropAllExcept(self, skip, depth, at)`
+    /// ([`Data::drop_cascade_except_nr`](crate::data::Data::drop_cascade_except_nr)): the same
+    /// releases, less the member the path names ([`Self::skip_member`]), and an embedded
+    /// record the path runs through released by its own except cascade.
+    fn fill_drop_cascade(&mut self, t: u32, c_nr: u32, except: bool) {
+        let name = if except {
+            self.data.drop_cascade_key(t, "OpDropAllExcept")
+        } else {
+            Self::drop_cascade_name(&self.data, t)
+        };
         let file = self.data.def(t).position().file;
         let mut vars = Function::new(&name, file.as_str());
         // The declaration's own answer, so the body and the signature cannot disagree about
@@ -10918,6 +10985,21 @@ impl Parser {
         let self_var = vars.add_variable("self", &self_tp, &mut self.lexer);
         vars.become_argument(self_var);
         vars.defined(self_var);
+        let path = except.then(|| {
+            let mut arg = |n: &str| {
+                let v = vars.add_variable(n, &crate::data::I32, &mut self.lexer);
+                vars.become_argument(v);
+                vars.defined(v);
+                v
+            };
+            let (skip, depth) = (arg("skip"), arg("depth"));
+            // `at` names the one ELEMENT the closure captured (`mk(vs[0])`), by reference: an
+            // element walk skips it; a path-only except is handed the null reference.
+            let at = vars.add_variable("at", &Self::except_at_type(&self.data), &mut self.lexer);
+            vars.become_argument(at);
+            vars.defined(at);
+            (skip, depth, at)
+        });
         // Build the body with the cascade's OWN table current, so anything `get_val` mints
         // for a field read lands in the function that will hold the code.
         let outer_vars = std::mem::replace(&mut self.vars, vars);
@@ -10953,7 +11035,9 @@ impl Parser {
                 Value::Var(self_var),
                 u32::MAX,
             );
-            let loop_code = self.drop_elements_loop(&field, n, &elem_tp, target);
+            let at = path.map(|(_, _, at)| at);
+            let loop_code = self.elements_loop_from(&field, n, &elem_tp, target, Value::Int(0), at);
+            let loop_code = self.skip_member(path, off, loop_code);
             ops.push(loop_code);
         }
         let inline = self.cascade_vectors(t).len();
@@ -10969,8 +11053,11 @@ impl Parser {
                 &[Value::Var(self_var), Value::Int(i32::from(off))],
             );
             let live = self.cl("OpConvBoolFromRef", std::slice::from_ref(&field));
-            let walk = self.drop_elements_loop(&field, inline + n, &elem_tp, target);
-            ops.push(v_if(live, walk, Value::Null));
+            let at = path.map(|(_, _, at)| at);
+            let walk =
+                self.elements_loop_from(&field, inline + n, &elem_tp, target, Value::Int(0), at);
+            let release = self.skip_member(path, off, v_if(live, walk, Value::Null));
+            ops.push(release);
         }
         // loft#1601 — a keyed field's records release the generator frames they hold, and
         // only those (`(H-Drop-Not)` keeps their hooks out).
@@ -10980,8 +11067,25 @@ impl Parser {
                 continue;
             }
             let field = self.get_val(&ktp, false, u32::from(off), Value::Var(self_var), u32::MAX);
-            ops.push(Value::Call(walk, vec![field]));
+            let release = self.skip_member(path, off, Value::Call(walk, vec![field]));
+            ops.push(release);
         }
+        self.push_field_releases(t, self_var, path, &mut ops);
+        self.push_closure_releases(t, self_var, path, &mut ops);
+
+        self.finish_drop_cascade(c_nr, ops, outer_vars, outer_context);
+    }
+
+    /// The releases of `t`'s embedded and pointer record fields, last declared first: each
+    /// field's cascade, guarded on the field being written — and in an except cascade (`path`),
+    /// less the member the path names, through the except of a record it runs through.
+    fn push_field_releases(
+        &mut self,
+        t: u32,
+        self_var: u16,
+        path: Option<(u16, u16, u16)>,
+        ops: &mut Vec<Value>,
+    ) {
         for (off, ftype, fd) in self.cascade_fields(t).into_iter().rev() {
             let target = self.data.drop_cascade_nr(fd);
             if target == u32::MAX {
@@ -10999,6 +11103,8 @@ impl Parser {
             // the author's release against a record that does not exist.
             let live = self.cl("OpConvBoolFromRef", std::slice::from_ref(&field));
             let mut call = Value::Call(target, vec![field.clone()]);
+            let pointer =
+                matches!(ftype.base(), Type::Reference(_, deps) if deps.is_pointer_marker());
             // `@FR-H-RefHome` — a stored `reference<T>` names a record the holder owns only
             // when it lies in the holder's own store (a literal or call result built there);
             // a record of another store has an owner of its own, whose end releases it, so
@@ -11006,25 +11112,36 @@ impl Parser {
             // A CLOSURE record's capture is not such a field: the capture it releases is one
             // it owns, in whatever store it adopted (`@FR-L-CapOwn`), so that release stays
             // unconditional.
-            if matches!(ftype.base(), Type::Reference(_, deps) if deps.is_pointer_marker())
-                && !self.data.def(t).name().starts_with("__closure_")
-            {
-                let elsewhere = self.cl("OpDistinctStore", &[field, Value::Var(self_var)]);
+            if pointer && !self.data.def(t).name().starts_with("__closure_") {
+                let elsewhere = self.cl("OpDistinctStore", &[field.clone(), Value::Var(self_var)]);
                 call = Value::If(Box::new(elsewhere), Box::new(Value::Null), Box::new(call));
             }
-            let release = Value::If(Box::new(live), Box::new(call), Box::new(Value::Null));
+            let mut release = Value::If(
+                Box::new(live.clone()),
+                Box::new(call),
+                Box::new(Value::Null),
+            );
+            if let Some(path) = path
+                && !pointer
+            {
+                release = self.except_descend(path, (off, fd), field, live, release);
+            }
+            let release = self.skip_member(path, off, release);
             ops.push(release);
         }
-        self.push_closure_releases(t, self_var, &mut ops);
-
-        self.finish_drop_cascade(c_nr, ops, outer_vars, outer_context);
     }
 
     /// `@FR-L-CapOwn` — the releases a record type's cascade owes for closures: a fn field's
     /// closure record, built in the record's own store, runs its cascade; a closure record
     /// itself releases the stores it adopted — last, after every walk over what they hold,
     /// and by nothing in the store runtime.
-    fn push_closure_releases(&mut self, t: u32, self_var: u16, ops: &mut Vec<Value>) {
+    fn push_closure_releases(
+        &mut self,
+        t: u32,
+        self_var: u16,
+        path: Option<(u16, u16, u16)>,
+        ops: &mut Vec<Value>,
+    ) {
         // `@FR-L-CapOwn` — a fn field's closure record, built in this record's store: its
         // cascade releases what it adopted, before the store that holds it goes.
         for (off, record) in self.cascade_fn_fields(t) {
@@ -11042,7 +11159,9 @@ impl Parser {
             );
             let child = self.cl("OpRefFromChildRec", &[field]);
             let live = self.cl("OpConvBoolFromRef", std::slice::from_ref(&child));
-            ops.push(v_if(live, Value::Call(target, vec![child]), Value::Null));
+            let release = v_if(live, Value::Call(target, vec![child]), Value::Null);
+            let release = self.skip_member(path, off, release);
+            ops.push(release);
         }
         // `@FR-L-CapOwn` — last, after every walk over what they hold: the stores the record
         // adopted are released by its cascade, and by nothing in the store runtime.
@@ -11094,6 +11213,55 @@ impl Parser {
                 Value::Null,
             ));
         }
+    }
+
+    /// In an except cascade, the release of the embedded record `fd` at offset `off` where the
+    /// path runs THROUGH it (`depth > 1`, `skip` inside its bytes): its own except cascade, with
+    /// the path below it; `release` elsewhere.  A record without an except cascade owns no
+    /// member a path can name, so its release is returned as it is.
+    fn except_descend(
+        &mut self,
+        (skip, depth, elem): (u16, u16, u16),
+        (off, fd): (u16, u32),
+        field: Value,
+        live: Value,
+        release: Value,
+    ) -> Value {
+        let inner = self.data.drop_cascade_except_nr(fd);
+        if inner == u32::MAX {
+            return release;
+        }
+        let size = i32::from(self.database.size(self.data.def(fd).known_type()));
+        let at = Value::Int(i32::from(off));
+        let end = Value::Int(i32::from(off) + size);
+        let below = self.cl("OpLtInt", &[Value::Int(1), Value::Var(depth)]);
+        let from = self.cl("OpLeInt", &[at.clone(), Value::Var(skip)]);
+        let before = self.cl("OpLtInt", &[Value::Var(skip), end]);
+        let within = v_if(
+            below,
+            v_if(from, before, Value::Boolean(false)),
+            Value::Boolean(false),
+        );
+        let rest = self.cl("OpMinInt", &[Value::Var(skip), at]);
+        let up = self.cl("OpMinInt", &[Value::Var(depth), Value::Int(1)]);
+        let part = v_if(
+            live,
+            Value::Call(inner, vec![field, rest, up, Value::Var(elem)]),
+            Value::Null,
+        );
+        v_if(within, part, release)
+    }
+
+    /// In an except cascade (`path` holds its `skip` and `depth` arguments), the release of the
+    /// member at offset `off` runs unless the path names that member: one level down
+    /// (`depth == 1`) at that offset.  Without a path the release is returned as it is.
+    fn skip_member(&mut self, path: Option<(u16, u16, u16)>, off: u16, release: Value) -> Value {
+        let Some((skip, depth, _)) = path else {
+            return release;
+        };
+        let level = self.cl("OpEqInt", &[Value::Var(depth), Value::Int(1)]);
+        let at = self.cl("OpEqInt", &[Value::Var(skip), Value::Int(i32::from(off))]);
+        v_if(v_if(level, at, Value::Boolean(false)), Value::Null, release)
     }
 
     /// Install a cascade's built body and restore the parser's table — the tail both shapes

@@ -628,6 +628,25 @@ the hidden return buffer: built where it must end up, the exits deliver nothing,
 reused across calls.  The bisect step for a wrong vector return, a leak at a vector-returning
 call, or values accumulating across calls.  `LOFT_TRACE_ADOPT=1` names the declining gate.
 
+## Lowering: store guards with one answer
+
+A store guard tests at run time whether two names hold one store: `OpFreeRefIfDistinct(w, r)`
+frees `w` unless it is `r`'s store, and `if OpDistinctStore(w, r) <hook>` runs a release on the
+same test.  Each pass below proves a guard has one answer on every run and writes that answer
+(@PLN239, [RUNTIME_LIFETIME.md](RUNTIME_LIFETIME.md) M3).  They run on the closed program
+(`compile::close_program`), so both backends take the lowered form.  Each switch keeps every
+guard its pass would lower, and is the first bisect step for a use after free or a missing
+release that appeared with that pass.  The falsifiers are `LOFT_STRICT_STORES=1` and
+`LOFT_POISON=1` against hand-computed values.
+
+| switch | pass | lowers | report |
+|---|---|---|---|
+| `LOFT_NO_BUFFER_GUARDS=1` | `opt::buffer_guards` | a call-buffer guard over a buffer the caller never puts a store in: the guard goes, or becomes the plain free of the answer | `LOFT_BUFFER_GUARDS=report` |
+| `LOFT_NO_PREBUILD_GUARDS=1` | `opt::prebuild_guards` | a closure build's displaced-capture release where the build runs once per frame: the guard goes | — |
+| `LOFT_NO_ALIAS_GUARDS=1` | `opt::alias_guards` | a guard between two names that no route in the function can make one store (Sets, calls naming two stores, type deps; every argument and captured local counted as one): the free plain, the hook unguarded | `LOFT_ALIAS_GUARDS=report` |
+| `LOFT_NO_ARM_RELEASE=1` | `Scopes::join_released_per_arm` (scope pass) | a return join of locals: each source released, hook then store, in the arms that do not hand it up, instead of after the join under a store test | — |
+| `LOFT_NO_NCC_ARM_COPY=1` | `Parser::block_result` (parse time) | a `??` tail whose subject is the return buffer: its default arm copied into the buffer where it stands, instead of the join bound whole and copied under a store test | — |
+
 ## Layout: out-of-line fields
 
 **A field whose type would contain its host is a child record (@C159, `@FR-L-OutOfLine`,

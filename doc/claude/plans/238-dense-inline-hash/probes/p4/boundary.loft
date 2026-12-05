@@ -1,0 +1,20 @@
+// @FR-S-Inline: a narrow table grows past 2^24 buckets (2^23 entries at the half load) and is
+// rebuilt with 8-byte buckets.  k = 3i, v = i, i in 0 … 8,999,999: Σv = 40,499,995,500,000.
+// Then i mod 5 = 0 removed (1,800,000, Σ 5·Σ0…1,799,999 = 8,099,995,500,000): 7,200,000 live,
+// Σ 32,400,000,000,000.  k 3·8,400,001 (past the boundary) is v 8,400,001; k 15 (i 5) is gone.
+struct E { k: integer, v: integer }
+fn main() {
+  h: hash<E[k]> = [];
+  n = 9000000;
+  fi = 0;
+  while fi < n { h += [E { k: fi * 3, v: fi }]; fi += 1 }
+  s = 0;
+  for i in 0..n { s += h[i * 3]!.v }
+  for i in 0..n { if i % 5 == 0 { h[i * 3] = null } }
+  t = 0;
+  miss = 0;
+  for i in 0..n { e = h[i * 3]; if e == null { miss += 1 } else { t += e.v } }
+  w = 0;
+  for e in unordered(h) { w += e.v }
+  println("boundary {s} {len(h)} {t} {miss} {w} {h[25200003]!.v} {h[15] == null} {h[1] == null}");
+}

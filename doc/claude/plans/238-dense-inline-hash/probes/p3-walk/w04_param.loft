@@ -1,0 +1,15 @@
+// @FR-I-Remove — the walked hash is a parameter; the caller sees the removals: 0…19, keys
+// below 15 removed: 5 left (15…19), Σ 85.
+// @EXPECT: param 5 85
+struct S16 { k: integer, v: integer }
+fn prune(h: hash<S16[k]>, below: integer) {
+  for e in h { if e.k < below { e#remove; } }
+}
+fn main() {
+  h: hash<S16[k]> = [];
+  for i in 0..20 { h += [S16 { k: i, v: i }]; }
+  prune(h, 15);
+  s = 0;
+  for e in h { s += e.v; }
+  println("param {len(h)} {s}");
+}

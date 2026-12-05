@@ -3346,9 +3346,10 @@ fn a_keyed_verify_c_build_names_a_fast_path_that_answers_wrong() {
             "LOFT_KEYED_VERIFY: the exact descent answers record",
         ),
         (
+            // The cell's table is inline: its lookup is `(S-Inline)`'s walk, not the arena one.
             "typed",
-            "                if (have == key) return e;",
-            "                if (have == key && key != 7) return e;",
+            "            if (have == key) {\n                loft_ref e = { c.store_nr, claim, loft_h_inline_pos(",
+            "            if (have == key && key != 7) {\n                loft_ref e = { c.store_nr, claim, loft_h_inline_pos(",
             "null 300 4\n",
             "LOFT_KEYED_VERIFY: the typed lookup answers 0+0 where the general one answers",
         ),

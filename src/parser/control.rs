@@ -2199,6 +2199,37 @@ impl Parser {
         // where the concrete return type is known anyway.
         let in_generic_template = self.context != u32::MAX
             && matches!(self.data.def(self.context).def_type(), DefType::Generic);
+        // @PLN239 P2 S5, `@FR-F-Ret` — a `??` tail whose subject is the return buffer itself
+        // (`palt(p) ?? p`: pass 1 renamed the `??` temp onto it) answers the buffer on its present
+        // arm, and only its default arm can hand up something else.  That arm is copied into the
+        // buffer where it stands — the buffer has just tested absent there, so the copy needs no
+        // store test — and the tail then answers the buffer on both arms.  Bound whole instead
+        // (below), the join was copied into the buffer under `OpDistinctStore(join, buffer)`,
+        // a test of which arm ran.  `LOFT_NO_NCC_ARM_COPY=1` binds it whole.
+        if !self.first_pass
+            && !in_generic_template
+            && context == "return from block"
+            && !self.data.def(self.context).returned_ref
+            && !crate::env_once!(std::env::var_os("LOFT_NO_NCC_ARM_COPY").is_some())
+            && let Type::Reference(td, _) | Type::Enum(td, true, _) = result.base()
+        {
+            let td = *td;
+            let tests = PresenceTests {
+                conv: self.data.def_nr("OpConvBoolFromRef"),
+                not: self.data.def_nr("OpNot"),
+                is_null: self.data.def_nr("OpRefIsNull"),
+            };
+            if let Some(last) = l.last_mut()
+                && let Some(x) = ncc_present_subject(last, &tests)
+                && self.is_promoted_buffer(x)
+                && let Some(f) = ncc_default_arm_of_buffer(last, x, &tests)
+            {
+                self.state_route("block_result=ncc-arm-copy");
+                let outer = std::mem::replace(&mut self.ret_buffer_tested_absent, true);
+                self.materialize_return_into(td, f, x);
+                self.ret_buffer_tested_absent = outer;
+            }
+        }
         if !self.first_pass
             && !in_generic_template
             && context == "return from block"
@@ -2476,6 +2507,21 @@ impl Parser {
     }
 
     /// [`Self::tail_is_borrowing_branch`] asked of one value.
+    /// Is `x` the local pass 1 renamed onto this function's hidden return buffer?  It is an
+    /// argument by pass 2, but it holds what this frame put there, not a caller's value.
+    fn is_promoted_buffer(&self, x: u16) -> bool {
+        if self.context == u32::MAX || !self.vars.is_argument(x) {
+            return false;
+        }
+        let name = self.vars.name(x);
+        let def = self.data.def(self.context);
+        name != "__retbuf"
+            && def
+                .attr_names
+                .get(name)
+                .is_some_and(|&a| def.attributes()[a].hidden)
+    }
+
     fn is_borrowing_branch(&self, tail: &Value) -> bool {
         fn arm_params(v: &Value, vars: &crate::variables::Function, out: &mut Vec<u16>) -> bool {
             match v.unspan() {
@@ -10546,7 +10592,11 @@ impl Parser {
     /// The source of [`Self::unless_source_is_buffer`]'s guard, where there is one.
     fn copy_source_may_be_buffer(&self, orig: &Value) -> Option<u16> {
         match orig.unspan() {
-            Value::Var(src) if self.ret_copy_may_alias && crate::keys::self_copy_guard() => {
+            Value::Var(src)
+                if self.ret_copy_may_alias
+                    && !self.ret_buffer_tested_absent
+                    && crate::keys::self_copy_guard() =>
+            {
                 Some(*src)
             }
             _ => None,
@@ -10557,6 +10607,11 @@ impl Parser {
         let td = self.return_copy_type(td);
         if let Value::Return(inner) = tail {
             return self.materialize_return_into(td, inner, w);
+        }
+        // `@FR-F-Ret`, loft#2673 — a leaf that IS the buffer is already where the copy would put
+        // it; copied, `OpDatabase(w)` cleared the record and the copy read the cleared record.
+        if matches!(tail.unspan(), Value::Var(v) if *v == w) {
+            return;
         }
         // A branch that can yield null is copied ARM BY ARM, and a null arm is left as it
         // is: `OpCopyRecord` of the whole branch filled `w` on the null path too, so
@@ -17905,4 +17960,57 @@ fn assigns_var(op: &Value, v: u16) -> bool {
         }
     });
     found
+}
+
+/// The operators a presence test is spelled with, by definition number.
+struct PresenceTests {
+    conv: u32,
+    not: u32,
+    is_null: u32,
+}
+
+/// @PLN239 P2 S5 — the default arm of a `??` block (`ncc`) whose subject is the return buffer
+/// `w`: `{ w = <call>; if OpConvBoolFromRef(w) w else <default> }`.  `None` for any other shape.
+fn ncc_default_arm_of_buffer<'a>(
+    tail: &'a mut Value,
+    w: u16,
+    tests: &PresenceTests,
+) -> Option<&'a mut Value> {
+    let Value::Block(bl) = tail.unspan_mut() else {
+        return None;
+    };
+    if bl.name != "ncc" {
+        return None;
+    }
+    let Value::If(c, t, f) = bl.operators.last_mut()?.unspan_mut() else {
+        return None;
+    };
+    let is_w = |v: &Value| matches!(v.unspan(), Value::Var(x) if *x == w);
+    let tested = match c.unspan() {
+        Value::Call(d, a) if *d == tests.conv && a.len() == 1 => is_w(&a[0]),
+        Value::Call(d, a) if *d == tests.not && a.len() == 1 => {
+            matches!(a[0].unspan(), Value::Call(n, b) if *n == tests.is_null && b.len() == 1 && is_w(&b[0]))
+        }
+        _ => false,
+    };
+    (tested && is_w(t)).then_some(&mut **f)
+}
+
+/// The local a `??` block (`ncc`) tests and answers on its present arm:
+/// `{ …; if OpConvBoolFromRef(x) x else … }` answers `Some(x)`.
+fn ncc_present_subject(tail: &Value, tests: &PresenceTests) -> Option<u16> {
+    let Value::Block(bl) = tail.unspan() else {
+        return None;
+    };
+    if bl.name != "ncc" {
+        return None;
+    }
+    let Value::If(_, t, _) = bl.operators.last()?.unspan() else {
+        return None;
+    };
+    let Value::Var(x) = t.unspan() else {
+        return None;
+    };
+    let mut probe = tail.clone();
+    ncc_default_arm_of_buffer(&mut probe, *x, tests).map(|_| *x)
 }

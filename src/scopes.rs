@@ -124,6 +124,8 @@ pub(crate) use backings::tuple_projection_of;
 use capture_adoption::mark_borrowed_captures;
 pub(crate) use capture_builds::CaptureBuilds;
 use closure_keep::ClosureKeep;
+pub(crate) use closure_keep::pass_confined_records;
+pub use closure_keep::{ClosureClass, closure_classes};
 use confinement::{relocate_null_init, rest_store_oracle, store_confinement, store_lifetime_guard};
 use disturbance::Disturbance;
 pub use disturbance::{DisturbedParams, ViewCause, disturbed_params_map};

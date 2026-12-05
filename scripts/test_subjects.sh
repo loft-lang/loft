@@ -132,7 +132,7 @@ subject_paths() {
     (scopes)   echo '^src/scopes\.rs|^src/scopes/|^src/store_records|^src/use_analysis\.rs|^src/ownership_cfg\.rs|^src/copy_manifest\.rs|^src/const_fn\.rs|^src/compact\.rs|^src/repeat_run\.rs|^src/byte_copy\.rs|^src/vec_copy\.rs|^src/text_run\.rs|^src/pure_reuse\.rs|^src/shared_call\.rs|^src/bound_append\.rs|^src/forward_result\.rs|^src/literal_append\.rs' ;;
     (codegen)  echo '^src/opt/|^src/compile\.rs|^src/value_record\.rs|^src/leaf_inline\.rs|^src/ctor_literal\.rs|^src/forward_walk\.rs|^src/same_read\.rs|^src/self_replace\.rs|^src/in_range\.rs|^src/single_use\.rs|^src/discharge_into\.rs|^src/state/codegen\.rs|^src/fill\.rs|^src/stack\.rs|^src/slot_alias\.rs' ;;
     (runtime)  echo '^src/state/|^src/parallel\.rs|^src/fill\.rs|^src/timeout\.rs|^src/native\.rs|^src/crash_report\.rs|^src/ledger\.rs' ;;
-    (store)    echo '^src/store\.rs|^src/vector\.rs|^src/store_budget\.rs|^src/database/|^src/keys\.rs|^src/hash\.rs|^src/btree\.rs|^src/placement\.rs|^src/siphash\.rs' ;;
+    (store)    echo '^src/store\.rs|^src/vector\.rs|^src/store_budget\.rs|^src/database/|^src/keys\.rs|^src/hash\.rs|^src/btree\.rs|^src/placement\.rs|^src/siphash\.rs|^src/paged_reader\.rs' ;;
     (wasm)     echo '^src/wasm|^src/html|^src/ffi_deliver\.rs' ;;
     (packages) echo '^src/manifest\.rs|^src/develop\.rs|^src/registry|^src/cache\.rs|^src/api_|^src/tls\.rs|^src/process_run\.rs|^lib/process/|^src/triggers\.rs|^src/libscan\.rs' ;;
     (lsp)      echo '^src/lsp\.rs|^src/lsp/|^src/bin/loft-lsp\.rs' ;;

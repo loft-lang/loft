@@ -1058,6 +1058,9 @@ struct Run<'a> {
     ops: &'a Ops,
     summaries: &'a BTreeMap<u32, Summary>,
     d_nr: u32,
+    /// `@PLN239` P1c — the closure records of a Confined or OneHolder build: no other name
+    /// takes one over, so a null one holds nothing in its slots (`decide.rs`).
+    plain_records: BTreeSet<u16>,
     /// Creation site per IR node address: stable while the body is not rewritten.
     site_of: BTreeMap<usize, u32>,
     sites: Vec<SiteRec>,
@@ -1489,12 +1492,23 @@ fn run_fn<'a>(
     st.records = (0..def.variables.count())
         .filter(|&v| def.variables.name(v).starts_with("___clos_"))
         .collect();
+    let plain_records = crate::scopes::closure_classes(data, &def.variables, &def.code)
+        .into_iter()
+        .filter(|&(_, k)| {
+            matches!(
+                k,
+                crate::scopes::ClosureClass::Confined | crate::scopes::ClosureClass::OneHolder
+            )
+        })
+        .map(|(r, _)| r)
+        .collect();
     let mut run = Run {
         pending: Vec::new(),
         data,
         ops,
         summaries,
         d_nr,
+        plain_records,
         site_of: BTreeMap::new(),
         sites: Vec::new(),
         findings: BTreeMap::new(),
