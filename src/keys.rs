@@ -3344,6 +3344,17 @@ pub fn host_letgo_frees() -> bool {
     *ON.get_or_init(|| env_set("LOFT_HOST_LETGO_FREES"))
 }
 
+/// `LOFT_NO_HOST_NODE_STORE=1` — `(R-HostStore)`'s result clause hands a call inside an answered
+/// literal the caller's buffer again, not the literal's own store (`host_result::place`): with
+/// no result bound before the literal each child claims a store of its own, the field copies it
+/// and the let-go leaves it with no owner — the leak the store records must then report
+/// (@PLN236 P2-D1).
+#[must_use]
+pub fn host_node_store_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_HOST_NODE_STORE"))
+}
+
 /// `LOFT_LINK_PARAM_RELEASES=1` — a whole write through a link to a plain parameter releases
 /// what it displaces again (`Function::link_write_releases`): the wrong end, a free of the
 /// caller's store, the store records must then report.

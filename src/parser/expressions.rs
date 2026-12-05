@@ -4419,6 +4419,8 @@ use a separate collection or add after the loop"
         }
         self.slot_vars.get(&(self.context, v))?;
         let d = self.data.type_def_nr(self.vars.tp(v).base());
+        // A link to a field holding a tagged `__nullable<S>` record (`@C182`) names an `S` node.
+        let d = self.data.nullable_payload_struct(d).unwrap_or(d);
         (d != u32::MAX).then_some(d)
     }
 
@@ -4434,15 +4436,16 @@ use a separate collection or add after the loop"
         if self.data.def(*g).name() != "OpGetField" {
             return;
         }
-        let (Some(Value::Var(v)), Some(Value::Int(pos))) = (
-            args.first().map(Value::unspan),
-            args.get(1).map(Value::unspan),
-        ) else {
+        let (Some(base), Some(Value::Int(pos))) = (args.first(), args.get(1).map(Value::unspan))
+        else {
             return;
         };
-        if self.slot_link_node(*v).is_some() {
+        let Some(v) = self.link_root(base) else {
+            return;
+        };
+        if self.slot_link_node(v).is_some() {
             self.slot_nulled
-                .entry((self.context, *v))
+                .entry((self.context, v))
                 .or_default()
                 .push(*pos);
         }
@@ -4470,6 +4473,25 @@ use a separate collection or add after the loop"
         (!dropped.is_empty() && !written.is_empty()).then_some((written, dropped))
     }
 
+    /// The local a field read's host names: itself, or — for a link to a field that holds a
+    /// tagged `__nullable<S>` record (`@C182`) — the link read through its tag.
+    fn link_root(&self, base: &Value) -> Option<u16> {
+        match base.unspan() {
+            Value::Var(b) => Some(*b),
+            Value::If(c, t, e) => {
+                let payload = crate::data::tag_read_payload(&self.data, c, t, e)?;
+                let Value::Call(_, pa) = payload.unspan() else {
+                    return None;
+                };
+                match pa.first()?.unspan() {
+                    Value::Var(b) => Some(*b),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     /// @PLN219 `walk-or-write` — inside a loop, a whole write `cur = cur.f` through a field link
     /// or a slot parameter that drops a sibling subtree not known to be null: the author meant
     /// the step `cur = &cur.f`, which Rust's types would have told apart.  "Inside a loop" is a
@@ -4479,6 +4501,9 @@ use a separate collection or add after the loop"
     /// out-of-line field (a list) drops nothing; `cur.g = null;` before the write says the
     /// drop is meant.  Every `=` to the link ends what was recorded for it.
     fn warn_walk_or_write(&mut self, op: &str, to: &Value, rhs: &Value) {
+        // A read of a field that holds a tagged `__nullable<S>` record (`@C182`) arrives stashed
+        // (`{ tmp = <field read>; <tag test of tmp> }`): the walk names the field the stash reads.
+        let rhs = stashed_slot_read(rhs).unwrap_or(rhs);
         if self.first_pass || op != "=" {
             return;
         }
@@ -4497,9 +4522,7 @@ use a separate collection or add after the loop"
             let step = self
                 .out_of_line_place(rhs)
                 .and_then(|(f, _)| match f.unspan() {
-                    Value::Call(_, a) => a
-                        .first()
-                        .map(|b| matches!(b.unspan(), Value::Var(b) if *b == v)),
+                    Value::Call(_, a) => a.first().map(|b| self.link_root(b) == Some(v)),
                     _ => None,
                 })
                 .unwrap_or(false);
@@ -4526,13 +4549,11 @@ use a separate collection or add after the loop"
         let Value::Call(_, gargs) = field.unspan() else {
             return;
         };
-        let (Some(Value::Var(base)), Some(Value::Int(pos))) = (
-            gargs.first().map(Value::unspan),
-            gargs.get(1).map(Value::unspan),
-        ) else {
+        let (Some(base), Some(Value::Int(pos))) = (gargs.first(), gargs.get(1).map(Value::unspan))
+        else {
             return;
         };
-        if *base != v {
+        if self.link_root(base) != Some(v) {
             return;
         }
         let Some((written, dropped)) = self.dropped_siblings(d, *pos, &nulled) else {
@@ -4995,6 +5016,7 @@ use a separate collection or add after the loop"
         let counted = counted && target != u16::MAX;
         if op == "=" {
             self.fix_place_before_value(code, to);
+            self.link_repoint_through_tag(code, to);
         }
         self.prefix_tuple_snapshot(code, outer_snapshot);
         let value_fact = std::mem::take(&mut self.operand_fact);
@@ -8461,7 +8483,21 @@ use a separate collection or add after the loop"
             } else {
                 s_type.clone()
             };
-        if !compound_keeps_place && !text_appends_rendering && !leaves_untyped {
+        // `@FR-B-Ref-Write` — a whole write THROUGH a `&` link writes its place and leaves the
+        // link what it was, so the link keeps its type; only a re-point (`r = &q`, the `&` the
+        // parse saw on the value) binds it anew.  Re-typed to the value, a link of a tagged slot
+        // (`r = &p.inner`, typed `__nullable<I>`) became the pointer `I?` it holds no copy of,
+        // and the slot write `towards_set` emits for it was refused as one ending the link
+        // (@PLN236 P2-D7).
+        let writes_through_link = op == "="
+            && matches!(to.unspan(), Value::Var(v) if self.vars.is_amp_link(*v))
+            && (!self.assign_rhs_link || self.produces_whole_record(code))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_TAGGED_LINK_WRITE").is_some());
+        if !compound_keeps_place
+            && !text_appends_rendering
+            && !leaves_untyped
+            && !writes_through_link
+        {
             self.change_var(to, &append_source);
         }
         // @PLN110 3a — track `n = len(s)` so `for i in 0..n` keeps the strict-index
@@ -15242,6 +15278,21 @@ fn fresh_bind_beside_buffer() -> bool {
 /// be freed as an owner — the re-free the store records must then report.
 fn link_never_free_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_LINK_NEVER_FREE").is_some())
+}
+
+/// The read a `nullable_slot_read` block stashes into its temp before testing that temp's
+/// tag, or `None` for any other value.
+fn stashed_slot_read(v: &Value) -> Option<&Value> {
+    let Value::Block(bl) = v.unspan() else {
+        return None;
+    };
+    if bl.name != "nullable_slot_read" {
+        return None;
+    }
+    match bl.operators.first()?.unspan() {
+        Value::Set(_, read) => Some(read),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

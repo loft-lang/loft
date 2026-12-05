@@ -1843,26 +1843,58 @@ impl Stores {
 
     /// `@FR-F-ParamRef` (@PLN219) — what a slot cell's content reads as: the child a tagged
     /// field address holds ([`crate::keys::SLOT_FIELD_BIT`]), else the content itself.
+    ///
+    /// `pp` is `u16::MAX` for a field that links its content directly (a struct-enum's), and
+    /// the payload's position for one that links a TAGGED `__nullable<τ>` record (`@C182`, C18
+    /// step 5b): such a child reads null when it is absent or marked absent, else its payload.
     #[must_use]
-    pub fn slot_read(&self, content: &DbRef) -> DbRef {
+    pub fn slot_read(&self, content: &DbRef, pp: u16) -> DbRef {
         if crate::keys::slot_is_field(content) {
-            self.ref_from_child_rec(&crate::keys::slot_field(content))
+            let child = self.ref_from_child_rec(&crate::keys::slot_field(content));
+            if pp == u16::MAX {
+                child
+            } else {
+                self.tagged_payload(&child, pp)
+            }
         } else {
             *content
         }
     }
 
+    /// `@C182`, C18 step 5b — the payload of the tagged record `w` (its payload at `pp`), or
+    /// null when `w` is null or its tag says absent (0).
+    #[must_use]
+    pub fn tagged_payload(&self, w: &DbRef, pp: u16) -> DbRef {
+        if w.store_nr == u16::MAX || w.rec == 0 || self.store(w).get_byte(w.rec, w.pos, 0) == 0 {
+            return DbRef::NULL;
+        }
+        DbRef {
+            store_nr: w.store_nr,
+            rec: w.rec,
+            pos: w.pos + u32::from(pp),
+        }
+    }
+
     /// `OpMoveSlotRef` — `slot = slot.f` through a slot cell: the move (`move_child_rec`) when the
     /// cell names a field, else the cell takes the child's view (the variable's write-back).
-    pub fn slot_move(&mut self, cell: &mut DbRef, src: &DbRef, tp: u16) {
+    ///
+    /// `wkt`/`pp` name a TAGGED link's `__nullable<τ>` record and its payload position
+    /// (`u16::MAX` for a direct link): the field then takes the tagged record by number, and a
+    /// variable views its payload (null where it is absent or marked absent).
+    pub fn slot_move(&mut self, cell: &mut DbRef, src: &DbRef, tp: u16, wkt: u16, pp: u16) {
         if crate::keys::slot_is_field(cell) {
             let field = crate::keys::slot_field(cell);
-            self.move_child_rec(&field, src, tp);
+            self.move_child_rec(&field, src, if wkt == u16::MAX { tp } else { wkt });
         } else {
             // The variable's write-back: it views its own child now, and the store it held is
             // released where the child is not in it — a drain's last step reads null.
             let old = *cell;
-            *cell = self.ref_from_child_rec(src);
+            let child = self.ref_from_child_rec(src);
+            *cell = if pp == u16::MAX {
+                child
+            } else {
+                self.tagged_payload(&child, pp)
+            };
             self.free_displaced(&old, cell);
         }
     }
@@ -1872,12 +1904,92 @@ impl Stores {
     /// giving up an owned value's store), and the cell keeps naming the field; any other cell
     /// takes the value, as the write-back to a variable does.  The free bit is then not used:
     /// the value moved into the caller's variable.
-    pub fn slot_write(&mut self, cell: &mut DbRef, data: &DbRef, raw_tp: u16) {
+    ///
+    /// `wkt`/`pp` as for [`Self::slot_move`]: a cell naming a TAGGED link writes the tagged
+    /// record ([`Self::set_tagged_child`]).
+    pub fn slot_write(&mut self, cell: &mut DbRef, data: &DbRef, raw_tp: u16, wkt: u16, pp: u16) {
         if crate::keys::slot_is_field(cell) {
             let field = crate::keys::slot_field(cell);
-            self.set_child_rec(&field, data, raw_tp);
+            if wkt == u16::MAX {
+                self.set_child_rec(&field, data, raw_tp);
+            } else {
+                self.set_tagged_child(&field, data, raw_tp, wkt, pp);
+            }
         } else {
             *cell = *data;
+        }
+    }
+
+    /// `@C182`, C18 step 5b — a whole write of the `tp` value `data` into the field `field`
+    /// that links a tagged `__nullable<τ>` record (`wkt`, payload at `pp`).  A null marks the
+    /// record absent and releases what its payload held, keeping the record; a value is copied
+    /// into the payload of the record the field holds — given one, marked absent, when the link
+    /// is empty — through a fresh record first, because the value may lie inside the payload
+    /// it replaces.  The payload the record already holds, written back, is left as it is.
+    pub fn set_tagged_child(
+        &mut self,
+        field: &DbRef,
+        data: &DbRef,
+        raw_tp: u16,
+        wkt: u16,
+        pp: u16,
+    ) {
+        let free_source = raw_tp & crate::keys::COPY_FREE_SOURCE != 0;
+        let tp = raw_tp & crate::keys::COPY_TP_MASK;
+        let present = data.store_nr != u16::MAX && data.rec != 0;
+        if field.store_nr == u16::MAX || field.rec == 0 {
+            if free_source && present {
+                self.release_copy_source(data, field);
+            }
+            return;
+        }
+        let old = self.store(field).get_u32_raw(field.rec, field.pos);
+        let w = DbRef {
+            store_nr: field.store_nr,
+            rec: old,
+            pos: 8,
+        };
+        let held = old != 0 && self.store(&w).get_byte(old, 8, 0) != 0;
+        let payload = DbRef {
+            store_nr: field.store_nr,
+            rec: old,
+            pos: 8 + u32::from(pp),
+        };
+        let size = u32::from(self.enum_parent_size(tp));
+        if !present {
+            if held {
+                self.remove_claims(&payload, tp);
+                self.store_mut(field)
+                    .zero_range(old, 8, u32::from(pp) + size);
+            }
+            return;
+        }
+        if held && *data == payload {
+            return;
+        }
+        let words = self.child_rec_words(tp);
+        let fresh = self.allocations[field.store_nr as usize].claim(words);
+        let fresh_db = DbRef {
+            store_nr: field.store_nr,
+            rec: fresh,
+            pos: 8,
+        };
+        self.copy_block(data, &fresh_db, size);
+        self.copy_claims(data, &fresh_db, tp);
+        let w = if old == 0 {
+            self.new_child_rec(field, wkt)
+        } else {
+            if held {
+                self.remove_claims(&payload, tp);
+            }
+            w
+        };
+        self.store_mut(field)
+            .copy_block(fresh, 8, w.rec, 8 + pp as isize, size as isize);
+        self.store_mut(field).delete(fresh);
+        self.store_mut(field).set_byte(w.rec, 8, 0, 2);
+        if free_source {
+            self.release_copy_source(data, field);
         }
     }
 

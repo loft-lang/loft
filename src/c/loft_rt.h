@@ -7076,6 +7076,14 @@ static void loft_show_tail(loft_cx *cx, loft_text *s, loft_show1_fn f, loft_ref 
     loft_rr_tail_save(cx);
 }
 
+/* `@C182`, C18 step 5b — a LINKED tagged child: its payload, at `pp`, when the tag byte says
+ * present; `null` when absent. */
+static void loft_show_tail_tagged(loft_cx *cx, loft_text *s, loft_show1_fn f, loft_ref r, uint32_t pp, int ind) {
+    if (r.rec != 0 && *loft_at(cx, loft_store_of(cx, r), r.rec, r.pos) == 0) r.rec = 0;
+    else r.pos += pp;
+    loft_show_tail(cx, s, f, r, ind);
+}
+
 static void loft_show_run(loft_cx *cx, loft_text *s, loft_show1_fn f, loft_ref r, int fmt, int ind) {
     size_t mark = cx->nclosers;
     loft_rr_saved saved = { 0, 0, 0, 0 };

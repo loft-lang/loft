@@ -17,8 +17,8 @@ invariants, internal phase numbers)?  See
 ### May need a change in your code
 
 **A bind copies; `&` is the link.**  `c = o.inner`, `e = v[i]`, `e = v[i]?`, `a = vv[0]` and
-`e = first(s)` now give `c` its own value, as `d = v` always did: a write through `c` no longer
-reaches `o`, and a later write to `o.inner` no longer shows in `c`.  Write `c = &o.inner` where
+`e = first(s)` — and `u = t.next` on a recursive record — now give `c` its own value, as `d = v` always did: a write through `c` no longer
+reaches `o`, and a later write to `o.inner` no longer shows in `c` — in this function or in one it calls.  Write `c = &o.inner` where
 the program means the place itself.  Nothing is copied where nobody can tell — a binding only
 read stays as cheap as before.  Where `&` cannot be written (on `v[i]!`, a `??` chain or inside a
 `match` arm), change the copy and write it back: `e = v[i]!; e.n = 5; v[i] = e;`.  A loop
@@ -123,6 +123,75 @@ now works either way, on both backends.
 now names `x: G<integer> = …`.  `b as P` read `Unknown cast from G<integer> to P` and, as an update
 base, set off four more errors; it now says once that a generic enum's variant has no type of its
 own and names the `match`.
+
+**A recursion that rebuilds every node frees what it builds.**  `fn dbl(x: Expr) -> Expr {
+match x { Num { v } => Num { v: v * 2 }, Add { l, r } => Add { l: dbl(l), r: dbl(r) }, … } }`,
+every arm a new variant over its own calls, answered right but left one store behind per child
+call, on both backends.  It now leaves none.
+
+**A `-> S?` that answers a call's answer answers null for a miss.**  `fn find(t: Tree?, k:
+integer) -> Tree? { …; find(t.right, k) }`, and the same with the call in an `if` arm or as
+`hit(c, k) ?? find(c.next, k)`, answered a record of defaults where the call answered null:
+`find(t, 9) == null` was false and `.key` read 0, and for an enum with fields `find(…) == null`
+read in place was false where the same answer bound to a local was null.  Both backends, with
+no diagnostic.  It now answers null.
+
+**`f(…).field ?? d` on a call's vector field frees it once.**  `len(pick(5).d ?? [9])` read in
+place, where `pick` answers a record, freed that record's store twice on both backends.
+
+**A place return fills and empties a nullable record.**  With `fn pin(h: H) -> &I? { h.inner }`,
+`pin(h) = I { a: 7 }` left an absent `h.inner` absent and `pin(h) = null` left a present one —
+by name and through a function value (`g = pin; g(h) = …`) alike.  Both now write the slot, as
+`h.inner = …` does, for a `vector<I?>` element too.  **Refused now:** a writable `-> &T?` whose
+place may be missing rather than hold a `T?` — an element by index (`s.enemies[i]`), a lookup by
+key, a field that is never null.  Declare it `-> &T` to write it (`!` after the read where the
+program guarantees the element), or `-> const &T?` to read it; read-only lookups such as
+`cbor`'s `get` are unchanged.
+
+**A place return through a function value reads the right record.**  With `fn rkid(t: Tree)
+-> &Tree? { t.right }`, a call by name worked but `g = rkid; g(t).key` printed a garbage number
+(`12884901901` for `6`) and `g(t).key = …` wrote outside the child — through a variable, a
+parameter of function type, or a lambda.  It now reads and writes the child, as the call by
+name does.
+
+**A link to a nullable record fills and empties it.**  `r = &p.inner; r = I { a: 7 }` (with
+`inner: I?`) left an absent `inner` absent and a present one unchanged, and `r = null` left it
+present, though reads through `r` and `r.a = …` worked; a `vector<I?>` element the same.  The
+write now lands as `p.inner = …` does.
+
+**A nullable field of a recursive type can be filled or emptied through any place.**  With
+`struct Holder { u: Tree?, … }`, `pl(h) = Tree { … }` (`pl` declared `-> &Tree?`), `r = &h.u;
+r = …` and `r = null` were silently lost when `h.u` was absent (and the link's write over a
+present one too), while `h.u = …` worked.  Such a field is now stored as a child record, as
+`left` and `right` inside a `Tree` already were, so every place that names it writes it.  The same
+now holds for a `Tree` itself: `g = rkid; g(t) = Tree { … }` and `g(t) = null` (a function
+value of `fn rkid(t: Tree) -> &Tree? { t.right }`), and a place return of a `vector<Tree?>`
+element, fill and empty the slot; they were lost before.  A value read from the slot's own
+tree (`rkid(t) = t.right.right`) moves up as `t.right = t.right.right` does.
+
+**A generic enum's variant names its type argument.**  With `enum Opt<T> { No, Yes { v: T } }`,
+`o = Yes { v: 5 }; has(o)` was refused ("`has` cannot tell what T is") although the field
+names `T`, and only an annotation (`o: Opt<integer>`) cured it; a recursive `Tree<T>` built
+inline the same.  The variant now binds `T` as its enum does.  `has(No)`, whose value names no
+`T`, said "Unknown definition n_has"; it now names `T` and the annotation that cures it.
+
+**A function returns a tuple field as a place.**  `fn pair(h: Holder) -> &(integer, integer) {
+h.p }` was refused ("must return an addressable place in one parameter") although `q = &h.p`
+links the same field; so were an element of a `vector<(…)>` parameter and a `&(…)` parameter
+returned whole.  Each is now the place it names: `pair(h).0 = 5` writes `h.p`.
+
+**An operator takes a variant on its left.**  `a = Num { v: 2 }; b = Num { v: 3 }; a + b` was
+refused ("No matching operator '+' on 'Num' and 'Num'") where `Expr` declares `operator plus`,
+though `a.dbl()` found `Expr`'s method; `-a`, `a < b` and `Num { v: 2 } + Num { v: 3 }` the same.
+A variant on the left now takes its enum's operator, and one the variant declares itself is
+still chosen first.
+
+**A `-> vector<T>?` answered by an early `return` frees what it answers.**  `fn b(…) ->
+vector<integer>? { if … { return [k, 1]; } null }` kept its answer in a store of its own, so a
+function handing it on — `b(c, k) ?? b(c.next, k)`, a call in an `if` arm, a recursive `??`, or
+`x = b(c, k) ?? return null; x` — left one store behind per call, and the recursive form freed one
+twice on the interpreter; whether it leaked also turned on which function was declared first.
+It now leaves none, in either order, on both backends.
 
 **`loft test --native` names an `exit(n)`.**  A test that called `exit(2)` was reported as
 `native run failed (exit 1)`; it now reads `exit(2)`, as on the interpreter.

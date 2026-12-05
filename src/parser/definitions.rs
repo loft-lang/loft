@@ -3409,7 +3409,7 @@ impl Parser {
         self.pending_forward_return = None;
         self.type_fact = AliasFact::Plain;
         let mut result = if self.lexer.has_token("->") {
-            let (tp, rr, rc, rnn) = self.parse_return_type(self.data.def_nr(&fn_name));
+            let (tp, rr, rc, rnn) = self.parse_def_return_type(self.data.def_nr(&fn_name));
             returned_ref = rr;
             returned_const = rc;
             returned_not_null = rnn;
@@ -5655,7 +5655,7 @@ impl Parser {
                 );
             }
             if matches!(tp.base(), Type::Tuple(_)) && !self.return_shape_depends_on_type_var(&tp) {
-                tp = self.boxed_tuple_return(tp);
+                tp = self.place_tuple_return(tp);
             } else if matches!(
                 tp.base(),
                 Type::Integer(..)
@@ -7826,7 +7826,7 @@ impl Parser {
                 self.lexer.token(")");
             }
             let (return_tp, ret_ref, ret_const, ret_not_null) = if self.lexer.has_token("->") {
-                let (tp, rr, rc, rnn) = self.parse_return_type(d_nr);
+                let (tp, rr, rc, rnn) = self.parse_def_return_type(d_nr);
                 (Some(tp), rr, rc, rnn)
             } else {
                 (None, false, false, false)
@@ -11508,6 +11508,32 @@ impl Parser {
     /// the vector element a view of the argument's field, and the caller's bind aliased it
     /// while the named twin copied (loft#1349, @FR-F-Ret).  Both lambda forms now box
     /// through this, at the same point on both passes.
+    /// `@FR-T-Ref-Rep`, `@FR-B-RefType-Return` — the declared type of a `-> &(…)` return: the
+    /// `__tuple<…>` RECORD the call names, whatever its members, as `q = &h.p` links one.
+    /// [`Self::boxed_tuple_return`] boxes a BY-VALUE tuple return only when a member has a
+    /// lifetime to keep, and asked for a place it left an all-scalar tuple a bare stack tuple,
+    /// so `fn pair(h: Holder) -> &(integer, integer) { h.p }` named no place and was refused
+    /// (@PLN236 P2-G3).  A tuple the record cannot lay out (`ref_tuple_is_record`) keeps the
+    /// by-value form and its refusal; `LOFT_NO_TUPLE_PLACE_RETURN=1` boxes as a value again.
+    pub(crate) fn place_tuple_return(&mut self, result: Type) -> Type {
+        // `.base()`: a tuple has no `τ?` (`(T-Absent)`), so the peel changes nothing it can
+        // meet; it keeps the shape question asked as `@FR-N-Shape` asks every one.
+        let Type::Tuple(elems) = result.base() else {
+            return result;
+        };
+        if crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PLACE_RETURN").is_some())
+            || !crate::data::ref_tuple_is_record(elems)
+        {
+            return self.boxed_tuple_return(result);
+        }
+        let elems = elems.clone();
+        let d = self.data.tuple_def(&mut self.lexer, &elems);
+        if d == u32::MAX {
+            return result;
+        }
+        Type::Reference(d, crate::data::Deps::none())
+    }
+
     pub(crate) fn boxed_tuple_return(&mut self, result: Type) -> Type {
         let Type::Tuple(elems) = &result else {
             return result;

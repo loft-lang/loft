@@ -396,7 +396,8 @@ investigated](p3-field-links.md#the-first-design-note-investigated-where-a-link-
 | 2 | the write-then-step loop through a `&` parameter from a root | P3-D3, which lies in the path every later step uses | 4 matrix cells, `link-root/k28` |
 | 3 | a VARIABLE of a recursive type whose link is taken, or that is handed to a `&T?` parameter, is given the field shape by the compiler | P3-D1, P3-G3, the refusal clause of `(B-OutOfLine)` (rule owed 3); the parameter's run-time tag becomes constant and is removed | the `var` rows of the link matrix: 5 cells, and the cells refused by rule today |
 | 4 | a whole write through `&Rec` is written INTO the record the link names — a variable's and a record's stored in line alike | P3-D5 and P3-D10 for a non-null record, P3-D12, P3-D2's double free; P3-R1 for these places | the non-null rows of `alias/q03`–`q08`; `element-link/x1`, `x5`, `x7`; `kind/r1`, `r2` |
-| 5 | a holder's field whose type is recursive is stored out of line | the `holder` and `helem` rows, P2-D7, P3-G2 for such a field | 149 matrix cells |
+| 5 | a holder's field whose type is recursive is stored out of line | the `holder` and `helem` rows, P2-D7's field cells (not its `vector<T?>` element cells, which no step names), P3-G2 for such a field | 149 matrix cells; **built 2026-12-04** for a nullable field (`LOFT_NO_HOLDER_OUT_OF_LINE`): the place matrix's holder row answers like its child row on both backends, suite 3812/3812 |
+| 5b | the place of every `τ?` is a record whose tag says whether `τ` is there: a recursive struct's `τ?` field links a `__nullable<τ>` record, so field, element and link are one shape (@C182); elements stay in line | P2-D7's element and function-value cells, the struct-enum `E?` place | the place matrix's `elem`, `child`, `fnvalue` rows and a struct-enum row |
 | 6 | a nullable record that is not recursive: the link is the tagged slot's address, and a linked variable takes the slot's shape | the rest of P3-D5 and P3-D10 (`x4`), P3-G1; rules owed 4 and 5 need no exception | `link-root/k18`–`k32`, `element-link/x4` |
 
 **Assumed, not measured** — each to be probed by the builder before its step: that the
@@ -405,6 +406,97 @@ bit); what writing a large record into place costs against a handle swap (step 4
 a variable's shape can depend on whether it is linked without showing in a plain copy or
 a closure's capture (step 3); step 6 has no hand-written form to probe at all.  Sizes
 are the builder's.  C18 does not give the element link: that is C12.
+
+**@C182 — the `?` of a writable place return (the owner, 2026-12-04).**  `-> &τ?` meant two
+things: a slot that can be filled and emptied (`t.left`), and a place that may not exist
+(`s.enemies[i]`, `b.by_hash[k]`).  A function value of the one type could hold either, so a
+fill or a `null` through it had no answer short of a kind read at run time, which the owner
+rules out.  Decided: a writable `-> &τ?` names only places that hold a `τ?` (or `null`); a
+place of a `τ` that may be missing is a `-> &τ`; a `-> const &τ?` may name either, since
+nothing writes through it (the published `cbor.get` and `pluginabi`'s `pa_get` are such
+lookups).  With step 5b the place of every `τ?` is a record whose tag says whether `τ` is there,
+so every channel's fill and `null` is a write the compiler places.  Measured before deciding: of about 40
+distinct `-> &τ?` in the tree, the suite and the probes, the writable lookups are one suite
+cell (`B-RefType-Return/place-return-records`) and three plan probes; no library or consumer
+has one; [binding.md `(B-RefType-Return)`](../../formal/binding.md).
+
+### Step 5b — one place for every `τ?`: a record whose tag says whether `τ` is there
+
+**Withdrawn first form.**  Moving a recursive `τ`'s `vector<τ?>` element out of line, so it
+matched the field, was refused by the owner (2026-12-04): a vector becomes an array only for
+`@C145`'s reason, a record that must keep a home of its own, and a presence flag is no such
+reason.  Elements stay in line.
+
+**The invariant.**  The place of a `τ?` is a record whose byte 0 says whether `τ` is there
+(`0` = absent): `τ`'s own record when `τ` is a struct-enum (its tag), a `__nullable<τ>`
+record otherwise (its tag, `τ` at offset 8).  That record sits where the `τ?` sits: in line in
+its host or its vector, or behind a link when `τ` is on a size cycle.  A link of `0` is absent
+too; taking a writable place of one first gives it a record marked absent.  So a fill is a
+copy into the record with its tag set, a `null` clears the tag and what the payload owns, and
+both are the same code for a field, an element and a link, decided by `τ` alone.
+
+**What changes.**  Only a `τ?` field of a STRUCT `τ` on a size cycle (`left: Tree?`): its link
+names a `__nullable<τ>` record instead of a `τ` record.  Everything else already has this
+shape: a `vector<τ?>` element is a `__nullable<τ>` in line, a non-recursive `S?` field is one
+in line (`@FR-L-Null-Tag`), a struct-enum carries its absence in its own tag.
+
+| Site | Today | After |
+|---|---|---|
+| the field's type (`synth_nullable_struct_fields`) | skipped: `Optional(Tree)`, link to `Tree` | `__nullable<Tree>`, out of line: `field_is_out_of_line` answers for a `__nullable<τ>` field as for `τ?` |
+| a read `t.left` | `OpRefFromChildRec(slot)` | the tagged read over it: `tag(child) != 0 ? child.8 : null` (a tag read of a null link answers 0) |
+| a write `t.left = x` / `= null` | `OpSetChildRec(slot, x)` / frees, link 0 | `OpSetChildRec(slot, Some(x))` / unchanged |
+| a literal `Tree { left: x }` | `OpChildRecInPlace(slot, kt)` built as `Tree` | built as `Some`, `x` at offset 8 |
+| a place: `-> &Tree?`, `&t.left`, a `&Tree?` argument | the link slot (`SLOT_FIELD_BIT` at a parameter) | the child record, given one marked absent when the link is 0: the tagged slot, as a non-recursive `S?` already is |
+| a struct-enum `E?` place, field or element | refused, or the write lost | `E`'s own record; `null` clears its tag |
+| the database walkers, `--native` | `ChildRec(Tree)` | `ChildRec(__nullable<Tree>)`: the content's own routine, as a struct-enum link already uses |
+
+**Two nulls in a link** — `0` and a record marked absent — read alike by construction: the read
+is the tag test, and a tag read of a null link answers 0.  A `null` written through a PLACE
+keeps the record (the caller may hold the place); one written to the field frees it.  Its
+memory comes back with the host.  Costs accepted (owner): eight more bytes per present child,
+one more step per read, an absent record per place taken of an empty link.
+
+**Probes before building**, each to falsify a claim: (1) the rewritten field is out of line and
+its host has a finite size, on every `fill_all` round; (2) the read, write and literal of
+`left: Tree?` keep every answer of the suite's recursive cells on both backends, with no leak;
+(3) the place matrix's `elem`, `child` and `fnvalue` rows and a struct-enum row answer alike.
+A `&Tree?` parameter's slot cell (`SLOT_FIELD_BIT`, step 3) is still live afterwards: a
+sentinel on `OpSlotTag` fires, under the linked tag, in the five suite programs that hand a
+field to a `&Tree?` parameter or return such a parameter as a `-> &Tree?` place
+(`F-ParamRef`, `B-RefType-Return/2709-*`).  It retires with C18 step 6, when the parameter
+holds the slot itself.
+
+**Built (2026-12-05, `tuxedo-loft2`, `LOFT_NO_LINKED_TAG=1` restores the link to `τ`).**  Each
+site that met the wrapper had to learn it; every one is a reader of the wrapped read:
+
+| Site | What it does with a linked tagged child |
+|---|---|
+| slot cells (`OpGetSlotRef` / `OpSetSlotRef` / `OpMoveSlotRef`) | take the wrapper's row and payload position, `u16::MAX` for a plain link |
+| a whole write (`Parser::linked_tag_set`) | borrows its source (`write_back_borrow`), copies a named tagged value whole, stashes a tag read as a view |
+| a link re-point (`cur = &cur.next`) | reads through the tag (`link_repoint_through_tag`) |
+| a reference store (`linked_payload_of`) | names the payload, never the wrapper |
+| a generic instance (`lower_open_field`) | reads an instance's tagged field through its tag, as the template typed it |
+| the scope pass | `borrow_base` walks `OpRefFromChildRec`; a tag read rooted at a temp is a view of what the temp reads (`places.rs`); a write into the child is an overwrite (`disturbance.rs`) |
+| parse and render, both backends | a chain of tagged children is a loop, as a chain of plain links is (`@FR-F-Render-Child`) |
+| H5 | a lazy struct instance's `__nullable<τ>` is a legal pass-2 append |
+
+Under the tagged layout `t = h.next` is a copy, as `@FR-B-Copy` says; the plain link wrote
+through it (`u = h.next; u.next = …` reached `h`), a deviation that now lives only behind the
+switch.  The suite cell that relied on it spells the link (`loft-suite` `c4d8604`).
+
+**The struct-enum place (2026-12-05).**  A struct-enum `E?` slot is `E`'s own record, its
+absence the tag word at offset 0, so each place form hands that record over and the reader asks
+the word:
+
+| Form | What it does | Switch that restores the old answer |
+|---|---|---|
+| a link `r = &h.e`, a link to a `vector<E?>` element, a `&E?` parameter | a read asks the word (`Parser::var_holds_enum_slot`); `r = null` clears it; a source that may be absent clears or copies | `LOFT_NO_LINK_ENUM_SLOT` |
+| a writable `-> &E?` | hands back the slot, never `nullref` (`Parser::enum_slot_form`, decided from the signature, so a function value agrees); the caller names the call once and asks the word (`Parser::named_slot_call`); a dense `E` exit stays refused, a `null` exit names no place | `LOFT_NO_ENUM_SLOT_RETURN` |
+| a call written into an `E?` slot through a source that may be absent | owns its name, so the frame frees the record | `LOFT_NO_MAYBE_SOURCE_OWNS` |
+
+The place matrix carries the rows `enum` and `eelem` (270 cells, all ok on both backends).
+A dense `E` field already takes `h.s = null`, which clears its tag (`(N-Store)`), so a branch
+exit over a dense and a nullable field writes what the direct write does.
 
 ## C12 — a link to an element across growth (the owner's call)
 
@@ -632,16 +724,16 @@ it is owed (P2-L1 after P2-R1, owner 2026-12-03):
 |---|---|---|---|---|
 | P2-R1 | **Ruling (owner, 2026-12-03)** | **A bind semantically copies; the compiler optimises the copy away where it cannot be observed.  `&` is the link.**  It covers every `=` bind — a projection (`c = o.inner`, `e = v[0]`) and a place return (`e = first(s)`, which supersedes @PLN232 Q2's record half).  A loop variable, a match capture, a parameter and a closure's capture are not binds and are unchanged | the three-line swap swaps scalars, locals and nullable children and silently does not swap non-null record fields or vector elements; a bind's meaning turns on a `?` declared elsewhere and on what is written below it | the rule: `(B-View)` / `(H-View)` become an optimisation, `(B-Copy)` the meaning; `(I-Item)` and `(P-Cap-View)` restated to stand without `(B-View)`; a `@C` entry; a `freeze:broken` change with its CHANGELOG entry.  Its reach, measured: 152 of 1,850 projection binds in `selfhost/` are written through later, and none there is spelled `&` |
 | P2-L1 | Defect (lint) | `never-read` counts a field write into a local as a READ of it: `c = U { hp: 1 }; c.hp = 2;` is dead code with no report, where the scalar twin reports `dead-assignment` and `never-read` | 8 probes (`lost-write/d*`) | **after P2-R1** (owner, 2026-12-03): until a bind copies, `c = w.units[0]; c.hp = 7` writes into `w`, so the lint cannot report it; once it copies, the write does nothing and must be reported.  A parameter's field write reaches the caller — a use, never reported.  Measured first ([`lost-write/m_matrix.loft`](probes/p2-recursive/lost-write/m_matrix.loft), 23 cells): `lost-write` already reports a copy written and dropped (nested, element, twice, in a loop) and misses four — a struct literal (its construction reads as a use), `c.hp += 1` (the read feeding its own write), `c.v += [5]` on a call's answer (an append counts only into a marked copy), and `c = boss(w)` (`ownership_of` holds a call's record answer borrowed from its argument, where `(F-Ret)` copies) |
-| P2-D1 | Defect (store lifetime) | a recursion that rebuilds every node, every `match` arm building a variant with no catch-all, leaks each child call's store; both backends; `LOFT_NO_HOST_RESULT=1` cures it; the store records report it | 18-cell matrix (`rebuild-leak/`) | the compiler: the result clause of `(R-HostStore)` places a call inside its literal in the caller's buffer and drops the lift after the adopt |
-| P2-D2 | Defect (`silent-wrong`) | a `-> S?` function that answers a VIEW of its argument through a call in its tail answers a record of defaults for a miss; any record kind, recursive or not, with or without recursion (return matrix RM-1, which widened the first boundary); both backends | 11-cell matrix (`nullable-return/`), 8 cells of the return matrix | fixed with its cells; see the design note below |
-| P2-D3 | Defect (`silent-wrong`) | `f(…) == null` on the call in place is false for an enum-with-fields result that is null when bound; both backends (RM-2) | 4 cells, `return-matrix/h1` | the inline use site's null test for this kind |
-| P2-D4 | Defect (store lifetime) | `f(…).field ?? d` on the call in place frees a store twice when the record holds a text and a vector; both backends; the store records report it (RM-3) | 22 cells, `return-matrix/h2`, `h5` | the compiler; the checker's half is paid |
-| P2-D5 | Defect (store lifetime) | a fresh `vector<integer>?` through `??` leaks, and its recursive form frees a store twice on the interpreter where the C backend answers right (RM-4) | 3 cells, `return-matrix/h3`, `h6` | the compiler; a backend disagreement to close |
-| P2-D6 | Defect (`silent-wrong`, corruption) | a place return that names an OUT-OF-LINE child, called through a function value (`f = rkid; f(t).key`), reads the slot as the record: `12884901901` for `6`, a field write outside the child, a whole write into a store assertion; both backends and the browser; the direct call holds | 6 cells of the place matrix, `place-fnvalue/` (19 probes) | the call through a function value takes the step from the slot to the record that the direct call takes; `(O-Opaque)` × `(B-OutOfLine)` gets its cell |
-| P2-D7 | Defect (`silent-wrong`; P3's family) | a whole write through a link or a place into a TAGGED `S?` slot (a nullable record field, a `vector<S?>` element) is dropped: `pin(p) = I { a: 7 }` leaves an absent field absent, `pin(p) = null` leaves a present one, `r = &p.inner; r = …` is lost in every state; both backends; `(B-Ref-Uniform)` rules it works | 18 cells of the place matrix, `place-tagged/` (18 probes) | the compiler; see the third design note |
-| P2-G2 | Gap (operators) | a user operator is not chosen when its LEFT operand is a variant-typed local (`a = Num { v: 2 }; a + b` is refused), where the method call `(Op-Left)` defines it by is chosen; sixteen other consumers take the same local | `operator-variant/` (9), `variant-type/` (16) | the refusal goes: `(C-Var)` at the operand, as at a receiver |
-| P2-G3 | Gap (tuples) | `-> &(…)` is refused for a struct's tuple field, an element of a vector parameter and a `&(…)` parameter, where `q = &h.p` links the same field and the suite's `p.items[0]` form returns one | `place-tuple/` (8) | `(B-RefType-Return)` names the tuple case: admit these, or the rule lists what it refuses |
-| P2-G1 | Gap (generics family) | a generic enum's variant literal does not name its type argument for an un-annotated local (`o = Yes { v: 5 }; has(o)` is refused), where a generic struct literal does | 6 probes (`b02*`) | a rule saying which is meant; **classifies F1**: a generic recursive enum needs no `reference<…>`, so OCAML_BAR A5 is stale |
+| P2-D1 | Defect (store lifetime) | a recursion that rebuilds every node, every `match` arm building a variant with no catch-all, leaks each child call's store; both backends; `LOFT_NO_HOST_RESULT=1` cures it; the store records report it | 18-cell matrix (`rebuild-leak/`) | ✅ **fixed**: a call inside an answered literal is placed in the literal's own store (`host_result::place`, `LOFT_NO_HOST_NODE_STORE`); suite `R-HostStore/a-call-inside-an-answered-literal-is-built-in-the-literals-store`, the records CAUGHT with the cure off; the 18 cells clean on interp/native/ship and the records; slot matrix: needs-axis (`slot_reach.tsv`) |
+| P2-D2 | Defect (`silent-wrong`) | a `-> S?` function that answers a VIEW of its argument through a call in its tail answers a record of defaults for a miss; any record kind, recursive or not, with or without recursion (return matrix RM-1, which widened the first boundary); both backends | 11-cell matrix (`nullable-return/`), 8 cells of the return matrix | ✅ **fixed**: a return copy whose source is a call's answer — a bare call, a block ending in one or in its work ref, a `??` join — reads it once and tests it (`Parser::bind_return_source`, `bind_call_block_source`, `LOFT_NO_RET_CALL_TEST`); suite `N-Road/a-record-copied-from-a-calls-answer-is-absent-where-the-answer-is`; the 11 cells and RM-1's 8 hold on both backends |
+| P2-D3 | Defect (`silent-wrong`) | `f(…) == null` on the call in place is false for an enum-with-fields result that is null when bound; both backends (RM-2) | 4 cells, `return-matrix/h1` | ✅ **fixed with P2-D2**: the cause was the callee — its `if`-arm and `??` forms copied a null into a record whose tag is 0, which the bound test reads as null and the call in place did not; the copy is tested now.  RM-2's 4 cells hold |
+| P2-D4 | Defect (store lifetime) | `f(…).field ?? d` on the call in place frees a store twice when the record holds a text and a vector; both backends; the store records report it (RM-3) | 22 cells, `return-matrix/h2`, `h5` | ✅ **fixed**: the `??` subject temp took a PROJECTION of a call's answer (`pick(5).d`) for an owned vector because its deps name only the call's buffer, and freed it after the lift released the record; a projection is a view (`Parser::subject_is_a_projection`, `LOFT_NO_NCC_PROJECTION_VIEW`); suite `H-FreeTwice/a-vector-field-of-a-calls-answer-read-through-coalesce-is-freed-once`, own_sweep CAUGHT with the cure off; RM-3's 22 cells hold |
+| P2-D5 | Defect (store lifetime) | a fresh `vector<integer>?` through `??` leaks, and its recursive form frees a store twice on the interpreter where the C backend answers right (RM-4) | 3 cells, `return-matrix/h3`, `h6` | ✅ **fixed**, the cause in the CALLEE: a `-> vector<T>?` whose tail is `null` was the one vector return that did not deliver its early `return [lit]` into the buffer, and published no buffer dep — so a caller declared above it (the pass-1 signature) and one below lowered the call two ways, and one forwarding its buffer answered a store nobody freed.  It now delivers (`LOFT_NO_NULL_TAIL_DELIVERY`), and `x = f() ?? return null; x` hands the call the buffer itself (`Parser::defining_call`, `LOFT_NO_NCR_COLLAPSE`); suite `O-Buffer/a-nullable-vector-answered-by-an-early-return-is-delivered-into-the-buffer`, the checker CAUGHT/STATIC with each cure off.  **The return matrix reads 314 of 314** on both backends |
+| P2-D6 | Defect (`silent-wrong`, corruption) | a place return that names an OUT-OF-LINE child, called through a function value (`f = rkid; f(t).key`), reads the slot as the record: `12884901901` for `6`, a field write outside the child, a whole write into a store assertion; both backends and the browser; the direct call holds | 6 cells of the place matrix, `place-fnvalue/` (19 probes) | **fixed for read and write, 2026-12-04**: a function value of an out-of-line place return — by name, `fn name`, a lambda, a capturing lambda — calls a twin that takes the step itself (`Parser::fn_value_def`, `LOFT_NO_PLACE_VALUE_TWIN`), chosen at compile time where the value is taken, so every function value of one type returns the record and no kind is carried at run time (C18).  `place-fnvalue/`: 20 of 20 on both backends; the place matrix's `fnvalue` rows hold for read, field write, whole write and an absent read.  Suite `binding/B-RefType-Return/a-place-return-through-a-function-value-names-the-child`.  **Decided — @C182 (the owner, 2026-12-04):** a FILL or `null` through a function value had no answer, because `-> &τ?` covered a nullable slot and a place that may be missing (`at(s, i) -> &Enemy? { s.enemies[i] }`); now the `?` of a writable `-> &τ?` is what the place holds, a lookup is a `-> &τ`, and a call through a `fn(…) -> &τ?` value decides the slot form from its type (`Parser::fnref_slot_return`).  Built for a record off every size cycle: fill and `null` by name and through a function value hold on both backends (suite `B-RefType-Return/a-writable-place-return-fills-and-empties-its-slot`).  The recursive `Tree`'s function-value fill and `null` (6 matrix cells) hold since step 5b (suite `B-RefType-Return/a-writable-place-return-of-a-recursive-record-fills-and-empties-its-slot`) |
+| P2-D7 | Defect (`silent-wrong`; P3's family) | a whole write through a link or a place into a TAGGED `S?` slot (a nullable record field, a `vector<S?>` element) is dropped: `pin(p) = I { a: 7 }` leaves an absent field absent, `pin(p) = null` leaves a present one, `r = &p.inner; r = …` is lost in every state; both backends; `(B-Ref-Uniform)` rules it works | 18 cells of the place matrix, `place-tagged/` (18 probes) | **partly fixed — C18 step 5**: a nullable field of a recursive type is out of line wherever it sits, so the holder row answers like the child row on every channel but the function value (D6): 9 cells.  Then **the link channel, every slot**: a local link of a tagged slot (`r = &p.inner`, `r = &v[i]`) held the slot and read through its tag, but a record written through it re-typed the link to the record's pointer type (`(B-Ref-Write)` says a write through a link leaves it bound as it was) and copied the record where the slot was meant; fixed in `parse_assign_op_inner` and `towards_set` (`LOFT_NO_TAGGED_LINK_WRITE`), suite `binding/B-Ref-Uniform/a-link-to-a-nullable-slot-fills-and-empties-it`.  Then **@C182, the call by name and the function value, for a record off every size cycle**: a writable `-> &S?` hands back its tagged slot, decided from the SIGNATURE between the passes (`Parser::tagged_slot_form`, `LOFT_NO_SLOT_PLACE_RETURN`), so `pin(p) = I { … }` and `= null` hold by name and through a function value on both backends, a branch over a field and an element (refused before) runs, and an exit that may be missing is refused (`LOFT_NO_SLOT_EXIT_CHECK`).  A first try that decided from the EXITS was withdrawn: they are known only in the second pass, after the callers above the function were lowered.  The recursive `Tree`'s `vector<Tree?>` element (`place` and `placelink` rows of `elem`, 4 cells) and its function values (6 cells) hold since step 5b: the place matrix answers 198 of 198 on both backends.  Left: a `&S?` parameter handed back is refused until step 6 (D-bind-29).  Suite `layout/L-OutOfLine/a-holders-field-of-a-recursive-type-is-a-child-wherever-it-sits` |
+| P2-G2 | Gap (operators) | a user operator is not chosen when its LEFT operand is a variant-typed local (`a = Num { v: 2 }; a + b` is refused), where the method call `(Op-Left)` defines it by is chosen; sixteen other consumers take the same local | `operator-variant/` (9), `variant-type/` (16) | ✅ **fixed**: a variant on the left with no operator of its own is read as its enum where the operator is looked up (`Parser::op_left_enum`, the binary and the unary resolver; `LOFT_NO_VARIANT_OPERATOR`); all 9 and all 16 probes hold on both backends.  `(Op-Left)` says it in one sentence; suite `Op-Left/a-variant-on-the-left-takes-its-enums-operator` (falsified by the switch) and its refusal twin for another enum's variant |
+| P2-G3 | Gap (tuples) | `-> &(…)` is refused for a struct's tuple field, an element of a vector parameter and a `&(…)` parameter, where `q = &h.p` links the same field and the suite's `p.items[0]` form returns one | `place-tuple/` (8) | ✅ **fixed — admitted, as `(B-RefType-Return)` and `(T-Ref-Rep)` already said**: a `-> &(…)` is declared the `__tuple<…>` record whatever its members (`Parser::place_tuple_return`; an all-scalar one was a stack tuple, which names no place), and in such a function a struct's tuple field is read with its address (`Parser::returns_tuple_place`); `LOFT_NO_TUPLE_PLACE_RETURN`.  All 8 probes hold on both backends; a local and a by-value parameter keep their own refusals.  Suite `B-RefType-Return/a-tuple-place-return-names-the-record-whatever-its-members` |
+| P2-G1 | Gap (generics family) | a generic enum's variant literal does not name its type argument for an un-annotated local (`o = Yes { v: 5 }; has(o)` is refused), where a generic struct literal does | 6 probes (`b02*`) | ✅ **fixed — `(G-Type)` already said which is meant**: a literal binds each variable from the field values that name it, and a variant satisfies its enum (`(C-Var)`), so `resolve_type_var` binds an open `Opt<T>` through a variant's enum (`LOFT_NO_VARIANT_TYPE_BIND`); all 6 probes hold on both backends.  A variant that names no `T` (`has(No)`) is refused naming `T`, where it said *Unknown definition n_has*; and a bare variant as a field of the outermost inferred literal (`Node { left: Leaf, value: 1, right: Leaf }`, OCAML_BAR A5 as written) binds nothing in the read that learns `T`, where it was refused before that read reached `value` — so A5's PASS, stale until now, holds on both backends.  Suite `G-Type/a-generic-enums-variant-literal-names-its-type-argument` and its refusal twin.  **Classifies F1**: a generic recursive enum needs no `reference<…>` and no annotation |
 | P2-W1 | Rule wording | `(B-View)` says the author is told when a binding materialises; the advice appears only once the view is written through | `a06`, `a06d` | settled by P2-R1: with the bind a copy there is nothing to announce |
 
 **Three design notes the defects point at** (for the owner; none is built here):

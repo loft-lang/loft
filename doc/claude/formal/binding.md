@@ -72,7 +72,17 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                      pass-through writes run).  For an out-of-line record type
                      (B-OutOfLine), `f(a)` names the slot itself so a whole write
                      populates an absent field; for a tuple `&(…)`, `f(a)` names the
-                     `__tuple<…>` record (tuples.md T-Ref-Rep, T-Ref-El).  A `&τ`
+                     `__tuple<…>` record (tuples.md T-Ref-Rep, T-Ref-El).  The `?` of a
+                     writable `-> &τ?` is what the place HOLDS, never whether it exists:
+                     every place its body returns holds a `τ?` (a nullable field, a
+                     `vector<τ?>` element, a `&τ?` parameter or link, another such call)
+                     or is `null`, no place; through it a whole write fills the slot and
+                     `= null` empties it, by a call, a link and a function value alike.
+                     A place of a `τ` that may be missing (an element by index, a keyed
+                     lookup) is returned as `-> &τ`: when it misses it names no place, a
+                     read gives null and a write is lost.  A `-> const &τ?` may name
+                     either, as nothing writes through it and a read cannot tell a missing
+                     place from an empty slot (@C182).  A `&τ`
                      return rooted in a value-const parameter requires `const` on the
                      return (`-> const &τ`, Const-Value).  A `fn(…) -> &τ` value
                      records which parameter the returned place lives in, and
@@ -558,9 +568,17 @@ checks).
 
 ## Deviations
 
-**OPEN: 0.**
+**OPEN: 1.**
 
-(none)
+**D-bind-29 OPEN — a `&τ?` parameter handed back by a writable `-> &τ?` (@C182, @PLN236 C18
+step 6).**  `(B-RefType-Return)` admits a `&τ?` parameter as a place a writable `-> &τ?`
+returns.  For a record `τ` off every size cycle that function hands back its tagged slot, and
+such a parameter is not one: it holds the caller's VALUE in a cell of the call, stored back into
+a field when the call ends — after which a write through the returned place reaches neither.
+Measured before the refusal, both backends: a field write through `e_link(l)` landed, `=
+null` and a fill of `e_link(h.inner)` were lost.  Refused at compile time
+(`Parser::missing_place_exit`) until a `&τ?` parameter holds the slot itself, which is C18 step
+6; the refusal is dropped then.  A recursive `τ` is unaffected (its parameter is a slot cell).
 
 **D-bind-28 CLOSED 2026-09-07, the collection half of `(B-Ref-Uniform)`.**
 The rule says a `&τ` variable is used *exactly* like a `τ` variable and that no operation is

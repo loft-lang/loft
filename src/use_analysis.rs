@@ -3124,7 +3124,13 @@ impl<'a> Ownership<'a> {
         visited: &mut Vec<u16>,
     ) -> Option<u16> {
         match node.unspan() {
-            Value::Call(d, args) if self.projections.contains(d) => {
+            // `OpRefFromChildRec` is a read in arg 0's store ([`is_projection_op`]): the payload
+            // of a linked tagged child (`OpGetField(OpRefFromChildRec(…), payload)`, C18 step
+            // 5b) views the host as the child itself does.
+            Value::Call(d, args)
+                if self.projections.contains(d)
+                    || (args.len() == 1 && self.data.def(*d).name() == "OpRefFromChildRec") =>
+            {
                 match args.first().map(Value::unspan) {
                     Some(Value::Var(b)) => Some(*b),
                     // A struct-ENUM payload projection names its subject through a
@@ -4549,44 +4555,8 @@ pub(crate) fn discharged_variable(v: &Value) -> Option<&Value> {
     }
 }
 
-/// The present arm of a tagged nullable slot's read — `Parser::nullable_pick`'s
-/// `if tag(slot) != 0 { slot.payload } else { OpNullRefSentinel() }` — or `None` for any
-/// other `if`.
-///
-/// Recognised by what the builder BUILDS: the absent arm is the sentinel, the present arm a
-/// field read of a slot, and the condition the discriminant test of that SAME slot.  A
-/// user's `if` with a sentinel arm is not a projection (see [`variant_check_subject`]).
-fn tag_read_payload<'a>(
-    data: &Data,
-    cond: &Value,
-    then_arm: &'a Value,
-    else_arm: &Value,
-) -> Option<&'a Value> {
-    fn call<'v>(data: &Data, v: &'v Value, op: &str) -> Option<&'v [Value]> {
-        match v.unspan() {
-            Value::Call(d, args) if data.def(*d).name() == op => Some(args),
-            _ => None,
-        }
-    }
-    let is_zero = |v: &Value| matches!(v.unspan(), Value::Int(0));
-    if !call(data, else_arm, "OpNullRefSentinel").is_some_and(<[Value]>::is_empty) {
-        return None;
-    }
-    let slot = call(data, then_arm, "OpGetField")?.first()?;
-    let [absent] = call(data, cond, "OpNot")? else {
-        return None;
-    };
-    let [as_int, zero] = call(data, absent, "OpEqInt")? else {
-        return None;
-    };
-    let [disc] = call(data, as_int, "OpConvIntFromEnum")? else {
-        return None;
-    };
-    let [tag_slot, at] = call(data, disc, "OpGetEnum")? else {
-        return None;
-    };
-    (is_zero(zero) && is_zero(at) && tag_slot.unspan() == slot.unspan()).then_some(then_arm)
-}
+/// The present arm of a tagged nullable slot's read ([`crate::data::tag_read_payload`]).
+pub(crate) use crate::data::tag_read_payload;
 
 /// The subject of a VARIANT-CHECK `if` — the shape a struct-enum payload projection wraps its
 /// base in: one arm is the subject variable, the other `OpNullRefSentinel()`.
@@ -8404,6 +8374,8 @@ fn report_writes_dead_after(
     def.code.walk(&mut |n| match n {
         Value::Set(to, rhs) if *to == v => match rhs.unspan() {
             Value::Null => {}
+            // The absent arm of a linked tagged child's read (`@C182`).
+            Value::Call(d, a) if a.is_empty() && data.def(*d).name() == "OpNullRefSentinel" => {}
             r if place_root(r, data) == Some(v) && !matches!(r, Value::Var(_)) => {}
             r if steps_into(r, v, data) => {}
             _ if copies_a_place(data, func, rhs, v) => copies = true,
@@ -8524,10 +8496,19 @@ fn report_dead_after_write(
 }
 
 /// Does `rhs` step `v` into what it already holds — a child reached through an out-of-line
-/// field (`cur = cur.left`, `OpRefFromChildRec(OpGetField(cur, …))`)?
+/// field (`cur = cur.left`, `OpRefFromChildRec(OpGetField(cur, …))`), or the payload of a
+/// linked tagged child (`@C182`: `OpGetField(OpRefFromChildRec(OpGetField(cur, …)), payload)`)?
 fn steps_into(rhs: &Value, v: u16, data: &Data) -> bool {
     match rhs.unspan() {
         Value::Call(_, args) if args.len() == 1 => place_root(&args[0], data) == Some(v),
+        Value::Call(d, args)
+            if data.def(*d).name() == "OpGetField"
+                && args.first().is_some_and(
+                    |a| matches!(a.unspan(), Value::Call(_, inner) if inner.len() == 1),
+                ) =>
+        {
+            steps_into(&args[0], v, data)
+        }
         _ => false,
     }
 }
@@ -10258,6 +10239,61 @@ fn callee_written_params(
     written
 }
 
+/// `@FR-B-View` — a write through a LINK local reaches the place the link names
+/// (`cur = &t.left; cur = Tree {…}` writes `t`): every written local that is a link — one the
+/// compiler made (`_slot_cur_1`, a field temp), a `&` binding, a `RefVar` — adds the variables
+/// its type depends on, to a fixpoint (a link re-pointed from another link).  A user's plain
+/// bind is no link: it copies (`@FR-B-Copy`), and a write through it reaches nothing else.
+fn links_reach_their_places(func: &crate::variables::Function, written: &mut HashSet<u16>) {
+    // Allocation-free (the summary walks every function of every compile): each pass adds
+    // one variable a written link reaches, until none is left; the sets are small.
+    let is_link = |v: u16| {
+        // A table the scope pass holds out of `data` while it rewrites that function reads
+        // empty: nothing to follow there.
+        v < func.count()
+            && !func.is_argument(v)
+            && (func.is_compiler_generated(v)
+                || func.is_amp_link(v)
+                || func.is_amp_container_link(v)
+                || matches!(func.tp(v).base(), Type::RefVar(_)))
+    };
+    loop {
+        let reached = written
+            .iter()
+            .copied()
+            .filter(|&v| is_link(v))
+            .find_map(|v| {
+                direct_deps(func.tp(v))
+                    .and_then(|deps| deps.iter().copied().find(|d| !written.contains(d)))
+            });
+        match reached {
+            Some(d) => {
+                written.insert(d);
+            }
+            None => break,
+        }
+    }
+}
+
+/// The variables a type depends on, borrowed — [`Type::depend`] without its copy, for the
+/// kinds a link can have; `None` for a tuple or a type with no deps.
+fn direct_deps(tp: &Type) -> Option<&[u16]> {
+    match tp {
+        Type::Text(dep)
+        | Type::Reference(_, dep)
+        | Type::Index(_, _, dep)
+        | Type::Radix(_, _, dep)
+        | Type::Trie(_, _, dep)
+        | Type::Hash(_, _, dep)
+        | Type::Sorted(_, _, dep)
+        | Type::Enum(_, _, dep)
+        | Type::Vector(_, dep)
+        | Type::Function(_, _, dep, ..) => Some(dep),
+        Type::RefVar(inner) | Type::Optional(inner) => direct_deps(inner),
+        _ => None,
+    }
+}
+
 /// Which of `callee`'s parameters does its body WRITE THROUGH — `fn hurt(e: E) { e.taken = … }`?
 ///
 /// Answered from the callee's own emitted body, so it covers any depth of field or element
@@ -10273,6 +10309,7 @@ fn write_through_params(data: &Data, callee: u32) -> HashSet<u16> {
     let mut written = HashSet::default();
     crate::parser::find_field_written_vars(&def.code, data, &mut written);
     let func = &def.variables;
+    links_reach_their_places(func, &mut written);
     written.retain(|&v| {
         func.is_argument(v)
             && !matches!(func.tp(v), Type::RefVar(_))

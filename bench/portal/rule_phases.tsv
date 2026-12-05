@@ -64,7 +64,7 @@ R-ForwardWalk	parse	44	450	0	0	0
 R-Fuse	interp	61	0	0	16018	0
 R-Fuse/field	interp	42	0	0	1253	0
 R-Fuse/jump	interp	61	0	0	12605	0
-R-Fuse/tag	interp	11	0	0	142	0
+R-Fuse/tag	interp	11	0	0	144	0
 R-Fuse/text	interp	61	0	0	2429	0
 R-GuardFree	c	61	0	0	0	1758
 R-GuardedChain	c	34	0	0	0	161
@@ -82,7 +82,7 @@ R-Header/narrow	c	25	0	0	0	295
 R-Header/rebind	c	6	0	0	0	32
 R-Header/text	c	1	0	0	0	5
 R-HostStore	ir	2	0	7	0	0
-R-InPlaceLiteral	parse	13	106	0	0	0
+R-InPlaceLiteral	parse	14	108	0	0	0
 R-InPlaceLiteral/child	parse	1	1	0	0	0
 R-InRange	parse	12	87	0	0	0
 R-InRange/length-local	parse	5	19	0	0	0
@@ -134,7 +134,7 @@ R-Range/index	c	27	0	0	0	485
 R-RangedCall	c	42	0	0	0	609
 R-RangedCall/guard	c	9	0	0	0	33
 R-Rebind	ir	3	0	5	0	0
-R-RecPtr	c	44	0	0	0	556
+R-RecPtr	c	43	0	0	0	554
 R-RecPtr/held	c	37	0	0	0	205
 R-RecPtr/param	c	42	0	0	0	287
 R-RecPtr/text	c	3	0	0	0	30

@@ -690,7 +690,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     off = ir::NdInt { n: field_position(e, d, el::def(e, d).attributes[demote]!.name) };
     hv = ir::NdVar { n: v };
     present = el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [hv]), ir::NdBoolean { b: false }, el_ir::cl(e, "OpConvBoolFromRef", [hv]));
-    moved = el_ir::v_block([el_ir::cl(e, "OpDemoteRec", [hv, off, ir::NdInt { n: el::def(e, content).known_type }])], ir::TyVoid, "demote");
+    moved = el_ir::v_block([el_ir::cl(e, "OpDemoteRec", [hv, off, ir::NdInt { n: el::def(e, content).known_type }, ir::NdInt { n: 65535 }, ir::NdInt { n: 65535 }])], ir::TyVoid, "demote");
     // (A return buffer's own prelude is its guarded `OpDatabase` alone, no reset.)
     pre_ops: vector<ir::Node> = if vars.vars[v].argument { [el_ir::v_if(present, ir::NdNull, ops[1]!)] } else { [ops[0]!, ops[1]!] };
     fresh = el_ir::v_block(pre_ops + [el_ir::cl(e, "OpSetInt4", [hv, off, ir::NdInt { n: 0 }])], ir::TyVoid, "demote_fresh");

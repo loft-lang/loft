@@ -532,7 +532,7 @@ impl Cx<'_> {
     /// The compiler temp a loop buffer's test mints: `if OpRefIsNull(o) { … OpDatabase(o, …) … }`.
     /// Anything else answers `None` — a test of another shape, or a mint arm that does not
     /// mint `o`, is no buffer this pass resets, so the plain walk handles it.
-    fn buffer_owner(&self, test: &Value, then: &Value) -> Option<u16> {
+    fn buffer_owner(&self, test: &Value, mint_arm: &Value) -> Option<u16> {
         let Value::Call(op, args) = test.unspan() else {
             return None;
         };
@@ -550,11 +550,12 @@ impl Cx<'_> {
         }
         let owner = *owner;
         let db = self.ops.database;
-        then.any_node(&mut |n| {
-            matches!(n, Value::Call(f, a) if *f == db
-                && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == owner))
-        })
-        .then_some(owner)
+        mint_arm
+            .any_node(&mut |n| {
+                matches!(n, Value::Call(f, a) if *f == db
+                    && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == owner))
+            })
+            .then_some(owner)
     }
 
     /// The owner a statement mints in place: `OpDatabase(o, …)` of a compiler temp that a

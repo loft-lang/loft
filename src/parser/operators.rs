@@ -1094,8 +1094,7 @@ impl Parser {
                 self.cl("OpEqInt", &[disc, Value::Int(0)])
             } else if matches!(tp.base(), Type::Enum(d, true, _)
                     if !self.data.def(*d).name.starts_with("__nullable<"))
-                && matches!(operand.unspan(), Value::Var(_))
-                && self.views_a_nullable_element_slot(tp)
+                && matches!(operand.unspan(), Value::Var(v) if self.var_holds_enum_slot(*v, tp))
             {
                 // loft#1071 — a struct-enum bound FROM an inline element: the `for e in v`
                 // loop variable over a `vector<Shape?>`.  It is a sub-reference to the
@@ -1120,6 +1119,15 @@ impl Parser {
                 let word = self.cl("OpGetInt4", &[operand, Value::Int(0)]);
                 let empty_slot = self.cl("OpEqInt", &[word, Value::Int(0)]);
                 v_if(null_handle, Value::Boolean(true), empty_slot)
+            } else if self.call_returns_enum_slot(&operand)
+                && let Some((bind, _, absent)) = self.named_slot_call(&operand, tp)
+            {
+                // A place return of an `E?` slot hands back the slot's record: its word says.
+                v_block(
+                    vec![bind, absent],
+                    Type::Boolean,
+                    "enum slot call null-test",
+                )
             } else if let Some((base, fld)) = self.inline_slot_word(&operand) {
                 // loft#1071 — an INLINE slot (a struct field) is a four-byte RECORD
                 // POINTER, which cannot hold the twelve-byte store_nr sentinel at all.
@@ -1508,7 +1516,10 @@ impl Parser {
         ) {
             return None;
         }
-        let peeled: Vec<Type> = types.iter().map(Type::unrewritten).collect();
+        let mut peeled: Vec<Type> = types.iter().map(Type::unrewritten).collect();
+        if let Some(e) = self.op_left_enum(form, &peeled[0]) {
+            peeled[0] = e;
+        }
         let types = &peeled[..];
         let (Type::Reference(left, _) | Type::Enum(left, _, _)) = types[0].base() else {
             return None;
@@ -1592,6 +1603,28 @@ impl Parser {
     /// `@FR-Op-Back` for a UNARY form (`-x` is `x.negate()`): the operand's own `operator` method
     /// of that name taking `self` alone, `Some(u32::MAX)` when only a plain method of the name
     /// exists (`@FR-Op-Mark`, said here), `None` when the type has neither.
+    /// `@FR-C-Var`, `@FR-Op-Left` — the type a VARIANT-typed left operand is read as when it
+    /// declares no operator `form` of its own: its enum (`a = Num { v: 2 }; a + b`, `-a`,
+    /// `a < b`).  `(Op-Left)` defines `a ⊕ b` by the method call of the left operand's type, and
+    /// that call finds the enum's method because a variant satisfies its enum; the record is
+    /// the enum's either way, so nothing is converted.  `None` keeps the operand's own type:
+    /// not a variant, a variant with its own operator (chosen first), or
+    /// `LOFT_NO_VARIANT_OPERATOR=1` (@PLN236 P2-G2).
+    fn op_left_enum(&self, form: &str, tp: &Type) -> Option<Type> {
+        let e = self.variant_parent_enum(tp)?;
+        if crate::env_once!(std::env::var_os("LOFT_NO_VARIANT_OPERATOR").is_some())
+            || self.data.find_op_method(u16::MAX, form, tp) != u32::MAX
+            || self.data.find_plain_method(u16::MAX, form, tp) != u32::MAX
+        {
+            return None;
+        }
+        Some(if matches!(tp, Type::Optional(_)) {
+            Type::optional(e)
+        } else {
+            e
+        })
+    }
+
     pub(crate) fn operator_unary(&mut self, form: &str, symbol: &str, tp: &Type) -> Option<u32> {
         if self.default || tp.is_unknown() {
             return None;
@@ -1600,8 +1633,14 @@ impl Parser {
         let (Type::Reference(own, _) | Type::Enum(own, _, _)) = operand.base() else {
             return None;
         };
-        let own = *own;
-        let operand = operand.unrewritten();
+        let mut own = *own;
+        let mut operand = operand.unrewritten();
+        if let Some(e) = self.op_left_enum(form, &operand) {
+            if let Type::Enum(d, _, _) = e.base() {
+                own = *d;
+            }
+            operand = e;
+        }
         let mut m = self.data.find_op_method(u16::MAX, form, &operand);
         if m == u32::MAX {
             m = self.data.find_plain_method(u16::MAX, form, &operand);
@@ -5156,8 +5195,14 @@ impl Parser {
             // caller-minted buffers.  Same predicate `is_struct_returning_call` uses
             // for loft#953, and the same hidden-vs-visible rule as
             // `Definition::returns_borrowed_view` — a hidden attr is not a borrow.
+            // A PROJECTION subject (`pick(5).d ?? [9]`, `t.0`) is not owned whatever its deps
+            // name: the vector lies in the record it is read from, whose own owner (the call's
+            // lift) releases it, so the temp freeing it too freed that store twice (@PLN236
+            // P2-D4).  `LOFT_NO_NCC_PROJECTION_VIEW=1` reads the deps alone.
             let owned_vector = matches!(lhs_type, Type::Vector(_, dep)
-                if dep.iter().all(|&d| self.vars.is_caller_hidden_buf(d)));
+                if dep.iter().all(|&d| self.vars.is_caller_hidden_buf(d)))
+                && (!self.subject_is_a_projection(code)
+                    || crate::env_once!(std::env::var_os("LOFT_NO_NCC_PROJECTION_VIEW").is_some()));
             // A RECORD subject that is a CALL is what a plain bind would leave the local
             // OWNING — a fresh mint is adopted, a borrowed or `Join` return is deep-copied by
             // codegen (`Definition::return_adopts_fresh_store` is the split), and a fn-ref
@@ -5307,6 +5352,24 @@ impl Parser {
                 !deps.is_empty() && deps.iter().all(|&d| self.vars.is_owned_join(d))
             }
             other => self.every_tail_is_an_owned_call(other),
+        }
+    }
+
+    /// Is the value `code` answers a PROJECTION — a read out of a record, an element or a
+    /// tuple member (both spellings: an `OpGet…` call and `Value::TupleGet`) — through the
+    /// tail of a block?  Anything else answers no: a call, a literal or a comprehension makes
+    /// a value of its own, and a branch is asked by its caller arm by arm if at all, so a no
+    /// keeps the dep-based judgement that stood before this question was asked.
+    fn subject_is_a_projection(&self, code: &Value) -> bool {
+        match code.unspan() {
+            Value::Call(d, _) => crate::use_analysis::is_projection_op(&self.data, *d),
+            Value::TupleGet(..) => true,
+            Value::Block(bl) => bl
+                .operators
+                .last()
+                .is_some_and(|l| self.subject_is_a_projection(l)),
+            Value::Insert(ops) => ops.last().is_some_and(|l| self.subject_is_a_projection(l)),
+            _ => false,
         }
     }
 

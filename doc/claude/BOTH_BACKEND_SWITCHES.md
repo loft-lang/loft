@@ -340,6 +340,14 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
 - **`LOFT_NO_WRITE_CALL_ORDER=1`** (scope pass, BOTH backends) leaves a call that writes through an
   argument in the view walk's coarse order (`ViewWalk::call_writes_below`): a plain bind read
   only into one of the call's scalar arguments counts as read after the write, and copies.
+- **`LOFT_NO_PAYLOAD_VIEW_FRAME=1`** (`@FR-B-Disturb`, scope pass, BOTH backends) closes a `match`
+  payload binding's view with its arm, so a bind of an element read through it
+  (`bl = match code { V { block } => block[0], … }`) names no root of its own.
+- **`LOFT_NO_TEMP_VIEW_PLACE=1`** (`@FR-B-Disturb`, scope pass, BOTH backends) leaves a read rooted
+  at a compiler temp naming no place, where it otherwise views what the temp's bind views — the
+  tag read of a linked `__nullable<S>` child (`@C182`) and a `match` payload binding.  The two
+  reach the payload bind each on its own: a view of the subject reassigned while the bind is
+  live reads a freed store only with both set.
 
 ## Lowering: branches, locals and counted loops
 
@@ -665,10 +673,11 @@ a leak or a double release in a user's tree or list at the shape it names; the f
 |---|---|---|---|
 | `LOFT_NO_MOVE_CHILD=1` | `@FR-R-MoveChild` (parse time) | the surviving subtree is copied into a fresh record and the old one released (`OpSetChildRec`) | an unlink: `h.f = h.f.g`, `cur = cur.left` through a field link, `slot = slot.right` through a slot parameter |
 | `LOFT_NO_CHILD_LITERAL=1` | `@FR-R-InPlaceLiteral`, out-of-line clause (parse time) | the literal is built in a store of its own, copied in and the store freed | an insert: `t.left = Tree { … }`, `cur = Tree { … }` through a field link |
-| `LOFT_NO_DIRECT_DEMOTE=1` | `@FR-R-Demote` (parse time) | the demote runs as its five-op form through a temporary record, not `OpDemoteRec` | a front push: `h = T { …, f: h }` |
+| `LOFT_NO_DIRECT_DEMOTE=1` | `@FR-R-Demote` (parse time) | the demote runs as its five-op form through a temporary record, not `OpDemoteRec`; over a field linking a tagged `__nullable<T>` record (`@C182`), its wrapper is placed, marked present, filled and adopted op by op | a front push: `h = T { …, f: h }`; a place push `h.f = T { …, f: h.f }` |
 | `LOFT_NO_COPY_VIEW_WALK=1` | `@FR-R-CopyView`, walk clause (scope pass) | a cursor that only walks (`t = t.left`, a `match` payload stepped into it) is a copy again | a read-only lookup or a walk over a list |
 | `LOFT_NO_HOST_STORE=1` | `@FR-R-HostStore` (after every body is settled) | a write-back `t.f = g(t.f, …)` mints a store per call and copies the result into `t`'s | the textbook recursion that builds a tree |
 | `LOFT_NO_HOST_RESULT=1` | `@FR-R-HostStore`, literal clause | a call's answer handed to a literal's out-of-line field is copied in, not adopted by its number | `Add { l: gen(…), r: gen(…) }` |
+| `LOFT_NO_HOST_NODE_STORE=1` | `@FR-R-HostStore`, result clause | a call inside an answered literal is handed the caller's buffer, not the literal's store: with no result bound before the literal each child's store leaks | `Add { l: dbl(l), r: dbl(r) }` in every arm of `dbl` |
 
 `LOFT_TRACE_HOST_STORE=1` names each call `(R-HostStore)` admits or declines.
 
@@ -714,6 +723,107 @@ at its block's end and emptied the vector, so the second run releases nothing, a
 local outside its block.  Each is the
 bisect step for a hook that ran twice or not at all out of a `??` chain beside a plain record
 (`loft-suite/rules/heap/H-Drop/2552-a-chain-arm-beside-a-plain-record-runs-each-hook-once.loft`).
+**`LOFT_NO_NCC_PROJECTION_VIEW=1`** takes a `??` subject that is a projection of a call's
+answer (`pick(5).d ?? [9]`) for an owned vector again whenever its type names only the call's
+buffer, so the temp frees the field after the call's lift released the record: the bisect step
+for a store freed twice out of a vector field read through `??` in place (`@FR-H-FreeTwice`,
+`loft-suite/rules/heap/H-FreeTwice/a-vector-field-of-a-calls-answer-read-through-coalesce-is-freed-once.loft`).
+
+**A return copy reads a call's answer once and tests it (`@FR-N-Road`, default-ON, parse time,
+both backends).**  A `-> S?` whose value is a call — a tail call, a block ending in one or in the
+work ref a join gave it, a `??` of calls — copies the answer into its buffer only where the
+answer is there.  **`LOFT_NO_RET_CALL_TEST=1`** copies it untested, so a callee's `null` becomes a
+record of defaults (for an enum with fields, a record whose tag is 0): the bisect step for a
+`-> S?` that answers a record for a miss (`loft-suite/rules/types/N-Road/a-record-copied-from-a-calls-answer-is-absent-where-the-answer-is.loft`).
+
+**A writable `-> &S?` of a record off every size cycle hands back its tagged slot (`@C182`,
+`@FR-B-RefType-Return`, default-ON, parse time, both backends)**: the signature decides it
+(`Parser::tagged_slot_form`, made between the passes and repeated where pass 2 parses the
+definition), so `pin(h) = S { … }` fills an absent slot and `pin(h) = null` empties it, and a
+call through a `fn(…) -> &S?` value decides the same from its type (`fnref_slot_return`).
+**`LOFT_NO_SLOT_PLACE_RETURN=1`** reads the slot through its tag in the callee, as before: an
+absent slot takes no write
+(`loft-suite/rules/binding/B-RefType-Return/a-writable-place-return-fills-and-empties-its-slot.loft`).
+**`LOFT_NO_SLOT_EXIT_CHECK=1`** admits every exit of a writable `-> &τ?`, the refusal of a place
+that may be missing included (`Parser::missing_place_exit`;
+`…/a-writable-place-return-of-a-place-that-may-be-missing-is-refused.loft`).
+
+**A function value of an out-of-line place return calls a twin that takes the step to the
+record (`@FR-B-RefType-Return`, `@FR-L-OutOfLine`, default-ON, parse time, both backends)**:
+`g = rkid; g(t).key` reads the child, as `rkid(t).key` does (`Parser::fn_value_def`, the twin
+`__pv_rkid`).  **`LOFT_NO_PLACE_VALUE_TWIN=1`** hands the value the callee itself, and its slot
+is read as the record
+(`loft-suite/rules/binding/B-RefType-Return/a-place-return-through-a-function-value-names-the-child.loft`).
+
+**A whole write through a link to a tagged slot is written as the slot is (`@FR-B-Ref-Uniform`,
+`@FR-B-Ref-Write`, default-ON, parse time, both backends)**: `r = &p.inner; r = I { … }` / `r =
+null` set or clear the slot's tag, and the write leaves the link's type alone.
+**`LOFT_NO_TAGGED_LINK_WRITE=1`** re-types the link to the value and copies the record where the
+slot was meant, losing the write
+(`loft-suite/rules/binding/B-Ref-Uniform/a-link-to-a-nullable-slot-fills-and-empties-it.loft`).
+
+**A link to a struct-enum slot is read and emptied through its tag (`@FR-B-Ref-Uniform`,
+`(L-Null)`, default-ON, parse time, both backends)**: `r = &h.e` with `e: E?`, a link to a
+`vector<E?>` element and a `&E?` parameter hold the slot's record, so a read asks the tag word
+and `r = null` clears it.  **`LOFT_NO_LINK_ENUM_SLOT=1`** reads the link as a handle (an absent
+slot answers as a record of zeroes) and copies the null, which leaves the slot present.
+**`LOFT_NO_MAYBE_SOURCE_OWNS=1`** names a call written into an `E?` slot through a source that
+may be absent as a borrow, which leaks its record once per write
+(`loft-suite/rules/binding/B-Ref-Uniform/a-link-to-a-struct-enum-slot-reads-and-empties-it.loft`).
+
+**A writable place return of a struct-enum slot hands back the slot (`@FR-B-RefType-Return`,
+@C182, `(L-Null)`, default-ON, parse time, both backends)**: `fn pl(h: H) -> &E? { h.e }` returns
+the slot's record, decided from the signature, and the caller asks its tag word, so `pl(h) =
+E { … }` fills an absent slot and `pl(h) = null` clears it.  **`LOFT_NO_ENUM_SLOT_RETURN=1`**
+reads the slot through its tag in the callee, which refuses every such exit as a field that is
+never null
+(`loft-suite/rules/binding/B-RefType-Return/a-writable-place-return-of-a-struct-enum-slot-fills-and-empties-it.loft`).
+
+**A nullable field of a type on a size cycle is out of line wherever it sits (`@FR-L-OutOfLine`,
+@PLN236 C18 step 5, default-ON, layout, both backends)**: `h.u: Tree?` in a `Holder` that lies
+on no cycle is a child record, so a link, a `-> &Tree?` place return and a link of one fill and
+empty it.  **`LOFT_NO_HOLDER_OUT_OF_LINE=1`** keeps it a tagged in-line record, through which a
+fill or a `null` is lost
+(`loft-suite/rules/layout/L-OutOfLine/a-holders-field-of-a-recursive-type-is-a-child-wherever-it-sits.loft`).
+
+**A recursive struct's `τ?` field links a tagged `__nullable<τ>` record (`@C182`,
+`@FR-L-OutOfLine`, `@FR-B-RefType-Return`, default-ON, layout, both backends)**: the place of
+every `τ?` is a record whose tag says whether `τ` is there, so a field, a `vector<τ?>` element
+and a link are one shape, and `pl(h) = Tree { … }` / `pl(h) = null` fill and empty the slot by
+name, through a function value and through a link to the call.  **`LOFT_NO_LINKED_TAG=1`**
+links the field to `τ` itself: those fills and nulls are lost (10 cells of the place matrix,
+`plans/236-feature-crossings/probes/p2-recursive/place-matrix/place_matrix.py`), and a plain
+bind `u = h.next` aliases the node where `@FR-B-Copy` copies it
+(`loft-suite/rules/binding/B-RefType-Return/a-writable-place-return-of-a-recursive-record-fills-and-empties-its-slot.loft`).
+
+**A generic enum's variant binds a type variable through its enum (`@FR-G-Type`, `@FR-C-Var`,
+default-ON, parse time, both backends)**: `o = Yes { v: 5 }; has(o)` binds `has<T>(o: Opt<T>)`'s
+`T` to `integer`, and `has(No)` is refused naming `T`.  **`LOFT_NO_VARIANT_TYPE_BIND=1`** matches
+the variant as itself again and hands an unbound call the template, which refuses `has(o)` and
+reports `has(No)` as an unknown definition
+(`loft-suite/rules/interfaces/G-Type/a-generic-enums-variant-literal-names-its-type-argument.loft`).
+
+**A `-> &(…)` is the `__tuple<…>` record whatever its members (`@FR-B-RefType-Return`,
+`@FR-T-Ref-Rep`, default-ON, parse time, both backends)**, and in such a function a struct's tuple
+field is read with its address.  **`LOFT_NO_TUPLE_PLACE_RETURN=1`** declares an all-scalar one a
+stack tuple again, which refuses `fn pair(h: Holder) -> &(integer, integer) { h.p }`
+(`loft-suite/rules/binding/B-RefType-Return/a-tuple-place-return-names-the-record-whatever-its-members.loft`).
+
+**A variant on the left of an operator reads as its enum (`@FR-Op-Left`, `@FR-C-Var`,
+default-ON, parse time, both backends)** where the variant declares no operator of its own:
+`a = Num { v: 2 }; a + b` takes `Expr`'s `plus`.  **`LOFT_NO_VARIANT_OPERATOR=1`** asks the
+variant alone again, which refuses the program — the bisect step for an operator call that
+resolves to an enum's member where a variant's was meant
+(`loft-suite/rules/operators/Op-Left/a-variant-on-the-left-takes-its-enums-operator.loft`).
+
+**A `-> vector<T>?` whose tail is `null` delivers into its buffer (`@FR-N-Road`, `@FR-O-Buffer`,
+default-ON, parse time, both backends)**, as every other vector return does: its early
+`return [lit]` fills the caller's buffer and its signature names the buffer, so a caller declared
+above it and one below lower the call alike.  **`LOFT_NO_NULL_TAIL_DELIVERY=1`** returns the
+frame's own store again, and **`LOFT_NO_NCR_COLLAPSE=1`** leaves `x = f() ?? return null; x` on
+the call's own work ref instead of handing it the buffer: the bisect steps for a store left per
+call by a function that hands a nullable vector on
+(`loft-suite/rules/ownership/O-Buffer/a-nullable-vector-answered-by-an-early-return-is-delivered-into-the-buffer.loft`).
 
 **A nested literal is written into its field (@PLN164 C6, `@FR-R-InPlaceLiteral`, default-ON,
 both backends, parse time):** `sc.ops += [Op { paint: Paint { … } }]` writes `Paint`'s fields

@@ -64,7 +64,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
   (Op-Left)    `a ⊕ b` calls the method of the LEFT operand's type, chosen among that name's
                members by the right operand's type as the call `a.m(b)` chooses (Disp-Select).
                The right operand's type is never asked and no form is commuted; each operand
-               is evaluated once, left to right.
+               is evaluated once, left to right.  A VARIANT on the left is its enum's member as
+               it is for `a.m(b)` (C-Var), unless the variant declares the operator itself.
 
   (Op-Order)   `a <=> b` IS the `compare` call, its `Ordering`, at the precedence of the order
                forms and like them not chained; the four order forms read that ONE call:
@@ -147,7 +148,7 @@ saying so.  `a <=> b` is the comparison itself, the `Ordering` a field-by-field 
 | rule | site | guard |
 |---|---|---|
 | Op-Def, Op-Home, Op-Shape | `Parser::check_operator_definition` (`parser/definitions.rs`) | `tests/parse_errors.rs` (`operator_*`) |
-| Op-Mark, Op-Left, Op-Back | `Parser::operator_compare` (`parser/operators.rs`) | `tests/parse_errors.rs` (`a_plain_compare_does_not_make_less_than_work`), `loft-suite/rules/operators/Op-Order/an-operator-compare-gives-a-type-every-order-form.loft` |
+| Op-Mark, Op-Left, Op-Back | `Parser::operator_compare`, a variant on the left read as its enum by `Parser::op_left_enum` (`parser/operators.rs`) | `tests/parse_errors.rs` (`a_plain_compare_does_not_make_less_than_work`), `loft-suite/rules/operators/Op-Order/an-operator-compare-gives-a-type-every-order-form.loft`, `loft-suite/rules/operators/Op-Left/a-variant-on-the-left-takes-its-enums-operator.loft` |
 | Op-Order, Op-Result | `Parser::order_through_compare` | the same script |
 | Op-Back (arithmetic), Op-Compound | `Parser::operator_member`, `arith_through_operator`, the arithmetic and compound sites (`parser/operators.rs`) | `loft-suite/rules/operators/Op-Back/an-operator-plus-minus-or-times-is-one-call-of-the-left-operand.loft`, `tests/parse_errors.rs` (`operator_plus_*`, `a_plain_plus_does_not_make_plus_work`) |
 | Op-Bound | `Data::operator_member_for` (a set's member counts only on its own receiver), `Parser::satisfaction_failures`, `substitute_type_in_value` | both scripts (`sort`, `min_of`, `max_of`, `sum`, user generics), `tests/parse_errors.rs` (`another_types_compare_set_does_not_meet_a_bare_variables_bound` and its control) |

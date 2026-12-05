@@ -441,6 +441,10 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
       bgen::generate(g, src!, false);
       bgen::add_op(g, "OpMoveSlotRef");
       bgen::put_u16(g.o, g.b.data.definitions[slot_def!]!.known_type);
+      // A tagged link's record and payload position (`@C182`, C18 step 5b); this port lays every
+      // link out direct, so none.
+      bgen::put_u16(g.o, 65535);
+      bgen::put_u16(g.o, 65535);
       return;
     }
   }
@@ -449,6 +453,8 @@ fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
   if slot_def != null {
     bgen::add_op(g, "OpSetSlotRef");
     bgen::put_u16(g.o, g.b.data.definitions[slot_def!]!.known_type | if owned_writeback { 32768 } else { 0 });
+    bgen::put_u16(g.o, 65535);
+    bgen::put_u16(g.o, 65535);
   } else {
     bgen::add_op(g, op);
     if !collection {

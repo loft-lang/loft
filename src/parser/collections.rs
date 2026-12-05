@@ -1652,6 +1652,26 @@ impl Parser {
         }
     }
 
+    /// A source that may be absent, written into a nullable struct-enum slot (`(L-Null)`): read
+    /// twice — its null test, then the copy — so one that is not free to repeat is named first.
+    /// A call that gives its store away leaves the name OWNING it, so the frame frees it once
+    /// the copy is made; any other source stays a borrow.  Marked a borrow, the call's record
+    /// was never freed (one store per write, both backends; `LOFT_NO_MAYBE_SOURCE_OWNS=1`).
+    fn name_maybe_absent_source(&mut self, val: &Value, src_tp: &Type) -> (Option<Value>, Value) {
+        if Self::is_repeatable_place(&self.data, val) {
+            return (None, val.clone());
+        }
+        let named = self.vars.work_refs(src_tp.base(), &mut self.lexer);
+        if !(matches!(val.unspan(), Value::Call(_, _))
+            && self.call_gives_away_its_store(val)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_MAYBE_SOURCE_OWNS").is_some()))
+        {
+            self.vars.set_skip_free(named);
+        }
+        self.vars.mark_inline_ref(named);
+        (Some(v_set(named, val.clone())), Value::Var(named))
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn towards_set(
         &mut self,
@@ -1691,6 +1711,63 @@ impl Parser {
                 Type::Void,
                 Self::TV_FIELD_SET,
             );
+        }
+        // `@FR-B-Ref-Uniform` — a local link bound to a TAGGED slot (`r = &p.inner`, `inner: I?`;
+        // `r = &v[i]` of a `vector<S?>`) holds the slot's address, and a whole write through it
+        // is written as the slot's own spelling is: `r = x` sets the tag and copies the payload,
+        // `r = null` clears it.  Copied as a record, the payload's address went where the slot's
+        // was meant and the write was lost (@PLN236 P2-D7, C18 step 6).
+        // Both passes: in the first, the plain variable write this replaces re-typed the link to
+        // the value's pointer spelling, and a view so typed is ended by a `null` it survives.
+        if op == "="
+            && let Value::Var(v) = to.unspan()
+            && self.vars.is_amp_link(*v)
+            // the bind `r = &p.inner` is the re-point that defines the link (`rhs_link`, see
+            // the record-link arm below); every other value is written through it
+            && (!rhs_link || self.produces_whole_record(val))
+            // the PLACE's type, which is the slot's spelling; the link variable's own type is
+            // the pointer spelling `S?` its reads answer in
+            && let Type::Enum(syn, true, _) = f_type.base()
+            && self.data.def(*syn).name.starts_with("__nullable<")
+            && !crate::env_once!(std::env::var_os("LOFT_NO_TAGGED_LINK_WRITE").is_some())
+        {
+            let syn = *syn;
+            if self.is_null_source(val) {
+                return self.build_nullable_set_null(syn, to.clone());
+            }
+            let write = self.emit_nullable_slot_write(syn, to, val.clone(), false);
+            return v_block(write, Type::Void, "nullable_link_write");
+        }
+        // `@FR-B-Ref-Uniform`, `(L-Null)` — a link bound to a nullable STRUCT-ENUM slot
+        // (`r = &h.e`, `r = &v[i]` of a `vector<E?>`) holds the slot's record, whose tag word
+        // says whether `E` is there.  `r = null` clears that word, as `h.e = null` does; a source
+        // that may be absent clears it or copies.  Copied as a record, the null copied nothing and
+        // the slot stayed present.  A present source is the record copy below, which writes the
+        // variant's tag with it.  `LOFT_NO_LINK_ENUM_SLOT=1` leaves the plain copy.
+        if op == "="
+            && (matches!(to.unspan(), Value::Var(v) if self.vars.is_amp_link(*v))
+                || self.call_returns_enum_slot(to))
+            && !rhs_link
+            && let Type::Enum(e_nr, true, _) = f_type.base()
+            && !self.data.def(*e_nr).name.starts_with("__nullable<")
+            && self.data.def(*e_nr).name != "JsonValue"
+            && !crate::env_once!(std::env::var_os("LOFT_NO_LINK_ENUM_SLOT").is_some())
+        {
+            if self.is_null_source(val) {
+                return self.cl("OpSetInt4", &[to.clone(), Value::Int(0), Value::Int(0)]);
+            }
+            if !self.first_pass && matches!(src_tp, Type::Optional(_)) {
+                let (prelude, source) = self.name_maybe_absent_source(val, src_tp);
+                if let Some(absent) = self.null_test(source.clone(), src_tp, false) {
+                    let clear = self.cl("OpSetInt4", &[to.clone(), Value::Int(0), Value::Int(0)]);
+                    let copy = self.copy_ref(to, &source, f_type.base());
+                    let write = v_if(absent, clear, copy);
+                    return match prelude {
+                        Some(p) => Value::Insert(vec![p, write]),
+                        None => write,
+                    };
+                }
+            }
         }
         // `@FR-B-OutOfLine` — a write to an out-of-line field copies into the host's store.
         if op == "="
@@ -1878,7 +1955,8 @@ impl Parser {
             let v = if matches!(val.unspan(), Value::Null) {
                 self.cl("OpNullRefSentinel", &[])
             } else {
-                val.clone()
+                // `@C182` — a linked tagged child is pointed at by its payload.
+                self.linked_payload_of(val.clone(), f_type)
             };
             return self.cl("OpSetDbRef", &[r, p, v]);
         }
@@ -1958,6 +2036,23 @@ impl Parser {
         // member reach the same slot through it.  A literal `S{…}` already built `Some` in
         // `parse_var`, so its `src_tp` is the enum itself and `needs_nullable_wrap` — which
         // reads BOTH spellings of the source, `S` and `S?` — answers no for it.
+        // `@C182`, C18 step 5b — a LINKED child's value (`t.right`, its wrapper) written into a
+        // tagged slot another way names it (`pl(h) = h.solid.right.right`, a place return's
+        // slot): the value is read through its tag and written as a value is, never copied as
+        // the wrapper record, whose copy released the slot's old subtree — the value's home —
+        // before reading it.
+        if op == "="
+            && !self.first_pass
+            && !matches!(to, Value::Var(_))
+            && let Type::Enum(syn, true, _) = f_type.base()
+            && self.data.def(*syn).name.starts_with("__nullable<")
+            && self.linked_tag_read(val).is_some()
+        {
+            let syn = *syn;
+            let read = self.linked_payload_of(val.clone(), src_tp);
+            let write = self.emit_nullable_slot_write(syn, to, read, false);
+            return v_block(write, Type::Void, "nullable_elem_convert");
+        }
         if op == "="
             && !self.first_pass
             && !matches!(to, Value::Var(_))
@@ -1987,14 +2082,7 @@ impl Parser {
             && !self.data.def(*e_nr).name.starts_with("__nullable<")
             && let Some((base, fld)) = self.inline_slot_word(to)
         {
-            let (prelude, source) = if Self::is_repeatable_place(&self.data, val) {
-                (None, val.clone())
-            } else {
-                let named = self.vars.work_refs(src_tp.base(), &mut self.lexer);
-                self.vars.set_skip_free(named);
-                self.vars.mark_inline_ref(named);
-                (Some(v_set(named, val.clone())), Value::Var(named))
-            };
+            let (prelude, source) = self.name_maybe_absent_source(val, src_tp);
             if let Some(absent) = self.null_test(source.clone(), src_tp, false) {
                 let clear = self.cl("OpSetInt4", &[base, fld, Value::Int(0)]);
                 let copy = self.copy_ref(to, &source, f_type.base());

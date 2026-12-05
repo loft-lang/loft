@@ -5154,7 +5154,12 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  itself and every literal is placed in the store of the first result bound
                  before it on its path (`OpStoreBuf`), or with none in the caller's buffer
                  where that names a store and no record (`OpStoreBufOnly` — a record a caller
-                 offers is never written); a field adopts a result by number and the local
+                 offers is never written); a call inside an answered literal is placed in the
+                 literal's own store (`OpStoreBuf(node)`, as the literal clause places it), so
+                 `Add { l: dbl(l), r: dbl(r) }` with no result bound before it never hands a
+                 child a buffer that names no store (`LOFT_NO_HOST_NODE_STORE=1`; guard
+                 `…/R-HostStore/a-call-inside-an-answered-literal-is-built-in-the-literals-store.loft`);
+                 a field adopts a result by number and the local
                  lets go of it (null), so each record has ONE owner — a field, the caller or
                  one local; a result a path drops is released by record
                  (`OpReleaseRecIfDistinct`: null, a store buffer and the answer release

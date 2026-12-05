@@ -2074,6 +2074,7 @@ impl Scopes<'_> {
             // so the local owns either way and `(O-Opaque)`'s assumed borrow must not make
             // it an alias of the argument handed back (`@FR-B-Copy`).
             || (!function.is_argument(v)
+                && !place_return_callref(function, &set_value)
                 && crate::use_analysis::opaque_callref_record(
                     data,
                     self.d_nr,
@@ -3232,6 +3233,7 @@ impl Scopes<'_> {
         crate::use_analysis::callref_join_first_bind(data, self.d_nr, function.tp(v), unspanned)
             .is_some()
             || (!function.is_argument(v)
+                && !place_return_callref(function, unspanned)
                 && crate::use_analysis::opaque_callref_record(
                     data,
                     self.d_nr,
@@ -3384,4 +3386,15 @@ fn disarm_at_release(free: Value, v: u16, temps: &[u16], data: &Data) -> Value {
         _ => None,
     });
     out
+}
+
+/// Is `value` a call through a function value whose type returns a PLACE (`fn(…) -> &τ?`)?
+/// Such a call hands back a place of an argument, never a value to own, so `(O-Opaque)`'s
+/// copy-or-adopt (loft#2078) does not reach its bind: the bind views the place
+/// (`@FR-B-RefType-Return`).
+fn place_return_callref(function: &Function, value: &Value) -> bool {
+    let Value::CallRef(f, _) = value.unspan() else {
+        return false;
+    };
+    matches!(function.tp(*f).peel_link(), Type::Function(.., c) if c.ret_ref())
 }

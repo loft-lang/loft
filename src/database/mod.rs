@@ -3358,18 +3358,30 @@ impl Stores {
     /// `OpDemoteRec` — `@FR-R-Demote` in one step: `r`'s record bytes go into a fresh child
     /// record of `r`'s store (its heap handles with them: the same store, nothing re-claimed),
     /// `r`'s record is zeroed, and the out-of-line field at `fld` names the child.
-    pub fn demote_rec(&mut self, r: &crate::keys::DbRef, fld: u16, tp: u16) {
+    ///
+    /// `wkt`/`pp` name the tagged `__nullable<τ>` record a field that links one holds
+    /// (`@C182`; `u16::MAX` for a direct link): the child is then such a record, marked
+    /// present, and the bytes go into its payload at `pp`.
+    pub fn demote_rec(&mut self, r: &crate::keys::DbRef, fld: u16, tp: u16, wkt: u16, pp: u16) {
         if r.store_nr == u16::MAX || r.rec == 0 || (r.store_nr as usize) >= self.allocations.len() {
             return;
         }
         let size = u32::from(self.size(tp));
-        let words = self.child_rec_words(tp);
+        let tagged = wkt != u16::MAX;
+        let words = self.child_rec_words(if tagged { wkt } else { tp });
         let c = self.allocations[r.store_nr as usize].claim(words);
-        let child = crate::keys::DbRef {
+        let mut child = crate::keys::DbRef {
             store_nr: r.store_nr,
             rec: c,
             pos: 8,
         };
+        if tagged {
+            let wsize = u32::from(self.enum_parent_size(wkt));
+            let s = &mut self.allocations[r.store_nr as usize];
+            s.zero_range(c, 8, wsize);
+            s.set_byte(c, 8, 0, 2);
+            child.pos = 8 + u32::from(pp);
+        }
         self.copy_block(r, &child, size);
         self.allocations[r.store_nr as usize].zero_range(r.rec, r.pos, size);
         self.store_mut(r)

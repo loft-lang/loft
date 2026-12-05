@@ -1624,6 +1624,7 @@ impl Parser {
             diagnostic!(self.lexer, Level::Error, "'{name}' is not a function");
             return Type::Unknown(0);
         }
+        let d_nr = self.fn_value_def(d_nr);
         *code = Value::Int(d_nr as i32);
         self.data.def_used(d_nr);
         let n_args = self.data.attributes(d_nr);
@@ -1994,7 +1995,7 @@ or build a local and use that."
 
         // Parse optional return type annotation.
         let (result, ret_ref, ret_const) = if self.lexer.has_token("->") {
-            let (tp, rr, rc, _) = self.parse_return_type(d_nr);
+            let (tp, rr, rc, _) = self.parse_def_return_type(d_nr);
             (tp, rr, rc)
         } else {
             (Type::Void, false, false)
@@ -2943,7 +2944,10 @@ or build a local and use that."
             self.last_closure_captured_vars = captured_var_nrs;
             // Block result: push d_nr (4B via OpConstInt) + closure DbRef (12B via OpVarRef).
             // Together these 16 bytes constitute the fn-ref slot value.
-            alloc_steps.push(Value::FnRef(d_nr as i32, w, Box::new(fn_type.clone())));
+            // `Parser::fn_value_def` — a lambda answering an out-of-line child's slot is called
+            // through its twin, which forwards the closure and takes the step to the record.
+            let value_d = self.fn_value_def(d_nr);
+            alloc_steps.push(Value::FnRef(value_d as i32, w, Box::new(fn_type.clone())));
             *code = crate::data::v_block(alloc_steps, fn_type, "fn_ref_with_closure");
             // A5.6-1/2: closure is embedded in fn-ref — no explicit call-site injection.
             self.last_closure_alloc = None;
@@ -2989,6 +2993,7 @@ or build a local and use that."
             );
             *code = Value::FnRef(d_nr as i32, u16::MAX, Box::new(tp));
         } else {
+            let d_nr = self.fn_value_def(d_nr);
             *code = Value::Int(d_nr as i32);
         }
     }

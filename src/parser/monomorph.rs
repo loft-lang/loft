@@ -2213,7 +2213,16 @@ impl Parser {
         };
         let receiver = self.rewrite_generic_type_defaults(receiver);
         let d = self.bound_instance(open as u32);
-        self.get_field(d, f_nr as usize, receiver)
+        let mut read = self.get_field(d, f_nr as usize, receiver);
+        // `@FR-L-Null-Which` — the template typed this read as its declared `τ?`, the POINTER
+        // a value position holds; an instance field stored as a tagged `__nullable<τ>` slot
+        // (`@C182`'s linked child among them) is read through its tag, as the twin's `b.next`
+        // is where it is bound or projected.
+        let mut tp = self.data.attr_type(d, f_nr as usize);
+        if self.tagged_pointer_type(&tp).is_some() {
+            self.read_through_tag(&mut read, &mut tp);
+        }
+        read
     }
 
     /// Lower a [`Parser::TV_FIELD_SET`] write: the instance's field read, turned into its

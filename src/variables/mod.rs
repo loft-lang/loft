@@ -4318,6 +4318,15 @@ impl Function {
             // the same promotion as its dense twin and its null is the null text in the same
             // slot.  An author's `&text`, and a buffer promoted from a non-null `text`, keep
             // `@FR-N-Store`'s refusal (`fn g(s: &text) { s = null; }`).
+            // `@C182`, C18 step 5b — and a re-point to a field that links a tagged record
+            // (`slot = &slot.left`, the field spelled `__nullable<S>`): the place holds an `S?`,
+            // which is what a `&S?` or `&S` link names.
+            if let Type::RefVar(in_tp) = var_tp.base()
+                && let Type::Reference(s_d, _) = in_tp.base()
+                && data.nullable_struct_payload(type_def.base()) == Some(*s_d)
+            {
+                return self.is_new(var_nr);
+            }
             if let Type::RefVar(in_tp) = var_tp
                 && (in_tp.is_equal(type_def.base())
                     || in_tp.base().is_equal(type_def.base())

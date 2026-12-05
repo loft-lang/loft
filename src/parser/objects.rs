@@ -402,6 +402,21 @@ impl Parser {
     ///
     /// Bounded, because a self-dep (`e` depending on `e`) is exactly the shape that makes
     /// the walk necessary and would otherwise make it loop.
+    /// Does local `v` (of type `tp`) hold a nullable struct-enum SLOT, so that absence is the
+    /// tag word at its offset 0 and not a null handle?  A loop variable over a `vector<E?>`
+    /// ([`Self::views_a_nullable_element_slot`]), a `&` link (`r = &h.e`, `r = &v[i]`) and a
+    /// `&E?` parameter each hold the slot's record (`@FR-B-Ref-Uniform`: a link reads as its
+    /// source does).  The word test is right for a whole handle too — a present struct-enum
+    /// record's tag is never 0 — so a link that names a plain local needs no separate answer.
+    pub(crate) fn var_holds_enum_slot(&self, v: u16, tp: &Type) -> bool {
+        self.views_a_nullable_element_slot(tp)
+            || (v < self.vars.count()
+                && (self.vars.is_amp_link(v)
+                    || (self.vars.is_argument(v)
+                        && matches!(self.vars.tp(v).base(), Type::RefVar(_))))
+                && !crate::env_once!(std::env::var_os("LOFT_NO_LINK_ENUM_SLOT").is_some()))
+    }
+
     pub(crate) fn views_a_nullable_element_slot(&self, tp: &Type) -> bool {
         let mut deps: Vec<u16> = tp.depend();
         let mut seen: Vec<u16> = Vec::new();
@@ -1102,6 +1117,7 @@ impl Parser {
                 if fn_d_nr != u32::MAX && matches!(self.data.def_type(fn_d_nr), DefType::Function) {
                     // Suppress "never read" warning on the pass-1 placeholder.
                     self.var_usages(index_var, true);
+                    let fn_d_nr = self.fn_value_def(fn_d_nr);
                     *code = Value::Int(fn_d_nr as i32);
                     self.data.def_used(fn_d_nr);
                     self.record_sandbox_fn_ref(fn_d_nr);
@@ -1109,7 +1125,7 @@ impl Parser {
                     // A forward-declared value-returning fn re-resolved on pass 2
                     // reaches here; same buffer-exclusion as the bare-name path.
                     let arg_types = self.fn_ref_arg_types(fn_d_nr);
-                    let ret_type = self.data.def(fn_d_nr).returned().clone();
+                    let ret_type = self.fn_value_return(fn_d_nr);
                     return Type::Function(
                         arg_types,
                         Box::new(ret_type),
@@ -1375,12 +1391,13 @@ impl Parser {
             let lib = name.to_string();
             match (fq != u32::MAX).then(|| self.data.def_type(fq)) {
                 Some(DefType::Function) => {
+                    let fq = self.fn_value_def(fq);
                     *code = Value::Int(fq as i32);
                     self.data.def_used(fq);
                     self.record_sandbox_fn_ref(fq);
                     self.refuse_breaking_fn_value(fq);
                     let arg_types = self.fn_ref_arg_types(fq);
-                    let ret_type = self.data.def(fq).returned().clone();
+                    let ret_type = self.fn_value_return(fq);
                     t = Type::Function(
                         arg_types,
                         Box::new(ret_type),
@@ -1611,13 +1628,14 @@ impl Parser {
                     // signature the slot expects.
                     match self.overload_as_value(dnr, name) {
                         Some(member) => {
+                            let member = self.fn_value_def(member);
                             *code = Value::Int(member as i32);
                             self.data.def_used(member);
                             self.record_sandbox_fn_ref(member);
                             self.refuse_breaking_fn_value(member);
                             Type::Function(
                                 self.fn_ref_arg_types(member),
-                                Box::new(self.data.def(member).returned().clone()),
+                                Box::new(self.fn_value_return(member)),
                                 crate::data::Deps::none(),
                                 self.fn_ref_consts(member),
                             )
@@ -1718,12 +1736,13 @@ impl Parser {
                 && matches!(self.data.def_type(fn_d_nr), DefType::Function)
                 && !self.at_binding_name()
             {
+                let fn_d_nr = self.fn_value_def(fn_d_nr);
                 *code = Value::Int(fn_d_nr as i32);
                 self.data.def_used(fn_d_nr);
                 self.record_sandbox_fn_ref(fn_d_nr);
                 self.refuse_breaking_fn_value(fn_d_nr); // @PLN86 L4
                 let arg_types = self.fn_ref_arg_types(fn_d_nr);
-                let ret_type = self.data.def(fn_d_nr).returned().clone();
+                let ret_type = self.fn_value_return(fn_d_nr);
                 t = Type::Function(
                     arg_types,
                     Box::new(ret_type),
@@ -1779,6 +1798,18 @@ impl Parser {
                     );
                     *code = Value::Null;
                     t = Type::Never;
+                } else if self.discovering > 0
+                    && self.one_generic_declaration(&variant_enums)
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_VARIANT_TYPE_BIND").is_some())
+                {
+                    // `@FR-G-Type` — the first read of an inferred generic literal learns its
+                    // instance from the field values, each read with no expected type.  A bare
+                    // variant of the literal's own generic enum (`Node { left: Leaf, value: 1,
+                    // right: Leaf }`) names no type variable, so it binds nothing, as a `null`
+                    // field does; the second read, against the instance, resolves it.  Refused
+                    // here it ended the literal before its `value` was read (@PLN236 P2-G1).
+                    *code = Value::Null;
+                    return Type::Unknown(0);
                 } else if let Some(e_nr) = self.sole_visible_variant_enum(&variant_enums) {
                     // @C157 — exactly one enum this file sees owns the name, so the name
                     // means its variant: a name is refused only when two definitions exist
@@ -2692,6 +2723,23 @@ impl Parser {
     /// this file can name, which a bare variant with no type context then belongs to; `None`
     /// when the file sees none of them or more than one.  An instance of a generic enum
     /// (`Slot<integer>`) never qualifies: which `T` is meant comes only from the context.
+    /// Do all of `variant_enums` belong to ONE generic declaration — its template and its
+    /// instances?  Then a bare variant name means that declaration's variant, at whichever
+    /// instance its context names; with no context there is none to choose, and an empty list
+    /// or a plain enum answers no.
+    fn one_generic_declaration(&self, variant_enums: &[u32]) -> bool {
+        let root = |e: u32| {
+            let i = self.data.def(e).instance_of;
+            if i == u32::MAX { e } else { i }
+        };
+        let Some(&first) = variant_enums.first() else {
+            return false;
+        };
+        let r = root(first);
+        self.data.def_type(r) == DefType::TypeTemplate
+            && variant_enums.iter().all(|&e| root(e) == r)
+    }
+
     fn sole_visible_variant_enum(&self, variant_enums: &[u32]) -> Option<u32> {
         let mut found = None;
         for &e_nr in variant_enums {
@@ -6361,7 +6409,34 @@ impl Parser {
         if nr == usize::MAX || !self.data.field_is_out_of_line(td_nr, nr) {
             return None;
         }
-        let content = match self.data.attr_type(td_nr, nr).base() {
+        // `@C182` — a field linking a TAGGED `__nullable<S>` record names `S` through its
+        // payload: the old record moves into a fresh wrapper's payload (`demote_tagged`).
+        let attr_tp = self.data.attr_type(td_nr, nr);
+        if let Some(payload) = self.data.linked_nullable_payload(&attr_tp) {
+            let Type::Enum(syn, true, _) = attr_tp.base() else {
+                return None;
+            };
+            if payload != td_nr || self.data.def_type(td_nr) != DefType::Struct {
+                return None;
+            }
+            let syn = *syn;
+            let off = i32::from(self.field_position(td_nr, fname));
+            let demote = self.demote_tagged(h, off, td_nr, syn)?;
+            let mut fresh = prelude.to_vec();
+            fresh.push(self.cl(
+                "OpSetInt4",
+                &[Value::Var(h), Value::Int(off), Value::Int(0)],
+            ));
+            let is_null = self.cl("OpRefIsNull", &[Value::Var(h)]);
+            let has_rec = self.cl("OpConvBoolFromRef", &[Value::Var(h)]);
+            let present = v_if(is_null, Value::Boolean(false), has_rec);
+            return Some(vec![v_if(
+                present,
+                demote,
+                v_block(fresh, Type::Void, "demote_fresh"),
+            )]);
+        }
+        let content = match attr_tp.base() {
             Type::Reference(d, _) | Type::Enum(d, true, _) => *d,
             _ => return None,
         };
@@ -6390,7 +6465,13 @@ impl Parser {
         let demote = if direct_demote() {
             let d = self.cl(
                 "OpDemoteRec",
-                &[Value::Var(h), Value::Int(off), Value::Int(tp)],
+                &[
+                    Value::Var(h),
+                    Value::Int(off),
+                    Value::Int(tp),
+                    Value::Int(i32::from(u16::MAX)),
+                    Value::Int(i32::from(u16::MAX)),
+                ],
             );
             v_block(vec![d], Type::Void, "demote")
         } else {
@@ -6409,6 +6490,66 @@ impl Parser {
             demote,
             v_block(fresh, Type::Void, "demote_fresh"),
         )])
+    }
+
+    /// `@FR-R-Demote` over a field that links a tagged `__nullable<S>` record (`@C182`): a
+    /// wrapper record of `h`'s store, marked present, takes `h`'s bytes into its payload (the
+    /// field's old link with them, leaving `h` zeroed) and the field names it — one record
+    /// claimed and one move, nothing below the head copied.  One `OpDemoteRec`; under
+    /// `LOFT_NO_DIRECT_DEMOTE=1` the wrapper is placed, marked, filled and adopted op by op.
+    fn demote_tagged(&mut self, h: u16, off: i32, s_d: u32, syn: u32) -> Option<Value> {
+        let some_d = self.data.variant_of(syn, "Some");
+        if some_d == u32::MAX {
+            return None;
+        }
+        let some_kt = self.data.def(some_d).known_type();
+        let wkt = self.data.def(syn).known_type();
+        let tp = self.data.def(s_d).known_type();
+        if some_kt == u16::MAX || wkt == u16::MAX || tp == u16::MAX {
+            return None;
+        }
+        let pp = i32::from(self.database.position(some_kt, "payload"));
+        let (wkt, tp) = (i32::from(wkt), i32::from(tp));
+        if direct_demote() {
+            let d = self.cl(
+                "OpDemoteRec",
+                &[
+                    Value::Var(h),
+                    Value::Int(off),
+                    Value::Int(tp),
+                    Value::Int(wkt),
+                    Value::Int(pp),
+                ],
+            );
+            return Some(v_block(vec![d], Type::Void, "demote"));
+        }
+        let wview = Type::Enum(syn, true, crate::data::Deps::frame1(h));
+        let wrap = self.create_unique("demote_child", &wview);
+        self.vars.defined(wrap);
+        self.vars.set_skip_free(wrap);
+        let place = self.cl("OpPlaceRecord", &[Value::Var(h), Value::Int(wkt)]);
+        let tag = self.cl(
+            "OpSetEnum",
+            &[Value::Var(wrap), Value::Int(0), Value::Enum(2, u16::MAX)],
+        );
+        let payload = self.cl(
+            "OpGetField",
+            &[Value::Var(wrap), Value::Int(pp), Value::Int(tp)],
+        );
+        let out = self.cl("OpMoveField", &[Value::Var(h), payload, Value::Int(tp)]);
+        let field = self.cl(
+            "OpGetField",
+            &[Value::Var(h), Value::Int(off), Value::Int(wkt)],
+        );
+        let adopt = self.cl(
+            "OpAdoptChildRec",
+            &[field, Value::Var(wrap), Value::Int(wkt)],
+        );
+        Some(v_block(
+            vec![v_set(wrap, place), tag, out, adopt],
+            Type::Void,
+            "demote",
+        ))
     }
 
     /// The demote as five ops — `OpPlaceRecord`, `OpMoveField` out, `OpChildRec`, `OpMoveField`
@@ -9525,7 +9666,17 @@ impl Parser {
                 "OpGetField",
                 &[code.clone(), Value::Int(item_pos), Value::Int(enum_kt)],
             );
-            let clear = self.build_nullable_set_null(syn, field_ref);
+            // `@C182` — a LINKED tagged field holds a record number, not the tag: absent is
+            // the link's own `0`, which `OpSetChildRec` writes (and the release of a child the
+            // record held, when the literal is built into one).
+            let clear = if let Some(a_nr) = self.data.def(td_nr).attr_names.get(field).copied()
+                && self.data.field_is_out_of_line(td_nr, a_nr)
+            {
+                let null = self.cl("OpNullRefSentinel", &[]);
+                self.cl("OpSetChildRec", &[field_ref, null, Value::Int(enum_kt)])
+            } else {
+                self.build_nullable_set_null(syn, field_ref)
+            };
             list.push(clear);
             return None;
         }
@@ -9579,6 +9730,14 @@ impl Parser {
                 "OpGetField",
                 &[code.clone(), Value::Int(item_pos), Value::Int(enum_kt)],
             );
+            // `@C182`, C18 step 5b — a LINKED tagged field is written through its link, as
+            // `h.f = v` is: the value wrapped into the tagged record the link names.
+            if let Some(a_nr) = self.data.def(td_nr).attr_names.get(field).copied()
+                && self.data.field_is_out_of_line(td_nr, a_nr)
+            {
+                list.push(self.out_of_line_set(field_ref, enum_kt, value));
+                return None;
+            }
             let write = self.emit_nullable_slot_write(syn, &field_ref, value.clone(), false);
             list.extend(write);
             return None;

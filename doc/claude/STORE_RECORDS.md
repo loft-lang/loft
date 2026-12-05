@@ -572,6 +572,12 @@ and every suite cell declaring `@catches: LOFT_NO_<CURE>` reads CAUGHT with that
 `tests/catches_records.baseline`, which only shrinks).  Locally, `find_problems.sh --changed` runs
 the first whenever the change touches the scope pass, the records or the value-record passes.
 
+A pair that reads CLEAN (no fault at all with the cure off, the `faults` column of
+`own_sweep.py --wrong` empty) means a second rewrite now prevents the same defect.  The
+`@catches` line then names both cures (`LOFT_NO_A+LOFT_NO_B`).  To find the second one, run
+the cell once per `LOFT_NO_*` switch the change added, on top of its own: the one that reads
+CAUGHT joins the line.  A rewrite with no switch gets one first.
+
 ## What the IR does not say yet: how an assignment is lowered
 
 An IR `Set(v, value)` does not say what happens to stores.  The code generator decides it:

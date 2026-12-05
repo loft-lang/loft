@@ -1419,8 +1419,10 @@ pub fn op_free_record_in(s: state::State) {
 pub fn op_demote_rec(s: state::State) {
   fld = s.code_u16();
   tp = s.code_u16();
+  wkt = s.code_u16();
+  payload = s.code_u16();
   r = s.get_stack_dbref();
-  s.load_table(); crt::demote_rec(tp, r.store_nr, r.rec, r.pos, fld);
+  s.load_table(); crt::demote_rec(tp, wkt, payload, r.store_nr, r.rec, r.pos, fld);
 }
 
 pub fn op_move_child_rec(s: state::State) {
@@ -5186,16 +5188,18 @@ pub fn run(s: state::State, end: integer) {
     222 => {
       ri0 = crt::peek_u16(cbase, ip + 1);
       ri1 = crt::peek_u16(cbase, ip + 3);
+      ri2 = crt::peek_u16(cbase, ip + 5);
+      ri3 = crt::peek_u16(cbase, ip + 7);
       if sp >= 16 {
-        ri2 = crt::peek_u32(base, sp - 16);
-        ri3 = crt::peek_u32(base, sp - 12);
-        ri4 = crt::peek_u32(base, sp - 8);
+        ri4 = crt::peek_u32(base, sp - 16);
+        ri5 = crt::peek_u32(base, sp - 12);
+        ri6 = crt::peek_u32(base, sp - 8);
         sp -= 16;
-        ip += 5;
+        ip += 9;
         s.code_pos = ip;
         s.stack_pos = sp;
         s.depth = fd;
-        s.load_table(); crt::demote_rec(ri1, ri2, ri3, ri4, ri0);
+        s.load_table(); crt::demote_rec(ri1, ri2, ri3, ri4, ri5, ri6, ri0);
         if s.stopped || s.native >= 0 {
           return;
         }
@@ -5365,45 +5369,50 @@ pub fn run(s: state::State, end: integer) {
     }
     240 => {
       ri0 = crt::peek_u16(cbase, ip + 1);
+      ri1 = crt::peek_u16(cbase, ip + 3);
       if sp >= 16 {
-        ri1 = crt::peek_u32(base, sp - 16);
-        ri2 = crt::peek_u32(base, sp - 12);
-        ri3 = crt::peek_u32(base, sp - 8);
+        ri2 = crt::peek_u32(base, sp - 16);
+        ri3 = crt::peek_u32(base, sp - 12);
+        ri4 = crt::peek_u32(base, sp - 8);
         sp -= 16;
-        ip += 3;
-        ri4 = base + sp;
-        crt::slot_get_to(ri4, ri1, ri2, ri3, ri0);
+        ip += 5;
+        ri5 = base + sp;
+        crt::slot_get_to(ri5, ri2, ri3, ri4, ri0, ri1);
         sp += 16;
         continue;
       }
     }
     241 => {
       ri0 = crt::peek_u16(cbase, ip + 1);
+      ri1 = crt::peek_u16(cbase, ip + 3);
+      ri2 = crt::peek_u16(cbase, ip + 5);
       if sp >= 32 && s.table_loaded {
-        ri1 = crt::peek_u32(base, sp - 16);
-        ri2 = crt::peek_u32(base, sp - 12);
-        ri3 = crt::peek_u32(base, sp - 8);
-        ri4 = crt::peek_u32(base, sp - 32);
-        ri5 = crt::peek_u32(base, sp - 28);
-        ri6 = crt::peek_u32(base, sp - 24);
+        ri3 = crt::peek_u32(base, sp - 16);
+        ri4 = crt::peek_u32(base, sp - 12);
+        ri5 = crt::peek_u32(base, sp - 8);
+        ri6 = crt::peek_u32(base, sp - 32);
+        ri7 = crt::peek_u32(base, sp - 28);
+        ri8 = crt::peek_u32(base, sp - 24);
         sp -= 32;
-        ip += 3;
-        crt::slot_move(ri0, ri4, ri5, ri6, ri1, ri2, ri3);
+        ip += 7;
+        crt::slot_move(ri0, ri1, ri2, ri6, ri7, ri8, ri3, ri4, ri5);
         continue;
       }
     }
     242 => {
       ri0 = crt::peek_u16(cbase, ip + 1);
+      ri1 = crt::peek_u16(cbase, ip + 3);
+      ri2 = crt::peek_u16(cbase, ip + 5);
       if sp >= 32 && s.table_loaded {
-        ri1 = crt::peek_u32(base, sp - 16);
-        ri2 = crt::peek_u32(base, sp - 12);
-        ri3 = crt::peek_u32(base, sp - 8);
-        ri4 = crt::peek_u32(base, sp - 32);
-        ri5 = crt::peek_u32(base, sp - 28);
-        ri6 = crt::peek_u32(base, sp - 24);
+        ri3 = crt::peek_u32(base, sp - 16);
+        ri4 = crt::peek_u32(base, sp - 12);
+        ri5 = crt::peek_u32(base, sp - 8);
+        ri6 = crt::peek_u32(base, sp - 32);
+        ri7 = crt::peek_u32(base, sp - 28);
+        ri8 = crt::peek_u32(base, sp - 24);
         sp -= 32;
-        ip += 3;
-        crt::slot_set(ri0, ri4, ri5, ri6, ri1, ri2, ri3);
+        ip += 7;
+        crt::slot_set(ri0, ri1, ri2, ri6, ri7, ri8, ri3, ri4, ri5);
         continue;
       }
     }

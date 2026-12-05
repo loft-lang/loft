@@ -475,15 +475,21 @@ impl FnWriter<'_> {
                 );
                 Ok(E::new(t, K::Ref))
             }
-            ("OpDemoteRec", [r, fld, tp]) => {
+            ("OpDemoteRec", [r, fld, tp, wkt, pp]) => {
                 let fld = Self::literal(fld, "field")?;
                 let tp = u16::try_from(Self::literal(tp, "type")?)
                     .map_err(|_| "a type number out of range".to_string())?;
                 let tp = self.copyable(tp)?;
+                let wkt = u16::try_from(Self::literal(wkt, "type")?)
+                    .map_err(|_| "a type number out of range".to_string())?;
+                if wkt != u16::MAX {
+                    self.copyable(wkt)?;
+                }
+                let pp = Self::literal(pp, "field")?;
                 let r = self.expr(r, ind)?;
                 Ok(E::new(
                     format!(
-                        "loft_demote_rec(cx, loft_types, {tp}, {}, {fld})",
+                        "loft_demote_rec(cx, loft_types, {tp}, {}, {fld}, {wkt}, {pp})",
                         as_ref(r)?
                     ),
                     K::Void,

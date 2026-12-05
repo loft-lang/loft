@@ -237,11 +237,17 @@ change even though the field pointer is unchanged.
               type of infinite size.  A cycle through a tuple member has no field to hold the
               number and stays refused.  Record 0 is absence, for `τ?` and `τ` alike.  A child
               claims its header word and its payload, an enum's at its largest variant.
+              A NULLABLE field of a type on such a cycle is out of line wherever it sits, in a
+              host on no cycle too (`h.u: Tree?`), so every place of `Tree?` is a slot of one
+              shape (@PLN236 C18; `Data::field_is_out_of_line`).
 ```
 
 **In words.** `struct Tree { key: integer, left: Tree?, right: Tree? }` cannot store a `Tree`
 inside a `Tree`, so `left` and `right` hold the number of a record in the same store as the
-tree.  The field's type stays `Tree?`; only the bytes differ.  Every walker — copy, release,
+tree.  The field's type stays `Tree?`; only the bytes differ.  A `Holder` with a field
+`u: Tree?` stores it the same way, though a `Holder` contains no `Holder`: a link, a place
+return or a function value of `&Tree?` then names the same kind of slot whichever field it
+came from, and a whole write or `null` through it fills or empties that slot.  Every walker — copy, release,
 equality, rendering, the text parse — follows the number and then runs the content type's own
 routine, so a child behaves exactly as a nested value.  The decision is @C159; the write is
 binding.md `(B-OutOfLine)`.

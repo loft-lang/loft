@@ -2138,10 +2138,12 @@ fn OpFreeRecordIn(rec: reference, tp: const u16);
 // `@FR-R-Demote`, emitted directly: the record at `r` moves into a fresh child record of its own
 // store, `r`'s record is left zeroed and its out-of-line field at `fld` names the child — what
 // `OpPlaceRecord`, two `OpMoveField`s, `OpChildRec` and `OpFreeRecordIn` leave, with no
-// temporary record.  A null `r` is left as it is.
-fn OpDemoteRec(r: reference, fld: const u16, tp: const u16);
-#rust"stores.demote_rec(&@r, @fld, @tp);"
-#loft"s.load_table(); crt::demote_rec(tp, r.store_nr, r.rec, r.pos, fld);"
+// temporary record.  A null `r` is left as it is.  A field linking a tagged `__nullable<τ>`
+// record (`@C182`) names it in `wkt` and its payload position in `payload` (`u16::MAX` for a
+// direct link): the child is such a record, marked present, holding the bytes in its payload.
+fn OpDemoteRec(r: reference, fld: const u16, tp: const u16, wkt: const u16, payload: const u16);
+#rust"stores.demote_rec(&@r, @fld, @tp, @wkt, @payload);"
+#loft"s.load_table(); crt::demote_rec(tp, wkt, payload, r.store_nr, r.rec, r.pos, fld);"
 #impure(parent_write)
 // `@FR-B-OutOfLine`, the move: `field` takes the child record `src` names — a field inside the
 // record `field` holds — by its number: `src` is cleared, the replaced record released with
@@ -2351,15 +2353,18 @@ fn OpSetStackRef(r: reference, v1: reference);
 // `@FR-F-ParamRef` — read / whole-write through a slot cell (a `&S` parameter whose
 // `S` is held out of line): a cell naming a field (`OpSlotTag`) reads the child the field
 // holds and is written as the field (`OpSetChildRec`, `tp` with its free-source bit); any
-// other cell is read and written as `OpGetStackRef` / `OpSetStackRef` do.
-fn OpGetSlotRef(r: reference, fld: const u16) -> reference;
-#loft" #arm crt::slot_get_to(out_at, r.store_nr, r.rec, r.pos, fld);"
+// other cell is read and written as `OpGetStackRef` / `OpSetStackRef` do.  `wkt` and `pp` name
+// a field that links a TAGGED `__nullable<S>` record and its payload's position (`@C182`, C18
+// step 5b): such a child reads null when marked absent, a write fills or empties it; `u16::MAX`
+// for a field that links its content directly.
+fn OpGetSlotRef(r: reference, fld: const u16, pp: const u16) -> reference;
+#loft" #arm crt::slot_get_to(out_at, r.store_nr, r.rec, r.pos, fld, pp);"
 // The move twin of `OpSetSlotRef` (`slot = slot.right`): a field-naming cell takes the child `src`
 // (a field inside its node) by number (`OpMoveChildRec`); any other cell takes the child's view.
-fn OpMoveSlotRef(r: reference, src: reference, tp: const u16);
-#loft" #arm guard(s.table_loaded): crt::slot_move(tp, r.store_nr, r.rec, r.pos, src.store_nr, src.rec, src.pos);"
-fn OpSetSlotRef(r: reference, v1: reference, tp: const u16);
-#loft" #arm guard(s.table_loaded): crt::slot_set(tp, r.store_nr, r.rec, r.pos, v1.store_nr, v1.rec, v1.pos);"
+fn OpMoveSlotRef(r: reference, src: reference, tp: const u16, wkt: const u16, pp: const u16);
+#loft" #arm guard(s.table_loaded): crt::slot_move(tp, wkt, pp, r.store_nr, r.rec, r.pos, src.store_nr, src.rec, src.pos);"
+fn OpSetSlotRef(r: reference, v1: reference, tp: const u16, wkt: const u16, pp: const u16);
+#loft" #arm guard(s.table_loaded): crt::slot_set(tp, wkt, pp, r.store_nr, r.rec, r.pos, v1.store_nr, v1.rec, v1.pos);"
 // Write a fn-ref THROUGH a `&fn(…)` link.  The link's own slot holds a DbRef to the
 // caller's fn-ref slot, so this is the two-step `&text` already performs: read the link
 // at this frame slot, then write the 20-byte blob where it points.  A fn-ref has two

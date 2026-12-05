@@ -56,8 +56,9 @@ const _: fn() = || {
 #[derive(Default)]
 pub(crate) struct RenderState {
     /// `@FR-L-OutOfLine` — the out-of-line child a record's last field holds, left for
-    /// [`ShowDb::write`]'s loop: its record, its type and its indent.
-    tail: Option<(u32, u16, u16)>,
+    /// [`ShowDb::write`]'s loop: its record, the position of its value, its type and its
+    /// indent.
+    tail: Option<(u32, u32, u16, u16)>,
     /// The closing text of the records a pending chain is inside, innermost last.
     closers: Vec<String>,
     /// `@FR-F-Render-Ref` — the reference context of the top-level render in progress, or
@@ -1693,7 +1694,7 @@ impl ShowDb<'_> {
         // `@FR-F-Render-Ref` — a chained child is written at the path its field had.
         let saved_path = with_refs(self.stores, |r| r.path.clone());
         self.write_one(s, indent);
-        while let Some((rec, known_type, ind)) = self.stores.rendering(|r| r.tail.take()) {
+        while let Some((rec, pos, known_type, ind)) = self.stores.rendering(|r| r.tail.take()) {
             with_refs(self.stores, |r| {
                 if let Some(p) = r.tail_path.take() {
                     r.path = p;
@@ -1701,7 +1702,7 @@ impl ShowDb<'_> {
             });
             let sub = ShowDb {
                 rec,
-                pos: 8,
+                pos,
                 known_type,
                 ..*self
             };
@@ -1716,6 +1717,33 @@ impl ShowDb<'_> {
         if let Some(p) = saved_path {
             with_refs(self.stores, |r| r.path = p);
         }
+    }
+
+    /// `@C182`, C18 step 5b — where the value of the child at `rec` lives: its payload
+    /// position and type when `content` is a tagged `__nullable<S>` whose tag says present,
+    /// `None` when that tag says absent, and the record itself for any other child type.
+    fn child_value_at(&self, content: u16, rec: u32) -> Option<(u32, u16)> {
+        let tp = &self.stores.types[content as usize];
+        let Parts::Enum(vals) = &tp.parts else {
+            return Some((8, content));
+        };
+        if !tp.name.starts_with("__nullable<") {
+            return Some((8, content));
+        }
+        let v = self.store().get_byte(rec, 8, 0);
+        if v <= 0 || (v as usize - 1) >= vals.len() {
+            return None;
+        }
+        let some_tp = vals[v as usize - 1].0;
+        if some_tp == u16::MAX {
+            return None;
+        }
+        let Parts::EnumValue(_, st) = &self.stores.types[some_tp as usize].parts else {
+            return None;
+        };
+        st.iter()
+            .find(|f| f.name == "payload")
+            .map(|pf| (8 + u32::from(pf.position), pf.content))
     }
 
     /// Closing text of a record: written now, or — while a child chain is pending in
@@ -2286,9 +2314,17 @@ impl ShowDb<'_> {
                 let rec = self
                     .store()
                     .get_u32_raw(self.rec, self.pos + u32::from(fld.position));
-                if rec != 0 {
-                    self.stores
-                        .rendering(|r| r.tail = Some((rec, content, indent.saturating_add(1))));
+                // `@C182`, C18 step 5b — a LINKED tagged child (`__nullable<S>`) continues the
+                // chain at its payload when present; an absent one renders `null` in place.
+                let at = if rec == 0 {
+                    None
+                } else {
+                    self.child_value_at(content, rec)
+                };
+                if let Some((pos, value_tp)) = at {
+                    self.stores.rendering(|r| {
+                        r.tail = Some((rec, pos, value_tp, indent.saturating_add(1)));
+                    });
                     with_refs(self.stores, |r| {
                         r.tail_path = Some(r.path.clone());
                         r.path.pop();
