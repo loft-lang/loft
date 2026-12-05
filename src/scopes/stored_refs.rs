@@ -88,6 +88,19 @@ pub struct Evacuation {
     refusal: Option<ReshapeRefusal>,
 }
 
+/// `@FR-H-RefHome`, `@FR-H-Removed` — a null written into a named local whose record the
+/// reference at byte `fld` of `holder` may name (`Parser::referenced_record_write`): the local's
+/// store goes with the null, so before it a reference that still names the record is set to
+/// null, which is what it reads after a removal.  `ordinal` numbers the null's
+/// `home_remove` block among those of function `d_nr`, in walk order.
+pub struct HomeRemoval {
+    pub d_nr: u32,
+    pub ordinal: usize,
+    pub holder: u16,
+    pub fld: u16,
+    pub home: u16,
+}
+
 /// What the analysis finds: the writes it refuses, and the stores it moves out, the records
 /// it places and the records it copies out instead.
 #[derive(Default)]
@@ -96,6 +109,7 @@ pub struct StoredRefs {
     pub hoists: Vec<Hoist>,
     pub places: Vec<Place>,
     pub evacuations: Vec<Evacuation>,
+    pub removals: Vec<HomeRemoval>,
     /// Every local whose store holds a record some stored reference names, however long
     /// the holder lasts: the hold's home and every variable its deps reach, per function.
     /// A rewrite that moves such a store's records elsewhere moves them out from under the
@@ -278,6 +292,54 @@ fn visit_evacuations(node: &mut Value, evs: &[[u16; 4]], ops: &EvacOps) {
         return;
     }
     node.for_each_child_mut(&mut |c| visit_evacuations(c, evs, ops));
+}
+
+/// `@FR-H-RefHome`, `@FR-H-Removed` — put each [`HomeRemoval`] of a function in front of the
+/// null in its `home_remove` block: a holder's reference that still names the home's record is
+/// set to null, so it reads the removal and never the store the null frees.  The test reads
+/// which record the field names (data, as the `referenced` mark is); the free itself stays the
+/// one the compiler placed at the null.
+pub fn insert_home_removals(data: &Data, code: &mut Value, removals: &[&HomeRemoval]) {
+    struct Ops {
+        get_db_ref: u32,
+        eq_ref: u32,
+        set_db_ref: u32,
+        null_ref: u32,
+    }
+    fn visit(node: &mut Value, seen: &mut usize, removals: &[&HomeRemoval], ops: &Ops) {
+        if let Value::Block(b) = node
+            && b.name == crate::parser::Parser::HOME_REMOVE
+        {
+            let guards: Vec<Value> = removals
+                .iter()
+                .filter(|r| r.ordinal == *seen)
+                .map(|r| guard(r, ops))
+                .collect();
+            *seen += 1;
+            b.operators.splice(0..0, guards);
+            return;
+        }
+        node.for_each_child_mut(&mut |c| visit(c, seen, removals, ops));
+    }
+    fn guard(r: &HomeRemoval, ops: &Ops) -> Value {
+        let (holder, home) = (Value::Var(r.holder), Value::Var(r.home));
+        let fld = Value::Int(i32::from(r.fld));
+        let target = Value::Call(ops.get_db_ref, vec![holder.clone(), fld.clone()]);
+        let names_home = Value::Call(ops.eq_ref, vec![target, home]);
+        let clear = Value::Call(
+            ops.set_db_ref,
+            vec![holder, fld, Value::Call(ops.null_ref, vec![])],
+        );
+        crate::data::v_if(names_home, clear, Value::Null)
+    }
+    let ops = Ops {
+        get_db_ref: data.def_nr("OpGetDbRef"),
+        eq_ref: data.def_nr("OpEqRef"),
+        set_db_ref: data.def_nr("OpSetDbRef"),
+        null_ref: data.def_nr("OpNullRefSentinel"),
+    };
+    let mut seen = 0;
+    visit(code, &mut seen, removals, &ops);
 }
 
 /// Does `stmt` call a drop hook on `owner` itself (`t_3Tex_OpDrop(owner)`, within the guards a
@@ -604,6 +666,8 @@ fn run(
         holds: HashMap::default(),
         found: Vec::new(),
         writes: 0,
+        home_removes: 0,
+        param_holds: Vec::new(),
         out,
     };
     walk.node(&def.code, def.position.line);
@@ -666,6 +730,10 @@ struct Walk<'a> {
     found: Vec<ParamPair>,
     /// The reference writes (`OpSetDbRef`) met so far: a [`Place`] names its write by this.
     writes: usize,
+    /// The `home_remove` blocks met so far: a [`HomeRemoval`] names its block by this.
+    home_removes: usize,
+    /// The references this function's parameters carry to records of its locals.
+    param_holds: Vec<Hold>,
     out: &'a mut StoredRefs,
 }
 
@@ -673,6 +741,11 @@ impl Walk<'_> {
     fn node(&mut self, code: &Value, line: u32) {
         match code.unspan() {
             Value::Block(b) | Value::Loop(b) => {
+                if matches!(code.unspan(), Value::Block(_))
+                    && b.name == crate::parser::Parser::HOME_REMOVE
+                {
+                    self.home_removal(b, line);
+                }
                 if matches!(code.unspan(), Value::Loop(_)) {
                     self.loops.push(self.next_block);
                 }
@@ -752,6 +825,61 @@ impl Walk<'_> {
             }
             self.node(s, cur);
         }
+    }
+
+    /// A null written into a referenced home local (the parser's `home_remove` block): every
+    /// reference a holder carries to the local's records is set to null before the null frees
+    /// the local's store.  A reference at no fixed place (an element of a collection, or one
+    /// written through an element's view) cannot be reached there, and the null is refused.
+    fn home_removal(&mut self, b: &crate::data::Block, line: u32) {
+        let ordinal = self.home_removes;
+        self.home_removes += 1;
+        let Some(home) = b.operators.iter().find_map(|o| match o.unspan() {
+            Value::Set(v, _) => Some(*v),
+            _ => None,
+        }) else {
+            return;
+        };
+        let mut found = Vec::new();
+        let mut stray = false;
+        for holds in self
+            .holds
+            .values()
+            .chain(std::iter::once(&self.param_holds))
+        {
+            for hold in holds.iter().filter(|h| h.home == home) {
+                // A view's holder (an element's temporary) is no fixed place: its vector may
+                // have moved since the reference was written.
+                match hold.at {
+                    Some((holder, fld)) if !self.hidden(holder) => {
+                        found.push(HomeRemoval {
+                            d_nr: self.d_nr,
+                            ordinal,
+                            holder,
+                            fld,
+                            home,
+                        });
+                    }
+                    _ => stray = true,
+                }
+            }
+        }
+        if stray {
+            let name = self.function.name(home).to_string();
+            self.refuse(
+                line,
+                format!(
+                    "`{name} = null` frees the record a stored reference names, and that \
+                     reference is not a field of a variable here, so it cannot be told: set the \
+                     reference to another record first, or write a new value into `{name}` \
+                     instead of null"
+                ),
+            );
+            return;
+        }
+        found.sort_by_key(|r| (r.holder, r.fld));
+        found.dedup_by_key(|r| (r.holder, r.fld));
+        self.out.removals.extend(found);
     }
 
     fn assigned(&mut self, v: u16) {
@@ -1051,13 +1179,18 @@ impl Walk<'_> {
     }
 
     fn remember(&mut self, h: u16, holds: &[Hold]) {
-        if let Ok(vars) = self.chain(h) {
-            for v in vars {
-                self.holds
-                    .entry(v)
-                    .or_default()
-                    .extend(holds.iter().cloned());
+        match self.chain(h) {
+            Ok(vars) => {
+                for v in vars {
+                    self.holds
+                        .entry(v)
+                        .or_default()
+                        .extend(holds.iter().cloned());
+                }
             }
+            // A parameter's reference: no copy of it is followed, but a null of the home it
+            // names still owes it the removal (`home_removal`).
+            Err(_) => self.param_holds.extend(holds.iter().cloned()),
         }
     }
 

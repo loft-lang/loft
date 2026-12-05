@@ -5,7 +5,7 @@ use super::{
     AmpHead, Level, LexItem, Parser, Parts, Type, Value, diagnostic_format, v_block, v_if, v_loop,
     v_set,
 };
-use crate::data::Deps;
+use crate::data::{DefType, Deps};
 
 /// loft#1961 — the parser's backstop behind [`crate::limits::LIMIT`]: the deepest expression
 /// tree a body may hold, `Span` wrappers counted, so that the passes after it — which may
@@ -3828,6 +3828,66 @@ use a separate collection or add after the loop"
     /// `@FR-H-RefHome` — the in-place clear a reassignment of a referenced local owes: the
     /// vector's `clear_vector_at`, or a keyed collection's `OpClearKeyed`; both send each
     /// record through `Store::delete` (`@FR-H-Removed`).  `None` for any other type.
+    /// `@FR-H-RefHome`, `@FR-H-Removed` — a reassignment `p = value` of a named local whose
+    /// OWN record a stored reference names ([`Parser::referenced_record_local`]): the store
+    /// stays `p`'s, so the reference never names a freed one.  The value is built in a temp
+    /// first (it may read `p`), then a present value is written INTO `p`'s record, which the
+    /// reference reads as it reads a field overwritten in place; an absent `p` takes a record
+    /// first.  A null removes the record: the reference reads null, and a later value is a
+    /// new record.  `p`'s store goes with the null, so the mark the reference reads is made in
+    /// the holder's store ([`Parser::HOME_REMOVE`]).
+    fn referenced_record_write(
+        &mut self,
+        code: &mut Value,
+        v: u16,
+        d: u32,
+        f_type: &Type,
+        parent_tp: Type,
+        skip_validate: bool,
+    ) -> Type {
+        let tmp = self.create_unique("__home_val", &f_type.without_deps());
+        self.vars.defined(tmp);
+        let tmp_v = Value::Var(tmp);
+        // `code` is the destination hint a literal builds into: the temp, not `p`.
+        *code = tmp_v.clone();
+        let tp =
+            self.parse_assign_op_inner(code, "=", f_type, &tmp_v, parent_tp, tmp, skip_validate);
+        let kt = Value::Int(i32::from(self.data.def(d).known_type()));
+        let p = Value::Var(v);
+        let present = |s: &mut Self, r: &Value| s.cl("OpConvBoolFromRef", std::slice::from_ref(r));
+        let p_absent = {
+            let b = present(self, &p);
+            self.cl("OpNot", &[b])
+        };
+        let mint = self.cl("OpDatabase", &[p.clone(), kt.clone()]);
+        let write = v_block(
+            vec![
+                v_if(p_absent, mint, Value::Null),
+                self.cl("OpCopyRecord", &[tmp_v.clone(), p.clone(), kt.clone()]),
+            ],
+            Type::Void,
+            "home_write",
+        );
+        let stmt = if f_type.is_optional() {
+            // The removal itself — each stored reference to the record re-pointed at a mark in
+            // its holder's store — is prepended by `scopes::insert_home_removals`, which knows
+            // the holders; the null frees `p`'s store as any null does.
+            let null = self.cl("OpNullRefSentinel", &[]);
+            let remove = v_block(vec![v_set(v, null)], Type::Void, Self::HOME_REMOVE);
+            let test = present(self, &tmp_v);
+            v_if(test, write, remove)
+        } else {
+            write
+        };
+        let assign = std::mem::replace(code, Value::Null);
+        *code = Value::Insert(vec![assign, stmt]);
+        tp
+    }
+
+    /// The block a null written into a referenced home local is lowered in
+    /// ([`Parser::referenced_record_write`]); `scopes::insert_home_removals` finds it.
+    pub(crate) const HOME_REMOVE: &'static str = "home_remove";
+
     fn referenced_local_clear(&mut self, to: &Value, f_type: &Type) -> Option<Vec<Value>> {
         if matches!(f_type.base(), Type::Vector(_, _)) {
             return Some(self.clear_vector_at(to, None, Some(f_type)));
@@ -5438,11 +5498,27 @@ use a separate collection or add after the loop"
         // `@FR-H-RefHome`, `@FR-H-Removed` — a local vector a stored reference names into is
         // emptied IN PLACE when reassigned, as a field's `v = …` is: its records are removed,
         // so the reference reads null, where a fresh store would free them under it.
-        if op == "="
+        let reassigned_home = if op == "="
             && !self.first_pass
             && let Value::Var(v) = to.unspan()
             && self.referenced_locals.contains(&(self.context, *v))
             && !self.referenced_assigned.insert((self.context, *v))
+        {
+            Some(*v)
+        } else {
+            None
+        };
+        // `LOFT_NO_HOME_IN_PLACE=1` reassigns such a local as any other: the bisect step.
+        if let Some(v) = reassigned_home
+            && let Type::Reference(d, _) = f_type.base()
+            && self.data.def(*d).def_type == DefType::Struct
+            && !crate::env_once!(std::env::var_os("LOFT_NO_HOME_IN_PLACE").is_some())
+        {
+            let d = *d;
+            self.guard_const_write(var_nr, op);
+            return self.referenced_record_write(code, v, d, f_type, parent_tp, skip_validate);
+        }
+        if reassigned_home.is_some()
             && let Some(mut ops) = self.referenced_local_clear(to, f_type)
         {
             let tp = self.parse_assign_op_inner(

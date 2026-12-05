@@ -1958,6 +1958,14 @@ impl Parser {
             && !matches!(args[0].unspan(), Value::Var(v) if *v == self.closure_param)
         {
             let (r, p) = (args[0].clone(), args[1].clone());
+            // `@FR-H-RefHome` — the local whose record the field now names is reassigned in
+            // place from here on, as for a literal's reference field (`set_field_check`).
+            if let Some(v) = self
+                .referenced_vector_local(val)
+                .or_else(|| self.referenced_record_local(val))
+            {
+                self.referenced_locals.insert((self.context, v));
+            }
             // `= null` clears the pointer: write the canonical null
             // sentinel DbRef (a bare `Value::Null` here makes codegen
             // allocate a typeless temp record that then leaks).

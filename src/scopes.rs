@@ -150,8 +150,8 @@ pub(crate) use places::{named_place_depth, value_view_places_depth};
 pub use reshape_refusals::{ReshapeRefusal, reshape_refusals};
 pub(crate) use returns::return_has_null_arm;
 pub use stored_refs::{
-    Evacuation, Hoist, Place, PlaceOps, apply_places, borrowing, insert_evacuations, insert_hoists,
-    keep_placed_results, stored_reference_homes,
+    Evacuation, Hoist, HomeRemoval, Place, PlaceOps, apply_places, borrowing, insert_evacuations,
+    insert_hoists, insert_home_removals, keep_placed_results, stored_reference_homes,
 };
 use value_struct::value_struct_copy;
 pub(crate) use view_walk::link_set_repoints;
