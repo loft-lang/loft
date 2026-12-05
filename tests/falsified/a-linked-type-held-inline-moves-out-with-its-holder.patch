@@ -1,0 +1,132 @@
+diff --git b/src/database/types.rs a/src/database/types.rs
+index d765e77ddf..3900e5098f 100644
+--- b/src/database/types.rs
++++ a/src/database/types.rs
+@@ -731,7 +731,6 @@ impl Stores {
+             linked.insert(t);
+             self.types[t as usize].linked = true;
+         }
+-        self.link_inline_holders(&mut linked);
+         let mut in_progress = HashSet::new();
+         for t_nr in 0..self.types.len() {
+             self.finish_type(&linked, t_nr, &mut in_progress);
+@@ -745,66 +744,6 @@ impl Stores {
+         // self.dump_types();
+     }
+ 
+-    /// `@C145`, `@FR-H-LongRef` — a linked type held INLINE in another record lives at that
+-    /// record's home, so the holder is linked too: a reference to `ws[1].p` (`W { p: P }`) or to
+-    /// `v[1]!` of a `vector<P?>` (a `__nullable<P>` holds `P` at offset 8) names a record inside
+-    /// an element, which growth relocates unless the element's own type is laid out by
+-    /// reference.  Closed outward to a fixpoint: a struct or variant with an inline field of a
+-    /// linked struct or enum is linked, and a linked variant links its enum (a collection
+-    /// names the enum).  A field held out of line (`ChildRec`), a collection field and a stored
+-    /// reference move nothing of the holder's.  `LOFT_NO_INLINE_HOLDER_LINK=1` leaves the
+-    /// holders inline: the bisect step.
+-    fn link_inline_holders(&mut self, linked: &mut HashSet<u16>) {
+-        if linked.is_empty()
+-            || crate::env_once!(std::env::var("LOFT_NO_INLINE_HOLDER_LINK").is_ok())
+-        {
+-            return;
+-        }
+-        let mut parent_enum = std::collections::HashMap::new();
+-        for (t_nr, t) in self.types.iter().enumerate() {
+-            if let Parts::Enum(values) = &t.parts {
+-                for (v, _) in values {
+-                    if *v != u16::MAX {
+-                        parent_enum.insert(*v, t_nr as u16);
+-                    }
+-                }
+-            }
+-        }
+-        let inline_record = |parts: &Parts| {
+-            matches!(parts, Parts::Struct(_) | Parts::EnumValue(_, _) | Parts::Enum(_))
+-        };
+-        loop {
+-            let mut grown = Vec::new();
+-            for (t_nr, t) in self.types.iter().enumerate() {
+-                let t_nr = t_nr as u16;
+-                if linked.contains(&t_nr) || t.name.starts_with("__closure_") {
+-                    continue;
+-                }
+-                let holds = match &t.parts {
+-                    Parts::Struct(fields) | Parts::EnumValue(_, fields) => fields.iter().any(|f| {
+-                        linked.contains(&f.content)
+-                            && inline_record(&self.types[f.content as usize].parts)
+-                    }),
+-                    Parts::Enum(values) => values.iter().any(|(v, _)| linked.contains(v)),
+-                    _ => false,
+-                };
+-                if holds {
+-                    grown.push(t_nr);
+-                    if let Some(&e) = parent_enum.get(&t_nr) {
+-                        grown.push(e);
+-                    }
+-                }
+-            }
+-            grown.retain(|t| linked.insert(*t));
+-            if grown.is_empty() {
+-                return;
+-            }
+-            for t in grown {
+-                self.types[t as usize].linked = true;
+-            }
+-        }
+-    }
+-
+     /// `@FR-L-Align` — every place in a finished record where a scalar would sit at an address
+     /// its natural alignment does not divide: a field whose offset its type's alignment does
+     /// not divide, and a record whose size its own alignment does not divide (the stride of
+diff --git b/src/parser/collections.rs a/src/parser/collections.rs
+index b530f903f3..be6fa17d37 100644
+--- b/src/parser/collections.rs
++++ a/src/parser/collections.rs
+@@ -8815,16 +8815,6 @@ use #count instead"
+ 
+     /// Compute the in-store byte size of a vector element type.  A linked element is a 4-byte
+     /// record id (`@FR-H-LongRef`: its record has a home of its own; `@FR-H-Stride`).
+-    /// `@FR-H-Stride`, `@FR-H-LongRef` — is a vector of `elm` laid out by reference, each slot
+-    /// a four-byte record id?  Every element read and every byte move asks this one question:
+-    /// a reader that takes the slot for the record reads the id's bytes as fields.
+-    /// Read off the def `type_elm` resolves rather than through `get_type`: a lookup that
+-    /// MINTS a type here would renumber every id after it (loft#739).
+-    pub(crate) fn element_is_linked(&self, elm: &Type) -> bool {
+-        let elm_td = self.data.type_elm(elm);
+-        elm_td != u32::MAX && self.database.is_linked(self.data.def(elm_td).known_type())
+-    }
+-
+     pub(crate) fn element_store_size(&mut self, elm: &Type) -> i32 {
+         // @FR-H-Stride — a NESTED vector element is the inner vector's handle, the row
+         // `vector_element_type` registers the outer storage with (`append_elem_tp` asks it
+@@ -8865,7 +8855,10 @@ use #count instead"
+         // every index and `reverse` answered `null,null,3` for `3,2,1`, silently and on both
+         // backends (loft#1670).  It is the same defect loft#903 closed for `remove`, whose own
+         // comment records it, arriving at the two operations that one did not reach.
+-        if self.element_is_linked(elm) {
++        //
++        // Read off the def already resolved above rather than through `get_type`: a lookup
++        // that MINTS a type here would renumber every id after it (loft#739).
++        if elm_td != u32::MAX && self.database.is_linked(self.data.def(elm_td).known_type()) {
+             return 4;
+         }
+         // B5 (2026-04-13): for a mixed struct-enum element type
+diff --git b/src/parser/match_captures.rs a/src/parser/match_captures.rs
+index 7fa1e9c1e5..030036c2ff 100644
+--- b/src/parser/match_captures.rs
++++ a/src/parser/match_captures.rs
+@@ -534,14 +534,7 @@ impl Parser {
+             ),
+             _ => pos,
+         };
+-        // `@FR-H-Stride` — a linked element's slot is its record id, so the read derefs it, as
+-        // `v[i]` and the walk of a `for` do; read at the stride, the id's bytes were taken for
+-        // the record and every pattern over a vector of a linked struct failed to match.
+-        let get = if self.element_is_linked(elm_tp) {
+-            self.cl("OpVectorRef", &[Value::Var(v), pos])
+-        } else {
+-            self.cl("OpGetVector", &[Value::Var(v), elm_size.clone(), pos])
+-        };
++        let get = self.cl("OpGetVector", &[Value::Var(v), elm_size.clone(), pos]);
+         // @FR-H-Stride — the WIDTH of the read is the declared TYPE's.  The general path below
+         // reaches `get_val` through `get_field(_, usize::MAX, _)`, which re-derives the type from
+         // the DEF (`attr_type` answers `def.returned` for `usize::MAX`) — and a def cannot carry a
