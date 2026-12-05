@@ -1022,7 +1022,7 @@ impl Parser {
                                 self.data
                                     .def(if i == u32::MAX { *d } else { i })
                                     .original_name()
-                                    .to_string()
+                                    .clone()
                             }
                             _ => String::new(),
                         }

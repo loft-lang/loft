@@ -3393,6 +3393,8 @@ fn disarm_at_release(free: Value, v: u16, temps: &[u16], data: &Data) -> Value {
 /// copy-or-adopt (loft#2078) does not reach its bind: the bind views the place
 /// (`@FR-B-RefType-Return`).
 fn place_return_callref(function: &Function, value: &Value) -> bool {
-    matches!(value.unspan(), Value::CallRef(f, _)
-        if matches!(function.tp(*f).base(), Type::Function(.., c) if c.ret_ref()))
+    let Value::CallRef(f, _) = value.unspan() else {
+        return false;
+    };
+    matches!(function.tp(*f).peel_link(), Type::Function(.., c) if c.ret_ref())
 }

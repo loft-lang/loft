@@ -8988,7 +8988,7 @@ impl Data {
         if !linked_tag_enabled() {
             return None;
         }
-        let Type::Enum(syn, true, _) = tp else {
+        let Type::Enum(syn, true, _) = tp.base() else {
             return None;
         };
         if !self.def(*syn).name.starts_with("__nullable<") {

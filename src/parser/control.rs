@@ -3228,7 +3228,8 @@ impl Parser {
                 && !vec_arm_handled
                 && matches!(result, Type::Optional(_))
                 && let Type::Vector(elm, _) = result.ret_promo_base()
-                && (matches!(t, Type::Null) || l.last().is_some_and(|x| self.is_null_value(x)))
+                && (matches!(t.base(), Type::Null)
+                    || l.last().is_some_and(|x| self.is_null_value(x)))
                 && let Some((buf_attr, buf_var)) = self.return_buffer()
                 && !crate::env_once!(std::env::var_os("LOFT_NO_NULL_TAIL_DELIVERY").is_some())
             {
@@ -15480,7 +15481,7 @@ impl Parser {
                 // call fell through to `Unknown function` (loft#1455).
                 let slot_tp = Self::fn_slot_type(self.vars.tp(v_nr)).clone();
                 let through_link = matches!(self.vars.tp(v_nr), Type::RefVar(_));
-                if let Type::Function(param_types, ret_type, ..) = slot_tp.clone()
+                if let Type::Function(param_types, ret_type, _, consts) = slot_tp.clone()
                     && param_types.is_empty()
                 {
                     // `@FR-B-Scope` is asked HERE because this site resolves the name itself
@@ -15491,12 +15492,8 @@ impl Parser {
                     // @PLN85 L1 — callee-attr-space deps must not leak into the
                     // caller (see `fnref_result_type`), and an index naming no visible
                     // argument names the closure this slot carries (loft#1180).
-                    let (consts, params) = match &slot_tp {
-                        Type::Function(p, _, _, c) => (*c, p.clone()),
-                        _ => (crate::data::ConstParams::default(), Vec::new()),
-                    };
                     let ret_type = Box::new(Self::fnref_result_type(
-                        self.fnref_slot_return(*ret_type, consts, &params),
+                        self.fnref_slot_return(*ret_type, consts, &param_types),
                         &[],
                         Self::capturing_fnref_var(&self.vars, v_nr),
                     ));

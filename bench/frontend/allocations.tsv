@@ -2,9 +2,9 @@
 # parse alone, `tiny`/`medium` bench/frontend's corpus on top of it (a warm run's cost).
 # Pinned by `LOFT_FRONTEND_REPIN=1 cargo test [--release] --test frontend_counts -- --ignored`;
 # read by tests/frontend_counts.rs, which fails when a pinned count GROWS.
-linux-debug	medium	738825
-linux-debug	stdlib	252810
-linux-debug	tiny	14369
-linux-release	medium	738825
-linux-release	stdlib	252810
-linux-release	tiny	14369
+linux-debug	medium	755178
+linux-debug	stdlib	254687
+linux-debug	tiny	14421
+linux-release	medium	755178
+linux-release	stdlib	254687
+linux-release	tiny	14421

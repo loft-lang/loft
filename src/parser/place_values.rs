@@ -118,7 +118,7 @@ impl Parser {
         if slot
             && let Value::Var(v) = leaf.unspan()
             && self.vars.is_argument(*v)
-            && matches!(self.vars.tp(*v), Type::RefVar(_))
+            && matches!(self.vars.tp(*v).base(), Type::RefVar(_))
         {
             // A `&S?` parameter holds the caller's VALUE in a cell of the call, stored back
             // into a field when the call ends, so a write through the place handed back —

@@ -109,17 +109,39 @@ impl Parser {
         // stash stays an owner — a copy taken at the bind, `@FR-B-Copy`'s — and the slot's
         // clear cannot reach what is copied.  Borrowed, the copy walked into the subtree it
         // was writing and never ended.
-        if !self.first_pass
-            && !stash_view_dep_off()
-            && !self.data.on_size_cycle(struct_d)
-            && let Some(root) = crate::use_analysis::projection_root(&value, &self.data)
-            && root < self.vars.count()
-        {
-            self.vars.depend(src_var, root);
+        if !self.first_pass && !stash_view_dep_off() && !self.data.on_size_cycle(struct_d) {
+            self.stash_views(src_var, &value);
         }
         let mut list = vec![v_set(src_var, value)];
         list.push(self.nullable_slot_write_from(syn, slot_ref, src_var, fresh));
         list
+    }
+
+    /// `@FR-B-View` — a stash `src` of `val` views what `val` views: the root of a projection
+    /// (`a.1`, `s.h`), or what the tag read of a slot says it views (`c7 = c7.right`, and a
+    /// literal wrapped as the slot's record and read back, `w = I { … }` through `w = &p.inner`).
+    /// Typed as an owner, the stash was freed at the scope's end beside the root's own release
+    /// (`@FR-H-FreeTwice`), and the store records read its bind as a copy left to leak.
+    fn stash_views(&mut self, src: u16, val: &Value) {
+        if let Some(root) = crate::use_analysis::projection_root(val, &self.data)
+            && root < self.vars.count()
+        {
+            self.vars.depend(src, root);
+        } else if let Value::Block(bl) = val.unspan()
+            && bl.name == "nullable_slot_read"
+        {
+            let mut deps = bl.result.depend();
+            // The read picks its payload out of the name its first bind sets (`named`, or the
+            // call's `owner`): the answer views that name.
+            if let Some(Value::Set(named, _)) = bl.operators.first() {
+                deps.push(*named);
+            }
+            for d in deps {
+                if d < self.vars.count() {
+                    self.vars.depend(src, d);
+                }
+            }
+        }
     }
 
     /// [`Self::emit_nullable_slot_write`] from a value already held in `src_var`, a reference
@@ -592,7 +614,7 @@ impl Parser {
         let Value::Var(v) = *to.unspan() else {
             return;
         };
-        if !matches!(self.vars.tp(v), Type::RefVar(_)) {
+        if !matches!(self.vars.tp(v).base(), Type::RefVar(_)) {
             return;
         }
         let Value::Set(sv, rhs) = code else {
@@ -691,14 +713,14 @@ impl Parser {
             return self.cl("OpSetChildRec", &[field.clone(), null, k]);
         }
         if let Value::Block(bl) = val.unspan()
-            && matches!(&bl.result, Type::Enum(e, true, _) if *e == syn)
+            && matches!(bl.result.base(), Type::Enum(e, true, _) if *e == syn)
         {
             return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
         }
         // A tagged record already named (a literal's field value bound first): copied as it is,
         // its tag included.
         if let Value::Var(v) = val.unspan()
-            && matches!(self.vars.tp(*v), Type::Enum(e, true, _) if *e == syn)
+            && matches!(self.vars.tp(*v).base(), Type::Enum(e, true, _) if *e == syn)
         {
             return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
         }
@@ -736,25 +758,11 @@ impl Parser {
             return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
         }
         if written_back.is_none() && !stash_view_dep_off() {
-            if let Some(root) = crate::use_analysis::projection_root(val, &self.data)
-                && root < self.vars.count()
-            {
-                self.vars.depend(src, root);
-            } else if let Value::Block(bl) = val.unspan()
-                && bl.name == "nullable_slot_read"
-            {
-                // `@C182` — the tag read of a linked child views what its type says it views
-                // (`c7 = c7.right`): the stash borrows, as the projection's does above.
-                for d in bl.result.depend() {
-                    if d < self.vars.count() {
-                        self.vars.depend(src, d);
-                    }
-                }
-            }
+            self.stash_views(src, val);
         }
         let null = self.cl("OpNullRefSentinel", &[]);
         let release = self.cl("OpSetChildRec", &[field.clone(), null, k.clone()]);
-        let child = self.cl("OpRefFromChildRec", &[field.clone()]);
+        let child = self.cl("OpRefFromChildRec", std::slice::from_ref(field));
         let held = self.cl(
             "OpGetField",
             &[

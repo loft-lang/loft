@@ -1719,33 +1719,31 @@ impl ShowDb<'_> {
         }
     }
 
-    /// `@C182`, C18 step 5b — where the value of the `content` child at `rec` lives when
-    /// `content` is a tagged `__nullable<S>`: `Some(Some((payload position, S)))` when its tag
-    /// says present, `Some(None)` when absent, and `None` for any other child type.
-    fn tagged_child_payload(&self, content: u16, rec: u32) -> Option<Option<(u32, u16)>> {
+    /// `@C182`, C18 step 5b — where the value of the child at `rec` lives: its payload
+    /// position and type when `content` is a tagged `__nullable<S>` whose tag says present,
+    /// `None` when that tag says absent, and the record itself for any other child type.
+    fn child_value_at(&self, content: u16, rec: u32) -> Option<(u32, u16)> {
         let tp = &self.stores.types[content as usize];
-        if !tp.name.starts_with("__nullable<") {
-            return None;
-        }
         let Parts::Enum(vals) = &tp.parts else {
-            return None;
+            return Some((8, content));
         };
+        if !tp.name.starts_with("__nullable<") {
+            return Some((8, content));
+        }
         let v = self.store().get_byte(rec, 8, 0);
         if v <= 0 || (v as usize - 1) >= vals.len() {
-            return Some(None);
+            return None;
         }
         let some_tp = vals[v as usize - 1].0;
         if some_tp == u16::MAX {
-            return Some(None);
+            return None;
         }
         let Parts::EnumValue(_, st) = &self.stores.types[some_tp as usize].parts else {
-            return Some(None);
+            return None;
         };
-        Some(
-            st.iter()
-                .find(|f| f.name == "payload")
-                .map(|pf| (8 + u32::from(pf.position), pf.content)),
-        )
+        st.iter()
+            .find(|f| f.name == "payload")
+            .map(|pf| (8 + u32::from(pf.position), pf.content))
     }
 
     /// Closing text of a record: written now, or — while a child chain is pending in
@@ -2321,8 +2319,7 @@ impl ShowDb<'_> {
                 let at = if rec == 0 {
                     None
                 } else {
-                    self.tagged_child_payload(content, rec)
-                        .unwrap_or(Some((8, content)))
+                    self.child_value_at(content, rec)
                 };
                 if let Some((pos, value_tp)) = at {
                     self.stores.rendering(|r| {

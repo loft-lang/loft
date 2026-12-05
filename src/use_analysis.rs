@@ -8410,6 +8410,8 @@ fn report_writes_dead_after(
     def.code.walk(&mut |n| match n {
         Value::Set(to, rhs) if *to == v => match rhs.unspan() {
             Value::Null => {}
+            // The absent arm of a linked tagged child's read (`@C182`).
+            Value::Call(d, a) if a.is_empty() && data.def(*d).name() == "OpNullRefSentinel" => {}
             r if place_root(r, data) == Some(v) && !matches!(r, Value::Var(_)) => {}
             r if steps_into(r, v, data) => {}
             _ if copies_a_place(data, func, rhs, v) => copies = true,
@@ -8530,10 +8532,19 @@ fn report_dead_after_write(
 }
 
 /// Does `rhs` step `v` into what it already holds — a child reached through an out-of-line
-/// field (`cur = cur.left`, `OpRefFromChildRec(OpGetField(cur, …))`)?
+/// field (`cur = cur.left`, `OpRefFromChildRec(OpGetField(cur, …))`), or the payload of a
+/// linked tagged child (`@C182`: `OpGetField(OpRefFromChildRec(OpGetField(cur, …)), payload)`)?
 fn steps_into(rhs: &Value, v: u16, data: &Data) -> bool {
     match rhs.unspan() {
         Value::Call(_, args) if args.len() == 1 => place_root(&args[0], data) == Some(v),
+        Value::Call(d, args)
+            if data.def(*d).name() == "OpGetField"
+                && args.first().is_some_and(
+                    |a| matches!(a.unspan(), Value::Call(_, inner) if inner.len() == 1),
+                ) =>
+        {
+            steps_into(&args[0], v, data)
+        }
         _ => false,
     }
 }

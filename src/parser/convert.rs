@@ -1729,8 +1729,8 @@ impl Parser {
         // `@C182`, C18 step 5b — a LINKED tagged field (`slot.left` of a recursive `Tree`) handed
         // to a `&Tree?` parameter: the parameter's cell names the field, as before the link was
         // tagged, and the cell's ops read and write the tagged record it links.
-        if let Type::RefVar(_) = should
-            && let Type::Enum(_, true, _) = is_type
+        if let Type::RefVar(_) = should.base()
+            && let Type::Enum(_, true, _) = is_type.base()
             && self.data.slot_link_def(should).is_some()
             && self.linked_tag_read(code).is_some()
         {

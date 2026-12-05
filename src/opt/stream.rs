@@ -372,6 +372,12 @@ fn push_site(ops: &Ops, comp: &Block, r: u16) -> Option<(Vec<usize>, Push)> {
                     });
                 }
                 Value::Loop(b) => find(ops, &b.operators, r, depth + 1, true, path, out),
+                // An earlier fusion's walk (`fuse`) is the loop's body continued: last in the
+                // loop's list, a push last in it is last in the loop.
+                Value::Block(b) if b.name == STREAM_WALK => {
+                    let tail = loop_list && final_at == Some(i);
+                    find(ops, &b.operators, r, depth, tail, path, out);
+                }
                 Value::Block(b) => find(ops, &b.operators, r, depth, false, path, out),
                 Value::Set(_, x) => {
                     if let Value::Block(b) = x.unspan() {
@@ -706,6 +712,9 @@ fn admit(
     Ok((path, push))
 }
 
+/// The name of the block a fused walk's body runs in, at the push (`fuse`).
+const STREAM_WALK: &str = "stream walk";
+
 /// Fuse admitted pattern `pat`: the walk's body replaces the push at `path`, the element bound
 /// to the pushed value — for a record append, to a VIEW of the built record (`OpGetField(B, 0,
 /// tp)`, the projection a record view is spelled in, so binding it copies nothing), the
@@ -716,6 +725,7 @@ fn fuse(ops: &Ops, list: &mut Vec<Value>, pat: &Pattern, path: &[usize], push: P
         unreachable!("pattern_at matched the walk's loop")
     };
     let body: Vec<Value> = lp.operators[pat.body_at..].to_vec();
+    let walk_scope = lp.scope;
     let Value::Set(_, prod) = list[pat.set_at].unspan_mut() else {
         unreachable!("pattern_at matched the producer's set")
     };
@@ -745,7 +755,16 @@ fn fuse(ops: &Ops, list: &mut Vec<Value>, pat: &Pattern, path: &[usize], push: P
     };
     let mut with = vec![Value::Set(pat.element, Box::new(pushed))];
     with.extend(body);
-    push_list.splice(push_at..=end, with);
+    // `@FR-B-Scope` — the element and the body's own locals belong to the walk's scope, whose
+    // loop goes: they keep it as a block at the push, so every use stays inside its scope.
+    let moved = Value::Block(Box::new(crate::data::Block {
+        name: STREAM_WALK,
+        operators: with,
+        result: crate::data::Type::Void,
+        scope: walk_scope,
+        var_size: 0,
+    }));
+    push_list.splice(push_at..=end, [moved]);
     list.remove(pat.loop_at);
     list.remove(pat.start_at);
 }

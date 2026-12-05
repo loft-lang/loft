@@ -330,25 +330,30 @@ impl Cx<'_> {
     /// The compiler temp a loop buffer's test mints: `if OpRefIsNull(o) { … OpDatabase(o, …) … }`.
     /// Anything else answers `None` — a test of another shape, or a mint arm that does not
     /// mint `o`, is no buffer this pass resets, so the plain walk handles it.
-    fn buffer_owner(&self, c: &Value, t: &Value) -> Option<u16> {
-        let Value::Call(d, args) = c.unspan() else {
+    fn buffer_owner(&self, test: &Value, mint_arm: &Value) -> Option<u16> {
+        let Value::Call(op, args) = test.unspan() else {
             return None;
         };
-        let [Value::Var(o)] = args.as_slice() else {
+        let [Value::Var(owner)] = args.as_slice() else {
             return None;
         };
-        if *d != self.ops.ref_is_null
-            || !self.data.def(self.d_nr).variables.is_compiler_generated(*o)
+        if *op != self.ops.ref_is_null
+            || !self
+                .data
+                .def(self.d_nr)
+                .variables
+                .is_compiler_generated(*owner)
         {
             return None;
         }
-        let o = *o;
+        let owner = *owner;
         let db = self.ops.database;
-        t.any_node(&mut |n| {
-            matches!(n, Value::Call(f, a) if *f == db
-                && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == o))
-        })
-        .then_some(o)
+        mint_arm
+            .any_node(&mut |n| {
+                matches!(n, Value::Call(f, a) if *f == db
+                    && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == owner))
+            })
+            .then_some(owner)
     }
 
     /// The owner a statement mints in place: `OpDatabase(o, …)` of a compiler temp that a

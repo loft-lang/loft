@@ -4321,7 +4321,7 @@ impl Function {
             // `@C182`, C18 step 5b — and a re-point to a field that links a tagged record
             // (`slot = &slot.left`, the field spelled `__nullable<S>`): the place holds an `S?`,
             // which is what a `&S?` or `&S` link names.
-            if let Type::RefVar(in_tp) = var_tp
+            if let Type::RefVar(in_tp) = var_tp.base()
                 && let Type::Reference(s_d, _) = in_tp.base()
                 && data.nullable_struct_payload(type_def.base()) == Some(*s_d)
             {
