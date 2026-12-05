@@ -129,6 +129,46 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
     data.definitions[d_nr as usize].code = code;
 }
 
+/// The owners a factory call `v` hands a closure that the escape move may take: the argument
+/// is the owner itself (a record named directly), or a field of it (`mk(o.inner)`, any depth)
+/// where the closure's release runs every hook the owner's would (`Hooks::Captured`) or the owner
+/// has none to run (`Hooks::Owner` over a type owning nothing droppable) — so letting the owner
+/// go with a null skips no release.  A vector's store hangs from another record and is emptied
+/// at a pass's end, and an element lives in its vector: those keep the run-time take-over.
+fn escape_holds(
+    data: &Data,
+    database: &crate::database::Stores,
+    vars: &crate::variables::Function,
+    owners: &[(u16, Vec<Capture>, Hooks)],
+    candidates: &[u16],
+    v: &Value,
+) -> Vec<(u16, Capture)> {
+    let Value::Call(f, args) = v.unspan() else {
+        return Vec::new();
+    };
+    let field_ok = |o: u16| {
+        owners.iter().any(|(x, _, h)| {
+            *x == o
+                && (*h == Hooks::Captured
+                    || (*h == Hooks::Owner && !data.type_owns_droppable_anywhere(vars.tp(o))))
+        })
+    };
+    let mut out = Vec::new();
+    for c in factory_captures(data, database, *f) {
+        if let Some(place) = args
+            .get(c.param)
+            .and_then(|a| owner_place(data, database, vars, a))
+            && (place.depth == 0 || field_ok(place.var))
+            && place.element.is_none()
+            && store_owner(vars, place.var) == place.var
+            && candidates.contains(&place.var)
+        {
+            out.push((place.var, c));
+        }
+    }
+    out
+}
+
 /// How a statement after an escape treats owner `o`: it ends the question (`o` minted again:
 /// `if OpRefIsNull(o) { OpDatabase(o, …) }`, `OpDatabase(o, …)`, `o = <value not naming o>`), it
 /// leaves `o` alone (names it not at all, frees it, or tests its presence before a hook — all a
@@ -316,28 +356,7 @@ fn escape_moves(
     }
     let is_fn = |v: u16| v < vars.count() && matches!(vars.tp(v).base(), Type::Function(..));
     // The holder a `Set(g, factory(…))` establishes: (g, O, capture).
-    let holds = |v: &Value| -> Vec<(u16, Capture)> {
-        let Value::Call(f, args) = v.unspan() else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        for c in factory_captures(data, database, *f) {
-            // The argument must BE the owner (a record named directly): a vector's store hangs
-            // from another record and is emptied at a pass's end, a field or element lives in
-            // its local's store — those keep the run-time take-over.
-            if let Some(place) = args
-                .get(c.param)
-                .and_then(|a| owner_place(data, database, vars, a))
-                && place.depth == 0
-                && place.element.is_none()
-                && store_owner(vars, place.var) == place.var
-                && candidates.contains(&place.var)
-            {
-                out.push((place.var, c));
-            }
-        }
-        out
-    };
+    let holds = |v: &Value| escape_holds(data, database, vars, owners, &candidates, v);
     let mut holders: Vec<(u16, u16)> = Vec::new();
     let mut refused: Vec<u16> = Vec::new();
     code.any_node(&mut |n| {
@@ -505,6 +524,7 @@ fn escape_moves(
         database: &'a crate::database::Stores,
         vars: &'a crate::variables::Function,
         candidates: &'a [u16],
+        owners: &'a [(u16, Vec<Capture>, Hooks)],
         holder_of: &'a dyn Fn(u16) -> Option<u16>,
         owners_of: &'a dyn Fn(u16) -> Vec<u16>,
         returned: &'a [u16],
@@ -516,17 +536,17 @@ fn escape_moves(
             let Value::Call(f, args) = v.unspan() else {
                 return None;
             };
-            factory_captures(self.data, self.database, *f)
-                .into_iter()
-                .find_map(|c| {
-                    let place =
-                        owner_place(self.data, self.database, self.vars, args.get(c.param)?)?;
-                    (place.depth == 0
-                        && place.element.is_none()
-                        && store_owner(self.vars, place.var) == place.var
-                        && self.candidates.contains(&place.var))
-                    .then_some((place.var, c))
-                })
+            let _ = (f, args);
+            escape_holds(
+                self.data,
+                self.database,
+                self.vars,
+                self.owners,
+                self.candidates,
+                v,
+            )
+            .into_iter()
+            .next()
         }
         /// `facts`: holder → (owner, capture) known at this point on this path.
         fn list(&mut self, ops: &[Value], facts: &mut Vec<(u16, u16, Capture)>) {
@@ -618,6 +638,7 @@ fn escape_moves(
         database,
         vars,
         candidates: &candidates,
+        owners,
         holder_of: &holder_of,
         owners_of: &owners_of,
         returned: &returned,
