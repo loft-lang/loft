@@ -1038,7 +1038,7 @@ static loft_ref LOFT_H_TYPED(loft_h_find_i64)(loft_cx *cx, loft_ref c, const lof
             uint32_t slot = loft_h_inline_probe(b, ents.narrow, index, tag, &hit);
             if (slot == 0) break;
             if (slot == LOFT_H_TOMB || !hit) continue;
-            int64_t have;
+            loft_word have;
             memcpy(&have, eb + (size_t) (slot - 1) * ents.stride + kpos, 8);
             if (have == key) {
                 loft_ref e = { c.store_nr, claim, loft_h_inline_pos(cx, ents.ent0, slot, ents.stride), 0 };
@@ -1746,7 +1746,7 @@ LOFT_HOT_INLINE uint32_t loft_h_sorted_sweep(loft_cx *cx, loft_store_t *s, uint3
         for (int i = 0; i < nk; i++) {
             /* An `integer` or `long` part is the 8 bytes where the key lies. */
             int t = keys[i].type < 0 ? -keys[i].type : keys[i].type;
-            int64_t v;
+            loft_word v;
             if (t == 1 || t == 2) memcpy(&v, loft_at(cx, s, claim, p->pos + keys[i].pos), 8);
             else v = loft_key_get(cx, s, claim, p->pos, &keys[i]).i;
             p->k[i] = keys[i].type < 0 ? ~v : v;
@@ -1928,7 +1928,7 @@ static void loft_hash_remove_i64(loft_cx *cx, const loft_tdesc *T, uint16_t elem
             uint32_t slot = loft_h_inline_probe(b, ents.narrow, index, tag, &hit);
             if (slot == 0) break;
             if (slot == LOFT_H_TOMB || !hit) continue;
-            int64_t have;
+            loft_word have;
             memcpy(&have, eb + (size_t) (slot - 1) * ents.stride + kpos, 8);
             if (have == key) {
                 e.store_nr = c.store_nr;
