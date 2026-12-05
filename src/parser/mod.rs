@@ -850,6 +850,10 @@ pub struct Parser {
     /// `@FR-L-Escape` (loft#2749) — the first definition whose layout pass 1 deferred to
     /// `between_passes`, so a fn field's split layout sees every file's assignments.
     pub(super) deferred_layout_from: Option<u32>,
+    /// loft#2763 — `(type stub, field, lambda)` for each capturing lambda pass 1 met in a
+    /// literal of a type declared further down: recorded on the field (`assigned_lambda_d_nr`)
+    /// in `between_passes`, before the layout that gives the field its closure half.
+    pub(super) deferred_lambda_fields: Vec<(u32, String, u32)>,
     /// The definition that is currently parsed (function or struct)
     context: u32,
     /// Extra library directories for 'use' resolution (from --lib / --project flags)
@@ -2451,6 +2455,7 @@ impl Parser {
             diagnostics: Diagnostics::new(),
             default: false,
             deferred_layout_from: None,
+            deferred_lambda_fields: Vec::new(),
             context: u32::MAX,
             first_pass: true,
             limit_refused: false,
