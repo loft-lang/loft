@@ -393,7 +393,10 @@ double free in the `O-Witness` cells (the comment is wrong somewhere) — falsif
 that also drops the guard for `WitnessSet::Other`, which must go red.
 
 *Record (2026-12-05) — S2 built* (tuxedo-pr2770-next 0e45e01ebc): `WitnessSet::Mint` and
-`MintReading` release the witness plainly (`LOFT_NO_WITNESS_PLAIN_MINT=1` keeps the guard).  The
+`MintReading` release the witness plainly — opt-in under `LOFT_WITNESS_PLAIN_MINT=1`: PR #2770's
+records ratchet read 15 findings in `a-view-taken-through-a-local-that-copies-on-a-later-pass-…`
+(runs clean on both backends either way) — the guard is what tells the store records the
+witness and the new value are distinct stores, so their half is owed before it runs by default.  The
 O-Witness cells pass on both backends (68 runs); the falsifier that also drops the guard on
 `WitnessSet::Other` goes red on 2689 and 2699, both backends.  Over 600 `tests/scripts`
 programs only witnessed functions change; elsewhere only the absolute bytecode addresses after

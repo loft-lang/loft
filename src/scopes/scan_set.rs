@@ -2641,14 +2641,15 @@ impl Scopes<'_> {
                 // value has been computed — so a mint releases what the witness held exactly as
                 // a mint that reads the local does.  Every copy into a witnessed local lands in
                 // a fresh store (`(O-Witness)`), so the witness never names the new value's store
-                // and the release is plain (@PLN239 P3 S2); `LOFT_NO_WITNESS_PLAIN_MINT=1` keeps
-                // the identity guard.
+                // and the release could be plain (@PLN239 P3 S2) — opt-in under
+                // `LOFT_WITNESS_PLAIN_MINT=1` until the store records read it (the guard is what
+                // tells them the witness and the new value are distinct stores).
                 WitnessSet::Mint | WitnessSet::MintReading => {
                     self.transfer_lift_to_witness(&set_value, data);
-                    witness_ops.push(if crate::keys::env_set("LOFT_NO_WITNESS_PLAIN_MINT") {
-                        guarded_release
-                    } else {
+                    witness_ops.push(if crate::keys::env_set("LOFT_WITNESS_PLAIN_MINT") {
                         plain_release
+                    } else {
+                        guarded_release
                     });
                     witness_ops.push(witness_points_at(w, v, data));
                 }

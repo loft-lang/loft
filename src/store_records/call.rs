@@ -184,6 +184,10 @@ impl Run<'_> {
             && (self.data.def(self.d_nr).variables.is_skip_free(x) || self.moved_away.contains(&x))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per free op; the arms share the state they read and write"
+    )]
     pub(super) fn free_op(&mut self, d: u32, args: &[Value], st: State) -> State {
         let ops = self.ops;
         self.hook_skipped(d, args, &st);
