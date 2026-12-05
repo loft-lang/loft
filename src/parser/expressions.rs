@@ -8823,6 +8823,13 @@ use a separate collection or add after the loop"
         if self.assign_refvar_vector(code, f_type, &s_type, op, var_nr, amp_collection_bind) {
             return Type::Void;
         }
+        // @C185 — a template's `&T` whole write keeps its value as written for the instances
+        // that write into the place: the copy below is the template's own lowering.
+        let template_value = (op == "="
+            && var_nr != u16::MAX
+            && !self.first_pass
+            && self.template_param_write(var_nr))
+        .then(|| code.clone());
         // Rewrites `code` into an owned copy and returns false, so the general path
         // still emits the `Set(out, …)` that transfers it (loft#775).
         self.assign_refvar_reference(code, f_type, op, var_nr);
@@ -10004,6 +10011,22 @@ use a separate collection or add after the loop"
                 rhs_link,
             };
             *code = self.towards_set(to, code, f_type, &s_type, &op[0..1], &lhs);
+            // @C185 — a whole write through a template's `&T` parameter is decided per
+            // instance: its record instances write into the place, as a concrete `&R` does.
+            if !rhs_link
+                && let Some(value) = template_value
+                && let Value::Var(v) = to.unspan()
+            {
+                *code = v_block(
+                    vec![
+                        Value::Var(*v),
+                        std::mem::replace(code, Value::Null),
+                        v_block(vec![value], s_type.clone(), Self::TV_SELECT_ARG),
+                    ],
+                    Type::Void,
+                    Self::TV_PARAM_SET,
+                );
+            }
             // Plan-22 phase 02d-iii.e — wrap a first-set boxed-
             // scalar write with the cell-allocation preamble.
             // No-op for any other LHS shape (subsequent sets,
@@ -14075,6 +14098,11 @@ use a separate collection or add after the loop"
         let Type::RefVar(inner) = f_type else {
             return false;
         };
+        // C18 step 4 — the write is copied into the linked record (`towards_set`), straight from
+        // the source: nothing is installed, so nothing is materialised for it.
+        if var_nr != u16::MAX && self.param_written_into(var_nr) {
+            return false;
+        }
         // The bind that declares a link to a heap PLACE made the variable the place's VIEW
         // (`b: &P = h.rec` IS `b = &h.rec`); that is the link, not a write through one.
         if var_nr != u16::MAX && !matches!(self.vars.tp(var_nr).base(), Type::RefVar(_)) {
@@ -14171,6 +14199,31 @@ use a separate collection or add after the loop"
 
     /// Materialise a `&`-KEYED-parameter write-back's right-hand side into its own store.
     ///
+    /// C18 step 4, @C185, `@FR-F-ParamRef` — is a whole write to `v` written INTO the record its link
+    /// names?  A `&Rec` PARAMETER of a plain record type: its link names the caller's place
+    /// (a variable, a field or an element stored in line, a link's source), and the write
+    /// copies into it instead of swapping the parameter's handle.  A nullable record, a
+    /// struct-enum and a collection keep their own lowering.  The same answer on both passes:
+    /// it reads the parameter's declared type only.  `LOFT_NO_PARAM_WRITE_INTO=1` answers no.
+    /// Is `v` a `&T` parameter of a template, `T` a type variable?  Its whole write is
+    /// deferred to each instance ([`Parser::TV_PARAM_SET`]), where [`Self::param_written_into`]
+    /// answers with the instance's type (@C185, @PLN236 P3-D29).
+    pub(crate) fn template_param_write(&self, v: u16) -> bool {
+        self.vars.is_argument(v)
+            && matches!(self.vars.tp(v), Type::RefVar(inner)
+                if matches!(**inner, Type::Reference(d, _) if self.data.is_type_var_placeholder(d)))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_PARAM_WRITE_INTO").is_some())
+    }
+
+    pub(crate) fn param_written_into(&self, v: u16) -> bool {
+        // A template's TYPE VARIABLE (`slot: &B.Item`) is no record yet: its instances take the
+        // lowering the template chose, and an `integer` instance cannot take a record copy.
+        self.vars.is_argument(v)
+            && matches!(self.vars.tp(v), Type::RefVar(inner)
+                if matches!(**inner, Type::Reference(d, _) if !self.data.is_type_var_placeholder(d)))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_PARAM_WRITE_INTO").is_some())
+    }
+
     /// The keyed sibling of [`Self::assign_refvar_reference`], and the same rule: a
     /// whole-value `x = e` on a `&hash<T[k]>` (or `sorted`/`index`/`spatial`/`trie`)
     /// REPOINTS the caller's slot (@FR-F-ParamRef), so whatever store it installs the caller

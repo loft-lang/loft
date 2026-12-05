@@ -2184,6 +2184,21 @@ impl Parser {
             setup.push(write);
             return Value::Insert(setup);
         }
+        // C18 step 4, @C185, `@FR-F-ParamRef`, `@FR-B-Ref-Write` — a whole write through a `&Rec`
+        // PARAMETER is written INTO the record its link names, as a local link's is below: the
+        // link keeps naming the caller's place, so the holder, a second parameter and a closure
+        // read the write when it is made (P3-D5, P3-D12), and the caller has no copy to store
+        // back (P3-D10).  It swapped the parameter's handle before.  `LOFT_NO_PARAM_WRITE_INTO=1`
+        // restores the swap.
+        if op == "="
+            && let Value::Var(v) = to.unspan()
+            && self.param_written_into(*v)
+            && let Type::RefVar(inner) = f_type
+            && (!rhs_link || self.produces_whole_record(val))
+        {
+            let inner = (**inner).clone();
+            return self.copy_ref(to, val, &inner);
+        }
         // @PLN25 index flip — an element WRITE `v[i] = h` is an lvalue slot, not a nullable
         // read: under the flip `v[i]` types `Optional(Reference/Enum)`, but the slot itself
         // holds the base record, so a whole-element assign is still a `copy_ref` (OpCopyRecord).

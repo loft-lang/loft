@@ -527,7 +527,9 @@ in a hot loop.
 **Decision.** A call that hands two `&` parameters a place and a place inside it
 (`zap(t.left, t.left.left)`) is refused when the callee writes the OUTER parameter whole —
 anywhere in its body or in what it calls, at any depth — and a call through a function value,
-whose callee the call cannot see, is taken to do so.  The same place handed twice is one place
+whose callee the call cannot see, is taken to do so.  A write INTO the outer record (@C185)
+ends only what hangs below an out-of-line step inside it — a child record, an element — so a
+pair whose inner place is in line inside the outer runs.  The same place handed twice is one place
 (`(B-Ref-Alias)`) and runs; so do two siblings, and a pair whose callee writes only the inner
 one whole or neither.  The fact is one bit per parameter, closed over the call graph when every
 body is parsed, and the pair is read off the two arguments' places at the call; nothing is
@@ -550,4 +552,35 @@ Decided 2026-12-03 (the owner, on @PLN236 C15: "N2").
 and its control `…-run-where-the-callee-writes-neither-whole`; the @PLN236 probes
 `p3-field-links/nested/a04`–`a13`.
 **Catalogue:** narrows `(F-ParamRef)` · C15 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C185 — A write through a `&` parameter lands when the callee makes it
+
+**Decision.** A `&` parameter is a link to the place its argument names — a variable, a field
+or an element stored in line, a link's source — for the whole call, and a write through it
+lands there when the callee makes it.  A WHOLE write of a record (`p = R { … }` through
+`p: &R`) is written INTO the record the link names, as `h.f = R { … }` writes into the field:
+the link still names the same place, so the holder handed beside it, the same record handed
+by value, and a closure read the new record at once, and nothing is stored back after the
+call.  A call that hands an element with its vector to a callee that grows or shrinks the
+vector and then replaces the element is refused, as its field-write twin is.  **Why.** The
+caller used to hand a record stored in line over as a copy and store it back at return, and a
+whole write swapped the parameter's handle: a write through a second path was undone, an
+index with an effect ran twice, the store-back landed in another element after a removal,
+and a by-value parameter of the same record read the displaced one — each in silence
+(P3-D5, D10, D12).  The owner ruled the live meaning the one programmers expect.
+
+**Revisit when.** A program needs an element handed with its vector to a callee that grows
+it and replaces the element: that waits for a link to an element to follow its element (C12).
+Decided 2026-12-03 (the owner, @PLN236 P3-R1: "the one the programmers expect").
+**Holds at:** `@C185` — `Parser::param_written_into` (`src/parser/expressions.rs`) and its arm
+in `towards_set` (`src/parser/collections.rs`); the template instance's whole write,
+`Parser::lower_instance_param_write` (`src/parser/monomorph.rs`); the call-site guards a swap
+needed, `Scopes::call_may_displace` (`src/scopes/args.rs`); `(F-ParamRef)` in
+[formal/calls.md](formal/calls.md); switch `LOFT_NO_PARAM_WRITE_INTO=1`; guards: the
+`loft-suite` cells
+`calls/F-ParamRef/a-whole-write-through-a-ref-parameter-lands-in-the-place-when-the-callee-makes-it`
+and `binding/B-Ref-Reshape/an-element-handed-with-its-vector-to-a-callee-that-reshapes-it-and-replaces-the-element-is-refused`;
+the @PLN236 probes `p3-field-links/alias/`, `kind/r1` `r2`, `element-link/x1` `x5`.
+**Catalogue:** narrows `(F-ParamRef)` · P3-R1 and C18 step 4 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)

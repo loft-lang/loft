@@ -7702,23 +7702,28 @@ impl Parser {
             // REASSIGNMENT rather than about writes — its sibling `callee_param_writes` would
             // also answer yes to a FIELD write, which is precisely the case this advice
             // exists to flag.
+            //
+            // A record written INTO the place (`OpCopyRecord(src, p, kt)`, @C185) is the same
+            // whole write, so `callee_param_whole_writes` — not `callee_param_reassigns`, which
+            // asks what a callee displaces — answers for the callees.
             let mut reassigned = false;
             let mut cache: std::collections::HashMap<u32, Vec<bool>> =
                 std::collections::HashMap::new();
             let body = &self.data.definitions[self.context as usize].code;
+            let data = &self.data;
             body.walk(&mut |node| {
-                if matches!(node, Value::Set(v, _) if *v == var) {
+                if crate::parser::closures::writes_whole(node, data, var) {
                     reassigned = true;
                 }
             });
             if !reassigned {
-                let data = &self.data;
                 body.walk(&mut |node| {
                     if let Value::Call(fn_nr, args) = node.unspan()
                         && *data.def(*fn_nr).code() != Value::Null
                     {
-                        let callee =
-                            crate::parser::callee_param_reassigns(*fn_nr, data, &mut cache);
+                        let callee = crate::parser::closures::callee_param_whole_writes(
+                            *fn_nr, data, &mut cache,
+                        );
                         for (i, arg) in args.iter().enumerate() {
                             if i < callee.len()
                                 && callee[i]

@@ -1459,7 +1459,12 @@ impl Parser {
                     // The caret goes on the value when it carries its own position — the arm
                     // the cure describes first, then the value itself: that is the code the
                     // cure rewrites, where the slot is only where it lands.
-                    let cure = self.null_cure(code, &what, &inner.source_name(&self.data));
+                    let cure = self.null_cure(
+                        code,
+                        &what,
+                        &inner.source_name(&self.data),
+                        matches!(should, Type::RefVar(_)),
+                    );
                     let at = cure
                         .as_ref()
                         .and_then(|(_, at)| *at)

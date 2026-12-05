@@ -929,8 +929,8 @@ re-read against P3-R1, P3-R2, C13, C14, C18 and @C181 before it counts as a defe
 
 | class | what | probes |
 |---|---|---|
-| K5 | a record stored in line handed to `&` (C18 steps 4 and 6; P3-D2) | `alias/q06` `q07` `q08` `q12` `q14` `q16`; `kind/r1` `r2`; `element-link/x1` `x5` `x7` |
-| K6 | a link to an element follows its element (P3-R2) | `element-link/c1a` `c2d`–`c2i` `c7a` `c8a` `c10c` `c10h` `c10j` `c10o` `c11a` `c11c` `s5` `s7` `s9` `f1`–`f4`; `alias/q22` `q23`; `follow/u1` `u3` `u8`; `uncrossed/i10j` |
+| K5 | a record stored in line handed to `&` (C18 steps 4 and 6; P3-D2) — **step 4 built 2026-12-05** (@C185): a whole write through `&R` writes into the place, nothing is stored back, a template's `&T` decides it per instance; P3-D9's write through `&` scalar is seen by the value-record and hoist passes.  `q06` `q07` `q08` `q12` `q16` `r1` `r2` `x1` `x5` run; `q22` `q23` are refused as P3-R1 says; `x7`, `c2a` `c2c` `s6` are refused until K6 lets an element link follow its element.  Left: step 6, a `&L?` handed a variable or a tagged slot | `alias/q14` |
+| K6 | a link to an element follows its element (P3-R2) | `element-link/c1a` `c2a` `c2c` `c2d`–`c2i` `x7` `step/s6` `c7a` `c8a` `c10c` `c10h` `c10j` `c10o` `c11a` `c11c` `s5` `s7` `s9` `f1`–`f4`; `alias/q22` `q23`; `follow/u1` `u3` `u8`; `uncrossed/i10j` |
 | ~~K7~~ | an ancestor of a live link written null (P3-D14, P3-D16) — **closed 2026-12-05**: @C184 for the call, the whole write as a use, a link at any depth, the null of an owning local | `element-link/f7`–`f10`; `nested/a04` `a07` `a09`–`a13` `r01` `r02`; `soundness/r08*` `r09` |
 | tag leak | a link to a tagged slot shows `__nullable<τ>` to the user: a `..cur` spread base, an operator on it | `c01`, `c02` |
 | par read | a `par` worker that only reads through `&nx(a)` is refused: taking the place of an empty tagged child writes its absent mark | `uncrossed/p07` |
