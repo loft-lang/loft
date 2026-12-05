@@ -677,6 +677,44 @@ impl Scopes<'_> {
     /// lift — any variable an arm other than the subject's (`__ncc_N`, the block's first bind)
     /// yields.  Each owns its store with a free of its own, so a lift of the block owns only
     /// what the subject answered (`Scopes::lift_set`).
+    /// @PLN239 P2 S6 — the subject temp of a `??` block when it alone owns what it holds: the
+    /// block opens with `subject = f(…)`, `f` a loft function, and no argument names a store, so
+    /// `f` can answer only a store it made or null — never one it was handed.  `None` otherwise.
+    pub(super) fn ncc_subject_owns_alone(
+        bl: &Block,
+        function: &Function,
+        data: &Data,
+    ) -> Option<u16> {
+        let Some(Value::Set(s, value)) = bl.operators.first().map(Value::unspan) else {
+            return None;
+        };
+        let Value::Call(f, args) = value.unspan() else {
+            return None;
+        };
+        let holds_store = |v: u16| {
+            !matches!(
+                function.tp(v).base(),
+                Type::Integer(..)
+                    | Type::Boolean
+                    | Type::Float
+                    | Type::Single
+                    | Type::Character
+                    | Type::Text(_)
+                    | Type::Enum(_, false, _)
+            )
+        };
+        let handed_a_store = args
+            .iter()
+            .any(|a| a.any_node(&mut |n| matches!(n, Value::Var(v) if holds_store(*v))));
+        ((*f as usize) < data.definitions.len()
+            && data.def(*f).is_loft_defined()
+            && !handed_a_store
+            && !function.is_argument(*s)
+            && !function.is_captured(*s)
+            && crate::data::is_dbref(function.tp(*s).base()))
+        .then_some(*s)
+    }
+
     pub(super) fn ncc_fallback_holders(bl: &Block) -> Vec<u16> {
         let Some(last) = bl.operators.last() else {
             return Vec::new();

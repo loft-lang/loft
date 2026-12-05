@@ -1,0 +1,6 @@
+// S6: an inline `f() ?? d` handed to a call, d live after — a hooked record, in a loop
+struct D { id: integer }
+fn OpDrop(self: D) { println("drop{self.id}"); }
+fn maybe(c: boolean, k: integer) -> D? { if c { D { id: k * 10 + 1 } } else { null } }
+fn see(x: D) -> integer { x.id }
+fn main() { d = D { id: 2 }; t = 0; for k in 1..5 { t += see(maybe(k % 2 == 1, k) ?? d); } println("t{t} d{d.id}"); }
