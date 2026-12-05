@@ -347,6 +347,21 @@ left (M12 has no pattern): the closure and frame skips went in P5 S10 and P6 S7;
 the existing `@FR-H-FreeTwice` detector.  *Red if wrong:* the suite and the corpus under strict
 stores, both backends.
 
+*Record (2026-12-05), the case the skips guard.*  `drop_fn_ref`'s skip
+(`src/state/mod.rs`, the `is_none_or(Store::is_free)` return) sits at the ENTRY of a closure
+record's drop cascade — the release a closure value takes at its holder's end, `OpDropFnRef(f)`
+— and fires only when that record's store is already free, that is, when the compiler emitted
+two releases for one record.  Measured with a logged skip over all 3,784 programs (suite,
+attic, corpus) on the interpreter: no program reaches it.  Its positive control does: probe
+`confine/c1` under `LOFT_NO_FNREF_STAND_DOWN=1` (a known double release) skips the cascade on
+the lambda's record and the re-free fault then reports the free.  What `@FR-H-FreeTwice`
+refuses is the release CALL of a store already marked free (the allocation table untouched);
+the cascade's reads before it, and a stale free whose slot was handed out again, are not
+refused, and a strict-store run (no slot reused) is what reports those.  The owner's ruling:
+the case is hypothetical — a compiler defect, caught by the strict-store runs of S1's red line —
+so the plan stands, with no production detector kept for it.  Found on the way and left for
+the same reason: the C runtime's `loft_refree_fail` exits in a production run as well.
+
 **S2 — the guard (S).**  `tests/closure_share_use.rs` becomes the guard that forbids every
 pattern in `scripts/runtime_lifetime.py`'s `MECHANISMS` in `src/` and `default/`, except the
 rows § Allowed names (read from `RUNTIME_LIFETIME.md`'s Allowed table, so an acceptance is a
@@ -373,6 +388,9 @@ companion does not exist yet); M7 keeps its zero row; the fault-path unwind tabl
 3. **The re-free detector as P8's "check that fails the run"**: it is the existing
    `@FR-H-FreeTwice` fault (`LOFT_ALLOW_REFREE=1` turns it off), not a new run-time error —
    confirm this squares with the no-run-time-errors ruling (C80).
+   ANSWERED (owner, 2026-12-05): stick to the plan — S1 as written.  The skips guard a
+   hypothetical case: only a compiler defect reaches one (S1's record), and no detector or
+   production branch is added for it.
 4. **An identity test that decides no lifetime** (`(R-Alias)`'s versioned clause compares a
    parameter's store with a buffer's): S2 of P8 forbids `OpDistinctStore` outright, so those
    need either a different op or an Allowed row — P0's classification decides.
