@@ -757,11 +757,15 @@ impl Parser {
     /// The cure for a nullable `code` stored into `what`, and where the caret belongs: the value
     /// position the cure describes (an `if`'s arm, a block's tail) when that has a position of
     /// its own, so the caret and the sentence name the same code.
+    ///
+    /// `place` — the value goes to a `&` parameter, which takes a PLACE: a `!` or a `?? <value>`
+    /// after it is an expression the parameter refuses, so the cure names neither.
     pub(super) fn null_cure(
         &self,
         code: &Value,
         what: &str,
         nm: &str,
+        place: bool,
     ) -> Option<(String, Option<Position>)> {
         let declare = if may_declare_nullable(what, nm) {
             format!(", or declare {what} `{nm}?`")
@@ -780,21 +784,26 @@ impl Parser {
             );
             return Some((text, code.span_pos().copied()));
         }
-        self.leaf_cure(code, &declare)
+        self.leaf_cure(code, &declare, place)
     }
 
     /// [`Self::null_cure`] for the value positions of `code` — an `if`'s arms, a block's tail
     /// — the first whose source it can tell, with that position's own place in the source
     /// (else the nearest enclosing one that has a place).
-    fn leaf_cure(&self, code: &Value, declare: &str) -> Option<(String, Option<Position>)> {
+    fn leaf_cure(
+        &self,
+        code: &Value,
+        declare: &str,
+        place: bool,
+    ) -> Option<(String, Option<Position>)> {
         let here = code.span_pos().copied();
         let inner = match code.unspan() {
-            Value::Block(bl) => self.leaf_cure(bl.operators.last()?, declare),
+            Value::Block(bl) => self.leaf_cure(bl.operators.last()?, declare, place),
             Value::If(_, a, b) => self
-                .leaf_cure(a, declare)
-                .or_else(|| self.leaf_cure(b, declare)),
+                .leaf_cure(a, declare, place)
+                .or_else(|| self.leaf_cure(b, declare, place)),
             leaf => {
-                if let Some(text) = self.leaf_text(leaf, declare) {
+                if let Some(text) = self.leaf_text(leaf, declare, place) {
                     return Some((text, here));
                 }
                 // An operator is nullable because an operand is (`n.clamp(0, 10) +
@@ -812,7 +821,7 @@ impl Parser {
                                 if !self.data.def(*c).name.starts_with("Op")
                                     && !matches!(self.data.def(*c).returned(), Type::Optional(_)))
                         })
-                        .find_map(|a| self.leaf_cure(a, declare))
+                        .find_map(|a| self.leaf_cure(a, declare, place))
                         .map(|(text, at)| (text, at.or(here)));
                 }
                 return None;
@@ -822,7 +831,7 @@ impl Parser {
     }
 
     /// The cure [`Self::leaf_cure`] gives one value position that is not an `if` or a block.
-    fn leaf_text(&self, leaf: &Value, declare: &str) -> Option<String> {
+    fn leaf_text(&self, leaf: &Value, declare: &str, place: bool) -> Option<String> {
         // A keyed lookup (`h[k]`, `OpGetRecord`), or a field read off one.
         let mut lookup = leaf;
         while let Value::Call(d, args) = lookup
@@ -839,15 +848,25 @@ impl Parser {
                     matches!(n, Value::Call(d, _) if matches!(self.data.def(*d).name.as_str(),
                         "OpGetHash" | "OpGetSorted" | "OpGetIndex" | "OpGetRadix"))
                 });
-            return Some(if keyed {
-                "a lookup by key can miss: handle the miss with `match` or a guard (`if x == null \
-                 { … }`), or give a value for it with `?? <value>`"
-                    .to_string()
+            let (miss, unwrap) = if place {
+                ("", "")
             } else {
-                "an index loft cannot prove in range may be past the end: index with a shape it \
-                 proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against \
-                 `len(v)`), or write `!` after the read when the program guarantees the element"
-                    .to_string()
+                (
+                    ", or give a value for it with `?? <value>`",
+                    ", or write `!` after the read when the program guarantees the element",
+                )
+            };
+            return Some(if keyed {
+                format!(
+                    "a lookup by key can miss: handle the miss with `match` or a guard (`if x == \
+                     null {{ … }}`){miss}"
+                )
+            } else {
+                format!(
+                    "an index loft cannot prove in range may be past the end: index with a shape \
+                     it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested \
+                     against `len(v)`){unwrap}"
+                )
             });
         }
         // A local that is `τ?`, or a field read off one: the cure names the local, because a

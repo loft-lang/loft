@@ -40,6 +40,14 @@ says to `release` the value first or write a copy, and building a program warns
 no write in a compiled program checks for a lock any more: a loop that updates record fields
 runs about a quarter faster.
 
+**A `&` parameter is the place for the whole call.**  `p = R { … }` through `p: &R` now writes
+into the record the caller handed over, the moment the function does it — a field, an element,
+a variable alike — instead of on return.  Another path to the same record (the holder passed
+beside its field, the same variable passed by value, a closure) sees the new record at once,
+and an index with a side effect (`f(v[next(k)])`) is evaluated once.  One call that ran is now
+refused: an element handed with its own vector to a function that grows or shrinks the vector
+and then replaces the element (`f(v[0], v)`).  Pass the index instead, as the message says.
+
 ### New
 
 **A vector built only to be walked once is not built.**  `sum([for x in v if x % 3 == 0 { x * 2
@@ -99,6 +107,13 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**A write through a `&integer` (or other scalar) parameter is seen by the caller's loop.**  In
+`for … { inc(c.n); s += c.n; }` the compiled program could keep reading the value of `c.n` from
+before the loop; a by-value copy of the same record handed beside it read the old field too.
+
+**The null-store warning at a `&` parameter suggests only what compiles there.**  It no longer
+offers `!` or `?? <value>`, which a `&` parameter refuses.
 
 **`loft compat check` no longer charges a dependency's record changes to your package.**  It
 compares the records your package stores: its own, and the ones its `pub` functions take or

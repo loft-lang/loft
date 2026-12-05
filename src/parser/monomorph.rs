@@ -2064,6 +2064,9 @@ impl Parser {
             Value::Block(bl) if bl.name == Self::TV_FIELD => self.lower_open_field(*bl),
             Value::Block(bl) if bl.name == Self::TV_SLOT_FIELD => self.lower_open_slot_field(*bl),
             Value::Block(bl) if bl.name == Self::TV_FIELD_SET => self.lower_open_field_set(*bl),
+            Value::Block(bl) if bl.name == Self::TV_PARAM_SET => {
+                self.lower_instance_param_write(*bl)
+            }
             Value::Block(bl) if bl.name == Self::TV_OBJECT => self.lower_open_object(&bl),
             // A template lambda, non-capturing: the instance calls its own instance of it.
             Value::FnRef(d, w, _)
@@ -2282,6 +2285,27 @@ impl Parser {
             rhs_link: false,
         };
         self.towards_set(&to, &value, &f_type, &src_tp, &op, &lhs)
+    }
+
+    /// Lower a [`Parser::TV_PARAM_SET`] write: an instance whose `&T` parameter names a
+    /// record writes the value INTO the record the link names, as a concrete `&R` parameter's
+    /// whole write does (@C185); any other instance keeps the template's own lowering.
+    pub(super) fn lower_instance_param_write(&mut self, bl: crate::data::Block) -> Value {
+        let mut ops = bl.operators.into_iter();
+        let (Some(Value::Var(v)), Some(lowered), Some(Value::Block(val))) =
+            (ops.next(), ops.next(), ops.next())
+        else {
+            return Value::Null;
+        };
+        if !self.param_written_into(v) {
+            return self.rewrite_generic_type_defaults(lowered);
+        }
+        let Type::RefVar(inner) = self.vars.tp(v).clone() else {
+            return self.rewrite_generic_type_defaults(lowered);
+        };
+        let value = self
+            .rewrite_generic_type_defaults(val.operators.into_iter().next().unwrap_or(Value::Null));
+        self.copy_ref(&Value::Var(v), &value, &inner)
     }
 
     /// Lower a [`Parser::TV_OBJECT`] literal: a fresh record of the instance the open one

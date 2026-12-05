@@ -18,12 +18,25 @@ use crate::fxhash::FxHashMap as HashMap;
 use crate::fxhash::FxHashSet as HashSet;
 use crate::variables::Function;
 
-/// One step of a place path: a field at a byte offset, or an element of a collection (any
-/// element, so two element steps may be the same element).
+/// One step of a place path: a field at a byte offset, an element of a collection (any
+/// element, so two element steps may be the same element), or the record an out-of-line field
+/// links (a child of a recursive type).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Step {
     Field(i32),
     Elem,
+    Child,
+}
+
+/// How a callee writes a `&` parameter whole.  `Into`: the new value is copied into the record
+/// the link names (C18 step 4), which keeps every in-line place inside it and ends only what
+/// hangs below an out-of-line step — a child record, an element.  `Swap`: the link is pointed
+/// at another record (a nullable record, a struct-enum, a template's type variable, a callee
+/// the call cannot see), which ends every place inside.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(super) enum Whole {
+    Into,
+    Swap,
 }
 
 /// Is `tp` a `&` parameter whose whole write ends the places inside it: a link to a record or
@@ -64,11 +77,66 @@ fn is_repoint(rhs: &Value, data: &Data) -> bool {
     matches!(rhs.unspan(), Value::Call(d, _) if matches!(op_name(data, *d), "OpCreateStack" | "OpVarRef"))
 }
 
-/// Every definition's `&` record parameters it writes WHOLE, closed over the call graph: a
-/// whole write of the parameter itself, the parameter handed on to a `&` parameter a callee
-/// writes whole, or handed to a function value, which may.
-pub(super) fn whole_written_ref_params(data: &Data) -> HashMap<u32, HashSet<u16>> {
-    let mut out: HashMap<u32, HashSet<u16>> = HashMap::default();
+/// Record that `d` writes its parameter `p` whole as `w`; `true` when that is more than known.
+fn note(out: &mut HashMap<u32, HashMap<u16, Whole>>, d: u32, p: u16, w: Whole) -> bool {
+    let m = out.entry(d).or_default();
+    if m.get(&p).is_some_and(|old| *old >= w) {
+        return false;
+    }
+    m.insert(p, w);
+    true
+}
+
+/// Does a call of `callee` SWAP the record its `&` parameter `param` links — point the link at
+/// another record, so the one it named is displaced — in its body or in what it hands the
+/// parameter on to?  A function value it is handed to may.  One callee's call graph, walked
+/// with a visited set; the answer of [`whole_written_ref_params`] for one parameter, without
+/// the whole program.
+pub(super) fn swaps_ref_param(data: &Data, callee: u32, param: u16) -> bool {
+    let mut seen: HashSet<(u32, u16)> = HashSet::default();
+    let mut todo = vec![(callee, param)];
+    while let Some((d, p)) = todo.pop() {
+        if !seen.insert((d, p)) || (d as usize) >= data.definitions.len() {
+            continue;
+        }
+        let def = data.def(d);
+        if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
+            continue;
+        }
+        let function = &def.variables;
+        let mut swaps = false;
+        def.code.walk(&mut |v| match v {
+            Value::Set(x, rhs) if *x == p && !is_repoint(rhs, data) => swaps = true,
+            Value::CallRef(_, args)
+                if args
+                    .iter()
+                    .any(|a| passed_param(a, data, function) == Some(p)) =>
+            {
+                swaps = true;
+            }
+            Value::Call(c, args) if (*c as usize) < data.definitions.len() => {
+                for (i, a) in args.iter().enumerate() {
+                    if passed_param(a, data, function) == Some(p)
+                        && let Ok(i) = u16::try_from(i)
+                    {
+                        todo.push((*c, i));
+                    }
+                }
+            }
+            _ => {}
+        });
+        if swaps {
+            return true;
+        }
+    }
+    false
+}
+
+/// Every definition's `&` record parameters it writes WHOLE, and how, closed over the call
+/// graph: a whole write of the parameter itself, the parameter handed on to a `&` parameter a
+/// callee writes whole, or handed to a function value, which may (a swap).
+pub(super) fn whole_written_ref_params(data: &Data) -> HashMap<u32, HashMap<u16, Whole>> {
+    let mut out: HashMap<u32, HashMap<u16, Whole>> = HashMap::default();
     let mut edges: Vec<(u32, u16, u32, u16)> = Vec::new();
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
@@ -79,14 +147,21 @@ pub(super) fn whole_written_ref_params(data: &Data) -> HashMap<u32, HashSet<u16>
         let is_ref_param = |v: u16| function.is_argument(v) && record_link_param(function.tp(v));
         def.code.walk(&mut |v| match v {
             Value::Set(p, rhs) if is_ref_param(*p) && !is_repoint(rhs, data) => {
-                out.entry(d_nr).or_default().insert(*p);
+                note(&mut out, d_nr, *p, Whole::Swap);
+            }
+            Value::Call(c, args)
+                if op_name(data, *c) == "OpCopyRecord"
+                    && let Some(Value::Var(p)) = args.get(1).map(Value::unspan)
+                    && is_ref_param(*p) =>
+            {
+                note(&mut out, d_nr, *p, Whole::Into);
             }
             Value::CallRef(_, args) => {
                 for a in args {
                     if let Some(p) = passed_param(a, data, function)
                         && is_ref_param(p)
                     {
-                        out.entry(d_nr).or_default().insert(p);
+                        note(&mut out, d_nr, p, Whole::Swap);
                     }
                 }
             }
@@ -106,8 +181,8 @@ pub(super) fn whole_written_ref_params(data: &Data) -> HashMap<u32, HashSet<u16>
     loop {
         let mut changed = false;
         for &(caller, p, callee, i) in &edges {
-            if out.get(&callee).is_some_and(|s| s.contains(&i))
-                && out.entry(caller).or_default().insert(p)
+            if let Some(w) = out.get(&callee).and_then(|s| s.get(&i)).copied()
+                && note(&mut out, caller, p, w)
             {
                 changed = true;
             }
@@ -177,8 +252,8 @@ fn place_path(
         Value::Call(op, args) if !args.is_empty() => {
             let name = op_name(data, *op);
             match name {
-                "OpCreateStack" | "OpVarRef" | "OpSlotTag" | "OpRefFromChildRec"
-                | "OpGetStackRef" => rec(&args[0]),
+                "OpCreateStack" | "OpVarRef" | "OpSlotTag" | "OpGetStackRef" => rec(&args[0]),
+                "OpRefFromChildRec" => step(&args[0], Step::Child),
                 "OpGetVector" | "OpVectorRef" | "OpGetVectorNullable" => step(&args[0], Step::Elem),
                 _ if name == "OpGetField"
                     || (name.starts_with("OpGet") && args.len() == 2)
@@ -277,7 +352,7 @@ fn refusal_message(
 pub(super) fn nested_ref_arg_refusals(
     data: &Data,
     d_nr: u32,
-    written: &HashMap<u32, HashSet<u16>>,
+    written: &HashMap<u32, HashMap<u16, Whole>>,
 ) -> Vec<ReshapeRefusal> {
     let mut out = Vec::new();
     if !enabled() {
@@ -325,17 +400,26 @@ pub(super) fn nested_ref_arg_refusals(
             else {
                 continue;
             };
-            let writes = callee.is_none_or(|c| {
-                u16::try_from(k).is_ok_and(|k| written.get(&c).is_some_and(|s| s.contains(&k)))
-            });
-            if !writes {
+            let whole = match callee {
+                None => Some(Whole::Swap),
+                Some(c) => u16::try_from(k)
+                    .ok()
+                    .and_then(|k| written.get(&c).and_then(|s| s.get(&k)).copied()),
+            };
+            let Some(whole) = whole else {
                 continue;
-            }
+            };
+            // A write INTO the outer record keeps its in-line places; what hangs below an
+            // out-of-line step (a child record, an element) is released with the old value.
             let nested = refs.iter().enumerate().find(|&(b, _)| {
                 b != a
-                    && paths[b]
-                        .as_ref()
-                        .is_some_and(|inner| strictly_inside(outer, inner))
+                    && paths[b].as_ref().is_some_and(|inner| {
+                        strictly_inside(outer, inner)
+                            && (whole == Whole::Swap
+                                || inner.1[outer.1.len()..]
+                                    .iter()
+                                    .any(|s| matches!(s, Step::Elem | Step::Child)))
+                    })
             });
             if let Some((_, &j)) = nested {
                 let root = function.name(outer.0);

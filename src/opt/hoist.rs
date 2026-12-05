@@ -1507,6 +1507,7 @@ fn callee_inputs_inner(
             whole: HashSet::from([plain_record_type(data, &def.attributes()[attr].typedef)?]),
             retbufs: HashSet::new(),
             own: HashSet::new(),
+            through: HashSet::new(),
         }
     } else {
         let mut written = WriteSet::default();

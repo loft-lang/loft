@@ -198,7 +198,13 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
                    other (`zap(t.left, t.left.left)`), are refused where the callee writes the
                    outer whole — in its body or in what it calls; a callee behind a function
                    value is taken to — since that write ends the inner place (@C184).  The
-                   same place twice is one place (B-Ref-Alias).
+                   same place twice is one place (B-Ref-Alias).  A write through the
+                   parameter lands in the place WHEN THE CALLEE MAKES IT: a whole write of a
+                   record is written into the record the link names, so a second path to the
+                   place reads it at once and nothing is stored back after the call (@C185).
+                   A whole write into the outer of the two places above ends only what hangs
+                   below an out-of-line step inside it — a child record, an element — and an
+                   in-line place inside it stays a place.
 ```
 
 **In words.** What a call can do to its arguments depends on the type. A **scalar** argument is

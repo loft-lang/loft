@@ -562,11 +562,7 @@ impl Scopes<'_> {
                 && *cs == create_stack_nr
                 && let Some(Value::Var(v)) = cargs.first().map(Value::unspan)
                 && let Some(orig) = function.rebind_orig(*v)
-                && data
-                    .def(outer_call)
-                    .attributes()
-                    .get(arg_idx)
-                    .is_some_and(|at| at.typedef.is_amp_rebindable_heap())
+                && Self::call_may_displace(data, outer_call, arg_idx)
             {
                 amp_foreign.push(orig);
             }
@@ -577,11 +573,7 @@ impl Scopes<'_> {
                 && *cs == create_stack_nr
                 && let Some(Value::Var(v)) = cargs.first().map(Value::unspan)
                 && let Some(&w) = self.view_rebind.get(v)
-                && data
-                    .def(outer_call)
-                    .attributes()
-                    .get(arg_idx)
-                    .is_some_and(|at| at.typedef.is_amp_rebindable_heap())
+                && Self::call_may_displace(data, outer_call, arg_idx)
             {
                 amp_foreign.push(w);
                 if function.is_amp_link(*v)
@@ -966,6 +958,21 @@ impl Scopes<'_> {
         (preamble, ls, postamble)
     }
 
+    /// May a call of `outer_call` displace the record its `&` parameter `arg_idx` links — point
+    /// the caller's link at another store?  Only a parameter whose type the `&` rebinds, and —
+    /// C18 step 4, @C185 — only where the callee, or what it hands the parameter on to, SWAPS the link:
+    /// a record written into its place displaces nothing, so no call-site protection or
+    /// write-back is armed for it.  `LOFT_NO_PARAM_WRITE_INTO=1` takes every such call to may.
+    fn call_may_displace(data: &Data, outer_call: u32, arg_idx: usize) -> bool {
+        data.def(outer_call)
+            .attributes()
+            .get(arg_idx)
+            .is_some_and(|at| at.typedef.is_amp_rebindable_heap())
+            && (crate::env_once!(std::env::var_os("LOFT_NO_PARAM_WRITE_INTO").is_some())
+                || u16::try_from(arg_idx)
+                    .is_ok_and(|i| super::nested_ref_args::swaps_ref_param(data, outer_call, i)))
+    }
+
     /// `@FR-B-Ref-Alias`, `@FR-B-View` — one owned local handed to a `&` parameter AND to a
     /// plain (by-value) heap parameter of the same call: `mixed(q, q)`.  A rebind through the
     /// `&` replaces the caller's record and releases the one it displaced (`@FR-B-Ref-Write`),
@@ -1010,9 +1017,7 @@ impl Scopes<'_> {
             };
             if *cs != create_stack_nr
                 || kept.contains(v)
-                || !attrs
-                    .get(i)
-                    .is_some_and(|at| at.typedef.is_amp_rebindable_heap())
+                || !Self::call_may_displace(data, outer_call, i)
                 || function.is_argument(*v)
                 || function.rebind_orig(*v).is_some()
                 || self.view_rebind.contains_key(v)
