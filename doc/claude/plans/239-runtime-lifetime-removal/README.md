@@ -173,8 +173,11 @@ recursion moves its subtree in and out and costs 145 µs against 142 µs for its
 
 - **@PLN236 P2-R1** (a bind copies, @C181) — P3 builds on its `ViewWalk`; the per-local
   elision is P3's change to it.
-- **loft#2747** — its take-over (M6) is superseded by P5; its guard cells stay as P5's target
-  answers, re-asserted where D1 changes them (c8, e6).
+- **loft#2747** — closed by the owner (2026-12-05) and carried here: main still answers the
+  issue's program wrong until P5 lands.  Its take-over (M6) is superseded by P5: S4's static
+  move covers every shape a move can (p5-p8-design.md § S4 records), S9's copy the rest — an
+  owner used after the escape, and an owner whose end still owes hooks.  Its guard cells stay as
+  P5's target answers, re-asserted where D1 changes them (c8, e6).
 - **Shipped defects this plan makes sound by construction** (fix or file per the bug policy
   meanwhile, measured on a fresh `origin/main`): a closure copy kept in a `vector<fn>`
   (corruption) or a returned tuple (use after free); a callee replacing a field while the

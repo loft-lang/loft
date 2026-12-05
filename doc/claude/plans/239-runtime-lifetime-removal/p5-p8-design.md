@@ -214,7 +214,9 @@ share-count paragraph restated as V2.
 
 **S9 — the meaning change: a write after the keep is not seen (S).**  An escape whose source is
 used after it COPIES at the escape (V3); the rest of `capture_takeover.rs` goes with its call at
-`scopes.rs:926` and `LOFT_NO_CAPTURE_TAKEOVER`.  *Cells re-asserted:* the 2747 cells' c8 and e6
+`scopes.rs:926` and `LOFT_NO_CAPTURE_TAKEOVER`.  It takes over loft#2747's remainder (closed
+into this plan): every 2747 shape S4's move leaves on the take-over (§ S4 records, *What stays
+is S9's*) answers with no take-over block after S9.  *Cells re-asserted:* the 2747 cells' c8 and e6
 (`r105` → `r102`; with `&` the old answer stays, a new cell shows it), plus the 2273 cells n1, n2, n4 and n7
 (uniform values: each copy owns its state), plus a copy whose source dies on one path only:
 `probes/p5/q2-a-copy-whose-source-dies-on-one-path.loft`'s `d4(false)` (`4 5` → `4 4`; `d3` and
