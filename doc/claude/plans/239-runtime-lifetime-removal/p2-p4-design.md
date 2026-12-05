@@ -73,12 +73,14 @@ a value whose arms split.
 | S1 | DONE | `77580ebc00` | `probes/p2/j1–j10`, every cell right on both backends at `d073ae48fd` |
 | S2 | BUILT, gated | `0c974d0226`, `77580ebc00` | run gate clean over the 52 changed corpus files; falsified; census below |
 | S3 | BUILT, cut, gated | `fb321ae956` | probes and cells right on both backends; falsified; the S2+S3 run gate is clean over 225 files (52 corpus, 173 suite cells); reach in the corpus: 1 decider |
-| S4–S7 | open | — | S4 starts from S3's finding about bare arms |
+| S4 | BUILT, gated | `ff1d4a2d08`, `ad2cd57ae4` | `a ?? b` and `f() ?? b` take S3's placement; the run gate is clean over the 15 files S4 changes (3 corpus, 12 suite cells); the release placement is the code S3's falsifier went red on; the alias check is inert (S4's record) |
+| S5–S7 | open | — | |
 
 Census, S2 against `d073ae48fd` (`runtime_lifetime.py --emitted --c`): IR M3 1682 → 1074,
 C M3 2377 → 1338, bytecode M2 1734 → 1127 and M3 2454 → 1846; IR M2 and C M2 −1 each; no
 other group moves except C M13 +1 (S2's record).  S3 on top: IR M3 1074 → 1073, C M3
-1338 → 1337 (S3's record says why so few).
+1338 → 1337 (S3's record says why so few).  S4 on top: IR M3 1073 → 1057, C M3 1337 → 1321,
+bytecode M2 1126 → 1112; IR and C M2 +2 in one file (S4's record).
 
 ### Steps
 
@@ -194,6 +196,38 @@ are the entry witness alone.
 `ncc` block (`free_vars.rs:1707`, today refused) so `return a ?? b` and `return alt(x) ?? x`
 take S3's placement: the present arm delivers the subject, the default arm the default.
 Compare and red as S3; cells `a ?? b`, `alt(x) ?? x`, a three-link chain.
+
+*Record (2026-12-05).*  `ncc` was refused only because the sink BINDS inside the arms; S3's
+form only adds statements ahead of an arm's value, so the `??` block is walked like any value
+block (`join_arm_values`, `release_in_arms` in `free_vars.rs`).  `a ?? b` over a local subject
+lowers to `if OpConvBoolFromRef(a) a else b`, bare arms with no block; a bare arm takes its
+releases as `Insert([releases…, arm])` in the `if`'s arm slot.  loft#1476's
+`free_record_in_omitting_arms` gives a bare arm the same form, and both writers read it.  j3 and
+j13 fall to the entry witness alone:
+
+```text
+__ret_1 = if OpConvBoolFromRef(a) { hook(b); OpFreeRef(b); a }
+          else { hook(a); if OpDistinctStore(a, __rbw_a) OpFreeRef(a); b };
+```
+
+- **Sources apart, for S3 and S4 alike.**  A source bound from a call that may answer another
+  source (`a = id(b)`, `__ncc_1 = alt(x)` beside `x`) could hold that source's store, and the
+  arm handing it up would release the other.  Every pair of sources must now be in different
+  classes of S2's partition (`opt::alias_guards::partition`, read over the body as the parser
+  left it and the return being rewritten).  A source the parser body does not name is a temp of
+  the scope pass, whose writes that body does not show, and is refused.  `alt(x) ?? x` (j4)
+  declines on this condition.
+- **Not falsifiable today.**  No program reaches two sources that share a store: a bind of a
+  borrowing call copies (`a = id(b)` emits `CopyRefOrNull` into `a`'s own store, P2-R1), and a
+  borrowing `??` subject is copied into the buffer, which leaves the join with one source (j11,
+  j12).  A build without the check answers every cell right.  The check stays as the stated
+  invariant; it is recorded inert, not falsified.
+- **M2 +2, in `2561-a-record-copied-out-of-a-view-…`** (`arm_local`, `arm_call`): the buffer's
+  entry witness is now written in each arm that does not hand the buffer up, where it was once
+  after the join.  On each run the frame tests less: one test on a null arm, none on the
+  delivering arm, where it made two.  The entry witness is P4 S3's.
+- Reach: IR M3 −16 over S3.  The remainder of G4 is joins whose arms are calls, or whose sweep
+  names a source.  S5–S6 take the calls, from the parser side.
 
 **S5 — the return copy per arm (S).** `unless_source_is_buffer` (`control.rs:10312`) and
 `materialize_vector_return_into` (`control.rs:12656`) copy into the buffer unless the source
