@@ -1651,6 +1651,17 @@ impl Scopes<'_> {
         if sources.is_empty() || crate::keys::env_set("LOFT_NO_ARM_RELEASE") {
             return None;
         }
+        // A materialised field return is `return_field`'s to hand over (`R-ReturnField`): that
+        // pass reads the present arm's copy beside a bare null arm and replaces both with the
+        // root's store, copy and guards gone — better than releasing per arm, so the join keeps
+        // the form it reads.
+        if crate::keys::return_field_enabled()
+            && expr.any_node(
+                &mut |n| matches!(n, Value::Block(bl) if bl.name == "materialized_view_return"),
+            )
+        {
+            return None;
+        }
         let mut arms = Vec::new();
         if !join_arm_values(expr, data, data.def_nr("OpNullRefSentinel"), &mut arms) {
             return None;
