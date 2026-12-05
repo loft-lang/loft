@@ -3800,23 +3800,6 @@ use a separate collection or add after the loop"
         Some((vr, foreign))
     }
 
-    /// `(R-Place)`'s callee clause for "the buffer IS the place": `d_nr` FILLS the buffer it is
-    /// handed and answers it on every exit, so a caller that ignores the answer loses nothing.
-    ///
-    /// Two halves.  It never mints a RECORD into an argument (a wrapper mint is the place path,
-    /// see [`Self::place_buffer_of`]).  And every exit — each `return` and the body's tail —
-    /// answers the buffer: the buffer variable, a local every assignment of which answers it, the
-    /// field view `OpGetField(buf, 0, …)`, a block or both arms of an `if` that do, or a CHAIN
-    /// call handed the buffer to a callee of which this holds (a cycle declines).  An exit that
-    /// answers another store — a global constant (`return NAMES`), a parameter, a field of
-    /// one — is exactly the rule's *"a callee that on some exit answers a store other than the
-    /// buffer it was handed"*: placed, its value never reaches the destination.  Such a callee
-    /// is placed through the foreign-exit clause instead ([`Self::callee_buffer_exits`]); a
-    /// CHAIN exit asks this strict form.
-    fn callee_fills_its_buffer(&self, d_nr: u32, active: &mut Vec<u32>) -> bool {
-        self.callee_buffer_exits(d_nr, active) == Some(false)
-    }
-
     /// The callee half of "the buffer IS the place", with the foreign-exit clause: `None`
     /// where the callee may not be placed, `Some(false)` where every exit answers the buffer,
     /// `Some(true)` where some exit instead answers a store the caller never owns — a global
@@ -15124,7 +15107,11 @@ pub(crate) fn buffer_exits(
     (placed && (!foreign || crate::keys::place_foreign_exit_enabled())).then_some(foreign)
 }
 
-/// The exit walk of [`Parser::callee_fills_its_buffer`]: does a value answer the buffer?
+/// The exit walk of [`buffer_exits`]: does a value answer the buffer?  An exit answers it as
+/// the buffer variable, a local every assignment of which answers it, the field view
+/// `OpGetField(buf, 0, …)`, a block or both arms of an `if` that do, or a CHAIN call handed the
+/// buffer to a callee every exit of which answers its own (`Some(false)`, the strict form: a
+/// cycle declines).
 struct BufferExits<'a> {
     data: &'a crate::data::Data,
     database: &'a crate::database::Stores,
