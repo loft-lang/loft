@@ -363,7 +363,18 @@ differing function holds a `___clos_` local; C-run; C-own on the closures chapte
 cell that writes `f` through a `&fn` link, which must stay per-run.  *Red:* the link cell
 leaks (the linked closure is never released) or answers wrong.
 
-**S3 — the cascade guard (S).**  `ReleaseOps::guarded` writes
+**S3 — the cascade guard (S). DONE, with the checker's half.**  `cascade_before_record_frees`
+reads the classes of the code it patches and writes `if OpConvBoolFromRef(r) cascade(r)` for a
+Confined or OneHolder record (`LOFT_NO_CLASSED_CASCADE=1` keeps `OpStoreLive`).  Measured: c1
+and c3 lose their M4 (c3 emits no decider now), values `3 4 2 4`, `9 5`, `3 4` on both
+backends; census M4 −763 (IR, bytecode), −772 (C); the suite fails the same 162 cells on and
+off.  The store-records checker then read one cell STATIC (`unbound-and-chained-closures…`
+`n_cond_unbound`: a record built on one arm only): its null test, unlike the live test's dead
+arm, did not rule out the record's slot holders, rightly for a record another name may have
+taken over.  A Confined or OneHolder record is taken over by none, so `decide.rs` now treats
+its null arm as the dead arm; closures sweep CLEAN (71), and with `LOFT_NO_FNREF_STAND_DOWN`
+CAUGHT 30 / CLEAN 41, as before the change.  (Census M2 +7 between S2's and S3's binaries is
+the agreement fix's caution, measured on its own binary.)  The design as written:  `ReleaseOps::guarded` writes
 `if OpConvBoolFromRef(r) { cascade(r) }` for a confined or one-holder record.  *Comparison:*
 C-dec `M4` on c1 and c3 falls to 0; then as S2.  *Red:* a cascade that runs twice: a re-free
 under `LOFT_STRICT_STORES` (the record was released on a second route after all).
