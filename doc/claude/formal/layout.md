@@ -239,7 +239,11 @@ change even though the field pointer is unchanged.
               claims its header word and its payload, an enum's at its largest variant.
               A NULLABLE field of a type on such a cycle is out of line wherever it sits, in a
               host on no cycle too (`h.u: Tree?`), so every place of `Tree?` is a slot of one
-              shape (@PLN236 C18; `Data::field_is_out_of_line`).
+              shape (@PLN236 C18; `Data::field_is_out_of_line`).  A STRUCT's `τ?` field on
+              such a cycle links a tagged `__nullable<τ>` record, and an empty link is given
+              one marked absent when its place is taken, so the field, a `vector<τ?>`
+              element (in line, as a vector is an array only for @C145) and a link are one
+              record shape, written alike as @C182 asks (`Data::linked_tag_enabled`).
 ```
 
 **In words.** `struct Tree { key: integer, left: Tree?, right: Tree? }` cannot store a `Tree`
