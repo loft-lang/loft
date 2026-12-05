@@ -429,11 +429,14 @@ pinned `perf stat` cycle counts where the box drifted more than the effect):
 | 100,000-entry lookups (probe, hit and miss) | 416M → 360M cycles (−13 %); wide unchanged | — |
 | keyed bench, whole program (5,000 entries) | +0.9 % narrow, +0.7 % wide | within drift |
 | keyed `hash_update` (5,000 entries) | +5.1 % narrow, +3.5 % wide (drift 0.5 %) | within drift |
+| keyed `hash_walk` (5,000 entries, key order) | +4.4 % narrow (range +1.1 to +8.2 %), wide 0.99× (`ab.py` against 2026.12.0, 7 rounds) | — |
 | every other keyed and gridmesh row | within drift | within drift |
 
 Every hash is the old build's.  The prediction written before the build said `build_index` at
 most 4.4 ms (met), lookups on a 100,000-entry table at least 10 % faster (met), and no portal
-hash routine more than 2 % slower: `hash_update` misses it.  Its lookup runs ~20 instructions
+hash routine more than 2 % slower: `hash_update` misses it, and so does `hash_walk`, whose
+bucket sweep masks the insertion number out of each live narrow word (+5.5 % instructions over
+the whole program at the same cycle count; the portal's single run read it as +16 %).  Its lookup runs ~20 instructions
 more than before at either width; without P4's inline lookup loop, and with that loop as one
 copy per width, it measured slower still.
 
