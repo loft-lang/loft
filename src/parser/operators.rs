@@ -18,6 +18,23 @@ fn int_literal(n: i64) -> Value {
 }
 
 impl Parser {
+    /// loft#2765, `@FR-H-Drop`, binding.md B-Copy — does `code` project a member straight out
+    /// of a struct-literal temp (`Q { g: G { … } }.g`)?  The literal's block delivers its record
+    /// into a work-ref that releases it whole; a member bound out of it is a member of a
+    /// container (heap.md H-Copy-Refuse lists `mk().h`), so the bind COPIES it — the terminal
+    /// wrap below, typed without deps on both passes.  Left an alias, the binding adopted the
+    /// literal's record as its own and the binding and the work-ref each freed the store.  A
+    /// call result needs none of this: it is lifted into a local first, so its member binds as
+    /// a view of that local.  A member that owns a droppable takes the wrap already; a bind of
+    /// it is then refused by the lease census (`lease::literal_member_root`).
+    fn projects_a_literal_temp(&self, code: &Value) -> bool {
+        crate::keys::literal_member_copy()
+            && matches!(code.unspan(), Value::Call(pd, args)
+                if self.data.def(*pd).name() == "OpGetField"
+                    && matches!(args.first().map(Value::unspan),
+                        Some(Value::Block(bl)) if bl.name == "Object"))
+    }
+
     /// `(H-Elide)` / @PLN163 P6 — a READ THROUGH a member of a call result as a VIEW: when `proj`
     /// projects a member (of type `d_nr`, owning a droppable) straight out of a user function's
     /// fresh record, bind that record to a work-ref that adopts it and read the member where it
@@ -31,9 +48,10 @@ impl Parser {
     /// (`take(O { … }.h)`) is read through the work-ref the literal already delivers into
     /// (loft#2751).
     pub(crate) fn call_member_view(&mut self, proj: &Value, d_nr: u32) -> Option<(Value, Type)> {
-        if self.first_pass || !self.data.owns_droppable(d_nr) {
+        if self.first_pass {
             return None;
         }
+        let droppable = self.data.owns_droppable(d_nr);
         let Value::Call(pd, pargs) = proj.unspan() else {
             return None;
         };
@@ -48,15 +66,24 @@ impl Parser {
         // work-ref that owns it and releases it, whole, at that work-ref's scope end (the block's
         // type names it).  So the member is read where it lives, through that owner, and the
         // copy that made a second `H` — released by the copy AND by the literal's cascade — is
-        // not made (`@FR-H-Drop`, `(H-Lease)`: one structure, one release).
+        // not made (`@FR-H-Drop`, `(H-Lease)`: one structure, one release).  A member that owns
+        // no droppable is read the same way (loft#2765): only a BIND copies it out
+        // (`projects_a_literal_temp`), so handing it on stays the alias it always was.
         if let Some(Value::Block(bl)) = pargs.first().map(Value::unspan)
             && bl.name == "Object"
-            && crate::keys::literal_member_view()
+            && (if droppable {
+                crate::keys::literal_member_view()
+            } else {
+                crate::keys::literal_member_copy()
+            })
             && let Type::Reference(_, deps) = &bl.result
             && !deps.is_empty()
         {
             let tp = Type::Reference(d_nr, deps.clone());
             return Some((Value::Call(*pd, pargs.clone()), tp));
+        }
+        if !droppable {
+            return None;
         }
         let Some(Value::Call(fd, _)) = pargs.first().map(Value::unspan) else {
             return None;
@@ -3386,7 +3413,8 @@ impl Parser {
                         || (self.data.owns_droppable(*d_nr)
                             && matches!(code.unspan(), Value::Call(pd, _)
                                 if matches!(self.data.def(*pd).name(),
-                                    "OpGetField" | "OpGetVector" | "OpVectorRef" | "OpGetDbRef"))))
+                                    "OpGetField" | "OpGetVector" | "OpVectorRef" | "OpGetDbRef")))
+                        || self.projects_a_literal_temp(code))
                 {
                     let d_nr = *d_nr;
                     // `(H-Elide)` / @PLN163 P6 — a READ THROUGH a member of a call result
