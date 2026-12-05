@@ -88,9 +88,20 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
     {
         return;
     }
-    let owners = owners(data, database, d_nr);
+    let mut owners = owners(data, database, d_nr);
     if owners.is_empty() {
         return;
+    }
+    // @PLN239 P5 S4 (loft#2747): the owners whose every escape is decided here take the move
+    // at the escape and leave the run-time take-over below.
+    if !crate::env_once!(std::env::var_os("LOFT_NO_ESCAPE_MOVE").is_some()) {
+        let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+        let moved = escape_moves(data, database, d_nr, &owners, &mut code);
+        data.definitions[d_nr as usize].code = code;
+        owners.retain(|(o, _, _)| !moved.contains(o));
+        if owners.is_empty() {
+            return;
+        }
     }
     let ops = Ops {
         free_ref: data.def_nr("OpFreeRef"),
@@ -116,6 +127,330 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
     let mut held = Vec::new();
     cx.visit(&mut code, &mut held);
     data.definitions[d_nr as usize].code = code;
+}
+
+/// @PLN239 P5 S4, `@FR-L-CapOwn` (loft#2747) — the move at the escape, decided at compile time.
+///
+/// `g = mk(P { x: i, y: i }); if i == 1 { f = g; }`: the closure `g` holds captures the factory's
+/// argument, a compiler temp `O` (a literal's work reference) that nothing reads after the call.
+/// Where the closure escapes into another function-value local (`f = g`), the store moves to the
+/// record's owner slot right there — `OpSetDbRef(closure(f), own, OpGetDbRef(closure(f), slot))`
+/// — and `O` is reset to null, so its later release frees nothing and a loop's next mint makes a
+/// fresh store.  On a path with no escape nothing moves: the closure borrows `O` and `O` is
+/// released as before.  The record's cascade releases the moved store once.
+///
+/// Taken for an owner only where the whole function is decided: `O` is a compiler temp whose
+/// plan is `Owner` or `Captured`, every holder of it (`g = factory(O)`) is used only by calls,
+/// the keep's stash (`__fkeep_N = g`), the fn-ref ops (`OpFnRefClosure`, `OpDropFnRef`,
+/// `OpFreeRef`, `OpFnRefDetachShared`) and escapes into function-value locals, and at every escape
+/// the holder's `g = factory(O)` is known on that path, with `O` not minted again since.  Any
+/// other use — a return, a field, an argument — leaves `O` to the run-time take-over.  Answers
+/// the owners it moved.  `LOFT_NO_ESCAPE_MOVE=1` leaves every owner to the take-over.
+fn escape_moves(
+    data: &Data,
+    database: &crate::database::Stores,
+    d_nr: u32,
+    owners: &[(u16, Vec<Capture>, Hooks)],
+    code: &mut Value,
+) -> Vec<u16> {
+    let vars = &data.def(d_nr).variables;
+    let candidates: Vec<u16> = owners
+        .iter()
+        .filter(|(o, _, h)| {
+            vars.is_compiler_generated(*o)
+                && matches!(h, Hooks::Owner | Hooks::Captured)
+                && matches!(vars.tp(*o).base(), Type::Reference(..))
+        })
+        .map(|(o, _, _)| *o)
+        .collect();
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let is_fn = |v: u16| v < vars.count() && matches!(vars.tp(v).base(), Type::Function(..));
+    // The holder a `Set(g, factory(…))` establishes: (g, O, capture).
+    let holds = |v: &Value| -> Vec<(u16, Capture)> {
+        let Value::Call(f, args) = v.unspan() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for c in factory_captures(data, database, *f) {
+            if let Some(place) = args
+                .get(c.param)
+                .and_then(|a| owner_place(data, database, vars, a))
+            {
+                let o = store_owner(vars, place.var);
+                if candidates.contains(&o) {
+                    out.push((o, c));
+                }
+            }
+        }
+        out
+    };
+    let mut holders: Vec<(u16, u16)> = Vec::new();
+    let mut refused: Vec<u16> = Vec::new();
+    code.any_node(&mut |n| {
+        if let Value::Set(g, v) = n.unspan()
+            && is_fn(*g)
+        {
+            for (o, _) in holds(v) {
+                if !holders.contains(&(*g, o)) {
+                    holders.push((*g, o));
+                }
+            }
+        }
+        false
+    });
+    if holders.is_empty() {
+        return Vec::new();
+    }
+    // A holder of two owners, or one that is also another kind of local: no decision here.
+    for &(g, o) in &holders {
+        if holders.iter().any(|&(h, p)| h == g && p != o) {
+            refused.push(o);
+        }
+    }
+    let holder_of = |g: u16| holders.iter().find(|&&(h, _)| h == g).map(|&(_, o)| o);
+    let ops = (
+        data.def_nr("OpFnRefClosure"),
+        data.def_nr("OpDropFnRef"),
+        data.def_nr("OpFreeRef"),
+        data.def_nr("OpFnRefDetachShared"),
+    );
+    // Every use of a holder must be one the move understands.
+    fn uses(
+        n: &Value,
+        holder_of: &dyn Fn(u16) -> Option<u16>,
+        is_fn: &dyn Fn(u16) -> bool,
+        ops: (u32, u32, u32, u32),
+        refused: &mut Vec<u16>,
+    ) {
+        match n.unspan() {
+            Value::Var(g) => {
+                if let Some(o) = holder_of(*g) {
+                    refused.push(o);
+                }
+            }
+            Value::Set(x, v) => match v.unspan() {
+                Value::Var(g) if holder_of(*g).is_some() && is_fn(*x) => {}
+                _ => uses(v, holder_of, is_fn, ops, refused),
+            },
+            Value::Call(op, args) if [ops.0, ops.1, ops.2, ops.3].contains(op) => {
+                for a in args {
+                    if !matches!(a.unspan(), Value::Var(g) if holder_of(*g).is_some()) {
+                        uses(a, holder_of, is_fn, ops, refused);
+                    }
+                }
+            }
+            _ => {
+                let mut kids: Vec<&Value> = Vec::new();
+                match n.unspan() {
+                    Value::Call(_, a)
+                    | Value::CallRef(_, a)
+                    | Value::Insert(a)
+                    | Value::Tuple(a)
+                    | Value::Parallel(a) => kids.extend(a.iter()),
+                    Value::Block(b) | Value::Loop(b) => kids.extend(b.operators.iter()),
+                    Value::If(c, t, f) => kids.extend([&**c, &**t, &**f]),
+                    Value::Return(v) | Value::Drop(v) | Value::Yield(v) => kids.push(v),
+                    Value::Iter(_, a, b, c) => kids.extend([&**a, &**b, &**c]),
+                    Value::TuplePut(_, _, v) => kids.push(v),
+                    _ => {}
+                }
+                for k in kids {
+                    uses(k, holder_of, is_fn, ops, refused);
+                }
+            }
+        }
+    }
+    uses(code, &holder_of, &is_fn, ops, &mut refused);
+    // Walk the statements in order: the holder's fact on each path, and every escape.
+    struct Walk<'a> {
+        data: &'a Data,
+        database: &'a crate::database::Stores,
+        vars: &'a crate::variables::Function,
+        candidates: &'a [u16],
+        holder_of: &'a dyn Fn(u16) -> Option<u16>,
+        escapes: Vec<(u16, u16, Capture)>,
+        refused: Vec<u16>,
+    }
+    impl Walk<'_> {
+        fn holds(&self, v: &Value) -> Option<(u16, Capture)> {
+            let Value::Call(f, args) = v.unspan() else {
+                return None;
+            };
+            factory_captures(self.data, self.database, *f)
+                .into_iter()
+                .find_map(|c| {
+                    let place =
+                        owner_place(self.data, self.database, self.vars, args.get(c.param)?)?;
+                    let o = store_owner(self.vars, place.var);
+                    self.candidates.contains(&o).then_some((o, c))
+                })
+        }
+        /// `facts`: holder → (owner, capture) known at this point on this path.
+        fn list(&mut self, ops: &[Value], facts: &mut Vec<(u16, u16, Capture)>) {
+            for op in ops {
+                self.stmt(op, facts);
+            }
+        }
+        fn mints(&self, n: &Value, o: u16) -> bool {
+            n.any_node(&mut |m| match m.unspan() {
+                Value::Set(x, _) => *x == o,
+                Value::Call(_, a) => {
+                    self.data.def_nr("OpDatabase") != u32::MAX
+                        && matches!(m.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpDatabase")
+                        && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == o)
+                }
+                _ => false,
+            })
+        }
+        fn stmt(&mut self, op: &Value, facts: &mut Vec<(u16, u16, Capture)>) {
+            match op.unspan() {
+                Value::Set(g, v) => {
+                    if let Value::Var(h) = v.unspan()
+                        && let Some(o) = (self.holder_of)(*h)
+                        && !self.vars.name(*g).starts_with("__fkeep_")
+                    {
+                        match facts.iter().find(|(x, _, _)| x == h) {
+                            Some(&(_, fo, c)) if fo == o => self.escapes.push((*g, o, c)),
+                            _ => self.refused.push(o),
+                        }
+                    }
+                    // The value is evaluated first; a mint of an owner inside it ends its facts.
+                    for (_, o, _) in facts.clone() {
+                        if self.mints(v, o) && !matches!(self.holds(v), Some((p, _)) if p == o) {
+                            facts.retain(|(_, p, _)| *p != o);
+                        }
+                    }
+                    facts.retain(|(x, _, _)| x != g);
+                    if let Some((o, c)) = self.holds(v) {
+                        facts.push((*g, o, c));
+                    }
+                    facts.retain(|(_, p, _)| p != g);
+                }
+                Value::If(c, t, f) => {
+                    self.stmt(c, facts);
+                    for arm in [&**t, &**f] {
+                        let mut inner = facts.clone();
+                        self.stmt(arm, &mut inner);
+                    }
+                    // A holder or owner written in an arm: its fact ends after the branch.
+                    for (g, o, _) in facts.clone() {
+                        if [&**t, &**f].iter().any(|a| {
+                            a.any_node(&mut |m| matches!(m.unspan(), Value::Set(x, _) if *x == g))
+                                || self.mints(a, o)
+                        }) {
+                            facts.retain(|(x, _, _)| *x != g);
+                        }
+                    }
+                }
+                Value::Block(b) => {
+                    self.list(&b.operators, facts);
+                }
+                Value::Insert(ops) => self.list(ops, facts),
+                Value::Loop(b) => {
+                    // A fact from before the loop holds inside only where the loop neither
+                    // reassigns the holder nor mints its owner.
+                    let body = Value::Loop(b.clone());
+                    facts.retain(|(g, o, _)| {
+                        !body.any_node(&mut |m| matches!(m.unspan(), Value::Set(x, _) if *x == *g))
+                            && !self.mints(&body, *o)
+                    });
+                    let mut inner = facts.clone();
+                    self.list(&b.operators, &mut inner);
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut walk = Walk {
+        data,
+        database,
+        vars,
+        candidates: &candidates,
+        holder_of: &holder_of,
+        escapes: Vec::new(),
+        refused,
+    };
+    walk.stmt(code, &mut Vec::new());
+    let refused = walk.refused;
+    let escapes: Vec<(u16, u16, Capture)> = walk
+        .escapes
+        .into_iter()
+        .filter(|(_, o, _)| !refused.contains(o))
+        .collect();
+    let mut moved: Vec<u16> = candidates
+        .iter()
+        .copied()
+        .filter(|o| !refused.contains(o) && holders.iter().any(|&(_, p)| p == *o))
+        .collect();
+    moved.sort_unstable();
+    moved.dedup();
+    if moved.is_empty() {
+        return moved;
+    }
+    let fn_closure = data.def_nr("OpFnRefClosure");
+    let get = data.def_nr("OpGetDbRef");
+    let set = data.def_nr("OpSetDbRef");
+    let null = data.def_nr("OpNullRefSentinel");
+    // The move goes right after each escape, in the statement list that holds it.
+    let after = |op: &Value| -> Vec<Value> {
+        let Value::Set(f, v) = op.unspan() else {
+            return Vec::new();
+        };
+        let Value::Var(g) = v.unspan() else {
+            return Vec::new();
+        };
+        let Some(&(_, o, c)) = escapes
+            .iter()
+            .find(|(x, p, _)| x == f && moved.contains(p) && holder_of(*g) == Some(*p))
+        else {
+            return Vec::new();
+        };
+        let clos = || Value::Call(fn_closure, vec![Value::Var(*f)]);
+        vec![
+            Value::Call(
+                set,
+                vec![
+                    clos(),
+                    Value::Int(i32::from(c.own)),
+                    Value::Call(get, vec![clos(), Value::Int(i32::from(c.slot))]),
+                ],
+            ),
+            v_set(o, Value::Call(null, Vec::new())),
+        ]
+    };
+    fn place(n: &mut Value, after: &dyn Fn(&Value) -> Vec<Value>) {
+        let list = match n {
+            Value::Span(b) => return place(&mut b.1, after),
+            Value::Block(b) | Value::Loop(b) => &mut b.operators,
+            Value::Insert(ops) => ops,
+            Value::If(c, t, f) => {
+                place(c, after);
+                place(t, after);
+                place(f, after);
+                return;
+            }
+            Value::Set(_, v) | Value::Return(v) => return place(v, after),
+            Value::Call(_, args) => {
+                for a in args {
+                    place(a, after);
+                }
+                return;
+            }
+            _ => return,
+        };
+        let mut out = Vec::with_capacity(list.len());
+        for mut op in std::mem::take(list) {
+            place(&mut op, after);
+            let extra = after(&op);
+            out.push(op);
+            out.extend(extra);
+        }
+        *list = out;
+    }
+    place(code, &after);
+    moved
 }
 
 /// What a taken owner's own drop hook does at its release (`@FR-H-Drop`).  The closure that
