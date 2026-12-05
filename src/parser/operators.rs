@@ -4759,8 +4759,10 @@ impl Parser {
         // to discharge and its default never runs — and it is nearly always the precedence
         // trap, `??` binding looser than all three: `y > 0.0 && x / l ?? 0.0 > 9.0` reads
         // `(y > 0.0 && x / l) ?? (0.0 > 9.0)`, a test that is true for `x / l` = 1.5 (loft#2754).
-        // Refused whatever the default's type, so the mismatch below is not said as well.  A
-        // PARENTHESISED test (`(a && b) ?? d`) is written on purpose and stays a dead default.
+        // A warning, not a refusal (Goal F: the program has one meaning — a dead default — and
+        // shipped code compiles on); it gates under `LOFT_DENY_WARNINGS`, since ignoring it can
+        // leave a wrong answer.  A default of another type is still the mismatch error below.
+        // A PARENTHESISED test (`(a && b) ?? d`) is written on purpose and stays a dead default.
         let test_coalesced = std::mem::take(&mut self.coalesce_lhs_is_test)
             && self.pending_default_src.is_none()
             && self.pending_default_rhs.is_none()
@@ -4768,7 +4770,7 @@ impl Parser {
         if test_coalesced && !self.first_pass {
             diagnostic!(
                 self.lexer,
-                Level::Error,
+                Level::Warning,
                 code = "coalesce-of-a-test",
                 "the left side of this `??` is a whole test — a comparison, `&&` or `||` — which \
                  is never null, so its default never runs; `??` binds looser than all three, so \
@@ -5152,7 +5154,6 @@ impl Parser {
         // it (a library's one unresolved name gave sixteen).
         if !self.convert_admitting(&mut rhs, &rhs_type, &result_type)
             && !self.first_pass
-            && !test_coalesced
             && !matches!(result_type.unrewritten(), Type::Never)
         {
             // @PLN102 arc-E — `convert` FAILED: the default `d` is not assignable to the
