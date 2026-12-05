@@ -650,6 +650,30 @@ pub(super) fn join_capture_witness(
     })
 }
 
+/// Is captured local `w` released by the closure record that adopts it, so a literal work-ref
+/// whose store `w` adopted at its bind (`r = { …; S { … } }`, `r = id(S { … })` — the buffer
+/// `pair_literal_buffers` pairs with `w`) releases only where it holds another store?
+///
+/// loft#2766, `@FR-H-FreeTwice` / `@FR-L-CapOwn`.  The record takes `w`'s release over and its
+/// cascade frees the store `w` named at the build; the buffer's own plain free released that
+/// store a second time.  A join's arms are [`join_capture_witness`]'s; this is the one-arm
+/// adoption.  The same conditions: assigned once before the build, not rebuilt in a loop, and
+/// adopted by its record — anything else keeps the buffer's plain free.
+/// `LOFT_NO_CAPTURED_ADOPTER_PAIR=1` keeps it plain everywhere.
+pub(super) fn captured_adopter_released(
+    data: &Data,
+    function: &Function,
+    built_with: &CaptureBuilds,
+    w: u16,
+) -> bool {
+    crate::keys::captured_adopter_pair()
+        && w < function.next_var()
+        && function.is_captured(w)
+        && !built_with.rebuilt_in_loop.contains(&w)
+        && !built_with.reassigned_after_build.contains(&w)
+        && capture_is_adopted(data, function, built_with, w)
+}
+
 /// The captured local that VIEWS `v` on some path (`lift_viewers`, keyed by viewer) when its
 /// closure record adopts the store it names: `v`'s scope-exit release then stands down by store
 /// identity against that capture, hook and free alike.
