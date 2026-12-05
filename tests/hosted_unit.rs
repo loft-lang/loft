@@ -740,3 +740,83 @@ fn a_library_declaring_interfaces_and_generics_builds_and_verifies_its_hosted_un
         "expected hosted verify agreement: {err}"
     );
 }
+
+/// loft#2758, `@FR-H-FreeAll` — the residue at exit is the stores the program did not free, and
+/// the JNull sentinel a JSON lookup that misses answers is not one: it lives for the run.  A
+/// library's hosted unit made its own sentinel `pinned` only, which the C leak scan skips and the
+/// interpreter's does not (that one skips LOCKED stores, as its own sentinel is), so a program
+/// whose library looked up a missing field was told one store was never freed: `kt=65535 ?×1`.
+///
+/// @falsified-at: c8527ba0e — the hosted run exit 1 -> 0 under `LOFT_STRICT_STORES`.
+///   CHANNEL: the exit status and stderr.  WITNESS: "1 stores not freed at program exit:
+///   kt=65535".  HOLDS: the interpreted run (`LOFT_NO_NATIVE_LIBS`), clean before and after.
+#[test]
+fn a_json_lookup_that_misses_in_a_hosted_unit_leaves_no_store_at_exit() {
+    if !have_cc() {
+        eprintln!("skipped: no cc on PATH");
+        return;
+    }
+    let lib = std::env::temp_dir().join(format!("loft-hosted-jnull-{}", std::process::id()));
+    let _ = fa::remove_dir_all(&lib);
+    let pkg = lib.join("jtree");
+    fa::create_dir_all(pkg.join("src")).expect("package dir");
+    fa::write(
+        pkg.join("loft.toml"),
+        "[package]\nname = \"jtree\"\nversion = \"0.1.0\"\nloft = \">=2026.11.0\"\n\n\
+         [library]\nentry = \"src/jtree.loft\"\n",
+    )
+    .expect("write manifest");
+    fa::write(
+        pkg.join("src/jtree.loft"),
+        "// Counts the nodes under node `ni`; a node without `children` is a lookup that misses.\n\
+         pub fn walk(doc: const JsonValue, ni: integer) -> integer {\n\
+         \x20 nd = doc.field(\"nodes\").item(ni);\n\
+         \x20 n = 1;\n\
+         \x20 kids = nd.field(\"children\");\n\
+         \x20 for k in 0..kids.len() { n += walk(doc, kids.item(k).as_long() as integer ?? 0); }\n\
+         \x20 n\n\
+         }\n",
+    )
+    .expect("write library");
+    let main = lib.join("main.loft");
+    fa::write(
+        &main,
+        "use jtree::*;\nfn main() {\n\
+         \x20 doc = json_parse(\"{{\\\"nodes\\\":[{{\\\"children\\\":[1]}},{{}}]}}\");\n\
+         \x20 println(\"nodes: {walk(doc, 0)}\");\n}\n",
+    )
+    .expect("write program");
+    let run = |hosted: bool| {
+        let mut cmd = harness_command(env!("CARGO_BIN_EXE_loft"));
+        cmd.arg("--interpret")
+            .arg("--lib")
+            .arg(&lib)
+            .arg(&main)
+            .env("LOFT_NO_CACHE", "1")
+            .env("LOFT_STRICT_STORES", "1");
+        if hosted {
+            cmd.env("LOFT_REQUIRE_NATIVE", "1");
+        } else {
+            cmd.env("LOFT_NO_NATIVE_LIBS", "1");
+        }
+        let out = cmd.output().expect("run loft");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    };
+    let (ok, out, err) = run(false);
+    assert!(ok && out == "nodes: 2\n", "interpreted: {out}{err}");
+    let (ok, out, err) = run(true);
+    let _ = fa::remove_dir_all(&lib);
+    assert!(ok, "hosted: {err}");
+    assert_eq!(
+        out, "nodes: 2\n",
+        "the hosted unit answers as the interpreter does"
+    );
+    assert!(
+        !err.contains("not freed"),
+        "no store is reported at exit: {err}"
+    );
+}
