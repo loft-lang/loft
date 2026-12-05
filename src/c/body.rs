@@ -12514,7 +12514,7 @@ fn as_ref(e: E) -> Result<String, String> {
 fn as_tuple(cx: &Cx, e: E, id: u32) -> Result<String, String> {
     match e.kind {
         K::Tup(i) if i == id => Ok(e.code),
-        K::Tup(i) if let Some(cast) = cx.tuple_cast(i, id) => Ok(format!("{cast}({})", e.code)),
+        K::Tup(i) if let Some(cast) = cx.tuple_cast(i, id) => Ok(format!("{cast}(cx, {})", e.code)),
         k => Err(format!("a tuple expected, a {k:?} found")),
     }
 }

@@ -1219,10 +1219,11 @@ impl<'a> Cx<'a> {
 
     /// @PLN217 — the C function that converts a tuple of struct `from` to struct `to`, or
     /// `None` when a member cannot be converted.  Two structs of one loft tuple type meet in a
-    /// 32-bit build: a literal is shaped by its members (an operator's result is `int64_t`, a
-    /// 32-bit local `int32_t`) while the place it goes to is shaped by its declared type.  A
-    /// member converts as a scalar store does: `loft_n32` narrows (null when it does not fit),
-    /// `loft_w64` widens, keeping null as null.
+    /// 32-bit body (a 32-bit build, or a `#width 32` file in a 64-bit one): a literal is shaped
+    /// by its members (an operator's result is `int64_t`, a 32-bit local `int32_t`) while the
+    /// place it goes to is shaped by its declared type.  A member converts as a scalar store
+    /// does: `loft_n32` narrows (null when it does not fit), `loft_w64` widens, keeping null as
+    /// null — both read the context, so the function takes `cx` and is called with it.
     pub(crate) fn tuple_cast(&self, from: u32, to: u32) -> Option<String> {
         let (a, b) = (self.tuple_shapes(from), self.tuple_shapes(to));
         if a.len() != b.len() {
@@ -1651,7 +1652,7 @@ impl<'a> Cx<'a> {
         for &(from, to) in casts.iter() {
             let _ = writeln!(
                 out,
-                "static loft_tup{to} loft_tup{from}_as{to}(loft_tup{from} t);"
+                "static loft_tup{to} loft_tup{from}_as{to}(loft_cx *cx, loft_tup{from} t);"
             );
         }
         for &(from, to) in casts.iter() {
@@ -1664,14 +1665,14 @@ impl<'a> Cx<'a> {
                     (CType::Int, CType::Int32) => format!("loft_n32(cx, t.f{i})"),
                     (CType::Int32, CType::Int) => format!("loft_w64(cx, t.f{i})"),
                     (CType::Tuple(p), CType::Tuple(q)) if *p != q => {
-                        format!("loft_tup{p}_as{q}(t.f{i})")
+                        format!("loft_tup{p}_as{q}(cx, t.f{i})")
                     }
                     _ => format!("t.f{i}"),
                 })
                 .collect();
             let _ = writeln!(
                 out,
-                "static loft_tup{to} loft_tup{from}_as{to}(loft_tup{from} t) {{ loft_tup{to} r = {{ {} }}; return r; }}",
+                "static loft_tup{to} loft_tup{from}_as{to}(loft_cx *cx, loft_tup{from} t) {{ loft_tup{to} r = {{ {} }}; return r; }}",
                 members.join(", ")
             );
         }
