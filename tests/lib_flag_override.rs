@@ -143,6 +143,44 @@ fn a_lib_flag_outranks_a_pin_and_says_so() {
     assert_eq!(err.matches("lib-flag-override").count(), 1, "once\n{err}");
 }
 
+/// loft#2755 — a `--lib` directory INSIDE the package outranks the pin as one outside does.
+/// The dependency-shadowing guard (a declared name never resolves to a same-named file of the
+/// declaring package) read the flag's copy as such a file and dropped it for the pin, after
+/// the advice had said the flag's copy runs.  Each layout of the flag directory, named
+/// relative to the package and absolute, with the lock and with the declaration alone.
+/// @falsified-at: 9e0700844 — "--lib libs, pinned: left \"probepkg-0.1.0\" right \"flat fix\"" (the pin ran)
+#[test]
+fn a_lib_flag_inside_the_package_outranks_a_pin() {
+    let home = home("flag_inside");
+    let proj = pinned_project(&home);
+    write(
+        &proj.join("libs/probepkg.loft"),
+        &copy_answering("flat fix"),
+    );
+    write(
+        &proj.join("pkgs/probepkg/loft.toml"),
+        "[package]\nname = \"probepkg\"\nversion = \"0.1.0\"\n\n[library]\nentry = \"src/probepkg.loft\"\n",
+    );
+    write(
+        &proj.join("pkgs/probepkg/src/probepkg.loft"),
+        &copy_answering("packaged fix"),
+    );
+    for (dir, want) in [("libs", "flat fix"), ("pkgs", "packaged fix")] {
+        let abs = proj.join(dir).to_string_lossy().into_owned();
+        for flag in [dir, abs.as_str()] {
+            let (out, err) = run(&home, &proj, &["--interpret", "--lib", flag, "s.loft"]);
+            assert_eq!(out, want, "--lib {flag}, pinned\n{err}");
+            assert!(err.contains("advice[lib-flag-override]"), "{err}");
+        }
+    }
+    let _ = fa::remove_file(proj.join("loft.lock"));
+    let (out, err) = run(&home, &proj, &["--interpret", "--lib", "libs", "s.loft"]);
+    assert_eq!(
+        out, "flat fix",
+        "--lib libs, declared without a lock\n{err}"
+    );
+}
+
 /// `--lib` outranks a `lib/` in the working directory too.  The copy behind the flag cannot
 /// parse, so its parse error is the proof that it was the one read; nothing is said, since
 /// nothing the project pins or declares was replaced.
