@@ -245,6 +245,10 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   across the arms of an `if`; a second link reaches the other place.
                       c = "ab"; o = O{s:"cd"}; t = &c; t = &o.s;       refused
                       t = &o.s; t = &o2.s;                             re-points
+                  A RECORD link has a kind as well: a record VARIABLE, a field or a
+                  vector element, and an element of a keyed collection are different
+                  places to it, so a re-point between two of them is refused (the
+                  keyed element `record-link-kind`, the rest as a retype).
   (B-View)        an OPTIMISATION of (B-Copy), not a meaning: a plain PROJECTION bind is
                   compiled as a VIEW of the place — no store, no copy — exactly where the copy
                   cannot be observed.  It can be observed, and the bind takes its copy, when

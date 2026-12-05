@@ -420,6 +420,56 @@ impl CaptureBuilds {
     }
 }
 
+/// @C186, `@FR-Col-Assign` — a link to an element of a keyed collection (`e = &h[k]`), handed
+/// to a `&` record parameter the callee writes whole.  The element sits under its key, and the
+/// callee, which cannot know that, would write the new record's key fields with the rest: the
+/// collection would hold a record its own key no longer finds.  A write through the link in
+/// the frame that bound it keeps the key (`Parser::keyed_link_write`); handed on, it is
+/// refused.
+fn keyed_link_refusal(
+    data: &Data,
+    callee: Option<u32>,
+    param: &(Type, String),
+    arg: &Value,
+    function: &Function,
+    written: &HashMap<u32, HashMap<u16, Whole>>,
+    k: usize,
+) -> Option<String> {
+    if !record_link_param(&param.0) || crate::keys::env_set("LOFT_NO_KEYED_LINK_WRITE") {
+        return None;
+    }
+    // The link itself, as a `&` argument spells it: the variable, or its frame cell.
+    let root = match arg.unspan() {
+        Value::Var(v) => *v,
+        Value::Call(d, a)
+            if matches!(op_name(data, *d), "OpCreateStack" | "OpVarRef")
+                && let [Value::Var(v)] = a.as_slice() =>
+        {
+            *v
+        }
+        _ => return None,
+    };
+    if !function.is_keyed_link(root) {
+        return None;
+    }
+    match callee {
+        None => {}
+        Some(c) => {
+            u16::try_from(k)
+                .ok()
+                .and_then(|k| written.get(&c).and_then(|s| s.get(&k)))?;
+        }
+    }
+    let name = function.name(root);
+    let (to, who, it) = param_words(data, callee, &param.1);
+    Some(format!(
+        "cannot pass `{name}` to {to} — `{name}` names an element of a keyed collection, and \
+         {who} may write {it} whole, key fields included, so the collection would hold a record \
+         its key no longer finds. Write the record through `{name}` here, which keeps its key, \
+         or store it with `collection[key] = …`"
+    ))
+}
+
 /// @C185, `@FR-L-CapHeap`, `@FR-L-CapOwn` — a local a CLOSURE captures, handed to a `&` record
 /// parameter the callee gives a new record: by a swap (the record the closure shares is
 /// released while it still reads it), or by a write into a NULLABLE place, which installs a
@@ -468,18 +518,34 @@ fn captured_local_refusal(
         return None;
     }
     let name = function.name(root);
-    let pname = &param.1;
-    let who = callee.map_or_else(
-        || "the function value".to_string(),
-        |c| format!("`{}`", data.def(c).original_name()),
-    );
+    let (to, who, it) = param_words(data, callee, &param.1);
     Some(format!(
-        "cannot pass `{name}` to the `&` parameter `{pname}` of {who} — a closure captures \
-         `{name}`, and {who} may give `{pname}` a new record: the closure goes on sharing the \
-         record `{name}` held when it was built, and nothing releases the new one once. Build \
-         the closure after the call, or keep the value in a field of a struct the closure \
-         captures"
+        "cannot pass `{name}` to {to} — a closure captures `{name}`, and {who} may give {it} a \
+         new record: the closure goes on sharing the record `{name}` held when it was built, and \
+         nothing releases the new one once. Build the closure after the call, or keep the value \
+         in a field of a struct the closure captures"
     ))
+}
+
+/// The words a refusal at a `&` argument names its parameter with: (the parameter, the callee,
+/// the place) — `the `&` parameter `slot` of `put``, `put`, `slot` for a call by name; a
+/// function value's parameters have no names.
+fn param_words(data: &Data, callee: Option<u32>, pname: &str) -> (String, String, String) {
+    match callee {
+        Some(c) => {
+            let f = data.def(c).original_name();
+            (
+                format!("the `&` parameter `{pname}` of `{f}`"),
+                format!("`{f}`"),
+                format!("`{pname}`"),
+            )
+        }
+        None => (
+            "a `&` parameter of a function value".to_string(),
+            "the function it holds".to_string(),
+            "that parameter".to_string(),
+        ),
+    }
 }
 
 /// The refusals of one definition's calls: each call with a `&` record argument whose place
@@ -524,6 +590,16 @@ pub(super) fn nested_ref_arg_refusals(
             .filter(|&i| matches!(params[i].0.base(), Type::RefVar(_)))
             .collect();
         for &k in &refs {
+            if let Some(message) =
+                keyed_link_refusal(data, callee, &params[k], &args[k], function, written, k)
+            {
+                out.push(ReshapeRefusal {
+                    file: file.clone(),
+                    line,
+                    message,
+                });
+                return;
+            }
             if let Some(message) = captured_local_refusal(
                 data, callee, &params[k], &args[k], function, written, &env, k, &builds, node,
             ) {
