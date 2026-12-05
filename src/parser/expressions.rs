@@ -6626,7 +6626,7 @@ use a separate collection or add after the loop"
             if !self.first_pass
                 && var_nr != u16::MAX
                 && self.head_cell_of(code).is_some()
-                && matches!(self.vars.tp(var_nr), Type::RefVar(_))
+                && matches!(self.vars.tp(var_nr).base(), Type::RefVar(_))
             {
                 self.vars.set_type(var_nr, Type::Unknown(0));
             }
@@ -14205,8 +14205,8 @@ use a separate collection or add after the loop"
     /// answers with the instance's type (@C185, @PLN236 P3-D29).
     pub(crate) fn template_param_write(&self, v: u16) -> bool {
         self.vars.is_argument(v)
-            && matches!(self.vars.tp(v), Type::RefVar(inner)
-                if matches!(**inner, Type::Reference(d, _) if self.data.is_type_var_placeholder(d)))
+            && matches!(self.vars.tp(v).base(), Type::RefVar(inner)
+                if matches!(inner.base(), Type::Reference(d, _) if self.data.is_type_var_placeholder(*d)))
             && !crate::env_once!(std::env::var_os("LOFT_NO_PARAM_WRITE_INTO").is_some())
     }
 
@@ -14219,7 +14219,7 @@ use a separate collection or add after the loop"
     pub(crate) fn param_written_into(&self, v: u16) -> bool {
         // A template's TYPE VARIABLE (`slot: &B.Item`) is no record yet: its instances take the
         // lowering the template chose, and an `integer` instance cannot take a record copy.
-        let record = |tp: &Type| match tp {
+        let record = |tp: &Type| match tp.base() {
             Type::Reference(d, _) => !self.data.is_type_var_placeholder(*d),
             Type::Enum(_, true, _) => {
                 !crate::env_once!(std::env::var_os("LOFT_NO_ENUM_NULLABLE_WRITE_INTO").is_some())

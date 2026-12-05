@@ -1712,7 +1712,7 @@ impl Parser {
     fn install_into_empty_param(&mut self, v: u16, rec: &Type) -> Value {
         let w = self.vars.work_refs_p2(rec, &mut self.lexer);
         self.vars.set_skip_free(w);
-        let d = match rec {
+        let d = match rec.base() {
             Type::Reference(d, _) | Type::Enum(d, true, _) => *d,
             _ => unreachable!("param_written_into admits a record or a struct-enum"),
         };
@@ -2251,7 +2251,7 @@ impl Parser {
         if op == "="
             && let Value::Var(v) = to.unspan()
             && self.param_writes_into(*v, src_tp)
-            && let Type::RefVar(inner) = f_type
+            && let Type::RefVar(inner) = f_type.base()
             && (!rhs_link || self.produces_whole_record(val))
         {
             let inner = (**inner).clone();
