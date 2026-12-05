@@ -125,7 +125,11 @@ impl Cx<'_> {
                 if let Some(w) = self.raw_width(*elem)
                     && w == size as usize
                 {
-                    let order = if w == 1 { "1".to_string() } else { "le == loft_host_le(cx)".to_string() };
+                    let order = if w == 1 {
+                        "1".to_string()
+                    } else {
+                        "le == loft_host_le(cx)".to_string()
+                    };
                     let _ = writeln!(
                         out,
                         "    if (n && {order}) {{ loft_push(cx, b, (const char *) loft_at(cx, s, v, 8), (size_t) n * {w}); return; }}"
