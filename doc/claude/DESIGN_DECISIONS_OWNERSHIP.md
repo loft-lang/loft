@@ -304,15 +304,18 @@ string or a vector — so a reference may only point where nothing moves while i
   over a type (a keyed collection of it, anywhere in the program) lays out every collection of
   that type by reference (`array` / `ordered`), the records pushed out to homes of their own.
   A type held inline in another record lives at that record's home, so the link reaches every
-  type that holds a linked one inline: a `vector<T?>` and a `vector<W>` with `W { p: T }` are
-  laid out by reference as `vector<T>` is.
+  type that holds a linked one inline: a `vector<W>` with `W { p: T }` is laid out by reference
+  as `vector<T>` is.  A `T?` slot holds its `T` in a record of its own instead: the slot is the
+  tag beside that record's id.
 - A **short-term** reference, a variable or a parameter, may point at string or vector content
   or at an inline record.  While it lives, the store it points into takes no addition to a
   string or a vector and the collection no reordering; a user-written view whose container is
   disturbed materialises or is refused instead (binding.md B-Disturb).
 - **Removing** a record a long-term reference has named does not hand its space straight back:
   the record's position stays behind as a mark that no claim reuses, so the reference sees the
-  record is gone and reads null.  The rest of the record's space is freed.
+  record is gone and reads null.  The rest of the record's space is freed.  A null written into
+  a `T?` slot removes the `T` it held, whatever writes it, and a value written into the slot
+  later is a new `T` (the owner, loft#2762); a value written over a present `T` writes into it.
 - **Re-pointing** a reference releases nothing.  A record the compiler built in its holder's
   store (`(H-RefHome)`) stays there until that store is freed, even when no holder names it
   any more: freeing it would need to know that no other holder or variable still names it,
@@ -328,14 +331,16 @@ the removed record leaves its mark instead of a list of referrers; the mark cost
 **Revisit when.** Not stated.  Decided 2026-10-10 — [record](DESIGN_DECISIONS-history.md#c145--no-back-references-inside-a-store-what-a-reference-points-at-never-moves-under-it).
 **Holds at:** `@C145` — `Stores::finish` (a keyed collection, a field group and a stored
 `reference<T>` link a type), `Stores::link_inline_holders` (and so does every type holding a
-linked one inline), `Stores::is_linked`, and `Store::entomb` (the removal's mark); the
+linked one inline), `Stores::is_linked`, `Data::payload_has_home` (a `T?` slot's record),
+and `Store::entomb` (the removal's mark); the
 rules `(H-LongRef)`, `(H-ShortRef)`, `(H-Removed)`, `(H-RefElem)`, `(H-RefHome)` and `(H-RefSet)`
-in [formal/heap.md](formal/heap.md), with the code sites that keep each, and no open
-deviation; guards
+in [formal/heap.md](formal/heap.md), with the code sites that keep each; open defects:
+@PLN236 P3-D25 (a tuple held in a vector element) and P3-D26 (a nulled home local); guards
 `loft-suite/rules/heap/H-LongRef/a-stored-reference-keeps-its-record-when-the-collection-moves.loft`,
 `loft-suite/rules/heap/H-LongRef/a-linked-type-held-inline-moves-out-with-its-holder.loft`,
 `loft-suite/rules/heap/H-Removed/a-stored-reference-to-a-removed-record-reads-null.loft`,
 `loft-suite/rules/heap/H-Removed/a-cleared-vector-releases-the-records-a-reference-named.loft`,
+`loft-suite/rules/heap/H-Removed/a-null-written-into-a-nullable-slot-ends-the-record-a-reference-names.loft`,
 `loft-suite/rules/heap/H-RefHome/a-stored-reference-cannot-outlive-the-record-it-names.loft`,
 `loft-suite/rules/heap/H-RefHome/a-record-a-stored-reference-names-lives-as-long-as-its-holder-however-it-was-built.loft`,
 `loft-suite/rules/heap/H-RefHome/a-stored-reference-its-record-outlives-reads-it.loft` and

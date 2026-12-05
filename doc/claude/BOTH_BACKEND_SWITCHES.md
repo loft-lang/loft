@@ -641,12 +641,21 @@ hand-computed values (`loft-suite/rules/binding/B-OutOfLine/`).
 
 **A type holding a linked one inline is laid out by reference too (@C145, `@FR-H-LongRef`,
 default-ON, both backends, at layout):** when a stored `reference<P>` or a keyed collection
-links `P`, a `vector<P?>` (its `__nullable<P>` holds `P`), a `vector<W>` with `W { p: P }` and
-a `vector<E>` whose variant holds a `P` become `array`s, so a reference into such an element
-keeps its record while the vector moves (`Stores::link_inline_holders`).
+links `P`, a `vector<W>` with `W { p: P }` and a `vector<E>` whose variant holds a `P` become
+`array`s, so a reference into such an element keeps its record while the vector moves
+(`Stores::link_inline_holders`).  A tuple's `__tuple<…>` stays inline.
 **`LOFT_NO_INLINE_HOLDER_LINK=1`** leaves the holders inline, and the reference reads the
 element's old place after growth
 (`loft-suite/rules/heap/H-LongRef/a-linked-type-held-inline-moves-out-with-its-holder.loft`).
+
+**A `P?` slot of a referenced `P` keeps its payload in a record of its own (`@FR-H-Removed`,
+`@FR-L-Null-Tag`, default-ON, both backends, at layout):** when a stored `reference<P>` targets
+`P`, the `__nullable<P>` of every `P?` field, element and stored tuple member holds the tag and
+the payload's 4-byte record id (`Data::payload_has_home`), so a null written into the slot,
+through any channel, ends the record and a reference to it reads null.
+**`LOFT_NO_PAYLOAD_HOME=1`** keeps the payload inline: the slot's null leaves its bytes, and the
+reference reads a `P` the program never built
+(`loft-suite/rules/heap/H-Removed/a-null-written-into-a-nullable-slot-ends-the-record-a-reference-names.loft`).
 
 **A field write frees a call's answer once (both backends, scope pass):** `OpSetChildRec`, like
 `OpCopyRecord` and `OpReplaceKeyed`, frees its source store under `COPY_FREE_SOURCE`, so the

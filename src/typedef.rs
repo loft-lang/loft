@@ -660,6 +660,7 @@ pub fn fill_all(data: &mut Data, database: &mut Stores, lexer: &mut Lexer, start
     // any hand-written enum.  Called unconditionally: the registration sweep
     // inside is a no-op when no `__nullable<>` enum exists (gate off), and the
     // field-rewrite arm is gated internally.
+    data.note_stored_ref_targets();
     synth_nullable_struct_fields(data, database, lexer);
     // Start from 0 (not start_def) so struct-enum variants defined in earlier
     // default library files are processed when later files trigger fill_all.

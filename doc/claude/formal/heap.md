@@ -366,7 +366,13 @@ parameter (via `&`) is host, a genuinely-copied one is script-owned.
                 so a holder of one equals a holder of null and a holder of any other removed
                 record; the rest of the record is freed (its bytes: structures.md S-Tomb).
                 Emptying a collection removes each of its records: a clear of a linked vector
-                releases them one by one, and a store minted again in place keeps the marks.
+                releases them one by one, and a store minted again in place — by `OpDatabase`
+                or by the clear of a vector that is its store's whole root — keeps the marks.
+                A null written into a `τ?` slot removes the τ it held, whatever writes it: the
+                field or element itself, a `&` link to the slot, a `&τ?` parameter, a place
+                return (layout.md L-Null-Tag keeps such a τ in a record of its own); a value
+                written into the slot after it is a new τ.  A value written over a PRESENT τ
+                is written into it, so a reference reads the new value.
   (H-RefElem)   a reference is a struct field, never a collection's element: `vector`,
                 `sorted` and the keyed kinds refuse `reference<T>` elements.  Wrapped in a
                 struct (`struct Ref { r: reference<T> }`, `vector<Ref>`) it is a field again.
@@ -443,8 +449,18 @@ through calls: what it cannot see, no `deps` can.
   view releases nothing (`Stores::clear_releases_records`).  `OpDatabase` on a live store keeps
   its marks: `Stores::clear` answers `Store::kept_positions`, which the mint marks removed after
   the root's claim (`Store::entomb_kept`).  `claims_rebuild` and `Store::usage` skip them.
+- *The null of a slot.* A `τ?` slot whose payload has a record of its own
+  (`Data::payload_has_home`, set by `Data::note_stored_ref_targets` before the nullable wrappers
+  are made) lays the payload out as a `ChildRec` link (`Data::field_is_out_of_line`): the
+  slot's null releases it through `remove_claims`, a write through a slot cell through
+  `Stores::set_tagged_child` (`loft_set_tagged_child`), and a value over a present payload goes
+  in place (`Parser::towards_set`'s tagged-source arm, `nullable_slot_write_from`).
+- *The clear of a root vector.* `Stores::clear_vector_release` (`loft_vec_clear_release_body`)
+  makes the store again in place and keeps its marks as `OpDatabase` does.
 - *The read.* `Stores::get_db_ref` (`OpGetDbRef`) and the formatter answer null for a removed
   record (`Stores::reference_removed`).
+- `LOFT_NO_PAYLOAD_HOME=1` keeps a `τ?` payload inline, where its bytes outlive the slot's null:
+  the bisect step for the null of a slot.
 - `LOFT_NO_TOMBSTONE=1` frees such a record like any other: the bisect step
   ([BOTH_BACKEND_SWITCHES.md](../BOTH_BACKEND_SWITCHES.md)).
 

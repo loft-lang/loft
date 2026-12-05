@@ -1313,8 +1313,9 @@ static void loft_slot_move(loft_cx *cx, const loft_tdesc *T, uint16_t tp, uint16
 }
 
 /* Stores::set_tagged_child (`@C182`, C18 step 5b): a whole write of the `tp` value `v` into field
- * `f`, which links a tagged `wkt` record with its payload at `pp`.  A null marks the record absent
- * and releases what the payload held, keeping the record; a value is copied into the payload of
+ * `f`, which links a tagged `wkt` record with its payload at `pp`.  A null is the field's own null:
+ * it releases what the payload held and the record, and empties the link (`@FR-H-Removed`); a
+ * value is copied into the payload of
  * the record the field holds — given one, marked absent, when the link is empty — through a fresh
  * record first, because the value may lie inside the payload it replaces. */
 static void loft_set_tagged_child(loft_cx *cx, const loft_tdesc *T, uint16_t tp, uint16_t wkt, uint16_t pp, loft_ref f,
@@ -1330,9 +1331,11 @@ static void loft_set_tagged_child(loft_cx *cx, const loft_tdesc *T, uint16_t tp,
     loft_ref payload = { f.store_nr, old, 8u + pp, 0 };
     uint32_t size = T[tp].size;
     if (!present) {
-        if (held) {
-            loft_remove_claims(cx, T, tp, payload);
-            memset(loft_at(cx, s, old, 8), 0, (size_t) pp + size);
+        if (old != 0) {
+            if (held) loft_remove_claims(cx, T, tp, payload);
+            s = loft_store_of(cx, f);
+            loft_set_u32(cx, s, f.rec, f.pos, 0);
+            loft_st_delete(cx, s, old);
         }
         return;
     }

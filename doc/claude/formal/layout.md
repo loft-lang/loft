@@ -360,6 +360,11 @@ The rule wants splitting rather than weakening, and the split is decidable from 
                size(S?) > size(S).  Absence is discriminant 0.  Every writer and reader of such
                a slot goes through the tag; the pair that holds this is
                `Parser::emit_nullable_slot_write` / `emit_nullable_slot_read`.
+               An `S` a stored `reference<S>` targets keeps its payload in a record of its own:
+               layout(S?) = discriminant ++ the record's 4-byte id, so a null written into the
+               slot ends that record and a reference to it reads null `(H-Removed)`.  A value
+               written over a present payload writes into that record.  One home:
+               `Data::payload_has_home` (`LOFT_NO_PAYLOAD_HOME=1` keeps the payload inline).
   (L-Null-Which) which of the two governs a FIELD is decided by the field, not by the type it
                names: `Type::Reference(S, deps)` is the IR spelling of BOTH an embedded `S`
                and a `reference<S>` pointer, and the `u16::MAX` share marker in `deps` (#328)
@@ -373,7 +378,9 @@ The rule wants splitting rather than weakening, and the split is decidable from 
                local took whichever spelling its last assignment parsed (loft#1367).  A view
                taken this way holds the PAYLOAD's address: a later clear of the slot is not
                visible through it, exactly as through a `reference<S>?` field after the field
-               is cleared; the slot's own reads see the tag.  The base of a FIELD READ or a
+               is cleared; the slot's own reads see the tag.  A payload in a record of its own
+               ends with the clear instead, so a call handed both the holder and that payload,
+               whose callee writes the slot null, is refused `(B-OutOfLine)`.  The base of a FIELD READ or a
                METHOD CALL is not a slot either: `v[i].n` and `v[i].m()` on a tagged element
                read the receiver through its tag first, so an absent element's field is the
                typed null and its method receives `nullref`, as a `S?` local's would.

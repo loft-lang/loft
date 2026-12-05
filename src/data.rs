@@ -6392,6 +6392,11 @@ pub struct Data {
     /// aliased via a DbRef, non-null. A thin marker (a set, not a Definition field — those
     /// serialize) consulted by the few value-semantics chokepoints.
     pub value_structs: HashSet<u32>,
+    /// `@FR-H-Removed`, `@C145` — the struct def_nrs a stored `reference<T>` field names,
+    /// recomputed at each `fill_all` before the layout (`note_stored_ref_targets`).  A `τ?`
+    /// slot of such a `τ` holds `τ` in a record of its own, so a `null` written to the slot
+    /// removes the record a reference may name ([`Self::payload_has_home`]).
+    pub stored_ref_targets: HashSet<u32>,
     /// `@FR-Op-Conv` — whether the program declares any function named `to_<type>`, an
     /// `operator` or not; `x as T` asks for one only then, so a program without conversions
     /// pays nothing at its casts.
@@ -7311,6 +7316,7 @@ impl Data {
             twins: crate::twins::Twins::default(),
             source: STD_SOURCE,
             value_structs: HashSet::new(),
+            stored_ref_targets: HashSet::new(),
             user_operator_conversions: false,
             default_sources: std::collections::BTreeMap::new(),
             surviving: None,
@@ -8941,6 +8947,16 @@ impl Data {
         if self.field_closes_cycle(d_nr, a_nr) {
             return true;
         }
+        // `@FR-H-Removed` — the payload of a `__nullable<τ>` whose `τ` a stored reference names
+        // is a record of its own ([`Self::payload_has_home`]).
+        if a_nr != usize::MAX
+            && let attr = &self.def(d_nr).attributes[a_nr]
+            && attr.name == "payload"
+            && self.is_nullable_wrapper_variant(d_nr)
+            && let Type::Reference(t, _) = attr.typedef.base()
+        {
+            return self.payload_has_home(*t);
+        }
         if a_nr == usize::MAX
             || !crate::keys::out_of_line_enabled()
             || crate::env_once!(std::env::var_os("LOFT_NO_HOLDER_OUT_OF_LINE").is_some())
@@ -8966,6 +8982,62 @@ impl Data {
             _ => return false,
         };
         !self.def(target).name.starts_with("__") && self.on_size_cycle(target)
+    }
+
+    /// `@FR-H-Removed`, `@C145` — record the struct each stored `reference<T>` field names:
+    /// a field the program declares, outside a closure's capture record, naming a record it
+    /// declares (the filter `Stores::finish` links by).  Run over every definition, so the
+    /// answer does not depend on where the reference is declared (`@FR-F-Order`).
+    pub fn note_stored_ref_targets(&mut self) {
+        let mut targets = HashSet::new();
+        for d in 0..self.definitions() {
+            if !matches!(self.def_type(d), DefType::Struct | DefType::EnumValue)
+                || self.def(d).name.starts_with("__closure_")
+            {
+                continue;
+            }
+            for at in self.def(d).attributes() {
+                if let Type::Reference(t, deps) = at.typedef.base()
+                    && !deps.is_empty()
+                    && self.def_type(*t) == DefType::Struct
+                    && !self.def(*t).name.starts_with("__")
+                {
+                    targets.insert(*t);
+                }
+            }
+        }
+        self.stored_ref_targets = targets;
+    }
+
+    /// `@FR-H-Removed`, `@C145` — does a `τ?` slot of struct `struct_d` hold `τ` in a record
+    /// of its own (the `payload` of its `__nullable<τ>` out of line)?  Where a stored
+    /// reference can name a `τ`: a `null` written to the slot through any channel releases
+    /// what the payload owns, which then removes that record, so the reference reads null
+    /// and a later fill is a new record.  Held in line, the slot's bytes stay and the
+    /// reference read a value the program never built.  A `τ` on a size cycle answers no: its
+    /// `τ?` field already links its tagged record out of line (`@C182`), which is the record a
+    /// reference names and the null of the field frees.  `LOFT_NO_PAYLOAD_HOME=1` keeps the
+    /// payload in line: the bisect step.
+    /// Whether the `__nullable<τ>` whose database row is `kt` keeps its payload in a record of
+    /// its own ([`Self::payload_has_home`]): a null written into such a slot frees the
+    /// payload's record, which every view of the payload names.
+    #[must_use]
+    pub fn nullable_row_payload_homed(&self, kt: u16) -> bool {
+        (0..self.definitions())
+            .find(|&d| {
+                self.def(d).known_type() == kt && self.def(d).name.starts_with("__nullable<")
+            })
+            .and_then(|syn| self.nullable_payload_struct(syn))
+            .is_some_and(|struct_d| self.payload_has_home(struct_d))
+    }
+
+    #[must_use]
+    pub fn payload_has_home(&self, struct_d: u32) -> bool {
+        struct_d != u32::MAX
+            && self.stored_ref_targets.contains(&struct_d)
+            && !self.on_size_cycle(struct_d)
+            && crate::keys::out_of_line_enabled()
+            && !crate::env_once!(std::env::var_os("LOFT_NO_PAYLOAD_HOME").is_some())
     }
 
     /// Is `d_nr` a variant of a synthetic `__nullable<τ>` wrapper (its `Some`, whose `payload`
@@ -17506,7 +17578,11 @@ pub(crate) fn tag_read_payload<'a>(
     if !call(data, else_arm, "OpNullRefSentinel").is_some_and(<[Value]>::is_empty) {
         return None;
     }
-    let slot = call(data, then_arm, "OpGetField")?.first()?;
+    // A payload with a home of its own (`@FR-H-Removed`) is read through its child record.
+    let field = call(data, then_arm, "OpRefFromChildRec")
+        .and_then(<[Value]>::first)
+        .unwrap_or(then_arm);
+    let slot = call(data, field, "OpGetField")?.first()?;
     let [absent] = call(data, cond, "OpNot")? else {
         return None;
     };

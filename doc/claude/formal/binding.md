@@ -375,7 +375,10 @@ through the body writes or disturbs its place after binding it.  `a = w.inner` i
               payload (`c = h.g`) or deeper (`d = h.g.next`) is a place inside the host, an
               overwrite ends the deeper one and the view of the slot re-reads, and a write that
               may be null copies both out at their bind.  A `&` link to the slot itself
-              (`c = &h.g`) names the slot and reads the absence.
+              (`c = &h.g`) names the slot and reads the absence.  Where the payload is a record
+              of its own (layout.md `L-Null-Tag`), a null ends it as it ends an out-of-line
+              child, so a call handed both the host and that payload, whose callee writes the
+              slot null, is refused.
               A `&` link to an out-of-line field (`cur = &h.f`, re-pointed by `cur = &cur.g`)
               names the FIELD: it reads the child the field holds, and a WHOLE write through it
               — `cur = v`, `cur = null`, `cur = cur.g` — is the write `h.f = v` (B-Ref-Write),
