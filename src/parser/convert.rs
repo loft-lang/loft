@@ -1280,7 +1280,11 @@ impl Parser {
         // the two types are the same and nothing else would convert it.  Only a STORE: a
         // comparison or a null test asks the slot itself.
         if !self.store_ctx.is_empty() && matches!(should, Type::Optional(_)) {
-            self.read_through_enum_slot(code, is_type);
+            if self.returning_enum_slot() {
+                self.enum_slot_exit(code, is_type);
+            } else {
+                self.read_through_enum_slot(code, is_type);
+            }
         }
         // A tuple's members are narrow slots of their own (`narrow_tuple_members`).
         if !self.first_pass

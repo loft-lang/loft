@@ -147,6 +147,9 @@ impl Parser {
                      write it (`!` after the read says the program guarantees it), or `-> const \
                      &τ?` to read it",
             )),
+            // A struct-enum slot is a field read too; the return's conversion tells it from a
+            // dense field, which it refuses (`Parser::returning_enum_slot`).
+            "OpGetField" if self.enum_slot_form(def.returned(), true, false) => None,
             "OpGetField" => match args.as_slice() {
                 [inner, _, Value::Int(_)]
                     if !self.is_tagged_slot(leaf, env, 0)
@@ -236,6 +239,108 @@ impl Parser {
             return None;
         }
         self.data.existing_nullable_enum(*s)
+    }
+
+    /// `@C182`, `@FR-B-RefType-Return`, `(L-Null)` — a writable `-> &E?` of a struct-enum `E`
+    /// names an `E?` SLOT, whose absence is the tag word in its own bytes, so the call hands
+    /// back the slot's record — never `nullref` — and its caller reads it through that word
+    /// and writes it as `h.e` is written: `pl(h) = E { … }` fills an absent slot and `pl(h) =
+    /// null` clears it.  Read through the tag in the callee instead, an absent slot answered no
+    /// place and both writes were lost.  Decided from the signature alone, as
+    /// [`Self::tagged_slot_form`] is, so a function value of the type sees the same form.
+    /// `LOFT_NO_ENUM_SLOT_RETURN=1` reads through the tag in the callee, as before.
+    pub(crate) fn enum_slot_form(
+        &self,
+        returned: &Type,
+        returned_ref: bool,
+        returned_const: bool,
+    ) -> bool {
+        returned_ref
+            && !returned_const
+            && matches!(returned, Type::Optional(_))
+            && matches!(returned.base(), Type::Enum(e, true, _)
+                if !self.data.def(*e).name.starts_with("__nullable<")
+                    && self.data.def(*e).name != "JsonValue")
+            && !crate::env_once!(std::env::var_os("LOFT_NO_ENUM_SLOT_RETURN").is_some())
+    }
+
+    /// An exit of a function of [`Self::enum_slot_form`]: a slot — an `E?` field or element,
+    /// a link or `&E?` parameter holding one, another such call — is handed back as it is.
+    /// Any other exit names no slot a `null` could clear: a dense `E` (its tag is never 0,
+    /// and `= null` would write 0 into it) or a value that is not a place.  Refused.
+    pub(crate) fn enum_slot_exit(&mut self, code: &Value, is_type: &Type) {
+        if *is_type == Type::Null || self.is_enum_slot_exit(code, is_type) {
+            return;
+        }
+        let at = self.store_ctx.last().and_then(|c| c.at);
+        let at = at.unwrap_or_else(|| *self.lexer.pos());
+        let fn_name = self.data.def(self.context).original_name();
+        let tau = self.data.display_type_name(is_type.base());
+        self.lexer.pos_diagnostic(
+            crate::diagnostics::Level::Error,
+            &at,
+            &format!(
+                "'{fn_name}' returns a value that is never null as a writable `&{tau}?` — the \
+                 `?` of a writable place return is what the place holds: declare `-> &{tau}` \
+                 to write it, or `-> const &{tau}?` to read it"
+            ),
+        );
+    }
+
+    /// Is `code` an `E?` slot, or a branch whose every arm is one or `null`?
+    fn is_enum_slot_exit(&self, code: &Value, tp: &Type) -> bool {
+        match code.unspan() {
+            Value::Null => true,
+            // A typed `null` arm names no place; the caller's test asks for it first.
+            Value::Call(d, a) if a.is_empty() && self.data.def(*d).name == "OpNullRefSentinel" => {
+                true
+            }
+            Value::If(_, t, e) => self.is_enum_slot_exit(t, tp) && self.is_enum_slot_exit(e, tp),
+            Value::Block(b) => b
+                .operators
+                .last()
+                .is_some_and(|l| self.is_enum_slot_exit(l, tp)),
+            _ => {
+                let opt = Type::Optional(Box::new(tp.base().clone()));
+                self.enum_slot_view(code, &opt)
+            }
+        }
+    }
+
+    /// Is `code` a call — by name or through a function value — that hands back an `E?` slot
+    /// ([`Self::enum_slot_form`])?
+    pub(crate) fn call_returns_enum_slot(&self, code: &Value) -> bool {
+        match code.unspan() {
+            Value::Call(d, _) => {
+                (*d as usize) < self.data.definitions.len()
+                    && matches!(self.data.def_type(*d), DefType::Function)
+                    && {
+                        let def = self.data.def(*d);
+                        self.enum_slot_form(def.returned(), def.returned_ref, def.returned_const)
+                    }
+            }
+            Value::CallRef(v, _) => match self.vars.tp(*v).base() {
+                Type::Function(_, ret, _, consts) => {
+                    self.enum_slot_form(ret, consts.ret_ref(), consts.ret_const())
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// Does the return being converted leave a function of [`Self::enum_slot_form`]?  Its
+    /// value is then the slot itself, not read through the tag.
+    pub(crate) fn returning_enum_slot(&self) -> bool {
+        !self.first_pass
+            && self
+                .store_ctx
+                .last()
+                .is_some_and(|c| c.what == "the return value")
+            && {
+                let def = self.data.def(self.context);
+                self.enum_slot_form(def.returned(), def.returned_ref, def.returned_const)
+            }
     }
 
     /// `@C182`, C18 step 5b — a `-> &S?` of a recursive `S` with a `&S` / `&S?` parameter hands

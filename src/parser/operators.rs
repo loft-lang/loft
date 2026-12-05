@@ -1119,6 +1119,15 @@ impl Parser {
                 let word = self.cl("OpGetInt4", &[operand, Value::Int(0)]);
                 let empty_slot = self.cl("OpEqInt", &[word, Value::Int(0)]);
                 v_if(null_handle, Value::Boolean(true), empty_slot)
+            } else if self.call_returns_enum_slot(&operand)
+                && let Some((bind, _, absent)) = self.named_slot_call(&operand, tp)
+            {
+                // A place return of an `E?` slot hands back the slot's record: its word says.
+                v_block(
+                    vec![bind, absent],
+                    Type::Boolean,
+                    "enum slot call null-test",
+                )
             } else if let Some((base, fld)) = self.inline_slot_word(&operand) {
                 // loft#1071 — an INLINE slot (a struct field) is a four-byte RECORD
                 // POINTER, which cannot hold the twelve-byte store_nr sentinel at all.

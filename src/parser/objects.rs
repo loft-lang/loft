@@ -412,7 +412,8 @@ impl Parser {
         self.views_a_nullable_element_slot(tp)
             || (v < self.vars.count()
                 && (self.vars.is_amp_link(v)
-                    || (self.vars.is_argument(v) && matches!(self.vars.tp(v), Type::RefVar(_))))
+                    || (self.vars.is_argument(v)
+                        && matches!(self.vars.tp(v).base(), Type::RefVar(_))))
                 && !crate::env_once!(std::env::var_os("LOFT_NO_LINK_ENUM_SLOT").is_some()))
     }
 

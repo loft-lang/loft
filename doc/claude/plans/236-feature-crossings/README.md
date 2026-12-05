@@ -481,6 +481,20 @@ Under the tagged layout `t = h.next` is a copy, as `@FR-B-Copy` says; the plain 
 through it (`u = h.next; u.next = …` reached `h`), a deviation that now lives only behind the
 switch.  The suite cell that relied on it spells the link (`loft-suite` `c4d8604`).
 
+**The struct-enum place (2026-12-05).**  A struct-enum `E?` slot is `E`'s own record, its
+absence the tag word at offset 0, so each place form hands that record over and the reader asks
+the word:
+
+| Form | What it does | Switch that restores the old answer |
+|---|---|---|
+| a link `r = &h.e`, a link to a `vector<E?>` element, a `&E?` parameter | a read asks the word (`Parser::var_holds_enum_slot`); `r = null` clears it; a source that may be absent clears or copies | `LOFT_NO_LINK_ENUM_SLOT` |
+| a writable `-> &E?` | hands back the slot, never `nullref` (`Parser::enum_slot_form`, decided from the signature, so a function value agrees); the caller names the call once and asks the word (`Parser::named_slot_call`); a dense `E` exit stays refused, a `null` exit names no place | `LOFT_NO_ENUM_SLOT_RETURN` |
+| a call written into an `E?` slot through a source that may be absent | owns its name, so the frame frees the record | `LOFT_NO_MAYBE_SOURCE_OWNS` |
+
+The place matrix carries the rows `enum` and `eelem` (270 cells, all ok on both backends).
+A dense `E` field already takes `h.s = null`, which clears its tag (`(N-Store)`), so a branch
+exit over a dense and a nullable field writes what the direct write does.
+
 ## C12 — a link to an element across growth (the owner's call)
 
 `e = &v[1]; v += [x]; e.n = 20` is refused, and so is the callee that grows the vector

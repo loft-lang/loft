@@ -340,6 +340,31 @@ impl Parser {
         }
         self.inline_slot_word(code).is_some()
             || matches!(code.unspan(), Value::Var(v) if self.var_holds_enum_slot(*v, tp))
+            || self.call_returns_enum_slot(code)
+    }
+
+    /// A call handing back an `E?` slot ([`Parser::call_returns_enum_slot`]), named once — a
+    /// borrow of the holder's slot — with its absence test: the slot's word is 0, or the call
+    /// named no place at all (a `null` exit).
+    pub(crate) fn named_slot_call(
+        &mut self,
+        call: &Value,
+        tp: &Type,
+    ) -> Option<(Value, u16, Value)> {
+        let named = self.vars.work_refs(tp.base(), &mut self.lexer);
+        if named == u16::MAX {
+            return None;
+        }
+        self.vars.set_skip_free(named);
+        self.vars.mark_inline_ref(named);
+        let no_place = self.cl("OpRefIsNull", &[Value::Var(named)]);
+        let word = self.cl("OpGetInt4", &[Value::Var(named), Value::Int(0)]);
+        let empty = self.cl("OpEqInt", &[word, Value::Int(0)]);
+        Some((
+            v_set(named, call.clone()),
+            named,
+            v_if(no_place, Value::Boolean(true), empty),
+        ))
     }
 
     /// `(L-Null-Which)` for a nullable struct-enum slot: a value LEAVING the slot for a
@@ -363,6 +388,18 @@ impl Parser {
             };
             let null = self.cl("OpNullRefSentinel", &[]);
             *code = v_if(absent, null, code.clone());
+            return true;
+        }
+        if self.call_returns_enum_slot(code) {
+            let Some((bind, named, absent)) = self.named_slot_call(code, tp) else {
+                return false;
+            };
+            let null = self.cl("OpNullRefSentinel", &[]);
+            *code = v_block(
+                vec![bind, v_if(absent, null, Value::Var(named))],
+                tp.clone(),
+                "enum_slot_read_named",
+            );
             return true;
         }
         let Value::Call(get_d, args) = code.unspan().clone() else {

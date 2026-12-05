@@ -752,6 +752,14 @@ slot answers as a record of zeroes) and copies the null, which leaves the slot p
 may be absent as a borrow, which leaks its record once per write
 (`loft-suite/rules/binding/B-Ref-Uniform/a-link-to-a-struct-enum-slot-reads-and-empties-it.loft`).
 
+**A writable place return of a struct-enum slot hands back the slot (`@FR-B-RefType-Return`,
+@C182, `(L-Null)`, default-ON, parse time, both backends)**: `fn pl(h: H) -> &E? { h.e }` returns
+the slot's record, decided from the signature, and the caller asks its tag word, so `pl(h) =
+E { … }` fills an absent slot and `pl(h) = null` clears it.  **`LOFT_NO_ENUM_SLOT_RETURN=1`**
+reads the slot through its tag in the callee, which refuses every such exit as a field that is
+never null
+(`loft-suite/rules/binding/B-RefType-Return/a-writable-place-return-of-a-struct-enum-slot-fills-and-empties-it.loft`).
+
 **A nullable field of a type on a size cycle is out of line wherever it sits (`@FR-L-OutOfLine`,
 @PLN236 C18 step 5, default-ON, layout, both backends)**: `h.u: Tree?` in a `Holder` that lies
 on no cycle is a child record, so a link, a `-> &Tree?` place return and a link of one fill and

@@ -1745,8 +1745,8 @@ impl Parser {
         // the slot stayed present.  A present source is the record copy below, which writes the
         // variant's tag with it.  `LOFT_NO_LINK_ENUM_SLOT=1` leaves the plain copy.
         if op == "="
-            && let Value::Var(v) = to.unspan()
-            && self.vars.is_amp_link(*v)
+            && (matches!(to.unspan(), Value::Var(v) if self.vars.is_amp_link(*v))
+                || self.call_returns_enum_slot(to))
             && !rhs_link
             && let Type::Enum(e_nr, true, _) = f_type.base()
             && !self.data.def(*e_nr).name.starts_with("__nullable<")
