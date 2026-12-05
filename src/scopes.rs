@@ -103,6 +103,7 @@ mod last_use;
 #[cfg(debug_assertions)]
 mod leak_check;
 mod move_elide;
+mod nested_ref_args;
 mod owner_handover;
 mod par_safety;
 mod par_writes;
