@@ -12561,12 +12561,13 @@ use a separate collection or add after the loop"
                     && op == "="
                     && var_nr != u16::MAX
                     && let tp = self.vars.tp(var_nr).clone()
-                    && let Some(test) = self.null_test(Value::Var(var_nr), &tp, false).or_else(|| {
-                        // A record whose type says present (an index loft bounds) still names
-                        // no record past the end: the link itself is tested.
-                        matches!(tp.base(), Type::Reference(..))
-                            .then(|| self.cl("OpRefIsNull", &[Value::Var(var_nr)]))
-                    })
+                    && let Some(test) =
+                        self.null_test(Value::Var(var_nr), &tp, false).or_else(|| {
+                            // A record whose type says present (an index loft bounds) still names
+                            // no record past the end: the link itself is tested.
+                            matches!(tp.base(), Type::Reference(..))
+                                .then(|| self.cl("OpRefIsNull", &[Value::Var(var_nr)]))
+                        })
                 {
                     let check = Value::If(
                         Box::new(test),
