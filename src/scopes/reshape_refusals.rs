@@ -23,7 +23,7 @@ use crate::variables::Function;
 /// A statement's line is not on the statement: a block interleaves `Value::Line(n)` markers
 /// with its operators, so the line has to be carried down the walk. `Block`, `Loop` and
 /// `Insert` therefore re-read it per operator; every other form inherits its parent's.
-fn walk_lined(code: &Value, line: u32, f: &mut impl FnMut(&Value, u32)) {
+pub(super) fn walk_lined(code: &Value, line: u32, f: &mut impl FnMut(&Value, u32)) {
     let node = code.unspan();
     let stmts: Option<&[Value]> = match node {
         Value::Block(b) | Value::Loop(b) => Some(&b.operators),
@@ -441,9 +441,15 @@ pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<
         crate::keys::callee_disturb_enabled().then(|| disturbed_params_map(data, Some(database)));
     let disturbed = disturbed.as_ref();
     let mut out: Vec<ReshapeRefusal> = Vec::new();
+    // `@C184` — two `&` arguments, one place inside the other, to a callee that writes the
+    // outer whole.
+    let written = super::nested_ref_args::whole_written_ref_params(data);
     for d_nr in 0..data.definitions() {
         out.extend(def_reshape_refusals(
             data, d_nr, &removed, disturbed, database,
+        ));
+        out.extend(super::nested_ref_args::nested_ref_arg_refusals(
+            data, d_nr, &written,
         ));
     }
     out

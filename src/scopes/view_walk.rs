@@ -636,6 +636,10 @@ pub(super) struct ViewWalk<'a> {
     /// The tail projections a `Set` binds to its target (`write_back::note_tail_binds`), by
     /// node identity: the tree is not changed while it is walked.
     tail_binds: HashSet<*const Value>,
+    /// `@FR-B-Ref-Write` — the slot temps a link is bound through (`_slot_n = OpGetField(…)`)
+    /// written since that link last re-read them.  A link's re-read of a slot NOT in here is
+    /// the relink after a whole write through it ([`Self::link_relink`]).
+    slots_set: HashSet<u16>,
 }
 
 /// One write [`ViewWalk::place_writes`] found: the place, its depth, its literal root index,
@@ -765,6 +769,7 @@ impl ViewWalk<'_> {
             written_back: HashMap::default(),
             backs_here: HashSet::default(),
             tail_binds: HashSet::default(),
+            slots_set: HashSet::default(),
         };
         walk.walk_block(std::slice::from_ref(code));
         walk.end_backs();
@@ -1743,8 +1748,46 @@ impl ViewWalk<'_> {
     /// view bound by this statement is live from here on.  Recorded LAST, so a statement that
     /// re-establishes a container and binds a view of the NEW value does not mark the fresh
     /// view against its own establishment.
+    /// `@FR-B-Ref-Write`, `@FR-B-OutOfLine` — `stmt` is the relink after a whole write
+    /// through a link to an out-of-line field (`Parser::slot_link_whole_write`: the write into
+    /// the slot temp, then `n = OpRefFromChildRec(slot)`): the link re-reads the slot it was
+    /// bound through, and nothing set that slot since.  A bind and a re-point set the slot
+    /// first.  The link `n`, which this statement uses and does not re-bind.
+    fn link_relink(&self, stmt: &Value) -> Option<u16> {
+        if crate::env_once!(std::env::var_os("LOFT_NO_LINK_RELINK_USE").is_some()) {
+            return None;
+        }
+        let Value::Set(n, rhs) = stmt.unspan() else {
+            return None;
+        };
+        let Value::Call(d, args) = rhs.unspan() else {
+            return None;
+        };
+        let [Value::Var(s)] = args.as_slice() else {
+            return None;
+        };
+        (self.data.def(*d).name() == "OpRefFromChildRec"
+            && !self.function.is_compiler_generated(*n)
+            && self.function.is_compiler_generated(*s)
+            && !self.slots_set.contains(s)
+            && self.open.iter().flatten().any(|(view, _, _)| view == n))
+        .then_some(*n)
+    }
+
     fn record_target(&mut self, stmt: &Value) {
+        let relink = self.link_relink(stmt);
         if let Value::Set(v, rhs) = stmt.unspan() {
+            if self.function.is_compiler_generated(*v) {
+                self.slots_set.insert(*v);
+            } else if let Value::Call(_, args) = rhs.unspan()
+                && let [Value::Var(s)] = args.as_slice()
+            {
+                self.slots_set.remove(s);
+            }
+            // A relink binds nothing: the link still names the place it named.
+            if relink.is_some() {
+                return;
+            }
             // A write through a place link (local or `&` parameter) binds nothing: the link still
             // names the place it named, so its open view and any shake of it stand (`note_uses`
             // saw the write).
@@ -2100,6 +2143,21 @@ impl ViewWalk<'_> {
                 let Some(Value::Var(src)) = args.first().map(Value::unspan) else {
                     return;
                 };
+                *src
+            }
+            // `@FR-B-Ref-Write` — a link to an out-of-line field kept through its slot temp
+            // (`_slot_n = OpGetField(…)`, `n = OpRefFromChildRec(_slot_n)`): the link names
+            // what the slot names, so a disturbance that ends the slot ends the link.
+            Value::Call(d, args)
+                if self.data.def(*d).name() == "OpRefFromChildRec"
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_LINK_RELINK_USE").is_some()) =>
+            {
+                let Some(Value::Var(src)) = args.first().map(Value::unspan) else {
+                    return;
+                };
+                if !self.function.is_compiler_generated(*src) {
+                    return;
+                }
                 *src
             }
             Value::Var(src)
@@ -2560,6 +2618,11 @@ impl ViewWalk<'_> {
             && !link_set_repoints(self.data, self.function, *x, rhs)
         {
             used.push(*x);
+        }
+        // The same for a link to an out-of-line field written whole (`n = T { … }`, `n = null`):
+        // the write goes through its slot temp, and the link then re-reads that slot.
+        if let Some(x) = self.link_relink(stmt) {
+            used.push(x);
         }
         // A write through a group-member binding is spelled against its origin FIELD and names
         // the binding only through the element it builds, whose type records the binding as
