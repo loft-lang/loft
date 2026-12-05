@@ -382,10 +382,16 @@ through the body writes or disturbs its place after binding it.  `a = w.inner` i
               A `&` link to an out-of-line field (`cur = &h.f`, re-pointed by `cur = &cur.g`)
               names the FIELD: it reads the child the field holds, and a WHOLE write through it
               — `cur = v`, `cur = null`, `cur = cur.g` — is the write `h.f = v` (B-Ref-Write),
-              after which the link reads what the field holds now.  A link bound to a whole
-              variable at one `&` bind and to an out-of-line field at another has no one place
-              such a write could land in, and the write is a compile-time error that names the
-              cure; a field write through that link (`cur.k = 1`) is not affected.
+              after which the link reads what the field holds now.  A LOCAL of such a type
+              that a link names or a `&` parameter is handed is a field too: it lives as the
+              field of a head record of its own (@C183), so `cur = &head; cur = &cur.next`
+              re-points from field to field and writes nothing, and `head` reads every write
+              made through `cur`.  A local that keeps its frame slot (a parameter, a local
+              copied whole or captured) and a link bound to it at one `&` bind and to a field
+              at another have no one kind of place: a whole write through such a link is a
+              compile-time error that names the cure, and for a copied or captured local so is
+              the bind; a field write through a parameter's link (`cur.k = 1`) is not
+              affected.
               A `&` PARAMETER of a type held out of line names its caller's place the same way:
               handed an out-of-line field (`take_min(t.right)`, or a field link `cur`), a whole
               write through it is that field write, made when the callee makes it — before

@@ -68,6 +68,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C154](DESIGN_DECISIONS_OWNERSHIP.md#c154--store-memory-is-not-filled-only-a-store-whose-bytes-leave-the-process-is-written-whole) — Store memory is not filled; only a store whose bytes leave the process is written whole
 - [C181](DESIGN_DECISIONS_OWNERSHIP.md#c181--a-bind-copies-the-compiler-removes-the-copy-where-it-cannot-be-observed--is-the-link) — A bind copies; the compiler removes the copy where it cannot be observed; `&` is the link
 - [C182](DESIGN_DECISIONS_OWNERSHIP.md#c182--the--of-a-writable-place-return-is-what-the-place-holds-every-place-of-a-τ-is-written-alike) — The `?` of a writable place return is what the place holds; every place of a `τ?` is written alike
+- [C183](DESIGN_DECISIONS_OWNERSHIP.md#c183--a-linked-local-of-a-recursive-type-lives-in-a-head-node) — A linked local of a recursive type lives in a head node
 
 ## Syntax, names and calls — [DESIGN_DECISIONS_SYNTAX.md](DESIGN_DECISIONS_SYNTAX.md)
 - [C132](DESIGN_DECISIONS_SYNTAX.md#c132--operators-are-defined-by-the-stdlib-only-a-user-fn-op-is-an-ordinary-function) — operators are defined by the stdlib only; a user `fn Op…` is an ordinary function

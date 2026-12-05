@@ -799,7 +799,8 @@ recommendation (2026-12-03), with its build order and guards; not built**:
 3. **`(B-OutOfLine)`'s refusal clause.**  It names *"a whole variable"*; the
    implementation applies it to a holder's field under the same words, and the `&`
    parameter is exempt from it (G3).  It says which places it covers, or it goes when a
-   link carries its kind.
+   link carries its kind.  **Written 2026-12-05** with C18 step 3 (@C183): a linked local is
+   a field, and the clause names the locals that keep their frame slot.
 4. **What `&` can name.**  `(B-Ref-Lvalue)` lists a variable, a field and an element with
    no exception; G1 and G2 are exceptions by layout.  They are fixed, or the rule lists
    them and `(B-OutOfLine)` drops *"not observable"*.

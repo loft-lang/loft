@@ -1174,6 +1174,24 @@ pub struct Parser {
     /// answer did not widen the local.  `widen_late_call_joins` widens it between the passes,
     /// so pass 2 reads every use against the join, whatever order the two functions are in.
     late_call_joins: Vec<(u32, u16, String, u32)>,
+    /// C18 step 3 (@PLN236, `@FR-B-OutOfLine`) — pass 1's linked locals, `(function, local)`: a
+    /// `&` bind of the local, or the local handed to a `&` parameter.  `mint_head_cells` gives
+    /// each one of a type on a size cycle its head-node record before pass 1's layout.
+    head_marks: Vec<(u32, u16)>,
+    /// C18 step 3 — the last head-node local `parse_var` read, with the field read it gave: the
+    /// annotation of a declaration (`head: L? = …`) recognises its name through it.
+    head_cell_last: Option<(u16, Value)>,
+    /// C18 step 3 — pass 1's `&` binds of a head-node candidate into a local link, `(function,
+    /// link name, local)`: the local gets its head node only when every link that names it
+    /// names fields alone (`mint_head_cells`), and the link's slot facts are settled then.
+    head_links: Vec<(u32, String, u16)>,
+    /// C18 step 3 — pass 1's whole-value binds `x = v` of a head-node candidate `v`, `(function,
+    /// v)`: a bind of a whole local copies it (`@FR-B-Copy`) where a bind of a field views it,
+    /// so such a local keeps its frame slot.
+    head_copied: Vec<(u32, u16)>,
+    /// C18 step 3 — the links refused for naming a slot-kept local and a field, `(function,
+    /// link)`: refused once, at the bind of the local.
+    head_refused: Vec<(u32, u16)>,
     /// `@FR-F-ParamTuple` — the entry seed of each tuple parameter shadow with a heap member in
     /// the function pass 2 is reading: the shadow and its whole-tuple bind copy.
     tuple_param_seeds: Vec<(u16, Value)>,
@@ -2221,6 +2239,7 @@ mod convert;
 pub(super) mod exposed_write;
 mod generic_writes;
 mod generics;
+mod head_cells;
 mod hints;
 mod imports;
 pub(crate) mod length_locals;
@@ -2479,6 +2498,11 @@ impl Parser {
             ret_site_unsettled: false,
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),
+            head_marks: Vec::new(),
+            head_cell_last: None,
+            head_links: Vec::new(),
+            head_copied: Vec::new(),
+            head_refused: Vec::new(),
             tuple_param_seeds: Vec::new(),
             last_forward_call: None,
             pending_reduce_fwd_init: None,
@@ -3520,6 +3544,9 @@ impl Parser {
         // defer `Undefined type` errors to `resolve_deferred_unknowns`
         // so forward-references across cyclic intra-package `use` declarations
         // get a chance to resolve once both sides of the cycle are registered.
+        if self.first_pass {
+            self.mint_head_cells();
+        }
         typedef::actual_types_deferred(
             &mut self.data,
             &mut self.database,

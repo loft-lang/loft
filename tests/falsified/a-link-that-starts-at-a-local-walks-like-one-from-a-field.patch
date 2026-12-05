@@ -1,0 +1,510 @@
+diff --git b/src/parser/convert.rs a/src/parser/convert.rs
+index 1888dfd03a..65896ca06a 100644
+--- b/src/parser/convert.rs
++++ a/src/parser/convert.rs
+@@ -1954,7 +1954,6 @@ impl Parser {
+                 if let Some(linked) = self.slot_cell_argument(should, &orig) {
+                     *code = linked;
+                 } else if let Value::Var(v) = orig {
+-                    self.note_linked_local(v);
+                     // @PLN167 decision 1 — handed to a `&` parameter, a narrow local holds its
+                     // field encoding from here on (`Variable::linked_narrow`).
+                     self.vars.set_linked_narrow(v);
+diff --git b/src/parser/expressions.rs a/src/parser/expressions.rs
+index 48d34a943b..251350d772 100644
+--- b/src/parser/expressions.rs
++++ a/src/parser/expressions.rs
+@@ -876,7 +876,6 @@ impl Parser {
+             for wt in self.vars.work_texts() {
+                 ls.insert(0, v_set(wt, Value::Text(String::new())));
+             }
+-            self.head_cell_preamble(ls);
+             // copy promoted arguments into their shadow locals at function entry.
+             // #685 — a shadow that was flipped to a `__cell_<T>` (a scalar argument a
+             // closure mutates) needs its cell ALLOCATED here as well: the seed is the
+@@ -4405,15 +4404,6 @@ use a separate collection or add after the loop"
+                 .whole_write(self.context, *v, self.vars.name(*v));
+             return;
+         }
+-        // C18 step 3 — a local that may live in a head node: its facts wait for that decision.
+-        if let Value::Var(src) = rhs.unspan()
+-            && self.head_candidate(*src)
+-        {
+-            self.slot_links.note(self.context, *v, self.vars.name(*v));
+-            let link = self.vars.name(*v).to_string();
+-            self.head_links.push((self.context, link, *src));
+-            return;
+-        }
+         let field = self.child_rec_place(rhs).is_some()
+             || matches!(rhs.unspan(), Value::Call(d, _)
+             if (*d as usize) < self.data.definitions.len()
+@@ -4721,7 +4711,7 @@ use a separate collection or add after the loop"
+                 .slot_links
+                 .get(self.context, self.vars.name(v))
+                 .unwrap_or_default();
+-            if facts.field && facts.other && facts.whole && !self.head_link_refused(v) {
++            if facts.field && facts.other && facts.whole {
+                 let name = self.vars.name(v).to_string();
+                 diagnostic!(
+                     self.lexer,
+@@ -6043,15 +6033,6 @@ use a separate collection or add after the loop"
+         // reads it to tell a re-point of a `&` link from a write through it.
+         let rhs_link = op == "=" && self.amp_pending;
+         self.assign_rhs_link = rhs_link;
+-        if self.first_pass
+-            && op == "="
+-            && !rhs_link
+-            && matches!(to.unspan(), Value::Var(_))
+-            && let Value::Var(src) = code.unspan()
+-            && self.head_candidate(*src)
+-        {
+-            self.head_copied.push((self.context, *src));
+-        }
+         // A right-hand side that reported its own error answers `void` because it failed:
+         // that error is the one mistake, so the bind below adds none.
+         let rhs_failed = self.lexer.diagnostics().error_count() > errors_before_rhs;
+@@ -6546,24 +6527,6 @@ use a separate collection or add after the loop"
+         // is coerced to the RefVar target in the annotated form).  A non-scalar source
+         // keeps the single-indirect view from P1; a non-`Var` source is a later rung.
+         if op == "=" && self.amp_pending {
+-            if let Value::Var(src) = code.unspan() {
+-                self.note_linked_local(*src);
+-            }
+-            // C18 step 3 — a local that keeps its frame slot cannot share a link with a field.
+-            if !self.first_pass
+-                && let (Value::Var(link), Value::Var(src)) = (to.unspan(), code.unspan())
+-            {
+-                self.refuse_mixed_head_link(*link, *src);
+-            }
+-            // C18 step 3 — a link to a head-node local is a field link: pass 1 typed it as a
+-            // link to a variable, before the local had its head node.
+-            if !self.first_pass
+-                && var_nr != u16::MAX
+-                && self.head_cell_of(code).is_some()
+-                && matches!(self.vars.tp(var_nr), Type::RefVar(_))
+-            {
+-                self.vars.set_type(var_nr, Type::Unknown(0));
+-            }
+             // Through `base()`: a nullable source reaches the `&` lowering like its non-null
+             // twin — and is then DECLINED there (`ref_var_type`), loudly.  Asked bare, the `?`
+             // fell past every arm below and the `&` was silently a copy: `p = 7` left
+@@ -11205,8 +11168,6 @@ use a separate collection or add after the loop"
+         // only fault was that a closure further down assigned `t` (loft#1231).
+         let annotated_var = match code {
+             Value::Var(v_nr) if self.vars.exists(*v_nr) => Some(*v_nr),
+-            // C18 step 3 — a head-node local's name reads as its field, the declaration's too.
+-            _ if self.head_cell_of(code).is_some() => self.head_cell_of(code),
+             _ => self.extract_boxed_var_from_lhs(code).filter(|&v_nr| {
+                 self.vars.exists(v_nr)
+                     && crate::parser::vectors::boxed_cell_def(self.vars.tp(v_nr), &self.data)
+@@ -11297,20 +11258,15 @@ use a separate collection or add after the loop"
+                     && matches!(self.vars.tp(v_nr).base(), Type::Unknown(0))
+                     && matches!(tp.base(), Type::Vector(..))
+                     && tp.any_node(&mut |t| matches!(t.base(), Type::Unknown(n) if *n != 0));
+-                let head_cell = self.vars.head_cell(v_nr) != u32::MAX && !self.first_pass;
+                 if annotated_stub {
+                     self.vars.set_type(v_nr, tp.clone());
+-                } else if head_cell {
+-                    // C18 step 3 — the local is its head node; the annotation types the field.
+                 } else if !place_view {
+                     self.change_var_type(v_nr, &tp);
+                 }
+                 // (I-Join) — an EXPLICIT `: Type` annotation pins the variable's type, so
+                 // it stays constrained (a wider write is a narrowing error).  An inferred
+                 // local (no annotation) widens to the join instead (see parse_assign_op).
+-                if !head_cell {
+-                    self.vars.set_annotated(v_nr);
+-                }
++                self.vars.set_annotated(v_nr);
+                 if is_value_const {
+                     self.vars.set_value_const(v_nr);
+                     // `@FR-Const-ConstructExempt` — the declaration's own initialising bind
+diff --git b/src/parser/head_cells.rs a/src/parser/head_cells.rs
+deleted file mode 100644
+index 89203a00d1..0000000000
+--- b/src/parser/head_cells.rs
++++ /dev/null
+@@ -1,213 +0,0 @@
+-// Copyright (c) 2026 Jurjen Stellingwerff
+-// SPDX-License-Identifier: LGPL-3.0-or-later
+-
+-//! C18 step 3 (@PLN236, `@FR-B-OutOfLine`, `@FR-B-Ref-Uniform`) — a LINKED local of a type on a
+-//! size cycle lives in a head node.
+-//!
+-//! A link to a list or tree node names a FIELD everywhere but at a local: a child field and a
+-//! holder's `τ?` field are child slots (`Data::field_is_out_of_line`), a local is a frame slot.
+-//! A link that started at a local and then stepped (`cur = &head; cur = &cur.next`) would have
+-//! to change its kind along the way, which no compile-time kind can do.  So the local takes the
+-//! field's shape instead: the compiler stores it as field `f` of a record of its own, the head
+-//! node a programmer writes by hand, and every use of the name is that field's use.  Every place
+-//! a link can name is then a field, decided per local at compile time, with nothing told apart
+-//! at run time.
+-//!
+-//! Which locals: one whose link is taken (`cur = &head`) or that is handed to a `&` parameter,
+-//! seen on pass 1 (`head_marks`), whose type is `τ?` or `τ` for a struct `τ` on a size cycle.  A
+-//! local keeps its frame slot where the head node would show: a parameter (its caller decides
+-//! its place), a local that is itself a link, one a link ALSO binds to something other than a
+-//! field, one copied whole (`x = head` copies, `x = h.f` views) and one a closure captures.
+-
+-use crate::data::{Data, DefType, Deps, Type, Value, v_set};
+-use crate::diagnostics::{Level, diagnostic_format};
+-use crate::parser::Parser;
+-
+-/// `LOFT_NO_HEAD_CELL=1` leaves every linked local in its frame slot.
+-pub(crate) fn head_cells_enabled() -> bool {
+-    !crate::env_once!(std::env::var_os("LOFT_NO_HEAD_CELL").is_some())
+-}
+-
+-/// The struct a linked local of type `tp` lives in a head node of, when it needs one: `τ?` or
+-/// `τ` for a struct `τ` the program declares that lies on a size cycle.
+-fn head_target(data: &Data, tp: &Type) -> Option<u32> {
+-    let (inner, _) = tp.peel_optional();
+-    let Type::Reference(t, _) = inner.base() else {
+-        return None;
+-    };
+-    (!data.def(*t).name().starts_with("__")
+-        && data.def_type(*t) == DefType::Struct
+-        && data.on_size_cycle(*t))
+-    .then_some(*t)
+-}
+-
+-impl Parser {
+-    /// Will local `v`, once linked, live in a head node — a local (not a parameter) of a type
+-    /// on a size cycle?  Asked on pass 1 where the link is seen, and by the slot-link facts, so
+-    /// the two agree on every local.
+-    pub(crate) fn head_candidate(&self, v: u16) -> bool {
+-        head_cells_enabled()
+-            && self.context != u32::MAX
+-            && self.vars.exists(v)
+-            && !self.vars.is_argument(v)
+-            && (self.vars.head_cell(v) != u32::MAX
+-                || head_target(&self.data, self.vars.tp(v)).is_some())
+-    }
+-
+-    /// Pass 1 — record that `v` is linked: a `&` bind or a `&` argument names it.
+-    pub(crate) fn note_linked_local(&mut self, v: u16) {
+-        if self.first_pass && self.head_candidate(v) {
+-            self.head_marks.push((self.context, v));
+-        }
+-    }
+-
+-    /// Pass 1 — a closure built here captures the locals its record names: a capture reads
+-    /// the record the local held at capture time, which a head node would change, so such a
+-    /// local keeps its frame slot (`head_copied`).
+-    pub(crate) fn note_captured_head_candidates(&mut self, closure_rec: u32) {
+-        for a in 0..self.data.attributes(closure_rec) {
+-            let v = self.vars.var(&self.data.attr_name(closure_rec, a));
+-            if v != u16::MAX && self.head_candidate(v) {
+-                self.head_copied.push((self.context, v));
+-            }
+-        }
+-    }
+-
+-    /// Pass 2 — `link = &src` where `src` is a local of a type on a size cycle that keeps its
+-    /// frame slot (copied, captured, itself a link) while `link` also names a field: one link
+-    /// would name two kinds of place, and a re-point from the local to the field would have to
+-    /// change kind at run time (`@FR-B-Ref-Repoint`, as for a text link's kind).  Refused.
+-    pub(crate) fn refuse_mixed_head_link(&mut self, link: u16, src: u16) {
+-        if self.context == u32::MAX
+-            || self.vars.is_argument(src)
+-            || self.vars.head_cell(src) != u32::MAX
+-            || head_target(&self.data, self.vars.tp(src)).is_none()
+-            || self.head_link_refused(link)
+-        {
+-            return;
+-        }
+-        let facts = self
+-            .slot_links
+-            .get(self.context, self.vars.name(link))
+-            .unwrap_or_default();
+-        if !(facts.field && facts.other) {
+-            return;
+-        }
+-        self.head_refused.push((self.context, link));
+-        let (l, s) = (self.vars.name(link).to_string(), self.vars.name(src).to_string());
+-        diagnostic!(
+-            self.lexer,
+-            Level::Error,
+-            "'{l}' links the variable '{s}' here and a field at another `&` bind, and '{s}' \
+-             cannot be held as a field because it is copied whole or captured — keep the list \
+-             in a record's field (`h = Head {{ first: {s} }}; {l} = &h.first`), or link only fields"
+-        );
+-    }
+-
+-    /// Whether `link` was refused by [`Self::refuse_mixed_head_link`].
+-    pub(crate) fn head_link_refused(&self, link: u16) -> bool {
+-        self.head_refused.contains(&(self.context, link))
+-    }
+-
+-    /// End of pass 1, before its layout — give every linked local that needs one a head node:
+-    /// the struct `__head<τ> { f: τ? }`, one per `τ`, which the layout then treats as any
+-    /// struct the program declares (its `f` is a child slot, `Data::field_is_out_of_line`).
+-    pub(crate) fn mint_head_cells(&mut self) {
+-        // A link that also names something other than a field (a variable, a place return of a
+-        // `&` parameter) keeps every local it names in its frame slot: one link, one shape.
+-        let links = std::mem::take(&mut self.head_links);
+-        let vetoed: Vec<(u32, u16)> = links
+-            .iter()
+-            .filter(|(f, link, _)| self.slot_links.get(*f, link).is_some_and(|x| x.other))
+-            .map(|(f, _, v)| (*f, *v))
+-            .collect();
+-        // A local that is itself a `&` link names another place: it never gets a head node.
+-        let is_link = |p: &Self, f: u32, v: u16| {
+-            let name = p.data.definitions[f as usize].variables.name(v);
+-            p.slot_links
+-                .get(f, name)
+-                .is_some_and(|x| x.field || x.other)
+-                || links.iter().any(|(lf, link, _)| *lf == f && link == name)
+-        };
+-        for (f, v) in std::mem::take(&mut self.head_marks) {
+-            // Copied whole or captured, a local shows its shape (a field bind views where a
+-            // variable bind copies; a capture reads the capture-time record): it keeps its slot.
+-            if vetoed.contains(&(f, v))
+-                || is_link(self, f, v)
+-                || self.head_copied.contains(&(f, v))
+-            {
+-                continue;
+-            }
+-            let vars = &self.data.definitions[f as usize].variables;
+-            if !vars.exists(v) || vars.is_argument(v) || vars.head_cell(v) != u32::MAX {
+-                continue;
+-            }
+-            let Some(t) = head_target(&self.data, &vars.tp(v).clone()) else {
+-                continue;
+-            };
+-            let name = format!("__head<{}>", self.data.def(t).name());
+-            let mut cell = self.data.def_nr(&name);
+-            if cell == u32::MAX {
+-                let pos = *self.data.def(t).position();
+-                cell = self.data.add_def(&name, &pos, DefType::Struct);
+-                let field = Type::Optional(Box::new(Type::Reference(t, Deps::none())));
+-                let a = self.data.add_attribute(&mut self.lexer, cell, "f", field);
+-                self.data.set_attr_nullable(cell, a, true);
+-            }
+-            self.data.definitions[f as usize]
+-                .variables
+-                .set_head_cell(v, cell);
+-        }
+-        self.head_copied.clear();
+-        for (f, link, v) in links {
+-            let field = self.data.definitions[f as usize].variables.head_cell(v) != u32::MAX;
+-            if let Some(facts) = self.slot_links.get_mut(f, &link) {
+-                if field {
+-                    facts.field = true;
+-                } else {
+-                    facts.other = true;
+-                }
+-            }
+-        }
+-    }
+-
+-    /// Pass 2 — a use of head-node local `v` is the use of its field `f`, typed as the local
+-    /// was; the field read is what every later step (a write, a `&`, an argument) converts.
+-    pub(crate) fn head_cell_read(&mut self, code: &mut Value, v: u16) -> Type {
+-        let cell = self.vars.head_cell(v);
+-        let cell_tp = Type::Reference(cell, Deps::none());
+-        if !self.vars.tp(v).is_equal(&cell_tp) {
+-            self.vars.set_type(v, cell_tp);
+-        }
+-        self.vars.defined(v);
+-        let t = self
+-            .data
+-            .stored_ref_read(self.data.attr_type(cell, 0))
+-            .depending(v);
+-        *code = self.get_field(cell, 0, Value::Var(v));
+-        self.head_cell_last = Some((v, code.clone()));
+-        t
+-    }
+-
+-    /// The head-node local whose field read `code` is, as `parse_var` gave it.
+-    pub(crate) fn head_cell_of(&self, code: &Value) -> Option<u16> {
+-        self.head_cell_last
+-            .as_ref()
+-            .filter(|(_, read)| read == code)
+-            .map(|(v, _)| *v)
+-    }
+-
+-    /// The entry preamble's part — every head-node local of the body gets its record at entry,
+-    /// its field absent, so a bind anywhere in the body is a write of that field.
+-    pub(crate) fn head_cell_preamble(&mut self, ls: &mut Vec<Value>) {
+-        for v in 0..self.vars.count() {
+-            let cell = self.vars.head_cell(v);
+-            if cell == u32::MAX {
+-                continue;
+-            }
+-            let kt = i32::from(self.data.def(cell).known_type());
+-            ls.insert(0, self.cl("OpDatabase", &[Value::Var(v), Value::Int(kt)]));
+-            ls.insert(0, v_set(v, Value::Null));
+-        }
+-    }
+-}
+diff --git b/src/parser/mod.rs a/src/parser/mod.rs
+index e6a65cffad..50f148a790 100644
+--- b/src/parser/mod.rs
++++ a/src/parser/mod.rs
+@@ -1167,24 +1167,6 @@ pub struct Parser {
+     /// answer did not widen the local.  `widen_late_call_joins` widens it between the passes,
+     /// so pass 2 reads every use against the join, whatever order the two functions are in.
+     late_call_joins: Vec<(u32, u16, String, u32)>,
+-    /// C18 step 3 (@PLN236, `@FR-B-OutOfLine`) — pass 1's linked locals, `(function, local)`: a
+-    /// `&` bind of the local, or the local handed to a `&` parameter.  `mint_head_cells` gives
+-    /// each one of a type on a size cycle its head-node record before pass 1's layout.
+-    head_marks: Vec<(u32, u16)>,
+-    /// C18 step 3 — the last head-node local `parse_var` read, with the field read it gave: the
+-    /// annotation of a declaration (`head: L? = …`) recognises its name through it.
+-    head_cell_last: Option<(u16, Value)>,
+-    /// C18 step 3 — pass 1's `&` binds of a head-node candidate into a local link, `(function,
+-    /// link name, local)`: the local gets its head node only when every link that names it
+-    /// names fields alone (`mint_head_cells`), and the link's slot facts are settled then.
+-    head_links: Vec<(u32, String, u16)>,
+-    /// C18 step 3 — pass 1's whole-value binds `x = v` of a head-node candidate `v`, `(function,
+-    /// v)`: a bind of a whole local copies it (`@FR-B-Copy`) where a bind of a field views it,
+-    /// so such a local keeps its frame slot.
+-    head_copied: Vec<(u32, u16)>,
+-    /// C18 step 3 — the links refused for naming a slot-kept local and a field, `(function,
+-    /// link)`: refused once, at the bind of the local.
+-    head_refused: Vec<(u32, u16)>,
+     /// `@FR-F-ParamTuple` — the entry seed of each tuple parameter shadow with a heap member in
+     /// the function pass 2 is reading: the shadow and its whole-tuple bind copy.
+     tuple_param_seeds: Vec<(u16, Value)>,
+@@ -2228,7 +2210,6 @@ mod convert;
+ pub(super) mod exposed_write;
+ mod generic_writes;
+ mod generics;
+-mod head_cells;
+ mod hints;
+ mod imports;
+ pub(crate) mod length_locals;
+@@ -2485,11 +2466,6 @@ impl Parser {
+             ret_site_unsettled: false,
+             pass1_returns: Vec::new(),
+             late_call_joins: Vec::new(),
+-            head_marks: Vec::new(),
+-            head_cell_last: None,
+-            head_links: Vec::new(),
+-            head_copied: Vec::new(),
+-            head_refused: Vec::new(),
+             tuple_param_seeds: Vec::new(),
+             last_forward_call: None,
+             pending_reduce_fwd_init: None,
+@@ -3530,9 +3506,6 @@ impl Parser {
+         // defer `Undefined type` errors to `resolve_deferred_unknowns`
+         // so forward-references across cyclic intra-package `use` declarations
+         // get a chance to resolve once both sides of the cycle are registered.
+-        if self.first_pass {
+-            self.mint_head_cells();
+-        }
+         typedef::actual_types_deferred(
+             &mut self.data,
+             &mut self.database,
+diff --git b/src/parser/objects.rs a/src/parser/objects.rs
+index 539ccc1230..87ebce481c 100644
+--- b/src/parser/objects.rs
++++ a/src/parser/objects.rs
+@@ -719,14 +719,6 @@ impl Parser {
+         name_pos: &Position,
+     ) -> Type {
+         let t = self.parse_var_inner(code, name, parent_tp, name_pos);
+-        // C18 step 3 — a linked local of a type on a size cycle lives in a head node.
+-        if !self.first_pass
+-            && let Value::Var(v) = code
+-            && self.vars.head_cell(*v) != u32::MAX
+-        {
+-            let v = *v;
+-            return self.head_cell_read(code, v);
+-        }
+         // A local whose latest pass-1 bind had no type yet reads as untyped there, as a fresh
+         // local bound from that call would (`Function::pass1_untyped_bind`).
+         if self.first_pass
+diff --git b/src/parser/vectors.rs a/src/parser/vectors.rs
+index f61e41f62c..82f7f85e40 100644
+--- b/src/parser/vectors.rs
++++ a/src/parser/vectors.rs
+@@ -2700,9 +2700,6 @@ or build a local and use that."
+             );
+             self.data.definitions[self.context as usize].returned = tp;
+         }
+-        if closure_rec_d != u32::MAX && self.first_pass {
+-            self.note_captured_head_candidates(closure_rec_d);
+-        }
+         if closure_rec_d != u32::MAX && !self.first_pass {
+             // A5.6-1/2 (16-byte fn-ref + embedded closure):
+             // Allocate and populate the closure record at lambda DEFINITION time.
+diff --git b/src/variables/mod.rs a/src/variables/mod.rs
+index 2625b8780d..6cf5f0d39d 100644
+--- b/src/variables/mod.rs
++++ a/src/variables/mod.rs
+@@ -412,11 +412,6 @@ pub struct Variable {
+     /// local is seen through it (in place, or a null that ends the record): no write is dead.
+     /// Read by the dead-assignment lints only.
+     pub observed: bool,
+-    /// `@FR-B-OutOfLine`, C18 step 3 (@PLN236) — the head-node struct this local lives in, or
+-    /// `u32::MAX`.  A local of a type on a size cycle whose link is taken, or that is handed to
+-    /// a `&τ?` parameter, is stored as field `f` of a record of its own, so every place a link
+-    /// can name is a field (`Parser::head_cell_read`).  Set between pass 1 and its layout.
+-    pub head_cell: u32,
+     /// Sequence number of the first `Value::Set` node for this variable; `u32::MAX` = never defined.
+     pub first_def: u32,
+     /// Sequence number of the last `Value::Var` (or implicit `OpFreeText`/`OpFreeRef`) for this variable.
+@@ -1207,7 +1202,6 @@ impl Function {
+                 skip_free: r.skip_free,
+                 captured: r.captured,
+                 observed: false,
+-                head_cell: u32::MAX,
+                 caller_hidden_buf: r.caller_hidden_buf,
+                 view_elided: r.view_elided,
+                 text_view: false,
+@@ -3655,7 +3649,6 @@ impl Function {
+             skip_free: false,
+             captured: false,
+             observed: false,
+-            head_cell: u32::MAX,
+             first_def: u32::MAX,
+             last_use: 0,
+             pre_assigned_pos: u16::MAX,
+@@ -3730,7 +3723,6 @@ impl Function {
+             skip_free: self.variables[var as usize].skip_free,
+             captured: false,
+             observed: false,
+-            head_cell: u32::MAX,
+             first_def: u32::MAX,
+             last_use: 0,
+             pre_assigned_pos: u16::MAX,
+@@ -3790,7 +3782,6 @@ impl Function {
+             skip_free: false,
+             captured: false,
+             observed: false,
+-            head_cell: u32::MAX,
+             first_def: u32::MAX,
+             last_use: 0,
+             pre_assigned_pos: u16::MAX,
+@@ -3849,7 +3840,6 @@ impl Function {
+             skip_free: false,
+             captured: false,
+             observed: false,
+-            head_cell: u32::MAX,
+             first_def: u32::MAX,
+             last_use: 0,
+             pre_assigned_pos: u16::MAX,
+@@ -6712,21 +6702,6 @@ impl Function {
+         self.variables[v as usize].observed = true;
+     }
+ 
+-    /// C18 step 3 — the head-node struct `v` lives in (`Variable::head_cell`), `u32::MAX` for none.
+-    #[must_use]
+-    pub fn head_cell(&self, v: u16) -> u32 {
+-        self.variables
+-            .get(v as usize)
+-            .map_or(u32::MAX, |x| x.head_cell)
+-    }
+-
+-    /// C18 step 3 — store `v` as field `f` of a `cell` record from here on.
+-    pub fn set_head_cell(&mut self, v: u16, cell: u32) {
+-        if let Some(x) = self.variables.get_mut(v as usize) {
+-            x.head_cell = cell;
+-        }
+-    }
+-
+     /// Undo [`Self::set_captured`]: every record that captured `v` took a copy instead
+     /// (loft#1676, a yielded lambda's own stores), so the frame owns `v` again.
+     pub fn clear_captured(&mut self, v: u16) {
