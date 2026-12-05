@@ -1680,18 +1680,14 @@ impl Scopes<'_> {
         // No two sources may name one store on any run: a source bound from a call that may
         // answer another source (`__ncc_1 = alt(x)` beside `x`, `a = id(b)` beside `b`) would
         // have the arm handing up one release the other.  Read as S2's partition does, over
-        // the body as the parser left it and the return being rewritten; a source with no
-        // write in either has routes this cannot see.
+        // the body as the parser left it and the return being rewritten.  A source the parser
+        // body never names is a temp of this pass, whose writes that body does not show.
         if self.d_nr == u32::MAX {
             return None;
         }
         let body = data.def(self.d_nr).code();
-        let written = |s: u16| {
-            [body, expr]
-                .iter()
-                .any(|c| c.any_node(&mut |n| matches!(n, Value::Set(v, _) if *v == s)))
-        };
-        if !sources.iter().all(|&s| written(s)) {
+        let named = |s: u16| body.any_node(&mut |n| matches!(n, Value::Var(v) if *v == s));
+        if !sources.iter().all(|&s| named(s)) {
             return None;
         }
         let mut classes = crate::opt::alias_guards::partition(&[body, expr], function, data);
