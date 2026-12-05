@@ -94,7 +94,10 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
     }
     // @PLN239 P5 S4 (loft#2747): the owners whose every escape is decided here take the move
     // at the escape and leave the run-time take-over below.
-    if !crate::env_once!(std::env::var_os("LOFT_NO_ESCAPE_MOVE").is_some()) {
+    // Opt-in until the store records read every move it places (@PLN239 P5 S4, owed: the
+    // records' half — STORE_RECORDS.md § Every new defect); the take-over carries each shape
+    // meanwhile.  `LOFT_ESCAPE_MOVE=1` turns it on.
+    if crate::env_once!(std::env::var_os("LOFT_ESCAPE_MOVE").is_some()) {
         let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
         let moved = escape_moves(data, database, d_nr, &owners, &mut code);
         data.definitions[d_nr as usize].code = code;
@@ -128,6 +131,10 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
     cx.visit(&mut code, &mut held);
     data.definitions[d_nr as usize].code = code;
 }
+
+/// The block the escape move places after an escape: the closure's owner slot takes the
+/// store, then the owner lets it go.  The store records read it as the owner's store handed on.
+pub(crate) const ESCAPE_MOVE: &str = "capture escape move";
 
 /// The owners a factory call `v` hands a closure that the escape move may take: the argument
 /// is the owner itself (a record named directly) or a field of it (`mk(o.inner)`, any depth).
@@ -335,7 +342,7 @@ fn dead_after_every(
 /// `OpFreeRef`, `OpFnRefDetachShared`) and escapes into function-value locals, and at every escape
 /// the holder's `g = factory(O)` is known on that path, with `O` not minted again since.  Any
 /// other use — a return, a field, an argument — leaves `O` to the run-time take-over.  Answers
-/// the owners it moved.  `LOFT_NO_ESCAPE_MOVE=1` leaves every owner to the take-over.
+/// the owners it moved.  Runs only under `LOFT_ESCAPE_MOVE=1` (see the call in `rewrite`).
 #[expect(
     clippy::too_many_lines,
     reason = "one pass over the function: candidates, holders, facts, liveness and placement share their tables; @PLN239 P5 S9 removes most of it"
@@ -716,24 +723,30 @@ fn escape_moves(
             return Vec::new();
         };
         let clos = || Value::Call(fn_closure, vec![Value::Var(*f)]);
-        vec![
-            Value::Call(
-                set,
-                vec![
-                    clos(),
-                    Value::Int(i32::from(c.own)),
-                    Value::Call(get, vec![clos(), Value::Int(i32::from(c.slot))]),
-                ],
-            ),
-            // A compiler temp's null releases nothing (`null_reset_of_temp`); a user's local
-            // lets go with a bare null, which no backend reads as a rebind
-            // (`Function::owns_displaced_store`): either way the store stays the closure's.
-            if vars.is_compiler_generated(o) {
-                v_set(o, Value::Call(null, Vec::new()))
-            } else {
-                v_set(o, Value::Null)
-            },
-        ]
+        // One block, so the store records read the move as the owner's store handed on
+        // (`store_records::eval`, "capture escape move"), not as a write and a null.
+        vec![v_block(
+            vec![
+                Value::Call(
+                    set,
+                    vec![
+                        clos(),
+                        Value::Int(i32::from(c.own)),
+                        Value::Call(get, vec![clos(), Value::Int(i32::from(c.slot))]),
+                    ],
+                ),
+                // A compiler temp's null releases nothing (`null_reset_of_temp`); a user's local
+                // lets go with a bare null, which no backend reads as a rebind
+                // (`Function::owns_displaced_store`): either way the store stays the closure's.
+                if vars.is_compiler_generated(o) {
+                    v_set(o, Value::Call(null, Vec::new()))
+                } else {
+                    v_set(o, Value::Null)
+                },
+            ],
+            Type::Void,
+            ESCAPE_MOVE,
+        )]
     };
     fn place(n: &mut Value, after: &dyn Fn(&Value) -> Vec<Value>) {
         let list = match n {

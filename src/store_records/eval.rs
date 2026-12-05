@@ -121,6 +121,18 @@ impl Run<'_> {
                 }
                 Some((s, Val::null()))
             }
+            // @PLN239 P5 S4 (`capture_takeover::escape_moves`) — a static escape move: the
+            // closure's owner slot takes the owner's store, then the owner lets it go with a
+            // null.  The store leaves this frame's hands to the closure record, as the take-over
+            // above hands it on; the ops then run as they are.
+            Value::Block(b) if b.name == crate::capture_takeover::ESCAPE_MOVE => {
+                let mut s = st;
+                if let Some(Value::Set(o, _)) = b.operators.last().map(Value::unspan) {
+                    let v = Self::read(&s, *o);
+                    Self::hand_on_var(&mut s, Some(*o), &v);
+                }
+                self.seq(&b.operators, s)
+            }
             Value::Block(b) => {
                 let out = self.seq(&b.operators, st);
                 out.map(|(mut s, val)| {
