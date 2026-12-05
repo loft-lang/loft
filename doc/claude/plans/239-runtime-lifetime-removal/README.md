@@ -102,7 +102,10 @@ mechanism to get through (RUNTIME_LIFETIME.md § The rule).
 
 Only a question that changes what a program means goes to the owner; a choice between
 implementations that answer alike is made here, by the principles above (P3's mixed local:
-[p3-mixed-locals.md](p3-mixed-locals.md)).
+[p3-mixed-locals.md](p3-mixed-locals.md)).  Neither is "keep a written rule or break it": where
+the analysis recommends keeping the rule (the formal rules, C80, the plan's own steps), the rule
+is kept and the analysis recorded, with no question (owner); only a recommendation to change a
+rule is the owner's to approve.
 
 | | Decision | Recommendation | Why |
 |---|---|---|---|
