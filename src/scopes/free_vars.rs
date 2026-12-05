@@ -1672,11 +1672,6 @@ impl Scopes<'_> {
         {
             return None;
         }
-        let names_a_source =
-            |op: &Value| op.any_node(&mut |n| matches!(n, Value::Var(v) if sources.contains(v)));
-        if sweep.iter().any(names_a_source) {
-            return None;
-        }
         // No two sources may name one store on any run: a source bound from a call that may
         // answer another source (`__ncc_1 = alt(x)` beside `x`, `a = id(b)` beside `b`) would
         // have the arm handing up one release the other.  Read as S2's partition does, over
@@ -1694,6 +1689,46 @@ impl Scopes<'_> {
         let roots: Vec<u16> = sources.iter().map(|&s| classes.find(s)).collect();
         if (1..roots.len()).any(|i| roots[..i].contains(&roots[i])) {
             return None;
+        }
+        // The sweep that follows runs after the arms' releases.  A source it names only as the
+        // WITNESS of a guard on another local of another class — `OpFreeRefIfDistinct(w, src)`,
+        // `if OpDistinctStore(w, src) <hook of w>` — answers "distinct" whether `src` still
+        // holds its store or has been released to null, since `w` can never hold that store; so
+        // releasing `src` first changes nothing it reads.  Any other mention of a source, or a
+        // witness that may share its store (loft#2194: a sweep witnessed by the buffer a
+        // block-bound local aliases), keeps the guarded leg.
+        let guard_nr = data.def_nr("OpFreeRefIfDistinct");
+        let distinct_nr = data.def_nr("OpDistinctStore");
+        let mut witness_only = |op: &Value| -> bool {
+            let pair = match op.unspan() {
+                Value::Call(d, a) if *d == guard_nr => a.as_slice(),
+                Value::If(c, _, f) if matches!(f.unspan(), Value::Null) => match c.unspan() {
+                    Value::Call(d, a) if *d == distinct_nr => a.as_slice(),
+                    _ => return false,
+                },
+                _ => return false,
+            };
+            let [w, src] = pair else { return false };
+            let (Value::Var(w), Value::Var(src)) = (w.unspan(), src.unspan()) else {
+                return false;
+            };
+            if sources.contains(w) || !sources.contains(src) {
+                return false;
+            }
+            // The guarded body (a hook of `w`) must name no source either.
+            let body_ok = match op.unspan() {
+                Value::If(_, t, _) => {
+                    !t.any_node(&mut |n| matches!(n, Value::Var(v) if sources.contains(v)))
+                }
+                _ => true,
+            };
+            body_ok && classes.find(*w) != classes.find(*src)
+        };
+        for op in sweep {
+            let names = op.any_node(&mut |n| matches!(n, Value::Var(v) if sources.contains(v)));
+            if names && !witness_only(op) {
+                return None;
+            }
         }
         let free_nr = data.def_nr("OpFreeRef");
         let release = |handed: Option<u16>| {
@@ -1908,8 +1943,8 @@ fn join_arm_values(node: &Value, data: &Data, null_nr: u32, out: &mut Vec<Option
             join_arm_values(t, data, null_nr, out) && join_arm_values(f, data, null_nr, out)
         }
         // A `??` block (`ncc`) is read as any value block: its value is the test on its subject
-        // (P2 S4).  A literal's block builds a record and hands up no local.
-        Value::Block(bl) if bl.name == "Object" => false,
+        // (P2 S4).  A literal's block (`Object`) builds the record in its own work reference and
+        // ends in it: the arm hands up that fresh store, read like any value block.
         Value::Block(bl) if !matches!(bl.result.base(), Type::Void | Type::Null) => {
             last_non_free_result(&bl.operators, data)
                 .is_some_and(|l| join_arm_values(l, data, null_nr, out))
