@@ -316,6 +316,11 @@ struct Scopes<'s> {
     /// store on that path and must not free it a second time: `get_free_vars` and a rebind's
     /// displaced free decline where `d` names one of them (`keys::lift_view_guard`).
     lift_viewers: HashMap<u16, Vec<u16>>,
+    /// loft#2756, `@FR-H-FreeTwice` — `(temp, captured local)`: a temp a captured local views,
+    /// let go with a null right after the closure build that adopts the local
+    /// (`capture_builds::insert_lift_let_go`), so every exit releases it plainly: before the
+    /// build it holds its store, after it the closure record does.
+    lift_let_go: Vec<(u16, u16)>,
     /// Locals a scope sweep treats as owners although their deps still name a view where it
     /// runs: the scan strips those deps at a LATER bind (a view materialised across its
     /// container's rebind), so an early `return` scanned before that bind would otherwise

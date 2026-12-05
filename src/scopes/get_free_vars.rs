@@ -1091,23 +1091,15 @@ impl Scopes<'_> {
                         v,
                     ) {
                         // loft#2756 — a temp a captured local views on one path: the closure
-                        // record releases the store the local named at its build, so the temp
-                        // releases — hook and free — only where it holds another
-                        // (`lift_viewed_capture`, `@FR-H-FreeTwice`).
+                        // record adopting the local releases that store from its build on, so
+                        // the temp is let go with a null right after the build
+                        // (`insert_lift_let_go`) and every exit releases it plainly — the store
+                        // before the build, nothing after it (`@FR-H-FreeTwice`).
+                        self.lift_let_go.push((v, c));
                         if let Some(hook) = unless_moved(v, self.scope_end_hook(function, v, data, arm_dropped)) {
-                            ls.push(v_if(
-                                Value::Call(
-                                    data.def_nr("OpDistinctStore"),
-                                    vec![Value::Var(v), Value::Var(c)],
-                                ),
-                                hook,
-                                Value::Null,
-                            ));
+                            ls.push(hook);
                         }
-                        ls.push(Value::Call(
-                            data.def_nr("OpFreeRefIfDistinct"),
-                            vec![Value::Var(v), Value::Var(c)],
-                        ));
+                        ls.push(Value::Call(data.def_nr("OpFreeRef"), vec![Value::Var(v)]));
                     } else if let Some(c) =
                         join_capture_witness(data, function, &self.capture_build_backing, v)
                     {

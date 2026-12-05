@@ -1614,3 +1614,75 @@ fn arm_written_joins(
     });
     out
 }
+
+/// loft#2756, `@FR-H-FreeTwice` — for each `(temp, captured local)` the scope pass recorded,
+/// let the temp go with a null (`OpNullRefSentinel`: a compiler temp's null releases nothing)
+/// right after the build stores the local into the closure record adopting it: the record
+/// releases that store from there on, and the temp's plain release at every exit frees it only
+/// on the exits before the build.  The adopting record is the one `capture_is_adopted` reads.
+pub(super) fn insert_lift_let_go(
+    code: &mut Value,
+    function: &Function,
+    data: &Data,
+    pairs: &[(u16, u16)],
+) {
+    let set_dbref = data.def_nr("OpSetDbRef");
+    let null = data.def_nr("OpNullRefSentinel");
+    for &(v, c) in pairs {
+        let Some(w) = adopting_record(data, function, c) else {
+            continue;
+        };
+        let builds = |n: &Value| {
+            n.any_node(&mut |m| {
+                matches!(m.unspan(), Value::Call(d, a) if *d == set_dbref
+                    && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == w)
+                    && matches!(a.get(2).map(Value::unspan), Some(Value::Var(x)) if *x == c))
+            })
+        };
+        let let_go = Value::Set(v, Box::new(Value::Call(null, Vec::new())));
+        place_after(code, &builds, &let_go);
+    }
+}
+
+/// The closure-record local whose type holds `c` as a capture: the record
+/// [`capture_is_adopted`] asks about.
+fn adopting_record(data: &Data, function: &Function, c: u16) -> Option<u16> {
+    let name = function.name(c);
+    (0..function.next_var()).find(|&w| {
+        is_record_local(function, w)
+            && matches!(function.tp(w), Type::Reference(r, _)
+                if data.def(*r).name.starts_with("__closure_")
+                    && (0..data.attributes(*r)).any(|a| capture_name(data, *r, a) == name))
+    })
+}
+
+/// Insert `stmt` after the first statement `hit` names, in the innermost statement list
+/// holding it: inside a closure build, right after the capture field's store and ahead of the
+/// build's `FnRef` and of any exit the scope pass lowered into the build (a returned closure).
+fn place_after(n: &mut Value, hit: &dyn Fn(&Value) -> bool, stmt: &Value) -> bool {
+    let list: Option<&mut Vec<Value>> = match n {
+        Value::Block(b) => Some(&mut b.operators),
+        Value::Loop(b) => Some(&mut b.operators),
+        Value::Insert(ops) => Some(ops),
+        _ => None,
+    };
+    if let Some(ops) = list {
+        for i in 0..ops.len() {
+            if !hit(&ops[i]) {
+                continue;
+            }
+            if place_after(&mut ops[i], hit, stmt) {
+                return true;
+            }
+            ops.insert(i + 1, stmt.clone());
+            return true;
+        }
+        return false;
+    }
+    match n {
+        Value::If(_, t, f) => place_after(t, hit, stmt) || place_after(f, hit, stmt),
+        Value::Set(_, v) => place_after(v, hit, stmt),
+        Value::Span(b) => place_after(&mut b.1, hit, stmt),
+        _ => false,
+    }
+}

@@ -201,6 +201,7 @@ pub(super) fn run_scan_phase(
         lift_join_witness: HashMap::default(),
         lift_extra_witnesses: HashMap::default(),
         lift_viewers: HashMap::default(),
+        lift_let_go: Vec::new(),
         late_owners: late_owners.clone(),
         skipped_viewers: HashSet::default(),
         value_hoists: Vec::new(),
@@ -751,6 +752,7 @@ pub(super) fn run_scan_phase(
         &reassigned_locals(&scopes),
     );
     lazy_buffer_mints(&mut code, &mut function, data);
+    super::capture_builds::insert_lift_let_go(&mut code, &function, data, &scopes.lift_let_go);
     function.set_capture_builds(std::mem::take(&mut scopes.capture_build_backing));
     function.set_adopter_released(scopes.adopter_released.drain().collect());
     data.definitions[d_nr as usize].code = code;
