@@ -131,6 +131,29 @@ return, a field, an argument) stays with the take-over.  `LOFT_NO_ESCAPE_MOVE=1`
   writes after the keep stay S9's.  Found on the way, on the tree before this work too: the
   `L-Escape/2749-…` cell panics (`store.rs:4678`) on the interpreter.
 
+*Record (2026-12-05) — S4 increments 2, 3 and 5a built* (tuxedo-work 2a1768b3fe … 90aa4ff06f).
+- **A user's local as the owner** (2): moved with a bare `Value::Null`, which both backends
+  treat as a let-go (no displaced free), only where `o` is dead after the escape on every path
+  (`dead_after_every`: re-minted, released or unread to the end, a loop's next pass included).
+  A bind's target counts as its re-mint (`o = O { … }` names `o` only as the target).
+- **A return or an outliving holder as the escape** (3): a bind `g = factory(O)` whose holder
+  its statement list never drops — returned, or declared outside `O`'s block — is itself the
+  escape, and the move follows the bind.  A holder may hold different owners on different
+  paths; each escape takes the owner its path's fact names.
+- **A field of the owner** (5a): `mk(o.inner)` at any depth, under the one candidate gate —
+  the closure's release runs every hook the owner's would (`Captured`), or the owner's type
+  owns nothing droppable.  A moved owner's end skips its drop (the null fails its presence
+  test), so an `Owner` plan over a hooked sibling stays with the take-over: the new cell
+  `L-CapOwn/2747-a-closure-over-an-unhooked-member-…` loses `d71` when that gate is dropped.
+- Take-over blocks (their run-time tests) per 2747 cell, from the tree before S4: parameter
+  15 (128) → 1 (8, c6: S9); field/element 20 (142) → 6 (56: c2's and c7's vector and element,
+  c8's writes after the keep); element 18 (216) → 10 (172); except 15 (100) → 9 (64);
+  vector 16 (114) → 16.  Every closure cell answers as before on both backends (strict
+  stores, poison, leak check); the issue's program and probe c3 answer `101` with none.
+- Falsified: no move placed → a use after free (field cell) and `303` (parameter cell).
+- Next: (4) vector owners — the parameter cell's literal `[0]`, the vector cell — and (5b)
+  element owners and the `Except`/`Element` plans.
+
 **S5 — the loop keep is a move (M).**  A record built in a loop pass and kept in an outer local
 (`if i == 1 { f = g; }`) moves into that local at the keep; the displaced value of `f` is
 released at the rebind, and a pass nobody kept releases its record at the pass end, as
