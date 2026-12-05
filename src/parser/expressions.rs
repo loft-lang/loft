@@ -876,6 +876,7 @@ impl Parser {
             for wt in self.vars.work_texts() {
                 ls.insert(0, v_set(wt, Value::Text(String::new())));
             }
+            self.head_cell_preamble(ls);
             // copy promoted arguments into their shadow locals at function entry.
             // #685 — a shadow that was flipped to a `__cell_<T>` (a scalar argument a
             // closure mutates) needs its cell ALLOCATED here as well: the seed is the
@@ -4404,6 +4405,15 @@ use a separate collection or add after the loop"
                 .whole_write(self.context, *v, self.vars.name(*v));
             return;
         }
+        // C18 step 3 — a local that may live in a head node: its facts wait for that decision.
+        if let Value::Var(src) = rhs.unspan()
+            && self.head_candidate(*src)
+        {
+            self.slot_links.note(self.context, *v, self.vars.name(*v));
+            let link = self.vars.name(*v).to_string();
+            self.head_links.push((self.context, link, *src));
+            return;
+        }
         let field = self.child_rec_place(rhs).is_some()
             || matches!(rhs.unspan(), Value::Call(d, _)
             if (*d as usize) < self.data.definitions.len()
@@ -4711,7 +4721,7 @@ use a separate collection or add after the loop"
                 .slot_links
                 .get(self.context, self.vars.name(v))
                 .unwrap_or_default();
-            if facts.field && facts.other && facts.whole {
+            if facts.field && facts.other && facts.whole && !self.head_link_refused(v) {
                 let name = self.vars.name(v).to_string();
                 diagnostic!(
                     self.lexer,
@@ -6033,6 +6043,15 @@ use a separate collection or add after the loop"
         // reads it to tell a re-point of a `&` link from a write through it.
         let rhs_link = op == "=" && self.amp_pending;
         self.assign_rhs_link = rhs_link;
+        if self.first_pass
+            && op == "="
+            && !rhs_link
+            && matches!(to.unspan(), Value::Var(_))
+            && let Value::Var(src) = code.unspan()
+            && self.head_candidate(*src)
+        {
+            self.head_copied.push((self.context, *src));
+        }
         // A right-hand side that reported its own error answers `void` because it failed:
         // that error is the one mistake, so the bind below adds none.
         let rhs_failed = self.lexer.diagnostics().error_count() > errors_before_rhs;
@@ -6527,6 +6546,24 @@ use a separate collection or add after the loop"
         // is coerced to the RefVar target in the annotated form).  A non-scalar source
         // keeps the single-indirect view from P1; a non-`Var` source is a later rung.
         if op == "=" && self.amp_pending {
+            if let Value::Var(src) = code.unspan() {
+                self.note_linked_local(*src);
+            }
+            // C18 step 3 — a local that keeps its frame slot cannot share a link with a field.
+            if !self.first_pass
+                && let (Value::Var(link), Value::Var(src)) = (to.unspan(), code.unspan())
+            {
+                self.refuse_mixed_head_link(*link, *src);
+            }
+            // C18 step 3 — a link to a head-node local is a field link: pass 1 typed it as a
+            // link to a variable, before the local had its head node.
+            if !self.first_pass
+                && var_nr != u16::MAX
+                && self.head_cell_of(code).is_some()
+                && matches!(self.vars.tp(var_nr), Type::RefVar(_))
+            {
+                self.vars.set_type(var_nr, Type::Unknown(0));
+            }
             // Through `base()`: a nullable source reaches the `&` lowering like its non-null
             // twin — and is then DECLINED there (`ref_var_type`), loudly.  Asked bare, the `?`
             // fell past every arm below and the `&` was silently a copy: `p = 7` left
@@ -11168,6 +11205,8 @@ use a separate collection or add after the loop"
         // only fault was that a closure further down assigned `t` (loft#1231).
         let annotated_var = match code {
             Value::Var(v_nr) if self.vars.exists(*v_nr) => Some(*v_nr),
+            // C18 step 3 — a head-node local's name reads as its field, the declaration's too.
+            _ if self.head_cell_of(code).is_some() => self.head_cell_of(code),
             _ => self.extract_boxed_var_from_lhs(code).filter(|&v_nr| {
                 self.vars.exists(v_nr)
                     && crate::parser::vectors::boxed_cell_def(self.vars.tp(v_nr), &self.data)
@@ -11258,15 +11297,20 @@ use a separate collection or add after the loop"
                     && matches!(self.vars.tp(v_nr).base(), Type::Unknown(0))
                     && matches!(tp.base(), Type::Vector(..))
                     && tp.any_node(&mut |t| matches!(t.base(), Type::Unknown(n) if *n != 0));
+                let head_cell = self.vars.head_cell(v_nr) != u32::MAX && !self.first_pass;
                 if annotated_stub {
                     self.vars.set_type(v_nr, tp.clone());
+                } else if head_cell {
+                    // C18 step 3 — the local is its head node; the annotation types the field.
                 } else if !place_view {
                     self.change_var_type(v_nr, &tp);
                 }
                 // (I-Join) — an EXPLICIT `: Type` annotation pins the variable's type, so
                 // it stays constrained (a wider write is a narrowing error).  An inferred
                 // local (no annotation) widens to the join instead (see parse_assign_op).
-                self.vars.set_annotated(v_nr);
+                if !head_cell {
+                    self.vars.set_annotated(v_nr);
+                }
                 if is_value_const {
                     self.vars.set_value_const(v_nr);
                     // `@FR-Const-ConstructExempt` — the declaration's own initialising bind

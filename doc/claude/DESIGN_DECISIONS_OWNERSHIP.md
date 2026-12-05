@@ -490,3 +490,34 @@ back, until C18 step 6); guards: the `loft-suite` cells
 5b.
 **Catalogue:** narrows `(B-RefType-Return)` · C18 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C183 — A linked local of a recursive type lives in a head node
+
+**Decision.** A local whose type is `τ` or `τ?` for a struct `τ` on a size cycle, and which a
+`&` link names (`cur = &head`) or which is handed to a `&` parameter, is stored as the field `f`
+of a record of its own, `__head<τ> { f: τ? }`, made at function entry with `f` absent.  Every
+use of the name is that field's use.  So every place a link to a list or tree node can name is a
+field, a re-point from the local to a child (`cur = &cur.next`) changes no kind, writes nothing,
+and the local reads every write made through the link.  Which locals get a head node is decided
+at the end of pass 1 from what pass 1 saw; nothing is told apart at run time.  A local keeps its
+frame slot where the head node would show in its meaning: a parameter (its caller decides its
+place), a local that is itself a link, one a link also binds to something other than a field (a
+place return of a `&` parameter), one copied whole (`x = head` copies where `x = h.f` views),
+and one a closure captures.  A link that names such a local AND a field is refused at the bind
+of the local, the way a text link that names two kinds of place is.  **Why.** A link that
+started at a frame slot and stepped into a child field had to change its kind on the way, which
+the run-time slot tag did (`SLOT_FIELD_BIT`) or which wrote the local (P3-D1).  The head node
+is what a programmer writes by hand for the same walk, and it is right in every cell of the
+head-node matrix (`link_matrix_headnode.py`, 300 of 300 on both backends).
+
+**Revisit when.** A program needs a linked local that is also copied or captured — the refusal
+names the hand-written head record as the cure — or the head node costs a measured allocation
+in a hot loop.
+**Holds at:** `@C183` — `src/parser/head_cells.rs` (`mint_head_cells`, the choice;
+`head_cell_read`, the use; `refuse_mixed_head_link`, the refusal) and the slot-link facts in
+`src/parser/expressions.rs`; `(B-OutOfLine)` in [formal/binding.md](formal/binding.md); switch
+`LOFT_NO_HEAD_CELL=1`; guards: the `loft-suite` cell
+`binding/B-OutOfLine/a-link-that-starts-at-a-local-walks-like-one-from-a-field` and the
+@PLN236 probes `p3-field-links/kind/i3`–`i5`.
+**Catalogue:** narrows `(B-OutOfLine)` · C18 step 3 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)

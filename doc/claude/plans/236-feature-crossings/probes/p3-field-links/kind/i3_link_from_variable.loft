@@ -1,8 +1,9 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P3 probe — where a link keeps the kind of its place (p3-field-links.md § The first design note, investigated).
-// The same statements from a variable: refused by `(B-OutOfLine)`'s clause, where i1 makes the write.
-// EXPECT: error: 'cur' is linked to a variable at one `&` bind and to a field at another
+// The same statements from a variable, which lives in a head node (C18 step 3): the link names a
+// field throughout and makes i1's write.
+// EXPECT: 1,9,2,3,.
 struct L { v: integer, next: L? }
 struct List { head: L?, n: integer }
 fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }

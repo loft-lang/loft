@@ -2700,6 +2700,9 @@ or build a local and use that."
             );
             self.data.definitions[self.context as usize].returned = tp;
         }
+        if closure_rec_d != u32::MAX && self.first_pass {
+            self.note_captured_head_candidates(closure_rec_d);
+        }
         if closure_rec_d != u32::MAX && !self.first_pass {
             // A5.6-1/2 (16-byte fn-ref + embedded closure):
             // Allocate and populate the closure record at lambda DEFINITION time.

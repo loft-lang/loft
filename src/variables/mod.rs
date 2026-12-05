@@ -412,6 +412,11 @@ pub struct Variable {
     /// local is seen through it (in place, or a null that ends the record): no write is dead.
     /// Read by the dead-assignment lints only.
     pub observed: bool,
+    /// `@FR-B-OutOfLine`, C18 step 3 (@PLN236) — the head-node struct this local lives in, or
+    /// `u32::MAX`.  A local of a type on a size cycle whose link is taken, or that is handed to
+    /// a `&τ?` parameter, is stored as field `f` of a record of its own, so every place a link
+    /// can name is a field (`Parser::head_cell_read`).  Set between pass 1 and its layout.
+    pub head_cell: u32,
     /// Sequence number of the first `Value::Set` node for this variable; `u32::MAX` = never defined.
     pub first_def: u32,
     /// Sequence number of the last `Value::Var` (or implicit `OpFreeText`/`OpFreeRef`) for this variable.
@@ -1202,6 +1207,7 @@ impl Function {
                 skip_free: r.skip_free,
                 captured: r.captured,
                 observed: false,
+                head_cell: u32::MAX,
                 caller_hidden_buf: r.caller_hidden_buf,
                 view_elided: r.view_elided,
                 text_view: false,
@@ -3649,6 +3655,7 @@ impl Function {
             skip_free: false,
             captured: false,
             observed: false,
+            head_cell: u32::MAX,
             first_def: u32::MAX,
             last_use: 0,
             pre_assigned_pos: u16::MAX,
@@ -3723,6 +3730,7 @@ impl Function {
             skip_free: self.variables[var as usize].skip_free,
             captured: false,
             observed: false,
+            head_cell: u32::MAX,
             first_def: u32::MAX,
             last_use: 0,
             pre_assigned_pos: u16::MAX,
@@ -3782,6 +3790,7 @@ impl Function {
             skip_free: false,
             captured: false,
             observed: false,
+            head_cell: u32::MAX,
             first_def: u32::MAX,
             last_use: 0,
             pre_assigned_pos: u16::MAX,
@@ -3840,6 +3849,7 @@ impl Function {
             skip_free: false,
             captured: false,
             observed: false,
+            head_cell: u32::MAX,
             first_def: u32::MAX,
             last_use: 0,
             pre_assigned_pos: u16::MAX,
@@ -6700,6 +6710,21 @@ impl Function {
     /// `@FR-H-RefHome` — a stored reference names `v`'s record: its writes are seen through it.
     pub fn set_observed(&mut self, v: u16) {
         self.variables[v as usize].observed = true;
+    }
+
+    /// C18 step 3 — the head-node struct `v` lives in (`Variable::head_cell`), `u32::MAX` for none.
+    #[must_use]
+    pub fn head_cell(&self, v: u16) -> u32 {
+        self.variables
+            .get(v as usize)
+            .map_or(u32::MAX, |x| x.head_cell)
+    }
+
+    /// C18 step 3 — store `v` as field `f` of a `cell` record from here on.
+    pub fn set_head_cell(&mut self, v: u16, cell: u32) {
+        if let Some(x) = self.variables.get_mut(v as usize) {
+            x.head_cell = cell;
+        }
     }
 
     /// Undo [`Self::set_captured`]: every record that captured `v` took a copy instead

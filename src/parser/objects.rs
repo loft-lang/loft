@@ -719,6 +719,14 @@ impl Parser {
         name_pos: &Position,
     ) -> Type {
         let t = self.parse_var_inner(code, name, parent_tp, name_pos);
+        // C18 step 3 — a linked local of a type on a size cycle lives in a head node.
+        if !self.first_pass
+            && let Value::Var(v) = code
+            && self.vars.head_cell(*v) != u32::MAX
+        {
+            let v = *v;
+            return self.head_cell_read(code, v);
+        }
         // A local whose latest pass-1 bind had no type yet reads as untyped there, as a fresh
         // local bound from that call would (`Function::pass1_untyped_bind`).
         if self.first_pass
