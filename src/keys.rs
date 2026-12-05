@@ -3863,6 +3863,15 @@ pub fn join_backing_disarm() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_JOIN_BACKING_DISARM"))
 }
 
+/// `LOFT_NO_LITERAL_MEMBER_VIEW=1` — a droppable member of a struct-literal temp handed as an
+/// argument or read through (`take(O { h: H { … } }.h)`) is copied out again, as before loft#2751:
+/// the copy and the literal's cascade both release the member (`Parser::call_member_view`).
+#[must_use]
+pub fn literal_member_view() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_MEMBER_VIEW"))
+}
+
 /// `LOFT_NO_NCC_WITNESS_HANDOVER=1` — a witnessed local rebound in a loop from a `??` keeps viewing
 /// the subject temp's store, as before loft#2699: the temp releases it at its re-entry, before the
 /// next pass's value reads the local (`for … { x = alt(x) ?? x }`).

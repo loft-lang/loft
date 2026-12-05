@@ -27,7 +27,9 @@ impl Parser {
     /// which keeps whatever lowering it had.  Asked for a projection a chain reads on
     /// (`mk_s(130).h.id`) and for one handed to a call as an argument (`take(mk().h)`) — an
     /// argument binds without copying (`(F-ParamHeap)`); never for one BOUND to a name, which is a
-    /// written copy the rules refuse or lease.
+    /// written copy the rules refuse or lease.  A member of a struct-literal temp
+    /// (`take(O { … }.h)`) is read through the work-ref the literal already delivers into
+    /// (loft#2751).
     pub(crate) fn call_member_view(&mut self, proj: &Value, d_nr: u32) -> Option<(Value, Type)> {
         if self.first_pass || !self.data.owns_droppable(d_nr) {
             return None;
@@ -40,6 +42,21 @@ impl Parser {
             "OpGetField" | "OpGetVector" | "OpVectorRef"
         ) {
             return None;
+        }
+        // loft#2751 — a member of a STRUCT-LITERAL temp (`take(O { h: H { … } }.h)`) is the
+        // same shape one step earlier: the literal's block already delivers its record into a
+        // work-ref that owns it and releases it, whole, at that work-ref's scope end (the block's
+        // type names it).  So the member is read where it lives, through that owner, and the
+        // copy that made a second `H` — released by the copy AND by the literal's cascade — is
+        // not made (`@FR-H-Drop`, `(H-Lease)`: one structure, one release).
+        if let Some(Value::Block(bl)) = pargs.first().map(Value::unspan)
+            && bl.name == "Object"
+            && crate::keys::literal_member_view()
+            && let Type::Reference(_, deps) = &bl.result
+            && !deps.is_empty()
+        {
+            let tp = Type::Reference(d_nr, deps.clone());
+            return Some((Value::Call(*pd, pargs.clone()), tp));
         }
         let Some(Value::Call(fd, _)) = pargs.first().map(Value::unspan) else {
             return None;
