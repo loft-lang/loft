@@ -880,9 +880,85 @@ impl Parser {
         }
         let pp = i32::from(self.database.position(some_kt, "payload"));
         let skt = i32::from(skt);
+        let literal = self.tagged_place_literal(field, pp, bl)?;
+        let wview = Type::Enum(syn, true, crate::data::Deps::frame1(literal.host));
+        let view = Type::Reference(struct_d, crate::data::Deps::frame1(literal.host));
+        let wrap = self.demote_local("demote_wrap", &wview);
+        let placed = self.demote_local("demote_old", &view);
+        let child = self.demote_local("demote_child", &wview);
+        let k = Value::Int(kt);
+        let sk = Value::Int(skt);
+        let read = self.cl("OpRefFromChildRec", std::slice::from_ref(field));
+        let claim = self.cl("OpChildRec", &[field.clone(), k.clone()]);
+        let is_null = self.cl("OpRefIsNull", &[Value::Var(wrap)]);
+        let given = v_if(is_null, v_set(wrap, claim), Value::Null);
+        let tag = self.cl("OpGetEnum", &[Value::Var(wrap), Value::Int(0)]);
+        let tag = self.cl("OpConvIntFromEnum", &[tag]);
+        let absent = self.cl("OpEqInt", &[tag, Value::Int(0)]);
+        let clear = self.cl("OpClearKeyed", &[Value::Var(wrap), k.clone()]);
+        let fresh = vec![clear, self.mark_present(wrap)];
+        let payload = self.cl(
+            "OpGetField",
+            &[Value::Var(wrap), Value::Int(pp), sk.clone()],
+        );
+        let place = self.cl("OpPlaceRecord", &[payload.clone(), sk.clone()]);
+        let out = self.cl(
+            "OpMoveField",
+            &[payload.clone(), Value::Var(placed), sk.clone()],
+        );
+        let g = self.cl(
+            "OpGetField",
+            &[payload, Value::Int(literal.g_off), k.clone()],
+        );
+        let claim_g = self.cl("OpChildRec", &[g, k]);
+        let child_payload = self.cl(
+            "OpGetField",
+            &[Value::Var(child), Value::Int(pp), sk.clone()],
+        );
+        let back = self.cl(
+            "OpMoveField",
+            &[Value::Var(placed), child_payload, sk.clone()],
+        );
+        let free = self.cl("OpFreeRecordIn", &[Value::Var(placed), sk]);
+        let demote = vec![
+            v_set(placed, place),
+            out,
+            v_set(child, claim_g),
+            self.mark_present(child),
+            back,
+            free,
+        ];
+        let mut list = vec![
+            v_set(wrap, read),
+            given,
+            v_if(
+                absent,
+                v_block(fresh, Type::Void, "demote_place_fresh"),
+                v_block(demote, Type::Void, "demote_place"),
+            ),
+        ];
+        list.extend(literal.writes.iter().map(|wr| {
+            let mut c = wr.clone();
+            rename_var(&mut c, literal.tmp, wrap);
+            c
+        }));
+        crate::rewrite_census::fired("R-Demote/place", 1);
+        Some(v_block(list, Type::Void, "demote_place_write"))
+    }
+
+    /// The literal [`Self::place_demote_tagged`] rewrites, read off its `Some` record: the
+    /// record `tmp`, the offset of the field that links the place's own wrapper, the other
+    /// writes (each rooted at `tmp`'s payload `OpGetField(tmp, pp, _)`) and the place's root.
+    /// `None` for any other shape.
+    fn tagged_place_literal(
+        &self,
+        field: &Value,
+        pp: i32,
+        bl: &crate::data::Block,
+    ) -> Option<TaggedPlaceLiteral> {
         let ops: Vec<&Value> = bl.operators.iter().map(Value::unspan).collect();
-        let n = ops.len();
-        if n < 4 {
+        let last = ops.len().checked_sub(1)?;
+        if last < 3 {
             return None;
         }
         let at_db =
@@ -894,42 +970,41 @@ impl Parser {
             return None;
         };
         let tmp = *tmp;
-        if self.data.def(*db).name() != "OpDatabase" || ops[n - 1] != &Value::Var(tmp) {
+        if self.data.def(*db).name() != "OpDatabase" || ops[last] != &Value::Var(tmp) {
             return None;
         }
         let set_child = self.data.def_nr("OpSetChildRec");
         let get_field = self.data.def_nr("OpGetField");
         let set_enum = self.data.def_nr("OpSetEnum");
         let from_child = self.data.def_nr("OpRefFromChildRec");
-        // `OpGetField(tmp, pp, skt)`: the payload a write is rooted at.
         let payload_of_tmp = |v: &Value| {
-            matches!(v.unspan(), Value::Call(g, a) if *g == get_field
-                && a.len() == 3
-                && a[0].unspan() == &Value::Var(tmp)
-                && a[1].unspan() == &Value::Int(pp))
+            matches!(v.unspan(), Value::Call(gf, ga) if *gf == get_field
+                && ga.len() == 3
+                && ga[0].unspan() == &Value::Var(tmp)
+                && ga[1].unspan() == &Value::Int(pp))
         };
-        let mut g_off: Option<i32> = None;
-        let mut writes: Vec<Value> = Vec::new();
         // The literal's field writes, an `Insert` group flattened.
         let mut body: Vec<&Value> = Vec::new();
-        for op in &ops[at_db + 1..n - 1] {
+        for op in &ops[at_db + 1..last] {
             match op {
                 Value::Insert(group) => body.extend(group.iter().map(Value::unspan)),
                 other => body.push(other),
             }
         }
+        let mut g_off: Option<i32> = None;
+        let mut writes: Vec<Value> = Vec::new();
         for op in &body {
-            if let Value::Call(d, a) = op {
+            if let Value::Call(d, args) = op {
                 // the tag the literal sets: the rewrite sets it itself
-                if *d == set_enum && a.first().map(Value::unspan) == Some(&Value::Var(tmp)) {
+                if *d == set_enum && args.first().map(Value::unspan) == Some(&Value::Var(tmp)) {
                     continue;
                 }
                 // the one link of the place's own wrapper into the payload's `g`
                 if *d == set_child
-                    && a.len() == 3
-                    && matches!(a[1].unspan(), Value::Call(r, ra) if *r == from_child
+                    && args.len() == 3
+                    && matches!(args[1].unspan(), Value::Call(rf, ra) if *rf == from_child
                         && ra.first().map(Value::unspan) == Some(field.unspan()))
-                    && let Value::Call(gf, ga) = a[0].unspan()
+                    && let Value::Call(gf, ga) = args[0].unspan()
                     && *gf == get_field
                     && ga.first().is_some_and(payload_of_tmp)
                     && let Some(Value::Int(off)) = ga.get(1).map(Value::unspan)
@@ -949,104 +1024,63 @@ impl Parser {
             }
         });
         let host = *roots.first()?;
-        // Every mention of `tmp` is the root of a payload write.
-        let mut bare_tmp = false;
-        for w in &writes {
-            if roots.iter().any(|v| w.reads_var(*v)) {
+        // No write reads the place's root, and every mention of `tmp` roots a payload write.
+        fn bare(v: &Value, tmp: u16, ok: &dyn Fn(&Value) -> bool) -> bool {
+            if ok(v) {
+                return false;
+            }
+            if v.names_var_here(tmp) {
+                return true;
+            }
+            let mut hit = false;
+            v.for_each_child(&mut |c| hit |= bare(c, tmp, ok));
+            hit
+        }
+        for wr in &writes {
+            if roots.iter().any(|v| wr.reads_var(*v)) || bare(wr, tmp, &payload_of_tmp) {
                 return None;
             }
-            fn count(v: &Value, tmp: u16, ok: &dyn Fn(&Value) -> bool, bad: &mut bool) {
-                if ok(v) {
-                    return;
-                }
-                if v.names_var_here(tmp) {
-                    *bad = true;
-                    return;
-                }
-                v.for_each_child(&mut |c| count(c, tmp, ok, bad));
-            }
-            count(w, tmp, &payload_of_tmp, &mut bare_tmp);
         }
-        if bare_tmp {
-            return None;
-        }
-        let wview = Type::Enum(syn, true, crate::data::Deps::frame1(host));
-        let view = Type::Reference(struct_d, crate::data::Deps::frame1(host));
-        let mk = |p: &mut Self, name: &str, tp: &Type| {
-            let v = p.create_unique(name, tp);
-            p.vars.defined(v);
-            p.vars.set_skip_free(v);
-            v
-        };
-        let w = mk(self, "demote_wrap", &wview);
-        let placed = mk(self, "demote_old", &view);
-        let child = mk(self, "demote_child", &wview);
-        let k = Value::Int(kt);
-        let sk = Value::Int(skt);
-        let read = self.cl("OpRefFromChildRec", std::slice::from_ref(field));
-        let claim = self.cl("OpChildRec", &[field.clone(), k.clone()]);
-        let is_null = self.cl("OpRefIsNull", &[Value::Var(w)]);
-        let given = v_if(is_null, v_set(w, claim), Value::Null);
-        let tag = self.cl("OpGetEnum", &[Value::Var(w), Value::Int(0)]);
-        let tag = self.cl("OpConvIntFromEnum", &[tag]);
-        let absent = self.cl("OpEqInt", &[tag, Value::Int(0)]);
-        let clear = self.cl("OpClearKeyed", &[Value::Var(w), k.clone()]);
-        let mark = |p: &mut Self, v: u16| {
-            p.cl(
-                "OpSetEnum",
-                &[Value::Var(v), Value::Int(0), Value::Enum(2, u16::MAX)],
-            )
-        };
-        let fresh = vec![clear, mark(self, w)];
-        let payload = self.cl("OpGetField", &[Value::Var(w), Value::Int(pp), sk.clone()]);
-        let place = self.cl("OpPlaceRecord", &[payload.clone(), sk.clone()]);
-        let out = self.cl(
-            "OpMoveField",
-            &[payload.clone(), Value::Var(placed), sk.clone()],
-        );
-        let g = self.cl("OpGetField", &[payload, Value::Int(g_off), k.clone()]);
-        let claim_g = self.cl("OpChildRec", &[g, k]);
-        let child_payload = self.cl(
-            "OpGetField",
-            &[Value::Var(child), Value::Int(pp), sk.clone()],
-        );
-        let back = self.cl(
-            "OpMoveField",
-            &[Value::Var(placed), child_payload, sk.clone()],
-        );
-        let free = self.cl("OpFreeRecordIn", &[Value::Var(placed), sk]);
-        let demote = vec![
-            v_set(placed, place),
-            out,
-            v_set(child, claim_g),
-            mark(self, child),
-            back,
-            free,
-        ];
-        let mut list = vec![
-            v_set(w, read),
-            given,
-            v_if(
-                absent,
-                v_block(fresh, Type::Void, "demote_place_fresh"),
-                v_block(demote, Type::Void, "demote_place"),
-            ),
-        ];
-        for wr in &writes {
-            let mut c = wr.clone();
-            fn swap(v: &mut Value, from: u16, to: u16) {
-                if let Value::Var(x) = v
-                    && *x == from
-                {
-                    *x = to;
-                    return;
-                }
-                v.for_each_child_mut(&mut |c| swap(c, from, to));
-            }
-            swap(&mut c, tmp, w);
-            list.push(c);
-        }
-        crate::rewrite_census::fired("R-Demote/place", 1);
-        Some(v_block(list, Type::Void, "demote_place_write"))
+        Some(TaggedPlaceLiteral {
+            tmp,
+            g_off,
+            writes,
+            host,
+        })
     }
+
+    /// A compiler local of the demote that borrows: it views `h`'s store and frees nothing.
+    fn demote_local(&mut self, name: &str, tp: &Type) -> u16 {
+        let v = self.create_unique(name, tp);
+        self.vars.defined(v);
+        self.vars.set_skip_free(v);
+        v
+    }
+
+    /// `OpSetEnum(v, 0, Some)`: a tagged record marked present.
+    fn mark_present(&mut self, v: u16) -> Value {
+        self.cl(
+            "OpSetEnum",
+            &[Value::Var(v), Value::Int(0), Value::Enum(2, u16::MAX)],
+        )
+    }
+}
+
+/// What [`Parser::tagged_place_literal`] reads off a literal written into a linked field.
+struct TaggedPlaceLiteral {
+    tmp: u16,
+    g_off: i32,
+    writes: Vec<Value>,
+    host: u16,
+}
+
+/// `v` with every `Var(from)` renamed `to`.
+fn rename_var(v: &mut Value, from: u16, to: u16) {
+    if let Value::Var(x) = v
+        && *x == from
+    {
+        *x = to;
+        return;
+    }
+    v.for_each_child_mut(&mut |c| rename_var(c, from, to));
 }
