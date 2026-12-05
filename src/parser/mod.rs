@@ -1833,6 +1833,10 @@ pub struct Parser {
     /// so `x?` reuses the whole `??` emission path and is bytecode-identical to a
     /// hand-written `x ?? <default>`.  Set at the `?` site, taken exactly once.
     pub(crate) pending_default_rhs: Option<(Value, Type)>,
+    /// loft#2754 — the `??` about to be read has, as its left side, an UNPARENTHESISED `||`,
+    /// `&&` or comparison that `parse_operators` just combined: a test, never null, that the
+    /// coalesce cannot discharge (`build_null_coalesce_default_inner` takes it).
+    pub(crate) coalesce_lhs_is_test: bool,
     /// @PLN116 `x?` — a synthetic default-value SOURCE for the postfix operator, used
     /// when the default must be parsed IN the `??` right-operand context rather than
     /// pre-built (an empty collection `[]`, whose ownership view-model depends on that
@@ -2647,6 +2651,7 @@ impl Parser {
             store_ctx: Vec::new(),
             admit_unwrap: 0,
             pending_default_rhs: None,
+            coalesce_lhs_is_test: false,
             pending_default_src: None,
             pending_link_slot: Vec::new(),
             slot_nulled: HashMap::new(),

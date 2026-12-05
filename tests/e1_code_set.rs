@@ -166,6 +166,12 @@ const CODES: &[(&str, &str)] = &[
          #c \"big\" \"int(int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int)\"\n\
          fn main() { print(\"{big(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33)}\"); }",
     ),
+    // loft#2754 — `??` after an unparenthesised `&&`, `||` or comparison coalesces the whole
+    // test, which is never null: the precedence trap, refused whatever the default's type.
+    (
+        "coalesce-of-a-test",
+        "fn main() { k = 3; print(\"{k == 1 ?? 5}\"); }",
+    ),
     (
         "coalesce-default-type-mismatch",
         "fn main() { n: integer? = null; print(\"{n ?? \\\"x\\\"}\"); }",

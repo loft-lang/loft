@@ -2324,6 +2324,10 @@ impl Parser {
             if level < precedence || level >= ceiling {
                 return current_type;
             }
+            // loft#2754 — `??` after a run of `||`, `&&` or a comparison at THIS operand: its
+            // left side is that whole test, unparenthesised (a parenthesised one is a primary
+            // and leaves `ceiling` untouched).  Levels 1–3 of `OPERATORS`.
+            self.coalesce_lhs_is_test = level == 0 && (1..=3).contains(&ceiling);
             current_type = self.level_run(
                 var_tp,
                 code,
@@ -2334,6 +2338,7 @@ impl Parser {
                 orig_dest.as_ref(),
                 operand_pos,
             );
+            self.coalesce_lhs_is_test = false;
             ceiling = level;
         }
     }
@@ -4655,6 +4660,41 @@ impl Parser {
             }
             _ => lhs_type,
         };
+        // `@FR-N-Coal` — `e ?? d` discharges a `τ?`, and a TEST is never null: a comparison,
+        // `&&` or `||` answers `true` or `false`.  So a `??` whose left side is one has nothing
+        // to discharge and its default never runs — and it is nearly always the precedence
+        // trap, `??` binding looser than all three: `y > 0.0 && x / l ?? 0.0 > 9.0` reads
+        // `(y > 0.0 && x / l) ?? (0.0 > 9.0)`, a test that is true for `x / l` = 1.5 (loft#2754).
+        // Refused whatever the default's type, so the mismatch below is not said as well.  A
+        // PARENTHESISED test (`(a && b) ?? d`) is written on purpose and stays a dead default.
+        let test_coalesced = std::mem::take(&mut self.coalesce_lhs_is_test)
+            && self.pending_default_src.is_none()
+            && self.pending_default_rhs.is_none()
+            && matches!(lhs_type.base(), Type::Boolean);
+        if test_coalesced && !self.first_pass {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                code = "coalesce-of-a-test",
+                "the left side of this `??` is a whole test — a comparison, `&&` or `||` — which \
+                 is never null, so its default never runs; `??` binds looser than all three, so \
+                 parenthesise the coalesce where its default belongs: `a && (b ?? d) > c`",
+            );
+            // No `edit`: which operand the default belongs to is the author's to say.
+            self.lexer.fix_last(crate::diagnostics::Fix {
+                kind: crate::diagnostics::FixKind::Conditional,
+                title: "parenthesise the coalesce around the operand it gives a default to"
+                    .to_string(),
+                condition: Some(
+                    "the default is meant for the last operand of the test — if the whole test \
+                     was meant, the `?? <default>` can never run and is deleted instead"
+                        .to_string(),
+                ),
+                edit: None,
+                concept: "null coalescing",
+                concept_ref: "@F2",
+            });
+        }
         let mut rhs = Value::Null;
         let rhs_pos = *self.lexer.peek_pos();
         // Thread the LHS BASE type as the default's hint when the context gives
@@ -5018,6 +5058,7 @@ impl Parser {
         // it (a library's one unresolved name gave sixteen).
         if !self.convert_admitting(&mut rhs, &rhs_type, &result_type)
             && !self.first_pass
+            && !test_coalesced
             && !matches!(result_type.unrewritten(), Type::Never)
         {
             // @PLN102 arc-E — `convert` FAILED: the default `d` is not assignable to the
