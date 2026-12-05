@@ -71,6 +71,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C183](DESIGN_DECISIONS_OWNERSHIP.md#c183--a-linked-local-of-a-recursive-type-lives-in-a-head-node) — A linked local of a recursive type lives in a head node
 - [C184](DESIGN_DECISIONS_OWNERSHIP.md#c184--two--arguments-one-inside-the-other-are-refused-where-the-callee-writes-the-outer-whole) — Two `&` arguments, one inside the other, are refused where the callee writes the outer whole
 - [C185](DESIGN_DECISIONS_OWNERSHIP.md#c185--a-write-through-a--parameter-lands-when-the-callee-makes-it) — A write through a `&` parameter lands when the callee makes it
+- [C186](DESIGN_DECISIONS_OWNERSHIP.md#c186--a-link-to-an-element-of-a-keyed-collection-names-a-place-under-its-key) — A link to an element of a keyed collection names a place under its key
 - [C188](DESIGN_DECISIONS_OWNERSHIP.md#c188--a-plain-parameter-handed-to-a-callee-that-writes-it-whole-is-rebound-at-the-hand-off) — A plain parameter handed to a callee that writes it whole is rebound at the hand-off
 
 ## Syntax, names and calls — [DESIGN_DECISIONS_SYNTAX.md](DESIGN_DECISIONS_SYNTAX.md)
