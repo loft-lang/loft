@@ -4562,7 +4562,7 @@ pub(crate) fn discharged_variable(v: &Value) -> Option<&Value> {
 /// Recognised by what the builder BUILDS: the absent arm is the sentinel, the present arm a
 /// field read of a slot, and the condition the discriminant test of that SAME slot.  A
 /// user's `if` with a sentinel arm is not a projection (see [`variant_check_subject`]).
-fn tag_read_payload<'a>(
+pub(crate) fn tag_read_payload<'a>(
     data: &Data,
     cond: &Value,
     then_arm: &'a Value,
@@ -10281,26 +10281,52 @@ fn callee_written_params(
 /// its type depends on, to a fixpoint (a link re-pointed from another link).  A user's plain
 /// bind is no link: it copies (`@FR-B-Copy`), and a write through it reaches nothing else.
 fn links_reach_their_places(func: &crate::variables::Function, written: &mut HashSet<u16>) {
-    let mut todo: Vec<u16> = written.iter().copied().collect();
-    while let Some(v) = todo.pop() {
+    // Allocation-free (the summary walks every function of every compile): each pass adds
+    // one variable a written link reaches, until none is left; the sets are small.
+    let is_link = |v: u16| {
         // A table the scope pass holds out of `data` while it rewrites that function reads
         // empty: nothing to follow there.
-        if v >= func.count() {
-            continue;
-        }
-        let link = !func.is_argument(v)
+        v < func.count()
+            && !func.is_argument(v)
             && (func.is_compiler_generated(v)
                 || func.is_amp_link(v)
                 || func.is_amp_container_link(v)
-                || matches!(func.tp(v).base(), Type::RefVar(_)));
-        if !link {
-            continue;
-        }
-        for d in func.tp(v).depend() {
-            if written.insert(d) {
-                todo.push(d);
+                || matches!(func.tp(v).base(), Type::RefVar(_)))
+    };
+    loop {
+        let reached = written
+            .iter()
+            .copied()
+            .filter(|&v| is_link(v))
+            .find_map(|v| {
+                direct_deps(func.tp(v))
+                    .and_then(|deps| deps.iter().copied().find(|d| !written.contains(d)))
+            });
+        match reached {
+            Some(d) => {
+                written.insert(d);
             }
+            None => break,
         }
+    }
+}
+
+/// The variables a type depends on, borrowed — [`Type::depend`] without its copy, for the
+/// kinds a link can have; `None` for a tuple or a type with no deps.
+fn direct_deps(tp: &Type) -> Option<&[u16]> {
+    match tp {
+        Type::Text(dep)
+        | Type::Reference(_, dep)
+        | Type::Index(_, _, dep)
+        | Type::Radix(_, _, dep)
+        | Type::Trie(_, _, dep)
+        | Type::Hash(_, _, dep)
+        | Type::Sorted(_, _, dep)
+        | Type::Enum(_, _, dep)
+        | Type::Vector(_, dep)
+        | Type::Function(_, _, dep, ..) => Some(dep),
+        Type::RefVar(inner) | Type::Optional(inner) => direct_deps(inner),
+        _ => None,
     }
 }
 

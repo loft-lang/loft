@@ -5152,11 +5152,20 @@ impl Parser {
         let Some(td) = self.vars.tp(buf_var).base().heap_def_nr() else {
             return false;
         };
+        // An INLINE tagged slot is left partly unwritten by a literal (`@FR-L-Null-Tag`); an
+        // out-of-line one is a link the literal writes whole, a `null` included
+        // (`@FR-B-OutOfLine`, `@C182`).
         let nullable_field = |d: u32| {
-            self.data.def(d).attributes().iter().any(|a| {
-                matches!(&a.typedef, Type::Enum(e, true, _)
-                    if self.data.def(*e).name().starts_with("__nullable<"))
-            })
+            self.data
+                .def(d)
+                .attributes()
+                .iter()
+                .enumerate()
+                .any(|(i, a)| {
+                    matches!(&a.typedef, Type::Enum(e, true, _)
+                        if self.data.def(*e).name().starts_with("__nullable<"))
+                        && !self.data.field_is_out_of_line(d, i)
+                })
         };
         if self.data.def_type(td) == DefType::Enum {
             return !self

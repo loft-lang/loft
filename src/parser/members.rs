@@ -582,7 +582,17 @@ impl Parser {
             if *g != gf || ga.len() != 3 || !matches!(ga[1].unspan(), Value::Int(_)) {
                 return None;
             }
-            match ga[0].unspan() {
+            // `@C182` — a linked tagged child is read through its wrapper's payload
+            // (`if tag(W) W.payload else sentinel`): the chain goes on at `W`.
+            let mut base = ga[0].unspan();
+            if let Value::If(c, t, e) = base
+                && let Some(payload) = crate::use_analysis::tag_read_payload(&self.data, c, t, e)
+                && let Value::Call(pg, pa) = payload.unspan()
+                && *pg == gf
+            {
+                base = pa.first()?.unspan();
+            }
+            match base {
                 // A field link that keeps `field` itself.
                 Value::Var(v) => {
                     let keeps = matches!(field.unspan(), Value::Var(slot)
@@ -608,7 +618,7 @@ impl Parser {
     /// subtree lay inside the record the write replaces, which nothing reads afterwards — a
     /// view of it live across the write is copied at its bind, as for any write that may be
     /// null (B-Disturb).  `LOFT_NO_MOVE_CHILD=1` keeps the copy.
-    fn move_child(&mut self, field: &Value, kt: i32, val: &Value) -> Option<Value> {
+    pub(crate) fn move_child(&mut self, field: &Value, kt: i32, val: &Value) -> Option<Value> {
         if self.first_pass || kt <= 0 || !move_child_enabled() {
             return None;
         }

@@ -730,12 +730,8 @@ impl Parser {
         {
             return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
         }
-        // A literal wrapped and read back (`cur = Tree { … }` through a `&Tree?` link): the
-        // slot read's one source is the `Some` literal, written as that literal.
-        if let Some(lit) = Self::slot_read_of_literal(val)
-            && let Some(built) = self.tagged_literal_in_child(field, kt, &lit)
-        {
-            return built;
+        if let Some(done) = self.linked_tag_move_or_build(field, kt, syn, val) {
+            return done;
         }
         // Another linked field read whole (`t.left = t.left!.right`): the value is that field's
         // tagged record, absent or present, and is copied as it is.
@@ -1125,6 +1121,43 @@ impl Parser {
         self.vars.set_skip_free(w);
         crate::rewrite_census::fired("R-InPlaceLiteral/child", 1);
         Some(Value::Insert(ops))
+    }
+
+    /// The two forms of [`Self::linked_tag_set`] that copy nothing: `@FR-B-OutOfLine`'s MOVE
+    /// over the wrapper — a child read rooted at the field's own child (`cur = cur.left`
+    /// through a link, `t.left = t.left!.right`), whole or read back through a slot read,
+    /// installs that child's wrapper by its number — and a `Some` literal wrapped and read
+    /// back (`cur = Tree { … }` through a `&Tree?` link), built in the field's wrapper.
+    fn linked_tag_move_or_build(
+        &mut self,
+        field: &Value,
+        kt: i32,
+        syn: u32,
+        val: &Value,
+    ) -> Option<Value> {
+        let whole = (self.linked_tag_read(val) == Some(syn)).then_some(val);
+        if let Some(src) = whole.or_else(|| Self::slot_read_source(val))
+            && let Some(moved) = self.move_child(field, kt, src)
+        {
+            return Some(moved);
+        }
+        let lit = Self::slot_read_of_literal(val)?;
+        self.tagged_literal_in_child(field, kt, &lit)
+    }
+
+    /// The value a tagged slot read unwraps: `{ x = <src>; if tag(x) … payload(x) else
+    /// sentinel }` answers `src`.
+    fn slot_read_source(val: &Value) -> Option<&Value> {
+        let Value::Block(rd) = val.unspan() else {
+            return None;
+        };
+        if rd.name != "nullable_slot_read" || rd.operators.len() != 2 {
+            return None;
+        }
+        match rd.operators[0].unspan() {
+            Value::Set(_, src) => Some(src),
+            _ => None,
+        }
     }
 
     /// The `Some` literal a tagged slot read reads back: `{ x = NullableSome{…}; if tag(x) …
