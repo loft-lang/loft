@@ -9870,9 +9870,16 @@ impl Parser {
     fn var_bound_from_fresh_call(&self, l: &[Value], v: u16) -> bool {
         fn fresh_call(rhs: &Value, this: &Parser) -> bool {
             match rhs.unspan() {
+                // A file read (`f#read(n) as vector<T>`) fills a temp of its own and answers it:
+                // renamed onto the buffer, the bind re-pointed the caller's handle at that store,
+                // which no one released — one leak per call (loft#2760).
                 Value::Block(bl) => matches!(
                     bl.name,
-                    "Vector comprehension" | "reduce" | "iter_vec" | "predicted_vec_call"
+                    "Vector comprehension"
+                        | "reduce"
+                        | "iter_vec"
+                        | "predicted_vec_call"
+                        | "reading file"
                 ),
                 Value::CallRef(_, _) => true,
                 Value::Call(d, args) => {
