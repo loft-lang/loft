@@ -1,0 +1,9 @@
+// @FR-S-Inline P3 control: the expectation is wrong on purpose (the length is 3).
+// @CONTROL
+// @EXPECT: control 4
+struct S16 { k: integer, v: integer }
+fn main() {
+  h: hash<S16[k]> = [];
+  for i in 0..3 { h += [S16 { k: i, v: i }]; }
+  println("control {len(h)}");
+}

@@ -79,7 +79,7 @@
 <h2 id="iterating-a-hash">Iterating a Hash</h2>
 <p><code>for e in h { ... }</code> walks the hash in ascending key order.  The loop variable has the same shape as a <code>sorted&lt;T&gt;</code> iteration — a <code>reference&lt;T&gt;</code> with <code>#index</code>, <code>#count</code>, and <code>#first</code> available.  Multi-field keys sort lexicographically.</p>
 <p>Under the hood the compiler builds a one-shot sorted snapshot of the hash's record-numbers and walks it, so iteration cost is O(n) + O(n log n) per <code>for</code>, not amortised across calls.  For a hot loop, pair the hash with a <code>vector&lt;T&gt;</code> or <code>sorted&lt;T[k]&gt;</code> on the same record type and iterate the companion collection.</p>
-<p><code>e#remove</code> is rejected at compile time — the snapshot is detached from the hash, so removing from it would not actually remove from the hash. Use <code>h[key] = null</code> to remove an entry. Adding the values up cannot show you the order — a sum is the same whichever way you walk. Collect the keys instead: they come out alphabetically, not in the order they went in.</p>
+<p><code>e#remove</code> removes the record from the hash itself, as <code>h[key] = null</code> does, and the walk goes on with the next record of its snapshot; a record added during the walk is not visited. Adding the values up cannot show you the order — a sum is the same whichever way you walk. Collect the keys instead: they come out alphabetically, not in the order they went in.</p>
 <pre><code>  sum = <span class="nm">0</span>;
   order = <span class="st">""</span>;
   <span class="kw">for</span> e <span class="kw">in</span> c.lookup { sum += e.v; order += <span class="st">"{e.t} "</span>; }
@@ -186,9 +186,9 @@ fn main() {
   // loop, pair the hash with a `vector&lt;T&gt;` or `sorted&lt;T[k]&gt;` on the same
   // record type and iterate the companion collection.
   //
-  // `e#remove` is rejected at compile time — the snapshot is detached from
-  // the hash, so removing from it would not actually remove from the hash.
-  // Use `h[key] = null` to remove an entry.
+  // `e#remove` removes the record from the hash itself, as `h[key] = null`
+  // does, and the walk goes on with the next record of its snapshot; a record
+  // added during the walk is not visited.
   // Adding the values up cannot show you the order — a sum is the same whichever way you walk.
   // Collect the keys instead: they come out alphabetically, not in the order they went in.
   sum = 0;

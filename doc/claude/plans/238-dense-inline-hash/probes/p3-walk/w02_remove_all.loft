@@ -1,0 +1,15 @@
+// @FR-I-Remove — every record removed by the walk that gives it, then the table reused:
+// 0 left; 5 added (k 10…14), Σ 60.
+// @EXPECT: all 50 0 5 60
+struct S16 { k: integer, v: integer }
+fn main() {
+  h: hash<S16[k]> = [];
+  for i in 0..50 { h += [S16 { k: i, v: i }]; }
+  n = 0;
+  for e in h { n += 1; e#remove; }
+  z = len(h);
+  for i in 10..15 { h += [S16 { k: i, v: i }]; }
+  s = 0;
+  for e in h { s += e.v; }
+  println("all {n} {z} {len(h)} {s}");
+}

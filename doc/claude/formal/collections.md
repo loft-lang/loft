@@ -567,8 +567,9 @@ loft-suite/rules/collections/Slice-Open/a-spatial-slice-answers-the-records-its-
                 table records its slot width in its header: a table with untagged 4-byte slots
                 is read as it is written and rebuilt tagged when it next grows.
   (Col-Inline)  (@C105, @C152) a hash whose element type T is ADMITTED keeps its entries IN the
-                bucket table, one per bucket beside its tag: a probe and the entry it answers
-                share the table.  An entry MOVES only when the table grows (a keyed add, which
+                bucket table's record, in insertion order, each bucket naming its entry by the
+                insertion number beside its tag (S-Inline): a probe and the entry it answers
+                share the record, and an empty bucket holds no entry space.  An entry MOVES only when the table grows (a keyed add, which
                 ends every view already — binding.md B-Disturb) and when a store is loaded or
                 compacted; a removal leaves a tombstone, so a walk that removes as it goes sees
                 no entry move.  T is admitted when its entries are the table's own: no
@@ -580,11 +581,14 @@ loft-suite/rules/collections/Slice-Open/a-spatial-slice-answers-the-records-its-
                 filed borrowed: the condition costs the layout, never a value.  The record
                 holding an entry names the collection's owner at field 4, in either layout.
   (Col-Layouts) (@C152) the layouts above live side by side: each table records its own in its
-                header (untagged, tagged, inline; owning or borrowing), one store holds tables
-                of every layout, and every build reads and writes every layout on both
-                backends.  Which layout a NEW table takes is the writing build's policy
-                (LOFT_NO_HASH_TAG, LOFT_NO_HASH_INLINE); a table keeps its layout until it is
-                rebuilt, and a value never depends on the layout.
+                header (untagged, tagged, inline wide or narrow; owning or borrowing), one store
+                holds tables of every layout, and every build reads and writes every layout on
+                both backends.  Which layout a NEW or REBUILT table takes is the writing build's
+                policy (LOFT_NO_HASH_TAG, LOFT_NO_HASH_INLINE, LOFT_NO_HASH_NARROW); a table
+                keeps its layout until it is rebuilt, and a value never depends on the layout.  The one order it decides
+                is one the program left to loft: where `unordered(c)` gives a key added after
+                a removal (Col-Unordered) — an arena table hands the removed slot out again,
+                an inline one appends the entry and renumbers only when it rebuilds.
 ```
 *Anchors:* DATABASE.md:693,:704; VERIFICATION.md heap.md "H-Copy (keyed)" (oracle `16`); `src/hash.rs` `STRIDE_FLD` flags `TAGGED`/`INLINE`;
 (Col-Layouts) `tests/store_persist_loft.rs` `every_hash_layout_lives_beside_the_others_in_one_store`.

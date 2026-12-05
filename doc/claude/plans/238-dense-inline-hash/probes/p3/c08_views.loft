@@ -1,0 +1,17 @@
+// @FR-S-Inline × @FR-B-Disturb P3 — a view of an inline entry: written while the table is not
+// disturbed, the write reaches the table (k 6: 66); held across a growth that rebuilds the table,
+// it materialises at its bind, so a later write stays in the view (77) and the table keeps 5.
+// @EXPECT: view 77 5 5 66
+struct S16 { k: integer, v: integer }
+fn main() {
+  h: hash<S16[k]> = [];
+  for i in 0..10 { h += [S16 { k: i, v: i }]; }
+  f = h[6];
+  if f == null { return; }
+  f.v = 66;
+  e = h[5];
+  if e == null { return; }
+  for i in 10..3000 { h += [S16 { k: i, v: i }]; }
+  e.v = 77;
+  println("view {e.v} {h[5].v} {e.k} {h[6].v}");
+}

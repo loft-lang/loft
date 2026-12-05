@@ -89,7 +89,8 @@ policy (`LOFT_NO_HASH_TAG=1`, `LOFT_NO_HASH_INLINE=1`, BOTH_BACKEND_SWITCHES.md)
 |---|---|---|---|
 | untagged | 4 bytes: the entry's arena index | the arena (below) | the slot, then the entry |
 | TAGGED (`(Col-Tag)`) | 8 bytes: the entry index, then the low 32 bits of the key's digest | the arena, or the records a group or a reference shares (`STRIDE_FLD` 0) | the slot; the entry only where the tag matches |
-| INLINE (`(Col-Inline)`) | 8 bytes: the entry's insertion number, then the tag | IN the table, one per bucket after the slots (`hash::ent0`) | the table record only |
+| INLINE (`(Col-Inline)`) | 8 bytes: the entry's insertion number, then the tag | IN the table, packed in insertion order after the slots (`hash::ent0`) | the table record only |
+| INLINE NARROW (`(S-Inline)`, `hash::NARROW`) | 4 bytes: the tag's top byte above a 24-bit insertion number | as INLINE | the table record only; the entry where the tag byte matches (1 wrong bucket in 256 reads its key) |
 
 `elms = (room - RESERVED_WORDS) * 2` for an untagged table and half that for a tagged one; an
 inline table keeps its bucket count's exponent in `STRIDE_FLD` bits 16–20, names the record
@@ -98,7 +99,10 @@ inline only when its element type owns its entries — no group shares them and 
 `reference<T>` names them — because an inline entry MOVES when the table grows (@C105).  A
 record handed to an inline table from elsewhere demotes it to a tagged arena table first
 (`hash::inline_demote`).  An untagged table is read as it was written and rebuilt tagged when
-it next grows under a tagging writer.
+it next grows under a tagging writer.  An inline table is made wide and takes narrow buckets at
+its first rebuild when no key part is a text and it has at most 2^24 buckets (`hash::narrow_fits`):
+the rebuild then hashes each live key again, in insertion order, since a narrow bucket keeps one
+byte of its tag.
 
 ### An insert is one hash and one probe walk
 
@@ -457,10 +461,11 @@ Collision resolution is **linear probing**: on collision, advance slot index by 
 length * 2 >= elms        // LOFT_NO_HALF_LOAD=1: length * 4 >= elms * 3
 ```
 
-— a table is rebuilt at HALF full; an inline table counts its tombstones in `length`.  A miss
-walks to the first empty bucket, 2.5 buckets on average at half load against 8.5 at three
-quarters; the price is the bucket array, ~10.7 bytes an entry of 4-byte slots averaged over a
-doubling instead of ~7.1.  It is a WRITER's policy: no reader assumes a load, so stores written
+— a table is rebuilt at HALF full.  An inline table asks `hash::inline_full` instead: its
+entry area holds half its buckets, live entries and tombstones together (`(S-Inline)`), and
+it is rebuilt when that area is full.  A miss walks to the first empty bucket, through every
+tombstone, 2.5 buckets on average at half load against 8.5 at three quarters; a tag rejects a
+wrong bucket without shortening the walk.  It is a WRITER's policy: no reader assumes a load, so stores written
 under either rule read under both.  When it is met after an insertion, the table is rebuilt
 into a new record with doubled capacity, and the arena's four fields travel with it —
 leaving them behind would strand every chunk and hand out index 1 again on top of a live

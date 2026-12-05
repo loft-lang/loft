@@ -90,7 +90,24 @@ a read went from about 930 ns to 80 ns.
 **Loading a checked image costs less.**  `store_load`'s check of a large file adds about a
 fifth to the load, where it added up to half again; a small file is unchanged.
 
+**A `hash` of small records takes about a third less memory, and fills faster.**  A table kept
+room for a record beside every empty slot; it now keeps its records packed together, and a
+table keyed by numbers keeps half as many bytes per slot.  A 100,000-record table went from
+6 MB to 3 MB and fills about two fifths faster compiled; looking a key up in it is about an
+eighth faster, removing by an integer key about a tenth, and walks a few percent.  Stores written by earlier releases load as before and are
+saved in the new form.  A store saved by this release can't be read by an earlier one: that
+release refuses it and says so, rather than reading it wrong.
+
 ### Bug fixes
+
+**`#remove` and `+=` work in a loop over a `hash`, `trie` or `spatial`.**  `for e in h { if …
+{ e#remove; } }` removes the record from the collection, as `h[e.k] = null` does, and the loop
+goes on with the next one; it works on a box or prefix slice too (`for p in xs[(0, 0)..(9, 9)]`).
+Adding to the collection in the loop body is allowed: a record added while the loop runs is not
+visited.  Both used to be refused when the program was built.
+
+**`#remove` in a loop over a function's answer ends.**  `for x in make() { … x#remove … }` called
+`make()` again at every removal and ran for ever; it now removes from the vector the loop walks.
 
 **A store with an `else` that does not fit its slot logs nothing.**  `h: u8 = 250; h += 10
 else { … }` ran the arm and also wrote a `range_defaulted` line to the log; with an `else`, the

@@ -1,0 +1,14 @@
+// @FR-I-Remove × @FR-Col-Group — the hash is one member of a linked group with a vector:
+// removing through the hash walk removes from both.  0…9 appended through the vector; even
+// keys removed: both hold 5, the vector's Σk = 25.
+// @EXPECT: group 5 5 25
+struct T { k: integer, n: text }
+struct Level { tiles: vector<T>, by_key: hash<T[k]> }
+fn main() {
+  lvl = Level { };
+  for i in 0..10 { lvl.tiles += [T { k: i, n: "t{i}" }]; }
+  for e in lvl.by_key { if e.k % 2 == 0 { e#remove; } }
+  s = 0;
+  for t in lvl.tiles { s += t.k; }
+  println("group {len(lvl.by_key)} {len(lvl.tiles)} {s}");
+}

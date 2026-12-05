@@ -1,0 +1,37 @@
+// @FR-Col-Inline perf probe (not a test): a TEXT-keyed hash's fill (growing from empty, so every
+// rebuild re-hashes when the bucket keeps no full digest), hit, miss and remove, per size
+struct W { name: text, n: integer }
+struct ByName { rows: hash<W[name]> }
+
+fn fill(db: ByName, keys: const vector<text>, n: integer) {
+  for i in 0..n { db.rows += [W { name: keys[i], n: i }]; }
+}
+
+fn main() {
+  sizes = [8100, 65000, 114000];
+  for n in sizes {
+    keys: vector<text> = [];
+    absent: vector<text> = [];
+    for i in 0..n { keys += ["k{(i * 7919) % 1000003}"]; absent += ["a{(i * 7919) % 1000003}"]; }
+    fills = (20000000 / n / 10)!;
+    reps = (2000000 / n)!;
+    t0 = ticks();
+    for _ in 0..fills { f = ByName { rows: [] }; fill(f, keys, n); }
+    t_fill = ticks() - t0;
+    db = ByName { rows: [] };
+    fill(db, keys, n);
+    sum = 0;
+    t0 = ticks();
+    for _ in 0..reps { sum = 0; for i in 0..n { e = db.rows[keys[i]]; if e != null { sum += e.n; } } }
+    t_hit = ticks() - t0;
+    found = 0;
+    t0 = ticks();
+    for _ in 0..reps { for i in 0..n { if db.rows[absent[i]] != null { found += 1; } } }
+    t_miss = ticks() - t0;
+    for i in 0..n { if i % 2 == 0 { db.rows[keys[i]] = null; } }
+    left = 0;
+    for i in 0..n { if db.rows[keys[i]] != null { left += 1; } }
+    look = reps * n;
+    println("n {n} fill {t_fill * 1000 / (fills * n)} hit {t_hit * 1000 / look} miss {t_miss * 1000 / look} check {sum} {found} {left} {len(db.rows)}");
+  }
+}

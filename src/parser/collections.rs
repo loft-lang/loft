@@ -1206,29 +1206,35 @@ impl Parser {
                 let db_tp = *db_tp_val;
                 let get_args = get_args.clone();
                 let get_rec = self.cl("OpGetRecord", &get_args);
-                if let Some(group) = self.keyed_group_remove(&get_args[0], db_tp, &get_rec, f_type)
-                {
-                    return Some(group);
-                }
-                // loft#1601, @FR-G-Hold — the record taken out releases the generator frames it
-                // holds, and nothing else (`(H-Drop-Not)`).  Looked up where it is used rather
-                // than bound: a binding would be a view of the collection the removal changes.
-                if self.data.type_holds_generator(f_type)
-                    && let Some(release) = self.element_frame_release(f_type, &get_rec)
-                {
-                    let remove = self.cl(
-                        "OpHashRemove",
-                        &[get_args[0].clone(), get_rec, Value::Int(db_tp)],
-                    );
-                    return Some(Value::Insert(vec![release, remove]));
-                }
-                return Some(self.cl(
-                    "OpHashRemove",
-                    &[get_args[0].clone(), get_rec, Value::Int(db_tp)],
-                ));
+                return Some(self.keyed_remove_record(&get_args[0], db_tp, get_rec, f_type));
             }
         }
         None
+    }
+
+    /// Remove the record `rec` from the keyed collection `coll` of database type `db_tp`:
+    /// `coll[key] = null` hands the record its lookup found, `x#remove` in a snapshot walk the
+    /// record the walk gave (`@FR-I-Remove`).  `f_type` is the element's type.
+    fn keyed_remove_record(
+        &mut self,
+        coll: &Value,
+        db_tp: i32,
+        rec: Value,
+        f_type: &Type,
+    ) -> Value {
+        if let Some(group) = self.keyed_group_remove(coll, db_tp, &rec, f_type) {
+            return group;
+        }
+        // loft#1601, @FR-G-Hold — the record taken out releases the generator frames it
+        // holds, and nothing else (`(H-Drop-Not)`).  Looked up where it is used rather
+        // than bound: a binding would be a view of the collection the removal changes.
+        if self.data.type_holds_generator(f_type)
+            && let Some(release) = self.element_frame_release(f_type, &rec)
+        {
+            let remove = self.cl("OpHashRemove", &[coll.clone(), rec, Value::Int(db_tp)]);
+            return Value::Insert(vec![release, remove]);
+        }
+        self.cl("OpHashRemove", &[coll.clone(), rec, Value::Int(db_tp)])
     }
 
     /// Is `to` an element of a KEYED collection, `c[k]` — the place `OpSetKeyed` writes?  Its
@@ -3284,88 +3290,56 @@ use #count instead"
                     return;
                 }
             }
-            // C60 Step 9: reject #remove on a SNAPSHOT walk.  The parser substitutes such
-            // iteration with a scratch rec-nr vector (see parse_for, the
-            // `{id}#hash_scratch` variable), so #remove would remove from the snapshot and
-            // not from the collection — silently diverging from what was written.
-            //
-            // Three kinds take that substitution — `hash`, `trie` and `spatial`
-            // (`Type::Hash | Type::Trie | Type::Radix` at the scratch's creation) — and they
-            // share the one scratch NAME, so a message spelled for the hash told a `trie`
-            // author their loop was "hash iteration" and prescribed `hash[key] = null` for a
-            // collection they never wrote.  The kind is recovered from the scratch's own
-            // deps, which name the source collection; where it cannot be
-            // (a field, a call result — nothing to name), the wording stays kind-neutral
-            // rather than guessing, and the cure is right either way.
+            // `@FR-I-Remove` on a SNAPSHOT walk (`@FR-I-Snapshot`): the parser walks a `hash`,
+            // `trie` or `spatial` through a scratch of its records (`keyed_snapshot`), so
+            // `x#remove` removes the record `x` from the collection the program wrote — the
+            // removal `coll[key] = null` makes, handed the record instead of a lookup — and
+            // never from the scratch.  The walk goes on with the next snapshot record.
             if !self.first_pass {
-                let coll = self.vars.loop_snapshot_var(index_var);
-                if coll != u16::MAX {
-                    // NOT peeled through `.base()`, and the reason is reachability rather
-                    // than taste: a NULLABLE collection cannot be iterated at all ("cannot
-                    // iterate over `hash<Ent,["k"]>?`"), so a `τ?` never reaches this
-                    // question by the direct route — and where one is a SIBLING field, it is
-                    // not a candidate for "which field is this loop over" either.  Peeling
-                    // counted it as a second match and made a decidable case answer with the
-                    // kind-neutral wording (measured: `{ data: hash<E[k]>, spare:
-                    // hash<E[k]>? }` said "this collection" where it can say `hash`).
-                    fn snapshot_kind(tp: &Type) -> Option<&'static str> {
-                        match tp {
-                            Type::Hash(_, _, _) => Some("hash"),
-                            Type::Trie(_, _, _) => Some("trie"),
-                            Type::Radix(_, _, _) => Some("spatial"),
-                            _ => None,
-                        }
-                    }
-                    let source = self
-                        .vars
-                        .tp(coll)
-                        .depend()
-                        .first()
-                        .map(|d| self.vars.tp(*d).clone());
-                    let kind = match &source {
-                        // A local: the dep names it and its type IS the collection.
-                        Some(tp) if snapshot_kind(tp).is_some() => snapshot_kind(tp),
-                        // A FIELD (`for e in b.data`): the dep names the STRUCT, so the kind
-                        // is the one snapshot-walked field it declares.  Named only when
-                        // there is exactly one — with two the loop's own field is not
-                        // decidable from here, and a guess in a refusal is worse than the
-                        // kind-neutral wording below.
-                        Some(Type::Reference(d, _)) => {
-                            let mut found = self
-                                .data
-                                .def(*d)
-                                .attributes
-                                .iter()
-                                .filter_map(|a| snapshot_kind(&a.typedef));
-                            match (found.next(), found.next()) {
-                                (Some(k), None) => Some(k),
-                                _ => None,
-                            }
-                        }
-                        _ => None,
-                    };
-                    let what =
-                        kind.map_or_else(|| "this collection".to_string(), |k| format!("a `{k}`"));
-                    // A `spatial` is keyed by its 1-3 coordinate AXES, so `[key]` is not a
-                    // spelling its author can copy; the other two are keyed by one value.
-                    let cure = match kind {
-                        Some("spatial") => "spatial[x, y]",
-                        Some(k) => {
-                            if k == "trie" {
-                                "trie[key]"
-                            } else {
-                                "hash[key]"
-                            }
-                        }
-                        None => "collection[key]",
-                    };
+                let (snapshot, mut db_tp) = self.vars.loop_snapshot_var(index_var);
+                let mut coll = self.vars.loop_value(index_var).clone();
+                // A range or prefix SLICE (`xs[(0, 0)..]`, `t["ab"..]`) builds its scratch
+                // itself and names no type; the loop records the collection it slices.
+                // Only a variable that holds one: a walk over a call's answer records no
+                // collection of its own.
+                let sliced = self.vars.loop_coll_var(index_var);
+                if !Self::is_source_place(&coll, &self.data)
+                    && sliced != u16::MAX
+                    && let tp = self.vars.tp(sliced).peel_link().clone()
+                    && matches!(tp, Type::Hash(..) | Type::Radix(..) | Type::Trie(..))
+                {
+                    coll = Value::Var(sliced);
+                    db_tp = self.get_type(&tp);
+                }
+                if snapshot != u16::MAX
+                    && db_tp != u16::MAX
+                    && Self::is_source_place(&coll, &self.data)
+                {
+                    let elem_tp = self.vars.tp(index_var).clone();
+                    // The walk's STEP view is the record itself; the loop variable may be a
+                    // copy of it, made because this very removal disturbs the collection
+                    // (`@FR-B-Disturb`), and the copy is in no collection.
+                    let rec = self.vars.ensure_loop_step_var(index_var, &mut self.lexer);
+                    *t = Type::Void;
+                    *code = self.keyed_remove_record(
+                        &coll,
+                        i32::from(db_tp),
+                        Value::Var(rec),
+                        &elem_tp,
+                    );
+                    return;
+                }
+            }
+            // A snapshot walk over no collection the program can name — a call's answer, which
+            // no variable holds — has nothing for the removal to reach, so it is refused.
+            if !self.first_pass {
+                let (snapshot, _) = self.vars.loop_snapshot_var(index_var);
+                if snapshot != u16::MAX {
                     diagnostic!(
                         self.lexer,
                         Level::Error,
-                        "#remove is not supported when iterating {what} — the loop walks a \
-                         snapshot of the records, so the removal would not reach the \
-                         collection; remove by key instead (`{} = null`)",
-                        cure
+                        "'{name}#remove' has no collection to remove from: the loop walks a \
+                         collection no variable or field holds; store it in one, and walk that"
                     );
                     *t = Type::Void;
                     return;
@@ -3395,7 +3369,16 @@ use #count instead"
             } else {
                 recorded
             };
-            let coll = self.vars.loop_value(index_var).clone();
+            let mut coll = self.vars.loop_value(index_var).clone();
+            // `@FR-I-Remove` (loft#2753) — a source that runs a call (`for x in make()`,
+            // `mk().items`) is walked from the temp that holds its answer, which the loop
+            // records as its collection.  Named here, the removal reaches the vector the walk
+            // steps; the written source would run the call again and remove from a fresh
+            // answer, and the walk, stepped back each time, never ended.
+            let held = self.vars.loop_coll_var(index_var);
+            if held != u16::MAX && self.ir_has_user_call(&coll) {
+                coll = Value::Var(held);
+            }
             // loft#1585 — the element's generator frames go with it (`element_holds_frames`):
             // a handle element is the loop variable's value, a record element its reference.
             // The handle is read out of the element's slot rather than off the loop variable:
@@ -4865,6 +4848,22 @@ use #count instead"
         None
     }
 
+    /// The database type of the collection a snapshot fill reads: the `tp` handed to its
+    /// builder (`scratch = n_hash_sorted(coll, tp)`).  `u16::MAX` for a fill that names none —
+    /// a range or prefix slice builds its scratch itself, and a type not yet resolved is 0.
+    fn snapshot_source_tp(fill: &Value) -> u16 {
+        if let Value::Set(_, call) = fill
+            && let Value::Call(_, args) = call.unspan()
+            && let Some(Value::Int(tp)) = args.get(1)
+            && *tp > 0
+            && let Ok(tp) = u16::try_from(*tp)
+        {
+            tp
+        } else {
+            u16::MAX
+        }
+    }
+
     /// Release a walk's snapshot scratch as the walk ends, and NULL the handle so the
     /// scope-exit release (`scopes.rs`, every `hash_scratch` local — it catches the `return`
     /// out of the loop that skips this epilogue) finds nothing left to release.  The one home
@@ -5303,10 +5302,12 @@ use #count instead"
                 self.record_source_places(sub);
             }
             let mut hash_scratch_var: u16 = u16::MAX;
+            let mut snapshot_tp: u16 = u16::MAX;
             if let Some((scratch_var, snapshot)) =
                 self.keyed_snapshot(&mut expr, &mut in_type, is_par)
             {
                 hash_scratch_var = scratch_var;
+                snapshot_tp = Self::snapshot_source_tp(&snapshot);
                 fill = snapshot;
             }
             if matches!(in_type, Type::Vector(_, _)) {
@@ -5444,7 +5445,7 @@ use #count instead"
                     self.vars.set_coll_var(orig_coll_var);
                 }
                 if hash_scratch_var != u16::MAX {
-                    self.vars.set_snapshot_var(hash_scratch_var);
+                    self.vars.set_snapshot_var(hash_scratch_var, snapshot_tp);
                 }
                 // Always restore the original collection expression so that
                 // is_iterated_value() can match field-access forms like `db.items`.

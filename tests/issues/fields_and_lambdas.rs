@@ -114,30 +114,6 @@ fn run() -> integer {
     .result(loft::data::Value::Int(0));
 }
 
-/// C60 Step 9: `#remove` must be rejected where the loop walks a SNAPSHOT — the
-/// iteration reads a pre-sorted copy of the records, so `#remove` would not reach
-/// the collection.  Three kinds take that substitution (`hash`, `trie`, `spatial`)
-/// and the refusal names whichever one the author wrote; removal is by key
-/// (`h[key] = null`).
-#[test]
-fn c60_hash_iter_remove_rejected() {
-    // Parse error expected; format matches other parse-error tests.
-    code!(
-        "struct Ent { k: text, v: integer }
-struct Bag { data: hash<Ent[k]> }
-fn test() {
-    b = Bag { data: [Ent{k:\"a\",v:1}] };
-    for e in b.data { e#remove; }
-}"
-    )
-    .error(
-        "#remove is not supported when iterating a `hash` — the loop walks a \
-         snapshot of the records, so the removal would not reach the collection; \
-         remove by key instead (`hash[key] = null`) at \
-         c60_hash_iter_remove_rejected:5:32",
-    );
-}
-
 /// A NULLABLE collection is refused with the DISCHARGE, not with a list of kinds.
 ///
 /// `(N-Coal)`/`(N-Default)` give an absent collection zero iterations — `for e in c?` and
@@ -165,46 +141,6 @@ fn a_nullable_collection_is_refused_with_its_discharge() {
     // did) and *"Expect token ;"* (the `for` bailed without consuming its body, and its
     // `Null` code asked for a `;` a loop never needs).  The harness matches the diagnostics
     // EXACTLY, so the refusal standing alone is the assertion (loft#1453).
-}
-
-/// loft#1403 — the refusal names the kind the AUTHOR wrote.
-///
-/// `hash`, `trie` and `spatial` all take the snapshot substitution and all reach the one
-/// scratch variable, so a message spelled for the hash told a `trie` author their loop was
-/// "hash iteration" and prescribed `hash[key] = null` for a collection they never wrote.
-/// A `spatial` is keyed by its coordinate axes, so it gets its own cure spelling too.
-#[test]
-fn remove_refusal_names_a_trie_not_a_hash() {
-    code!(
-        "struct Ent { k: text, v: integer }
-fn test() {
-    c: trie<Ent[k]> = [Ent{k:\"a\",v:1}];
-    for e in c { e#remove; }
-}"
-    )
-    .error(
-        "#remove is not supported when iterating a `trie` — the loop walks a \
-         snapshot of the records, so the removal would not reach the collection; \
-         remove by key instead (`trie[key] = null`) at \
-         remove_refusal_names_a_trie_not_a_hash:4:27",
-    );
-}
-
-#[test]
-fn remove_refusal_names_a_spatial_and_its_axes() {
-    code!(
-        "struct Ent { x: integer, y: integer, v: integer }
-fn test() {
-    c: spatial<Ent[x,y]> = [Ent{x:1,y:1,v:1}];
-    for e in c { e#remove; }
-}"
-    )
-    .error(
-        "#remove is not supported when iterating a `spatial` — the loop walks a \
-         snapshot of the records, so the removal would not reach the collection; \
-         remove by key instead (`spatial[x, y] = null`) at \
-         remove_refusal_names_a_spatial_and_its_axes:4:27",
-    );
 }
 
 /// @PLN40 (was @P386): a `const` struct field is accepted — it constructs and

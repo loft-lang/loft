@@ -1,0 +1,12 @@
+LOFT-DSCHEMA v3
+hash=783220749893583560
+root=W
+slot=3
+--
+@endian	little
+T	size=16	struct{k@0:integer, n@8:text}
+W	size=4	struct{h@0:hash<T[k]>}
+hash<T[k]>	size=4	hash<T>(keys=[0],elem_size=16,placement=3)
+integer	size=8	base
+text	size=4	base
+--facts--

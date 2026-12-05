@@ -1,0 +1,12 @@
+// @FR-I-Remove — a walk over a call's answer names no collection to remove from: refused.
+// @EXPECT_ERROR: has no collection to remove from
+struct S16 { k: integer, v: integer }
+fn make() -> hash<S16[k]> {
+  h: hash<S16[k]> = [];
+  for i in 0..3 { h += [S16 { k: i, v: i }]; }
+  h
+}
+fn main() {
+  for e in make() { e#remove; }
+  println("never");
+}

@@ -1,0 +1,65 @@
+// @FR-Col-Inline perf probe (not a test): hash fill, hit, miss and remove at the fullest point of each load limit
+struct E { id: integer, val: integer }
+struct ByHash { rows: hash<E[id]> }
+
+fn key_of(i: integer) -> integer { (i * 7919) % 1000003 + (i / 1000003) * 2000006 }
+
+fn fill(db: ByHash, n: integer) {
+  for i in 0..n { db.rows += [E { id: key_of(i), val: i }]; }
+}
+
+fn hits(db: const ByHash, n: integer, reps: integer) -> integer {
+  acc = 0;
+  for _ in 0..reps {
+    for i in 0..n {
+      e = db.rows[key_of(i)];
+      if e != null { acc += e.val & 1023; }
+    }
+  }
+  acc
+}
+
+fn misses(db: const ByHash, n: integer, reps: integer) -> integer {
+  acc = 0;
+  for _ in 0..reps {
+    for i in 0..n {
+      m = db.rows[key_of(i) + 1000003];
+      if m != null { acc += 1; }
+    }
+  }
+  acc
+}
+
+fn remove_half(db: ByHash, n: integer) {
+  for i in 0..n {
+    if i % 2 == 0 { db.rows[key_of(i)] = null; }
+  }
+}
+
+fn main() {
+  sizes = [8100, 12200, 14300, 65000, 98000, 114000];
+  for n in sizes {
+    reps = (4000000 / n)!;
+    fills = (40000000 / n / 10)!;
+    t0 = ticks();
+    for _ in 0..fills { f = ByHash { rows: [] }; fill(f, n); }
+    t_fill = ticks() - t0;
+    db = ByHash { rows: [] };
+    fill(db, n);
+    t0 = ticks();
+    h = hits(db, n, reps);
+    t_hit = ticks() - t0;
+    t0 = ticks();
+    m = misses(db, n, reps);
+    t_miss = ticks() - t0;
+    t0 = ticks();
+    for _ in 0..fills { g = ByHash { rows: [] }; fill(g, n); remove_half(g, n); }
+    t_rem = ticks() - t0 - t_fill;
+    remove_half(db, n);
+    t0 = ticks();
+    m2 = misses(db, n, reps);
+    t_miss2 = ticks() - t0;
+    look = reps * n;
+    println("n {n} fill {t_fill * 1000 / (fills * n)} hit {t_hit * 1000 / look} miss {t_miss * 1000 / look} remove {t_rem * 1000 / (fills * n / 2)} miss_after_remove {t_miss2 * 1000 / look} check {h % 100000} {m} {m2}");
+  }
+}
