@@ -780,7 +780,12 @@ impl Stores {
             let mut grown = Vec::new();
             for (t_nr, t) in self.types.iter().enumerate() {
                 let t_nr = t_nr as u16;
-                if linked.contains(&t_nr) || t.name.starts_with("__closure_") {
+                // A tuple's `__tuple<…>` record stays inline: its element reads do not yet go
+                // through a record id, so linking it would read the id as the tuple.
+                if linked.contains(&t_nr)
+                    || t.name.starts_with("__closure_")
+                    || t.name.starts_with("__tuple<")
+                {
                     continue;
                 }
                 let holds = match &t.parts {
