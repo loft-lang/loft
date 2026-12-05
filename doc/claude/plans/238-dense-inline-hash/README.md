@@ -37,7 +37,7 @@ Where the content of P1–P3 lives:
 | P3 (5f658bb2c4, 77e9754247; suite `ba6c054`) | the crossing pass | no defect in the layout; two pre-existing iteration defects fixed (below) |
 | P4a | price what the hand probe left out: text keys, a rebuild after removals | text keys over budget (re-hash alone +7 to +22 % fill): a table with a text key part keeps 8-byte buckets; a rebuild after removals −16 to −18 % churn, in insertion order |
 | P4b + P4c | the 4-byte bucket in `src/hash.rs` and `src/c/loft_hash.h`, behind `LOFT_NO_HASH_NARROW`, and the image keeping it: placement `HASH` 5, `HASH_READS` 2–4, golden set `h5-i2-r1-t2` | `build_index` C 5.39 → 3.88 ms (−28 %), 100,000-entry lookups −13 %; C `hash_update` +3.5 % wide / +5.1 % narrow, over the 2 % bar ([keyed.md § What the narrow bucket bought](../../../../bench/portal/analysis/keyed.md)) |
-| P4d | the crossing pass over P4 | no defect: P3's 31 cells under both widths, the 2^24 boundary on both backends (`probes/p4/`); one suite cell (loft-suite `pln238-p4`) |
+| P4d | the crossing pass over P4 | no defect: P3's 31 cells under both widths, the 2^24 boundary on both backends (`probes/p4/`); one suite cell (loft-suite `57e8142`) |
 
 ## P3 — the crossing pass
 
