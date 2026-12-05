@@ -80,7 +80,7 @@ fn writes_slot(code: &Value, v: u16, data: &Data, fresh: bool) -> bool {
                         && def
                             .attributes
                             .get(k)
-                            .is_none_or(|p| matches!(p.typedef, Type::RefVar(_)))
+                            .is_none_or(|p| matches!(p.typedef.base(), Type::RefVar(_)))
                 })
             }
         }
@@ -264,7 +264,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
                     && !vars.is_lazy_buffer(x)
                     && !vars.is_skip_free(x)
                     && !vars.is_captured(y)
-                    && !matches!(vars.tp(y), Type::RefVar(_))
+                    && !matches!(vars.tp(y).base(), Type::RefVar(_))
                     && !writes_slot(def.code(), x, data, true)
                     && !writes_slot(def.code(), y, data, true)
             };

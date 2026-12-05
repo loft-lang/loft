@@ -8508,8 +8508,7 @@ fn answers_apart(data: &Data, rhs: &Value, group: &HashSet<u16>) -> bool {
     {
         return false;
     }
-    !def
-        .returned()
+    !def.returned()
         .depend()
         .iter()
         .any(|&j| args.get(j as usize).is_none_or(|a| mentions_any(a, group)))
@@ -8902,12 +8901,12 @@ impl PathLive<'_> {
                 && *data.def(*d).code() != Value::Null));
         let top_quiet = outward
             || match top {
-            Value::Call(d, _) if data.def(*d).name().starts_with("Op") => {
-                crate::pure_reuse::write_target(data.def(*d).name()).is_some()
-            }
-            Value::Call(d, _) => data.def(*d).returned == Type::Void,
-            _ => false,
-        };
+                Value::Call(d, _) if data.def(*d).name().starts_with("Op") => {
+                    crate::pure_reuse::write_target(data.def(*d).name()).is_some()
+                }
+                Value::Call(d, _) => data.def(*d).returned == Type::Void,
+                _ => false,
+            };
         if !top_quiet {
             return false;
         }
@@ -8918,7 +8917,12 @@ impl PathLive<'_> {
             && self.reach.is_none()
             && node.any_node(&mut |n| matches!(n, Value::CallRef(..)))
         {
-            self.reach = Some(spread_taint(data, self.code, group.clone(), &mut self.params));
+            self.reach = Some(spread_taint(
+                data,
+                self.code,
+                group.clone(),
+                &mut self.params,
+            ));
         }
         let reach = self.reach.as_ref();
         let (params, confined) = (&mut self.params, &mut self.confined);
@@ -8944,8 +8948,12 @@ impl PathLive<'_> {
                             ok = crate::pure_reuse::reads_only(name)
                                 || crate::shared_call::pure_native(data, *d);
                         }
-                    } else if crate::pure_reuse::effect_confined(data, *d, confined, &mut Vec::new())
-                    {
+                    } else if crate::pure_reuse::effect_confined(
+                        data,
+                        *d,
+                        confined,
+                        &mut Vec::new(),
+                    ) {
                         let written = callee_written_params(data, *d, params, &mut Vec::new());
                         ok = args
                             .iter()
@@ -10585,7 +10593,10 @@ pub(crate) fn callee_written_params(
 /// compiler made (`_slot_cur_1`, a field temp), a `&` binding, a `RefVar` — adds the variables
 /// its type depends on, to a fixpoint (a link re-pointed from another link).  A user's plain
 /// bind is no link: it copies (`@FR-B-Copy`), and a write through it reaches nothing else.
-pub(crate) fn links_reach_their_places(func: &crate::variables::Function, written: &mut HashSet<u16>) {
+pub(crate) fn links_reach_their_places(
+    func: &crate::variables::Function,
+    written: &mut HashSet<u16>,
+) {
     // Allocation-free (the summary walks every function of every compile): each pass adds
     // one variable a written link reaches, until none is left; the sets are small.
     let is_link = |v: u16| {
