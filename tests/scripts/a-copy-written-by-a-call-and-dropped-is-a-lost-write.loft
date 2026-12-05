@@ -1,0 +1,133 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A COPY written by a CALL, or written in every pass of a loop, and dropped unread is a lost
+// write (`@FR-B-Copy`).  A plain bind copies (@C181), so `q = out.quads; box_add(q, …)` puts
+// every face into the copy and the copy is freed — hex_draw's stair and ladder lost all their
+// faces that way with no word.  The path lint read a copy handed to a function that writes
+// that parameter as a read only, counted a `for` header (its `break` sits inside an
+// expression) as a read of every copy, kept the next pass of a loop that only writes the copy
+// as an observer, and took a call's fresh answer for a view of the copy.
+//
+// Each warning cell names its local after the cell; `tests/dead_code_lint.rs` runs this file
+// and asserts the EXACT set of locals warned — the silent cells are half the claim: the copy
+// read after the call, handed to a callee that only reads it, a `&` link (it writes through),
+// a literal of its own, a link INDEXED by one of the copy's fields (a write through it is not
+// into the copy), the copy read in the next pass of the loop, and a callee that prints what
+// it is handed (the print observes the copy on every pass but the last).
+//
+// @falsified-at: 30ad06189d — BY HAND, because `make falsify` cannot see a warning: 0 of the
+//   six `lost-write` reports there (cw_call cw_hand cw_meth cw_loop fl_loop cw_kept), all six
+//   here, on both backends; `tests/dead_code_lint.rs` asserts the exact set.  CHANNEL: the
+//   warnings.  ARMED: nothing.  HOLDS: exit 0 and every assertion on both trees and backends.
+
+struct Bag { n: integer, items: vector<integer> }
+struct Out { bag: Bag, marks: vector<integer>, bags: vector<Bag> }
+
+fn put(b: Bag, v: integer) { b.items += [v]; b.n += 1; }
+fn put_on(b: Bag, v: integer) { put(b, v); }
+fn put_at(b: Bag, v: integer) -> integer {
+  at = b.n;
+  put(b, v);
+  at
+}
+fn peek(b: const Bag) -> integer { b.n }
+fn bump(self: Bag, v: integer) { self.n += v; }
+fn told(b: Bag, v: integer) {
+  println("told {b.n}");
+  b.n += v;
+}
+
+fn out_new() -> Out { Out { bag: Bag { n: 0, items: [] }, marks: [], bags: [Bag { n: 0, items: [] }] } }
+
+// --- WARN: each loses its last write into the copy ---
+fn c_call(o: Out) {
+  cw_call = o.bag;
+  put(cw_call, 7);
+}
+fn c_hand(o: Out) {
+  cw_hand = o.bag;
+  put_on(cw_hand, 7);
+}
+fn c_meth(o: Out) {
+  cw_meth = o.bag;
+  cw_meth.bump(7);
+}
+fn c_loop(o: Out) {
+  cw_loop = o.bag;
+  for i in 0..3 { put(cw_loop, i); }
+}
+fn c_field_loop(o: Out) {
+  fl_loop = o.bag;
+  for i in 0..3 { fl_loop.n += i; }
+}
+fn c_kept(o: Out) {
+  cw_kept = o.bag;
+  o.marks += [put_at(cw_kept, 9)];
+}
+
+// --- SILENT ---
+fn s_read(o: Out) -> integer {
+  rd = o.bag;
+  put(rd, 7);
+  rd.n
+}
+fn s_reader(o: Out) -> integer {
+  ro = o.bag;
+  peek(ro)
+}
+fn s_link(o: Out) {
+  lk = &o.bag;
+  put(lk, 5);
+}
+fn s_fresh() {
+  fr = Bag { n: 0, items: [] };
+  put(fr, 7);
+}
+fn s_indexed(o: Out) {
+  old = o.bag;
+  b = &o.bags[old.n];
+  if b == null { return; }
+  put(b, 3);
+}
+fn s_next_pass(o: Out) -> integer {
+  sc = o.bag;
+  t = 0;
+  for i in 0..3 {
+    put(sc, i);
+    t += sc.n;
+  }
+  t
+}
+fn s_printed(o: Out) {
+  pr = o.bag;
+  for i in 0..2 { told(pr, i); }
+}
+
+fn main() {
+  o = out_new();
+  c_call(o);
+  c_hand(o);
+  c_meth(o);
+  c_loop(o);
+  c_field_loop(o);
+  c_kept(o);
+  // every copy above was written and dropped: the source is as it was
+  assert(o.bag.n == 0 && len(o.bag.items) == 0, "the copies reached the source: {o.bag.n}");
+  // put_at answered the copy's count before its write: 0
+  assert(o.marks == [0], "marks {o.marks}");
+  assert(s_read(o) == 1, "read after");
+  assert(s_reader(o) == 0, "reader");
+  s_link(o);
+  // the link wrote through
+  assert(o.bag.n == 1 && o.bag.items == [5], "link {o.bag.n} {o.bag.items}");
+  s_fresh();
+  s_indexed(o);
+  // the link indexed by the copy's count (1) names bags[1], which does not exist: nothing written
+  assert(o.bags[0]!.n == 0 && len(o.bags) == 1, "indexed {o.bags[0]!.n}");
+  // the copy starts at n 1 (the link's write): 2 + 3 + 4
+  assert(s_next_pass(o) == 9, "next pass {s_next_pass(o)}");
+  s_printed(o);
+  assert(o.bag.n == 1, "printed reached the source: {o.bag.n}");
+  println("call-copy ok");
+}
