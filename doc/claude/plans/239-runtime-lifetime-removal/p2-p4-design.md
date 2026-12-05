@@ -555,9 +555,14 @@ pluginabi `check_request` −19.5 %, zttext `flow_layout_full` −16 %).  Compar
 cell per reuse shape (loop pass, handed-down buffer, recursion, `par` worker), each FAILING on a
 build whose reuse point is one statement early.
 
+**S9 — P2's S7, moved here (XS).**  Once the census reads zero for M2-C and M3-G4, delete
+`hooks_follow_returned_frees` (and `LOFT_NO_RETURNED_HOOK_GUARD`) and the join leg's guarded hook
+and free (`free_vars.rs`, the `null_arm_record_sources` loop).  Byte-identical over the corpus.
+Red: any DIFFERENT file — a shape still needs the guard.
+
 ## Order
 
-P2 S1–S7, P3 S1–S6, P4 S1–S8, each in the order above; P3 S5 waits on P3 S1 and question 1.
+P2 S1–S6, P3 S1–S6, P4 S1–S9, each in the order above; P3 S5 waits on P3 S1 and question 1.
 P4 S4 has the speed target (the tree), P4 S8 the speed gate.  A defect a step finds names its
 `scripts/slot_matrix.py` reach, as the bug policy asks.
 
