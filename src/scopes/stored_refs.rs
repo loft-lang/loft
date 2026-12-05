@@ -30,6 +30,7 @@ use super::reshape_refusals::ReshapeRefusal;
 use crate::data::{Data, DefType, Deps, Type, Value};
 use crate::database::{Parts, Stores};
 use crate::fxhash::FxHashMap as HashMap;
+use crate::fxhash::FxHashSet as HashSet;
 use crate::variables::Function;
 
 /// A callee stores a reference to a record of argument `home` into argument `holder`; `root`
@@ -295,14 +296,11 @@ fn visit_evacuations(node: &mut Value, evs: &[[u16; 4]], ops: &EvacOps) {
 }
 
 /// `@FR-H-RefHome`, `@FR-H-Removed` — put each [`HomeRemoval`] of a function in front of the
-/// null in its `home_remove` block: a holder's reference that still names the home's record is
-/// set to null, so it reads the removal and never the store the null frees.  The test reads
-/// which record the field names (data, as the `referenced` mark is); the free itself stays the
-/// one the compiler placed at the null.
+/// null in its `home_remove` block: the holder's reference is set to null, which is what it
+/// reads after a removal, before the null frees the home's store.  The walk proved the field
+/// names the home's record or null there (`Walk::resolve_nulls`), so no test runs.
 pub fn insert_home_removals(data: &Data, code: &mut Value, removals: &[&HomeRemoval]) {
     struct Ops {
-        get_db_ref: u32,
-        eq_ref: u32,
         set_db_ref: u32,
         null_ref: u32,
     }
@@ -310,31 +308,27 @@ pub fn insert_home_removals(data: &Data, code: &mut Value, removals: &[&HomeRemo
         if let Value::Block(b) = node
             && b.name == crate::parser::Parser::HOME_REMOVE
         {
-            let guards: Vec<Value> = removals
+            let clears: Vec<Value> = removals
                 .iter()
                 .filter(|r| r.ordinal == *seen)
-                .map(|r| guard(r, ops))
+                .map(|r| {
+                    Value::Call(
+                        ops.set_db_ref,
+                        vec![
+                            Value::Var(r.holder),
+                            Value::Int(i32::from(r.fld)),
+                            Value::Call(ops.null_ref, vec![]),
+                        ],
+                    )
+                })
                 .collect();
             *seen += 1;
-            b.operators.splice(0..0, guards);
+            b.operators.splice(0..0, clears);
             return;
         }
         node.for_each_child_mut(&mut |c| visit(c, seen, removals, ops));
     }
-    fn guard(r: &HomeRemoval, ops: &Ops) -> Value {
-        let (holder, home) = (Value::Var(r.holder), Value::Var(r.home));
-        let fld = Value::Int(i32::from(r.fld));
-        let target = Value::Call(ops.get_db_ref, vec![holder.clone(), fld.clone()]);
-        let names_home = Value::Call(ops.eq_ref, vec![target, home]);
-        let clear = Value::Call(
-            ops.set_db_ref,
-            vec![holder, fld, Value::Call(ops.null_ref, vec![])],
-        );
-        crate::data::v_if(names_home, clear, Value::Null)
-    }
     let ops = Ops {
-        get_db_ref: data.def_nr("OpGetDbRef"),
-        eq_ref: data.def_nr("OpEqRef"),
         set_db_ref: data.def_nr("OpSetDbRef"),
         null_ref: data.def_nr("OpNullRefSentinel"),
     };
@@ -640,6 +634,44 @@ fn rename(node: &mut Value, from: u16, to: u16) {
     node.for_each_child_mut(&mut |c| rename(c, from, to));
 }
 
+/// Does the write at `w` run whenever the node at `n` runs, before it: it sits in an earlier
+/// statement of a block `n` is in, and only in blocks that always run (no `if` arm, no loop).
+fn dominates(w: &Pos, n: &Pos, loops: &[u32]) -> bool {
+    let Some(j) = w.iter().zip(n.iter()).position(|(a, b)| a != b) else {
+        return false;
+    };
+    w[j].0 == n[j].0
+        && w[j].1 < n[j].1
+        && w[j + 1..]
+            .iter()
+            .all(|(b, _)| *b < ARM_IDS && !loops.contains(b))
+}
+
+/// `if` arms count down from `u32::MAX`; a block's id is far below.
+const ARM_IDS: u32 = u32::MAX / 2;
+
+/// An operation that only reads its record argument `i`, or writes through it where the walk
+/// logs the write: every other one may keep a second name for it.
+fn known_op(name: &str, i: usize) -> bool {
+    if name == "OpSetDbRef" {
+        return i < 2;
+    }
+    name.starts_with("OpGet")
+        || name.starts_with("OpSet")
+        || name.starts_with("OpConvBool")
+        || name.starts_with("OpFormat")
+        || matches!(
+            name,
+            "OpEqRef"
+                | "OpNeRef"
+                | "OpFreeRef"
+                | "OpDatabase"
+                | "OpCopyRecord"
+                | "OpRefIsNull"
+                | "OpNot"
+        )
+}
+
 fn run(
     data: &Data,
     database: &Stores,
@@ -667,10 +699,17 @@ fn run(
         found: Vec::new(),
         writes: 0,
         home_removes: 0,
-        param_holds: Vec::new(),
+        pos: Vec::new(),
+        next_arm: u32::MAX,
+        events: 0,
+        place_writes: Vec::new(),
+        strays: Vec::new(),
+        home_nulls: Vec::new(),
+        aliased: HashSet::default(),
         out,
     };
     walk.node(&def.code, def.position.line);
+    walk.resolve_nulls(&def.code);
     walk.found
 }
 
@@ -699,6 +738,48 @@ struct Hold {
 enum Life {
     Caller(u16),
     Block(Vec<u32>),
+}
+
+/// Where a node runs: per enclosing block or `if` arm, its id and the statement index in it.
+type Pos = Vec<(u32, usize)>;
+
+/// A value a write leaves in a reference field: a record of a local, null, or anything else.
+#[derive(Clone, Copy, PartialEq)]
+enum Wrote {
+    Home(u16),
+    Null,
+    Other,
+}
+
+/// A write that may change a reference field of a variable's record (`@FR-H-Removed`): a field
+/// write, a whole assignment, a record copied in, or a call that may write through it.
+struct PlaceWrite {
+    holder: u16,
+    /// The bytes of the holder's record it writes: `from..to`.
+    from: u16,
+    to: u16,
+    values: Vec<Wrote>,
+    /// It writes whenever its statement runs (a callee's write may not happen).
+    sure: bool,
+    at: Pos,
+    order: usize,
+}
+
+/// A local's record written into a place that is no variable's field.
+struct StrayWrite {
+    homes: Vec<u16>,
+    at: Pos,
+    order: usize,
+}
+
+/// A null written into a referenced home local.
+struct HomeNull {
+    ordinal: usize,
+    home: u16,
+    at: Pos,
+    path: Vec<u32>,
+    order: usize,
+    line: u32,
 }
 
 struct Walk<'a> {
@@ -732,8 +813,20 @@ struct Walk<'a> {
     writes: usize,
     /// The `home_remove` blocks met so far: a [`HomeRemoval`] names its block by this.
     home_removes: usize,
-    /// The references this function's parameters carry to records of its locals.
-    param_holds: Vec<Hold>,
+    /// Where the current node runs: per enclosing block or `if` arm, its id and the statement.
+    pos: Pos,
+    /// The id the next `if` arm takes, counted down so it never meets a block's.
+    next_arm: u32,
+    /// The writes and nulls met so far, in walk order.
+    events: usize,
+    /// Every write that may change a reference field of a variable's record.
+    place_writes: Vec<PlaceWrite>,
+    /// The writes of a local's record into a place that is not a variable's field.
+    strays: Vec<StrayWrite>,
+    /// The nulls written into referenced home locals (the parser's `home_remove` blocks).
+    home_nulls: Vec<HomeNull>,
+    /// The locals whose record a reference names: as a holder, another name reaches it.
+    aliased: HashSet<u16>,
     out: &'a mut StoredRefs,
 }
 
@@ -751,11 +844,15 @@ impl Walk<'_> {
                 }
                 self.path.push(self.next_block);
                 self.stmt_at.push(0);
+                self.pos.push((self.next_block, 0));
                 self.next_block += 1;
                 let mut cur = line;
                 for (i, s) in b.operators.iter().enumerate() {
                     if let Some(at) = self.stmt_at.last_mut() {
                         *at = i;
+                    }
+                    if let Some(at) = self.pos.last_mut() {
+                        at.1 = i;
                     }
                     if let Value::Line(n) = s.unspan() {
                         cur = *n;
@@ -764,11 +861,30 @@ impl Walk<'_> {
                 }
                 self.stmt_at.pop();
                 self.path.pop();
+                self.pos.pop();
             }
             Value::Insert(ops) => self.stmts(ops, line),
+            // Each arm runs on some paths only: it gets a place of its own in `pos`.
+            Value::If(test, yes, no) => {
+                self.node(test, line);
+                for arm in [yes, no] {
+                    self.pos.push((self.next_arm, 0));
+                    self.next_arm -= 1;
+                    self.node(arm, line);
+                    self.pos.pop();
+                }
+            }
             Value::Set(v, rhs) => {
                 self.node(rhs, line);
                 self.assigned(*v);
+                if matches!(self.function.tp(*v).base(), Type::Reference(_, _)) {
+                    let wrote = if self.is_null(rhs) {
+                        Wrote::Null
+                    } else {
+                        Wrote::Other
+                    };
+                    self.log_write(*v, 0, u16::MAX, vec![wrote], true);
+                }
                 // `h = t` between two records copies `t` into `h`, references and all.
                 if let Value::Var(w) = rhs.unspan()
                     && matches!(self.function.tp(*v), Type::Reference(_, d) if d.is_empty())
@@ -787,6 +903,7 @@ impl Walk<'_> {
                     "OpDatabase" => {
                         if let Some(Value::Var(w)) = args.first().map(Value::unspan) {
                             self.assigned(*w);
+                            self.log_write(*w, 0, u16::MAX, vec![Wrote::Null], true);
                         }
                     }
                     "OpSetDbRef" if args.len() == 3 => {
@@ -799,6 +916,7 @@ impl Walk<'_> {
                     }
                     "OpCopyRecord" if args.len() == 3 => self.copy(&args[0], &args[1], line),
                     _ if !name.starts_with("Op") => {
+                        self.call_writes(*d, args);
                         self.call(*d, args, line);
                         // The callee fills the return buffer it is handed: the buffer's value
                         // begins at the call, once per pass in a loop.
@@ -827,10 +945,8 @@ impl Walk<'_> {
         }
     }
 
-    /// A null written into a referenced home local (the parser's `home_remove` block): every
-    /// reference a holder carries to the local's records is set to null before the null frees
-    /// the local's store.  A reference at no fixed place (an element of a collection, or one
-    /// written through an element's view) cannot be reached there, and the null is refused.
+    /// A null written into a referenced home local (the parser's `home_remove` block): kept
+    /// until the walk has seen every write, for [`Self::resolve_nulls`].
     fn home_removal(&mut self, b: &crate::data::Block, line: u32) {
         let ordinal = self.home_removes;
         self.home_removes += 1;
@@ -840,46 +956,318 @@ impl Walk<'_> {
         }) else {
             return;
         };
-        let mut found = Vec::new();
-        let mut stray = false;
-        for holds in self
-            .holds
-            .values()
-            .chain(std::iter::once(&self.param_holds))
-        {
-            for hold in holds.iter().filter(|h| h.home == home) {
-                // A view's holder (an element's temporary) is no fixed place: its vector may
-                // have moved since the reference was written.
-                match hold.at {
-                    Some((holder, fld)) if !self.hidden(holder) => {
-                        found.push(HomeRemoval {
-                            d_nr: self.d_nr,
-                            ordinal,
-                            holder,
-                            fld,
-                            home,
-                        });
-                    }
-                    _ => stray = true,
-                }
+        let order = self.event();
+        self.home_nulls.push(HomeNull {
+            ordinal,
+            home,
+            at: self.pos.clone(),
+            path: self.path.clone(),
+            order,
+            line,
+        });
+    }
+
+    fn event(&mut self) -> usize {
+        self.events += 1;
+        self.events
+    }
+
+    fn log_write(&mut self, holder: u16, from: u16, to: u16, values: Vec<Wrote>, sure: bool) {
+        for v in &values {
+            if let Wrote::Home(h) = v {
+                self.aliased.insert(*h);
             }
         }
-        if stray {
-            let name = self.function.name(home).to_string();
-            self.refuse(
-                line,
-                format!(
-                    "`{name} = null` frees the record a stored reference names, and that \
-                     reference is not a field of a variable here, so it cannot be told: set the \
-                     reference to another record first, or write a new value into `{name}` \
-                     instead of null"
-                ),
-            );
+        let order = self.event();
+        self.place_writes.push(PlaceWrite {
+            holder,
+            from,
+            to,
+            values,
+            sure,
+            at: self.pos.clone(),
+            order,
+        });
+    }
+
+    fn log_stray(&mut self, values: &[Wrote]) {
+        let homes: Vec<u16> = values
+            .iter()
+            .filter_map(|v| match v {
+                Wrote::Home(h) => Some(*h),
+                _ => None,
+            })
+            .collect();
+        if homes.is_empty() {
             return;
         }
-        found.sort_by_key(|r| (r.holder, r.fld));
-        found.dedup_by_key(|r| (r.holder, r.fld));
-        self.out.removals.extend(found);
+        for h in &homes {
+            self.aliased.insert(*h);
+        }
+        let order = self.event();
+        self.strays.push(StrayWrite {
+            homes,
+            at: self.pos.clone(),
+            order,
+        });
+    }
+
+    fn is_null(&self, value: &Value) -> bool {
+        match value.unspan() {
+            Value::Null => true,
+            Value::Call(d, _) => self.data.def(*d).name() == "OpNullRefSentinel",
+            _ => false,
+        }
+    }
+
+    /// What a reference write leaves in its field: the local whose record it names, null,
+    /// or a record of anything else.  `h.r = g.r` may name any record `g` holds.
+    fn wrote(&self, value: &Value) -> Vec<Wrote> {
+        if self.is_null(value) {
+            return vec![Wrote::Null];
+        }
+        if let Some(src) = self.reference_read(value) {
+            let mut v: Vec<Wrote> = self
+                .holds_of(src)
+                .iter()
+                .map(|h| Wrote::Home(h.home))
+                .collect();
+            v.push(Wrote::Other);
+            return v;
+        }
+        match self.home(value) {
+            Some(h) if !self.function.is_argument(h) => vec![Wrote::Home(h)],
+            _ => vec![Wrote::Other],
+        }
+    }
+
+    /// A call that may write through an argument rooted at a local record: any reference field
+    /// of it may change, to a record the callee links there (its [`ParamPair`]s) or another.
+    fn call_writes(&mut self, callee: u32, args: &[Value]) {
+        let def = self.data.def(callee);
+        let params = def.variables.arguments();
+        let mut written: Option<std::collections::HashSet<u16>> = None;
+        for (i, a) in args.iter().enumerate() {
+            let Some(h) = self.root(a) else { continue };
+            if !matches!(self.function.tp(h).base(), Type::Reference(_, _)) {
+                continue;
+            }
+            let Some(&param) = params.get(i) else {
+                continue;
+            };
+            let by_ref = matches!(def.variables.tp(param), Type::RefVar(_));
+            let written = written.get_or_insert_with(|| {
+                crate::use_analysis::params_written_through(self.data, callee)
+                    .into_iter()
+                    .collect()
+            });
+            if !by_ref && !written.contains(&param) {
+                continue;
+            }
+            let mut values = vec![Wrote::Other];
+            if let Some(links) = self.pairs.get(&callee) {
+                for link in links.iter().filter(|l| l.holder as usize == i) {
+                    if let Some(home) = args.get(link.home as usize).and_then(|m| self.home(m)) {
+                        values.push(Wrote::Home(home));
+                    }
+                }
+            }
+            self.log_write(h, 0, u16::MAX, values, false);
+        }
+    }
+
+    /// `@FR-H-RefHome`, `@FR-H-Removed` — decide, for each null written into a referenced home
+    /// local, which reference fields it clears, with no test at run time.  A field is cleared
+    /// where every value it can hold at the null is the home's record or null; it is left where
+    /// none is the home's record; a field that may hold either, or a reference at no fixed
+    /// place, refuses the null.  The values are [`Self::values_at`]'s.
+    fn resolve_nulls(&mut self, code: &Value) {
+        let nulls = std::mem::take(&mut self.home_nulls);
+        let mut opaque: HashMap<u16, bool> = HashMap::default();
+        for n in &nulls {
+            let p = n.home;
+            let reaches = |at: &Pos, order: usize, from: Option<&Pos>| {
+                order < n.order || self.in_loop_around(at, &n.at, from)
+            };
+            let name = self.function.name(p).to_string();
+            let stray = self
+                .strays
+                .iter()
+                .any(|s| s.homes.contains(&p) && reaches(&s.at, s.order, None))
+                || self.place_writes.iter().any(|w| {
+                    w.to != w.from + 1
+                        && w.values.contains(&Wrote::Home(p))
+                        && reaches(&w.at, w.order, None)
+                });
+            if stray {
+                self.refuse(
+                    n.line,
+                    format!(
+                        "`{name} = null` frees the record a stored reference names, and that \
+                         reference is not a field of a variable here, so it cannot be told: set \
+                         the reference to another record first, or write a new value into \
+                         `{name}` instead of null"
+                    ),
+                );
+                continue;
+            }
+            let mut places: Vec<(u16, u16)> = self
+                .place_writes
+                .iter()
+                .filter(|w| w.to == w.from + 1 && w.values.contains(&Wrote::Home(p)))
+                .map(|w| (w.holder, w.from))
+                .collect();
+            places.sort_unstable();
+            places.dedup();
+            let mut found = Vec::new();
+            let mut mixed = None;
+            for (h, f) in places {
+                if h == p || !self.live_at(h, &n.path) {
+                    continue;
+                }
+                let mut values = self.values_at(h, f, n);
+                if *opaque
+                    .entry(h)
+                    .or_insert_with(|| self.opaque_holder(h, code))
+                {
+                    values.push(Wrote::Other);
+                }
+                if !values.contains(&Wrote::Home(p)) {
+                    continue;
+                }
+                if values
+                    .iter()
+                    .all(|v| *v == Wrote::Home(p) || *v == Wrote::Null)
+                {
+                    found.push(HomeRemoval {
+                        d_nr: self.d_nr,
+                        ordinal: n.ordinal,
+                        holder: h,
+                        fld: f,
+                        home: p,
+                    });
+                } else {
+                    mixed = Some(h);
+                }
+            }
+            if let Some(h) = mixed {
+                let holder = self.function.name(h).to_string();
+                self.refuse(
+                    n.line,
+                    format!(
+                        "`{name} = null` ends the record `{holder}` may name, but by then \
+                         `{holder}` may name another record (set on another path, or through \
+                         another name), so the null cannot tell whether to clear it: set the \
+                         reference in `{holder}` on every path before the null, or write a new \
+                         value into `{name}` instead of null"
+                    ),
+                );
+                continue;
+            }
+            self.out.removals.extend(found);
+        }
+    }
+
+    /// The values field `f` of `h` can hold where null `n` runs: the latest write that always
+    /// runs before it (or anything, without one), every write after that, and every write in
+    /// a loop around the null that write is not in.
+    fn values_at(&self, h: u16, f: u16, n: &HomeNull) -> Vec<Wrote> {
+        let writes: Vec<&PlaceWrite> = self
+            .place_writes
+            .iter()
+            .filter(|w| w.holder == h && w.from <= f && f < w.to)
+            .collect();
+        let last = writes
+            .iter()
+            .filter(|w| w.sure && w.order < n.order && dominates(&w.at, &n.at, &self.loops))
+            .max_by_key(|w| w.order);
+        let mut values = last.map_or(vec![Wrote::Other], |w| w.values.clone());
+        for w in &writes {
+            if last.is_some_and(|l| l.order == w.order) {
+                continue;
+            }
+            let after = last.is_none_or(|l| w.order > l.order);
+            if (after && w.order < n.order)
+                || self.in_loop_around(&w.at, &n.at, last.map(|l| &l.at))
+            {
+                values.extend(w.values.iter().copied());
+            }
+        }
+        values
+    }
+
+    /// Is the write at `at` inside a loop around the null at `null` that the null's deciding
+    /// write (`from`) is not in: a later pass runs it before the null.
+    fn in_loop_around(&self, at: &Pos, null: &Pos, from: Option<&Pos>) -> bool {
+        null.iter().any(|(l, _)| {
+            self.loops.contains(l)
+                && from.is_none_or(|f| !f.iter().any(|(b, _)| b == l))
+                && at.iter().any(|(b, _)| b == l)
+        })
+    }
+
+    /// Is `h` still a variable where the null runs: a parameter, or declared in a block the
+    /// null is in.
+    fn live_at(&self, h: u16, path: &[u32]) -> bool {
+        self.function.is_argument(h) || self.first_set.get(&h).is_some_and(|p| path.starts_with(p))
+    }
+
+    /// Can a holder's record change where the walk does not see it: another name reaches it
+    /// (a link, a stored reference, a capture), it may be null, or an operation the walk does
+    /// not read takes it.
+    fn opaque_holder(&self, h: u16, code: &Value) -> bool {
+        self.aliased.contains(&h)
+            || matches!(self.function.tp(h), Type::Optional(_))
+            || !self.uses_known(code, h, true)
+    }
+
+    /// Is every use of `h` in `node` one the walk accounts for?  `plain` is whether the place
+    /// `node` sits in only reads `h` or writes through it where the walk sees.
+    fn uses_known(&self, node: &Value, h: u16, plain: bool) -> bool {
+        match node.unspan() {
+            Value::Var(v) => *v != h || plain,
+            Value::Call(d, args) => {
+                let name = self.data.def(*d).name();
+                args.iter().enumerate().all(|(i, a)| {
+                    let ok = if name.starts_with("Op") {
+                        known_op(name, i)
+                    } else {
+                        true
+                    };
+                    self.uses_known(a, h, ok)
+                })
+            }
+            Value::Set(w, rhs) => {
+                // A copy of the record, never a second name for it.
+                let copy =
+                    matches!(self.function.tp(*w).base(), Type::Reference(_, d) if d.is_empty());
+                self.uses_known(rhs, h, copy || *w == h)
+            }
+            Value::Block(b) | Value::Loop(b) => {
+                let n = b.operators.len();
+                b.operators
+                    .iter()
+                    .enumerate()
+                    .all(|(i, o)| self.uses_known(o, h, i + 1 < n || plain))
+            }
+            Value::Insert(ops) => {
+                let n = ops.len();
+                ops.iter()
+                    .enumerate()
+                    .all(|(i, o)| self.uses_known(o, h, i + 1 < n || plain))
+            }
+            Value::If(t, a, b) => {
+                self.uses_known(t, h, true)
+                    && self.uses_known(a, h, plain)
+                    && self.uses_known(b, h, plain)
+            }
+            Value::Return(v) => self.uses_known(v, h, true),
+            other => {
+                let mut ok = true;
+                other.for_each_child(&mut |c| ok &= self.uses_known(c, h, false));
+                ok
+            }
+        }
     }
 
     fn assigned(&mut self, v: u16) {
@@ -1077,6 +1465,16 @@ impl Walk<'_> {
 
     fn write(&mut self, holder: &Value, pos: &Value, site: Site, line: u32) {
         let value = site.value;
+        let wrote = self.wrote(value);
+        match (self.fixed_place(holder), pos.unspan()) {
+            (Some((v, off)), Value::Int(p)) if !self.hidden(v) => {
+                match u16::try_from(i64::from(off) + i64::from(*p)) {
+                    Ok(o) => self.log_write(v, o, o + 1, wrote, true),
+                    Err(_) => self.log_write(v, 0, u16::MAX, wrote, false),
+                }
+            }
+            _ => self.log_stray(&wrote),
+        }
         let Some(field) = self.reference_field(holder, pos) else {
             return;
         };
@@ -1179,18 +1577,13 @@ impl Walk<'_> {
     }
 
     fn remember(&mut self, h: u16, holds: &[Hold]) {
-        match self.chain(h) {
-            Ok(vars) => {
-                for v in vars {
-                    self.holds
-                        .entry(v)
-                        .or_default()
-                        .extend(holds.iter().cloned());
-                }
+        if let Ok(vars) = self.chain(h) {
+            for v in vars {
+                self.holds
+                    .entry(v)
+                    .or_default()
+                    .extend(holds.iter().cloned());
             }
-            // A parameter's reference: no copy of it is followed, but a null of the home it
-            // names still owes it the removal (`home_removal`).
-            Err(_) => self.param_holds.extend(holds.iter().cloned()),
         }
     }
 
@@ -1295,6 +1688,24 @@ impl Walk<'_> {
         // A copy of the whole variable keeps each reference at the same offset of the copy.
         let whole = matches!(src.unspan(), Value::Var(_));
         let dst_at = self.fixed_place(dst);
+        if let Some((dv, doff)) = dst_at
+            && !self.hidden(dv)
+        {
+            let size = self.record_type(dst).map_or(0, |t| self.database.size(t));
+            if matches!(dst.unspan(), Value::Var(_)) {
+                self.log_write(dv, 0, u16::MAX, vec![Wrote::Other], true);
+            } else if size > 0 {
+                self.log_write(
+                    dv,
+                    doff,
+                    doff.saturating_add(size),
+                    vec![Wrote::Other],
+                    true,
+                );
+            } else {
+                self.log_write(dv, 0, u16::MAX, vec![Wrote::Other], false);
+            }
+        }
         for hold in &mut holds {
             // Inside the home's block the evacuation has not run: the copy names the home's
             // record, and lasts only as long as it unless a keep of its own applies.
@@ -1311,6 +1722,14 @@ impl Walk<'_> {
                 }
                 _ => None,
             };
+        }
+        for hold in &holds {
+            match hold.at {
+                Some((v, o)) if !self.hidden(v) => {
+                    self.log_write(v, o, o + 1, vec![Wrote::Home(hold.home)], true);
+                }
+                _ => self.log_stray(&[Wrote::Home(hold.home)]),
+            }
         }
         if holds.is_empty() || self.chain(s).is_err() {
             // A parameter's own references are the caller's to judge: a copy of the whole

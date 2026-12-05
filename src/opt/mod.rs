@@ -7,6 +7,7 @@
 //! optimisation the interpreter can use lives here, never in a backend's writer, so every
 //! code generator reads the same answers.
 
+pub mod alias_guards;
 pub mod apart;
 pub mod apart_records;
 pub mod apart_vector;
@@ -15,6 +16,7 @@ pub mod arg_copy;
 pub mod attrs;
 pub mod below_len;
 pub mod body_writes;
+pub mod buffer_guards;
 pub mod buffer_owner;
 pub mod char_walk;
 pub mod complete_write;
@@ -37,6 +39,7 @@ pub mod loop_records;
 pub mod names;
 pub mod native_key;
 pub mod non_sentinel;
+pub mod prebuild_guards;
 pub mod push_window;
 pub mod quiet_log;
 pub mod range;
@@ -46,9 +49,6 @@ pub mod store_text_borrow;
 pub mod stream;
 pub mod tabulate;
 pub mod tail_self;
-pub mod buffer_guards;
-pub mod prebuild_guards;
-pub mod alias_guards;
 pub mod text_borrow;
 pub mod value_records;
 pub mod version;

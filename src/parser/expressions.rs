@@ -3825,17 +3825,14 @@ use a separate collection or add after the loop"
         ops
     }
 
-    /// `@FR-H-RefHome` — the in-place clear a reassignment of a referenced local owes: the
-    /// vector's `clear_vector_at`, or a keyed collection's `OpClearKeyed`; both send each
-    /// record through `Store::delete` (`@FR-H-Removed`).  `None` for any other type.
     /// `@FR-H-RefHome`, `@FR-H-Removed` — a reassignment `p = value` of a named local whose
     /// OWN record a stored reference names ([`Parser::referenced_record_local`]): the store
     /// stays `p`'s, so the reference never names a freed one.  The value is built in a temp
     /// first (it may read `p`), then a present value is written INTO `p`'s record, which the
     /// reference reads as it reads a field overwritten in place; an absent `p` takes a record
     /// first.  A null removes the record: the reference reads null, and a later value is a
-    /// new record.  `p`'s store goes with the null, so the mark the reference reads is made in
-    /// the holder's store ([`Parser::HOME_REMOVE`]).
+    /// new record.  `p`'s store goes with the null, so each holder field that still names the
+    /// record is set to null first ([`Parser::HOME_REMOVE`]).
     fn referenced_record_write(
         &mut self,
         code: &mut Value,
@@ -3869,8 +3866,8 @@ use a separate collection or add after the loop"
             "home_write",
         );
         let stmt = if f_type.is_optional() {
-            // The removal itself — each stored reference to the record re-pointed at a mark in
-            // its holder's store — is prepended by `scopes::insert_home_removals`, which knows
+            // The removal itself — each holder field the compiler proves still names the
+            // record set to null — is prepended by `scopes::insert_home_removals`, which knows
             // the holders; the null frees `p`'s store as any null does.
             let null = self.cl("OpNullRefSentinel", &[]);
             let remove = v_block(vec![v_set(v, null)], Type::Void, Self::HOME_REMOVE);
@@ -3888,6 +3885,9 @@ use a separate collection or add after the loop"
     /// ([`Parser::referenced_record_write`]); `scopes::insert_home_removals` finds it.
     pub(crate) const HOME_REMOVE: &'static str = "home_remove";
 
+    /// `@FR-H-RefHome` — the in-place clear a reassignment of a referenced local owes: the
+    /// vector's `clear_vector_at`, or a keyed collection's `OpClearKeyed`; both send each
+    /// record through `Store::delete` (`@FR-H-Removed`).  `None` for any other type.
     fn referenced_local_clear(&mut self, to: &Value, f_type: &Type) -> Option<Vec<Value>> {
         if matches!(f_type.base(), Type::Vector(_, _)) {
             return Some(self.clear_vector_at(to, None, Some(f_type)));

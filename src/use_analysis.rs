@@ -10191,6 +10191,12 @@ fn collect_arg_roots<'a>(
     }
 }
 
+/// The parameters `callee` writes through, its callees' writes included: the variable numbers
+/// of its arguments.
+pub(crate) fn params_written_through(data: &Data, callee: u32) -> HashSet<u16> {
+    callee_written_params(data, callee, &mut HashMap::default(), &mut Vec::new())
+}
+
 /// [`write_through_params`] closed over the call graph: a parameter the callee writes through,
 /// or hands on to a callee that does.  `visiting` breaks a recursion: a cycle adds nothing a
 /// body on it does not already write.
