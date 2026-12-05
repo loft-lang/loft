@@ -129,6 +129,136 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
     data.definitions[d_nr as usize].code = code;
 }
 
+/// How a statement after an escape treats owner `o`: it ends the question (`o` minted again:
+/// `if OpRefIsNull(o) { OpDatabase(o, …) }`, `OpDatabase(o, …)`, `o = <value not naming o>`), it
+/// leaves `o` alone (names it not at all, frees it, or tests its presence before a hook — all a
+/// no-op on null), or it reads `o`.
+#[derive(PartialEq, Eq)]
+enum After {
+    Remint,
+    Neutral,
+    Read,
+}
+
+fn after_escape(
+    st: &Value,
+    o: u16,
+    frees: (u32, u32),
+    presence: (u32, u32),
+    database: u32,
+) -> After {
+    let names = |n: &Value| n.any_node(&mut |m| matches!(m.unspan(), Value::Var(x) if *x == o));
+    if !names(st) {
+        return After::Neutral;
+    }
+    let is_o = |v: &Value| matches!(v.unspan(), Value::Var(x) if *x == o);
+    let mints = |n: &Value| {
+        n.any_node(&mut |m| {
+            matches!(m.unspan(), Value::Call(d, a) if *d == database
+            && a.first().is_some_and(is_o))
+        })
+    };
+    match st.unspan() {
+        Value::Call(d, a) if (*d == frees.0 || *d == frees.1) && a.first().is_some_and(is_o) => {
+            if a.iter().skip(1).any(names) {
+                After::Read
+            } else {
+                After::Neutral
+            }
+        }
+        Value::Call(d, a) if *d == database && a.first().is_some_and(is_o) => After::Remint,
+        Value::Set(x, v) if *x == o && !names(v) => After::Remint,
+        Value::If(c, t, f)
+            if matches!(c.unspan(), Value::Call(d, a) if (*d == presence.0 || *d == presence.1)
+                && a.as_slice().len() == 1 && is_o(&a[0])) =>
+        {
+            if mints(t) || mints(f) {
+                After::Remint
+            } else {
+                After::Neutral
+            }
+        }
+        _ => After::Read,
+    }
+}
+
+/// Is `o` dead after every escape `f = <holder of o>` in `code`: from that statement on, through
+/// the rest of each enclosing statement list (and, for an enclosing loop, its next pass from the
+/// top), is `o` minted again before anything reads it?
+fn dead_after_every(
+    code: &Value,
+    f: u16,
+    holders: &[u16],
+    o: u16,
+    frees: (u32, u32),
+    presence: (u32, u32),
+    database: u32,
+) -> bool {
+    // Each level: the statement list, the index of the statement holding the escape, and
+    // whether the list is a loop body.
+    fn find<'a>(
+        n: &'a Value,
+        f: u16,
+        holders: &[u16],
+        path: &mut Vec<(&'a [Value], usize, bool)>,
+        out: &mut Vec<Vec<(&'a [Value], usize, bool)>>,
+    ) {
+        let (list, is_loop): (&[Value], bool) = match n.unspan() {
+            Value::Block(b) => (&b.operators, false),
+            Value::Loop(b) => (&b.operators, true),
+            Value::Insert(ops) => (ops, false),
+            Value::If(c, t, e) => {
+                for k in [&**c, &**t, &**e] {
+                    find(k, f, holders, path, out);
+                }
+                return;
+            }
+            Value::Set(x, v) => {
+                if *x == f && matches!(v.unspan(), Value::Var(g) if holders.contains(g)) {
+                    out.push(path.clone());
+                }
+                return find(v, f, holders, path, out);
+            }
+            Value::Call(_, a) => {
+                for k in a {
+                    find(k, f, holders, path, out);
+                }
+                return;
+            }
+            Value::Return(v) => return find(v, f, holders, path, out),
+            _ => return,
+        };
+        for (i, st) in list.iter().enumerate() {
+            path.push((list, i, is_loop));
+            find(st, f, holders, path, out);
+            path.pop();
+        }
+    }
+    let mut paths = Vec::new();
+    find(code, f, holders, &mut Vec::new(), &mut paths);
+    paths.iter().all(|path| {
+        for &(list, idx, is_loop) in path.iter().rev() {
+            for st in &list[idx + 1..] {
+                match after_escape(st, o, frees, presence, database) {
+                    After::Remint => return true,
+                    After::Read => return false,
+                    After::Neutral => {}
+                }
+            }
+            if is_loop {
+                for st in &list[..=idx] {
+                    match after_escape(st, o, frees, presence, database) {
+                        After::Remint => break,
+                        After::Read => return false,
+                        After::Neutral => {}
+                    }
+                }
+            }
+        }
+        true
+    })
+}
+
 /// @PLN239 P5 S4, `@FR-L-CapOwn` (loft#2747) — the move at the escape, decided at compile time.
 ///
 /// `g = mk(P { x: i, y: i }); if i == 1 { f = g; }`: the closure `g` holds captures the factory's
@@ -157,7 +287,8 @@ fn escape_moves(
     let candidates: Vec<u16> = owners
         .iter()
         .filter(|(o, _, h)| {
-            vars.is_compiler_generated(*o)
+            !vars.is_argument(*o)
+                && !vars.is_captured(*o)
                 && matches!(h, Hooks::Owner | Hooks::Captured)
                 && matches!(vars.tp(*o).base(), Type::Reference(..))
         })
@@ -207,12 +338,77 @@ fn escape_moves(
     if holders.is_empty() {
         return Vec::new();
     }
-    // A holder of two owners, or one that is also another kind of local: no decision here.
-    for &(g, o) in &holders {
-        if holders.iter().any(|&(h, p)| h == g && p != o) {
-            refused.push(o);
+    // A holder may hold different owners on different paths (`f = mk(a)`, later `f = mk(o)`):
+    // each escape takes the owner its path's fact names, and a use the move does not understand
+    // refuses every owner the holder may hold.
+    // A closure bound straight into a holder that outlives the owner (`f = mk(o)` in an inner
+    // block, `f` declared outside it) escapes at that bind, a shape this move does not place:
+    // each `g = factory(O)` must sit in a statement list that later drops `g` (`OpDropFnRef(g)`),
+    // so the closure ends with that block.  A bind nested in an expression is refused too.
+    {
+        let drop_fn = data.def_nr("OpDropFnRef");
+        let mut bound_in_list: Vec<(u16, u16)> = Vec::new();
+        fn lists<'a>(n: &'a Value, out: &mut Vec<&'a [Value]>) {
+            match n.unspan() {
+                Value::Block(b) | Value::Loop(b) => {
+                    out.push(&b.operators);
+                    for op in &b.operators {
+                        lists(op, out);
+                    }
+                }
+                Value::Insert(ops) => {
+                    out.push(ops);
+                    for op in ops {
+                        lists(op, out);
+                    }
+                }
+                Value::If(c, t, e) => {
+                    for k in [&**c, &**t, &**e] {
+                        lists(k, out);
+                    }
+                }
+                Value::Set(_, v) | Value::Return(v) => lists(v, out),
+                Value::Call(_, a) => {
+                    for k in a {
+                        lists(k, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut all = Vec::new();
+        lists(code, &mut all);
+        for list in all {
+            for (i, st) in list.iter().enumerate() {
+                let Value::Set(g, v) = st.unspan() else {
+                    continue;
+                };
+                for (o, _) in holds(v) {
+                    let dropped = list[i + 1..].iter().any(|later| {
+                        later.any_node(&mut |m| matches!(m.unspan(), Value::Call(d, a)
+                            if *d == drop_fn && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if x == g)))
+                    });
+                    if dropped {
+                        bound_in_list.push((*g, o));
+                    } else {
+                        refused.push(o);
+                    }
+                }
+            }
+        }
+        for &(g, o) in &holders {
+            if !bound_in_list.contains(&(g, o)) {
+                refused.push(o);
+            }
         }
     }
+    let owners_of = |g: u16| -> Vec<u16> {
+        holders
+            .iter()
+            .filter(|&&(h, _)| h == g)
+            .map(|&(_, o)| o)
+            .collect()
+    };
     let holder_of = |g: u16| holders.iter().find(|&&(h, _)| h == g).map(|&(_, o)| o);
     let ops = (
         data.def_nr("OpFnRefClosure"),
@@ -224,24 +420,23 @@ fn escape_moves(
     fn uses(
         n: &Value,
         holder_of: &dyn Fn(u16) -> Option<u16>,
+        owners_of: &dyn Fn(u16) -> Vec<u16>,
         is_fn: &dyn Fn(u16) -> bool,
         ops: (u32, u32, u32, u32),
         refused: &mut Vec<u16>,
     ) {
         match n.unspan() {
             Value::Var(g) => {
-                if let Some(o) = holder_of(*g) {
-                    refused.push(o);
-                }
+                refused.extend(owners_of(*g));
             }
             Value::Set(x, v) => match v.unspan() {
                 Value::Var(g) if holder_of(*g).is_some() && is_fn(*x) => {}
-                _ => uses(v, holder_of, is_fn, ops, refused),
+                _ => uses(v, holder_of, owners_of, is_fn, ops, refused),
             },
             Value::Call(op, args) if [ops.0, ops.1, ops.2, ops.3].contains(op) => {
                 for a in args {
                     if !matches!(a.unspan(), Value::Var(g) if holder_of(*g).is_some()) {
-                        uses(a, holder_of, is_fn, ops, refused);
+                        uses(a, holder_of, owners_of, is_fn, ops, refused);
                     }
                 }
             }
@@ -261,12 +456,12 @@ fn escape_moves(
                     _ => {}
                 }
                 for k in kids {
-                    uses(k, holder_of, is_fn, ops, refused);
+                    uses(k, holder_of, owners_of, is_fn, ops, refused);
                 }
             }
         }
     }
-    uses(code, &holder_of, &is_fn, ops, &mut refused);
+    uses(code, &holder_of, &owners_of, &is_fn, ops, &mut refused);
     // Walk the statements in order: the holder's fact on each path, and every escape.
     struct Walk<'a> {
         data: &'a Data,
@@ -274,6 +469,7 @@ fn escape_moves(
         vars: &'a crate::variables::Function,
         candidates: &'a [u16],
         holder_of: &'a dyn Fn(u16) -> Option<u16>,
+        owners_of: &'a dyn Fn(u16) -> Vec<u16>,
         escapes: Vec<(u16, u16, Capture)>,
         refused: Vec<u16>,
     }
@@ -314,13 +510,19 @@ fn escape_moves(
         fn stmt(&mut self, op: &Value, facts: &mut Vec<(u16, u16, Capture)>) {
             match op.unspan() {
                 Value::Set(g, v) => {
+                    // A stash of the closure a rebind displaces (`__fkeep_N`, `__fdisp_N`) is
+                    // the keep's own bookkeeping, not an escape.
+                    let stash = {
+                        let n = self.vars.name(*g);
+                        n.starts_with("__fkeep_") || n.starts_with("__fdisp_")
+                    };
                     if let Value::Var(h) = v.unspan()
-                        && let Some(o) = (self.holder_of)(*h)
-                        && !self.vars.name(*g).starts_with("__fkeep_")
+                        && (self.holder_of)(*h).is_some()
+                        && !stash
                     {
                         match facts.iter().find(|(x, _, _)| x == h) {
-                            Some(&(_, fo, c)) if fo == o => self.escapes.push((*g, o, c)),
-                            _ => self.refused.push(o),
+                            Some(&(_, fo, c)) => self.escapes.push((*g, fo, c)),
+                            None => self.refused.extend((self.owners_of)(*h)),
                         }
                     }
                     // The value is evaluated first; a mint of an owner inside it ends its facts.
@@ -376,11 +578,30 @@ fn escape_moves(
         vars,
         candidates: &candidates,
         holder_of: &holder_of,
+        owners_of: &owners_of,
         escapes: Vec::new(),
         refused,
     };
     walk.stmt(code, &mut Vec::new());
-    let refused = walk.refused;
+    let mut refused = walk.refused;
+    // A user's local is moved only where nothing reads it after the escape on that path
+    // (`dead_after`); a compiler temp has no reader but its own mint and release.
+    for &(f, o, _) in &walk.escapes {
+        if vars.is_compiler_generated(o) || refused.contains(&o) {
+            continue;
+        }
+        let ops = (data.def_nr("OpFreeRef"), data.def_nr("OpFreeRefIfDistinct"));
+        let presence = (data.def_nr("OpRefIsNull"), data.def_nr("OpConvBoolFromRef"));
+        let database = data.def_nr("OpDatabase");
+        let holders_of_o: Vec<u16> = holders
+            .iter()
+            .filter(|&&(_, p)| p == o)
+            .map(|&(g, _)| g)
+            .collect();
+        if !dead_after_every(code, f, &holders_of_o, o, ops, presence, database) {
+            refused.push(o);
+        }
+    }
     let escapes: Vec<(u16, u16, Capture)> = walk
         .escapes
         .into_iter()
@@ -410,7 +631,7 @@ fn escape_moves(
         };
         let Some(&(_, o, c)) = escapes
             .iter()
-            .find(|(x, p, _)| x == f && moved.contains(p) && holder_of(*g) == Some(*p))
+            .find(|(x, p, _)| x == f && moved.contains(p) && owners_of(*g).contains(p))
         else {
             return Vec::new();
         };
@@ -424,7 +645,14 @@ fn escape_moves(
                     Value::Call(get, vec![clos(), Value::Int(i32::from(c.slot))]),
                 ],
             ),
-            v_set(o, Value::Call(null, Vec::new())),
+            // A compiler temp's null releases nothing (`null_reset_of_temp`); a user's local
+            // lets go with a bare null, which no backend reads as a rebind
+            // (`Function::owns_displaced_store`): either way the store stays the closure's.
+            if vars.is_compiler_generated(o) {
+                v_set(o, Value::Call(null, Vec::new()))
+            } else {
+                v_set(o, Value::Null)
+            },
         ]
     };
     fn place(n: &mut Value, after: &dyn Fn(&Value) -> Vec<Value>) {
