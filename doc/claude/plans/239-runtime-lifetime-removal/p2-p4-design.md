@@ -66,6 +66,19 @@ sources; `return_has_null_arm` (`returns.rs:677`); `join_arm_hand_offs` (`return
 classifies each arm as Whole / Member / Nothing; `Own::Join` (`src/use_analysis.rs:1935`) marks
 a value whose arms split.
 
+### Progress
+
+| Step | State | Commit | Evidence |
+|---|---|---|---|
+| S1 | DONE | `77580ebc00` | `probes/p2/j1–j10`, every cell right on both backends at `d073ae48fd` |
+| S2 | BUILT, gated | `0c974d0226`, `77580ebc00` | run gate clean over the 52 changed corpus files; falsified; census below |
+| S3 | BUILT, cut | `fb321ae956` | probes and cells right on both backends; falsified; the combined S2+S3 gate over corpus and suite is running |
+| S4–S7 | open | — | S4 starts from S3's finding about bare arms |
+
+Census, S2 against `d073ae48fd` (`runtime_lifetime.py --emitted --c`): IR M3 1682 → 1074,
+C M3 2377 → 1338, bytecode M2 1734 → 1127 and M3 2454 → 1846; IR M2 and C M2 −1 each; no
+other group moves except C M13 +1 (S2's record).
+
 ### Steps
 
 **S1 — probe the join matrix (XS).** `probes/p2/`, one join shape per cell, hand-computed
@@ -76,6 +89,17 @@ that fired; and how many of `:732`/`:801`'s conversions guard a local outside th
 alias set (`return_sources` and their deps).  Red: a cell the build answers wrong is a shipped
 defect, fixed or filed first.
 
+*Record (2026-12-05).*  Ten cells, `probes/p2/j1–j10`: two owned locals (j1), a literal or
+`null` (j2), `a ?? b` (j3), `alt(x) ?? x` (j4), a member against a local (j5), a `-> vector`
+join (j6), three nested arms kept across a loop (j7), an early `return` of a join inside a loop
+(j8), a named local adopting an arm's fresh record (j9, the `par` t4 shape) and `best = cand`
+onto the buffer (j10, the 150-i306 shape).  Each prints its hooks; every cell matches its
+hand-computed sequence on the interpreter (`LOFT_STRICT_STORES=1 LOFT_POISON=1`) and on
+`--native` (leak check), so no shipped defect was found.  j5 as first written, with a hook on
+the member's type, is refused at compile time (`copy-of-droppable`), so the cell carries no
+hook.  Reach of the wholesale conversion: in j1, j3, j4 and j7 it guards a `__disp_N`, the
+displaced snapshot of a rebind, which is null at the return and never a return source.
+
 **S2 — narrow G4's wholesale conversion to the alias set (S).** `:732` and `:801` convert only a
 free of a local in `return_sources`, a dep of one, or a local the parser renamed onto the return
 buffer (`is_promoted_ret_buffer`, `free_vars.rs:58`); every other record free at a return goes
@@ -85,6 +109,40 @@ Compare: the gate; the diff is a conditional free turning plain, nothing else.  
 after free under `LOFT_POISON` in the cells that motivated `:732` (the 150-i306 `choose` shape,
 the `par` t4 catch) — if one goes red, the alias set misses a route and S2 stops there.
 
+*Record (2026-12-05).*  Built as an IR pass on the closed program rather than in the scope
+pass: the scope pass's temps (`__lift_N`, `__disp_N`) are minted while it runs, so a return
+sees no complete body there.  `opt::alias_guards` (`src/opt/alias_guards.rs`, run in
+`compile::close_program` after `prebuild_guards`) partitions each function's locals into
+may-share-a-store classes, flow-insensitively: a `Set` joins its target with every name its
+value may evaluate to; a call naming two or more store holders joins them (except a release, a
+store comparison and a record's content copy); a local joins its type's deps; all arguments
+and captured locals form one class.  A guard `OpFreeRefIfDistinct(w, r)`, and a hook under
+`OpDistinctStore(w, r)` that itself tests `w` for a store, is lowered to its distinct answer
+when `w` and `r` are in different classes and `w` is a store-holding local that is not an
+argument, captured, or `skip_free`.  It covers every guard of that form, not only the
+return's.  Open question 2 is answered by it: no renamed-buffer set is needed, since every route
+to the returned store is a class edge.  Switches: `LOFT_NO_ALIAS_GUARDS=1`,
+`LOFT_ALIAS_GUARDS=report` (BOTH_BACKEND_SWITCHES.md § Lowering: store guards with one
+answer).
+
+- First version: the emission changed in 53 of 638 corpus files.  The run gate (old against new
+  binary, interpreter under STRICT and POISON, native with the leak check) went red on one,
+  `tests/scripts/2021-a-returned-branch-arm-…`: a use after free.  The pass read a block's
+  value as its last operator, and a scope-exit free can follow the value
+  (`{ …; __ref_p2_1; OpFreeRef(__lift_1) }`).  Every operator of a block is now read.  After
+  the fix, 52 of 638 files change and the gate is clean over all 52 on both backends.
+- Falsified: a build that lowers every guard regardless of the partition fails j1, j3, j7, j9,
+  j10 and the 150-i306 cell with a use after free under `LOFT_STRICT_STORES`.
+- The decided guards are mostly against a temp that holds no store at the return (a
+  `__ref_N` buffer the caller never filled, a `__disp_N`) and between a local and a
+  `__retbuf` that the return copies into.
+- C M13 +1 in one file (`a-value-read-and-dropped-is-built-outside-the-store.loft`): with every
+  free at a return now plain, the C writer emits the return's cleanup inline instead of a
+  `goto` to the shared one, so the existing work-text park is written once more on the same
+  path.  No new mechanism; P4 S8 removes the park.
+- `hooks_follow_returned_frees` and the scope-pass conversion stay as they are: the pass
+  lowers what they emit.  Retiring them is S7's.
+
 **S3 — per-arm release for a sinkable return join (M).** Where `sink_return_branch` accepts
 the join (arms a variable, a call, a null, nested `if`s), the join leg (`free_vars.rs:750–878`)
 binds per arm and places in each arm the hook and free of every `null_arm_record_sources`
@@ -92,6 +150,39 @@ member it does not deliver; `:822`'s guarded hook and `:831`'s free for them are
 A Member arm releases the record whole after its copy, as `inject_per_arm` does for the hook.
 Byte-identical: every non-join return and every join the sink declines.  Compare: the gate, S1's
 cells first.  Red: a leak on an arm that skips a source, a double free on the delivering arm.
+
+*Record (2026-12-05).*  The design's "binds per arm" is wrong: with `__ret_N` bound once per
+arm, the second bind is a reassignment, and a reassignment copies (`@FR-B-Copy`, P2-R1).  The
+copy was returned and the source leaked (j1, j3, j7 under STRICT).  Built instead: the join
+stays one value bound once, and each arm's releases go into the arm block ahead of the value
+it yields:
+
+```text
+__ret_1 = if c { hook(b); OpFreeRef(b); a }
+          else { hook(a); if OpDistinctStore(a, __rbw_a) OpFreeRef(a); b };
+```
+
+`Scopes::join_released_per_arm` (`free_vars.rs`) takes this form only where nothing can make it
+wrong; every other join keeps the guarded leg.  The conditions:
+- every arm's value is a source local or `null`, as the last operator of a block (a call may
+  answer a source's store);
+- every source is a record of this frame or the promoted return buffer, which keeps its entry
+  witness (P4 S3's);
+- no source or arm local views another source;
+- the sweep that follows names no source (loft#2194: a sweep witnessed by the buffer read it
+  after its release had reset it);
+- no witnessed source, no rebound parameter, no view-guarded buffer, and no
+  `OpFreeRefOrHandUp` return.
+
+`LOFT_NO_ARM_RELEASE=1` keeps the guarded leg everywhere.  In j1 and j7 the deciders that remain
+are the entry witness alone.
+
+- Falsified: a build that releases the delivered source instead of the others fails j1 with a
+  double release and j7 with six stores never freed.
+- Not reached: j3's `a ?? b` lowers to `if OpConvBoolFromRef(a) a else b`, bare variables
+  with no block to take a statement.  A bare arm needs a block of its own, with a scope (S4).
+- The combined S2+S3 run gate is running: base against S3 over every corpus file and suite cell
+  whose emission changes.
 
 **S4 — `??` chains and value blocks (S).** Extend `sink_return_branch`'s `sinkable` to the
 `ncc` block (`free_vars.rs:1707`, today refused) so `return a ?? b` and `return alt(x) ?? x`
