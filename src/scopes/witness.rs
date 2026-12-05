@@ -758,6 +758,19 @@ fn choice_delivering_temps(value: &Value, function: &Function, data: &Data) -> O
     (choice && walk(value, function, data, &mut out, &mut calls) && calls > 0).then_some(out)
 }
 
+/// `@FR-B-RefType-Return` — is `value` a call to a `-> &…` place-returning function, by name or
+/// through a function value?
+fn returns_place(value: &Value, function: &Function, data: &Data, d_nr: u32) -> bool {
+    match value.unspan() {
+        Value::CallRef(fv, _) => function
+            .tp(*fv)
+            .function_consts()
+            .is_some_and(crate::data::ConstParams::ret_ref),
+        _ => crate::use_analysis::callee_of(data, d_nr, value)
+            .is_some_and(|f| data.def(f).returned_ref),
+    }
+}
+
 /// Classify the value assigned to witnessed local `v` (`ov` is its pre-scan id).
 ///
 /// MINTS means *both emitters give the local a store of its own here*: a whole-value copy of
@@ -810,6 +823,11 @@ pub(super) fn witness_set_kind(
                 && function.tp(*src).base().heap_def_nr().is_some()
         }
         Value::Call(nr, args) if args.is_empty() && data.def(*nr).name() == "OpNullRefSentinel" => {
+            false
+        }
+        // `@FR-B-RefType-Return` — a place return hands back a place inside its argument: the
+        // local views that argument's storage, and owns nothing (a link bound to `nx(l)`).
+        Value::Call(_, _) | Value::CallRef(_, _) if returns_place(value, function, data, d_nr) => {
             false
         }
         Value::Call(_, _) | Value::CallRef(_, _) => {

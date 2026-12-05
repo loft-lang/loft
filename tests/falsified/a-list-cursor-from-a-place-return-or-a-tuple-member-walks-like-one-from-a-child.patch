@@ -1,0 +1,52 @@
+diff --git b/src/scopes/witness.rs a/src/scopes/witness.rs
+index 1970fcec96..9095546fee 100644
+--- b/src/scopes/witness.rs
++++ a/src/scopes/witness.rs
+@@ -758,19 +758,6 @@ fn choice_delivering_temps(value: &Value, function: &Function, data: &Data) -> O
+     (choice && walk(value, function, data, &mut out, &mut calls) && calls > 0).then_some(out)
+ }
+ 
+-/// `@FR-B-RefType-Return` — is `value` a call to a `-> &…` place-returning function, by name or
+-/// through a function value?
+-fn returns_place(value: &Value, function: &Function, data: &Data, d_nr: u32) -> bool {
+-    match value.unspan() {
+-        Value::CallRef(fv, _) => function
+-            .tp(*fv)
+-            .function_consts()
+-            .is_some_and(crate::data::ConstParams::ret_ref),
+-        _ => crate::use_analysis::callee_of(data, d_nr, value)
+-            .is_some_and(|f| data.def(f).returned_ref),
+-    }
+-}
+-
+ /// Classify the value assigned to witnessed local `v` (`ov` is its pre-scan id).
+ ///
+ /// MINTS means *both emitters give the local a store of its own here*: a whole-value copy of
+@@ -825,11 +812,6 @@ pub(super) fn witness_set_kind(
+         Value::Call(nr, args) if args.is_empty() && data.def(*nr).name() == "OpNullRefSentinel" => {
+             false
+         }
+-        // `@FR-B-RefType-Return` — a place return hands back a place inside its argument: the
+-        // local views that argument's storage, and owns nothing (a link bound to `nx(l)`).
+-        Value::Call(_, _) | Value::CallRef(_, _) if returns_place(value, function, data, d_nr) => {
+-            false
+-        }
+         Value::Call(_, _) | Value::CallRef(_, _) => {
+             let copied_by_both =
+                 crate::use_analysis::callee_of(data, d_nr, value).is_some_and(|fn_nr| {
+diff --git b/src/use_analysis.rs a/src/use_analysis.rs
+index 6ebc5910f6..1c6baf1560 100644
+--- b/src/use_analysis.rs
++++ a/src/use_analysis.rs
+@@ -3192,11 +3192,6 @@ impl<'a> Ownership<'a> {
+                 .last()
+                 .and_then(|t| self.borrow_base_guarded(t, func, defs, visited)),
+             Value::Return(v) => self.borrow_base_guarded(v, func, defs, visited),
+-            // A tuple member is a place inside the tuple: a projection off `t.1` views `t`, as
+-            // the `TupleGet` arm of `classify` answers for the member itself.  Without it the
+-            // field of a member named no base and classified `Owned`, so a link into it
+-            // (`cur = &t.1.next`) was given an owner witness that freed the tuple's record.
+-            Value::TupleGet(base, _) => Some(*base),
+             _ => None,
+         }
+     }

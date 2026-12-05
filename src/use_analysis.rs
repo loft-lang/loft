@@ -3192,6 +3192,11 @@ impl<'a> Ownership<'a> {
                 .last()
                 .and_then(|t| self.borrow_base_guarded(t, func, defs, visited)),
             Value::Return(v) => self.borrow_base_guarded(v, func, defs, visited),
+            // A tuple member is a place inside the tuple: a projection off `t.1` views `t`, as
+            // the `TupleGet` arm of `classify` answers for the member itself.  Without it the
+            // field of a member named no base and classified `Owned`, so a link into it
+            // (`cur = &t.1.next`) was given an owner witness that freed the tuple's record.
+            Value::TupleGet(base, _) => Some(*base),
             _ => None,
         }
     }
