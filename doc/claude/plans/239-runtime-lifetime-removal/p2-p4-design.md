@@ -434,6 +434,16 @@ moved into the local at that bind.  Then `kept_displaced_free` (`:3071`), `claim
 (`tuple_members.rs:208`) and `disarm_at_release` (`:3339`), one per sub-step, each with its
 cell (loft#1323, loft#2680, the tuple claimant cell).  Red: as S3.
 
+*Record (2026-12-05) — S4 measured, folded into S5.*  A census of `view_temps` over
+`tests/scripts` and the suite (every function the scope pass sees, the standard library's
+included): 24,531 view temporaries — 24,418 VECTOR locals (20,286 viewing a literal's backing
+`__vdb_N`, 4,132 a call buffer), of which 1,807 are rebound; 14 RECORD locals viewing a call
+buffer, one rebound.  A vector lives inside its backing's record, so the backing cannot move
+"into the local": the guard at a vector local's rebind asks whether `v` still names the backing
+on that path, which is S5's per-site classification (A2), not a move.  S4 as written reaches
+the one rebound record local; its guards go with S5's sub-step (a), and `kept_displaced_free`,
+`claimant_disarms` and `disarm_at_release` with (b).
+
 **S5 — the per-local decision replaces the witness (M).** `owner_witness_locals`
 (`witness.rs:315`) becomes the classifier — all-owning, all-viewing, mixed (S1's lowering).
 Sub-steps: (a) the witness ops (`scan_set.rs:2609`, `:2649`, `:2672`; `free_vars.rs:853`);
