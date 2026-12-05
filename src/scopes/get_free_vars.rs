@@ -1451,7 +1451,13 @@ impl Scopes<'_> {
                 ));
             }
         }
-        fnref_stand_down(&mut ls, &fnref_releases, function, data);
+        fnref_stand_down(
+            &mut ls,
+            &fnref_releases,
+            function,
+            data,
+            &self.closure_keep.classes,
+        );
         let sets = self
             .captured_fnref_sets
             .get_or_insert_with(|| captured_fnref_sets(data, self.d_nr));
@@ -1628,11 +1634,18 @@ impl Scopes<'_> {
 /// — one written into the fn-ref through a `&fn` link since (loft#1463), which no record here
 /// releases — and is asked before the record's free, while both still name their stores.
 /// `LOFT_NO_FNREF_STAND_DOWN=1` restores the double release.
+///
+/// `@PLN239` P1c S2 — where every record the fn-ref carries is a Confined or OneHolder build,
+/// no `&fn` link can have written another closure into it (a link write reads the fn-ref as a
+/// value, which those classes exclude), so its closure IS the record: the guard's answer is
+/// always "the same store", and the fn-ref's release is simply not written.
+/// `LOFT_NO_CLASSED_STAND_DOWN=1` keeps the guard.
 fn fnref_stand_down(
     ls: &mut Vec<Value>,
     releases: &[(u16, Vec<u16>)],
     function: &Function,
     data: &Data,
+    classes: &[(u16, crate::scopes::ClosureClass)],
 ) {
     if crate::env_once!(std::env::var_os("LOFT_NO_FNREF_STAND_DOWN").is_some()) {
         return;
@@ -1689,6 +1702,21 @@ fn fnref_stand_down(
             .min()
             .map_or(start, |p| p.min(start));
         let release: Vec<Value> = ls.drain(start..=end).collect();
+        let one_holder = |r: u16| {
+            classes.iter().any(|&(c, k)| {
+                c == r
+                    && matches!(
+                        k,
+                        crate::scopes::ClosureClass::Confined
+                            | crate::scopes::ClosureClass::OneHolder
+                    )
+            })
+        };
+        if records.iter().all(|&r| one_holder(r))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_CLASSED_STAND_DOWN").is_some())
+        {
+            continue;
+        }
         let guarded = records
             .iter()
             .rev()

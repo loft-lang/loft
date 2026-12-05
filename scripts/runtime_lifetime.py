@@ -302,7 +302,8 @@ def compare(old_path, rows, falls):
     for key in sorted(set(og) | set(ng)):
         d = ng[key] - og[key]
         print(f"{key[0]:7} {key[1]:7} {og[key]:7} {ng[key]:7} {d:+7}", file=sys.stderr)
-        if d > 0 and key[1] not in allowed and key[1] != "builds":
+        # `builds` and `class-*` count closure builds, not deciders.
+        if d > 0 and key[1] not in allowed and key[1] != "builds" and not key[1].startswith("class-"):
             rose.append(key)
     for key in sorted(set(op) | set(np_)):
         d = np_[key] - op[key]

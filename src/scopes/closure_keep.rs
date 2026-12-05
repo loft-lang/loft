@@ -909,6 +909,9 @@ pub(crate) struct ClosureKeep {
     /// The `___clos_N` locals whose build lies inside a loop: only such a site builds twice in
     /// one frame, so only its records can coexist and need a hand-over (`closure_keep_handover`).
     loop_built: HashSet<u16>,
+    /// `@PLN239` P1c — each build's class ([`closure_classes`]), read off the body before the
+    /// scope pass: a release that only one holder can reach takes the plain path.
+    pub(super) classes: Vec<(u16, ClosureClass)>,
 }
 
 impl ClosureKeep {
@@ -953,7 +956,10 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         return ClosureKeep::default();
     }
     let confined = pass_confined_records(data, function, code);
-    let mut out = ClosureKeep::default();
+    let mut out = ClosureKeep {
+        classes: closure_classes(data, function, code),
+        ..ClosureKeep::default()
+    };
     for v in 0..function.count() {
         if function.is_argument(v) {
             if let Type::RefVar(inner) = function.tp(v).base()
@@ -1083,7 +1089,11 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         });
     }
     if !loop_or_shared && out.records.len() < 2 && !plain_holder {
-        return ClosureKeep::default();
+        // Nothing to keep; the classes still hold (@PLN239 P1c).
+        return ClosureKeep {
+            classes: std::mem::take(&mut out.classes),
+            ..ClosureKeep::default()
+        };
     }
     let mut targets: HashMap<u16, Vec<u16>> = HashMap::default();
     code.walk(&mut |n| {
@@ -1272,6 +1282,9 @@ pub fn closure_classes(data: &Data, function: &Function, code: &Value) -> Vec<(u
     for &(f, rec, scope) in &walk.all_builds {
         let class = if walk.leaving.contains(&rec) {
             ClosureClass::OneHolder
+        } else if function.is_argument(f) {
+            // A `&fn` parameter: the build lands in the CALLER's variable.
+            ClosureClass::PerRun
         } else if scope != usize::MAX {
             if type_confined(rec) {
                 ClosureClass::Confined

@@ -336,7 +336,16 @@ reads it yet; the census of P0 S2 counts builds per class.  *Comparison:* C-ir I
 is `confined` (none is lost).  *Red:* a mismatch in the table, or a type confined today that
 the new function classifies otherwise.
 
-**S2 — the fn-ref's stand-down (S).**  `fnref_stand_down` drops the fn-ref's release for a
+**S2 — the fn-ref's stand-down (S). DONE.**  `ClosureKeep` carries the classes read before the
+scope pass (one early return dropped them, so c1's was lost: fixed); `fnref_stand_down` writes
+no fn-ref release where every record the fn-ref carries is Confined or OneHolder
+(`LOFT_NO_CLASSED_STAND_DOWN=1` keeps the guard).  A build into a `&fn` PARAMETER is PerRun
+(it lands in the caller's variable): 1463's `write_through`, which the first cut read as
+Confined.  Measured: c1 prints `3 4 2 4` on both backends with its `OpDistinctStore` gone;
+census M2 −375 (IR, bytecode), −374 (C), nothing rises; the suite fails the same 162 cells on
+and off; own_sweep closures CLEAN (71); every function differing in IR, bytecode (code
+addresses normalised) and C holds a `___clos_` local, apart from C's program tables
+`loft_init`/`loft_call0`.  The design as written:  `fnref_stand_down` drops the fn-ref's release for a
 confined or one-holder build (its closure IS the record) instead of guarding it.
 *Comparison:* C-dec `M2` on c1 falls 1 → 0 and no group rises; C-ir `--per-fn`: every
 differing function holds a `___clos_` local; C-run; C-own on the closures chapter; C-fal on a
