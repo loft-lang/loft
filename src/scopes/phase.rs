@@ -1471,7 +1471,10 @@ fn literal_moves_in(
         }
         if count >= 2 {
             moves.insert(v);
-        } else if w.linked.contains(&v) && crate::keys::linked_literal_move() {
+        } else if w.linked.contains(&v)
+            && crate::keys::linked_literal_move()
+            && !matches!(vars.tp(v).base(), Type::Reference(t, _) if data.is_tuple_def(*t))
+        {
             moves.insert(v);
             linked.insert(v);
         }

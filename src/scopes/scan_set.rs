@@ -3295,13 +3295,16 @@ impl Scopes<'_> {
         function: &mut Function,
         data: &Data,
     ) {
-        // P3-D17, `@FR-F-ParamRef` — a whole write through a `&` link or parameter of a record
-        // built in a buffer (`slot = None`, `slot = Circle { r: 9 }`) hands the buffer's store
+        // P3-D17, `@FR-F-ParamRef` — a whole write through a `&` link or parameter of a struct or
+        // struct-enum record built in a buffer (`slot = None`, `slot = Circle { r: 9 }`) hands the buffer's store
         // over: written back it moves into the place the link names, written into a field it
         // is copied there and released.  Either way the buffer owns nothing after the write,
-        // so it is reset to null behind it, as a literal a local takes is (loft#2594).
+        // so it is reset to null behind it, as a literal a local takes is (loft#2594).  A tuple
+        // is written member by member into its place and its buffer keeps the store.
         if at_bind
-            && matches!(function.tp(v), Type::RefVar(_))
+            && matches!(function.tp(v), Type::RefVar(inner)
+                if matches!(inner.base(), Type::Reference(t, _) | Type::Enum(t, true, _)
+                    if !data.is_tuple_def(*t)))
             && crate::keys::linked_literal_move()
             && !crate::scopes::link_set_repoints(data, function, v, rhs)
             && let Some(av) = construction_work_ref(rhs.unspan(), function)
