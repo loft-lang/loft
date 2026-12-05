@@ -522,7 +522,9 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: pr-ci-started
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # The hosted HANG guard (CI_BUDGET.md): the macOS leg ran 51-69 minutes in the first week of
+    # 2026-12 on the same tree, so 60 cancelled it on a slow runner and threw its output away.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -839,7 +841,9 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: pr-ci-started
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # The hosted HANG guard (CI_BUDGET.md), not a budget: an ASan shard ran 32-60 minutes on one
+    # tree in the first week of 2026-12 (loft#2750), so 60 cancelled a shard that had found nothing.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       # Every program compiles its whole C unit, the runtime pasted in, so a shard's time
