@@ -538,6 +538,30 @@ summary also printed beside `callee_buffer_exits` by `loft introspect` for every
 two read against each other where both answer.  Red: a use after free in the loft#1257 and
 loft#2648 cells when "always parameter" is wrong, a leak when "always fresh" is wrong.
 
+*S1 measured (2026-12-05), before building:* the call-buffer group's largest shape is the
+answer's free `OpFreeRefIfDistinct(v, __ref_N)` (1706 sites over `tests/scripts` and the suite,
+read by a census run where `opt::buffer_guards` runs; the guard over an always-null buffer is
+already gone, P1 S5).  By what binds `v` (one bind at 1520 of them):
+
+| `v` is bound from | sites | the question S1 must answer |
+|---|---|---|
+| a call handed `__ref_N` as its buffer | 745 | does the callee answer its buffer on every exit? Deps: none 409, the hidden buffer only 323, `buffer_exits` already `Some(false)` 13 |
+| a call returning a parameter (`either(a, b)`), the buffer reached through an argument | 606 | "always parameter `i`", and is argument `i` the buffer's store |
+| the buffer variable itself (`_comp_1 = __ref_p2_1`) | 147 | none: `v` names the buffer, the guard never frees |
+| only null | 90 | none: the guard frees null |
+| two or more binds | 186 | mixed; kept |
+
+`buffer_exits` is not the summary S1 needs: it answers "mixed" for every callee that MINTS into
+its buffer parameter (it decides placement, where a mint over a place is wrong), and that is
+nearly all of the 745.  The fact S1 needs is the reuse one: a callee whose every exit answers
+the store it minted into its buffer parameter answers the CALLER'S store whenever the caller's
+buffer is live at the call (`OpDatabase` on a live store re-initialises it in place, both
+backends), so over a pooled buffer (`scopes/buffers.rs`, allocated once and refilled) the
+guard never frees and is dropped; over a buffer that may be null on some run it stays.  That
+is a hypothesis, falsified first on `164-adopt-buffer-reuse` r15/r16/r19/r20 (P1 S2's double
+frees) before the rewrite is built.  The 147 and 90 rows need no summary and go first: an XS
+step over facts the IR states.
+
 **S2 — a rebound parameter not handed out (S).** The common case of G2: a parameter rebound in
 the body and not returned on any exit.  The rebind writes the fresh store to a parameter owner
 slot (its previous store freed plainly — null on the first rebind), the parameter views it, and
