@@ -109,6 +109,28 @@ still runs for an owner used after the escape (S9).  *Cells:* the 2747 cells' c1
 (`r102`, each hook once), B15 `7702`.  *Red if wrong:* a hook twice or never, a use after free
 under poison.  Plain functions byte-identical.
 
+*Record (2026-12-05) — S4 pulled forward for loft#2747 (owner: "fix 2747"), increment 1 built.*
+`capture_takeover::escape_moves`: where a factory's argument IS its owner (a record named
+directly, depth 0 — not a vector's backing, not a field or element) and that owner is a compiler
+temp (a literal's work reference) with an `Owner` or `Captured` hook plan, the escape `f = g` of
+a closure `g = factory(O)` known on that path is followed by the move — `OpSetDbRef(closure(f),
+own, OpGetDbRef(closure(f), slot))`, then `O = null` (a null into a compiler temp releases
+nothing) — and `O` leaves the run-time take-over.  An owner with any other use of a holder (a
+return, a field, an argument) stays with the take-over.  `LOFT_NO_ESCAPE_MOVE=1` keeps it all.
+- The issue's program answers `101` on both backends with no take-over block (strict stores,
+  poison, leak check clean); the 94 closure cells answer as before on both backends.
+- Take-over blocks per 2747 cell: parameter 36 → 10, field/element 42 → 30, element 76 → 60,
+  except 30 → 18, vector 46 → 46.
+- Falsified: a build that drops the owner from the take-over without placing the move answers
+  `303` again (the parameter cell's c2).
+- Next, in order: (2) a named local as the owner (c3, c8) — needs a null written into a USER's
+  local as a move, which `bind_lowering` frees today (`null_reset_of_temp` exempts compiler
+  temps only) and which the C writer decides apart (`loft_free_displaced`), so a primitive on
+  both backends first; (3) a return as the escape (c4); (4) vector parameters (a buffer emptied
+  at each pass's end); (5) field and element owners with their hook plans.  c6 and the other
+  writes after the keep stay S9's.  Found on the way, on the tree before this work too: the
+  `L-Escape/2749-…` cell panics (`store.rs:4678`) on the interpreter.
+
 **S5 — the loop keep is a move (M).**  A record built in a loop pass and kept in an outer local
 (`if i == 1 { f = g; }`) moves into that local at the keep; the displaced value of `f` is
 released at the rebind, and a pass nobody kept releases its record at the pass end, as
