@@ -4016,7 +4016,23 @@ fn projection_walk_depth(
     // and the field run walked since it — which, at the root, is the run that read indexes.
     let mut root_index: Option<i32> = None;
     let mut run_since_elem = ANY_FIELD;
+    // The temps a `nullable_slot_read` block on the chain binds, each read as the value it
+    // was bound to.
+    let mut slot_reads: Vec<(u16, &Value)> = Vec::new();
     loop {
+        // `@FR-B-OutOfLine`, C18 step 5b — the tag read of a child slot below another
+        // (`t.left.left.left`) names its slot into a temp first (`Parser::emit_nullable_slot_read`)
+        // and reads the payload through it: the place is the one the temp was bound to, so the
+        // walk goes on through the block's tail and, at the temp, through its binding.
+        if let Value::Block(bl) = cur.unspan()
+            && bl.name == "nullable_slot_read"
+            && let [Value::Set(tmp, read), tail] = bl.operators.as_slice()
+            && !crate::env_once!(std::env::var_os("LOFT_NO_SLOT_READ_PLACE").is_some())
+        {
+            slot_reads.push((*tmp, read));
+            cur = tail;
+            continue;
+        }
         if let Value::If(_, t, e) = cur.unspan()
             && let Some(v) = variant_check_subject(data, t, e)
         {
@@ -4166,6 +4182,10 @@ fn projection_walk_depth(
             .map(|a| discharged_variable(a).unwrap_or(a.unspan()))
         {
             Some(Value::Var(c)) => {
+                if let Some((_, read)) = slot_reads.iter().find(|(t, _)| t == c) {
+                    cur = read;
+                    continue;
+                }
                 return Some((
                     *c,
                     field,
