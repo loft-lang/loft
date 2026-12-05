@@ -56,9 +56,14 @@ fn ir_section<'a>(listing: &'a str, name: &str) -> &'a str {
 
 const OFF: &[(&str, &str)] = &[("LOFT_NO_ADOPT_FIRST_BIND", "1")];
 
+/// The scope pass's protocol, read before `opt::buffer_guards` (@PLN239 P1 S5) drops a guard
+/// over a call buffer no path mints: that pass's own pin is
+/// `adopt_first_bind::the_buffer_guard_pass_drops_a_guard_over_a_buffer_never_minted`.
+const PROTOCOL: &[(&str, &str)] = &[("LOFT_NO_BUFFER_GUARDS", "1")];
+
 #[test]
 fn the_interpreter_binds_by_put_ref() {
-    let on = introspect(&[]);
+    let on = introspect(PROTOCOL);
     let c1 = ir_section(&on, "n_c1");
     assert!(
         c1.contains("b(5):ref(P) = n_mk_loc(i(3), __ref_2(1));"),
@@ -85,5 +90,28 @@ fn the_interpreter_binds_by_put_ref() {
     assert!(
         c1_off.contains("OpFreeRef(b(5));"),
         "c1 IR under the switch: the plain free"
+    );
+}
+
+/// `opt::buffer_guards` (@PLN239 P1 S5, `@FR-O-Buffer`, `@FR-H-FreeNull`): `c1`'s call buffer is
+/// never minted on any path, so the scope pass's identity-guarded free of the bound local
+/// against it has one answer and is dropped; `LOFT_NO_BUFFER_GUARDS=1` keeps it.
+#[test]
+fn the_buffer_guard_pass_drops_a_guard_over_a_buffer_never_minted() {
+    let guard = "OpFreeRefIfDistinct(b(5), __ref_2(1));";
+    let kept = introspect(PROTOCOL);
+    assert!(
+        ir_section(&kept, "n_c1").contains(guard),
+        "c1 IR with the pass off: the scope pass's guarded free"
+    );
+    let on = introspect(&[]);
+    let c1 = ir_section(&on, "n_c1");
+    assert!(
+        !c1.contains(guard),
+        "c1 IR: the guard over a buffer never minted is gone\n{c1}"
+    );
+    assert!(
+        !c1.contains("OpDatabase(__ref_2(1)"),
+        "c1 IR: the buffer is still never minted"
     );
 }
