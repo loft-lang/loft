@@ -132,4 +132,3 @@ store-number compare (`state/io.rs` `bind_or_copy`; the C writer spells it as a
 1401 of them push the SAME variable as source and witness, so the compare always answers
 "copy" (or adopts a null) — a fact known at compile time; the other 373 are P4's (a callee
 summary says whether the answer is fresh).
-
