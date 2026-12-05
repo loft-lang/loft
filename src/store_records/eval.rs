@@ -1440,56 +1440,16 @@ impl Run<'_> {
                 Self::consume(&mut s, &value);
                 self.copied(&mut s, node)
             }
-            ReArm::CallCopy { .. } => {
-                if crate::use_analysis::call_return_frees_source(data, self.d_nr, val) {
-                    Self::consume(&mut s, &value);
-                    if rb.free != DisplacedFree::Stash {
-                        self.unprotected_source_free(&mut s, val, &value, pre_protected.as_ref());
-                    }
-                    // The copy's source-free releases what the call answered, and a call that
-                    // reads `x` may answer `x`'s own store.  Unprotected (`ReBind::protects_old`),
-                    // that store is then released by the copy AND by the stashed free after it.
-                    let x_arg = crate::use_analysis::protectable_ref_args(data, self.d_nr, val)
-                        .0
-                        .contains(&x);
-                    if rb.free == DisplacedFree::Stash
-                        && rb.copies_into_fresh()
-                        && rb.rhs_reads_v
-                        && x_arg
-                        && !rb.protects_old(x_arg)
-                        && let Some(k) = Self::stores_of(&old).first()
-                    {
-                        let name = self.var_name(x);
-                        self.find(
-                            "re-free",
-                            k.site,
-                            format!(
-                                "`{name}`'s old store is released by the copy's source-free and \
-                                 again by the stashed free"
-                            ),
-                        );
-                    }
-                }
-                // A stashed local re-initialises its own store in place after the call unless
-                // the copy lands in a fresh store (`ReBind::copies_into_fresh`, the code
-                // generator's own answer); anything else starts from a fresh one.
-                // An exchange (`ReBind::exchange`, STORE_MODEL D43) keeps `x`'s store too: the
-                // answer moves into it and the old tree leaves with the released slot.
-                let in_place =
-                    (rb.free == DisplacedFree::Stash && !rb.copies_into_fresh()) || rb.exchange;
-                if in_place && Self::stores_of(&old).len() == 1 && old.len() == 1 {
-                    Val {
-                        pts: old.clone(),
-                        corr: Self::stores_of(&old).into_iter().collect(),
-                    }
-                } else {
-                    // Outside the in-place case (a stash re-initialised in place, an exchange) the
-                    // code generator resets the slot before the copy's `OpDatabase` — before the
-                    // call (`OpInitRef`), or after it on the fresh path — so the copy is a store
-                    // of its own ([`reset_copies_fresh`]).
-                    self.copied_into(&mut s, node, in_place || !reset_copies_fresh())
-                }
-            }
+            ReArm::CallCopy { .. } => self.call_copy_bound(
+                &mut s,
+                node,
+                x,
+                val,
+                &value,
+                &old,
+                rb,
+                pre_protected.as_ref(),
+            ),
             // `@FR-O-Witness` — a witnessed local owns nothing its slot names (its witness does),
             // so both writers reset the slot before the copy (`OpInitRef`, the C writer's
             // `fresh_unless_owned`): the copy is a store of its own, never the one the witness
@@ -1510,6 +1470,74 @@ impl Run<'_> {
         }
         self.bind(&mut s, x, &bound);
         Some((s, Val::null()))
+    }
+
+    /// What a call copy (arm R2b) leaves in `x`: the copy's source-free consumes the answer, and
+    /// the copy lands in `x`'s own store where the code generator re-initialises it in place, in
+    /// a store of its own everywhere else.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "reassign's state, passed through unchanged"
+    )]
+    fn call_copy_bound(
+        &mut self,
+        s: &mut State,
+        node: &Value,
+        x: u16,
+        val: &Value,
+        value: &Val,
+        old: &Pts,
+        rb: crate::bind_lowering::ReBind,
+        pre_protected: Option<&BTreeSet<SKey>>,
+    ) -> Val {
+        use crate::bind_lowering::DisplacedFree;
+        if crate::use_analysis::call_return_frees_source(self.data, self.d_nr, val) {
+            Self::consume(s, value);
+            if rb.free != DisplacedFree::Stash {
+                self.unprotected_source_free(s, val, value, pre_protected);
+            }
+            // The copy's source-free releases what the call answered, and a call that
+            // reads `x` may answer `x`'s own store.  Unprotected (`ReBind::protects_old`),
+            // that store is then released by the copy AND by the stashed free after it.
+            let x_arg = crate::use_analysis::protectable_ref_args(self.data, self.d_nr, val)
+                .0
+                .contains(&x);
+            if rb.free == DisplacedFree::Stash
+                && rb.copies_into_fresh()
+                && rb.rhs_reads_v
+                && x_arg
+                && !rb.protects_old(x_arg)
+                && let Some(k) = Self::stores_of(old).first()
+            {
+                let name = self.var_name(x);
+                self.find(
+                    "re-free",
+                    k.site,
+                    format!(
+                        "`{name}`'s old store is released by the copy's source-free and \
+                         again by the stashed free"
+                    ),
+                );
+            }
+        }
+        // A stashed local re-initialises its own store in place after the call unless
+        // the copy lands in a fresh store (`ReBind::copies_into_fresh`, the code
+        // generator's own answer); anything else starts from a fresh one.
+        // An exchange (`ReBind::exchange`, STORE_MODEL D43) keeps `x`'s store too: the
+        // answer moves into it and the old tree leaves with the released slot.
+        let in_place = (rb.free == DisplacedFree::Stash && !rb.copies_into_fresh()) || rb.exchange;
+        if in_place && Self::stores_of(old).len() == 1 && old.len() == 1 {
+            Val {
+                pts: old.clone(),
+                corr: Self::stores_of(old).into_iter().collect(),
+            }
+        } else {
+            // Outside the in-place case (a stash re-initialised in place, an exchange) the
+            // code generator resets the slot before the copy's `OpDatabase` — before the
+            // call (`OpInitRef`), or after it on the fresh path — so the copy is a store
+            // of its own ([`reset_copies_fresh`]).
+            self.copied_into(s, node, in_place || !reset_copies_fresh())
+        }
     }
 
     /// The stashed old reference of a reassignment, freed unless the new value names the
