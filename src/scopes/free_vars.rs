@@ -1677,6 +1677,28 @@ impl Scopes<'_> {
         if sweep.iter().any(names_a_source) {
             return None;
         }
+        // No two sources may name one store on any run: a source bound from a call that may
+        // answer another source (`__ncc_1 = alt(x)` beside `x`, `a = id(b)` beside `b`) would
+        // have the arm handing up one release the other.  Read as S2's partition does, over
+        // the body as the parser left it and the return being rewritten; a source with no
+        // write in either has routes this cannot see.
+        if self.d_nr == u32::MAX {
+            return None;
+        }
+        let body = data.def(self.d_nr).code();
+        let written = |s: u16| {
+            [body, expr]
+                .iter()
+                .any(|c| c.any_node(&mut |n| matches!(n, Value::Set(v, _) if *v == s)))
+        };
+        if !sources.iter().all(|&s| written(s)) {
+            return None;
+        }
+        let mut classes = crate::opt::alias_guards::partition(&[body, expr], function, data);
+        let roots: Vec<u16> = sources.iter().map(|&s| classes.find(s)).collect();
+        if (1..roots.len()).any(|i| roots[..i].contains(&roots[i])) {
+            return None;
+        }
         let free_nr = data.def_nr("OpFreeRef");
         let release = |handed: Option<u16>| {
             let mut ops = Vec::new();
@@ -1889,7 +1911,9 @@ fn join_arm_values(node: &Value, data: &Data, null_nr: u32, out: &mut Vec<Option
         Value::If(_, t, f) => {
             join_arm_values(t, data, null_nr, out) && join_arm_values(f, data, null_nr, out)
         }
-        Value::Block(bl) if bl.name == "ncc" || bl.name == "Object" => false,
+        // A `??` block (`ncc`) is read as any value block: its value is the test on its subject
+        // (P2 S4).  A literal's block builds a record and hands up no local.
+        Value::Block(bl) if bl.name == "Object" => false,
         Value::Block(bl) if !matches!(bl.result.base(), Type::Void | Type::Null) => {
             last_non_free_result(&bl.operators, data)
                 .is_some_and(|l| join_arm_values(l, data, null_nr, out))
@@ -1949,13 +1973,36 @@ fn release_in_arms(
     ) -> bool {
         match node {
             Value::Span(b) => walk(&mut b.1, data, null_nr, release),
-            Value::If(_, t, f) => {
-                walk(t, data, null_nr, release) && walk(f, data, null_nr, release)
-            }
+            Value::If(_, t, f) => arm(t, data, null_nr, release) && arm(f, data, null_nr, release),
             Value::Block(bl) => in_ops(&mut bl.operators, data, null_nr, release),
             Value::Insert(ops) => in_ops(ops, data, null_nr, release),
             _ => false,
         }
+    }
+    /// An `if` arm: a bare local or `null` takes its releases as an `Insert` in the arm slot,
+    /// the spelling `free_record_in_omitting_arms` gives a bare arm (loft#1476) and both
+    /// writers read; any other arm is walked.
+    fn arm(
+        node: &mut Value,
+        data: &Data,
+        null_nr: u32,
+        release: &dyn Fn(Option<u16>) -> Vec<Value>,
+    ) -> bool {
+        let handed = match node.unspan() {
+            Value::Var(v) => Some(Some(*v)),
+            Value::Null => Some(None),
+            Value::Call(d, a) if *d == null_nr && a.is_empty() => Some(None),
+            _ => None,
+        };
+        let Some(h) = handed else {
+            return walk(node, data, null_nr, release);
+        };
+        let mut ops = release(h);
+        if !ops.is_empty() {
+            ops.push(std::mem::replace(node, Value::Null));
+            *node = Value::Insert(ops);
+        }
+        true
     }
     let mut out = expr.clone();
     walk(&mut out, data, null_nr, release).then_some(out)

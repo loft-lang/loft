@@ -47,12 +47,13 @@ fn holds_store(vars: &Function, v: u16) -> bool {
     )
 }
 
-struct Partition {
+/// The may-share-a-store classes of a function's locals ([`partition`]).
+pub(crate) struct Partition {
     parent: Vec<u16>,
 }
 
 impl Partition {
-    fn find(&mut self, v: u16) -> u16 {
+    pub(crate) fn find(&mut self, v: u16) -> u16 {
         let mut r = v;
         while self.parent[r as usize] != r {
             r = self.parent[r as usize];
@@ -161,7 +162,9 @@ fn value_names(e: &Value, vars: &Function, data: &Data, out: &mut Vec<u16>) {
     }
 }
 
-fn partition(code: &Value, vars: &Function, data: &Data) -> Partition {
+/// The classes over `codes` (a body, or a body and the expression a pass is rewriting): two
+/// locals in different classes can never name one store.
+pub(crate) fn partition(codes: &[&Value], vars: &Function, data: &Data) -> Partition {
     let n = vars.count() as usize;
     let mut p = Partition {
         parent: (0..n as u16).collect(),
@@ -181,47 +184,49 @@ fn partition(code: &Value, vars: &Function, data: &Data) -> Partition {
         }
     }
     let mut names: Vec<u16> = Vec::new();
-    code.any_node(&mut |node| {
-        match node {
-            Value::Set(x, e) | Value::TuplePut(x, _, e) if (*x as usize) < n => {
-                names.clear();
-                value_names(e, vars, data, &mut names);
-                for &y in &names {
-                    p.join(*x, y);
+    for code in codes {
+        code.any_node(&mut |node| {
+            match node {
+                Value::Set(x, e) | Value::TuplePut(x, _, e) if (*x as usize) < n => {
+                    names.clear();
+                    value_names(e, vars, data, &mut names);
+                    for &y in &names {
+                        p.join(*x, y);
+                    }
                 }
+                Value::Call(d, args) if !moves_no_identity(data.def(*d).name()) => {
+                    names.clear();
+                    for a in args {
+                        value_names(a, vars, data, &mut names);
+                    }
+                    for w in names.windows(2) {
+                        p.join(w[0], w[1]);
+                    }
+                }
+                Value::CallRef(f, args) => {
+                    names.clear();
+                    names.push(*f);
+                    for a in args {
+                        value_names(a, vars, data, &mut names);
+                    }
+                    for w in names.windows(2) {
+                        p.join(w[0], w[1]);
+                    }
+                }
+                Value::Iter(v, a, b, c) if (*v as usize) < n => {
+                    names.clear();
+                    for x in [a, b, c] {
+                        value_names(x, vars, data, &mut names);
+                    }
+                    for &y in &names {
+                        p.join(*v, y);
+                    }
+                }
+                _ => {}
             }
-            Value::Call(d, args) if !moves_no_identity(data.def(*d).name()) => {
-                names.clear();
-                for a in args {
-                    value_names(a, vars, data, &mut names);
-                }
-                for w in names.windows(2) {
-                    p.join(w[0], w[1]);
-                }
-            }
-            Value::CallRef(f, args) => {
-                names.clear();
-                names.push(*f);
-                for a in args {
-                    value_names(a, vars, data, &mut names);
-                }
-                for w in names.windows(2) {
-                    p.join(w[0], w[1]);
-                }
-            }
-            Value::Iter(v, a, b, c) if (*v as usize) < n => {
-                names.clear();
-                for x in [a, b, c] {
-                    value_names(x, vars, data, &mut names);
-                }
-                for &y in &names {
-                    p.join(*v, y);
-                }
-            }
-            _ => {}
-        }
-        false
-    });
+            false
+        });
+    }
     p
 }
 
@@ -295,7 +300,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         if guards.is_empty() {
             continue;
         }
-        let mut p = partition(def.code(), vars, data);
+        let mut p = partition(&[def.code()], vars, data);
         guards.sort_unstable();
         guards.dedup();
         guards.retain(|&(w, r)| decidable(vars, &mut p, w, r));
