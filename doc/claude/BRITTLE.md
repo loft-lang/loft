@@ -168,7 +168,10 @@ parse_typedef, parse_constant, parse_function, parse_interface).
 pass registers names as `DefType::Unknown` placeholders.  Second pass
 resolves references.  In between, `typedef::fill_all` computes field
 positions and type sizes; any order-dependence there can desync the
-two passes.
+two passes.  The stdlib's parse lays out per file; a program's pass 1
+lays out once, in `between_passes` (`Parser::lay_out_types`), because a
+layout can depend on a later file: a fn field's closure half comes from
+the capturing lambdas any file assigns to it (`@FR-L-Escape`, loft#2749).
 
 **Signal:**
 - "Cannot change returned type on X to Y twice was Z" crashes

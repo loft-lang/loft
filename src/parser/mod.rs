@@ -847,6 +847,9 @@ pub struct Parser {
     file: u32,
     pub diagnostics: Diagnostics,
     default: bool,
+    /// `@FR-L-Escape` (loft#2749) — the first definition whose layout pass 1 deferred to
+    /// `between_passes`, so a fn field's split layout sees every file's assignments.
+    pub(super) deferred_layout_from: Option<u32>,
     /// The definition that is currently parsed (function or struct)
     context: u32,
     /// Extra library directories for 'use' resolution (from --lib / --project flags)
@@ -2433,6 +2436,7 @@ impl Parser {
             file: 1,
             diagnostics: Diagnostics::new(),
             default: false,
+            deferred_layout_from: None,
             context: u32::MAX,
             first_pass: true,
             limit_refused: false,
@@ -3499,6 +3503,46 @@ impl Parser {
             start_def,
             Some(&mut self.deferred_unknown),
         );
+        // @FR-L-Escape (loft#2749) — on pass 1 of a program the layout waits for the whole
+        // program: a fn field's split layout comes from a capturing lambda ASSIGNED to it
+        // (`assigned_lambda_d_nr`), and that assignment may sit in any later file.  Laid out
+        // here, a struct declared in a library or a sibling module had its fn field fixed at
+        // four bytes before the program that stores a capturing closure in it was read.  Pass 1
+        // of a single-file program already reads no layout of its own types, so deferring the
+        // rest makes every file of a program read pass 1 as that one file does.  The stdlib's
+        // own parse keeps laying out per file: nothing after it can assign into its types.
+        if self.first_pass && !self.default {
+            self.deferred_layout_from = Some(
+                self.deferred_layout_from
+                    .map_or(start_def, |d| d.min(start_def)),
+            );
+        } else {
+            self.lay_out_types(start_def);
+        }
+        self.enum_fn();
+        let lvl = self.lexer.diagnostics().level();
+        // FATAL stops; a plain Error does not.  `todo_files` holds the files SUSPENDED at
+        // a `use` — the importer, waiting for the module it pulled in — and they have not
+        // been parsed at all yet, so abandoning them does not avoid a cascade, it invents
+        // one: the definitions those files carry never register, and every later question
+        // about them is answered "undefined".  That is how one error in a module produced
+        // a second saying `Colour` was undefined while it was declared two lines away in
+        // the importer (loft#801).  Draining them can only ADD real information; any
+        // diagnostic that then appears is one the author's own code earned.
+        if lvl == Level::Fatal {
+            return;
+        }
+        // Parse all files left in the todo_files list, as they are halted to parse a use file.
+        while let Some((t, s)) = self.todo_files.pop() {
+            self.lexer.switch(&t);
+            self.data.source = s;
+            self.parse_file();
+        }
+    }
+
+    /// Lay out every type registered from `start_def` on: resolve the fields, refuse a
+    /// type that contains itself, finish the record shapes and validate them.
+    pub(super) fn lay_out_types(&mut self, start_def: u32) {
         let cyclic_type = typedef::fill_all(
             &mut self.data,
             &mut self.database,
@@ -3529,25 +3573,6 @@ impl Parser {
             for issue in self.database.validate_all_layouts() {
                 diagnostic!(self.lexer, Level::Error, "type layout: {}", issue);
             }
-        }
-        self.enum_fn();
-        let lvl = self.lexer.diagnostics().level();
-        // FATAL stops; a plain Error does not.  `todo_files` holds the files SUSPENDED at
-        // a `use` — the importer, waiting for the module it pulled in — and they have not
-        // been parsed at all yet, so abandoning them does not avoid a cascade, it invents
-        // one: the definitions those files carry never register, and every later question
-        // about them is answered "undefined".  That is how one error in a module produced
-        // a second saying `Colour` was undefined while it was declared two lines away in
-        // the importer (loft#801).  Draining them can only ADD real information; any
-        // diagnostic that then appears is one the author's own code earned.
-        if lvl == Level::Fatal {
-            return;
-        }
-        // Parse all files left in the todo_files list, as they are halted to parse a use file.
-        while let Some((t, s)) = self.todo_files.pop() {
-            self.lexer.switch(&t);
-            self.data.source = s;
-            self.parse_file();
         }
     }
 
