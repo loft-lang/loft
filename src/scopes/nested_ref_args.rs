@@ -75,6 +75,8 @@ fn passed_param(arg: &Value, data: &Data, function: &Function) -> Option<u16> {
 /// the cell of the new place) rather than a whole write through it?
 fn is_repoint(rhs: &Value, data: &Data) -> bool {
     matches!(rhs.unspan(), Value::Call(d, _) if matches!(op_name(data, *d), "OpCreateStack" | "OpVarRef"))
+        // a fresh record installed into an empty `&R?` place before a write into it (@C185)
+        || matches!(rhs.unspan(), Value::Block(bl) if bl.name == crate::parser::Parser::PARAM_INSTALL)
 }
 
 /// Record that `d` writes its parameter `p` whole as `w`; `true` when that is more than known.
@@ -346,6 +348,139 @@ fn refusal_message(
     }
 }
 
+/// Where the closures of one body capture a local's record, in program order with the loops
+/// around each build, and where each call sits: a capture SHARES the local's record at a call
+/// when it was built before it, or in a loop around both (a later pass's call follows an
+/// earlier pass's build).
+pub(super) struct CaptureBuilds {
+    /// local → (pre-order position, the loops around it) of each closure build capturing it
+    builds: HashMap<u16, Vec<(usize, Vec<usize>)>>,
+    /// a node → its pre-order position, the last position inside it, and the loops around it
+    at: HashMap<*const Value, (usize, usize, Vec<usize>)>,
+}
+
+impl CaptureBuilds {
+    fn of(code: &Value, data: &Data) -> Self {
+        fn walk(
+            v: &Value,
+            data: &Data,
+            loops: &mut Vec<usize>,
+            n: &mut usize,
+            out: &mut CaptureBuilds,
+        ) {
+            let here = *n;
+            *n += 1;
+            if let Value::Block(bl) = v.unspan()
+                && bl.name == "fn_ref_with_closure"
+            {
+                for op in &bl.operators {
+                    if let Value::Call(d, args) = op.unspan()
+                        && op_name(data, *d) == "OpSetDbRef"
+                        && let Some(Value::Var(x)) = args.get(2).map(Value::unspan)
+                    {
+                        out.builds
+                            .entry(*x)
+                            .or_default()
+                            .push((here, loops.clone()));
+                    }
+                }
+            }
+            let is_loop = matches!(v.unspan(), Value::Loop(_));
+            if is_loop {
+                loops.push(here);
+            }
+            v.for_each_child(&mut |c| walk(c, data, loops, n, out));
+            if is_loop {
+                loops.pop();
+            }
+            out.at
+                .insert(std::ptr::from_ref(v), (here, *n - 1, loops.clone()));
+        }
+        let mut out = CaptureBuilds {
+            builds: HashMap::default(),
+            at: HashMap::default(),
+        };
+        walk(code, data, &mut Vec::new(), &mut 0, &mut out);
+        out
+    }
+
+    /// Does a closure built before `call` — its arguments included, which run first — or in a
+    /// loop around both, share `x`'s record there?
+    fn shared_at(&self, x: u16, call: &Value) -> bool {
+        let Some(builds) = self.builds.get(&x) else {
+            return false;
+        };
+        let Some((_, end, loops)) = self.at.get(&std::ptr::from_ref(call)) else {
+            return true;
+        };
+        builds
+            .iter()
+            .any(|(b, around)| b <= end || around.iter().any(|l| loops.contains(l)))
+    }
+}
+
+/// @C185, `@FR-L-CapHeap`, `@FR-L-CapOwn` — a local a CLOSURE captures, handed to a `&` record
+/// parameter the callee gives a new record: by a swap (the record the closure shares is
+/// released while it still reads it), or by a write into a NULLABLE place, which installs a
+/// record where the local was null — a record the capture, which named nothing, never
+/// releases.  The closure shares the record the local held when it was built, and which record
+/// that is after such a call is a run-time fact; refused at the call.  A write into a non-null
+/// place lands in the record the closure shares, and runs.  A struct-enum is captured as a
+/// copy and shares nothing.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one call argument with the facts of the call and of its frame"
+)]
+fn captured_local_refusal(
+    data: &Data,
+    callee: Option<u32>,
+    param: &(Type, String),
+    arg: &Value,
+    function: &Function,
+    written: &HashMap<u32, HashMap<u16, Whole>>,
+    env: &HashMap<u16, &Value>,
+    k: usize,
+    builds: &CaptureBuilds,
+    call: &Value,
+) -> Option<String> {
+    if crate::env_once!(std::env::var_os("LOFT_NO_CAPTURED_REF_REFUSAL").is_some()) {
+        return None;
+    }
+    let Type::RefVar(inner) = param.0.base() else {
+        return None;
+    };
+    let nullable = matches!(**inner, Type::Optional(_));
+    if !matches!(inner.base(), Type::Reference(_, _)) {
+        return None;
+    }
+    let (root, steps) = place_path(arg, data, function, env, 0)?;
+    if !steps.is_empty() || function.is_argument(root) || !builds.shared_at(root, call) {
+        return None;
+    }
+    let whole = match callee {
+        None => Some(Whole::Swap),
+        Some(c) => u16::try_from(k)
+            .ok()
+            .and_then(|k| written.get(&c).and_then(|s| s.get(&k)).copied()),
+    }?;
+    if whole == Whole::Into && !nullable {
+        return None;
+    }
+    let name = function.name(root);
+    let pname = &param.1;
+    let who = callee.map_or_else(
+        || "the function value".to_string(),
+        |c| format!("`{}`", data.def(c).original_name()),
+    );
+    Some(format!(
+        "cannot pass `{name}` to the `&` parameter `{pname}` of {who} — a closure captures \
+         `{name}`, and {who} may give `{pname}` a new record: the closure goes on sharing the \
+         record `{name}` held when it was built, and nothing releases the new one once. Build \
+         the closure after the call, or keep the value in a field of a struct the closure \
+         captures"
+    ))
+}
+
 /// The refusals of one definition's calls: each call with a `&` record argument whose place
 /// strictly contains another `&` argument's place, where the callee writes that outer
 /// parameter whole (`written`) or is a function value.
@@ -379,6 +514,7 @@ pub(super) fn nested_ref_arg_refusals(
         .map(|(var, rhs)| (var, rhs[0]))
         .collect();
     let file = def.position.file.to_string();
+    let builds = CaptureBuilds::of(&def.code, data);
     walk_lined(&def.code, def.position.line, &mut |node, line| {
         let Some((callee, params, args)) = call_site(node, data, function) else {
             return;
@@ -386,6 +522,18 @@ pub(super) fn nested_ref_arg_refusals(
         let refs: Vec<usize> = (0..args.len().min(params.len()))
             .filter(|&i| matches!(params[i].0.base(), Type::RefVar(_)))
             .collect();
+        for &k in &refs {
+            if let Some(message) = captured_local_refusal(
+                data, callee, &params[k], &args[k], function, written, &env, k, &builds, node,
+            ) {
+                out.push(ReshapeRefusal {
+                    file: file.clone(),
+                    line,
+                    message,
+                });
+                return;
+            }
+        }
         if refs.len() < 2 {
             return;
         }

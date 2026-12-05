@@ -1,8 +1,10 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P3 probe — is a `&` parameter a live link DURING the call?  A second path to the same place tells (p3-field-links.md).
-// Variable, read through a closure inside the callee.
-// EXPECT: 9,. 9,.
+// Variable, read through a closure inside the callee.  A closure built before the call captures
+// `head`, and `f` may give it a new record (an empty `&L?` place is given one): refused by
+// `(L-CapHeap)` (@C185) — which record the capture shares after the call is a run-time fact.
+// EXPECT: error: cannot pass `head` to the `&` parameter `slot` of `f`
 struct L { v: integer, next: L? }
 struct List { head: L?, n: integer }
 fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }

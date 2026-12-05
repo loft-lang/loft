@@ -2297,7 +2297,7 @@ impl Parser {
         else {
             return Value::Null;
         };
-        if !self.param_written_into(v) {
+        if !self.param_writes_into(v, &val.result) {
             return self.rewrite_generic_type_defaults(lowered);
         }
         let Type::RefVar(inner) = self.vars.tp(v).clone() else {
@@ -2305,7 +2305,7 @@ impl Parser {
         };
         let value = self
             .rewrite_generic_type_defaults(val.operators.into_iter().next().unwrap_or(Value::Null));
-        self.copy_ref(&Value::Var(v), &value, &inner)
+        self.write_into_param(&Value::Var(v), v, &value, &inner)
     }
 
     /// Lower a [`Parser::TV_OBJECT`] literal: a fresh record of the instance the open one

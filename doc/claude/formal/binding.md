@@ -292,8 +292,12 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   The overwritten place itself does not end: a `&` link OF it
                   (`c = &o.inner`, `e = &v[0]`) names the slot and reads the new value,
                   while a plain binding of it keeps the value it was bound to (B-Copy).  The
-                  places INSIDE it end, at any depth (`x = &o.inner.v[0]`,
-                  `g = &t.left.left`); a binding of a SIBLING field is untouched.  A
+                  places INSIDE what it owned end, at any depth (`x = &o.inner.v[0]`,
+                  `g = &t.left.left`); a place stored in the record's own bytes (`i =
+                  &o.inner.a`, an in-line field) is not released and reads the new value as
+                  the overwritten place does (@C185); a binding of a SIBLING field is
+                  untouched.  A whole write through a `&` parameter is this event at the place
+                  the parameter links, in the caller as in the callee.  A
                   COLLECTION field given a new value (`sc.els = [x]`, `w.a = f()`) is the
                   same event on the field: a link OF the field (`c = &sc.els`) reads the new
                   one, a link into its elements ends.  The literal and the call spelling answer alike: `w.a = f()`
