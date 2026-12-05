@@ -1689,6 +1689,24 @@ impl Parser {
         }
     }
 
+    /// `@FR-H-RefHome` — the named local whose OWN record a stored reference is set to
+    /// (`R { r: p }`, `h.r = p!`), when there is one: its reassignment writes into that record
+    /// or removes it (`Parser::referenced_record_write`), where a new store would free it
+    /// under the reference.
+    pub(super) fn referenced_record_local(&self, val: &Value) -> Option<u16> {
+        let mut val = val.unspan();
+        if let Value::Block(b) = val {
+            val = b.operators.last()?.unspan();
+        }
+        let Value::Var(v) = val else {
+            return None;
+        };
+        (!self.vars.is_argument(*v)
+            && !self.vars.name(*v).starts_with("__")
+            && matches!(self.vars.tp(*v).base(), Type::Reference(_, _)))
+        .then_some(*v)
+    }
+
     // The field is addressed by `(d_nr, f_nr, d_pos)` and the write by `(ref_code, val_code)`;
     // `emit_check` and `elm_override` are the two independent switches over that. Bundling them
     // would name a struct after this one call site.
@@ -2013,7 +2031,14 @@ impl Parser {
                 }
                 // `@FR-H-RefHome` — on both passes and either arm below: pass 1 may take the
                 // copy arm for a write pass 2 lowers as a stored reference.
-                if let Some(v) = self.referenced_vector_local(&val_code) {
+                // A record local only through a stored `reference<T>` (non-empty deps): an
+                // owned field takes the record (`@FR-H-Move`), and a closure's capture record
+                // shares the local it captures (`@FR-L-CapRebind`).
+                if let Some(v) = self.referenced_vector_local(&val_code).or_else(|| {
+                    (!deps.is_empty() && !self.data.def(d_nr).name().starts_with("__closure"))
+                        .then(|| self.referenced_record_local(&val_code))
+                        .flatten()
+                }) {
                     self.referenced_locals.insert((self.context, v));
                 }
                 if deps.is_empty() {
