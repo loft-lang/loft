@@ -27,5 +27,4 @@ tests/reference/tree-walk.loft	never-read	1
 tests/reference/two-collections.loft	warning	1
 tests/reference/types-null-arithmetic.loft	divide-by-constant-zero	1
 tests/reference/types-null-arithmetic.loft	redundant-null-negation	1
-tests/reference/vector-views.loft	view-copied	1
 tests/reference/vector-views.loft	warning	3

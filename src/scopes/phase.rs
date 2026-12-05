@@ -220,6 +220,7 @@ pub(super) fn run_scan_phase(
         literal_moves,
         linked_moves,
         moved_buffer: None,
+        moved_temps: Vec::new(),
         split_binds: HashMap::default(),
         mentions: var_mentions_in(orig_code),
         sunk: sunk.clone(),

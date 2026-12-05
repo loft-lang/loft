@@ -1944,6 +1944,33 @@ impl Scopes<'_> {
                 }
             }
         }
+        // @PLN239 P3 S3 — a `?? return` arm's chain temp the value hands `v` WHOLE is moved
+        // into `v`: reset behind the bind, so `v` owns that store as it owns the other arms'
+        // and releases it plainly, where it used to stand down wherever it named the temp's
+        // store.  A witnessed local keeps the view (its witness releases).
+        // `LOFT_NO_NCR_ARM_MOVE=1` keeps the view.
+        // Only where every other arm hands `v` a fresh value: an arm that hands it another local
+        // (`else { x }`) makes `v` a view there, which releases nothing (S5's mixed local); and a
+        // captured `v` keeps the capture's own lowering (`insert_lift_let_go`).
+        let tails = branch_tail_vars(value);
+        if !crate::keys::env_set("LOFT_NO_NCR_ARM_MOVE")
+            && !self.owner_witness.contains_key(&v)
+            && !function.is_captured(v)
+            // A record's store moves; a text value is copied, its temp owns no store to hand on.
+            && matches!(
+                function.tp(v).base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            )
+            && tails.iter().all(|&t| function.name(t).starts_with("_ncr_"))
+        {
+            viewed.retain(|&t| {
+                let moves = function.name(t).starts_with("_ncr_") && tails.contains(&t);
+                if moves {
+                    self.moved_temps.push((ov, t));
+                }
+                !moves
+            });
+        }
         self.note_lift_viewers(v, &viewed);
         self.prefix_released.truncate(prefix_from);
         if first_binding {
@@ -2619,14 +2646,15 @@ impl Scopes<'_> {
                 // value has been computed — so a mint releases what the witness held exactly as
                 // a mint that reads the local does.  Every copy into a witnessed local lands in
                 // a fresh store (`(O-Witness)`), so the witness never names the new value's store
-                // and the release is plain (@PLN239 P3 S2); `LOFT_NO_WITNESS_PLAIN_MINT=1` keeps
-                // the identity guard.
+                // and the release could be plain (@PLN239 P3 S2) — opt-in under
+                // `LOFT_WITNESS_PLAIN_MINT=1` until the store records read it (the guard is what
+                // tells them the witness and the new value are distinct stores).
                 WitnessSet::Mint | WitnessSet::MintReading => {
                     self.transfer_lift_to_witness(&set_value, data);
-                    witness_ops.push(if crate::keys::env_set("LOFT_NO_WITNESS_PLAIN_MINT") {
-                        guarded_release
-                    } else {
+                    witness_ops.push(if crate::keys::env_set("LOFT_WITNESS_PLAIN_MINT") {
                         plain_release
+                    } else {
+                        guarded_release
                     });
                     witness_ops.push(witness_points_at(w, v, data));
                 }

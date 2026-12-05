@@ -1700,7 +1700,7 @@ impl Scopes<'_> {
         if !sources.iter().all(|&s| named(s)) {
             return None;
         }
-        let mut classes = crate::opt::alias_guards::partition(&[body, expr], function, data);
+        let mut classes = super::alias_partition::partition(&[body, expr], function, data);
         let roots: Vec<u16> = sources.iter().map(|&s| classes.find(s)).collect();
         if (1..roots.len()).any(|i| roots[..i].contains(&roots[i])) {
             return None;

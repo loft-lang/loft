@@ -74,6 +74,7 @@ use crate::variables::{Function, compute_intervals, size};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::collections::BTreeMap;
 
+pub(crate) mod alias_partition;
 pub(crate) mod args;
 mod arm_lift;
 mod backings;
@@ -394,6 +395,10 @@ struct Scopes<'s> {
     /// into `local`; that bind's `Set` call site appends `OpInitRefSentinel(buffer)`.  Keyed by
     /// the local: the literal's own `Set(buffer, null)` is scanned inside the bind.
     moved_buffer: Option<(u16, u16)>,
+    /// @PLN239 P3 S3 — `(local, temp)` of a bind whose value hands the local a `?? return`
+    /// arm's `_ncr_N` temp whole: the temp is reset behind the bind (`OpInitRefSentinel`,
+    /// freeing nothing), so the local owns the store on every path and releases it plainly.
+    moved_temps: Vec<(u16, u16)>,
     /// The scope pass's SPLIT COPIES (`var_mapping`) — each copy to the variable it was split
     /// from — with how many source binds each copy took.  The whole-body counts above are
     /// keyed by the ORIGINAL variable, so a copy is never in them; a question about the copy's

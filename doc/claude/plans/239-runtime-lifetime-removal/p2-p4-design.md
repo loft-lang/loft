@@ -393,7 +393,10 @@ double free in the `O-Witness` cells (the comment is wrong somewhere) — falsif
 that also drops the guard for `WitnessSet::Other`, which must go red.
 
 *Record (2026-12-05) — S2 built* (tuxedo-pr2770-next 0e45e01ebc): `WitnessSet::Mint` and
-`MintReading` release the witness plainly (`LOFT_NO_WITNESS_PLAIN_MINT=1` keeps the guard).  The
+`MintReading` release the witness plainly — opt-in under `LOFT_WITNESS_PLAIN_MINT=1`: PR #2770's
+records ratchet read 15 findings in `a-view-taken-through-a-local-that-copies-on-a-later-pass-…`
+(runs clean on both backends either way) — the guard is what tells the store records the
+witness and the new value are distinct stores, so their half is owed before it runs by default.  The
 O-Witness cells pass on both backends (68 runs); the falsifier that also drops the guard on
 `WitnessSet::Other` goes red on 2689 and 2699, both backends.  Over 600 `tests/scripts`
 programs only witnessed functions change; elsewhere only the absolute bytecode addresses after
@@ -408,6 +411,22 @@ lift (`own = mk(n).bounds`) is not a move: the bind copies (P2-R1), or stays a v
 on the lift and frees nothing.  Byte-identical: every function with an empty `lift_viewers`.
 Compare: the gate; cells loft#2475, loft#2477, loft#2552.  Red: a store freed by both the lift
 and the local, or by neither.
+
+*Record (2026-12-05) — S3 built for the whole-store case* (tuxedo-pr2770-next).  A census of
+`note_lift_viewers` over `tests/scripts` and the suite: 157 sites in 51 programs — 51 arm
+lifts, 10 projections (`own = mk(n).bounds`), and 96 binds, of which 21 hand the local a
+`?? return` arm's `_ncr_N` temp WHOLE and the rest an arm's projection or a slot read.  S3
+moves the whole-store case: the temp is reset behind the bind (`Scopes::moved_temps`,
+`OpInitRefSentinel`), so the local owns on every path and releases plainly
+(`LOFT_NO_NCR_ARM_MOVE=1` keeps the view).  Taken only where every tail of the branch is such
+a temp — an arm handing another local (`else { x }`) makes the local a view there, which is
+S5's mixed local (2552's `local` lost a hook without this) — and never for a captured local,
+which keeps its own let-go at the build (2756's `in_a_loop` freed twice without this).  The
+2550 cell moves six times; a build that drops the reset frees a store twice on both
+backends.  H-FreeTwice, H-Drop, F-Return, F-Ret, O-Witness and L-CapOwn pass on both
+backends (436 runs); 2550 and 2552 read CLEAN under `own_sweep --cell`; over 600
+`tests/scripts` programs only functions holding an `_ncr_` temp change.  The projection
+binds go with S5.
 
 **S4 — view temporaries the same way (S).** `view_temps` (`scan_set.rs:2309`,
 `get_free_vars.rs:922`): the backing a bind of the local viewed (`__vdb_N`, a call buffer) is
