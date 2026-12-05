@@ -131,9 +131,7 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
 
 /// The owners a factory call `v` hands a closure that the escape move may take: the argument
 /// is the owner itself (a record named directly) or a field of it (`mk(o.inner)`, any depth).
-/// Which hooks the owner's end still owes needs no test here: an owner whose plan keeps its
-/// own drop (`Hooks::Owner` over a type with a hooked sibling) reads `o` at its end, so
-/// `dead_after_every` refuses the move; the Except and Element plans are not candidates.  A
+/// Which hooks the owner's end still owes is the candidate filter's test (`escape_moves`).  A
 /// vector's store hangs from another record and is emptied at a pass's end, and an element
 /// lives in its vector: those keep the run-time take-over.
 fn escape_holds(
@@ -180,7 +178,14 @@ fn after_escape(
     database: u32,
 ) -> After {
     let names = |n: &Value| n.any_node(&mut |m| matches!(m.unspan(), Value::Var(x) if *x == o));
-    if !names(st) {
+    // A bind's target is no `Var` node: `o = O { … }` names `o` only as its target.
+    let touches = |n: &Value| {
+        n.any_node(&mut |m| match m.unspan() {
+            Value::Var(x) | Value::Set(x, _) => *x == o,
+            _ => false,
+        })
+    };
+    if !touches(st) {
         return After::Neutral;
     }
     let is_o = |v: &Value| matches!(v.unspan(), Value::Var(x) if *x == o);
@@ -337,8 +342,12 @@ fn escape_moves(
         .filter(|(o, _, h)| {
             !vars.is_argument(*o)
                 && !vars.is_captured(*o)
-                && matches!(h, Hooks::Owner | Hooks::Captured)
                 && matches!(vars.tp(*o).base(), Type::Reference(..))
+                // A moved owner's end skips its drop (the null fails its presence test): sound
+                // where the closure's release runs every hook the owner's would, or there are
+                // none to run.
+                && (*h == Hooks::Captured
+                    || (*h == Hooks::Owner && !data.type_owns_droppable_anywhere(vars.tp(*o))))
         })
         .map(|(o, _, _)| *o)
         .collect();
