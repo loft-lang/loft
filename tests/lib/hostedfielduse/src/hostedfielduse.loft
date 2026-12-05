@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The fixture of `tests/hosted_unit.rs` `a_unit_never_reads_a_struct_the_program_lays_out`
+// (`@FR-L-Escape`, loft#2749): a library that depends on `hostedfield` and calls through its
+// record's fn field.
+
+use hostedfield;
+
+pub fn twice(c: const hostedfield::Ctx, x: float) -> float {
+  c.f(c.f(x))
+}
