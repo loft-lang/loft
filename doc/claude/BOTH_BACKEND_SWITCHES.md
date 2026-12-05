@@ -743,6 +743,15 @@ null` set or clear the slot's tag, and the write leaves the link's type alone.
 slot was meant, losing the write
 (`loft-suite/rules/binding/B-Ref-Uniform/a-link-to-a-nullable-slot-fills-and-empties-it.loft`).
 
+**A link to a struct-enum slot is read and emptied through its tag (`@FR-B-Ref-Uniform`,
+`(L-Null)`, default-ON, parse time, both backends)**: `r = &h.e` with `e: E?`, a link to a
+`vector<E?>` element and a `&E?` parameter hold the slot's record, so a read asks the tag word
+and `r = null` clears it.  **`LOFT_NO_LINK_ENUM_SLOT=1`** reads the link as a handle (an absent
+slot answers as a record of zeroes) and copies the null, which leaves the slot present.
+**`LOFT_NO_MAYBE_SOURCE_OWNS=1`** names a call written into an `E?` slot through a source that
+may be absent as a borrow, which leaks its record once per write
+(`loft-suite/rules/binding/B-Ref-Uniform/a-link-to-a-struct-enum-slot-reads-and-empties-it.loft`).
+
 **A nullable field of a type on a size cycle is out of line wherever it sits (`@FR-L-OutOfLine`,
 @PLN236 C18 step 5, default-ON, layout, both backends)**: `h.u: Tree?` in a `Holder` that lies
 on no cycle is a child record, so a link, a `-> &Tree?` place return and a link of one fill and

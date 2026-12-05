@@ -402,6 +402,20 @@ impl Parser {
     ///
     /// Bounded, because a self-dep (`e` depending on `e`) is exactly the shape that makes
     /// the walk necessary and would otherwise make it loop.
+    /// Does local `v` (of type `tp`) hold a nullable struct-enum SLOT, so that absence is the
+    /// tag word at its offset 0 and not a null handle?  A loop variable over a `vector<E?>`
+    /// ([`Self::views_a_nullable_element_slot`]), a `&` link (`r = &h.e`, `r = &v[i]`) and a
+    /// `&E?` parameter each hold the slot's record (`@FR-B-Ref-Uniform`: a link reads as its
+    /// source does).  The word test is right for a whole handle too — a present struct-enum
+    /// record's tag is never 0 — so a link that names a plain local needs no separate answer.
+    pub(crate) fn var_holds_enum_slot(&self, v: u16, tp: &Type) -> bool {
+        self.views_a_nullable_element_slot(tp)
+            || (v < self.vars.count()
+                && (self.vars.is_amp_link(v)
+                    || (self.vars.is_argument(v) && matches!(self.vars.tp(v), Type::RefVar(_))))
+                && !crate::env_once!(std::env::var_os("LOFT_NO_LINK_ENUM_SLOT").is_some()))
+    }
+
     pub(crate) fn views_a_nullable_element_slot(&self, tp: &Type) -> bool {
         let mut deps: Vec<u16> = tp.depend();
         let mut seen: Vec<u16> = Vec::new();

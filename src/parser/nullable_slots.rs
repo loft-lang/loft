@@ -326,7 +326,7 @@ impl Parser {
     /// sub-reference into the holder and never itself null.  The two shapes are exactly the
     /// two slot branches of [`Parser::null_test`], which is where the question was first
     /// answered: an `OpGetField` read (a field, and an element, which is read as a field at
-    /// offset 0) and a variable [`Parser::views_a_nullable_element_slot`] says is one.
+    /// offset 0) and a variable [`Parser::var_holds_enum_slot`] says is one.
     /// The tagged `__nullable<S>` has its own reader ([`Self::read_through_tag`]).
     pub(crate) fn enum_slot_view(&self, code: &Value, tp: &Type) -> bool {
         if !matches!(tp, Type::Optional(_)) {
@@ -339,7 +339,7 @@ impl Parser {
             return false;
         }
         self.inline_slot_word(code).is_some()
-            || (matches!(code.unspan(), Value::Var(_)) && self.views_a_nullable_element_slot(tp))
+            || matches!(code.unspan(), Value::Var(v) if self.var_holds_enum_slot(*v, tp))
     }
 
     /// `(L-Null-Which)` for a nullable struct-enum slot: a value LEAVING the slot for a

@@ -23,7 +23,12 @@ SLOTS = {            # name: (spelling from `h`, nullable, how the slot is laid 
     "elem":   ("h.vs[0]",       True,  "a `vector<Tree?>` element, tagged", "Tree"),
     "leaf":   ("h.lu",          True,  "a `Leaf?` field, off every size cycle: tagged (L-Null-Tag)", "Leaf"),
     "lelem":  ("h.lvs[0]",      True,  "a `vector<Leaf?>` element, tagged", "Leaf"),
+    "enum":   ("h.su",          True,  "a struct-enum `Sh?` field: absence is its own tag", "Sh"),
+    "eelem":  ("h.svs[0]",      True,  "a `vector<Sh?>` element: absence is its own tag", "Sh"),
 }
+# The whole-value literal of a slot's type where that is not `<type> { key: 7 }`: a
+# struct-enum's variant.
+LITERAL = {"Sh": "Sq { key: 7 }"}
 CHANNELS = ["direct", "refparam", "link", "place", "fnvalue", "placelink"]
 OPS = ["read", "fieldwrite", "wholewrite", "fill", "nullwrite", "readabsent"]
 
@@ -33,14 +38,16 @@ HEAD = """// Copyright (c) 2026 Jurjen Stellingwerff
 // EXPECT: {expect}
 struct Tree {{ key: integer, left: Tree?, right: Tree? }}
 struct Leaf {{ key: integer }}
-struct Holder {{ n: integer, solid: Tree, u: Tree?, vs: vector<Tree?>, lu: Leaf?, lvs: vector<Leaf?>, m: integer }}
-fn full() -> Holder {{ h = Holder {{ n: 1, solid: Tree {{ key: 4, right: Tree {{ key: 6 }} }}, u: Tree {{ key: 6 }}, lu: Leaf {{ key: 6 }}, m: 2 }}; h.vs += [Tree {{ key: 6 }}, Tree {{ key: 5 }}]; h.lvs += [Leaf {{ key: 6 }}, Leaf {{ key: 5 }}]; h }}
-fn bare() -> Holder {{ h = Holder {{ n: 1, solid: Tree {{ key: 4 }}, m: 2 }}; h.vs += [null, Tree {{ key: 5 }}]; h.lvs += [null, Leaf {{ key: 5 }}]; h }}
+enum Sh {{ Sq {{ key: integer }}, Ci {{ key: integer, r: integer }} }}
+struct Holder {{ n: integer, solid: Tree, u: Tree?, vs: vector<Tree?>, lu: Leaf?, lvs: vector<Leaf?>, su: Sh?, svs: vector<Sh?>, m: integer }}
+fn full() -> Holder {{ h = Holder {{ n: 1, solid: Tree {{ key: 4, right: Tree {{ key: 6 }} }}, u: Tree {{ key: 6 }}, lu: Leaf {{ key: 6 }}, su: Ci {{ key: 6, r: 3 }}, m: 2 }}; h.vs += [Tree {{ key: 6 }}, Tree {{ key: 5 }}]; h.lvs += [Leaf {{ key: 6 }}, Leaf {{ key: 5 }}]; h.svs += [Ci {{ key: 6, r: 3 }}, Sq {{ key: 5 }}]; h }}
+fn bare() -> Holder {{ h = Holder {{ n: 1, solid: Tree {{ key: 4 }}, m: 2 }}; h.vs += [null, Tree {{ key: 5 }}]; h.lvs += [null, Leaf {{ key: 5 }}]; h.svs += [null, Sq {{ key: 5 }}]; h }}
 """
 
 def cell(slot, chan, op):
     """The program text and its expected line, or None where the cell does not exist."""
     path, nullable, _, ty = SLOTS[slot]
+    lit = LITERAL.get(ty, ty + " { key: 7 }")
     if not nullable and op in ("fill", "nullwrite", "readabsent"):
         return None
     absent = op in ("fill", "readabsent")
@@ -78,7 +85,7 @@ def cell(slot, chan, op):
             fns = f"fn op(r: {t}) {{ r.key = 60; }}\n"
             body, shown = f"op({path}); ", direct_rd
         elif op in ("wholewrite", "fill"):
-            fns = f"fn op(r: {t}) {{ r = {ty} {{ key: 7 }}; }}\n"
+            fns = f"fn op(r: {t}) {{ r = {lit}; }}\n"
             body, shown = f"op({path}); ", direct_rd
         else:
             fns = f"fn op(r: {t}) {{ r = null; }}\n"
@@ -89,7 +96,7 @@ def cell(slot, chan, op):
         elif op == "fieldwrite":
             body, shown = pre + f"{x}.key = 60; ", direct_rd
         elif op in ("wholewrite", "fill"):
-            body, shown = pre + f"{x} = {ty} {{ key: 7 }}; ", direct_rd
+            body, shown = pre + f"{x} = {lit}; ", direct_rd
         else:
             body, shown = pre + f"{x} = null; ", "{" + path + " == null}"
     expect = {"read": present_key, "readabsent": "-1", "fieldwrite": "60",
