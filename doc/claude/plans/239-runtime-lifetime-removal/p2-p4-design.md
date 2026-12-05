@@ -476,9 +476,14 @@ once per use kind that occurs, named apart, emitted by both writers.  First cons
 `t.left = insert_rec(t.left, k)` and `t = rebalance(t)` — the caller nulls the place, calls the
 move body, stores the result.  Then `write_back_call` (`members.rs:359`), `vector_call_rebind`
 (`drops.rs:219`), `fnref_call_rebind` (`closure_keep.rs:831`, M5's `f = keep(f)`), and
-`@FR-R-HostStore`'s rewrites (`host_store.rs`, `host_result.rs`), each its own sub-step.  Compare:
+`@FR-R-HostStore`'s rewrites (`host_store.rs`, `host_result.rs`), each its own sub-step.  The move is
+`(F-ParamHeap)` implemented, not a rule beside it (question 3): it is taken only where no other
+name reaches the argument's store during the call, and `@FR-R-HostStore` is restated as it
+(question 6).  Compare:
 the gate, plus `probes/d2-tree/bench.loft` on the tester laptop with `--ship`, hashes equal per
-size: `build_rec` against `tree_insert`, the floor (README § D2).  Red: a leak of the moved
+size: `build_rec` against `tree_insert`, the floor (README § D2); and
+`probes/p4/q3-sibling-store-back.loft` answering `50 20 2`, falsified by a build that moves
+without the sibling check.  Red: a leak of the moved
 subtree on an exit that answers a fresh node, or a node freed while the tree still links it;
 falsified by a build that frees the moved parameter on the exit that answers it.
 
@@ -546,6 +551,14 @@ P4 S4 has the speed target (the tree), P4 S8 the speed gate.  A defect a step fi
    store's identity travels by, `best = cand` among them (j10).
 3. The move body changes `(F-ParamHeap)` ("a parameter's store is the caller's") for one
    parameter of one body: a restatement of the rule, or a second rule beside it?
+   ANSWERED (owner, 2026-12-05): neither — `(F-ParamHeap)` stays as it is, and the move is an
+   implementation of it, taken only where no program can tell: no other name reaches the
+   argument's store during the call (not passed twice, no overlapping sibling argument as
+   `(B-Ref-Reshape)` measures overlap, not reached through a link or a capture).  Where one
+   does, the call shares as today.  A second rule would give one call two meanings by how its
+   result is used; changing `(F-ParamHeap)` would change `sib(g.x, g.x)`'s answer and buys
+   nothing the implementation does not.  Probe `probes/p4/q3-sibling-store-back.loft`
+   (`50 20 2` on both backends) is S4's first red cell.
 4. Mixed callees get two or three bodies.  What code-size growth, measured by P0's census, is
    acceptable before a callee is refused a body and takes the copy body for every bound use?
 5. One place passed to a `&` parameter the callee replaces and to a sibling parameter: what
@@ -555,6 +568,8 @@ P4 S4 has the speed target (the tree), P4 S8 the speed gate.  A defect a step fi
    one place, every write seen; S6 is written to it.
 6. `@FR-R-HostStore` (@PLN219) is a shipped rule with its own deciders.  P4 S4 replaces its
    mechanism; does the rule text survive as the store-back lowering, or retire?
+   ANSWERED with question 3 (owner, 2026-12-05): it survives, restated as the store-back
+   move with question 3's no-other-name condition; its deciders go.
 7. A function value's copy body (P4 S7) costs a copy where a closure returns captured state.
    Is that acceptable, or does such a closure's type say "borrows" and the call site copy?
 8. The text pool (`loft_tp_give`) reuses by size, not by a value's owner.  Is it an allocator
