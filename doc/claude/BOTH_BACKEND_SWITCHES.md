@@ -658,6 +658,15 @@ recurse, since a recursive one stops compiling.  For a wrong value, a leak or a 
 in a recursive type, the falsifiers are `LOFT_STRICT_STORES=1` and `LOFT_POISON=1` against
 hand-computed values (`loft-suite/rules/binding/B-OutOfLine/`).
 
+**A type holding a linked one inline is laid out by reference too (@C145, `@FR-H-LongRef`,
+default-ON, both backends, at layout):** when a stored `reference<P>` or a keyed collection
+links `P`, a `vector<P?>` (its `__nullable<P>` holds `P`), a `vector<W>` with `W { p: P }` and
+a `vector<E>` whose variant holds a `P` become `array`s, so a reference into such an element
+keeps its record while the vector moves (`Stores::link_inline_holders`).
+**`LOFT_NO_INLINE_HOLDER_LINK=1`** leaves the holders inline, and the reference reads the
+element's old place after growth
+(`loft-suite/rules/heap/H-LongRef/a-linked-type-held-inline-moves-out-with-its-holder.loft`).
+
 **A field write frees a call's answer once (both backends, scope pass):** `OpSetChildRec`, like
 `OpCopyRecord` and `OpReplaceKeyed`, frees its source store under `COPY_FREE_SOURCE`, so the
 call's `__lift_N` is read back as null after it and keeps no free (`OpSets::freed_source_arg`).

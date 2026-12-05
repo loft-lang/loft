@@ -8816,6 +8816,16 @@ use #count instead"
 
     /// Compute the in-store byte size of a vector element type.  A linked element is a 4-byte
     /// record id (`@FR-H-LongRef`: its record has a home of its own; `@FR-H-Stride`).
+    /// `@FR-H-Stride`, `@FR-H-LongRef` — is a vector of `elm` laid out by reference, each slot
+    /// a four-byte record id?  Every element read and every byte move asks this one question:
+    /// a reader that takes the slot for the record reads the id's bytes as fields.
+    /// Read off the def `type_elm` resolves rather than through `get_type`: a lookup that
+    /// MINTS a type here would renumber every id after it (loft#739).
+    pub(crate) fn element_is_linked(&self, elm: &Type) -> bool {
+        let elm_td = self.data.type_elm(elm);
+        elm_td != u32::MAX && self.database.is_linked(self.data.def(elm_td).known_type())
+    }
+
     pub(crate) fn element_store_size(&mut self, elm: &Type) -> i32 {
         // @FR-H-Stride — a NESTED vector element is the inner vector's handle, the row
         // `vector_element_type` registers the outer storage with (`append_elem_tp` asks it
@@ -8856,10 +8866,7 @@ use #count instead"
         // every index and `reverse` answered `null,null,3` for `3,2,1`, silently and on both
         // backends (loft#1670).  It is the same defect loft#903 closed for `remove`, whose own
         // comment records it, arriving at the two operations that one did not reach.
-        //
-        // Read off the def already resolved above rather than through `get_type`: a lookup
-        // that MINTS a type here would renumber every id after it (loft#739).
-        if elm_td != u32::MAX && self.database.is_linked(self.data.def(elm_td).known_type()) {
+        if self.element_is_linked(elm) {
             return 4;
         }
         // B5 (2026-04-13): for a mixed struct-enum element type

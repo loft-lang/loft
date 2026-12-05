@@ -303,6 +303,9 @@ string or a vector — so a reference may only point where nothing moves while i
   `sorted` has no home of its own — growth relocates it, a sorted insert shifts it — so a link
   over a type (a keyed collection of it, anywhere in the program) lays out every collection of
   that type by reference (`array` / `ordered`), the records pushed out to homes of their own.
+  A type held inline in another record lives at that record's home, so the link reaches every
+  type that holds a linked one inline: a `vector<T?>` and a `vector<W>` with `W { p: T }` are
+  laid out by reference as `vector<T>` is.
 - A **short-term** reference, a variable or a parameter, may point at string or vector content
   or at an inline record.  While it lives, the store it points into takes no addition to a
   string or a vector and the collection no reordering; a user-written view whose container is
@@ -324,11 +327,13 @@ the removed record leaves its mark instead of a list of referrers; the mark cost
 
 **Revisit when.** Not stated.  Decided 2026-10-10 — [record](DESIGN_DECISIONS-history.md#c145--no-back-references-inside-a-store-what-a-reference-points-at-never-moves-under-it).
 **Holds at:** `@C145` — `Stores::finish` (a keyed collection, a field group and a stored
-`reference<T>` link a type), `Stores::is_linked`, and `Store::entomb` (the removal's mark); the
+`reference<T>` link a type), `Stores::link_inline_holders` (and so does every type holding a
+linked one inline), `Stores::is_linked`, and `Store::entomb` (the removal's mark); the
 rules `(H-LongRef)`, `(H-ShortRef)`, `(H-Removed)`, `(H-RefElem)`, `(H-RefHome)` and `(H-RefSet)`
 in [formal/heap.md](formal/heap.md), with the code sites that keep each, and no open
 deviation; guards
 `loft-suite/rules/heap/H-LongRef/a-stored-reference-keeps-its-record-when-the-collection-moves.loft`,
+`loft-suite/rules/heap/H-LongRef/a-linked-type-held-inline-moves-out-with-its-holder.loft`,
 `loft-suite/rules/heap/H-Removed/a-stored-reference-to-a-removed-record-reads-null.loft`,
 `loft-suite/rules/heap/H-Removed/a-cleared-vector-releases-the-records-a-reference-named.loft`,
 `loft-suite/rules/heap/H-RefHome/a-stored-reference-cannot-outlive-the-record-it-names.loft`,

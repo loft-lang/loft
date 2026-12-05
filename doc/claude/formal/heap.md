@@ -117,7 +117,8 @@ value is unrestricted under [capabilities.md](capabilities.md)'s `Cap-Own`).
                 TYPE τ, NEVER by the DEFINITION τ resolves to.  A definition names a KIND; the
                 width lives in the type's own spec, and one definition may serve many widths.
                 And where the container is LINKED — its slots hold 4-byte record ids rather
-                than the elements — the stride is FOUR, whatever τ's own record measures.
+                than the elements — the stride is FOUR, whatever τ's own record measures, and
+                every element read — `v[i]`, a walk, a slice pattern — goes through the id.
 ```
 
 **In words.** Reading a field/element is a read at the pointer's offset (`pos + field_offset`,
@@ -345,7 +346,11 @@ parameter (via `&`) is host, a genuinely-copied one is script-owned.
                 its own; a link over its type (a keyed collection of it, anywhere in the
                 program) lays every collection of that type out by reference — `array` /
                 `ordered`, each element a record id, the records pushed out
-                (`Stores::is_linked`, H-Stride's four-byte layout).
+                (`Stores::is_linked`, H-Stride's four-byte layout).  A linked type held
+                INLINE in another record — an embedded field, a variant's field, the payload
+                of the `__nullable<τ>` a `τ?` element is — has that record's home, so the
+                holder is linked too, to a fixpoint: `vector<τ?>` and `vector<W>` with
+                `W { p: τ }` are laid out by reference as `vector<τ>` is.
   (H-ShortRef)  a variable or a parameter may name string or vector content, or a record
                 inline in a collection.  While it lives, the store it names into takes no
                 addition to a string or a vector, and the collection no reordering.  A
@@ -403,6 +408,8 @@ through calls: what it cannot see, no `deps` can.
 - *The link.* `Stores::finish` links the element type of every keyed collection field (`hash`,
   `radix`, `trie`, `index`), of every field group, and the target of every stored
   `reference<T>` (recorded by `typedef::record_reference_targets` / `set_field_target`);
+  `Stores::link_inline_holders` then links every type that holds a linked one inline
+  (`LOFT_NO_INLINE_HOLDER_LINK=1` leaves them inline: the bisect step);
   `finish_type` lays a linked type's `vector` / `sorted` out as `array` / `ordered`.  The
   native `init()` replays the reference targets before its own `finish`, so both backends lay
   the type out alike.
@@ -410,7 +417,9 @@ through calls: what it cannot see, no `deps` can.
   `insert_record`'s array and ordered arms store its id (`array_add`, `vector::ordered_finish`);
   `remove_vector_at` unlinks an id where an inline element would be shifted.
 - *The stride.* `Parser::element_store_size` and `vector_elem_read` read a linked element as a
-  4-byte id through `OpVectorRef` (H-Stride); `vector_slice` and `vector_keep_range` refuse one.
+  4-byte id through `OpVectorRef` (H-Stride), and so does a slice pattern
+  (`Parser::read_slice_elem`, asking `Parser::element_is_linked`); `vector_slice` and
+  `vector_keep_range` refuse one.
 - *The field, not the content.* A field value is a `DbRef` to its slot (`get_field`,
   `Store::collection_rec`); `vector_append` and `vector_reserve` rewrite the owner slot when
   growth moves the vector's record; `set_text` and `refill_str` replace a text's block and
