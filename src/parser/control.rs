@@ -16572,6 +16572,8 @@ impl Parser {
             }
             let mut converted = list.to_vec();
             let mut callref_pres = Vec::new();
+            self.pending_arg_pres.clear();
+            self.pending_arg_posts.clear();
             for (i, expected) in param_types.iter().enumerate() {
                 if matches!(expected.base(), Type::RefVar(_))
                     && let Some((setup, call, tail)) = Self::peel_place_ref_call(&converted[i])
@@ -16590,6 +16592,9 @@ impl Parser {
                 }
                 self.convert(&mut converted[i], &types[i], expected);
             }
+            // loft#2146 — the temps `convert` linked an argument through, set up and stored back.
+            let arg_pres = std::mem::take(&mut self.pending_arg_pres);
+            let arg_posts = std::mem::take(&mut self.pending_arg_posts);
             // `@FR-F-ParamText` — a closure may grow the store a text argument views.
             self.copy_store_text_args_to(&param_types, &mut converted);
             // inject hidden work-buffer DbRef args for text-returning lambdas.
@@ -16640,6 +16645,8 @@ impl Parser {
             if slot_ret_param.is_none() {
                 call_ir = self.step_from_link_slot(call_ir, ret_type.as_ref(), param_consts);
             }
+            // The write-backs around the stepped call, as a named call's are (`calls.rs`).
+            self.wrap_arg_write_backs(&mut call_ir, &ret_type, arg_pres, arg_posts);
             // P215: detect "this name was captured from outer scope" by
             // checking `captured_names` (populated either in this turn
             // through Step 1 above, or in a prior pass).  `name_exists`
