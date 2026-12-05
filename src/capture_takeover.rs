@@ -130,35 +130,27 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
 }
 
 /// The owners a factory call `v` hands a closure that the escape move may take: the argument
-/// is the owner itself (a record named directly), or a field of it (`mk(o.inner)`, any depth)
-/// where the closure's release runs every hook the owner's would (`Hooks::Captured`) or the owner
-/// has none to run (`Hooks::Owner` over a type owning nothing droppable) — so letting the owner
-/// go with a null skips no release.  A vector's store hangs from another record and is emptied
-/// at a pass's end, and an element lives in its vector: those keep the run-time take-over.
+/// is the owner itself (a record named directly) or a field of it (`mk(o.inner)`, any depth).
+/// Which hooks the owner's end still owes needs no test here: an owner whose plan keeps its
+/// own drop (`Hooks::Owner` over a type with a hooked sibling) reads `o` at its end, so
+/// `dead_after_every` refuses the move; the Except and Element plans are not candidates.  A
+/// vector's store hangs from another record and is emptied at a pass's end, and an element
+/// lives in its vector: those keep the run-time take-over.
 fn escape_holds(
     data: &Data,
     database: &crate::database::Stores,
     vars: &crate::variables::Function,
-    owners: &[(u16, Vec<Capture>, Hooks)],
     candidates: &[u16],
     v: &Value,
 ) -> Vec<(u16, Capture)> {
     let Value::Call(f, args) = v.unspan() else {
         return Vec::new();
     };
-    let field_ok = |o: u16| {
-        owners.iter().any(|(x, _, h)| {
-            *x == o
-                && (*h == Hooks::Captured
-                    || (*h == Hooks::Owner && !data.type_owns_droppable_anywhere(vars.tp(o))))
-        })
-    };
     let mut out = Vec::new();
     for c in factory_captures(data, database, *f) {
         if let Some(place) = args
             .get(c.param)
             .and_then(|a| owner_place(data, database, vars, a))
-            && (place.depth == 0 || field_ok(place.var))
             && place.element.is_none()
             && store_owner(vars, place.var) == place.var
             && candidates.contains(&place.var)
@@ -356,7 +348,7 @@ fn escape_moves(
     }
     let is_fn = |v: u16| v < vars.count() && matches!(vars.tp(v).base(), Type::Function(..));
     // The holder a `Set(g, factory(…))` establishes: (g, O, capture).
-    let holds = |v: &Value| escape_holds(data, database, vars, owners, &candidates, v);
+    let holds = |v: &Value| escape_holds(data, database, vars, &candidates, v);
     let mut holders: Vec<(u16, u16)> = Vec::new();
     let mut refused: Vec<u16> = Vec::new();
     code.any_node(&mut |n| {
@@ -524,7 +516,6 @@ fn escape_moves(
         database: &'a crate::database::Stores,
         vars: &'a crate::variables::Function,
         candidates: &'a [u16],
-        owners: &'a [(u16, Vec<Capture>, Hooks)],
         holder_of: &'a dyn Fn(u16) -> Option<u16>,
         owners_of: &'a dyn Fn(u16) -> Vec<u16>,
         returned: &'a [u16],
@@ -533,20 +524,9 @@ fn escape_moves(
     }
     impl Walk<'_> {
         fn holds(&self, v: &Value) -> Option<(u16, Capture)> {
-            let Value::Call(f, args) = v.unspan() else {
-                return None;
-            };
-            let _ = (f, args);
-            escape_holds(
-                self.data,
-                self.database,
-                self.vars,
-                self.owners,
-                self.candidates,
-                v,
-            )
-            .into_iter()
-            .next()
+            escape_holds(self.data, self.database, self.vars, self.candidates, v)
+                .into_iter()
+                .next()
         }
         /// `facts`: holder → (owner, capture) known at this point on this path.
         fn list(&mut self, ops: &[Value], facts: &mut Vec<(u16, u16, Capture)>) {
@@ -638,7 +618,6 @@ fn escape_moves(
         database,
         vars,
         candidates: &candidates,
-        owners,
         holder_of: &holder_of,
         owners_of: &owners_of,
         returned: &returned,
