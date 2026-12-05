@@ -542,6 +542,8 @@ P4 S4 has the speed target (the tree), P4 S8 the speed gate.  A defect a step fi
    owner slot has no test and holds a store to the next owning assignment.  Which is the rule?
 2. P2 S2 assumes a local outside a return's alias set is never the returned store; `:732` names
    one aliased into the buffer (`best = cand`).  Is the renamed-buffer set that whole route?
+   ANSWERED by S2 (2026-12-05): no set is needed — `opt::alias_guards` partitions every route a
+   store's identity travels by, `best = cand` among them (j10).
 3. The move body changes `(F-ParamHeap)` ("a parameter's store is the caller's") for one
    parameter of one body: a restatement of the rule, or a second rule beside it?
 4. Mixed callees get two or three bodies.  What code-size growth, measured by P0's census, is
