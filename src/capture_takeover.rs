@@ -131,9 +131,9 @@ pub fn rewrite(data: &mut Data, database: &crate::database::Stores, d_nr: u32) {
 
 /// The owners a factory call `v` hands a closure that the escape move may take: the argument
 /// is the owner itself (a record named directly) or a field of it (`mk(o.inner)`, any depth).
-/// Which hooks the owner's end still owes is the candidate filter's test (`escape_moves`).  A
-/// vector's store hangs from another record and is emptied at a pass's end, and an element
-/// lives in its vector: those keep the run-time take-over.
+/// A vector names the record local its store hangs from (`store_owner`: `w` of `__vdb_1`), and
+/// that local is the owner.  Which hooks the owner's end still owes is the candidate filter's
+/// test (`escape_moves`).  An element lives in its vector: it keeps the run-time take-over.
 fn escape_holds(
     data: &Data,
     database: &crate::database::Stores,
@@ -150,10 +150,9 @@ fn escape_holds(
             .get(c.param)
             .and_then(|a| owner_place(data, database, vars, a))
             && place.element.is_none()
-            && store_owner(vars, place.var) == place.var
-            && candidates.contains(&place.var)
+            && candidates.contains(&store_owner(vars, place.var))
         {
-            out.push((place.var, c));
+            out.push((store_owner(vars, place.var), c));
         }
     }
     out
@@ -633,7 +632,17 @@ fn escape_moves(
     // A user's local is moved only where nothing reads it after the escape on that path
     // (`dead_after`); a compiler temp has no reader but its own mint and release.
     for &(f, o, _) in &walk.escapes {
-        if vars.is_compiler_generated(o) || refused.contains(&o) {
+        if refused.contains(&o) {
+            continue;
+        }
+        // The owner and every user's local that views its store (`w` of `__vdb_1`): a moved
+        // store is read through either only while the closure lives.
+        let watched: Vec<u16> = (0..vars.count())
+            .filter(|&v| {
+                !vars.is_compiler_generated(v) && (v == o || (v != o && store_owner(vars, v) == o))
+            })
+            .collect();
+        if watched.is_empty() {
             continue;
         }
         let ops = (data.def_nr("OpFreeRef"), data.def_nr("OpFreeRefIfDistinct"));
@@ -644,16 +653,12 @@ fn escape_moves(
             .filter(|&&(_, p)| p == o)
             .map(|&(g, _)| g)
             .collect();
-        if !dead_after_every(
-            code,
-            f,
-            &holders_of_o,
-            o,
-            ops,
-            presence,
-            database,
-            &|v: &Value| bind_escapes.contains(&(f, o)) && holds(v).iter().any(|&(p, _)| p == o),
-        ) {
+        let bind =
+            |v: &Value| bind_escapes.contains(&(f, o)) && holds(v).iter().any(|&(p, _)| p == o);
+        if watched
+            .iter()
+            .any(|&w| !dead_after_every(code, f, &holders_of_o, w, ops, presence, database, &bind))
+        {
             refused.push(o);
         }
     }
