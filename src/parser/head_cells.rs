@@ -61,6 +61,18 @@ impl Parser {
         }
     }
 
+    /// Pass 1 — a call through a function value converts its arguments on pass 2 only, so a
+    /// local it hands to a `&` parameter is marked here, as `convert` marks one handed by name.
+    pub(crate) fn note_fn_value_hand_ons(&mut self, params: &[Type], args: &[Value]) {
+        for (expected, arg) in params.iter().zip(args) {
+            if matches!(expected.base(), Type::RefVar(_))
+                && let Value::Var(v) = arg.unspan()
+            {
+                self.note_linked_local(*v);
+            }
+        }
+    }
+
     /// Pass 1 — a closure built here captures the locals its record names: a capture reads
     /// the record the local held at capture time, which a head node would change, so such a
     /// local keeps its frame slot (`head_copied`).

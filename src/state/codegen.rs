@@ -6565,6 +6565,15 @@ impl State {
                     let (wkt, pp) = stack.data.slot_tag_rows(d, &self.database);
                     self.code_add(wkt);
                     self.code_add(pp);
+                    if amp_owned_writeback
+                        && let Some(b) =
+                            crate::data::Data::slot_write_buffer(value, &stack.function)
+                    {
+                        self.emit_push_sentinel(stack);
+                        let b_pos = stack.var_pos(b);
+                        stack.add_op("OpPutRef", self);
+                        self.code_add(b_pos);
+                    }
                     false
                 }
                 Type::Vector(_, _)
