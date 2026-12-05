@@ -3908,6 +3908,16 @@ pub fn captured_adopter_pair() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_ADOPTER_PAIR"))
 }
 
+/// `LOFT_NO_LITERAL_MEMBER_COPY=1` — a member that owns no droppable, bound out of a
+/// struct-literal temp (`r = Q { g: G { … } }.g`), aliases the literal's record again, as before
+/// loft#2765: the binding takes the alias for its own and frees the store the literal's work-ref
+/// frees too (`Parser::projects_a_literal_temp`).
+#[must_use]
+pub fn literal_member_copy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_MEMBER_COPY"))
+}
+
 /// `LOFT_NO_LITERAL_MEMBER_VIEW=1` — a droppable member of a struct-literal temp handed as an
 /// argument or read through (`take(O { h: H { … } }.h)`) is copied out again, as before loft#2751:
 /// the copy and the literal's cascade both release the member (`Parser::call_member_view`).
