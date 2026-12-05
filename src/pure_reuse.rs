@@ -231,8 +231,10 @@ pub fn effect_free(data: &Data) -> HashSet<u32> {
 /// of read, arithmetic and write operators, pure natives and calls of such functions, with no
 /// output, no closure call and no recursion?  The `lost-write` lint's question (`@FR-B-Copy`):
 /// a call of one whose written parameters are all handed the copy lets nothing of the copy out,
-/// so the copy's read inside it observes nothing.  A recursive, native or unknown callee answers
-/// no, so the lint misses a lost write rather than reports one that is not.
+/// so the copy's read inside it observes nothing.  A call of a closure the function built itself
+/// counts when that closure is confined and writes nothing it was handed
+/// (`local_closure_confined`).  A recursive, native or unknown callee answers no, so the lint
+/// misses a lost write rather than reports one that is not.
 pub(crate) fn effect_confined(
     data: &Data,
     f: u32,
@@ -273,7 +275,8 @@ pub(crate) fn effect_confined(
                     }
                 }
             }
-            Value::CallRef(..) | Value::Yield(_) | Value::Parallel(_) => ok = false,
+            Value::CallRef(x, _) => ok = local_closure_confined(data, def, *x, memo, visiting),
+            Value::Yield(_) | Value::Parallel(_) => ok = false,
             _ => {}
         }
         !ok
@@ -281,6 +284,55 @@ pub(crate) fn effect_confined(
     visiting.pop();
     memo.insert(f, ok);
     ok
+}
+
+/// Is a call through local `x` of `def` — a closure `def` built itself (`foot = fn(t) {…}`) —
+/// confined to `def`'s own stores?  Every bind of `x` must make a closure (`FnRef`) whose function
+/// is [`effect_confined`] and writes none of its parameters: not its closure record, so not
+/// what it captured either, which a write through the record would reach unseen.  A parameter,
+/// or a bind of anything else, answers no: such a callee could be any function.
+fn local_closure_confined(
+    data: &Data,
+    def: &crate::data::Definition,
+    x: u16,
+    memo: &mut crate::fxhash::FxHashMap<u32, bool>,
+    visiting: &mut Vec<u32>,
+) -> bool {
+    if def.variables.is_argument(x) {
+        return false;
+    }
+    let mut made: Vec<u32> = Vec::new();
+    let mut other = false;
+    def.code().walk(&mut |n| {
+        if let Value::Set(to, rhs) = n
+            && *to == x
+            && !matches!(rhs.unspan(), Value::Null)
+        {
+            let mut found = None;
+            rhs.walk(&mut |m| {
+                if let Value::FnRef(d, _, _) = m {
+                    found = u32::try_from(*d).ok();
+                }
+            });
+            match found {
+                Some(d) => made.push(d),
+                None => other = true,
+            }
+        }
+    });
+    !other
+        && !made.is_empty()
+        && made.iter().all(|&d| {
+            (d as usize) < data.definitions.len()
+                && effect_confined(data, d, memo, visiting)
+                && crate::use_analysis::callee_written_params(
+                    data,
+                    d,
+                    &mut std::collections::HashMap::default(),
+                    &mut Vec::new(),
+                )
+                .is_empty()
+        })
 }
 
 /// What a wrapper's call is: a read of one call of `inner`.
