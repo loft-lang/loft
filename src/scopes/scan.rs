@@ -1591,34 +1591,6 @@ impl Scopes<'_> {
         data: &Data,
     ) -> Value {
         let unspanned = value.unspan();
-        // @PLN239 P2 S6, `@FR-O-Derived` — a lifted `??` whose subject is a call handed no store
-        // answers a store the call made, or null: the subject's temp owns exactly the store the
-        // lift would free (the call's on the present arm, nothing on the default arm).  That temp
-        // takes the lift's scope and its ordinary release there; the lift, whose deps name the
-        // holder, is a view and frees nothing, so no release asks which arm ran.  Taken only where
-        // the lift's one witness is the one fallback holder (a chain's extra witnesses keep the
-        // guarded leg).  `LOFT_NO_NCC_SUBJECT_OWNER=1` keeps the witness.
-        if let Value::Block(bl) = unspanned
-            && bl.name == "ncc"
-            && !crate::env_once!(std::env::var_os("LOFT_NO_NCC_SUBJECT_OWNER").is_some())
-            && let [holder] = Self::ncc_fallback_holders(bl)[..]
-            && self
-                .lift_join_witness
-                .get(&tmp)
-                .is_none_or(|&w| w == holder)
-            && !self.lift_extra_witnesses.contains_key(&tmp)
-            && function.tp(tmp).depend().contains(&holder)
-            && let Some(subject) = Self::ncc_subject_owns_alone(bl, function, data)
-        {
-            self.lift_join_witness.remove(&tmp);
-            let scope = self.var_scope.get(&tmp).copied().unwrap_or(self.scope);
-            self.var_scope.insert(subject, scope);
-            // A keyed subject is marked never-free by the parser, for the bind that hands its
-            // store to `OpReplaceKeyed` (`parse_ncc`).  A lift is no such consumer: it only
-            // reads, so the temp keeps the store and releases it here.
-            function.clear_skip_free(subject);
-            return v_set(tmp, value);
-        }
         // `@FR-H-FreeTwice`, `@FR-O-Witness` — a lifted `??` join holds the subject's store on
         // one path and its fallback's on the other.  The fallback's holder owns that store with
         // a free of its own: a literal's accumulator (`h() ?? []`, `__kvb_N`, freed at exit), a
@@ -1633,7 +1605,25 @@ impl Scopes<'_> {
             && !crate::env_once!(std::env::var_os("LOFT_NO_NCC_LITERAL_WITNESS").is_some())
             && let [holder] = Self::ncc_fallback_holders(bl)[..]
         {
-            self.lift_join_witness.insert(tmp, holder);
+            // @PLN239 P2 S6, `@FR-O-Derived` — where the subject is a call that was handed no
+            // store, it answers a store of its own or null, so the subject's temp owns exactly
+            // the store the lift would free: the call's on the present arm, nothing on the
+            // default arm.  That temp takes the lift's scope and its ordinary release there;
+            // the lift is a view (its deps name the holder) and frees nothing.  No release asks
+            // which arm ran.  `LOFT_NO_NCC_SUBJECT_OWNER=1` keeps the witness.
+            match Self::ncc_subject_owns_alone(bl, function, data) {
+                Some(subject)
+                    if !crate::env_once!(
+                        std::env::var_os("LOFT_NO_NCC_SUBJECT_OWNER").is_some()
+                    ) && !function.tp(tmp).depend().is_empty() =>
+                {
+                    let scope = self.var_scope.get(&tmp).copied().unwrap_or(self.scope);
+                    self.var_scope.insert(subject, scope);
+                }
+                _ => {
+                    self.lift_join_witness.insert(tmp, holder);
+                }
+            }
         }
         if let Value::Call(fn_nr, _) = unspanned
             && (*fn_nr as usize) < data.definitions.len()
