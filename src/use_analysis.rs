@@ -8442,6 +8442,8 @@ fn report_writes_dead_after(
         acc: Vec::new(),
         params: HashMap::default(),
         confined: HashMap::default(),
+        code: &def.code,
+        reach: None,
     };
     walk.live_in(&def.code, false, true);
     if walk.lost.is_empty() {
@@ -8486,6 +8488,117 @@ fn answers_apart(data: &Data, rhs: &Value, group: &HashSet<u16>) -> bool {
         .depend()
         .iter()
         .any(|&j| args.get(j as usize).is_none_or(|a| mentions_any(a, group)))
+}
+
+/// Does `callee`'s ANSWER carry nothing of the VALUE of its parameter `p` (`@FR-B-Copy`)?
+/// `answers_apart` asks whether the result VIEWS an argument; this asks whether anything read
+/// from `p` reaches it: `balustrade_quads(q, a, b)` writes `q` and answers a line built from
+/// `a` and `b`, while `put_at(b, v)` answers `b`'s count.  The walk spreads a taint from `p`
+/// to a fixpoint — to every local bound from a tainted value, and to every argument an
+/// operator stores into, or a call may write, when a tainted value is handed to it — and the
+/// answer is apart when neither the body's tail nor any `return` names a tainted local
+/// ([`spread_taint`]).  A
+/// callee with no loft body, one that returns a place, or one whose result's deps name `p`
+/// answers no: whatever the walk cannot follow counts as carried.
+fn answer_apart_from(
+    data: &Data,
+    callee: u32,
+    p: u16,
+    params: &mut HashMap<u32, HashSet<u16>>,
+) -> bool {
+    let def = data.def(callee);
+    if def.returned == Type::Void {
+        return true;
+    }
+    if def.returned_ref
+        || def.name().starts_with("Op")
+        || *def.code() == Value::Null
+        || !matches!(def.def_type, DefType::Function)
+        || def.returned().depend().contains(&p)
+    {
+        return false;
+    }
+    let mut seed: HashSet<u16> = HashSet::default();
+    seed.insert(p);
+    let taint = spread_taint(data, def.code(), seed, params);
+    let names_taint = |v: &Value, taint: &HashSet<u16>| {
+        v.any_node(&mut |n| n.var_named_here().is_some_and(|x| taint.contains(&x)))
+    };
+    let mut carried = names_taint(def.code().tail(), &taint);
+    def.code().any_node(&mut |n| {
+        if let Value::Return(e) = n
+            && names_taint(e, &taint)
+        {
+            carried = true;
+        }
+        false
+    });
+    !carried
+}
+
+/// The locals of `code` a value read from `seed` can reach (`@FR-B-Copy`): `seed` itself, every
+/// local bound from a value naming one of them, and every argument an operator stores into —
+/// or a call may write — when such a value is handed to it.  Flow-insensitive, to a fixpoint;
+/// a native call the walk cannot read may store into any of its arguments, so too wide an
+/// answer is the only error it makes — every caller treats a reached local as carrying the
+/// value.
+fn spread_taint(
+    data: &Data,
+    code: &Value,
+    seed: HashSet<u16>,
+    params: &mut HashMap<u32, HashSet<u16>>,
+) -> HashSet<u16> {
+    let mut taint = seed;
+    let names_taint = |v: &Value, taint: &HashSet<u16>| {
+        v.any_node(&mut |n| n.var_named_here().is_some_and(|x| taint.contains(&x)))
+    };
+    loop {
+        let mut reached: Vec<u16> = Vec::new();
+        code.any_node(&mut |n| {
+            match n {
+                Value::Set(to, rhs) | Value::TuplePut(to, _, rhs) if names_taint(rhs, &taint) => {
+                    reached.push(*to);
+                }
+                Value::Call(c, args) if args.iter().any(|a| names_taint(a, &taint)) => {
+                    let name = data.def(*c).name();
+                    if let Some(t) = crate::pure_reuse::write_target(name) {
+                        reached.extend(args.get(t).map(|a| arg_roots(data, a)).unwrap_or_default());
+                    } else if name.starts_with("Op") && crate::pure_reuse::reads_only(name) {
+                    } else if name.starts_with("Op") || *data.def(*c).code() == Value::Null {
+                        for a in args {
+                            reached.extend(arg_roots(data, a));
+                        }
+                    } else {
+                        let written = callee_written_params(data, *c, params, &mut Vec::new());
+                        for (i, a) in args.iter().enumerate() {
+                            if written.contains(&(i as u16)) {
+                                reached.extend(arg_roots(data, a));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            false
+        });
+        let before = taint.len();
+        taint.extend(reached);
+        if taint.len() == before {
+            return taint;
+        }
+    }
+}
+
+/// How many nodes of `node` name a variable of `group`, in any of the spellings
+/// [`Value::var_named_here`] lists.
+fn group_namings(node: &Value, group: &HashSet<u16>) -> usize {
+    let mut n = 0;
+    node.walk(&mut |m| {
+        if m.var_named_here().is_some_and(|x| group.contains(&x)) {
+            n += 1;
+        }
+    });
+    n
 }
 
 /// One [`report_writes_dead_after`] finding, with the `&` cure.
@@ -8590,6 +8703,10 @@ struct PathLive<'a> {
     params: HashMap<u32, HashSet<u16>>,
     /// [`crate::pure_reuse::effect_confined`]'s memo, for [`Self::writes_only_the_copy`].
     confined: HashMap<u32, bool>,
+    /// The function's body, and the locals a value read from the group can reach in it
+    /// ([`spread_taint`]), made the first time a closure call needs them.
+    code: &'a Value,
+    reach: Option<HashSet<u16>>,
 }
 
 impl PathLive<'_> {
@@ -8747,10 +8864,19 @@ impl PathLive<'_> {
     /// it — an operator store or a call that answers nothing — whose every operator only reads
     /// or writes into the copy's own variable, whose every call is [`crate::pure_reuse::effect_confined`] with
     /// each parameter it writes handed the copy, and which binds no other local: what it reads
-    /// of the copy goes back into the copy.  Any other shape answers no, so a read stays a read.
+    /// of the copy goes back into the copy.  A call whose answer is bound to another local
+    /// qualifies too when that answer keeps nothing of the copy ([`answer_apart_from`]) and the
+    /// copy is named only as the argument of such a call: `g = balustrade_quads(q, a, b)` in a
+    /// loop writes `q` and reads it only to write it.  Any other shape answers no, so a read
+    /// stays a read.
     fn writes_only_the_copy(&mut self, node: &Value) -> bool {
         let data = self.data;
-        let top_quiet = match node.unspan() {
+        let top = node.unspan();
+        let outward = matches!(top, Value::Set(to, rhs) if !self.group.contains(to)
+            && matches!(rhs.unspan(), Value::Call(d, _) if !data.def(*d).name().starts_with("Op")
+                && *data.def(*d).code() != Value::Null));
+        let top_quiet = outward
+            || match top {
             Value::Call(d, _) if data.def(*d).name().starts_with("Op") => {
                 crate::pure_reuse::write_target(data.def(*d).name()).is_some()
             }
@@ -8761,13 +8887,28 @@ impl PathLive<'_> {
             return false;
         }
         let (v, group) = (self.v, self.group);
+        // A closure called in the statement may hold the copy only when what built it reached
+        // the copy: a capture is a store into the closure's record.
+        if outward
+            && self.reach.is_none()
+            && node.any_node(&mut |n| matches!(n, Value::CallRef(..)))
+        {
+            self.reach = Some(spread_taint(data, self.code, group.clone(), &mut self.params));
+        }
+        let reach = self.reach.as_ref();
         let (params, confined) = (&mut self.params, &mut self.confined);
         let in_copy = |a: &Value| {
             let roots = arg_roots(data, a);
             !roots.is_empty() && roots.iter().all(|r| *r == v)
         };
         let mut ok = true;
+        // Bound elsewhere, the answer leaves the statement: the copy may be named only as an
+        // argument the callee's answer keeps nothing of.
+        let mut excused = 0usize;
         node.any_node(&mut |n| {
+            if outward && std::ptr::eq(n, top) {
+                return false;
+            }
             match n {
                 Value::Call(d, args) => {
                     let name = data.def(*d).name();
@@ -8785,11 +8926,27 @@ impl PathLive<'_> {
                             .iter()
                             .enumerate()
                             .all(|(i, a)| !written.contains(&(i as u16)) || in_copy(a));
+                        if ok && outward {
+                            for (i, a) in args.iter().enumerate() {
+                                let named = group_namings(a, group);
+                                if named == 0 {
+                                    continue;
+                                }
+                                if in_copy(a) && answer_apart_from(data, *d, i as u16, params) {
+                                    excused += named;
+                                } else {
+                                    ok = false;
+                                }
+                            }
+                        }
                     } else {
                         ok = false;
                     }
                 }
                 Value::Set(to, _) => ok = group.contains(to),
+                Value::CallRef(x, _) if outward => {
+                    ok = reach.is_some_and(|r| !r.contains(x));
+                }
                 Value::CallRef(..)
                 | Value::Yield(_)
                 | Value::Parallel(_)
@@ -8801,7 +8958,7 @@ impl PathLive<'_> {
             }
             !ok
         });
-        ok
+        ok && (!outward || group_namings(node, group) == excused)
     }
 
     /// The writes `node` makes through a CALL (`@FR-B-Copy`): the copy handed to a parameter the

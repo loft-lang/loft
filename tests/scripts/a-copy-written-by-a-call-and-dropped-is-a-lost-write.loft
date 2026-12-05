@@ -7,14 +7,17 @@
 // faces that way with no word.  The path lint read a copy handed to a function that writes
 // that parameter as a read only, counted a `for` header (its `break` sits inside an
 // expression) as a read of every copy, kept the next pass of a loop that only writes the copy
-// as an observer, and took a call's fresh answer for a view of the copy.
+// as an observer, took a call's fresh answer for a view of the copy, and counted the next pass
+// of a loop whose call writes the copy and answers a value kept elsewhere as a reader, when that
+// answer keeps nothing of the copy (the stair's guards: `out.do_guards += [balustrade_quads(q, …)]`).
 //
 // Each warning cell names its local after the cell; `tests/dead_code_lint.rs` runs this file
 // and asserts the EXACT set of locals warned — the silent cells are half the claim: the copy
 // read after the call, handed to a callee that only reads it, a `&` link (it writes through),
 // a literal of its own, a link INDEXED by one of the copy's fields (a write through it is not
-// into the copy), the copy read in the next pass of the loop, and a callee that prints what
-// it is handed (the print observes the copy on every pass but the last).
+// into the copy), the copy read in the next pass of the loop, a callee that prints what
+// it is handed (the print observes the copy on every pass but the last), and a kept answer
+// that carries the copy's count — returned, or stored into the answer by a field write.
 //
 // @falsified-at: 30ad06189d — BY HAND, because `make falsify` cannot see a warning: 0 of the
 //   six `lost-write` reports there (cw_call cw_hand cw_meth cw_loop fl_loop cw_kept), all six
@@ -23,7 +26,8 @@
 //   HOLDS: exit 0 and every assertion on both trees and both backends.
 
 struct Bag { n: integer, items: vector<integer> }
-struct Out { bag: Bag, marks: vector<integer>, bags: vector<Bag> }
+struct G { a: integer, b: integer }
+struct Out { bag: Bag, marks: vector<integer>, bags: vector<Bag>, gs: vector<G> }
 
 fn put(b: Bag, v: integer) { b.items += [v]; b.n += 1; }
 fn put_on(b: Bag, v: integer) { put(b, v); }
@@ -34,12 +38,26 @@ fn put_at(b: Bag, v: integer) -> integer {
 }
 fn peek(b: const Bag) -> integer { b.n }
 fn bump(self: Bag, v: integer) { self.n += v; }
+// writes the bag; its answer is built from its other arguments only
+fn guard(b: Bag, x: integer, y: integer) -> G {
+  line = G { a: x, b: y };
+  put(b, x);
+  put(b, y);
+  line
+}
+// writes the bag; its answer carries the bag's count, by a field write
+fn put_line(b: Bag, x: integer) -> G {
+  line = G { a: x, b: 0 };
+  put(b, x);
+  line.b = b.n;
+  line
+}
 fn told(b: Bag, v: integer) {
   println("told {b.n}");
   b.n += v;
 }
 
-fn out_new() -> Out { Out { bag: Bag { n: 0, items: [] }, marks: [], bags: [Bag { n: 0, items: [] }] } }
+fn out_new() -> Out { Out { bag: Bag { n: 0, items: [] }, marks: [], bags: [Bag { n: 0, items: [] }], gs: [] } }
 
 // --- WARN: each loses its last write into the copy ---
 fn c_call(o: Out) {
@@ -65,6 +83,10 @@ fn c_field_loop(o: Out) {
 fn c_kept(o: Out) {
   cw_kept = o.bag;
   o.marks += [put_at(cw_kept, 9)];
+}
+fn c_kept_loop(o: Out) {
+  kp_loop = o.bag;
+  for i in 0..3 { o.gs += [guard(kp_loop, i, i + 1)]; }
 }
 
 // --- SILENT ---
@@ -100,6 +122,14 @@ fn s_next_pass(o: Out) -> integer {
   }
   t
 }
+fn s_counted(o: Out) {
+  kc = o.bag;
+  for i in 0..3 { o.marks += [put_at(kc, i)]; }
+}
+fn s_field(o: Out) {
+  kf = o.bag;
+  for i in 0..3 { o.gs += [put_line(kf, i)]; }
+}
 fn s_printed(o: Out) {
   pr = o.bag;
   for i in 0..2 { told(pr, i); }
@@ -113,10 +143,13 @@ fn main() {
   c_loop(o);
   c_field_loop(o);
   c_kept(o);
+  c_kept_loop(o);
   // every copy above was written and dropped: the source is as it was
   assert(o.bag.n == 0 && len(o.bag.items) == 0, "the copies reached the source: {o.bag.n}");
   // put_at answered the copy's count before its write: 0
   assert(o.marks == [0], "marks {o.marks}");
+  // the guards were kept, their writes into the copy were not
+  assert(len(o.gs) == 3 && o.gs[2]!.b == 3, "guards {len(o.gs)}");
   assert(s_read(o) == 1, "read after");
   assert(s_reader(o) == 0, "reader");
   s_link(o);
@@ -130,5 +163,11 @@ fn main() {
   assert(s_next_pass(o) == 9, "next pass {s_next_pass(o)}");
   s_printed(o);
   assert(o.bag.n == 1, "printed reached the source: {o.bag.n}");
+  // each pass's count from a copy that starts at the link's 1: 1, 2, 3
+  s_counted(o);
+  assert(o.marks == [0, 1, 2, 3], "counted {o.marks}");
+  // the count after each pass's write: 2, 3, 4
+  s_field(o);
+  assert(len(o.gs) == 6 && o.gs[5]!.b == 4 && o.bag.n == 1, "field {len(o.gs)}");
   println("call-copy ok");
 }
