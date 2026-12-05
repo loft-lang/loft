@@ -129,6 +129,8 @@ that removes it by its operands' names.  A record, not an input.
 answer when it is fresh and copies it when it is in the witness's store, decided per run by a
 store-number compare (`state/io.rs` `bind_or_copy`; the C writer spells it as a
 `.store_nr ==` test, which M2-w counts).  The bytecode census did not count it: 1773 sites.
-1401 of them push the SAME variable as source and witness, so the compare always answers
-"copy" (or adopts a null) — a fact known at compile time; the other 373 are P4's (a callee
-summary says whether the answer is fresh).
+1401 of them push the SAME variable as source and witness: the whole-value copy of another
+local (`ReArm::VarCopy`, arm R2c, and its first-bind twin), which uses the op for its null test
+— a present source is copied, an absent one leaves null.  They decide no lifetime; a dedicated
+"copy unless null" op would make the census read only the 373 real joins, which are P4's (a
+callee summary says whether the answer is fresh).

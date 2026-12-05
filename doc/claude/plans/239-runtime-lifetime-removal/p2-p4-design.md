@@ -407,7 +407,14 @@ classifier says; `__own_prog` still names the previous pass's copy, and the plai
 exactly that.  The records keep `__own_prog` aliased to `prog` across `prog`'s rebind to a fresh
 copy, so they see the free end `prog`'s new store.  S2's records half is therefore: a rebind that
 copies breaks the witness's alias (`store_records`), after which S2 runs by default — 377 fewer
-IR identity tests (`__own_` witnesses 792 → 415 over the corpus).  (An earlier reading here took
+IR identity tests (`__own_` witnesses 792 → 415 over the corpus).
+*Built (2026-12-05):* the records read every copy the writers make after resetting the slot as
+a fresh store (`reset_copies_fresh`: the join arms, a witnessed local's var copy, a call copy not
+re-initialised in place) — the records report nothing over the 3060-program corpus with S2 on
+by default, and the 32 findings return under `LOFT_RECORDS_NO_RESET_COPY_FRESH=1`.  The
+falsifier that releases plainly on `WitnessSet::Other` too is CAUGHT by the records (2689: 7
+findings, 2699: 13) and fails 2699 at run time.  O-Witness, B-Copy, O-Owner, B-View, O-Detach
+and L-CapOwn pass on both backends (644 runs).  (An earlier reading here took
 `prog`'s deps on `ps` for a view bind; the deps are the union over every bind of `prog`, and the
 line-46 bind always copies.)  The
 O-Witness cells pass on both backends (68 runs); the falsifier that also drops the guard on
@@ -460,8 +467,8 @@ the one rebound record local; its guards go with S5's sub-step (a), and `kept_di
 *P3 re-cut (2026-12-05), from the attribution in [inventory.md § Attribution by
 witness](inventory.md#attribution-by-witness).*  P3 owns 30 % of the IR deciders left (1991 of
 6699): the lift witnesses 738, the `__own_` witnesses 792 (415 with S2), the view temporaries
-410, the `_ncr_` temps 51.  Its order from here: **S2's records half, then S2 by default**
-(XS, −377); **S5 per site over the lift witnesses and the view temporaries first** (they are
+410, the `_ncr_` temps 51.  Its order from here: S2's records half, then S2 by default
+(XS, −377, built); **S5 per site over the lift witnesses and the view temporaries first** (they are
 twice the `__own_` residue), the `__own_` residue after; S6 as written.  P4 owns 62 % and is
 ranked ahead of P3's S5 (README § Phases).
 

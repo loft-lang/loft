@@ -259,7 +259,12 @@ score it; the compile-only report (`LOFT_LIFETIME_CHECK` with `--emit-image`) do
 A copy the code generator makes into a local lands in the store that local already names where
 that one is live, and is minted only where the local is null (`alloc_record_at`), so a loop's
 copy into one local is one store across its passes, as `OpDatabase`'s is
-(`LOFT_RECORDS_NO_COPY_IN_PLACE=1` mints every copy).
+(`LOFT_RECORDS_NO_COPY_IN_PLACE=1` mints every copy).  The exception is a copy the writers make
+after resetting the local's slot — the copy arm of a join bind (`OpBindOrCopy`), a witnessed
+local's whole-value copy, a call copy not re-initialising a stashed store: it is a store of its
+own on every pass, and an owner witness still naming the earlier pass's store names the older
+generation, which its plain release ends (`LOFT_RECORDS_NO_RESET_COPY_FRESH=1` reads these in
+place too).
 A record built inside another variable's store (`r = OpPlaceRecord(h, …)`, `@FR-H-RefHome`) is
 gone when that store is re-minted (`OpDatabase(h)` on a live store re-initialises it in place):
 `r` names an ended generation from there, and writing it into a field is a use after its end —
