@@ -730,7 +730,9 @@ fn leaves(data: &Data, ops: &Ops, src: &Value) -> Vec<Leaf> {
     source_leaves(src, &mut raw);
     raw.into_iter()
         .map(|leaf| {
-            if let Some(root) = projection_root(leaf, data) {
+            if let Some(root) =
+                projection_root(leaf, data).or_else(|| literal_member_root(leaf, data))
+            {
                 return Leaf::Member(root);
             }
             match leaf.unspan() {
@@ -745,6 +747,31 @@ fn leaves(data: &Data, ops: &Ops, src: &Value) -> Vec<Leaf> {
             }
         })
         .collect()
+}
+
+/// The work-ref a projection out of a STRUCT-LITERAL temp reads through
+/// (`OpGetField({#Object … w }, …)`, `O { h: H { … } }.h`): the literal's block delivers its
+/// record into `w`, which owns it and releases it — cascade included — so the member is a member
+/// of that container, and a copy of it a second structure the cascade still releases
+/// (`(H-Copy-Refuse)`, loft#2751).  `None` for anything else: `projection_root` answers every
+/// projection whose base is a place, and a block that is not a literal names no container.
+fn literal_member_root(leaf: &Value, data: &Data) -> Option<u16> {
+    let Value::Call(d, args) = leaf.unspan() else {
+        return None;
+    };
+    if !crate::keys::literal_member_view() || !data.def(*d).name().starts_with("OpGet") {
+        return None;
+    }
+    let Value::Block(bl) = args.first()?.unspan() else {
+        return None;
+    };
+    if bl.name != "Object" {
+        return None;
+    }
+    match bl.operators.last()?.unspan() {
+        Value::Var(w) => Some(*w),
+        _ => None,
+    }
 }
 
 fn source_leaves<'v>(src: &'v Value, out: &mut Vec<&'v Value>) {

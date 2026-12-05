@@ -859,7 +859,7 @@ the bisect step for a lost or overwritten element out of such an append.
 BOTH backends) omits `returned_ref` user accessors (`make_holder().view_pool()`) from
 `call_view_root`, leaving a single-bind local or `_par_ex` slot without its dep on `__lift_N` so
 both release the store; it is the bisect step for a view bound directly to a lifted temporary's
-place-returning call.
+place-returning call.  **`LOFT_NO_LITERAL_MEMBER_VIEW=1`** (`@FR-H-Drop`, `@FR-H-Copy-Refuse`, parse time, BOTH backends) copies a droppable member of a struct-literal temp out again where it is handed to a call or read through (`take(O { h: H { … } }.h)`, `O { … }.h.id`) — with it off, that member is read where it lives, through the work-ref the literal delivers into (`Parser::call_member_view`), and a copy of it placed in a new structure is refused as a member of the container (`lease::literal_member_root`) — and is the bisect step for a hook run twice out of such a temp (loft#2751).
 
 **`LOFT_NO_TUPLE_PAR_EX=1`** (`@FR-O-Borrow`, `@FR-C-Det`, default-ON, parse time, BOTH backends)
 skips rooting inline store-carrying tuple context arguments (`par(r = w(x, (cfg, "p")), n)`) into a
