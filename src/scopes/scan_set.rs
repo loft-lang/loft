@@ -3266,6 +3266,21 @@ impl Scopes<'_> {
         function: &mut Function,
         data: &Data,
     ) {
+        // P3-D17, `@FR-F-ParamRef` — a whole write through a `&` link or parameter of a record
+        // built in a buffer (`slot = None`, `slot = Circle { r: 9 }`) hands the buffer's store
+        // over: written back it moves into the place the link names, written into a field it
+        // is copied there and released.  Either way the buffer owns nothing after the write,
+        // so it is reset to null behind it, as a literal a local takes is (loft#2594).
+        if at_bind
+            && matches!(function.tp(v), Type::RefVar(_))
+            && crate::keys::linked_literal_move()
+            && !crate::scopes::link_set_repoints(data, function, v, rhs)
+            && let Some(av) = construction_work_ref(rhs.unspan(), function)
+            && av != v
+        {
+            self.moved_buffer = Some((ov, av));
+            return;
+        }
         if !matches!(
             function.tp(v).base(),
             Type::Reference(_, _) | Type::Enum(_, true, _)
@@ -3312,7 +3327,9 @@ impl Scopes<'_> {
             else {
                 continue;
             };
-            if v_scope <= av_scope {
+            let linked_move = (self.linked_moves.contains(&ov) || self.linked_moves.contains(&v))
+                && construction_work_ref(unspanned, function) == Some(av);
+            if v_scope <= av_scope && !linked_move {
                 self.literal_buffer.entry(av).or_insert(v);
             } else if (self.literal_moves.contains(&ov) || self.literal_moves.contains(&v))
                 && construction_work_ref(unspanned, function) == Some(av)

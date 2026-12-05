@@ -385,6 +385,11 @@ struct Scopes<'s> {
     /// loft#2594 — the locals whose literal store is MOVED in at the bind rather than paired
     /// with its buffer (`literal_moves_in`), decided once before the scan.
     literal_moves: HashSet<u16>,
+    /// P3-D17 — the `literal_moves` a `&` links and that are bound once: moved in their own
+    /// scope too, where a once-bound local otherwise pairs with its buffer (`literal_buffer`),
+    /// because a whole write through the link replaces and releases the store the pairing
+    /// would release again.
+    linked_moves: HashSet<u16>,
     /// loft#2594 — `(local, buffer)` of the bind being scanned that moves the buffer's store
     /// into `local`; that bind's `Set` call site appends `OpInitRefSentinel(buffer)`.  Keyed by
     /// the local: the literal's own `Set(buffer, null)` is scanned inside the bind.

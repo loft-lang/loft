@@ -56,10 +56,18 @@ pub fn worker_calls_parent_write_deep(data: &Data, worker_d_nr: u32) -> Option<S
 fn collect_refvar_links(def: &Definition, data: &Data) -> RefVarLinks {
     let mut links: RefVarLinks = HashMap::default();
     def.code.walk(&mut |node| {
+        // A slot cell (`cell = OpSlotTag(a.next)`, @PLN219) is handed to a `&` parameter as
+        // `OpCreateStack(cell)`: it names the field of `a` the way a `&` link does.
+        let slot_cell = |rhs: &Value| {
+            matches!(rhs.unspan(), Value::Call(d, _)
+                if (*d as usize) < data.definitions.len()
+                    && data.definitions[*d as usize].name == "OpSlotTag")
+        };
         if let Value::Set(v, rhs) = node.unspan()
             && *v < def.variables.count()
-            && matches!(def.variables.tp(*v).base(), Type::RefVar(_))
-            && crate::scopes::link_set_repoints(data, &def.variables, *v, rhs)
+            && ((matches!(def.variables.tp(*v).base(), Type::RefVar(_))
+                && crate::scopes::link_set_repoints(data, &def.variables, *v, rhs))
+                || slot_cell(rhs))
         {
             let entry = links.entry(*v).or_default();
             if let Some(root) = accessor_root_var(rhs, data) {
