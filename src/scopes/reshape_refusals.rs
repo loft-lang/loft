@@ -572,7 +572,7 @@ fn def_reshape_refusals(
     // the views the disturbances above did not already end: a view both reach keeps the
     // disturbance's message, which names the act on the container.
     if (0..function.count()).any(|v| data.type_owns_droppable_anywhere(function.tp(v)))
-        && let Some(set) = super::view_walk::copy_rule_locals(&def.code, data)
+        && let Some(set) = super::view_walk::copy_rule_locals(&def.code, function, data)
     {
         let seen: HashSet<u16> = views.iter().map(|(v, _)| *v).collect();
         views.extend(walk(Some(set)).into_iter().filter(|(v, d)| {
