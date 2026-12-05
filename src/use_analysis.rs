@@ -10194,7 +10194,7 @@ pub(crate) fn call_written_roots(
             let params = callee_written_params(data, *callee, memo, &mut Vec::new());
             for (i, arg) in args.iter().enumerate() {
                 if params.contains(&(i as u16))
-                    || *def.code() == Value::Null
+                    || (*def.code() == Value::Null && !native_reads_its_arguments(def.name()))
                     || matches!(
                         def.attributes.get(i).map(|a| a.typedef.base()),
                         Some(Type::RefVar(_))
@@ -10212,6 +10212,16 @@ pub(crate) fn call_written_roots(
         _ => {}
     }
     written
+}
+
+/// The natives that READ their reference arguments and write none of the records they hold
+/// (`@FR-B-Copy`).  Every other native counts as writing all of them, since its body cannot be
+/// read.  The walk over a hash — `for e in h` lowers to `hash_sorted(h, tp)`, `unordered` and
+/// `par` to `hash_unsorted` — builds its scratch in the hash's store and frees it after the
+/// walk: no record of the argument changes, so a plain binding iterated so reads the same
+/// from the place as from a copy, and needs none.
+fn native_reads_its_arguments(name: &str) -> bool {
+    matches!(name, "n_hash_sorted" | "n_hash_unsorted")
 }
 
 /// The locals of `body` a CLOSURE built in it writes through (`@FR-B-Copy`, `@FR-L-CapWrite`):
@@ -10544,7 +10554,7 @@ pub(crate) fn callee_written_params(
 /// compiler made (`_slot_cur_1`, a field temp), a `&` binding, a `RefVar` — adds the variables
 /// its type depends on, to a fixpoint (a link re-pointed from another link).  A user's plain
 /// bind is no link: it copies (`@FR-B-Copy`), and a write through it reaches nothing else.
-fn links_reach_their_places(func: &crate::variables::Function, written: &mut HashSet<u16>) {
+pub(crate) fn links_reach_their_places(func: &crate::variables::Function, written: &mut HashSet<u16>) {
     // Allocation-free (the summary walks every function of every compile): each pass adds
     // one variable a written link reaches, until none is left; the sets are small.
     let is_link = |v: u16| {
@@ -10555,6 +10565,8 @@ fn links_reach_their_places(func: &crate::variables::Function, written: &mut Has
             && (func.is_compiler_generated(v)
                 || func.is_amp_link(v)
                 || func.is_amp_container_link(v)
+                // `@FR-I-Item` — a loop variable is a view of the element it was given
+                || func.was_loop_var(v)
                 || matches!(func.tp(v).base(), Type::RefVar(_)))
     };
     loop {
