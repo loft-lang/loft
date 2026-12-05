@@ -404,7 +404,12 @@ witness and is copied.  `LOFT_NO_TUPLE_JOIN_WITNESS=1` compares against the tupl
 holds no store: the records report the re-free (`store-re-free`, "a join's witness is a tuple").  A
 fn-ref whose closure record a return releases inside its arms (`free_record_in_omitting_arms`)
 takes no release of its own at that return (`if pick { return a; } return b;`);
-`LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN=1` releases both.  A `match` of lambdas carries every
+`LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN=1` releases both.  That arm release is placed once per
+`return`, by the return's own sweep: the body's tail sweep leaves an explicit `return` alone
+(`LOFT_NO_RETURN_ARM_SWEPT_ONCE=1` places it a second time).  The records read the second
+release as a free of the null its first left (every free of a variable resets it, `resets`), and
+both backends reset to the whole null, `rec` included, so the hook its null test guards does not
+run on the freed record.  A `match` of lambdas carries every
 arm's closure record in its deps, as the `if` twin does (`arm_join_type`);
 `LOFT_NO_MATCH_ARM_RECORD_DEP=1` keeps only the first arm's, and the fn-ref's release then pairs
 with that record alone.  A collection

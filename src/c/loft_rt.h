@@ -4144,10 +4144,15 @@ static void loft_free_displaced(loft_cx *cx, loft_ref displaced, loft_ref witnes
  * a no-op, where it would otherwise release whatever store reused the slot meanwhile. */
 /* Inlined at every scope exit: the common case is a variable that was never minted, a test and
  * no call; the release itself (`loft_free_ref`) stays out of line. */
+/* The reset is the WHOLE null (`DbRef::NULL`, the interpreter's `OpInitRefSentinel`): a null
+ * test reads `rec` (`OpConvBoolFromRef`), and a variable left naming its freed record read as
+ * live there, so a drop hook guarded by it ran on the freed store (attic 1444). */
 LOFT_HOT_INLINE void loft_free_var(loft_cx *cx, loft_ref *v) {
     if (v->store_nr == 0xFFFF) return;
     loft_free_ref(cx, *v);
     v->store_nr = 0xFFFF;
+    v->rec = 0;
+    v->pos = 0;
 }
 
 /* @FR-R-FnRefBuffer's frame clause: a kept record store parked between calls of the function
@@ -4202,6 +4207,8 @@ LOFT_HOT_INLINE void loft_free_var_distinct(loft_cx *cx, loft_ref *v, loft_ref w
     if (v->store_nr == witness.store_nr || v->store_nr == 0xFFFF) return;
     if (!loft_free_protected(cx, *v)) loft_free_ref(cx, *v);
     v->store_nr = 0xFFFF;
+    v->rec = 0;
+    v->pos = 0;
 }
 
 /* `@FR-R-CTable`: a run of releases written as data (`c::reltable`).  `alpha` holds each
