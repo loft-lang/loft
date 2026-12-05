@@ -547,8 +547,8 @@ already gone, P1 S5).  By what binds `v` (one bind at 1520 of them):
 |---|---|---|
 | a call handed `__ref_N` as its buffer | 745 | does the callee answer its buffer on every exit? Deps: none 409, the hidden buffer only 323, `buffer_exits` already `Some(false)` 13 |
 | a call returning a parameter (`either(a, b)`), the buffer reached through an argument | 606 | "always parameter `i`", and is argument `i` the buffer's store |
-| the buffer variable itself (`_comp_1 = __ref_p2_1`) | 147 | none: `v` names the buffer, the guard never frees |
-| only null | 90 | none: the guard frees null |
+| a construction into the reuse buffer (`_comp_1 = {…; __ref_p2_1}`, minted only while null) | 147 | none: `v` names the buffer, the guard never frees |
+| no `Set` but its null: minted in place (`cv = null; OpDatabase(cv, …)`) | 90 | none where the witness is the function's own return-buffer parameter: a store `v` minted is never the caller's, the guard always frees |
 | two or more binds | 186 | mixed; kept |
 
 `buffer_exits` is not the summary S1 needs: it answers "mixed" for every callee that MINTS into
@@ -560,7 +560,10 @@ backends), so over a pooled buffer (`scopes/buffers.rs`, allocated once and refi
 guard never frees and is dropped; over a buffer that may be null on some run it stays.  That
 is a hypothesis, falsified first on `164-adopt-buffer-reuse` r15/r16/r19/r20 (P1 S2's double
 frees) before the rewrite is built.  The 147 and 90 rows need no summary and go first: an XS
-step over facts the IR states.
+step over facts the IR states — once the census counts every way a local is bound, not only
+its `Set`s: the 90 row was first read as "null only", and its locals are minted by
+`OpDatabase(v)`; a raw `OpPutRef(v, …)` and a callee's `&` write are the other spellings to
+count before any guard is dropped.
 
 **S2 — a rebound parameter not handed out (S).** The common case of G2: a parameter rebound in
 the body and not returned on any exit.  The rebind writes the fresh store to a parameter owner
