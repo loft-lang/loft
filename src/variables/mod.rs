@@ -408,6 +408,10 @@ pub struct Variable {
     /// Variable is captured by a closure.  Suppresses the "never read"
     /// warning in `test_used` without affecting the dead-assignment uses counter.
     pub captured: bool,
+    /// `@FR-H-RefHome` — a stored reference names this local's record, so every write to the
+    /// local is seen through it (in place, or a null that ends the record): no write is dead.
+    /// Read by the dead-assignment lints only.
+    pub observed: bool,
     /// Sequence number of the first `Value::Set` node for this variable; `u32::MAX` = never defined.
     pub first_def: u32,
     /// Sequence number of the last `Value::Var` (or implicit `OpFreeText`/`OpFreeRef`) for this variable.
@@ -1197,6 +1201,7 @@ impl Function {
                 stack_allocated: r.stack_allocated,
                 skip_free: r.skip_free,
                 captured: r.captured,
+                observed: false,
                 caller_hidden_buf: r.caller_hidden_buf,
                 view_elided: r.view_elided,
                 text_view: false,
@@ -2891,7 +2896,11 @@ impl Function {
             });
             lexer.to(here);
             self.variables[var_nr as usize].incoming_reported = true;
-        } else if var.write_source != (0, 0) && var.reads() == var.uses_at_write && !var.captured {
+        } else if var.write_source != (0, 0)
+            && var.reads() == var.uses_at_write
+            && !var.captured
+            && !var.observed
+        {
             // Variable was written before but not read since — dead assignment
             let name = self.lint_name(var_nr).to_string();
             let prev_source = var.write_source;
@@ -3639,6 +3648,7 @@ impl Function {
             stack_allocated: false,
             skip_free: false,
             captured: false,
+            observed: false,
             first_def: u32::MAX,
             last_use: 0,
             pre_assigned_pos: u16::MAX,
@@ -3712,6 +3722,7 @@ impl Function {
             // freed text (loft#2175).
             skip_free: self.variables[var as usize].skip_free,
             captured: false,
+            observed: false,
             first_def: u32::MAX,
             last_use: 0,
             pre_assigned_pos: u16::MAX,
@@ -3770,6 +3781,7 @@ impl Function {
             stack_allocated: false,
             skip_free: false,
             captured: false,
+            observed: false,
             first_def: u32::MAX,
             last_use: 0,
             pre_assigned_pos: u16::MAX,
@@ -3827,6 +3839,7 @@ impl Function {
             stack_allocated: false,
             skip_free: false,
             captured: false,
+            observed: false,
             first_def: u32::MAX,
             last_use: 0,
             pre_assigned_pos: u16::MAX,
@@ -5500,6 +5513,7 @@ impl Function {
             && var.write_source != (0, 0)
             && var.reads() == var.uses_at_write
             && !var.captured
+            && !var.observed
     }
 
     fn report_unread_last_write(lexer: &mut Lexer, var: &Variable, spelled: &str) {
@@ -6681,6 +6695,11 @@ impl Function {
                 std::panic::Location::caller()
             );
         }
+    }
+
+    /// `@FR-H-RefHome` — a stored reference names `v`'s record: its writes are seen through it.
+    pub fn set_observed(&mut self, v: u16) {
+        self.variables[v as usize].observed = true;
     }
 
     /// Undo [`Self::set_captured`]: every record that captured `v` took a copy instead

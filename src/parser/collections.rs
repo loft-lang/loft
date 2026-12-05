@@ -1962,6 +1962,7 @@ impl Parser {
                 .or_else(|| self.referenced_record_local(val))
             {
                 self.referenced_locals.insert((self.context, v));
+                self.vars.set_observed(v);
             }
             // `= null` clears the pointer: write the canonical null
             // sentinel DbRef (a bare `Value::Null` here makes codegen

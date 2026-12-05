@@ -2040,6 +2040,7 @@ impl Parser {
                         .flatten()
                 }) {
                     self.referenced_locals.insert((self.context, v));
+                    self.vars.set_observed(v);
                 }
                 if deps.is_empty() {
                     // The value is a 12-byte DbRef; OpSetInt would only read 4 bytes of it.

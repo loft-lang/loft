@@ -335,7 +335,8 @@ linked one inline), `Stores::is_linked`, `Data::payload_has_home` (a `T?` slot's
 and `Store::entomb` (the removal's mark); the
 rules `(H-LongRef)`, `(H-ShortRef)`, `(H-Removed)`, `(H-RefElem)`, `(H-RefHome)` and `(H-RefSet)`
 in [formal/heap.md](formal/heap.md), with the code sites that keep each; open defects:
-@PLN236 P3-D25 (a tuple held in a vector element) and P3-D26 (a nulled home local); guards
+@PLN236 P3-D25 (a tuple held in a vector element) and P3-D28 (a tuple member's `P?` nulled or
+replaced); guards
 `loft-suite/rules/heap/H-LongRef/a-stored-reference-keeps-its-record-when-the-collection-moves.loft`,
 `loft-suite/rules/heap/H-LongRef/a-linked-type-held-inline-moves-out-with-its-holder.loft`,
 `loft-suite/rules/heap/H-Removed/a-stored-reference-to-a-removed-record-reads-null.loft`,
