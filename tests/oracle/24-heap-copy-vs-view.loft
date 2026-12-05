@@ -1,6 +1,7 @@
 // heap.md H-Copy vs H-View — the copy-vs-alias boundary both backends must agree on
-// (VERIFICATION worklist Stage 1). A whole-value / vector bind COPIES; a struct-typed
-// projection is a VIEW. The native DbRef ABI and the interp store must agree.
+// (`@FR-B-Copy`, `@FR-B-Ref`, @C181). Every plain bind COPIES: a whole value, a vector-valued
+// field, a struct-typed field, a struct element of a vector. Only a `&` link aliases the place
+// it names. The native DbRef ABI and the interpreter's store must agree on all six.
 struct In { v: integer }
 struct Out { i: In, items: vector<integer> }
 fn main() {
@@ -14,24 +15,37 @@ fn main() {
     fv = o.items;
     fv[0] = 88;
 
-    // VIEW: struct-typed field projection — aliases
+    // COPY: struct-typed field projection — independent
     vi = o.i;
     vi.v = 77;
 
-    // VIEW: struct element of a vector — aliases
+    // LINK: `&` to a struct-typed field — writes reach `o`
+    vl = &o.i;
+    vl.v = 55;
+
+    // COPY: struct element of a vector — independent
     vec = [In { v: 5 }, In { v: 6 }];
     se = vec[0];
     se.v = 66;
 
-    // Each of the four writes above has a DIFFERENT correct destination, and the whole
-    // point of the file is that three of them are decided by rules a reader cannot see at
-    // the write site (H-Copy vs H-View).  A backend that made the copies alias, or the
-    // views copy, still agrees with a backend that made the same mistake.
-    assert(o.i.v == 77, "the struct-field projection is a VIEW, so `vi.v = 77` reached `o`; got {o.i.v}");
-    assert(o.i.v != 99, "…and the whole-value bind `cs = o` COPIED, so `cs.i.v = 99` did not");
+    // LINK: `&` to a struct element of a vector — writes reach `vec`
+    sl = &vec[1];
+    sl.v = 44;
+
+    // Each write above has a different correct destination.  A backend that made a copy
+    // alias, or a link copy, still agrees with a backend that made the same mistake, so
+    // every destination is asserted, the copies and the sources both.
+    assert(o.i.v == 55, "only the `&` link reached `o.i`; got {o.i.v}");
+    assert(cs.i.v == 99, "the whole-value bind `cs = o` is its own copy; got {cs.i.v}");
     o0 = o.items[0] ?? -1;
-    assert(o0 == 10, "a vector-valued field projection COPIES, so `fv[0] = 88` did not reach `o`; got {o0}");
+    assert(o0 == 10, "`fv = o.items` COPIES, so `fv[0] = 88` did not reach `o`; got {o0}");
+    f0 = fv[0] ?? -1;
+    assert(f0 == 88, "…and the write landed in the copy; got {f0}");
+    assert(vi.v == 77, "`vi = o.i` COPIES; got {vi.v}");
     v0 = (vec[0] ?? In { v: -1 }).v;
-    assert(v0 == 66, "a struct ELEMENT of a vector is a VIEW, so `se.v = 66` reached it; got {v0}");
-    println("o_i_v={o.i.v} o_items0={o.items[0]} vec0={vec[0].v}");
+    assert(v0 == 5, "`se = vec[0]` COPIES, so `se.v = 66` did not reach `vec`; got {v0}");
+    assert(se.v == 66, "…and the write landed in the copy; got {se.v}");
+    v1 = (vec[1] ?? In { v: -1 }).v;
+    assert(v1 == 44, "the `&` link reached `vec[1]`; got {v1}");
+    println("o_i_v={o.i.v} o_items0={o.items[0]} vec0={vec[0].v} vec1={vec[1].v}");
 }
