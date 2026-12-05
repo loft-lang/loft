@@ -125,7 +125,7 @@ pub(super) fn whole_written_ref_params(data: &Data) -> HashMap<u32, HashSet<u16>
 /// the null sentinel) and a compiler temp bound once.  `None` for anything else: a call's
 /// answer, a literal, a temp bound more than once — no place, so no pair.
 fn place_path(
-    v: &Value,
+    value: &Value,
     data: &Data,
     function: &Function,
     env: &HashMap<u16, &Value>,
@@ -134,19 +134,24 @@ fn place_path(
     if depth > 32 {
         return None;
     }
-    let rec = |x: &Value| place_path(x, data, function, env, depth + 1);
-    match v.unspan() {
+    let rec = |inner: &Value| place_path(inner, data, function, env, depth + 1);
+    let step = |inner: &Value, s: Step| {
+        let (root, mut steps) = rec(inner)?;
+        steps.push(s);
+        Some((root, steps))
+    };
+    match value.unspan() {
         // A compiler temp names what its one binding names; so does a `&` link local bound
         // once (`a = &t.left`), the place it links.  Any other variable is a root.
-        Value::Var(x) => {
-            if function.is_compiler_generated(*x) {
-                rec(env.get(x)?)
-            } else if is_link_local(function, *x)
-                && let Some(bound) = env.get(x)
+        Value::Var(var) => {
+            if function.is_compiler_generated(*var) {
+                rec(env.get(var)?)
+            } else if is_link_local(function, *var)
+                && let Some(bound) = env.get(var)
             {
                 rec(bound)
             } else {
-                Some((*x, Vec::new()))
+                Some((*var, Vec::new()))
             }
         }
         Value::Insert(ops) => rec(ops.last()?),
@@ -155,40 +160,34 @@ fn place_path(
         Value::Block(bl) => {
             let mut local = env.clone();
             for op in &bl.operators {
-                if let Value::Set(x, rhs) = op.unspan()
-                    && function.is_compiler_generated(*x)
+                if let Value::Set(var, rhs) = op.unspan()
+                    && function.is_compiler_generated(*var)
                 {
-                    local.insert(*x, rhs);
+                    local.insert(*var, rhs);
                 }
             }
             place_path(bl.operators.last()?, data, function, &local, depth + 1)
         }
-        Value::If(_, t, e)
-            if matches!(e.unspan(), Value::Call(d, _) if op_name(data, *d) == "OpNullRefSentinel")
-                || matches!(e.unspan(), Value::Null) =>
+        Value::If(_, present, absent)
+            if matches!(absent.unspan(), Value::Call(op, _) if op_name(data, *op) == "OpNullRefSentinel")
+                || matches!(absent.unspan(), Value::Null) =>
         {
-            rec(t)
+            rec(present)
         }
-        Value::Call(d, a) if !a.is_empty() => {
-            let name = op_name(data, *d);
+        Value::Call(op, args) if !args.is_empty() => {
+            let name = op_name(data, *op);
             match name {
                 "OpCreateStack" | "OpVarRef" | "OpSlotTag" | "OpRefFromChildRec"
-                | "OpGetStackRef" => rec(&a[0]),
-                "OpGetVector" | "OpVectorRef" | "OpGetVectorNullable" => {
-                    let (r, mut p) = rec(&a[0])?;
-                    p.push(Step::Elem);
-                    Some((r, p))
-                }
+                | "OpGetStackRef" => rec(&args[0]),
+                "OpGetVector" | "OpVectorRef" | "OpGetVectorNullable" => step(&args[0], Step::Elem),
                 _ if name == "OpGetField"
-                    || (name.starts_with("OpGet") && a.len() == 2)
+                    || (name.starts_with("OpGet") && args.len() == 2)
                     || crate::data::NarrowIntKind::is_get_op(name) =>
                 {
-                    let Some(Value::Int(off)) = a.get(1).map(Value::unspan) else {
+                    let Some(Value::Int(off)) = args.get(1).map(Value::unspan) else {
                         return None;
                     };
-                    let (r, mut p) = rec(&a[0])?;
-                    p.push(Step::Field(*off));
-                    Some((r, p))
+                    step(&args[0], Step::Field(*off))
                 }
                 _ => None,
             }
@@ -212,6 +211,66 @@ fn enabled() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_NESTED_REF_ARGS").is_some())
 }
 
+/// A call node's callee (`None` for a function value), its parameters' types and names, and
+/// its arguments; `None` for anything that is not a call of a function.
+type CallSite<'a> = (Option<u32>, Vec<(Type, String)>, &'a [Value]);
+
+fn call_site<'a>(node: &'a Value, data: &Data, function: &Function) -> Option<CallSite<'a>> {
+    match node {
+        Value::Call(c, args) if (*c as usize) < data.definitions.len() => {
+            let cdef = data.def(*c);
+            if !matches!(cdef.def_type, DefType::Function) {
+                return None;
+            }
+            let params = cdef
+                .attributes
+                .iter()
+                .map(|a| (a.typedef.clone(), a.name.clone()))
+                .collect();
+            Some((Some(*c), params, args))
+        }
+        Value::CallRef(fv, args) => {
+            let Type::Function(ptypes, ..) = function.tp(*fv).base() else {
+                return None;
+            };
+            let params = ptypes
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (t.clone(), format!("parameter {}", i + 1)))
+                .collect();
+            Some((None, params, args))
+        }
+        _ => None,
+    }
+}
+
+/// The refusal's sentence: the callee by name, or a function value.
+fn refusal_message(
+    data: &Data,
+    callee: Option<u32>,
+    root: &str,
+    outer: &str,
+    inner: &str,
+) -> String {
+    match callee {
+        Some(c) => {
+            let fname = data.def(c).original_name();
+            format!(
+                "cannot pass `{fname}` a place inside `{root}` and a place inside that one — \
+                 `{fname}` writes `{outer}` whole, which ends the place `{inner}` names, so a \
+                 write through `{inner}` after it would be lost. Pass the inner place in a call \
+                 of its own"
+            )
+        }
+        None => format!(
+            "cannot pass a function value a place inside `{root}` and a place inside that one \
+             — the function it holds may write its {outer} whole, which ends the place its \
+             {inner} names. Call the function by name, or pass the inner place in a call of its \
+             own"
+        ),
+    }
+}
+
 /// The refusals of one definition's calls: each call with a `&` record argument whose place
 /// strictly contains another `&` argument's place, where the callee writes that outer
 /// parameter whole (`written`) or is a function value.
@@ -231,47 +290,23 @@ pub(super) fn nested_ref_arg_refusals(
     let function = &def.variables;
     // A compiler temp bound once is read through its binding; one bound twice names no place.
     let mut binds: HashMap<u16, Vec<&Value>> = HashMap::default();
-    def.code.walk(&mut |v| {
-        if let Value::Set(x, rhs) = v
-            && (function.is_compiler_generated(*x) || is_link_local(function, *x))
+    def.code.walk(&mut |node| {
+        if let Value::Set(var, rhs) = node
+            && (function.is_compiler_generated(*var) || is_link_local(function, *var))
             && !matches!(rhs.unspan(), Value::Null)
         {
-            binds.entry(*x).or_default().push(rhs);
+            binds.entry(*var).or_default().push(rhs);
         }
     });
     let env: HashMap<u16, &Value> = binds
         .into_iter()
-        .filter(|(_, r)| r.len() == 1)
-        .map(|(x, r)| (x, r[0]))
+        .filter(|(_, rhs)| rhs.len() == 1)
+        .map(|(var, rhs)| (var, rhs[0]))
         .collect();
     let file = def.position.file.to_string();
     walk_lined(&def.code, def.position.line, &mut |node, line| {
-        // (callee name, parameter types and names, whether the callee writes parameter k whole)
-        let (callee, params, args): (Option<u32>, Vec<(Type, String)>, &[Value]) = match node {
-            Value::Call(c, args) if (*c as usize) < data.definitions.len() => {
-                let cdef = data.def(*c);
-                if !matches!(cdef.def_type, DefType::Function) {
-                    return;
-                }
-                let params = cdef
-                    .attributes
-                    .iter()
-                    .map(|a| (a.typedef.clone(), a.name.clone()))
-                    .collect();
-                (Some(*c), params, args)
-            }
-            Value::CallRef(fv, args) => {
-                let Type::Function(ptypes, ..) = function.tp(*fv).base() else {
-                    return;
-                };
-                let params = ptypes
-                    .iter()
-                    .enumerate()
-                    .map(|(i, t)| (t.clone(), format!("parameter {}", i + 1)))
-                    .collect();
-                (None, params, args)
-            }
-            _ => return,
+        let Some((callee, params, args)) = call_site(node, data, function) else {
+            return;
         };
         let refs: Vec<usize> = (0..args.len().min(params.len()))
             .filter(|&i| matches!(params[i].0.base(), Type::RefVar(_)))
@@ -284,50 +319,30 @@ pub(super) fn nested_ref_arg_refusals(
             .map(|&i| place_path(&args[i], data, function, &env, 0))
             .collect();
         for (a, &k) in refs.iter().enumerate() {
-            if !record_link_param(&params[k].0) {
+            let Some(outer) = paths[a]
+                .as_ref()
+                .filter(|_| record_link_param(&params[k].0))
+            else {
                 continue;
-            }
-            let Some(outer) = &paths[a] else { continue };
-            let writes = match callee {
-                Some(c) => {
-                    u16::try_from(k).is_ok_and(|k| written.get(&c).is_some_and(|s| s.contains(&k)))
-                }
-                None => true,
             };
+            let writes = callee.is_none_or(|c| {
+                u16::try_from(k).is_ok_and(|k| written.get(&c).is_some_and(|s| s.contains(&k)))
+            });
             if !writes {
                 continue;
             }
-            for (b, &j) in refs.iter().enumerate() {
-                if a == b {
-                    continue;
-                }
-                let Some(inner) = &paths[b] else { continue };
-                if !strictly_inside(outer, inner) {
-                    continue;
-                }
+            let nested = refs.iter().enumerate().find(|&(b, _)| {
+                b != a
+                    && paths[b]
+                        .as_ref()
+                        .is_some_and(|inner| strictly_inside(outer, inner))
+            });
+            if let Some((_, &j)) = nested {
                 let root = function.name(outer.0);
-                let (pk, pj) = (&params[k].1, &params[j].1);
-                let message = match callee {
-                    Some(c) => {
-                        let fname = data.def(c).original_name();
-                        format!(
-                            "cannot pass `{fname}` a place inside `{root}` and a place inside \
-                             that one — `{fname}` writes `{pk}` whole, which ends the place \
-                             `{pj}` names, so a write through `{pj}` after it would be lost. \
-                             Pass the inner place in a call of its own"
-                        )
-                    }
-                    None => format!(
-                        "cannot pass a function value a place inside `{root}` and a place \
-                         inside that one — the function it holds may write its {pk} whole, \
-                         which ends the place its {pj} names. Call the function by name, or \
-                         pass the inner place in a call of its own"
-                    ),
-                };
                 out.push(ReshapeRefusal {
                     file: file.clone(),
                     line,
-                    message,
+                    message: refusal_message(data, callee, root, &params[k].1, &params[j].1),
                 });
                 return;
             }

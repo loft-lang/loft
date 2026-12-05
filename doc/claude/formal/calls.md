@@ -194,7 +194,11 @@ heap-returning tail discarded 800 000 times holds a flat resident size).
                    therefore needs the `&` even though its own body never assigns.
                    The argument is a PLACE (binding.md B-Ref-Lvalue): a variable, a field, an
                    element — an out-of-line field included, whose whole write is the field
-                   write (binding.md B-OutOfLine).
+                   write (binding.md B-OutOfLine).  Two `&` arguments, one place inside the
+                   other (`zap(t.left, t.left.left)`), are refused where the callee writes the
+                   outer whole — in its body or in what it calls; a callee behind a function
+                   value is taken to — since that write ends the inner place (@C184).  The
+                   same place twice is one place (B-Ref-Alias).
 ```
 
 **In words.** What a call can do to its arguments depends on the type. A **scalar** argument is

@@ -69,6 +69,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C181](DESIGN_DECISIONS_OWNERSHIP.md#c181--a-bind-copies-the-compiler-removes-the-copy-where-it-cannot-be-observed--is-the-link) — A bind copies; the compiler removes the copy where it cannot be observed; `&` is the link
 - [C182](DESIGN_DECISIONS_OWNERSHIP.md#c182--the--of-a-writable-place-return-is-what-the-place-holds-one-shape-for-the-place-of-a-τ) — The `?` of a writable place return is what the place holds; one shape for the place of a `τ?`
 - [C183](DESIGN_DECISIONS_OWNERSHIP.md#c183--a-linked-local-of-a-recursive-type-lives-in-a-head-node) — A linked local of a recursive type lives in a head node
+- [C184](DESIGN_DECISIONS_OWNERSHIP.md#c184--two--arguments-one-inside-the-other-are-refused-where-the-callee-writes-the-outer-whole) — Two `&` arguments, one inside the other, are refused where the callee writes the outer whole
 
 ## Syntax, names and calls — [DESIGN_DECISIONS_SYNTAX.md](DESIGN_DECISIONS_SYNTAX.md)
 - [C132](DESIGN_DECISIONS_SYNTAX.md#c132--operators-are-defined-by-the-stdlib-only-a-user-fn-op-is-an-ordinary-function) — operators are defined by the stdlib only; a user `fn Op…` is an ordinary function
