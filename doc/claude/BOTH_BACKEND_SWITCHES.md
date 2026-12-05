@@ -685,6 +685,14 @@ through any channel, ends the record and a reference to it reads null.
 reference reads a `P` the program never built
 (`loft-suite/rules/heap/H-Removed/a-null-written-into-a-nullable-slot-ends-the-record-a-reference-names.loft`).
 
+**A local a stored reference names is reassigned in place (`@FR-H-RefHome`, `@FR-H-Removed`,
+default-ON, both backends, parser and scope pass):** `p = value` copies the value into `p`'s
+record, so a reference reads the new value; `p = null` first sets to null each holder field the
+compiler proves still names the record, with no test at run time, and refuses where it cannot
+tell.  **`LOFT_NO_HOME_IN_PLACE=1`** reassigns such a local as any other: the reference reads
+the freed store
+(`loft-suite/rules/heap/H-RefHome/a-reassigned-home-local-writes-in-place-and-its-null-clears-the-references.loft`).
+
 **A field write frees a call's answer once (both backends, scope pass):** `OpSetChildRec`, like
 `OpCopyRecord` and `OpReplaceKeyed`, frees its source store under `COPY_FREE_SOURCE`, so the
 call's `__lift_N` is read back as null after it and keeps no free (`OpSets::freed_source_arg`).
