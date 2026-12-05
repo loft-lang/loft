@@ -162,6 +162,7 @@ scripts/timing_compare.py	--help
 scripts/try_gate.sh	--help
 scripts/unreleased-work.py	--help
 scripts/unzip_keep_modes.py	--help
+scripts/user_docs_check.py	--help
 scripts/validator-dryrun.py	--help
 scripts/wait_for.sh	--help
 scripts/warm_diff.sh	--help
