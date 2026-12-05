@@ -2815,7 +2815,9 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         // known type is whichever slot the database registered first, not a property of this
         // element — so it is not asked here.
         let vector_element = matches!(etp.base(), Type::Vector(_, _));
-        if !vector_element && self.database.is_linked(known) {
+        if let Some(kt) = self.link_word_elem_kt(etp) {
+            *code = self.link_word_elem_read(code.clone(), p, kt);
+        } else if !vector_element && self.database.is_linked(known) {
             *code = self.cl("OpVectorRef", &[code.clone(), p]);
         } else {
             *code = self.cl("OpGetVector", &[code.clone(), Value::Int(elm_size), p]);

@@ -3579,6 +3579,12 @@ impl Parser {
         // and with the diagnostics still buffered, so the message naming the cure never
         // prints.  `fill_all` has already reported; stop before the layout.
         if !cyclic_type {
+            for d in start_def..self.data.definitions() {
+                let kt = self.data.def(d).known_type();
+                if kt != u16::MAX && self.data.element_is_link_word(d) {
+                    self.database.link_record(kt);
+                }
+            }
             self.database.finish();
         }
         // Validate layouts of all registered types — catches late-

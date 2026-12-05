@@ -732,6 +732,7 @@ impl Stores {
             self.types[t as usize].linked = true;
         }
         self.link_inline_holders(&mut linked);
+        self.link_recursive_records(&mut linked);
         let mut in_progress = HashSet::new();
         for t_nr in 0..self.types.len() {
             self.finish_type(&linked, t_nr, &mut in_progress);
@@ -810,6 +811,27 @@ impl Stores {
             for t in grown {
                 self.types[t as usize].linked = true;
             }
+        }
+    }
+
+    /// `@C182`, `@FR-L-OutOfLine` — the structs marked by [`Self::link_record`] before this
+    /// layout: every collection of one is laid out by reference, so a `vector<τ?>` element is
+    /// a four-byte link word, `0` when absent — the same slot as the `τ?` field.  Added after
+    /// [`Self::link_inline_holders`]: nothing moves a record held inline, so a holder of `τ`
+    /// keeps its own layout.
+    fn link_recursive_records(&mut self, linked: &mut HashSet<u16>) {
+        for (t_nr, t) in self.types.iter().enumerate() {
+            if t.linked && matches!(t.parts, Parts::Struct(_)) {
+                linked.insert(t_nr as u16);
+            }
+        }
+    }
+
+    /// `@C182` — lay every collection of struct row `kt` out by reference
+    /// (`Data::element_is_link_word`); read by the next [`Self::finish`].
+    pub fn link_record(&mut self, kt: u16) {
+        if let Some(t) = self.types.get_mut(kt as usize) {
+            t.linked = true;
         }
     }
 

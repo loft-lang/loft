@@ -279,6 +279,42 @@ impl Parser {
         (kt > 0 && kt != i32::from(u16::MAX)).then_some(kt)
     }
 
+    /// `@C182`, `@FR-L-OutOfLine` — the content row of a vector element of type `etp` when the
+    /// element is a link word ([`crate::data::Data::element_is_link_word`]): `τ?` of a struct
+    /// `τ` on a size cycle.  `u16::MAX` in the first pass, as an out-of-line field's is.
+    pub(crate) fn link_word_elem_kt(&self, etp: &Type) -> Option<i32> {
+        let Type::Optional(inner) = etp else {
+            return None;
+        };
+        let Type::Reference(d, deps) = &**inner else {
+            return None;
+        };
+        (!deps.is_pointer_marker() && self.data.element_is_link_word(*d))
+            .then(|| self.out_of_line_kt(inner))
+    }
+
+    /// `@C182` — element `index` of a vector of link words, read as an out-of-line field is:
+    /// `OpRefFromChildRec(OpGetField(slot, 0, kt))`, the slot the element's four bytes.  So a
+    /// fill, a `null` and a whole write reach the element through the same place
+    /// ([`Self::out_of_line_place`]) a `τ?` field takes.
+    pub(crate) fn link_word_elem_read(&mut self, vector: Value, index: Value, kt: i32) -> Value {
+        let slot = self.cl("OpGetVector", &[vector, Value::Int(4), index]);
+        let field = self.cl("OpGetField", &[slot, Value::Int(0), Value::Int(kt)]);
+        self.cl("OpRefFromChildRec", &[field])
+    }
+
+    /// `@C182` — append an absent slot to a vector of link words and name it: the push, then
+    /// the field place of the new last element, which a value is written into as into a `τ?`
+    /// field (`out_of_line_set`).  A `null` needs nothing past the push.
+    pub(crate) fn link_word_push(&mut self, container: &Value, kt: i32) -> (Value, Value) {
+        let push = self.cl("OpPushInt4", &[container.clone(), Value::Int(0)]);
+        let len = self.cl("OpLengthVector", std::slice::from_ref(container));
+        let last = self.cl("OpMinInt", &[len, Value::Int(1)]);
+        let slot = self.cl("OpGetVector", &[container.clone(), Value::Int(4), last]);
+        let field = self.cl("OpGetField", &[slot, Value::Int(0), Value::Int(kt)]);
+        (push, field)
+    }
+
     /// The link word a call hands back, with its content row: a call by name of a function
     /// whose exits are out-of-line fields (`returned_ref_ool`), or a call through a function
     /// value of a type [`Self::link_slot_kt`] answers.  `None` for any other call.

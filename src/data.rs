@@ -7270,6 +7270,9 @@ impl Data {
         if let Some(narrow) = self.narrow_vector_content(content, database) {
             return Some(narrow);
         }
+        if let Some(row) = self.link_word_row(content, database) {
+            return Some(row);
+        }
         // A nested vector element is itself a vector.  `type_elm` collapses a
         // level here (`Vector(inner)` → `type_def_nr(inner)`), which loses the
         // inner width; recurse instead so the registered outer content type is
@@ -9038,6 +9041,43 @@ impl Data {
             && !self.on_size_cycle(struct_d)
             && crate::keys::out_of_line_enabled()
             && !crate::env_once!(std::env::var_os("LOFT_NO_PAYLOAD_HOME").is_some())
+    }
+
+    /// `@C182`, `@FR-L-OutOfLine` — is a `τ?` slot of struct `d_nr` a LINK WORD wherever it
+    /// sits: four bytes naming `τ`'s record, `0` when absent?  A struct on a size cycle, its
+    /// `τ?` field already one (`field_is_out_of_line`), and so its `vector<τ?>` element too:
+    /// the vector is an `array<τ>` (`Stores` lays every collection of such a struct out by
+    /// reference) and the element rides the `Optional` marker, so a writable `-> &τ?` names
+    /// a field and an element through the same steps.  `LOFT_NO_LINKED_TAG` unset keeps the
+    /// tagged `__nullable<τ>` wrapper instead.
+    #[must_use]
+    pub fn element_is_link_word(&self, d_nr: u32) -> bool {
+        !linked_tag_enabled()
+            && d_nr != u32::MAX
+            && self.def_type(d_nr) == DefType::Struct
+            && !self.def(d_nr).name.starts_with("__")
+            && self.on_size_cycle(d_nr)
+    }
+
+    /// `@C182`, `@FR-L-OutOfLine` — the store row of a vector element of type `content` that is
+    /// a link word ([`Self::element_is_link_word`]): a `child_rec<τ>`, the slot a `τ?` field
+    /// is, four bytes naming `τ`'s record, `0` when absent.  `None` for any other element.
+    pub fn link_word_row(
+        &self,
+        content: &Type,
+        database: &mut crate::database::Stores,
+    ) -> Option<u16> {
+        let Type::Optional(inner) = content else {
+            return None;
+        };
+        let Type::Reference(d, deps) = &**inner else {
+            return None;
+        };
+        if deps.is_pointer_marker() || !self.element_is_link_word(*d) {
+            return None;
+        }
+        let kt = self.def(*d).known_type();
+        (kt != u16::MAX).then(|| database.child_rec(kt))
     }
 
     /// Is `d_nr` a variant of a synthetic `__nullable<τ>` wrapper (its `Some`, whose `payload`

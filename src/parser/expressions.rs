@@ -9984,6 +9984,16 @@ use a separate collection or add after the loop"
         if self.is_header_type_var(struct_d) {
             return elem;
         }
+        // `@C182`, `@FR-L-OutOfLine` — the element of a struct on a size cycle is a link word,
+        // `0` when absent (`Data::element_is_link_word`: the vector is an `array`),
+        // so it rides the `Optional` marker as an enum element does: absence has its own bit
+        // pattern and needs no `__nullable<τ>` tag.
+        if let Type::Reference(_, deps) = &elem
+            && !deps.is_pointer_marker()
+            && self.data.element_is_link_word(struct_d)
+        {
+            return Type::optional(elem);
+        }
         // The eligibility (non-stdlib, non-synthetic struct) and the synth-enum
         // lookup live in ONE home — `typedef::nullable_vector_elem` — shared with the
         // deferred forward-ref resolver (`copy_unknown_fields`), so a `vector<S>`
@@ -14858,6 +14868,12 @@ use a separate collection or add after the loop"
         elm_var: u16,
         src: Value,
     ) -> Vec<Value> {
+        // `@C182` — a link-word element is appended as an absent slot, filled as a `τ?` field.
+        if let Some(kt) = self.link_word_elem_kt(elm_tp) {
+            let (push, field) = self.link_word_push(&Value::Var(var_nr), kt);
+            let set = self.out_of_line_set(field, kt, &src);
+            return vec![push, set];
+        }
         let elm_tp = elm_tp.clone();
         let ed_nr = self.data.type_def_nr(&elm_tp);
         let fld = Value::Int(i32::from(u16::MAX));

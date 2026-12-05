@@ -825,7 +825,10 @@ impl Parser {
                     // same 4-byte slots.  Read inline, the loop variable named the SLOT as
                     // the record — its discriminant junk, so a `match` on it took no arm and
                     // answered null, while `v[i]` (which asks `is_linked`) read it right.
+                    // A `τ?` element of a struct on a size cycle is a link word (`@C182`): read
+                    // like the `Reference` element it holds.
                     let elem_ref_like = matches!(&**vtp, Type::Reference(_, _))
+                        || self.link_word_elem_kt(vtp).is_some()
                         || matches!(&**vtp, Type::Enum(d, true, _)
                             if self.data.def(*d).name.starts_with("__nullable<"))
                         || (matches!(vtp.base(), Type::Enum(_, true, _))
@@ -3811,6 +3814,9 @@ use #count instead"
     pub(crate) fn format_vector_row(&mut self, cont: &Type) -> u16 {
         if let Some(narrow) = self.data.narrow_vector_content(cont, &mut self.database) {
             return self.database.vector(narrow);
+        }
+        if let Some(link) = self.data.link_word_row(cont, &mut self.database) {
+            return self.database.vector(link);
         }
         // @FR-N-Shape — `vector<T>?` is a nullability bit over `vector<T>`'s own row, so the
         // shape question is asked of the peeled element (the narrow call above keeps the `?`,
