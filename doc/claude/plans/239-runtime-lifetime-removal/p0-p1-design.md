@@ -399,15 +399,38 @@ the build, so its displaced-slot release is dead; that emitter writes none there
 build (a recursion re-entering its own frame is a new frame and is not a case; a `goto`-like
 tail-self jump from `R-TailSelf` is) leaks the displaced capture.
 
-**S5 — the one-holder residue (XS, only if S1 finds one).**  A one-holder build the S1 census
-attributes a decider to gets the lowering of S2–S4; with none, the step records that.
+**S5 — the one-holder residue (XS). DONE: no lowering survives; two class repairs kept.**
+The residue S1's census names on classed builds is the keep's stand-down test
+(`closure_keep_stand_down`: `if OpDistinctStore(OpFnRefClosure(v), r) … else v = null`).  The
+first cut answered it from the class: "same" for the record's own build target, "distinct" for
+any other fn-ref.  The premise is false: a class says where a record ENDS, not how many names
+it has.  `g = pass(f)` inside a pass, a lambda passed and handed back, and an `f` another
+closure captures are each confined and still name the record twice: three closure cells freed
+it twice and a fourth leaked, on both backends.  Gated by `ClosureKeep::kept_elsewhere` (no
+fn-ref other than the build's targets may hold it), the stand-down fires on no corpus program
+(census on and off identical), because every frame the keep tracks has a second fn-ref.  It is
+removed, with its switch.  The commit keeps two repairs to the class itself: a frame the keep
+does not gate still carries its classes, so S2 now reaches it (M2 −288 IR and bytecode, −308
+C; 1408 falls 31 → 10, and `LOFT_NO_CLASSED_STAND_DOWN=1` restores 31); and a holder written
+twice is PerRun (M4 +26 IR, +23 C, all 18 functions in rebinding programs, whose release
+order is P5's).  Classes: 855 Confined, 181 OneHolder, 475 PerRun.
 
-**S6 — the gate (S).**  Old binary (P1's end) against new (P1c's end): C-ir `--per-fn`
-shows byte-identical IR, bytecode and C for every function with no `___clos_` local; the
-census has zero deciders on confined and one-holder builds corpus-wide; c1, c3 and e1 read
-0, 0 and 0.  c1, c3 and e1 graduate to suite cells under `(L-CapOwn)`, each with a value
-computed by hand: c1 prints `3 4 2 4`, c3 `9 5`, e1 `3 4`.  *Red:* any differing function
-with no closure; any decider left on a confined build.
+**S6 — the gate (S). Two of three criteria hold; the third was stated too wide.**  P1's end
+against P1c's end, the C-ir `--per-fn` diff: 180 of 3724 programs differ, and after
+normalising code addresses, every differing function in IR and bytecode holds a `___clos_`
+local; in C only `loft_init` (the program tables) differs outside them.  c1, c3 and e1 read 0
+deciders and graduate as `(L-CapOwn)`'s `a-closure-confined-to-its-frame-or-returned-takes-the-plain-release`
+(`3 4 2 4`, `9 5`, `3 4`, hand-computed; falsified with `LOFT_NO_FNREF_STAND_DOWN=1`, which
+frees c1's record twice on both backends).  The suite fails the same 162 cells as at P1's end;
+closures sweep CLEAN (72).  The census criterion, "zero deciders on confined and one-holder
+builds", does not hold: 392 tests in 14 shapes still name a classed record.  None tests the
+record's holders, which is what the class decides.  Each one tests a CAPTURED LOCAL: whether a
+record's capture slot still holds the local's store after a rebind (`(L-CapRebind)`,
+`once_lit`: `c` rebound after `f = fn { tot(c) }`), the owner witness's hand-back
+(`(O-Witness)`, `__own_`), the keep's hand-over (`__fkeep`, `__fdisp`), and the cascade's
+liveness test where a captured local is rebound.  The phase table already places them: the
+witness in P3, the keep and `(L-CapRebind)` in P5.  P1c removed every test the class can
+answer.
 
 ## Open questions
 
@@ -428,3 +451,9 @@ with no closure; any decider left on a confined build.
    takes only the "always" half; the other half is P4's must-summary.
 6. **Where the IR rewrite lives:** after `tail_self` in `close_program` (whose `for_jump` writes
    guards), or in the scope pass, which runs before the `RetAdopt` that `StoreFacts` reads?
+7. **P5's gate and the residue — the owner's condition, open.**  P5's gate keeps the emission
+   of "every function whose closures are all confined or single-holder" byte-identical.  Of
+   the 720 such functions in the corpus, 555 carry no decider, and 165 still do (the captured
+   locals' tests in S6), which P3 and P5 exist to remove.  Read literally, the gate forbids
+   that.  The reading that keeps the condition's intent ("the simple cases carry none of the
+   cost") is: the gate covers the functions P1c left with no decider.
