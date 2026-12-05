@@ -4511,21 +4511,6 @@ use a separate collection or add after the loop"
         self.vars.defined(slot);
         self.pending_link_slot.push(v_set(slot, field));
         *code = self.cl("OpRefFromChildRec", &[Value::Var(slot)]);
-        // `@C182` — a field that links a tagged `__nullable<τ>` record is given one, marked
-        // absent, when the link takes it empty: the link names a record on every turn of a
-        // loop, so a whole write lowered before this bind (`cur = L { … }; cur = &cur.next`)
-        // has the record to fill.
-        if self.linked_tag_syn(kt).is_some() {
-            let given = self.create_unique(&format!("given_{}", self.vars.name(var)), view);
-            self.vars.set_type(given, view.clone());
-            self.vars.set_skip_free(given);
-            self.vars.defined(given);
-            let link = self.cl("OpGetInt4", &[Value::Var(slot), Value::Int(0)]);
-            let empty = self.cl("OpEqInt", &[link, Value::Int(0)]);
-            let made = self.cl("OpChildRec", &[Value::Var(slot), Value::Int(kt)]);
-            self.pending_link_slot
-                .push(v_if(empty, v_set(given, made), Value::Null));
-        }
     }
 
     /// The link a slot-link or slot-parameter write names: a local that keeps an out-of-line
