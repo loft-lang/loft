@@ -718,6 +718,9 @@ impl Parser {
             if let Some(demoted) = self.place_demote_tagged(field, kt, syn, bl) {
                 return demoted;
             }
+            if let Some(built) = self.tagged_literal_in_child(field, kt, bl) {
+                return built;
+            }
             return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
         }
         // A tagged record already named (a literal's field value bound first): copied as it is,
@@ -726,6 +729,13 @@ impl Parser {
             && matches!(self.vars.tp(*v).base(), Type::Enum(e, true, _) if *e == syn)
         {
             return self.cl("OpSetChildRec", &[field.clone(), val.clone(), k]);
+        }
+        // A literal wrapped and read back (`cur = Tree { … }` through a `&Tree?` link): the
+        // slot read's one source is the `Some` literal, written as that literal.
+        if let Some(lit) = Self::slot_read_of_literal(val)
+            && let Some(built) = self.tagged_literal_in_child(field, kt, &lit)
+        {
+            return built;
         }
         // Another linked field read whole (`t.left = t.left!.right`): the value is that field's
         // tagged record, absent or present, and is copied as it is.
@@ -1047,6 +1057,92 @@ impl Parser {
             writes,
             host,
         })
+    }
+
+    /// `@FR-R-InPlaceLiteral` for a linked tagged field (`@C182`) — the `Some` literal `bl`
+    /// written whole into `field` is built IN the wrapper the field holds
+    /// (`OpChildRecInPlace`: the present wrapper reset, its number kept, or a fresh one),
+    /// where it was built in a store of its own and copied in.  Only for a literal whose field
+    /// values read no record and no collection: the wrapper is reset before they are
+    /// evaluated.  `LOFT_NO_CHILD_LITERAL=1` keeps the copy.
+    fn tagged_literal_in_child(
+        &mut self,
+        field: &Value,
+        kt: i32,
+        bl: &crate::data::Block,
+    ) -> Option<Value> {
+        if self.first_pass || kt <= 0 || !crate::parser::members::child_literal_enabled() {
+            return None;
+        }
+        if bl.name != "NullableSome" {
+            return None;
+        }
+        let Some(Value::Var(w)) = bl.operators.last().map(Value::unspan) else {
+            return None;
+        };
+        let w = *w;
+        let db = self.data.def_nr("OpDatabase");
+        let at = bl.operators.iter().position(|op| {
+            matches!(op.unspan(), Value::Call(d, a) if *d == db
+                && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == w))
+        })?;
+        let mut plain = true;
+        for op in &bl.operators {
+            op.walk(&mut |nd| {
+                if let Value::Var(x) = nd
+                    && *x != w
+                {
+                    let tp = self.vars.tp(*x);
+                    if !(crate::data::is_scalar(tp) || matches!(tp.base(), Type::Text(_))) {
+                        plain = false;
+                    }
+                }
+                if let Value::Block(b) = nd
+                    && (b.name == "Object" || b.name == "NullableSome")
+                {
+                    plain = false;
+                }
+            });
+        }
+        if !plain {
+            return None;
+        }
+        let claim = self.cl("OpChildRecInPlace", &[field.clone(), Value::Int(kt)]);
+        let last = bl.operators.len() - 1;
+        let ops: Vec<Value> = bl
+            .operators
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != last)
+            .map(|(i, op)| {
+                if i == at {
+                    v_set(w, claim.clone())
+                } else {
+                    op.clone()
+                }
+            })
+            .collect();
+        self.vars.set_skip_free(w);
+        crate::rewrite_census::fired("R-InPlaceLiteral/child", 1);
+        Some(Value::Insert(ops))
+    }
+
+    /// The `Some` literal a tagged slot read reads back: `{ x = NullableSome{…}; if tag(x) …
+    /// payload(x) else sentinel }`, the literal's wrap undone at once.
+    fn slot_read_of_literal(val: &Value) -> Option<crate::data::Block> {
+        let Value::Block(rd) = val.unspan() else {
+            return None;
+        };
+        if rd.name != "nullable_slot_read" || rd.operators.len() != 2 {
+            return None;
+        }
+        let Value::Set(_, src) = rd.operators[0].unspan() else {
+            return None;
+        };
+        match src.unspan() {
+            Value::Block(lit) if lit.name == "NullableSome" => Some((**lit).clone()),
+            _ => None,
+        }
     }
 
     /// A compiler local of the demote that borrows: it views `h`'s store and frees nothing.

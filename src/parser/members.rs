@@ -2126,6 +2126,6 @@ fn move_child_enabled() -> bool {
 }
 
 /// `@FR-R-InPlaceLiteral`'s out-of-line clause; `LOFT_NO_CHILD_LITERAL=1` keeps the copy.
-fn child_literal_enabled() -> bool {
+pub(crate) fn child_literal_enabled() -> bool {
     !crate::env_once!(std::env::var("LOFT_NO_CHILD_LITERAL").is_ok_and(|v| v != "0"))
 }
