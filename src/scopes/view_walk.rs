@@ -1317,11 +1317,37 @@ impl ViewWalk<'_> {
         for (place, at) in grown_containers(stmt, self.data, self.function, self.database) {
             self.shake_deeper_through_views(place, at.depth, at.index, ViewCause::Grown);
         }
-        let established = established_stores(stmt, self.function, self.data, Establish::Inline);
+        let mut established = established_stores(stmt, self.function, self.data, Establish::Inline);
+        if let Some(t) = self.null_released(stmt) {
+            established.insert(t);
+        }
         if via_calls {
             self.disturb_callees(stmt);
         }
         self.shake(&established, ViewCause::Reassigned, None);
+    }
+
+    /// `@FR-B-Disturb`, P3-D16 — `t = null` on a nullable record local that OWNS its record
+    /// (`t: Tree? = mk()`): the record is released as by a new value, so a link into it ends.
+    /// A local that is itself an open view (`cur = cur.next`'s absent arm) owns nothing and
+    /// releases nothing.
+    fn null_released(&self, stmt: &Value) -> Option<u16> {
+        let Value::Set(t, rhs) = stmt.unspan() else {
+            return None;
+        };
+        let Value::Call(f, _) = rhs.unspan() else {
+            return None;
+        };
+        (self.data.def(*f).name() == "OpNullRefSentinel"
+            && !self.function.is_compiler_generated(*t)
+            && !self.function.is_argument(*t)
+            && matches!(
+                self.function.tp(*t).peel_link(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            )
+            && !self.open.iter().flatten().any(|(v, _, _)| v == t)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_NULL_REASSIGN").is_some()))
+        .then_some(*t)
     }
 
     /// Shake for removals and out-of-line child releases inside `stmt`.
@@ -2844,13 +2870,8 @@ fn established_stores(
                 ),
                 Value::Call(f, _) => {
                     // A native's result is established as a loft body's is; a method's too.
-                    // `@FR-B-Disturb` — and a NULL written into a nullable record local
-                    // (`t = null`, P3-D16): the old record is released as by a new value, so a
-                    // link into it ends.
                     let def = data.def(*f);
-                    def.name.starts_with("n_")
-                        || def.is_loft_defined()
-                        || def.name() == "OpNullRefSentinel"
+                    def.name.starts_with("n_") || def.is_loft_defined()
                 }
                 // A struct-ENUM literal builds into a work-ref and hands the variable that
                 // block: `sh = { OpDatabase(__ref_p2_2, …); …; __ref_p2_2 }`.  The tail is
