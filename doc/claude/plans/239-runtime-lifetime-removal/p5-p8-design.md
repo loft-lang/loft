@@ -131,7 +131,7 @@ return, a field, an argument) stays with the take-over.  `LOFT_NO_ESCAPE_MOVE=1`
   writes after the keep stay S9's.  Found on the way, on the tree before this work too: the
   `L-Escape/2749-…` cell panics (`store.rs:4678`) on the interpreter.
 
-*Record (2026-12-05) — S4 increments 2, 3 and 5a built* (tuxedo-work 2a1768b3fe … 90aa4ff06f).
+*Record (2026-12-05) — S4 increments 2–5 built* (tuxedo-work 2a1768b3fe … df23d7a194).
 - **A user's local as the owner** (2): moved with a bare `Value::Null`, which both backends
   treat as a let-go (no displaced free), only where `o` is dead after the escape on every path
   (`dead_after_every`: re-minted, released or unread to the end, a loop's next pass included).
@@ -145,14 +145,23 @@ return, a field, an argument) stays with the take-over.  `LOFT_NO_ESCAPE_MOVE=1`
   owns nothing droppable.  A moved owner's end skips its drop (the null fails its presence
   test), so an `Owner` plan over a hooked sibling stays with the take-over: the new cell
   `L-CapOwn/2747-a-closure-over-an-unhooked-member-…` loses `d71` when that gate is dropped.
-- Take-over blocks (their run-time tests) per 2747 cell, from the tree before S4: parameter
-  15 (128) → 1 (8, c6: S9); field/element 20 (142) → 6 (56: c2's and c7's vector and element,
-  c8's writes after the keep); element 18 (216) → 10 (172); except 15 (100) → 9 (64);
-  vector 16 (114) → 16.  Every closure cell answers as before on both backends (strict
-  stores, poison, leak check); the issue's program and probe c3 answer `101` with none.
+- **A vector or an element as the argument** (4, 5b): a vector names the record local its store
+  hangs from (`store_owner`: `w` of `__vdb_1`), and that local is the owner; every user's local
+  viewing that store must be dead after the escape too — the new cell
+  `L-CapOwn/2747-a-vector-local-still-reads-its-store-…` reads freed memory without that test.
+  An element (`mk(vs[0])`) moves under the same hooks gate: a vector whose elements own nothing
+  droppable.
+- Take-over blocks, mint guards included (their run-time tests), per 2747 cell, from the tree
+  before S4: parameter 18 (128) → 1 (8); field/element 21 (148) → 2 (26); vector 22 (126) → 2
+  (12); element 24 (148) → 15 (98); except 15 (100) → 8 (58).  Every closure cell answers as
+  before on both backends (strict stores, poison, leak check); the issue's program answers
+  `101` with none.
 - Falsified: no move placed → a use after free (field cell) and `303` (parameter cell).
-- Next: (4) vector owners — the parameter cell's literal `[0]`, the vector cell — and (5b)
-  element owners and the `Except`/`Element` plans.
+- **What stays is S9's**, by kind: an owner used after the escape (the parameter cell's c6,
+  the field cell's c8, the vector cell's c1, the new vector cell), and an owner whose end still
+  owes hooks the closure does not run (the `Except` and `Element` plans: the element and except
+  cells, the unhooked-member cell).  Each needs the copy at the escape that S9 makes (V3): a
+  move there would skip a hook or free a store that is still read.
 
 **S5 — the loop keep is a move (M).**  A record built in a loop pass and kept in an outer local
 (`if i == 1 { f = g; }`) moves into that local at the keep; the displaced value of `f` is
