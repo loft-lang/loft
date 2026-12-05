@@ -1,0 +1,949 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN237 — Shared data types and canonical sorted-set/map helpers for `store_records*.loft`:
+// the port of `src/store_records.rs` and `src/store_records/{call,decide,ends,eval,pairs,shapes,terms}.rs`.
+
+use ir;
+use own;
+use binds;
+use bgen_set;
+use scope_fn;
+
+// ── Constants ──
+
+pub const UMAX = 4294967295;
+pub const VMAX = 65535;
+pub const MEMBER_BASE = 32768;
+pub const FREED_NAME = 65534;
+pub const COPY_SRC_NAME = 65533;
+pub const OLD_NAME = 65532;
+pub const RESULT_VAR = 65535;
+
+// Status bits on `SInfo`.
+pub const ST_ABSENT = 1;
+pub const ST_LIVE = 2;
+pub const ST_ENDED = 4;
+pub const ST_HANDED = 8;
+
+// `Pt` kinds in Rust `Ord` order: `Null < Store < Param < Slot < Unknown`.
+pub const PT_NULL = 0;
+pub const PT_STORE = 1;
+pub const PT_PARAM = 2;
+pub const PT_SLOT = 3;
+pub const PT_UNKNOWN = 4;
+
+// `Tgt` values in Rust `Ord` order: `Null (-1) < Node(0..65534) < Unknown (65535)`.
+pub const TGT_NULL = -1;
+pub const TGT_UNKNOWN = 65535;
+
+// `Node::freed` states in `shapes`.
+pub const ND_LIVE = 0;
+pub const ND_FREED = 1;
+pub const ND_MAYBE = 2;
+
+// `Hold` kinds in `shapes`.
+pub const HOLD_OWNS = 0;
+pub const HOLD_VIEWS = 1;
+pub const HOLD_ELIDED = 2;
+pub const HOLD_UNKNOWN = 3;
+
+// `Origin` kinds on `SiteRec`.
+pub const OR_NONE = 0;
+pub const OR_MINT = 1;
+pub const OR_MINT_INTO = 2;
+pub const OR_CALL = 3;
+pub const OR_COPY = 4;
+pub const OR_PLACE = 5;
+
+// `Summary` kinds.
+pub const SUM_BOTTOM = 0;
+pub const SUM_FRESH = 1;
+pub const SUM_ARG = 2;
+pub const SUM_JOIN = 3;
+pub const SUM_ARGS = 4;
+pub const SUM_BUF = 5;
+pub const SUM_SLOT = 6;
+pub const SUM_JOIN_SLOT = 7;
+pub const SUM_BUF_ARG = 8;
+pub const SUM_UNKNOWN = 9;
+
+// `Place` kinds in `pairs`.
+pub const PL_VAR = 0;
+pub const PL_SLOT = 1;
+
+pub const SHAPE_CAP = 256;
+pub const SHAPE_DEPTH = 4;
+pub const LOOP_PASSES = 30;
+pub const STEP_BUDGET = 4000000;
+
+// ── Packed keys ──
+
+pub fn skey(site: integer, older: boolean) -> integer {
+  (site << 1) | (if older { 1 } else { 0 })
+}
+
+pub fn skey_site(k: integer) -> integer {
+  k >> 1
+}
+
+pub fn skey_older(k: integer) -> boolean {
+  (k & 1) != 0
+}
+
+pub fn pair_u16(a: integer, b: integer) -> integer {
+  (a << 16) | (b & 65535)
+}
+
+pub fn pair_a(p: integer) -> integer {
+  p >> 16
+}
+
+pub fn pair_b(p: integer) -> integer {
+  p & 65535
+}
+
+pub fn member_key(t: integer, i: integer) -> integer? {
+  if t >= 0 && t < 2048 && i >= 0 && i < 16 {
+    MEMBER_BASE | (t << 4) | i
+  } else {
+    null
+  }
+}
+
+pub fn is_node_tgt(t: integer) -> boolean {
+  t >= 0 && t < TGT_UNKNOWN
+}
+
+// ── Sorted integer sets (`vector<integer>`) ──
+
+pub fn iset_pos(s: vector<integer>, x: integer) -> integer {
+  lo = 0;
+  hi = len(s);
+  while lo < hi {
+    mid = (lo + hi) >> 1;
+    v = s[mid]!;
+    if v < x {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  lo
+}
+
+pub fn iset_has(s: vector<integer>, x: integer) -> boolean {
+  p = iset_pos(s, x);
+  p < len(s) && s[p]! == x
+}
+
+pub fn iset_add(s: vector<integer>, x: integer) -> vector<integer> {
+  p = iset_pos(s, x);
+  if p < len(s) && s[p]! == x {
+    return s;
+  }
+  out: vector<integer> = [];
+  for i in 0..p {
+    out += [s[i]!];
+  }
+  out += [x];
+  for i in p..len(s) {
+    out += [s[i]!];
+  }
+  out
+}
+
+pub fn iset_rem(s: vector<integer>, x: integer) -> vector<integer> {
+  p = iset_pos(s, x);
+  if p >= len(s) || s[p]! != x {
+    return s;
+  }
+  out: vector<integer> = [];
+  for i in 0..len(s) {
+    if i != p {
+      out += [s[i]!];
+    }
+  }
+  out
+}
+
+pub fn iset_union(a: vector<integer>, b: vector<integer>) -> vector<integer> {
+  out: vector<integer> = [];
+  ia = 0;
+  ib = 0;
+  while ia < len(a) && ib < len(b) {
+    va = a[ia]!;
+    vb = b[ib]!;
+    if va < vb {
+      out += [va];
+      ia += 1;
+    } else if vb < va {
+      out += [vb];
+      ib += 1;
+    } else {
+      out += [va];
+      ia += 1;
+      ib += 1;
+    }
+  }
+  while ia < len(a) {
+    out += [a[ia]!];
+    ia += 1;
+  }
+  while ib < len(b) {
+    out += [b[ib]!];
+    ib += 1;
+  }
+  out
+}
+
+pub fn iset_inter(a: vector<integer>, b: vector<integer>) -> vector<integer> {
+  out: vector<integer> = [];
+  ia = 0;
+  ib = 0;
+  while ia < len(a) && ib < len(b) {
+    va = a[ia]!;
+    vb = b[ib]!;
+    if va < vb {
+      ia += 1;
+    } else if vb < va {
+      ib += 1;
+    } else {
+      out += [va];
+      ia += 1;
+      ib += 1;
+    }
+  }
+  out
+}
+
+pub fn iset_subset(a: vector<integer>, b: vector<integer>) -> boolean {
+  for x in a {
+    if !iset_has(b, x) {
+      return false;
+    }
+  }
+  true
+}
+
+pub fn iset_eq(a: vector<integer>, b: vector<integer>) -> boolean {
+  if len(a) != len(b) {
+    return false;
+  }
+  for i in 0..len(a) {
+    if a[i]! != b[i]! {
+      return false;
+    }
+  }
+  true
+}
+
+// ── Sorted text sets (`vector<text>`) ──
+
+pub fn tset_has(s: vector<text>, x: text) -> boolean {
+  for v in s {
+    if v == x {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn tset_add(s: vector<text>, x: text) -> vector<text> {
+  out: vector<text> = [];
+  placed = false;
+  for v in s {
+    if v == x {
+      return s;
+    }
+    if !placed && x < v {
+      out += [x];
+      placed = true;
+    }
+    out += [v];
+  }
+  if !placed {
+    out += [x];
+  }
+  out
+}
+
+pub fn tset_join(s: vector<text>, sep: text) -> text {
+  r = "";
+  for v in s {
+    if !v#first {
+      r += sep;
+    }
+    r += v;
+  }
+  r
+}
+
+// ── Points-to elements (`Pt` and `Pts = vector<Pt>`) ──
+
+pub struct Pt {
+  pub kind: integer,
+  pub sk: integer,
+  pub param: integer,
+  pub off: integer,
+}
+
+pub fn pt_null() -> Pt {
+  Pt { kind: PT_NULL, sk: 0, param: 0, off: 0 }
+}
+
+pub fn pt_unknown() -> Pt {
+  Pt { kind: PT_UNKNOWN, sk: 0, param: 0, off: 0 }
+}
+
+pub fn pt_store(sk: integer) -> Pt {
+  Pt { kind: PT_STORE, sk: sk, param: 0, off: 0 }
+}
+
+pub fn pt_param(p: integer) -> Pt {
+  Pt { kind: PT_PARAM, sk: 0, param: p, off: 0 }
+}
+
+pub fn pt_slot(p: integer, off: integer) -> Pt {
+  Pt { kind: PT_SLOT, sk: 0, param: p, off: off }
+}
+
+pub fn pt_cmp(a: Pt, b: Pt) -> integer {
+  if a.kind != b.kind {
+    return if a.kind < b.kind { -1 } else { 1 };
+  }
+  if a.kind == PT_STORE {
+    return if a.sk < b.sk { -1 } else if a.sk > b.sk { 1 } else { 0 };
+  }
+  if a.kind == PT_PARAM {
+    return if a.param < b.param { -1 } else if a.param > b.param { 1 } else { 0 };
+  }
+  if a.kind == PT_SLOT {
+    if a.param != b.param {
+      return if a.param < b.param { -1 } else { 1 };
+    }
+    return if a.off < b.off { -1 } else if a.off > b.off { 1 } else { 0 };
+  }
+  0
+}
+
+pub fn pt_eq(a: Pt, b: Pt) -> boolean {
+  pt_cmp(a, b) == 0
+}
+
+pub fn pts_has(s: vector<Pt>, x: Pt) -> boolean {
+  for p in s {
+    if pt_eq(p, x) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn pts_add(s: vector<Pt>, x: Pt) -> vector<Pt> {
+  out: vector<Pt> = [];
+  placed = false;
+  for p in s {
+    c = pt_cmp(x, p);
+    if c == 0 {
+      return s;
+    }
+    if !placed && c < 0 {
+      out += [x];
+      placed = true;
+    }
+    out += [p];
+  }
+  if !placed {
+    out += [x];
+  }
+  out
+}
+
+pub fn pts_rem(s: vector<Pt>, x: Pt) -> vector<Pt> {
+  out: vector<Pt> = [];
+  for p in s {
+    if !pt_eq(p, x) {
+      out += [p];
+    }
+  }
+  out
+}
+
+pub fn pts_union(a: vector<Pt>, b: vector<Pt>) -> vector<Pt> {
+  out = a;
+  for p in b {
+    out = pts_add(out, p);
+  }
+  out
+}
+
+pub fn pts_inter(a: vector<Pt>, b: vector<Pt>) -> vector<Pt> {
+  out: vector<Pt> = [];
+  for p in a {
+    if pts_has(b, p) {
+      out += [p];
+    }
+  }
+  out
+}
+
+pub fn pts_eq(a: vector<Pt>, b: vector<Pt>) -> boolean {
+  if len(a) != len(b) {
+    return false;
+  }
+  for i in 0..len(a) {
+    if !pt_eq(a[i]!, b[i]!) {
+      return false;
+    }
+  }
+  true
+}
+
+pub fn stores_of(pts: vector<Pt>) -> vector<integer> {
+  out: vector<integer> = [];
+  for p in pts {
+    if p.kind == PT_STORE {
+      out = iset_add(out, p.sk);
+    }
+  }
+  out
+}
+
+// ── `Val`, `SInfo`, `VarPts`, slots, flags, mints ──
+
+pub struct Val {
+  pub pts: vector<Pt>,
+  pub corr: vector<integer>,
+}
+
+pub fn val_null() -> Val {
+  Val { pts: [pt_null()], corr: [] }
+}
+
+pub fn val_unknown() -> Val {
+  Val { pts: [pt_unknown()], corr: [] }
+}
+
+pub struct AltSet {
+  pub vars: vector<integer>,
+}
+
+pub struct SInfo {
+  pub sk: integer,
+  pub status: integer,
+  pub live: vector<integer>,
+  pub alts: vector<AltSet>,
+  pub ended: vector<integer>,
+  pub has_stale: boolean,
+  pub stale: vector<integer>,
+  pub handed_by: vector<integer>,
+  pub live_some: vector<integer>,
+  pub has_cover: boolean,
+  pub cover: vector<integer>,
+  pub live_null: vector<integer>,
+  pub captured_by: vector<integer>,
+}
+
+pub fn sinfo_empty(sk: integer) -> SInfo {
+  SInfo {
+    sk: sk,
+    status: ST_ABSENT,
+    live: [],
+    alts: [],
+    ended: [],
+    has_stale: false,
+    stale: [],
+    handed_by: [],
+    live_some: [],
+    has_cover: false,
+    cover: [],
+    live_null: [],
+    captured_by: []
+  }
+}
+
+pub fn sinfo_has(i: SInfo, bit: integer) -> boolean {
+  (i.status & bit) != 0
+}
+
+pub struct VarPts {
+  pub v: integer,
+  pub pts: vector<Pt>,
+}
+
+pub struct SlotVal {
+  pub off: integer,
+  pub val: Val,
+}
+
+pub struct StoreSlots {
+  pub sk: integer,
+  pub slots: vector<SlotVal>,
+}
+
+pub struct SlotSrc {
+  pub off: integer,
+  pub src: integer,
+}
+
+pub struct StoreSlotSrcs {
+  pub sk: integer,
+  pub srcs: vector<SlotSrc>,
+}
+
+pub struct FlagEntry {
+  pub v: integer,
+  pub val: boolean,
+}
+
+pub struct MintEntry {
+  pub site: integer,
+  pub count: integer,
+}
+
+pub struct LeaseEntry {
+  pub sk: integer,
+  pub copy_var: integer,
+}
+
+// ── Variable-record pair relation (`pairs.rs`) ──
+
+pub struct Place {
+  pub kind: integer,
+  pub v: integer,
+  pub off: integer,
+}
+
+pub fn place_var(v: integer) -> Place {
+  Place { kind: PL_VAR, v: v, off: 0 }
+}
+
+pub fn place_slot(v: integer, off: integer) -> Place {
+  Place { kind: PL_SLOT, v: v, off: off }
+}
+
+pub fn place_cmp(a: Place, b: Place) -> integer {
+  if a.kind != b.kind {
+    return if a.kind < b.kind { -1 } else { 1 };
+  }
+  if a.v != b.v {
+    return if a.v < b.v { -1 } else { 1 };
+  }
+  if a.off != b.off {
+    return if a.off < b.off { -1 } else { 1 };
+  }
+  0
+}
+
+pub fn place_eq(a: Place, b: Place) -> boolean {
+  place_cmp(a, b) == 0
+}
+
+pub struct Combo {
+  pub rec: Pt,
+  pub a: Pt,
+  pub b: Pt,
+  pub same: boolean,
+}
+
+pub struct PairEntry {
+  pub p: Place,
+  pub q: Place,
+  pub combos: vector<Combo>,
+}
+
+// ── Heap-graph state (`shapes.rs`) ──
+
+pub struct VarTgt {
+  pub v: integer,
+  pub tgt: integer,
+}
+
+pub struct ArgTgt {
+  pub nid: integer,
+  pub tgt: integer,
+}
+
+pub struct SlotTgt {
+  pub off: integer,
+  pub tgt: integer,
+}
+
+pub struct GraphNode {
+  pub site: integer,
+  pub freed: integer,
+  pub slots: vector<SlotTgt>,
+  pub param: integer,
+}
+
+pub struct WalkHold {
+  pub k: integer,
+  pub c: integer,
+  pub tgt: integer,
+  pub replaced: boolean,
+}
+
+pub struct BornMeta {
+  pub node: integer,
+  pub serial: integer,
+  pub line: integer,
+}
+
+pub struct FromMeta {
+  pub node: integer,
+  pub off: integer,
+  pub name: text,
+}
+
+pub struct PathStep {
+  pub line: integer,
+  pub main: boolean,
+  pub msg: text,
+}
+
+pub struct LeftMeta {
+  pub node: integer,
+  pub v: integer,
+  pub rebind: boolean,
+}
+
+pub struct KindMeta {
+  pub v: integer,
+  pub hold: integer,
+}
+
+pub struct ReplacedMeta {
+  pub k: integer,
+  pub line: integer,
+  pub cause: text,
+}
+
+pub struct Graph {
+  pub names: vector<VarTgt>,
+  pub args: vector<ArgTgt>,
+  pub nodes: vector<GraphNode>,
+  pub holds: vector<WalkHold>,
+  pub born: vector<BornMeta>,
+  pub from_meta: vector<FromMeta>,
+  pub path: vector<PathStep>,
+  pub left: vector<LeftMeta>,
+  pub kind_meta: vector<KindMeta>,
+  pub replaced_meta: vector<ReplacedMeta>,
+}
+
+// `Shapes`: `mode` = 0 (`Off`), 1 (`Set`), 2 (`Top`).
+pub struct Shapes {
+  pub mode: integer,
+  pub gs: vector<Graph>,
+}
+
+pub const SHAPES_OFF = 0;
+pub const SHAPES_SET = 1;
+pub const SHAPES_TOP = 2;
+
+// ── `Story` (`shapes.rs` store facts) ──
+
+pub struct EndFact {
+  pub line: integer,
+  pub cause: text,
+}
+
+pub struct Story {
+  pub site: integer,
+  pub param: integer,
+  pub line: integer,
+  pub owners: vector<text>,
+  pub views: vector<text>,
+  pub unsure: vector<text>,
+  pub elided: vector<text>,
+  pub walks: vector<integer>,
+  pub held_in: vector<text>,
+  pub holds: vector<text>,
+  pub ends: vector<EndFact>,
+  pub returned: boolean,
+}
+
+pub struct ShapeEvent {
+  pub line: integer,
+  pub subj: text,
+  pub ok: boolean,
+}
+
+pub struct ShapeFinding {
+  pub kind: text,
+  pub line: integer,
+  pub detail: text,
+}
+
+pub struct ShapeWitness {
+  pub kind: text,
+  pub line: integer,
+  pub text_out: text,
+}
+
+pub struct MintLine {
+  pub site: integer,
+  pub line: integer,
+}
+
+pub struct ShapeRun {
+  pub findings: vector<ShapeFinding>,
+  pub top: boolean,
+  pub max_gs: integer,
+  pub shadowed: integer,
+  pub explain: boolean,
+  pub has_subject: boolean,
+  pub subject: text,
+  pub events: vector<ShapeEvent>,
+  pub forgot: boolean,
+  pub free_params: vector<integer>,
+  pub level: integer,
+  pub has_top_at: boolean,
+  pub top_line: integer,
+  pub top_shadow: boolean,
+  pub in_shadow: boolean,
+  pub witnesses: vector<ShapeWitness>,
+  pub serial: integer,
+  pub lost: vector<integer>,
+  pub exit_live: vector<integer>,
+  pub exit_unsure: vector<integer>,
+  pub seen: vector<integer>,
+  pub stories: vector<Story>,
+  pub minted: vector<MintLine>,
+}
+
+// ── `State` ──
+
+pub struct State {
+  pub vars: vector<VarPts>,
+  pub stores: vector<SInfo>,
+  pub slots: vector<StoreSlots>,
+  pub slot_src: vector<StoreSlotSrcs>,
+  pub field_captures: vector<VarPts>,
+  pub flags: vector<FlagEntry>,
+  pub points: vector<VarPts>,
+  pub nonnull: vector<integer>,
+  pub mints: vector<MintEntry>,
+  pub copies: vector<integer>,
+  pub records: vector<integer>,
+  pub placed: vector<integer>,
+  pub dropped: vector<integer>,
+  pub dropped_unless: vector<integer>,
+  pub dropped_must: vector<integer>,
+  pub lease_copied: vector<LeaseEntry>,
+  pub tagged: vector<integer>,
+  pub rel: vector<PairEntry>,
+  pub shapes: Shapes,
+}
+
+// ── `Summary`, `SiteRec`, `Finding`, `Ops`, `Run` ──
+
+pub struct Summary {
+  pub kind: integer,
+  pub a: integer,
+  pub b: integer,
+}
+
+pub fn sum_bottom() -> Summary {
+  Summary { kind: SUM_BOTTOM, a: 0, b: 0 }
+}
+
+pub fn sum_fresh() -> Summary {
+  Summary { kind: SUM_FRESH, a: 0, b: 0 }
+}
+
+pub fn sum_unknown() -> Summary {
+  Summary { kind: SUM_UNKNOWN, a: 0, b: 0 }
+}
+
+pub fn sum_eq(x: Summary, y: Summary) -> boolean {
+  x.kind == y.kind && x.a == y.a && x.b == y.b
+}
+
+pub struct SiteRec {
+  pub origin_kind: integer,
+  pub origin_nr: integer,
+  pub line: integer,
+  pub holders: vector<integer>,
+  pub uses: vector<text>,
+  pub ends: vector<text>,
+  pub has_advances: boolean,
+  pub advances: integer,
+  pub closure_tp: integer,
+}
+
+pub struct Finding {
+  pub kind: text,
+  pub site: integer,
+  pub detail: text,
+  pub line: integer,
+}
+
+pub struct EndLine {
+  pub sk: integer,
+  pub line: integer,
+  pub by: text,
+}
+
+pub struct LoopFrame {
+  pub has_brk: boolean,
+  pub brk: State,
+  pub has_cont: boolean,
+  pub cont: State,
+}
+
+pub struct PendingEntry {
+  pub pts: vector<Pt>,
+}
+
+pub struct ParSource {
+  pub val: Val,
+  pub worker: integer,
+}
+
+pub struct FnRecEntry {
+  pub fn_var: integer,
+  pub rec_var: integer,
+}
+
+pub struct PlacePair {
+  pub p: Place,
+  pub q: Place,
+}
+
+pub struct SrOps {
+  pub database: integer,
+  pub database_np: integer,
+  pub copy_record: integer,
+  pub coro_retain: integer,
+  pub free_ref: integer,
+  pub free_if_distinct: integer,
+  pub set_dbref: integer,
+  pub ref_is_null: integer,
+  pub vector_is_null: integer,
+  pub distinct: integer,
+  pub fnref_closure: integer,
+  pub get_dbref: integer,
+  pub ref_present: integer,
+  pub place: integer,
+  pub evacuate: integer,
+  pub get_field: integer,
+  pub free_in: integer,
+  pub store_live: integer,
+  pub op_not: integer,
+  pub coro_exhausted: integer,
+  pub unconditional: vector<integer>,
+  pub conditional: vector<integer>,
+  pub text_free: integer,
+  pub own_ops: own::Ops,
+}
+
+pub struct Run {
+  pub b: ir::Bundle,
+  pub ops: SrOps,
+  pub defs: own::Defs,
+  pub summaries: vector<Summary>,
+  pub has_summary: vector<boolean>,
+  pub d_nr: integer,
+  pub sub_size: vector<integer>,
+  pub site_of: vector<integer>,
+  pub sites: vector<SiteRec>,
+  pub findings: vector<Finding>,
+  pub line: integer,
+  pub pending: vector<PendingEntry>,
+  pub end_lines: vector<EndLine>,
+  pub reminted: vector<integer>,
+  pub distinct_guards: vector<integer>,
+  pub answer: Summary,
+  pub imprecise: boolean,
+  pub traced: boolean,
+  pub facts_enabled: boolean,
+  pub shapes_enabled: boolean,
+  pub in_field_reset: integer,
+  pub steps: integer,
+  pub loops: vector<LoopFrame>,
+  pub params: vector<integer>,
+  pub first_sets: vector<boolean>,
+  pub moved_away: vector<integer>,
+  pub has_tuple_target: boolean,
+  pub tuple_target: integer,
+  pub resets: vector<boolean>,
+  pub cond_resets: vector<boolean>,
+  pub retain_binds: vector<boolean>,
+  pub standdown_drops: vector<boolean>,
+  pub released_records: vector<integer>,
+  pub fn_record: vector<FnRecEntry>,
+  pub leaving: vector<integer>,
+  pub protected: vector<integer>,
+  pub has_call_bracket: boolean,
+  pub bracket_nid: integer,
+  pub bracket_stores: vector<integer>,
+  pub freed_temps: vector<integer>,
+  pub par_sources: vector<ParSource>,
+  pub member_tuple: boolean,
+  pub pairs: vector<PlacePair>,
+  pub shape: ShapeRun,
+}
+
+// ── Pre-order AST node numbering (`sub_size`) ──
+
+pub fn measure_tree(n: ir::Node, out: vector<integer>) -> integer {
+  me = len(out);
+  out += [0];
+  total = 1;
+  match n {
+    NdSpan { pos: _, inner } => { total += measure_tree(inner, out); }
+    NdCall { def_nr: _, args } => { for a in args { total += measure_tree(a, out); } }
+    NdCallRef { var: _, args } => { for a in args { total += measure_tree(a, out); } }
+    NdBlock { block } => { for op in block[0]!.operators { total += measure_tree(op, out); } }
+    NdLoop { block } => { for op in block[0]!.operators { total += measure_tree(op, out); } }
+    NdInsert { items } => { for it in items { total += measure_tree(it, out); } }
+    NdTuple { items } => { for it in items { total += measure_tree(it, out); } }
+    NdSet { var: _, inner } => { total += measure_tree(inner, out); }
+    NdReturn { inner } => { total += measure_tree(inner, out); }
+    NdDrop { inner } => { total += measure_tree(inner, out); }
+    NdYield { inner } => { total += measure_tree(inner, out); }
+    NdIf { cond, t, f } => {
+      total += measure_tree(cond, out);
+      total += measure_tree(t, out);
+      total += measure_tree(f, out);
+    }
+    NdIter { var: _, create, next, init } => {
+      total += measure_tree(create, out);
+      total += measure_tree(next, out);
+      total += measure_tree(init, out);
+    }
+    NdTuplePut { var: _, idx: _, inner } => { total += measure_tree(inner, out); }
+    NdParallel { arms } => { for a in arms { total += measure_tree(a, out); } }
+    _ => {}
+  }
+  out[me] = total;
+  total
+}
+
+pub fn child_nids(sub_size: vector<integer>, nid: integer, count: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  cur = nid + 1;
+  for _ in 0..count {
+    out += [cur];
+    cur += sub_size[cur] ?? 1;
+  }
+  out
+}
+
+pub fn unspan_nid(n: ir::Node, nid: integer) -> integer {
+  cur = n;
+  id = nid;
+  while cur is NdSpan {
+    match cur {
+      NdSpan { pos: _, inner } => {
+        cur = inner;
+        id += 1;
+      }
+      _ => {}
+    }
+  }
+  id
+}

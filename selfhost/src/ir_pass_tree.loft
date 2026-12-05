@@ -133,7 +133,8 @@ pub fn relayout(b: ir::Bundle, d: integer) {
   f = b.data.definitions[d]!.variables;
   iv = scope::intervals(code, f, ops);
   scope::assign_slots(f, iv, scope::range_aliases(code, f, ops), scope::local_start(f));
-  b.data.definitions[d].code = [scope::zero_var_size(code)];
+  nc = scope::zero_var_size(code);
+  b.data.definitions[d].code = [nc];
 }
 
 // Is definition `d` a function with a body (`def_type == Function`, code not `Null`)?

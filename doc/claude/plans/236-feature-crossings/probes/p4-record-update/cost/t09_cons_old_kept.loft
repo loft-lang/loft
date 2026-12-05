@@ -1,0 +1,20 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Timing: a node put in front of a list of n while the old list is kept, n = 1000, 10000, 100000, each 200 times, against the same with the old list given up.  The three lines before the last are the times in ms.
+// EXPECT: 200 200
+enum List { Nil, Cons { head: integer, tail: List } }
+fn first(l: List) -> integer { match l { Cons { head, tail: _ } => head, Nil => 0 } }
+fn run(n: integer) -> text {
+  xs: List = Nil;
+  for i in 0..n { xs = Cons { head: i, tail: xs }; }
+  a = 0; b = 0;
+  t0 = ticks();
+  for k in 0..200 { ys = Cons { head: k, tail: xs }; a += first(ys) - k + 1; }
+  t1 = ticks();
+  for k in 0..200 { xs = Cons { head: k, tail: xs }; b += first(xs) - k + 1; }
+  t2 = ticks();
+  println("n {n}: old list kept {(t1 - t0) / 1000}  old list given up {(t2 - t1) / 1000}");
+  "{a} {b}"
+}
+fn main() { run(1000); run(10000); println(run(100000)); }

@@ -1,0 +1,21 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// By hand, u12 with the old version SHARED: nodes in one vector, children by index, an insert copies the path only.  The last number is the nodes allocated.
+// EXPECT: 1 3 5 | 1 3 4 5 | 8
+struct Node { key: integer, left: integer, right: integer }
+fn ins(a: &vector<Node>, t: integer, k: integer) -> integer {
+  if t < 0 { a += [Node { key: k, left: -1, right: -1 }]; return len(a) - 1; }
+  key = a[t].key; l = a[t].left; r = a[t].right;
+  if k < key { nl = ins(a, l, k); a += [Node { key: key, left: nl, right: r }]; }
+  else { nr = ins(a, r, k); a += [Node { key: key, left: l, right: nr }]; }
+  len(a) - 1
+}
+fn show(a: vector<Node>, t: integer) -> text { if t < 0 { "" } else { "{show(a, a[t].left)}{a[t].key} {show(a, a[t].right)}" } }
+fn main() {
+  a: vector<Node> = [];
+  t = -1;
+  for k in [3, 1, 5] { t = ins(a, t, k); }
+  t2 = ins(a, t, 4);
+  println("{show(a, t).trim()} | {show(a, t2).trim()} | {len(a)}");
+}

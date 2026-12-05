@@ -1213,9 +1213,12 @@ static uint32_t loft_st_claim_inner(loft_cx *cx, loft_store_t *s, uint32_t size)
     return loft_claim_scan(cx, s, size);
 }
 
-/* `@FR-H-WriteLocked`: a write that reached a locked store (loft_rt.h).  The allocator compiled
+/* `@FR-H-WriteLocked`: a write that reached a read-only store is a COMPILER DEFECT — every way a
+ * store becomes read-only is refused when the program is built, and an exposed value's no-write
+ * contract is the program's (@C179).  Only the verify build tests for it (loft_rt.h); a release
+ * build carries no test, so nothing far from a loop changes its speed.  The allocator compiled
  * on its own (without `loft_cc.h`, as its c_emit harness compiles it) has no locks. */
-#ifdef LOFT_CC_H
+#if defined(LOFT_CC_H) && defined(LOFT_VERIFY)
 static int loft_locked_write_on(loft_cx *cx, uint8_t kind);
 /* True when the write is to be DISCARDED (a production run, `@C80`); a development run stops
  * inside `loft_locked_write`, and a test fails there.  An operation refuses at its ENTRY, before

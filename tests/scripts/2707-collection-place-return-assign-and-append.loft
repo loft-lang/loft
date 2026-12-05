@@ -167,17 +167,25 @@ fn main() {
   assert(hits == 2, "single eval on =: {hits}");
   assert("{g.rows[0]!.vb.vec}" == "[42,43]", "chain =: {g.rows[0]!.vb.vec}");
 
-  // B-View-Base: plain bind off loop-borrowed base views
+  // A plain bind off a loop-borrowed base COPIES (`@FR-B-Copy`); its `&` twin links.
   for r in g.rows {
     vw = r.vb.vec_mut();
     vw += [100];
   }
-  assert("{g.rows[0]!.vb.vec}" == "[42,43,100]" && "{g.rows[1]!.vb.vec}" == "[2,100]", "borrowed base views");
+  assert("{g.rows[0]!.vb.vec}" == "[42,43]" && "{g.rows[1]!.vb.vec}" == "[2]", "borrowed base copies");
+  for r in g.rows {
+    vl = &r.vb.vec_mut();
+    vl += [100];
+  }
+  assert("{g.rows[0]!.vb.vec}" == "[42,43,100]" && "{g.rows[1]!.vb.vec}" == "[2,100]", "borrowed base links");
 
-  // B-View-Depth: plain bind off 2-hop element projection views
+  // A plain bind off a 2-hop element projection COPIES; its `&` twin links.
   vw2 = g.row_mut(0).vb.vec_mut();
   vw2 += [200];
-  assert("{g.rows[0]!.vb.vec}" == "[42,43,100,200]", "deep projection views");
+  assert("{g.rows[0]!.vb.vec}" == "[42,43,100]" && "{vw2}" == "[42,43,100,200]", "deep projection copies");
+  vl2 = &g.row_mut(0).vb.vec_mut();
+  vl2 += [200];
+  assert("{g.rows[0]!.vb.vec}" == "[42,43,100,200]", "deep projection links");
 
   // 5. Self-reading RHS: literal, comprehension (= and +=), self-concat, if, ??
   vb.vec = [5, 6];

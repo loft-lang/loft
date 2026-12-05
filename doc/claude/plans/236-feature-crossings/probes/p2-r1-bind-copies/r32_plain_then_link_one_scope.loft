@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2-R1 probe — a bind COPIES, `&` links (owner ruling 2026-12-03); the EXPECT is the copy rule's answer.
+// a plain bind then a `&` rebind of the same name in one scope  EXPECT: 1 2 100 2
+struct E { a: integer }
+fn mk() -> vector<E> { [E { a: 1 }, E { a: 2 }] }
+fn main() {
+  a = mk();
+  e = a[0]?; e.a = 50;
+  b = mk();
+  e = &b[0]; e.a = 100;
+  println("{a[0]!.a} {a[1]!.a} {b[0]!.a} {b[1]!.a}");
+}

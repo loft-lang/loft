@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Control: one template, many variants — every update is a copy that is meant.
+// EXPECT: 3 0 2 9 9
+struct Opts { fold: boolean, depth: integer, tags: vector<integer> }
+fn main() {
+  defaults = Opts { fold: true, depth: 9, tags: [1, 2] };
+  v: vector<Opts> = [];
+  for i in 0..3 { v += [Opts { depth: i, ..defaults }]; }
+  v[2].tags += [3];
+  println("{len(v)} {v[0].depth} {v[2].depth} {defaults.depth} {len(defaults.tags) + len(v[2].tags) + len(v[0].tags) + 2}");
+}

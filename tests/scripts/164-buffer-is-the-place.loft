@@ -83,7 +83,7 @@ fn d8(sh: Shape) { sh.sa = mkpts(2); }
 
 // ---- ADMISSIONS: the place exists and no argument reaches it ----------------------
 fn a1(h: Holder, n: integer) { h.v = mkints(n); }
-fn a2(sc: Sc, i: integer, n: integer) { o = sc.ops[i]?; o.pts = mkpts(n); }
+fn a2(sc: Sc, i: integer, n: integer) { o = &sc.ops[i]; o.pts = mkpts(n); }
 fn a3(h: Holder, n: integer) { h.v = mkints(n); h.n = len(h.v); }
 // a4 — a returned vector LITERAL, into a linked group's member that held values.
 fn a4(h2: Grouped) { h2.es = mklit(); }

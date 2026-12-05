@@ -29,7 +29,7 @@
 //! with the loop buffers); `LOFT_TRACE_IR_LOOP_RECORD=1` names each record.
 use crate::data::{Data, DefType, Type, Value, v_block, v_if};
 use crate::database::{Parts, Stores};
-use crate::opt::loop_records::{LoopRecord, loop_records};
+use crate::opt::loop_records::{IN_PLACE_SET_OPS, LoopRecord, SCALAR_GETTERS, loop_records};
 use std::collections::HashMap;
 
 fn enabled() -> bool {
@@ -89,6 +89,7 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
         {
             continue;
         }
+        total += literal_clause(data, stores, d, &apr, &ops);
         let found = loop_records(data, stores, d);
         if found.recs.is_empty() {
             continue;
@@ -97,7 +98,7 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
         if recs.is_empty() {
             continue;
         }
-        let _census = crate::rewrite_census::InBody::enter("ir", def.name());
+        let _census = crate::rewrite_census::InBody::enter("ir", data.def(d).name());
         let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
         let mut hoisted: HashMap<u16, u16> = HashMap::new();
         rewrite(&mut code, &recs, &ops, &mut hoisted, false);
@@ -420,4 +421,335 @@ fn statement(stmt: Value, scope: u16, recs: &HashMap<u16, Rec>, ops: &Ops, out: 
                 }) => {}
         _ => out.push(stmt),
     }
+}
+
+/// THE LITERAL CLAUSE (`@FR-R-LoopRecord`): a record literal's temporary — the local a literal in
+/// value position is built in, declared null outside every loop and freed after them — minted
+/// inside a loop keeps its store across the passes: its mint is taken only where it holds no
+/// store.  A later pass's mint would make the same store again in place, so the record is the
+/// same one at the same place either way; the complete literal then writes every field over it.
+/// Admitted for a no-heap record whose every literal is complete, where every mention is its
+/// declaration, its literal (the mint, the field writes, the literal's value), a free outside
+/// every loop or the kept side of an `OpFreeRefIfDistinct`, and where the literal's value goes
+/// only where no handle to it outlives the pass: a loft callee's parameter its return does not
+/// borrow (`@FR-O-Borrow`), or a local `c` that is copied out (`OpCopyRecord`), freed as the
+/// distinct side of `OpFreeRefIfDistinct(c, t)`, or viewed whole (`p = OpGetField(c, 0, tp)`)
+/// by a view only scalar fields are read through.  Answers how many temporaries it kept.
+fn literal_clause(
+    data: &mut Data,
+    stores: &Stores,
+    d: u32,
+    apr: &crate::opt::apart_records::RecPlan,
+    ops: &Ops,
+) -> usize {
+    let kept = literal_temporaries(data, stores, d, apr, ops);
+    if kept.is_empty() {
+        return 0;
+    }
+    let _census = crate::rewrite_census::InBody::enter("ir", data.def(d).name());
+    let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+    guard_literal_mints(&mut code, &kept, ops);
+    data.definitions[d as usize].code = code;
+    if trace() {
+        let vars = data.def(d).variables();
+        let mut names: Vec<&str> = kept.iter().map(|v| vars.name(*v)).collect();
+        names.sort_unstable();
+        for n in names {
+            eprintln!(
+                "[ir-loop-record] fn={} {n} kept across the passes (literal)",
+                data.def(d).name()
+            );
+        }
+    }
+    crate::rewrite_census::fired("R-LoopRecord/literal", kept.len());
+    kept.len()
+}
+
+/// The temporary a record literal `n` is built in: a block whose first statement mints `t`
+/// and whose value is `t`, seen through one-statement blocks.
+fn literal_of(n: &Value, ops: &Ops) -> Option<u16> {
+    match n.unspan() {
+        Value::Block(b) if b.operators.len() == 1 => literal_of(&b.operators[0], ops),
+        Value::Block(b) if b.operators.len() >= 2 => {
+            let t = var_of(b.operators.last())?;
+            matches!(b.operators[0].unspan(), Value::Call(op, a)
+                if ops.database.contains(op) && var_of(a.first()) == Some(t))
+            .then_some(t)
+        }
+        _ => None,
+    }
+}
+
+/// What the literal clause tracks in one function.
+struct Lit<'a> {
+    data: &'a Data,
+    ops: &'a Ops,
+    /// The temporaries, each with whether a mint of it stands inside a loop.
+    temps: HashMap<u16, bool>,
+    /// Locals bound to a temporary's literal, and the views of those, each to its temporary.
+    alias: HashMap<u16, u16>,
+    view: HashMap<u16, u16>,
+    declined: std::collections::HashSet<u16>,
+}
+
+impl<'a> Lit<'a> {
+    fn root(&self, x: u16) -> Option<u16> {
+        if self.temps.contains_key(&x) {
+            return Some(x);
+        }
+        self.alias.get(&x).or_else(|| self.view.get(&x)).copied()
+    }
+
+    fn name_of(&self, op: u32) -> &'a str {
+        if (op as usize) < self.data.definitions.len() {
+            self.data.def(op).name()
+        } else {
+            ""
+        }
+    }
+
+    /// The literal of `temp` at `node`: the mint and the field writes; the written values walk
+    /// on.
+    fn literal(&mut self, node: &Value, temp: u16, in_loop: bool) {
+        match node.unspan() {
+            Value::Block(block) if block.operators.len() == 1 => {
+                self.literal(&block.operators[0], temp, in_loop);
+            }
+            Value::Block(block) => {
+                if in_loop {
+                    self.temps.insert(temp, true);
+                }
+                let last = block.operators.len() - 1;
+                for (at, stmt) in block.operators.iter().enumerate() {
+                    match stmt.unspan() {
+                        _ if at == 0 || at == last => {}
+                        Value::Call(op, args)
+                            if var_of(args.first()) == Some(temp)
+                                && matches!(
+                                    args.get(1).map(Value::unspan),
+                                    Some(Value::Int(_))
+                                )
+                                && IN_PLACE_SET_OPS.contains(&self.name_of(*op)) =>
+                        {
+                            for value in args.iter().skip(2) {
+                                self.check(value, in_loop);
+                            }
+                        }
+                        other => self.check(other, in_loop),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Every mention under `node`, judged by its parent.
+    fn check(&mut self, node: &Value, in_loop: bool) {
+        let ops = self.ops;
+        match node.unspan() {
+            Value::Var(var) => {
+                if let Some(temp) = self.root(*var) {
+                    self.declined.insert(temp);
+                }
+            }
+            Value::Loop(_) => node.for_each_child(&mut |child| self.check(child, true)),
+            Value::Block(_) if literal_of(node, ops).is_some() => {
+                // A literal no accepted parent consumed.
+                let temp = literal_of(node, ops).unwrap_or(u16::MAX);
+                if self.temps.contains_key(&temp) {
+                    self.declined.insert(temp);
+                    self.literal(node, temp, in_loop);
+                } else {
+                    node.for_each_child(&mut |child| self.check(child, in_loop));
+                }
+            }
+            // A free of a temporary in a block that then returns: no later pass follows it.
+            Value::Block(block)
+                if matches!(
+                    block.operators.last().map(Value::unspan),
+                    Some(Value::Return(_))
+                ) =>
+            {
+                for stmt in &block.operators {
+                    match stmt.unspan() {
+                        Value::Call(op, args)
+                            if ops.frees.contains(op)
+                                && *op != ops.frees[1]
+                                && var_of(args.first())
+                                    .is_some_and(|temp| self.temps.contains_key(&temp))
+                                && args.len() == 1 => {}
+                        _ => self.check(stmt, in_loop),
+                    }
+                }
+            }
+            Value::Set(var, rhs) if self.root(*var).is_some() => self.bind(*var, rhs, in_loop),
+            Value::Call(op, args) => self.call(*op, args, in_loop),
+            _ => node.for_each_child(&mut |child| self.check(child, in_loop)),
+        }
+    }
+
+    /// A binding of `var`, a temporary, a local bound to its literal or a view of that local.
+    fn bind(&mut self, var: u16, rhs: &Value, in_loop: bool) {
+        let ops = self.ops;
+        let temp = self.root(var).unwrap_or(u16::MAX);
+        let is_alias = self.alias.contains_key(&var);
+        let ok = if var == temp {
+            matches!(rhs.unspan(), Value::Null) && !in_loop
+        } else if is_alias {
+            literal_of(rhs, ops) == Some(temp)
+        } else {
+            matches!(rhs.unspan(), Value::Call(op, args) if *op == ops.get_field
+                && var_of(args.first()).is_some_and(|bound| self.alias.get(&bound) == Some(&temp))
+                && int_of(args.get(1)) == Some(0))
+        };
+        if !ok {
+            self.declined.insert(temp);
+        }
+        if var != temp && is_alias && ok {
+            self.literal(rhs, temp, in_loop);
+        } else if !ok {
+            self.check(rhs, in_loop);
+        }
+    }
+
+    fn call(&mut self, op: u32, a: &[Value], in_loop: bool) {
+        let ops = self.ops;
+        let first = var_of(a.first()).and_then(|x| self.root(x).map(|r| (x, r)));
+        let name = self.name_of(op);
+        if let Some((x, r)) = first {
+            let ok = if ops.frees.contains(&op) && op != ops.frees[1] {
+                // A plain free of the temporary, outside every loop.
+                x == r && !in_loop
+            } else if op == ops.frees[1] {
+                // `OpFreeRefIfDistinct(c, t)` frees `c` only where it is not `t`'s store.
+                self.alias.get(&x) == Some(&r) && var_of(a.get(1)) == Some(r)
+            } else if name == "OpCopyRecord" {
+                self.alias.get(&x) == Some(&r)
+            } else if SCALAR_GETTERS.contains(&name) {
+                self.view.get(&x) == Some(&r) && int_of(a.get(1)).is_some()
+            } else {
+                false
+            };
+            if !ok {
+                self.declined.insert(r);
+            }
+            for c in a.iter().skip(1) {
+                if !(op == ops.frees[1] && var_of(Some(c)) == Some(r)) {
+                    self.check(c, in_loop);
+                }
+            }
+            return;
+        }
+        let native = (op as usize) >= self.data.definitions.len()
+            || matches!(self.data.def(op).code(), Value::Null)
+            || !self.data.def(op).rust().is_empty();
+        let deps = if native {
+            Vec::new()
+        } else {
+            self.data.def(op).returned().depend()
+        };
+        for (i, c) in a.iter().enumerate() {
+            match literal_of(c, ops).filter(|t| self.temps.contains_key(t)) {
+                Some(t) => {
+                    if native || u16::try_from(i).is_ok_and(|p| deps.contains(&p)) {
+                        self.declined.insert(t);
+                    }
+                    self.literal(c, t, in_loop);
+                }
+                None => self.check(c, in_loop),
+            }
+        }
+    }
+}
+
+/// The temporaries of function `d` the literal clause keeps.
+fn literal_temporaries(
+    data: &Data,
+    stores: &Stores,
+    d: u32,
+    apr: &crate::opt::apart_records::RecPlan,
+    ops: &Ops,
+) -> std::collections::HashSet<u16> {
+    let def = data.def(d);
+    let vars = def.variables();
+    let code = def.code();
+    // The candidates: every local a literal is built in, of a plain no-heap record type.
+    let mut temps: HashMap<u16, bool> = HashMap::new();
+    code.walk(&mut |n| {
+        if let Some(t) = literal_of(n, ops)
+            && !matches!(vars.tp(t), Type::Optional(_))
+            && !vars.is_captured(t)
+            && let Type::Reference(r, _) = vars.tp(t).peel_link()
+            && data.def_type(*r) == DefType::Struct
+            && crate::opt::loop_records::all_scalar_record(data, *r)
+        {
+            temps.insert(t, false);
+        }
+    });
+    if temps.is_empty() {
+        return std::collections::HashSet::default();
+    }
+    // The locals bound to a literal, and the whole views of those.
+    let mut alias: HashMap<u16, u16> = HashMap::new();
+    code.walk(&mut |n| {
+        if let Value::Set(c, rhs) = n
+            && let Some(t) = literal_of(rhs, ops).filter(|t| temps.contains_key(t))
+            && *c != t
+        {
+            alias.insert(*c, t);
+        }
+    });
+    let mut view: HashMap<u16, u16> = HashMap::new();
+    code.walk(&mut |n| {
+        if let Value::Set(p, rhs) = n
+            && let Value::Call(g, a) = rhs.unspan()
+            && *g == ops.get_field
+            && let Some(t) = var_of(a.first()).and_then(|c| alias.get(&c))
+        {
+            view.insert(*p, *t);
+        }
+    });
+    let mut lit = Lit {
+        data,
+        ops,
+        temps,
+        alias,
+        view,
+        declined: std::collections::HashSet::default(),
+    };
+    lit.check(code, false);
+    let complete = crate::opt::ret_adopt::complete_writes(data, stores, d).db_vars;
+    let owned = crate::opt::buffer_owner::owners(data, stores, d, apr);
+    lit.temps
+        .iter()
+        .filter(|(t, in_loop)| {
+            **in_loop && !lit.declined.contains(t) && complete.contains(t) && !owned.contains_key(t)
+        })
+        .map(|(t, _)| *t)
+        .collect()
+}
+
+/// Each literal of a kept temporary takes its mint only where the temporary holds no store.
+fn guard_literal_mints(v: &mut Value, kept: &std::collections::HashSet<u16>, ops: &Ops) {
+    if let Some(t) = literal_of(v, ops).filter(|t| kept.contains(t)) {
+        let mut at: &mut Value = v;
+        while let Value::Block(b) = at.unspan_mut() {
+            if b.operators.len() == 1 {
+                at = &mut b.operators[0];
+                continue;
+            }
+            let mint = std::mem::replace(&mut b.operators[0], Value::Null);
+            b.operators[0] = v_if(
+                Value::Call(ops.ref_is_null, vec![Value::Var(t)]),
+                v_block(vec![mint], Type::Void, "loop record mint"),
+                Value::Null,
+            );
+            for op in b.operators.iter_mut().skip(1) {
+                guard_literal_mints(op, kept, ops);
+            }
+            return;
+        }
+        return;
+    }
+    v.for_each_child_mut(&mut |c| guard_literal_mints(c, kept, ops));
 }

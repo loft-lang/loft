@@ -1,0 +1,146 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The performance pitfalls PERFORMANCE.md § Open performance work lists, one routine pair each:
+// the spelling a programmer writes and the one that avoids the cost, answering the same
+// checksum.  Prints `name<TAB>ps per unit<TAB>checksum`; bench/pitfalls/run.py runs it on the
+// interpreter and on the shipped C build (`--ship`), beside pitfalls.py's Python twin.
+// Needs the log.conf beside it (level warn): the log rows' messages are below the level.
+
+struct P { x: integer, y: integer }
+struct Sim { lw: integer, lh: integer, vis: vector<integer>, seen: vector<integer> }
+
+fn make_text(lines: integer) -> text {
+  out = "";
+  for i in 0..lines { out += "  Item-{i}: alpha,beta;GAMMA delta={(i * 7) % 1000}.{i % 100}  \n"; }
+  out
+}
+
+fn text_index(s: text) -> integer {
+  n = 0;
+  for i in 0..size(s) { n += s[i] as integer; }
+  n
+}
+fn text_bytes(s: text) -> integer {
+  n = 0;
+  for i in 0..size(s) { n += s.byte_at(i); }
+  n
+}
+
+fn line_starts(b: vector<u8>) -> vector<integer> {
+  out: vector<integer> = [0];
+  for i in 0..len(b) { if b[i]! as integer == 10 { out += [i + 1]; } }
+  out
+}
+fn slice_lines(b: vector<u8>, at: vector<integer>) -> integer {
+  n = 0;
+  for k in 0..len(at) - 1 { n += len(text_from_bytes(b[at[k]!..at[k + 1]! - 1])); }
+  n
+}
+fn range_lines(b: vector<u8>, at: vector<integer>) -> integer {
+  n = 0;
+  for k in 0..len(at) - 1 { n += len(text_from_byte_range(b, at[k]!, at[k + 1]! - 1)); }
+  n
+}
+
+fn contains_call(s: text) -> integer {
+  n = 0;
+  for line in s.split('\n') { if line.contains("GAMMA") { n += 1; } }
+  n
+}
+fn find_inline(s: text) -> integer {
+  n = 0;
+  for line in s.split('\n') { if line.find("GAMMA") != null { n += 1; } }
+  n
+}
+
+fn hex_state(s: Sim, q: integer, r: integer) -> integer {
+  if q < 0 || q >= s.lw || r < 0 || r >= s.lh { return 0; }
+  idx = r * s.lw + q;
+  if (s.vis[idx] ?? 0) != 0 { return 2; }
+  if (s.seen[idx] ?? 0) != 0 { return 1; }
+  0
+}
+fn accessor(s: Sim) -> integer {
+  n = 0;
+  for r in 0..s.lh { for q in 0..s.lw { n += hex_state(s, q, r); } }
+  n
+}
+fn accessor_hoisted(s: Sim) -> integer {
+  lw = s.lw;
+  lh = s.lh;
+  vis = s.vis;
+  seen = s.seen;
+  n = 0;
+  for r in 0..lh {
+    for q in 0..lw {
+      idx = r * lw + q;
+      if (vis[idx] ?? 0) != 0 { n += 2; } else if (seen[idx] ?? 0) != 0 { n += 1; }
+    }
+  }
+  n
+}
+
+fn text_built(words: vector<text>) -> integer {
+  n = 0;
+  for t in [for w in words { "{w}!" }] { n += len(t); }
+  n
+}
+fn text_direct(words: vector<text>) -> integer {
+  n = 0;
+  for w in words { n += len(w) + 1; }
+  n
+}
+fn records_built(c: integer) -> integer {
+  n = 0;
+  for p in [for i in 0..c { P { x: i, y: i * 2 } }] { n += p.x + p.y; }
+  n
+}
+fn records_direct(c: integer) -> integer {
+  n = 0;
+  for i in 0..c { n += i + i * 2; }
+  n
+}
+
+fn mk(i: integer) -> P { P { x: i, y: i + 1 } }
+fn show(p: P) -> text { "{p.x}/{p.y}" }
+fn twice(i: integer) -> integer { i * 2 }
+fn log_record(c: integer) -> integer {
+  for i in 0..c { log_info("record helper {show(mk(i))}"); }
+  c
+}
+fn log_scalar(c: integer) -> integer {
+  for i in 0..c { log_info("scalar helper {twice(i)}"); }
+  c
+}
+
+
+fn row(name: text, units: integer, t: integer, check: integer) {
+  println("{name}\t{t * 1000000 / units}\t{check}");
+}
+
+fn main() {
+  s = make_text(200);
+  bytes: vector<u8> = [for i in 0..size(s) { (s.byte_at(i) & 255) as u8 }];
+  at = line_starts(bytes);
+  words: vector<text> = [for i in 0..1000 { "w{i % 97}" }];
+  n = 101;
+  sim = Sim { lw: n, lh: n,
+    vis: [for i in 0..n * n { if i % 7 == 0 { 1 } else { 0 } }],
+    seen: [for i in 0..n * n { if i % 3 == 0 { 1 } else { 0 } }] };
+  reps = 200;
+  c = 0;
+  t0 = ticks(); for _ in 0..reps { c = text_index(s); } row("text_index", reps * len(s), ticks() - t0, c);
+  t0 = ticks(); for _ in 0..reps { c = text_bytes(s); } row("text_index/byte_at", reps * len(s), ticks() - t0, c);
+  t0 = ticks(); for _ in 0..reps { c = slice_lines(bytes, at); } row("bytes_slice", reps * (len(at) - 1), ticks() - t0, c);
+  t0 = ticks(); for _ in 0..reps { c = range_lines(bytes, at); } row("bytes_slice/byte_range", reps * (len(at) - 1), ticks() - t0, c);
+  t0 = ticks(); for _ in 0..reps { c = contains_call(s); } row("contains", reps * 201, ticks() - t0, c);
+  t0 = ticks(); for _ in 0..reps { c = find_inline(s); } row("contains/find", reps * 201, ticks() - t0, c);
+  t0 = ticks(); for _ in 0..20 { c = accessor(sim); } row("accessor", 20 * n * n, ticks() - t0, c);
+  t0 = ticks(); for _ in 0..20 { c = accessor_hoisted(sim); } row("accessor/hoisted", 20 * n * n, ticks() - t0, c);
+  t0 = ticks(); for _ in 0..reps { c = text_built(words); } row("fusion_text", reps * len(words), ticks() - t0, c);
+  t0 = ticks(); for _ in 0..reps { c = text_direct(words); } row("fusion_text/direct", reps * len(words), ticks() - t0, c);
+  t0 = ticks(); for _ in 0..reps { c = records_built(1000); } row("fusion_records", reps * 1000, ticks() - t0, c);
+  t0 = ticks(); for _ in 0..reps { c = records_direct(1000); } row("fusion_records/direct", reps * 1000, ticks() - t0, c);
+  t0 = ticks(); for _ in 0..reps { c = log_record(1000); } row("log_record", reps * 1000, ticks() - t0, c);
+  t0 = ticks(); for _ in 0..reps { c = log_scalar(1000); } row("log_record/scalar", reps * 1000, ticks() - t0, c);
+}

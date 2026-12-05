@@ -21,6 +21,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 /// THE GOLDEN: the frozen E1 code set + a minimal program that triggers each. Adding /
 /// renaming / removing a code must update this array (a reviewed diff).
 const CODES: &[(&str, &str)] = &[
+    // C179 — a write into a value exposed to the host, before its `release`: a release build
+    // does not test it, so the host may read stale or moved bytes.
+    (
+        "exposed-write",
+        "struct D { n: integer }\nfn main() { d = D { n: 1 }; expose(1, d); d.n = 2; release(1, d); print(\"{d.n}\"); }",
+    ),
     // loft#2570 — a store's `else` on a place discharged with a record (`k[5]?.f = v`): the
     // write always lands, in the fallback when the element is absent, so the arm never runs.
     (
@@ -52,9 +58,12 @@ const CODES: &[(&str, &str)] = &[
     // a heap-owning intermediate built from the parameter and discarded after one value.
     // @PLN130 F8 — a view of a field, the owner reassigned while the view is still written
     // through (a view only READ after the copy reads the same bytes, and is not reported).
+    // This code and `view-written-back` name the VIEW model: under the copy rule a bind is a
+    // copy of its own (`@C181`) and neither can fire, so their programs open with
+    // [`VIEW_MODEL`] and run under `LOFT_NO_COPY_RULE=1`, the switch that keeps that model.
     (
         "view-copied",
-        "struct B { n: integer }\nstruct H { b: B, t: integer }\n\
+        "// view model\nstruct B { n: integer }\nstruct H { b: B, t: integer }\n\
          fn main() { h = H { b: B { n: 3 }, t: 1 }; w = h.b; h = H { b: B { n: 4 }, t: 2 }; \
          w.n = 5; print(\"{w.n} {h.b.n}\"); }",
     ),
@@ -62,7 +71,7 @@ const CODES: &[(&str, &str)] = &[
     // write-back copies the new value onto itself.
     (
         "view-written-back",
-        "struct B { n: integer }\nstruct H { b: B, t: integer }\n\
+        "// view model\nstruct B { n: integer }\nstruct H { b: B, t: integer }\n\
          fn main() { h = H { b: B { n: 3 }, t: 1 }; keep = h.b; h.b = B { n: 4 }; h.b = keep; \
          print(\"{h.b.n}\"); }",
     ),
@@ -115,6 +124,12 @@ const CODES: &[(&str, &str)] = &[
     // `s`, and `d` is never read afterwards — the write is lost.
     // @PLN167 C1's refusal, coded with its arc's formal half (D): a text link keeps the kind of
     // place it was first bound to, `(B-Ref-Repoint)` keeping a link's type.
+    // `(B-Ref-Alias)`: a binding is a link or a copy, by its spelling; a `&` bind of a live
+    // binding that was bound plain would make it both.
+    (
+        "link-of-a-copy",
+        "struct S { n: integer }\nstruct O { s: S }\nfn main() { o = O { s: S { n: 1 } }; x = o.s; x.n = 2; x = &o.s; x.n = 3; print(\"{x.n}\"); }",
+    ),
     (
         "text-link-kind",
         "struct O { s: text }\nfn main() { v = \"ab\"; o = O { s: \"cd\" }; t = &v; t = &o.s; \
@@ -165,6 +180,12 @@ const CODES: &[(&str, &str)] = &[
         "fn big(p0: integer, p1: integer, p2: integer, p3: integer, p4: integer, p5: integer, p6: integer, p7: integer, p8: integer, p9: integer, p10: integer, p11: integer, p12: integer, p13: integer, p14: integer, p15: integer, p16: integer, p17: integer, p18: integer, p19: integer, p20: integer, p21: integer, p22: integer, p23: integer, p24: integer, p25: integer, p26: integer, p27: integer, p28: integer, p29: integer, p30: integer, p31: integer, p32: integer) -> integer; \
          #c \"big\" \"int(int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int)\"\n\
          fn main() { print(\"{big(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33)}\"); }",
+    ),
+    // loft#2754 — `??` after an unparenthesised `&&`, `||` or comparison coalesces the whole
+    // test, which is never null: the precedence trap, refused whatever the default's type.
+    (
+        "coalesce-of-a-test",
+        "fn main() { k = 3; print(\"{k == 1 ?? 5}\"); }",
     ),
     (
         "coalesce-default-type-mismatch",
@@ -681,10 +702,23 @@ const EDIT_BLOCKED: &[(&str, &str)] = &[
 
 /// Run `prog` on the interpreter with compact errors (so a typed diagnostic surfaces as
 /// its stable `[code]` tag), returning stdout+stderr.
+/// The first line of a program that needs the view model (`view-copied`, `view-written-back`).
+const VIEW_MODEL: &str = "// view model\n";
+
+/// `LOFT_NO_COPY_RULE=1` for a program that opens with [`VIEW_MODEL`], nothing otherwise.
+fn view_model_env(prog: &str) -> Vec<(&'static str, &'static str)> {
+    if prog.starts_with(VIEW_MODEL) {
+        vec![("LOFT_NO_COPY_RULE", "1")]
+    } else {
+        Vec::new()
+    }
+}
+
 fn compact_output(prog: &str) -> String {
     let path = std::env::temp_dir().join(format!("loft_e1_{}.loft", std::process::id()));
     fa::write(&path, prog).unwrap();
     let out = loft::platform::process::harness_command(loft_bin())
+        .envs(view_model_env(prog))
         .arg("--interpret")
         .arg(&path)
         .env("LOFT_ERRORS", "compact")
@@ -719,6 +753,7 @@ fn fix_output(prog: &str) -> String {
     ));
     fa::write(&path, prog).unwrap();
     let out = loft::platform::process::harness_command(loft_bin())
+        .envs(view_model_env(prog))
         .arg("fix")
         .arg(&path)
         .env("LOFT_NO_CACHE", "1")
@@ -747,6 +782,7 @@ fn explain_output(prog: &str) -> String {
     ));
     fa::write(&path, prog).unwrap();
     let out = loft::platform::process::harness_command(loft_bin())
+        .envs(view_model_env(prog))
         .args(["--interpret", "--check", "--explain"])
         .arg(&path)
         .env("LOFT_NO_CACHE", "1")

@@ -579,8 +579,8 @@ fn c_fill_keyed(elem: integer, tp: integer, cs: integer, cr: integer, cp: intege
 #c "loft_crt_fill_keyed" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, const int64_t*, int64_t)"
 fn c_copy_closure(out: vector<integer>, tp: integer, store: integer, rec: integer, pos: integer, owned: vector<integer>) -> integer;
 #c "loft_crt_copy_closure" "int64_t(int64_t*, int64_t, int64_t, int64_t, int64_t, int64_t, const int64_t*, int64_t)"
-fn c_demote_rec(tp: integer, store: integer, rec: integer, pos: integer, fld: integer);
-#c "loft_crt_demote_rec" "void(int64_t, int64_t, int64_t, int64_t, int64_t)"
+fn c_demote_rec(tp: integer, wkt: integer, pp: integer, store: integer, rec: integer, pos: integer, fld: integer);
+#c "loft_crt_demote_rec" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_store_buf(out: vector<integer>, store: integer, rec: integer, pos: integer, only: integer) -> integer;
 #c "loft_crt_store_buf" "int64_t(int64_t*, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_adopt_child_rec(tp: integer, fs: integer, fr: integer, fp: integer, vs: integer, vr: integer, vp: integer);
@@ -617,14 +617,16 @@ fn c_index_group(ps: integer, pr: integer, pp: integer, prim: integer, nullable:
 #c "loft_crt_index_group" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, const int64_t*, int64_t)"
 fn c_move_child_rec(tp: integer, fs: integer, fr: integer, fp: integer, ss: integer, sr: integer, sp: integer);
 #c "loft_crt_move_child_rec" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
-fn c_slot_get(out: vector<integer>, s: integer, r: integer, p: integer, fld: integer) -> integer;
-#c "loft_crt_slot_get" "int64_t(int64_t*, int64_t, int64_t, int64_t, int64_t, int64_t)"
-fn c_slot_move(tp: integer, s: integer, r: integer, p: integer, ss: integer, sr: integer, sp: integer);
-#c "loft_crt_slot_move" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
-fn c_slot_set(raw: integer, s: integer, r: integer, p: integer, vs: integer, vr: integer, vp: integer);
-#c "loft_crt_slot_set" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+fn c_slot_get(out: vector<integer>, s: integer, r: integer, p: integer, fld: integer, pp: integer) -> integer;
+#c "loft_crt_slot_get" "int64_t(int64_t*, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+fn c_slot_move(tp: integer, wkt: integer, pp: integer, s: integer, r: integer, p: integer, ss: integer, sr: integer, sp: integer);
+#c "loft_crt_slot_move" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+fn c_slot_set(raw: integer, wkt: integer, pp: integer, s: integer, r: integer, p: integer, vs: integer, vr: integer, vp: integer);
+#c "loft_crt_slot_set" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_log(sev: integer, m: text, mlen: integer, f: text, flen: integer, line: integer);
 #c "loft_crt_log" "void(int64_t, const char*, int64_t, const char*, int64_t, int64_t)"
+fn c_log_on(sev: integer, f: text, flen: integer) -> integer;
+#c "loft_crt_log_on" "int64_t(int64_t, const char*, int64_t)"
 fn c_pg_load_key(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer, refusal: text, rlen: integer, content: integer, coll: integer, kind: integer, key: integer, tkey: text, tlen: integer, is_text: integer) -> integer;
 #c "loft_crt_pg_load_key" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t, const char*, int64_t, int64_t, int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
 fn c_pg_load_keys(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer, refusal: text, rlen: integer, content: integer, coll: integer, kind: integer, ls: integer, lr: integer, lp: integer, is_text: integer) -> integer;
@@ -764,14 +766,14 @@ pub fn place_ref_to(to: integer, store: integer, rec: integer, pos: integer) {
 }
 #c_twin "loft_twin_place_ref_to" "void(int64_t, int64_t, int64_t, int64_t)"
 
-fn c_slot_get_part(part: integer, s: integer, r: integer, p: integer, fld: integer) -> integer;
-#c "loft_crt_slot_get_part" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t)"
+fn c_slot_get_part(part: integer, s: integer, r: integer, p: integer, fld: integer, pp: integer) -> integer;
+#c "loft_crt_slot_get_part" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 
 // `OpGetSlotRef`'s answer (`slot_get`) written at the address `to`.
-pub fn slot_get_to(to: integer, s: integer, r: integer, p: integer, fld: integer) {
-  poke_ref(to, c_slot_get_part(0, s, r, p, fld), c_slot_get_part(1, s, r, p, fld), c_slot_get_part(2, s, r, p, fld));
+pub fn slot_get_to(to: integer, s: integer, r: integer, p: integer, fld: integer, pp: integer) {
+  poke_ref(to, c_slot_get_part(0, s, r, p, fld, pp), c_slot_get_part(1, s, r, p, fld, pp), c_slot_get_part(2, s, r, p, fld, pp));
 }
-#c_twin "loft_twin_slot_get_to" "void(int64_t, int64_t, int64_t, int64_t, int64_t)"
+#c_twin "loft_twin_slot_get_to" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 
 // `n` bytes moved from byte `from` to byte `to` of the address `base`, with no test of the
 // positions, as `peek_*` reads.
@@ -1119,9 +1121,10 @@ pub fn copy_closure(out: vector<integer>, tp: integer, store: integer, rec: inte
   c_copy_closure(out, tp, store, rec, pos, owned);
 }
 
-// `OpDemoteRec`: the record's field `fld` of type `tp` demoted to a child record.
-pub fn demote_rec(tp: integer, store: integer, rec: integer, pos: integer, fld: integer) {
-  c_demote_rec(tp, store, rec, pos, fld);
+// `OpDemoteRec`: the record's field `fld` of type `tp` demoted to a child record — a tagged
+// `wkt` record holding it at `pp` where the field links one (65535: none).
+pub fn demote_rec(tp: integer, wkt: integer, pp: integer, store: integer, rec: integer, pos: integer, fld: integer) {
+  c_demote_rec(tp, wkt, pp, store, rec, pos, fld);
 }
 
 // `OpStoreBuf` / `OpStoreBufOnly`: a return buffer in the host's store, or (`only`) the buffer
@@ -1228,23 +1231,28 @@ pub fn move_child_rec(tp: integer, fs: integer, fr: integer, fp: integer, ss: in
 }
 
 // `OpGetSlotRef`: what the slot cell at field `fld` reads as; in `out`.
-pub fn slot_get(out: vector<integer>, s: integer, r: integer, p: integer, fld: integer) {
-  c_slot_get(out, s, r, p, fld);
+pub fn slot_get(out: vector<integer>, s: integer, r: integer, p: integer, fld: integer, pp: integer) {
+  c_slot_get(out, s, r, p, fld, pp);
 }
 
 // `OpMoveSlotRef`: `slot = slot.f` through the cell at `(s, r, p)`.
-pub fn slot_move(tp: integer, s: integer, r: integer, p: integer, ss: integer, sr: integer, sp: integer) {
-  c_slot_move(tp, s, r, p, ss, sr, sp);
+pub fn slot_move(tp: integer, wkt: integer, pp: integer, s: integer, r: integer, p: integer, ss: integer, sr: integer, sp: integer) {
+  c_slot_move(tp, wkt, pp, s, r, p, ss, sr, sp);
 }
 
 // `OpSetSlotRef`: a whole write through the cell at `(s, r, p)`.
-pub fn slot_set(raw: integer, s: integer, r: integer, p: integer, vs: integer, vr: integer, vp: integer) {
-  c_slot_set(raw, s, r, p, vs, vr, vp);
+pub fn slot_set(raw: integer, wkt: integer, pp: integer, s: integer, r: integer, p: integer, vs: integer, vr: integer, vp: integer) {
+  c_slot_set(raw, wkt, pp, s, r, p, vs, vr, vp);
 }
 
 // `log_info` … `log_fatal` (`sev` 0 … 3) through the C runtime's logger.
 pub fn log(sev: integer, m: text, f: text, line: integer) {
   c_log(sev, m, m.size(), f, f.size(), line);
+}
+
+// `__log_on(severity, file)` (`@FR-R-QuietLog`): would `log` write a record of `sev` from `f`?
+pub fn log_on(sev: integer, f: text) -> boolean {
+  c_log_on(sev, f, f.size()) != 0
 }
 
 // `store_load_key(r, path, key)`: one record under an integer or a text key read from the image.
@@ -2682,4 +2690,97 @@ fn c_kernel_fetch(m: text, ml: integer, u: text, ul: integer, b: text, bl: integ
 // `http_fetch(method, url, body, headers)`: the request's id.
 pub fn kernel_fetch(m: text, u: text, b: text, h: text) -> integer {
   c_kernel_fetch(m, m.size(), u, u.size(), b, b.size(), h, h.size())
+}
+
+// ── `@FR-I-Position` / `@FR-I-Keep` / `@FR-I-Remove`: registered walks, slice bounds, cursor state ──
+
+fn c_live_walks() -> integer;
+#c "loft_crt_live_walks" "int64_t()"
+
+fn c_walk_begin(store: integer, rec: integer, pos: integer, lo: integer, lo_null: boolean, hi: integer, hi_null: boolean, flags: integer, site: integer, depth: integer, c_rec: integer) -> integer;
+#c "loft_crt_walk_begin" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+
+fn c_walk_vec(out: vector<integer>, store: integer, rec: integer, pos: integer, walk: integer) -> integer;
+#c "loft_crt_walk_vec" "int64_t(int64_t*, int64_t, int64_t, int64_t, int64_t, int64_t)"
+
+fn c_walk_step(store: integer, rec: integer, pos: integer, walk: integer) -> integer;
+#c "loft_crt_walk_step" "int64_t(int64_t, int64_t, int64_t, int64_t)"
+
+fn c_walk_is_last(store: integer, rec: integer, pos: integer, walk: integer) -> integer;
+#c "loft_crt_walk_is_last" "int64_t(int64_t, int64_t, int64_t, int64_t)"
+
+fn c_walk_item_at(walk: integer) -> integer;
+#c "loft_crt_walk_item_at" "int64_t(int64_t)"
+
+fn c_walk_end(walk: integer);
+#c "loft_crt_walk_end" "void(int64_t)"
+
+fn c_walk_end_frame(depth: integer);
+#c "loft_crt_walk_end_frame" "void(int64_t)"
+
+fn c_walk_reordered(store: integer, rec: integer, pos: integer);
+#c "loft_crt_walk_reordered" "void(int64_t, int64_t, int64_t)"
+
+fn c_text_slice_bound(s: text, bytes: integer, from: integer, till: integer, is_end: boolean) -> integer;
+#c "loft_crt_text_slice_bound" "int64_t(const char*, int64_t, int64_t, int64_t, int64_t)"
+
+fn c_view_slice_bound(store: integer, at: integer, from: integer, till: integer, is_end: boolean) -> integer;
+#c "loft_crt_view_slice_bound" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t)"
+
+fn c_coro_op(which: integer, c_rec: integer, a: integer, b: integer) -> integer;
+#c "loft_crt_coro_op" "int64_t(int64_t, int64_t, int64_t, int64_t)"
+
+fn c_coro_stage_rem(c_rec: integer, ckind: integer, tp: integer, cs: integer, cr: integer, cp: integer, es: integer, er: integer, ep: integer);
+#c "loft_crt_coro_stage_rem" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+
+pub fn live_walks() -> integer {
+  c_live_walks()
+}
+
+pub fn walk_begin(store: integer, rec: integer, pos: integer, lo: integer?, hi: integer?, flags: integer, site: integer, depth: integer, c_rec: integer) -> integer? {
+  c_walk_begin(store, rec, pos, lo ?? 0, lo == null, hi ?? 0, hi == null, flags, site, depth, c_rec)
+}
+
+pub fn walk_vec(out: vector<integer>, store: integer, rec: integer, pos: integer, walk: integer) {
+  c_walk_vec(out, store, rec, pos, walk);
+}
+
+pub fn walk_step(store: integer, rec: integer, pos: integer, walk: integer) -> integer? {
+  c_walk_step(store, rec, pos, walk)
+}
+
+pub fn walk_is_last(store: integer, rec: integer, pos: integer, walk: integer) -> boolean {
+  c_walk_is_last(store, rec, pos, walk) != 0
+}
+
+pub fn walk_item_at(walk: integer) -> integer? {
+  c_walk_item_at(walk)
+}
+
+pub fn walk_end(walk: integer) {
+  c_walk_end(walk);
+}
+
+pub fn walk_end_frame(depth: integer) {
+  c_walk_end_frame(depth);
+}
+
+pub fn walk_reordered(store: integer, rec: integer, pos: integer) {
+  c_walk_reordered(store, rec, pos);
+}
+
+pub fn text_slice_bound(s: text?, from: integer?, till: integer?, is_end: boolean) -> integer {
+  c_text_slice_bound(s ?? "", bytes_of(s), from ?? 0, till ?? 0, is_end)
+}
+
+pub fn view_slice_bound(store: integer, at: integer, from: integer?, till: integer?, is_end: boolean) -> integer {
+  c_view_slice_bound(store, at, from ?? 0, till ?? 0, is_end)
+}
+
+pub fn coro_op(which: integer, c_rec: integer, a: integer?, b: integer?) -> integer? {
+  c_coro_op(which, c_rec, a, b)
+}
+
+pub fn coro_stage_rem(c_rec: integer, ckind: integer, tp: integer, cs: integer, cr: integer, cp: integer, es: integer, er: integer, ep: integer) {
+  c_coro_stage_rem(c_rec, ckind, tp, cs, cr, cp, es, er, ep);
 }

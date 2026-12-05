@@ -63,19 +63,62 @@ pub const SLOT_BYTES: u32 = 4;
 /// written before carries) has [`SLOT_BYTES`]-wide slots and is read as it was written.
 pub const TAGGED: u32 = 0x8000_0000;
 
-/// `(Col-Inline)` — `STRIDE_FLD`'s next bit: this table keeps its entries IN the record, an
-/// entries array of `count × stride` bytes after the `count` tagged slots, an entry at its
-/// bucket's position.  A slot's first word is the entry's insertion number (`arena::NEXT_FLD`
-/// counts them, from 1), not an arena index: a walk in slot order sorts by it, so it follows
-/// the inserts and removes alone, never the seed.  A removal leaves [`TOMB`] (a keyed removal
-/// moves no other entry, `(Col-Remove)`); only a rebuild moves entries, and drops the
-/// tombstones, which `arena::FREE_FLD` counts.  Only tables that own their entries are made
-/// inline: a type a stored reference or a group shares is `linked`, and gets per-record entries
-/// in a borrowing table (`Stores::record_new`).
+/// `(Col-Inline)` — `STRIDE_FLD`'s next bit: this table keeps its entries IN the record, after
+/// the `count` tagged slots.  A slot's first word is the entry's insertion number
+/// (`arena::NEXT_FLD` counts them, from 1), not an arena index: a walk in slot order sorts by
+/// it, so it follows the inserts and removes alone, never the seed.  A removal leaves [`TOMB`]
+/// (a keyed removal moves no other entry, `(Col-Remove)`); only a rebuild moves entries, and
+/// drops the tombstones, which `arena::FREE_FLD` counts.  Only tables that own their entries
+/// are made inline: a type a stored reference or a group shares is `linked`, and gets
+/// per-record entries in a borrowing table (`Stores::record_new`).
 pub const INLINE: u32 = 0x4000_0000;
 
+/// `(S-Inline)` — `STRIDE_FLD`'s bit on an inline table whose entries are DENSE: entry number
+/// `n` lies at [`inline_pos`], in an area of [`inline_capacity`] places, so an empty bucket
+/// holds no entry space.  An inline table without it was written by a build that kept each
+/// entry at its bucket's position; a whole-image load converts such a table
+/// ([`inline_densify`]), and a paged read reads it as it was written.
+pub const DENSE: u32 = 0x2000_0000;
+
+/// `(S-Inline)` — `STRIDE_FLD`'s bit on a dense inline table whose buckets are NARROW: 4 bytes
+/// each, the top byte of the entry's tag above its insertion number ([`narrow_word`]), where a
+/// wide bucket keeps the insertion number and the whole tag in 8.  A rebuild decides it
+/// ([`narrow_fits`]): at most [`NARROW_MAX`] buckets, so the home bucket (the digest's bits
+/// 0–23) and the tag byte (bits 24–31) share no bit, and every key part read from the entry
+/// itself, because a narrow bucket keeps no tag to re-file by and the rebuild re-hashes each key.
+pub const NARROW: u32 = 0x1000_0000;
+
+/// The most buckets a narrow table has: the home bucket's bits stay below the tag's byte.
+pub const NARROW_MAX: u32 = 1 << 24;
+
+/// A narrow bucket's insertion-number bits.
+const NARROW_SEQ: u32 = 0x00FF_FFFF;
+
 /// A removed inline entry's slot: live for a probe walk, empty for a walk over the entries.
+/// The same word in a narrow bucket: insertion number `NARROW_SEQ` is never handed out (a
+/// narrow table holds at most `NARROW_MAX / 2` entries), so no live bucket reads as one.
 pub const TOMB: u32 = u32::MAX;
+
+/// `(S-Inline)` — a narrow bucket's word: the top byte of `tag` above insertion number `seq`.
+#[inline(always)]
+#[allow(clippy::inline_always)]
+#[must_use]
+pub fn narrow_word(tag: u32, seq: u32) -> u32 {
+    (tag & !NARROW_SEQ) | seq
+}
+
+/// The insertion number a bucket word names: the word itself in a wide bucket; in a narrow one
+/// its low 24 bits, an empty bucket (0) and a tombstone ([`TOMB`]) read as themselves.
+/// Branch-free: the bucket loops it sits in were written without a branch on whether a bucket
+/// is live (a key-order walk mispredicted on most buckets), and a select here put one back.
+#[inline(always)]
+#[allow(clippy::inline_always)]
+#[must_use]
+pub fn bucket_seq(word: u32, narrow: bool) -> u32 {
+    let tag_byte = 0_u32.wrapping_sub(u32::from(narrow)) & !NARROW_SEQ;
+    let tomb = 0_u32.wrapping_sub(u32::from(word == TOMB));
+    word & !(tag_byte & !tomb)
+}
 
 /// The bytes per entry in `STRIDE_FLD`: an element type's size is a `u16`, so the word's high
 /// half is free for the flags above and, on an inline table, its bucket count.
@@ -123,6 +166,21 @@ pub fn hash_inline() -> bool {
     *ON.get_or_init(|| !keys::env_set("LOFT_NO_HASH_INLINE") && hash_tag())
 }
 
+/// `LOFT_NO_HASH_NARROW=1` — `(S-Inline)`'s narrow bucket off: a rebuilt inline table keeps
+/// 8-byte buckets.  A writer's policy, read once: a reader reads either width (`@FR-Col-Layouts`).
+pub fn hash_narrow() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !keys::env_set("LOFT_NO_HASH_NARROW"))
+}
+
+/// Does an inline table of `count` buckets keyed by `keys` take narrow buckets when it is
+/// rebuilt ([`NARROW`])?  Not past [`NARROW_MAX`] buckets, and not when a key part is a text:
+/// re-hashing a text reads it from elsewhere in the store, which cost the rebuild more than the
+/// narrow bucket saves (@PLN238 P4a).
+fn narrow_fits(count: u32, keys: &[Key]) -> bool {
+    count <= NARROW_MAX && hash_narrow() && keys.iter().all(|k| k.type_nr.abs() != 6)
+}
+
 /// `LOFT_TRACE_HASH_LAYOUT=1` — each table made, grown or demoted names its layout on stderr,
 /// with the record that holds it: what a store holds is otherwise visible only in its bytes.
 fn trace_layout(event: &str, hash: &DbRef, from: Option<u32>, flags: u32) {
@@ -131,7 +189,9 @@ fn trace_layout(event: &str, hash: &DbRef, from: Option<u32>, flags: u32) {
         return;
     }
     let name = |f: u32| {
-        let kind = if f & INLINE != 0 {
+        let kind = if f & NARROW != 0 {
+            "inline narrow"
+        } else if f & INLINE != 0 {
             "inline"
         } else if f & TAGGED != 0 {
             "tagged"
@@ -161,29 +221,67 @@ struct Hdr {
     /// Bytes per entry, 0 for a table that borrows.
     stride: u32,
     inline: bool,
+    /// `(S-Inline)`: an inline table's 4-byte buckets ([`NARROW`]); `sb` is then 4.
+    narrow: bool,
 }
 
-/// The buckets of an inline table of `words` words past the reserved ones: the largest power
-/// of two whose slots and entries fit.
+/// `(S-Inline)` — the entries an inline table of `count` buckets holds before it is rebuilt,
+/// its live entries and its tombstones together: the places its entry area has.  Half the
+/// buckets, the load at which a miss's walk to an empty bucket stays short.
 #[inline]
 #[must_use]
-pub fn inline_count(words: u32, stride: u32) -> u32 {
-    let n = (u64::from(words) * 8 / u64::from(8 + stride)) as u32;
-    if n == 0 { 0 } else { 1 << n.ilog2() }
+pub fn inline_capacity(count: u32) -> u32 {
+    count.div_ceil(2)
 }
 
-/// The words an inline table of `count` buckets of `stride`-byte entries takes.
+/// Is an inline table of `count` buckets, `used` of them live or tombstones, due a rebuild
+/// before its next insert?  Its entry area is full: the one fullness rule of an inline table,
+/// which its sizing ([`inline_capacity`]) answers too.
 #[inline]
-fn inline_words(count: u32, stride: u32) -> u32 {
-    RESERVED_WORDS + count * (8 + stride) / 8
+fn inline_full(used: u32, count: u32) -> bool {
+    used >= inline_capacity(count)
+}
+
+/// `(S-Inline)` — where entry number `seq` (a live bucket's first word, from 1) of an inline
+/// table whose entries start at `e0` lies: the one place an entry's position is derived.
+#[inline(always)]
+#[allow(clippy::inline_always)]
+#[must_use]
+pub fn inline_pos(e0: u32, seq: u32, stride: u32) -> u32 {
+    e0 + (seq - 1) * stride
+}
+
+/// The buckets of `sb` bytes an inline table of `words` words past the reserved ones has: the
+/// largest power of two whose slots and entry area fit.
+#[inline]
+#[must_use]
+pub fn inline_count(words: u32, stride: u32, sb: u32) -> u32 {
+    // At two buckets or more the area is exactly half the buckets, so this bound is exact;
+    // one bucket still needs a whole place, which the loop below takes back.
+    let n = (u64::from(words) * 16 / u64::from(2 * sb + stride)) as u32;
+    if n == 0 {
+        return 0;
+    }
+    let mut n = 1 << n.ilog2();
+    while n > 0 && inline_words(n, stride, sb) - RESERVED_WORDS > words {
+        n >>= 1;
+    }
+    n
+}
+
+/// The words an inline table of `count` buckets of `sb` bytes and `stride`-byte entries takes:
+/// its slots and its entry area of [`inline_capacity`] places.
+#[inline]
+fn inline_words(count: u32, stride: u32, sb: u32) -> u32 {
+    RESERVED_WORDS + (count * sb + inline_capacity(count) * stride).div_ceil(8)
 }
 
 /// Byte offset of an inline table's entries array.
-/// `@FR-S-Inline`: entries follow the 8-byte slots.
+/// `@FR-S-Inline`: entries follow the `count` buckets of `sb` bytes (8, or 4 when [`NARROW`]).
 #[inline]
 #[must_use]
-pub fn ent0(count: u32) -> u32 {
-    BUCKET0 + count * 8
+pub fn ent0(count: u32, sb: u32) -> u32 {
+    BUCKET0 + count * sb
 }
 
 #[inline(always)]
@@ -195,11 +293,13 @@ fn hdr(store: &Store, claim: u32) -> Hdr {
     if flags & INLINE != 0 {
         // The count is recorded when the table is made (`inline_create`, `inline_rebuild`):
         // deriving it from the words is a division per access.
+        let narrow = flags & NARROW != 0;
         Hdr {
             count: inline_count_of(flags),
-            sb: 8,
+            sb: if narrow { 4 } else { 8 },
             stride,
             inline: true,
+            narrow,
         }
     } else {
         let sb = if flags & TAGGED != 0 { 8 } else { SLOT_BYTES };
@@ -208,6 +308,7 @@ fn hdr(store: &Store, claim: u32) -> Hdr {
             sb,
             stride,
             inline: false,
+            narrow: false,
         }
     }
 }
@@ -219,15 +320,24 @@ pub fn is_inline(store: &Store, claim: u32) -> bool {
     store.get_u32_raw(claim, STRIDE_FLD) & INLINE != 0
 }
 
-/// Bytes per bucket slot of table `claim`: 8 when it is tagged, [`SLOT_BYTES`] when not.
+/// Bytes per bucket slot of table `claim`: 8 when it is tagged, [`SLOT_BYTES`] when not, and 4
+/// on a narrow inline table, whose 4 bytes carry a tag byte too ([`NARROW`], [`tag_differs`]).
 #[inline]
 #[must_use]
 pub fn slot_bytes(store: &Store, claim: u32) -> u32 {
-    if store.get_u32_raw(claim, STRIDE_FLD) & TAGGED != 0 {
+    let flags = store.get_u32_raw(claim, STRIDE_FLD);
+    if flags & TAGGED != 0 && flags & NARROW == 0 {
         8
     } else {
         SLOT_BYTES
     }
+}
+
+/// Is table `claim` an inline table of narrow buckets ([`NARROW`])?
+#[inline]
+#[must_use]
+pub fn is_narrow(store: &Store, claim: u32) -> bool {
+    store.get_u32_raw(claim, STRIDE_FLD) & NARROW != 0
 }
 
 /// The bucket slots `words` words hold at `sb` bytes a slot — a shift, not a division: the
@@ -263,11 +373,17 @@ fn put_slot(store: &mut Store, claim: u32, sb: u32, at: u32, index: u32, tag: u3
     }
 }
 
-/// Does slot `at` of a table whose slots are `sb` bytes carry a tag other than `want`?  An
-/// untagged table answers no, so its walk reads every entry as it always did.
+/// Does slot `at` of a table whose slots are `sb` bytes carry a tag other than `want`?  A narrow
+/// bucket compares the tag's top byte; an untagged table answers no, so its walk reads every
+/// entry as it always did.
 #[inline]
 fn tag_differs(store: &Store, claim: u32, sb: u32, at: u32, want: u32) -> bool {
-    sb == 8 && store.get_u32_raw(claim, BUCKET0 + at * 8 + 4) != want
+    if sb == 8 {
+        store.get_u32_raw(claim, BUCKET0 + at * 8 + 4) != want
+    } else {
+        is_narrow(store, claim)
+            && (store.get_u32_raw(claim, BUCKET0 + at * 4) ^ want) & !NARROW_SEQ != 0
+    }
 }
 
 /// `LOFT_NO_HASH_TAG=1` — `(Col-Tag)` off: tables are created and rebuilt with untagged
@@ -406,39 +522,11 @@ pub(crate) fn sound(
             "hash table record {claim} says entries of {stride} bytes; its elements take {want}"
         ));
     }
+    if flags & INLINE != 0 {
+        return inline_sound(store, claim, room, flags, stride);
+    }
     let mut out = Vec::new();
     let mut used = 0u64;
-    if flags & INLINE != 0 {
-        let count = inline_count_of(flags);
-        let need = u64::from(RESERVED_WORDS) + u64::from(count) * u64::from(8 + stride) / 8;
-        if need > u64::from(room) {
-            return Err(format!(
-                "hash table record {claim} says {count} buckets and is {room} words"
-            ));
-        }
-        let e0 = ent0(count);
-        for at in 0..count {
-            let seq = store.get_u32_raw(claim, BUCKET0 + at * 8);
-            if seq != 0 {
-                used += 1;
-            }
-            if seq != 0 && seq != TOMB {
-                out.push((claim, e0 + at * stride));
-            }
-        }
-        let (live, tombs) = (
-            store.get_u32_raw(claim, INLINE_LEN_FLD),
-            store.get_u32_raw(claim, arena::FREE_FLD),
-        );
-        let said = u64::from(live) + u64::from(tombs);
-        if used > said || said > u64::from(count) {
-            return Err(format!(
-                "hash table record {claim} has {used} buckets in use of {count} and says \
-                 {live} entries and {tombs} removed"
-            ));
-        }
-        return Ok(out);
-    }
     let sb = if flags & TAGGED != 0 { 8 } else { SLOT_BYTES };
     let count = slots_in(room - RESERVED_WORDS, sb);
     let next = if stride == 0 {
@@ -490,6 +578,86 @@ pub(crate) fn sound(
     Ok(out)
 }
 
+/// [`sound`] for an INLINE table (`(S-Inline)`): its buckets and entry area lie inside its
+/// record, each live bucket names an entry place once, and its counts and next insertion number
+/// agree with what the buckets hold.  A table without `DENSE` is read as it was written, each
+/// entry at its bucket.
+fn inline_sound(
+    store: &Store,
+    claim: u32,
+    room: u32,
+    flags: u32,
+    stride: u32,
+) -> Result<Vec<(u32, u32)>, String> {
+    let mut out = Vec::new();
+    let mut used = 0u64;
+    // A table without `DENSE` is read as it was written, each entry at its bucket.
+    let dense = flags & DENSE != 0;
+    let narrow = flags & NARROW != 0;
+    let count = inline_count_of(flags);
+    if narrow && (!dense || count > NARROW_MAX) {
+        return Err(format!(
+            "hash table record {claim} says narrow buckets with {count} buckets{}",
+            if dense {
+                ""
+            } else {
+                " and entries at their buckets"
+            }
+        ));
+    }
+    let sb = if narrow { 4 } else { 8 };
+    let places = if dense { inline_capacity(count) } else { count };
+    let need = u64::from(RESERVED_WORDS)
+        + (u64::from(count) * u64::from(sb) + u64::from(places) * u64::from(stride)).div_ceil(8);
+    if need > u64::from(room) {
+        return Err(format!(
+            "hash table record {claim} says {count} buckets and is {room} words"
+        ));
+    }
+    let e0 = ent0(count, sb);
+    let mut named = vec![false; if dense { places as usize } else { 0 }];
+    for at in 0..count {
+        let seq = bucket_seq(store.get_u32_raw(claim, BUCKET0 + at * sb), narrow);
+        if seq != 0 {
+            used += 1;
+        }
+        if seq == 0 || seq == TOMB {
+            continue;
+        }
+        if !dense {
+            out.push((claim, e0 + at * stride));
+            continue;
+        }
+        if seq > places || named[seq as usize - 1] {
+            return Err(format!(
+                "hash table record {claim} names entry {seq} twice or past its {places} places"
+            ));
+        }
+        named[seq as usize - 1] = true;
+        out.push((claim, inline_pos(e0, seq, stride)));
+    }
+    let (live, tombs) = (
+        store.get_u32_raw(claim, INLINE_LEN_FLD),
+        store.get_u32_raw(claim, arena::FREE_FLD),
+    );
+    let said = u64::from(live) + u64::from(tombs);
+    if used > said || said > u64::from(places) {
+        return Err(format!(
+            "hash table record {claim} has {used} buckets in use of {count} and says \
+             {live} entries and {tombs} removed"
+        ));
+    }
+    // The next insertion number follows the ones handed out: an insert files at it, so one
+    // past the entry area would write outside the record.
+    let next = u64::from(store.get_u32_raw(claim, arena::NEXT_FLD).max(1));
+    if dense && next - 1 != said {
+        return Err(format!(
+            "hash table record {claim} hands out entry {next} next and says {said} filed"
+        ));
+    }
+    Ok(out)
+}
+
 /// The `DbRef` a bucket slot decodes to, or a null ref when it names nothing.
 ///
 /// For an owned entry `(chunk, offset)` is arithmetic against a chunk directory small
@@ -533,6 +701,8 @@ struct Entries {
     cap: u32,
     /// `(Col-Inline)`: entries sit in the table `claim` from byte `ent0`, at their bucket.
     inline: bool,
+    /// `(S-Inline)`: a bucket word carries a tag byte above the insertion number.
+    narrow: bool,
     claim: u32,
     ent0: u32,
 }
@@ -563,17 +733,21 @@ impl Entries {
             dir: 0,
             cap: 0,
             inline: true,
+            narrow: h.narrow,
             claim,
-            ent0: ent0(h.count),
+            ent0: ent0(h.count, h.sb),
         }
     }
 
-    /// The entry a probe at bucket `at` holding slot value `slot` compares: in place for an
-    /// inline table, through the arena otherwise.
+    /// The entry a probe's bucket holding slot value `slot` compares: in the table's own record
+    /// for an inline table (`slot` is its insertion number), through the arena otherwise.
     #[inline]
-    fn at_bucket(&self, store: &Store, slot: u32, at: u32) -> (u32, u32) {
+    fn at_bucket(&self, store: &Store, slot: u32) -> (u32, u32) {
         if self.inline {
-            (self.claim, self.ent0 + at * self.stride)
+            (
+                self.claim,
+                inline_pos(self.ent0, bucket_seq(slot, self.narrow), self.stride),
+            )
         } else {
             self.at(store, slot)
         }
@@ -592,6 +766,7 @@ impl Entries {
             dir,
             cap: arena::dir_capacity(store, dir),
             inline: false,
+            narrow: false,
             claim: 0,
             ent0: 0,
         }
@@ -834,7 +1009,7 @@ pub fn entry_ints(
             }
             continue;
         }
-        let (rec, pos) = entries.at_bucket(store, slot, at);
+        let (rec, pos) = entries.at_bucket(store, slot);
         if keys
             .iter()
             .zip(values)
@@ -859,7 +1034,7 @@ pub fn entry_ints(
         if keys::store(hash, stores).is_locked() {
             return None;
         }
-        let (claim, at) = inline_slot_for(hash, claim, tag, stores, &mut Vec::new());
+        let (claim, at) = inline_slot_for(hash, claim, tag, stores, keys, &mut Vec::new());
         let store = keys::mut_store(hash, stores);
         let entry = inline_file(store, hash.store_nr, claim, at, tag, true);
         for (k, v) in keys.iter().zip(values) {
@@ -927,7 +1102,7 @@ pub fn entry_one_int(
             break;
         }
         if (!h.inline || slot != TOMB) && !tag_differs(store, claim, sb, at, tag) {
-            let (rec, pos) = entries.at_bucket(store, slot, at);
+            let (rec, pos) = entries.at_bucket(store, slot);
             if store.get_int(rec, pos + kp) == value {
                 return Some(DbRef {
                     store_nr: hash.store_nr,
@@ -948,8 +1123,8 @@ pub fn entry_one_int(
         }
         let used =
             store.get_u32_raw(claim, INLINE_LEN_FLD) + store.get_u32_raw(claim, arena::FREE_FLD);
-        let entry = if is_full(used, count) {
-            let (claim, at) = inline_slot_for(hash, claim, tag, stores, &mut Vec::new());
+        let entry = if inline_full(used, count) {
+            let (claim, at) = inline_slot_for(hash, claim, tag, stores, keys, &mut Vec::new());
             inline_file(
                 keys::mut_store(hash, stores),
                 hash.store_nr,
@@ -1037,7 +1212,7 @@ pub fn entry_str(
             }
             continue;
         }
-        let (rec, pos) = entries.at_bucket(store, slot, at);
+        let (rec, pos) = entries.at_bucket(store, slot);
         if fast.matches(store, rec, pos) {
             return Some(DbRef {
                 store_nr: hash.store_nr,
@@ -1055,7 +1230,7 @@ pub fn entry_str(
         if keys::store(hash, stores).is_locked() {
             return None;
         }
-        let (claim, at) = inline_slot_for(hash, claim, tag, stores, &mut Vec::new());
+        let (claim, at) = inline_slot_for(hash, claim, tag, stores, keys, &mut Vec::new());
         let store = keys::mut_store(hash, stores);
         let entry = inline_file(store, hash.store_nr, claim, at, tag, true);
         let text = store.set_str(value);
@@ -1126,16 +1301,15 @@ fn half_load() -> bool {
     *ON.get_or_init(|| !keys::env_set("LOFT_NO_HALF_LOAD"))
 }
 
-/// Is a table of `room` words holding `length` entries due a rebuild before the next?
+/// Is an arena table of `elms` buckets holding `length` entries due a rebuild before the next?
+/// (An inline table asks [`inline_full`].)
 ///
-/// `elms = 2·(room - RESERVED_WORDS)`, so `length + RESERVED_WORDS >= room` is
-/// `length >= elms / 2`: the table is rebuilt at HALF full.  It was three quarters
-/// (`length * 2 / 3` in the same test), which is where linear probing turns: a probe here
-/// is a dependent read of the entry, with no fingerprint to reject on, and a miss walks
-/// to the first empty bucket — 8.5 buckets at 0.75 against 2.5 at 0.5.  A table filled
-/// to just under the old threshold measured 2.30 key compares a hit and 5.36 a miss
-/// (`bench/portal/analysis/keyed.md`).  The price is the bucket array, 4 bytes a slot:
-/// ~10.7 bytes an entry averaged over a doubling instead of ~7.1.
+/// The table is rebuilt at HALF full.  A miss walks to the first empty bucket, through every
+/// tombstone a removal left: 2.5 buckets at 0.5 against 8.5 at 0.75, and a tag rejects a
+/// wrong bucket but does not shorten the walk.  Measured on the dense inline table (@PLN238):
+/// at 7/8 an absent-key lookup is 2.3× slower, 4× after removing half, and the keyed lane's
+/// `hash_find` 37 % slower (`bench/portal/analysis/keyed.md`).  `LOFT_NO_HALF_LOAD=1` restores
+/// three quarters for an arena table.
 fn is_full(length: u32, elms: u32) -> bool {
     if half_load() {
         length * 2 >= elms
@@ -1410,7 +1584,7 @@ pub(crate) fn reserve_with_scratches(
         if u64::from(elms(keys::store(hash, stores), claim)) < target
             && let Ok(target) = u32::try_from(target)
         {
-            inline_rebuild(hash, claim, target, stores, scratches);
+            inline_rebuild(hash, claim, target, stores, keys, scratches);
         }
         return;
     }
@@ -1706,7 +1880,7 @@ pub fn find(hash_ref: &DbRef, stores: &[Store], keys: &[Key], key: &[Content]) -
         }
         let skip = (entries.inline && slot == TOMB) || tag_differs(store, claim, sb, index, tag);
         if !skip {
-            let (r, p) = entries.at_bucket(store, slot, index);
+            let (r, p) = entries.at_bucket(store, slot);
             record = DbRef {
                 store_nr: hash_ref.store_nr,
                 rec: r,
@@ -1987,7 +2161,7 @@ fn probe(
             }
             continue;
         }
-        let (rec, pos) = entries.at_bucket(store, slot, at);
+        let (rec, pos) = entries.at_bucket(store, slot);
         if same(rec, pos) {
             return (rec, pos);
         }
@@ -2015,7 +2189,7 @@ pub fn remove(hash_ref: &DbRef, rec: &DbRef, stores: &mut [Store], keys: &[Key])
         return 0;
     }
     if is_inline(keys::store(hash_ref, stores), claim) {
-        return inline_remove(hash_ref, claim, rec, stores);
+        return inline_remove(hash_ref, claim, rec, stores, keys);
     }
     let length = keys::store(hash_ref, stores).get_u32_raw(claim, LEN_FLD);
     if length == 0 {
@@ -2414,115 +2588,270 @@ fn zero_table(store: &mut Store, claim: u32) {
 /// A new inline table of `count` buckets or more for `stride`-byte entries, owned by record
 /// `owner`: its slots empty, its insertion count at 1, no tombstones.  The caller writes the
 /// seed and the field.
+/// It starts with wide buckets: whether a table takes narrow ones needs its keys, which its
+/// first rebuild has ([`narrow_fits`]).
 fn inline_create(store: &mut Store, count: u32, stride: u32, owner: u32) -> u32 {
-    let claim = store.claim(inline_words(count, stride));
+    let claim = store.claim(inline_words(count, stride, 8));
     for fld in [SEED_FLD, SEED_FLD + 4, INLINE_LEN_FLD, arena::FREE_FLD] {
         store.set_u32_raw(claim, fld, 0);
     }
     store.set_u32_raw(claim, arena::OWNER_FLD, owner);
     store.set_u32_raw(claim, arena::NEXT_FLD, 1);
-    let count = inline_count(store.record_words(claim) - RESERVED_WORDS, stride);
-    store.set_u32_raw(claim, STRIDE_FLD, inline_flags(stride, count));
+    let count = inline_count(store.record_words(claim) - RESERVED_WORDS, stride, 8);
+    store.set_u32_raw(claim, STRIDE_FLD, inline_flags(stride, count, false));
     zero_table(store, claim);
     claim
 }
 
-/// The `STRIDE_FLD` word of an inline table of `count` buckets (a power of two).
-fn inline_flags(stride: u32, count: u32) -> u32 {
+/// The `STRIDE_FLD` word of an inline table of `count` buckets (a power of two), narrow or not.
+fn inline_flags(stride: u32, count: u32, narrow: bool) -> u32 {
     debug_assert!(count.is_power_of_two() && stride <= STRIDE_MASK);
-    stride | TAGGED | INLINE | (count.trailing_zeros() << COUNT_SHIFT)
+    debug_assert!(!narrow || count <= NARROW_MAX);
+    let width = if narrow { NARROW } else { 0 };
+    stride | TAGGED | INLINE | DENSE | width | (count.trailing_zeros() << COUNT_SHIFT)
 }
 
-/// Rebuild inline table `claim` at `want` buckets or more: every live entry moved to its
-/// bucket in the new record by its tag, the tombstones dropped, the seed, the insertion count
-/// and the length carried; the field repointed and the old record freed.  Answers the new
-/// table.  This is the one place an inline entry moves (besides a store's load), and every
-/// view of an entry ends at it (`binding.md` B-Disturb, a keyed add).
+/// Each insertion number's place after an inline table's rebuild (`(S-Inline)`): the live
+/// numbers of `1 … handed`, in order, become `1 … live`; a removed one maps to 0.
+fn inline_ranks(store: &Store, claim: u32, h: &Hdr, handed: u32) -> Vec<u32> {
+    let mut rank = vec![0u32; handed as usize + 1];
+    for i in 0..h.count {
+        let seq = bucket_seq(store.get_u32_raw(claim, BUCKET0 + i * h.sb), h.narrow);
+        if seq != 0 && seq != TOMB && seq <= handed {
+            rank[seq as usize] = 1;
+        }
+    }
+    let mut live = 0;
+    for r in &mut rank {
+        if *r != 0 {
+            live += 1;
+            *r = live;
+        }
+    }
+    rank
+}
+
+/// Rebuild inline table `claim` at `want` buckets or more: every live entry re-filed in the new
+/// record by its tag, the tombstones dropped, the live entries renumbered `1 … live` in their
+/// insertion order and moved to those places (`(S-Inline)`), the seed and the length carried;
+/// the field repointed and the old record freed.  Answers the new table.  This is the one place
+/// an inline entry moves (besides a store's load), and every view of an entry ends at it
+/// (`binding.md` B-Disturb, a keyed add).  The new table's bucket width is decided here
+/// ([`narrow_fits`]); a wide table's entries are re-filed by the tag their bucket keeps, a narrow
+/// one's by their keys re-hashed in insertion order, the order their entries lie in.
 fn inline_rebuild(
     hash: &DbRef,
     claim: u32,
     want: u32,
     stores: &mut [Store],
+    keys: &[Key],
     scratches: &mut Vec<(DbRef, DbRef)>,
 ) -> u32 {
-    let store = keys::mut_store(hash, stores);
+    let store = keys::store(hash, stores);
     // The entries move by copy, past `Store::write`: a locked store keeps its table.
     if !store.write_allowed(claim, STRIDE_FLD) {
         return claim;
     }
     let h = hdr(store, claim);
-    let new_claim = store.claim(inline_words(want, h.stride));
-    for fld in [
-        arena::OWNER_FLD,
-        SEED_FLD,
-        SEED_FLD + 4,
-        INLINE_LEN_FLD,
-        arena::NEXT_FLD,
-    ] {
-        let v = store.get_u32_raw(claim, fld);
-        store.set_u32_raw(new_claim, fld, v);
-    }
-    let new_count = inline_count(store.record_words(new_claim) - RESERVED_WORDS, h.stride);
-    store.set_u32_raw(new_claim, STRIDE_FLD, inline_flags(h.stride, new_count));
-    store.set_u32_raw(new_claim, arena::FREE_FLD, 0);
+    let handed = store.get_u32_raw(claim, arena::NEXT_FLD).max(1) - 1;
+    let removed = store.get_u32_raw(claim, arena::FREE_FLD) != 0;
+    // Each live insertion number's new one: with nothing removed since the last rebuild the
+    // numbers `1 … handed` are all live and keep their places, so the entries move in ONE copy
+    // and only the buckets are re-filed; after a removal, the live ones close up in order.
+    let renumber = removed.then(|| inline_ranks(store, claim, &h, handed));
+    // A narrow bucket keeps one byte of the tag: each live key is hashed again, before the new
+    // record is claimed (a claim may move the store's bytes).
+    let rehashed = h
+        .narrow
+        .then(|| inline_retag(hash, claim, &h, handed, renumber.as_deref(), stores, keys));
+    let store = keys::mut_store(hash, stores);
+    let new_claim = inline_successor(store, claim, h.stride, want, narrow_fits(want, keys));
     let nh = hdr(store, new_claim);
-    zero_table(store, new_claim);
     let mask = nh.count - 1;
-    let (old0, new0) = (ent0(h.count), ent0(nh.count));
+    let (old0, new0) = (ent0(h.count, h.sb), ent0(nh.count, nh.sb));
     let stride = h.stride as usize;
+    let filed = renumber
+        .as_ref()
+        .map_or(handed, |rank| rank.iter().copied().max().unwrap_or(0));
+    debug_assert!(filed <= inline_capacity(nh.count));
     let base = store.base_ptr();
-    // Every access through it is `read_unaligned` / `write_unaligned`.
-    #[allow(clippy::cast_ptr_alignment)]
-    let slot = |rec: u32, at: u32| unsafe {
-        base.add(rec as usize * 8 + (BUCKET0 + at * 8) as usize)
-            .cast::<u32>()
-    };
-    let mut moved: Vec<(u32, u32)> = Vec::new();
-    for i in 0..h.count {
-        let seq = unsafe { slot(claim, i).read_unaligned() };
-        if seq == 0 || seq == TOMB {
-            continue;
-        }
-        let tag = unsafe { slot(claim, i).add(1).read_unaligned() };
-        let mut at = tag & mask;
-        while unsafe { slot(new_claim, at).read_unaligned() } != 0 {
-            at = (at + 1) & mask;
-        }
-        let old_pos = old0 + i * h.stride;
-        let new_pos = new0 + at * h.stride;
+    if renumber.is_none() {
         unsafe {
-            slot(new_claim, at).write_unaligned(seq);
-            slot(new_claim, at).add(1).write_unaligned(tag);
             std::ptr::copy_nonoverlapping(
-                base.add(claim as usize * 8 + old_pos as usize),
-                base.add(new_claim as usize * 8 + new_pos as usize),
-                stride,
+                base.add(claim as usize * 8 + old0 as usize),
+                base.add(new_claim as usize * 8 + new0 as usize),
+                handed as usize * stride,
             );
         }
-        if !scratches.is_empty() {
-            moved.push((old_pos, new_pos));
-        }
     }
+    let to = Refile {
+        base,
+        claim,
+        new_claim,
+        old0,
+        new0,
+        stride: h.stride,
+        mask,
+        rank: renumber.as_deref(),
+        track: !scratches.is_empty(),
+    };
+    // Each pairing of source and width is its own loop (`refile_all`): one loop over a
+    // closure for all four kept the closure a call per entry and the width a runtime value.
+    let moved = if let Some(tags) = &rehashed {
+        let live = |&(seq, _): &(u32, u32)| to.rank.is_none_or(|rank| rank[seq as usize] != 0);
+        let src = (1_u32..).zip(tags.iter().skip(1).copied()).filter(live);
+        if nh.narrow {
+            refile_all::<4>(&to, src)
+        } else {
+            refile_all::<8>(&to, src)
+        }
+    } else {
+        // A wide source keeps the tag beside the insertion number: no key is read.
+        let word = |at: u32| unsafe {
+            base.add(claim as usize * 8 + at as usize)
+                .cast::<u32>()
+                .read_unaligned()
+        };
+        let src = (0..h.count).filter_map(|i| {
+            let seq = word(BUCKET0 + i * 8);
+            (seq != 0 && seq != TOMB).then(|| (seq, word(BUCKET0 + i * 8 + 4)))
+        });
+        if nh.narrow {
+            refile_all::<4>(&to, src)
+        } else {
+            refile_all::<8>(&to, src)
+        }
+    };
+    let store = keys::mut_store(hash, stores);
+    store.set_u32_raw(new_claim, arena::NEXT_FLD, filed + 1);
     install_table(hash, claim, new_claim, stores);
     // `@FR-I-Snapshot` — keep live snapshot `(rec, pos)` entries aimed at the rebuilt table.
     for (old_pos, new_pos) in moved {
+        let at = |rec, pos| DbRef {
+            store_nr: hash.store_nr,
+            rec,
+            pos,
+        };
         crate::database::Stores::replace_in_scratches_raw(
             scratches,
             stores,
             hash,
-            &DbRef {
-                store_nr: hash.store_nr,
-                rec: claim,
-                pos: old_pos,
-            },
-            &DbRef {
-                store_nr: hash.store_nr,
-                rec: new_claim,
-                pos: new_pos,
-            },
+            &at(claim, old_pos),
+            &at(new_claim, new_pos),
         );
     }
     new_claim
+}
+
+/// The empty table [`inline_rebuild`] files into: `want` buckets or more of the width `narrow`
+/// says, for `stride`-byte entries, carrying table `claim`'s owner, seed and live count, no
+/// tombstones.
+fn inline_successor(store: &mut Store, claim: u32, stride: u32, want: u32, narrow: bool) -> u32 {
+    let sb = if narrow { 4 } else { 8 };
+    let new_claim = store.claim(inline_words(want, stride, sb));
+    for fld in [arena::OWNER_FLD, SEED_FLD, SEED_FLD + 4, INLINE_LEN_FLD] {
+        let v = store.get_u32_raw(claim, fld);
+        store.set_u32_raw(new_claim, fld, v);
+    }
+    let mut count = inline_count(store.record_words(new_claim) - RESERVED_WORDS, stride, sb);
+    if narrow {
+        count = count.min(NARROW_MAX);
+    }
+    store.set_u32_raw(new_claim, STRIDE_FLD, inline_flags(stride, count, narrow));
+    store.set_u32_raw(new_claim, arena::FREE_FLD, 0);
+    zero_table(store, new_claim);
+    new_claim
+}
+
+/// Where [`inline_rebuild`] files a table's live entries: the store's bytes, the old table and
+/// its successor with their first entries, the entry stride, the successor's bucket mask, each
+/// insertion number's new one after a removal (`rank`), and whether the moves are wanted.
+struct Refile<'a> {
+    base: *mut u8,
+    claim: u32,
+    new_claim: u32,
+    old0: u32,
+    new0: u32,
+    stride: u32,
+    mask: u32,
+    rank: Option<&'a [u32]>,
+    track: bool,
+}
+
+/// Files each live `(insertion number, tag)` of `src` into the successor's `SB`-byte buckets
+/// at the tag's home or the first empty bucket past it, moving its entry when `rank` renumbers;
+/// the `(old, new)` entry positions when `track`, for the snapshots to follow.
+fn refile_all<const SB: u32>(
+    to: &Refile,
+    src: impl Iterator<Item = (u32, u32)>,
+) -> Vec<(u32, u32)> {
+    // Every access through it is `read_unaligned` / `write_unaligned`.
+    #[allow(clippy::cast_ptr_alignment)]
+    let slot = |at: u32| unsafe {
+        to.base
+            .add(to.new_claim as usize * 8 + (BUCKET0 + at * SB) as usize)
+            .cast::<u32>()
+    };
+    let mut moved = Vec::new();
+    for (seq, tag) in src {
+        let mut at = tag & to.mask;
+        while unsafe { slot(at).read_unaligned() } != 0 {
+            at = (at + 1) & to.mask;
+        }
+        let now = to.rank.map_or(seq, |rank| rank[seq as usize]);
+        let old_pos = inline_pos(to.old0, seq, to.stride);
+        let new_pos = inline_pos(to.new0, now, to.stride);
+        unsafe {
+            if SB == 4 {
+                slot(at).write_unaligned(narrow_word(tag, now));
+            } else {
+                slot(at).write_unaligned(now);
+                slot(at).add(1).write_unaligned(tag);
+            }
+            if to.rank.is_some() {
+                std::ptr::copy_nonoverlapping(
+                    to.base.add(to.claim as usize * 8 + old_pos as usize),
+                    to.base.add(to.new_claim as usize * 8 + new_pos as usize),
+                    to.stride as usize,
+                );
+            }
+        }
+        if to.track {
+            moved.push((old_pos, new_pos));
+        }
+    }
+    moved
+}
+
+/// The tag of each insertion number `0 … handed` of narrow inline table `claim`, its key hashed
+/// again where its entry lies — in insertion order, the order the entries lie in; 0 for a
+/// number not live (`rank` 0 after a removal, and 0 itself).  [`inline_rebuild`]'s source of
+/// tags for a table whose buckets keep only their top byte.
+fn inline_retag(
+    hash: &DbRef,
+    claim: u32,
+    h: &Hdr,
+    handed: u32,
+    rank: Option<&[u32]>,
+    stores: &[Store],
+    keys: &[Key],
+) -> Vec<u32> {
+    let store = keys::store(hash, stores);
+    let seed = read_seed(store, claim);
+    let e0 = ent0(h.count, h.sb);
+    (0..=handed)
+        .map(|q| {
+            if q == 0 || rank.is_some_and(|r| r[q as usize] == 0) {
+                return 0;
+            }
+            let entry = DbRef {
+                store_nr: hash.store_nr,
+                rec: claim,
+                pos: inline_pos(e0, q, h.stride),
+            };
+            tag_of(keys::hash(&entry, stores, keys, seed))
+        })
+        .collect()
 }
 
 /// The empty bucket an insert of `tag` takes in inline table `claim`, the table grown first
@@ -2533,20 +2862,22 @@ fn inline_slot_for(
     claim: u32,
     tag: u32,
     stores: &mut [Store],
+    keys: &[Key],
     scratches: &mut Vec<(DbRef, DbRef)>,
 ) -> (u32, u32) {
     let store = keys::store(hash, stores);
     let h = hdr(store, claim);
     let used = store.get_u32_raw(claim, INLINE_LEN_FLD) + store.get_u32_raw(claim, arena::FREE_FLD);
-    let claim = if is_full(used, h.count) {
-        inline_rebuild(hash, claim, h.count * GROWTH, stores, scratches)
+    let claim = if inline_full(used, h.count) {
+        inline_rebuild(hash, claim, h.count * GROWTH, stores, keys, scratches)
     } else {
         claim
     };
     let store = keys::store(hash, stores);
-    let mask = hdr(store, claim).count - 1;
+    let nh = hdr(store, claim);
+    let mask = nh.count - 1;
     let mut at = tag & mask;
-    while store.get_u32_raw(claim, BUCKET0 + at * 8) != 0 {
+    while store.get_u32_raw(claim, BUCKET0 + at * nh.sb) != 0 {
         at = (at + 1) & mask;
     }
     (claim, at)
@@ -2580,18 +2911,28 @@ fn inline_file_at(
     tag: u32,
     zero: bool,
 ) -> DbRef {
+    let narrow = is_narrow(store, claim);
     let h = Hdr {
         count,
-        sb: 8,
+        sb: if narrow { 4 } else { 8 },
         stride,
         inline: true,
+        narrow,
     };
     let seq = store.get_u32_raw(claim, arena::NEXT_FLD).max(1);
     store.set_u32_raw(claim, arena::NEXT_FLD, seq + 1);
-    put_slot(store, claim, 8, at, seq, tag);
+    if narrow {
+        store.set_u32_raw(claim, BUCKET0 + at * 4, narrow_word(tag, seq));
+    } else {
+        put_slot(store, claim, 8, at, seq, tag);
+    }
     let len = store.get_u32_raw(claim, INLINE_LEN_FLD);
     store.set_u32_raw(claim, INLINE_LEN_FLD, len + 1);
-    let pos = ent0(h.count) + at * h.stride;
+    debug_assert!(
+        seq <= inline_capacity(h.count),
+        "an inline insert past its entry area"
+    );
+    let pos = inline_pos(ent0(h.count, h.sb), seq, h.stride);
     if zero {
         unsafe {
             store
@@ -2636,7 +2977,7 @@ fn inline_add(
     }
     let seed = read_seed(keys::store(hash, stores), claim);
     let tag = tag_of(keys::hash(rec, stores, keys, seed));
-    let (claim, at) = inline_slot_for(hash, claim, tag, stores, scratches);
+    let (claim, at) = inline_slot_for(hash, claim, tag, stores, keys, scratches);
     let placed = inline_file(
         keys::mut_store(hash, stores),
         hash.store_nr,
@@ -2697,15 +3038,15 @@ fn inline_demote(
         store.get_u32_raw(table, STRIDE_FLD),
     );
     trace_layout("demoted", hash, Some(was), now);
-    let e0 = ent0(h.count);
+    let e0 = ent0(h.count, h.sb);
     let mut bytes = vec![0u8; h.stride as usize];
     for at in 0..h.count {
         let store = keys::mut_store(hash, stores);
-        let seq = store.get_u32_raw(claim, BUCKET0 + at * 8);
+        let seq = bucket_seq(store.get_u32_raw(claim, BUCKET0 + at * h.sb), h.narrow);
         if seq == 0 || seq == TOMB {
             continue;
         }
-        let old_pos = e0 + at * h.stride;
+        let old_pos = inline_pos(e0, seq, h.stride);
         let from = claim as usize * 8 + old_pos as usize;
         unsafe {
             std::ptr::copy_nonoverlapping(
@@ -2743,32 +3084,185 @@ fn inline_demote(
     keys::mut_store(hash, stores).delete(claim);
 }
 
+/// Is table `claim` an inline table written with each entry at its bucket's position — one a
+/// loader converts ([`inline_densify`])?
+#[must_use]
+pub fn written_at_buckets(store: &Store, claim: u32) -> bool {
+    store.get_u32_raw(claim, STRIDE_FLD) & (INLINE | DENSE) == INLINE
+}
+
+/// `(S-Inline)` — convert inline table `claim`, written with each entry at its bucket's position
+/// (no [`DENSE`]), in place: its live entries renumbered `1 … live` in their insertion order and
+/// moved to those places, every bucket re-filed by the tag it holds, the tombstones dropped.
+/// The record keeps its size and its bucket count: the dense table needs fewer words.  `Err`
+/// when the live entries outnumber the dense area's places (a table filled past half under
+/// `LOFT_NO_HALF_LOAD`), the table unchanged.
+///
+/// # Errors
+/// The live count and the places, as a sentence.
+pub fn inline_densify(store: &mut Store, claim: u32) -> Result<(), String> {
+    let flags = store.get_u32_raw(claim, STRIDE_FLD);
+    if flags & INLINE == 0 || flags & DENSE != 0 {
+        return Ok(());
+    }
+    let (count, stride) = (inline_count_of(flags), stride_of(flags));
+    // A table written at its buckets predates narrow buckets: its slots are 8 bytes, and stay so.
+    let (e0, mask, places) = (ent0(count, 8), count - 1, inline_capacity(count));
+    let mut live: Vec<(u32, u32, u32)> = Vec::new();
+    for at in 0..count {
+        let seq = store.get_u32_raw(claim, BUCKET0 + at * 8);
+        if seq != 0 && seq != TOMB {
+            live.push((seq, store.get_u32_raw(claim, BUCKET0 + at * 8 + 4), at));
+        }
+    }
+    let Ok(n) = u32::try_from(live.len()) else {
+        return Err(format!("hash table record {claim} holds too many entries"));
+    };
+    if n > places {
+        return Err(format!(
+            "hash table record {claim} holds {n} entries, past the {places} its buckets keep"
+        ));
+    }
+    live.sort_unstable_by_key(|&(seq, _, _)| seq);
+    let width = stride as usize;
+    let mut bytes = vec![0u8; live.len() * width];
+    let base = store.base_ptr();
+    for (i, &(_, _, at)) in live.iter().enumerate() {
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                base.add(claim as usize * 8 + (e0 + at * stride) as usize),
+                bytes.as_mut_ptr().add(i * width),
+                width,
+            );
+        }
+    }
+    // The buckets and the old entry area, emptied, then the dense area and the buckets written.
+    let room = store.record_words(claim) as usize * 8;
+    unsafe {
+        base.add(claim as usize * 8 + BUCKET0 as usize)
+            .write_bytes(0, room - BUCKET0 as usize);
+        std::ptr::copy_nonoverlapping(
+            bytes.as_ptr(),
+            base.add(claim as usize * 8 + e0 as usize),
+            bytes.len(),
+        );
+    }
+    for (num, &(_, tag, _)) in (1..).zip(&live) {
+        let mut at = tag & mask;
+        while store.get_u32_raw(claim, BUCKET0 + at * 8) != 0 {
+            at = (at + 1) & mask;
+        }
+        store.set_u32_raw(claim, BUCKET0 + at * 8, num);
+        store.set_u32_raw(claim, BUCKET0 + at * 8 + 4, tag);
+    }
+    store.set_u32_raw(claim, INLINE_LEN_FLD, n);
+    store.set_u32_raw(claim, arena::FREE_FLD, 0);
+    store.set_u32_raw(claim, arena::NEXT_FLD, n + 1);
+    store.set_u32_raw(claim, STRIDE_FLD, flags | DENSE);
+    Ok(())
+}
+
 /// [`remove`] on an inline table: the entry at `rec` leaves a tombstone, so no other entry
-/// moves.  Answers its insertion number, 0 when the table did not hold it.
-fn inline_remove(hash_ref: &DbRef, claim: u32, rec: &DbRef, stores: &mut [Store]) -> u32 {
-    let store = keys::mut_store(hash_ref, stores);
+/// moves.  Its place names its insertion number; its bucket is the one on its key's walk that
+/// holds that number.  Answers the number, 0 when the table did not hold it.
+fn inline_remove(
+    hash_ref: &DbRef,
+    claim: u32,
+    rec: &DbRef,
+    stores: &mut [Store],
+    keys: &[Key],
+) -> u32 {
+    let store = keys::store(hash_ref, stores);
     if !store.write_allowed(claim, INLINE_LEN_FLD) {
         return 0;
     }
     let h = hdr(store, claim);
-    let base = ent0(h.count);
+    let base = ent0(h.count, h.sb);
     if rec.rec != claim || rec.pos < base || h.stride == 0 {
         return 0;
     }
-    let at = (rec.pos - base) / h.stride;
-    if at >= h.count {
+    let want = (rec.pos - base) / h.stride + 1;
+    if want > inline_capacity(h.count) {
         return 0;
     }
-    let seq = store.get_u32_raw(claim, BUCKET0 + at * 8);
-    if seq == 0 || seq == TOMB {
+    let mask = h.count - 1;
+    let mut at = tag_of(keys::hash(rec, stores, keys, read_seed(store, claim))) & mask;
+    let store = keys::mut_store(hash_ref, stores);
+    let mut seq = 0;
+    for _ in 0..h.count {
+        let here = store.get_u32_raw(claim, BUCKET0 + at * h.sb);
+        if here == 0 {
+            break;
+        }
+        if bucket_seq(here, h.narrow) == want {
+            seq = want;
+            break;
+        }
+        at = (at + 1) & mask;
+    }
+    if seq == 0 {
         return 0;
     }
-    store.set_u32_raw(claim, BUCKET0 + at * 8, TOMB);
+    store.set_u32_raw(claim, BUCKET0 + at * h.sb, TOMB);
     let len = store.get_u32_raw(claim, INLINE_LEN_FLD);
     store.set_u32_raw(claim, INLINE_LEN_FLD, len.saturating_sub(1));
     let tombs = store.get_u32_raw(claim, arena::FREE_FLD);
     store.set_u32_raw(claim, arena::FREE_FLD, tombs + 1);
     seq
+}
+
+/// The inline table [`inline_key_pairs`] sweeps: its store and checked base, bucket count,
+/// entry stride, first entry, and the reference to an entry position.
+struct KeySpan<'a> {
+    store: &'a Store,
+    base: *const u8,
+    count: u32,
+    stride: u32,
+    e0: u32,
+    at: &'a dyn Fn(u32) -> DbRef,
+}
+
+/// [`inline_sorted`]'s sweep: `(key, position)` of each live entry of the table, in bucket
+/// order, for buckets of `SB` bytes.  `raw` names each key part's offset and form, `None` for a
+/// part read through [`keys::int_key_part`]; `None` when such a read fails.
+fn inline_key_pairs<const N: usize, const SB: u32>(
+    t: &KeySpan,
+    raw: &[Option<(u32, u8)>; N],
+    keys: &[Key],
+) -> Option<Vec<([i64; N], u32)>> {
+    // Branch-free: every slot's pair is written at the next free place and only a live slot
+    // moves that place on — whether a slot is live follows the key's hash, so a branch on it
+    // mispredicted on most slots.  A dead slot's entry bytes lie inside the checked record.
+    let base = t.base;
+    let mut pairs: Vec<([i64; N], u32)> = Vec::with_capacity(t.count as usize);
+    let spare = pairs.spare_capacity_mut();
+    let mut n = 0;
+    for slot in 0..t.count {
+        // A live word is neither 0 nor a tombstone at either width (a narrow one's number is at
+        // least 1 and never `NARROW_SEQ`), so the number is the word masked, live or not.  One
+        // comparison, `TOMB` wrapping to 0: the two-sided test compiled to a branch.
+        let word = raw_u32(base, BUCKET0 + slot * SB);
+        let live = word.wrapping_add(1) > 1;
+        let seq = if SB == 4 { word & NARROW_SEQ } else { word };
+        // A dead bucket's pair is written and not kept: its read goes to the first place.  The
+        // choice is a mask, not a select: the narrow sweep compiled the select to a branch.
+        let keep = 0_u32.wrapping_sub(u32::from(live));
+        let pos = inline_pos(t.e0, (seq & keep) | (1 & !keep), t.stride);
+        let mut key = [0_i64; N];
+        for ((part, k), r) in key.iter_mut().zip(keys).zip(raw) {
+            *part = match *r {
+                Some((off, 0)) => raw_i64(base, pos + off),
+                Some((off, 1)) => i64::from(raw_u32(base, pos + off).cast_signed()),
+                Some((off, _)) => i64::from(raw_u32(base, pos + off)),
+                None => keys::int_key_part(t.store, &(t.at)(pos), k)?,
+            };
+        }
+        spare[n].write((key, pos));
+        n += usize::from(live);
+    }
+    // SAFETY: the first `n` places were each written above (`n` never passes `slot`).
+    unsafe { pairs.set_len(n) };
+    Some(pairs)
 }
 
 /// [`records_sorted`] for an INLINE table whose key is one to four integer parts: one sweep of
@@ -2797,8 +3291,9 @@ fn inline_sorted<const N: usize>(
     if claim == 0 {
         return None;
     }
-    let (base, count, stride) = inline_span(store, claim)?;
-    let e0 = ent0(count);
+    let (base, h) = inline_span(store, claim)?;
+    let (count, stride) = (h.count, h.stride);
+    let e0 = ent0(count, h.sb);
     let at = |pos| DbRef {
         store_nr: hash_ref.store_nr,
         rec: claim,
@@ -2818,29 +3313,21 @@ fn inline_sorted<const N: usize>(
         let off = u32::from(k.position);
         (off + width <= stride).then_some((off, form))
     });
-    // Branch-free: every slot's pair is written at the next free place and only a live slot
-    // moves that place on — whether a slot is live follows the key's hash, so a branch on it
-    // mispredicted on most slots.  A dead slot's entry bytes lie inside the checked record.
-    let mut pairs: Vec<([i64; N], u32)> = Vec::with_capacity(count as usize);
-    let spare = pairs.spare_capacity_mut();
-    let mut n = 0;
-    for slot in 0..count {
-        let seq = raw_u32(base, BUCKET0 + slot * 8);
-        let pos = e0 + slot * stride;
-        let mut key = [0_i64; N];
-        for ((part, k), r) in key.iter_mut().zip(keys).zip(&raw) {
-            *part = match *r {
-                Some((off, 0)) => raw_i64(base, pos + off),
-                Some((off, 1)) => i64::from(raw_u32(base, pos + off).cast_signed()),
-                Some((off, _)) => i64::from(raw_u32(base, pos + off)),
-                None => keys::int_key_part(store, &at(pos), k)?,
-            };
-        }
-        spare[n].write((key, pos));
-        n += usize::from(seq != 0 && seq != TOMB);
-    }
-    // SAFETY: the first `n` places were each written above (`n` never passes `slot`).
-    unsafe { pairs.set_len(n) };
+    // The bucket width is a constant inside the sweep: read from the header, it kept the
+    // compiler from moving the per-part `match` out of the loop, a mispredicted jump per bucket.
+    let span = KeySpan {
+        store,
+        base,
+        count,
+        stride,
+        e0,
+        at: &at,
+    };
+    let mut pairs = if h.narrow {
+        inline_key_pairs::<N, 4>(&span, &raw, keys)?
+    } else {
+        inline_key_pairs::<N, 8>(&span, &raw, keys)?
+    };
     // The key alone: a hash's keys are unique, so the pairs never tie, and the comparison of
     // the key without the position was a third cheaper on a 5,000-entry sort.
     if N == 1 {
@@ -2883,20 +3370,21 @@ fn records_unordered(hash_ref: &DbRef, stores: &[Store]) -> Vec<DbRef> {
 /// The buckets are read through the base [`inline_span`] checked once — a checked read per
 /// bucket was a third of a key-order walk — into a vector sized by the live count.
 fn inline_slots(store: &Store, store_nr: u16, claim: u32) -> Vec<(u32, DbRef)> {
-    let Some((base, count, stride)) = inline_span(store, claim) else {
+    let Some((base, h)) = inline_span(store, claim) else {
         return Vec::new();
     };
-    let e0 = ent0(count);
+    let (count, stride) = (h.count, h.stride);
+    let e0 = ent0(count, h.sb);
     let mut out = Vec::with_capacity(live_len(store, claim) as usize);
     for at in 0..count {
-        let seq = raw_u32(base, BUCKET0 + at * 8);
+        let seq = bucket_seq(raw_u32(base, BUCKET0 + at * h.sb), h.narrow);
         if seq != 0 && seq != TOMB {
             out.push((
                 seq,
                 DbRef {
                     store_nr,
                     rec: claim,
-                    pos: e0 + at * stride,
+                    pos: inline_pos(e0, seq, stride),
                 },
             ));
         }
@@ -2931,19 +3419,36 @@ fn raw_i64(base: *const u8, off: u32) -> i64 {
 /// each offset is a bucket below `count` or an entry field below `stride`, inside the record.
 #[inline(always)]
 #[allow(clippy::inline_always)]
-fn inline_checked(store: &Store, claim: u32, kp: u32) -> Option<(*const u8, u32, u32)> {
-    let (base, count, stride) = inline_span(store, claim)?;
-    if kp + 8 > stride {
+fn inline_checked(store: &Store, claim: u32, kp: u32) -> Option<(*const u8, Hdr)> {
+    let (base, h) = inline_span(store, claim)?;
+    if kp + 8 > h.stride {
         return None;
     }
-    Some((base, count, stride))
+    Some((base, h))
 }
 
-/// [`inline_checked`] without a key: the base, bucket count and stride of an inline table whose
-/// record holds every bucket and entry its header names.
+/// Bucket `at` of an inline table read through its checked base: the insertion number it names
+/// (0 empty, [`TOMB`] removed) and whether it carries `tag` — the whole tag in a wide bucket,
+/// its top byte in a narrow one (`(S-Inline)`).
 #[inline(always)]
 #[allow(clippy::inline_always)]
-fn inline_span(store: &Store, claim: u32) -> Option<(*const u8, u32, u32)> {
+fn inline_probe(base: *const u8, h: &Hdr, at: u32, tag: u32) -> (u32, bool) {
+    if h.narrow {
+        let word = raw_u32(base, BUCKET0 + at * 4);
+        (bucket_seq(word, true), (word ^ tag) & !NARROW_SEQ == 0)
+    } else {
+        (
+            raw_u32(base, BUCKET0 + at * 8),
+            raw_u32(base, BUCKET0 + at * 8 + 4) == tag,
+        )
+    }
+}
+
+/// [`inline_checked`] without a key: the base and the header of an inline table whose record
+/// holds every bucket and entry its header names.
+#[inline(always)]
+#[allow(clippy::inline_always)]
+fn inline_span(store: &Store, claim: u32) -> Option<(*const u8, Hdr)> {
     let words = store.record_words(claim);
     if words <= RESERVED_WORDS
         || u64::from(claim) + u64::from(words) > u64::from(store.capacity_words())
@@ -2955,11 +3460,25 @@ fn inline_span(store: &Store, claim: u32) -> Option<(*const u8, u32, u32)> {
     if flags & INLINE == 0 {
         return None;
     }
-    let (stride, count) = (stride_of(flags), inline_count_of(flags));
-    if stride == 0 || inline_words(count, stride) > words {
+    let (stride, count, narrow) = (
+        stride_of(flags),
+        inline_count_of(flags),
+        flags & NARROW != 0,
+    );
+    let sb = if narrow { 4 } else { 8 };
+    if stride == 0 || inline_words(count, stride, sb) > words {
         return None;
     }
-    Some((base, count, stride))
+    Some((
+        base,
+        Hdr {
+            count,
+            sb,
+            stride,
+            inline: true,
+            narrow,
+        },
+    ))
 }
 
 /// [`entry_one_int`] on an inline table whose key is the 8-byte integer at `kp`: `None` where
@@ -2980,30 +3499,27 @@ pub fn inline_entry_int(
     stores: &mut [Store],
 ) -> Option<DbRef> {
     let store = keys::store(hash, stores);
-    let (base, count, stride) = inline_checked(store, claim, kp)?;
+    let (base, h) = inline_checked(store, claim, kp)?;
     let seed = u64::from(raw_u32(base, SEED_FLD)) | (u64::from(raw_u32(base, SEED_FLD + 4)) << 32);
     // `long_hash(v)` is `ints_hash(&[v])` by construction: one seeded word, one key word.
     let tag = tag_of(keys::long_hash(value, seed));
-    let (mask, e0) = (count - 1, ent0(count));
+    let (mask, e0) = (h.count - 1, ent0(h.count, h.sb));
     let mut at = tag & mask;
-    for _ in 0..count {
-        let seq = raw_u32(base, BUCKET0 + at * 8);
+    for _ in 0..h.count {
+        let (seq, same) = inline_probe(base, &h, at, tag);
         if seq == 0 {
             break;
         }
-        if seq != TOMB
-            && raw_u32(base, BUCKET0 + at * 8 + 4) == tag
-            && raw_i64(base, e0 + at * stride + kp) == value
-        {
+        if seq != TOMB && same && raw_i64(base, inline_pos(e0, seq, h.stride) + kp) == value {
             return Some(DbRef {
                 store_nr: hash.store_nr,
                 rec: claim,
-                pos: e0 + at * stride,
+                pos: inline_pos(e0, seq, h.stride),
             });
         }
         at = (at + 1) & mask;
     }
-    let pos = inline_insert_int(hash, claim, count, stride, at, tag, kp, value, stores);
+    let pos = inline_insert_int(hash, claim, &h, at, tag, kp, value, stores);
     (pos != 0).then_some(DbRef {
         store_nr: hash.store_nr,
         rec: claim,
@@ -3020,8 +3536,7 @@ pub fn inline_entry_int(
 fn inline_insert_int(
     hash: &DbRef,
     claim: u32,
-    count: u32,
-    stride: u32,
+    h: &Hdr,
     at: u32,
     tag: u32,
     kp: u32,
@@ -3032,26 +3547,34 @@ fn inline_insert_int(
         return 0;
     }
     let base = unsafe { keys::store(hash, stores).base_ptr().add(claim as usize * 8) }.cast_const();
-    let e0 = ent0(count);
+    let (count, stride) = (h.count, h.stride);
+    let e0 = ent0(count, h.sb);
     let len = raw_u32(base, INLINE_LEN_FLD);
-    if raw_u32(base, BUCKET0 + at * 8) != 0 || is_full(len + raw_u32(base, arena::FREE_FLD), count)
+    if raw_u32(base, BUCKET0 + at * h.sb) != 0
+        || inline_full(len + raw_u32(base, arena::FREE_FLD), count)
     {
         return 0;
     }
     let store = keys::mut_store(hash, stores);
     let base = unsafe { store.base_ptr().add(claim as usize * 8) };
     let seq = raw_u32(base, arena::NEXT_FLD).max(1);
-    let pos = e0 + at * stride;
+    let pos = inline_pos(e0, seq, stride);
     unsafe {
         base.add(arena::NEXT_FLD as usize)
             .cast::<u32>()
             .write_unaligned(seq + 1);
-        base.add((BUCKET0 + at * 8) as usize)
-            .cast::<u32>()
-            .write_unaligned(seq);
-        base.add((BUCKET0 + at * 8 + 4) as usize)
-            .cast::<u32>()
-            .write_unaligned(tag);
+        if h.narrow {
+            base.add((BUCKET0 + at * 4) as usize)
+                .cast::<u32>()
+                .write_unaligned(narrow_word(tag, seq));
+        } else {
+            base.add((BUCKET0 + at * 8) as usize)
+                .cast::<u32>()
+                .write_unaligned(seq);
+            base.add((BUCKET0 + at * 8 + 4) as usize)
+                .cast::<u32>()
+                .write_unaligned(tag);
+        }
         base.add(INLINE_LEN_FLD as usize)
             .cast::<u32>()
             .write_unaligned(len + 1);
@@ -3074,24 +3597,21 @@ pub fn inline_find_int(
     kp: u32,
     value: i64,
 ) -> Option<DbRef> {
-    let (base, count, stride) = inline_checked(store, claim, kp)?;
+    let (base, h) = inline_checked(store, claim, kp)?;
     let seed = u64::from(raw_u32(base, SEED_FLD)) | (u64::from(raw_u32(base, SEED_FLD + 4)) << 32);
     let tag = tag_of(keys::long_hash(value, seed));
-    let (mask, e0) = (count - 1, ent0(count));
+    let (mask, e0) = (h.count - 1, ent0(h.count, h.sb));
     let mut at = tag & mask;
-    for _ in 0..count {
-        let seq = raw_u32(base, BUCKET0 + at * 8);
+    for _ in 0..h.count {
+        let (seq, same) = inline_probe(base, &h, at, tag);
         if seq == 0 {
             break;
         }
-        if seq != TOMB
-            && raw_u32(base, BUCKET0 + at * 8 + 4) == tag
-            && raw_i64(base, e0 + at * stride + kp) == value
-        {
+        if seq != TOMB && same && raw_i64(base, inline_pos(e0, seq, h.stride) + kp) == value {
             return Some(DbRef {
                 store_nr,
                 rec: claim,
-                pos: e0 + at * stride,
+                pos: inline_pos(e0, seq, h.stride),
             });
         }
         at = (at + 1) & mask;
@@ -3179,12 +3699,15 @@ pub fn borrowed_find_int(
 pub fn inline_live_spans(store: &Store, claim: u32, mut span: impl FnMut(usize, usize)) {
     let h = hdr(store, claim);
     let base = claim as usize * 8;
-    span(base, ent0(h.count) as usize);
-    let e0 = ent0(h.count);
+    let e0 = ent0(h.count, h.sb);
+    span(base, e0 as usize);
     for at in 0..h.count {
-        let seq = store.get_u32_raw(claim, BUCKET0 + at * 8);
+        let seq = bucket_seq(store.get_u32_raw(claim, BUCKET0 + at * h.sb), h.narrow);
         if seq != 0 && seq != TOMB {
-            span(base + (e0 + at * h.stride) as usize, h.stride as usize);
+            span(
+                base + inline_pos(e0, seq, h.stride) as usize,
+                h.stride as usize,
+            );
         }
     }
 }
@@ -3201,12 +3724,12 @@ pub fn inline_slack(store: &Store, claim: u32) -> u32 {
     let h = hdr(store, claim);
     let live = store.get_u32_raw(claim, INLINE_LEN_FLD);
     let mut need = 16;
-    while is_full(live, need) {
+    while inline_full(live, need) {
         need *= GROWTH;
     }
     store
         .record_words(claim)
-        .saturating_sub(inline_words(need, h.stride))
+        .saturating_sub(inline_words(need, h.stride, h.sb))
 }
 
 #[cfg(test)]
@@ -3221,7 +3744,7 @@ mod zeroed_table {
     #[test]
     fn a_new_inline_table_holds_no_byte_it_did_not_write() {
         let mut s = Store::new(64);
-        let words = super::inline_words(16, 16);
+        let words = super::inline_words(16, 16, 8);
         let old = s.claim(words);
         s.poison_fill(old);
         s.delete(old);

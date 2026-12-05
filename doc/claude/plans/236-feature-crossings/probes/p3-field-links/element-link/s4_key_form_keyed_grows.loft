@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link to an element across the growth of its container: the alternatives (README.md § C12).
+// The key form of c10h.
+// EXPECT: 20 1 199
+struct Rec { n: integer, t: text }
+struct Book { by: hash<Rec[t]>, m: integer }
+fn bk() -> Book { b = Book { by: [], m: 0 }; b.by += [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }]; b }
+fn grow(key: text, b: Book) { for i in 0..200 { b.by += [Rec { n: i, t: "k{i}" }]; } b.by[key].n = 20; }
+fn main() { b = bk(); grow("two", b); println("{b.by["two"].n ?? -1} {b.by["one"].n ?? -1} {b.by["k199"].n ?? -1}"); }

@@ -484,7 +484,12 @@ pub fn hosted_split(
     let mut cx = Cx::new(data, stores, false);
     cx.open = true;
     let (mut carried, mut declined) = (HashSet::new(), Vec::new());
+    let relaid = program_laid_out_sources(data);
     for &d in export {
+        if let Some(why) = relaid.get(&data.def(d).source) {
+            declined.push((data.def(d).original_name().clone(), why.clone()));
+            continue;
+        }
         match bridge(&cx, d, "x") {
             Ok(_) => {
                 carried.insert(d);
@@ -494,6 +499,62 @@ pub fn hosted_split(
     }
     declined.sort_unstable();
     (carried, declined)
+}
+
+/// `@FR-L-Escape` (loft#2749) — the sources whose code reads a struct this PROGRAM lays out
+/// otherwise than the struct's library parsed alone does, each with why.  A fn field takes its
+/// closure half from the capturing lambdas assigned to it (`assigned_lambda_d_nr`), and one
+/// written outside the struct's own source is no part of the library's own parse: the unit
+/// built from that parse reads the field as four bytes and calls the routine without its
+/// captures.  Those sources interpret instead, which reads the program's layout.  A source is
+/// named when it declares such a struct, or when a definition of it names one in a field, a
+/// parameter, a return or a local.
+fn program_laid_out_sources(data: &Data) -> std::collections::HashMap<u16, String> {
+    let mut relaid: Vec<u32> = Vec::new();
+    for s in 0..data.definitions() {
+        let def = data.def(s);
+        if def.def_type() != crate::data::DefType::Struct {
+            continue;
+        }
+        let foreign = def.attributes().iter().any(|a| {
+            matches!(a.typedef.base(), Type::Function(..))
+                && a.assigned_lambda_d_nr != u32::MAX
+                && data.def(a.assigned_lambda_d_nr).closure_record() != u32::MAX
+                && data.def(a.assigned_lambda_d_nr).source != def.source
+        });
+        if foreign {
+            relaid.push(s);
+        }
+    }
+    let mut out = std::collections::HashMap::new();
+    if relaid.is_empty() {
+        return out;
+    }
+    let why = |s: u32| {
+        format!(
+            "`{}` holds a capturing closure the program stores, so its layout is the program's",
+            data.def(s).name()
+        )
+    };
+    for &s in &relaid {
+        out.entry(data.def(s).source).or_insert_with(|| why(s));
+    }
+    for d in 0..data.definitions() {
+        let def = data.def(d);
+        if out.contains_key(&def.source) {
+            continue;
+        }
+        let vars = &def.variables;
+        let named = relaid.iter().copied().find(|&s| {
+            def.returned().contains_def(s)
+                || def.attributes().iter().any(|a| a.typedef.contains_def(s))
+                || (0..vars.count()).any(|v| vars.tp(v).contains_def(s))
+        });
+        if let Some(s) = named {
+            out.insert(def.source, why(s));
+        }
+    }
+    out
 }
 
 /// The unit's exports: a bridge per function of `carried`, named over the library's whole

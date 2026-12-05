@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// The TLS half reads the crypto provider `loft::tls_provider` answers, built with the features
+// that build the TLS module (as `tests/c_https.rs` and `tests/tls_trust.rs` are).
+#![cfg(any(feature = "registry", feature = "remote-store"))]
 
 //! The web library's natives, loft's `net` component (`[native] component = "net"`;
 //! `src/c/components/net.c` over `src/c/loft_web.h`, built by `loft-components`), answer the same
@@ -171,14 +174,12 @@ fn start_tls_server() -> u16 {
     let key =
         PrivateKeyDer::from_pem_file(format!("{TLS_FIXTURES}server.key")).expect("server.key");
     let cfg = Arc::new(
-        rustls::ServerConfig::builder_with_provider(
-            rustls::crypto::ring::default_provider().into(),
-        )
-        .with_safe_default_protocol_versions()
-        .expect("ring supports the default versions")
-        .with_no_client_auth()
-        .with_single_cert(certs, key)
-        .expect("the fixture certificate and key match"),
+        rustls::ServerConfig::builder_with_provider(loft::tls_provider().into())
+            .with_safe_default_protocol_versions()
+            .expect("ring supports the default versions")
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .expect("the fixture certificate and key match"),
     );
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind a local port");
     let port = listener.local_addr().expect("local address").port();

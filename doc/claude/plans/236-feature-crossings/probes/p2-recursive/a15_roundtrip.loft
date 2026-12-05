@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// neighbour: text — {t:j} and Tree.parse treat a child as a nested value (LOFT.md).  EXPECT: true true
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn mk() -> Tree { Tree { key: 4, left: Tree { key: 2, left: Tree { key: 1 }, right: Tree { key: 3 } }, right: Tree { key: 6, left: Tree { key: 5 }, right: Tree { key: 7 } } } }
+fn main() { t = mk(); u = Tree.parse("{t:j}"); w = Tree.parse("{t}"); println("{u == t} {w == t}"); }

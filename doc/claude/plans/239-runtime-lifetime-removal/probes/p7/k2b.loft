@@ -1,0 +1,3 @@
+// k2b the copy declared in an OUTER scope, the vector in an inner block: the link would outlive its target
+struct N { v: integer, next: reference<N>? }
+fn main() { x = N { v: 0, next: null }; { ns = [N { v: 1, next: null }, N { v: 2, next: null }]; ns[0].next = ns[1]; x = ns[0]; x.v = 10; } println("{x.v} {x.next!.v}"); }

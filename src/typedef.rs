@@ -660,6 +660,7 @@ pub fn fill_all(data: &mut Data, database: &mut Stores, lexer: &mut Lexer, start
     // any hand-written enum.  Called unconditionally: the registration sweep
     // inside is a no-op when no `__nullable<>` enum exists (gate off), and the
     // field-rewrite arm is gated internally.
+    data.note_stored_ref_targets();
     synth_nullable_struct_fields(data, database, lexer);
     // Start from 0 (not start_def) so struct-enum variants defined in earlier
     // default library files are processed when later files trigger fill_all.
@@ -974,8 +975,11 @@ fn synth_nullable_struct_fields(data: &mut Data, database: &mut Stores, lexer: &
                     continue;
                 }
                 // `@FR-L-OutOfLine` — an out-of-line field spells absence as record 0, in its
-                // own four bytes; it needs no tag.
-                if data.field_is_out_of_line(host, a_nr) {
+                // own four bytes.  `@C182` (C18 step 5b): a STRUCT's `τ?` field takes the tag
+                // all the same, in the child record the link names, so the place of every
+                // `τ?` is a record whose tag says whether `τ` is there; `LOFT_NO_LINKED_TAG=1`
+                // keeps the link to `τ`.
+                if data.field_is_out_of_line(host, a_nr) && !crate::data::linked_tag_enabled() {
                     continue;
                 }
                 let Type::Optional(inner) = data.attr_type(host, a_nr) else {

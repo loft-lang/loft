@@ -23,14 +23,14 @@ pub const NONE = 65535;
 COPY_FRESH_DEST = 16384;
 COPY_TP_MASK = 16383;
 
-SCALAR_GETTERS = ["OpGetInt", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetByte", "OpGetByteNullable", "OpGetSingle", "OpGetFloat", "OpGetBoolean", "OpGetCharacter", "OpGetEnum"];
-IN_PLACE_SET_OPS = ["OpSetBoolean", "OpSetInt", "OpSetInt4", "OpSetInt4Raw", "OpSetCharacter", "OpSetSingle", "OpSetFloat", "OpSetByte", "OpSetByteNullable", "OpSetShort", "OpSetShortRaw", "OpSetEnum"];
+pub SCALAR_GETTERS = ["OpGetInt", "OpGetInt4", "OpGetInt4Raw", "OpGetInt4Full", "OpGetShort", "OpGetShortRaw", "OpGetShortFull", "OpGetByte", "OpGetByteNullable", "OpGetSingle", "OpGetFloat", "OpGetBoolean", "OpGetCharacter", "OpGetEnum"];
+pub IN_PLACE_SET_OPS = ["OpSetBoolean", "OpSetInt", "OpSetInt4", "OpSetInt4Raw", "OpSetCharacter", "OpSetSingle", "OpSetFloat", "OpSetByte", "OpSetByteNullable", "OpSetShort", "OpSetShortRaw", "OpSetEnum"];
 
 fn def_name(b: ir::Bundle, d: integer) -> text {
   ir_pass_tree::def_name(b, d)
 }
 
-fn in_list(list: vector<text>, name: text) -> boolean {
+pub fn in_list(list: vector<text>, name: text) -> boolean {
   for x in list {
     if x == name {
       return true;

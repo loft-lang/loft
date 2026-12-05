@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — field links against their neighbours (p3-field-links.md).
+// EXPECT: true true true false ((- 30 (- 35 -)) 60 (- 70 (- 80 -)))
+fn main() { b = Bag { n: 0 }; for k in [50, 30, 70, 20, 40, 60, 80, 35] { insert(b.root, k); }
+  r1 = remove(b.root, 20); r2 = remove(b.root, 40); r3 = remove(b.root, 50); r4 = remove(b.root, 99);
+  println("{r1} {r2} {r3} {r4} {sh(b.root)}"); }
+fn remove(slot: &Tree?, k: integer) -> boolean {
+  while slot != null && slot.key != k { if k < slot.key { slot = &slot.left; } else { slot = &slot.right; } }
+  if slot == null { return false; }
+  if slot.left == null { slot = slot.right; }
+  else if slot.right == null { slot = slot.left; }
+  else { slot.key = take_min(slot.right); }
+  true
+}
+fn take_min(slot: &Tree?) -> integer { while slot.left != null { slot = &slot.left; } k = slot.key!; slot = slot.right; k }
+fn insert(slot: &Tree?, k: integer) {
+  while slot != null { if k < slot.key { slot = &slot.left; } else { slot = &slot.right; } }
+  slot = Tree { key: k };
+}
+fn sh(t: Tree?) -> text { if t == null { return "-"; } "({sh(t.left)} {t.key} {sh(t.right)})" }
+struct Bag { root: Tree?, n: integer }
+struct Tree { key: integer, left: Tree?, right: Tree? }

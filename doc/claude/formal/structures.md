@@ -217,14 +217,20 @@ it may place blocks differently, but it must write each kind of block the same w
                   the element's (0 only on an arena table that borrows); an inline table's
                   slots and entries lie inside its record (S-Inline); no more slots are in use
                   than its counts say (an inline table's tombstones included), and the counts
-                  are no more than its slots; an arena (S-Arena) has a chunk record of at
+                  are no more than its slots — an inline table's no more than its entry area's
+                  places, each number named once and the next one to hand out one past them; an arena (S-Arena) has a chunk record of at
                   least its chunk's size for every index below its cursor and names no record
                   twice; each slot names an index below the cursor, once, or a record that
                   holds an element; the free list runs through indices below the cursor that
                   no slot names, each once.  The digests are not checked;
                 - a stored reference into its own store names a record of it and a byte
-                  inside that record.  An image not yet adopted still carries the slot it was
-                  written from, which the walk reads as "this store"; a reference into any
+                  inside that record from which a whole value of its target type lies inside
+                  the record, and the walk follows that place AS its target type — the bytes
+                  there may also be another value's (a vector's numbers), and only this walk
+                  makes a read through the reference safe.  Each place is walked once per
+                  type, after the value that names it, so references that form a ring or a
+                  long chain end the walk.  An image not yet adopted still carries the slot it
+                  was written from, which the walk reads as "this store"; a reference into any
                   other store is not part of the file;
                 - a nest deeper than 4096 is records that name each other.
               It reads struct fields, enum values, texts, vectors, sorted vectors, child
@@ -233,7 +239,9 @@ it may place blocks differently, but it must write each kind of block the same w
               stored reference.  It runs at EVERY LOAD (@C178): store_load,
               store_load_url and store_load_url_trusted run it on
               the image before anything else reads it, refusing (S-Gate's answer) when it
-              fails.  The lazy and paged loaders (store_bind_lazy, store_load_key and the
+              fails; the store upgrade runs it on an image written under another layout
+              UNDER THAT LAYOUT (the old types made rows for the walk), before the
+              conversion follows a number of it.  The lazy and paged loaders (store_bind_lazy, store_load_key and the
               other key, prefix, box and range loaders) copy each entry into the program's
               own store: a text or vector they bring in whose length claims more than its
               record holds is not copied, and the copy is a record claimed for its length
@@ -322,10 +330,21 @@ from elsewhere refuses on it.
               Index i (1-based) lies in the chunk and at the offset this tiling gives i − 1.
               A freed entry is threaded through its first 4 bytes.
   (S-Inline)  an INLINE table (Col-Inline) holds its entries in its own record: slot i is 8
-              bytes, an insertion sequence number at +0 (0 empty, 0xFFFFFFFF removed) and the
-              tag at +4, and its entry lies at 32 + count·8 + i·stride.  Its count is the largest
-              power of two the record holds at 8 + stride bytes per slot.  A walk yields entries
-              in sequence order; a removal leaves its tombstone until the table is rebuilt.
+              bytes, an insertion number n at +0 (0 empty, 0xFFFFFFFF removed) and the tag at
+              +4, and entry n lies at 32 + count·8 + (n − 1)·stride, in an entry area of
+              ⌈count / 2⌉ places — the entries a table holds, live and removed, before it is
+              rebuilt.  Its count is the largest power of two whose slots and entry area the
+              record holds.  The numbers handed out are 1 … live + removed, each once; a rebuild
+              renumbers the live entries 1 … live in their order.  A walk yields entries in
+              insertion order; a removal leaves its tombstone, and its entry's place, until the
+              table is rebuilt.  The header's DENSE bit says so; a table without it (placement
+              3) kept entry i at 32 + count·8 + i·stride, and a whole-image load converts it.
+              A NARROW table (the header's NARROW bit, placement 5) has 4-byte slots: the
+              digest's bits 24–31 above a 24-bit insertion number (the empty and removed
+              words as above, number 0xFFFFFF never handed out), at most 2^24 buckets, its
+              entry area at 32 + count·4.  A rebuild decides it: a table with no text key part
+              and at most 2^24 buckets is narrow unless LOFT_NO_HASH_NARROW is set, and its
+              rebuild hashes each live key again, read in insertion order.
 ```
 
 **In words.** Five numbers in a fixed header, then a run of slots; a slot names an entry by

@@ -360,11 +360,18 @@ diagnostic, and control falls through to the code after the `match` — `tail_se
 `deliver_in` counted a jump it then discarded.  Loft drops the value of any expression statement
 silently (`N::B { v: 7 };` too).
 
-## The loft-in-loft list
+Open: the passes gate is 827 of 829 on the tree that carries `@FR-R-QuietLog`.  The two
+differences are `(R-LoopRecord)`'s port gap, in `tests/scripts/157-loop-record.loft` and
+`157-a-constructor-call-builds-its-literal-in-place.loft` (`n_main`): Rust declares the kept
+record `v = null` at the loop prelude and the port does not.  With `LOFT_NO_LOOP_RECORD=1`
+both agree.
 
-`selfhost/bench/loft_in_loft.list` names the programs the loft-written toolchain carries end to
-end, and `selfhost/bench/lil_check.py` holds them as a gate.  A listed program must pass both
-halves:
+## The loft-in-loft gate
+
+`selfhost/bench/lil_check.py` holds the plain corpus end to end, and
+`selfhost/bench/loft_in_loft.fails.tsv` records only the holdouts that do not pass yet, with each
+half's reason (`<program>\t<interpreter>\t<compiler>`).  Every plain corpus program not listed
+there must pass both halves:
 
 - **interpreter** — the whole loft path (elaborator, scope pass, IR passes, bytecode writer,
   runner: `run_front.loft`, the `front` layer of `run_image_survey.py`) prints what
@@ -372,8 +379,10 @@ halves:
 - **compiler** — the C generator in loft writes the Rust writer's unit byte for byte, and it
   builds and runs alike (`cgen_survey.py --run`).
 
-`lil_check.py` checks the list and fails naming the half a program lost;
-`lil_check.py --discover --write` re-pins it in the commit that moves it.  CI runs the check on
-every pull request that touches the compiler or the port (`.github/workflows/loft-in-loft.yml`,
-advisory).  The compiler half reads Rust's front-end image today: joining the loft front end to
-the loft C generator is the step that makes it loft from source to C.
+`lil_check.py` checks the corpus and fails on any unlisted failure or wrong-answer regression,
+reporting `FIXED` when a listed holdout starts passing; `lil_check.py --only-failing` re-checks
+just the holdouts, and `lil_check.py --write` prunes newly passing entries and refreshes reasons.
+CI runs the check on every pull request that touches the compiler or the port
+(`.github/workflows/loft-in-loft.yml`, advisory).  The compiler half reads Rust's front-end image
+today: joining the loft front end to the loft C generator is the step that makes it loft from
+source to C.

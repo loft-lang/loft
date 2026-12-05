@@ -155,7 +155,7 @@ fn test_158_hash_text_find_or_insert() {
   db = ByWord { rows: [] };
   words = ["pear", "fig", "pear", "plum", "fig", "pear", "kiwi", "plum", "pear"];
   for w in words {
-    found = db.rows[w];
+    found = &db.rows[w];
     if found == null { db.rows += [W { word: w, count: 1 }]; } else { found.count += 1; }
   }
   assert(len(db.rows) == 4, "four distinct words: len {len(db.rows)}");

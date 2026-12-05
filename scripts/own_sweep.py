@@ -85,9 +85,11 @@ def red_identity(line):
 # run's faults is a coincidence, and `matched` says so.
 ANSWERS = {"uaf": {"use-after-end", "wrong-end", "re-free", "double-end"},
            "wrong": {"out-of-scope", "use-after-end", "copied-lease"},
-           "re-free": {"re-free", "double-end", "wrong-end"},
+           "re-free": {"re-free", "double-end", "wrong-end", "unwritten-free"},
            "leak": {"leak"},
-           "wrong-free": {"wrong-end"}}
+           # A release of a slot nothing wrote frees the frame's leftover: the stack store
+           # (refused) or a stale reference's store (a re-free) — loft#2759.
+           "wrong-free": {"wrong-end", "unwritten-free"}}
 
 
 def matched(faults, red_kinds):

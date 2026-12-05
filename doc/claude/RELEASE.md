@@ -234,6 +234,26 @@ fixes and the occasional feature (not planned to be many, but not ruled out). No
 point releases; a point release off the monthly beat is for a genuine binary fix that cannot wait, not
 a routine tool.
 
+### A release's scope is fixed when it starts
+
+A release fixes **the issues known when it starts**, and then starts: its branch takes those
+fixes, and after that only fixes that turn a **red step it already has** green — a gate leg, a
+PR check, a checklist row.  An issue that pops up later — found by a probe, by a sibling stream,
+by a consumer, however serious, and a defect `main` already carries included — is **deferred**
+to the next cycle's branch.  The question before anything joins the release branch is *does it
+make one of the release's red steps green?*; when the answer is no, it waits.
+
+Without that boundary no work can run beside a release: every stream keeps finding things, each
+find restarts the gate, and the release is delayed indefinitely.  The deferred fix is not lost —
+it lands in the first PR after the release, on the same branch as the rest of that work.  A big project always has bugs, and a release that waits for the
+last one never ships: shipping with the bugs found after the start is how anything ships.
+
+Fixing every issue known at the start is itself a privilege of loft's position: there is little
+outside pressure, so issues arrive more slowly than they can be fixed.  Big projects with many
+users release WITH known issues, because more arrive than they can fix.  When loft goes public
+and the influx outgrows the fixing, this rule is revisited: the release then states its known
+issues instead of clearing them.
+
 ### Closing plans when the release merges
 
 Plans live in [`loft-lang/plans`](https://github.com/loft-lang/plans); GitHub's
@@ -386,6 +406,44 @@ whose legs go red for environment reasons can never end in evidence.
 registry's own rules, so a library's defect would turn the toolchain's gate red — and
 § What forces a release says the registry is never release-coupled.  `revalidate-libs` stays:
 *does this loft break a shipped library* is the coupling that matters.
+
+### Running the gate: once, to the end
+
+The gate is about 180 jobs and takes over two and a half hours with the runners free; its
+slowest legs (the sanitizer and poison sweeps, valgrind, the lowering census, the msvc and
+Android sweeps, the whole-corpus sweep) report last.  A fix round that restarts it pays all of
+that again, so the gate is run as few times as the evidence needs:
+
+- **Its `ci.yml` legs ARE the CI run.**  The gate calls the whole `ci.yml` matrix (48 jobs), so
+  dispatching `ci.yml` beside it runs those jobs twice on the same runners and halves both.
+  Dispatch the gate alone.
+- **Before dispatching, run here the legs that find late reds** on the candidate's release
+  build: `./scripts/find_problems.sh --changed <sha the last gate ran on>` (the repo guards
+  the fixes since that run touch, e.g. `par_contexts`; with a clean tree a bare `--changed`
+  compares against HEAD and runs nothing),
+  `cargo test --release --test wrap loft_suite_whole_corpus -- --ignored`,
+  `python3 scripts/bind_census.py --loft target/release/loft --suite ../loft-suite --writer c
+  --check`, and `scripts/valgrind-sweep.sh`.  Each answers in minutes what the gate answers in
+  hours.
+- **Once dispatched, let it finish.**  A run is discovery: every red it finds is fixed on the
+  branch while it goes on, and the gate is dispatched again once, on the commit that carries
+  all the fixes.  Cancelling it for one fix throws away the reds the rest of it would have
+  found.
+- **Prove each fix with its own leg**, never with the gate: the failing test locally, or a
+  probe run of only that test on the runner that failed (`gh workflow run ci.yml -f os=…`
+  with its filter).
+- **A leg red for load** (a speed bar in `browser-threads`, an Android emulator that lost its
+  GPU) is re-run alone once the run has finished — `gh run rerun <run> --failed` — not
+  re-dispatched.
+- **Read a big run's jobs 30 at a time.**  For a run of the gate's size GitHub answers the
+  jobs list with HTTP 502 at 100 per page — which is what `gh run view --json jobs` asks
+  for, so it fails every time on that run.  Page it: `gh api "repos/loft-lang/loft/actions/
+  runs/<run>/jobs?filter=latest&per_page=30&page=<n>"` for n = 1…7 (`filter=latest` reads a
+  re-run's attempt).  `release-checklist.py` pages at 30 already; `pr_watch.py` asks for 100.
+- **A cancelled run keeps the gate's concurrency group until it reads `completed`**, so the
+  next dispatch waits behind it: confirm it (`gh run view <run> --json status`), and
+  `gh api -X POST repos/loft-lang/loft/actions/runs/<run>/force-cancel` one that stays
+  `in_progress`.
 
 ### WASM endpoint — our primary deliverable must work
 

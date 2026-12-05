@@ -1,0 +1,3 @@
+// k1 in-store links: elements of one vector link each other; read through the link
+struct N { v: integer, next: reference<N>? }
+fn main() { ns = [N { v: 1, next: null }, N { v: 2, next: null }]; ns[0].next = ns[1]; println("{ns[0].next!.v}"); }

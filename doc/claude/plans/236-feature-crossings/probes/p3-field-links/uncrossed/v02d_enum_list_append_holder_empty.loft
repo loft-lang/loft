@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — what the first batch did not cross (p3-field-links.md § The second batch).
+// A recursive enum as a list: a `&` parameter walks to the end and appends.  A holder's field that starts empty, one append.
+// EXPECT: 9,. 7
+enum Ls { Nil, Cons { v: integer, next: Ls } }
+struct Hold { l: Ls, n: integer }
+fn show(l: Ls) -> text { match l { Nil => ".", Cons { v, next } => "{v},{show(next)}" } }
+fn mk() -> Ls { Cons { v: 1, next: Cons { v: 2, next: Cons { v: 3, next: Nil } } } }
+fn push(slot: &Ls, x: integer) { while slot is Cons { slot = &slot.next; } slot = Cons { v: x, next: Nil }; }
+fn main() { h = Hold { l: Nil, n: 7 }; push(h.l, 9); println("{show(h.l)} {h.n}"); }

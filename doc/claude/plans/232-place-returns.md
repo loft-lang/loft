@@ -41,6 +41,10 @@ declaring a generator `-> &iterator<T>`, or returning conflicting `&text` kinds.
 
 - **Q1 — Lift `(F-Ret)`'s `&T` return:** lift `-> &T` rather than dropping `(F-Ret)`'s carve-out.
 - **Q2 — Plain bind `e = first(s)`:** follows the place — a view for records/collections (`@FR-B-View`) and a copy for scalars/text (`@FR-B-Copy`), with `e = &first(s)` linking in every case.
+  **Superseded for records (owner, 2026-12-03):** a bind semantically copies, whatever it binds, and the
+  copy is optimised away where it cannot be observed; `e = first(s)` is a copy and `e = &first(s)` is the link.
+  The call in a place position is unchanged.  Measured today `9 9`, to become `2 9`:
+  [236-feature-crossings/p2-recursive-types.md](236-feature-crossings/p2-recursive-types.md) § The owner's ruling on finding 4.
 - **Q3 — Temporary root `first(mk())`:** follows the place — reading and passing on work, `&first(mk())` is refused, and `e = first(mk())` materialises its own value (`@FR-O-Proxy`).
 - **Q4 — Branches:** accepted when every returned place lives in one parameter's lifetime (the caller pins the union of reached containers); refused when return paths span two parameters (`Deps [0, 1]`).
 - **Q5 — Scalar and text places:** built in Phase C alongside records; conflicting `&text` kinds (stack `text` variable vs store field/element) are checked at compile time.

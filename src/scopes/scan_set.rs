@@ -1690,7 +1690,17 @@ impl Scopes<'_> {
             // stripping only the deps left it owning a store nothing released — one leaked
             // record per call on `--native`, measured.  Two facts, one statement: an owner
             // frees what it owns.
-            function.clear_skip_free(v);
+            // A witnessed local keeps its never-free mark: the witness is the one thing that
+            // frees its stores (`@FR-O-Witness`, `witness::owner_witness_locals`).  Cleared, a
+            // VALUE-BRANCH bind's rebind freed the store it displaced — the arm temp's, which the
+            // temp's exit free released again — and a local rebound to a stored reference read
+            // freed the record it borrowed.  A CAPTURED local's element copy is the exception
+            // outside a value branch: it holds its copy itself, and the capture's record takes it.
+            if function.owner_witness(v).is_none()
+                || function.is_captured(v) && !super::witness::is_value_branch(unspanned_value)
+            {
+                function.clear_skip_free(v);
+            }
             // ...and the VECTOR arm below gives it back, for a different fact: there the
             // local names a buffer that owns the store, so the clear must precede the set or
             // the local frees the buffer's store at scope exit.
@@ -1746,6 +1756,7 @@ impl Scopes<'_> {
                 via.as_deref(),
                 disturbance_site(data, self.d_nr, &cause),
                 self.copy_is_observable(v),
+                function.var_source(v),
             );
         }
         // Companion to the !adopts_fresh_store (deep-copy) branch above for the
@@ -1833,6 +1844,7 @@ impl Scopes<'_> {
                     via.as_deref(),
                     disturbance_site(data, self.d_nr, &cause),
                     self.copy_is_observable(v),
+                    function.var_source(v),
                 );
             }
             rewritten_arms = rw;
@@ -1931,6 +1943,28 @@ impl Scopes<'_> {
                     viewed.push(d);
                 }
             }
+        }
+        // @PLN239 P3 S3 — a `?? return` arm's chain temp the value hands `v` WHOLE is moved
+        // into `v`: reset behind the bind, so `v` owns that store as it owns the other arms'
+        // and releases it plainly, where it used to stand down wherever it named the temp's
+        // store.  A witnessed local keeps the view (its witness releases).
+        // `LOFT_NO_NCR_ARM_MOVE=1` keeps the view.
+        // Only where every other arm hands `v` a fresh value: an arm that hands it another local
+        // (`else { x }`) makes `v` a view there, which releases nothing (S5's mixed local); and a
+        // captured `v` keeps the capture's own lowering (`insert_lift_let_go`).
+        let tails = branch_tail_vars(value);
+        if !crate::keys::env_set("LOFT_NO_NCR_ARM_MOVE")
+            && !self.owner_witness.contains_key(&v)
+            && !function.is_captured(v)
+            && tails.iter().all(|&t| function.name(t).starts_with("_ncr_"))
+        {
+            viewed.retain(|&t| {
+                let moves = function.name(t).starts_with("_ncr_") && tails.contains(&t);
+                if moves {
+                    self.moved_temps.push((ov, t));
+                }
+                !moves
+            });
         }
         self.note_lift_viewers(v, &viewed);
         self.prefix_released.truncate(prefix_from);
@@ -2062,6 +2096,7 @@ impl Scopes<'_> {
             // so the local owns either way and `(O-Opaque)`'s assumed borrow must not make
             // it an alias of the argument handed back (`@FR-B-Copy`).
             || (!function.is_argument(v)
+                && !place_return_callref(function, &set_value)
                 && crate::use_analysis::opaque_callref_record(
                     data,
                     self.d_nr,
@@ -2592,22 +2627,30 @@ impl Scopes<'_> {
         }
         if let Some(&w) = self.owner_witness.get(&v) {
             let kind = self.witness_kind(value, v, ov, function, data);
+            let plain_release = release_witness(w, self.witness_hook(function, data, v, w), data);
             let guarded_release = v_if(
                 Value::Call(
                     data.def_nr("OpDistinctStore"),
                     vec![Value::Var(w), Value::Var(v)],
                 ),
-                release_witness(w, self.witness_hook(function, data, v, w), data),
+                plain_release.clone(),
                 Value::Null,
             );
             match kind {
                 // `(H-Drop)`: the record a reassignment displaces is released AFTER the new
                 // value has been computed — so a mint releases what the witness held exactly as
                 // a mint that reads the local does.  Every copy into a witnessed local lands in
-                // a fresh store (`(O-Witness)`), so the identity guard declines nothing here.
+                // a fresh store (`(O-Witness)`), so the witness never names the new value's store
+                // and the release could be plain (@PLN239 P3 S2) — opt-in under
+                // `LOFT_WITNESS_PLAIN_MINT=1` until the store records read it (the guard is what
+                // tells them the witness and the new value are distinct stores).
                 WitnessSet::Mint | WitnessSet::MintReading => {
                     self.transfer_lift_to_witness(&set_value, data);
-                    witness_ops.push(guarded_release);
+                    witness_ops.push(if crate::keys::env_set("LOFT_WITNESS_PLAIN_MINT") {
+                        plain_release
+                    } else {
+                        guarded_release
+                    });
                     witness_ops.push(witness_points_at(w, v, data));
                 }
                 WitnessSet::Other => {
@@ -3220,6 +3263,7 @@ impl Scopes<'_> {
         crate::use_analysis::callref_join_first_bind(data, self.d_nr, function.tp(v), unspanned)
             .is_some()
             || (!function.is_argument(v)
+                && !place_return_callref(function, unspanned)
                 && crate::use_analysis::opaque_callref_record(
                     data,
                     self.d_nr,
@@ -3372,4 +3416,15 @@ fn disarm_at_release(free: Value, v: u16, temps: &[u16], data: &Data) -> Value {
         _ => None,
     });
     out
+}
+
+/// Is `value` a call through a function value whose type returns a PLACE (`fn(…) -> &τ?`)?
+/// Such a call hands back a place of an argument, never a value to own, so `(O-Opaque)`'s
+/// copy-or-adopt (loft#2078) does not reach its bind: the bind views the place
+/// (`@FR-B-RefType-Return`).
+fn place_return_callref(function: &Function, value: &Value) -> bool {
+    let Value::CallRef(f, _) = value.unspan() else {
+        return false;
+    };
+    matches!(function.tp(*f).peel_link(), Type::Function(.., c) if c.ret_ref())
 }

@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — an ancestor of a live link into a tree ends, and the link's next use is a WHOLE write (p3-field-links.md § D14).
+// Control: the next use is a FIELD write; refused.
+// EXPECT: error: cannot call
+struct T { v: integer, left: T?, right: T? }
+fn cut(t: T) { t.left = null; }
+fn main() { t = T { v: 1, left: T { v: 2, left: T { v: 3 } } }; n = &t.left.left; cut(t); n.v = 9; println("{t.left.v ?? -1}"); }

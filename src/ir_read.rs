@@ -503,6 +503,13 @@ fn read_data_with(stores: &Stores, root: DbRef, bodies: bool) -> Data {
             lr.field_str(stores, ds::USENAME_NAME).to_string(),
         )
     }));
+    let wrs = read_u32_list(
+        stores,
+        r.field_recvec(ds::DATA_WALK_REPLACED, ds::INT_STRIDE),
+    );
+    for &[d, p] in wrs.as_chunks::<2>().0 {
+        data.walk_replaced.entry(d).or_default().push(p as u16);
+    }
     data.rebuild_indices();
     data.fn_fields_settled = data.definitions();
     data
@@ -920,6 +927,22 @@ fn read_field_groups(stores: &Stores, parent: Record) -> Vec<LinkedFieldGroup> {
         .collect()
 }
 
+/// The variable flags `Function::from_snapshot` does not take: each store field with the setter
+/// that restores it once the function is built.  A flag stored and not listed here is lost on
+/// a cached run, so a new one is added to this table and to its writer together.
+const SIDE_FLAGS: [(u32, fn(&mut Function, u16)); 8] = [
+    (ds::VAR_ARM_CONSUMED, Function::set_arm_consumed),
+    (ds::VAR_WAS_LOOP_VAR, Function::served_as_loop_var),
+    (ds::VAR_PLACE_BUFFER, Function::mark_place_buffer),
+    (ds::VAR_REF_HOME, Function::mark_ref_home),
+    (ds::VAR_ITERATION_SOURCE, Function::set_iteration_source),
+    (ds::VAR_WALK_SCRATCH, Function::set_walk_scratch),
+    (ds::VAR_AMP_LINK, Function::set_amp_link),
+    (ds::VAR_MATERIALISED, |f, v| {
+        f.materialised_views.insert(v);
+    }),
+];
+
 /// Read the inlined `Function` (at `base`) of a `Definition` record: `name` /
 /// `file`, the nine codegen-read fields of each `Variable`, the `names` map
 /// (name → var_nr), and the `inline_ref_vars` set — all from the store, so the
@@ -931,52 +954,19 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
     let file = parent.field_str(stores, base + ds::FN_FILE).to_string();
     let vars_vec = parent.field_recvec(base + ds::FN_VARIABLES, ds::VARIABLE_STRIDE);
     let mut vars = Vec::with_capacity(vars_vec.len(stores) as usize);
-    let mut arm_consumed = Vec::new();
-    let mut loop_vars = Vec::new();
-    let mut place_buffers = Vec::new();
-    let mut ref_homes = Vec::new();
+    let mut flagged: Vec<(usize, u16)> = Vec::new();
     let mut viewed: Vec<Vec<u16>> = Vec::new();
     let mut join_owners: Vec<Vec<u16>> = Vec::new();
     for i in 0..vars_vec.len(stores) {
         let vr = vars_vec.get(i, stores);
-        if vr.field_bool(stores, ds::VAR_ARM_CONSUMED) {
-            arm_consumed.push(i as u16);
-        }
-        if vr.field_bool(stores, ds::VAR_WAS_LOOP_VAR) {
-            loop_vars.push(i as u16);
-        }
-        if vr.field_bool(stores, ds::VAR_PLACE_BUFFER) {
-            place_buffers.push(i as u16);
-        }
-        if vr.field_bool(stores, ds::VAR_REF_HOME) {
-            ref_homes.push(i as u16);
+        for (k, (field, _)) in SIDE_FLAGS.iter().enumerate() {
+            if vr.field_bool(stores, *field) {
+                flagged.push((k, i as u16));
+            }
         }
         viewed.push(read_dep_list(stores, vr, ds::VAR_VIEWED));
         join_owners.push(read_dep_list(stores, vr, ds::VAR_JOIN_OWNERS));
-        vars.push(RestoredVar {
-            name: vr.field_str(stores, ds::VAR_NAME).to_string(),
-            type_def: read_type_child(stores, vr.field_recvec(ds::VAR_TYPE_DEF, ds::TYPET_STRIDE)),
-            stack_pos: vr.field_int(stores, ds::VAR_STACK_POS) as u16,
-            uses: vr.field_int(stores, ds::VAR_USES) as u16,
-            argument: vr.field_bool(stores, ds::VAR_ARGUMENT),
-            stack_allocated: vr.field_bool(stores, ds::VAR_STACK_ALLOCATED),
-            skip_free: vr.field_bool(stores, ds::VAR_SKIP_FREE),
-            captured: vr.field_bool(stores, ds::VAR_CAPTURED),
-            caller_hidden_buf: vr.field_bool(stores, ds::VAR_CALLER_HIDDEN_BUF),
-            view_elided: vr.field_bool(stores, ds::VAR_VIEW_ELIDED),
-            lazy_buffer: vr.field_bool(stores, ds::VAR_LAZY_BUFFER),
-            deferred_first_bind: vr.field_bool(stores, ds::VAR_DEFERRED_FIRST_BIND),
-            linked_narrow: vr.field_bool(stores, ds::VAR_LINKED_NARROW),
-            store_text_link: vr.field_bool(stores, ds::VAR_STORE_TEXT_LINK),
-            user_named: vr.field_bool(stores, ds::VAR_USER_NAMED),
-            user_appended: vr.field_bool(stores, ds::VAR_USER_APPENDED),
-            copy_bound: vr.field_bool(stores, ds::VAR_COPY_BOUND),
-            buffer_witnessed: vr.field_bool(stores, ds::VAR_BUFFER_WITNESSED),
-            value_const: vr.field_bool(stores, ds::VAR_VALUE_CONST),
-            owner_witness: vr.field_int(stores, ds::VAR_OWNER_WITNESS) as u16,
-            rebind_orig: vr.field_int(stores, ds::VAR_REBIND_ORIG) as u16,
-            scope: vr.field_int(stores, ds::VAR_SCOPE) as u16,
-        });
+        vars.push(read_restored_var(stores, vr));
     }
     let names_vec = parent.field_recvec(base + ds::FN_NAMES, ds::NAMENR_STRIDE);
     let names = (0..names_vec.len(stores))
@@ -990,17 +980,8 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
         .collect();
     let inline_refs = read_dep_list(stores, parent, base + ds::FN_INLINE_REFS);
     let mut f = Function::from_snapshot(&name, &file, vars, names, inline_refs);
-    for v in arm_consumed {
-        f.set_arm_consumed(v);
-    }
-    for v in loop_vars {
-        f.served_as_loop_var(v);
-    }
-    for v in place_buffers {
-        f.mark_place_buffer(v);
-    }
-    for v in ref_homes {
-        f.mark_ref_home(v);
+    for (k, v) in flagged {
+        (SIDE_FLAGS[k].1)(&mut f, v);
     }
     for (v, list) in viewed.into_iter().enumerate() {
         f.set_viewed(v as u16, list);
@@ -1011,6 +992,35 @@ fn read_function(stores: &Stores, parent: Record, base: u32) -> Function {
         }
     }
     f
+}
+
+/// One `Variable` record of a stored `Function` as the `RestoredVar` codegen reads: the
+/// per-variable fields `read_function` does not gather into a set of its own.
+fn read_restored_var(stores: &Stores, vr: Record) -> RestoredVar {
+    RestoredVar {
+        name: vr.field_str(stores, ds::VAR_NAME).to_string(),
+        type_def: read_type_child(stores, vr.field_recvec(ds::VAR_TYPE_DEF, ds::TYPET_STRIDE)),
+        stack_pos: vr.field_int(stores, ds::VAR_STACK_POS) as u16,
+        uses: vr.field_int(stores, ds::VAR_USES) as u16,
+        argument: vr.field_bool(stores, ds::VAR_ARGUMENT),
+        stack_allocated: vr.field_bool(stores, ds::VAR_STACK_ALLOCATED),
+        skip_free: vr.field_bool(stores, ds::VAR_SKIP_FREE),
+        captured: vr.field_bool(stores, ds::VAR_CAPTURED),
+        caller_hidden_buf: vr.field_bool(stores, ds::VAR_CALLER_HIDDEN_BUF),
+        view_elided: vr.field_bool(stores, ds::VAR_VIEW_ELIDED),
+        lazy_buffer: vr.field_bool(stores, ds::VAR_LAZY_BUFFER),
+        deferred_first_bind: vr.field_bool(stores, ds::VAR_DEFERRED_FIRST_BIND),
+        linked_narrow: vr.field_bool(stores, ds::VAR_LINKED_NARROW),
+        store_text_link: vr.field_bool(stores, ds::VAR_STORE_TEXT_LINK),
+        user_named: vr.field_bool(stores, ds::VAR_USER_NAMED),
+        user_appended: vr.field_bool(stores, ds::VAR_USER_APPENDED),
+        copy_bound: vr.field_bool(stores, ds::VAR_COPY_BOUND),
+        buffer_witnessed: vr.field_bool(stores, ds::VAR_BUFFER_WITNESSED),
+        value_const: vr.field_bool(stores, ds::VAR_VALUE_CONST),
+        owner_witness: vr.field_int(stores, ds::VAR_OWNER_WITNESS) as u16,
+        rebind_orig: vr.field_int(stores, ds::VAR_REBIND_ORIG) as u16,
+        scope: vr.field_int(stores, ds::VAR_SCOPE) as u16,
+    }
 }
 
 /// Read a `vector<integer>` (field `off` of `slot`) as a `Vec<u32>`.

@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — field links through a library (p3-field-links.md).
+// Run: loft main.loft   (the library a file beside this one, names qualified)
+// EXPECT: true true 30 (((- 35 -) 40 -) 60 (- 70 ((- 75 -) 80 -))) 1,2,7,4,.
+use slotlib;
+fn main() { b = slotlib::Bag { n: 0 }; for k in [50, 30, 70, 20, 40, 60, 80, 35] { slotlib::insert(b.root, k); }
+  r1 = slotlib::remove(b.root, 20); r2 = slotlib::remove(b.root, 50); m = slotlib::take_min(b.root); slotlib::insert(b.root.right, 75);
+  // a link of the caller, bound to a field of a library type, handed to the library
+  l = slotlib::L { v: 1 }; cur = &l.next; slotlib::push_back(cur, 2); cur = &cur.next; slotlib::push_back(cur, 3); cur.v = 6;
+  slotlib::push_back(slotlib::nx(l), 4); p = &slotlib::nx(l); p = &p.next; p.v = 7;
+  println("{r1} {r2} {m} {slotlib::sh(b.root)} {slotlib::show(l)}"); }

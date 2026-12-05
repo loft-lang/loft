@@ -10,6 +10,9 @@
 // field (`d: In? = o.inner`) and of a vector element (`d: In? = vs[i]`) are the same shape:
 // the projection's dep names its base, and a dep must never read as ownership of it.
 //
+// Each local is only READ through: a write through it would make the bind a copy
+// (`@FR-B-Copy`), which owns its store and is freed at the reassignment by right.
+//
 // `scopes::nullable_view_locals` names these before the scan and marks them never-free.  The
 // two mixed-ownership shapes that DO own a store keep their machinery and are excluded: a
 // solely-owned minting call by the loft#1200 runtime flag, a view+mint mix by the owner
@@ -42,7 +45,7 @@ fn view_arg_field_then_mint(q: Out) -> integer {
   d = In { v: 11 };
   f1 = In { v: 777 };
   f2 = In { v: 888 };
-  d.v = 99;
+  assert(d.v == 11, "the local reads its mint: got {d.v}");
   q.inner.v
 }
 fn test_a_view_of_an_argument_field_is_not_freed_at_a_reassignment() {
@@ -60,8 +63,7 @@ fn view_local_field_then_view_arg(q: Out) -> integer {
   d = q.inner;
   f1 = In { v: 777 };
   f2 = In { v: 888 };
-  d.v = 99;
-  assert(q.inner.v == 99, "the write reaches the last view (q.inner): got {q.inner.v}");
+  assert(d.v == 71, "the local reads the last view (q.inner): got {d.v}");
   o.inner.v
 }
 fn test_a_view_of_a_local_field_is_not_freed_at_a_reassignment() {
@@ -78,7 +80,7 @@ fn view_elem_then_view_arg(q: Out) -> integer {
   d = q.inner;
   f1 = In { v: 777 };
   f2 = In { v: 888 };
-  d.v = 99;
+  assert(d.v == 71, "the local reads the last view (q.inner): got {d.v}");
   vs[1].v
 }
 fn test_a_view_of_a_vector_element_is_not_freed_at_a_reassignment() {

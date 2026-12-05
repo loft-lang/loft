@@ -44,8 +44,14 @@ fn is_width32(spec: ir::IntegerSpec) -> boolean {
 }
 
 // `LOFT_NO_C_INT32=1` holds every integer in `int64_t`.
-fn no_c_int32() -> boolean {
+pub fn no_c_int32() -> boolean {
   (env_variable("LOFT_NO_C_INT32") ?? "0") != "0"
+}
+
+// `@FR-B-RefType-Return` (`LinkTarget::of`): is `c` a scalar or text shape a stack-backed
+// `-> &T` function may return a C pointer to?
+pub fn is_link_target(c: text) -> boolean {
+  c == "int" || c == "int32" || c == "bool" || c == "text" || c == "enum" || c == "float" || c == "single" || c == "char"
 }
 
 // `Cx::ctype`: the C shape of `t`, nullable or not — a null is held in the same shape — or
@@ -82,27 +88,36 @@ pub fn returned_ref_param_of(d: ir::Definition) -> integer {
 // `@FR-B-RefType-Return` (`Cx::return_ctype`): C return shape of `d` under place-twin mask `places`.
 pub fn return_ctype(d: ir::Definition, places: integer) -> text? {
   r0 = d.returned[0] ?? return null;
-  if d.returned_ref && (base(r0) is TyRefVar) {
-    p = returned_ref_param_of(d);
-    if p >= 0 && p < len(d.attributes) {
-      match base(d.attributes[p]!.typedef[0] ?? ir::TyVoid) {
-        TyRefVar { inner: pin } => {
-          pb = base(pin);
-          c = ctype(pb) ?? "";
-          stack_kind = c == "int" || c == "bool" || c == "float" || c == "single" || c == "char" || c == "enum" || c == "text" || (pb is TyTuple);
-          if stack_kind {
-            arg_vars: vector<integer> = [for v in d.variables.variables if v.argument { v#index }];
-            store_param = (p < 63 && ((places >> p) & 1) != 0) || (p < len(arg_vars) && d.variables.variables[arg_vars[p]!]!.store_text_link);
-            if store_param {
-              return "ref";
-            }
-            return null;
+  if d.returned_ref {
+    match base(r0) {
+      TyRefVar { inner: ret_inner } => {
+        p = returned_ref_param_of(d);
+        if p >= 0 && p < len(d.attributes) {
+          match base(d.attributes[p]!.typedef[0] ?? ir::TyVoid) {
+            TyRefVar { inner: pin } => {
+              pb = base(pin);
+              c = ctype(pb) ?? "";
+              stack_kind = c == "int" || c == "bool" || c == "float" || c == "single" || c == "char" || c == "enum" || c == "text" || (pb is TyTuple);
+              if stack_kind {
+                arg_vars: vector<integer> = [for v in d.variables.variables if v.argument { v#index }];
+                store_param = (p < 63 && ((places >> p) & 1) != 0) || (p < len(arg_vars) && d.variables.variables[arg_vars[p]!]!.store_text_link);
+                if store_param {
+                  return "ref";
+                }
+                ic = ctype(ret_inner) ?? "";
+                if is_link_target(ic) {
+                  return "ptr({ic})";
+                }
+                return null;
+              }
+            },
+            _ => {},
           }
-        },
-        _ => {},
-      }
+        }
+        return "ref";
+      },
+      _ => {},
     }
-    return "ref";
   }
   ctype(r0)
 }

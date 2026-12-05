@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
+// Run: loft --lib libs use_lib.loft   (the library found through --lib)
+// EXPECT: 37 4 true -3 15 0
+use treelib::*;
+fn depth(t: Tree?) -> integer { if t == null { return 0; } l = depth(t.left); r = depth(t.right); 1 + if l > r { l } else { r } }
+fn main() { t = mk(); t = ins(t, 9); t = ins(t, 0); small = Tree { key: 1 }; e = Add { l: Num { v: 2 }, r: Neg { e: Num { v: 5 } } };
+  m = match e { Add { l, r } => ev(l) * 10 + ev(r), _ => -1 };
+  println("{tsum(t)} {depth(t)} {small < t} {ev(e)} {m} {t.left.left.left.key ?? -1}"); }

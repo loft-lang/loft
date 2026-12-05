@@ -190,6 +190,9 @@ pub(super) fn run_scan_phase(
         ncc_home: HashMap::default(),
         ncc_bound: HashMap::default(),
         lift_texts: Vec::new(),
+        cond_in_scope: false,
+        cond_stack: Vec::new(),
+        entry_inits: Vec::new(),
         ret_temp_counter: 0,
         paired_witness: HashMap::default(),
         minted_pairs: HashSet::default(),
@@ -198,6 +201,7 @@ pub(super) fn run_scan_phase(
         lift_join_witness: HashMap::default(),
         lift_extra_witnesses: HashMap::default(),
         lift_viewers: HashMap::default(),
+        lift_let_go: Vec::new(),
         late_owners: late_owners.clone(),
         skipped_viewers: HashSet::default(),
         value_hoists: Vec::new(),
@@ -214,6 +218,7 @@ pub(super) fn run_scan_phase(
         null_led_first,
         literal_moves,
         moved_buffer: None,
+        moved_temps: Vec::new(),
         split_binds: HashMap::default(),
         mentions: var_mentions_in(orig_code),
         sunk: sunk.clone(),
@@ -390,7 +395,13 @@ pub(super) fn run_scan_phase(
     }
     // loft#2145 — the view locals a `&` callee may rebind, and the snapshot of the store each
     // views.  Minted before the scan: `scan_args` protects the snapshot at every such call.
-    for v in view_rebind_locals(orig_code, &function, data, &scopes.owner_witness) {
+    for v in view_rebind_locals(
+        orig_code,
+        &function,
+        data,
+        &scopes.owner_witness,
+        &scopes.views_to_materialise,
+    ) {
         let name = format!("__vrb_{}", function.name(v));
         let tp = function.tp(v).without_deps();
         let w = function.add_temp_var(&name, &tp);
@@ -715,6 +726,16 @@ pub(super) fn run_scan_phase(
             bl.operators.insert(0, v_set(v, Value::Null));
         }
     }
+    if !scopes.entry_inits.is_empty() {
+        let mut inits: Vec<(u16, u16)> = scopes
+            .entry_inits
+            .iter()
+            .filter_map(|v| scopes.var_scope.get(v).map(|s| (*s, *v)))
+            .collect();
+        inits.sort_unstable();
+        inits.dedup();
+        prepend_scope_inits(&mut code, &inits);
+    }
     if !scopes.lift_texts.is_empty()
         && let Some(bl) = body_block_mut(&mut code)
     {
@@ -732,6 +753,7 @@ pub(super) fn run_scan_phase(
         &reassigned_locals(&scopes),
     );
     lazy_buffer_mints(&mut code, &mut function, data);
+    super::capture_builds::insert_lift_let_go(&mut code, &function, data, &scopes.lift_let_go);
     function.set_capture_builds(std::mem::take(&mut scopes.capture_build_backing));
     function.set_adopter_released(scopes.adopter_released.drain().collect());
     data.definitions[d_nr as usize].code = code;
@@ -1152,11 +1174,15 @@ pub(super) fn hidden_return_buffer_var(d_nr: u32, function: &Function, data: &Da
 /// release placed before a second one would be the only safe spelling of a rebind, and a
 /// local bound once never needs it.  A local the owner witness already carries has its own
 /// release protocol and is left to it; an argument is loft#1287's, a compiler temp is a slot.
+/// A MATERIALISED one is no view: it owns the copy its bind took (`@FR-B-Copy`), and the
+/// snapshot would mark that copy as the container's, so the store a write-back displaces from
+/// it was released by nothing.
 fn view_rebind_locals(
     code: &Value,
     function: &Function,
     data: &Data,
     owner_witness: &HashMap<u16, u16>,
+    materialised: &HashMap<u16, crate::scopes::disturbance::Disturbance>,
 ) -> Vec<u16> {
     let rebound = super::buffers::amp_rebound_locals(std::slice::from_ref(code), data);
     if rebound.is_empty() {
@@ -1176,6 +1202,7 @@ fn view_rebind_locals(
             !function.is_argument(v)
                 && !function.is_compiler_generated(v)
                 && !owner_witness.contains_key(&v)
+                && !materialised.contains_key(&v)
                 && matches!(
                     function.tp(v).base(),
                     Type::Reference(_, _) | Type::Enum(_, true, _)
@@ -1427,4 +1454,47 @@ fn literal_moves_in(
         .filter(|(v, (_, count, owning))| *owning && *count >= 2 && !null_led_first.contains(v))
         .map(|(v, _)| v)
         .collect()
+}
+
+/// loft#2761 — put `Set(v, Null)` at the head of the block whose scope is `s`, for
+/// each `(s, v)` in `inits` (sorted by scope): a hoisted value block's null-init that stands in a
+/// conditional position of its scope then also runs on the paths that skip it.
+fn prepend_scope_inits(code: &mut Value, inits: &[(u16, u16)]) {
+    match code {
+        Value::Block(bl) | Value::Loop(bl) => {
+            for op in &mut bl.operators {
+                prepend_scope_inits(op, inits);
+            }
+            let scope = bl.scope;
+            for &(_, v) in inits.iter().rev().filter(|(s, _)| *s == scope) {
+                bl.operators.insert(0, v_set(v, Value::Null));
+            }
+        }
+        Value::Set(_, v)
+        | Value::Return(v)
+        | Value::Drop(v)
+        | Value::Yield(v)
+        | Value::TuplePut(_, _, v) => prepend_scope_inits(v, inits),
+        Value::Call(_, args)
+        | Value::CallRef(_, args)
+        | Value::Insert(args)
+        | Value::Tuple(args)
+        | Value::Parallel(args) => {
+            for a in args {
+                prepend_scope_inits(a, inits);
+            }
+        }
+        Value::If(c, t, f) => {
+            prepend_scope_inits(c, inits);
+            prepend_scope_inits(t, inits);
+            prepend_scope_inits(f, inits);
+        }
+        Value::Iter(_, a, b, c) => {
+            prepend_scope_inits(a, inits);
+            prepend_scope_inits(b, inits);
+            prepend_scope_inits(c, inits);
+        }
+        Value::Span(sp) => prepend_scope_inits(&mut sp.1, inits),
+        _ => {}
+    }
 }

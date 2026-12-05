@@ -954,6 +954,9 @@ pub fn access(name: text, held: text, size: integer, fld: integer, index: text, 
     if name == "OpSetFloat" {
       return "loft_vh_put_float(cx, {held}, {size}, {index}, {fld}, {value})";
     }
+    if name == "OpSetSingle" {
+      return "loft_vh_put_single(cx, {held}, {size}, {index}, {fld}, {value})";
+    }
     if name == "OpSetBoolean" {
       return "loft_vh_put_bool(cx, {held}, {size}, {index}, {fld}, {value})";
     }

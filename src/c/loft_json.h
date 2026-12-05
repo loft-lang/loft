@@ -989,6 +989,10 @@ static loft_ref loft_jv_null(loft_cx *cx) {
         cx->jv_sentinel = loft_jv_alloc(cx);
         loft_set_byte(cx, cx->jv_sentinel, 0, LOFT_JD_NULL);
         cx->stores[cx->jv_sentinel.store_nr].pinned = 1;
+        /* Locked as well, as the interpreter's `jv_null_sentinel` locks its own: a write to the
+         * sentinel is refused, and a hosted unit's sentinel is skipped by the interpreter's leak
+         * scan, which reads locked stores and not pinned ones (loft#2758). */
+        cx->stores[cx->jv_sentinel.store_nr].read_only = LOFT_RO_LOCK;
         cx->jv_sentinel_made = 1;
     }
     return cx->jv_sentinel;

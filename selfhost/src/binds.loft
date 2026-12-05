@@ -640,6 +640,22 @@ fn split_key_kind(nm: text) -> integer {
   kind
 }
 
+pub fn split_key_rest(nm: text) -> text {
+  if split_key_kind(nm) == KEY_NONE {
+    return "";
+  }
+  body = nm[2..];
+  digits = 0;
+  for c in body {
+    if c < '0' || c > '9' {
+      break;
+    }
+    digits += 1;
+  }
+  n = body[0..digits] as integer ?? 0;
+  body[digits + n + 1..]
+}
+
 // src/data.rs:5309 fn is_loft_defined — `n_`/`t_`, an instance or a free overload, with a body.
 pub fn is_loft_defined(d: ir::Definition) -> boolean {
   k = split_key_kind(d.name);
@@ -892,6 +908,12 @@ pub fn projection_container_var(b: ir::Bundle, value: ir::Node) -> integer? {
       null
     },
     NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref {
+        rdeps = own::depend_of(returned(b.data.definitions[def_nr]!));
+        rp = rdeps[0] ?? 0;
+        ra = args[if rp >= 0 && rp < len(args) { rp } else { 0 }];
+        return if ra == null { null } else { own::var_of(ra!) ?? own::discharged_variable(ra!) ?? projection_container_var(b, ra!) };
+      }
       if !own::is_projection_op(b, def_nr) || len(args) == 0 {
         return null;
       }
@@ -1150,6 +1172,11 @@ pub fn choice_var_arm(b: ir::Bundle, ops: own::Ops, d: integer, f: ir::Function,
         && own::heap_def_nr(tp(f, w)) != null
         // A `??`'s temp (`__ncc_N`) owns the store its subject answered, freed where the `??`
         // runs again and at the exit: a whole variable here too.
+        // A `?? return` chain's temp (`_ncr_N`) that took an OWNED answer moves to the binding
+        // (`@FR-O-Move`, loft#2552); one that views a projection keeps its deps and copies.
+        && (!own::var_name(f, w).starts_with("_ncr_")
+          || len(own::tp_depend(f, w)) > 0
+          || env_variable("LOFT_NO_NCR_ARM_MOVE") != null)
         && (!own::var_name(f, w).starts_with("__")
           || (own::var_name(f, w).starts_with("__ncc_") && !ncc_choice_join_off())) {
       if var != null && var! != w {
@@ -1310,6 +1337,10 @@ fn fnref_return_borrows_closure(d: ir::Definition) -> boolean {
 // struct return borrowing its closure).  `defs` is the calling function's `own::function_defs`:
 // a `CallRef` resolves through `fnref_target_of(defs.rhs[v])`.
 fn callee_of(b: ir::Bundle, defs: own::Defs, value: ir::Node) -> integer? {
+  pc = own::place_ref_call_inner(value);
+  if pc != null {
+    return callee_of(b, defs, pc!);
+  }
   match value {
     NdSpan { pos: _, inner } => callee_of(b, defs, inner),
     NdCall { def_nr, args: _ } => def_nr,

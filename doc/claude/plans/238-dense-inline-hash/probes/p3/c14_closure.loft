@@ -1,0 +1,15 @@
+// @FR-S-Inline × a closure capture (LOFT_LITERALS.md § Capture rules: a collection is borrowed)
+// P3 — v = k² for 0…99: Σ through the closure = 328350.  Then k 10 removed and 100…2999 added
+// past rebuilds: the closure sees both, f(11) + f(10) + f(2999) = 121 + 0 + 8994001 = 8994122.
+// @EXPECT: closure 328350 8994122
+struct S16 { k: integer, v: integer }
+fn main() {
+  h: hash<S16[k]> = [];
+  for i in 0..100 { h += [S16 { k: i, v: i * i }]; }
+  f = fn(x: integer) -> integer { e = h[x]; if e == null { 0 } else { e.v } };
+  s = 0;
+  for i in 0..100 { s += f(i); }
+  h[10] = null;
+  for i in 100..3000 { h += [S16 { k: i, v: i * i }]; }
+  println("closure {s} {f(11) + f(10) + f(2999)}");
+}

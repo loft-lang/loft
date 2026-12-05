@@ -62,6 +62,13 @@ How to do that (for any text held to the bar):
 This does **not** mean writing more, or talking down to the reader. Plain and
 short is the goal — not long and simple.
 
+### Earn trust, do not ask for it
+
+A guideline for public text — the release notes, CHANGELOG.md, user docs, a post: earn a
+programmer's trust with facts the reader can check, rather than asking for it.  Say what
+changed and what a program now does, and keep superlatives out ("ahead of", "the first").  A
+measured comparison is fine when it names what it measured; a sweeping claim is not.
+
 ---
 
 ## Why this doc exists (evidence)

@@ -1,0 +1,11 @@
+// q3: const arg is an ELEMENT of the & vector arg; callee rebinds v, then reads c
+struct E { k: integer }
+fn reset(v: &vector<E>, c: const E) -> integer {
+  v = [E { k: 1 }];
+  c.k * 10 + len(v)
+}
+fn main() {
+  w = [E { k: 4 }, E { k: 5 }];
+  x = reset(w, w[1]);
+  println("{x} {len(w)} {w[0].k}");
+}

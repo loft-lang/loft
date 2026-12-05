@@ -1,0 +1,3 @@
+// -> vector join
+fn pickv(c: boolean, k: integer) -> vector<integer> { a = [k, k + 1]; b = [k * 100]; if c { a } else { b } }
+fn main() { for k in 1..5 { r = pickv(k % 2 == 1, k); println("got{r}"); } }

@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// neighbour: a tree as a tuple member returned by value (F-Ret: fresh).  EXPECT: 2 4 99 2
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn mk() -> Tree { Tree { key: 4, left: Tree { key: 2, left: Tree { key: 1 }, right: Tree { key: 3 } }, right: Tree { key: 6, left: Tree { key: 5 }, right: Tree { key: 7 } } } }
+fn split(t: Tree) -> (Tree?, integer) { (t.left, t.key) }
+fn main() { t = mk(); (l, k) = split(t); a = l.key; l.key = 99; println("{a} {k} {l.key} {t.left.key}"); }

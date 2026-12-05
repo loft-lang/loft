@@ -16,7 +16,8 @@
 //! - a call to itself is handed the store of the first result bound before it on its path
 //!   (`OpStoreBuf(a)`), or with none the caller's buffer where that names a store and no record
 //!   (`OpStoreBufOnly`), so a record a caller offers is never written;
-//! - a literal is claimed in that same store;
+//! - a literal is claimed in that same store, and a call inside it in the literal's own store
+//!   (`LOFT_NO_HOST_NODE_STORE=1` hands it the caller's buffer again);
 //! - a field written from a result adopts it by number (`OpAdoptChildRec`) and the local lets
 //!   go of it (null): ONE owner per record — a field, the caller, or one local;
 //! - a result a path drops is released by record (`OpReleaseRecIfDistinct`): the store lives on
@@ -649,6 +650,15 @@ fn place(v: &mut Value, shape: &Shape, ops: &Ops, dom: &[u16]) {
                 {
                     let at = target(shape, ops, &dom);
                     bl.operators.insert(i, Value::Set(w, Box::new(at)));
+                    // A call inside the literal (`Add { l: dbl(l), r: dbl(r) }`) is placed in
+                    // the literal's own store, as the literal clause places it: with no result
+                    // bound before, the caller's buffer may name no store, each child then
+                    // claims one of its own, the field's adopt copies it and the let-go leaves
+                    // that store with no owner (@PLN236 P2-D1).  With a result bound before,
+                    // the literal is in that result's store already, so the target is the same.
+                    if dom.is_empty() && crate::keys::host_node_store_enabled() {
+                        dom.push(w);
+                    }
                     i += 2;
                     continue;
                 }

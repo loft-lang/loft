@@ -1,0 +1,589 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN237 — `State` and `SInfo` join, generation demotion/alignment, `fresh_store`, and
+// fixpoint equality (`state_eq`, ignoring `mints` just as `PartialEq for Mints` does).
+
+use store_records_types::*;
+use store_records_state::*;
+use store_records_pairs;
+use store_records_shapes;
+
+pub fn fresh_store(st: State, site: integer) -> integer {
+  cur = skey(site, false);
+  demote_site(st, site);
+  st.mints = mint_put(st.mints, site, mint_get(st.mints, site) + 1);
+  cov = cover_on();
+  st.stores = stores_put(st.stores, SInfo {
+    sk: cur,
+    status: ST_LIVE,
+    live: [],
+    alts: [],
+    ended: [],
+    has_stale: false,
+    stale: [],
+    handed_by: [],
+    live_some: [],
+    has_cover: cov,
+    cover: [],
+    live_null: [],
+    captured_by: []
+  });
+  cur
+}
+
+fn meet_vars(x: vector<integer>, xa: boolean, y: vector<integer>, ya: boolean) -> vector<integer> {
+  if xa && ya { return iset_inter(x, y); }
+  if xa { return x; }
+  if ya { return y; }
+  []
+}
+
+pub fn join_info(a: SInfo, b: SInfo) -> SInfo {
+  al = sinfo_has(a, ST_LIVE);
+  bl = sinfo_has(b, ST_LIVE);
+  ae = sinfo_has(a, ST_ENDED);
+  be = sinfo_has(b, ST_ENDED);
+
+  live = meet_vars(a.live, al, b.live, bl);
+  alts: vector<AltSet> = [];
+  if al && bl {
+    ha = holder_alts(a);
+    hb = holder_alts(b);
+    if ha != null && hb != null {
+      alts = normal_alts(ha! + hb!, live);
+    }
+  } else if al {
+    alts = a.alts;
+  } else if bl {
+    alts = b.alts;
+  }
+
+  has_stale = false;
+  stale: vector<integer> = [];
+  if ae && be {
+    if a.has_stale && b.has_stale {
+      has_stale = true;
+      stale = iset_union(a.stale, b.stale);
+    }
+  } else if ae {
+    has_stale = a.has_stale;
+    stale = a.stale;
+  } else if be {
+    has_stale = b.has_stale;
+    stale = b.stale;
+  }
+
+  has_cover = false;
+  cover: vector<integer> = [];
+  if al && bl {
+    if a.has_cover && b.has_cover {
+      has_cover = true;
+      cover = iset_union(a.cover, b.cover);
+    }
+  } else if al {
+    has_cover = a.has_cover;
+    cover = a.cover;
+  } else if bl {
+    has_cover = b.has_cover;
+    cover = b.cover;
+  }
+
+  SInfo {
+    sk: a.sk,
+    status: a.status | b.status,
+    live: live,
+    alts: alts,
+    ended: meet_vars(a.ended, ae, b.ended, be),
+    has_stale: has_stale,
+    stale: stale,
+    handed_by: meet_vars(a.handed_by, al, b.handed_by, bl),
+    live_some: [],
+    has_cover: has_cover,
+    cover: cover,
+    live_null: [],
+    captured_by: iset_union(a.captured_by, b.captured_by)
+  }
+}
+
+pub fn demote_site(st: State, site: integer) {
+  cur = skey(site, false);
+  old = skey(site, true);
+  got = info_get(st.stores, cur);
+  if got != null {
+    info = got!;
+    st.stores = stores_rem(st.stores, cur);
+    old_quiet = !sinfo_has(info_of(st, old), ST_LIVE);
+    was_tagged = iset_has(st.tagged, cur);
+    st.tagged = iset_rem(st.tagged, cur);
+    if was_tagged && (old_quiet || iset_has(st.tagged, old)) {
+      st.tagged = iset_add(st.tagged, old);
+    } else {
+      st.tagged = iset_rem(st.tagged, old);
+    }
+    old_got = info_get(st.stores, old);
+    merged = if old_got != null {
+      ji = join_info(old_got!, SInfo { sk: old, ..info });
+      ji.sk = old;
+      ji
+    } else {
+      SInfo { sk: old, ..info }
+    };
+    st.stores = stores_put(st.stores, merged);
+
+    cp = pt_store(cur);
+    op = pt_store(old);
+    next_vars: vector<VarPts> = [];
+    for ve in st.vars {
+      if pts_has(ve.pts, cp) {
+        next_vars += [VarPts { v: ve.v, pts: pts_add(pts_rem(ve.pts, cp), op) }];
+      } else {
+        next_vars += [ve];
+      }
+    }
+    st.vars = next_vars;
+
+    next_fc: vector<VarPts> = [];
+    for fe in st.field_captures {
+      if pts_has(fe.pts, cp) {
+        next_fc += [VarPts { v: fe.v, pts: pts_add(pts_rem(fe.pts, cp), op) }];
+      } else {
+        next_fc += [fe];
+      }
+    }
+    st.field_captures = next_fc;
+
+    next_slots: vector<StoreSlots> = [];
+    cur_sm: vector<SlotVal>? = null;
+    for sm in st.slots {
+      nsvs: vector<SlotVal> = [];
+      for sv in sm.slots {
+        npts = if pts_has(sv.val.pts, cp) { pts_add(pts_rem(sv.val.pts, cp), op) } else { sv.val.pts };
+        ncorr = iset_rem(sv.val.corr, cur);
+        if !old_quiet {
+          ncorr = iset_rem(ncorr, old);
+        }
+        nsvs += [SlotVal { off: sv.off, val: Val { pts: npts, corr: ncorr } }];
+      }
+      if sm.sk == cur {
+        cur_sm = nsvs;
+      } else {
+        next_slots += [StoreSlots { sk: sm.sk, slots: nsvs }];
+      }
+    }
+    st.slots = next_slots;
+    if cur_sm != null {
+      into = slot_map_get(st.slots, old) ?? [];
+      for sv in cur_sm! {
+        ex = slot_val_get(into, sv.off);
+        npts = if ex != null { pts_union(ex!.pts, sv.val.pts) } else { sv.val.pts };
+        into = slot_val_put(into, sv.off, Val { pts: npts, corr: [] });
+      }
+      st.slots = store_slots_put(st.slots, old, into);
+    }
+  }
+  store_records_pairs::rename_rel(st, cur, old);
+}
+
+fn live_some_candidates(info: SInfo, st: State) -> vector<integer> {
+  if len(info.captured_by) == 0 && live_some_uncaptured() {
+    st.records
+  } else {
+    info.captured_by
+  }
+}
+
+fn side_live_some(st: State, i: SInfo, cands: vector<integer>) -> vector<integer>? {
+  if !sinfo_has(i, ST_LIVE) {
+    return null;
+  }
+  if len(i.live_some) > 0 {
+    return i.live_some;
+  }
+  out: vector<integer> = [];
+  for w in cands {
+    vp = vpts_get(st.vars, w);
+    if vp != null && !pts_has(vp!, pt_null()) {
+      out = iset_add(out, w);
+    }
+  }
+  out
+}
+
+fn side_live_null(st: State, i: SInfo, captured: vector<integer>) -> vector<integer> {
+  out = i.live_null;
+  for w in captured {
+    if !vpts_has(st.vars, w) {
+      out = iset_add(out, w);
+    }
+  }
+  out
+}
+
+fn join_must_set(a: State, b: State, sa: vector<integer>, sb: vector<integer>) -> vector<integer> {
+  out = iset_inter(sa, sb);
+  for k in sa {
+    if !sinfo_has(info_of(b, k), ST_LIVE) {
+      out = iset_add(out, k);
+    }
+  }
+  for k in sb {
+    if !sinfo_has(info_of(a, k), ST_LIVE) {
+      out = iset_add(out, k);
+    }
+  }
+  out
+}
+
+pub fn join_state(r: Run, a: State, b: State) -> State {
+  vkeys: vector<integer> = [];
+  for e in a.vars { vkeys = iset_add(vkeys, e.v); }
+  for e in b.vars { vkeys = iset_add(vkeys, e.v); }
+  vars: vector<VarPts> = [];
+  for vk in vkeys {
+    vars += [VarPts { v: vk, pts: pts_union(state_pts(a, vk), state_pts(b, vk)) }];
+  }
+
+  skeys: vector<integer> = [];
+  for e in a.stores { skeys = iset_add(skeys, e.sk); }
+  for e in b.stores { skeys = iset_add(skeys, e.sk); }
+  stores: vector<SInfo> = [];
+  for sk in skeys {
+    ia = info_of(a, sk);
+    ib = info_of(b, sk);
+    info = join_info(ia, ib);
+    if sinfo_has(info, ST_LIVE) {
+      cands = live_some_candidates(info, a);
+      sa_ls = side_live_some(a, ia, cands);
+      sb_ls = side_live_some(b, ib, cands);
+      al = sinfo_has(ia, ST_LIVE);
+      bl = sinfo_has(ib, ST_LIVE);
+      info.live_null = if al && bl {
+        iset_inter(side_live_null(a, ia, info.captured_by), side_live_null(b, ib, info.captured_by))
+      } else if al {
+        side_live_null(a, ia, info.captured_by)
+      } else if bl {
+        side_live_null(b, ib, info.captured_by)
+      } else {
+        []
+      };
+      info.live_some = if sa_ls != null && sb_ls != null && len(sa_ls!) > 0 && len(sb_ls!) > 0 {
+        iset_union(sa_ls!, sb_ls!)
+      } else if sa_ls != null && sb_ls == null {
+        sa_ls!
+      } else if sa_ls == null && sb_ls != null {
+        sb_ls!
+      } else {
+        []
+      };
+    }
+    stores += [info];
+  }
+
+  flags: vector<FlagEntry> = [];
+  for fl in a.flags {
+    bf = flag_get(b.flags, fl.v);
+    if bf != null && bf! == fl.val {
+      flags += [fl];
+    }
+  }
+
+  // `join_slots`
+  slots: vector<StoreSlots> = [];
+  for sm in a.slots {
+    a_ex = (info_of(a, sm.sk).status & (ST_LIVE | ST_ENDED)) != 0;
+    b_has = slot_map_get(b.slots, sm.sk) != null;
+    b_ex = (info_of(b, sm.sk).status & (ST_LIVE | ST_ENDED)) != 0;
+    if a_ex || !b_has || !b_ex {
+      slots = store_slots_put(slots, sm.sk, [for sv in sm.slots { sv }]);
+    }
+  }
+  for sm in b.slots {
+    b_ex = (info_of(b, sm.sk).status & (ST_LIVE | ST_ENDED)) != 0;
+    a_has = slot_map_get(a.slots, sm.sk) != null;
+    a_ex = (info_of(a, sm.sk).status & (ST_LIVE | ST_ENDED)) != 0;
+    if !b_ex && a_has && a_ex {
+      continue;
+    }
+    into = slot_map_get(slots, sm.sk);
+    if into == null {
+      slots = store_slots_put(slots, sm.sk, [for sv in sm.slots { sv }]);
+    } else {
+      cur_into = into!;
+      for sv in sm.slots {
+        ex = slot_val_get(cur_into, sv.off);
+        nv = if ex != null {
+          Val { pts: pts_union(ex!.pts, sv.val.pts), corr: iset_inter(ex!.corr, sv.val.corr) }
+        } else {
+          sv.val
+        };
+        cur_into = slot_val_put(cur_into, sv.off, nv);
+      }
+      slots = store_slots_put(slots, sm.sk, cur_into);
+    }
+  }
+
+  fc = [for e in a.field_captures { e }];
+  for e in b.field_captures {
+    ex = vpts_get(fc, e.v);
+    fc = vpts_put(fc, e.v, if ex != null { pts_union(ex!, e.pts) } else { e.pts });
+  }
+
+  // `slot_src`
+  ss_keys: vector<integer> = [];
+  for ss in a.slot_src { ss_keys = iset_add(ss_keys, ss.sk); }
+  for ss in b.slot_src { ss_keys = iset_add(ss_keys, ss.sk); }
+  slot_src: vector<StoreSlotSrcs> = [];
+  for ssk in ss_keys {
+    asrcs: vector<SlotSrc> = [];
+    bsrcs: vector<SlotSrc> = [];
+    for ss in a.slot_src { if ss.sk == ssk { asrcs = ss.srcs; } }
+    for ss in b.slot_src { if ss.sk == ssk { bsrcs = ss.srcs; } }
+    merged_srcs = [for sr in asrcs { sr }];
+    for bsr in bsrcs {
+      found_a = -1;
+      for asr in merged_srcs {
+        if asr.off == bsr.off {
+          found_a = asr.src;
+        }
+      }
+      if found_a >= 0 {
+        if found_a != bsr.src {
+          merged_srcs = [for sr in merged_srcs if sr.off != bsr.off { sr }];
+        }
+      } else {
+        // insert sorted by `off`
+        placed = false;
+        ns: vector<SlotSrc> = [];
+        for sr in merged_srcs {
+          if !placed && bsr.off < sr.off {
+            ns += [bsr];
+            placed = true;
+          }
+          ns += [sr];
+        }
+        if !placed { ns += [bsr]; }
+        merged_srcs = ns;
+      }
+    }
+    slot_src += [StoreSlotSrcs { sk: ssk, srcs: merged_srcs }];
+  }
+
+  points = [for e in a.points { e }];
+  for e in b.points {
+    ex = vpts_get(points, e.v);
+    points = vpts_put(points, e.v, if ex != null { pts_union(ex!, e.pts) } else { e.pts });
+  }
+
+  lc = [for le in a.lease_copied { le }];
+  for le in b.lease_copied {
+    if lease_get(lc, le.sk) == null {
+      lc = lease_put(lc, le.sk, le.copy_var);
+    }
+  }
+
+  ff: vector<boolean> = [false];
+  sh = store_records_shapes::join_shapes(a.shapes, b.shapes, ff);
+  if ff[0]! { r.shape.forgot = true; }
+
+  State {
+    vars: vars,
+    stores: stores,
+    slots: slots,
+    slot_src: slot_src,
+    field_captures: fc,
+    flags: flags,
+    points: points,
+    nonnull: iset_inter(a.nonnull, b.nonnull),
+    mints: [for m in a.mints { m }],
+    copies: iset_inter(a.copies, b.copies),
+    records: iset_union(a.records, b.records),
+    placed: iset_union(a.placed, b.placed),
+    dropped: iset_union(a.dropped, b.dropped),
+    dropped_unless: iset_union(a.dropped_unless, b.dropped_unless),
+    dropped_must: join_must_set(a, b, a.dropped_must, b.dropped_must),
+    lease_copied: lc,
+    tagged: join_must_set(a, b, a.tagged, b.tagged),
+    rel: store_records_pairs::join_rel(a, b),
+    shapes: sh
+  }
+}
+
+pub fn join_arms(r: Run, a: State, b: State) -> State {
+  if no_generation_align() {
+    return join_state(r, a, b);
+  }
+  sites: vector<integer> = [];
+  for m in a.mints { sites = iset_add(sites, m.site); }
+  for m in b.mints { sites = iset_add(sites, m.site); }
+  ra: vector<integer> = [];
+  rb: vector<integer> = [];
+  for s in sites {
+    ma = mint_get(a.mints, s);
+    mb = mint_get(b.mints, s);
+    if ma < mb { ra += [s]; }
+    if mb < ma { rb += [s]; }
+  }
+  if len(ra) == 0 && len(rb) == 0 {
+    return join_state(r, a, b);
+  }
+  ca = clone_state(a);
+  cb = clone_state(b);
+  for s in ra {
+    demote_site(ca, s);
+    ca.mints = mint_put(ca.mints, s, mint_get(cb.mints, s));
+  }
+  for s in rb {
+    demote_site(cb, s);
+    cb.mints = mint_put(cb.mints, s, mint_get(ca.mints, s));
+  }
+  join_state(r, ca, cb)
+}
+
+pub struct StepOut {
+  pub st: State,
+  pub val: Val,
+}
+
+pub fn join_opt_arms(r: Run, a: State?, b: State?) -> State? {
+  if a == null && b == null { return null; }
+  if a == null { return clone_state(b!); }
+  if b == null { return clone_state(a!); }
+  join_arms(r, a!, b!)
+}
+
+pub fn join_opt_state(r: Run, a: State?, b: State?) -> State? {
+  if a == null && b == null { return null; }
+  if a == null { return clone_state(b!); }
+  if b == null { return clone_state(a!); }
+  join_state(r, a!, b!)
+}
+
+pub fn join_with_opt(r: Run, base: State, opt: State?) -> State {
+  if opt == null { return clone_state(base); }
+  join_state(r, base, opt!)
+}
+
+pub fn join_out(r: Run, a: StepOut?, b: StepOut?) -> StepOut? {
+  if a == null && b == null { return null; }
+  if a == null {
+    return StepOut { st: clone_state(b!.st), val: Val { pts: [for p in b!.val.pts { p }], corr: [for c in b!.val.corr { c }] } };
+  }
+  if b == null {
+    return StepOut { st: clone_state(a!.st), val: Val { pts: [for p in a!.val.pts { p }], corr: [for c in a!.val.corr { c }] } };
+  }
+  sa = a!.st;
+  va = a!.val;
+  sb = b!.st;
+  vb = b!.val;
+  corr: vector<integer> = [];
+  for sk in iset_union(va.corr, vb.corr) {
+    ok_a = iset_has(va.corr, sk) || !sinfo_has(info_of(sa, sk), ST_LIVE);
+    ok_b = iset_has(vb.corr, sk) || !sinfo_has(info_of(sb, sk), ST_LIVE);
+    if ok_a && ok_b {
+      corr = iset_add(corr, sk);
+    }
+  }
+  pts = pts_union(va.pts, vb.pts);
+  StepOut { st: join_arms(r, sa, sb), val: Val { pts: pts, corr: corr } }
+}
+
+// ── `PartialEq` for `State` (`mints` ignored so loop heads converge!) ──
+
+fn sinfo_eq(a: SInfo, b: SInfo) -> boolean {
+  if a.sk != b.sk || a.status != b.status || a.has_stale != b.has_stale || a.has_cover != b.has_cover {
+    return false;
+  }
+  if !iset_eq(a.live, b.live) || !iset_eq(a.ended, b.ended) || !iset_eq(a.stale, b.stale)
+      || !iset_eq(a.handed_by, b.handed_by) || !iset_eq(a.live_some, b.live_some)
+      || !iset_eq(a.cover, b.cover) || !iset_eq(a.live_null, b.live_null)
+      || !iset_eq(a.captured_by, b.captured_by) {
+    return false;
+  }
+  if len(a.alts) != len(b.alts) {
+    return false;
+  }
+  for i in 0..len(a.alts) {
+    if !iset_eq(a.alts[i]!.vars, b.alts[i]!.vars) {
+      return false;
+    }
+  }
+  true
+}
+
+fn vpts_vec_eq(a: vector<VarPts>, b: vector<VarPts>) -> boolean {
+  if len(a) != len(b) { return false; }
+  for i in 0..len(a) {
+    if a[i]!.v != b[i]!.v || !pts_eq(a[i]!.pts, b[i]!.pts) {
+      return false;
+    }
+  }
+  true
+}
+
+pub fn state_eq(a: State, b: State) -> boolean {
+  if !vpts_vec_eq(a.vars, b.vars) || !vpts_vec_eq(a.field_captures, b.field_captures)
+      || !vpts_vec_eq(a.points, b.points) {
+    return false;
+  }
+  if len(a.stores) != len(b.stores) { return false; }
+  for i in 0..len(a.stores) {
+    if !sinfo_eq(a.stores[i]!, b.stores[i]!) { return false; }
+  }
+  if len(a.slots) != len(b.slots) { return false; }
+  for i in 0..len(a.slots) {
+    sa = a.slots[i]!;
+    sb = b.slots[i]!;
+    if sa.sk != sb.sk || len(sa.slots) != len(sb.slots) { return false; }
+    for j in 0..len(sa.slots) {
+      va = sa.slots[j]!;
+      vb = sb.slots[j]!;
+      if va.off != vb.off || !pts_eq(va.val.pts, vb.val.pts) || !iset_eq(va.val.corr, vb.val.corr) {
+        return false;
+      }
+    }
+  }
+  if len(a.slot_src) != len(b.slot_src) { return false; }
+  for i in 0..len(a.slot_src) {
+    xa = a.slot_src[i]!;
+    xb = b.slot_src[i]!;
+    if xa.sk != xb.sk || len(xa.srcs) != len(xb.srcs) { return false; }
+    for j in 0..len(xa.srcs) {
+      if xa.srcs[j]!.off != xb.srcs[j]!.off || xa.srcs[j]!.src != xb.srcs[j]!.src {
+        return false;
+      }
+    }
+  }
+  if len(a.flags) != len(b.flags) { return false; }
+  for i in 0..len(a.flags) {
+    if a.flags[i]!.v != b.flags[i]!.v || a.flags[i]!.val != b.flags[i]!.val {
+      return false;
+    }
+  }
+  if !iset_eq(a.nonnull, b.nonnull) || !iset_eq(a.copies, b.copies)
+      || !iset_eq(a.records, b.records) || !iset_eq(a.placed, b.placed)
+      || !iset_eq(a.dropped, b.dropped) || !iset_eq(a.dropped_unless, b.dropped_unless)
+      || !iset_eq(a.dropped_must, b.dropped_must) || !iset_eq(a.tagged, b.tagged) {
+    return false;
+  }
+  if len(a.lease_copied) != len(b.lease_copied) { return false; }
+  for i in 0..len(a.lease_copied) {
+    if a.lease_copied[i]!.sk != b.lease_copied[i]!.sk || a.lease_copied[i]!.copy_var != b.lease_copied[i]!.copy_var {
+      return false;
+    }
+  }
+  if len(a.rel) != len(b.rel) { return false; }
+  for i in 0..len(a.rel) {
+    ra = a.rel[i]!;
+    rb = b.rel[i]!;
+    if !place_eq(ra.p, rb.p) || !place_eq(ra.q, rb.q) || !store_records_pairs::combos_eq(ra.combos, rb.combos) {
+      return false;
+    }
+  }
+  if a.shapes.mode != b.shapes.mode { return false; }
+  if a.shapes.mode == SHAPES_SET && !store_records_shapes::graphs_eq(a.shapes.gs, b.shapes.gs) {
+    return false;
+  }
+  true
+}

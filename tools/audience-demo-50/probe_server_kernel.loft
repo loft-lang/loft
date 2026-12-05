@@ -90,7 +90,7 @@ fn broadcast_tick(world: World) {
       d2 = dist_sq(bt_r.x, bt_r.y, bt_r.z, bt_p.x, bt_p.y, bt_p.z);
       in_range_now = d2 < SIGHT_RANGE_SQ;
 
-      v_r = world.vis[bt_r.cid];
+      v_r = &world.vis[bt_r.cid];
       idx = find_or_add_sight(v_r, bt_p.cid);
       was_in_range = v_r.peers[idx].in_range;
 

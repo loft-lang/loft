@@ -96,7 +96,9 @@ fn the_lifted_cell_mints_as_the_named_control_does() {
 /// (`CopyRefOrNull` into a store minted for it) is back.
 #[test]
 fn the_lifted_bind_is_spelled_as_the_named_one() {
-    let on = introspect(&[]);
+    // The scope pass's protocol, read before `opt::buffer_guards` drops the guard over a call
+    // buffer no path mints (pinned in `adopt_first_bind`).
+    let on = introspect(&[("LOFT_NO_BUFFER_GUARDS", "1")]);
     let c2 = section(&on, "n_c2");
     assert!(
         c2.contains("OpFreeRefIfDistinct(__ref_1(1), __lift_1(1))"),

@@ -1,0 +1,793 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN237 — `src/store_records/decide.rs` transcribed: branch condition narrowing (`decide`,
+// `null_test`, `live_test`, `decide_distinct`, `slot_present_test`, `copied_from`, `equate`).
+
+use ir;
+use binds;
+use store_records_types::*;
+use store_records_state::*;
+use store_records_pairs;
+use store_records_join;
+
+pub struct ArmPair {
+  pub t_st: State?,
+  pub f_st: State?,
+}
+
+pub fn is_record_name_str(name: text) -> boolean {
+  name.starts_with("___clos_") || name.starts_with("__kept_")
+}
+
+pub fn give_back_field_captures(st: State, w: integer) {
+  taken = vpts_get(st.field_captures, w);
+  if taken == null {
+    return;
+  }
+  for sk in stores_of(taken!) {
+    holders: vector<integer> = [];
+    p_sk = pt_store(sk);
+    for ve in st.vars {
+      if len(ve.pts) == 1 && pts_has(ve.pts, p_sk) {
+        holders = iset_add(holders, ve.v);
+      }
+    }
+    got = info_get(st.stores, sk);
+    if got != null && sinfo_has(got!, ST_HANDED) && iset_has(got!.captured_by, w) {
+      ni = got!;
+      ni.status = (ni.status & ~ST_HANDED) | ST_LIVE;
+      ni.live = holders;
+      ni.handed_by = [];
+      st.stores = stores_put(st.stores, ni);
+    }
+  }
+}
+
+pub fn no_record_holds(r: Run, x: integer, st: State?) -> State? {
+  if st == null {
+    return null;
+  }
+  s = st!;
+  if is_closure_record(r, x) && !slot_holders_off() {
+    rule_out_everywhere(s, x);
+  }
+  s
+}
+
+pub fn only_call_answers(r: Run, st: State, x: integer) -> boolean {
+  ks = stores_of(state_pts(st, x));
+  if len(ks) == 0 {
+    return false;
+  }
+  for sk in ks {
+    site = skey_site(sk);
+    if site < 0 || site >= len(r.sites) || r.sites[site]!.origin_kind != OR_CALL {
+      return false;
+    }
+  }
+  true
+}
+
+pub fn record_null_possible(st: State, x: integer) -> boolean {
+  next: vector<SInfo> = [];
+  for info in st.stores {
+    ni = info;
+    if sinfo_has(ni, ST_LIVE) && iset_has(ni.live_some, x) {
+      ni.live_some = iset_rem(ni.live_some, x);
+      if len(ni.live_some) == 0 {
+        ni.status = ni.status & ~ST_LIVE;
+        ni.live = [];
+        ni.alts = [];
+        if ni.status == 0 {
+          return false;
+        }
+      }
+    }
+    next += [ni];
+  }
+  st.stores = next;
+  true
+}
+
+pub fn record_present_possible(st: State, x: integer) -> boolean {
+  next: vector<SInfo> = [];
+  for info in st.stores {
+    ni = info;
+    if sinfo_has(ni, ST_LIVE) && iset_has(ni.live_null, x) {
+      ni.status = ni.status & ~ST_LIVE;
+      ni.live = [];
+      ni.alts = [];
+      ni.live_null = [];
+      if ni.status == 0 {
+        return false;
+      }
+    }
+    next += [ni];
+  }
+  st.stores = next;
+  true
+}
+
+pub fn null_test(x: integer, st: State) -> ArmPair {
+  pts = state_pts(st, x);
+  may_null = !iset_has(st.nonnull, x);
+  if may_null {
+    any_nl = false;
+    for p in pts {
+      if p.kind == PT_NULL || p.kind == PT_PARAM || p.kind == PT_SLOT || p.kind == PT_UNKNOWN {
+        any_nl = true;
+      }
+    }
+    may_null = any_nl;
+  }
+  may_store = false;
+  for p in pts {
+    if p.kind != PT_NULL {
+      may_store = true;
+    }
+  }
+  null_arm: State? = null;
+  if may_null {
+    s = clone_state(st);
+    for sk in stores_of(pts) {
+      got = info_get(s.stores, sk);
+      if got != null {
+        ni = rule_out_holder(got!, x);
+        if ni.has_stale {
+          ni.stale = iset_rem(ni.stale, x);
+        }
+        if iset_has(ni.ended, x) {
+          ni.status = ni.status & ~ST_ENDED;
+          ni.ended = [];
+        }
+        if ni.status == 0 {
+          ni.status = ST_ABSENT;
+        }
+        s.stores = stores_put(s.stores, ni);
+      }
+    }
+    s.vars = vpts_rem(s.vars, x);
+    if record_null_possible(s, x) {
+      null_arm = s;
+    }
+  }
+  store_arm: State? = null;
+  if may_store {
+    s = clone_state(st);
+    cur_p = vpts_get(s.vars, x);
+    if cur_p != null {
+      s.vars = vpts_put(s.vars, x, pts_rem(cur_p!, pt_null()));
+    }
+    if record_present_possible(s, x) {
+      store_arm = s;
+    }
+  }
+  ArmPair { t_st: null_arm, f_st: store_arm }
+}
+
+pub fn live_test(x: integer, st: State) -> ArmPair {
+  pts = state_pts(st, x);
+  followed = true;
+  for p in pts {
+    if p.kind == PT_PARAM || p.kind == PT_SLOT || p.kind == PT_UNKNOWN {
+      followed = false;
+    }
+  }
+  stores = stores_of(pts);
+  live_arm: State? = null;
+  {
+    s = clone_state(st);
+    cur_p = vpts_get(s.vars, x);
+    if cur_p != null {
+      s.vars = vpts_put(s.vars, x, pts_rem(cur_p!, pt_null()));
+    }
+    possible = !followed || len(stores) > 0;
+    only = followed && len(stores) == 1;
+    for sk in stores {
+      got = info_get(s.stores, sk);
+      if got != null {
+        ni = got!;
+        if only || iset_has(ni.ended, x) {
+          ni.status = ni.status & ~(ST_ENDED | ST_ABSENT);
+          ni.ended = [];
+        }
+        if only && ni.status == 0 {
+          possible = false;
+        }
+        s.stores = stores_put(s.stores, ni);
+      }
+    }
+    if !record_present_possible(s, x) {
+      possible = false;
+    }
+    if possible {
+      live_arm = s;
+    }
+  }
+  dead_arm: State? = null;
+  {
+    s = clone_state(st);
+    possible = !followed || pts_has(pts, pt_null()) || len(stores) == 0;
+    for sk in stores {
+      got = info_get(s.stores, sk);
+      if got != null {
+        ni = rule_out_holder(got!, x);
+        if (ni.status & ~ST_LIVE) != 0 {
+          possible = true;
+        }
+        if ni.status == 0 {
+          ni.status = ST_ABSENT;
+        }
+        s.stores = stores_put(s.stores, ni);
+      } else {
+        possible = true;
+      }
+    }
+    as_null = followed;
+    for sk in stores {
+      if (info_of(s, sk).status & ~ST_ABSENT) != 0 {
+        as_null = false;
+      }
+    }
+    if as_null && !record_null_possible(s, x) {
+      possible = false;
+    }
+    if possible {
+      dead_arm = s;
+    }
+  }
+  ArmPair { t_st: live_arm, f_st: dead_arm }
+}
+
+pub fn copied_from(r: Run, val: ir::Node) -> integer? {
+  match binds::unspan_node(val) {
+    NdVar { n: y } => y,
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && def_nr < len(r.b.data.definitions) && r.b.data.definitions[def_nr]!.name == "OpRefAlias" {
+        return first_var(args, 0);
+      }
+      if def_nr >= 0 && def_nr < len(r.has_summary) && r.has_summary[def_nr]! {
+        sum = r.summaries[def_nr]!;
+        if sum.kind == SUM_ARG || sum.kind == SUM_BUF {
+          return first_var(args, sum.a);
+        }
+        if sum.kind == SUM_JOIN && sum.a >= 0 && sum.a < len(args) {
+          match binds::unspan_node(args[sum.a]!) {
+            NdCall { def_nr: sb, args: sa } => {
+              if sb >= 0 && sb < len(r.b.data.definitions) && r.b.data.definitions[sb]!.name == "OpStoreBuf" {
+                return first_var(sa, 0);
+              }
+            }
+            _ => {}
+          }
+        }
+      }
+      null
+    }
+    _ => null,
+  }
+}
+
+pub fn copy_alts(st: State, dst: integer, src: integer) {
+  next: vector<SInfo> = [];
+  for info in st.stores {
+    ni = info;
+    nalts: vector<AltSet> = [];
+    for a in ni.alts {
+      if iset_has(a.vars, src) {
+        nalts += [AltSet { vars: iset_add(a.vars, dst) }];
+      } else {
+        nalts += [a];
+      }
+    }
+    ni.alts = normal_alts(nalts, ni.live);
+    next += [ni];
+  }
+  st.stores = next;
+}
+
+pub fn equate_vars(st: State, x: integer, w: integer) {
+  next: vector<SInfo> = [];
+  for info in st.stores {
+    if !sinfo_has(info, ST_LIVE) {
+      next += [info];
+      continue;
+    }
+    ni = info;
+    if iset_has(ni.live, x) || iset_has(ni.live, w) {
+      ni.live = iset_add(iset_add(ni.live, x), w);
+    }
+    nalts: vector<AltSet> = [];
+    for a in ni.alts {
+      if iset_has(a.vars, x) || iset_has(a.vars, w) {
+        nalts += [AltSet { vars: iset_add(iset_add(a.vars, x), w) }];
+      } else {
+        nalts += [a];
+      }
+    }
+    ni.alts = normal_alts(nalts, ni.live);
+    next += [ni];
+  }
+  st.stores = next;
+}
+
+pub fn operand_var(r: Run, v: ir::Node?) -> integer? {
+  if v == null {
+    return null;
+  }
+  match binds::unspan_node(v!) {
+    NdVar { n: x } => x,
+    NdCall { def_nr, args } => {
+      if def_nr == r.ops.fnref_closure { first_var(args, 0) } else { null }
+    }
+    _ => null,
+  }
+}
+
+fn narrow_decide(st: State, x: integer, to: vector<Pt>) {
+  from_pts = state_pts(st, x);
+  twins: vector<integer> = [];
+  for cp in st.copies {
+    ca = pair_a(cp);
+    cb = pair_b(cp);
+    u = if ca == x { cb } else if cb == x { ca } else { -1 };
+    if u >= 0 && pts_eq(state_pts(st, u), from_pts) {
+      twins += [u];
+    }
+  }
+  for u in twins {
+    narrow_one_decide(st, u, from_pts, to);
+  }
+  narrow_one_decide(st, x, from_pts, to);
+}
+
+fn narrow_one_decide(st: State, x: integer, from_pts: vector<Pt>, to: vector<Pt>) {
+  for sk in stores_of(from_pts) {
+    if pts_has(to, pt_store(sk)) {
+      continue;
+    }
+    got = info_get(st.stores, sk);
+    if got != null && sinfo_has(got!, ST_LIVE) {
+      ni = rule_out_holder(got!, x);
+      if ni.status == 0 {
+        st.stores = stores_rem(st.stores, sk);
+      } else {
+        st.stores = stores_put(st.stores, ni);
+      }
+    }
+  }
+  if len(to) == 1 && pts_has(to, pt_null()) {
+    st.vars = vpts_rem(st.vars, x);
+  } else {
+    st.vars = vpts_put(st.vars, x, to);
+  }
+}
+
+fn distinct_operand_pts(r: Run, st: State, v: ir::Node) -> vector<Pt>? {
+  match binds::unspan_node(v) {
+    NdVar { n: x } => state_pts(st, x),
+    NdTupleGet { var, idx: _ } => {
+      nv = named_var(st, v);
+      if nv != null {
+        return state_pts(st, nv!);
+      }
+      whole = state_pts(st, var);
+      all_nl = len(whole) > 0;
+      for p in whole {
+        if p.kind != PT_NULL { all_nl = false; }
+      }
+      if all_nl { [pt_null()] } else { null }
+    }
+    NdCall { def_nr, args } => {
+      if def_nr == r.ops.fnref_closure {
+        gv = first_var(args, 0);
+        if gv != null { state_pts(st, gv!) } else { null }
+      } else if def_nr == r.ops.get_dbref {
+        wv = first_var(args, 0);
+        if wv == null {
+          return null;
+        }
+        held = held_by_record(st, wv!, const_offset(args, 1));
+        if len(held) == 0 { null } else { held }
+      } else {
+        null
+      }
+    }
+    _ => null,
+  }
+}
+
+fn single_known_pt(pts: vector<Pt>) -> Pt? {
+  if len(pts) == 1 && pts[0]!.kind != PT_UNKNOWN {
+    pts[0]!
+  } else {
+    null
+  }
+}
+
+fn distinct_narrowed(r: Run, args: vector<ir::Node>, x: integer, a: vector<Pt>, st: State) -> State? {
+  w: integer? = null;
+  if len(args) > 1 {
+    w = named_var(st, args[1]!);
+    if w == null {
+      w = operand_var(r, args[1]!);
+    }
+  }
+  distinct_pts: vector<Pt> = [];
+  for p in a {
+    if p.kind == PT_STORE && w != null {
+      info = info_of(st, p.sk);
+      ruled_out = sinfo_has(info, ST_LIVE) && iset_has(info.live, w!)
+        && (iset_has(info.live, x) || !sinfo_has(info, ST_ENDED));
+      if !ruled_out {
+        distinct_pts = pts_add(distinct_pts, p);
+      }
+    } else {
+      distinct_pts = pts_add(distinct_pts, p);
+    }
+  }
+  if len(distinct_pts) == 0 {
+    return null;
+  }
+  has_w_keep = false;
+  w_keep: vector<Pt> = [];
+  if w != null && w! != x && !env_on("LOFT_RECORDS_NO_DISTINCT_WITNESS_NARROW")
+      && len(args) > 1 && (first_var(args, 1) ?? -1) == w! {
+    wp = state_pts(st, w!);
+    for p in wp {
+      if p.kind == PT_STORE {
+        info = info_of(st, p.sk);
+        if !(sinfo_has(info, ST_LIVE) && iset_has(info.live, w!) && iset_has(info.live, x)) {
+          w_keep = pts_add(w_keep, p);
+        }
+      } else {
+        w_keep = pts_add(w_keep, p);
+      }
+    }
+    if !pts_eq(w_keep, wp) {
+      has_w_keep = true;
+    }
+  }
+  d_st = clone_state(st);
+  if !pts_eq(distinct_pts, a) {
+    narrow_decide(d_st, x, distinct_pts);
+  }
+  if has_w_keep {
+    if len(w_keep) == 0 {
+      return null;
+    }
+    narrow_decide(d_st, w!, w_keep);
+  }
+  d_st
+}
+
+fn decide_distinct_plain(r: Run, args: vector<ir::Node>, st: State) -> ArmPair {
+  if len(args) < 2 {
+    return ArmPair { t_st: clone_state(st), f_st: clone_state(st) };
+  }
+  ao = distinct_operand_pts(r, st, args[0]!);
+  bo = distinct_operand_pts(r, st, args[1]!);
+  if ao == null || bo == null {
+    return ArmPair { t_st: clone_state(st), f_st: clone_state(st) };
+  }
+  a = ao!;
+  b = bo!;
+  sa = single_known_pt(a);
+  sb = single_known_pt(b);
+  if sa != null && sb != null {
+    if pt_eq(sa!, sb!) {
+      return ArmPair { t_st: null, f_st: clone_state(st) };
+    }
+    sa_frame = sa!.kind == PT_STORE || sa!.kind == PT_NULL;
+    sb_frame = sb!.kind == PT_STORE || sb!.kind == PT_NULL;
+    if sa_frame && sb_frame {
+      return ArmPair { t_st: clone_state(st), f_st: null };
+    }
+    sa_outer = sa!.kind == PT_PARAM || sa!.kind == PT_SLOT;
+    sb_outer = sb!.kind == PT_PARAM || sb!.kind == PT_SLOT;
+    if (sa!.kind == PT_STORE && sb_outer) || (sa_outer && sb!.kind == PT_STORE) {
+      return ArmPair { t_st: clone_state(st), f_st: null };
+    }
+  }
+  xv = operand_var(r, args[0]!);
+  if sb != null && (sb!.kind == PT_STORE || sb!.kind == PT_PARAM || sb!.kind == PT_SLOT)
+      && xv != null && len(a) > 1 && pts_has(a, sb!) {
+    d_st = clone_state(st);
+    narrow_decide(d_st, xv!, pts_rem(a, sb!));
+    s_st = clone_state(st);
+    narrow_decide(s_st, xv!, [sb!]);
+    return ArmPair { t_st: d_st, f_st: s_st };
+  }
+  if sb != null && sb!.kind == PT_NULL && xv != null && len(a) > 1 && pts_has(a, pt_null()) && !pts_has(a, pt_unknown()) {
+    s_st = clone_state(st);
+    narrow_decide(s_st, xv!, [pt_null()]);
+    d_st = clone_state(st);
+    narrow_decide(d_st, xv!, pts_rem(a, pt_null()));
+    return ArmPair { t_st: d_st, f_st: s_st };
+  }
+  if xv != null && !pts_has(a, pt_unknown()) && !pts_has(b, pt_unknown()) {
+    b_null = false;
+    for p in b {
+      if p.kind == PT_NULL || p.kind == PT_PARAM || p.kind == PT_SLOT {
+        b_null = true;
+      }
+    }
+    same_pts: vector<Pt> = [];
+    for p in a {
+      if pts_has(b, p) || (p.kind == PT_NULL && b_null) || ((p.kind == PT_PARAM || p.kind == PT_SLOT) && b_null) {
+        same_pts = pts_add(same_pts, p);
+      }
+    }
+    if len(same_pts) == 0 {
+      return ArmPair { t_st: clone_state(st), f_st: null };
+    }
+    s_st = clone_state(st);
+    if !pts_eq(same_pts, a) {
+      narrow_decide(s_st, xv!, same_pts);
+    }
+    return ArmPair { t_st: distinct_narrowed(r, args, xv!, a, st), f_st: s_st };
+  }
+  ArmPair { t_st: clone_state(st), f_st: clone_state(st) }
+}
+
+fn slot_present_test(r: Run, arg: ir::Node, st: State) -> ArmPair? {
+  if !slot_null() {
+    return null;
+  }
+  match binds::unspan_node(arg) {
+    NdCall { def_nr: g, args: ga } => {
+      if g != r.ops.get_dbref {
+        return null;
+      }
+      wv = first_var(ga, 0);
+      off = const_offset(ga, 1);
+      if wv == null || off == null {
+        return null;
+      }
+      recs = stores_of(state_pts(st, wv!));
+      if len(recs) == 0 {
+        return null;
+      }
+      may_store = false;
+      may_null = false;
+      for rk in recs {
+        sm = slot_map_get(st.slots, rk);
+        if sm == null { return null; }
+        sv = slot_val_get(sm!, off!);
+        if sv == null { return null; }
+        if len(sv!.pts) == 0 || pts_has(sv!.pts, pt_null()) {
+          may_null = true;
+        }
+        for q in sv!.pts {
+          if q.kind == PT_STORE || q.kind == PT_PARAM || q.kind == PT_SLOT {
+            may_store = true;
+          }
+        }
+      }
+      ArmPair {
+        t_st: if may_store { clone_state(st) } else { null },
+        f_st: if may_null { clone_state(st) } else { null }
+      }
+    }
+    _ => null,
+  }
+}
+
+pub fn decide_cond(r: Run, cond: ir::Node, st: State) -> ArmPair {
+  u = binds::unspan_node(cond);
+  match u {
+    NdBoolean { b: v } => {
+      if v {
+        return ArmPair { t_st: clone_state(st), f_st: null };
+      }
+      return ArmPair { t_st: null, f_st: clone_state(st) };
+    }
+    NdVar { n: bv } => {
+      fl = flag_get(st.flags, bv);
+      if fl != null {
+        if fl! {
+          return ArmPair { t_st: clone_state(st), f_st: null };
+        }
+        return ArmPair { t_st: null, f_st: clone_state(st) };
+      }
+    }
+    NdIf { cond: c, t: tv, f: fv } => {
+      cp = decide_cond(r, c, st);
+      tp = if cp.t_st != null { decide_cond(r, tv, cp.t_st!) } else { ArmPair { t_st: null, f_st: null } };
+      ep = if cp.f_st != null { decide_cond(r, fv, cp.f_st!) } else { ArmPair { t_st: null, f_st: null } };
+      return ArmPair {
+        t_st: store_records_join::join_opt_arms(r, tp.t_st, ep.t_st),
+        f_st: store_records_join::join_opt_arms(r, tp.f_st, ep.f_st)
+      };
+    }
+    NdCall { def_nr: op, args: a } => {
+      if op == r.ops.op_not && len(a) == 1 {
+        inner = decide_cond(r, a[0]!, st);
+        return ArmPair { t_st: inner.f_st, f_st: inner.t_st };
+      }
+      op_nm = if op >= 0 && op < len(r.b.data.definitions) { r.b.data.definitions[op]!.name } else { "" };
+      if len(a) == 2 && op_nm == "OpEqInt" && (const_offset(a, 1) ?? -1) == 0 && !env_on("LOFT_RECORDS_NO_TAGGED_NULL_TEST") {
+        match binds::unspan_node(a[0]!) {
+          NdCall { def_nr: g, args: ga } => {
+            g_nm = if g >= 0 && g < len(r.b.data.definitions) { r.b.data.definitions[g]!.name } else { "" };
+            xv = first_var(ga, 0);
+            vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+            if g_nm == "OpGetInt4" && (const_offset(ga, 1) ?? -1) == 0 && xv != null && xv! >= 0 && xv! < len(vars) {
+              vtp = vars[xv!]!.type_def[0] ?? ir::TyVoid;
+              opt_senum = match vtp {
+                TyOptional { inner } => match binds::base(inner) {
+                  TyEnum { n: _, is_ref, dep: _ } => is_ref,
+                  _ => false,
+                },
+                _ => false,
+              };
+              if opt_senum {
+                nt = null_test(xv!, clone_state(st));
+                absent = clone_state(st);
+                drop_copies = env_on("LOFT_RECORDS_TAG_NULL_TEST");
+                keep: vector<Pt> = [];
+                for p in state_pts(absent, xv!) {
+                  if p.kind == PT_STORE {
+                    site = skey_site(p.sk);
+                    is_cp = site >= 0 && site < len(r.sites) && r.sites[site]!.origin_kind == OR_COPY;
+                    if !iset_has(absent.tagged, p.sk) && (!drop_copies || !is_cp) {
+                      keep = pts_add(keep, p);
+                    }
+                  } else {
+                    keep = pts_add(keep, p);
+                  }
+                }
+                if len(keep) == 0 {
+                  return ArmPair { t_st: null, f_st: nt.f_st };
+                }
+                narrow_decide(absent, xv!, keep);
+                return ArmPair { t_st: absent, f_st: nt.f_st };
+              }
+            }
+          }
+          _ => {}
+        }
+      }
+      if op == r.ops.distinct {
+        dp = decide_distinct_plain(r, a, st);
+        dist_st = store_records_pairs::pair_arm_distinct(r, a, dp.t_st);
+        same_st = store_records_pairs::pair_arm_same(r, a, dp.f_st);
+        xv = if len(a) > 0 { operand_var(r, a[0]!) } else { null };
+        wv = if len(a) > 1 { operand_var(r, a[1]!) } else { null };
+        if xv != null && wv != null && same_st != null {
+          equate_vars(same_st!, xv!, wv!);
+        }
+        if xv != null && len(a) > 1 && same_st != null && field_record_holds() {
+          match binds::unspan_node(a[1]!) {
+            NdCall { def_nr: gd, args: ga } => {
+              rw = first_var(ga, 0);
+              if gd == r.ops.get_dbref && rw != null && (vpts_has(same_st!.field_captures, rw!) || is_closure_record(r, rw!)) {
+                s = same_st!;
+                rec_ks = stores_of(state_pts(s, rw!));
+                names: vector<integer> = [rw!];
+                for ve in s.vars {
+                  for rk in rec_ks {
+                    if pts_has(ve.pts, pt_store(rk)) {
+                      names = iset_add(names, ve.v);
+                    }
+                  }
+                }
+                x_stores = stores_of(state_pts(s, xv!));
+                x_clos = is_closure_record(r, xv!);
+                next_s: vector<SInfo> = [];
+                for info in s.stores {
+                  if !sinfo_has(info, ST_LIVE) {
+                    next_s += [info];
+                    continue;
+                  }
+                  ni = info;
+                  if iset_has(x_stores, ni.sk) || (x_clos && iset_has(ni.live, xv!)) {
+                    ni.live = iset_union(ni.live, names);
+                    nalts: vector<AltSet> = [for alt in ni.alts { AltSet { vars: iset_union(alt.vars, names) } }];
+                    ni.alts = normal_alts(nalts, ni.live);
+                  } else if x_clos {
+                    nalts: vector<AltSet> = [];
+                    for alt in ni.alts {
+                      if iset_has(alt.vars, xv!) {
+                        nalts += [AltSet { vars: iset_union(alt.vars, names) }];
+                      } else {
+                        nalts += [alt];
+                      }
+                    }
+                    ni.alts = normal_alts(nalts, ni.live);
+                  }
+                  next_s += [ni];
+                }
+                s.stores = next_s;
+              }
+            }
+            _ => {}
+          }
+        }
+        return ArmPair { t_st: dist_st, f_st: same_st };
+      }
+      if op == r.ops.coro_exhausted {
+        gv = first_var(a, 0);
+        if gv != null {
+          done = clone_state(st);
+          to_narrow: vector<VarPts> = [];
+          for ve in done.vars {
+            hit = false;
+            for p in ve.pts {
+              if p.kind == PT_STORE {
+                site = skey_site(p.sk);
+                if site >= 0 && site < len(r.sites) && r.sites[site]!.has_advances && r.sites[site]!.advances == gv! {
+                  hit = true;
+                }
+              }
+            }
+            if hit {
+              to_narrow += [ve];
+            }
+          }
+          for ve in to_narrow {
+            to: vector<Pt> = [pt_null()];
+            for p in ve.pts {
+              adv_hit = false;
+              if p.kind == PT_STORE {
+                site = skey_site(p.sk);
+                if site >= 0 && site < len(r.sites) && r.sites[site]!.has_advances && r.sites[site]!.advances == gv! {
+                  adv_hit = true;
+                }
+              }
+              if !adv_hit {
+                to = pts_add(to, p);
+              }
+            }
+            narrow_decide(done, ve.v, to);
+          }
+          return ArmPair { t_st: done, f_st: clone_state(st) };
+        }
+      }
+      if len(a) == 1 {
+        if op == r.ops.ref_present || op == r.ops.ref_is_null {
+          spt = slot_present_test(r, a[0]!, st);
+          if spt != null {
+            if op == r.ops.ref_present {
+              return spt!;
+            }
+            return ArmPair { t_st: spt!.f_st, f_st: spt!.t_st };
+          }
+        }
+        exact_nt = !env_on("LOFT_RECORDS_NO_EXACT_NULL_TEST");
+        xv: integer? = match binds::unspan_node(a[0]!) {
+          NdVar { n: x } => x,
+          NdTupleGet { var, idx } => if exact_nt && op == r.ops.vector_is_null { member_key(var, idx) } else { null },
+          _ => null,
+        };
+        if xv == null {
+          return ArmPair { t_st: clone_state(st), f_st: clone_state(st) };
+        }
+        only_null = exact_nt;
+        if only_null {
+          for p in state_pts(st, xv!) {
+            if p.kind != PT_NULL { only_null = false; }
+          }
+        }
+        if op == r.ops.ref_is_null {
+          return null_test(xv!, st);
+        }
+        if op == r.ops.vector_is_null && (only_null || only_call_answers(r, st, xv!)) {
+          return null_test(xv!, st);
+        }
+        if op == r.ops.ref_present {
+          nt = null_test(xv!, st);
+          return ArmPair { t_st: nt.f_st, f_st: nt.t_st };
+        }
+        if op == r.ops.store_live {
+          lt = live_test(xv!, st);
+          return ArmPair { t_st: lt.t_st, f_st: no_record_holds(r, xv!, lt.f_st) };
+        }
+      }
+    }
+    _ => {}
+  }
+  ArmPair { t_st: clone_state(st), f_st: clone_state(st) }
+}

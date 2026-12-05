@@ -1,0 +1,6 @@
+// x = f() ?? d bound, then read: a lifted ?? whose default is a named local
+struct D { id: integer }
+fn OpDrop(self: D) { println("drop{self.id}"); }
+fn mk(c: boolean, k: integer) -> D? { if c { D { id: k * 10 + 1 } } else { null } }
+fn use_it(c: boolean, k: integer) -> integer { d = D { id: k * 10 + 2 }; x = mk(c, k) ?? d; x.id }
+fn main() { for k in 1..5 { println("got{use_it(k % 2 == 1, k)}"); } }

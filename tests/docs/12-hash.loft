@@ -87,9 +87,9 @@ fn main() {
   // loop, pair the hash with a `vector<T>` or `sorted<T[k]>` on the same
   // record type and iterate the companion collection.
   //
-  // `e#remove` is rejected at compile time — the snapshot is detached from
-  // the hash, so removing from it would not actually remove from the hash.
-  // Use `h[key] = null` to remove an entry.
+  // `e#remove` removes the record from the hash itself, as `h[key] = null`
+  // does, and the walk goes on with the next record of its snapshot; a record
+  // added during the walk is not visited.
   // Adding the values up cannot show you the order — a sum is the same whichever way you walk.
   // Collect the keys instead: they come out alphabetically, not in the order they went in.
   sum = 0;

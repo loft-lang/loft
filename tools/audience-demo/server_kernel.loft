@@ -92,7 +92,7 @@ fn handle_seed(world: World, cid: integer, q: integer, r: integer, color: intege
     return -1;
   }
   world.cells += [Cell{ck: k, color: color}];
-  p = world.players[cid];
+  p = &world.players[cid];
   if p != null {
     p.lq = q;
     p.lr = r;
@@ -124,7 +124,7 @@ fn handle_message(world: World, cid: integer, msg_id: integer, payload: text) {
     replay_world_to(cid, world);
   } else if msg_id == 3 {
     c = payload as integer ?? 0;
-    p = world.players[cid];
+    p = &world.players[cid];
     if p == null {
       world.players += [Player{pk: cid, color: c, lq: 0, lr: 0}];
       engine_host::broadcast(active_frame(0, 0));

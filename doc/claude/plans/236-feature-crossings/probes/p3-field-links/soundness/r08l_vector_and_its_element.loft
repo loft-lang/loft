@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a place that ends under a live link: refused, or defined (p3-field-links.md).
+// EXPECT: error: cannot
+struct Rec { n: integer, t: text }
+struct H { items: vector<Rec>, k: integer }
+fn zap(a: &vector<Rec>, e: &Rec) -> integer { a = [Rec { n: 7, t: "seven" }]; e.n = 5; a[0].n }
+fn main() { h = H { items: [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }], k: 0 }; r = zap(h.items, h.items[1]); println("{r} {h.items}"); }

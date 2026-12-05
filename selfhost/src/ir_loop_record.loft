@@ -19,6 +19,9 @@ use ir_pass_tree;
 use ir_buffer_owner;
 use ir_loop_buffer;
 use ir_loop_records;
+use own;
+use opt_writes;
+use opt_vr_layout;
 
 struct Ops {
   database: integer,
@@ -89,6 +92,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     if !ir_pass_tree::has_body(d) || el::is_operator(d) || d.rust != "" || ir_loop_buffer::calls_a_generator(b, d.code[0]!) {
       continue;
     }
+    total += literal_clause(b, d#index, apr, ops);
     found = ir_loop_records::loop_records(b, d#index);
     if len(found) == 0 {
       continue;
@@ -429,4 +433,380 @@ fn statement(stmt: ir::Node, scope: integer, recs: vector<Rec>, ops: Ops, out: v
     _ => {}
   }
   out += [stmt];
+}
+
+// port: loop_record.rs fn literal_clause — THE LITERAL CLAUSE: a literal's temporary minted
+// inside a loop keeps its store across the passes, its mint taken only where it holds no store;
+// answers how many temporaries it kept.
+fn literal_clause(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, ops: Ops) -> integer {
+  kept = literal_temporaries(b, d, apr, ops);
+  if len(kept) == 0 {
+    return 0;
+  }
+  b.data.definitions[d].code = [guard_literal_mints(b.data.definitions[d]!.code[0]!, kept, ops)];
+  len(kept)
+}
+
+// port: loop_record.rs fn literal_of — the temporary a record literal `n` is built in, seen
+// through one-statement blocks; -1 none.
+fn literal_of(n: ir::Node, ops: Ops) -> integer {
+  bl = match scope_fn::unspan(n) { NdBlock { block } => block[0]!, _ => { return -1; } };
+  while len(bl.operators) == 1 {
+    bl = match scope_fn::unspan(bl.operators[0]!) { NdBlock { block } => block[0]!, _ => { return -1; } };
+  }
+  if len(bl.operators) < 2 {
+    return -1;
+  }
+  t = ir_pass_tree::var_of(bl.operators[len(bl.operators) - 1]!) ?? -1;
+  if t < 0 {
+    return -1;
+  }
+  match scope_fn::unspan(bl.operators[0]!) {
+    NdCall { def_nr, args } => if (def_nr == ops.database || def_nr == ops.database_np) && def_nr >= 0 && var_of(args, 0) == t { t } else { -1 },
+    _ => -1,
+  }
+}
+
+// port: loop_record.rs struct Lit — the temporaries (each with whether a mint of it stands in a
+// loop), the locals bound to a literal and their whole views (each to its temporary), and the
+// temporaries declined.
+struct Lit {
+  tv: vector<integer>,
+  tl: vector<boolean>,
+  av: vector<integer>,
+  at: vector<integer>,
+  vv: vector<integer>,
+  vt: vector<integer>,
+  declined: vector<integer>,
+}
+
+fn at_of(xs: vector<integer>, x: integer) -> integer {
+  for y in xs {
+    if y == x {
+      return y#index;
+    }
+  }
+  -1
+}
+
+fn decline(l: Lit, t: integer) {
+  if at_of(l.declined, t) < 0 {
+    l.declined += [t];
+  }
+}
+
+fn root(l: Lit, x: integer) -> integer {
+  if x < 0 {
+    return -1;
+  }
+  if at_of(l.tv, x) >= 0 {
+    return x;
+  }
+  i = at_of(l.av, x);
+  if i >= 0 {
+    return l.at[i]!;
+  }
+  j = at_of(l.vv, x);
+  if j >= 0 {
+    return l.vt[j]!;
+  }
+  -1
+}
+
+fn alias_root(l: Lit, x: integer) -> integer {
+  i = at_of(l.av, x);
+  if i >= 0 { l.at[i]! } else { -1 }
+}
+
+fn view_root(l: Lit, x: integer) -> integer {
+  i = at_of(l.vv, x);
+  if i >= 0 { l.vt[i]! } else { -1 }
+}
+
+fn name_of(b: ir::Bundle, op: integer) -> text {
+  if op >= 0 && op < len(b.data.definitions) { b.data.definitions[op]!.name } else { "" }
+}
+
+// port: Lit::literal — the literal of `t` at `n`: the mint and the field writes; the written
+// values walk on.
+fn lit_literal(b: ir::Bundle, l: Lit, n: ir::Node, t: integer, in_loop: boolean, ops: Ops) {
+  match scope_fn::unspan(n) {
+    NdBlock { block } => {
+      bl = block[0]!;
+      if len(bl.operators) == 1 {
+        lit_literal(b, l, bl.operators[0]!, t, in_loop, ops);
+        return;
+      }
+      if in_loop {
+        l.tl[at_of(l.tv, t)] = true;
+      }
+      last = len(bl.operators) - 1;
+      for op in bl.operators {
+        i = op#index;
+        if i == 0 || i == last {
+          continue;
+        }
+        set = false;
+        match scope_fn::unspan(op) {
+          NdCall { def_nr, args } => {
+            if var_of(args, 0) == t && int_of(args, 1) != null && ir_loop_records::in_list(ir_loop_records::IN_PLACE_SET_OPS, name_of(b, def_nr)) {
+              set = true;
+              for x in args {
+                if x#index >= 2 {
+                  lit_check(b, l, x, in_loop, ops);
+                }
+              }
+            }
+          },
+          _ => {}
+        }
+        if !set {
+          lit_check(b, l, op, in_loop, ops);
+        }
+      }
+    },
+    _ => {}
+  }
+}
+
+fn lit_children(b: ir::Bundle, l: Lit, n: ir::Node, in_loop: boolean, ops: Ops) {
+  for k in scope_fn::children(n) {
+    lit_check(b, l, k, in_loop, ops);
+  }
+}
+
+fn is_return(n: ir::Node) -> boolean {
+  scope_fn::unspan(n) is NdReturn
+}
+
+// port: Lit::check — every mention under `n`, judged by its parent.
+fn lit_check(b: ir::Bundle, l: Lit, n: ir::Node, in_loop: boolean, ops: Ops) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdVar { n: x } => {
+      r = root(l, x);
+      if r >= 0 {
+        decline(l, r);
+      }
+      return;
+    },
+    NdLoop { block } => {
+      lit_children(b, l, u, true, ops);
+      return;
+    },
+    NdBlock { block } => {
+      t = literal_of(u, ops);
+      if t >= 0 {
+        if at_of(l.tv, t) >= 0 {
+          decline(l, t);
+          lit_literal(b, l, u, t, in_loop, ops);
+        } else {
+          lit_children(b, l, u, in_loop, ops);
+        }
+        return;
+      }
+      bl = block[0]!;
+      if len(bl.operators) > 0 && is_return(bl.operators[len(bl.operators) - 1]!) {
+        // A free of a temporary in a block that then returns: no later pass follows it.
+        for op in bl.operators {
+          skip = false;
+          match scope_fn::unspan(op) {
+            NdCall { def_nr: f, args: a } => {
+              skip = f >= 0 && (f == ops.free_a || f == ops.free_c) && f != ops.free_b && len(a) == 1 && at_of(l.tv, var_of(a, 0)) >= 0;
+            },
+            _ => {}
+          }
+          if !skip {
+            lit_check(b, l, op, in_loop, ops);
+          }
+        }
+        return;
+      }
+    },
+    NdSet { var: x, inner: rhs } => {
+      r = root(l, x);
+      if r >= 0 {
+        ok = false;
+        is_alias = alias_root(l, x) >= 0;
+        if x == r {
+          ok = (scope_fn::unspan(rhs) is NdNull) && !in_loop;
+        } else if is_alias {
+          ok = literal_of(rhs, ops) == r;
+        } else {
+          match scope_fn::unspan(rhs) {
+            NdCall { def_nr: g, args: a } => {
+              ok = g == ops.get_field && g >= 0 && alias_root(l, var_of(a, 0)) == r && var_of(a, 0) >= 0 && (int_of(a, 1) ?? -1) == 0 && int_of(a, 1) != null;
+            },
+            _ => {}
+          }
+        }
+        if !ok {
+          decline(l, r);
+        }
+        if x != r && is_alias && ok {
+          lit_literal(b, l, rhs, r, in_loop, ops);
+        } else if !ok {
+          lit_check(b, l, rhs, in_loop, ops);
+        }
+        return;
+      }
+    },
+    NdCall { def_nr: op, args: a } => {
+      lit_call(b, l, op, a, in_loop, ops);
+      return;
+    },
+    _ => {}
+  }
+  lit_children(b, l, u, in_loop, ops);
+}
+
+// port: Lit::call.
+fn lit_call(b: ir::Bundle, l: Lit, op: integer, a: vector<ir::Node>, in_loop: boolean, ops: Ops) {
+  x = var_of(a, 0);
+  r = root(l, x);
+  name = name_of(b, op);
+  if r >= 0 {
+    ok = false;
+    if op >= 0 && (op == ops.free_a || op == ops.free_c) && op != ops.free_b {
+      ok = x == r && !in_loop;
+    } else if op >= 0 && op == ops.free_b {
+      ok = alias_root(l, x) == r && var_of(a, 1) == r;
+    } else if name == "OpCopyRecord" {
+      ok = alias_root(l, x) == r;
+    } else if ir_loop_records::in_list(ir_loop_records::SCALAR_GETTERS, name) {
+      ok = view_root(l, x) == r && int_of(a, 1) != null;
+    }
+    if !ok {
+      decline(l, r);
+    }
+    for c in a {
+      if c#index >= 1 && !(op == ops.free_b && op >= 0 && (ir_pass_tree::var_of(c) ?? -1) == r) {
+        lit_check(b, l, c, in_loop, ops);
+      }
+    }
+    return;
+  }
+  native = op < 0 || op >= len(b.data.definitions) || !ir_pass_tree::has_body(b.data.definitions[op]!) || b.data.definitions[op]!.rust != "";
+  deps: vector<integer> = if native { [] } else { own::depend_of(b.data.definitions[op]!.returned[0] ?? ir::TyVoid) };
+  for c in a {
+    t = literal_of(c, ops);
+    if t >= 0 && at_of(l.tv, t) >= 0 {
+      if native || at_of(deps, c#index) >= 0 {
+        decline(l, t);
+      }
+      lit_literal(b, l, c, t, in_loop, ops);
+    } else {
+      lit_check(b, l, c, in_loop, ops);
+    }
+  }
+}
+
+// Every node under `n`, each visited before its children (`Value::walk`).
+fn collect_nodes(n: ir::Node, out: vector<ir::Node>) {
+  out += [n];
+  for k in scope_fn::children(n) {
+    collect_nodes(k, out);
+  }
+}
+
+// port: loop_record.rs fn literal_temporaries — the temporaries of function `d` the literal
+// clause keeps.
+fn literal_temporaries(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, ops: Ops) -> vector<integer> {
+  def = b.data.definitions[d]!;
+  f = def.variables;
+  nodes: vector<ir::Node> = [];
+  collect_nodes(def.code[0]!, nodes);
+  l = Lit { tv: [], tl: [], av: [], at: [], vv: [], vt: [], declined: [] };
+  // The candidates: every local a literal is built in, of a plain no-heap record type.
+  for n in nodes {
+    t = literal_of(n, ops);
+    if t >= 0 && at_of(l.tv, t) < 0 {
+      x = f.variables[t]!;
+      ty = x.type_def[0] ?? ir::TyVoid;
+      rd = match opt_vr_layout::peel_link(ty) { TyReference { n: r } => r, _ => -1 };
+      if !(ty is TyOptional) && !x.captured && rd >= 0 && b.data.definitions[rd]!.def_type == 5 && opt_writes::all_scalar_record(b, rd) {
+        l.tv += [t];
+        l.tl += [false];
+      }
+    }
+  }
+  if len(l.tv) == 0 {
+    return [];
+  }
+  // The locals bound to a literal, and the whole views of those.
+  for n in nodes {
+    match scope_fn::unspan(n) {
+      NdSet { var: c, inner: rhs } => {
+        t = literal_of(rhs, ops);
+        if t >= 0 && at_of(l.tv, t) >= 0 && c != t && at_of(l.av, c) < 0 {
+          l.av += [c];
+          l.at += [t];
+        }
+      },
+      _ => {}
+    }
+  }
+  for n in nodes {
+    match scope_fn::unspan(n) {
+      NdSet { var: p, inner: rhs } => {
+        match scope_fn::unspan(rhs) {
+          NdCall { def_nr: g, args: a } => {
+            t = alias_root(l, var_of(a, 0));
+            if g == ops.get_field && g >= 0 && t >= 0 && at_of(l.vv, p) < 0 {
+              l.vv += [p];
+              l.vt += [t];
+            }
+          },
+          _ => {}
+        }
+      },
+      _ => {}
+    }
+  }
+  lit_check(b, l, def.code[0]!, false, ops);
+  complete = ir_loop_records::complete_writes(b, d, 0).db_vars;
+  owned = ir_buffer_owner::owners(b, d, apr);
+  out: vector<integer> = [];
+  for t in l.tv {
+    if l.tl[t#index]! && at_of(l.declined, t) < 0 && at_of(complete, t) >= 0 && ir_buffer_owner::owner_of(owned, t) == "" {
+      out += [t];
+    }
+  }
+  out
+}
+
+// port: loop_record.rs fn guard_literal_mints — each literal of a kept temporary takes its mint
+// only where the temporary holds no store.
+fn guard_literal_mints(v: ir::Node, kept: vector<integer>, ops: Ops) -> ir::Node {
+  t = literal_of(v, ops);
+  if t >= 0 && at_of(kept, t) >= 0 {
+    return guard_block(v, t, kept, ops);
+  }
+  kids = scope_fn::children(v);
+  if len(kids) == 0 {
+    return v;
+  }
+  ir_pass_tree::with_children(v, [for k in kids { guard_literal_mints(k, kept, ops) }])
+}
+
+fn guard_block(v: ir::Node, t: integer, kept: vector<integer>, ops: Ops) -> ir::Node {
+  match v {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: guard_block(inner, t, kept, ops) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if len(bl.operators) == 1 {
+        return ir::NdBlock { block: [ir_pass_tree::with_operators(bl, [guard_block(bl.operators[0]!, t, kept, ops)])] };
+      }
+      guarded: vector<ir::Node> = [];
+      for op in bl.operators {
+        if op#index == 0 {
+          guarded += [ir::NdIf { cond: ir::NdCall { def_nr: ops.ref_is_null, args: [ir::NdVar { n: t }] }, t: ir::NdBlock { block: [ir_pass_tree::block("loop record mint", [op], ir::TyVoid, 65535)] }, f: ir::NdNull }];
+        } else {
+          guarded += [guard_literal_mints(op, kept, ops)];
+        }
+      }
+      ir::NdBlock { block: [ir_pass_tree::with_operators(bl, guarded)] }
+    },
+    _ => v,
+  }
 }

@@ -487,19 +487,21 @@ impl State {
         #[cfg(not(host_fs))]
         {
             let f_nr = self.database.files.len() as i32;
-            // #255 / @PLN9: resolve against the program anchor before borrowing
-            // the store mutably (resolve_path needs a shared borrow).
-            let resolved = {
-                let s = self.database.store(&file);
-                let raw = s.get_str(s.get_u32_raw(file.rec, file.pos + 24)).to_owned();
-                self.database.resolve_path(&raw)
-            };
-            let shown = resolved.clone().unwrap_or_default();
-            let resolved_name = resolved;
-            let store = self.database.store_mut(&file);
-            let mut file_ref = store.get_i32_raw(file.rec, file.pos + 28);
+            let mut file_ref = self
+                .database
+                .store(&file)
+                .get_i32_raw(file.rec, file.pos + 28);
             if file_ref == i32::MIN {
-                match crate::file_access::open_resolved(resolved_name.as_deref()) {
+                // #255 / @PLN9: resolve against the program anchor — only to OPEN the file; an
+                // open handle reads on without asking the file system for the path again.
+                let resolved = {
+                    let s = self.database.store(&file);
+                    let raw = s.get_str(s.get_u32_raw(file.rec, file.pos + 24)).to_owned();
+                    self.database.resolve_path(&raw)
+                };
+                let shown = resolved.clone().unwrap_or_default();
+                let store = self.database.store_mut(&file);
+                match crate::file_access::open_resolved(resolved.as_deref()) {
                     Ok(mut f) => {
                         // apply stored seek position on first open.
                         if next_pos != 0 {

@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// By hand, the in-place form of u02 and u03: a field write on the element and on the field.
+// EXPECT: 0 0 7 orc 2 | 10 orc 3 1
+struct Unit { hp: integer, name: text, items: vector<integer> }
+struct Game { turn: integer, player: Unit }
+fn main() {
+  v = [Unit { hp: 7, name: "elf", items: [1] }, Unit { hp: 8, name: "orc", items: [1, 2] }];
+  e = v[1];
+  v[1].hp = 0;
+  g = Game { turn: 1, player: Unit { hp: 20, name: "orc", items: [1, 2, 3] } };
+  a = g.player.hp - 5; g.player.hp = a;
+  b = g.player.hp - 5; g.player.hp = b;
+  println("{e.hp} {v[1].hp} {v[0].hp} {v[1].name} {len(v[1].items)} | {g.player.hp} {g.player.name} {len(g.player.items)} {g.turn}");
+}

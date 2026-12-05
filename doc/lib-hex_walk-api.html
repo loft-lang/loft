@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hex_walk API — Loft, a programming language for small browser games</title>
+  <meta name="description" content="The public API of the loft library hex_walk — every function, struct and enum it exports, with its documentation.">
+<link rel="canonical" href="https://loft-lang.org/loft/lib-hex_walk-api.html">
+<meta property="og:title" content="hex_walk API — Loft, a programming language for small browser games">
+<meta property="og:description" content="The public API of the loft library hex_walk — every function, struct and enum it exports, with its documentation.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://loft-lang.org/loft/lib-hex_walk-api.html">
+<meta property="og:image" content="https://loft-lang.org/loft/images/hero-brick-buster.png">
+<meta property="og:site_name" content="Loft">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="hex_walk API — Loft, a programming language for small browser games">
+<meta name="twitter:description" content="The public API of the loft library hex_walk — every function, struct and enum it exports, with its documentation.">
+<meta name="twitter:image" content="https://loft-lang.org/loft/images/hero-brick-buster.png">
+<link rel="stylesheet" href="style.css">
+<style>.playground-link{display:inline-block;margin:0.3em 0 0.8em;padding:4px 12px;background:#2563eb;color:#fff;border-radius:4px;text-decoration:none;font-size:0.85em}.playground-link:hover{filter:brightness(1.15)}@media print{.playground-link{display:none}}</style>
+</head>
+<body>
+<nav><div class="nav-links"><a href="index.html">Home</a> · <a href="install.html">Install</a> · <a href="roadmap.html">Roadmap</a> · <a href="report.html">Report a problem</a> · <span class="cur">Libraries</span> · <a href="https://loft-lang.org/blog/">Blog</a> · <span class="nav-sep">Language:</span> · <a href="00-vs-rust.html">vs Rust</a> · <a href="00-vs-python.html">vs Python</a> · <a href="00-performance.html">Performance</a> · <a href="01-keywords.html">Keywords</a> · <a href="02-text.html">Texts</a> · <a href="03-integer.html">Integers</a> · <a href="04-boolean.html">Boolean</a> · <a href="05-float.html">Float</a> · <a href="06-function.html">Functions</a> · <a href="07-vector.html">Vector</a> · <a href="08-struct.html">Structs</a> · <a href="09-enum.html">Enums</a> · <a href="10-sorted.html">Sorted</a> · <a href="11-index.html">Index</a> · <a href="12-hash.html">Hash</a> · <a href="13-file.html">File</a> · <a href="15-lexer.html">Lexer</a> · <a href="16-parser.html">Parser</a> · <a href="17-libraries.html">Libraries</a> · <a href="18-locks.html">Store Locks</a> · <a href="19-threading.html">Parallel execution</a> · <a href="20-logging.html">Logging</a> · <a href="22-time.html">Time</a> · <a href="23-safety.html">Safety</a> · <a href="24-json.html">JSON</a> · <a href="25-generics.html">Generics</a> · <a href="26-closures.html">Closures</a> · <a href="27-coroutines.html">Coroutines</a> · <a href="28-tuples.html">Tuples</a> · <a href="29-match.html">Match</a> · <a href="30-formatting.html">Formatting</a> · <a href="31-ref-forward.html">Reference parameter forwarding</a> · <a href="33-features.html">Feature catalogue</a> · <a href="34-running.html">Running your program</a> · <a href="35-testing.html">Testing your code</a> · <a href="36-debugging.html">Debugging</a> · <a href="37-projects.html">Projects and libraries</a> · <a href="38-call-it-yourself.html">Call it yourself</a> · <span class="nav-sep">Library:</span> · <a href="stdlib-types.html">Types</a> · <a href="stdlib-interfaces.html">Interfaces</a> · <a href="stdlib-math.html">Math</a> · <a href="stdlib-exp-ln-log2-log10.html">exp / ln / log2 / log10</a> · <a href="stdlib-min-max-clamp.html">min / max / clamp</a> · <a href="stdlib-text.html">Text</a> · <a href="stdlib-collections.html">Collections</a> · <a href="stdlib-output-and-diagnostics.html">Output and Diagnostics</a> · <a href="stdlib-vector-aggregates.html">Vector aggregates</a> · <a href="stdlib-assertions-that-report-both-sides.html">Assertions that report both sides</a> · <a href="stdlib-field-iteration-support-types.html">Field iteration support types</a> · <a href="stdlib-file-system.html">File System</a> · <a href="stdlib-files-and-directories.html">Files and directories</a> · <a href="stdlib-binary-file-i-o.html">Binary file I/O</a> · <a href="stdlib-persistent-stores.html">Persistent stores</a> · <a href="stdlib-lazy-stores.html">Lazy stores</a> · <a href="stdlib-paged-store-loading.html">Paged store loading</a> · <a href="stdlib-environment.html">Environment</a> · <a href="stdlib-optional-c-libraries.html">Optional C libraries</a> · <a href="stdlib-system-directories.html">System directories</a> · <a href="stdlib-time.html">Time</a> · <a href="stdlib-memory-diagnostics.html">Memory diagnostics</a> · <a href="stdlib-path-helpers.html">Path helpers</a> · <a href="stdlib-text-case-and-classification.html">Text: case and classification</a> · <a href="stdlib-text-bytes-and-code-points.html">Text: bytes and code points</a> · <a href="stdlib-stack-traces.html">Stack traces</a> · <a href="stdlib-coroutines.html">Coroutines</a> · <a href="stdlib-cursors.html">Cursors</a> · <a href="stdlib-json.html">JSON</a> · <a href="stdlib-json-reading-values.html">JSON: reading values</a> · <a href="stdlib-json-building-values.html">JSON: building values</a> · <a href="stdlib-json-the-struct-bridge.html">JSON: the struct bridge</a> · <a href="stdlib-type-reflection.html">Type reflection</a></div><div class="search-wrap"><input type="search" id="search" placeholder="Search functions, types…" autocomplete="off"><div id="search-results" class="search-results" hidden></div></div></nav>
+<h1>hex_walk API</h1>
+<article>
+<p><a href="lib-hex_walk.html">← hex_walk</a> · version 0.1.2</p>
+<p class="lib-legend">40 public items, in source order. Generated from the registry index, which re-derives them from the package source at publish time — so a signature here is the one that version actually ships.</p>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Stretch</span> { sr_ax: <span class="ty"><a href="stdlib-types.html">float</a></span>, sr_ay: <span class="ty"><a href="stdlib-types.html">float</a></span>, sr_bx: <span class="ty"><a href="stdlib-types.html">float</a></span>, sr_by: <span class="ty"><a href="stdlib-types.html">float</a></span>, sr_z0: <span class="ty"><a href="stdlib-types.html">float</a></span>, sr_z1: <span class="ty"><a href="stdlib-types.html">float</a></span>, sr_cx: <span class="ty"><a href="stdlib-types.html">float</a></span> = <span class="nm">0.0</span>, sr_cy: <span class="ty"><a href="stdlib-types.html">float</a></span> = <span class="nm">0.0</span>, sr_r: <span class="ty"><a href="stdlib-types.html">float</a></span> = <span class="nm">0.0</span> }</code></pre>
+<p>A wall as a walking body meets it: a line on the plan from (sr_ax, sr_ay) to (sr_bx, sr_by), from height sr_z0 up to sr_z1 — or, with a radius <code>sr_r</code> over 0, the arc of the circle of that radius round (sr_cx, sr_cy) from the first end anticlockwise to the second, both on it.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">stretch_near</span>(k: const <span class="en">Stretch</span>, px: <span class="ty"><a href="stdlib-types.html">float</a></span>, py: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; (<span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
+<p>@FR-HW-Arc: an arc stretch is met at its nearest point, as a line is The point of stretch k nearest (px, py) on the plan: on its line, or its arc, or at its nearer end.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">stretch_dist</span>(k: const <span class="en">Stretch</span>, px: <span class="ty"><a href="stdlib-types.html">float</a></span>, py: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span></code></pre>
+<p>How far (px, py) lies from stretch k on the plan.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Walker</span> { wk_radius: <span class="ty"><a href="stdlib-types.html">float</a></span>, wk_step_up: <span class="ty"><a href="stdlib-types.html">float</a></span>, wk_height: <span class="ty"><a href="stdlib-types.html">float</a></span>, wk_pace: <span class="ty"><a href="stdlib-types.html">float</a></span>, wk_sub: <span class="ty"><a href="stdlib-types.html">float</a></span>, wk_ahead: <span class="ty"><a href="stdlib-types.html">float</a></span>, wk_nudge: <span class="ty"><a href="stdlib-types.html">float</a></span>, wk_ease: <span class="ty"><a href="stdlib-types.html">float</a></span>, wk_climb: <span class="ty"><a href="stdlib-types.html">float</a></span>, wk_turns: <span class="ty"><a href="stdlib-types.html">float</a></span>, wk_hand: <span class="ty"><a href="stdlib-types.html">float</a></span>, wk_swing: <span class="ty"><a href="stdlib-types.html">float</a></span>, wk_look: <span class="ty"><a href="stdlib-types.html">float</a></span>, wk_neck: <span class="ty"><a href="stdlib-types.html">float</a></span>, wk_pitch: <span class="ty"><a href="stdlib-types.html">float</a></span>, wk_settle: <span class="ty"><a href="stdlib-types.html">float</a></span> }</code></pre>
+<p>How a body walks — every measure a player feels.  <code>walker_new</code> answers the tile-world house review's, played and approved.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">walker_new</span>() -&gt; <span class="en">Walker</span></code></pre>
+<p>A walking person at the tile-world game's pace: a tile (1.5 m) in 140 ms.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">walk_stretches</span>(q: const hex_edge::<span class="en">Quads</span>, from: <span class="ty"><a href="stdlib-types.html">integer</a></span>, passes: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Stretch</span>&gt;</code></pre>
+<p>@FR-HW-Stand: a face stops the body when it stands up — steeper than a foot stands on — at any height The stretches of <code>q</code>'s faces from face <code>from</code> on: each face that stands up — steeper than <code>FLOOR_STEEP</code>, so neither stood on (<code>walk_floors</code>) nor a ceiling — however low or thin, as the line between its two corners furthest apart on the plan, from its lowest corner to its highest — or, for a face drawn flat for a circle (<code>hex_edge::quad_bend</code>), the arc of that circle between those corners.  Whether one stops a body is the walker's to say, by its step and its height (<code>walk_push_from</code>): an arm or a rail at the chest stops it, a riser under a step does not, and the same faces drawn at any scale give the same stretches, scaled.  A face whose part is in <code>passes</code> (a wall's top, glass, a ladder's rungs) stops nothing.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Floors</span> { fl_xyz: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">float</a></span>&gt;, fl_plane: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">float</a></span>&gt;, fl_x0: <span class="ty"><a href="stdlib-types.html">float</a></span>, fl_y0: <span class="ty"><a href="stdlib-types.html">float</a></span>, fl_cell: <span class="ty"><a href="stdlib-types.html">float</a></span>, fl_seam: <span class="ty"><a href="stdlib-types.html">float</a></span>, fl_cols: <span class="ty"><a href="stdlib-types.html">integer</a></span>, fl_rows: <span class="ty"><a href="stdlib-types.html">integer</a></span>, fl_start: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt;, fl_list: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; }</code></pre>
+<p>The floors of a built world as a walking body stands on them (<code>walk_floors</code>): its faces that face up, each a plane over its corners, kept on a grid of square cells so a point finds the faces over it without looking at the others.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">walk_floors</span>(q: const hex_edge::<span class="en">Quads</span>, from: <span class="ty"><a href="stdlib-types.html">integer</a></span>, cell: <span class="ty"><a href="stdlib-types.html">float</a></span>, seam: <span class="ty"><a href="stdlib-types.html">float</a></span> = <span class="en">FLOOR_SEAM</span>) -&gt; <span class="en">Floors</span></code></pre>
+<p>@FR-HW-Floor: a body stands on what is drawn — the faces facing up, no level declared beside them The floors of <code>q</code>'s faces from face <code>from</code> on: every face facing up — wound counter-clockwise seen from above (<code>hex_edge::quad_add</code>), no steeper than <code>FLOOR_STEEP</code> — whatever its part, so a floor's top, a wall's top, a doorway's sill and a step's tread are all stood on, and a floor's underside and a hole a floor was opened by are not.  Kept on cells <code>cell</code> wide; a point <code>seam</code> off a face's edge still stands on it.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">floor_heights</span>(fl: const <span class="en">Floors</span>, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">float</a></span>&gt;</code></pre>
+<p>@FR-HW-Floor The heights of every floor over (x, y): each face it lies on, or no further than its seam (<code>walk_floors</code>) off its edge, at the height of that face's plane there.  Lowest first.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">walk_floor</span>(w: const <span class="en">Walker</span>, fl: const <span class="en">Floors</span>, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, from: <span class="ty"><a href="stdlib-types.html">float</a></span>, more: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">float</a></span>&gt;) -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span></code></pre>
+<p>@FR-HW-Floor: of the floors under the feet, the highest a step up reaches, else the lowest (a fall) The height a body's feet stand at over (x, y), with them at <code>from</code> before: of the floors there (<code>floor_heights</code>) and the heights in <code>more</code> (a stair's slope through its steps' front edges, which the caller draws as steps), the highest no more than <code>wk_step_up</code> over <code>from</code>; else the lowest — the body falls; with none at all, <code>from</code>: where nothing is drawn the body is not let fall out of the world.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">walk_push_from</span>(w: const <span class="en">Walker</span>, k: const <span class="en">Stretch</span>, px: <span class="ty"><a href="stdlib-types.html">float</a></span>, py: <span class="ty"><a href="stdlib-types.html">float</a></span>, feet: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; (<span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
+<p>The body at (px, py), its feet at <code>feet</code>, pushed out of stretch k: <code>wk_radius</code> from its line or arc, square from it or round its end.  A stretch that does not span the body's height stops nothing.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">walk_push_out</span>(w: const <span class="en">Walker</span>, walls: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Stretch</span>&gt;, more: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Stretch</span>&gt;, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, feet: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; (<span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
+<p>The body at (x, y), its feet at <code>feet</code>, pushed out of every stretch of <code>walls</code> and <code>more</code>, three times round (a corner pushes it from one into the other).</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">walk_fits</span>(w: const <span class="en">Walker</span>, ks: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Stretch</span>&gt;, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, feet: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span></code></pre>
+<p>Whether the body fits at (x, y), its feet at <code>feet</code>: none of <code>ks</code> pushes it.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">walk_ease</span>(w: const <span class="en">Walker</span>, walls: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Stretch</span>&gt;, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, feet: <span class="ty"><a href="stdlib-types.html">float</a></span>, wx: <span class="ty"><a href="stdlib-types.html">float</a></span>, wy: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; (<span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
+<p>The sidestep a body walking from (x, y) along (wx, wy) (unit) eases by, and where its way is stopped: if a wall stops it within <code>wk_ahead</code> but a sidestep of at most <code>wk_nudge</code> frees it — on past the stop by <code>wk_ahead</code> again, a passage and not a notch — the smallest such sidestep, across the walk (positive to its right), found in twelfths of <code>wk_nudge</code>; else 0.  (0, -1) when nothing stops it.  Only the walls the look can reach are looked at.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Leaf</span> { lf_rig: hex_body::<span class="en">Rig</span>, lf_hx: <span class="ty"><a href="stdlib-types.html">float</a></span>, lf_hy: <span class="ty"><a href="stdlib-types.html">float</a></span>, lf_dir: <span class="ty"><a href="stdlib-types.html">float</a></span>, lf_width: <span class="ty"><a href="stdlib-types.html">float</a></span>, lf_z0: <span class="ty"><a href="stdlib-types.html">float</a></span>, lf_z1: <span class="ty"><a href="stdlib-types.html">float</a></span>, lf_thick: <span class="ty"><a href="stdlib-types.html">float</a></span>, lf_mat: <span class="ty"><a href="stdlib-types.html">integer</a></span>, lf_value: <span class="ty"><a href="stdlib-types.html">float</a></span>, lf_to: <span class="ty"><a href="stdlib-types.html">float</a></span>, lf_hand: <span class="ty"><a href="stdlib-types.html">float</a></span>, lf_play: <span class="ty"><a href="stdlib-types.html">float</a></span>, lf_top: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">float</a></span>&gt; }</code></pre>
+<p>A door's leaf: a <code>hex_body</code> rig — the wall's way (<code>lf_dir</code>, turns) fixed, the leaf on its hinge at (lf_hx, lf_hy) turning from shut (0) to <code>LEAF_OPEN</code>, anticlockwise seen from above — <code>lf_width</code> wide from <code>lf_z0</code> up to <code>lf_z1</code>, <code>lf_thick</code> thick to the right of its way; where it stands now (<code>lf_value</code>, turns open) and where it swings to (<code>lf_to</code>).  A leaf of <code>lf_hand</code> -1 is its mirror: it turns clockwise, its thickness to the left of its way — the second leaf of a pair, hinged at the far post and shut back along the wall towards the first.  It is drawn <code>lf_play</code> clear of its frame and of a second leaf (<code>hex_edge::LEAF_PLAY</code>), and a walk meets it over that play too: a body cannot pass a gap of millimetres, and meeting two leaves' ends apart would push it sideways off them. Its top runs along <code>lf_top</code>: (distance from its hinge, height) pairs from its hinge to its free edge, <code>lf_z1</code> its highest — a square leaf's top is level, an arched leaf's follows its arch.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">leaf_of</span>(fl: (<span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>), thick: <span class="ty"><a href="stdlib-types.html">float</a></span>, mat: <span class="ty"><a href="stdlib-types.html">integer</a></span>, hand: <span class="ty"><a href="stdlib-types.html">float</a></span> = <span class="nm">1.0</span>, play: <span class="ty"><a href="stdlib-types.html">float</a></span> = hex_edge::<span class="en">LEAF_PLAY</span>, top: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">float</a></span>&gt; = []) -&gt; <span class="en">Leaf</span></code></pre>
+<p>A door's leaf as <code>hex_edge::feature_leaf</code> answers it — (hinge x, hinge y, the wall's unit way x and y, width, z0, z1) — <code>thick</code> thick, of material <code>mat</code>, shut; turning anticlockwise (<code>hand</code> 1) or, its mirror, clockwise (-1); <code>play</code> clear of what is round it at either end; its top along <code>top</code>, the (distance from its hinge, height) pairs of an arched leaf's, or level at z1 when none are given.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">leaf_set</span>(l: <span class="en">Leaf</span>, v: <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
+<p>The leaf stood <code>v</code> turns open, and left there (its joint's limits keep <code>v</code> in them).</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">leaf_ends</span>(l: const <span class="en">Leaf</span>, v: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; (<span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
+<p>The leaf at <code>v</code> turns open on the plan — <code>hex_body</code>'s pose of its rig: its hinge and its free end.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">leaf_stretch</span>(l: const <span class="en">Leaf</span>, v: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="en">Stretch</span></code></pre>
+<p>The leaf at <code>v</code> as a walking body meets it: the line down its middle, on over its play at both ends.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">leaf_clear</span>(w: const <span class="en">Walker</span>, l: const <span class="en">Leaf</span>, v: <span class="ty"><a href="stdlib-types.html">float</a></span>, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, feet: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span></code></pre>
+<p>Whether the body at (x, y), its feet at <code>feet</code>, stands clear of the leaf at <code>v</code>.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">leaves_stretches</span>(ls: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Leaf</span>&gt;) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Stretch</span>&gt;</code></pre>
+<p>Every leaf where it stands, as the walk meets it.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">leaves_quads</span>(ls: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Leaf</span>&gt;, q: hex_edge::<span class="en">Quads</span>) -&gt; <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Stretch</span>&gt;</code></pre>
+<p>Every leaf where it stands into <code>q</code>, part <code>PART_LEAF</code>: a slice between each two points of its top, its thickness to the right of its way (the left for a mirrored leaf), the slices composed so the faces between them are not drawn, and one picture laid over the whole leaf (<code>hex_edge::quads_lay</code>) from its hinge's foot to its free edge and its highest top, which turns with it.  Answers the stretches the walk meets.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">leaf_turn</span>(l: const <span class="en">Leaf</span>, hx: <span class="ty"><a href="stdlib-types.html">float</a></span>, hy: <span class="ty"><a href="stdlib-types.html">float</a></span>, mx: <span class="ty"><a href="stdlib-types.html">float</a></span>, my: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span></code></pre>
+<p>How a walk (mx, my) with the body touching the leaf at (hx, hy) turns it about its hinge: the sine of the walk's angle to the arm from the hinge to that point, positive turning it open.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">leaf_in_hand</span>(w: const <span class="en">Walker</span>, l: const <span class="en">Leaf</span>, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, fx: <span class="ty"><a href="stdlib-types.html">float</a></span>, fy: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span></code></pre>
+<p>Whether the body at (x, y) looking along (fx, fy) has its hand on the leaf: where its eye meets the leaf within <code>wk_hand</code>, or the leaf's nearest point within <code>wk_hand</code> and within 45 degrees of where it looks — an open door's edge, seen end on, is taken too.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">leaf_pull_way</span>(l: const <span class="en">Leaf</span>, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span></code></pre>
+<p>Which way a pull turns the leaf, the body at (x, y): towards the body — the sine of the body's angle to the leaf about its hinge, positive turning it open.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">walk_pull</span>(w: const <span class="en">Walker</span>, pl: <span class="en">Place</span>, b: const <span class="en">Body</span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
+<p>A pull by the body, its hand where its head looks: the nearest leaf of the place in hand (<code>leaf_in_hand</code>) is sent swinging towards the body — open from behind a shut door, shut from in front of an open one.  Answers its number, -1 for none in hand.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">leaves_swing</span>(w: const <span class="en">Walker</span>, pl: <span class="en">Place</span>, b: const <span class="en">Body</span>, dt: <span class="ty"><a href="stdlib-types.html">float</a></span>, through: <span class="ty"><a href="stdlib-types.html">boolean</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span></code></pre>
+<p>Every leaf of the place swung on for <code>dt</code> seconds towards where it was sent, its joint keeping it in its limits; one that would swing into the body stops against it until the body stands clear (unless <code>through</code>: a body that passes through walls, flying).  Answers whether any moved.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Ladder</span> { ld_x: <span class="ty"><a href="stdlib-types.html">float</a></span>, ld_y: <span class="ty"><a href="stdlib-types.html">float</a></span>, ld_z: <span class="ty"><a href="stdlib-types.html">float</a></span>, ld_nx: <span class="ty"><a href="stdlib-types.html">float</a></span>, ld_ny: <span class="ty"><a href="stdlib-types.html">float</a></span>, ld_width: <span class="ty"><a href="stdlib-types.html">float</a></span>, ld_h: <span class="ty"><a href="stdlib-types.html">float</a></span> }</code></pre>
+<p>A ladder: its foot's middle (ld_x, ld_y) at height ld_z, climbed ld_h up from the side (ld_nx, ld_ny) faces (unit), ld_width wide.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">ladder_at</span>(ls: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Ladder</span>&gt;, x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, feet: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">integer</a></span></code></pre>
+<p>The ladder (its number) the body at (x, y), its feet at <code>feet</code>, is on: in front of it between its foot and its top, or over the edge behind its top with its feet there; -1 for none.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Place</span> { pl_walls: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Stretch</span>&gt;, pl_leaves: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Leaf</span>&gt;, pl_ladders: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Ladder</span>&gt; }</code></pre>
+<p>What a body walks among: the walls, the door leaves (where each stands and is swinging to) and the ladders.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">place_new</span>(walls: const <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en">Stretch</span>&gt;) -&gt; <span class="en">Place</span></code></pre>
+<p>A place of these walls, no leaves and no ladders yet.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en">Body</span> { bd_x: <span class="ty"><a href="stdlib-types.html">float</a></span>, bd_y: <span class="ty"><a href="stdlib-types.html">float</a></span>, bd_feet: <span class="ty"><a href="stdlib-types.html">float</a></span>, bd_yaw: <span class="ty"><a href="stdlib-types.html">float</a></span>, bd_head: <span class="ty"><a href="stdlib-types.html">float</a></span>, bd_pitch: <span class="ty"><a href="stdlib-types.html">float</a></span> }</code></pre>
+<p>A walking body: where it stands (bd_x, bd_y) and its feet's height; its yaw (degrees from north towards the east), the way it walks; its head's turn from that (degrees, as far as <code>wk_neck</code>) and its pitch (degrees up), the way it looks.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">body_new</span>(x: <span class="ty"><a href="stdlib-types.html">float</a></span>, y: <span class="ty"><a href="stdlib-types.html">float</a></span>, feet: <span class="ty"><a href="stdlib-types.html">float</a></span>, yaw: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="en">Body</span></code></pre>
+<p>A body standing at (x, y) with its feet at <code>feet</code>, facing <code>yaw</code>, looking straight ahead.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">body_way</span>(b: const <span class="en">Body</span>) -&gt; (<span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
+<p>The way the body walks, on the plan, of unit length.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">body_view</span>(b: const <span class="en">Body</span>) -&gt; (<span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
+<p>The way the body's head looks, on the plan, of unit length.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">walk_step</span>(w: const <span class="en">Walker</span>, pl: <span class="en">Place</span>, b: <span class="en">Body</span>, go: <span class="ty"><a href="stdlib-types.html">float</a></span>, dt: <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="bi"><a href="stdlib-math.html">floor</a></span>: <span class="kw">fn</span>(<span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span></code></pre>
+<p>One frame's walk, <code>dt</code> seconds of it, by the body its own way, forward (<code>go</code> 1), back (-1) or standing (0), in the place, its feet on <code>floor(x, y, from)</code>.  On a ladder, walking into it climbs it and away from it climbs down.  Else the walk eases into a free way it is a little off, is swept in steps of at most <code>wk_sub</code>, pushes the leaves it walks into, and is pushed out of every wall and leaf after each step; a step up higher than <code>wk_step_up</code> ends it.  Moves the body; answers whether a leaf moved.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">walk_look</span>(w: const <span class="en">Walker</span>, b: <span class="en">Body</span>, dx: <span class="ty"><a href="stdlib-types.html">float</a></span>, dy: <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
+<p>The body's head after the pointer moved (dx, dy) pixels: it turns <code>wk_look</code> degrees a pixel, up to <code>wk_neck</code> either way of the body — past that the body turns with it (no neck turns free), its yaw kept within -180 .. 180 — and looks up and down as far as <code>wk_pitch</code>.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">walk_settle</span>(w: const <span class="en">Walker</span>, b: <span class="en">Body</span>, dt: <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
+<p>The body's head settling as the body walks or turns, <code>dt</code> seconds of it: its turn from the body eases back to straight ahead, a part <code>1 - e^(-dt / wk_settle)</code> of it a frame, so after a while of moving it looks the way it goes without the pointer moving (owner, 2026-12-04).  Its pitch stays: a walk may look down a stair it goes down.  A caller settles the head only while the body moves — standing, a head keeps looking where it was turned.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">look_way</span>(yaw: <span class="ty"><a href="stdlib-types.html">float</a></span>, pitch: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; (<span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
+<p>The way an eye looks <code>yaw</code> degrees from north towards the east and <code>pitch</code> up, of unit length.</p>
+</div>
+<div class="item">
+<pre><code><span class="kw">pub</span> <span class="kw">fn</span> <span class="fn-call">look_ray</span>(yaw: <span class="ty"><a href="stdlib-types.html">float</a></span>, pitch: <span class="ty"><a href="stdlib-types.html">float</a></span>, field: <span class="ty"><a href="stdlib-types.html">float</a></span>, px: <span class="ty"><a href="stdlib-types.html">integer</a></span>, py: <span class="ty"><a href="stdlib-types.html">integer</a></span>, w: <span class="ty"><a href="stdlib-types.html">integer</a></span>, h: <span class="ty"><a href="stdlib-types.html">integer</a></span>) -&gt; (<span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>, <span class="ty"><a href="stdlib-types.html">float</a></span>)</code></pre>
+<p>The way through window pixel (px, py) of a <code>w</code> x <code>h</code> window, from an eye looking <code>yaw</code> and <code>pitch</code> (as <code>look_way</code>) with a view <code>field</code> degrees high, of unit length.</p>
+</div>
+
+  </article>
+<script src="search-index.js"></script>
+<script src="search.js"></script>
+<script>
+(function(){
+var m={"Keywords":"keywords","Texts":"texts","Integers":"integers","Boolean":"boolean","Float":"float","Functions":"functions","Vector":"vector","Structs":"structs","Enums":"enums","Sorted":"sorted","Index":"index","Hash":"hash","File":"file","Lexer":"lexer","Parser":"parser","Libraries":"libraries","Store Locks":"store_locks","Parallel execution":"parallel_execution","Logging":"logging","Time":"time","Safety":"safety","JSON":"json","Generics":"generics","Closures":"closures","Coroutines":"coroutines","Tuples":"tuples","Match":"match","Formatting":"formatting"};
+var h=document.querySelector('h1');
+if(!h)return;
+var key=m[h.textContent];
+if(!key)return;
+var a=document.createElement('a');
+a.className='playground-link';
+a.href='playground.html?example='+key;
+a.textContent='\u25B6 Try in Playground';
+h.parentNode.insertBefore(a,h.nextSibling);
+})();
+</script>
+</body>
+</html>

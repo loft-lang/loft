@@ -1,0 +1,14 @@
+// @FR-S-Inline P3 across a library — the library fills 0…2999 (v = 2k) and prunes k ≡ 0 mod 3
+// (the range reads len(h) once, 3000: k 0, 3, …, 2997, 1000 removed); 2000 live, Σv =
+// 2·(4498500 − 1498500) = 6000000.  The caller adds k 5000 (v 1) and removes k 1 (v 2): 2000
+// records, Σ 5999999; k 3 was pruned.
+// @EXPECT: lib 2000 5999999 true
+use dense238;
+fn main() {
+  h: hash<dense238::Ent[k]> = [];
+  dense238::fill(h, 3000);
+  dense238::prune(h, 3);
+  h += [dense238::Ent { k: 5000, v: 1 }];
+  h[1] = null;
+  println("lib {len(h)} {dense238::total(h)} {h[3] == null}");
+}

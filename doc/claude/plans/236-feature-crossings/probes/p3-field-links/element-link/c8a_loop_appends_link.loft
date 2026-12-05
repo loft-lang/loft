@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — what a link to an ELEMENT means, case by case (p3-field-links.md § Element links).
+// Every element spawns a new one and is then updated, through a link.
+// EXPECT: one:10 two:20 three:30 x:0 x:0 x:0
+struct Rec { n: integer, t: text }
+fn mk() -> vector<Rec> { [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }] }
+fn names(v: vector<Rec>) -> text { r = ""; for e in v { if r != "" { r += " "; } r += "{e.t}:{e.n}"; } r }
+fn main() { v = mk(); n = len(v); for i in 0..n { e = &v[i]; v += [Rec { n: 0, t: "x" }]; e.n = e.n * 10; } println(names(v)); }

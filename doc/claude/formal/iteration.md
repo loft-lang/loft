@@ -180,7 +180,8 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         removes nothing, and the walk still goes on with the
                                         next element (collections.md Col-Remove).
   (I-Item)     the loop variable x of a walk over a collection of records is a VIEW of the
-                                        element it was given (binding.md B-View).  When the
+                                        element it was given: a loop variable is not a bind, so
+                                        binding.md B-Copy does not reach it.  When the
                                         collection is disturbed while x is still used (B-Disturb:
                                         a removal, an insert, a same-key replace, a replacement —
                                         any route, I-Write), x keeps the value it had when it was

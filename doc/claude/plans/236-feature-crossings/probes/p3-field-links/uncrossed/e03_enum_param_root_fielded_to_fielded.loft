@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — what the first batch did not cross (p3-field-links.md § The second batch).
+// Control: a variant with fields replaced by one with fields.
+// EXPECT: Circle {r:9}
+enum Sh { None, Circle { r: integer }, Sq { s: integer } }
+struct Hold { s: Sh, n: integer }
+fn set(slot: &Sh) { slot = Circle { r: 9 }; }
+fn clear(slot: &Sh) { slot = None; }
+fn main() { l: Sh = Sq { s: 1 }; set(l); println("{l}"); }

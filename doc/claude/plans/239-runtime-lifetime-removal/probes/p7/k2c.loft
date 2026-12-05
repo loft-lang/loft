@@ -1,0 +1,4 @@
+// k2c the copy stored into a holder that outlives the vector
+struct N { v: integer, next: reference<N>? }
+struct Box { n: N }
+fn main() { b = Box { n: N { v: 0, next: null } }; { ns = [N { v: 1, next: null }, N { v: 2, next: null }]; ns[0].next = ns[1]; b.n = ns[0]; } println("{b.n.v} {b.n.next!.v}"); }

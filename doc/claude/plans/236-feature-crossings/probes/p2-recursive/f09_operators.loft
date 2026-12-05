@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
+// EXPECT: -20 -(8+12) -15 ((2+3)+-(8+12)) 2 3
+enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Neg { e: Expr } }
+fn ev(x: Expr) -> integer { match x { Num { v } => v, Add { l, r } => ev(l) + ev(r), Neg { e } => 0 - ev(e) } }
+operator to_text(self: Expr) -> text { match self { Num { v } => "{v}", Add { l, r } => "({l}+{r})", Neg { e } => "-{e}" } }
+operator negate(self: Expr) -> Expr { Neg { e: self } }
+operator plus(self: Expr, o: Expr) -> Expr { Add { l: self, r: o } }
+operator times(self: Expr, k: integer) -> Expr { match self { Num { v } => Num { v: v * k }, Add { l, r } => { x = l * k; y = r * k; Add { l: x, r: y } }, Neg { e } => { z = e * k; Neg { e: z } } } }
+fn main() { a: Expr = Num { v: 2 }; b: Expr = Num { v: 3 }; c = -(a + b) * 4; d = a + b + c; println("{ev(c)} {c} {ev(d)} {d} {a} {b}"); }

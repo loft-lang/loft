@@ -118,6 +118,21 @@ fn product(st: &State, key: (Place, Place)) -> BTreeSet<Combo> {
 /// admits is stale, and reads as the product as well.  A slot's null is admitted while its
 /// record is: a join of a nulled slot with a held one keeps only the held stores
 /// (`join_slots`), which the relation, written where the null was, does not lose.
+/// The arms of a value branch: each `if`'s two, through an arm that is itself a branch or a
+/// block ending in one.
+fn branch_arms<'v>(v: &'v Value, out: &mut Vec<&'v Value>) {
+    match v.unspan() {
+        Value::If(_, t, e) => {
+            branch_arms(t, out);
+            branch_arms(e, out);
+        }
+        Value::Block(b) if matches!(b.operators.last().map(Value::unspan), Some(Value::If(..))) => {
+            branch_arms(b.operators.last().unwrap_or(v), out);
+        }
+        _ => out.push(v),
+    }
+}
+
 pub(super) fn rel_get(st: &State, key: (Place, Place)) -> BTreeSet<Combo> {
     let Some(stored) = st.rel.get(&key) else {
         return product(st, key);
@@ -324,6 +339,95 @@ impl Run<'_> {
             }
         }
         None
+    }
+
+    /// The pairs of `x` with a local `t` some arm of the value branch `val` hands over as its
+    /// tail (`b = if c { …; _ncr_1 } else { g() }`), with what `t` names before the branch —
+    /// for [`Self::pairs_branch_bound`] once `x` is bound.  Empty when `val` is no branch, or
+    /// when an arm that does not end in `t` assigns `t`: such an arm's `t` is not the
+    /// value read here, and the plain product stands.
+    pub(super) fn branch_tail_pairs(
+        &self,
+        st: &State,
+        x: u16,
+        val: &Value,
+    ) -> Vec<((Place, Place), u16, Pts)> {
+        if self.pairs.is_empty() || !matches!(val.unspan(), Value::If(..)) {
+            return Vec::new();
+        }
+        let mut arms = Vec::new();
+        branch_arms(val, &mut arms);
+        let tail_var = |arm: &Value| -> Option<u16> {
+            let mut a = arm;
+            loop {
+                match a.unspan() {
+                    Value::Var(t) => return Some(*t),
+                    Value::Block(b) => a = b.operators.last()?,
+                    Value::Insert(ops) => a = ops.last()?,
+                    _ => return None,
+                }
+            }
+        };
+        let mut out = Vec::new();
+        for &(p, q) in &self.pairs {
+            let t = match (p, q) {
+                (Place::Var(a), Place::Var(b)) if b == x && a != x => a,
+                (Place::Var(a), Place::Var(b)) if a == x && b != x => b,
+                _ => continue,
+            };
+            let mut ends_in_t = false;
+            let mut set_elsewhere = false;
+            for arm in &arms {
+                if tail_var(arm) == Some(t) {
+                    ends_in_t = true;
+                } else {
+                    arm.walk(&mut |n| {
+                        if matches!(n.unspan(), Value::Set(v, _) if *v == t) {
+                            set_elsewhere = true;
+                        }
+                    });
+                }
+            }
+            if ends_in_t && !set_elsewhere {
+                out.push(((p, q), t, Self::pts(st, t)));
+            }
+        }
+        out
+    }
+
+    /// `x` was just bound to a value branch [`Self::branch_tail_pairs`] read: on an arm that
+    /// hands `t` over, `x` IS `t`; on any other arm `t` still names what it named before the
+    /// branch, beside whatever `x` took there.  The relation is the union of the two — every
+    /// combination that occurs, so a test it later decides is decided soundly — where the
+    /// join of the arms alone would keep only the product (loft#2756: the temp a `?? return`
+    /// arm hands to a captured binding then reads as naming the binding's store on paths
+    /// where the binding names another, and a guarded free of it as leaving one live).
+    pub(super) fn pairs_branch_bound(
+        st: &mut State,
+        x: u16,
+        found: Vec<((Place, Place), u16, Pts)>,
+    ) {
+        for (key, t, before) in found {
+            let x_first = key.0 == Place::Var(x);
+            let orient = |a: Pt, b: Pt, same: bool| -> Combo {
+                // `a` is `t`'s value, `b` is `x`'s.
+                if x_first {
+                    (Pt::Null, b, a, same)
+                } else {
+                    (Pt::Null, a, b, same)
+                }
+            };
+            let mut cs: BTreeSet<Combo> = BTreeSet::new();
+            for p in Self::pts(st, t) {
+                cs.insert(orient(p, p, true));
+            }
+            for a in &before {
+                for b in Self::pts(st, x) {
+                    cs.insert(orient(*a, b, false));
+                }
+            }
+            st.rel.insert(key, cs);
+        }
     }
 
     /// `x = OpGetDbRef(r, off)`: each pair of `x` with a local `q` takes the slot's

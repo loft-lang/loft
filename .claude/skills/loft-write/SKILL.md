@@ -357,17 +357,18 @@ v[i];                // index read
 
 ### Copy or view
 
-**A struct-typed projection is a VIEW; a whole value or a collection field COPIES** (@C86)
-([formal/binding.md](../../../doc/claude/formal/binding.md) `(B-View)` / `(B-Copy)`; the
-other view cases are `(B-View-Base)` and `(B-View-Depth)` there).
+**Every plain bind COPIES; `&` is the link** (@C181)
+([formal/binding.md](../../../doc/claude/formal/binding.md) `(B-Copy)`; the compiler keeps a
+bind as a view only where the copy cannot be observed, `(B-View)`).
 
-- `e = v[i]` or `s = o.inner`, where the element or field IS a struct, names that slot: writes
-  through `e` reach `v[i]`.  A `-> &Struct` accessor (`e = first(s)`) views the same way, whereas a
-  `-> Struct` helper returns an independent copy (`get_enemy(s).hp = 3` writes a discarded copy and
-  triggers `lost-write`).  **Never swap `vector<STRUCT>` elements via a temp** —
-  `tmp = v[j]; v[j] = v[k]; v[k] = tmp;` copies k into j while `tmp` still views j, losing j's
-  record and duplicating k's.  Swap scalar fields one by one, or build a fresh vector.
-- `w = v` or `w = r.v` (a collection field) is an independent copy, so **never capture a vector
+- `e = v[i]` or `s = o.inner` holds the element or field as it was at the bind: a write through
+  `e` stays in `e`, and a later write to `v[i]` does not reach it.  To write the slot, link it:
+  `e = &v[i]`.  A `-> Struct` helper returns an independent copy too (`get_enemy(s).hp = 3`
+  writes a discarded copy and triggers `lost-write`).  A swap through a temp swaps:
+  `tmp = v[j]; v[j] = v[k]; v[k] = tmp;`.
+- A loop variable, a pattern capture, a parameter and a closure's capture are not binds: they
+  stay views of what they name, so `for e in v { e.hp -= 1; }` writes the elements.
+- `w = v` or `w = r.v` (a collection field) is a copy in the same way, so **never capture a vector
   into a local in order to write through it** — every write lands in the copy:
 
 ```grammar
@@ -400,10 +401,10 @@ struct Table  { data: hash<Entry[key]> }
 ```loft
 t = Table { data: [] };
 t.data += [Entry { key: "x", value: 1 }];
-e = t.data["x"];
+e = &t.data["x"];
 if e == null { seen = "not found"; }
 else { e.value += 1; }
-assert((t.data["x"].value ?? -1) == 2 and seen == "", "found, and written through the view");
+assert((t.data["x"].value ?? -1) == 2 and seen == "", "found, and written through the link");
 t.data["x"] = null;   // remove entry
 t.data += [Entry { key: "b", value: 2 }, Entry { key: "a", value: 1 }];
 for row in t.data { seen += row.key; }  // iterates in key order (@C151)

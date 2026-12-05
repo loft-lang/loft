@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — recursive types against their neighbours (p2-recursive-types.md).
+// EXPECT: 5 a
+struct Pairs { items: vector<(integer, text)> }
+fn first_pair(p: Pairs) -> &(integer, text) { p.items[0] }
+fn main() { p = Pairs { items: [(1, "a"), (2, "b")] }; first_pair(p).0 = 5; println("{p.items[0].0} {p.items[0].1}"); }

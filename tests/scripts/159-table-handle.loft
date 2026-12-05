@@ -144,7 +144,7 @@ fn push(c: Chain, n: N) {
 fn add(c: Chain, k: integer) {
   if c.h[k] != null { return; }
   c.h += [N { k: k }];
-  m = c.h[k];
+  m = &c.h[k];
   if m != null { push(c, m); }
 }
 

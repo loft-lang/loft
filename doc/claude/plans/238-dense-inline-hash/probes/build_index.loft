@@ -1,0 +1,13 @@
+// @FR-Col-Inline perf probe (not a test): gridmesh build_index alone, 100,000 entries
+use gridmesh::(build_index);
+fn main() {
+  xa: vector<integer> = [];
+  ys: vector<integer> = [];
+  for i in 0..100000 { xa += [i % 400]; ys += [i / 400]; }
+  n = 40;
+  t0 = ticks();
+  sink = 0;
+  for _ in 0..n { h = build_index(xa, ys); sink += len(h); }
+  us = ticks() - t0;
+  println("loft build_index {us * 1000 / n} ns/op sink {sink}");
+}

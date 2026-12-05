@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// neighbour: == walks children as nested values (B-OutOfLine).  EXPECT: true false true
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn mk() -> Tree { Tree { key: 4, left: Tree { key: 2, left: Tree { key: 1 }, right: Tree { key: 3 } }, right: Tree { key: 6, left: Tree { key: 5 }, right: Tree { key: 7 } } } }
+fn main() { a = mk(); b = mk(); e1 = a == b; b.left.right.key = 30; e2 = a == b; b.left.right.key = 3; e3 = a == b; println("{e1} {e2} {e3}"); }

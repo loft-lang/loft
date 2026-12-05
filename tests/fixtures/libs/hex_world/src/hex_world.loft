@@ -156,7 +156,7 @@ pub fn set_cell(self: &World, q: integer, r: integer, value: Cell) {
   idx = hx * 32 + hz;
   for sc_c in self.chunks {
     if sc_c.ck_cx == cx && sc_c.ck_cz == cz {
-      cells = sc_c.ck_cells;
+      cells = &sc_c.ck_cells;
       if idx < len(cells) { cells[idx] = value; }
       return;
     }
@@ -238,7 +238,7 @@ pub fn tick_and_decay(self: &World, base_lifetime: integer,
   // the immediate `set_cell(... cell_empty())` below clears them.
   for ic in self.chunks {
     for ihx in 0..32 {
-      icells = ic.ck_cells;
+      icells = &ic.ck_cells;
       for ihz in 0..32 {
         iidx = ihx * 32 + ihz;
         if iidx < len(icells) {
@@ -381,7 +381,7 @@ pub fn world_load(self: &World, path: text) -> integer {
       if wl_target.ck_cx != wl_cx { continue; }
       if wl_target.ck_cz != wl_cz { continue; }
       wl_j = 0;
-      wl_cells = wl_target.ck_cells;
+      wl_cells = &wl_target.ck_cells;
       while wl_j < wl_k {
         wl_idx = f#read as u16;     // explicit — `wl_idx` is a local with no type hint
         wl_cell = Cell{c_color: 0, c_height: 0, c_age: 0};

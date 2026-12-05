@@ -76,6 +76,17 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     // entry, after the inlining that may leave such a call as a body's tail.
     crate::opt::tail_self::rewrite_program(data);
     laps.lap("tail_self");
+    // @PLN239 P1 S5 — a call-buffer guard over a buffer the caller never fills has one
+    // answer; after the rewrites that inline a call or reshape a body.
+    crate::opt::buffer_guards::rewrite_program(data);
+    laps.lap("buffer_guards");
+    // @PLN239 P1c S4 — a closure build that runs once per frame displaces no capture.
+    crate::opt::prebuild_guards::rewrite_program(data);
+    laps.lap("prebuild_guards");
+    // @PLN239 P2 S2 — a store guard between two names no route can make one store has one
+    // answer; after the guards above, which leave the last ones standing.
+    crate::opt::alias_guards::rewrite_program(data);
+    laps.lap("alias_guards");
     // `@FR-R-ZeroCount` — a character count compared with zero reads the byte count, after
     // the inlining that may leave `len` as its operator.
     crate::zero_count::rewrite_program(data);
@@ -88,6 +99,21 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     // that leaves a constructor's scalar fields as operator expressions.
     crate::ctor_literal::rewrite_program(data, database);
     laps.lap("ctor_literal");
+    // `@FR-R-Stream` — a vector built only to be walked once is not built: the walk runs at
+    // the push.  Before the forward walk, which reshapes the walks it matches.
+    crate::opt::stream::rewrite_program(data);
+    laps.lap("stream");
+    // `@FR-R-QuietLog` — a log call whose message has no effect formats it only when the record
+    // would be written.  After the leaf inlining, so a message calling a scalar helper is read
+    // as the operators it inlined to.
+    crate::opt::quiet_log::rewrite_program(data);
+    laps.lap("quiet_log");
+    // A reduction loop a loop kernel covers is one call of it (@PLN180 § Kernels), so both
+    // backends run the kernel and neither the loop.  After `(R-Stream)`, whose walker clause
+    // copies a function's walk into a call (so the walk is still a loop there), and before the
+    // forward walk reshapes the walks it matches.
+    crate::loop_kernel_rewrite::rewrite_program(data);
+    laps.lap("loop_kernel");
     // `@FR-R-ForwardWalk` — a vector walk the body cannot resize as a counted loop.
     crate::forward_walk::rewrite_program(data);
     laps.lap("forward_walk");

@@ -314,9 +314,9 @@ fn empty_body(code: vector<ir::Node>) -> boolean {
 }
 
 // The unit's defines (`unit_defines`) for a unit that reaches nothing but an empty `main`: no
-// locked store, no thread, none of the optional runtimes.
+// thread, none of the optional runtimes.
 fn unit_defines() -> text {
-  "#define LOFT_NO_LOCKS 1\n#define LOFT_NO_THREADS 1\n#define LOFT_MAX_CALL_DEPTH {MAX_CALL_DEPTH}\n#define LOFT_STACK_OVERFLOW_HELP \"{STACK_OVERFLOW_HELP}\"\n"
+  "#define LOFT_NO_THREADS 1\n#define LOFT_MAX_CALL_DEPTH {MAX_CALL_DEPTH}\n#define LOFT_STACK_OVERFLOW_HELP \"{STACK_OVERFLOW_HELP}\"\n"
 }
 
 // Always written (`Cx::type_name_table`): the heap ceiling's report names a type by it too.

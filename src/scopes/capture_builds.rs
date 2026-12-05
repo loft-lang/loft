@@ -650,6 +650,67 @@ pub(super) fn join_capture_witness(
     })
 }
 
+/// Is captured local `w` released by the closure record that adopts it, so a literal work-ref
+/// whose store `w` adopted at its bind (`r = { …; S { … } }`, `r = id(S { … })` — the buffer
+/// `pair_literal_buffers` pairs with `w`) releases only where it holds another store?
+///
+/// loft#2766, `@FR-H-FreeTwice` / `@FR-L-CapOwn`.  The record takes `w`'s release over and its
+/// cascade frees the store `w` named at the build; the buffer's own plain free released that
+/// store a second time.  A join's arms are [`join_capture_witness`]'s; this is the one-arm
+/// adoption.  The same conditions: assigned once before the build, not rebuilt in a loop, and
+/// adopted by its record — anything else keeps the buffer's plain free.
+/// `LOFT_NO_CAPTURED_ADOPTER_PAIR=1` keeps it plain everywhere.
+pub(super) fn captured_adopter_released(
+    data: &Data,
+    function: &Function,
+    built_with: &CaptureBuilds,
+    w: u16,
+) -> bool {
+    crate::keys::captured_adopter_pair()
+        && w < function.next_var()
+        && function.is_captured(w)
+        && !built_with.rebuilt_in_loop.contains(&w)
+        && !built_with.reassigned_after_build.contains(&w)
+        && capture_is_adopted(data, function, built_with, w)
+}
+
+/// The captured local that VIEWS `v` on some path (`lift_viewers`, keyed by viewer) when its
+/// closure record adopts the store it names: `v`'s scope-exit release then stands down by store
+/// identity against that capture, hook and free alike.
+///
+/// loft#2756, `@FR-H-FreeTwice` / `@FR-L-CapOwn`.  `b = if c { f() ?? return } else { g() }`
+/// leaves `b` naming the chain's `_ncr_N` temp on the first path, and the temp releases it at
+/// the frame's end — `b` itself stands down there (`lift_viewer_guard`).  A closure capturing
+/// `b` takes `b`'s release over, so its cascade frees that same store, and the temp freed it
+/// again.  The record holds whichever store `b` named at the build, so on the path where that
+/// is the temp's, the record is its one releaser; on the other path the temp holds nothing of
+/// `b`'s and releases its own.  The same conditions as [`join_capture_witness`]: a capture
+/// assigned once before its build and not rebuilt in a loop, whose record adopts it — any
+/// other capture answers `None` and the temp keeps its plain release.
+pub(super) fn lift_viewed_capture(
+    data: &Data,
+    function: &Function,
+    built_with: &CaptureBuilds,
+    lift_viewers: &HashMap<u16, Vec<u16>>,
+    v: u16,
+) -> Option<u16> {
+    if !crate::keys::lift_view_capture() {
+        return None;
+    }
+    let mut viewers: Vec<u16> = lift_viewers
+        .iter()
+        .filter(|(c, viewed)| **c != v && viewed.contains(&v))
+        .map(|(c, _)| *c)
+        .collect();
+    viewers.sort_unstable();
+    viewers.into_iter().find(|&c| {
+        function.is_captured(c)
+            && !built_with.rebuilt_in_loop.contains(&c)
+            && !built_with.reassigned_after_build.contains(&c)
+            && capture_is_adopted(data, function, built_with, c)
+    })
+}
+
 /// [`join_capture_witness`] for a capture reassigned after its build: because the local
 /// has been rebound away from the adopted store, use the closure record's own capture slot
 /// `(record local, slot position)` as the witness holding that store while the record
@@ -1552,4 +1613,76 @@ fn arm_written_joins(
         }
     });
     out
+}
+
+/// loft#2756, `@FR-H-FreeTwice` — for each `(temp, captured local)` the scope pass recorded,
+/// let the temp go with a null (`OpNullRefSentinel`: a compiler temp's null releases nothing)
+/// right after the build stores the local into the closure record adopting it: the record
+/// releases that store from there on, and the temp's plain release at every exit frees it only
+/// on the exits before the build.  The adopting record is the one `capture_is_adopted` reads.
+pub(super) fn insert_lift_let_go(
+    code: &mut Value,
+    function: &Function,
+    data: &Data,
+    pairs: &[(u16, u16)],
+) {
+    let set_dbref = data.def_nr("OpSetDbRef");
+    let null = data.def_nr("OpNullRefSentinel");
+    for &(v, c) in pairs {
+        let Some(w) = adopting_record(data, function, c) else {
+            continue;
+        };
+        let builds = |n: &Value| {
+            n.any_node(&mut |m| {
+                matches!(m.unspan(), Value::Call(d, a) if *d == set_dbref
+                    && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == w)
+                    && matches!(a.get(2).map(Value::unspan), Some(Value::Var(x)) if *x == c))
+            })
+        };
+        let let_go = Value::Set(v, Box::new(Value::Call(null, Vec::new())));
+        place_after(code, &builds, &let_go);
+    }
+}
+
+/// The closure-record local whose type holds `c` as a capture: the record
+/// [`capture_is_adopted`] asks about.
+fn adopting_record(data: &Data, function: &Function, c: u16) -> Option<u16> {
+    let name = function.name(c);
+    (0..function.next_var()).find(|&w| {
+        is_record_local(function, w)
+            && matches!(function.tp(w).base(), Type::Reference(r, _)
+                if data.def(*r).name.starts_with("__closure_")
+                    && (0..data.attributes(*r)).any(|a| capture_name(data, *r, a) == name))
+    })
+}
+
+/// Insert `stmt` after the first statement `hit` names, in the innermost statement list
+/// holding it: inside a closure build, right after the capture field's store and ahead of the
+/// build's `FnRef` and of any exit the scope pass lowered into the build (a returned closure).
+fn place_after(n: &mut Value, hit: &dyn Fn(&Value) -> bool, stmt: &Value) -> bool {
+    let list: Option<&mut Vec<Value>> = match n {
+        Value::Block(b) => Some(&mut b.operators),
+        Value::Loop(b) => Some(&mut b.operators),
+        Value::Insert(ops) => Some(ops),
+        _ => None,
+    };
+    if let Some(ops) = list {
+        for i in 0..ops.len() {
+            if !hit(&ops[i]) {
+                continue;
+            }
+            if place_after(&mut ops[i], hit, stmt) {
+                return true;
+            }
+            ops.insert(i + 1, stmt.clone());
+            return true;
+        }
+        return false;
+    }
+    match n {
+        Value::If(_, t, f) => place_after(t, hit, stmt) || place_after(f, hit, stmt),
+        Value::Set(_, v) => place_after(v, hit, stmt),
+        Value::Span(b) => place_after(&mut b.1, hit, stmt),
+        _ => false,
+    }
 }

@@ -1,0 +1,5 @@
+// m3 branch: x owns on one arm, views a field on the other
+struct R { v: integer }
+struct A { r: R }
+fn pick(a: A, c: boolean) -> integer { x = if c { R { v: 5 } } else { a.r }; x.v }
+fn main() { a = A { r: R { v: 7 } }; println("{pick(a, true)} {pick(a, false)}"); }

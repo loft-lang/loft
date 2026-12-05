@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The consumer of `tests/lib/hostedfield` and `tests/lib/hostedfielduse` (`@FR-L-Escape`,
+// loft#2749): a capturing closure stored in the fn field of a record a library declares, read
+// back here, by the declaring library and by a library that depends on it.  By hand: k = 7.5,
+// f(1.0) = 8.5; run(c, 2.0) = 9.5 + 3 = 12.5; twice(c, 1.0) = 1 + 7.5 + 7.5 = 16.
+
+use hostedfield;
+use hostedfielduse;
+
+fn main() {
+  k = 7.5;
+  c = hostedfield::Ctx { n: 3, f: fn(x: float) -> float { x + k }, tag: "t" };
+  println("{c.f(1.0)} {hostedfield::run(c, 2.0)} {hostedfielduse::twice(c, 1.0)} {c.tag}");
+}

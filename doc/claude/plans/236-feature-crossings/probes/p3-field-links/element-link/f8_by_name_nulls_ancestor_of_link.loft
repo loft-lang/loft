@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a link to an element across the growth of its container: the alternatives (README.md § C12).
+// Control: f7 by name.
+// EXPECT: error: cannot
+struct T { v: integer, left: T?, right: T? }
+fn cut(t: T) { t.left = null; }
+fn main() { t = T { v: 1, left: T { v: 2, left: T { v: 3 } } }; n = &t.left.left; cut(t); n = T { v: 9 }; println("{t.left.v ?? -1}"); }

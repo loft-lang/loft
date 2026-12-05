@@ -16,6 +16,20 @@
 
 use std::sync::{Arc, OnceLock};
 
+/// The crypto provider every TLS configuration loft makes is built on — the client here, and
+/// the servers its tests stand up.  It is *ring*, the provider loft builds on every target.
+/// rustls 0.23.48 deprecates it because *ring* has no post-quantum key exchange; moving to
+/// aws-lc-rs (which prefers `X25519MLKEM768`) is an open decision, so the choice lives in this
+/// one function.
+#[must_use]
+pub fn provider() -> rustls::crypto::CryptoProvider {
+    #[expect(
+        deprecated,
+        reason = "ring stays loft's TLS provider until the move to a post-quantum one is decided"
+    )]
+    rustls::crypto::ring::default_provider()
+}
+
 /// The shared client config, built once per process: the platform store is read from disk.
 /// The web library's WebSocket client wraps its `wss://` sockets in it too.
 pub(crate) fn client_config() -> Arc<rustls::ClientConfig> {
@@ -46,13 +60,11 @@ pub(crate) fn client_config() -> Arc<rustls::ClientConfig> {
                 );
             }
             Arc::new(
-                rustls::ClientConfig::builder_with_provider(
-                    rustls::crypto::ring::default_provider().into(),
-                )
-                .with_protocol_versions(&[&rustls::version::TLS12, &rustls::version::TLS13])
-                .expect("the ring provider supports TLS 1.2 and 1.3")
-                .with_root_certificates(roots)
-                .with_no_client_auth(),
+                rustls::ClientConfig::builder_with_provider(provider().into())
+                    .with_protocol_versions(&[&rustls::version::TLS12, &rustls::version::TLS13])
+                    .expect("the ring provider supports TLS 1.2 and 1.3")
+                    .with_root_certificates(roots)
+                    .with_no_client_auth(),
             )
         })
         .clone()

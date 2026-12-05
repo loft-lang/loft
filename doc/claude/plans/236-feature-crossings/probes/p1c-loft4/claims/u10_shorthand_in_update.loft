@@ -1,0 +1,3 @@
+// EXPECT out: 1 42
+struct A { id: integer, n: integer }
+fn main() { a = A { id: 1, n: 2 }; n = 42; b = A { n, ..a }; println("{b.id} {b.n}"); }

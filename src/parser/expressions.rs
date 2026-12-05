@@ -2007,23 +2007,15 @@ impl Parser {
     }
 
     /// Check for iteration-safety violation on `+=` to collections; emit diagnostics.
-    /// A `sorted` or an `index` is not refused: its walk resumes by key (`@FR-I-Resume`), so
-    /// a key appended past the walk's place is visited and one before it is not, and nothing
-    /// is visited twice.  A vector walks by position and the snapshot kinds (`hash`,
-    /// `spatial`, `trie`) would not see the append (`@FR-I-For`), so those keep the refusal.
+    /// Only a VECTOR walk refuses it: the walk reads each appended element in turn, so a
+    /// body that appends to the vector it walks never ends (`@FR-I-For` states the refusal).
+    /// A keyed walk has a meaning for the append and keeps it: a `sorted` or an `index`
+    /// resumes by key (`@FR-I-Resume`), and a `hash`, `spatial` or `trie` walks the snapshot
+    /// it took at its first step, which a record added later is not in (`@FR-I-Snapshot`).
     pub(crate) fn check_iter_safety(&mut self, to: &Value, f_type: &Type, op: &str) {
         // `@FR-B-Ref-Uniform`: a `&` collection parameter is the collection it links — the
         // shape is asked of the peeled type, or an append to a walked `&vector` went unrefused.
-        if self.first_pass
-            || op != "+="
-            || !matches!(
-                f_type.peel_link(),
-                Type::Vector(_, _)
-                    | Type::Hash(_, _, _)
-                    | Type::Radix(_, _, _)
-                    | Type::Trie(_, _, _)
-            )
-        {
+        if self.first_pass || op != "+=" || !matches!(f_type.peel_link(), Type::Vector(_, _)) {
             return;
         }
         if let Value::Var(lhs_nr) = to
@@ -2142,40 +2134,6 @@ use a separate collection or add after the loop"
             concept: "for loops",
             concept_ref: "@F28",
         });
-    }
-
-    /// Validate `d#lock = expr` assignment; returns true if handled (caller should return Void).
-    pub(crate) fn validate_lock_assign(&mut self, code: &Value, to: &Value) -> bool {
-        if self.first_pass {
-            return false;
-        }
-        let Value::Call(lock_nr, lock_args) = to.unspan() else {
-            return false;
-        };
-        if self.data.def(*lock_nr).name() != "n_get_store_lock" {
-            return false;
-        }
-        if !matches!(code, Value::Boolean(_)) {
-            diagnostic!(
-                self.lexer,
-                Level::Error,
-                "d#lock can only be assigned a constant boolean (true or false)"
-            );
-            return true;
-        }
-        if matches!(code, Value::Boolean(false))
-            && let Some(Value::Var(v_nr)) = lock_args.first()
-            && self.vars.is_const_any(*v_nr)
-        {
-            diagnostic!(
-                self.lexer,
-                Level::Error,
-                "Cannot unlock const variable '{}' via d#lock = false",
-                self.vars.name(*v_nr)
-            );
-            return true;
-        }
-        false
     }
 
     /// Decides @FR-B-Copy vs @FR-B-View / @FR-B-View-Base for a whole-value vector bind:
@@ -3834,23 +3792,6 @@ use a separate collection or add after the loop"
         Some((vr, foreign))
     }
 
-    /// `(R-Place)`'s callee clause for "the buffer IS the place": `d_nr` FILLS the buffer it is
-    /// handed and answers it on every exit, so a caller that ignores the answer loses nothing.
-    ///
-    /// Two halves.  It never mints a RECORD into an argument (a wrapper mint is the place path,
-    /// see [`Self::place_buffer_of`]).  And every exit — each `return` and the body's tail —
-    /// answers the buffer: the buffer variable, a local every assignment of which answers it, the
-    /// field view `OpGetField(buf, 0, …)`, a block or both arms of an `if` that do, or a CHAIN
-    /// call handed the buffer to a callee of which this holds (a cycle declines).  An exit that
-    /// answers another store — a global constant (`return NAMES`), a parameter, a field of
-    /// one — is exactly the rule's *"a callee that on some exit answers a store other than the
-    /// buffer it was handed"*: placed, its value never reaches the destination.  Such a callee
-    /// is placed through the foreign-exit clause instead ([`Self::callee_buffer_exits`]); a
-    /// CHAIN exit asks this strict form.
-    fn callee_fills_its_buffer(&self, d_nr: u32, active: &mut Vec<u32>) -> bool {
-        self.callee_buffer_exits(d_nr, active) == Some(false)
-    }
-
     /// The callee half of "the buffer IS the place", with the foreign-exit clause: `None`
     /// where the callee may not be placed, `Some(false)` where every exit answers the buffer,
     /// `Some(true)` where some exit instead answers a store the caller never owns — a global
@@ -3858,68 +3799,7 @@ use a separate collection or add after the loop"
     /// in after the call ([`Self::place_answer_copy`]).  A store the callee minted is never
     /// such an answer: it would be the caller's to free, and placed it would be nobody's.
     pub(super) fn callee_buffer_exits(&self, d_nr: u32, active: &mut Vec<u32>) -> Option<bool> {
-        if active.contains(&d_nr) {
-            return None;
-        }
-        let callee = self.data.def(d_nr);
-        let cvars = &callee.variables;
-        let mint = self.data.def_nr("OpDatabase");
-        let database = &self.database;
-        if callee.code.any_node(&mut |n| {
-            matches!(n, Value::Call(d, a) if *d == mint
-                && matches!(a.first().map(Value::unspan), Some(Value::Var(w)) if cvars.is_argument(*w))
-                && !matches!(a.get(1).map(Value::unspan),
-                    Some(Value::Int(tp)) if u16::try_from(*tp).is_ok_and(|tp| database.is_vector_wrapper(tp))))
-        }) {
-            return None;
-        }
-        let buf = callee
-            .hidden_return_buffer_attr()
-            .and_then(|i| callee.attributes().get(i))
-            .map(|a| cvars.var(&a.name))
-            .filter(|&v| v != u16::MAX)?;
-        let Value::Block(body) = callee.code.unspan() else {
-            return None;
-        };
-        let mut assigns: std::collections::HashMap<u16, Vec<&Value>> =
-            std::collections::HashMap::new();
-        let mut exits: Vec<&Value> = Vec::new();
-        callee.code.any_node(&mut |n| {
-            match n {
-                Value::Set(v, val) => assigns.entry(*v).or_default().push(val),
-                Value::Return(e) => exits.push(e),
-                _ => {}
-            }
-            false
-        });
-        if let Some(tail) = body.operators.last()
-            && !matches!(tail.unspan(), Value::Return(_))
-        {
-            exits.push(tail);
-        }
-        active.push(d_nr);
-        let mut cx = BufferExits {
-            parser: self,
-            vars: cvars,
-            buf,
-            assigns: &assigns,
-            seen: Vec::new(),
-            active,
-        };
-        let mut foreign = false;
-        let mut placed = !exits.is_empty();
-        for e in &exits {
-            match cx.exit_kind(e) {
-                Some(f) => foreign |= f,
-                None => placed = false,
-            }
-            if !placed {
-                break;
-            }
-        }
-        active.pop();
-        // `LOFT_NO_PLACE_FOREIGN_EXIT` declines the foreign-exit clause, as before it existed.
-        (placed && (!foreign || crate::keys::place_foreign_exit_enabled())).then_some(foreign)
+        buffer_exits(&self.data, &self.database, d_nr, active)
     }
 
     fn clear_vector_field(&mut self, to: &Value, parent_tp: &Type) -> Vec<Value> {
@@ -4531,6 +4411,8 @@ use a separate collection or add after the loop"
         }
         self.slot_vars.get(&(self.context, v))?;
         let d = self.data.type_def_nr(self.vars.tp(v).base());
+        // A link to a field holding a tagged `__nullable<S>` record (`@C182`) names an `S` node.
+        let d = self.data.nullable_payload_struct(d).unwrap_or(d);
         (d != u32::MAX).then_some(d)
     }
 
@@ -4546,15 +4428,16 @@ use a separate collection or add after the loop"
         if self.data.def(*g).name() != "OpGetField" {
             return;
         }
-        let (Some(Value::Var(v)), Some(Value::Int(pos))) = (
-            args.first().map(Value::unspan),
-            args.get(1).map(Value::unspan),
-        ) else {
+        let (Some(base), Some(Value::Int(pos))) = (args.first(), args.get(1).map(Value::unspan))
+        else {
             return;
         };
-        if self.slot_link_node(*v).is_some() {
+        let Some(v) = self.link_root(base) else {
+            return;
+        };
+        if self.slot_link_node(v).is_some() {
             self.slot_nulled
-                .entry((self.context, *v))
+                .entry((self.context, v))
                 .or_default()
                 .push(*pos);
         }
@@ -4582,6 +4465,25 @@ use a separate collection or add after the loop"
         (!dropped.is_empty() && !written.is_empty()).then_some((written, dropped))
     }
 
+    /// The local a field read's host names: itself, or — for a link to a field that holds a
+    /// tagged `__nullable<S>` record (`@C182`) — the link read through its tag.
+    fn link_root(&self, base: &Value) -> Option<u16> {
+        match base.unspan() {
+            Value::Var(b) => Some(*b),
+            Value::If(c, t, e) => {
+                let payload = crate::data::tag_read_payload(&self.data, c, t, e)?;
+                let Value::Call(_, pa) = payload.unspan() else {
+                    return None;
+                };
+                match pa.first()?.unspan() {
+                    Value::Var(b) => Some(*b),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     /// @PLN219 `walk-or-write` — inside a loop, a whole write `cur = cur.f` through a field link
     /// or a slot parameter that drops a sibling subtree not known to be null: the author meant
     /// the step `cur = &cur.f`, which Rust's types would have told apart.  "Inside a loop" is a
@@ -4591,6 +4493,9 @@ use a separate collection or add after the loop"
     /// out-of-line field (a list) drops nothing; `cur.g = null;` before the write says the
     /// drop is meant.  Every `=` to the link ends what was recorded for it.
     fn warn_walk_or_write(&mut self, op: &str, to: &Value, rhs: &Value) {
+        // A read of a field that holds a tagged `__nullable<S>` record (`@C182`) arrives stashed
+        // (`{ tmp = <field read>; <tag test of tmp> }`): the walk names the field the stash reads.
+        let rhs = stashed_slot_read(rhs).unwrap_or(rhs);
         if self.first_pass || op != "=" {
             return;
         }
@@ -4609,9 +4514,7 @@ use a separate collection or add after the loop"
             let step = self
                 .out_of_line_place(rhs)
                 .and_then(|(f, _)| match f.unspan() {
-                    Value::Call(_, a) => a
-                        .first()
-                        .map(|b| matches!(b.unspan(), Value::Var(b) if *b == v)),
+                    Value::Call(_, a) => a.first().map(|b| self.link_root(b) == Some(v)),
                     _ => None,
                 })
                 .unwrap_or(false);
@@ -4638,13 +4541,11 @@ use a separate collection or add after the loop"
         let Value::Call(_, gargs) = field.unspan() else {
             return;
         };
-        let (Some(Value::Var(base)), Some(Value::Int(pos))) = (
-            gargs.first().map(Value::unspan),
-            gargs.get(1).map(Value::unspan),
-        ) else {
+        let (Some(base), Some(Value::Int(pos))) = (gargs.first(), gargs.get(1).map(Value::unspan))
+        else {
             return;
         };
-        if *base != v {
+        if self.link_root(base) != Some(v) {
             return;
         }
         let Some((written, dropped)) = self.dropped_siblings(d, *pos, &nulled) else {
@@ -5107,6 +5008,7 @@ use a separate collection or add after the loop"
         let counted = counted && target != u16::MAX;
         if op == "=" {
             self.fix_place_before_value(code, to);
+            self.link_repoint_through_tag(code, to);
         }
         self.prefix_tuple_snapshot(code, outer_snapshot);
         let value_fact = std::mem::take(&mut self.operand_fact);
@@ -6197,14 +6099,31 @@ use a separate collection or add after the loop"
         // (`note_late_call_join`) is of ONE binding, and this one is new.
         self.late_join_ended = ended_any;
         let ended_loop_var = ended_bind == Some(var_nr) && self.vars.was_loop_var(var_nr);
-        let (new_binding, new_binding_type);
-        let (to, f_type) = if op == "="
-            && !self.amp_pending
+        // `@FR-B-Scope`, `@FR-B-Ref-Repoint` — a `&` link is part of its BINDING: a bind after
+        // the name's binding ended whose link-ness differs from the ended one's is a new
+        // binding, in another loop as well (`ended_any`, where loft#1145 keeps one binding of a
+        // body local whose kind does not change).  Kept on one variable, the link mark the
+        // earlier `&` set turned the later plain bind into a write through that link — the
+        // copy landed in the place the ended link named (`for … { e = &a[i] } for … { e =
+        // b[i]? }` wrote `b`'s elements into `a`) — and a `&` after a plain binding marked the
+        // plain one a link too.  Records only: a scalar `&` is a `RefVar` of its own type.
+        // `LOFT_NO_LINK_SPLIT=1` keeps the one variable.
+        let link_changes = op == "="
             && var_nr != u16::MAX
-            && ended_bind == Some(var_nr)
-            && (ended_loop_var
-                || (!s_type.is_unknown()
-                    && (self
+            && ended_any == Some(var_nr)
+            && !self.vars.was_loop_var(var_nr)
+            && self.vars.is_amp_link(var_nr) != self.amp_pending
+            && matches!(s_type.base(), Type::Reference(..) | Type::Enum(_, true, _))
+            && !crate::keys::env_set("LOFT_NO_LINK_SPLIT");
+        let (new_binding, new_binding_type);
+        let (to, f_type) = if link_changes
+            || op == "="
+                && !self.amp_pending
+                && var_nr != u16::MAX
+                && ended_bind == Some(var_nr)
+                && (ended_loop_var
+                    || (!s_type.is_unknown()
+                        && (self
                         .vars
                         .retype_would_be_refused(var_nr, &s_type, &self.data)
                         || self.rebind_split_unforced(var_nr, &s_type)
@@ -6232,6 +6151,11 @@ use a separate collection or add after the loop"
         } else {
             (to, f_type)
         };
+        if op == "="
+            && let Value::Var(v) = to
+        {
+            self.check_bind_spelling(*v, &s_type);
+        }
         // `@FR-O-Detach` — a tuple LITERAL rebinding the tuple it reads (`t = (t.1, t.0)`,
         // `t = ([for x in t.0 { x + 1 }], t.1)`) reads a snapshot taken first.  Each member's
         // copy and each fresh member's build lands in a store this literal SITE reuses on every
@@ -8551,7 +8475,21 @@ use a separate collection or add after the loop"
             } else {
                 s_type.clone()
             };
-        if !compound_keeps_place && !text_appends_rendering && !leaves_untyped {
+        // `@FR-B-Ref-Write` — a whole write THROUGH a `&` link writes its place and leaves the
+        // link what it was, so the link keeps its type; only a re-point (`r = &q`, the `&` the
+        // parse saw on the value) binds it anew.  Re-typed to the value, a link of a tagged slot
+        // (`r = &p.inner`, typed `__nullable<I>`) became the pointer `I?` it holds no copy of,
+        // and the slot write `towards_set` emits for it was refused as one ending the link
+        // (@PLN236 P2-D7).
+        let writes_through_link = op == "="
+            && matches!(to.unspan(), Value::Var(v) if self.vars.is_amp_link(*v))
+            && (!self.assign_rhs_link || self.produces_whole_record(code))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_TAGGED_LINK_WRITE").is_some());
+        if !compound_keeps_place
+            && !text_appends_rendering
+            && !leaves_untyped
+            && !writes_through_link
+        {
             self.change_var(to, &append_source);
         }
         // @PLN110 3a — track `n = len(s)` so `for i in 0..n` keeps the strict-index
@@ -9876,9 +9814,6 @@ use a separate collection or add after the loop"
         if !discharged && op == "=" && !self.first_pass {
             let holds_null = target_holds_null(store_tp, &lhs_parent_tp);
             self.guard_declared_range(code, store_tp, &s_type, holds_null);
-        }
-        if self.validate_lock_assign(code, to) {
-            return Type::Void;
         }
         // The const guard for `var_nr` is the one `guard_const_write` call above, asked
         // before any of these routes: the `Value::Insert` path (a struct constructor)
@@ -15126,9 +15061,88 @@ use a separate collection or add after the loop"
     }
 }
 
-/// The exit walk of [`Parser::callee_fills_its_buffer`]: does a value answer the buffer?
+/// The callee half of "the buffer IS the place", with the foreign-exit clause — the body of
+/// [`Parser::callee_buffer_exits`], over the program's definitions alone so a pass after the
+/// parser asks the same rule (@PLN239 P1 S5): `None` where the callee may not be placed,
+/// `Some(false)` where every exit answers the buffer, `Some(true)` where some exit instead
+/// answers a store the caller never owns.
+pub(crate) fn buffer_exits(
+    data: &crate::data::Data,
+    database: &crate::database::Stores,
+    d_nr: u32,
+    active: &mut Vec<u32>,
+) -> Option<bool> {
+    if active.contains(&d_nr) {
+        return None;
+    }
+    let callee = data.def(d_nr);
+    let cvars = &callee.variables;
+    let mint = data.def_nr("OpDatabase");
+    if callee.code.any_node(&mut |n| {
+        matches!(n, Value::Call(d, a) if *d == mint
+            && matches!(a.first().map(Value::unspan), Some(Value::Var(w)) if cvars.is_argument(*w))
+            && !matches!(a.get(1).map(Value::unspan),
+                Some(Value::Int(tp)) if u16::try_from(*tp).is_ok_and(|tp| database.is_vector_wrapper(tp))))
+    }) {
+        return None;
+    }
+    let buf = callee
+        .hidden_return_buffer_attr()
+        .and_then(|i| callee.attributes().get(i))
+        .map(|a| cvars.var(&a.name))
+        .filter(|&v| v != u16::MAX)?;
+    let Value::Block(body) = callee.code.unspan() else {
+        return None;
+    };
+    let mut assigns: std::collections::HashMap<u16, Vec<&Value>> = std::collections::HashMap::new();
+    let mut exits: Vec<&Value> = Vec::new();
+    callee.code.any_node(&mut |n| {
+        match n {
+            Value::Set(v, val) => assigns.entry(*v).or_default().push(val),
+            Value::Return(e) => exits.push(e),
+            _ => {}
+        }
+        false
+    });
+    if let Some(tail) = body.operators.last()
+        && !matches!(tail.unspan(), Value::Return(_))
+    {
+        exits.push(tail);
+    }
+    active.push(d_nr);
+    let mut cx = BufferExits {
+        data,
+        database,
+        vars: cvars,
+        buf,
+        assigns: &assigns,
+        seen: Vec::new(),
+        active,
+    };
+    let mut foreign = false;
+    let mut placed = !exits.is_empty();
+    for e in &exits {
+        match cx.exit_kind(e) {
+            Some(f) => foreign |= f,
+            None => placed = false,
+        }
+        if !placed {
+            break;
+        }
+    }
+    active.pop();
+    // `LOFT_NO_PLACE_FOREIGN_EXIT` declines the foreign-exit clause, as before it existed.
+    (placed && (!foreign || crate::keys::place_foreign_exit_enabled())).then_some(foreign)
+}
+
+/// The exit walk of [`buffer_exits`]: does a value answer the buffer?  An exit answers it as
+/// the buffer variable, a local every assignment of which answers it, the field view
+/// `OpGetField(buf, 0, …)`, a block or both arms of an `if` that do, or a CHAIN call handed the
+/// buffer to a callee every exit of which answers its own (`Some(false)`, the strict form: a
+/// cycle declines).
 struct BufferExits<'a> {
-    parser: &'a Parser,
+    data: &'a crate::data::Data,
+    database: &'a crate::database::Stores,
     vars: &'a crate::variables::Function,
     buf: u16,
     assigns: &'a std::collections::HashMap<u16, Vec<&'a Value>>,
@@ -15174,7 +15188,7 @@ impl BufferExits<'_> {
                 self.seen.pop();
                 all
             }
-            Value::Call(d, args) => match self.parser.data.def(*d).name.as_str() {
+            Value::Call(d, args) => match self.data.def(*d).name.as_str() {
                 "OpConstRef" => true,
                 "OpGetField" => args.first().is_some_and(|a| self.foreign(a)),
                 _ => false,
@@ -15203,13 +15217,13 @@ impl BufferExits<'_> {
             Value::Insert(ls) => ls.last().is_some_and(|last| self.answers(last)),
             Value::If(_, then, other) => self.answers(then) && self.answers(other),
             Value::Call(d, args) => {
-                let def = self.parser.data.def(*d);
+                let def = self.data.def(*d);
                 if def.name == "OpGetField" {
                     matches!(args.get(1).map(Value::unspan), Some(Value::Int(0)))
                         && args.first().is_some_and(|a| self.answers(a))
                 } else if def.name.starts_with("n_") {
                     args.last().is_some_and(|a| self.answers(a))
-                        && self.parser.callee_fills_its_buffer(*d, self.active)
+                        && buffer_exits(self.data, self.database, *d, self.active) == Some(false)
                 } else {
                     false
                 }
@@ -15256,6 +15270,21 @@ fn fresh_bind_beside_buffer() -> bool {
 /// be freed as an owner — the re-free the store records must then report.
 fn link_never_free_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_LINK_NEVER_FREE").is_some())
+}
+
+/// The read a `nullable_slot_read` block stashes into its temp before testing that temp's
+/// tag, or `None` for any other value.
+fn stashed_slot_read(v: &Value) -> Option<&Value> {
+    let Value::Block(bl) = v.unspan() else {
+        return None;
+    };
+    if bl.name != "nullable_slot_read" {
+        return None;
+    }
+    match bl.operators.first()?.unspan() {
+        Value::Set(_, read) => Some(read),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

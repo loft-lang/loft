@@ -1,0 +1,18 @@
+// P4 Q3 (owner, 2026-12-05): a store-back call whose argument place also reaches a sibling
+// parameter keeps @FR-F-ParamHeap's sharing — P4's move body must decline it.
+// Hand-computed: fresh 1+4=5 -> new record 50; sib: a and b one store, b sees 2 -> 20;
+// sib2: answers b, the same store a wrote -> 2.
+struct B { v: integer }
+struct H { x: B }
+fn fresh(a: B, k: integer) -> B { a.v = a.v + k; B { v: a.v * 10 } }
+fn sib(a: B, b: B) -> B { a.v = a.v + 1; B { v: b.v * 10 } }
+fn sib2(a: B, b: B) -> B { a.v = a.v + 1; b }
+fn main() {
+  h = H { x: B { v: 1 } };
+  h.x = fresh(h.x, 4);
+  g = H { x: B { v: 1 } };
+  g.x = sib(g.x, g.x);
+  f = H { x: B { v: 1 } };
+  f.x = sib2(f.x, f.x);
+  println("{h.x.v} {g.x.v} {f.x.v}");
+}

@@ -11,7 +11,6 @@ const CELLS: &str = "tests/scripts/a-walk-the-body-cannot-resize-is-a-counted-lo
 
 /// `(function, loop variable, rewritten)` for every walk of the cells.
 const WALKS: &[(&str, &str, bool)] = &[
-    ("n_sum_walk", "x", true),
     ("n_record_walk", "p", true),
     ("n_index_walk", "x", true),
     ("n_continue_break_walk", "x", true),
@@ -25,6 +24,10 @@ const WALKS: &[(&str, &str, bool)] = &[
     ("n_handed_on", "x", false),
     // `b` is a `&` parameter: the caller passes the walked vector as it (`both(w, w)`).
     ("n_both", "x", false),
+    // A comprehension's walk over its source.
+    ("n_comp_walk", "x", true),
+    ("n_comp_handed_on", "x", false),
+    ("n_comp_both", "x", false),
 ];
 
 fn loft(env: &[(&str, &str)]) -> (String, String, bool) {
@@ -63,6 +66,13 @@ fn the_walks_the_body_cannot_resize_are_the_ones_rewritten() {
             "{f} {v}: expected `{want}…` in the trace:\n{err}"
         );
     }
+    // `sum_walk`'s `for x in v { t += x }` is a sum the loop kernel takes before the forward
+    // walk runs (`(R-BoundedNest)`'s walk spelling), so the walk never reaches it.
+    assert!(
+        !err.lines()
+            .any(|l| l.starts_with("forward-walk: n_sum_walk ")),
+        "n_sum_walk: the loop kernel takes the sum first:\n{err}"
+    );
 }
 
 #[test]

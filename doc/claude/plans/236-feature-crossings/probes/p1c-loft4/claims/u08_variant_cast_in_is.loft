@@ -1,0 +1,3 @@
+// EXPECT out: 3 9
+enum S { Circle { label: integer, r: integer }, Dot }
+fn main() { s: S = Circle { label: 3, r: 4 }; if s is Circle { d = Circle { r: 9, ..(s as Circle) }; println("{d.label} {d.r}"); } }

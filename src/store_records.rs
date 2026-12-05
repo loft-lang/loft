@@ -428,6 +428,14 @@ fn rule_out_holder(info: &mut SInfo, x: u16) {
     }
 }
 
+/// `LOFT_RECORDS_NO_BORROWED_CAPTURE_HOLD=1`: a capture written into a fn field's record hands
+/// the store over even where the record's cascade does not release that slot (a borrowed
+/// capture, loft#2764), so the frame's missing release reads as the record's.
+fn borrowed_capture_hold() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_BORROWED_CAPTURE_HOLD").is_none())
+}
+
 /// `LOFT_RECORDS_NO_FIELD_RECORD_HOLDS=1`: a fn field's record is no holder of a store its slot
 /// was found to name, and leaves nothing with its host (the records' bisect switch).
 fn field_record_holds() -> bool {
@@ -440,6 +448,14 @@ fn field_record_holds() -> bool {
 fn copy_alias() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_COPY_ALIAS").is_none())
+}
+
+/// `LOFT_RECORDS_NO_BRANCH_PAIRS=1`: a value branch bound to a local leaves the pairs of that
+/// local with a temp one arm hands over as the plain product (`pairs_branch_bound`, the
+/// records' bisect switch).
+fn branch_pairs_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_BRANCH_PAIRS").is_none())
 }
 
 /// `LOFT_RECORDS_NO_SLOT_NULL=1`: a null written into a capture slot leaves the slot as it was,
@@ -1058,6 +1074,9 @@ struct Run<'a> {
     ops: &'a Ops,
     summaries: &'a BTreeMap<u32, Summary>,
     d_nr: u32,
+    /// `@PLN239` P1c — the closure records of a Confined or OneHolder build: no other name
+    /// takes one over, so a null one holds nothing in its slots (`decide.rs`).
+    plain_records: BTreeSet<u16>,
     /// Creation site per IR node address: stable while the body is not rewritten.
     site_of: BTreeMap<usize, u32>,
     sites: Vec<SiteRec>,
@@ -1077,6 +1096,9 @@ struct Run<'a> {
     /// The ended generations a re-mint made of a store records were placed in
     /// (`remint_ends_placed`): a reference to one written into a field is a use after its end.
     reminted: BTreeSet<SKey>,
+    /// The owners an escape move took on some path (`capture_takeover::ESCAPE_MOVE`): a re-mint
+    /// of one ends no alias of its store — the names holding it are the closure that took it.
+    escape_moved: BTreeSet<u16>,
     /// The `OpDistinctStore(v, w)` tests whose THEN branch is being read, `(v, w)`.
     distinct_guards: Vec<(u16, u16)>,
     /// The function's answer, joined over every return.
@@ -1128,6 +1150,10 @@ struct Run<'a> {
     released_records: BTreeSet<u16>,
     /// Per fn-ref variable, the closure record its build names (`g = { …; FnRef(_, w) }`).
     fn_record: BTreeMap<u16, u16>,
+    /// @C180 — the sites of the argument stores a factory's closure shares (`captured_params`):
+    /// a fn-ref names them so a call through it reads them, but its own release frees its
+    /// closure record, never them.
+    factory_shared: BTreeSet<u32>,
     /// The closure records that leave the frame: the function returns their fn-ref, or the
     /// record is built inside another store (a fn field).  Such a record adopts what it
     /// captures (`@FR-L-CapOwn`); every other record only holds it.
@@ -1219,7 +1245,28 @@ impl Run<'_> {
             .unwrap_or_default()
     }
 
+    /// Is `d` a generator: a loft function with a body answering a handle?  Its call answers a
+    /// frame of its own (`@FR-G-Hold`).
+    fn is_generator(&self, d: u32) -> bool {
+        let def = self.data.def(d);
+        def.is_loft_defined()
+            && !matches!(def.code.unspan(), Value::Null)
+            && matches!(def.returned.base(), crate::data::Type::Iterator(..))
+    }
+
     fn find(&mut self, kind: &'static str, site: u32, detail: String) {
+        // A generator's frame is followed to its releases — two, or a read after one — but not
+        // through a hand-on into a field, an element, a tuple or another generator, whose
+        // cascade releases it: a frame still live at an exit is no leak the records can judge.
+        if kind == "leak"
+            && let Some(SiteRec {
+                origin: Some(Origin::Call(d)),
+                ..
+            }) = self.sites.get(site as usize)
+            && self.is_generator(*d)
+        {
+            return;
+        }
         let line = self.line;
         self.findings
             .entry(Finding { kind, site, detail })
@@ -1464,18 +1511,30 @@ fn run_fn<'a>(
     st.records = (0..def.variables.count())
         .filter(|&v| def.variables.name(v).starts_with("___clos_"))
         .collect();
+    let plain_records = crate::scopes::closure_classes(data, &def.variables, &def.code)
+        .into_iter()
+        .filter(|&(_, k)| {
+            matches!(
+                k,
+                crate::scopes::ClosureClass::Confined | crate::scopes::ClosureClass::OneHolder
+            )
+        })
+        .map(|(r, _)| r)
+        .collect();
     let mut run = Run {
         pending: Vec::new(),
         data,
         ops,
         summaries,
         d_nr,
+        plain_records,
         site_of: BTreeMap::new(),
         sites: Vec::new(),
         findings: BTreeMap::new(),
         line: 0,
         end_lines: BTreeMap::new(),
         reminted: BTreeSet::new(),
+        escape_moved: BTreeSet::new(),
         distinct_guards: Vec::new(),
         answer: Summary::Bottom,
         imprecise: false,
@@ -1494,6 +1553,7 @@ fn run_fn<'a>(
         standdown_drops: BTreeSet::new(),
         released_records: BTreeSet::new(),
         fn_record: BTreeMap::new(),
+        factory_shared: BTreeSet::new(),
         leaving: BTreeSet::new(),
         protected: Vec::new(),
         call_bracket: None,
@@ -1815,7 +1875,11 @@ fn analyse_all(
                         // The heap graphs veto a store-lifetime finding about a local they
                         // followed there with every target known (@PLN237 H2).
                         let subject = f.detail.split('`').nth(1).unwrap_or_default();
-                        let vetoed = if f.kind == "leak" {
+                        // @C180 — not a store a factory's closure shares: the graphs do not
+                        // follow a call's answer into the arguments it captured.
+                        let vetoed = if run.factory_shared.contains(&f.site) {
+                            false
+                        } else if f.kind == "leak" {
                             run.shape.vetoes_leak(f.site)
                         } else {
                             run.shape.vetoes(f.kind, subject, *line)

@@ -7,7 +7,8 @@
 > past its own history stops being a contract they can skim.  The rules doc carries the CURRENT
 > state (how many are open, and which); everything below is the record behind it.
 
-OPEN: **0** — D-iter-20, D-iter-21, D-iter-22, D-iter-23 and D-iter-24 opened 2026-12-01 with the
+OPEN: **0** — D-iter-25 opened and closed 2026-12-04 (loft#2752, below).  D-iter-20, D-iter-21,
+D-iter-22, D-iter-23 and D-iter-24 opened 2026-12-01 with the
 rules under *Writes while a walk runs* and closed 2026-12-01 / 2026-12-02 (below, with their issues).  Before
 them the count was 0, and that zero was new, not the one this line used to carry. That one was
 re-measured on 2026-08-30 and did not hold: it rested on a corpus that varies the element
@@ -27,6 +28,21 @@ replaced it.  D-iter-9 and D-iter-10 opened and closed 2026-09-28 (loft#1710, be
 snapshot walk of a keyed kind yielded a record removed ahead of it, and accepted an append.
 D-iter-11 opened and closed 2026-09-29 (below): a comprehension yielding a TUPLE element whole.
 
+
+> **D-iter-25 — OPENED AND CLOSED (2026-12-04, loft#2752). A snapshot walk refused `x#remove` and
+> an append the rules define.**  `(I-Remove)` gives `x#remove` a meaning in a walk over each keyed
+> kind, and `(I-Snapshot)` says a record added after the snapshot is not given; the rules were
+> rewritten that way on 2026-12-01 (cfae97c0a1), and the parser kept the two refusals written
+> for the older text: `#remove` on a `hash`, `trie` or `spatial` walk ("the removal would not
+> reach the collection") and `+=` to the collection such a walk reads (D-iter-10's fix).  Found
+> by the dense inline hash's crossing pass (@PLN238 P3).  **Fix.**  `x#remove` in a snapshot walk
+> removes the walk's record — its STEP view, since the loop variable is a copy when the removal
+> disturbs the collection (`@FR-B-Disturb`) — from the collection the program wrote or sliced,
+> by the removal `c[key] = null` makes (`keyed_remove_record`, a linked group included); a walk
+> over a call's answer, which no variable holds, is refused with that cure.  The append refusal
+> is the vector's alone (`check_iter_safety`).  Guards
+> `loft-suite/rules/iteration/I-Remove/remove-in-a-snapshot-walk-reaches-the-collection.loft`,
+> `loft-suite/rules/iteration/I-Snapshot/an-append-in-a-snapshot-walk-is-not-given.loft`.
 
 > **D-iter-20 — OPENED AND CLOSED (2026-12-01, loft#2721). A replaced collection was walked as
 > the new one, or freed under the walk.**  `(I-Replace)`, `(I-For)`: the source is evaluated once.

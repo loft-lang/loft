@@ -29,7 +29,7 @@ fn push_front(c: Lru, n: Node) {
 
 /// The value under `k`, -1 when absent; a hit becomes the most recently used entry.
 fn get(c: Lru, k: integer) -> integer {
-  n = c.nodes[k];
+  n = &c.nodes[k];
   if n == null { return -1; }
   if c.head.key != k {
     unlink(c, n);
@@ -41,7 +41,7 @@ fn get(c: Lru, k: integer) -> integer {
 /// Store `v` under `k` as the most recently used entry, evicting the least recently used one
 /// when the cache is full.
 fn put(c: Lru, k: integer, v: integer) {
-  n = c.nodes[k];
+  n = &c.nodes[k];
   if n != null {
     n.val = v;
     unlink(c, n);
@@ -55,7 +55,7 @@ fn put(c: Lru, k: integer, v: integer) {
     c.nodes[old] = null;
   }
   c.nodes += [Node { key: k, val: v }];
-  m = c.nodes[k];
+  m = &c.nodes[k];
   if m != null { push_front(c, m); }
 }
 

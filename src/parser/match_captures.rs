@@ -534,7 +534,14 @@ impl Parser {
             ),
             _ => pos,
         };
-        let get = self.cl("OpGetVector", &[Value::Var(v), elm_size.clone(), pos]);
+        // `@FR-H-Stride` — a linked element's slot is its record id, so the read derefs it, as
+        // `v[i]` and the walk of a `for` do; read at the stride, the id's bytes were taken for
+        // the record and every pattern over a vector of a linked struct failed to match.
+        let get = if self.element_is_linked(elm_tp) {
+            self.cl("OpVectorRef", &[Value::Var(v), pos])
+        } else {
+            self.cl("OpGetVector", &[Value::Var(v), elm_size.clone(), pos])
+        };
         // @FR-H-Stride — the WIDTH of the read is the declared TYPE's.  The general path below
         // reaches `get_val` through `get_field(_, usize::MAX, _)`, which re-derives the type from
         // the DEF (`attr_type` answers `def.returned` for `usize::MAX`) — and a def cannot carry a

@@ -1,0 +1,56 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-R-ValueRecord`'s ARGUMENT ORDER CLAUSE: a record handed to a parameter the C backend passes
+// as its fields is read as it stands when the call is made — after every argument is evaluated —
+// as the interpreter's callee reads it.  Each line is hand-computed; tests/value_record_args.rs
+// runs it on the interpreter, --native and --ship.
+//
+// v sums to 39; each comprehension over v bumps its record ten times while it runs.
+//
+// @falsified-at: none — the program asserts nothing of its own: its control is
+//   tests/value_record_args.rs, which compares its lines on --ship, where 2ce0429e2a's call
+//   emitter answered line 1 `39` (main's 2026-12-01 build: lines 1–3 `39`, 4 `5`, 6 `1`); the
+//   interpreter and --native answered right on every build.
+struct Ctr { n: integer }
+struct H { c: Ctr }
+fn pre_reads(c: const Ctr, v: const vector<integer>) -> integer {
+  t = c.n * 100;
+  for x in v { t += x; }
+  t
+}
+fn post_reads(v: const vector<integer>, d: const Ctr) -> integer {
+  t = d.n * 100;
+  for x in v { t += x; }
+  t
+}
+fn plus(c: const Ctr, k: integer) -> integer { c.n * 100 + k }
+fn bump(c: Ctr) -> integer {
+  c.n += 1;
+  5
+}
+fn bump7(c: Ctr) -> integer {
+  c.n += 7;
+  1
+}
+fn main() {
+  v = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3];
+  c = Ctr { n: 0 };
+  // 1: the record before the comprehension that bumps it: 10 x 100 + 39.
+  println("1 {pre_reads(c, [for y in v { c.n += 1; y }])}");
+  d = Ctr { n: 0 };
+  // 2: the record after it: 10 x 100 + 39.
+  println("2 {post_reads([for y in v { d.n += 1; y }], d)}");
+  h = H { c: Ctr { n: 0 } };
+  // 3: a record reached through a field: 10 x 100 + 39.
+  println("3 {pre_reads(h.c, [for y in v { h.c.n += 1; y }])}");
+  e = Ctr { n: 0 };
+  // 4: a scalar argument whose call bumps the record once: 1 x 100 + 5.
+  println("4 {plus(e, bump(e))}");
+  f = Ctr { n: 2 };
+  // 5: no argument writes: 2 x 100 + 39.
+  println("5 {pre_reads(f, [for y in v { y }])}");
+  g = Ctr { n: 0 };
+  // 6: a vector literal whose element bumps the record by seven: 7 x 100 + 1.
+  println("6 {pre_reads(g, [bump7(g)])}");
+}

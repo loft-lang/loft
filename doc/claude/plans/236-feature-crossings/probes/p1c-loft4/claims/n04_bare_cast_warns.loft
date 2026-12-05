@@ -1,0 +1,7 @@
+// EXPECT warn: variant-cast-default
+enum Shape {
+    Circle { label: text, radius: integer },
+    Square { label: text, side: integer },
+    Dot
+}
+fn main() { q: Shape = Square { label: "q", side: 2 }; c = q as Circle; println("{c.radius}"); }

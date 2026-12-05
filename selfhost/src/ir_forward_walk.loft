@@ -21,6 +21,8 @@ use ir_in_range;
 
 // Operators that read a vector without changing its length — the only places the walked vector
 // may appear in the body.
+COMPREHENSION_BLOCK = "Vector comprehension";
+
 READ_OPS = ["OpGetVector", "OpGetVectorNullable", "OpLengthVector", "OpVecGetInt", "OpVecGetIntNullable"];
 
 struct Ops {
@@ -73,10 +75,28 @@ fn plain(ops: vector<ir::Node>) -> vector<integer> {
 // port: forward_walk.rs fn match_walk — the walk a `For block` lowers `for p in v` to, forward,
 // over a vector local or parameter or one field of a record, or null for any other shape.
 fn match_walk(ops: Ops, bl: ir::Block) -> Walk? {
-  if bl.name != "For block" {
+  // A `for` is its own block of exactly the three statements; a comprehension's walk over its
+  // source is the same three among the comprehension's own, its loop the comprehension's.
+  comprehension = bl.name == "Vector comprehension";
+  if bl.name != "For block" && !comprehension {
     return null;
   }
-  st = plain(bl.operators);
+  all = plain(bl.operators);
+  st: vector<integer> = [];
+  if comprehension {
+    k = -1;
+    for a in all {
+      if k < 0 && bl.operators[a]! is NdLoop {
+        k = a#index;
+      }
+    }
+    if k < 2 {
+      return null;
+    }
+    st = [all[k - 2]!, all[k - 1]!, all[k]!];
+  } else {
+    st = all;
+  }
   if len(st) != 3 {
     return null;
   }
@@ -118,7 +138,8 @@ fn match_walk(ops: Ops, bl: ir::Block) -> Walk? {
     },
     _ => return null
   }
-  if (ir_pass_tree::int_of(start) ?? 0) != -1 || lp.name != "For loop" {
+  loop_name = if comprehension { lp.name.starts_with("For comprehension") } else { lp.name == "For loop" };
+  if (ir_pass_tree::int_of(start) ?? 0) != -1 || !loop_name {
     return null;
   }
   body = plain(lp.operators);
@@ -190,6 +211,11 @@ fn match_walk(ops: Ops, bl: ir::Block) -> Walk? {
   len_args = ir_pass_tree::args_of(end[0]!);
   if (ir_pass_tree::var_of(len_args[0] ?? ir::NdNull) ?? -1) != vec_t || (ir_pass_tree::var_of(end[1] ?? ir::NdNull) ?? -1) != idx {
     return null;
+  }
+  // A `for` also tests the index below zero, which only its reverse step can make true; a
+  // comprehension, whose body cannot remove from its source, has no such test.
+  if comprehension {
+    return Walk { vec_t: vec_t, src: src, idx: idx, lv: lv, read: read, iter_scope: nb.scope, root: root, off: off, first_body: body[1]! + 1 };
   }
   below_t = break_test(lp.operators[body[2]!]!);
   if !ir_pass_tree::is_call(below_t, ops.lt_int) {
@@ -376,7 +402,7 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
   };
   total = 0;
   for d in b.data.definitions {
-    if !ir_pass_tree::has_body(d) || !ir_pass_tree::has_block(d.code[0]!, "For block") {
+    if !ir_pass_tree::has_body(d) || !(ir_pass_tree::has_block(d.code[0]!, "For block") || ir_pass_tree::has_block(d.code[0]!, COMPREHENSION_BLOCK)) {
       continue;
     }
     d_nr = d#index;

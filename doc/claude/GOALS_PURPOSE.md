@@ -46,7 +46,9 @@ use. That library is not done.
 The fun is the point in itself, not a way to attract a crowd. We build the idea
 because it is worth building. Adoption is a **result, not a steering input**: real
 value reaches the people who share the idea in its own time. Every decision is
-made on two things only — staying true to the idea, and depth.
+made on two things only — staying true to the idea, and depth.  The owner's own reason for
+the language and the engine, in the owner's words:
+[LAVITION_GOALS.md § Why it is built](LAVITION_GOALS.md#why-it-is-built-in-the-owners-words).
 
 ## The deeper aim — software you can trust and forget about
 

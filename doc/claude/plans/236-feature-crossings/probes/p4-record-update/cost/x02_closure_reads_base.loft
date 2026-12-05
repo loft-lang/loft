@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Where the copy and the in-place write could differ: a closure that captured the base reads it after the self-update.
+// EXPECT: 9 9
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn main() {
+  u = Unit { hp: 7, name: "orc", items: [1, 2, 3] };
+  f = fn() -> integer { u.hp };
+  u = Unit { hp: 9, ..u };
+  println("{f()} {u.hp}");
+}

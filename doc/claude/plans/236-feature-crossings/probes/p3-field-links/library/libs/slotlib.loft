@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — field links through a library (p3-field-links.md).
+pub struct Tree { pub key: integer, pub left: Tree?, pub right: Tree? }
+pub struct Bag { pub root: Tree?, pub n: integer }
+pub struct L { pub v: integer, pub next: L? }
+pub fn sh(t: Tree?) -> text { if t == null { return "-"; } "({sh(t.left)} {t.key} {sh(t.right)})" }
+pub fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+pub fn insert(slot: &Tree?, k: integer) {
+  while slot != null { if k < slot.key { slot = &slot.left; } else { slot = &slot.right; } }
+  slot = Tree { key: k };
+}
+pub fn take_min(slot: &Tree?) -> integer { while slot.left != null { slot = &slot.left; } k = slot.key!; slot = slot.right; k }
+pub fn remove(slot: &Tree?, k: integer) -> boolean {
+  while slot != null && slot.key != k { if k < slot.key { slot = &slot.left; } else { slot = &slot.right; } }
+  if slot == null { return false; }
+  if slot.left == null { slot = slot.right; }
+  else if slot.right == null { slot = slot.left; }
+  else { slot.key = take_min(slot.right); }
+  true
+}
+pub fn push_back(slot: &L?, x: integer) { while slot != null { slot = &slot.next; } slot = L { v: x }; }
+pub fn nx(l: L) -> &L? { l.next }

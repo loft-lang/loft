@@ -197,7 +197,6 @@ R-MoveLast	the source is read other than by the rebind	4
 R-MoveLast	the source's witness is not its own	14
 R-MoveLast/host	admitted	1
 R-MoveLast/local	admitted	2
-R-NoLocks	admitted	55
 R-NoThreads	admitted	59
 R-NonSentinelParam	admitted	1498
 R-NonSentinelParam/twin	admitted	108

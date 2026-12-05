@@ -225,6 +225,15 @@ impl Run<'_> {
                     // still names one, so this is the null test turned round, never a
                     // liveness test.
                     let (null, present) = Self::null_test(*x, st);
+                    // A Confined or OneHolder record (`@PLN239` P1c S3, whose cascade this
+                    // test guards) is handed to no other name: null, it was never built here
+                    // or was released and reset, and its slots hold nothing — what the live
+                    // test's dead arm says of every record.
+                    let null = if self.plain_records.contains(x) {
+                        self.no_record_holds(*x, null)
+                    } else {
+                        null
+                    };
                     (present, null)
                 } else if *op == self.ops.store_live {
                     let (live, dead) = Self::live_test(*x, st);

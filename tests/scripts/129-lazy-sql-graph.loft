@@ -30,12 +30,12 @@ fn main() {
   println("start p={persons.len()} c={companies.len()}");
 
   ada = persons[1];
-  c1 = companies[ada.employer];
+  c1 = &companies[ada.employer];
   println("hop1 {ada.name}@{c1.name} p={persons.len()} c={companies.len()}");
 
   // The second person is at the SAME company: the company hop must HIT.
   grace = persons[2];
-  c2 = companies[grace.employer];
+  c2 = &companies[grace.employer];
   println("hop2 {grace.name}@{c2.name} p={persons.len()} c={companies.len()}");
   println("identity={&c1 == &c2}");
 

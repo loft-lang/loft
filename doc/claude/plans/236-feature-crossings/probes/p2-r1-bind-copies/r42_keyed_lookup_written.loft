@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2-R1 probe — a bind COPIES, `&` links (owner ruling 2026-12-03); the EXPECT is the copy rule's answer.
+// a keyed lookup bound plainly and written: the bind copies  EXPECT: 1 2
+struct Entry { key: text, value: integer }
+struct Table { data: hash<Entry[key]> }
+fn main() {
+  t = Table { data: [] };
+  t.data += [Entry { key: "x", value: 1 }];
+  e = t.data["x"];
+  if e != null { e.value += 1; println("{t.data["x"].value ?? -1} {e.value}"); }
+}

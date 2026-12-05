@@ -68,11 +68,13 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   // (`parse_object`'s value road).
   match e.p.nodes[n] {
     SStructLit { name: un, member: um, fields: ufs, base: ub } => {
-      if um == "" && ub != null {
+      if (um == "" || el_ex_place::qualified_variant(e, un, um) != "") && ub != null {
+        uqn = if el_ex_place::qualified_variant(e, un, um) != "" { el_ex_place::qualified_variant(e, un, um) } else { un };
         // port: objects.rs parse_object_update (dest = Some(v))
         if vars.bind_declares {
-          ud = el::def_nr(e, un);
-          if ud < 0 || el::def(e, ud).def_type != el::DT_STRUCT {
+          ud = el::def_nr(e, uqn);
+          is_uvar = ud >= 0 && el::def(e, ud).def_type == el::DT_ENUM_VALUE && len(el::def(e, ud).attributes) > 0;
+          if ud < 0 || (el::def(e, ud).def_type != el::DT_STRUCT && !is_uvar) {
             el::refuse(e, "an update of something other than a plain struct");
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
           }
@@ -83,10 +85,13 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             _ = el_vars::change_var_type(e, vars, v, uret);
             return ex(ir::NdNull, ir::TyRewritten { inner: uret });
           }
+          ref_mark_u = vars.work_ref;
+          p2_mark_u = vars.work_ref_p2;
           _ = el_vars::change_var_type(e, vars, v, uret);
           uwrites = el_ex_object::update_writes(e, vars, ir::NdVar { n: v }, ud, ufs);
           bx = el_ex_assign::expression(e, vars, ub!);
-          if uwrites == null || struct_ref(e, el_types::base(bx.tp)) != ud || (bx.tp is TyOptional) {
+          bx_d = match el_types::base(bx.tp) { TyReference { n: bxn } => bxn, _ => -1 };
+          if uwrites == null || bx_d != ud || (bx.tp is TyOptional) {
             refuse_known(e, bx.tp, "an update over a base of another type");
             return ex(ir::NdNull, ir::TyUnknown { n: 0 });
           }
@@ -110,10 +115,26 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             uops = [el_ir::v_set(vw, bx.code), el_ir::v_set(v, ir::NdVar { n: vw })] + uwrites!;
             return ex(ir::NdInsert { items: uops }, ir::TyRewritten { inner: uret });
           }
-          el::refuse(e, "an update binding a fresh local from a base that is not a local");
-          return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+          // Fall back to `update_value` (mints a fresh copy from any base expression, including
+          // `(g as Circle)` when `g` is proven and `bx.code` is `NdVar { n: g }`, or a call result).
+          rw_u = ref_mark_u;
+          while rw_u < vars.work_ref {
+            rwv_u = el_vars::var(vars, "__ref_{rw_u + 1}");
+            if rwv_u >= 0 && !vars.vars[rwv_u].argument {
+              el_vars::set_skip_free(vars, rwv_u, "mark_skip_free_by_name");
+            }
+            rw_u += 1;
+          }
+          rp_u = p2_mark_u;
+          while rp_u < vars.work_ref_p2 {
+            rpv_u = el_vars::var(vars, "__ref_p2_{rp_u + 1}");
+            if rpv_u >= 0 && !vars.vars[rpv_u].argument {
+              el_vars::set_skip_free(vars, rpv_u, "mark_skip_free_by_name");
+            }
+            rp_u += 1;
+          }
         }
-        o = el_ex_object::update_value(e, vars, el::def_nr(e, un), ufs, ub!);
+        o = el_ex_object::update_value(e, vars, el::def_nr(e, uqn), ufs, ub!);
         if !e.first_pass && el_ir::is_null(o.code) {
           return ex(ir::NdNull, ir::TyUnknown { n: 0 });
         }
@@ -139,14 +160,29 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     _ => {}
   }
   d = el::qualified_def(e, name, qual);
+  if qual == "" && v >= 0 && el_types::struct_enum_def(el_vars::tp(vars, v)) >= 0 {
+    vd_hint = el::variant_of(e, el_types::struct_enum_def(el_vars::tp(vars, v)), name);
+    if vd_hint >= 0 {
+      d = vd_hint;
+    }
+  }
   // (A struct declared below its literal: not built on the first pass, `forward_literal`.)
   lat = match e.p.nodes[n] { SStructLit { at: sat } => sat, _ => -1 };
   if lat >= 0 && el_ex_object::forward_literal(e, vars, name, qual, lat) {
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
+  if el_types::is_open_instance(e, d) || (d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, d).parent)) {
+    o = el_ex_name::open_object_expr(e, vars, d, fields, lat);
+    return ex(el_ir::v_set(v, o.code), ir::TyRewritten { inner: el_types::without_deps(o.tp) });
+  }
   if !el_ex_object::literal_def(e, d) {
     li = el_ex_object::literal_instance(e, vars, d, fields, expected: if v >= 0 { el_vars::tp(vars, v) } else { ir::TyUnknown { n: 0 } });
-    if li >= 0 && el::def(e, li).def_type == el::DT_STRUCT && !el_types::is_open_instance(e, li) {
+    if li >= 0 && (el_types::is_open_instance(e, li) || (el::def(e, li).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, li).parent))) {
+      o = el_ex_name::open_object_expr(e, vars, li, fields, lat);
+      _ = el_vars::change_var_type(e, vars, v, el_types::without_deps(o.tp));
+      return ex(el_ir::v_set(v, o.code), ir::TyRewritten { inner: el_types::without_deps(o.tp) });
+    }
+    if li >= 0 && (el::def(e, li).def_type == el::DT_STRUCT || el::def(e, li).def_type == el::DT_ENUM_VALUE) {
       d = li;
     } else {
       el::refuse(e, "a literal of something other than a declared struct");
@@ -654,7 +690,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     off = ir::NdInt { n: field_position(e, d, el::def(e, d).attributes[demote]!.name) };
     hv = ir::NdVar { n: v };
     present = el_ir::v_if(el_ir::cl(e, "OpRefIsNull", [hv]), ir::NdBoolean { b: false }, el_ir::cl(e, "OpConvBoolFromRef", [hv]));
-    moved = el_ir::v_block([el_ir::cl(e, "OpDemoteRec", [hv, off, ir::NdInt { n: el::def(e, content).known_type }])], ir::TyVoid, "demote");
+    moved = el_ir::v_block([el_ir::cl(e, "OpDemoteRec", [hv, off, ir::NdInt { n: el::def(e, content).known_type }, ir::NdInt { n: 65535 }, ir::NdInt { n: 65535 }])], ir::TyVoid, "demote");
     // (A return buffer's own prelude is its guarded `OpDatabase` alone, no reset.)
     pre_ops: vector<ir::Node> = if vars.vars[v].argument { [el_ir::v_if(present, ir::NdNull, ops[1]!)] } else { [ops[0]!, ops[1]!] };
     fresh = el_ir::v_block(pre_ops + [el_ir::cl(e, "OpSetInt4", [hv, off, ir::NdInt { n: 0 }])], ir::TyVoid, "demote_fresh");
@@ -1267,8 +1303,8 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
           sub: vector<integer> = [];
           match e.p.nodes[fe!] {
             SStructLit { name: vn, member: vm, fields: vf, base: vb } => {
-              if vm == "" && vb == null {
-                vd = el::def_nr(e, vn);
+              if vb == null && (vm == "" || el::use_exists(e, vn)) {
+                vd = el::qualified_def(e, vn, vm);
                 sub = vf;
               }
             },
@@ -1982,7 +2018,7 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
     return ex(x.code, rt);
   }
   pp = el_schema::field_position(e, some_kt, "payload");
-  if place_root(e, x.code) >= 0 {
+  if el_ex_name::repeatable_place(e, el_ir::unspan(x.code)) {
     return ex(nullable_pick(e, x.code, pp, s_kt), rt);
   }
   scall_d = slot_call_def(e, x.code);

@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Use case: a FIELD updated from itself, twice, the second reading what the first wrote.
+// EXPECT: 10 orc 3 1
+struct Unit { hp: integer, name: text, items: vector<integer> }
+struct Game { turn: integer, player: Unit }
+fn main() {
+  g = Game { turn: 1, player: Unit { hp: 20, name: "orc", items: [1, 2, 3] } };
+  g.player = Unit { hp: g.player.hp - 5, ..g.player };
+  g.player = Unit { hp: g.player.hp - 5, ..g.player };
+  println("{g.player.hp} {g.player.name} {len(g.player.items)} {g.turn}");
+}

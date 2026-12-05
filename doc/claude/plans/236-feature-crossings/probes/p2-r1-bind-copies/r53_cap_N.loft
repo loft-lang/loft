@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2-R1 probe — a bind COPIES, `&` links (owner ruling 2026-12-03); the EXPECT is the copy rule's answer.
+// @FR-B-Copy, @FR-L-CapHeap — the build conditional on the pass, the rebind before it  EXPECT: 9 0 40
+struct In { v: integer }
+struct Box { inner: In, id: integer }
+fn mk(v: integer) -> In { In { v: v } }
+fn bx() -> Box { Box { inner: In { v: 40 }, id: 1 } }
+fn t(base: Box) -> text { s = ""; for i in 0..2 { x = mk(i); x = base.inner; x.v = 9; if i == 0 { f = fn() -> integer { x.v }; s += "{f()} "; } else { s += "0 "; } } s }
+fn main() { b = bx(); for _i in 0..2 { r = t(b); println("{r}{b.inner.v}"); } }

@@ -1,0 +1,10 @@
+// A return join whose source adopted a block-bound local's store (loft#2194's alias), so the
+// sweep guards that local against the source: the per-arm release must not move ahead of it.
+struct A { x: integer }
+fn OpDrop(self: A) { println("drop{self.x}"); }
+fn m(c: boolean, k: integer) -> A {
+  a: A = if k > 0 { p: A = A { x: k }; p } else { z: A = A { x: 0 }; z };
+  b = A { x: k + 10 };
+  if c { a } else { b }
+}
+fn main() { r = m(true, 1); println("got{r.x}"); s = m(false, 2); println("got{s.x}"); }

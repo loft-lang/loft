@@ -1095,22 +1095,34 @@ pub fn find_hash_entry<P: PageProvider>(
     }
     // `(Col-Tag)` — the table's slot width is in its header.
     let flags = reader.u32_at(claim, crate::hash::STRIDE_FLD);
-    let sb = if flags & crate::hash::TAGGED != 0 {
+    // `(S-Inline)` — a narrow inline table's bucket is 4 bytes, a tag byte above the entry number.
+    let narrow = flags & crate::hash::NARROW != 0;
+    let sb = if flags & crate::hash::TAGGED != 0 && !narrow {
         8
     } else {
         crate::hash::SLOT_BYTES
     };
     let stride = crate::hash::stride_of(flags);
-    // `(Col-Inline)` — an inline table's entry is in the table record, at its bucket.
+    // `(Col-Inline)` — an inline table's entry is in the table record: entry number `slot` of
+    // a dense one (`(S-Inline)`), at its bucket in one written before (no `DENSE`), read as
+    // it was written.
     let inline = flags & crate::hash::INLINE != 0;
+    let dense = flags & crate::hash::DENSE != 0;
     let elms = if inline {
         crate::hash::inline_count_of(flags)
     } else {
         crate::hash::slots_in(room - crate::hash::RESERVED_WORDS, sb)
     };
     // An inline table's count comes from its flags: its buckets and entries must fit the record.
+    let places = if dense {
+        crate::hash::inline_capacity(elms)
+    } else {
+        elms
+    };
     if inline
-        && u64::from(crate::hash::BUCKET0) + u64::from(elms) * (8 + u64::from(stride))
+        && u64::from(crate::hash::BUCKET0)
+            + u64::from(elms) * u64::from(sb)
+            + u64::from(places) * u64::from(stride)
             > u64::from(room) * 8
     {
         return (0, 0);
@@ -1118,24 +1130,35 @@ pub fn find_hash_entry<P: PageProvider>(
     let seed = reader.i64_at(claim, crate::hash::SEED_FLD) as u64;
     let hash_val = crate::keys::key_hash(key, seed);
     let mut index = crate::hash::home_bucket(hash_val, elms);
-    let mut slot = reader.u32_at(claim, crate::hash::BUCKET0 + index * sb);
+    let mut slot = crate::hash::bucket_seq(
+        reader.u32_at(claim, crate::hash::BUCKET0 + index * sb),
+        narrow,
+    );
     for _ in 0..elms {
         if slot == 0 {
             return (0, 0);
         }
         let (rec, pos) = if !inline {
             entry_at(reader, claim, slot, stride)
-        } else if slot == crate::hash::TOMB {
+        } else if slot == crate::hash::TOMB || (dense && slot > places) {
             (0, 0)
+        } else if dense {
+            (
+                claim,
+                crate::hash::inline_pos(crate::hash::ent0(elms, sb), slot, stride),
+            )
         } else {
-            (claim, crate::hash::ent0(elms) + index * stride)
+            (claim, crate::hash::ent0(elms, sb) + index * stride)
         };
         if rec != 0 && key_compare_reader(reader, key, rec, pos, keys) == std::cmp::Ordering::Equal
         {
             return (rec, pos);
         }
         index = (index + 1) % elms;
-        slot = reader.u32_at(claim, crate::hash::BUCKET0 + index * sb);
+        slot = crate::hash::bucket_seq(
+            reader.u32_at(claim, crate::hash::BUCKET0 + index * sb),
+            narrow,
+        );
     }
     (0, 0)
 }
@@ -1192,7 +1215,7 @@ pub fn hash_bucket_addrs<P: PageProvider>(
         return Vec::new();
     }
     let flags = reader.u32_at(claim, crate::hash::STRIDE_FLD);
-    let sb = if flags & crate::hash::TAGGED != 0 {
+    let sb = if flags & crate::hash::TAGGED != 0 && flags & crate::hash::NARROW == 0 {
         8
     } else {
         crate::hash::SLOT_BYTES

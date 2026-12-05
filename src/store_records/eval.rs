@@ -88,6 +88,67 @@ impl Run<'_> {
                 self.in_field_reset -= 1;
                 out
             }
+            // @C180 (`capture_takeover`) — the release of an owner a closure may have taken over:
+            // freed here, or handed to the record that outlives it; either way it leaves this
+            // frame's hands.  Before a loop's re-mint the owner keeps its store or is reset to a
+            // fresh one, and at a pass's end it keeps its store, emptied, or is reset where a
+            // closure took it ("capture takeover clear"): nothing this frame holds changes.
+            // `LOFT_RECORDS_NO_TAKEOVER=1` reads each as the ops it is.
+            Value::Block(b)
+                if matches!(
+                    b.name,
+                    "capture takeover" | "capture takeover mint" | "capture takeover clear"
+                ) && !crate::env_once!(
+                    std::env::var_os("LOFT_RECORDS_NO_TAKEOVER").is_some()
+                ) =>
+            {
+                let mut s = st;
+                // The release arm is the free, or the owner's drop hook then the free (a taken
+                // store whose hooks the closure runs, "owner release"): the free is last.
+                if b.name == "capture takeover"
+                    && let Some(Value::If(_, _, free)) = b.operators.last().map(Value::unspan)
+                    && let free = match free.unspan() {
+                        Value::Block(r) if r.name == "owner release" => {
+                            r.operators.last().map_or(&Value::Null, Value::unspan)
+                        }
+                        f => f,
+                    }
+                    && let Value::Call(_, a) = free.unspan()
+                    && let Some(Value::Var(o)) = a.first().map(Value::unspan)
+                {
+                    let v = Self::read(&s, *o);
+                    Self::hand_on_var(&mut s, Some(*o), &v);
+                }
+                Some((s, Val::null()))
+            }
+            // @PLN239 P5 S4 (`capture_takeover::escape_moves`) — a static escape move: the
+            // closure's owner slot takes the owner's store, then the owner lets it go with a
+            // null.  The store leaves this frame's hands to the closure record, as the take-over
+            // above hands it on; the ops then run as they are.
+            Value::Block(b) if b.name == crate::capture_takeover::ESCAPE_MOVE => {
+                let mut s = st;
+                // Read as a hand-over only where the block does one: its first statement copies
+                // a closure's capture slot into that closure's owner slot.  A block without it
+                // is read as the ops it is, so a move that lost its hand-over is still caught.
+                let names = |n: &Value, op: &str| {
+                    matches!(n.unspan(), Value::Call(d, _)
+                    if self.data.def(*d).name() == op)
+                };
+                let hands_over = b.operators.first().is_some_and(|op| {
+                    matches!(op.unspan(), Value::Call(d, a)
+                        if self.data.def(*d).name() == "OpSetDbRef"
+                            && a.len() == 3
+                            && names(&a[0], "OpFnRefClosure")
+                            && names(&a[2], "OpGetDbRef"))
+                });
+                if hands_over && let Some(Value::Set(o, _)) = b.operators.last().map(Value::unspan)
+                {
+                    let v = Self::read(&s, *o);
+                    Self::hand_on_var(&mut s, Some(*o), &v);
+                    self.escape_moved.insert(*o);
+                }
+                self.seq(&b.operators, s)
+            }
             Value::Block(b) => {
                 let out = self.seq(&b.operators, st);
                 out.map(|(mut s, val)| {
@@ -147,6 +208,11 @@ impl Run<'_> {
                 };
                 let child_rec = matches!(val.unspan(), Value::Call(n, _)
                     if self.data.def(*n).name() == "OpChildRec");
+                let branch_pairs = if branch_pairs_on() {
+                    self.branch_tail_pairs(&st, *x, val)
+                } else {
+                    Vec::new()
+                };
                 let (mut st, out) = self.assign(v, *x, val, st)?;
                 if child_rec {
                     st.nonnull.insert(*x);
@@ -178,6 +244,7 @@ impl Run<'_> {
                 // A slot read the pair relation shows naming one store with a local is a copy
                 // of that local (`pairs.rs`).
                 let twin = self.pairs_bound(&mut st, *x, val);
+                Self::pairs_branch_bound(&mut st, *x, branch_pairs);
                 if let Some(q) = twin
                     && copied.is_none()
                     && copy_alias()
@@ -305,6 +372,11 @@ impl Run<'_> {
             Value::CallRef(g, args) => {
                 let (mut s, _) = self.args(args, st)?;
                 self.shapes_call_ref(&mut s, *g);
+                // @C180 — a closure a FACTORY answered names the arguments it shares (the call's
+                // answer, `captured_params`): calling it reads them.
+                if !self.fn_record.contains_key(g) {
+                    self.use_var(&s, *g, "a closure call");
+                }
                 // A call through a closure reads what its record captured.
                 if let Some(w) = self.fn_record.get(g).copied() {
                     let held: Vec<SKey> = Self::stores_of(&Self::held_by_record(&s, w, None));
@@ -611,10 +683,53 @@ impl Run<'_> {
         }
     }
 
+    /// A tuple local bound from anything but a literal (a call's answer): what its members
+    /// named before is gone, and what they name now the records do not follow.  A member kept
+    /// naming the store an earlier bind put there reads a later `OpFreeRef(t.i)` as its second
+    /// end (`u = pair(i)` on the next pass, the member still naming the frame the last pass's
+    /// literal bound and freed).  A literal, or a branch whose tails are literals, binds every
+    /// member itself, so a member it displaces is still judged there.
+    fn forget_members(&mut self, x: u16, val: &Value, st: State) -> State {
+        let function = &self.data.def(self.d_nr).variables;
+        let tail = match val.unspan() {
+            Value::Block(b) => b.operators.last().unwrap_or(val),
+            Value::Insert(ops) => ops.last().unwrap_or(val),
+            _ => val,
+        };
+        if !matches!(function.tp(x).base(), crate::data::Type::Tuple(_))
+            || matches!(tail.unspan(), Value::Tuple(_))
+            || branch_ends_in_tuples(val)
+        {
+            return st;
+        }
+        let unknown = Val::unknown();
+        let members: Vec<u16> = (0..16)
+            .filter_map(|i| member_key(x, i))
+            .filter(|k| st.vars.get(k).is_some_and(|p| *p != unknown.pts))
+            .collect();
+        let mut st = st;
+        for k in &members {
+            self.bind(&mut st, *k, &unknown);
+        }
+        st
+    }
+
     /// `x = val`, as the code generator lowers it: the arm `bind_lowering` decides, with its
     /// store meaning — a bind, a copy into a store of `x`'s own, a copy-or-adopt, a move —
     /// and, for a reassignment, the free of the store `x` displaces.
     pub(super) fn assign(
+        &mut self,
+        node: &Value,
+        x: u16,
+        val: &Value,
+        st: State,
+    ) -> Option<(State, Val)> {
+        let st = self.forget_members(x, val, st);
+        self.assign_bound(node, x, val, st)
+    }
+
+    /// [`Self::assign`] once a tuple local's members are settled.
+    fn assign_bound(
         &mut self,
         node: &Value,
         x: u16,

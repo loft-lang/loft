@@ -1,0 +1,19 @@
+// @FR-S-Inline × a `par` worker reading a hash P3 — v = 3k for k in 0…1999, k ≡ 0 mod 10 removed
+// (200): Σ over the live = 3·(1999000 − 199000) = 5400000, and the 200 misses answer −1 each:
+// 5399800, whichever worker reads which key.
+// @EXPECT: par 5399800
+struct S16 { k: integer, v: integer }
+fn look(x: integer, h: const hash<S16[k]>) -> integer {
+  e = h[x];
+  if e == null { -1 } else { e.v }
+}
+fn main() {
+  h: hash<S16[k]> = [];
+  for i in 0..2000 { h += [S16 { k: i, v: 3 * i }]; }
+  for i in 0..2000 { if i % 10 == 0 { h[i] = null; } }
+  xs: vector<integer> = [];
+  for i in 0..2000 { xs += [i]; }
+  t = 0;
+  for x in xs par(r = look(x, h), 4) { t += r; }
+  println("par {t}");
+}

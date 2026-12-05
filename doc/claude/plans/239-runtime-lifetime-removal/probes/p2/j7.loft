@@ -1,0 +1,5 @@
+// nested if join over three owned locals, returned; called in a loop and the result kept
+struct D { id: integer }
+fn OpDrop(self: D) { println("drop{self.id}"); }
+fn three(n: integer, k: integer) -> D { a = D { id: k * 10 + 1 }; b = D { id: k * 10 + 2 }; c = D { id: k * 10 + 3 }; if n == 0 { a } else if n == 1 { b } else { c } }
+fn main() { keep = D { id: 0 }; for k in 1..4 { keep = three(k % 3, k); println("got{keep.id}"); } println("end{keep.id}"); }

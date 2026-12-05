@@ -1,0 +1,3 @@
+// q14: text: & text rebound, const text is the same variable
+fn reset(r: &text, c: const text) -> text { r = "fresh"; "{c}+{r}" }
+fn main() { s = "old"; x = reset(s, s); println("{x} {s}"); }

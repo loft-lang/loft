@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// F1: built by a function whose return type names the instance.  EXPECT: 3 6
+enum Tr<T> { Leaf, Node { l: Tr<T>, v: T, r: Tr<T> } }
+fn size<T>(t: Tr<T>) -> integer { match t { Leaf => 0, Node { l, v: _, r } => size(l) + 1 + size(r) } }
+fn total(t: Tr<integer>) -> integer { match t { Leaf => 0, Node { l, v, r } => total(l) + v + total(r) } }
+fn mk() -> Tr<integer> { Node { l: Node { l: Leaf, v: 1, r: Leaf }, v: 2, r: Node { l: Leaf, v: 3, r: Leaf } } }
+fn main() { t = mk(); println("{size(t)} {total(t)}"); }

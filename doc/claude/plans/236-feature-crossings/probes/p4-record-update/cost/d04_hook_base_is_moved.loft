@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// For a type with a scope-end hook the update MOVES its base: reading the base afterwards is refused.
+// EXPECT: error[read-after-move]
+struct Res { id: integer, uses: integer }
+fn OpDrop(self: Res) { println("drop {self.id} uses {self.uses}"); }
+fn main() { r = Res { id: 1, uses: 0 }; d = Res { uses: 5, ..r }; println("end {r.uses} {d.uses}"); }

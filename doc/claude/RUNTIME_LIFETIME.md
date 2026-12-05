@@ -1,0 +1,145 @@
+# RUNTIME_LIFETIME.md — run-time lifetime mechanisms, and their removal
+
+loft decides who owns a value and where it is freed **at compile time**.  This document is
+the register of the places where that decision is still made at **run time**, why each one is
+a debt, and the check every PR runs so that no new one comes in.
+
+## The rule (owner)
+
+**No run-time mechanism decides a lifetime.**  Who owns a store, and where it is freed, is the
+compiler's decision.  A reference count, a garbage collector, a thread local, or a test that
+runs on each execution to pick which holder releases a store, is not a cure for a lifetime
+question.  It is allowed only in a very outward circumstance that is almost impossible to
+determine any other way, and only with the owner's explicit acceptance (§ Allowed).
+
+**Replacing one run-time mechanism with another is not a removal.**  A count swapped for a
+per-run identity test still decides the lifetime at run time, and breaks the rule the same
+way.
+
+## Why these mechanisms are not wanted
+
+1. **They cost at run time, in every program that reaches them.**  The price is paid on
+   every execution of the code they guard, not once when the program is compiled.
+2. **They make optimisations impossible in many cases.**  An optimiser can move, merge or
+   elide a release only when it knows where the release is.  A release that depends on a
+   count or a run-time test cannot be reasoned about, so the code around it stays as written.
+   The data structures themselves depend on it: a record can be placed in stack memory, and
+   the C backend can emit plain `malloc`/`free` code for a vector, only where the compiler
+   knows when the value ends.  Once a run-time mechanism takes over a data structure's
+   lifetime, those representations are out of reach for every value it touches.
+3. **They slow every parallel routine.**  The bookkeeping — a count, a table of holders, a
+   flag — is written whenever a value is shared or let go, and under `par` several cores
+   write it.  Each write invalidates that cache line in every other core's cache.  There is
+   no good place in memory for it: kept beside the data, it shares the data's cache lines;
+   kept apart, it is one more line every core contends for; kept per thread, it is a thread
+   local and still has to be reconciled.  A release the compiler placed writes nothing shared.
+4. **They hide bugs in the lifetime code.**  A wrong ownership decision in the compiler
+   becomes invisible: the mechanism absorbs it at run time instead of surfacing it as a
+   refused program, a failing test or a checker finding.  The defect stays, and only its
+   symptom moves.  The closure-copy share count is an example: it does not even make its
+   own case right (a callee that replaces the field while the caller holds a copy still
+   leaks one store), and nothing reported it.
+5. **Each one invites the next.**  A mechanism that already exists is the easiest answer to
+   the next lifetime bug, so it spreads one "just this case" at a time.  Its presence is a
+   reason to remove it, not a pattern to follow.
+
+## What counts
+
+A **decider** — code that, on each run, chooses whether or where a store is released — counts.
+A **check** does not: a detector that only reports a fault (`LOFT_STRICT_STORES`, `LOFT_POISON`,
+the `@FR-H-DropOnce` marks `OpDropEnter`/`OpDropLeave`, which run outside a production run and
+a shipped build) changes no release, and stays.
+
+## The register
+
+`scripts/runtime_lifetime.py` counts each mechanism's source sites; its ids are the rows below.
+
+| Id | Mechanism | What it decides at run time | Where |
+|---|---|---|---|
+| M1 | The closure-copy share count | which of two closure records sharing a store frees it, when a fn-ref is copied out of a struct field and kept (`@FR-L-CapKeep`) | `src/database/closure_share.rs`, its twin in `src/c/loft_store.h`, `Stores::free_named` |
+| M2 | Store identity test (`OpDistinctStore`) | whether two references name the same store, to skip or move a release: a fn-ref let go while another name holds the record (`@FR-L-CapKeep`), an owner witness (`@FR-O-Witness`), a stored `reference<T>` released only in its holder's store (`@FR-H-RefHome`), the capture take-over | `src/scopes/` (scan_set, get_free_vars, closure_keep, …), `src/capture_takeover.rs`, the cascades in `src/parser/definitions.rs` |
+| M3 | Free unless a witness names it (`OpFreeRefIfDistinct`), and its siblings `OpReleaseRecIfDistinct` (a record released unless it is the answer) and the frees the writers synthesise with no IR node (the interpreter's `generate_set_inner`, `free_stashed`, `release_caller_hidden_arg`, `generate_call`, `set_var` in `src/state/codegen.rs`; the C writer's `link_rebind` in `src/c/body.rs`) | whether a call's result buffer was used by the callee or left as an orphan to free | `src/scopes/get_free_vars.rs`, `free_vars.rs`, `src/opt/`; C: `loft_free_var_distinct`, `loft_free_displaced`, `loft_release_rec_if_distinct` |
+| M4 | Store liveness test (`OpStoreLive`) | whether a store is still allocated before it is read, handed on or freed | `src/capture_takeover.rs`, `src/scopes/` (capture_adoption, owner_handover, drops, …) |
+| M5 | Shared fn-ref detach (`OpFnRefDetachShared`) | whether a rebind hands the same closure back, so the displaced value releases nothing | `src/scopes/closure_keep.rs` |
+| M6 | The capture take-over (`@C180`) | whether a closure kept past its argument's owner takes that store over, tested at each release of the owner | `src/capture_takeover.rs` |
+| M7 | Thread locals | — none in the tree; the row keeps it at zero | — |
+| M8 | Call-bracket free protection, a per-store count | whether a copy's source, a keyed write's source or a displaced store is freed while a `const` argument is protected | `n_protect_store_frees` (`src/native.rs`), `loft_protect` (`src/c/loft_rt.h`), `free_displaced`, the keyed writes |
+| M9 | Generator argument holds, a count | a free deferred to the last of the caller's scope and the generator frame (`@FR-G-Arg-Rebind`) | `Store.frame_holds`, `hold_for_frame` (`src/database/allocation.rs`), `loft_hold_for_frame` |
+| M10 | Generator frame holds, a count | a generator frame and its heap locals freed by the last holder (`@FR-G-Hold`) | `OpCoroutineRetain`, `free_coroutine`, `loft_gen_free` |
+| M11 | Fn-ref return hand-up, a table and an allocation-serial test | which frame owns a store a call through a function value returned | `fnref_bufs`, `hand_up_returned` (`src/state/mod.rs`), `loft_fnref_*`, `OpFreeRefOrHandUp`, `OpFreeRefUnlessEntry` (siblings of M3: a free unless the store is the one handed up, or the entry store) |
+| M12 | Liveness skips that mask a defect | a cascade or free skipped because another path already released the store | `drop_fn_ref` (`src/state/mod.rs`), `loft_drop_closure` (`src/c/fnval.rs`), `free_coroutine`'s locals — no pattern counts them: read the diff |
+| M13 | Allocator parking: four caches | park or pool a freed carrier instead of freeing it, by a table: the slice carriers (`loft_slice_take`/`give`), the fn-ref park (`loft_park_take`/`put`), the work-text park (`loft_wpark_take`/`put`), the text pool (`loft_tp_take`/`give`) | `src/c/loft_rt.h`, `src/c/loft_text.h` (C only) |
+
+### Watched — counted, not deciders
+
+Two rows the script counts and reports, but which pick no release.  A change that makes one
+pick whether or where a store is released turns it into a decider.
+
+| Id | Mechanism | Why it is not a decider | Where |
+|---|---|---|---|
+| M14 | A hash table's entry ownership, set at run time | the release point is the compiler's; the bit picks only the ROUTE — an arena slot freed in place, or the entry's own record deleted (`@FR-Col-Inline`) | `loft_h_release_removed`, `loft_hash_owns_entries` (`src/c/loft_hash.h`), `hash::owns_entries` (`src/hash.rs`), `Stores::hash_owns_entries` (`src/database/search.rs`) |
+| M15 | A removed record's `referenced` mark | it releases nothing: it is how `(H-Removed)` is met — a link to a removed record reads null, and which record a removal ends is data, so the mark is set where a link is stored and read where a record is removed | `Store::note_referenced` and its field (`src/store.rs`), `loft_st_note_referenced` (`src/c/loft_store.h`) |
+
+How each row goes, by root cause and phase:
+[plans/239-runtime-lifetime-removal](plans/239-runtime-lifetime-removal/README.md) (@PLN239).
+Every row is owed a static replacement: the rule that lets the compiler place the release
+itself.  Where the formal rules already state the owner — `(L-CapOne)` and `(L-CapKeep)` in
+[formal/closures.md](formal/closures.md) for M1, M5 and M6 — the replacement starts from that
+rule, not from a new mechanism.
+
+## Allowed
+
+A run-time decider is kept only when the owner has accepted it, for a circumstance outside
+the program that the compiler cannot know (for example, what a foreign library or another
+process does with a store).  The acceptance is a `@C` decision
+([DESIGN_DECISIONS.md](DESIGN_DECISIONS.md)) whose **Why** names that circumstance, and a row
+here that cites it.  No row carries one now.
+
+### Accepted until their phase removes them
+
+The owner let these through ONE PR as temporary, each owned by the @PLN239 phase that removes
+it; none is a circumstance outside the program.  **No decider is added this way again**: a new
+one is removed before its PR opens, and a stream that needs one adds the case to @PLN239 instead.
+
+| site | mechanism | what it decides at run time | removed by |
+|---|---|---|---|
+| `src/capture_takeover.rs` (@C180) | M6, with its M2–M5 tests | whether a kept closure takes its owner's store at the owner's end | @PLN239 P5 S9 |
+| `src/host_store.rs` (R-MoveC, C18 5b) | M2 | whether the answered store is the host's before a tagged write-back moves | @PLN239 P4 |
+| `src/parser/nullable_slots.rs` (`linked_tag_set`) | M2 + M3 | whether a written-back record is the host's before its buffer is freed | @PLN239 P4 |
+| `src/scopes/args.rs` (`&` write-back, @PLN236 P2-R1) | M2 | whether a link handed to a `&` parameter still names its source's store | @PLN239 P4 |
+| `src/c/loft_keyed.h` (re-point over a linked tagged field) | M8 ×2 | whether the source is freed while a `const` argument protects its store | @PLN239 P4 |
+
+## The PR phase
+
+Every PR runs the run-time lifetime audit before it opens
+([DEVELOPMENT.md § The PR cycle](DEVELOPMENT.md#the-pr-cycle), step 4).  It is an
+**analysis by reading**, and the script is only its floor.
+
+**No test or count catches every mechanism.**  The script finds the names it was told about.
+A new decider is easily hidden from it: a new op, a new field in a store or a record, a
+condition built from ops that already exist, a check moved inside a runtime function, a free
+that simply does not happen on some path.  A passing count proves only that the KNOWN
+mechanisms did not grow.  So the audit reads the PR's diff for the thing itself:
+
+1. **Read every changed site that releases or keeps a store** — a free, a drop hook or
+   cascade call, an owner slot written, a release skipped or moved — in the compiler
+   (`src/scopes/`, `src/parser/`, `src/capture_takeover.rs`, the cascades), the runtimes
+   (`src/database/`, `src/store.rs`, `src/c/`) and the `#rust` templates in `default/`.
+2. **Ask of each one: is the release decided by the compiler, or by a value only the run
+   knows?**  A condition on a store's identity, liveness, a count, a flag set on another
+   path, or a lookup in a table, makes it a run-time decider.  A decider is removed before
+   the PR opens, or carries the owner's acceptance (§ Allowed).  A new one goes into the
+   register and into the script, so the floor rises.
+3. **Run the floor:**
+
+   ```bash
+   scripts/runtime_lifetime.py --against origin/main   # exit 1: a known mechanism has more sites
+   scripts/runtime_lifetime.py --sites M2              # every site of one mechanism
+   ```
+
+   A site count is a trend, not a proof: a moved site counts once on each side, and a site
+   that only RECOGNISES an op (a pattern match in an optimiser) counts like one that emits it,
+   so a delta is read with `--sites` and a recogniser is reported as +0.
+4. **Analyse one register row toward its removal**, and put it in the PR body with the
+   census table: the row's sites, the static rule that would replace it, and the probe that
+   shows the rule holds.

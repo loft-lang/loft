@@ -12,7 +12,7 @@ fn tally(words: const vector<text>, ops: integer, salt: integer) -> integer {
   db = WordDb { freq: [] };
   for wc_i in 0..ops {
     w = words[(wc_i + salt) % 18] ?? "";
-    existing = db.freq[w];
+    existing = &db.freq[w];
     if existing == null {
       db.freq += [Word { word: w, count: 1 }];
     } else {

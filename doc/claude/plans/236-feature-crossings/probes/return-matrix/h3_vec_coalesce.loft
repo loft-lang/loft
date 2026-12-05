@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — a hand-written row of the return matrix (return-matrix.md), @FR-F-Ret.
+// MEASURED on main 0526fcd0e and tuxedo-loft2 b455543ba, interpreter: one vector store is never freed; the store records report it (2 RED).
+// EXPECT: 2 true
+struct Cell { key: integer, next: Cell? }
+fn b(c: Cell?, k: integer) -> vector<integer>? { if c == null { return null; } if c.key == k { return [c.key, 1]; } null }
+fn w(c: Cell?, k: integer) -> vector<integer>? { b(c, k) ?? b(c.next, k) }
+fn main() { l = Cell { key: 3, next: Cell { key: 5 } }; r = w(l, 5); m = w(l, 99); println("{len(r ?? [9])} {m == null}"); }

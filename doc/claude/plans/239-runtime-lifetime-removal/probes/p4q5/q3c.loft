@@ -1,0 +1,5 @@
+// q3c: element of a vector FIELD of the & record; callee rebinds the record
+struct E { k: integer }
+struct H { items: vector<E>, m: integer }
+fn reset(h: &H, c: const E) -> integer { h = H { items: [E { k: 1 }], m: 0 }; c.k * 10 + len(h.items) }
+fn main() { h = H { items: [E { k: 4 }, E { k: 5 }], m: 2 }; x = reset(h, h.items[1]); println("{x} {len(h.items)}"); }

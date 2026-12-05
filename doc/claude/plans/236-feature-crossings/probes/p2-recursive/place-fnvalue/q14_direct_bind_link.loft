@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe, second batch — a place return through a function value (p2-recursive-types.md).
+// EXPECT: 6 60 60
+struct Tree { key: integer, left: Tree?, right: Tree? }
+struct Holder { n: integer, t: Tree? }
+fn rkid(t: Tree) -> &Tree? { t.right }
+fn main() { t = Tree { key: 4, right: Tree { key: 6 } }; f = rkid; r = &f(t); a = r.key ?? -1; r.key = 60; println("{a} {r.key ?? -1} {t.right.key ?? -1}"); }

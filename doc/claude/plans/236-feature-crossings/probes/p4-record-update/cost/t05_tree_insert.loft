@@ -1,0 +1,28 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — what a record update costs when its base ends there (README.md § C17).
+// Timing: n keys inserted into a tree, n = 500, 1000, 2000, 4000: the update form against the in-place form.  The four lines before the last are the times in ms.
+// EXPECT: 4000 4000
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn ins(t: Tree?, k: integer) -> Tree {
+  if t == null { return Tree { key: k }; }
+  if k < t.key { Tree { left: ins(t.left, k), ..t } } else { Tree { right: ins(t.right, k), ..t } }
+}
+fn put(slot: &Tree?, k: integer) {
+  if slot == null { slot = Tree { key: k }; return; }
+  if k < slot.key { put(slot.left, k); } else { put(slot.right, k); }
+}
+fn count(t: Tree?) -> integer { if t == null { 0 } else { 1 + count(t.left) + count(t.right) } }
+fn run(n: integer) -> text {
+  t: Tree? = null; r: Tree? = null;
+  x = 12345;
+  t0 = ticks();
+  for _i in 0..n { x = (x * 1103515245 + 12345) % 2147483648; t = ins(t, x % 1000000); }
+  t1 = ticks();
+  x = 12345;
+  for _i in 0..n { x = (x * 1103515245 + 12345) % 2147483648; put(r, x % 1000000); }
+  t2 = ticks();
+  println("n {n}: update {(t1 - t0) / 1000}  in place {(t2 - t1) / 1000}");
+  "{count(t)} {count(r)}"
+}
+fn main() { run(500); run(1000); run(2000); println(run(4000)); }

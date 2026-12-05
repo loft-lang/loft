@@ -1,0 +1,11 @@
+// EXPECT out: 5 true
+enum Shape {
+    Circle { label: text, radius: integer },
+    Square { label: text, side: integer },
+    Dot
+}
+fn main() {
+  a: Shape = Circle { label: "a", radius: 5 }; q: Shape = Square { label: "q", side: 2 };
+  c = a as Circle?; n = q as Circle?;
+  println("{c!.radius} {n == null}");
+}

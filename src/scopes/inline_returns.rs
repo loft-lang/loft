@@ -847,6 +847,27 @@ impl Scopes<'_> {
             }
             return Some(Self::reopt(opt, Type::Reference(*d_nr, Deps::none())));
         }
+        // `@FR-H-Free` — a plain value block whose TAIL is such a call (`vif({ mk(k) }, …)`,
+        // `vif({ if k > 3 { return null; } mk(k) }, …)`): the callee's fresh record is the
+        // block's value, read inline, and owned by nothing — one record per evaluation, on both
+        // backends.  Lifted whole, it is the bound spelling `x = { … }; vif(x, …)`, whose local
+        // the scope frees.  The tail answers by the same question; only a call or another plain
+        // block is asked, so no witness a coalesce tail would set escapes the block's scope.
+        // `LOFT_NO_BLOCK_TAIL_LIFT=1` leaves it inline.
+        if let Value::Block(bl) = val.unspan()
+            && !matches!(bl.name, "ncc" | "ncr" | "Object")
+            && bl.result.depend().is_empty()
+            && let Some(last) = bl.operators.last()
+            && match last.unspan() {
+                Value::Call(..) => true,
+                Value::Block(inner) => !matches!(inner.name, "ncc" | "ncr" | "Object"),
+                _ => false,
+            }
+            && !crate::env_once!(std::env::var_os("LOFT_NO_BLOCK_TAIL_LIFT").is_some())
+            && let Some(tp) = self.inline_struct_return(last, data, outer_call, function)
+        {
+            return Some(tp);
+        }
         // …and a `!` discharge of a loft call's record answer (`{#ncr _ncr_N = f(…); <check>;
         // _ncr_N }`, typed owned by the parser): used INLINE (`schema(b, k)!.name == "y"`), the
         // temporary's store was owned by nothing, one record per evaluation, while the bound

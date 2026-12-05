@@ -355,8 +355,11 @@ fast lane is O(1); a keyed collection copies once at delivery.
 - JS **re-derives `mem.buffer` on every read** — `memory.grow()` DETACHES the old `ArrayBuffer`, so
   a retained `DataView`/typed-array view is a use-after-detach. `readLoftValue` re-derives per call;
   a page must not cache a view past the borrow. (`tests/deliver_wasm.rs` forces a grow mid-read.)
-- `expose` additionally PINS the value's store (`lock_store` — read-only, no free/resize/move) so its
-  addresses stay valid across frames; the page holds a re-reader closure (`globalThis.loftExposed.
+- `expose` additionally PINS the value's store (`lock_store` — no free/resize/move) so its
+  addresses stay valid across frames.  The program must not WRITE the value until `release`: a
+  write lands unreported in a release build (@C179), and a push, insert, clear or text append can
+  move the bytes the page reads; the build warns (`exposed-write`) at each such write a function
+  makes itself, and the interpreter and the C verify build refuse it with the cure; the page holds a re-reader closure (`globalThis.loftExposed.
   get(tag)()`) for a fresh value each frame; `release` unpins. Cross-frame reads survive an asyncify
   yield (`tests/deliver_wasm.rs` reads an exposed value after a `store_load_url_trusted` unwind).
 

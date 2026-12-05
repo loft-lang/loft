@@ -581,6 +581,7 @@ impl Parser {
         // A link's text kind is recorded as each parse binds it (`bind_text_link_kind`); left
         // from the parse before, every first bind read as a second one of the other kind.
         self.text_link_kinds.clear();
+        self.bind_spellings.clear();
         // Filled on pass 2 only, as the parse goes, so a parse after it starts them empty too:
         // the `&` links registered so far (a whole-value write to one refills the shared
         // store), and the complexity charged so far (one charge per construct and parse).
@@ -994,7 +995,37 @@ impl Parser {
     /// hidden buffer there and two in the running program; a body generated from the shadow
     /// and called from the running program's sites read its return buffer off the wrong slot
     /// and faulted at the first `OpAppendText`.
+    /// loft#2763, `@FR-L-Escape` — record each capturing lambda pass 1 met in a literal of a
+    /// type declared further down on the field it was written into, as `set_field` records one
+    /// for a type already declared: the field's split layout (`typedef::fill_database`) and the
+    /// union of several lambdas' records (`unite_field_closure_records`) read it.
+    fn record_deferred_lambda_fields(&mut self) {
+        for (d_nr, field, lambda) in std::mem::take(&mut self.deferred_lambda_fields) {
+            if self.data.def_type(d_nr) != DefType::Struct {
+                continue;
+            }
+            let f_nr = self.data.attr(d_nr, &field);
+            if f_nr == usize::MAX
+                || !matches!(self.data.attr_type(d_nr, f_nr).base(), Type::Function(..))
+            {
+                continue;
+            }
+            let prev = self.data.def(d_nr).attributes()[f_nr].assigned_lambda_d_nr;
+            if prev == u32::MAX {
+                self.data.definitions[d_nr as usize].attributes[f_nr].assigned_lambda_d_nr = lambda;
+            } else if prev != lambda {
+                self.unite_field_closure_records(prev, lambda);
+            }
+        }
+    }
+
     pub(super) fn between_passes(&mut self) {
+        // @FR-L-Escape (loft#2749) — the layout pass 1 deferred, now that every file's
+        // assignments into a fn field are recorded (`Parser::lay_out_types`).
+        self.record_deferred_lambda_fields();
+        if let Some(start) = self.deferred_layout_from.take() {
+            self.lay_out_types(start);
+        }
         self.close_cursor_breaks();
         self.promote_par_worker_tuple_returns();
         // loft#944 — every declaration has now been seen, so a forward reference the parser
@@ -1022,6 +1053,7 @@ impl Parser {
                 self.data.definitions[d].returned = updated;
             }
         }
+        self.declare_tagged_place_returns();
         self.promote_forward_tuple_returns(&adopted);
         self.promote_forward_ref_tuple_params(&adopted);
         self.record_forward_ref_tuple_links();
@@ -1557,8 +1589,29 @@ impl Parser {
                     || name.starts_with("__par_nullable_w_")
                     || name.starts_with("__par_linked_w_")
                     || name.starts_with("__par_narrow_w_"));
+            // The ninth: a function VALUE's twin of an out-of-line place return
+            // (`Parser::fn_value_def`, `__pv_<fn>`) — pass-2-only by design: whether the callee
+            // hands back a child's slot is decided where its body is parsed, which pass 1 may
+            // not have reached at the value's site.  Name-keyed, idempotent, at the end.
+            let lazy_place_value_twin = matches!(dt, DefType::Function)
+                && self.data.def(d as u32).synthetic() == Some("place_value_twin");
+            // The tenth: the tagged `__nullable<τ>` of a struct INSTANCE (and its variants) —
+            // minted where the instance's `τ?` fields are laid out (`@C182`: a recursive
+            // instance links one), which is pass 2 for an instance that is itself lazy.
+            let nullable_of = |e: u32| {
+                self.data.def(e).name.starts_with("__nullable<")
+                    && self
+                        .nullable_payload_struct(e)
+                        .is_some_and(|s| self.data.def(s).instance_of != u32::MAX)
+            };
+            let lazy_instance_nullable = (matches!(dt, DefType::Enum) && nullable_of(d as u32))
+                || (matches!(dt, DefType::EnumValue)
+                    && def.parent != u32::MAX
+                    && nullable_of(def.parent));
             assert!(
                 lazy_wrapper
+                    || lazy_instance_nullable
+                    || lazy_place_value_twin
                     || lazy_instantiation
                     || lazy_bound_stub
                     || lazy_tuple

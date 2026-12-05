@@ -1,0 +1,3 @@
+// g1 confined: a generator over a local vector, drained by a for in the same scope
+fn gen(v: vector<integer>) -> iterator<integer> { for x in v { yield x; } }
+fn main() { v = [1, 2, 3]; s = 0; for x in gen(v) { s += x; } println("{s}"); }

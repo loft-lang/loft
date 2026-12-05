@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — two `&` arguments, one place inside the other: the use cases and the frame's own answer (README.md § C15).
+// Two links in one frame, the inner used first.
+// EXPECT: 5 (- 1 -)
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn sh(t: Tree?) -> text { if t == null { return "-"; } "({sh(t.left)} {t.key} {sh(t.right)})" }
+fn mk() -> Tree { Tree { key: 1, left: Tree { key: 2, left: Tree { key: 3, left: Tree { key: 4 } } } } }
+fn main() { t = mk(); o = &t.left; n = &t.left.left; n.key = 5; x = n.key ?? -1; o = null; println("{x} {sh(t)}"); }

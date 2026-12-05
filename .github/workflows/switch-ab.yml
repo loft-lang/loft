@@ -77,6 +77,7 @@ jobs:
           - LOFT_NO_FAST_ORDER
           - LOFT_NO_ONE_PROBE_INSERT
           - LOFT_NO_HALF_LOAD
+          - LOFT_NO_HASH_NARROW
           - LOFT_NO_STORE_RESET_CLEAR
           - LOFT_NO_RESET_CAPACITY
           - LOFT_NO_CLEAR_RELEASE

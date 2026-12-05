@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// neighbour: operators on a program's own type over a recursive record.  keys 4 < 9; sorted keys 1 4 9.  EXPECT: true false 1 4 9
+struct Tree { key: integer, left: Tree?, right: Tree? }
+operator compare(self: Tree, other: Tree) -> Ordering { self.key <=> other.key }
+fn main() { a = Tree { key: 4, left: Tree { key: 100 } }; b = Tree { key: 9 }; v = [b, a, Tree { key: 1 }]; v.sort(); println("{a < b} {a > b} {v[0].key} {v[1].key} {v[2].key}"); }

@@ -64,7 +64,8 @@ emitted code).
 an addressable source — not a general operator.  A plain binding follows
 [@C86](#c86--whole-value-heap-binds-copy-aliasing-is-a-last-use-elision-the-rustc-rule): a
 whole-value heap bind COPIES (aliased only when the source is dead), a projection (`a = vv[0]`, `w =
-o.inner`) is a view, and in-place path mutation writes through.  `&` exists to write through to
+o.inner`) is a view, and in-place path mutation writes through.  (A projection bind copies now:
+[@C181](#c181--a-bind-copies-the-compiler-removes-the-copy-where-it-cannot-be-observed--is-the-link).)  `&` exists to write through to
 a parameter's content, and a stored `reference<T>` to reach a deep record inside another structure
 without re-walking its keys.  Neither is a construction every combination of expressions must
 accept: a combination beyond those uses may be refused, with the rewrite in the message, and no
@@ -114,7 +115,8 @@ being clipped (then fix that path).  Decided 2026-06-24 — [record](DESIGN_DECI
 **Decision.** `p = o` of a whole heap value (struct, vector, vector-typed field) is a copy, aliased
 only when the source is provably dead afterwards.  A struct-typed projection (`a = vv[0]`, `w =
 o.inner`) is a view, materialised (a reported copy) when its container is reshaped, re-keyed or
-reassigned.  `&` is the explicit live reference; reshaping a container under a live `&` is a compile
+reassigned — narrowed by [@C181](#c181--a-bind-copies-the-compiler-removes-the-copy-where-it-cannot-be-observed--is-the-link):
+a projection bind copies, and the view is the compiler's where the copy cannot be observed.  `&` is the explicit live reference; reshaping a container under a live `&` is a compile
 error.  **Why.** "Every variable is its own value" is the easiest rule to carry; a link is the
 compiler's invisible optimisation or the programmer's explicit `&`.
 
@@ -301,13 +303,19 @@ string or a vector — so a reference may only point where nothing moves while i
   `sorted` has no home of its own — growth relocates it, a sorted insert shifts it — so a link
   over a type (a keyed collection of it, anywhere in the program) lays out every collection of
   that type by reference (`array` / `ordered`), the records pushed out to homes of their own.
+  A type held inline in another record lives at that record's home, so the link reaches every
+  type that holds a linked one inline: a `vector<W>` with `W { p: T }` is laid out by reference
+  as `vector<T>` is.  A `T?` slot holds its `T` in a record of its own instead: the slot is the
+  tag beside that record's id.
 - A **short-term** reference, a variable or a parameter, may point at string or vector content
   or at an inline record.  While it lives, the store it points into takes no addition to a
   string or a vector and the collection no reordering; a user-written view whose container is
   disturbed materialises or is refused instead (binding.md B-Disturb).
 - **Removing** a record a long-term reference has named does not hand its space straight back:
   the record's position stays behind as a mark that no claim reuses, so the reference sees the
-  record is gone and reads null.  The rest of the record's space is freed.
+  record is gone and reads null.  The rest of the record's space is freed.  A null written into
+  a `T?` slot removes the `T` it held, whatever writes it, and a value written into the slot
+  later is a new `T` (the owner, loft#2762); a value written over a present `T` writes into it.
 - **Re-pointing** a reference releases nothing.  A record the compiler built in its holder's
   store (`(H-RefHome)`) stays there until that store is freed, even when no holder names it
   any more: freeing it would need to know that no other holder or variable still names it,
@@ -322,13 +330,17 @@ the removed record leaves its mark instead of a list of referrers; the mark cost
 
 **Revisit when.** Not stated.  Decided 2026-10-10 — [record](DESIGN_DECISIONS-history.md#c145--no-back-references-inside-a-store-what-a-reference-points-at-never-moves-under-it).
 **Holds at:** `@C145` — `Stores::finish` (a keyed collection, a field group and a stored
-`reference<T>` link a type), `Stores::is_linked`, and `Store::entomb` (the removal's mark); the
+`reference<T>` link a type), `Stores::link_inline_holders` (and so does every type holding a
+linked one inline), `Stores::is_linked`, `Data::payload_has_home` (a `T?` slot's record),
+and `Store::entomb` (the removal's mark); the
 rules `(H-LongRef)`, `(H-ShortRef)`, `(H-Removed)`, `(H-RefElem)`, `(H-RefHome)` and `(H-RefSet)`
-in [formal/heap.md](formal/heap.md), with the code sites that keep each, and no open
-deviation; guards
+in [formal/heap.md](formal/heap.md), with the code sites that keep each; open defects:
+@PLN236 P3-D25 (a tuple held in a vector element) and P3-D26 (a nulled home local); guards
 `loft-suite/rules/heap/H-LongRef/a-stored-reference-keeps-its-record-when-the-collection-moves.loft`,
+`loft-suite/rules/heap/H-LongRef/a-linked-type-held-inline-moves-out-with-its-holder.loft`,
 `loft-suite/rules/heap/H-Removed/a-stored-reference-to-a-removed-record-reads-null.loft`,
 `loft-suite/rules/heap/H-Removed/a-cleared-vector-releases-the-records-a-reference-named.loft`,
+`loft-suite/rules/heap/H-Removed/a-null-written-into-a-nullable-slot-ends-the-record-a-reference-names.loft`,
 `loft-suite/rules/heap/H-RefHome/a-stored-reference-cannot-outlive-the-record-it-names.loft`,
 `loft-suite/rules/heap/H-RefHome/a-record-a-stored-reference-names-lives-as-long-as-its-holder-however-it-was-built.loft`,
 `loft-suite/rules/heap/H-RefHome/a-stored-reference-its-record-outlives-reads-it.loft` and
@@ -381,3 +393,99 @@ such a store would be defined by construction.  Decided 2026-10-24 — [record](
 `(H-FreeFooter)` in [formal/allocator.md](formal/allocator.md); guard
 `store::tests::a_delete_never_reads_an_unwritten_claim` in the Miri job.
 **Catalogue:** reads @C137 · `formal/heap.md` `(H-Claim)` · `formal/allocator.md` `(H-FreeFooter)`
+
+## C180 — a closure that outlives the owner of a parameter it captured takes that store over
+
+**Decision.** A closure shares a captured heap parameter (`(L-CapHeap)`), and a function returning
+such a closure borrows that parameter: its return names it, and at the call the result borrows the
+argument.  Where the result reaches a holder that outlives the argument's owner — a variable of an
+outer scope, a field, a return — the closure takes the argument's store over on that run: the
+owner's release is skipped, and the record's cascade releases the store once.  On a run where the
+closure does not outlive it, the owner releases as before.  **Why.** Copying the parameter when
+the closure escapes would give up the sharing `(L-CapHeap)` promises — a write to the argument
+after the call is seen inside the closure — and change what existing programs answer; leaving it
+as a borrow lets the closure read a store its owner has released.  Taking it over keeps both.
+
+**Revisit when.** Now: the take-over is tested on each run at the owner's release, which is
+a run-time lifetime mechanism ([RUNTIME_LIFETIME.md](RUNTIME_LIFETIME.md) row M6); it is owed
+a static design that places the release at compile time.  Decided 2026-12-04 (owner,
+loft#2747).
+**Holds at:** `@C180` — `(L-CapOwn)` in [formal/closures.md](formal/closures.md); the take-over in
+`src/capture_takeover.rs` (a captured struct or vector parameter's owner slot, filled by the
+caller at the argument owner's release, at a loop pass's end that empties a vector over its store,
+and before a loop's re-mint of a compiler temp or loop buffer; the owner of a field or element
+argument, `mk(o.inner)`, `mk(vs[0])`, is the local it is read from, and a taken owner that holds
+more than the captured member runs its type's `OpDropAllExcept(self, skip, depth, at)`, every
+release but that member's — an element named by reference, `at`; one holder takes a store, and
+a second closure over it stays a borrow); the store records' "Call, factory" origin; the guards
+`loft-suite/rules/closures/L-CapOwn/2747-…` (a record parameter, a vector parameter, a field or
+element, an owner holding more than the member, an element with hooked siblings).  Owed, each
+still a borrow: a second closure over a store another holder took, when that holder ends first
+(one store, two owners); a member of a compiler temp (`mk(O { … }.h)`); a field of a parameter
+handed on through a second factory (`via(o)` calling `mk(o.inner)`); and a tuple element
+(`mk(t.0)`).
+
+## C181 — A bind copies; the compiler removes the copy where it cannot be observed; `&` is the link
+
+**Decision.** A plain bind holds the source's value AT THE BIND, whatever the source is: a
+scalar, a whole value, a field, an element, a nested or index read, a place return, an arm of a
+value branch.  Nothing written afterwards — through the binding, or into the source place by any
+route — reaches the other side.  The compiler keeps a projection bind as a view of the place
+exactly where the copy cannot be observed: nothing writes through the binding, nothing writes
+its place, and its container is not disturbed, while it is used.  `&` binds the live link,
+which is the only spelling that writes through.  A loop variable, a pattern capture, a
+parameter and a closure's capture are not binds: they stay views of what they name.  This
+narrows [@C77](#c77--binding-ownership-heap-aliases-by-default--binds-a-live-reference) and
+[@C86](#c86--whole-value-heap-binds-copy-aliasing-is-a-last-use-elision-the-rustc-rule), which
+made a struct-typed projection a view by rule.  **Why.** One meaning for every bind is the rule
+a reader can carry: a projection that viewed by default made the same spelling copy or alias by
+the TYPE of the place, and a write through a binding reached a record the reader did not see
+named.  The view stays as the implementation, so a bind only read costs no copy.
+
+**Revisit when.** A copy the walk cannot remove dominates a real consumer's profile — which
+argues for widening what the walk proves unobservable, never for a view by rule again.  Decided
+2026-12-03 (the owner's ruling on @PLN236 finding 4,
+[p2-recursive-types.md](plans/236-feature-crossings/p2-recursive-types.md)); delivered with the
+lint that reports a copy written and dropped (@PLN236 P2-L1), under `freeze:broken`.
+**Holds at:** `@C181` — the copy rule's events in `scopes::view_walk::collect_views_to_materialise`
+(`src/scopes/view_walk.rs`), `(B-Copy)` and `(B-View)` in [formal/binding.md](formal/binding.md),
+`(H-Copy)` / `(H-View)` in [formal/heap.md](formal/heap.md); guard
+`tests/scripts/164-callee-disturb.loft` and the `loft-suite` cells under `binding/B-Copy`.
+**Catalogue:** narrows @C77 and @C86 · @F21 (references) · `formal/binding.md` `(B-Copy)`, `(B-View)`
+
+## C182 — The `?` of a writable place return is what the place holds; one shape for the place of a `τ?`
+
+**Decision.** A writable `-> &τ?` names a place that HOLDS a `τ?` — a nullable field, a
+`vector<τ?>` element, a `&τ?` parameter or link — or `null`, no place.  Through it a whole
+write fills the slot and `= null` empties it, by a call, a link and a function value alike.
+A place of a `τ` that may be missing (an element by index, a keyed lookup) is a `-> &τ`:
+when it misses it names no place, a read gives null and a write is lost.  A `-> const &τ?`
+may name either: nothing writes through it, and a read cannot tell a missing place from an
+empty slot.  The place of a `τ?` has ONE shape: a record whose tag says whether `τ` is there
+(`τ`'s own record for a struct-enum, a `__nullable<τ>` otherwise), in line where the `τ?` is
+in line (a vector element always is) and behind a link where `τ` is on a size cycle; an empty
+link is given a record marked absent when its place is taken.  So the form a place return
+hands back follows from its signature, and no call, link or parameter carries a kind at run
+time.  A presence flag is no reason to move an element out of line: a vector becomes an
+array only for `@C145` (the owner, 2026-12-04).  **Why.** One spelling meant two things —
+a slot that can be filled and emptied, and a place that may not exist — and a function value
+of the one type could hold either, so a fill through it had no answer the compiler could
+place; a kind read at run time is the mechanism the owner rules out (2026-12-04, with
+the rule of `RUNTIME_LIFETIME.md` (the register of run-time lifetime mechanisms)).  The read-only lookups the libraries
+publish (`cbor`'s `get`, `pluginabi`'s `pa_get`) keep their `-> const &τ?`.
+
+**Revisit when.** A writable lookup that must also EMPTY its place (a removal through a place
+return) is asked for by a real consumer — that is a removal operation, not a `?` on the place.
+Decided 2026-12-04 (the owner, on @PLN236 P2-D6/D7: "no runtime mechanic at all … do
+something here in our typing system").
+**Holds at:** `@C182` — `Parser::missing_place_exit` (the exit check, called from
+`check_place_return_value`) and `Parser::tagged_slot_form` (the slot form from the signature),
+both in `src/parser/place_values.rs`; `(B-RefType-Return)` in
+[formal/binding.md](formal/binding.md), its open deviation D-bind-29 (a `&τ?` parameter handed
+back, until C18 step 6); guards: the `loft-suite` cells
+`binding/B-RefType-Return/a-writable-place-return-fills-and-empties-its-slot` and
+`…/a-writable-place-return-of-a-place-that-may-be-missing-is-refused`.  Built so far for a struct
+`τ` off every size cycle; a recursive `τ`'s field and a struct-enum's place wait for C18 step
+5b.
+**Catalogue:** narrows `(B-RefType-Return)` · C18 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)

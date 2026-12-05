@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — recursive types against their neighbours (p2-recursive-types.md).
+// outside idiom: the three-line swap through a temp.  By (B-View)+(B-OutOfLine) tmp is a VIEW of t.left, the write into the present child is in place, so tmp reads the NEW child and the swap does not swap: both sides hold the old right.  CORRECTED after the first run: t.right is `Tree?`, so the write MAY be null and (B-OutOfLine) copies the live view out at its bind — the swap swaps, and (B-View) says the author is told.  EXPECT: 6 2
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn mk() -> Tree { Tree { key: 4, left: Tree { key: 2, left: Tree { key: 1 }, right: Tree { key: 3 } }, right: Tree { key: 6, left: Tree { key: 5 }, right: Tree { key: 7 } } } }
+fn main() { t = mk(); tmp = t.left; t.left = t.right; t.right = tmp; println("{t.left.key} {t.right.key}"); }

@@ -961,7 +961,7 @@ fn freed(t: ir::TypeT) -> integer {
 }
 
 fn enter(s: Sweep, f: ir::Function, v: integer) {
-  if v < 0 || v >= len(s.seen) || s.seen[v] ?? true {
+  if v < 0 || v >= len(s.seen) || (s.seen[v] ?? true) {
     return;
   }
   s.seen[v] = true;
@@ -1173,6 +1173,10 @@ fn temp_variable(name: text, tp: ir::TypeT, scope: integer) -> ir::Variable {
     copy_bound: false,
     buffer_witnessed: false,
     value_const: false,
+    iteration_source: false,
+    walk_scratch: false,
+    amp_link: false,
+    materialised: false,
     owner_witness: 65535,
     rebind_orig: 65535,
     scope: scope

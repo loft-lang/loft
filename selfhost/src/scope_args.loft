@@ -1265,6 +1265,14 @@ fn lift_tuple_call_members(s: scope_scan::Scopes, b: ir::Bundle, members: vector
       lifted = true;
       continue;
     }
+    gtp = inline_generator_return(b, m, outer_call);
+    if gtp != null {
+      tmp = scope_scan::new_lift_var(s, f, gtp!);
+      preamble += [scope_fn::v_set(tmp, m)];
+      out += [ir::NdVar { n: tmp }];
+      lifted = true;
+      continue;
+    }
     built = if no_tuple_name { null } else { inline_built_borrow_source(s, m, borrows) };
     if built != null {
       hoist_built_block(s, m, built!.absorb, preamble);
@@ -1562,7 +1570,14 @@ fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f
     preamble += [scope_scan::lift_set(s, b, tmp, final_val, f)];
     ls += [ir::NdVar { n: tmp }];
   } else {
-    ls += [final_val];
+    gtp = inline_generator_return(b, final_val, outer_call);
+    if gtp != null {
+      tmp = scope_scan::new_lift_var(s, f, gtp!);
+      preamble += [scope_fn::v_set(tmp, final_val)];
+      ls += [ir::NdVar { n: tmp }];
+    } else {
+      ls += [final_val];
+    }
   }
   true
 }
@@ -1658,7 +1673,17 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
           preamble += [scope_scan::lift_set(s, b, tmp, tail, f)];
           ls += [ir::NdVar { n: tmp }];
         } else {
-          ls += [scanned];
+          gtp = if k > 0 { inline_generator_return(b, tail, outer_call) } else { null };
+          if gtp != null {
+            for op in items[0..k - 1] {
+              preamble += [op];
+            }
+            tmp = scope_scan::new_lift_var(s, f, gtp!);
+            preamble += [scope_fn::v_set(tmp, tail)];
+            ls += [ir::NdVar { n: tmp }];
+          } else {
+            ls += [scanned];
+          }
         }
         continue;
       },
@@ -1680,10 +1705,10 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
       ls += [arm_lifted!];
       continue;
     }
-    g = match scope_fn::unspan(scanned) { NdCall { def_nr } => def_nr, _ => -1 };
-    if g >= 0 && scope_fn::base(def_returned(b, g)) is TyIterator && binds::is_loft_defined(b.data.definitions[g]!) && inline_handle_needs_holder(b, outer_call) {
+    gtp = inline_generator_return(b, scanned, outer_call);
+    if gtp != null {
       // `@FR-G-Hold` — an inline generator handle is held by a `__lift_N` temp.
-      tmp = scope_scan::new_lift_var(s, f, def_returned(b, g));
+      tmp = scope_scan::new_lift_var(s, f, gtp!);
       preamble += [scope_fn::v_set(tmp, scanned)];
       ls += [ir::NdVar { n: tmp }];
       continue;
@@ -1760,6 +1785,34 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
       scope_scan::insert_node(preamble, orig#index, ir::NdCall { def_nr: protect_nr, args: [ir::NdVar { n: orig }] });
       postamble += [ir::NdCall { def_nr: unprotect_nr, args: [ir::NdVar { n: orig }] }];
     }
+  }
+}
+
+// port: args.rs fn inline_generator_return
+fn is_fresh_gen(b: ir::Bundle, v: ir::Node) -> boolean {
+  match scope_fn::unspan(v) {
+    NdCall { def_nr, args } => {
+      if def_nr < 0 || def_nr >= len(b.data.definitions) {
+        return false;
+      }
+      d = b.data.definitions[def_nr]!;
+      if d.name.starts_with("OpCursorKeep") {
+        len(args) > 0 && is_fresh_gen(b, args[0]!)
+      } else {
+        binds::is_loft_defined(d) && scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyIterator
+      }
+    },
+    _ => false
+  }
+}
+
+fn inline_generator_return(b: ir::Bundle, val: ir::Node, outer_call: integer) -> ir::TypeT? {
+  if !inline_handle_needs_holder(b, outer_call) || len(env_variable("LOFT_NO_INLINE_GEN_LIFT")) > 0 || !is_fresh_gen(b, val) {
+    return null;
+  }
+  match scope_fn::unspan(val) {
+    NdCall { def_nr: g } => def_returned(b, g),
+    _ => null
   }
 }
 

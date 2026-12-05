@@ -182,6 +182,10 @@ cannot force; establish whose ref is stale before reporting overwritten work.
 
 ## Joining a sibling checkout
 
+- **Join a source only when it has something finished.**  Take the sha its agent reports as a
+  finished slice, never the running tip: a tip that is still moving gets joined again and
+  again, each time with its own conflict and probe pass.  The sibling agents join each other's
+  work themselves, so an early join adds nothing.
 - **Build after EACH source, not once at the end.**  A join can hold a defect neither branch
   could see: one gives an enum a new variant and makes every reader handle it, the other adds
   a reader, and only the union fails to compile.  `cargo check --all-targets` between sources

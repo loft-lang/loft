@@ -282,7 +282,16 @@ impl Parser {
     /// record's child is read through the same operator with row 0, inside its
     /// `fn_ref_field_read` block, and is never an assignment target, so it answers `None`.
     pub(crate) fn out_of_line_place(&self, to: &Value) -> Option<(Value, i32)> {
-        let Value::Call(d, args) = to.unspan() else {
+        // A field linking a tagged `__nullable<S>` record (`@C182`) reads as its payload
+        // (`if tag { payload } else { null }`): the place is the field the record hangs from.
+        let mut to = to.unspan();
+        if let Value::If(c, t, e) = to
+            && let Some(payload) = crate::data::tag_read_payload(&self.data, c, t, e)
+            && let Value::Call(_, pa) = payload.unspan()
+        {
+            to = pa.first()?.unspan();
+        }
+        let Value::Call(d, args) = to else {
             return None;
         };
         if self.data.def(*d).name() != "OpRefFromChildRec" {
@@ -316,6 +325,32 @@ impl Parser {
     /// call, and is released.  Lifted and copied at the bind instead, every write-back cost the
     /// argument's whole subtree.
     fn write_back_call(&mut self, field: &Value, kt: i32, val: &Value) -> Option<Value> {
+        let (r, buf, host) = self.write_back_borrow(field, val)?;
+        let set = self.cl(
+            "OpSetChildRec",
+            &[field.clone(), Value::Var(r), Value::Int(kt)],
+        );
+        let distinct = self.cl("OpDistinctStore", &[Value::Var(r), Value::Var(host)]);
+        let release = self.cl("OpFreeRefIfDistinct", &[Value::Var(r), Value::Var(buf)]);
+        Some(v_block(
+            vec![
+                v_set(r, val.clone()),
+                set,
+                v_if(distinct, release, Value::Null),
+            ],
+            Type::Void,
+            "write_back_call",
+        ))
+    }
+
+    /// The borrow [`Self::write_back_call`] binds a call's result to: `(r, buf, host)` — the
+    /// borrow, the call's return buffer and the field's host — when `val` is a call that may
+    /// answer its argument, with a buffer it is handed.  `None` for any other value.
+    pub(crate) fn write_back_borrow(
+        &mut self,
+        field: &Value,
+        val: &Value,
+    ) -> Option<(u16, u16, u16)> {
         if self.first_pass {
             return None;
         }
@@ -352,21 +387,7 @@ impl Parser {
         // Read by the write and the guarded release alone: the call's result is delivered to it
         // as it is, on every backend — never the bind's copy (@PLN157 § V-g's elision).
         self.vars.mark_view_elided(r);
-        let set = self.cl(
-            "OpSetChildRec",
-            &[field.clone(), Value::Var(r), Value::Int(kt)],
-        );
-        let distinct = self.cl("OpDistinctStore", &[Value::Var(r), Value::Var(host)]);
-        let release = self.cl("OpFreeRefIfDistinct", &[Value::Var(r), Value::Var(buf)]);
-        Some(v_block(
-            vec![
-                v_set(r, val.clone()),
-                set,
-                v_if(distinct, release, Value::Null),
-            ],
-            Type::Void,
-            "write_back_call",
-        ))
+        Some((r, buf, host))
     }
 
     /// `@FR-R-Demote`, the PLACE clause — `o.f = T { …, g: o.f, … }`, where `f` and `g` are
@@ -517,7 +538,13 @@ impl Parser {
         let mut present_ops = if crate::parser::objects::direct_demote() {
             vec![self.cl(
                 "OpDemoteRec",
-                &[Value::Var(r), Value::Int(g_off), Value::Int(kt)],
+                &[
+                    Value::Var(r),
+                    Value::Int(g_off),
+                    Value::Int(kt),
+                    Value::Int(i32::from(u16::MAX)),
+                    Value::Int(i32::from(u16::MAX)),
+                ],
             )]
         } else {
             vec![v_set(placed, place), out, v_set(child, claim), back, free]
@@ -570,7 +597,17 @@ impl Parser {
             if *g != gf || ga.len() != 3 || !matches!(ga[1].unspan(), Value::Int(_)) {
                 return None;
             }
-            match ga[0].unspan() {
+            // `@C182` — a linked tagged child is read through its wrapper's payload
+            // (`if tag(W) W.payload else sentinel`): the chain goes on at `W`.
+            let mut base = ga[0].unspan();
+            if let Value::If(c, t, e) = base
+                && let Some(payload) = crate::use_analysis::tag_read_payload(&self.data, c, t, e)
+                && let Value::Call(pg, pa) = payload.unspan()
+                && *pg == gf
+            {
+                base = pa.first()?.unspan();
+            }
+            match base {
                 // A field link that keeps `field` itself.
                 Value::Var(v) => {
                     let keeps = matches!(field.unspan(), Value::Var(slot)
@@ -596,7 +633,7 @@ impl Parser {
     /// subtree lay inside the record the write replaces, which nothing reads afterwards — a
     /// view of it live across the write is copied at its bind, as for any write that may be
     /// null (B-Disturb).  `LOFT_NO_MOVE_CHILD=1` keeps the copy.
-    fn move_child(&mut self, field: &Value, kt: i32, val: &Value) -> Option<Value> {
+    pub(crate) fn move_child(&mut self, field: &Value, kt: i32, val: &Value) -> Option<Value> {
         if self.first_pass || kt <= 0 || !move_child_enabled() {
             return None;
         }
@@ -676,6 +713,9 @@ impl Parser {
     /// present child) or releases the child for a null.  A call's returned store is given up
     /// to the copy, as `copy_ref` gives it up to `OpCopyRecord`.
     pub(crate) fn out_of_line_set(&mut self, field: Value, kt: i32, val: &Value) -> Value {
+        if let Some(syn) = self.linked_tag_syn(kt) {
+            return self.linked_tag_set(&field, kt, syn, val);
+        }
         if let Some(demoted) = self.place_demote(&field, kt, val) {
             return demoted;
         }
@@ -745,6 +785,26 @@ impl Parser {
         crate::data::v_block(vec![read_dnr, read_clos], tp.clone(), "fn_ref_field_read")
     }
 
+    /// `@FR-B-RefType-Return`, `@FR-T-Ref-Rep` — is the function being parsed a `-> &(…)`, whose
+    /// call names the `__tuple<…>` record its body returns?  Then a struct's tuple field it
+    /// reads may be that place (`fn pair(h: Holder) -> &(integer, integer) { h.p }`), so it is
+    /// read with its address as a `&` link's source is (@PLN236 P2-G3).  The read is the same
+    /// value either way; only a return of it peels the address.  `LOFT_NO_TUPLE_PLACE_RETURN=1`
+    /// reads it without, which refuses the function again.
+    fn returns_tuple_place(&self) -> bool {
+        if (self.context as usize) >= self.data.definitions.len()
+            || crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PLACE_RETURN").is_some())
+        {
+            return false;
+        }
+        let def = self.data.def(self.context);
+        // The declared `&(…)` is held as the record type with `returned_ref` beside it, the
+        // type `prepare_place_return_expr` peels a returned tuple read to.
+        def.returned_ref
+            && matches!(def.returned().base(), Type::Reference(t, _)
+                if self.data.def(*t).name().starts_with("__tuple<"))
+    }
+
     /// A struct field of tuple type, read member by member at the synthetic `__tuple<…>`
     /// record's own offsets — [`Self::get_val`]'s tuple arm.
     pub(super) fn get_tuple_field(
@@ -766,7 +826,7 @@ impl Parser {
         // a `tuple_field_place` block holding the field's `OpGetField` beside the
         // member-wise read, which `stored_tuple_dest` peels for the link (loft#1883).
         // The same value, and no work-ref, so both passes allocate alike.
-        let place = (self.amp_pending || self.tuple_place_wanted)
+        let place = (self.amp_pending || self.tuple_place_wanted || self.returns_tuple_place())
             && tuple_d_nr != u32::MAX
             && crate::data::ref_tuple_is_record(&elems_vec);
         let field = place.then(|| {
@@ -1978,6 +2038,10 @@ impl Parser {
                     // closure records; today's user code paths keep
                     // empty deps and stay on the legacy OpCopyRecord
                     // path above.
+                    // `@C182`, C18 step 5b — a LINKED tagged child names its payload: the
+                    // reference holds the record the value is, never the wrapper around it.
+                    let val_code =
+                        self.linked_payload_of(val_code, &Type::Reference(inner_tp, deps.clone()));
                     self.cl("OpSetDbRef", &[ref_code, pos_val, val_code])
                 }
             }
@@ -2087,6 +2151,6 @@ fn move_child_enabled() -> bool {
 }
 
 /// `@FR-R-InPlaceLiteral`'s out-of-line clause; `LOFT_NO_CHILD_LITERAL=1` keeps the copy.
-fn child_literal_enabled() -> bool {
+pub(crate) fn child_literal_enabled() -> bool {
     !crate::env_once!(std::env::var("LOFT_NO_CHILD_LITERAL").is_ok_and(|v| v != "0"))
 }

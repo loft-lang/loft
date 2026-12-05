@@ -26,28 +26,68 @@ fn main() {
   if len(files) == 0 {
     return;
   }
+  if files[0] == "--batch" {
+    batch(files[1] ?? "", files[2] ?? "");
+    return;
+  }
   if files[0].ends_with(".store") {
-    program(files[0], files[1] ?? "", files[2] ?? "");
+    rc = program_loaded(files[0], files[1] ?? "", len(files[2] ?? "") > 0, -1, -1, files[2] ?? "");
+    if rc != 0 {
+      exit(rc);
+    }
     return;
   }
   stdlib(files);
 }
 
+fn batch(manifest: text, std_image: text) {
+  has_std = len(std_image) > 0;
+  std_upto = 0;
+  std_types_upto = 0;
+  if has_std {
+    std = load::load(std_image);
+    if std == null {
+      eprintln("no image at {std_image}");
+      exit(2);
+    }
+    std_types_upto = el::type_count(std!);
+    std_upto = el::std_count(std!);
+  }
+  raw = file(manifest).content() ?? "";
+  for row in raw.split('\n') {
+    if len(row) == 0 {
+      continue;
+    }
+    cols = row.split('\t');
+    if len(cols) < 3 {
+      continue;
+    }
+    tag = cols[0] ?? "";
+    img = cols[1] ?? "";
+    prog = cols[2] ?? "";
+    println("\t@@ELAB_BEGIN@@\t{tag}");
+    eprintln("\t@@ELAB_BEGIN@@\t{tag}");
+    rc = program_loaded(img, prog, has_std, std_upto, std_types_upto, "");
+    println("\t@@ELAB_END@@\t{tag}\t{rc}");
+    eprintln("\t@@ELAB_END@@\t{tag}\t{rc}");
+  }
+}
+
 // `elab <image> <program>`: the program's definitions, elaborated over the standard library
 // the image holds (its source-0 definitions), both passes, as the Rust warm start parses a
 // program over the startup cache.
-fn program(image: text, f: text, std_image: text) {
+fn program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer, pre_types_upto: integer, std_image: text) -> integer {
   base = load::load(image);
   if base == null {
     eprintln("no image at {image}");
-    exit(2);
+    return 2;
   }
   src = file(f).content() ?? "";
   p = syntax::prepare(lex::lex(src));
   tree = syntax::parse_file(p);
   if tree == null {
     eprintln("{f}: does not parse");
-    exit(2);
+    return 2;
   }
   e = el::new_el(p, f, false);
   for ln in src.split('\n') {
@@ -57,17 +97,22 @@ fn program(image: text, f: text, std_image: text) {
   // The standard library's types are those an empty program's image holds (`elab <image>
   // <program> <empty image>`); the program registers its own after them.
   types_upto = el::type_count(base!);
-  if len(std_image) > 0 {
-    std = load::load(std_image);
-    if std == null {
-      eprintln("no image at {std_image}");
-      exit(2);
+  if has_std {
+    if pre_upto >= 0 {
+      types_upto = pre_types_upto;
+      upto = pre_upto;
+    } else {
+      std = load::load(std_image);
+      if std == null {
+        eprintln("no image at {std_image}");
+        return 2;
+      }
+      types_upto = el::type_count(std!);
+      // The standard library's definitions are those an empty program's image holds: a
+      // synthetic definition the program registers first (a tuple's `__tuple<…>`, in the library's
+      // source) is the program's, not the library's, though its source says 0.
+      upto = el::std_count(std!);
     }
-    types_upto = el::type_count(std!);
-    // The standard library's definitions are those an empty program's image holds: a
-    // synthetic definition the program registers first (a tuple's `__tuple<…>`, in the library's
-    // source) is the program's, not the library's, though its source says 0.
-    upto = el::std_count(std!);
   }
   el::load_base(e, base!, upto, types_upto);
   e.source = el::MAIN_SOURCE;
@@ -81,6 +126,7 @@ fn program(image: text, f: text, std_image: text) {
   e.line = 0;
   el::reset_uses(e);
   el_definitions::elab_file(e, tree ?? 0);
+  el_definitions::finish_deferred_imports(e);
   // `resolve_deferred_unknowns`: the instances made above their template are filled now.
   el_ex_call::rebuild_stale(e);
   // After the second pass, on the settled IR (`Parser::after_pass2`): the text-return
@@ -101,7 +147,7 @@ fn program(image: text, f: text, std_image: text) {
   if env_variable("LOFT_REPORT_CONTRACT") == "1" {
     eprint(el_contract::report(e, upto));
   }
-  if len(std_image) > 0 {
+  if has_std {
     print(report::schema_from(e.b, types_upto));
   }
   for r in e.refused {
@@ -118,6 +164,7 @@ fn program(image: text, f: text, std_image: text) {
       eprintln("where: line {e.refused_at[r#index] ?? 0}: {r}");
     }
   }
+  0
 }
 
 fn stdlib(files: vector<text>) {

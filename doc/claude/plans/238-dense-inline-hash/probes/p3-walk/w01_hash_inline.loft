@@ -1,0 +1,13 @@
+// @FR-I-Remove over a hash walk (inline table) — 0…999 (v = k), every key ≡ 0 mod 3 removed
+// with `e#remove` (334, Σ 3·55611 = 166833): 666 left, Σ 499500 − 166833 = 332667; 1000 given.
+// @EXPECT: hash 1000 666 332667 true
+struct S16 { k: integer, v: integer }
+fn main() {
+  h: hash<S16[k]> = [];
+  for i in 0..1000 { h += [S16 { k: i, v: i }]; }
+  n = 0;
+  for e in h { n += 1; if e.k % 3 == 0 { e#remove; } }
+  s = 0;
+  for e in h { s += e.v; }
+  println("hash {n} {len(h)} {s} {h[3] == null}");
+}

@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — where a link keeps the kind of its place (p3-field-links.md § The first design note, investigated).
+// Timing: the same walk through a local link (its kind fixed at compile time).
+// EXPECT: 249950000000
+struct L { v: integer, next: L? }
+fn build(n: integer) -> L { h = L { v: 0 }; for i in 1..n { h = L { v: i, next: h }; } h }
+fn main() { l = L { v: 0, next: build(5000) }; t = 0; for r in 0..20000 { cur = &l.next; while cur != null { t += cur.v; cur = &cur.next; } } println("{t}"); }

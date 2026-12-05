@@ -401,6 +401,12 @@ gh run list --workflow ci.yml --branch <branch> --limit 1      # its run id
 gh run watch <run-id> --exit-status         # or poll: gh run view <run-id>
 ```
 
+Dispatch ONCE.  `gh workflow run` returns before the run is listed, and `ci.yml`'s concurrency
+group cancels a branch's running dispatch for a newer one, so a second dispatch "because nothing
+showed" cancels the first, and cancelling that "duplicate" leaves the commit with no run at all.
+Wait for the listing instead (`until gh run list … --json status --jq '.[0].status' | grep -qv
+completed; do sleep 5; done`).
+
 `os=ubuntu-latest` is the local gate's twin: the PR matrix is Linux-only (macOS and
 Windows are placeholders there), and so is `make ci`.  One dispatch per push: the
 workflow's concurrency group cancels an in-progress run on the same ref (every ref but
@@ -688,6 +694,16 @@ a cell that loops costs its limit and is named, and cannot hold the leg.
 | **library repos** | one `library-ci` per repo, all callers of `library-ci-reusable.yml`, and **`ci / <package>` is a REQUIRED check on every repo's `main`** (41 contexts, one per package; `strict` off, so a PR need not be rebased onto a moved `main`, and `enforce_admins` off, so the owner's direct pushes to `main` still land — the way every library fix reaches it today): the per-package test matrix, plus a repo-level **`unreleased work`** job — a branch ahead of the default branch with no PR, a PR nobody has touched, or a `loft.toml` version the registry has never seen, each red after 14 days without activity (`scripts/unreleased-work.py`, `stale-days` to tune) | `push: main`, `pull_request` |
 | **on demand only** | `ci-probe` (where CI time goes) and `gate-probe` (re-runs the debug-assertions sweep and the browser UI gate on a real 4-vCPU runner, each beside a cell proving it can still FAIL). Measurement, never gates, never on a PR; and the focused probes — `linux-probe`, `windows-probe`, `win-cdylib`, `macos-probe` — which answer a few tests on one platform (§ When the local gate is unreliable) | `workflow_dispatch`, or push to the `ci-probe` / `gate-probe` branch |
 | **on demand — the release evidence** | `release-gate` — every row above that is a nightly (`ci.yml` full matrix incl. Windows + round-trip + oracle, `miri.yml` all gates, `revalidate-libs`, `browser-threads`, `repro-build`; `registry-validation` is deliberately not a leg, since the registry is never release-coupled and a package's own defect turned the gate red twice) called as reusable workflows against ONE commit, ending in one `verdict` job that is red if any leg is not `success` — advisory PR jobs included, and a leg red for a reason outside the candidate WAIVED on the record (`make release-checklist ARGS="--waive <leg> --note '…'"`). `make release-gate` dispatches and waits; `make release-checklist` reads the run for HEAD's sha. Never on a PR, never scheduled, never tags (§ The schedule is not a clock) | `workflow_dispatch`, or push to the `release-gate-probe` branch |
+
+### Long jobs stay inside their limits by doing less, not by more time
+
+A job that nears its limit is cut, never given a higher one: the C sweep reuses each
+program's C result while its unit, links, compiler and flags are unchanged
+(`LOFT_CSWEEP_CACHE`, restored and saved per shard), so an ordinary commit recompiles only
+what changed, and its six shards are dealt by measured time (`scripts/c_sweep_costs.tsv`) so
+a sweep where every result misses still fits; the ASan leak gate scans the corpus file by
+file only when it is already red; an Android guard the emulator lost (no exit status, or an
+exit with nothing written) is run once more before it counts.
 
 ### The MSVC sweep's compile limit is kept by the C it is given
 

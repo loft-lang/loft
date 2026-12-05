@@ -1,0 +1,18 @@
+// @FR-S-Inline × @C168 P3 — c02's churn with every item declared after its use: the same answers.
+// @EXPECT: churn 100 494950 true true 4900 4999
+fn main() {
+  h: hash<S16[k]> = [];
+  for i in 0..5000 {
+    h += [S16 { k: i, v: i }];
+    if i >= 100 { h[i - 100] = null; }
+  }
+  first = -1; last = -1;
+  for e in h { if first < 0 { first = e.k; } last = e.k; }
+  println("churn {len(h)} {total(h)} {h[4899] == null} {h[4950].v == 4950} {first} {last}");
+}
+fn total(h: hash<S16[k]>) -> integer {
+  s = 0;
+  for e in h { s += e.v; }
+  s
+}
+struct S16 { k: integer, v: integer }

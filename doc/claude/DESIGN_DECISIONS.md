@@ -66,6 +66,8 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C145](DESIGN_DECISIONS_OWNERSHIP.md#c145--no-back-references-inside-a-store-what-a-reference-points-at-never-moves-under-it) — No back references inside a store: what a reference points at never moves under it
 - [C150](DESIGN_DECISIONS_OWNERSHIP.md#c150--a-collections-size-reports-its-representation-which-the-compiler-may-size) — A collection's size() reports its representation, which the compiler may size
 - [C154](DESIGN_DECISIONS_OWNERSHIP.md#c154--store-memory-is-not-filled-only-a-store-whose-bytes-leave-the-process-is-written-whole) — Store memory is not filled; only a store whose bytes leave the process is written whole
+- [C181](DESIGN_DECISIONS_OWNERSHIP.md#c181--a-bind-copies-the-compiler-removes-the-copy-where-it-cannot-be-observed--is-the-link) — A bind copies; the compiler removes the copy where it cannot be observed; `&` is the link
+- [C182](DESIGN_DECISIONS_OWNERSHIP.md#c182--the--of-a-writable-place-return-is-what-the-place-holds-one-shape-for-the-place-of-a-τ) — The `?` of a writable place return is what the place holds; one shape for the place of a `τ?`
 
 ## Syntax, names and calls — [DESIGN_DECISIONS_SYNTAX.md](DESIGN_DECISIONS_SYNTAX.md)
 - [C132](DESIGN_DECISIONS_SYNTAX.md#c132--operators-are-defined-by-the-stdlib-only-a-user-fn-op-is-an-ordinary-function) — operators are defined by the stdlib only; a user `fn Op…` is an ordinary function
@@ -157,3 +159,5 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C172](DESIGN_DECISIONS_PLATFORM.md#c172--a-debug-session-answers-only-whoever-holds-its-runs-token) — A debug session answers only whoever holds its run's token
 - [C173](DESIGN_DECISIONS_PLATFORM.md#c173--a-library-loads-from-what-the-run-says-then-what-the-project-declares-then-what-lies-in-a-directory) — A library loads from what the run says, then what the project declares, then what lies in a directory
 - [C178](DESIGN_DECISIONS_PLATFORM.md#c178--every-loader-walks-what-it-loads-so-no-access-tests-a-length-a-write-tests-a-lock-only-where-a-lock-set-at-run-time-can-reach-it) — Every loader walks what it loads, so no access tests a length; a write tests a lock only where a lock set at run time can reach it
+- [C179](DESIGN_DECISIONS_PLATFORM.md#c179--lock-is-removed-a-value-is-made-read-only-by-const-refused-when-the-program-is-built) — `#lock` is removed: a value is made read-only by `const`, refused when the program is built
+- [C180](DESIGN_DECISIONS_OWNERSHIP.md#c180--a-closure-that-outlives-the-owner-of-a-parameter-it-captured-takes-that-store-over) — A closure that outlives the owner of a parameter it captured takes that store over

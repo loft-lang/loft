@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — what the first batch did not cross (p3-field-links.md § The second batch).
+// A recursive enum as a list: a `&` parameter removes the node that holds a value by moving its tail up, from a root variable and from a holder's field.
+// EXPECT: 1,3,. | 1,3,. 7
+enum Ls { Nil, Cons { v: integer, next: Ls } }
+struct Hold { l: Ls, n: integer }
+fn show(l: Ls) -> text { match l { Nil => ".", Cons { v, next } => "{v},{show(next)}" } }
+fn mk() -> Ls { Cons { v: 1, next: Cons { v: 2, next: Cons { v: 3, next: Nil } } } }
+fn push(slot: &Ls, x: integer) { while slot is Cons { slot = &slot.next; } slot = Cons { v: x, next: Nil }; }
+fn drop(slot: &Ls, x: integer) {
+  if slot is not Cons { v } { return; }
+  if v == x { slot = slot.next; return; }
+  drop(slot.next, x);
+}
+fn main() { l: Ls = mk(); drop(l, 2); h = Hold { l: mk(), n: 7 }; drop(h.l, 2); println("{show(l)} | {show(h.l)} {h.n}"); }

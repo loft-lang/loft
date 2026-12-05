@@ -1,0 +1,5 @@
+// palt(p) ?? p returned, then written through: the default arm must hand up a copy, never p
+struct P { v: integer }
+fn palt(p: P) -> P? { if p.v > 3 { P { v: p.v + 100 } } else { null } }
+fn by_param(p: P) -> P { palt(p) ?? p }
+fn main() { a = P { v: 2 }; r = by_param(a); r.v = 99; b = P { v: 5 }; s = by_param(b); s.v = 77; println("{a.v} {r.v} {b.v} {s.v}"); }
