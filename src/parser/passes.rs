@@ -996,6 +996,11 @@ impl Parser {
     /// and called from the running program's sites read its return buffer off the wrong slot
     /// and faulted at the first `OpAppendText`.
     pub(super) fn between_passes(&mut self) {
+        // @FR-L-Escape (loft#2749) — the layout pass 1 deferred, now that every file's
+        // assignments into a fn field are recorded (`Parser::lay_out_types`).
+        if let Some(start) = self.deferred_layout_from.take() {
+            self.lay_out_types(start);
+        }
         self.close_cursor_breaks();
         self.promote_par_worker_tuple_returns();
         // loft#944 — every declaration has now been seen, so a forward reference the parser

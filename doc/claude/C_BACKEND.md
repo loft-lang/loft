@@ -760,6 +760,11 @@ interpreter (`HostTable::hosted`), and the unit reads the store table in place
   - Not carried: an iterator argument (the interpreter's frame is not the unit's to drive), a
     tuple with a text or a record inside.  Such a function interprets, answering the same.
     A library the writer declines whole interprets too.
+  - Not carried either: a function of a source that reads a struct the PROGRAM lays out
+    otherwise than the library parsed alone does — a fn field holding a capturing closure
+    written outside the struct's own source takes its closure half from the program
+    (`@FR-L-Escape`, loft#2749).  The unit is the library's, so its field is four bytes there;
+    the program's run interprets those sources (`c::hosted::program_laid_out_sources`).
 - **Coverage**: `scripts/hosted_coverage.py` builds each package and holds what stays
   interpreted to a baseline that only shrinks (`scripts/hosted_coverage.baseline`; the guard
   `tests/hosted_coverage.rs`, the nightly `lib-main-health.yml`).  Library CI's **Hosted C**
