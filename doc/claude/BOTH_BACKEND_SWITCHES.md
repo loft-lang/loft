@@ -267,7 +267,7 @@ that arrives through a chain is placed like a literal's; the switch covers it wi
 backends) makes the disturbance walk read THIS frame's ops only again — with it off, a
 container a CALLEE grows or removes from disturbs the caller's live view of it, so
 `match sc.els { [e, ..] => { grow(sc, 200); e.a + e.b } }` materialises the capture instead of
-reading an element that moved (it answered 4294967401 for 3), the reach closed over the call graph
+reading an element that moved, the reach closed over the call graph
 (`disturbed_params_map`) and the copy notice naming the callee — and is the bisect step for a
 wrong field read through a view across a call that appends to or removes from a container.
 `LOFT_TRACE_DISTURB=1` names each disturbed place; a hidden `__retbuf` is an argument slot and
@@ -588,9 +588,9 @@ other switches are in [NATIVE_SWITCHES.md](NATIVE_SWITCHES.md) (`LOFT_NO_LOOP_RE
 **`LOFT_NO_ARM_SCOPE_NEEDS_A_SCOPE=1`** (`@FR-H-Drop`, default-ON, the scope pass, BOTH backends)
 declares a local in an `if` arm that opens no scope (an `else if`) as in one that does; a local
 both inner arms bind is then pre-inited inside the `else` at the function's scope and released
-at its end unwritten when an earlier arm ran (loft#2759).  **`LOFT_NO_COND_HOIST_ENTRY_INIT=1`**
+at its end unwritten when an earlier arm ran.  **`LOFT_NO_COND_HOIST_ENTRY_INIT=1`**
 (`@FR-H-Free`, the same pass) keeps a value block's hoisted temp's null-init in place on the
-right of `&&` / `||`, where the other path skips it (loft#2761).  The records report both as
+right of `&&` / `||`, where the other path skips it.  The records report both as
 `store-unwritten-free`; guards `loft-suite/rules/heap/H-Drop/2759-…`, `H-Free/2761-…`.
 
 ## Lowering: adopting and minting call buffers
@@ -735,7 +735,7 @@ destination's dependency on its `__ncc_N`, and a `?? return` chain's `_ncr_N`, r
 outer scope, makes the destination's drop and free run only where it names another store.
 **`LOFT_NO_CHAIN_ARM_VIEW=1`** reads the destination as an owner beside the temp again, and is
 the bisect step for a record released twice out of `r = if c { f() ?? d } else { … }`
-(`loft-suite/rules/heap/H-FreeTwice/2550-a-coalesce-arm-of-a-bound-branch-is-released-once.loft`).  When a closure captures that destination, its record takes the destination's release over, and the temp stands down — hook and free — where it holds the store the destination named at the build (`scopes::capture_builds::lift_viewed_capture`, `@FR-L-CapOwn`); **`LOFT_NO_LIFT_VIEW_CAPTURE=1`** frees it there again, the record's cascade and the temp each releasing it (loft#2756, `…/H-FreeTwice/2756-a-coalesce-return-arm-a-closure-captures-is-released-once.loft`).  The one-arm adoption is the same release: a captured local that adopted a literal's work-ref outside a join (`r = { …; G { … } }`, `r = id(G { … })`) has its record release that store, and the work-ref frees only where it holds another (`scopes::capture_builds::captured_adopter_released`, read by `pair_literal_buffers`); **`LOFT_NO_CAPTURED_ADOPTER_PAIR=1`** keeps the work-ref's plain free, the record's cascade and the work-ref each releasing it (loft#2766, `…/H-FreeTwice/2766-a-captured-adopter-of-a-literal-is-released-once.loft`).
+(`loft-suite/rules/heap/H-FreeTwice/2550-a-coalesce-arm-of-a-bound-branch-is-released-once.loft`).  When a closure captures that destination, its record takes the destination's release over from the build on, and the temp is let go with a null right after the build stores the destination, so every exit releases the temp plainly — the store before the build, nothing after it (`scopes::capture_builds::lift_viewed_capture`, `insert_lift_let_go`, `@FR-L-CapOwn`); **`LOFT_NO_LIFT_VIEW_CAPTURE=1`** frees it there again, the record's cascade and the temp each releasing it (`…/H-FreeTwice/2756-a-coalesce-return-arm-a-closure-captures-is-released-once.loft`).  The one-arm adoption is the same release: a captured local that adopted a literal's work-ref outside a join (`r = { …; G { … } }`, `r = id(G { … })`) has its record release that store, and the work-ref frees only where it holds another (`scopes::capture_builds::captured_adopter_released`, read by `pair_literal_buffers`); **`LOFT_NO_CAPTURED_ADOPTER_PAIR=1`** keeps the work-ref's plain free, the record's cascade and the work-ref each releasing it (`…/H-FreeTwice/2766-a-captured-adopter-of-a-literal-is-released-once.loft`).
 Three more decide who runs the HOOK of such a value (`@FR-H-Drop`, default-ON, both backends).
 **`LOFT_NO_NCR_ARM_MOVE=1`** joins the bind on a `?? return` chain's `_ncr_N` again, so the
 binding takes a deep copy and the copy and the temp each run the type's `OpDrop`.
@@ -867,7 +867,7 @@ the bisect step for a lost or overwritten element out of such an append.
 BOTH backends) omits `returned_ref` user accessors (`make_holder().view_pool()`) from
 `call_view_root`, leaving a single-bind local or `_par_ex` slot without its dep on `__lift_N` so
 both release the store; it is the bisect step for a view bound directly to a lifted temporary's
-place-returning call.  **`LOFT_NO_LITERAL_MEMBER_VIEW=1`** (`@FR-H-Drop`, `@FR-H-Copy-Refuse`, parse time, BOTH backends) copies a droppable member of a struct-literal temp out again where it is handed to a call or read through (`take(O { h: H { … } }.h)`, `O { … }.h.id`) — with it off, that member is read where it lives, through the work-ref the literal delivers into (`Parser::call_member_view`), and a copy of it placed in a new structure is refused as a member of the container (`lease::literal_member_root`) — and is the bisect step for a hook run twice out of such a temp (loft#2751).  **`LOFT_NO_LITERAL_MEMBER_COPY=1`** (`@FR-H-Drop`, binding.md B-Copy, parse time, BOTH backends) binds a member that owns no droppable out of a struct-literal temp as an alias again (`r = Q { g: G { … } }.g`): the binding takes the literal's record for its own and it and the literal's work-ref each free the store; with the cure the bind copies the member (`Parser::projects_a_literal_temp`) and a member handed on is read through the work-ref (loft#2765, `…/H-Drop/2765-a-member-of-a-struct-literal-temp-bound-is-released-once.loft`).
+place-returning call.  **`LOFT_NO_LITERAL_MEMBER_VIEW=1`** (`@FR-H-Drop`, `@FR-H-Copy-Refuse`, parse time, BOTH backends) copies a droppable member of a struct-literal temp out again where it is handed to a call or read through (`take(O { h: H { … } }.h)`, `O { … }.h.id`) — with it off, that member is read where it lives, through the work-ref the literal delivers into (`Parser::call_member_view`), and a copy of it placed in a new structure is refused as a member of the container (`lease::literal_member_root`) — and is the bisect step for a hook run twice out of such a temp.  **`LOFT_NO_LITERAL_MEMBER_COPY=1`** (`@FR-H-Drop`, binding.md B-Copy, parse time, BOTH backends) binds a member that owns no droppable out of a struct-literal temp as an alias again (`r = Q { g: G { … } }.g`): the binding takes the literal's record for its own and it and the literal's work-ref each free the store; with the cure the bind copies the member (`Parser::projects_a_literal_temp`) and a member handed on is read through the work-ref (`…/H-Drop/2765-a-member-of-a-struct-literal-temp-bound-is-released-once.loft`).
 
 **`LOFT_NO_TUPLE_PAR_EX=1`** (`@FR-O-Borrow`, `@FR-C-Det`, default-ON, parse time, BOTH backends)
 skips rooting inline store-carrying tuple context arguments (`par(r = w(x, (cfg, "p")), n)`) into a
