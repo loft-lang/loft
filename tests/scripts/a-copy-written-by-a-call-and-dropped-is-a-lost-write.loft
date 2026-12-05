@@ -18,8 +18,9 @@
 //
 // @falsified-at: 30ad06189d — BY HAND, because `make falsify` cannot see a warning: 0 of the
 //   six `lost-write` reports there (cw_call cw_hand cw_meth cw_loop fl_loop cw_kept), all six
-//   here, on both backends; `tests/dead_code_lint.rs` asserts the exact set.  CHANNEL: the
-//   warnings.  ARMED: nothing.  HOLDS: exit 0 and every assertion on both trees and backends.
+//   here, on both backends; `tests/dead_code_lint.rs` asserts the exact set.
+//   CHANNEL: the warnings.  ARMED: nothing.
+//   HOLDS: exit 0 and every assertion on both trees and both backends.
 
 struct Bag { n: integer, items: vector<integer> }
 struct Out { bag: Bag, marks: vector<integer>, bags: vector<Bag> }
