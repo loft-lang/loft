@@ -1,0 +1,197 @@
+diff --git b/src/keys.rs a/src/keys.rs
+index e21bc4a741..aa2918c79f 100644
+--- b/src/keys.rs
++++ a/src/keys.rs
+@@ -3436,15 +3436,6 @@ pub fn arm_frees_param_deps() -> bool {
+ /// loft#2688: a loop body's literal whose name is bound again after the loop (another binding)
+ /// was moved into the loop's binding, which the later bind typed as a view, and each pass's
+ /// record leaked.
+-/// P3-D17 — a once-bound local a `&` links takes its literal's store by move
+-/// (`literal_moves_in`); `LOFT_NO_LINKED_LITERAL_MOVE=1` pairs it with the buffer again, whose
+-/// guarded free then releases the store a write through the link already released.
+-#[must_use]
+-pub fn linked_literal_move() -> bool {
+-    static ON: OnceLock<bool> = OnceLock::new();
+-    *ON.get_or_init(|| !env_set("LOFT_NO_LINKED_LITERAL_MOVE"))
+-}
+-
+ #[must_use]
+ pub fn move_per_binding() -> bool {
+     static ON: OnceLock<bool> = OnceLock::new();
+diff --git b/src/scopes.rs a/src/scopes.rs
+index 5cd0fdda50..6dc4ead289 100644
+--- b/src/scopes.rs
++++ a/src/scopes.rs
+@@ -385,11 +385,6 @@ struct Scopes<'s> {
+     /// loft#2594 — the locals whose literal store is MOVED in at the bind rather than paired
+     /// with its buffer (`literal_moves_in`), decided once before the scan.
+     literal_moves: HashSet<u16>,
+-    /// P3-D17 — the `literal_moves` a `&` links and that are bound once: moved in their own
+-    /// scope too, where a once-bound local otherwise pairs with its buffer (`literal_buffer`),
+-    /// because a whole write through the link replaces and releases the store the pairing
+-    /// would release again.
+-    linked_moves: HashSet<u16>,
+     /// loft#2594 — `(local, buffer)` of the bind being scanned that moves the buffer's store
+     /// into `local`; that bind's `Set` call site appends `OpInitRefSentinel(buffer)`.  Keyed by
+     /// the local: the literal's own `Set(buffer, null)` is scanned inside the bind.
+diff --git b/src/scopes/par_writes.rs a/src/scopes/par_writes.rs
+index 5a44c9d383..a3fe45d973 100644
+--- b/src/scopes/par_writes.rs
++++ a/src/scopes/par_writes.rs
+@@ -56,18 +56,10 @@ pub fn worker_calls_parent_write_deep(data: &Data, worker_d_nr: u32) -> Option<S
+ fn collect_refvar_links(def: &Definition, data: &Data) -> RefVarLinks {
+     let mut links: RefVarLinks = HashMap::default();
+     def.code.walk(&mut |node| {
+-        // A slot cell (`cell = OpSlotTag(a.next)`, @PLN219) is handed to a `&` parameter as
+-        // `OpCreateStack(cell)`: it names the field of `a` the way a `&` link does.
+-        let slot_cell = |rhs: &Value| {
+-            matches!(rhs.unspan(), Value::Call(d, _)
+-                if (*d as usize) < data.definitions.len()
+-                    && data.definitions[*d as usize].name == "OpSlotTag")
+-        };
+         if let Value::Set(v, rhs) = node.unspan()
+             && *v < def.variables.count()
+-            && ((matches!(def.variables.tp(*v).base(), Type::RefVar(_))
+-                && crate::scopes::link_set_repoints(data, &def.variables, *v, rhs))
+-                || slot_cell(rhs))
++            && matches!(def.variables.tp(*v).base(), Type::RefVar(_))
++            && crate::scopes::link_set_repoints(data, &def.variables, *v, rhs)
+         {
+             let entry = links.entry(*v).or_default();
+             if let Some(root) = accessor_root_var(rhs, data) {
+diff --git b/src/scopes/phase.rs a/src/scopes/phase.rs
+index af8ca2355f..2106355e44 100644
+--- b/src/scopes/phase.rs
++++ a/src/scopes/phase.rs
+@@ -165,8 +165,7 @@ pub(super) fn run_scan_phase(
+     }
+     // Read by `literal_moves_in` as well as kept in the scan's state: computed once.
+     let null_led_first = null_led_first_binds_in(orig_code, data);
+-    let (literal_moves, linked_moves) =
+-        literal_moves_in(orig_code, orig_vars, data, &null_led_first);
++    let literal_moves = literal_moves_in(orig_code, orig_vars, data, &null_led_first);
+     let mut scopes = Scopes {
+         database,
+         d_nr,
+@@ -218,7 +217,6 @@ pub(super) fn run_scan_phase(
+         null_led: null_led_in(orig_code, data),
+         null_led_first,
+         literal_moves,
+-        linked_moves,
+         moved_buffer: None,
+         split_binds: HashMap::default(),
+         mentions: var_mentions_in(orig_code),
+@@ -1379,7 +1377,7 @@ fn literal_moves_in(
+     vars: &Function,
+     data: &Data,
+     null_led_first: &HashSet<u16>,
+-) -> (HashSet<u16>, HashSet<u16>) {
++) -> HashSet<u16> {
+     fn owning_bind(rhs: &Value, v: u16, vars: &Function, data: &Data) -> bool {
+         match rhs.unspan() {
+             Value::Null => true,
+@@ -1404,10 +1402,6 @@ fn literal_moves_in(
+         path: Vec<usize>,
+         next: usize,
+         binds: HashMap<u16, (Vec<usize>, usize, bool)>,
+-        /// P3-D17 — the locals a `&` links (`OpCreateStack(l)`, a `&` argument or a local
+-        /// link): a whole write through the link rebinds the local, so its one bind is not
+-        /// its last.
+-        linked: HashSet<u16>,
+     }
+     fn walk(n: &Value, vars: &Function, data: &Data, w: &mut Walk) {
+         if let Value::Set(v, rhs) = n.unspan()
+@@ -1425,13 +1419,6 @@ fn literal_moves_in(
+             }
+             e.2 &= owning;
+         }
+-        if let Value::Call(d, args) = n.unspan()
+-            && data.def(*d).name == "OpCreateStack"
+-            && let Some(Value::Var(v)) = args.first().map(Value::unspan)
+-            && (w.candidate)(*v)
+-        {
+-            w.linked.insert(*v);
+-        }
+         let block = matches!(n.unspan(), Value::Block(_) | Value::Loop(_));
+         if block {
+             w.path.push(w.next);
+@@ -1452,33 +1439,20 @@ fn literal_moves_in(
+             )
+     };
+     if !(0..vars.count()).any(candidate) {
+-        return (HashSet::default(), HashSet::default());
++        return HashSet::default();
+     }
+     let mut w = Walk {
+         candidate: &candidate,
+         path: Vec::new(),
+         next: 0,
+         binds: HashMap::default(),
+-        linked: HashSet::default(),
+     };
+     walk(code, vars, data, &mut w);
+-    let mut moves = HashSet::default();
+-    let mut linked = HashSet::default();
+-    for (v, (_, count, owning)) in w.binds {
+-        if !owning || null_led_first.contains(&v) {
+-            continue;
+-        }
+-        if count >= 2 {
+-            moves.insert(v);
+-        } else if w.linked.contains(&v)
+-            && crate::keys::linked_literal_move()
+-            && !matches!(vars.tp(v).base(), Type::Reference(t, _) if data.is_tuple_def(*t))
+-        {
+-            moves.insert(v);
+-            linked.insert(v);
+-        }
+-    }
+-    (moves, linked)
++    w.binds
++        .into_iter()
++        .filter(|(v, (_, count, owning))| *owning && *count >= 2 && !null_led_first.contains(v))
++        .map(|(v, _)| v)
++        .collect()
+ }
+ 
+ /// loft#2761 — put `Set(v, Null)` at the head of the block whose scope is `s`, for
+diff --git b/src/scopes/scan_set.rs a/src/scopes/scan_set.rs
+index 3586251647..4f099ca6ba 100644
+--- b/src/scopes/scan_set.rs
++++ a/src/scopes/scan_set.rs
+@@ -3266,24 +3266,6 @@ impl Scopes<'_> {
+         function: &mut Function,
+         data: &Data,
+     ) {
+-        // P3-D17, `@FR-F-ParamRef` — a whole write through a `&` link or parameter of a struct or
+-        // struct-enum record built in a buffer (`slot = None`, `slot = Circle { r: 9 }`) hands the buffer's store
+-        // over: written back it moves into the place the link names, written into a field it
+-        // is copied there and released.  Either way the buffer owns nothing after the write,
+-        // so it is reset to null behind it, as a literal a local takes is (loft#2594).  A tuple
+-        // is written member by member into its place and its buffer keeps the store.
+-        if at_bind
+-            && matches!(function.tp(v), Type::RefVar(inner)
+-                if matches!(inner.base(), Type::Reference(t, _) | Type::Enum(t, true, _)
+-                    if !data.is_tuple_def(*t)))
+-            && crate::keys::linked_literal_move()
+-            && !crate::scopes::link_set_repoints(data, function, v, rhs)
+-            && let Some(av) = construction_work_ref(rhs.unspan(), function)
+-            && av != v
+-        {
+-            self.moved_buffer = Some((ov, av));
+-            return;
+-        }
+         if !matches!(
+             function.tp(v).base(),
+             Type::Reference(_, _) | Type::Enum(_, true, _)
+@@ -3330,9 +3312,7 @@ impl Scopes<'_> {
+             else {
+                 continue;
+             };
+-            let linked_move = (self.linked_moves.contains(&ov) || self.linked_moves.contains(&v))
+-                && construction_work_ref(unspanned, function) == Some(av);
+-            if v_scope <= av_scope && !linked_move {
++            if v_scope <= av_scope {
+                 self.literal_buffer.entry(av).or_insert(v);
+             } else if (self.literal_moves.contains(&ov) || self.literal_moves.contains(&v))
+                 && construction_work_ref(unspanned, function) == Some(av)
