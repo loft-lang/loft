@@ -111,6 +111,16 @@ the compiler, with and without the census) — the largest of the sample among t
 consumer games.  **Not measured:** at how many CALLS of those 73 functions the two arguments
 are visibly apart.
 
+**What the 114 look like**, read from the sources: a function takes the compiler's context and
+a vector of IR nodes, walks the nodes, and appends to a buffer that hangs off another
+parameter — `assign_seq(x: Cx, w: W, ops: vector<ir::Node>, …)` in `selfhost/src/cgen_fn.loft`
+walks `ops` and writes through `w`.  `(R-WalkPlain)` asks the question at the level of the two
+PARAMETERS: may one's type hold the other's (`data::store_sharing_params`)?  It may, so the
+walk is registered.  The question that decides it is narrower, and the compiler holds its
+answer: **a move on a vector reaches a walk only if it is the walked vector or a vector whose
+elements hold it**, and a vector of text lines is neither for a vector of IR nodes — by their
+types, wherever the two sit and whatever store they share.
+
 ## Where the design can fail — P0's cells
 
 Each is a claim above that no probe has tried.  P0 writes the cell, hand-computes it and runs it
@@ -132,7 +142,8 @@ table and is listed here as what the table is still for.
 | phase | size | what | red when |
 |---|---|---|---|
 | **P0 — the count, by class — DONE** | XS | `(R-WalkPlain)`'s reason `move` split by where the movers sit (`walk_decline_reason`, `src/parser/walk_position.rs`): `move_body`, `move_callee`, `move_param` and their mixes, `move_cursor`.  The classes add up to the 116 of the unsplit count, and the IR of 13 programs is byte-identical before and after.  Owed: the count as a ratchet in CI, the five programs, a recursive cycle told from a plain callee | — |
-| **P1 — two parameters proved apart** | S–M | F2, the class that holds 114 of 116.  First the measure: over the calls of the 73 functions, how often the two arguments are apart by `(B-Ref-Reshape)`'s own overlap test.  Then the form: a twin of the callee under the assumption that the two parameters share no store (`src/twins.rs`, a new `Assumption`), chosen at each call that shows it; its walks are plain.  A call that cannot show it calls the function as it is, table and all | a twin called with two arguments that do share: `probes/f2-*`, and `g(buf, buf)`, `g(h.items, h)` of loft#2725's cells answering as the table does |
+| **P1 — a move that cannot reach the walk, by type** | S | the class that holds 114 of 116.  The shared-parameter test compares the MOVED place's own type with the walked vector's — the same vector type, or an element type that may hold it — in place of the two parameters' types.  First in the report only (`move_param` split into the walks the narrower test clears and the rest), then as the rule: a cleared walk is plain.  No twin, no call-site proof | a walk the test clears whose vector does move: `probes/f2-*` — the moved and the walked vector of one type through two parameters (`g(buf, buf)`, `g(h.items, h)`, loft#2725's cells), a vector held in the moved vector's elements, a generic whose two type arguments meet |
+| **P1a — two parameters proved apart at the call** | S–M | what P1 leaves: the two vectors may be one by type.  A twin of the callee under "these two parameters share no store" (`src/twins.rs`, a new `Assumption`), chosen at each call that shows it by `(B-Ref-Reshape)`'s overlap test; a call that cannot show it calls the function as it is, table and all.  Built only if P1's report leaves enough walks to be worth it | a twin called with two arguments that do share |
 | **P1b — a move in the walk's own body** | S | the fix-up beside each move the body makes, for the walk's POSITION only (the loop variable keeps today's behaviour); a walk whose every mover is in its body leaves the table.  The old lowering stays behind `LOFT_NO_WALK_FIXUP` for the comparison | `follow/w1` `w2` `w3` `w4` `w7`, `u8`, `v1`, `v2`, `k1`–`k7` differ from the table's answers on either backend |
 | **P2 — a move in a callee** | M | the followed form, on the variant registry (after @PLN239 P4 S4's first step) | `follow/w5`, `w6`, `u3`, `k4`; a callee two deep (F6) |
 | **P3 — the loop variable** | S | @PLN236 C13 step 4 for the walks P1 and P2 took off the table: the variable follows too, the copy only at the removal of its own element | `follow/u1`, `u3`, `u8`, `v1`, `v2` |
