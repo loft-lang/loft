@@ -1,0 +1,36 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 probe — a walk that follows its elements with no table (README.md § What is measured).
+// `w1` `w2` `w3` `w4` `w5` `w7` by hand: the walk's place is (v, at); every move the compiler sees carries its fix-up — a removal before takes one off, an insert at or before adds one, a removal of the element itself keeps its value and leaves `at` on what followed — and a callee that moves takes the place by `&`.  Guards @FR-I-Position: nothing is skipped or given twice.
+// EXPECT: one two three four | two:2 three:3 four:4 / one two three four | zero:0 one:1 two:2 three:3 four:4 / one two three four | one:1 three:3 four:4 / one two three | one:1 two:2 three:3 / one two three four | two:2 three:3 four:4 / one two three four | one:1 three:3 four:4
+struct Rec { n: integer, t: text }
+fn mk() -> vector<Rec> { [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }, Rec { n: 4, t: "four" }] }
+fn names(v: vector<Rec>) -> text { r = ""; for e in v { if r != "" { r += " "; } r += "{e.t}:{e.n}"; } r }
+fn rm(v: vector<Rec>, j: integer, at: &integer, gone: &boolean, keep: &vector<Rec>) {
+  if !gone and j == at { keep[0] = v[j]!; gone = true; } else if j < at { at -= 1; }
+  v.remove(j);
+}
+fn ins(v: vector<Rec>, j: integer, at: &integer, gone: boolean) {
+  if j < at or (j == at and !gone) { at += 1; }
+  v.insert(j, Rec { n: 0, t: "zero" });
+}
+fn drop_first_at(v: vector<Rec>, at: &integer, gone: &boolean, keep: &vector<Rec>) { rm(v, 0, at, gone, keep); }
+fn walk(kind: integer) -> text {
+  v = mk(); keep = [Rec { n: 0, t: "" }]; out = ""; p = 0;
+  while p < len(v) {
+    at = p; gone = false;
+    hit = v[at].n == 2;
+    if hit and kind == 1 { rm(v, 0, at, gone, keep); }
+    if hit and kind == 2 { ins(v, 0, at, gone); }
+    if hit and kind == 4 { rm(v, 3, at, gone, keep); }
+    if hit and kind == 5 { drop_first_at(v, at, gone, keep); }
+    if hit and kind == 7 { rm(v, 1, at, gone, keep); }
+    e = &keep[0];
+    if !gone { e = &v[at]; }
+    out += "{e.t} ";
+    if hit and kind == 3 { j = at; rm(v, j, at, gone, keep); }
+    p = if gone { at } else { at + 1 };
+  }
+  "{out}| {names(v)}"
+}
+fn main() { println("{walk(1)} / {walk(2)} / {walk(3)} / {walk(4)} / {walk(5)} / {walk(7)}"); }
