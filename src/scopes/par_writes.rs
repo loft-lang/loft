@@ -58,10 +58,16 @@ fn collect_refvar_links(def: &Definition, data: &Data) -> RefVarLinks {
     def.code.walk(&mut |node| {
         // A slot cell (`cell = OpSlotTag(a.next)`, @PLN219) is handed to a `&` parameter as
         // `OpCreateStack(cell)`: it names the field of `a` the way a `&` link does.
+        // A link to an out-of-line child (`cur = &a.next` with `next: L?`, the link word of
+        // C18 5c) is bound as `OpRefFromChildRec(…)` into a local typed as the record, not
+        // `&`: it names the child the way the slot cell does (P3-D36, `uncrossed/p12`).
         let slot_cell = |rhs: &Value| {
             matches!(rhs.unspan(), Value::Call(d, _)
-                if (*d as usize) < data.definitions.len()
-                    && data.definitions[*d as usize].name == "OpSlotTag")
+            if (*d as usize) < data.definitions.len()
+                && matches!(
+                    data.definitions[*d as usize].name.as_str(),
+                    "OpSlotTag" | "OpRefFromChildRec"
+                ))
         };
         if let Value::Set(v, rhs) = node.unspan()
             && *v < def.variables.count()

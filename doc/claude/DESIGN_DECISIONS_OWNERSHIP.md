@@ -744,3 +744,31 @@ Decided 2026-12-06 by the rules (`(B-Disturb)`, layout.md `(L-Ref)`), building @
 @PLN236 probes `p3-field-links/follow/n1`, `element-link/c11a`.
 **Catalogue:** narrows `(B-Disturb)`, `(B-Ref-Reshape)` · P3 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C190 — A removal proved after the walk's current element leaves its loop variable a view
+
+**Decision.** A removal renumbers the positions after the one it removes (`(B-Disturb)`), so
+it moves nothing of an element before it.  Where the compiler can see that a removal from the
+walked vector lies after the walk's current element — `v.remove(k)` reached only where a
+condition `x#index < k` (or `k > x#index`) held, as a loop's head test or an `if`, with neither
+`k` nor `x#index` written since and no loop between the test and the removal that writes
+either — that removal does not disturb the loop variable: it stays a view of its element and a
+write through it lands (`while k > e#index { if v[k].t == e.t { v.remove(k) } k -= 1 } e.n +=
+100` marks the element it walks).  Every other removal keeps `(I-Item)`'s copy: the index of a
+removal is a run-time value, and the walk keeps no state to tell at run time.  **Why.** The
+use case `follow/u1` — remove the later duplicates of the current element, then mark it — lost
+its mark to the copy in every round, with an advice; @PLN236's ruling P3-R2 (C14, G2) wants the
+loop variable to follow its element, and this is the part of it the compiler can prove
+without a run-time test.
+
+**Revisit when.** C13's step 4 lets the loop variable read the place the walk follows; this
+proof then names the cases where that costs nothing.  A removal through a callee, or one
+whose index is an expression (`v.remove(e#index + 1)`), is not proved yet.
+Decided 2026-12-06 by the rules (`(B-Disturb)`, `(I-Item)`), building @PLN236 P3.
+**Holds at:** `@C190` — `ProvenRemovals` (`src/scopes/index_proof.rs`) and
+`ViewWalk::disturb_reshaped` (`src/scopes/view_walk.rs`); switch `LOFT_NO_INDEX_PROOF=1`;
+`(I-Item)` in [formal/iteration.md](formal/iteration.md); guard: the `loft-suite` cell
+`iteration/I-Item/a-removal-proved-after-the-current-element-leaves-the-loop-variable-a-view`;
+the @PLN236 probe `p3-field-links/follow/u1`.
+**Catalogue:** narrows `(I-Item)` · P3 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
