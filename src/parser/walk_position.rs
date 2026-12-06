@@ -508,8 +508,8 @@ impl Parser {
             }
         }
 
-        // Least fixpoint bounded by `max_steps` (`with_suffix_slice` never shrinks `steps.len()`,
-        // and every comparison against `src_places` requires `steps.len() <= max_steps`).
+        // Least fixpoint bounded by `max_steps`: `record_param_or_capture_effect` cuts a deeper
+        // place there and ends it with `PlaceStep::Deeper`.
         let mut changed = !reorder_map.is_empty() || !move_map.is_empty() || !grow_map.is_empty();
         while changed {
             changed = false;
@@ -2224,8 +2224,19 @@ fn record_param_or_capture_effect(
         };
         (s, place.steps.clone())
     };
-    if rest_steps.len() > max_steps {
-        return false;
+    // `@FR-R-WalkPlain` x `@FR-F-ParamHeap` — an effect deeper than any walked place matches
+    // no walk by its steps, but it still changes a store under this parameter, and another
+    // parameter may name that store.  It is kept by its root, cut at the bound, which also
+    // bounds the fixpoint.
+    let mut rest_steps = rest_steps;
+    let cut = rest_steps
+        .iter()
+        .position(|st| matches!(st, PlaceStep::Deeper))
+        .unwrap_or(rest_steps.len())
+        .min(max_steps);
+    if cut < rest_steps.len() {
+        rest_steps.truncate(cut);
+        rest_steps.push(PlaceStep::Deeper);
     }
     let entry = (slot, rest_steps);
     let list = out.entry(d_nr).or_default();

@@ -10,6 +10,16 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A callee's change deeper than any walked place is kept by its root (loft#2779)
+
+- A function's effect summary (`build_vector_effect_maps`: reorder, move, grow) dropped a place
+  deeper than the deepest walked place of the program, since no walk matches it by its steps.
+  The shared-parameter test (`shares_a_param_store`, `@FR-F-ParamHeap`) reads only the root, so
+  the dropped effect was lost to it and a walk over one parameter kept its plain step while a
+  callee changed the same vector through another.  `record_param_or_capture_effect` now cuts
+  such a place at the bound and ends it with `PlaceStep::Deeper`, which matches no step.
+- Guard: `tests/walk_apart_param_deep.rs`, three programs on both backends.
+
 ### A walk that a move through another parameter cannot reach, by type, is plain (@PLN241)
 
 - `(R-WalkPlain)` compared the TYPES OF TWO PARAMETERS to decide whether a move rooted at one
