@@ -71,6 +71,11 @@ index.
 e: Neg { e: inner } } => { b.e = inner; } }` — and the same with `inner` captured out of `e` in
 a second `match`, or through a `&` parameter — left `b.e` empty.  It now holds `inner`.
 
+**An accessor that returns a lookup as a writable place compiles without a warning.**
+`fn tower_at(…) -> &Tower { ts.cells[q, r] }` drew "a nullable `Tower?` is stored into the
+return value", which stops a build that treats warnings as errors, while `-> &Tower?` is
+refused for that place.  A hit is the place; a miss reads `null` and a write to it is lost.
+
 **A tuple holding an optional recursive value reads it right again.**  A function returning
 `(Tree?, integer)`, a struct field of that tuple type or a vector of them read the tree from
 the wrong bytes: a panic, a crash, or a wrong answer with nothing said.

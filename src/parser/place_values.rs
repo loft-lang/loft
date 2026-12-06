@@ -141,14 +141,13 @@ impl Parser {
             "OpGetVector" | "OpVectorRef" => Some((
                 "an element by index",
                 ", and this place holds a value that may be missing: declare `-> &τ` to write \
-                 it (`!` after the read says the program guarantees it), or `-> const &τ?` to \
-                 read it",
+                 it (a miss reads null and a write to it is lost), or `-> const &τ?` to read it",
             )),
             "OpGetRecord" | "OpGetHash" | "OpGetSorted" | "OpGetIndex" | "OpGetRadix" => Some((
                 "a lookup by key",
                 ", and this place holds a value that may be missing: declare `-> &τ` to \
-                     write it (`!` after the read says the program guarantees it), or `-> const \
-                     &τ?` to read it",
+                     write it (a miss reads null and a write to it is lost), or `-> const &τ?` \
+                     to read it",
             )),
             // A struct-enum slot is a field read too; the return's conversion tells it from a
             // dense field, which it refuses (`Parser::returning_enum_slot`).
