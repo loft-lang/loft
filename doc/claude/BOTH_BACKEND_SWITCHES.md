@@ -518,6 +518,17 @@ fix-up, so `v.remove(0); v[e#index].n = 20` writes the element after `e`.  Guard
 removal proof keeping its facts across the fix-up (`index_proof::Prover::lowers`):
 `…/I-Item/a-removal-proved-after-the-current-element-leaves-the-loop-variable-a-view.loft`.
 
+**A walk's loop variable follows a move before its element (`@FR-I-Item`, default-ON, both
+backends, parser and scope pass):** beside each followed move the loop variable is read again
+at `x#index`, and a removal of its own element first copies it into the iteration's keep
+local (`Parser::loop_views`, `src/parser/walk_follow.rs`); the scope pass then leaves the
+variable a view across a move holding that re-read (`index_proof::followed_moves`).  Only
+where every disturbance in the body is a followed move and a removal is the last move its pass
+can make.  **`LOFT_NO_LOOP_VAR_FOLLOW=1`** keeps `(I-Item)`'s copy, so
+`v.remove(0); e.n += 10` loses the write.  It is the first bisect step for a loop variable that
+reads or writes the wrong element after an insert or a removal in its walk.  Guards
+`loft-suite/rules/iteration/I-Item/a-loop-variable-follows-its-element-across-a-move-before-it.loft`.
+
 **A match lowered once per arm (`@FR-M-Once`, default-ON, both backends, parse time):** a
 guarded arm folds its guard into its own condition (`parser::control::guarded_arm`), so a
 failed guard reaches the next arm by control flow and no arm is lowered twice;

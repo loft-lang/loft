@@ -19,7 +19,9 @@
 //! names (C14, the owner's G2: it can be observed and changed, the changes land nowhere).  The
 //! keep is a local of the iteration, released at its rebind and at the iteration's end — the
 //! compiler decides it.  Only where every move in the body is followed: any other disturbance
-//! keeps `(I-Item)`'s copy for the whole iteration.
+//! keeps `(I-Item)`'s copy for the whole iteration.  And only where a removal is the last move
+//! its pass can make ([`MoveOrder`]): after one, the variable is the keep or a view into the
+//! vector, which a later move could tell apart only by testing it at run time.
 //!
 //! `LOFT_NO_WALK_MOVE_FOLLOW=1` writes no fix-up; `LOFT_NO_LOOP_VAR_FOLLOW=1` keeps the copy.
 
@@ -280,7 +282,7 @@ impl Parser {
             let read = self.element_at(&vector, lv, w);
             let keep = Value::Var(lv.keep);
             let copy = vec![
-                self.cl("OpFreeRef", &[keep.clone()]),
+                self.cl("OpFreeRef", std::slice::from_ref(&keep)),
                 self.cl("OpDatabase", &[keep.clone(), lv.kt.clone()]),
                 self.cl("OpCopyRecord", &[read, keep, lv.kt.clone()]),
             ];

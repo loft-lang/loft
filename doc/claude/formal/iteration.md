@@ -200,6 +200,17 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         neither written since — renumbers no position up to x's
                                         (B-Disturb), so it does not disturb x: x stays a view
                                         and a write through it lands (@C190).
+                                        A move of the walked vector written in the body — an
+                                        insert, a removal — does not disturb x either where
+                                        x follows it (C13): x is read again at x#index (I-Index)
+                                        beside the move, so a write through it lands in its
+                                        element.  A removal of x's own element leaves x a copy
+                                        of it: x can be read and changed, and the changes land
+                                        nowhere (C14).  x follows only where every
+                                        disturbance in the body is such a move and no move can
+                                        run after a removal in one step — no move written
+                                        after it, no removal inside a loop of the body;
+                                        anywhere else x keeps the copy above.
 ```
 
 **In words.** A loop and a cursor are one walk, and a write between its steps is classified

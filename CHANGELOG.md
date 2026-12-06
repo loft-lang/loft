@@ -113,6 +113,13 @@ its value and appends to it now names the append, not a new value.
 lands in `v`: the compiler sees that every removal lies after `e`, so `e` is not copied.  A
 removal it cannot place still copies `e`, as before.
 
+**A loop variable keeps naming its element across an insert or a removal before it.**  In
+`for e in v { if … { v.remove(0); } e.n += 10 }` the write now lands in `v`, where it was lost
+on a copy.  When the loop removes `e`'s own element, `e` keeps the removed value: it can be
+read and changed, and the change lands nowhere unless `e` is added again.  A body that calls a
+function which may change `v`, or that makes another move after a removal in one step, still
+copies `e`, as before.
+
 **A `par` worker can no longer crash by writing through a link into its input.**
 `cur = &a.next; cur.v = 99` inside a worker is refused at compile time, as handing `a.next` to
 a writing helper already was; it used to stop the run.

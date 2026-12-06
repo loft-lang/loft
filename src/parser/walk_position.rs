@@ -1425,32 +1425,20 @@ impl Parser {
             Value::Null,
         );
 
-        match kind {
-            VecWalkKind::Whole { .. } => {
-                patch_whole_iter_next(
-                    &mut lp.operators[0],
-                    iter_var,
-                    &vec_expr,
-                    &live_vec,
-                    step_call,
-                    break_on_exhausted,
-                    env.op_ids,
-                );
-                strip_redundant_vec_breaks(&mut lp.operators, iter_var, env.op_ids);
-            }
-            VecWalkKind::Slice { .. } => {
-                patch_slice_vector_index(
-                    &mut lp.operators[0],
-                    iter_var,
-                    &vec_expr,
-                    &live_vec,
-                    step_call,
-                    break_on_exhausted,
-                    env.op_ids,
-                );
-                strip_redundant_vec_breaks(&mut lp.operators, iter_var, env.op_ids);
-            }
-        }
+        let patch_cursor = match kind {
+            VecWalkKind::Whole { .. } => patch_whole_iter_next,
+            VecWalkKind::Slice { .. } => patch_slice_vector_index,
+        };
+        patch_cursor(
+            &mut lp.operators[0],
+            iter_var,
+            &vec_expr,
+            &live_vec,
+            step_call,
+            break_on_exhausted,
+            env.op_ids,
+        );
+        strip_redundant_vec_breaks(&mut lp.operators, iter_var, env.op_ids);
 
         let last_call = Value::Call(
             env.op_ids.is_last,
