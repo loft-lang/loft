@@ -1,0 +1,49 @@
+diff --git a/src/scopes/places.rs b/src/scopes/places.rs
+index 55defde186..61ddff5c94 100644
+--- a/src/scopes/places.rs
++++ b/src/scopes/places.rs
+@@ -305,15 +305,7 @@ fn view_place_in<'a>(
+             }
+             if let Some((place, elems)) = crate::use_analysis::view_source_place_depth(data, other)
+                 .filter(|((c, _), _)| {
+-                    // `@FR-P-Cap-View` — a match capture is a view the author named: a read
+-                    // rooted at one (`inner` out of a capture `e`) views a place inside it, and
+-                    // the walk resolves the capture on to the subject's place.  Dropped, a whole
+-                    // write of the subject from `inner` copied a released record (`null`).
+                     !function.is_compiler_generated(*c)
+-                        || (function.pattern_captures.contains(c)
+-                            && !crate::env_once!(
+-                                std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some()
+-                            ))
+                         || (matches!(function.tp(*c).base(), crate::data::Type::Vector(..))
+                             && !function.tp(*c).depend().is_empty())
+                 })
+diff --git a/src/scopes/view_walk.rs b/src/scopes/view_walk.rs
+index bac679fce7..43f955e2d9 100644
+--- a/src/scopes/view_walk.rs
++++ b/src/scopes/view_walk.rs
+@@ -968,7 +968,6 @@ impl ViewWalk<'_> {
+     fn walk_if(&mut self, cond: &Value, t: &Value, e: &Value) {
+         // The condition is evaluated before either branch and is not part of one.
+         self.leaf(cond);
+-        self.open_guard_captures(cond);
+         // The arms are ALTERNATIVES (`(B-Disturb)` holds per path), so each starts from
+         // the views open before the `if`, and a rebind in one arm does not end a view
+         // the other arm binds.  What is open or shaken afterwards is what EITHER path
+@@ -2315,15 +2314,7 @@ impl ViewWalk<'_> {
+             // off `v` and onto `__vdb_1`: the `(B-Ref-Reshape)` refusal for `v.remove(2)`
+             // under a live link then had no container to match and stopped firing.  A place
+             // is only inside a container the author can reassign.
+-            // A match capture is the author's name for a view of the subject's place
+-            // (`@FR-P-Cap-View`), so a chain through one goes on to that place.
+-            if outer == container
+-                || (self.function.is_compiler_generated(outer)
+-                    && !(self.function.pattern_captures.contains(&outer)
+-                        && !crate::env_once!(
+-                            std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some()
+-                        )))
+-            {
++            if outer == container || self.function.is_compiler_generated(outer) {
+                 return ((container, field), depth, index);
+             }
+             // A container that is a view on some paths only also names its OWN place: on the
