@@ -1456,11 +1456,12 @@ impl Parser {
             env.op_ids.is_last,
             vec![vec_expr.clone(), Value::Var(walk_var)],
         );
+        let movers = self.exprs_moving_the_walked_vector(&lp.operators[1..], src_places, env);
         self.follow_moves_before_the_element(
             &mut lp.operators[1..],
             iter_var,
             &vec_expr,
-            src_places,
+            movers,
             fn_scope,
         );
         let mut rem_var: Option<u16> = None;
@@ -1500,6 +1501,38 @@ impl Parser {
                 env,
             );
         }
+    }
+
+    /// The expressions an insert or a removal in `body` names the walked vector by (`v`,
+    /// `b.v`): its place, through the frame's links and aliases, is the walk's source
+    /// (`places_match_same_vec`, as the walk's registration decides it).  A vector built in
+    /// the frame from a literal resolves to the literal's place, not to the variable's.
+    fn exprs_moving_the_walked_vector(
+        &self,
+        body: &[Value],
+        src_places: &[ReplacePlace],
+        env: &FnWalkEnv<'_>,
+    ) -> Vec<Value> {
+        let movers = [
+            self.data.def_nr("OpRemoveVector"),
+            self.data.def_nr("OpInsertVector"),
+        ];
+        let mut out = Vec::new();
+        for stmt in body {
+            stmt.walk(&mut |n| {
+                if let Value::Call(d, args) = n
+                    && movers.contains(d)
+                    && let Some(vector) = args.first().map(Value::unspan)
+                    && !out.contains(vector)
+                    && self
+                        .resolve_vec_place(vector, &env.links, &env.aliases)
+                        .is_some_and(|p| places_match_same_vec(&p, src_places, &self.database))
+                {
+                    out.push(vector.clone());
+                }
+            });
+        }
+        out
     }
 
     #[expect(

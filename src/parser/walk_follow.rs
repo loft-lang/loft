@@ -15,7 +15,6 @@
 //!
 //! `LOFT_NO_WALK_MOVE_FOLLOW=1` writes no fix-up.
 
-use super::walk_replace::ReplacePlace;
 use super::{Data, Parser, Type, Value, v_block, v_if, v_set};
 
 #[derive(Clone, Copy)]
@@ -67,10 +66,10 @@ impl FollowIds {
     }
 }
 
-/// One walk: its index variable and the variables that name the vector it walks.
+/// One walk: its index variable and the expressions that name the vector it walks.
 struct Walked<'a> {
     index: u16,
-    vectors: &'a [u16],
+    vectors: &'a [Value],
     scope: u16,
     ids: FollowIds,
 }
@@ -83,7 +82,7 @@ impl Parser {
         body: &mut [Value],
         index: u16,
         vec_expr: &Value,
-        src_places: &[ReplacePlace],
+        movers: Vec<Value>,
         scope: u16,
     ) {
         if crate::env_once!(std::env::var_os("LOFT_NO_WALK_MOVE_FOLLOW").is_some()) {
@@ -92,7 +91,7 @@ impl Parser {
         let Some(ids) = FollowIds::of(&self.data) else {
             return;
         };
-        let vectors = walked_vectors(body, src_places, vec_expr, ids);
+        let vectors = walked_vectors(body, movers, vec_expr, ids);
         if vectors.is_empty() {
             return;
         }
@@ -239,35 +238,42 @@ impl Parser {
     }
 }
 
-fn names_walked(arg: Option<&Value>, vectors: &[u16]) -> bool {
-    matches!(arg.map(Value::unspan), Some(Value::Var(v)) if vectors.contains(v))
+fn names_walked(arg: Option<&Value>, vectors: &[Value]) -> bool {
+    arg.is_some_and(|a| vectors.contains(a.unspan()))
 }
 
-/// The variables that name the walked vector in `body`: the walk's own copy, and each source
-/// that is a plain variable the body neither re-binds nor hands on by reference (a callee
-/// handed `&v` may give it a new vector, after which `v` names another).
+/// The variable a vector expression is read from: `v`, or `b` of `b.v` / `b.s.v`.
+fn root_var(expr: &Value) -> Option<u16> {
+    match expr.unspan() {
+        Value::Var(v) => Some(*v),
+        Value::Call(_, args) => root_var(args.first()?),
+        _ => None,
+    }
+}
+
+/// The expressions that name the walked vector in `body`: the walk's own copy, and each one a
+/// move names the walk's source by (`movers`) whose variable the body neither re-binds nor
+/// hands on by reference (a callee handed `&v` may give it a new vector, after which `v`
+/// names another).  A field given a new vector in the body isolates the walk onto a copy,
+/// whose place no move names.
 fn walked_vectors(
     body: &[Value],
-    src_places: &[ReplacePlace],
+    mut out: Vec<Value>,
     vec_expr: &Value,
     ids: FollowIds,
-) -> Vec<u16> {
-    let mut out: Vec<u16> = src_places
-        .iter()
-        .filter(|p| p.steps.is_empty())
-        .map(|p| p.root)
-        .collect();
-    if let Value::Var(w) = vec_expr.unspan() {
-        out.push(*w);
+) -> Vec<Value> {
+    if matches!(vec_expr.unspan(), Value::Var(_)) && !out.contains(vec_expr.unspan()) {
+        out.push(vec_expr.unspan().clone());
     }
-    out.sort_unstable();
-    out.dedup();
-    out.retain(|v| {
+    out.retain(|e| {
+        let Some(v) = root_var(e) else {
+            return false;
+        };
         !body.iter().any(|s| {
             s.any_node(&mut |n| match n {
-                Value::Set(x, _) => x == v,
+                Value::Set(x, _) => *x == v,
                 Value::Call(d, a) if *d == ids.create_stack || *d == ids.var_ref => {
-                    matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if x == v)
+                    matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == v)
                 }
                 _ => false,
             })
