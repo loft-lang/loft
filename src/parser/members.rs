@@ -1750,24 +1750,25 @@ impl Parser {
                         Some(base) => v = base.unspan(),
                         None => return,
                     },
-                    "OpGetVector" | "OpGetVectorNullable" | "OpVectorRef" | "OpVectorRefNullable" => {
-                        match a.first().map(Value::unspan) {
-                            Some(Value::Var(x))
-                                if matches!(self.vars.tp(*x).base(),
+                    "OpGetVector"
+                    | "OpGetVectorNullable"
+                    | "OpVectorRef"
+                    | "OpVectorRefNullable" => match a.first().map(Value::unspan) {
+                        Some(Value::Var(x))
+                            if matches!(self.vars.tp(*x).base(),
                                     Type::Vector(e, _) if matches!(e.base(), Type::Tuple(_))) =>
-                            {
-                                break Some(self.vars.name(*x).to_string());
-                            }
-                            Some(Value::Call(f, fa))
-                                if self.data.def(*f).name() == "OpGetField"
-                                    && let Some(Value::Int(kt)) = fa.get(2).map(Value::unspan)
-                                    && self.vector_of_tuples(*kt) =>
-                            {
-                                break None;
-                            }
-                            _ => return,
+                        {
+                            break Some(self.vars.name(*x).to_string());
                         }
-                    }
+                        Some(Value::Call(f, fa))
+                            if self.data.def(*f).name() == "OpGetField"
+                                && let Some(Value::Int(kt)) = fa.get(2).map(Value::unspan)
+                                && self.vector_of_tuples(*kt) =>
+                        {
+                            break None;
+                        }
+                        _ => return,
+                    },
                     _ => return,
                 },
                 // A tuple parameter is passed borrowed: the caller's tuple may be an element.  Its
@@ -1806,22 +1807,21 @@ impl Parser {
         );
     }
 
-    /// The parameter whose tuple member `t.k` is: `t` itself, or a local whose member is a view
-    /// of the parameter (the owned shadow a written tuple parameter gets).
+    /// The parameter whose tuple member `t.k` is: `t` itself, or its owned shadow `__tp_<name>`
+    /// (loft#1278), whose record members are still the caller's.
     fn tuple_member_of_a_parameter(&self, t: u16, k: u16) -> Option<u16> {
-        if self.vars.is_argument(t) {
-            return Some(t);
-        }
-        let Type::Tuple(members) = self.vars.tp(t).base() else {
+        let param = if self.vars.is_argument(t) {
+            t
+        } else {
+            // The body's `t` names the shadow, so the parameter is found among the arguments.
+            let name = self.vars.name(t).strip_prefix("__tp_")?;
+            (0..self.vars.count())
+                .find(|p| self.vars.is_argument(*p) && self.vars.name(*p) == name)?
+        };
+        let Type::Tuple(members) = self.vars.tp(param).base() else {
             return None;
         };
-        let Type::Reference(_, deps) = members.get(usize::from(k))?.base() else {
-            return None;
-        };
-        deps.frame_vars()
-            .iter()
-            .copied()
-            .find(|v| self.vars.is_argument(*v))
+        matches!(members.get(usize::from(k))?.base(), Type::Reference(_, _)).then_some(param)
     }
 
     /// Is database type `kt` a vector whose elements are tuples, laid out in line?
