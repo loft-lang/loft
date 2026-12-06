@@ -212,7 +212,7 @@ Two source shapes the rule deliberately does NOT license, each with its own answ
                 stay s₁,…,sₙ — the fields a write through the link may not change — so
                 the link still names the element under its key.  A `&` parameter the
                 callee writes whole cannot know its place is keyed: such a link is refused
-                as its argument.
+                as its argument (@C186).
 ```
 *Anchor:* `database/search.rs::set_keyed` (`insert_keyed_copy_at`, `keys::set_key`), both
 backends — the subscript's keys ride the op exactly as `OpGetRecord`'s do; through a link
