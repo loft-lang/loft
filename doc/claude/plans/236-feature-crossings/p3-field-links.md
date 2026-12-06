@@ -308,7 +308,9 @@ aaa`).  The same write on the place keeps the element under its key (`c10m`: `tw
 a key FIELD write through the link is refused (`c10k`), and a whole write that keeps the
 key is right (`c10n`).  `(B-Ref-Uniform)` gives `c10m`'s answer, and `(B-Disturb)` names
 the event the link was let through: a re-key, after which the record is *"reachable by
-no key"*.  Both builds, the three configurations alike.
+no key"*.  Both builds, the three configurations alike.  **Built (@C186):** the whole write
+through the link keeps the key it sits under, as `c10m` does (P3-D32), and the link handed to
+a callee that writes its `&` whole is refused.
 
 ### D13 — a function value hides the callee's disturbance from the refusal (silent; a crash)
 
@@ -930,7 +932,7 @@ re-read against P3-R1, P3-R2, C13, C14, C18 and @C181 before it counts as a defe
 | class | what | probes |
 |---|---|---|
 | ~~K5~~ | a record stored in line handed to `&` (C18 steps 4 and 6; P3-D2) — **closed 2026-12-05** (@C185): a whole write through `&R`, `&R?`, `&E`, `&E?` writes into the place, an empty nullable place is given a record first, nothing is stored back, a template's `&T` decides it per instance; P3-D9's write through a `&` scalar is seen by the value-record and hoist passes.  `q06` `q07` `q08` `q12` `q16` `r1` `r2` `x1` `x5` run; `q22` `q23` are refused as P3-R1 says; `q14` (a local a closure captures, given a new record through `&L?`) is refused by `(L-CapHeap)`: which record the capture shares after the call is a run-time fact; `x7`, `c2a` `c2c` `s6` are refused until K6.  Step 6's tagged-slot shape for a linked variable is not built: what it would let run (P3-G1) stays a refusal | `alias/q14` |
-| K6 | a link to an element follows its element (P3-R2) | `element-link/c1a` `c2a` `c2c` `c2d`–`c2i` `x7` `step/s6` `c7a` `c8a` `c10c` `c10h` `c10j` `c10o` `c11a` `c11c` `s5` `s7` `s9` `f1`–`f4`; `alias/q22` `q23`; `follow/u1` `u3` `u8`; `uncrossed/i10j` |
+| K6 | a link to an element follows its element (P3-R2).  **Keyed links built (@C186, P3-D30–D32):** `c10j` `c10o` `i10j` run; `c7a` is not K6 — a plain bind copies `(B-Copy)`, its answer is `two:2` with `lost-write`; `step/s6` is C16's | `element-link/c1a` `c2a` `c2c` `c2d`–`c2i` `x7` `c8a` `c10c` `c10h` `c11a` `c11c` `s5` `s7` `s9` `f1`–`f4`; `alias/q22` `q23`; `follow/u1` `u3` `u8` |
 | ~~K7~~ | an ancestor of a live link written null (P3-D14, P3-D16) — **closed 2026-12-05**: @C184 for the call, the whole write as a use, a link at any depth, the null of an owning local | `element-link/f7`–`f10`; `nested/a04` `a07` `a09`–`a13` `r01` `r02`; `soundness/r08*` `r09` |
 | tag leak | a link to a tagged slot shows `__nullable<τ>` to the user: a `..cur` spread base, an operator on it | `c01`, `c02` |
 | par read | a `par` worker that only reads through `&nx(a)` is refused: taking the place of an empty tagged child writes its absent mark | `uncrossed/p07` |

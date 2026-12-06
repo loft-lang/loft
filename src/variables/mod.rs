@@ -381,6 +381,11 @@ pub struct Variable {
     /// collection bind off a borrowed base aliases identically, and `(B-View)` says THAT one
     /// must still be copied when its container is disturbed (loft#1543).
     amp_container_link: bool,
+    /// Bound with `&` to an element of a keyed collection (`e = &h[k]`, a hash, a sorted or an
+    /// index lookup): the place sits under its key, so a whole write through the link keeps
+    /// the key fields (`@FR-Col-Assign`), and a callee that writes the place whole is refused
+    /// it.  `is_keyed_link`.
+    keyed_link: bool,
     /// Is this the temp a `for` loop holds its iteration SOURCE in?
     ///
     /// A vector-valued `for … in <expr>` binds the source to a temp and iterates THAT
@@ -1244,6 +1249,7 @@ impl Function {
                 amp_linked_by: u16::MAX,
                 amp_linked_many: false,
                 amp_container_link: false,
+                keyed_link: false,
                 iteration_source: false,
                 walk_scratch: false,
                 first_def: u32::MAX,
@@ -3653,6 +3659,7 @@ impl Function {
             amp_linked_by: u16::MAX,
             amp_linked_many: false,
             amp_container_link: false,
+            keyed_link: false,
             iteration_source: false,
             walk_scratch: false,
             stack_allocated: false,
@@ -3724,6 +3731,7 @@ impl Function {
             linked_narrow: self.variables[var as usize].linked_narrow,
             store_text_link: self.variables[var as usize].store_text_link,
             amp_container_link: self.variables[var as usize].amp_container_link,
+            keyed_link: self.variables[var as usize].keyed_link,
             iteration_source: self.variables[var as usize].iteration_source,
             walk_scratch: self.variables[var as usize].walk_scratch,
             stack_allocated: false,
@@ -3790,6 +3798,7 @@ impl Function {
             amp_linked_by: u16::MAX,
             amp_linked_many: false,
             amp_container_link: false,
+            keyed_link: false,
             iteration_source: false,
             walk_scratch: false,
             stack_allocated: false,
@@ -3850,6 +3859,7 @@ impl Function {
             amp_linked_by: u16::MAX,
             amp_linked_many: false,
             amp_container_link: false,
+            keyed_link: false,
             iteration_source: false,
             walk_scratch: false,
             stack_allocated: false,
@@ -5229,6 +5239,18 @@ impl Function {
     /// `a = &s.h` — which `(B-Ref-Alias)` makes a live link to the container.
     pub fn set_amp_container_link(&mut self, var_nr: u16) {
         self.variables[var_nr as usize].amp_container_link = true;
+    }
+
+    /// Mark `var_nr` as a link to an element of a keyed collection (`e = &h[k]`).
+    pub fn set_keyed_link(&mut self, var_nr: u16) {
+        self.variables[var_nr as usize].keyed_link = true;
+    }
+
+    /// `@FR-Col-Assign` — whether `var_nr` was bound with `&` to an element of a keyed
+    /// collection, whose key fields a whole write through it must leave as the key it sits
+    /// under.
+    pub fn is_keyed_link(&self, var_nr: u16) -> bool {
+        (var_nr as usize) < self.variables.len() && self.variables[var_nr as usize].keyed_link
     }
 
     /// Whether `var_nr` was spelled `&` at a COLLECTION bind.

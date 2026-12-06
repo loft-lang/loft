@@ -1683,6 +1683,72 @@ impl Parser {
     /// (`scopes::nested_ref_args`) do not count it.
     pub(crate) const PARAM_INSTALL: &'static str = "param_install";
 
+    /// @C186, `@FR-Col-Assign`, `@FR-B-Ref-Uniform` — the whole write `e = val` through a link to an
+    /// element of a keyed collection.  `c[k] = v` reads back as `c[k]` whatever `v`'s own key
+    /// says; the link names the element under its key, so the write lands in that record and
+    /// leaves its key fields — the fields a write through the link may not change, which a
+    /// key is — as they were.  They are saved into a scratch record of the element's type
+    /// around the copy, so a value that is a place itself is never written.
+    fn keyed_link_write(&mut self, to: &Value, val: &Value, tp: &Type) -> Value {
+        let d = self.data.type_def_nr(tp);
+        // The keys a collection held as a struct field gave the element type (`set_mutable`),
+        // and the keys a collection held in a local names in its own type, which the link's
+        // deps reach (as `note_key_field_write` reads them).
+        let mut keys: Vec<usize> = (0..self.data.attributes(d))
+            .filter(|&a| {
+                let attr = &self.data.def(d).attributes[a];
+                !attr.mutable && !matches!(attr.typedef.base(), Type::Routine(_))
+            })
+            .collect();
+        if let Value::Var(v) = to.unspan() {
+            for dep in self.vars.tp(*v).depend().clone() {
+                if dep == u16::MAX || dep == *v {
+                    continue;
+                }
+                let names: Vec<String> = match self.vars.tp(dep).base() {
+                    Type::Sorted(c, k, _) | Type::Index(c, k, _) if *c == d => {
+                        k.iter().map(|(n, _)| n.clone()).collect()
+                    }
+                    Type::Trie(c, k, _) if *c == d => vec![k.clone()],
+                    Type::Hash(c, k, _) | Type::Radix(c, k, _) if *c == d => k.clone(),
+                    _ => continue,
+                };
+                for n in names {
+                    let a = self.data.attr(d, &n);
+                    if a != usize::MAX && !keys.contains(&a) {
+                        keys.push(a);
+                    }
+                }
+            }
+        }
+        let copy = self.copy_ref(to, val, tp);
+        if keys.is_empty() {
+            return copy;
+        }
+        // The scratch is a record of its own (typed without the link's deps, it is no borrow),
+        // released here and left at the sentinel, which a loop's next pass and the scope exit
+        // find empty.
+        let w = self.vars.work_refs_p2(&tp.without_deps(), &mut self.lexer);
+        let kt = i32::from(self.data.def(d).known_type());
+        let sentinel = self.cl("OpNullRefSentinel", &[]);
+        let mut ops = vec![
+            v_set(w, sentinel.clone()),
+            self.cl("OpDatabase", &[Value::Var(w), Value::Int(kt)]),
+        ];
+        for &a in &keys {
+            let read = self.get_field(d, a, to.clone());
+            ops.push(self.set_field_check(d, a, 0, Value::Var(w), read, false, None));
+        }
+        ops.push(copy);
+        for &a in &keys {
+            let read = self.get_field(d, a, Value::Var(w));
+            ops.push(self.set_field_check(d, a, 0, to.clone(), read, false, None));
+        }
+        ops.push(self.cl("OpFreeRef", &[Value::Var(w)]));
+        ops.push(v_set(w, sentinel));
+        v_block(ops, Type::Void, "keyed_link_write")
+    }
+
     /// The whole write `p = val` through a `&R` / `&R?` parameter `v` whose place holds a record
     /// of type `inner` (@C185): a copy INTO that record, after a fresh one is installed where a
     /// nullable place is empty.
@@ -2301,6 +2367,13 @@ impl Parser {
                 p.copy_ref(&t, val, f_type.base())
             }) {
                 return Value::Insert(ops);
+            }
+            if let Value::Var(v) = to.unspan()
+                && self.vars.is_keyed_link(*v)
+                && !self.first_pass
+                && !crate::keys::env_set("LOFT_NO_KEYED_LINK_WRITE")
+            {
+                return self.keyed_link_write(to, val, f_type.base());
             }
             return self.copy_ref(to, val, f_type.base());
         }

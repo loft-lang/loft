@@ -135,6 +135,13 @@ const CODES: &[(&str, &str)] = &[
         "struct O { s: text }\nfn main() { v = \"ab\"; o = O { s: \"cd\" }; t = &v; t = &o.s; \
          print(\"{t}\"); }",
     ),
+    // @C186, `(B-Ref-Repoint)` — a record link to a variable re-pointed to a keyed element.
+    (
+        "record-link-kind",
+        "struct S { n: integer, t: text }\nstruct H { h: hash<S[t]> }\nfn main() { x = H { h: [] }; \
+         x.h += [S { n: 1, t: \"a\" }]; l = S { n: 2, t: \"l\" }; p = &l; p = &x.h[\"a\"]; \
+         print(\"{l.n}\"); }",
+    ),
     // @PLN219 — a whole write through a field link inside a loop that drops a sibling subtree:
     // the walk meant `cur = &cur.left`.
     (

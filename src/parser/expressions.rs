@@ -6983,6 +6983,45 @@ use a separate collection or add after the loop"
                 place_linked = true;
             }
         }
+        // @C186, `@FR-B-Ref-Repoint` — a `&` bind of a variable that IS a record link re-points it, and
+        // the bind must lower to a link of the kind it holds.  A keyed element (`&h[k]`, a
+        // hash, sorted or index lookup) lowers to no link of a variable's kind: left to fall
+        // through, the bind was a whole write INTO the place the link named, which installed
+        // the element's own record there — `p = &l; p = &h["k"]` made `l` the element and
+        // released it twice.  Refused, as a re-point between a variable and a field or a
+        // vector element already is.
+        if amp_unlowered
+            && !place_linked
+            && !self.first_pass
+            && var_nr != u16::MAX
+            && matches!(code.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpGetRecord")
+            && matches!(self.vars.tp(var_nr).base(), Type::RefVar(inner)
+                if matches!(inner.base(), Type::Reference(..) | Type::Enum(_, true, _)))
+            && !crate::keys::env_set("LOFT_NO_RECORD_LINK_KIND")
+        {
+            let name = self.vars.name(var_nr).to_string();
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                code = "record-link-kind",
+                "`{name}` links a record of another kind of place, so it cannot also link this \
+                 one — a link to a variable and a link to an element of a keyed collection are \
+                 different places to a link. Use a second link for it"
+            );
+            self.lexer.fix_last(crate::diagnostics::Fix {
+                kind: crate::diagnostics::FixKind::Conditional,
+                title: format!("bind a second `&` link for the element: `{name}_elem = &…`"),
+                condition: Some(
+                    "both places are wanted: a link keeps the kind of place it was first bound \
+                     to (a record variable, a field or vector element, or an element of a keyed \
+                     collection), so one link cannot serve both"
+                        .to_string(),
+                ),
+                edit: None,
+                concept: "references",
+                concept_ref: "@F21",
+            });
+        }
         // What is left of a tuple `&` here names no place — a literal, a call result: there is
         // nothing to link, and `@FR-B-Ref-Reshape` declines rather than downgrade the link to a
         // copy (`@FR-T-Ref-Src`).  A copy is the SILENT alternative: `b.0 = 9` would write it
@@ -7027,6 +7066,12 @@ use a separate collection or add after the loop"
             && matches!(s_type.base(), Type::Reference(..) | Type::Enum(_, true, _))
         {
             self.vars.set_amp_link(var_nr);
+            // `@FR-Col-Assign` — a link to an element of a keyed collection: its place sits
+            // under the key it was looked up by.
+            if matches!(code.unspan(), Value::Call(d, _) if self.data.def(*d).name() == "OpGetRecord")
+            {
+                self.vars.set_keyed_link(var_nr);
+            }
             let view = s_type.clone();
             self.bind_slot_link(var_nr, code, &view);
             self.repoint_slot_param(var_nr, code);
@@ -14059,23 +14104,45 @@ use a separate collection or add after the loop"
     }
 
     /// Is a `&` write-through's right-hand side a READ of another record — which the caller's
-    /// binding must receive as a COPY (`@FR-B-Copy`)?  A field read and an ELEMENT read
-    /// (`OpGetVector`, and the `!` unwrap's `OpGetVectorNullable`), bare or inside the unwrap's
-    /// `ncr` block, which binds the read before its null check.  Not an out-of-line child
-    /// (`OpRefFromChildRec`): a link that walks a chain (`cur = cur.next`) or a front push
-    /// repoints there, and a copy per step copied the whole list each time (loft#2528's first
-    /// cure, which a suite run measured at 27 GB).  A construction or a call's result is a
-    /// store of its own, installed as it is.
+    /// binding must receive as a COPY (`@FR-B-Copy`, `@FR-B-Ref-Write`)?  Every spelling of one
+    /// held in line or as an element: a field, a vector element (`OpGetVector`, `OpVectorRef`
+    /// for a record element, the `!` unwrap's `OpGetVectorNullable`), a keyed element
+    /// (`OpGetRecord` on a hash, a sorted or an index), an in-line optional field behind its
+    /// tag test, and each of those under a `!` (`ncr`) or a `??` (`ncc`, whose fallback is
+    /// copied as well: a copy of a value is that value).  Installed, any of them made the
+    /// linked local NAME that record (`p = &l; p = v[0]!` aliased `l` to the element and
+    /// released it twice).  Not an out-of-line child (`OpRefFromChildRec`): a link that walks
+    /// a chain (`cur = cur.next`) or a front push repoints there, and a copy per step copied
+    /// the whole list each time (loft#2528's first cure, which a suite run measured at 27 GB).
+    /// A construction or a call's result is a store of its own, installed as it is.
     fn amp_rhs_is_place(&self, code: &Value) -> bool {
         match code.unspan() {
             Value::Call(d, _) => matches!(
                 self.data.def(*d).name(),
-                "OpGetField" | "OpGetVector" | "OpGetVectorNullable"
+                "OpGetField"
+                    | "OpGetVector"
+                    | "OpGetVectorNullable"
+                    | "OpVectorRef"
+                    | "OpGetRecord"
             ),
-            Value::Block(bl) if bl.name == "ncr" => match bl.operators.first().map(Value::unspan) {
-                Some(Value::Set(_, subject)) => self.amp_rhs_is_place(subject),
-                _ => false,
-            },
+            Value::Block(bl) if bl.name == "ncr" || bl.name == "ncc" => {
+                match bl.operators.first().map(Value::unspan) {
+                    Some(Value::Set(_, subject)) => self.amp_rhs_is_place(subject),
+                    _ => false,
+                }
+            }
+            // An in-line optional field; one whose tag sits in an out-of-line child is the
+            // chain step above in another spelling.
+            Value::If(..) => code
+                .variant_guarded_receiver(&self.data)
+                .is_some_and(|recv| {
+                    let mut child = false;
+                    recv.walk(&mut |n| {
+                        child |= matches!(n.unspan(), Value::Call(d, _)
+                        if self.data.def(*d).name() == "OpRefFromChildRec");
+                    });
+                    !child && self.amp_rhs_is_place(recv)
+                }),
             _ => false,
         }
     }
