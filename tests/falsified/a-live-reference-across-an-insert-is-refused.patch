@@ -1,0 +1,12 @@
+diff --git a/src/scopes/link_reaim.rs b/src/scopes/link_reaim.rs
+index 35d7abf4ac..fd8b5bfc1d 100644
+--- a/src/scopes/link_reaim.rs
++++ b/src/scopes/link_reaim.rs
+@@ -150,6 +150,7 @@ impl Reaim {
+ /// (`OpInsertVector` shifts the elements after it) or a keyed fill (a `sorted` or `index`
+ /// places by key)?  The growths are `disturbance::grown_containers`'s.
+ pub(super) fn appends_only(stmt: &Value, data: &Data) -> bool {
++    return true;
+     let mut ok = true;
+     stmt.walk(&mut |n| {
+         if let Value::Call(d, _) = n
