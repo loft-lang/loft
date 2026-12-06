@@ -21,7 +21,8 @@ All notable changes to the loft language and interpreter.
 - A field read from a struct-enum value whose variant the place does not name is typed over every
   variant with a field at that position; a candidate the place's later steps rule out (no
   element, no field there), a walked candidate that is no vector and a moved one that is a
-  scalar are not the place's type.
+  scalar are not the place's type.  A walk's source places name one vector, so its type is one
+  every name gives.
 - The decline reason `move` is split by where the movers sit: `move_body`, `move_callee`,
   `move_param` and their mixes, `move_param_apart_by_type` (under the switch),
   `move_param_type_unknown`, `move_cursor`.

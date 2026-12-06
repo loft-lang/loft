@@ -13,7 +13,7 @@ settle is not wanted, and the walk table is a mechanism a reader cannot hold in 
 The owner's condition is care: the table is built and its answers are right, so nothing of it is
 removed before P0's cells have each been tried and the old and the new lowering have run side
 by side.  P0 is done, the count by class, and P1 is built: a walk that a move through another parameter
-cannot reach, by type, is off the table (117 → 48 registered walks in the sample).  Three hand-written probes and the census are measured (§ What is
+cannot reach, by type, is off the table (117 → 40 registered walks in the sample).  Three hand-written probes and the census are measured (§ What is
 measured); P0 holds the cells that could still prove the design false.
 
 ## Goal
@@ -95,8 +95,8 @@ counted once:
 
 | reason | what registers the walk | walks |
 |---|---|---|
-| `move_param_apart_by_type` | a move rooted at ANOTHER parameter that may share the walked one's store (`data::store_sharing_params`), where the moved place's declared type is not the walked vector's and cannot hold it | 69 — plain since P1 |
-| `move_param` | the same, where the moved place is of the walked vector's type or may hold it | 45 |
+| `move_param_apart_by_type` | a move rooted at ANOTHER parameter that may share the walked one's store (`data::store_sharing_params`), where the moved place's declared type is not the walked vector's and cannot hold it | 77 — plain since P1 |
+| `move_param` | the same, where the moved place is of the walked vector's type or may hold it | 37 |
 | `move_param_type_unknown` | the same, where a place's type cannot be read off its steps (`Parser::place_types`: a keyed lookup, an unknown layout — here the record that holds a vector inside a vector) | 1 |
 | `move_body` | a move the body makes on the walked vector | 2 |
 | `move_callee`, and every mix | a move a callee makes | 0 |
@@ -108,6 +108,25 @@ iterator<…>` cursor or iterator-typed field occurs in the sample.  **So the ta
 this code, serving walks whose vector changes under them: 115 of its 117 walks are there because
 the compiler cannot rule out that two parameters name one store.**  What takes them off is a
 proof that the two are apart, and then nothing reaches the walk — no fix-up is needed at all.
+
+### What P1 leaves, and why
+
+Every walk still registered for a move through another parameter is one shape: the function
+walks a vector it was HANDED — a parameter, or the capture of a parameter's field — and calls
+on with a context record (`e`, `vars`, `x`, `w`, `s`) whose own fields the callee changes.
+The declared types cannot tell the two apart; only the call can.  Counted with the five
+programs that abort after the pass (99 walks in 77 functions; the 37 above are the part in
+programs that compile):
+
+| why the types do not separate them | walks |
+|---|---|
+| the context holds a vector of the walked vector's own type that a callee changes (`vector<integer>` under `e` or `vars`: 34; `vector<Node>` under `w` and `x`: 20, under `e` and `vars`: 11; `vector<TypeT>`: 13; one `vector<Sum>`) | 80 |
+| no vector of that type is changed, but one whose elements hold it is (`vector<TypeT>`, `vector<DbParts>`, `vector<Capture>` hold a `vector<integer>`; `vector<Arm>`, `vector<Fact>`, `vector<Inputs>` hold a `vector<Node>`) | 18 |
+| the mover's place cannot be typed (the record that holds a vector inside a vector) | 1 |
+
+All but three of the movers are a callee's.  What clears a walk here is P1a's proof at the
+call that the handed vector is not inside the context, or a narrower summary of WHICH field of
+the context a callee changes and whether the handed vector can be that field.
 
 **Not counted:** five programs the build could not compile (`selfhost/front/loft.loft`,
 `front/elab.loft`, `front/create.loft`, `bench/run_front.loft`, `compare/passed.loft` abort in
@@ -146,7 +165,7 @@ table and is listed here as what the table is still for.
 | phase | size | what | red when |
 |---|---|---|---|
 | **P0 — the count, by class — DONE** | XS | `(R-WalkPlain)`'s reason `move` split by where the movers sit (`walk_decline_reason`, `src/parser/walk_position.rs`): `move_body`, `move_callee`, `move_param` and their mixes, `move_cursor`.  The classes add up to the 116 of the unsplit count, and the IR of 13 programs is byte-identical before and after.  Owed: the count as a ratchet in CI, the five programs, a recursive cycle told from a plain callee | — |
-| **P1 — a move that cannot reach the walk, by type — BUILT** | S | the class that held 115 of 117.  The shared-parameter test compares the MOVED place's own type with the walked vector's — the same vector type, or one that may hold it (`data::type_may_hold`) — and a walk every such mover is apart from stays plain; `LOFT_NO_WALK_APART=1` registers it as before.  A field read from a struct-enum value whose variant the place does not name counts every variant with a field there, less the candidates the place's later steps or its use rule out: a field that has no element or no field where the place reads one, a walked place that is no vector, a mover that is a scalar.  Registered walks over the sample: 117 → 48.  The cells answer alike with the rule on and off on both backends, as do 64 walk and cursor probes of @PLN236 and the 65 programs that compile; a build that clears the same-type class too answers `1 2 4` in `f2b` and `1 2` in `f2c`.  Owed: the five cells as suite cells under `(R-WalkPlain)` with their `@falsified-at` receipt; the variant a `match` arm names, carried in the place — a capture's field step names no variant today, so a walk of one variant's vector is compared with every variant's field at that position (5 of the 45 same-type walks were untyped before and are of this kind; how many more is unmeasured) | `probes/f2a` (cleared, answers unchanged), `f2b` (one vector through two parameters), `f2c` (the moved vector holds the walked one), `f2d` (a variant's fields: one cleared, one kept), `f2e` (another variant holds a scalar at the field's position: one cleared, one kept) |
+| **P1 — a move that cannot reach the walk, by type — BUILT** | S | the class that held 115 of 117.  The shared-parameter test compares the MOVED place's own type with the walked vector's — the same vector type, or one that may hold it (`data::type_may_hold`) — and a walk every such mover is apart from stays plain; `LOFT_NO_WALK_APART=1` registers it as before.  A field read from a struct-enum value whose variant the place does not name counts every variant with a field there, less the candidates the place's later steps or its use rule out: a field that has no element or no field where the place reads one, a walked place that is no vector, a mover that is a scalar.  A walk's source places are names of one vector (`walk_source_places`), so its type is one every name gives: the local a capture binds names it exactly where the resolved place counts every variant.  Registered walks over the sample: 117 → 40.  The cells answer alike with the rule on and off on both backends, as do 64 walk and cursor probes of @PLN236 and the 65 programs that compile; a build that clears the same-type class too answers `1 2 4` in `f2b` and `1 2` in `f2c`.  Owed: the six cells as suite cells under `(R-WalkPlain)` with their `@falsified-at` receipt | `probes/f2a` (cleared, answers unchanged), `f2b` (one vector through two parameters), `f2c` (the moved vector holds the walked one), `f2d` (a variant's fields: one cleared, one kept), `f2e` (another variant holds a scalar at the field's position: one cleared, one kept), `f2f` (a capture names the walked type where another variant holds the mover's: one cleared, one kept; a build that takes every name's candidates registers both) |
 | **P1a — two parameters proved apart at the call** | S–M | what P1 leaves: the two vectors may be one by type.  A twin of the callee under "these two parameters share no store" (`src/twins.rs`, a new `Assumption`), chosen at each call that shows it by `(B-Ref-Reshape)`'s overlap test; a call that cannot show it calls the function as it is, table and all.  Built only if P1's report leaves enough walks to be worth it | a twin called with two arguments that do share |
 | **P1b — a move in the walk's own body** | S | the fix-up beside each move the body makes, for the walk's POSITION only (the loop variable keeps today's behaviour); a walk whose every mover is in its body leaves the table.  The old lowering stays behind `LOFT_NO_WALK_FIXUP` for the comparison | `follow/w1` `w2` `w3` `w4` `w7`, `u8`, `v1`, `v2`, `k1`–`k7` differ from the table's answers on either backend |
 | **P2 — a move in a callee** | M | the followed form, on the variant registry (after @PLN239 P4 S4's first step) | `follow/w5`, `w6`, `u3`, `k4`; a callee two deep (F6) |

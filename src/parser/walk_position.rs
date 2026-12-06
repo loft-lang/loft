@@ -1338,10 +1338,27 @@ impl Parser {
                     let kept: Vec<Type> = ts?.iter().map(peel).filter(keep).collect();
                     (!kept.is_empty()).then_some(kept)
                 };
-                let walked = only(
-                    flat(src_places.iter().map(|sp| self.place_types(sp)).collect()),
-                    |t| matches!(t, Type::Vector(_, _)),
-                );
+                // The source places are names of the ONE walked vector (`walk_source_places`):
+                // its type is a candidate of each, so of all.  Names that agree on no type
+                // keep every candidate.
+                let named: Option<Vec<Vec<Type>>> = src_places
+                    .iter()
+                    .map(|sp| only(self.place_types(sp), |t| matches!(t, Type::Vector(_, _))))
+                    .collect();
+                let walked = named.map(|named| {
+                    let common: Vec<Type> = named.first().map_or_else(Vec::new, |first| {
+                        first
+                            .iter()
+                            .filter(|t| named.iter().all(|n| n.iter().any(|o| o.is_equal(t))))
+                            .cloned()
+                            .collect()
+                    });
+                    if common.is_empty() {
+                        named.concat()
+                    } else {
+                        common
+                    }
+                });
                 let moved = only(
                     flat(
                         direct_moves
