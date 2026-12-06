@@ -78,7 +78,7 @@ Two faults of the hand-written move, on the branch tip, both backends; not measu
 | probe | what | today | step |
 |---|---|---|---|
 | `probes/p4/v2-moved-child-stored-back.loft` | a child read out, its place set to null, the call's answer stored straight back (`m = t.left; t.left = null; t.left = same(m);`) | answers `2`, then a store freed twice; spelled through a local (`r = same(m); t.left = r;`) it is clean | fixed (#2776): the borrowed write-back is taken only where every argument the callee may answer is in the host's store (`answers_only_host_stores`) |
-| `probes/p4/v3-same-name-two-blocks.loft` | the hand form with one name (`m`, `r`) for the moved tree in two of `main`'s blocks, one bound from a field and one from a field of an element | the second line reads a released child (interpreter: strict-stores halt; C: a bus error); with two names it is `v1`'s hand form and is clean.  A reduction to two blocks and one callee did not reproduce it | P3 — one ownership per local: the bind's copy or view is decided per name where the two binds differ |
+| `probes/p4/v3-same-name-two-blocks.loft` | the hand form with one name (`m`, `r`) for the moved tree in two of `main`'s blocks, one bound from a field and one from a field of an element | the second line reads a released child (interpreter: strict-stores halt; C: a bus error); with two names it is `v1`'s hand form and is clean.  A reduction to two blocks and one callee did not reproduce it | fixed (#2778): the view walk's copy is no longer declined on a dep only another bind of the name reads (`scopes::scan_set`, `LOFT_NO_OTHER_BIND_DEP`); main has it too, with two loops in one block |
 
 ## Steps
 

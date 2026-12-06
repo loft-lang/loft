@@ -2,6 +2,7 @@
 # <cell>\t<switch>\t<verdict>.  Written by scripts/catches_records.py --update; it only
 # shrinks (a cure whose defect is a stale value, not a store's lifetime, stays here).
 rules/binding/B-Copy/a-bind-written-back-into-its-place-answers-as-its-copy.loft	LOFT_NO_COPY_RULE	MISS
+rules/binding/B-Copy/a-body-local-bound-in-two-loops-copies-in-each.loft	LOFT_NO_OTHER_BIND_DEP	MISS
 rules/binding/B-Copy/a-record-reassigned-from-a-value-branch-copies-the-chosen-arm.loft	LOFT_NO_OWNER_WITNESS	MISS
 rules/binding/B-Disturb/2358-a-view-of-a-ref-parameter-materialises-when-the-parameter-is-reassigned.loft	LOFT_NO_CALLEE_DISTURB+LOFT_NO_COPY_RULE	MISS
 rules/binding/B-Disturb/a-view-is-copied-only-where-it-is-live-across-a-disturbance.loft	LOFT_NO_CALLEE_DISTURB	MISS

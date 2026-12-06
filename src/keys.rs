@@ -3822,6 +3822,15 @@ pub fn write_back_foreign_arg_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_WRITE_BACK_FOREIGN_ARG"))
 }
 
+/// `LOFT_NO_OTHER_BIND_DEP=1` — a view the walk orders copied is declined where the variable
+/// carries a dep its bind's value does not read (another bind's, `scopes::scan_set`): the
+/// first of two loops binding one name then keeps a view of a container it empties.
+#[must_use]
+pub fn other_bind_dep_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_OTHER_BIND_DEP"))
+}
+
 /// `LOFT_NO_FRESH_COPY_OF_VIEW=1` — a reassignment from a call that reads the local and may
 /// answer a borrowed view keeps the plain pass-through even where the copy would land in a
 /// fresh store (`bind_lowering::re_arm`): the local then aliases what the call answered.
