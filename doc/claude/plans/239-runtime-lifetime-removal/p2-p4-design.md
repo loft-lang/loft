@@ -716,7 +716,7 @@ Kept now (`LOFT_LIVE_BUFFER_MISSES=1`): an unguarded mint 190, an exit answering
 100, a rebound buffer 93, not live 53.
 
 **S4 — the move body, stored-back use first (M).** The variant machinery: a definition compiled
-once per use kind that occurs, named apart, emitted by both writers.  The machinery is a registry
+once per use kind that occurs, named apart, emitted by both writers.  The machinery (adopted 2026-12-06) is a registry
 shared with @PLN236 C13's by-index form, its modes chosen for all of a call's parameters at once
 ([p4-variant-registry.md](p4-variant-registry.md)).  First consumer:
 `t.left = insert_rec(t.left, k)` and `t = rebalance(t)` — the caller nulls the place, calls the

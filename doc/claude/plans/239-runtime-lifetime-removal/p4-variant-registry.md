@@ -5,6 +5,8 @@ SPDX-License-Identifier: LGPL-3.0-or-later
 
 # @PLN239 P4 — the variant registry: one definition, compiled once per use
 
+**Status: adopted (owner, 2026-12-06) as P4 S4's shape.**  S4 step 1 below is the next build.
+
 P4 S4 compiles a callee "once per use kind that occurs, named apart, emitted by both
 writers" ([p2-p4-design.md § Steps](p2-p4-design.md#steps-2)).  @PLN236 C13 asks for the
 same thing for another reason: a callee handed an element of a container it grows or
@@ -83,6 +85,12 @@ Two faults of the hand-written move, on the branch tip, both backends; not measu
 1. **With S4:** the registry — key, name, closure under calls, the count — with the modes
    *shared* and *moved*; the mode decision takes every parameter of the call at once.
    Guards: `q3-sibling-store-back.loft`, `v1-variant-crossing-hand.loft`, `v2`.
+   Read first (a claim until probed): a moved body answers a fresh node where the shared one
+   answers its argument, so its callers read a different return protocol, and callers settle
+   on their callees' protocols in parse pass 2 (`@FR-O-Borrow-Final`), before the scope pass
+   runs.  So the first probe is a caller compiled before the variant it names, the variant's
+   protocol differing from the shared body's; it decides whether a variant is made as a
+   definition during the parse, as a generic instance is, and only placed by the scope pass.
 2. **With S5:** the mode *copied at the answering exit*.
 3. **With C13 step 2:** the mode *by index* and its body builder.  Guard:
    `v1-variant-crossing-src.loft` answering A `410 7 614` and B `7410 7 7614`.
