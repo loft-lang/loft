@@ -597,7 +597,7 @@
 17_consumer_moros_dryopea	-	c	R-CSplit	2
 17_consumer_moros_dryopea	-	c	R-CTail	1
 17_consumer_moros_dryopea	-	c	R-Compact	2
-17_consumer_moros_dryopea	-	c	R-CompleteWrite	48
+17_consumer_moros_dryopea	-	c	R-CompleteWrite	49
 17_consumer_moros_dryopea	-	c	R-Counter	354
 17_consumer_moros_dryopea	-	c	R-CtorLiteral	4
 17_consumer_moros_dryopea	-	c	R-DischargeInto	1
@@ -611,7 +611,7 @@
 17_consumer_moros_dryopea	-	c	R-Fuse/jump	148
 17_consumer_moros_dryopea	-	c	R-Fuse/tag	4
 17_consumer_moros_dryopea	-	c	R-Fuse/text	37
-17_consumer_moros_dryopea	-	c	R-GuardFree	72
+17_consumer_moros_dryopea	-	c	R-GuardFree	71
 17_consumer_moros_dryopea	-	c	R-GuardedChain	1
 17_consumer_moros_dryopea	-	c	R-GuardedChain/operators	6
 17_consumer_moros_dryopea	-	c	R-HandOver/rotate	2
@@ -620,7 +620,7 @@
 17_consumer_moros_dryopea	-	c	R-Header/apart-param	10
 17_consumer_moros_dryopea	-	c	R-Header/rebind	18
 17_consumer_moros_dryopea	-	c	R-InPlaceLiteral	2
-17_consumer_moros_dryopea	-	c	R-Inline	28
+17_consumer_moros_dryopea	-	c	R-Inline	29
 17_consumer_moros_dryopea	-	c	R-InlineLeaf	35
 17_consumer_moros_dryopea	-	c	R-Invariant	16
 17_consumer_moros_dryopea	-	c	R-Invariant/hoist	16
@@ -630,7 +630,7 @@
 17_consumer_moros_dryopea	-	c	R-LoopSlot	55
 17_consumer_moros_dryopea	-	c	R-Mint	48
 17_consumer_moros_dryopea	-	c	R-NoThreads	1
-17_consumer_moros_dryopea	-	c	R-NonSentinelParam	38
+17_consumer_moros_dryopea	-	c	R-NonSentinelParam	39
 17_consumer_moros_dryopea	-	c	R-NonSentinelParam/twin	4
 17_consumer_moros_dryopea	-	c	R-Peel	12
 17_consumer_moros_dryopea	-	c	R-PushRec	19
@@ -652,8 +652,8 @@
 17_consumer_moros_dryopea	-	c	R-StickySum	36
 17_consumer_moros_dryopea	-	c	R-TextBorrow	15
 17_consumer_moros_dryopea	-	c	R-TypedKeyed/compound	5
-17_consumer_moros_dryopea	-	c	R-ValueLocal	9
-17_consumer_moros_dryopea	-	c	R-ValueRecord	19
+17_consumer_moros_dryopea	-	c	R-ValueLocal	11
+17_consumer_moros_dryopea	-	c	R-ValueRecord	20
 17_consumer_moros_dryopea	-	c	R-ValueRecord/view	2
 17_consumer_moros_dryopea	-	c	R-View	15
 17_consumer_moros_dryopea	-	c	R-WalkPlain	26
