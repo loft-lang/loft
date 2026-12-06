@@ -1456,6 +1456,13 @@ impl Parser {
             env.op_ids.is_last,
             vec![vec_expr.clone(), Value::Var(walk_var)],
         );
+        self.follow_moves_before_the_element(
+            &mut lp.operators[1..],
+            iter_var,
+            &vec_expr,
+            src_places,
+            fn_scope,
+        );
         let mut rem_var: Option<u16> = None;
         for stmt in &mut lp.operators[1..] {
             rewrite_walk_last_in_body(stmt, iter_var, slice_bounds, &last_call, env.op_ids);

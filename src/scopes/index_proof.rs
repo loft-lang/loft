@@ -223,7 +223,10 @@ impl Prover<'_> {
             }
             Value::Set(v, rhs) => {
                 self.walk(rhs, live);
-                live.retain(|(ix, k)| ix != v && k != v);
+                // `ix -= 1` (a walk's index followed past a removal before it, P3-D15) keeps
+                // every `ix < k`; any other write of `ix` or `k` ends the fact.
+                let lowered = self.lowers(*v, rhs);
+                live.retain(|(ix, k)| (ix != v || lowered) && k != v);
             }
             Value::Call(d, args) => {
                 for a in args {
@@ -244,6 +247,14 @@ impl Prover<'_> {
             }
             other => other.for_each_child(&mut |c| self.walk(c, live)),
         }
+    }
+
+    /// Is `rhs` `v - 1`?
+    fn lowers(&self, v: u16, rhs: &Value) -> bool {
+        matches!(rhs.unspan(), Value::Call(d, a)
+            if self.data.def(*d).name() == "OpMinInt"
+                && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == v)
+                && matches!(a.get(1).map(Value::unspan), Some(Value::Int(1))))
     }
 
     fn walk_all(&mut self, ops: &[Value], live: &mut Vec<(u16, u16)>) {

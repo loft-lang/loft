@@ -2280,6 +2280,7 @@ mod suggest;
 mod type_intrinsics;
 pub(super) mod vectors;
 mod visibility;
+mod walk_follow;
 pub(crate) mod walk_position;
 pub(crate) mod walk_replace;
 mod width32;
