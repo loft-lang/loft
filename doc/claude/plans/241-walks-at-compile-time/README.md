@@ -3,7 +3,7 @@ Copyright (c) 2026 Jurjen Stellingwerff
 SPDX-License-Identifier: LGPL-3.0-or-later
 -->
 
-# 241 — A walk follows its elements at compile time: no walk table, no reorder halt
+# 241 — A walk follows its elements at compile time: the walk table only where the compiler cannot follow
 
 ## Status
 
@@ -25,14 +25,19 @@ change.**
 Today the reason is a table: every running walk that may meet a move registers in it
 (`src/walks.rs`, its twin in the C runtime), every operation that moves a vector's elements
 reports to it, entries leave on every exit including an unwinding panic, and `sort` and
-`reverse` consult it to halt the program.  This plan removes the table and the halt.
+`reverse` consult it to halt the program.
+
+**The table stays as the fallback, and its use only falls (owner, 2026-12-06).**  A walk the
+compiler can follow by itself leaves the table; a walk that is hard to prove right stays on it,
+with today's answers, until its case is worked out.  No program is refused to get a walk off
+the table, and the table is deleted only if its count reaches zero.
 
 ## The invariant
 
-**A walk's place is a container and an index held by the frame that walks.  Every operation
-that can move that container's elements while the walk runs is a statement the compiler has
-seen, and it carries the fix-up of every place it can reach.  An operation the compiler cannot
-see is refused where it is written.**
+**A followed walk's place is a container and an index held by the frame that walks, and every
+operation that can move that container's elements while the walk runs is a statement the
+compiler has seen, carrying the fix-up of every place it can reach.  A walk for which the
+compiler cannot show that stays on the table.**
 
 Re-assertion count: one site writes a fix-up (the lowering of a move under a known place), one
 site decides which places a move reaches (the analysis `(R-WalkPlain)` already runs,
@@ -50,7 +55,7 @@ registry's (below).  The fifteen or so move functions of the two runtimes stop r
 | an insert, `j > i` | nothing | `i + 1` |
 | growth, an append | nothing: no position changes | `i + 1` |
 | `clear` | the value kept, `i = -1` | the end |
-| a reorder | — | refused (as today where the walk is seen) |
+| a reorder | — | as today: refused where the walk is seen, halted where it is not |
 
 - **A callee that moves** is compiled in a form that takes each reachable place by `&`, with
   its keep place, and carries the fix-ups at its own moves.  It is the mode *by index,
@@ -60,9 +65,9 @@ registry's (below).  The fifteen or so move functions of the two runtimes stop r
 - **The keep place** is one place per walk, of the element's own shape, owned by the walking
   frame and released where the frame ends
   ([236 § A removal followed at compile time](../236-feature-crossings/p3-element-links.md#a-removal-followed-at-compile-time-2026-12-06)).
-- **A mover the compiler cannot see** — a function value that may hold more than one function
-  and can reach the walked vector — is refused in the walk's body.  That one refusal replaces
-  the table's use and the reorder halt together.
+- **A mover the compiler cannot see**, and every case of § Where the design can fail that has
+  no compile-time form yet, keeps the walk on the table as today.  A walk is followed by
+  fix-ups only when EVERY move that can reach it has one: there is no half-followed walk.
 
 ## What is measured
 
@@ -86,23 +91,23 @@ entry programs in this tree and the libraries under `lib/`, functions counted on
 | `yield` — a walk in a generator | 0 | 0 |
 
 No `as iterator<…>` cursor and no iterator-typed field occurs in those sources.  So in this
-sample every registered walk has a mover the compiler already sees, and the refusal above
-would refuse nothing.  **Not counted:** five programs the build could not compile at all
+sample every registered walk has a mover the compiler already sees, and is a candidate to
+leave the table.  **Not counted:** five programs the build could not compile at all
 (`selfhost/front/loft.loft`, `front/elab.loft`, `front/create.loft`, `bench/run_front.loft`,
 `compare/passed.loft` abort in the compiler, with and without the census) — the largest
 program of the sample among them; and the consumer games.
 
 ## Where the design can fail — P0's cells
 
-Each is a claim above that no probe has tried.  P0 writes the cell, hand-computes it, runs it
-on both backends, and the plan stops and comes back to the owner at the first one that cannot
-be met at compile time.
+Each is a claim above that no probe has tried.  P0 writes the cell, hand-computes it and runs it
+on both backends.  A case with a compile-time form joins a phase; one without stays on the
+table and is listed here as what the table is still for.
 
 | # | the case | why it is hard | the cell |
 |---|---|---|---|
-| F1 | **recursion under a walk**: `fn f(v) { for e in v { … v.remove(0); f(v); } }` | the number of running walks is the recursion depth, a run-time number; a callee form takes a fixed number of places.  The candidates: the places of outer frames are handed down as a chain of links (the table again, held by frames), or the cycle is refused | `probes/f1-*`: the shape by hand in both candidates; the census of how many of the 116 walks sit in a recursive cycle that moves |
+| F1 | **recursion under a walk**: `fn f(v) { for e in v { … v.remove(0); f(v); } }` | the number of running walks is the recursion depth, a run-time number; a callee form takes a fixed number of places.  The candidates: the places of outer frames are handed down as a chain of links (the table again, held by frames), or the walk stays on the table | `probes/f1-*`: the shape by hand in both candidates; the census of how many of the 116 walks sit in a recursive cycle that moves |
 | F2 | **two parameters that may name one vector**: `g(a, b)` walks `a` and removes from `b` (`shares_a_param_store`) | whether the removal reaches the walk is known at the call, not in `g` | `probes/f2-*`: `g` in two forms chosen by the caller; a caller that cannot tell (`g(vs[i], vs[j])`) |
-| F3 | **a cursor that leaves its frame**: stored in a field, returned, captured, handed to a function that steps it | a mover elsewhere cannot know the cursor exists | `probes/f3-*`: the eight routes of `c10-shared-cursor/full/` `r01`–`r08` by hand; the alternatives tabled per route — refused, or a cursor that owns a copy as `(I-Snapshot)` gives a hash |
+| F3 | **a cursor that leaves its frame**: stored in a field, returned, captured, handed to a function that steps it | a mover elsewhere cannot know the cursor exists | `probes/f3-*`: the eight routes of `c10-shared-cursor/full/` `r01`–`r08` by hand; the alternatives tabled per route — it stays on the table, or the cursor owns a copy as `(I-Snapshot)` gives a hash |
 | F4 | **a generator that walks** a vector its caller moves between two steps | the walk's frame is suspended while the mover runs | `probes/f4-*`: the caller holding the place for the generator, by hand |
 | F5 | **nested walks** of one vector, and a slice walk whose END moves | one move, several places; a place with two numbers | `probes/f5-*`: two and three levels; `c10-shared-cursor/full/f10` by hand |
 | F6 | **a move two calls deep** and through a function value holding one function (`w6`, @C187) | the form must reach through every call between | `probes/f6-*` |
@@ -112,11 +117,11 @@ be met at compile time.
 
 | phase | size | what | red when |
 |---|---|---|---|
-| **P0 — the cells that could falsify it** | S | F1–F7 written by hand and run; the census redone with the five programs compiling, split by where the mover sits (body, callee, recursive cycle, shared parameter); the owner's ruling on F1 and F3 if they need one | a cell has no compile-time form and no acceptable refusal |
-| **P1 — a move in the walk's own frame** | S | the fix-up beside a move the body makes; those walks leave the table.  The old lowering stays behind `LOFT_NO_WALK_FIXUP` for the comparison | `follow/w1` `w2` `w3` `w4` `w7`, `u8`, `v1`, `v2`, `k1`–`k7` differ from the table's answers on either backend |
+| **P0 — the count, by class** | XS | `(R-WalkPlain)`'s one reason `move` split into where the mover sits — the body, a callee, a recursive cycle, a parameter that may share its store — beside `call_ref` and `yield`; the census redone with the five programs compiling.  The count of registered walks per class becomes a ratchet that only falls | the split's classes do not add up to today's 116 on the same sample |
+| **P1 — a move in the walk's own body** | S | the fix-up beside each move the body makes, for the walk's POSITION only (the loop variable keeps today's behaviour); a walk whose every mover is in its body leaves the table.  The old lowering stays behind `LOFT_NO_WALK_FIXUP` for the comparison | `follow/w1` `w2` `w3` `w4` `w7`, `u8`, `v1`, `v2`, `k1`–`k7` differ from the table's answers on either backend |
 | **P2 — a move in a callee** | M | the followed form, on the variant registry (after @PLN239 P4 S4's first step) | `follow/w5`, `w6`, `u3`, `k4`; a callee two deep (F6) |
-| **P3 — cursors and generators** | M | as P0 ruled for F3 and F4 | `follow/c1`, `u6`, `c10-shared-cursor/full/r01`–`r08` |
-| **P4 — the refusal, and the table removed** | S | the unseen mover and the reorder refused; `src/walks.rs`, the C twin, `OpWalkBegin` and its siblings, the report in every move function and the guard that lists them deleted | `follow/w8`, `w9`; a program of the corpus refused that ran before (each one read, not counted) |
+| **P3 — the loop variable** | S | @PLN236 C13 step 4 for the walks P1 and P2 took off the table: the variable follows too, the copy only at the removal of its own element | `follow/u1`, `u3`, `u8`, `v1`, `v2` |
+| **P4 — one hard class at a time** | S–M each | F1–F5 in the order P0's count gives: its cell written by hand first, its walks off the table when the hand form is right | the class's cell; a walk of that class answering other than the table did |
 | **P5 — the crossing pass** | S | the feature crossing pass over walks against links, `par`, closures and keyed collections (STABILITY_METHOD.md) | — |
 
 Each phase compares old and new side by side: the same programs with and without the switch,
@@ -141,9 +146,10 @@ Each cell that graduates becomes a suite cell under its rule with a `@falsified-
 
 ## Open questions
 
-1. F1 and F3: a refusal, or a run-time structure the frames own?  Tabled per use case in P0;
-   a meaning question only if a program that runs today would be refused.
-2. Does the `call_ref` refusal hold outside this sample (the games, the five programs)?
+1. Which hard class is worth a compile-time form at all?  P0's count decides the order; a
+   class with a handful of walks may stay on the table for good.
+2. Does the sample's picture (no `call_ref`, no `yield`, no cursor) hold in the games and in
+   the five programs that do not compile?
 3. F7: is a change stamp that only skips a seek run-time logic to remove?
 
 ## Cross-arc dependencies
@@ -155,16 +161,14 @@ Each cell that graduates becomes a suite cell under its rule with a `@falsified-
 ## Documentation
 
 - `doc/claude/formal/` — `(I-Position)`, `(R-WalkPlain)` and the reorder clause of
-  `(B-Ref-Reshape)` restated without the table and the halt.
-- `doc/claude/plans/236-feature-crossings/c10-full-iterator.md` — the table's design marked
-  superseded.
-- `doc/claude/LOFT.md` and the user docs — what a walk does when its vector changes, and the
-  refusal.
-- `doc/claude/DIAGNOSTICS.md` — the refusal's code.
-- `doc/claude/BOTH_BACKEND_SWITCHES.md` — `LOFT_NO_WALK_PLAIN` retired, the comparison switch
-  while it lives.
+  `(B-Ref-Reshape)` restated as each class leaves the table: the rule's answer is the same, its
+  mechanism is the compiler's.
+- `doc/claude/plans/236-feature-crossings/c10-full-iterator.md` — which walks the table
+  still serves.
+- `doc/claude/INTERNALS.md` — the fix-up lowering, and the table as the fallback.
+- `doc/claude/BOTH_BACKEND_SWITCHES.md` — `LOFT_NO_WALK_FIXUP`, the comparison switch.
 - `doc/claude/DESIGN_DECISIONS.md` — the decision, with its `@C` tag and guard.
-- `CHANGELOG.md` — the refusal, a `freeze:broken` change where a program that ran is refused.
+- `CHANGELOG_TECHNICAL.md` — each class that left the table; no answer changes.
 
 ## See also
 
