@@ -2422,6 +2422,17 @@ impl Parser {
         }
     }
 
+    /// The operand of a prefix `&`.  `@C183` — a `&` of a present head-node local links its
+    /// field, as its `&` hand-on does (`Parser::head_cell_unnarrow`): a link re-pointed along
+    /// `next` must reach the absent end, which the record in the field cannot hold.
+    fn parse_amp_operand(&mut self, var_tp: &Type, code: &mut Value, parent_tp: &mut Type) -> Type {
+        let mut t = self.parse_part(var_tp, code, parent_tp);
+        if !self.first_pass {
+            self.head_cell_unnarrow(code, &mut t);
+        }
+        t
+    }
+
     /// The operand of an expression: a prefix `&<place>` or whatever [`Self::parse_part`]
     /// reads: what every binary operator stands between.
     fn parse_primary(&mut self, var_tp: &Type, code: &mut Value, parent_tp: &mut Type) -> Type {
@@ -2452,7 +2463,7 @@ impl Parser {
         };
         if self.lexer.has_token("&") {
             self.amp_pending = true;
-            let t = self.parse_part(var_tp, code, parent_tp);
+            let t = self.parse_amp_operand(var_tp, code, parent_tp);
             // `@FR-E-Eq`, @C91 — `&a == &b` asks whether two names are ONE record.  A `&`
             // just before a `==` / `!=`, or opening the right operand of one, is recorded
             // rather than refused; the comparison claims it only when it is that whole
