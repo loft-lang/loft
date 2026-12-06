@@ -944,12 +944,7 @@ fn def_reshape_refusals(
             }
             let off = i32::from(slot & !CAPTURE_SLOT_BIT) * 4;
             caps.and_then(|cs| cs.iter().find(|&&(o, _)| o == off))
-                .map(|&(_, cvar)| {
-                    (
-                        (cvar, ANY_FIELD),
-                        ContainerAt::at(0, None),
-                    )
-                })
+                .map(|&(_, cvar)| ((cvar, ANY_FIELD), ContainerAt::at(0, None)))
         };
         // A container INSIDE an element of the parameter (`p[0] += …`) is a hazard only for an
         // argument naming an element of THAT container, and the test below asks for any element

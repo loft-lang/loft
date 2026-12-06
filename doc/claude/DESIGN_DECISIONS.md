@@ -75,6 +75,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C187](DESIGN_DECISIONS_OWNERSHIP.md#c187--a-call-through-a-function-value-answers-as-the-call-it-makes) — A call through a function value answers as the call it makes
 - [C188](DESIGN_DECISIONS_OWNERSHIP.md#c188--a-plain-parameter-handed-to-a-callee-that-writes-it-whole-is-rebound-at-the-hand-off) — A plain parameter handed to a callee that writes it whole is rebound at the hand-off
 - [C189](DESIGN_DECISIONS_OWNERSHIP.md#c189--a-growth-moves-its-containers-elements-not-what-they-hold) — A growth moves its container's elements, not what they hold
+- [C190](DESIGN_DECISIONS_OWNERSHIP.md#c190--a-removal-proved-after-the-walks-current-element-leaves-its-loop-variable-a-view) — A removal proved after the walk's current element leaves its loop variable a view
 
 ## Syntax, names and calls — [DESIGN_DECISIONS_SYNTAX.md](DESIGN_DECISIONS_SYNTAX.md)
 - [C132](DESIGN_DECISIONS_SYNTAX.md#c132--operators-are-defined-by-the-stdlib-only-a-user-fn-op-is-an-ordinary-function) — operators are defined by the stdlib only; a user `fn Op…` is an ordinary function

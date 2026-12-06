@@ -273,7 +273,9 @@ pub(super) fn released_children_except_slot(
         {
             for c in function.tp(*lv).depend() {
                 if !function.is_compiler_generated(c) {
-                    let at = out.entry((c, ANY_FIELD)).or_insert(ContainerAt::at(0, None));
+                    let at = out
+                        .entry((c, ANY_FIELD))
+                        .or_insert(ContainerAt::at(0, None));
                     at.depth = 0;
                 }
             }
@@ -294,7 +296,9 @@ pub(super) fn released_children_except_slot(
                 {
                     for c in function.tp(*lv).depend() {
                         if !function.is_compiler_generated(c) {
-                            let at = out.entry((c, ANY_FIELD)).or_insert(ContainerAt::at(0, None));
+                            let at = out
+                                .entry((c, ANY_FIELD))
+                                .or_insert(ContainerAt::at(0, None));
                             at.depth = 0;
                         }
                     }
@@ -382,7 +386,10 @@ pub(super) fn overwritten_records(
                     let tp = raw & crate::keys::COPY_TP_MASK;
                     out.push(Overwrite {
                         place,
-                        at: ContainerAt::at(depth, crate::use_analysis::root_element_index(data, dst)),
+                        at: ContainerAt::at(
+                            depth,
+                            crate::use_analysis::root_element_index(data, dst),
+                        ),
                         size: database.map(|db| u32::from(db.size(tp))),
                         homed: None,
                     });
@@ -392,7 +399,10 @@ pub(super) fn overwritten_records(
                 if let Some((place, depth)) = named_place_depth(field, data) {
                     out.push(Overwrite {
                         place,
-                        at: ContainerAt::at(depth.saturating_add(1), crate::use_analysis::root_element_index(data, field)),
+                        at: ContainerAt::at(
+                            depth.saturating_add(1),
+                            crate::use_analysis::root_element_index(data, field),
+                        ),
                         size: Some(4),
                         homed: None,
                     });
@@ -404,7 +414,10 @@ pub(super) fn overwritten_records(
                 {
                     out.push(Overwrite {
                         place,
-                        at: ContainerAt::at(depth.saturating_add(1), crate::use_analysis::root_element_index(data, field)),
+                        at: ContainerAt::at(
+                            depth.saturating_add(1),
+                            crate::use_analysis::root_element_index(data, field),
+                        ),
                         size: Some(4),
                         homed: None,
                     });

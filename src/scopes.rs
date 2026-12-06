@@ -95,6 +95,7 @@ mod get_free_vars;
 mod handles;
 mod handoff;
 pub(crate) use handoff::handle_handoff;
+mod index_proof;
 mod inline_returns;
 mod insert_free;
 mod join_rewrite;

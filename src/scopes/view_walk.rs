@@ -666,6 +666,8 @@ pub(super) struct ViewWalk<'a> {
     /// written since that link last re-read them.  A link's re-read of a slot NOT in here is
     /// the relink after a whole write through it ([`Self::link_relink`]).
     slots_set: HashSet<u16>,
+    /// @C190 — the removals proved to lie after a walk's current element.
+    proven: super::index_proof::ProvenRemovals,
 }
 
 /// One write [`ViewWalk::place_writes`] found: the place, its depth, its literal root index,
@@ -796,6 +798,7 @@ impl ViewWalk<'_> {
             backs_here: HashSet::default(),
             tail_binds: HashSet::default(),
             slots_set: HashSet::default(),
+            proven: super::index_proof::ProvenRemovals::of(code, data),
         };
         walk.walk_block(std::slice::from_ref(code));
         walk.end_backs();
@@ -1337,7 +1340,8 @@ impl ViewWalk<'_> {
                     place,
                     w.at.depth,
                     w.at.index,
-                    ViewCause::Overwritten, None
+                    ViewCause::Overwritten,
+                    None,
                 );
             }
         }
@@ -1354,7 +1358,8 @@ impl ViewWalk<'_> {
                         place,
                         w.at.depth,
                         w.at.index,
-                        ViewCause::Overwritten, None
+                        ViewCause::Overwritten,
+                        None,
                     );
                     continue;
                 }
@@ -1409,6 +1414,33 @@ impl ViewWalk<'_> {
 
     /// Shake for removals and out-of-line child releases inside `stmt`.
     fn disturb_reshaped(&mut self, stmt: &Value) {
+        // @C190 — a removal proved to lie after a walk's current element moves nothing of it:
+        // its loop variable keeps the state it had (`(I-Item)`, `(B-Disturb)`).
+        let spared: Vec<(u16, Option<Disturbance>, Option<Disturbance>)> = self
+            .proven
+            .spared_by(stmt, self.data)
+            .map(|views| {
+                views
+                    .iter()
+                    .map(|v| (*v, self.shaken.get(v).copied(), self.out.get(v).copied()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.disturb_reshaped_all(stmt);
+        for (view, shaken, out) in spared {
+            match shaken {
+                Some(d) => self.shaken.insert(view, d),
+                None => self.shaken.remove(&view),
+            };
+            match out {
+                Some(d) => self.out.insert(view, d),
+                None => self.out.remove(&view),
+            };
+        }
+    }
+
+    /// [`Self::disturb_reshaped`] for every view, the proved ones included.
+    fn disturb_reshaped_all(&mut self, stmt: &Value) {
         // A removal ends the views deeper than its container, as a growth does; at the root's
         // own depth through the keyed-literal filter, a container inside an element through the
         // literal-index one (loft#2161).
@@ -1563,14 +1595,8 @@ impl ViewWalk<'_> {
                     for (&(slot, inner), pd) in places {
                         let resolved = if slot & CAPTURE_SLOT_BIT != 0 {
                             let off = i32::from(slot & !CAPTURE_SLOT_BIT) * 4;
-                            caps.and_then(|cs| cs.iter().find(|&&(o, _)| o == off)).map(
-                                |&(_, cvar)| {
-                                    (
-                                        (cvar, ANY_FIELD),
-                                        ContainerAt::at(0, None),
-                                    )
-                                },
-                            )
+                            caps.and_then(|cs| cs.iter().find(|&&(o, _)| o == off))
+                                .map(|&(_, cvar)| ((cvar, ANY_FIELD), ContainerAt::at(0, None)))
                         } else {
                             args.get(usize::from(slot))
                                 .and_then(|a| call_arg_at(a, data))
