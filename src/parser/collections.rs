@@ -6415,13 +6415,13 @@ use #count instead"
                 } else {
                     crate::data::element_stack_offsets(&elem_types)[idx] as u32
                 };
-                let t_val = Value::Var(t_var);
+                let tuple_arg = Value::Var(t_var);
                 let linked = self.out_of_line_tuple_member(
                     tuple_d_nr,
                     idx,
                     &elem_types[idx],
                     elem_offset,
-                    &t_val,
+                    &tuple_arg,
                 );
                 let mut read = match linked {
                     Some(read) => read,
@@ -6429,7 +6429,7 @@ use #count instead"
                         &elem_types[idx],
                         matches!(elem_types[idx], Type::Optional(_)),
                         elem_offset,
-                        t_val,
+                        tuple_arg,
                         u32::MAX,
                     ),
                 };

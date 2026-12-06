@@ -10763,12 +10763,11 @@ use a separate collection or add after the loop"
                 |offs| u32::from(offs[i]),
             );
             let base = Value::Var(tmp);
-            match self.out_of_line_tuple_member(ref_def_nr, i, elem, offset, &base) {
-                Some(read) => read,
-                None => {
-                    let nullable = matches!(elem, Type::Optional(_));
-                    self.get_val(elem, nullable, offset, base, u32::MAX)
-                }
+            if let Some(read) = self.out_of_line_tuple_member(ref_def_nr, i, elem, offset, &base) {
+                read
+            } else {
+                let nullable = matches!(elem, Type::Optional(_));
+                self.get_val(elem, nullable, offset, base, u32::MAX)
             }
         };
         let mut elem_tp = elem.clone();

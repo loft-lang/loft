@@ -1225,19 +1225,11 @@ impl Parser {
                 // so a saturating placeholder is safe and keeps the
                 // arithmetic well-defined across both profiles.
                 let elem_pos = base_pos.saturating_add(offsets[i]);
-                if let Some(linked) = self.out_of_line_tuple_member_write(
-                    tuple_d_nr, i, ref_code, elem_pos, elem_tp, &value_i,
-                ) {
-                    ops.push(linked);
-                    continue;
-                }
-                if let Some(tagged) =
-                    self.tuple_elem_tag_write(tuple_d_nr, i, ref_code, elem_pos, elem_tp, &value_i)
-                {
-                    ops.extend(tagged);
-                    continue;
-                }
-                ops.extend(self.emit_set_one_element(ref_code, elem_pos, elem_tp, value_i));
+                ops.extend(
+                    self.emit_tuple_member_write(
+                        tuple_d_nr, i, ref_code, elem_pos, elem_tp, value_i,
+                    ),
+                );
             }
             return ops;
         }
@@ -1313,21 +1305,35 @@ impl Parser {
         for (i, elem_tp) in elems_vec.iter().enumerate() {
             let elem_pos = base_pos.saturating_add(offsets[i]);
             let elem_val = Value::TupleGet(tmp, i as u16);
-            if let Some(linked) = self.out_of_line_tuple_member_write(
-                tuple_d_nr, i, ref_code, elem_pos, elem_tp, &elem_val,
-            ) {
-                ops.push(linked);
-                continue;
-            }
-            if let Some(tagged) =
-                self.tuple_elem_tag_write(tuple_d_nr, i, ref_code, elem_pos, elem_tp, &elem_val)
-            {
-                ops.extend(tagged);
-                continue;
-            }
-            ops.extend(self.emit_set_one_element(ref_code, elem_pos, elem_tp, elem_val));
+            ops.extend(
+                self.emit_tuple_member_write(tuple_d_nr, i, ref_code, elem_pos, elem_tp, elem_val),
+            );
         }
         ops
+    }
+
+    /// The write of tuple member `i` at `elem_pos`: a link word as a field's
+    /// ([`Self::out_of_line_tuple_member_write`]), a tagged `S?` behind its tag, else in line.
+    fn emit_tuple_member_write(
+        &mut self,
+        tuple_d_nr: u32,
+        i: usize,
+        ref_code: &Value,
+        elem_pos: u16,
+        elem_tp: &Type,
+        value: Value,
+    ) -> Vec<Value> {
+        if let Some(linked) =
+            self.out_of_line_tuple_member_write(tuple_d_nr, i, ref_code, elem_pos, elem_tp, &value)
+        {
+            return vec![linked];
+        }
+        if let Some(tagged) =
+            self.tuple_elem_tag_write(tuple_d_nr, i, ref_code, elem_pos, elem_tp, &value)
+        {
+            return tagged;
+        }
+        self.emit_set_one_element(ref_code, elem_pos, elem_tp, value)
     }
 
     /// `@FR-L-OutOfLine`, `@C182` — the write of tuple member `i` where it is a LINK WORD, the
