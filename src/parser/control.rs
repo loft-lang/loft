@@ -2786,6 +2786,18 @@ impl Parser {
             // the same carve-outs — the sibling-variant join, the statement-position discard,
             // the honest nullability.  Gated on a KNOWN expected type exactly as `if` is: the
             // first concrete arm has nothing to agree with and names the type instead.
+            let read_tail;
+            let t = if context == "return from block" && self.return_leaves_its_slot(result) {
+                let mut tt = t.clone();
+                if self.read_through_tag(&mut l[last], &mut tt) {
+                    read_tail = tt;
+                    &read_tail
+                } else {
+                    t
+                }
+            } else {
+                t
+            };
             let unboxed_tail;
             let t = if context == "return from block"
                 && self.context != u32::MAX
@@ -3448,6 +3460,19 @@ impl Parser {
     /// `@FR-B-RefType-Return` — rewrite a `-> &(A, B)` return expression whose type is `Tuple(_)`
     /// back to its stored `__tuple<A, B>` `DbRef` place (`stored_tuple_dest`), refusing non-place
     /// tuple literals.
+    /// `@FR-L-Null-Which` — a return is not a slot, so a tagged `S?` (an inline record or
+    /// struct-enum slot) leaving through one is read through its tag there: absent is the
+    /// pointer's null, as a local's bind reads it.  Left in the slot's spelling, a dense
+    /// return took the payload unconditionally — an empty slot came back as a record of
+    /// zeroes, and `(N-Store)`, which asks only the pointer spelling, said nothing.  A
+    /// `-> &τ?` place return hands back the slot itself (binding.md `(B-RefType-Return)`),
+    /// spelled `Optional` or, for an inline record, the slot's own `__nullable<S>`.
+    pub(crate) fn return_leaves_its_slot(&self, result: &Type) -> bool {
+        self.context != u32::MAX
+            && !(self.data.def(self.context).returned_ref
+                && (matches!(result, Type::Optional(_)) || self.data.is_nullable_wrapper(result)))
+    }
+
     pub(crate) fn prepare_place_return_expr(
         &mut self,
         expr: &mut Value,
@@ -14713,6 +14738,10 @@ impl Parser {
             // "expected __tuple<…>, got (…)" even though the SAME tuple as a
             // function's final expression compiles.  parse_return is the statement
             // path; block_result is the tail path — they must agree.
+            let mut t = t;
+            if self.return_leaves_its_slot(&r_type) {
+                self.read_through_tag(&mut v, &mut t);
+            }
             let t = if self.context != u32::MAX
                 && self.data.def(self.context).returned_ref
                 && let Some(tt) = self.prepare_place_return_expr(&mut v, &t, &r_type)
