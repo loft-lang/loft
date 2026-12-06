@@ -410,6 +410,17 @@ fn drop_followed_moves(s: &mut Value, vectors: &[Value], ids: FollowIds) {
         *s = Value::Null;
         return;
     }
+    // An insert's splice writes the element it made, which no view names: the whole splice is
+    // the move.
+    if let Value::Block(bl) = s.unspan()
+        && bl.name == "insert"
+        && s.any_node(&mut |n| {
+            matches!(n, Value::Call(d, args) if *d == ids.insert && names_walked(args.first(), vectors))
+        })
+    {
+        *s = Value::Null;
+        return;
+    }
     s.for_each_child_mut(&mut |c| drop_followed_moves(c, vectors, ids));
 }
 

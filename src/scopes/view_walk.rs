@@ -1896,6 +1896,33 @@ impl ViewWalk<'_> {
     /// re-aim mode a link the statement can be followed past stays open, and the statement is
     /// remembered as one it may be bound again after.
     fn disturb_grown(&mut self, stmt: &Value) {
+        // @C190 — an insert whose walk's loop variable is re-aimed beside it (`(I-Item)`):
+        // the loop variable keeps the state it had, as for a proved removal.
+        let spared: Vec<(u16, Option<Disturbance>, Option<Disturbance>)> = self
+            .proven
+            .spared_by(stmt, self.data)
+            .map(|views| {
+                views
+                    .iter()
+                    .map(|v| (*v, self.shaken.get(v).copied(), self.out.get(v).copied()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.disturb_grown_all(stmt);
+        for (view, shaken, out) in spared {
+            match shaken {
+                Some(d) => self.shaken.insert(view, d),
+                None => self.shaken.remove(&view),
+            };
+            match out {
+                Some(d) => self.out.insert(view, d),
+                None => self.out.remove(&view),
+            };
+        }
+    }
+
+    /// [`Self::disturb_grown`] for every view, the spared ones included.
+    fn disturb_grown_all(&mut self, stmt: &Value) {
         let followed = self.followable_links(stmt);
         let before: Vec<(u16, Option<Disturbance>, Option<Disturbance>)> = followed
             .iter()
