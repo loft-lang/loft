@@ -305,7 +305,12 @@ fn view_place_in<'a>(
             }
             if let Some((place, elems)) = crate::use_analysis::view_source_place_depth(data, other)
                 .filter(|((c, _), _)| {
+                    // `@FR-P-Cap-View` — a match capture is a view the author named: a read
+                    // rooted at one (`inner` out of a capture `e`) views a place inside it, and
+                    // the walk resolves the capture on to the subject's place.  Dropped, a whole
+                    // write of the subject from `inner` copied a released record (`null`).
                     !function.is_compiler_generated(*c)
+                        || function.pattern_captures.contains(c)
                         || (matches!(function.tp(*c).base(), crate::data::Type::Vector(..))
                             && !function.tp(*c).depend().is_empty())
                 })
