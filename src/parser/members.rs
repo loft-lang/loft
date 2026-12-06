@@ -311,9 +311,10 @@ impl Parser {
     /// ARGUMENT or a record it built in the caller's buffer (`t.left = insert(t.left, k)`, the
     /// textbook recursion).  The result is bound as a borrow, never copied at the bind:
     /// `OpSetChildRec` copies what it must and leaves the child the field already holds as it
-    /// is.  Afterwards a result in a store that is neither the host's (the argument handed back)
-    /// nor the buffer's (the buffer filled in place) is the store the callee minted for this
-    /// call, and is released.  Lifted and copied at the bind instead, every write-back cost the
+    /// is.  Afterwards a result in a store that is neither the host's (the argument handed back,
+    /// which every argument it may answer is in: [`Self::answers_only_host_stores`]) nor the
+    /// buffer's (the buffer filled in place) is the store the callee minted for this call, and
+    /// is released.  Lifted and copied at the bind instead, every write-back cost the
     /// argument's whole subtree.
     fn write_back_call(&mut self, field: &Value, kt: i32, val: &Value) -> Option<Value> {
         let (r, buf, host) = self.write_back_borrow(field, val)?;
@@ -334,9 +335,44 @@ impl Parser {
         ))
     }
 
+    /// `@FR-B-OutOfLine` — may [`Self::write_back_call`]'s release read an answer in neither the
+    /// host's store nor the buffer's as the store the callee minted?  Only where every argument
+    /// the callee may answer is null or a projection of `host` itself
+    /// ([`projection_container_var`](crate::use_analysis::projection_container_var)): an
+    /// argument in any other store — a local, a parameter, an element of another container, a
+    /// call's temporary — has an owner in the caller, and the release freed it under that owner
+    /// (a store freed twice, or read after its free).  Such a call is written by the plain
+    /// assignment, which copies.  The arguments it may answer are the visible ones its return
+    /// names (`Def::returns_borrowed_view`); a `&` return, or a dep this cannot place, names
+    /// every argument.
+    fn answers_only_host_stores(&self, fn_nr: u32, args: &[Value], host: u16) -> bool {
+        let def = self.data.def(fn_nr);
+        let attrs = def.attributes();
+        let deps = def.returned().depend();
+        let every = def.returned_ref || deps.iter().any(|&d| attrs.get(d as usize).is_none());
+        let null = |a: &Value| match a.unspan() {
+            Value::Null => true,
+            Value::Call(f, xs) => xs.is_empty() && self.data.def(*f).name() == "OpNullRefSentinel",
+            _ => false,
+        };
+        attrs.iter().enumerate().all(|(i, attr)| {
+            let answered = !attr.hidden
+                && attr.typedef.base().heap_def_nr().is_some()
+                && (every || deps.iter().any(|&d| usize::from(d) == i));
+            !answered
+                || args.get(i).is_some_and(|a| {
+                    null(a)
+                        || matches!(a.unspan(), Value::Var(v) if *v == host)
+                        || crate::use_analysis::projection_container_var(&self.data, a)
+                            == Some(host)
+                })
+        })
+    }
+
     /// The borrow [`Self::write_back_call`] binds a call's result to: `(r, buf, host)` — the
     /// borrow, the call's return buffer and the field's host — when `val` is a call that may
-    /// answer its argument, with a buffer it is handed.  `None` for any other value.
+    /// answer an argument in the host's store ([`Self::answers_only_host_stores`]), with a
+    /// buffer it is handed.  `None` for any other value.
     pub(crate) fn write_back_borrow(
         &mut self,
         field: &Value,
@@ -366,6 +402,9 @@ impl Parser {
             }
         });
         let host = host?;
+        if !self.answers_only_host_stores(*fn_nr, args, host) {
+            return None;
+        }
         let d = match self.vars.tp(buf).base() {
             Type::Reference(d, _) => *d,
             _ => return None,
