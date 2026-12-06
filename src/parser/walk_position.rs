@@ -18,7 +18,7 @@ use super::walk_replace::{
 use super::{
     Data, DefType, Function, Level, Parser, Type, Value, diagnostic_format, v_block, v_if, v_set,
 };
-use crate::database::Stores;
+use crate::database::{Parts, Stores};
 use crate::fxhash::FxHashMap as HashMap;
 
 type EffectMap = HashMap<u32, Vec<(u16, Vec<PlaceStep>)>>;
@@ -1139,6 +1139,46 @@ impl Parser {
         !others.is_empty() && src_places.iter().any(|sp| others.contains(&sp.root))
     }
 
+    /// The declared type of the place `p` names, read off its root variable and its steps;
+    /// `None` where a step leaves what the declarations say (a keyed lookup, an unknown
+    /// layout), which every caller reads as "cannot tell".
+    fn place_type(&self, p: &ReplacePlace) -> Option<Type> {
+        let mut t = self.vars.tp(p.root).clone();
+        for step in &p.steps {
+            while let Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) = t {
+                t = *b;
+            }
+            t = match (step, t) {
+                (PlaceStep::Element, Type::Vector(e, _)) => *e,
+                (PlaceStep::TupleMember(i), Type::Tuple(ms)) => ms.get(usize::from(*i))?.clone(),
+                (
+                    PlaceStep::Field { struct_tp, offset },
+                    Type::Reference(d, _) | Type::Enum(d, true, _),
+                ) => {
+                    let owner = std::iter::once(d)
+                        .chain(self.data.children_of(d))
+                        .find(|c| {
+                            *struct_tp == u16::MAX || self.data.def(*c).known_type() == *struct_tp
+                        })?;
+                    let known = self.data.def(owner).known_type();
+                    let (Parts::Struct(fields) | Parts::EnumValue(_, fields)) =
+                        &self.database.types.get(usize::from(known))?.parts
+                    else {
+                        return None;
+                    };
+                    let field = fields.iter().find(|f| f.position == *offset)?;
+                    let a = self.data.attr(owner, &field.name);
+                    if a >= self.data.attributes(owner) {
+                        return None;
+                    }
+                    self.data.attr_type(owner, a)
+                }
+                _ => return None,
+            };
+        }
+        Some(t)
+    }
+
     fn walk_decline_reason(
         &self,
         loop_node: &Value,
@@ -1243,7 +1283,32 @@ impl Parser {
             (false, false, true) => return Some("move_body"),
             (false, true, false) => return Some("move_callee"),
             (false, true, true) => return Some("move_body_callee"),
-            (true, false, false) => return Some("move_param"),
+            (true, false, false) => {
+                // @PLN241 P1, report only — a move reaches a walk only on the walked vector
+                // or on one whose elements hold it; the declared types of the two places
+                // rule that out wherever they sit.
+                let walked: Option<Vec<Type>> =
+                    src_places.iter().map(|sp| self.place_type(sp)).collect();
+                let moved: Option<Vec<Type>> = direct_moves
+                    .iter()
+                    .chain(call_moves.iter())
+                    .filter(|mp| !reaches(mp) && shared(mp))
+                    .map(|mp| self.place_type(mp))
+                    .collect();
+                return Some(match (walked, moved) {
+                    (Some(walked), Some(moved)) => {
+                        if moved
+                            .iter()
+                            .any(|m| crate::data::type_may_hold(&self.data, m, &walked))
+                        {
+                            "move_param"
+                        } else {
+                            "move_param_apart_by_type"
+                        }
+                    }
+                    _ => "move_param_type_unknown",
+                });
+            }
             (true, false, true) => return Some("move_param_body"),
             (true, true, false) => return Some("move_param_callee"),
             (true, true, true) => return Some("move_param_body_callee"),
