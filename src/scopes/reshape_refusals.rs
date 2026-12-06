@@ -881,7 +881,11 @@ fn def_reshape_refusals(
                     *binds.entry(*v).or_insert(true) &= plain;
                 }
             });
-            binds.into_iter().filter(|(_, p)| *p).map(|(v, _)| v).collect()
+            binds
+                .into_iter()
+                .filter(|(_, p)| *p)
+                .map(|(v, _)| v)
+                .collect()
         })
         .unwrap_or_default();
     walk_lined(&def.code, def.position.line, &mut |node, line| {
@@ -912,18 +916,21 @@ fn def_reshape_refusals(
         // closure captured.
         let base_of = |slot: u16| -> Option<(ParamPlace, ContainerAt)> {
             if slot & CAPTURE_SLOT_BIT == 0 {
-                return args.get(usize::from(slot)).and_then(|a| call_arg_at(a, data));
+                return args
+                    .get(usize::from(slot))
+                    .and_then(|a| call_arg_at(a, data));
             }
             let off = i32::from(slot & !CAPTURE_SLOT_BIT) * 4;
-            caps.and_then(|cs| cs.iter().find(|&&(o, _)| o == off)).map(|&(_, cvar)| {
-                (
-                    (cvar, ANY_FIELD),
-                    ContainerAt {
-                        depth: 0,
-                        index: None,
-                    },
-                )
-            })
+            caps.and_then(|cs| cs.iter().find(|&&(o, _)| o == off))
+                .map(|&(_, cvar)| {
+                    (
+                        (cvar, ANY_FIELD),
+                        ContainerAt {
+                            depth: 0,
+                            index: None,
+                        },
+                    )
+                })
         };
         // A container INSIDE an element of the parameter (`p[0] += …`) is a hazard only for an
         // argument naming an element of THAT container, and the test below asks for any element
@@ -981,20 +988,17 @@ fn def_reshape_refusals(
         let mut reported: HashSet<(usize, usize)> = HashSet::default();
         for ((slot, inner), cause, inner_at) in places {
             let k = usize::from(slot);
-            let Some((place, place_at)) =
-                base_of(slot)
-                    .map(|(base, base_at)| {
-                        // The place as before (the callee's own depth left out, which keeps the
-                        // field the views are matched on); the depth the disturbed record sits at
-                        // with it.
-                        let top = ContainerAt {
-                            depth: 0,
-                            index: None,
-                        };
-                        let place = compose_param_at(base, base_at, inner, top).0;
-                        (place, compose_param_at(base, base_at, inner, inner_at).1)
-                    })
-            else {
+            let Some((place, place_at)) = base_of(slot).map(|(base, base_at)| {
+                // The place as before (the callee's own depth left out, which keeps the
+                // field the views are matched on); the depth the disturbed record sits at
+                // with it.
+                let top = ContainerAt {
+                    depth: 0,
+                    index: None,
+                };
+                let place = compose_param_at(base, base_at, inner, top).0;
+                (place, compose_param_at(base, base_at, inner, inner_at).1)
+            }) else {
                 continue;
             };
             for (j, arg) in args.iter().enumerate() {
