@@ -41,6 +41,8 @@ fn leaf_tuple_lhs(v: &Value) -> Option<(Value, i32)> {
                 None
             }
         }
+        // A link-word member's read, `OpRefFromChildRec(OpGetField(host, pos, kt))` (`@C182`).
+        Value::Call(_, args) if args.len() == 1 => leaf_tuple_lhs(&args[0]),
         Value::Tuple(inner) if !inner.is_empty() => leaf_tuple_lhs(&inner[0]),
         _ => None,
     }
@@ -10775,8 +10777,13 @@ use a separate collection or add after the loop"
                 || crate::data::element_stack_offsets(elems)[i] as u32,
                 |offs| u32::from(offs[i]),
             );
-            let nullable = matches!(elem, Type::Optional(_));
-            self.get_val(elem, nullable, offset, Value::Var(tmp), u32::MAX)
+            let base = Value::Var(tmp);
+            if let Some(read) = self.out_of_line_tuple_member(ref_def_nr, i, elem, offset, &base) {
+                read
+            } else {
+                let nullable = matches!(elem, Type::Optional(_));
+                self.get_val(elem, nullable, offset, base, u32::MAX)
+            }
         };
         let mut elem_tp = elem.clone();
         if let Some((syn, pointer)) = self.tagged_pointer_type(elem) {
@@ -11777,13 +11784,17 @@ use a separate collection or add after the loop"
                         // answers a DbRef sharing tmp's store_nr and rec.  That view
                         // must not become the binding, because tmp belongs to the CALL
                         // SITE, not to the binding — see `materialize_tuple_element`.
-                        let mut view = self.get_val(
+                        let base = Value::Var(tmp);
+                        let mut view = match self.out_of_line_tuple_member(
+                            ref_def_nr,
+                            i,
                             &rhs_elems[i],
-                            false,
                             elem_offset,
-                            Value::Var(tmp),
-                            u32::MAX,
-                        );
+                            &base,
+                        ) {
+                            Some(read) => read,
+                            None => self.get_val(&rhs_elems[i], false, elem_offset, base, u32::MAX),
+                        };
                         if let Some((syn, _)) = tagged_member {
                             view = self.emit_nullable_slot_read(syn, view, &rhs_elems[i]);
                         }
@@ -11853,6 +11864,9 @@ use a separate collection or add after the loop"
         if let Some(lhs) = extract_nested_tuple_lhs(code)
             && self.lexer.has_token("=")
         {
+            if lhs.chain.is_empty() {
+                self.refuse_referenced_member_write(lhs.root, lhs.leaf_idx);
+            }
             let mut rhs = Value::Null;
             // loft#1067's member-ASSIGNMENT position.  The declared type of the member being
             // written is an inference context exactly as the tuple LITERAL's member is, so

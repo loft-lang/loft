@@ -508,6 +508,16 @@ held, neither written since, leaves the loop variable a view (`scopes::index_pro
 loop variable that reads or writes the wrong element after a removal in its walk.  Guards
 `loft-suite/rules/iteration/I-Item/a-removal-proved-after-the-current-element-leaves-the-loop-variable-a-view.loft`.
 
+**A walk's index follows a move before its element (`@FR-I-Index`, default-ON, both backends,
+parser):** each insert and removal in a registered walk's body that names the walked vector —
+by the walk's own place resolution, so a literal, a parameter or a field source counts — gets
+its fix-up beside it (`Parser::follow_moves_before_the_element`, `src/parser/walk_follow.rs`):
+`x#index` one off where the move lies before `x`.  **`LOFT_NO_WALK_MOVE_FOLLOW=1`** writes no
+fix-up, so `v.remove(0); v[e#index].n = 20` writes the element after `e`.  Guards
+`loft-suite/rules/iteration/I-Index/a-walks-index-follows-a-move-before-its-element.loft`; the
+removal proof keeping its facts across the fix-up (`index_proof::Prover::lowers`):
+`…/I-Item/a-removal-proved-after-the-current-element-leaves-the-loop-variable-a-view.loft`.
+
 **A match lowered once per arm (`@FR-M-Once`, default-ON, both backends, parse time):** a
 guarded arm folds its guard into its own condition (`parser::control::guarded_arm`), so a
 failed guard reaches the next arm by control flow and no arm is lowered twice;
@@ -745,6 +755,10 @@ compiler proves still names the record, with no test at run time, and refuses wh
 tell.  **`LOFT_NO_HOME_IN_PLACE=1`** reassigns such a local as any other: the reference reads
 the freed store
 (`loft-suite/rules/heap/H-RefHome/a-reassigned-home-local-writes-in-place-and-its-null-clears-the-references.loft`).
+A tuple local's member is no such local: its whole write is refused where a stored reference may
+name its record.  **`LOFT_NO_MEMBER_HOME_REFUSAL=1`** lets it through: the reference reads the
+freed store
+(`loft-suite/rules/heap/H-RefHome/a-whole-write-of-a-tuple-member-a-stored-reference-names-is-refused.loft`).
 
 **A field write frees a call's answer once (both backends, scope pass):** `OpSetChildRec`, like
 `OpCopyRecord` and `OpReplaceKeyed`, frees its source store under `COPY_FREE_SOURCE`, so the

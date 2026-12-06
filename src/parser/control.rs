@@ -2102,7 +2102,11 @@ impl Parser {
             // not the other half of a design choice.  A diagnostic describes the SOURCE
             // program; which lowering the compiler picks for it cannot decide whether the
             // program is diagnosed.
-            if nullable_into_nonnull {
+            if nullable_into_nonnull
+                && !l
+                    .last()
+                    .is_some_and(|tail| self.returns_a_place_that_may_be_missing(tail))
+            {
                 // The tail's own span, else its first token: a tail with no span (a local
                 // read, an `if` the parser built) is the value, where the slot is the signature.
                 let at = l
@@ -2782,6 +2786,18 @@ impl Parser {
             // the same carve-outs — the sibling-variant join, the statement-position discard,
             // the honest nullability.  Gated on a KNOWN expected type exactly as `if` is: the
             // first concrete arm has nothing to agree with and names the type instead.
+            let read_tail;
+            let t = if context == "return from block" && self.return_leaves_its_slot(result) {
+                let mut tt = t.clone();
+                if self.read_through_tag(&mut l[last], &mut tt) {
+                    read_tail = tt;
+                    &read_tail
+                } else {
+                    t
+                }
+            } else {
+                t
+            };
             let unboxed_tail;
             let t = if context == "return from block"
                 && self.context != u32::MAX
@@ -2989,7 +3005,7 @@ impl Parser {
             } else {
                 None
             };
-            if is_return && !needs_convert {
+            if is_return && !needs_convert && !self.returns_a_place_that_may_be_missing(&l[last]) {
                 self.n_store_violation(t, result, "the return value", ret_at.as_ref());
             }
             if is_return && !self.data.def(self.context).returned_ref {
@@ -2998,7 +3014,18 @@ impl Parser {
             let converted = if needs_convert {
                 self.lexer.to((tail_pos.line, tail_pos.pos));
                 let done = if is_return {
-                    self.convert_store(&mut l[last], t, result, "the return value", ret_at.as_ref())
+                    // A `-> &τ` place that may be missing converts without the report (binding.md).
+                    let missing = self.returns_a_place_that_may_be_missing(&l[last]);
+                    self.admit_unwrap += u32::from(missing);
+                    let done = self.convert_store(
+                        &mut l[last],
+                        t,
+                        result,
+                        "the return value",
+                        ret_at.as_ref(),
+                    );
+                    self.admit_unwrap -= u32::from(missing);
+                    done
                 } else {
                     // An arm meeting its sibling's type is the JOIN (`(N-Join)`: the `if` is
                     // `τ?` when an arm is), not a store — wherever the joined value lands is
@@ -3433,6 +3460,19 @@ impl Parser {
     /// `@FR-B-RefType-Return` — rewrite a `-> &(A, B)` return expression whose type is `Tuple(_)`
     /// back to its stored `__tuple<A, B>` `DbRef` place (`stored_tuple_dest`), refusing non-place
     /// tuple literals.
+    /// `@FR-L-Null-Which` — a return is not a slot, so a tagged `S?` (an inline record or
+    /// struct-enum slot) leaving through one is read through its tag there: absent is the
+    /// pointer's null, as a local's bind reads it.  Left in the slot's spelling, a dense
+    /// return took the payload unconditionally — an empty slot came back as a record of
+    /// zeroes, and `(N-Store)`, which asks only the pointer spelling, said nothing.  A
+    /// `-> &τ?` place return hands back the slot itself (binding.md `(B-RefType-Return)`),
+    /// spelled `Optional` or, for an inline record, the slot's own `__nullable<S>`.
+    pub(crate) fn return_leaves_its_slot(&self, result: &Type) -> bool {
+        self.context != u32::MAX
+            && !(self.data.def(self.context).returned_ref
+                && (matches!(result, Type::Optional(_)) || self.data.is_nullable_wrapper(result)))
+    }
+
     pub(crate) fn prepare_place_return_expr(
         &mut self,
         expr: &mut Value,
@@ -7200,7 +7240,7 @@ impl Parser {
                 let chain_expected = if matches!(true_type, Type::Void) {
                     Type::Unknown(0)
                 } else {
-                    Self::arm_expectation(&true_type)
+                    self.sibling_arm_expectation(&true_type)
                 };
                 let mut chain_type = self.parse_if_expecting(&mut false_code, &chain_expected);
                 // The same rule for an `else if` chain: its value is the nested `if`.
@@ -7253,8 +7293,11 @@ impl Parser {
                 // type that serves both: it is what the arms actually join to, and it still
                 // carries the context those spellings need.
                 let variant_enum = self.variant_parent_enum(&true_type);
-                false_type =
-                    self.parse_block("else", &mut false_code, &Self::arm_expectation(&true_type));
+                false_type = self.parse_block(
+                    "else",
+                    &mut false_code,
+                    &self.sibling_arm_expectation(&true_type),
+                );
                 false_fact = std::mem::take(&mut self.operand_fact);
                 false_is_null_literal = self.block_tail_null_literal;
                 // `@FR-L-Null-Which` — a tagged `__nullable<S>` arm joined with a bare `null` leaves
@@ -14698,6 +14741,10 @@ impl Parser {
             // "expected __tuple<…>, got (…)" even though the SAME tuple as a
             // function's final expression compiles.  parse_return is the statement
             // path; block_result is the tail path — they must agree.
+            let mut t = t;
+            if self.return_leaves_its_slot(&r_type) {
+                self.read_through_tag(&mut v, &mut t);
+            }
             let t = if self.context != u32::MAX
                 && self.data.def(self.context).returned_ref
                 && let Some(tt) = self.prepare_place_return_expr(&mut v, &t, &r_type)

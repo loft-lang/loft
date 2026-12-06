@@ -1,0 +1,13 @@
+diff --git a/src/parser/members.rs b/src/parser/members.rs
+index 315b5838f5..f94a4af46b 100644
+--- a/src/parser/members.rs
++++ b/src/parser/members.rs
+@@ -1756,7 +1756,7 @@ impl Parser {
+                     | "OpVectorRefNullable" => match a.first().map(Value::unspan) {
+                         Some(Value::Var(x))
+                             if matches!(self.vars.tp(*x).base(),
+-                                    Type::Vector(e, _) if matches!(e.base(), Type::Tuple(_))) =>
++                                    Type::Vector(_, _)) =>
+                         {
+                             break Some(self.vars.name(*x).to_string());
+                         }

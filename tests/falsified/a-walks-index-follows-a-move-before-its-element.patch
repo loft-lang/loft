@@ -1,0 +1,13 @@
+diff --git a/src/parser/walk_follow.rs b/src/parser/walk_follow.rs
+index 0850faad28..a08154b53d 100644
+--- a/src/parser/walk_follow.rs
++++ b/src/parser/walk_follow.rs
+@@ -85,7 +85,7 @@ impl Parser {
+         movers: Vec<Value>,
+         scope: u16,
+     ) {
+-        if crate::env_once!(std::env::var_os("LOFT_NO_WALK_MOVE_FOLLOW").is_some()) {
++        if true || crate::env_once!(std::env::var_os("LOFT_NO_WALK_MOVE_FOLLOW").is_some()) {
+             return;
+         }
+         let Some(ids) = FollowIds::of(&self.data) else {

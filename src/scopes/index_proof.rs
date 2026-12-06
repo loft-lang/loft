@@ -206,8 +206,9 @@ impl Prover<'_> {
             Value::Block(b) => self.walk_all(&b.operators, live),
             Value::Insert(ops) => self.walk_all(ops, live),
             Value::Loop(b) => {
-                // Its body runs again: what it writes anywhere ends a fact from outside.
-                let written = written_vars(n, self.data);
+                // Its body runs again: what it writes anywhere ends a fact from outside — but
+                // a walk index lowered by one keeps every `ix < k`.
+                let written = self.written_but_lowered(n);
                 live.retain(|(ix, k)| !written.contains(ix) && !written.contains(k));
                 let mut inner = live.clone();
                 inner.extend(self.head_facts(&b.operators));
@@ -224,7 +225,10 @@ impl Prover<'_> {
             }
             Value::Set(v, rhs) => {
                 self.walk(rhs, live);
-                live.retain(|(ix, k)| ix != v && k != v);
+                // `ix -= 1` (a walk's index followed past a removal before it, P3-D15) keeps
+                // every `ix < k`; any other write of `ix` or `k` ends the fact.
+                let lowered = self.lowers(*v, rhs);
+                live.retain(|(ix, k)| (ix != v || lowered) && k != v);
             }
             Value::Call(d, args) => {
                 for a in args {
@@ -245,6 +249,34 @@ impl Prover<'_> {
             }
             other => other.for_each_child(&mut |c| self.walk(c, live)),
         }
+    }
+
+    /// `written_vars`, less a walk index whose every write is `ix - 1` (the fix-up beside a
+    /// removal before the element, P3-D15).
+    fn written_but_lowered(&self, n: &Value) -> HashSet<u16> {
+        let mut out = written_vars(n, self.data);
+        let mut other = HashSet::new();
+        n.walk(&mut |c| match c {
+            Value::Set(v, rhs) if !self.lowers(*v, rhs) => {
+                other.insert(*v);
+            }
+            Value::Call(_, args) => {
+                for a in args {
+                    by_reference(a, self.data, &mut other);
+                }
+            }
+            _ => {}
+        });
+        out.retain(|v| !self.ixs.contains(v) || other.contains(v));
+        out
+    }
+
+    /// Is `rhs` `v - 1`?
+    fn lowers(&self, v: u16, rhs: &Value) -> bool {
+        matches!(rhs.unspan(), Value::Call(d, a)
+            if self.data.def(*d).name() == "OpMinInt"
+                && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == v)
+                && matches!(a.get(1).map(Value::unspan), Some(Value::Int(1))))
     }
 
     fn walk_all(&mut self, ops: &[Value], live: &mut Vec<(u16, u16)>) {

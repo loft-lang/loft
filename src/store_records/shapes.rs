@@ -736,6 +736,14 @@ impl Run<'_> {
     #[expect(clippy::many_single_char_names, reason = "the IR's own short names")]
     pub(super) fn operand(&self, g: &Graph, v: &Value) -> Tgt {
         match v.unspan() {
+            // A value block as a call's argument (a null check's `{#ncr _ncr_1 = t.0; …;
+            // _ncr_1}`): what it answered when the argument was evaluated (`shapes_arg`), where
+            // its own locals are gone.
+            Value::Block(_) => g
+                .args
+                .get(&(std::ptr::from_ref(v) as usize))
+                .copied()
+                .unwrap_or(Tgt::Unknown),
             Value::Var(x) => g.get(*x),
             Value::TupleGet(t, i) => super::member_key(*t, *i).map_or(Tgt::Unknown, |k| g.get(k)),
             Value::Null => Tgt::Null,
@@ -1964,6 +1972,24 @@ impl Run<'_> {
                     vec![g]
                 });
             }
+            // `OpEvacuate(h, off, home, tp)` (`@FR-H-RefHome`): the record `h@off` names is
+            // copied into `h`'s store and the slot re-pointed at the copy, which lives as long
+            // as `h`'s store.  An evacuated record holds no stored reference, so the copy is
+            // named as `h`'s own node.
+            "OpEvacuate" => {
+                let (Some(r), Some(off)) = (var0, Self::const_offset(args.get(1))) else {
+                    return;
+                };
+                self.shapes_map(st, |_, mut g| {
+                    let rec = g.get(r);
+                    if matches!(rec, Tgt::Node(_))
+                        && let Some(n) = g.node(rec)
+                    {
+                        n.slots.insert(off, rec);
+                    }
+                    vec![g]
+                });
+            }
             "OpSetDbRef" => {
                 let (Some(r), Some(off), Some(v)) =
                     (var0, Self::const_offset(args.get(1)), args.get(2))
@@ -2163,8 +2189,15 @@ impl Run<'_> {
                 || n.starts_with("OpSet")
                 || self.summaries.contains_key(&d) =>
             {
-                // The operands read: a local or a tuple member (`c.0`).
-                let named = |a: &&Value| matches!(a.unspan(), Value::Var(_) | Value::TupleGet(..));
+                // The operands read: a local, a tuple member (`c.0`), or a reference a local's
+                // record holds (`OpGetDbRef(h, 0)`: `h.r.n` reads the record `h.r` names).
+                let named = |a: &&Value| {
+                    matches!(a.unspan(), Value::Var(_) | Value::TupleGet(..))
+                        || matches!(a.unspan(), Value::Call(g, ga)
+                            if self.op_name(*g) == "OpGetDbRef"
+                                && matches!(ga.first().map(Value::unspan), Some(Value::Var(_)))
+                                && Self::const_offset(ga.get(1)).is_some())
+                };
                 let read: Vec<&Value> = if self.summaries.contains_key(&d) {
                     args.iter().filter(named).collect()
                 } else {

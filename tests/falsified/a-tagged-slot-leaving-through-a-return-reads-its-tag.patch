@@ -1,0 +1,13 @@
+diff --git a/src/parser/control.rs b/src/parser/control.rs
+index 1d54523080..e2a5d38941 100644
+--- a/src/parser/control.rs
++++ b/src/parser/control.rs
+@@ -3468,7 +3468,7 @@ impl Parser {
+     /// `-> &τ?` place return hands back the slot itself (binding.md `(B-RefType-Return)`),
+     /// spelled `Optional` or, for an inline record, the slot's own `__nullable<S>`.
+     pub(crate) fn return_leaves_its_slot(&self, result: &Type) -> bool {
+-        self.context != u32::MAX
++        false && self.context != u32::MAX
+             && !(self.data.def(self.context).returned_ref
+                 && (matches!(result, Type::Optional(_)) || self.data.is_nullable_wrapper(result)))
+     }
