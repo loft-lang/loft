@@ -5298,13 +5298,25 @@ use a separate collection or add after the loop"
     /// A `&`/`RefVar` parameter is the opposite rule (`F-ParamRef` — write-back is what it
     /// is FOR), a compiler-generated or hidden parameter is a return buffer whose in-place
     /// write IS its purpose, and a field or element write is not a whole-binding
-    /// reassignment.  Vectors and keyed collections keep their own P2.4 route.
+    /// reassignment.  Vectors keep their own P2.4 route, which gives a rebound vector parameter
+    /// a fresh backing for a literal, a variable or a call (`vector_db_init`), but has nothing to
+    /// build for `null`: a vector parameter rebound to null takes this lowering, or the stashed
+    /// displaced free of a nullable bind released the caller's store (loft#2774).
     ///
     /// The shape test reads through `Optional`, because `τ?` and `τ` share sentinel storage
     /// and a rebind of `p: St?` displaces a store exactly as `p: St` does.  It kept the
     /// caller's VALUE either way — which is what made the gap easy to read as covered — while
     /// the store the callee minted had no owner: forty calls, forty leaked records.  A
     /// nullable parameter is still a parameter (loft#1295).
+    /// Is `code` the bind `var_nr = null` (the bare value or the null sentinel it lowers to)?
+    fn assigns_null(&self, code: &Value, var_nr: u16) -> bool {
+        matches!(code.unspan(), Value::Set(dst, rhs) if *dst == var_nr && match rhs.unspan() {
+            Value::Null => true,
+            Value::Call(d, a) => a.is_empty() && self.data.def(*d).name() == "OpNullRefSentinel",
+            _ => false,
+        })
+    }
+
     fn rebind_local_heap_param(&mut self, code: &mut Value, op: &str, to: &Value, var_nr: u16) {
         if self.first_pass
             || op != "="
@@ -5314,7 +5326,10 @@ use a separate collection or add after the loop"
             || !(matches!(
                 self.vars.tp(var_nr).base(),
                 Type::Reference(_, _) | Type::Enum(_, true, _)
-            ) || crate::parser::vectors::is_keyed(self.vars.tp(var_nr)))
+            ) || crate::parser::vectors::is_keyed(self.vars.tp(var_nr))
+                || (matches!(self.vars.tp(var_nr).base(), Type::Vector(..))
+                    && crate::keys::null_vector_param_detach()
+                    && self.assigns_null(code, var_nr)))
             || !self.vars.is_argument(var_nr)
             || self.vars.is_compiler_generated(var_nr)
             || self.is_hidden_param(var_nr)

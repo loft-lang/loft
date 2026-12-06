@@ -4101,6 +4101,14 @@ pub fn c_own_call_copy() -> bool {
     *ON.get_or_init(|| env_set("LOFT_C_OWN_CALL_COPY"))
 }
 
+/// `LOFT_NO_NULL_VECTOR_PARAM_DETACH=1` — a vector parameter rebound to `null` keeps the bare
+/// bind instead of `Parser::rebind_local_heap_param`'s detach (loft#2774, `@FR-F-ParamRebind`).
+#[must_use]
+pub fn null_vector_param_detach() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    !*OFF.get_or_init(|| env_set("LOFT_NO_NULL_VECTOR_PARAM_DETACH"))
+}
+
 /// `LOFT_ARG_DISPLACED_FREE=1` — a rebound argument without an entry witness frees the store it
 /// displaces again in `bind_lowering::re_bind` (a free on the sentinel the scope pass's detach
 /// left; @PLN220's A/B).
