@@ -13097,6 +13097,10 @@ const OP_INT: &[&str] = &[
     "OpGetShortRaw",
     "OpGetShortFull",
     "OpGetInt4",
+    // The unsigned and the raw 4-byte readers are `int64_t` too (`narrow_operator`'s
+    // `loft_get_int4_full` / `_raw`): a hoisted `u32` field read asks its local's shape here.
+    "OpGetInt4Raw",
+    "OpGetInt4Full",
     "OpLandInt",
     "OpLandLong",
     "OpLorInt",
