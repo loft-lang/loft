@@ -344,7 +344,7 @@ impl Parser {
     /// (a store freed twice, or read after its free).  Such a call is written by the plain
     /// assignment, which copies.  The arguments it may answer are the visible ones its return
     /// names (`Def::returns_borrowed_view`); a `&` return, or a dep this cannot place, names
-    /// every argument.
+    /// every argument.  `LOFT_NO_WRITE_BACK_FOREIGN_ARG=1` admits every argument.
     fn answers_only_host_stores(&self, fn_nr: u32, args: &[Value], host: u16) -> bool {
         let def = self.data.def(fn_nr);
         let attrs = def.attributes();
@@ -402,7 +402,9 @@ impl Parser {
             }
         });
         let host = host?;
-        if !self.answers_only_host_stores(*fn_nr, args, host) {
+        if !crate::keys::write_back_foreign_arg_off()
+            && !self.answers_only_host_stores(*fn_nr, args, host)
+        {
             return None;
         }
         let d = match self.vars.tp(buf).base() {

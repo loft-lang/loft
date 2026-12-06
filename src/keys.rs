@@ -3813,6 +3813,15 @@ pub fn ended_capture_scope_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_ENDED_CAPTURE_SCOPE"))
 }
 
+/// `LOFT_NO_WRITE_BACK_FOREIGN_ARG=1` — `h.f = g(a)` takes the borrowed write-back
+/// (`Parser::write_back_call`) whatever store the argument `g` may answer is in; its release then
+/// frees an argument a caller variable owns (`@FR-B-OutOfLine`).
+#[must_use]
+pub fn write_back_foreign_arg_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_WRITE_BACK_FOREIGN_ARG"))
+}
+
 /// `LOFT_NO_FRESH_COPY_OF_VIEW=1` — a reassignment from a call that reads the local and may
 /// answer a borrowed view keeps the plain pass-through even where the copy would land in a
 /// fresh store (`bind_lowering::re_arm`): the local then aliases what the call answered.
