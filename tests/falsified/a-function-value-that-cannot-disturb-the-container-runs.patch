@@ -1,0 +1,22 @@
+diff --git a/src/scopes/reshape_refusals.rs b/src/scopes/reshape_refusals.rs
+index dc02a03f13..3793dcf62c 100644
+--- a/src/scopes/reshape_refusals.rs
++++ b/src/scopes/reshape_refusals.rs
+@@ -892,7 +892,7 @@ fn def_reshape_refusals(
+         let (callee, args, via) = match node {
+             Value::Call(callee, args) => (Some(*callee), args, None),
+             Value::CallRef(fv, args) if !no_fn_value => (
+-                fn_targets.get(fv).copied().filter(|&d| d != u32::MAX),
++                fn_targets.get(fv).copied().filter(|&d| d != u32::MAX && false),
+                 args,
+                 Some(*fv),
+             ),
+@@ -953,7 +953,7 @@ fn def_reshape_refusals(
+             // The callee is not known: every heap value it is handed may be grown or removed
+             // from, the removal being the one the author can act on.
+             for (i, pt) in unknown_params.iter().enumerate() {
+-                if may_be_disturbed(data, pt, &mut HashSet::default())
++                if (may_be_disturbed(data, pt, &mut HashSet::default()) || true)
+                     && let Ok(i) = u16::try_from(i)
+                 {
+                     places.push((
