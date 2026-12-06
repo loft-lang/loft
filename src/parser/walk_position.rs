@@ -1139,44 +1139,64 @@ impl Parser {
         !others.is_empty() && src_places.iter().any(|sp| others.contains(&sp.root))
     }
 
-    /// The declared type of the place `p` names, read off its root variable and its steps;
-    /// `None` where a step leaves what the declarations say (a keyed lookup, an unknown
-    /// layout), which every caller reads as "cannot tell".
-    fn place_type(&self, p: &ReplacePlace) -> Option<Type> {
-        let mut t = self.vars.tp(p.root).clone();
+    /// The declared types the place `p` may have, read off its root variable and its steps:
+    /// more than one where a field is read from a struct-enum value whose variant the place
+    /// does not name — every variant with a field at that offset counts.  `None` where a step
+    /// leaves what the declarations say (a keyed lookup, an unknown layout), which every
+    /// caller reads as "cannot tell".
+    fn place_types(&self, p: &ReplacePlace) -> Option<Vec<Type>> {
+        let mut now = vec![self.vars.tp(p.root).clone()];
         for step in &p.steps {
-            while let Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) = t {
-                t = *b;
-            }
-            t = match (step, t) {
-                (PlaceStep::Element, Type::Vector(e, _)) => *e,
-                (PlaceStep::TupleMember(i), Type::Tuple(ms)) => ms.get(usize::from(*i))?.clone(),
-                (
-                    PlaceStep::Field { struct_tp, offset },
-                    Type::Reference(d, _) | Type::Enum(d, true, _),
-                ) => {
-                    let owner = std::iter::once(d)
-                        .chain(self.data.children_of(d))
-                        .find(|c| {
-                            *struct_tp == u16::MAX || self.data.def(*c).known_type() == *struct_tp
-                        })?;
-                    let known = self.data.def(owner).known_type();
-                    let (Parts::Struct(fields) | Parts::EnumValue(_, fields)) =
-                        &self.database.types.get(usize::from(known))?.parts
-                    else {
-                        return None;
-                    };
-                    let field = fields.iter().find(|f| f.position == *offset)?;
-                    let a = self.data.attr(owner, &field.name);
-                    if a >= self.data.attributes(owner) {
-                        return None;
-                    }
-                    self.data.attr_type(owner, a)
+            let mut next = Vec::new();
+            for mut t in now {
+                while let Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) = t {
+                    t = *b;
                 }
-                _ => return None,
-            };
+                match (step, t) {
+                    (PlaceStep::Element, Type::Vector(e, _)) => next.push(*e),
+                    (PlaceStep::TupleMember(i), Type::Tuple(ms)) => {
+                        next.push(ms.get(usize::from(*i))?.clone());
+                    }
+                    (
+                        PlaceStep::Field { struct_tp, offset },
+                        Type::Reference(d, _) | Type::Enum(d, true, _),
+                    ) => {
+                        let before = next.len();
+                        // A step that names the value's own type, or none, names no variant.
+                        let any_variant =
+                            *struct_tp == u16::MAX || self.data.def(d).known_type() == *struct_tp;
+                        for owner in std::iter::once(d).chain(self.data.children_of(d)) {
+                            let known = self.data.def(owner).known_type();
+                            if !any_variant && known != *struct_tp {
+                                continue;
+                            }
+                            let Some(Parts::Struct(fields) | Parts::EnumValue(_, fields)) = self
+                                .database
+                                .types
+                                .get(usize::from(known))
+                                .map(|k| &k.parts)
+                            else {
+                                continue;
+                            };
+                            let Some(field) = fields.iter().find(|f| f.position == *offset) else {
+                                continue;
+                            };
+                            let a = self.data.attr(owner, &field.name);
+                            if a >= self.data.attributes(owner) {
+                                return None;
+                            }
+                            next.push(self.data.attr_type(owner, a));
+                        }
+                        if next.len() == before {
+                            return None;
+                        }
+                    }
+                    _ => return None,
+                }
+            }
+            now = next;
         }
-        Some(t)
+        Some(now)
     }
 
     fn walk_decline_reason(
@@ -1287,14 +1307,16 @@ impl Parser {
                 // @PLN241 P1, report only — a move reaches a walk only on the walked vector
                 // or on one whose elements hold it; the declared types of the two places
                 // rule that out wherever they sit.
-                let walked: Option<Vec<Type>> =
-                    src_places.iter().map(|sp| self.place_type(sp)).collect();
-                let moved: Option<Vec<Type>> = direct_moves
-                    .iter()
-                    .chain(call_moves.iter())
-                    .filter(|mp| !reaches(mp) && shared(mp))
-                    .map(|mp| self.place_type(mp))
-                    .collect();
+                let flat = |ts: Option<Vec<Vec<Type>>>| ts.map(|v| v.concat());
+                let walked = flat(src_places.iter().map(|sp| self.place_types(sp)).collect());
+                let moved = flat(
+                    direct_moves
+                        .iter()
+                        .chain(call_moves.iter())
+                        .filter(|mp| !reaches(mp) && shared(mp))
+                        .map(|mp| self.place_types(mp))
+                        .collect(),
+                );
                 let why = match (walked, moved) {
                     (Some(walked), Some(moved)) => {
                         if moved

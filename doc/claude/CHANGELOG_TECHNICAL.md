@@ -15,7 +15,7 @@ All notable changes to the loft language and interpreter.
 - `(R-WalkPlain)` compared the TYPES OF TWO PARAMETERS to decide whether a move rooted at one
   could reach a walk rooted at the other (`data::store_sharing_params`), and registered the walk
   in the walk table when one could hold the other.  It now compares the moved PLACE's declared
-  type with the walked vector's (`Parser::place_type`, `data::type_may_hold`): a move reaches a
+  type with the walked vector's (`Parser::place_types`, `data::type_may_hold`): a move reaches a
   walk only on the walked vector or on one whose elements hold it.  A walk every such mover is
   apart from keeps its plain step.  `LOFT_NO_WALK_APART=1` registers it as before.
 - The decline reason `move` is split by where the movers sit: `move_body`, `move_callee`,
