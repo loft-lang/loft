@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a removal under a walk, followed at compile time (README.md § C13 steps 4 and 5).
+// `u3` by hand with no table: the callee that may remove any element is compiled in a form that takes the walk's position by `&` and a place for the kept value (a one-element vector the caller owns, the element's own shape), and carries the fix-up at its own removal; the caller re-aims its link once, after the call.
+// EXPECT: one:11 three:13 four:14 kept:two:12
+struct Rec { n: integer, t: text }
+fn mk() -> vector<Rec> { [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }, Rec { n: 4, t: "four" }] }
+fn names(v: vector<Rec>) -> text { r = ""; for e in v { if r != "" { r += " "; } r += "{e.t}:{e.n}"; } r }
+fn strike_at(v: vector<Rec>, target: integer, at: &integer, keep: &vector<Rec>) {
+  if v[target].n == 2 {
+    if target == at { keep[0] = v[target]!; at = -1; } else if target < at { at -= 1; }
+    v.remove(target);
+  }
+}
+fn main() {
+  v = mk(); keep = [Rec { n: 0, t: "" }]; i = 0;
+  while i < len(v) {
+    at = i; target = i;
+    strike_at(v, target, at, keep);
+    e = &keep[0];
+    if at >= 0 { e = &v[at]; }
+    e.n += 10;
+    i = if at < 0 { i } else { at + 1 };
+  }
+  println("{names(v)} kept:{keep[0].t}:{keep[0].n}");
+}

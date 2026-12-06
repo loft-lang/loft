@@ -551,15 +551,20 @@ element](p3-element-links.md#a-link-that-follows-its-element--how-hard-measured-
 | 1 | growth and an insert under a link in its own frame: the link is its container and an index, and the compiler emits the fix-up at the move.  Nothing at a use | the refusal of `e = &v[1]; v += [x]; e.n = 20`; C12 in a frame | **appends built (@C191, P3-D38):** `element-link/c1a`, `c8a`, `s9` run, a loop's appends included; an insert stays refused; by hand `follow/h1`, `element-link/s1`–`s3` |
 | 2 | across a call: a second form of the callee that takes the container and the index, chosen at the call site | C12 across a call; P3-R1 then breaks no running program | `alias/q22`, `element-link/c2a`, `s5` |
 | 3 | a call through a function value inside a link's window counts as a move, as it does for a walk | P3-D13 for an element | `element-link/f1`–`f4`, `s7` |
-| 4 | the loop variable and `e#index` read the place the walk follows; `(I-Item)` copies at the removal of that element only | P3-D15, and the writes `(I-Item)` loses today | `follow/v1`, `v2`, `u3`, `u8` — needs C14; `u1` runs by proof (@C190, P3-D37) |
-| 5 | a removal under a local link, and under a `&Rec` parameter | the last refusal a move causes | `follow/l1`, `u5` — needs C14 |
+| 4 | the loop variable and `e#index` follow a removal by a fix-up the compiler writes AT the removal — one off when it lies before the element, the value kept and the variable re-aimed at it when it IS the element (C14); a callee that removes takes the walk's position by `&` in a second form.  A use reads nothing; `(I-Item)` copies only where the remover cannot be seen | P3-D15, and the writes `(I-Item)` loses today | `follow/v1`, `v2`, `u3`, `u8`; by hand `follow/h3`, `h4`; `u1` runs by proof (@C190, P3-D37) |
+| 5 | a removal under a local link, and under a `&Rec` parameter: the same fix-up, the callee in its second form.  A remover the compiler cannot see keeps the refusal | the last refusal a visible move causes | `follow/l1`, `u5` |
 
-Steps 1–3 are compile-time and need no table.  Steps 4 and 5 reach the table only where
-the proof fails; step 4 adds no registration, since a walk that moves its own vector is
-registered today.  **Assumed, not measured** — each for the builder to probe before its
-step: the code a second form adds; a keyed element's lookup at each use; that a link's
-proof is the walk's analysis with a shorter window; what a use of a registered link
-costs.  A reorder stays refused or halted, as `(I-Position)` says of a walk.
+Every step is compile-time and none reads a table (owner, 2026-12-06): a link or a loop
+variable costs a compare at the move it follows and nothing at a use, and what the compiler
+cannot see is refused (a link) or copied as today (a loop variable).  The lowering, its hand
+forms and where it stops: [p3-element-links.md § A removal followed at compile
+time](p3-element-links.md#a-removal-followed-at-compile-time-2026-12-06).  The second form
+of a callee is a mode of the variant registry @PLN239 P4 S4 builds
+([p4-variant-registry.md](../239-runtime-lifetime-removal/p4-variant-registry.md)).
+**Assumed, not measured** — for the builder to probe before its step: the code a second
+form adds; a keyed element's lookup at each use; that a link's proof is the walk's
+analysis with a shorter window.  A reorder stays refused or halted, as `(I-Position)` says
+of a walk.
 
 ## C14 — a link whose own element is removed (ruled)
 

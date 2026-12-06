@@ -174,6 +174,9 @@ recursion moves its subtree in and out and costs 145 µs against 142 µs for its
 
 - **@PLN236 P2-R1** (a bind copies, @C181) — P3 builds on its `ViewWalk`; the per-local
   elision is P3's change to it.
+- **@PLN236 C13** (a link follows its element) — its second form of a callee is a mode of
+  the variant registry P4 S4 builds; the modes of one call are chosen together
+  ([p4-variant-registry.md](p4-variant-registry.md)).
 - **loft#2747** — closed by the owner (2026-12-05) and carried here: main still answers the
   issue's program wrong until P5 lands.  Its take-over (M6) is superseded by P5: S4's static
   move covers every shape a move can (p5-p8-design.md § S4 records), S9's copy the rest — an

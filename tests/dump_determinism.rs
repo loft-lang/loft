@@ -16,6 +16,10 @@
 //! at another binary, which is how it was falsified: against the binary before the fix
 //! (`rebind_orig` still a `HashMap`) `177-reclaim-early-return` read 3 distinct dumps in
 //! 6 runs; against the fix, 1.
+//!
+//! The releases are `OpFreeRef` where @PLN239 P4 proves the guard never answers otherwise
+//! (a rebound parameter's entry witness, a live call buffer) and `OpFreeRefIfDistinct`
+//! elsewhere; the order is the property either way, so the presence check reads both.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -49,10 +53,7 @@ fn same_dump_every_run(file: &str) {
     const RUNS: usize = 6;
     let dumps: BTreeSet<String> = (0..RUNS).map(|_| dump(file)).collect();
     assert!(
-        dumps
-            .iter()
-            .next()
-            .is_some_and(|d| d.contains("OpFreeRefIfDistinct")),
+        dumps.iter().next().is_some_and(|d| d.contains("OpFreeRef")),
         "{file}: the dump no longer carries the releases this guard watches — pick another file"
     );
     assert_eq!(
