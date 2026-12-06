@@ -1044,6 +1044,10 @@ impl ViewWalk<'_> {
 
     /// An `if`: the condition, then each arm from the state before the `if`, then the state
     /// either path leaves.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "each arm restores every piece of the walk's state in one loop; split, the restore would scatter"
+    )]
     fn walk_if(&mut self, cond: &Value, t: &Value, e: &Value) {
         // The condition is evaluated before either branch and is not part of one.
         self.leaf(cond);
@@ -1061,8 +1065,8 @@ impl ViewWalk<'_> {
         let own_before = self.maybe_own.clone();
         let written_before = self.written.clone();
         // @C191 — a link's bind holds after the `if` only where both arms agree on it.
-        let binds_before = self.reaim.as_ref().map(|r| r.binds.clone());
-        let mut bind_ends: [std::collections::HashMap<u16, Value>; 2] = Default::default();
+        let (binds_before, mut bind_ends) =
+            (self.reaim.as_ref().map(|r| r.binds.clone()), [None, None]);
         let mut writtens: [HashMap<u16, u32>; 2] = Default::default();
         let mut owns: [HashSet<u16>; 2] = Default::default();
         // Two arms, two slots: an `if` is walked in every function of every program,
@@ -1080,9 +1084,7 @@ impl ViewWalk<'_> {
             self.view_index.clone_from(&index_before);
             self.maybe_own.clone_from(&own_before);
             self.written.clone_from(&written_before);
-            if let (Some(r), Some(b)) = (self.reaim.as_mut(), binds_before.as_ref()) {
-                r.binds.clone_from(b);
-            }
+            self.reaim_arm_start(binds_before.as_ref());
             match branch {
                 Value::Block(b) => self.scoped(&b.operators),
                 Value::Insert(ops) => self.scoped(ops),
@@ -1105,9 +1107,7 @@ impl ViewWalk<'_> {
             indices[arm] = std::mem::take(&mut self.view_index);
             owns[arm] = std::mem::take(&mut self.maybe_own);
             writtens[arm] = std::mem::take(&mut self.written);
-            if let Some(r) = self.reaim.as_mut() {
-                bind_ends[arm] = std::mem::take(&mut r.binds);
-            }
+            bind_ends[arm] = self.reaim.as_mut().map(|r| std::mem::take(&mut r.binds));
         }
         // An arm that ends in `return` leaves the function: nothing it disturbed or
         // left open reaches the statements after the `if`, so the state there is the
@@ -1119,8 +1119,8 @@ impl ViewWalk<'_> {
             [false, true] => Some(0),
             _ => None,
         };
-        if let Some(r) = self.reaim.as_mut() {
-            r.merge_arms(bind_ends, kept);
+        if let (Some(r), [Some(t), Some(e)]) = (self.reaim.as_mut(), bind_ends) {
+            r.merge_arms([t, e], kept);
         }
         if let Some(k) = kept {
             (self.open, self.shaken, self.view_keys) = ends.swap_remove(k);
@@ -1458,40 +1458,7 @@ impl ViewWalk<'_> {
             }
         }
         // A growth ends the views deeper than the container it grows (`shake_places_keyed`).
-        // @C191 — in the re-aim mode a link the statement can be followed past stays open.
-        let followed = self.followable_links(stmt);
-        let before: Vec<(u16, Option<Disturbance>, Option<Disturbance>)> = followed
-            .iter()
-            .map(|v| (*v, self.shaken.get(v).copied(), self.out.get(v).copied()))
-            .collect();
-        for (place, at) in grown_containers(stmt, self.data, self.function, self.database) {
-            self.shake_deeper_through_views(
-                place,
-                at.depth,
-                at.index,
-                ViewCause::Grown,
-                Some(at.deepest),
-            );
-        }
-        for (view, shaken, out) in before {
-            if self.shaken.get(&view).copied() == shaken {
-                continue;
-            }
-            match shaken {
-                Some(d) => self.shaken.insert(view, d),
-                None => self.shaken.remove(&view),
-            };
-            match out {
-                Some(d) => self.out.insert(view, d),
-                None => self.out.remove(&view),
-            };
-            if let Some(r) = self.reaim.as_mut() {
-                r.pending
-                    .entry(view)
-                    .or_default()
-                    .push(std::ptr::from_ref(stmt));
-            }
-        }
+        self.disturb_grown(stmt);
         let mut established = established_stores(stmt, self.function, self.data, Establish::Inline);
         if let Some(t) = self.null_released(stmt) {
             established.insert(t);
@@ -1880,6 +1847,45 @@ impl ViewWalk<'_> {
         self.reaim_after(stmt);
     }
 
+    /// The growths in `stmt` shake the views deeper than their containers.  @C191 — in the
+    /// re-aim mode a link the statement can be followed past stays open, and the statement is
+    /// remembered as one it may be bound again after.
+    fn disturb_grown(&mut self, stmt: &Value) {
+        let followed = self.followable_links(stmt);
+        let before: Vec<(u16, Option<Disturbance>, Option<Disturbance>)> = followed
+            .iter()
+            .map(|v| (*v, self.shaken.get(v).copied(), self.out.get(v).copied()))
+            .collect();
+        for (place, at) in grown_containers(stmt, self.data, self.function, self.database) {
+            self.shake_deeper_through_views(
+                place,
+                at.depth,
+                at.index,
+                ViewCause::Grown,
+                Some(at.deepest),
+            );
+        }
+        for (view, shaken, out) in before {
+            if self.shaken.get(&view).copied() == shaken {
+                continue;
+            }
+            match shaken {
+                Some(d) => self.shaken.insert(view, d),
+                None => self.shaken.remove(&view),
+            };
+            match out {
+                Some(d) => self.out.insert(view, d),
+                None => self.out.remove(&view),
+            };
+            if let Some(r) = self.reaim.as_mut() {
+                r.pending
+                    .entry(view)
+                    .or_default()
+                    .push(std::ptr::from_ref(stmt));
+            }
+        }
+    }
+
     /// @C191 — the links a growth in `stmt` may leave open in the re-aim mode: bound by a pure
     /// projection, not ended by any event yet, not named by `stmt`, which a block holds, whose
     /// every growth is an append, and not the loop's edge, whose growth comes before uses of
@@ -1905,6 +1911,13 @@ impl ViewWalk<'_> {
             .copied()
             .filter(|e| !named.contains(e) && !self.shaken.contains_key(e))
             .collect()
+    }
+
+    /// @C191 — an arm of an `if` starts from the binds before it.
+    fn reaim_arm_start(&mut self, before: Option<&std::collections::HashMap<u16, Value>>) {
+        if let (Some(r), Some(b)) = (self.reaim.as_mut(), before) {
+            r.binds.clone_from(b);
+        }
     }
 
     /// @C191 — after a statement: the binds it ends or records (`Reaim::after_statement`).

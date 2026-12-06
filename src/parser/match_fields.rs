@@ -1879,10 +1879,15 @@ impl Parser {
     /// on `self.lexer`. Passes `self.database` alongside `self.data` so `Stores::field_position`
     /// can match field-number growths against byte-offset views using the struct layouts
     /// registered during declaration (`u16::MAX` when unknown).
+    ///
+    /// @C191 — first a `&` element link is bound again after each append it follows
+    /// (`scopes::link_reaim`), so the refusal reads the re-bound body.
     pub(crate) fn check_reshape_under_reference(&mut self) {
-        // @C191 — a `&` element link is bound again after a growth in its own frame that
-        // leaves it naming its element, before the refusal reads the bodies.
         crate::scopes::reaim_element_links(&mut self.data, &self.database);
+        self.refuse_reshape_under_reference();
+    }
+
+    fn refuse_reshape_under_reference(&mut self) {
         for r in crate::scopes::reshape_refusals(&self.data, &self.database) {
             let pos = crate::lexer::Position {
                 file: crate::lexer::intern_file(&r.file),

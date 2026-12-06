@@ -3754,13 +3754,16 @@ fn b_ref_reshape_callee_removal_under_local_amp_link_is_error() {
 /// converts between them, and the refusal walk ran with no store — so `grown_containers` left
 /// every field-qualified growth uncollected.  The materialise walk always had the store, which is
 /// why that side copied the link and told the author while this side said nothing.
+///
+/// The index is written after the bind, so the link cannot be bound again after the growth
+/// (`@FR-B-Ref-Reshape`, @C191): bound by an unchanged projection it follows its element.
 #[test]
 fn b_ref_reshape_growth_of_a_field_container_under_amp_link_is_error() {
     code!(
         "struct Box { n: integer } \
          struct Bag { v: vector<Box>, tag: integer } \
          fn test() { b = Bag { v: [Box { n: 11 }, Box { n: 22 }], tag: 0 }; \
-           c = &b.v[0]; b.v += [Box { n: 33 }]; c.n = 99; print(\"{b.v[0].n}\\n\"); }"
+           k = 0; c = &b.v[k]; k = 1; b.v += [Box { n: 33 }]; c.n = 99; print(\"{b.v[0].n}\\n\"); }"
     )
     .error(
         "cannot grow `b` while `c` references a place inside it — a container that outgrows its \
