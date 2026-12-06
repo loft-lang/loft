@@ -189,6 +189,13 @@ impl Parser {
         {
             return None;
         }
+        let mut order = MoveOrder::default();
+        for s in &ops[1..] {
+            order.visit(s, vectors, ids, false);
+        }
+        if order.unfollowable {
+            return None;
+        }
         let keep_tp = self.vars.tp(first).without_deps();
         let kt = match keep_tp.base() {
             Type::Reference(d, _) | Type::Enum(d, true, _) => {
@@ -307,10 +314,16 @@ impl Parser {
                 })
                 .collect();
             let reaim = self.reaim(&vector, lv, w);
-            ops.push(v_if(
-                Value::Var(own),
-                v_block(kept, Type::Void, "walk follow"),
-                v_block(reaim, Type::Void, "walk follow"),
+            // Named for the scope pass: a move whose fix-up holds this block leaves the loop
+            // variable naming its element, and so does not end it (`index_proof::followed_moves`).
+            ops.push(v_block(
+                vec![v_if(
+                    Value::Var(own),
+                    v_block(kept, Type::Void, "walk follow"),
+                    v_block(reaim, Type::Void, "walk follow"),
+                )],
+                Type::Void,
+                "walk follow reaim",
             ));
         }
         ops.push(Value::Var(r));
@@ -331,7 +344,11 @@ impl Parser {
         );
         let mut then = vec![fix];
         if let Some(lv) = w.views {
-            then.extend(self.reaim(&vector, lv, w));
+            then.push(v_block(
+                self.reaim(&vector, lv, w),
+                Type::Void,
+                "walk follow reaim",
+            ));
         }
         ops.push(v_if(
             inserted,
@@ -422,6 +439,39 @@ fn drop_followed_moves(s: &mut Value, vectors: &[Value], ids: FollowIds) {
         return;
     }
     s.for_each_child_mut(&mut |c| drop_followed_moves(c, vectors, ids));
+}
+
+/// Is every removal of the walked vector the LAST move its pass can make?  After a removal
+/// the loop variable may be the kept copy (its own element went) or a view re-aimed into
+/// the vector, and which of the two is decided as the pass runs; a later move's re-aim
+/// cannot tell them apart without a test of the variable's state, which the lowering does
+/// not make (`@FR-I-Item`).  So a move textually after a removal, or a removal inside a loop
+/// of the body (it may run again), leaves the loop variable to the copy.
+#[derive(Default)]
+struct MoveOrder {
+    removed: bool,
+    unfollowable: bool,
+}
+
+impl MoveOrder {
+    fn visit(&mut self, node: &Value, vectors: &[Value], ids: FollowIds, in_loop: bool) {
+        if self.unfollowable {
+            return;
+        }
+        // Matched bare: a `Span` hands its node to the walk below.
+        let removal = matches!(node, Value::Call(d, args)
+            if *d == ids.remove && names_walked(args.first(), vectors));
+        let insert = matches!(node, Value::Call(d, args)
+            if *d == ids.insert && names_walked(args.first(), vectors));
+        if removal || insert {
+            if self.removed || (removal && in_loop) {
+                self.unfollowable = true;
+            }
+            self.removed |= removal;
+        }
+        let in_loop = in_loop || matches!(node, Value::Loop(_));
+        node.for_each_child(&mut |c| self.visit(c, vectors, ids, in_loop));
+    }
 }
 
 fn names_walked(arg: Option<&Value>, vectors: &[Value]) -> bool {

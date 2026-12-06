@@ -311,10 +311,16 @@ fn followed_moves(
         });
         ix
     };
+    // Only a move the parser re-aimed the loop variable beside: one it left alone (a move
+    // after a removal, `walk_follow::MoveOrder`) still ends the loop variable, which is copied.
+    let reaimed = |n: &Value| {
+        n.any_node(&mut |c| matches!(c, Value::Block(b) if b.name == "walk follow reaim"))
+    };
     let mut lists: Vec<&[Value]> = Vec::new();
     code.walk(&mut |n| match n {
         Value::Block(b) => {
             if b.name == "walk follow remove"
+                && reaimed(n)
                 && let Some(ix) = written_ix(n)
             {
                 n.walk(&mut |c| {
@@ -338,6 +344,7 @@ fn followed_moves(
                 && data.def(*d).name() == "OpInsertVector"
                 && let Value::If(_, then, _) = pair[1].unspan()
                 && matches!(then.unspan(), Value::Block(b) if b.name == "walk follow insert")
+                && reaimed(then)
                 && let Some(ix) = written_ix(&pair[1])
             {
                 at.insert(std::ptr::from_ref(rhs.unspan()), ix);
