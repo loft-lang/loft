@@ -1209,9 +1209,24 @@ fn record_param_or_capture_replace(
     }
 }
 
+/// The functions each called local can hold, with the closure record a lambda's value carries
+/// (`(d_nr, closure var)`).  A local is answered only where EVERY bind of it names a function:
+/// a lambda or a function reference (`FnRef`), a named function bound to it (`g = flip`, which
+/// arrives as its definition number — a variable that is called is a function, so an integer
+/// bound to it is one), or a copy of a local answered the same way.  A local bound anywhere
+/// from something else — a parameter, a call's answer — may hold any function and is left out,
+/// so a walk calling it stays an opaque call (`walk_decline_reason`), never one taken to hold
+/// only the functions some of its binds name (@C187's reading for the scope pass).
 pub(crate) fn collect_fnref_targets(code: &Value) -> HashMap<u16, Vec<(u32, u16)>> {
+    let mut called: HashSet<u16> = HashSet::default();
+    code.walk(&mut |n| {
+        if let Value::CallRef(fv, _) = n {
+            called.insert(*fv);
+        }
+    });
     let mut direct: HashMap<u16, Vec<(u32, u16)>> = HashMap::default();
     let mut copies: Vec<(u16, u16)> = Vec::new();
+    let mut unknown: HashSet<u16> = HashSet::default();
     code.walk(&mut |n| {
         if let Value::Set(lhs, rhs) = n {
             let mut found = false;
@@ -1231,8 +1246,24 @@ pub(crate) fn collect_fnref_targets(code: &Value) -> HashMap<u16, Vec<(u32, u16)
                 }
                 _ => {}
             });
-            if !found && let Value::Var(src) = rhs.unspan() {
-                copies.push((*lhs, *src));
+            if found || !called.contains(lhs) {
+                if !found && let Value::Var(src) = rhs.unspan() {
+                    copies.push((*lhs, *src));
+                }
+                return;
+            }
+            match rhs.unspan() {
+                Value::Null => {}
+                Value::Int(d) => match u32::try_from(*d) {
+                    Ok(d) => push_unique(direct.entry(*lhs).or_default(), (d, u16::MAX)),
+                    Err(_) => {
+                        unknown.insert(*lhs);
+                    }
+                },
+                Value::Var(src) => copies.push((*lhs, *src)),
+                _ => {
+                    unknown.insert(*lhs);
+                }
             }
         }
     });
@@ -1240,6 +1271,9 @@ pub(crate) fn collect_fnref_targets(code: &Value) -> HashMap<u16, Vec<(u32, u16)
     while changed {
         changed = false;
         for &(dst, src) in &copies {
+            if (unknown.contains(&src) || !direct.contains_key(&src)) && called.contains(&dst) {
+                changed |= unknown.insert(dst);
+            }
             if let Some(ts) = direct.get(&src).cloned() {
                 let entry = direct.entry(dst).or_default();
                 for t in ts {
@@ -1251,6 +1285,7 @@ pub(crate) fn collect_fnref_targets(code: &Value) -> HashMap<u16, Vec<(u32, u16)
             }
         }
     }
+    direct.retain(|v, _| !unknown.contains(v));
     direct
 }
 
