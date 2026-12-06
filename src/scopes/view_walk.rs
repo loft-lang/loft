@@ -864,7 +864,7 @@ impl ViewWalk<'_> {
         disturbed: Option<&DisturbedParams>,
         database: &crate::database::Stores,
         start_line: u32,
-    ) -> Vec<(*const Value, u16, Value)> {
+    ) -> Vec<super::link_reaim::Rebind> {
         let mut walk = Self::start(
             code,
             function,
@@ -904,8 +904,11 @@ impl ViewWalk<'_> {
         let outer_ended = std::mem::replace(&mut self.ended_below, usize::MAX);
         self.loop_level = self.loop_level.saturating_add(1);
         let level = self.loop_level;
-        let reaim_entry = self.reaim.as_mut().map(|r| r.enter_loop(stmt, self.data));
-        self.disturb_loop_edge(stmt, level);
+        let reaim_entry = self
+            .reaim
+            .as_mut()
+            .map(|r| r.enter_loop(stmt, self.data, self.function));
+        let left = self.disturb_loop_edge(stmt, level);
         if let (Some(r), Some(entry)) = (self.reaim.as_mut(), reaim_entry.as_ref()) {
             r.start_pass(entry);
         }
@@ -922,7 +925,11 @@ impl ViewWalk<'_> {
         // and a third would start from the same one.
         let before: HashSet<u16> = self.shaken.keys().copied().collect();
         self.disturb_loop_edge(stmt, level);
-        if self.shaken.keys().any(|v| !before.contains(v)) || self.ended_below < floor {
+        // @C191 — a growth the first pass followed is confirmed by a use at the top of the
+        // next turn, which only the second pass reaches.
+        let followed = self.reaim.as_ref().is_some_and(|r| !r.pending.is_empty())
+            || left.iter().any(|v| self.shaken.contains_key(v));
+        if self.shaken.keys().any(|v| !before.contains(v)) || self.ended_below < floor || followed {
             if let (Some(r), Some(entry)) = (self.reaim.as_mut(), reaim_entry.as_ref()) {
                 r.start_pass(entry);
             }
@@ -942,10 +949,41 @@ impl ViewWalk<'_> {
 
     /// A loop's whole body shaken at once, ahead of its walk: what it records is provisional,
     /// to be replaced by the disturbing statement's own record when the walk reaches it.
-    fn disturb_loop_edge(&mut self, stmt: &Value, level: u8) {
+    /// The loop's whole-body shake.  @C191 — a `&` link whose container the body only grows,
+    /// in its own statements, is left to the body's walk, and returned: the body shakes it at
+    /// the growth, a re-bind after the growth opens it again, and the second pass — run
+    /// whenever such a link is still shaken at the end of the first — carries a growth no
+    /// re-bind follows to the next turn's uses, as the whole-body shake did.
+    fn disturb_loop_edge(&mut self, stmt: &Value, level: u8) -> Vec<u16> {
         let outer = std::mem::replace(&mut self.loop_edge, level);
+        let links: Vec<(u16, Option<Disturbance>, Option<Disturbance>)> = self
+            .open
+            .iter()
+            .flatten()
+            .map(|(v, _, _)| *v)
+            .filter(|v| super::link_reaim::enabled() && self.function.is_amp_link(*v))
+            .map(|v| (v, self.shaken.get(&v).copied(), self.out.get(&v).copied()))
+            .collect();
         self.disturb(stmt);
+        let mut left = Vec::new();
+        for (view, shaken, out) in links {
+            let now = self.shaken.get(&view).copied();
+            if now == shaken || !now.is_some_and(|d| d.cause == ViewCause::Grown && d.via.is_none())
+            {
+                continue;
+            }
+            left.push(view);
+            match shaken {
+                Some(d) => self.shaken.insert(view, d),
+                None => self.shaken.remove(&view),
+            };
+            match out {
+                Some(d) => self.out.insert(view, d),
+                None => self.out.remove(&view),
+            };
+        }
         self.loop_edge = outer;
+        left
     }
 
     /// Descend in SOURCE ORDER, because the whole point is which came first.
@@ -1921,7 +1959,10 @@ impl ViewWalk<'_> {
     }
 
     /// @C191 — an arm of an `if` starts from the binds before it.
-    fn reaim_arm_start(&mut self, before: Option<&std::collections::HashMap<u16, Value>>) {
+    fn reaim_arm_start(
+        &mut self,
+        before: Option<&std::collections::HashMap<u16, super::link_reaim::Bind>>,
+    ) {
         if let (Some(r), Some(b)) = (self.reaim.as_mut(), before) {
             r.binds.clone_from(b);
         }
