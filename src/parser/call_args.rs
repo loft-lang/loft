@@ -7,8 +7,8 @@
 //! which caller frame a returned view borrows from, what a fn-ref value publishes.
 
 use super::{
-    ConstHandOff, Deps, HashMap, Level, Parser, Position, Type, Value, callee_param_reassigns,
-    callee_param_rebinds_owned, diagnostic_format, v_block, v_set,
+    ConstHandOff, Deps, HashMap, Level, Parser, Position, Type, Value, callee_param_rebinds_owned,
+    diagnostic_format, v_block, v_set,
 };
 
 impl Parser {
@@ -344,7 +344,10 @@ impl Parser {
             // reads after the call is the dead store its body-written spelling is (F-ParamRebind:
             // the caller two frames up never sees it).  Asked of a callee that reassigns that
             // parameter at all; one that only reads through its `&` writes nothing back.  A callee
-            // with no body (a native operator) is not asked: it has no assignment to find.
+            // with no body (a native operator) is not asked: it has no assignment to find.  A
+            // record written INTO the place (`OpCopyRecord(src, p, kt)`, @C185) replaces the value
+            // as a rebind does, so `callee_param_whole_writes` answers, not what a callee
+            // displaces (`callee_param_reassigns`).
             if !self.first_pass
                 && matches!(tp.base(), Type::RefVar(_))
                 && let Value::Var(v) = actual_code.unspan()
@@ -356,7 +359,7 @@ impl Parser {
             {
                 let v = *v;
                 let mut cache: HashMap<u32, Vec<bool>> = HashMap::new();
-                if callee_param_reassigns(d_nr, &self.data, &mut cache)
+                if super::closures::callee_param_whole_writes(d_nr, &self.data, &mut cache)
                     .get(nr)
                     .copied()
                     .unwrap_or(false)
