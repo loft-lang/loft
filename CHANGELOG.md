@@ -73,8 +73,10 @@ a second `match`, or through a `&` parameter — left `b.e` empty.  It now holds
 
 **A link to an element survives an append to its vector.**  `e = &v[1]; v += [x]; e.n = 20`
 used to be refused; it now sets the element `e` named.  The same holds for a link into a vector
-an element holds and for an in-line field of an element.  An insert, a removal, or an index
-changed after the link was made is still refused, as is an append made inside a called function.
+an element holds, for an in-line field of an element, across the appends of a loop, and when
+the index variable changes after the link was made.  An insert or a removal is still refused,
+as is an append made inside a called function.  A refusal on a line that both gives a vector
+its value and appends to it now names the append, not a new value.
 
 **A loop that removes later elements keeps writing to the current one.**  In
 `for e in v { … while k > e#index { … v.remove(k) … } e.n += 100 }` the write through `e` now
