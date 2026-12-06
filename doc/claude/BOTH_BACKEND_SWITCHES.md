@@ -483,6 +483,15 @@ the subject's place (`@FR-P-Cap-View`), so a whole write of the subject from it 
 copies the record the write has just released (`null`).  Guards
 `loft-suite/rules/binding/P-Cap-View/a-capture-nested-in-a-capture-is-a-view-of-the-subjects-place.loft`.
 
+**A growth's reach (`@FR-B-Disturb`, @C189, default-ON, both backends, scope pass):** a growth
+ends the places one element read below its container and none deeper, in the walk (its
+`reach`) and at a call handed the container and an element beside it (`arg_element_depth`).
+**`LOFT_NO_GROWTH_REACH=1`** ends every place below a grown container again, which refuses
+`e = &c.teams[1].parts[1]; c.teams += [t]; e.n = 20`.  It is the first bisect step for a link
+or view into an inner collection that reads a wrong value after its holder's container grew.
+Guards `loft-suite/rules/binding/B-Disturb/a-growth-leaves-a-place-inside-a-collection-an-element-holds.loft`
+and `…/a-growth-ends-the-places-one-element-read-below-its-container.loft`.
+
 **A match lowered once per arm (`@FR-M-Once`, default-ON, both backends, parse time):** a
 guarded arm folds its guard into its own condition (`parser::control::guarded_arm`), so a
 failed guard reaches the next arm by control flow and no arm is lowered twice;

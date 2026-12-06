@@ -289,7 +289,11 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   renumbers every later position — collections.md Col-Remove),
                   GROWING it (an append, an insert or a keyed add: a container that
                   outgrows its allocation is copied into a larger record and every
-                  element moves), RE-KEYING an element (writing a key field: the record
+                  element moves — its own bytes, inline fields with them; a place a
+                  further element read reaches lies in a collection an element holds,
+                  a record of its own that stays, layout.md L-Ref, so a growth ends the
+                  places one element read below the container and none deeper, @C189),
+                  RE-KEYING an element (writing a key field: the record
                   moves, or becomes reachable by no key), REASSIGNING the container
                   itself (`bx = T{…}` leaves the place with nothing to point at), and
                   OVERWRITING a record that holds the place (`o.inner = other`,

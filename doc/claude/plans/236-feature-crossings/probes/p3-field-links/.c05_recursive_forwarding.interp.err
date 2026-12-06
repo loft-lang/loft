@@ -1,0 +1,13 @@
+warning[tail-call-not-jumped]: `rinsert` calls itself in tail position, but this call stays an ordinary call, which stops at 10 000 frames: parameter `slot` (a `&Tree?`) can only be passed through as itself here.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/c05_recursive_forwarding.loft:11:122
+   |
+11 | fn rinsert(slot: &Tree?, k: integer) { if slot == null { slot = Tree { key: k }; return; } if k < slot.key { rinsert(slot.left, k); } else { rinsert(slot.right, k); } }
+   |                                                                                                                          ^
+
+warning[tail-call-not-jumped]: `append` calls itself in tail position, but this call stays an ordinary call, which stops at 10 000 frames: parameter `slot` (a `&L?`) can only be passed through as itself here.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/c05_recursive_forwarding.loft:12:94
+   |
+12 | fn append(slot: &L?, v: integer) { if slot == null { slot = L { v: v }; return; } append(slot.next, v); }
+   |                                                                                              ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`

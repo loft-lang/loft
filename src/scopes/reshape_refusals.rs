@@ -351,6 +351,28 @@ fn names_element_in(value: &Value, place: ParamPlace, function: &Function, data:
 /// Deliberately NOT folded into [`peel_stack_ref`]: that one answers which variable a `&`
 /// CONTAINER argument names, where no lift is involved, and widening it would quietly change
 /// what @PLN130 F8's `established_stores` treats as a reassignment.
+/// @C189 (`@FR-B-Disturb`) — the root and the number of element reads of the place an
+/// argument names, where the argument reads that place itself: `f(c.teams[1].parts[1], c)` is
+/// `c`, two.  The temp a lifting preamble binds is read through its `Set`; a variable bound
+/// earlier is `None`, so nothing is spared on it.
+fn arg_element_depth(arg: &Value, data: &Data) -> Option<(u16, u8)> {
+    let read = |v: &Value| {
+        crate::use_analysis::projection_place_depth(data, v).map(|((root, _), d)| (root, d))
+    };
+    let Value::Var(t) = arg_target(arg, data) else {
+        return read(arg.tail());
+    };
+    let mut found = None;
+    arg.walk(&mut |n| {
+        if let Value::Set(s, rhs) = n
+            && *s == *t
+        {
+            found = read(rhs);
+        }
+    });
+    found
+}
+
 fn arg_target<'a>(arg: &'a Value, data: &Data) -> &'a Value {
     let mut inner = arg.tail().unspan();
     if let Value::Call(gf, gargs) = inner
@@ -925,10 +947,7 @@ fn def_reshape_refusals(
                 .map(|&(_, cvar)| {
                     (
                         (cvar, ANY_FIELD),
-                        ContainerAt {
-                            depth: 0,
-                            index: None,
-                        },
+                        ContainerAt::at(0, None),
                     )
                 })
         };
@@ -959,10 +978,7 @@ fn def_reshape_refusals(
                     places.push((
                         (i, ANY_FIELD),
                         ViewCause::Reshaped,
-                        ContainerAt {
-                            depth: 0,
-                            index: None,
-                        },
+                        ContainerAt::at(0, None),
                     ));
                 }
             }
@@ -972,10 +988,7 @@ fn def_reshape_refusals(
                 (
                     (*k, ANY_FIELD),
                     ViewCause::Reshaped,
-                    ContainerAt {
-                        depth: 0,
-                        index: None,
-                    },
+                    ContainerAt::at(0, None),
                 )
             }));
         }
@@ -992,10 +1005,7 @@ fn def_reshape_refusals(
                 // The place as before (the callee's own depth left out, which keeps the
                 // field the views are matched on); the depth the disturbed record sits at
                 // with it.
-                let top = ContainerAt {
-                    depth: 0,
-                    index: None,
-                };
+                let top = ContainerAt::at(0, None);
                 let place = compose_param_at(base, base_at, inner, top).0;
                 (place, compose_param_at(base, base_at, inner, inner_at).1)
             }) else {
@@ -1054,6 +1064,17 @@ fn def_reshape_refusals(
                     continue;
                 }
                 if !arg_references_element_in(arg, place, &def.code, function, data) {
+                    continue;
+                }
+                // @C189 — a growth moves the bytes of its container's elements only: an
+                // element read further below lies in a collection one of them holds, which
+                // keeps its record (`c.teams += …` beside `c.teams[1].parts[1]`).
+                if cause == ViewCause::Grown
+                    && super::disturbance::growth_reach()
+                    && arg_element_depth(arg, data).is_some_and(|(root, d)| {
+                        root == place.0 && d > place_at.deepest.saturating_add(1)
+                    })
+                {
                     continue;
                 }
                 let Ok(j16) = u16::try_from(j) else { continue };

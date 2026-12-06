@@ -273,10 +273,7 @@ pub(super) fn released_children_except_slot(
         {
             for c in function.tp(*lv).depend() {
                 if !function.is_compiler_generated(c) {
-                    let at = out.entry((c, ANY_FIELD)).or_insert(ContainerAt {
-                        depth: 0,
-                        index: None,
-                    });
+                    let at = out.entry((c, ANY_FIELD)).or_insert(ContainerAt::at(0, None));
                     at.depth = 0;
                 }
             }
@@ -297,10 +294,7 @@ pub(super) fn released_children_except_slot(
                 {
                     for c in function.tp(*lv).depend() {
                         if !function.is_compiler_generated(c) {
-                            let at = out.entry((c, ANY_FIELD)).or_insert(ContainerAt {
-                                depth: 0,
-                                index: None,
-                            });
+                            let at = out.entry((c, ANY_FIELD)).or_insert(ContainerAt::at(0, None));
                             at.depth = 0;
                         }
                     }
@@ -340,10 +334,9 @@ pub(super) fn released_children_except_slot(
         if let Some(field) = field
             && let Some((place, depth)) = named_place_depth(field, data)
         {
-            let at = out
-                .entry(place)
-                .or_insert(ContainerAt { depth, index: None });
-            at.depth = at.depth.min(depth);
+            out.entry(place)
+                .and_modify(|at| at.merge(ContainerAt::at(depth, None)))
+                .or_insert(ContainerAt::at(depth, None));
         }
     });
     out
@@ -389,10 +382,7 @@ pub(super) fn overwritten_records(
                     let tp = raw & crate::keys::COPY_TP_MASK;
                     out.push(Overwrite {
                         place,
-                        at: ContainerAt {
-                            depth,
-                            index: crate::use_analysis::root_element_index(data, dst),
-                        },
+                        at: ContainerAt::at(depth, crate::use_analysis::root_element_index(data, dst)),
                         size: database.map(|db| u32::from(db.size(tp))),
                         homed: None,
                     });
@@ -402,10 +392,7 @@ pub(super) fn overwritten_records(
                 if let Some((place, depth)) = named_place_depth(field, data) {
                     out.push(Overwrite {
                         place,
-                        at: ContainerAt {
-                            depth: depth.saturating_add(1),
-                            index: crate::use_analysis::root_element_index(data, field),
-                        },
+                        at: ContainerAt::at(depth.saturating_add(1), crate::use_analysis::root_element_index(data, field)),
                         size: Some(4),
                         homed: None,
                     });
@@ -417,10 +404,7 @@ pub(super) fn overwritten_records(
                 {
                     out.push(Overwrite {
                         place,
-                        at: ContainerAt {
-                            depth: depth.saturating_add(1),
-                            index: crate::use_analysis::root_element_index(data, field),
-                        },
+                        at: ContainerAt::at(depth.saturating_add(1), crate::use_analysis::root_element_index(data, field)),
                         size: Some(4),
                         homed: None,
                     });
@@ -475,10 +459,7 @@ pub(super) fn cleared_tagged_slots(
             out.push((
                 Overwrite {
                     place,
-                    at: ContainerAt {
-                        depth,
-                        index: crate::use_analysis::root_element_index(data, slot),
-                    },
+                    at: ContainerAt::at(depth, crate::use_analysis::root_element_index(data, slot)),
                     size: Some(u32::from(db.size(kt))),
                     homed: homed_payload_pos(data, db, kt),
                 },
@@ -579,11 +560,9 @@ pub(super) fn grown_containers(
 ) -> HashMap<(u16, u32), ContainerAt> {
     let mut out: HashMap<(u16, u32), ContainerAt> = HashMap::default();
     let mut add = |place: (u16, u32), depth: u8, index: Option<(u32, i32)>| {
-        let g = out.entry(place).or_insert(ContainerAt { depth, index });
-        g.depth = g.depth.min(depth);
-        if g.index != index {
-            g.index = None;
-        }
+        out.entry(place)
+            .and_modify(|g| g.merge(ContainerAt::at(depth, index)))
+            .or_insert(ContainerAt::at(depth, index));
     };
     code.walk(&mut |v| {
         let Value::Call(d, args) = v else { return };
@@ -684,10 +663,52 @@ pub(super) fn grown_containers(
 /// and its root ([`named_place_depth`]), and the literal index of the one nearest the root when
 /// every event at that place used the same one ([`crate::use_analysis::root_element_index`]) —
 /// the proof a view of a DIFFERENT element is spared on.
+///
+/// `deepest` is the DEEPEST of the containers merged into one place, where `depth` is the
+/// shallowest: a growth moves the bytes of its own container's elements and nothing a further
+/// element read reaches (`@FR-B-Disturb`, @C189), so a growth at depth `d` ends the views at
+/// depth `d + 1` only — and a place grown at two depths ends the views between them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ContainerAt {
     pub depth: u8,
     pub index: Option<(u32, i32)>,
+    pub deepest: u8,
+}
+
+/// Past this many element reads a deepest growth is read as unbounded: a recursive callee
+/// composes its own growth one element deeper on every round, and [`ParamDisturbance::merge`]
+/// must move one way to a fixed point.
+const DEEPEST_BOUND: u8 = 16;
+
+/// @C189 — whether a growth is bounded by [`ContainerAt::deepest`]; `LOFT_NO_GROWTH_REACH=1`
+/// ends every place below a grown container again, the first step of a bisect.
+pub(crate) fn growth_reach() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_GROWTH_REACH").is_some())
+}
+
+impl ContainerAt {
+    /// A container reached once, `depth` element reads below its root.
+    #[must_use]
+    pub fn at(depth: u8, index: Option<(u32, i32)>) -> Self {
+        ContainerAt {
+            depth,
+            index,
+            deepest: depth,
+        }
+    }
+
+    /// Fold a second reach of the same place in: the shallowest depth, the deepest one (past
+    /// [`DEEPEST_BOUND`], unbounded), and the literal index only where both agree.
+    pub fn merge(&mut self, other: ContainerAt) {
+        self.depth = self.depth.min(other.depth);
+        self.deepest = self.deepest.max(other.deepest);
+        if self.deepest > DEEPEST_BOUND {
+            self.deepest = u8::MAX;
+        }
+        if self.index != other.index {
+            self.index = None;
+        }
+    }
 }
 
 /// The PLACES `code` disturbs at the argument `which` picks, for the ops it picks.
@@ -726,11 +747,9 @@ fn places_named_by(
         let Some(arg) = args.get(at) else { return };
         if let Some((place, depth)) = named_place_depth(arg, data) {
             let index = crate::use_analysis::root_element_index(data, arg);
-            let c = out.entry(place).or_insert(ContainerAt { depth, index });
-            c.depth = c.depth.min(depth);
-            if c.index != index {
-                c.index = None;
-            }
+            out.entry(place)
+                .and_modify(|c| c.merge(ContainerAt::at(depth, index)))
+                .or_insert(ContainerAt::at(depth, index));
         }
     });
     out
@@ -971,10 +990,7 @@ impl ParamDisturbance {
     /// ends [`disturbed_params_map`]'s worklist.
     fn merge(&mut self, other: ParamDisturbance) -> bool {
         let before = *self;
-        self.at.depth = self.at.depth.min(other.at.depth);
-        if self.at.index != other.at.index {
-            self.at.index = None;
-        }
+        self.at.merge(other.at);
         if other.cause == ViewCause::Reshaped {
             self.cause = ViewCause::Reshaped;
         }
@@ -1048,7 +1064,7 @@ fn disturbed_param_places(
                 place,
                 ParamDisturbance {
                     cause: ViewCause::Reshaped,
-                    at: ContainerAt { depth, index },
+                    at: ContainerAt::at(depth, index),
                     span: None,
                 },
             );
@@ -1251,7 +1267,7 @@ fn closure_capture_places(
                 (slot, place.1),
                 ParamDisturbance {
                     cause: ViewCause::Reshaped,
-                    at: ContainerAt { depth, index },
+                    at: ContainerAt::at(depth, index),
                     span: None,
                 },
             );
