@@ -513,12 +513,11 @@ impl Parser {
         // the binds of its function values come from the walk's snapshot (`FnWalkEnv`); read
         // off the empty body, `g = flip; g(v)` reordered nothing a walk over `v` could see.
         let own;
-        let fnref_targets = match fnrefs {
-            Some(t) => t,
-            None => {
-                own = collect_fnref_targets(&def.code);
-                &own
-            }
+        let fnref_targets = if let Some(t) = fnrefs {
+            t
+        } else {
+            own = collect_fnref_targets(&def.code);
+            &own
         };
         let clos_builds = collect_closure_builds(&def.code, &self.data, self);
         let empty = HashMap::default();

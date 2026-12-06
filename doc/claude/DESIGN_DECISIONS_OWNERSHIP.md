@@ -650,7 +650,7 @@ element and its container handed to a `g` that grows or removes from it are refu
 it disturbs a parameter, so `g(v[1])` with `g` removing from a captured `v` is refused, unless
 the element is dead where the closure disturbs `v` (the same liveness walk, on the closure's
 body with its captures as variables).  Where the value can hold any function — a parameter of
-the function making the call, a local given two — the call may grow or remove from every
+the function making the call, a local given two, or one bind of it that names no function (`g = noop; if c { g = p }`) — the call may grow or remove from every
 argument whose type reaches a collection or a record field, and is refused for a reference the
 call itself hands beside it: an element read (`f(v[1], v)`) or a `&` link.  A plain variable is
 not such a reference: `(B-View)` already copies it where a call through a function value can

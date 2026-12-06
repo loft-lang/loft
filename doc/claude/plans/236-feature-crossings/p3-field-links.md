@@ -937,7 +937,7 @@ re-read against P3-R1, P3-R2, C13, C14, C18 and @C181 before it counts as a defe
 | tag leak | a link to a tagged slot shows `__nullable<τ>` to the user: a `..cur` spread base, an operator on it | `c01`, `c02` |
 | par read | a `par` worker that only reads through `&nx(a)` is refused: taking the place of an empty tagged child writes its absent mark | `uncrossed/p07` |
 | enum root | a link from an enum ROOT local re-pointed into a variant's child is refused | `uncrossed/v01a` `v01b` |
-| the rest | the unlink slip (C16), the walk-or-write lint on a list, a reorder through a function value in a walk, a library's types | `step/s1` `s2` `s5` `s6`; `lint/w2` `w3`; `follow/w9`; `library/use_lib` |
+| the rest | the unlink slip (C16), the walk-or-write lint on a list, a library's types.  A reorder through a function value in a walk is refused at compile time where the value holds one function (P3-D34, `follow/w9` runs) | `step/s1` `s2` `s5` `s6`; `lint/w2` `w3`; `library/use_lib` |
 
 Found on the way (K7): a link below a SIBLING of the written field is refused too
 (`b = &t.left.left; t.left.right = null`), at depth two as before and now at every depth — the

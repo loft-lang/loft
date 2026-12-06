@@ -2317,12 +2317,10 @@ impl ViewWalk<'_> {
             // is only inside a container the author can reassign.
             // A match capture is the author's name for a view of the subject's place
             // (`@FR-P-Cap-View`), so a chain through one goes on to that place.
+            let through_capture = self.function.pattern_captures.contains(&outer)
+                && !crate::env_once!(std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some());
             if outer == container
-                || (self.function.is_compiler_generated(outer)
-                    && !(self.function.pattern_captures.contains(&outer)
-                        && !crate::env_once!(
-                            std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some()
-                        )))
+                || (self.function.is_compiler_generated(outer) && !through_capture)
             {
                 return ((container, field), depth, index);
             }
