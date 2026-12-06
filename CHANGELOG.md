@@ -67,6 +67,10 @@ alike.  A function value that only reads, or that is handed values holding no co
 (a `reduce` over records), runs as before.  Read the element before the call, or pass its
 index.
 
+**A value taken from deep inside a variable can be written back into it.**  `match b.e { Neg {
+e: Neg { e: inner } } => { b.e = inner; } }` — and the same with `inner` captured out of `e` in
+a second `match`, or through a `&` parameter — left `b.e` empty.  It now holds `inner`.
+
 **A link keeps naming places of one kind.**  `p = &l; p = &h[k]` — a link to a variable
 re-pointed to an element of a hash, a `sorted` or an `index` — is now refused, as the same
 re-point to a field or a vector element already was.  It used to put the element itself into

@@ -310,7 +310,10 @@ fn view_place_in<'a>(
                     // the walk resolves the capture on to the subject's place.  Dropped, a whole
                     // write of the subject from `inner` copied a released record (`null`).
                     !function.is_compiler_generated(*c)
-                        || function.pattern_captures.contains(c)
+                        || (function.pattern_captures.contains(c)
+                            && !crate::env_once!(
+                                std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some()
+                            ))
                         || (matches!(function.tp(*c).base(), crate::data::Type::Vector(..))
                             && !function.tp(*c).depend().is_empty())
                 })

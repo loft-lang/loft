@@ -470,6 +470,18 @@ parameter itself, so the callee's write lands in the caller's record, and drops 
 the hand-offs a copy cannot answer.  Guards
 `tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft` and
 `loft-suite/rules/calls/F-ParamRebind/a-plain-parameter-*`.
+An element and its container handed to a call through a function value — a local holding a
+function, a lambda, a function parameter, a closure capturing the container — are refused where
+the call by name would be, and a value that may hold any function is taken to grow or remove
+from every argument reaching a collection (`@FR-B-Ref-Reshape`, @C187);
+**`LOFT_NO_FN_VALUE_RESHAPE=1`** reads a call by name only, so `g = spawn; g(v[1], v)` compiles <!-- doc-lint: ok -->
+and the callee's write through the element is lost or lands on the next one.  Guards
+`loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-through-a-function-value-is-refused.loft`.
+A match capture taken out of another capture, or bound by a nested sub-pattern, is a view of
+the subject's place (`@FR-P-Cap-View`), so a whole write of the subject from it copies it first;
+**`LOFT_NO_NESTED_CAPTURE_VIEW=1`** leaves such a capture naming no place, and `b.e = inner` <!-- doc-lint: ok -->
+copies the record the write has just released (`null`).  Guards
+`loft-suite/rules/binding/P-Cap-View/a-capture-nested-in-a-capture-is-a-view-of-the-subjects-place.loft`.
 
 **A match lowered once per arm (`@FR-M-Once`, default-ON, both backends, parse time):** a
 guarded arm folds its guard into its own condition (`parser::control::guarded_arm`), so a
