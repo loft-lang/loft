@@ -134,33 +134,33 @@ struct Rebind {
     fresh: bool,
 }
 
-/// The rebind that starts with the guard `o[i]`, if `o[i]` is not an exit's guard:
+/// The rebind that starts with the guard `stmts[at]`, if it is not an exit's guard:
 /// `OpInitRefSentinel(c)` then a mint into `c` or `c = f(…, buf)`; or a vector's
 /// `OpDatabase(x, …)` then `c = OpGetField(x, 0, …)`.
-fn rebind_at(o: &[Value], i: usize, c: u16, w: u16, cx: &Cx) -> Option<Rebind> {
+fn rebind_at(stmts: &[Value], at: usize, param: u16, wit: u16, cx: &Cx) -> Option<Rebind> {
     let ops = cx.ops;
-    let next = o.get(i + 1)?;
-    let value = o.get(i + 2);
-    if call_is(next, ops.sentinel, &[c]) {
-        let fresh = value.is_some_and(|v| fresh_rebind(v, c, w, cx));
+    let next = stmts.get(at + 1)?;
+    let value = stmts.get(at + 2);
+    if call_is(next, ops.sentinel, &[param]) {
+        let fresh = value.is_some_and(|v| fresh_rebind(v, param, wit, cx));
         return Some(Rebind {
-            value: i + 2,
+            value: at + 2,
             writes: 2,
             fresh,
         });
     }
-    if let Value::Call(g, a) = next.unspan()
-        && *g == ops.mint
-        && let Some(Value::Var(x)) = a.first().map(Value::unspan)
-        && *x != c
-        && let Some(Value::Set(y, val)) = value.map(Value::unspan)
-        && *y == c
-        && matches!(val.unspan(), Value::Call(f, b) if *f == ops.field
-            && b.first().is_some_and(|v| var_is(v, *x)))
+    if let Value::Call(op, args) = next.unspan()
+        && *op == ops.mint
+        && let Some(Value::Var(db)) = args.first().map(Value::unspan)
+        && *db != param
+        && let Some(Value::Set(target, val)) = value.map(Value::unspan)
+        && *target == param
+        && matches!(val.unspan(), Value::Call(get, get_args) if *get == ops.field
+            && get_args.first().is_some_and(|v| var_is(v, *db)))
     {
-        let fresh = minted_only(cx.code, *x, cx);
+        let fresh = minted_only(cx.code, *db, cx);
         return Some(Rebind {
-            value: i + 2,
+            value: at + 2,
             writes: 1,
             fresh,
         });
@@ -186,19 +186,21 @@ fn minted_only(code: &Value, x: u16, cx: &Cx) -> bool {
 }
 
 /// Is `op` the value of a rebind that makes a store the caller does not hold?
-fn fresh_rebind(op: &Value, c: u16, w: u16, cx: &Cx) -> bool {
+fn fresh_rebind(op: &Value, param: u16, wit: u16, cx: &Cx) -> bool {
     match op.unspan() {
-        Value::Call(g, a) => *g == cx.ops.mint && a.first().is_some_and(|x| var_is(x, c)),
-        Value::Set(x, val) if *x == c => match val.unspan() {
-            Value::Call(f, a) => {
-                let Some(Value::Var(buf)) = a.last().map(Value::unspan) else {
+        Value::Call(mint, args) => {
+            *mint == cx.ops.mint && args.first().is_some_and(|arg| var_is(arg, param))
+        }
+        Value::Set(target, val) if *target == param => match val.unspan() {
+            Value::Call(callee, args) => {
+                let Some(Value::Var(buf)) = args.last().map(Value::unspan) else {
                     return false;
                 };
-                *buf != c
-                    && *buf != w
-                    && !a[..a.len() - 1].iter().any(|x| var_is(x, *buf))
-                    && cx.data.def(*f).def_type == DefType::Function
-                    && answers_live_buffer(cx.data, *f, &mut Vec::new())
+                *buf != param
+                    && *buf != wit
+                    && !args[..args.len() - 1].iter().any(|arg| var_is(arg, *buf))
+                    && cx.data.def(*callee).def_type == DefType::Function
+                    && answers_live_buffer(cx.data, *callee, &mut Vec::new())
                     && fresh_buffer(cx.code, *buf, cx.data, cx.d, cx.ops.free)
             }
             _ => false,
@@ -321,35 +323,64 @@ fn verdict(c: u16, w: u16, cx: &Cx) -> Result<usize, &'static str> {
     Ok(rebinds)
 }
 
+/// A statement the witness's save may move past: it does not name `w`, and nothing in it
+/// leaves the list (a `return`, `break`, `continue` or `yield` would reach a release of `w`
+/// without the save).  What it does to `c` does not matter: `w` is read only by its releases.
+fn put_may_pass(s: &Value, w: u16) -> bool {
+    !s.any_node(&mut |n| {
+        matches!(
+            n,
+            Value::Return(_) | Value::Break(_) | Value::Continue(_) | Value::Yield(_)
+        ) || matches!(n, Value::Var(x) | Value::Set(x, _) if *x == w)
+    })
+}
+
 /// The rewrite of one accepted pair, over every statement list.
-fn apply(code: &mut Value, c: u16, w: u16, cx_ops: &Ops, data: &Data, d: u32) {
+fn apply(code: &mut Value, param: u16, wit: u16, cx_ops: &Ops, data: &Data, def_nr: u32) {
     // The rebind positions are read on a copy, so the checks see the body as it was.
     let snapshot = code.clone();
     let cx = Cx {
         data,
-        d,
+        d: def_nr,
         code: &snapshot,
         ops: cx_ops,
     };
-    code.map_nodes(&mut |n| {
-        let Some(o) = list_mut(n) else {
+    code.map_nodes(&mut |node| {
+        // A block with a value ends in it: the save stays before that statement.
+        let has_value = matches!(node, Value::Block(bl) if !matches!(bl.result, Type::Void));
+        let Some(stmts) = list_mut(node) else {
             return;
         };
-        let values: Vec<usize> = (0..o.len())
-            .filter(|&i| call_is(&o[i], cx.ops.guarded, &[c, w]))
-            .filter_map(|i| rebind_at(o, i, c, w, &cx).map(|r| r.value))
+        // The save goes after the rebind's value and the statements after it that it may pass
+        // (`put_may_pass`), up to the next that names `w` — a release — and never past a
+        // value block's last statement, which is its value.  The C writer reads the
+        // statements around a rebind as one run (a record's field inits after its mint, a
+        // literal's pushes and the appends after it), which a save between them would break.
+        let end = stmts.len().saturating_sub(usize::from(has_value));
+        let saves: Vec<usize> = (0..stmts.len())
+            .filter(|&at| call_is(&stmts[at], cx.ops.guarded, &[param, wit]))
+            .filter_map(|at| rebind_at(stmts, at, param, wit, &cx).map(|r| r.value))
+            .map(|mut pos| {
+                while pos + 1 < end && put_may_pass(&stmts[pos + 1], wit) {
+                    pos += 1;
+                }
+                pos
+            })
             .collect();
-        let old = std::mem::take(o);
-        for (k, mut op) in old.into_iter().enumerate() {
-            if call_is(&op, cx.ops.put, &[w, c]) {
+        let old = std::mem::take(stmts);
+        for (idx, mut op) in old.into_iter().enumerate() {
+            if call_is(&op, cx.ops.put, &[wit, param]) {
                 continue;
             }
-            if call_is(&op, cx.ops.guarded, &[c, w]) {
-                *op.unspan_mut() = Value::Call(cx.ops.free, vec![Value::Var(w)]);
+            if call_is(&op, cx.ops.guarded, &[param, wit]) {
+                *op.unspan_mut() = Value::Call(cx.ops.free, vec![Value::Var(wit)]);
             }
-            o.push(op);
-            if values.contains(&k) {
-                o.push(Value::Call(cx.ops.put, vec![Value::Var(w), Value::Var(c)]));
+            stmts.push(op);
+            if saves.contains(&idx) {
+                stmts.push(Value::Call(
+                    cx.ops.put,
+                    vec![Value::Var(wit), Value::Var(param)],
+                ));
             }
         }
     });
@@ -413,11 +444,11 @@ pub fn rewrite_program(data: &mut Data) -> usize {
                 }
             }
         }
-        if accepted.is_empty() || mode == "report" || mode == "misses" {
-            total += accepted.len();
+        // A report lists the decisions of the build it runs in: the rewrite runs in every mode.
+        total += accepted.len();
+        if accepted.is_empty() {
             continue;
         }
-        total += accepted.len();
         let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
         for (c, w) in accepted {
             apply(&mut code, c, w, &ops, data, d);

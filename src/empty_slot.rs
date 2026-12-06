@@ -174,7 +174,11 @@ pub fn clear_of(data: &Data, x: &Value) -> Option<u16> {
 
 /// A work buffer's empty init: `if OpRefIsNull(v) { … } else { t_6vector_clear(v) }`, whose
 /// first branch mints a companion and binds `v` to its field → `v`, with the variables the
-/// first branch names besides `v`.
+/// first branch names besides `v`.  The branch releases the witness first — the guard
+/// `OpFreeRefIfDistinct(v, w)`, or the plain `OpFreeRef(w)` where the witness owns the
+/// rebound store (`opt::param_rebind`), which then saves `v` in it (`OpPutRef(w, v)`).  Any
+/// other statement answers `None`: the start is then no empty init, which costs the callers'
+/// rewrites and never a value.
 #[must_use]
 pub fn buffer_init(data: &Data, x: &Value) -> Option<(u16, Vec<u16>)> {
     let Value::If(test, mint, clear) = x.unspan() else {
@@ -210,7 +214,7 @@ pub fn buffer_init(data: &Data, x: &Value) -> Option<(u16, Vec<u16>)> {
             Value::Call(op, args)
                 if matches!(
                     op_name(data, *op),
-                    "OpFreeRefIfDistinct" | "OpDatabase" | "OpSetInt4"
+                    "OpFreeRefIfDistinct" | "OpFreeRef" | "OpPutRef" | "OpDatabase" | "OpSetInt4"
                 ) =>
             {
                 for a in args {

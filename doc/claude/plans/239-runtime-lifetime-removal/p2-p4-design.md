@@ -612,6 +612,56 @@ Byte-identical: every function with no rebound parameter.  Compare: the gate; ce
 loft#1871, the `F-ParamRebind` rule cells.  Red: forty-calls-forty-leaks (loft#1295's shape) or
 a freed caller store.
 
+*S2, a rebound parameter's store owned by its entry witness, built (2026-12-06).*
+`opt::param_rebind` takes a by-value heap parameter `c` with its entry witness `w`
+(`OpPutRef(w, c)` at entry) when every rebind of `c` gives it a store of the callee's own — a
+mint, a record or vector literal, or a call that answers a fresh buffer of the callee's
+(`answers_live_buffer`) — and `c` is read nowhere after a release that is not a rebind (the
+tail jump of `@FR-R-TailSelf` reads a parameter after its exit guard).  The entry put goes,
+`w` is saved after each rebind (`OpPutRef(w, c)`, moved on past every statement that neither
+names `w` nor leaves the list, so the C writer still reads a mint, its inits and its pushes as
+one run; never past a value block's value), and every guard `OpFreeRefIfDistinct(c, w)` is
+`OpFreeRef(w)`: the caller's store is never in `w`.
+`LOFT_NO_PARAM_REBIND_OWNER=1` keeps the guards; `LOFT_PARAM_REBIND=report|misses` lists the
+decisions.  The witness was `skip_free`; the pass clears that, or the interpreter's codegen
+dropped the free and leaked.  Three C rewrites matched the old witness shape and are taught the
+new one: a work buffer's empty init (`empty_slot::buffer_init`, which `@FR-R-Apart`'s inline
+buffer and the length locals read) admits the witness's free and save; a put into a local's
+frame slot grows no store (`opt::writes::blocks_header_hoist`, which `@FR-R-RecPtr` and the
+headers ask — alone, with S2 off, it adds pins in 13 programs, all clean under strict stores,
+poison and both leak checks); and the witness of a dead buffer of a transient twin is dead too
+(`dead_witnesses`).  181 parameters over the 3061-program corpus.  Kept, by reason: the witness
+is used otherwise 18 (a returned parameter: S5), a rebind to a store the caller may hold 11, no
+rebind 7, read after its release 6, written otherwise 1.  The freshness check is
+conservative where the rebind is a bind: a bind copies (`@C181`), so `c = d` and
+`c = pick(c, d, t)` give `c` a fresh store at run time — the falsify run with the check off
+answers right on both backends — and the 11 are S2b.  The guard script is
+`tests/scripts/239-a-rebound-parameter-owns-its-store.loft` (IR pins in
+`tests/answer_guards.rs`).  Gate (S2 off against on, one binary): census M3 −792 IR, −792
+bytecode, −772 C, M2 −792 bytecode, nothing up; the emission diff is the guard turned into the
+plain free and the save moved, and nothing else, in 129 of 3822 programs (IR, bytecode and C);
+the suite on both backends as off (strict stores and poison: the two `@STORE_LIMIT` cells, as
+off).
+
+**S2b — the rebinds S2 keeps as "a store the caller may hold" (S).**  S2 leaves a run-time
+guard on 11 parameters over the corpus whose rebind it cannot show fresh from the IR.  By
+source shape:
+
+| shape | functions (corpus file) | the way to take it |
+|---|---|---|
+| a bind of another parameter, `t = o` | `rebind`, `rb` (the record-address cells) | a bind copies (`@C181`): the copy is a store of the callee's own; S2's verdict reads the bind as fresh where the copy is certain |
+| a call that may answer an argument, `p = step(p, 5)` | `rebind_param` (`a-rebind-is-taken-only-by-an-owned-local`) | the same, if the bind copies a call's borrowed answer; else it waits for S5's return conventions |
+| a call into a fresh record, `p = mk(p.a + 1)` | `rebound_from_call`, `rebound_in_a_loop` (1312) | read why `fresh_rebind` declines (the buffer argument or the callee's summary) and admit it |
+| an enum variant or hash literal, `s = Q { … }`, `_h = [ … ]` | `body_writes`, `param_rebuilt`, `pe`, `ph` | the literal's mint shape, which `rebind_at` does not match yet |
+| null, `p = null` | `clear` (153-p4) | a rebind to null makes no store: the save is null and the guard is the plain free |
+| a generic instance | `i_1S_n_setg` | read its IR first |
+
+The reason each declines is a claim until read from its IR (`LOFT_PARAM_REBIND=misses`), one
+shape per sub-step.  Byte-identical: every parameter S2 already takes.  Compare: the gate;
+S2's guard script gains one case per shape, its kept k1/k2 among them.  Red: a freed caller
+store (strict stores and poison on the 1312 and record-address cells), or a leak of the
+copy.  Done when `misses` lists no "a store the caller may hold".
+
 **S3 — read use: the caller frees its buffer unconditionally (S).** Where the call's result is
 only read (no bind, no store, no return), every G1 leg that frees the buffer unless it is the
 result becomes a plain free after the read; the buffer halves of `codegen.rs:2844`/`:3600` and
@@ -707,7 +757,7 @@ re-free under strict stores; `runtime_lifetime.py --against` shows the five site
 
 ## Order
 
-P2 S1–S6, P3 S1–S6, P4 S1–S10, each in the order above; P3 S5 waits on P3 S1 and question 1.
+P2 S1–S6, P3 S1–S6, P4 S1–S10 (S2b after S2), each in the order above; P3 S5 waits on P3 S1 and question 1.
 P4 S4 has the speed target (the tree), P4 S8 the speed gate.  A defect a step finds names its
 `scripts/slot_matrix.py` reach, as the bug policy asks.
 
