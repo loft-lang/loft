@@ -903,7 +903,11 @@ impl ViewWalk<'_> {
         let outer_ended = std::mem::replace(&mut self.ended_below, usize::MAX);
         self.loop_level = self.loop_level.saturating_add(1);
         let level = self.loop_level;
+        let reaim_entry = self.reaim.as_mut().map(|r| r.enter_loop(stmt, self.data));
         self.disturb_loop_edge(stmt, level);
+        if let (Some(r), Some(entry)) = (self.reaim.as_mut(), reaim_entry.as_ref()) {
+            r.start_pass(entry);
+        }
         self.scoped(&b.operators);
         // The BACK EDGE. The shake above could only reach views that already existed;
         // a view the body itself binds is disturbed by the same statements one turn
@@ -918,7 +922,13 @@ impl ViewWalk<'_> {
         let before: HashSet<u16> = self.shaken.keys().copied().collect();
         self.disturb_loop_edge(stmt, level);
         if self.shaken.keys().any(|v| !before.contains(v)) || self.ended_below < floor {
+            if let (Some(r), Some(entry)) = (self.reaim.as_mut(), reaim_entry.as_ref()) {
+                r.start_pass(entry);
+            }
             self.scoped(&b.operators);
+        }
+        if let (Some(r), Some(entry)) = (self.reaim.as_mut(), reaim_entry) {
+            r.leave_loop(entry);
         }
         // The EXIT leaves from the head without passing through the body, so what the head
         // shake stood for has not happened on it: a record no path confirmed ends here.  Read
@@ -1050,6 +1060,9 @@ impl ViewWalk<'_> {
         let index_before = self.view_index.clone();
         let own_before = self.maybe_own.clone();
         let written_before = self.written.clone();
+        // @C191 — a link's bind holds after the `if` only where both arms agree on it.
+        let binds_before = self.reaim.as_ref().map(|r| r.binds.clone());
+        let mut bind_ends: [std::collections::HashMap<u16, Value>; 2] = Default::default();
         let mut writtens: [HashMap<u16, u32>; 2] = Default::default();
         let mut owns: [HashSet<u16>; 2] = Default::default();
         // Two arms, two slots: an `if` is walked in every function of every program,
@@ -1067,6 +1080,9 @@ impl ViewWalk<'_> {
             self.view_index.clone_from(&index_before);
             self.maybe_own.clone_from(&own_before);
             self.written.clone_from(&written_before);
+            if let (Some(r), Some(b)) = (self.reaim.as_mut(), binds_before.as_ref()) {
+                r.binds.clone_from(b);
+            }
             match branch {
                 Value::Block(b) => self.scoped(&b.operators),
                 Value::Insert(ops) => self.scoped(ops),
@@ -1089,6 +1105,9 @@ impl ViewWalk<'_> {
             indices[arm] = std::mem::take(&mut self.view_index);
             owns[arm] = std::mem::take(&mut self.maybe_own);
             writtens[arm] = std::mem::take(&mut self.written);
+            if let Some(r) = self.reaim.as_mut() {
+                bind_ends[arm] = std::mem::take(&mut r.binds);
+            }
         }
         // An arm that ends in `return` leaves the function: nothing it disturbed or
         // left open reaches the statements after the `if`, so the state there is the
@@ -1100,6 +1119,9 @@ impl ViewWalk<'_> {
             [false, true] => Some(0),
             _ => None,
         };
+        if let Some(r) = self.reaim.as_mut() {
+            r.merge_arms(bind_ends, kept);
+        }
         if let Some(k) = kept {
             (self.open, self.shaken, self.view_keys) = ends.swap_remove(k);
             self.view_depth = std::mem::take(&mut depths[k]);
@@ -1859,13 +1881,17 @@ impl ViewWalk<'_> {
     }
 
     /// @C191 — the links a growth in `stmt` may leave open in the re-aim mode: bound by a pure
-    /// projection, not ended by any event yet, not named by `stmt`, which a block holds, and
-    /// not the loop's edge, whose growth comes before uses of the next turn.
+    /// projection, not ended by any event yet, not named by `stmt`, which a block holds, whose
+    /// every growth is an append, and not the loop's edge, whose growth comes before uses of
+    /// the next turn.
     fn followable_links(&self, stmt: &Value) -> Vec<u16> {
         let Some(r) = self.reaim.as_ref() else {
             return Vec::new();
         };
-        if self.loop_edge != 0 || !r.placeable.contains(&std::ptr::from_ref(stmt)) {
+        if self.loop_edge != 0
+            || !r.placeable.contains(&std::ptr::from_ref(stmt))
+            || !super::link_reaim::appends_only(stmt, self.data)
+        {
             return Vec::new();
         }
         let mut named = HashSet::default();

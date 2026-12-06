@@ -351,6 +351,14 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   read or a `&` link (@C187).  A walk reads the same value the same way: a
                   reorder through a local holding one function is refused as the call by
                   name is (I-Position), one through a value that may hold any halts.
+                  An APPEND in the link's own frame is honoured where the link can be
+                  bound again: a link bound by a projection of element and field reads
+                  over locals not written since is bound again by the compiler right
+                  after the append — which changes no position — and names its element
+                  there (`e = &v[1]; v += [x]; e.n = 20` sets the element).  It follows
+                  an append made inline, in source order, by a statement that does not
+                  name the link; an insert, a growth a loop's next turn or a callee
+                  makes, and an index written after the bind stay refused (@C191).
                   A plain LOCAL bind is exempt and keeps compiling — it holds its copy
                   (B-Copy).  A plain PARAMETER is NOT exempt: it aliases the caller's
                   element exactly as a `&` one does (calls.md F-ParamHeap), so the rule

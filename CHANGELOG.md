@@ -71,6 +71,11 @@ index.
 e: Neg { e: inner } } => { b.e = inner; } }` — and the same with `inner` captured out of `e` in
 a second `match`, or through a `&` parameter — left `b.e` empty.  It now holds `inner`.
 
+**A link to an element survives an append to its vector.**  `e = &v[1]; v += [x]; e.n = 20`
+used to be refused; it now sets the element `e` named.  The same holds for a link into a vector
+an element holds and for an in-line field of an element.  An insert, a removal, or an index
+changed after the link was made is still refused, as is an append made inside a called function.
+
 **A loop that removes later elements keeps writing to the current one.**  In
 `for e in v { … while k > e#index { … v.remove(k) … } e.n += 100 }` the write through `e` now
 lands in `v`: the compiler sees that every removal lies after `e`, so `e` is not copied.  A
