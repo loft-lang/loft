@@ -369,6 +369,26 @@ impl Parser {
     /// full `integer` would convert it at its tail and two `u8` arms would join to `integer`.
     /// A destination that names a width checks the join at its own store, so
     /// `c: u8 = if … { a } else { a + b }` is still refused there.
+    /// `@FR-L-Null-Which` — [`Self::arm_expectation`], with a tagged `__nullable<S>` sibling
+    /// expecting the POINTER: a join is a value, not a slot, so an arm built to the sibling's
+    /// type (`T { … }`) is a record of its own, and the slot arm is read through its tag at the
+    /// join (`mixed_null_spellings`).  Built to the slot's spelling, the literal became a slot
+    /// record of the function's own; a return handed out its tag byte as the record, then a
+    /// view into a record the function freed.  Two slot arms keep the slot's spelling.  In
+    /// a `-> &τ?` place return every arm is a slot the caller writes through, so the slot's
+    /// spelling is the expectation there (`Parser::return_leaves_its_slot`).
+    pub(super) fn sibling_arm_expectation(&self, sibling: &Type) -> Type {
+        let returned = if self.context == u32::MAX {
+            Type::Unknown(0)
+        } else {
+            self.data.def(self.context).returned().clone()
+        };
+        match self.tagged_pointer_type(sibling) {
+            Some((_, pointer)) if self.return_leaves_its_slot(&returned) => pointer,
+            _ => Self::arm_expectation(sibling),
+        }
+    }
+
     pub(super) fn arm_expectation(sibling: &Type) -> Type {
         match sibling.base() {
             Type::Integer(_) if matches!(sibling, Type::Optional(_)) => {

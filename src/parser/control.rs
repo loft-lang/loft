@@ -7240,7 +7240,7 @@ impl Parser {
                 let chain_expected = if matches!(true_type, Type::Void) {
                     Type::Unknown(0)
                 } else {
-                    Self::arm_expectation(&true_type)
+                    self.sibling_arm_expectation(&true_type)
                 };
                 let mut chain_type = self.parse_if_expecting(&mut false_code, &chain_expected);
                 // The same rule for an `else if` chain: its value is the nested `if`.
@@ -7293,8 +7293,11 @@ impl Parser {
                 // type that serves both: it is what the arms actually join to, and it still
                 // carries the context those spellings need.
                 let variant_enum = self.variant_parent_enum(&true_type);
-                false_type =
-                    self.parse_block("else", &mut false_code, &Self::arm_expectation(&true_type));
+                false_type = self.parse_block(
+                    "else",
+                    &mut false_code,
+                    &self.sibling_arm_expectation(&true_type),
+                );
                 false_fact = std::mem::take(&mut self.operand_fact);
                 false_is_null_literal = self.block_tail_null_literal;
                 // `@FR-L-Null-Which` — a tagged `__nullable<S>` arm joined with a bare `null` leaves
