@@ -1,0 +1,91 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN239 P4 S3, the read use (`@FR-O-Buffer`, `@FR-R-Reuse`): a call whose answer is only READ
+// sits inside a statement, and its pooled buffer is made live in an enclosing list.  Where the
+// callee answers its buffer on every exit, the answer is the buffer's store and the guard
+// `OpFreeRefIfDistinct(answer, __ref_N)` never frees, and goes (`opt::buffer_guards`,
+// `state_at` and `binding_call`).  r1 a call in a format string, r2 in an `if` condition,
+// r3 in an inline container under `??`: the guard goes.  k1, a callee with an exit that
+// answers another store, and k2, a buffer still null at the call (the callee mints a store of
+// its own): the guard stays, and frees what it must.
+// Every value is hand-computed; `LOFT_NO_BUFFER_AT_CALL=1`, `LOFT_STRICT_STORES=1`,
+// `LOFT_POISON=1` and `LOFT_NATIVE_LEAK_CHECK=1` answer the same.  IR pins:
+// `tests/answer_guards.rs`.
+
+struct Canvas { data: vector<integer>, w: integer }
+
+fn promoted(t: integer) -> Canvas {
+  cv = Canvas { data: [], w: t * 2 };
+  for k in 0..3 { cv.data += [t + k]; }
+  cv
+}
+
+fn lit(t: integer) -> Canvas { Canvas { data: [t, t + 1], w: t } }
+
+fn other(t: integer) -> Canvas {
+  cv = Canvas { data: [1], w: 1 };
+  if t % 2 == 0 {
+    o = promoted(t);
+    return o;
+  }
+  cv
+}
+
+fn r1() -> text {
+  out = "";
+  for t in 0..3 { out += "{promoted(t).w}/{promoted(t).data[2]?};"; }
+  // w = 2t, data[2] = t+2
+  out
+}
+
+fn r2() -> integer {
+  s = 0;
+  for t in 0..4 { if promoted(t).w == t * 2 { s += t + 1; } }
+  // every test holds: 1+2+3+4
+  s
+}
+
+fn r3() -> integer {
+  s = 0;
+  for t in 0..3 { s += promoted(t).data[2]? ?? 0; }
+  // data[2] = t+2: 2+3+4
+  s
+}
+
+fn k1() -> integer {
+  s = 0;
+  for t in 0..4 { s += other(t).data[0]? ?? 0; }
+  // t even: promoted(t).data[0] = t (0, 2); t odd: 1 (twice) -> 0+1+2+1
+  s
+}
+
+fn k2(c: integer) -> integer {
+  a = lit(1);
+  match c {
+    0 => {
+      b = lit(20);
+      return 100 + b.w + a.w;
+    },
+    1 => {
+      b = lit(30);
+      a.w += b.w;
+    },
+    _ => {}
+  }
+  a.w
+}
+
+fn main() {
+  a = r1();
+  assert(a == "0/2;2/3;4/4;", "r1 {a}");
+  b = r2();
+  assert(b == 10, "r2 {b}");
+  c = r3();
+  assert(c == 9, "r3 {c}");
+  d = k1();
+  assert(d == 4, "k1 {d}");
+  e = k2(0) * 10000 + k2(1) * 100 + k2(2);
+  // 121, 31, 1
+  assert(e == 1213101, "k2 {e}");
+  println("{a} {b} {c} {d} {e}");
+}

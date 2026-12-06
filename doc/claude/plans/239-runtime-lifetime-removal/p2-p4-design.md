@@ -686,6 +686,35 @@ the promoted buffer's entry witness (`free_vars.rs:840`) for such calls.  One si
 in the table's order.  Byte-identical: every call whose result is bound or stored.  Red: a read
 of a freed buffer when the read is not the last use (the use classifier is wrong).
 
+*S3 built (2026-12-06), as the read use's guard read by the buffer's state.*  A call whose
+answer is only read is lifted into a temporary (`__lift_N`, `__ncc_N`, `__ref_p2_N`) inside the
+statement that reads it — an assert's condition, a format string, an inline container — while
+its pooled buffer is made live in an ENCLOSING list, so S1's same-list rule kept the guard
+(`not live`: 322 of 497 kept guards, 157 of them read-use temporaries).  The guard has only the
+two answers S1 names: over a live buffer from a callee answering it on every exit the answer
+IS the buffer (the guard goes); over a buffer still null at the call the callee minted a store
+of its own (the guard is the plain free).  `opt::buffer_guards` now decides each guard, not
+each call: the answer bound by the last earlier statement of the guard's list that writes
+either slot, the call reached only through positions that statement always evaluates
+(`binding_call`), and the buffer's state read back through every enclosing list (`state_at`:
+a loop on the way that writes the buffer anywhere makes it unknown); the mint-if-absent `if
+OpRefIsNull(b) { OpDatabase(b) } else null` counts as live.  `LOFT_NO_BUFFER_AT_CALL=1` keeps
+S1's reach.  The null half is not built: the plain free over a buffer null at the call is
+P1 S5's always-null rule, and the widened walk finds one guard (`a-hook-runs-once-on-every-
+path-out-of-a-scope`, `in_match`) that rule misses, too few for a rule beside it — the guard
+stays and frees right.  The plan's sites `codegen.rs:2844`/`:3600` and `free_vars.rs:840` are
+bind sites a read never reaches; they stay with S5.  The guard script is
+`tests/scripts/239-a-read-of-a-call-over-a-live-buffer-frees-nothing.loft` (IR pins in
+`tests/answer_guards.rs`; k2 is the null buffer, which a build reading null as live leaks).
+Gate (S3 off against on, one binary): census over the 39 of 3061 programs whose emission
+changes, IR M3 −94, bytecode M3 −94 and M2 −22 (the guard's own slot reset), C M3 −188, nothing
+up; every IR change is a removed guard, every C change the guard, the temporary-arena reset its
+statement carried, a bind read only by the guard, a null test on a `??` value the guard no
+longer ended, or layout (part splits, release-run tables); the 39 programs on both backends
+under strict stores, poison and both leak checks, off and on: all exit 0, the same output.
+Kept now (`LOFT_LIVE_BUFFER_MISSES=1`): an unguarded mint 190, an exit answering another store
+100, a rebound buffer 93, not live 53.
+
 **S4 — the move body, stored-back use first (M).** The variant machinery: a definition compiled
 once per use kind that occurs, named apart, emitted by both writers.  First consumer:
 `t.left = insert_rec(t.left, k)` and `t = rebalance(t)` — the caller nulls the place, calls the
