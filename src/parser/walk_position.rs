@@ -297,6 +297,15 @@ impl Parser {
         if ba.iter().any(|v| bb.contains(v)) {
             return Err("both arguments rooted at one variable");
         }
+        // A stored reference points into a store no dependency of its variable names.
+        if ba
+            .iter()
+            .chain(&bb)
+            .chain([&ra, &rb])
+            .any(|v| crate::data::type_holds_stored_ref(&self.data, vars.tp(*v)))
+        {
+            return Err("an argument holds a stored reference");
+        }
         let mut rests_on = Vec::new();
         for p in &ba {
             for q in &bb {

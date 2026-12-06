@@ -27,7 +27,7 @@ calls can.
 
 | | claim | what would prove it false |
 |---|---|---|
-| C1 | two of the caller's variables with no dependency between them (`Type::depend`) share no store | a field that is a `reference<T>` or a `&` link into the other's store; a bind the compiler keeps as a view (`(B-View)`) without recording the dependency; a call's result that is one of its arguments |
+| C1 | two of the caller's variables with no dependency between them (`Type::depend`), neither holding a stored reference, share no store | a field that is a `reference<T>` or a `&` link into the other's store; a bind the compiler keeps as a view (`(B-View)`) without recording the dependency; a call's result that is one of its arguments |
 | C2 | arguments rooted at two parameters of the caller are apart when the caller's own pair is, at all of ITS calls | a recursion whose first call is apart and whose inner call hands one place to both |
 | C3 | every call of the function is seen | a function taken as a value, a worker of `par`, a generator resumed later, an operator the compiler calls (`to_text`, `compare`), a library compiled without its callers |
 | C4 | two places under one root are not shown apart | none: this is the refusing direction; `(B-Ref-Reshape)`'s overlap measure could admit some later |
@@ -37,7 +37,7 @@ calls can.
 | step | what | proof |
 |---|---|---|
 | **a — the measure** | report only: the pass, and a reason `move_param_apart_at_calls` in the census for a walk it would clear; every walk stays registered | the census, with the reason each remaining pair is not shown apart |
-| **b — the cells** | one cell per row of C1–C3, each a program where the two parameters DO share and the walk's vector changes under it; each must be reported not apart by step a | the cells, both backends |
+| **b — the cells** | `probes/p1a/`: one program per way the two arguments DO share, each reported not apart by step a and each answering `1 2 3 4` while its walk is registered.  C1: a `&` link to the context's field, a `-> &` call's result, a stored reference, two links into one record, a loop variable, a `match` capture.  C2: the caller's own parameters, handed one place a call up.  Still to write: C3 (a function value, a `par` worker, a generator, an operator the compiler calls) | the cells, both backends, and the census row for each |
 | **c — the rule** | a walk the measure clears keeps its plain step, behind `LOFT_NO_WALK_APART_CALLS=1` | the cells and the sample, with the rule on and off |
 
 ## What the measure says
@@ -62,3 +62,16 @@ the one-variable class is 263.
 
 So a built value and a call's result are each a claim worth its cell (C1), and the
 one-variable class is what C4 leaves.
+
+## What the cells found
+
+- **A stored reference breaks C1 as first written.**  A record with a `reference<T>` field
+  reaches a store that no dependency of its variable names (`c1c`): the measure showed the
+  pair apart.  An argument whose type can hold one is now refused
+  (`data::type_holds_stored_ref`), which is why C1 names it.
+- **A plain bind and a call's plain result are copies** (`v = c.items`, `d = same(c)`): the
+  two do not share, and the measure either shows them apart or, where the variable keeps a
+  dependency, declines — the refusing direction.
+- **A walk a callee changes deeper than any walked place was not followed at all**
+  (loft#2779, fixed): found by these cells, since each is a small program whose only walk is
+  of a parameter.
