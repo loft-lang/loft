@@ -84,7 +84,6 @@ struct Walked<'a> {
     scope: u16,
     ids: FollowIds,
     views: Option<&'a LoopViews>,
-    kept: std::cell::Cell<bool>,
 }
 
 /// The loop variables a followed move re-aims, the element's size, and the keep record a
@@ -92,7 +91,10 @@ struct Walked<'a> {
 struct LoopViews {
     views: Vec<u16>,
     size: Value,
+    /// A work ref of the function's: it owns the copy, released at the next copy and at the
+    /// function's end.
     keep: u16,
+    kt: Value,
 }
 
 impl Parser {
@@ -126,15 +128,9 @@ impl Parser {
             scope,
             ids,
             views: views.as_ref(),
-            kept: std::cell::Cell::new(false),
         };
         for stmt in &mut ops[1..] {
             self.follow_in(stmt, &w);
-        }
-        if let Some(lv) = &views
-            && w.kept.get()
-        {
-            ops.insert(1, v_set(lv.keep, Value::Null));
         }
     }
 
@@ -187,9 +183,20 @@ impl Parser {
             return None;
         }
         let keep_tp = self.vars.tp(first).without_deps();
-        let keep = self.vars.add_unique("walk_keep", &keep_tp, scope);
-        self.vars.defined(keep);
-        Some(LoopViews { views, size, keep })
+        let kt = match keep_tp.base() {
+            Type::Reference(d, _) | Type::Enum(d, true, _) => {
+                Value::Int(i32::from(self.data.def(*d).known_type()))
+            }
+            _ => return None,
+        };
+        let _ = scope;
+        let keep = self.vars.work_refs(&keep_tp, &mut self.lexer);
+        Some(LoopViews {
+            views,
+            size,
+            keep,
+            kt,
+        })
     }
 
     fn follow_in(&mut self, node: &mut Value, w: &Walked<'_>) {
@@ -257,12 +264,17 @@ impl Parser {
                 FollowIds::call(w.ids.eq, vec![at, Value::Var(w.index)]),
             ));
             let read = self.element_at(&vector, lv, w);
+            let keep = Value::Var(lv.keep);
+            let copy = vec![
+                self.cl("OpFreeRef", &[keep.clone()]),
+                self.cl("OpDatabase", &[keep.clone(), lv.kt.clone()]),
+                self.cl("OpCopyRecord", &[read, keep, lv.kt.clone()]),
+            ];
             ops.push(v_if(
                 Value::Var(own),
-                v_block(vec![v_set(lv.keep, read)], Type::Void, "walk follow"),
+                v_block(copy, Type::Void, "walk follow"),
                 Value::Null,
             ));
-            w.kept.set(true);
             own
         });
         ops.push(v_set(r, FollowIds::call(w.ids.remove, args)));
