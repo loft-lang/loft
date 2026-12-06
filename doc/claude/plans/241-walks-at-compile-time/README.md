@@ -32,6 +32,13 @@ compiler can follow by itself leaves the table; a walk that is hard to prove rig
 with today's answers, until its case is worked out.  No program is refused to get a walk off
 the table, and the table is deleted only if its count reaches zero.
 
+**One table, and nothing beside it (owner, 2026-12-06).**  The table is the general answer on
+purpose: a mover cannot know who walks its vector, and the only other way to tell the walkers
+is a set of callbacks per special case, which is as much run time and harder to read.  So a
+class leaves the table only for a form the compiler writes out in full.  A form that needs its
+own run-time structure — a chain of places handed down the frames, a callback, a second list —
+is the table in another shape, and that class stays on the table.
+
 ## The invariant
 
 **A followed walk's place is a container and an index held by the frame that walks, and every
@@ -105,7 +112,7 @@ table and is listed here as what the table is still for.
 
 | # | the case | why it is hard | the cell |
 |---|---|---|---|
-| F1 | **recursion under a walk**: `fn f(v) { for e in v { … v.remove(0); f(v); } }` | the number of running walks is the recursion depth, a run-time number; a callee form takes a fixed number of places.  The candidates: the places of outer frames are handed down as a chain of links (the table again, held by frames), or the walk stays on the table | `probes/f1-*`: the shape by hand in both candidates; the census of how many of the 116 walks sit in a recursive cycle that moves |
+| F1 | **recursion under a walk**: `fn f(v) { for e in v { … v.remove(0); f(v); } }` | the number of running walks is the recursion depth, a run-time number; a callee form takes a fixed number of places.  A chain of places handed down the frames is the table in another shape, so unless a bounded form exists the class stays on the table | `probes/f1-*`: the shape by hand; the census of how many of the 116 walks sit in a recursive cycle that moves |
 | F2 | **two parameters that may name one vector**: `g(a, b)` walks `a` and removes from `b` (`shares_a_param_store`) | whether the removal reaches the walk is known at the call, not in `g` | `probes/f2-*`: `g` in two forms chosen by the caller; a caller that cannot tell (`g(vs[i], vs[j])`) |
 | F3 | **a cursor that leaves its frame**: stored in a field, returned, captured, handed to a function that steps it | a mover elsewhere cannot know the cursor exists | `probes/f3-*`: the eight routes of `c10-shared-cursor/full/` `r01`–`r08` by hand; the alternatives tabled per route — it stays on the table, or the cursor owns a copy as `(I-Snapshot)` gives a hash |
 | F4 | **a generator that walks** a vector its caller moves between two steps | the walk's frame is suspended while the mover runs | `probes/f4-*`: the caller holding the place for the generator, by hand |
