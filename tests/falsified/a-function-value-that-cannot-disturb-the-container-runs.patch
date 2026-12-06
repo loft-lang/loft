@@ -1,9 +1,9 @@
 diff --git a/src/scopes/reshape_refusals.rs b/src/scopes/reshape_refusals.rs
-index dc02a03f13..3793dcf62c 100644
+index 15d2156fdb..4fd2114a4f 100644
 --- a/src/scopes/reshape_refusals.rs
 +++ b/src/scopes/reshape_refusals.rs
 @@ -892,7 +892,7 @@ fn def_reshape_refusals(
-         let (callee, args, via) = match node {
+         let (callee, args, via) = match node.unspan() {
              Value::Call(callee, args) => (Some(*callee), args, None),
              Value::CallRef(fv, args) if !no_fn_value => (
 -                fn_targets.get(fv).copied().filter(|&d| d != u32::MAX),

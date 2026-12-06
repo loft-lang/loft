@@ -81,7 +81,7 @@ index 43cb8736b0..676852ea50 100644
      for (place, at) in grown_containers(&code, data, &fn_caps, database) {
          if let Some(&slot) = slot_of_var.get(&place.0) {
 diff --git a/src/scopes/reshape_refusals.rs b/src/scopes/reshape_refusals.rs
-index 602964f971..15bc2824a0 100644
+index 15d2156fdb..15bc2824a0 100644
 --- a/src/scopes/reshape_refusals.rs
 +++ b/src/scopes/reshape_refusals.rs
 @@ -6,15 +6,14 @@
@@ -220,7 +220,7 @@ index 602964f971..15bc2824a0 100644
 -        })
 -        .unwrap_or_default();
      walk_lined(&def.code, def.position.line, &mut |node, line| {
--        let (callee, args, via) = match node {
+-        let (callee, args, via) = match node.unspan() {
 -            Value::Call(callee, args) => (Some(*callee), args, None),
 -            Value::CallRef(fv, args) if !no_fn_value => (
 -                fn_targets.get(fv).copied().filter(|&d| d != u32::MAX),
@@ -498,7 +498,7 @@ index 602964f971..15bc2824a0 100644
              }
          }
 diff --git a/src/scopes/view_walk.rs b/src/scopes/view_walk.rs
-index 873bce61f3..d4761b596c 100644
+index 74c6af9f0f..6c9b2bcea2 100644
 --- a/src/scopes/view_walk.rs
 +++ b/src/scopes/view_walk.rs
 @@ -401,24 +401,6 @@ pub(super) fn copy_rule_locals(
@@ -526,7 +526,7 @@ index 873bce61f3..d4761b596c 100644
  /// `@FR-B-Copy` — the locals an identity comparison reads (`&a == &b`, `OpEqRef`/`OpNeRef`):
  /// two plain binds are two copies, so the answer is whether they are the SAME copy, and a bind
  /// kept as a view of its place would answer for the place instead.  The comparison observes the
-@@ -2069,9 +2051,23 @@ impl ViewWalk<'_> {
+@@ -2076,9 +2058,23 @@ impl ViewWalk<'_> {
          }
      }
  
