@@ -1,0 +1,13 @@
+diff --git a/src/parser/members.rs b/src/parser/members.rs
+index 315b5838f5..360c4aded5 100644
+--- a/src/parser/members.rs
++++ b/src/parser/members.rs
+@@ -1726,7 +1726,7 @@ impl Parser {
+     /// reads its neighbour.  A tuple PARAMETER's member is refused too: the parameter is passed
+     /// borrowed, and the caller's tuple may be such an element.
+     pub(super) fn refuse_reference_into_a_tuple_element(&mut self, val: &Value) {
+-        if self.first_pass {
++        if true || self.first_pass {
+             return;
+         }
+         let mut v = val.unspan();

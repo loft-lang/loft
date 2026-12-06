@@ -71,6 +71,14 @@ index.
 e: Neg { e: inner } } => { b.e = inner; } }` — and the same with `inner` captured out of `e` in
 a second `match`, or through a `&` parameter — left `b.e` empty.  It now holds `inner`.
 
+**A stored reference into a tuple element of a vector is refused.**  The vector moves such a
+record when an element before it is removed, and the reference then read its neighbour; make the
+element a struct, whose records keep their place.
+
+**`v[e#index]` reads `e` after a removal before it.**  In a loop over `v`, removing or inserting
+an element before `e` left `v[e#index]` naming its neighbour; it now names `e`, and once `e`
+itself is removed it reads null.
+
 **A stored reference to a tuple member keeps its record.**  `t.0 = null` or `t.0 = P { … }` after
 `h = R { r: t.0! }` freed the record `h.r` still read; such a write is now refused, with the
 cure in the message.

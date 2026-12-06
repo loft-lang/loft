@@ -1,0 +1,13 @@
+diff --git a/src/parser/walk_position.rs b/src/parser/walk_position.rs
+index 680d0daf1c..f7f62cdb56 100644
+--- a/src/parser/walk_position.rs
++++ b/src/parser/walk_position.rs
+@@ -2396,7 +2396,7 @@ fn follow_source_index_reads(
+     live_vec: &Value,
+     ids: WalkOpIds,
+ ) {
+-    if sources.is_empty() {
++    if true || sources.is_empty() {
+         return;
+     }
+     // The element reads: `OpGetVector(v, size, i)` and its nullable twin, `OpVectorRef(v, i)`

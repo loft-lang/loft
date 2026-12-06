@@ -508,6 +508,14 @@ held, neither written since, leaves the loop variable a view (`scopes::index_pro
 loop variable that reads or writes the wrong element after a removal in its walk.  Guards
 `loft-suite/rules/iteration/I-Item/a-removal-proved-after-the-current-element-leaves-the-loop-variable-a-view.loft`.
 
+**The source's element at a walk's index follows the walk (`@FR-I-Index`, default-ON, both
+backends, parser):** `v[x#index]` in the body of a registered walk over `v`, a variable the body
+neither re-binds nor hands on by reference, reads at the walk's current position
+(`OpWalkItemAt`), so a removal or an insert before `x` leaves it reading `x`; where `x` was
+removed the position is null.  **`LOFT_NO_SOURCE_INDEX_FOLLOW=1`** reads at `x#index` again, so
+`v.remove(0); v[e#index].n = 20` writes the element after `e`.  Guards
+`loft-suite/rules/iteration/I-Index/the-sources-element-at-the-index-is-the-element-after-a-removal-before-it.loft`.
+
 **A match lowered once per arm (`@FR-M-Once`, default-ON, both backends, parse time):** a
 guarded arm folds its guard into its own condition (`parser::control::guarded_arm`), so a
 failed guard reaches the next arm by control flow and no arm is lowered twice;

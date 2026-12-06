@@ -350,7 +350,11 @@ parameter (via `&`) is host, a genuinely-copied one is script-owned.
                 INLINE in another record — an embedded field, a variant's field, the payload
                 of the `__nullable<τ>` a `τ?` element is — has that record's home, so the
                 holder is linked too, to a fixpoint: `vector<τ?>` and `vector<W>` with
-                `W { p: τ }` are laid out by reference as `vector<τ>` is.
+                `W { p: τ }` are laid out by reference as `vector<τ>` is.  A tuple is not
+                linked: a `vector<(τ, …)>` keeps its elements in line, so a stored reference
+                is refused where it would name a record held in one — `v[i].0`, a loop
+                variable's member, a member of a tuple parameter (passed borrowed, it may be
+                such an element).
   (H-ShortRef)  a variable or a parameter may name string or vector content, or a record
                 inline in a collection.  While it lives, the store it names into takes no
                 addition to a string or a vector, and the collection no reordering.  A
