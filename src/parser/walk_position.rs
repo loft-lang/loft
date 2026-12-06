@@ -1456,8 +1456,14 @@ impl Parser {
             env.op_ids.is_last,
             vec![vec_expr.clone(), Value::Var(walk_var)],
         );
-        let body = &mut lp.operators[1..];
-        self.follow_walk_moves(body, iter_var, &vec_expr, src_places, env, fn_scope);
+        self.follow_walk_moves(
+            &mut lp.operators,
+            iter_var,
+            &vec_expr,
+            src_places,
+            env,
+            fn_scope,
+        );
         let mut rem_var: Option<u16> = None;
         for stmt in &mut lp.operators[1..] {
             rewrite_walk_last_in_body(stmt, iter_var, slice_bounds, &last_call, env.op_ids);
@@ -1501,15 +1507,15 @@ impl Parser {
     /// ([`Parser::follow_moves_before_the_element`]).
     fn follow_walk_moves(
         &mut self,
-        body: &mut [Value],
+        ops: &mut Vec<Value>,
         iter_var: u16,
         vec_expr: &Value,
         src_places: &[ReplacePlace],
         env: &FnWalkEnv<'_>,
         fn_scope: u16,
     ) {
-        let movers = self.exprs_moving_the_walked_vector(body, src_places, env);
-        self.follow_moves_before_the_element(body, iter_var, vec_expr, movers, fn_scope);
+        let movers = self.exprs_moving_the_walked_vector(&ops[1..], src_places, env);
+        self.follow_moves_before_the_element(ops, iter_var, vec_expr, movers, fn_scope);
     }
 
     /// The expressions an insert or a removal in `body` names the walked vector by (`v`,

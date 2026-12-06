@@ -85,6 +85,7 @@ impl ProvenRemovals {
             return out;
         }
         let ixs: HashSet<u16> = out.walked.keys().copied().collect();
+        followed_moves(code, data, &ixs, &mut out.at);
         let mut live = Vec::new();
         Prover {
             data,
@@ -113,6 +114,7 @@ impl ProvenRemovals {
                 name,
                 "OpRemove"
                     | "OpRemoveVector"
+                    | "OpInsertVector"
                     | "OpKeepVectorRange"
                     | "OpPrependVector"
                     | "OpHashRemove"
@@ -282,6 +284,64 @@ impl Prover<'_> {
     fn walk_all(&mut self, ops: &[Value], live: &mut Vec<(u16, u16)>) {
         for o in ops {
             self.walk(o, live);
+        }
+    }
+}
+
+/// C13 step 4 (`(I-Item)`, `(I-Index)`) — a move the parser FOLLOWED: a removal inside its
+/// `walk follow remove` block, an insert whose next statement is its `walk follow insert`
+/// fix-up.  The parser re-aimed the walk's loop variables beside it (and kept the element a
+/// removal of it takes, C14), so it moves nothing they name.  Recognised by the builder's block
+/// names, not by shape; keyed to the walk index the fix-up writes.
+fn followed_moves(
+    code: &Value,
+    data: &Data,
+    ixs: &HashSet<u16>,
+    at: &mut HashMap<*const Value, u16>,
+) {
+    let written_ix = |n: &Value| {
+        let mut ix = None;
+        n.walk(&mut |c| {
+            if ix.is_none()
+                && let Value::Set(v, _) = c
+                && ixs.contains(v)
+            {
+                ix = Some(*v);
+            }
+        });
+        ix
+    };
+    let mut lists: Vec<&[Value]> = Vec::new();
+    code.walk(&mut |n| match n {
+        Value::Block(b) => {
+            if b.name == "walk follow remove"
+                && let Some(ix) = written_ix(n)
+            {
+                n.walk(&mut |c| {
+                    if let Value::Call(d, _) = c
+                        && data.def(*d).name() == "OpRemoveVector"
+                    {
+                        at.insert(std::ptr::from_ref(c), ix);
+                    }
+                });
+            }
+            lists.push(&b.operators);
+        }
+        Value::Insert(ops) => lists.push(ops),
+        Value::Loop(b) => lists.push(&b.operators),
+        _ => {}
+    });
+    for ops in lists {
+        for pair in ops.windows(2) {
+            if let Value::Set(_, rhs) = pair[0].unspan()
+                && let Value::Call(d, _) = rhs.unspan()
+                && data.def(*d).name() == "OpInsertVector"
+                && let Value::If(_, then, _) = pair[1].unspan()
+                && matches!(then.unspan(), Value::Block(b) if b.name == "walk follow insert")
+                && let Some(ix) = written_ix(&pair[1])
+            {
+                at.insert(std::ptr::from_ref(rhs.unspan()), ix);
+            }
         }
     }
 }

@@ -10387,7 +10387,7 @@ impl Parser {
     /// container variable while a loop item view is open?  `Some` names the clause that
     /// answered yes — the reason a loop item is split, which the decline census records
     /// against the `R-RecPtr/held` it costs.
-    fn disturbance_in(&self, body: &Value, walked: &Type) -> Option<&'static str> {
+    pub(super) fn disturbance_in(&self, body: &Value, walked: &Type) -> Option<&'static str> {
         let mut why = None;
         // Only a concrete collection type can be told apart from an argument's: for anything
         // else (a type variable, an unresolved type) every call that may write counts, as before.
