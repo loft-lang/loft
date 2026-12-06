@@ -107,6 +107,7 @@ mod nested_ref_args;
 mod owner_handover;
 mod par_safety;
 mod par_writes;
+mod param_handoff;
 mod phase;
 mod places;
 mod rebound_captures;
@@ -722,6 +723,9 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             matches!(data.def(d).def_type, DefType::Function) && !data.def(d).variables.done
         })
         .collect();
+    // `@C188` — a plain heap parameter handed to a `&` parameter its callee writes whole is
+    // rebound to a copy of its own first, on the parser's bodies before any fact is read.
+    param_handoff::rewrite_program(data, &fresh);
     // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites.
     crate::pure_reuse::rewrite_program(data, database);
     // `@FR-R-BoundAppend` — a bound call result appended whole, appended where it is made.

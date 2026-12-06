@@ -467,6 +467,7 @@ pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<
         out.extend(super::nested_ref_args::nested_ref_arg_refusals(
             data, d_nr, &written,
         ));
+        out.extend(super::param_handoff::handoff_refusals(data, d_nr));
     }
     out
 }
