@@ -802,6 +802,13 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     its own, which the IR the records read does not carry.  Owed: decide its home — a record of
     a local whose value moved on to another name (the slot names a store it no longer owns), or
     a lowering-census row for a first bind the C writer lowers into its held store.
+  - *A witnessed local lowered to a value tuple* — `tests/scripts/2045-…` `g7`, cure switch
+    `LOFT_NO_ALIASED_VALUE_LOCAL_DECLINE=1`.  An owner witness keeps a local's store
+    (`__own_pv = OpRefAlias(pv)`) and `R-ValueLocal` lowered the local to scalars; the witness
+    then read the tuple's words as a reference and freed an out-of-range store.  The sweep reads
+    **MISS** (wrong-free): the records run in the scope pass, before `compile`'s value-record
+    pass makes the tuple.  Owed: a record of the value-record lowering (the local holds no
+    store), or the records' run moved after the passes that change what a local holds.
   - *`Optional(Unknown)` in the pass-1 view mark* (`reads_a_record_local`, `@FR-O-Borrow-Final`)
     — the cure follows the self-host porter's report; no program here fails without it.  Owed:
     the porter's failing shape as a suite cell, then its checker reading.
