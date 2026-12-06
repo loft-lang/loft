@@ -945,6 +945,9 @@ impl ViewWalk<'_> {
     /// only as part of the condition, `inner` named no place, and a whole write of the subject
     /// from it copied the record it had just released (`null`).
     fn open_guard_captures(&mut self, cond: &Value) {
+        if crate::env_once!(std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some()) {
+            return;
+        }
         let mut guard_binds = Vec::new();
         cond.walk(&mut |n| {
             if let Value::Set(p, rhs) = n
@@ -2316,7 +2319,10 @@ impl ViewWalk<'_> {
             // (`@FR-P-Cap-View`), so a chain through one goes on to that place.
             if outer == container
                 || (self.function.is_compiler_generated(outer)
-                    && !self.function.pattern_captures.contains(&outer))
+                    && !(self.function.pattern_captures.contains(&outer)
+                        && !crate::env_once!(
+                            std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some()
+                        )))
             {
                 return ((container, field), depth, index);
             }
