@@ -540,8 +540,18 @@ impl Parser {
             .find(|h| !h.is_empty())
         {
             for a in &hidden {
+                // `@FR-F-Arity` — the dispatcher's own copy of a hidden buffer is a compiler
+                // name (`__…`), which is how the forwarding below and the arity check read it
+                // as the hidden slot.  An implementation's buffer can carry a USER name: a
+                // returned text local promoted to the buffer keeps its own (`acc`), and
+                // forwarded under it the buffer counted as one argument too many (loft#2780).
+                let name = if a.name.starts_with("__") {
+                    a.name.clone()
+                } else {
+                    format!("__{}", a.name)
+                };
                 args.push(Argument {
-                    name: a.name.clone(),
+                    name,
                     typedef: a.typedef.clone(),
                     default: a.value.clone(),
                     constant: false,
