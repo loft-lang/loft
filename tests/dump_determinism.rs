@@ -48,10 +48,7 @@ fn same_dump_every_run(file: &str) {
     const RUNS: usize = 6;
     let dumps: BTreeSet<String> = (0..RUNS).map(|_| dump(file)).collect();
     assert!(
-        dumps
-            .iter()
-            .next()
-            .is_some_and(|d| d.contains("OpFreeRef")),
+        dumps.iter().next().is_some_and(|d| d.contains("OpFreeRef")),
         "{file}: the dump no longer carries the releases this guard watches — pick another file"
     );
     assert_eq!(
