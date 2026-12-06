@@ -1800,6 +1800,45 @@ impl Parser {
         v_if(empty, v_set(v, fresh), Value::Null)
     }
 
+    /// The tagged slot a read `if tag(slot) != 0 { payload(slot) } else { null }` picks from
+    /// ([`Parser::nullable_pick`]), with its `__nullable<S>`, where `f_type` is that read's
+    /// `S?`; `None` for any other value.
+    fn tagged_slot_of_pick(&self, to: &Value, f_type: &Type) -> Option<(Value, u32)> {
+        let Type::Reference(struct_d, _) = f_type.base() else {
+            return None;
+        };
+        let syn = self
+            .data
+            .def_nr(&format!("__nullable<{}>", self.data.def(*struct_d).name()));
+        if syn == u32::MAX {
+            return None;
+        }
+        let Value::If(cond, payload, absent) = to.unspan() else {
+            return None;
+        };
+        let call = |v: &Value, name: &str| -> Option<Vec<Value>> {
+            match v.unspan() {
+                Value::Call(d, args) if self.data.def(*d).name() == name => Some(args.clone()),
+                _ => None,
+            }
+        };
+        call(absent, "OpNullRefSentinel")?;
+        let not = call(cond, "OpNot")?;
+        let eq = call(not.first()?, "OpEqInt")?;
+        let conv = call(eq.first()?, "OpConvIntFromEnum")?;
+        let tag = call(conv.first()?, "OpGetEnum")?;
+        let slot = tag.first()?.unspan().clone();
+        let payload = call(payload, "OpRefFromChildRec")
+            .and_then(|a| a.first().cloned())
+            .unwrap_or_else(|| payload.unspan().clone());
+        let read = call(&payload, "OpGetField")?;
+        let slot_kt = call(&slot, "OpGetField")?;
+        let same = read.first().map(Value::unspan) == Some(&slot);
+        let kt_ok = matches!(slot_kt.get(2).map(Value::unspan),
+            Some(Value::Int(k)) if *k == i32::from(self.data.def(syn).known_type()));
+        (same && kt_ok).then_some((slot, syn))
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn towards_set(
         &mut self,
@@ -1839,6 +1878,19 @@ impl Parser {
                 Type::Void,
                 Self::TV_FIELD_SET,
             );
+        }
+        // `@FR-L-Null-Tag`, `@FR-T-Record` — a whole write into a tuple member's TAGGED slot
+        // reached through a place (`h.t.0 = x`, `w[0].0 = x`, `t: (P?, integer)` held in a
+        // field or an element): the member arrives as the slot's read, the pick of its payload
+        // by its tag, and written as a record the write went into that pick — nothing for a
+        // null, nothing for an absent slot, so `h.t.0 = null` left the member present (@PLN236
+        // P3-D27).  The slot is written as a field's own `S?` slot is.
+        if op == "="
+            && !self.first_pass
+            && let Some((slot, syn)) = self.tagged_slot_of_pick(to, f_type)
+        {
+            let slot_tp = Type::Enum(syn, true, crate::data::Deps::none()).with_deps_of(f_type);
+            return self.towards_set(&slot, val, &slot_tp, src_tp, op, lhs);
         }
         // `@FR-B-Ref-Uniform` — a local link bound to a TAGGED slot (`r = &p.inner`, `inner: I?`;
         // `r = &v[i]` of a `vector<S?>`) holds the slot's address, and a whole write through it
