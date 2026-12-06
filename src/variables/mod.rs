@@ -422,6 +422,9 @@ pub struct Variable {
     /// a `&τ?` parameter, is stored as field `f` of a record of its own, so every place a link
     /// can name is a field (`Parser::head_cell_read`).  Set between pass 1 and its layout.
     pub head_cell: u32,
+    /// `@C183` — the head-node local was declared dense (`τ`, not `τ?`): its field is `τ?`, but a
+    /// read of the local is typed `τ`, as declared (`Parser::head_cell_read`).
+    pub head_dense: bool,
     /// Sequence number of the first `Value::Set` node for this variable; `u32::MAX` = never defined.
     pub first_def: u32,
     /// Sequence number of the last `Value::Var` (or implicit `OpFreeText`/`OpFreeRef`) for this variable.
@@ -1213,6 +1216,7 @@ impl Function {
                 captured: r.captured,
                 observed: false,
                 head_cell: u32::MAX,
+                head_dense: false,
                 caller_hidden_buf: r.caller_hidden_buf,
                 view_elided: r.view_elided,
                 text_view: false,
@@ -3663,6 +3667,7 @@ impl Function {
             captured: false,
             observed: false,
             head_cell: u32::MAX,
+            head_dense: false,
             first_def: u32::MAX,
             last_use: 0,
             pre_assigned_pos: u16::MAX,
@@ -3739,6 +3744,7 @@ impl Function {
             captured: false,
             observed: false,
             head_cell: u32::MAX,
+            head_dense: false,
             first_def: u32::MAX,
             last_use: 0,
             pre_assigned_pos: u16::MAX,
@@ -3800,6 +3806,7 @@ impl Function {
             captured: false,
             observed: false,
             head_cell: u32::MAX,
+            head_dense: false,
             first_def: u32::MAX,
             last_use: 0,
             pre_assigned_pos: u16::MAX,
@@ -3860,6 +3867,7 @@ impl Function {
             captured: false,
             observed: false,
             head_cell: u32::MAX,
+            head_dense: false,
             first_def: u32::MAX,
             last_use: 0,
             pre_assigned_pos: u16::MAX,
@@ -6743,10 +6751,17 @@ impl Function {
     }
 
     /// C18 step 3 — store `v` as field `f` of a `cell` record from here on.
-    pub fn set_head_cell(&mut self, v: u16, cell: u32) {
+    pub fn set_head_cell(&mut self, v: u16, cell: u32, dense: bool) {
         if let Some(x) = self.variables.get_mut(v as usize) {
             x.head_cell = cell;
+            x.head_dense = dense;
         }
+    }
+
+    /// `@C183` — head-node local `v` was declared dense (`Variable::head_dense`).
+    #[must_use]
+    pub fn head_dense(&self, v: u16) -> bool {
+        self.variables.get(v as usize).is_some_and(|x| x.head_dense)
     }
 
     /// Undo [`Self::set_captured`]: every record that captured `v` took a copy instead

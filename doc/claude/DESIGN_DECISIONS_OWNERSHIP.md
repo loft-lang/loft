@@ -499,16 +499,20 @@ of a record of its own, `__head<τ> { f: τ? }`, made at function entry with `f`
 use of the name is that field's use.  So every place a link to a list or tree node can name is a
 field, a re-point from the local to a child (`cur = &cur.next`) changes no kind, writes nothing,
 and the local reads every write made through the link.  Which locals get a head node is decided
-at the end of pass 1 from what pass 1 saw; nothing is told apart at run time.  A local keeps its
-frame slot where the head node would show in its meaning: a parameter (its caller decides its
-place), a local that is itself a link, one a link also binds to something other than a field (a
-place return of a `&` parameter), one copied whole (`x = head` copies where `x = h.f` views),
-and one a closure captures.  A link that names such a local AND a field is refused at the bind
-of the local, the way a text link that names two kinds of place is.  **Why.** A link that
-started at a frame slot and stepped into a child field had to change its kind on the way, which
-the run-time slot tag did (`SLOT_FIELD_BIT`) or which wrote the local (P3-D1).  The head node
-is what a programmer writes by hand for the same walk, and it is right in every cell of the
-head-node matrix (`link_matrix_headnode.py`, 300 of 300 on both backends).
+at the end of pass 1 from what pass 1 saw; nothing is told apart at run time.  A use where the
+local is PRESENT — declared `τ`, or a `τ?` a guard proved non-null, whose test of the local is
+its field's tag test — reads the record the field holds, typed `τ`, as the local in its frame
+slot reads, so the overload a method picks and the type of a field read are the frame-slot
+local's; a whole write and a `&` hand-on name the field.  A local keeps its frame slot where the
+head node would show in its meaning: a parameter (its caller decides its place), a local that is
+itself a link, one a link also binds to something other than a field (a place return of a `&`
+parameter), one copied whole (`x = head` copies where `x = h.f` views), and one a closure
+captures.  A link that names such a local AND a field is refused at the bind of the local, the
+way a text link that names two kinds of place is.  **Why.** A link that started at a frame slot
+and stepped into a child field had to change its kind on the way, which the run-time slot tag
+did (`SLOT_FIELD_BIT`) or which wrote the local (P3-D1).  The head node is what a programmer
+writes by hand for the same walk, and it is right in every cell of the head-node matrix
+(`link_matrix_headnode.py`, 300 of 300 on both backends).
 
 **Revisit when.** A program needs a linked local that is also copied or captured — the refusal
 names the hand-written head record as the cure — or the head node costs a measured allocation
@@ -516,7 +520,8 @@ in a hot loop.
 **Holds at:** `@C183` — `src/parser/head_cells.rs` (`mint_head_cells`, the choice;
 `head_cell_read`, the use; `refuse_mixed_head_link`, the refusal) and the slot-link facts in
 `src/parser/expressions.rs`; `(B-OutOfLine)` in [formal/binding.md](formal/binding.md); switch
-`LOFT_NO_HEAD_CELL=1`; guards: the `loft-suite` cell
+`LOFT_NO_HEAD_CELL=1`, `LOFT_HEAD_CELL_READS_SLOT=1` (the present use, `head_cell_unnarrow` its
+write); guards: `tests/scripts/2701-*`, the `loft-suite` cell
 `binding/B-OutOfLine/a-link-that-starts-at-a-local-walks-like-one-from-a-field` and the
 @PLN236 probes `p3-field-links/kind/i3`–`i5`.
 **Catalogue:** narrows `(B-OutOfLine)` · C18 step 3 of
@@ -667,4 +672,40 @@ in [formal/binding.md](formal/binding.md); guard: the `loft-suite` cell
 `binding/B-Ref-Reshape/an-element-handed-with-its-container-through-a-function-value-is-refused`;
 the @PLN236 probes `p3-field-links/element-link/f1`–`f4`, `s7`.
 **Catalogue:** narrows `(B-Ref-Reshape)` · K6 of
+
+## C188 — A plain parameter handed to a callee that writes it whole is rebound at the hand-off
+
+**Decision.** A plain (not `&`) heap parameter handed to a `&` parameter that the callee writes
+whole keeps `(F-ParamRebind)`: the write is the forwarder's own, and the caller two frames up
+keeps its value.  The forwarder copies the parameter into a local of its own at the statement
+of its body that holds the first such hand-off, every later use names that local, and the local
+is released as any local is — no witness, nothing told apart at run time.  That is the answer
+only where nothing can tell the copy from the caller's record, so the compiler refuses at the
+call:
+- a hand-off to a callee whose whole write is not first on every path through it (a write
+  through the parameter before it, or the write on some paths only);
+- after the copy point, on a path where no hand-off ran yet, a write through the parameter (an
+  operator that writes it, or a callee that writes the parameter it lands in), or a read of it
+  after a call that writes a record another name could share.
+Each refusal names the two cures: declare the parameter `&`, or hand the callee a copy.
+**Why.** @C185 writes a whole write INTO the record the link names, and a plain heap parameter
+names its caller's record (`(F-ParamHeap)`), so the forwarder's rebind reached the caller two
+frames up, in silence (loft#2702, loft#1291).  The callee cannot tell a parameter's place from
+any other; the forwarder can, and a copy before the hand-off is the rebind `(F-ParamRebind)`
+describes.  Placing the copy at a point fixed at compile time keeps the release static (no
+run-time lifetime mechanism, [RUNTIME_LIFETIME.md](RUNTIME_LIFETIME.md)); a path that skips
+the hand-off would then work on the copy where the rules say the caller's record, which is why
+those uses are refused rather than answered.
+
+**Revisit when.** A program needs a plain parameter used through a path that skips its hand-off
+— the refusal names both cures.
+**Holds at:** `@C188` — `src/scopes/param_handoff.rs` (`plan`, the copy point and the uses after
+it; `copy_at`, the copy; `handoff_refusals`, the refusal, reached from
+`src/scopes/reshape_refusals.rs`); `(F-ParamRebind)` in [formal/calls.md](formal/calls.md);
+switch `LOFT_NO_PARAM_HANDOFF_COPY=1`; guards: the `loft-suite` cells
+`calls/F-ParamRebind/a-plain-parameter-handed-to-a-callee-that-writes-it-whole-*` (the copy and
+its two callee-side refusals), `calls/F-ParamRebind/a-plain-parameter-used-on-a-path-that-skips-its-hand-off-*`
+(the two forwarder-side refusals), `tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft`
+and `records_flag_an_unreleased_handoff_copy` (`tests/ownership_oracle.rs`).
+**Catalogue:** narrows `(F-ParamRebind)` · C18 step 4 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)

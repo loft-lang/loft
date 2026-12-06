@@ -465,17 +465,18 @@ fn records_flag_an_injected_free_of_a_never_free_binding() {
     );
 }
 
-/// `@FR-F-ParamRebind` / `@FR-G-Mono` (loft#2702): a plain heap parameter handed to a `&`
-/// callee whose write-back body settles after the call is parsed (an interface `&Self` method in
-/// a bounded generic, or a callee declared below its caller) takes an entry witness; without it
-/// the records report both the wrong-end release of the caller's store and the leaked write-back.
+/// `@FR-F-ParamRebind` / `@FR-O-Complete` (@C188): a plain heap parameter handed to a `&`
+/// callee that writes it whole gets a local copy of its own (`__hoc_x`), released at scope exit
+/// as any local is; an interface `&Self` method in a bounded generic and a callee declared below
+/// its caller take it too.  Without that release the records report the record the callee wrote
+/// as leaked.
 #[test]
-fn records_flag_an_unwitnessed_amp_param_rebind() {
+fn records_flag_an_unreleased_handoff_copy() {
     injected_is_reported(
         "tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft",
-        ("LOFT_NO_AMP_PARAM_WITNESS", "1"),
+        ("LOFT_OWN_INJECT_DROP_FREE", "__hoc_x"),
         "i_7Counter_n_run_it",
-        "x",
+        "Counter",
     );
 }
 

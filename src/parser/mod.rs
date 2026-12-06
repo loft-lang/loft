@@ -1181,6 +1181,10 @@ pub struct Parser {
     /// C18 step 3 — the last head-node local `parse_var` read, with the field read it gave: the
     /// annotation of a declaration (`head: L? = …`) recognises its name through it.
     head_cell_last: Option<(u16, Value)>,
+    /// Each PRESENT head-node local's read in this function (`Parser::head_cell_read`): the
+    /// local, the record it read, the slot it read it from and the slot's type, for
+    /// `Parser::head_cell_unnarrow`.
+    head_cell_narrowed: Vec<(u16, Value, Value, Type)>,
     /// C18 step 3 — pass 1's `&` binds of a head-node candidate into a local link, `(function,
     /// link name, local)`: the local gets its head node only when every link that names it
     /// names fields alone (`mint_head_cells`), and the link's slot facts are settled then.
@@ -2500,6 +2504,7 @@ impl Parser {
             late_call_joins: Vec::new(),
             head_marks: Vec::new(),
             head_cell_last: None,
+            head_cell_narrowed: Vec::new(),
             head_links: Vec::new(),
             head_copied: Vec::new(),
             head_refused: Vec::new(),
@@ -2868,7 +2873,7 @@ impl Parser {
     /// receiver, TV_SELECT_ARG(value)]`, lowered through `towards_set` per instance.
     pub(crate) const TV_FIELD_SET: &'static str = "tvfieldset";
     /// A whole write through a template's `&T` parameter (`slot = x`, `slot: &T`):
-    /// `[Var(param), the template's lowering, TV_SELECT_ARG(value)]`.  An instance whose `T`
+    /// `[Int(param number), the template's lowering, TV_SELECT_ARG(value)]`.  An instance whose `T`
     /// is a record writes INTO the record the link names (@C185); any other keeps the
     /// template's lowering (`lower_instance_param_write`).
     pub(crate) const TV_PARAM_SET: &'static str = "tvparamset";

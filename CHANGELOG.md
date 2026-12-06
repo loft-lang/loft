@@ -51,7 +51,12 @@ Nullable records (`&R?`) and struct-enums are written into the same way, and a n
 that was empty gets the record.  Also refused now: handing a local that a closure has already
 captured to a `&` parameter the function may give a new record (it writes `null`, or a
 nullable place): the closure would go on sharing the old record.  Build the closure after the
-call, or keep the value in a field of a struct the closure captures.
+call, or keep the value in a field of a struct the closure captures.  A plain (not `&`)
+parameter handed on to such a function still keeps the change to itself: the caller two calls
+up keeps its record, as when the function writes `p = …` itself.  Where the function writes the
+parameter whole only on some paths, or after other work on it — or where the caller goes on to
+change `p`, or read it after changing another record, on a path that skipped the call — the call
+is refused: declare the parameter `&`, or hand the function a copy (`c = p; f(c)`).
 
 **A call through a function value is checked as the call it makes.**  `g = spawn; g(v[1], v)`,
 the same through a lambda, and `f(v[1], v)` with `f` a function parameter are now refused

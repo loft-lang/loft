@@ -83,6 +83,20 @@ impl Parser {
                 continue;
             };
             let mut actual_code = a_code.clone();
+            // `@C183` — a present head-node local handed to a `&` parameter links its field, as
+            // every head-node local's link does: the overload was picked on the record's type,
+            // and `convert` links a `&τ` to the payload of the slot (`__nullable<S>` into `&S`)
+            // and a `&τ?` to the slot itself, which the callee may write absent.
+            let mut slot_tp = actual_type.clone();
+            let actual_type = if matches!(tp.base(), Type::RefVar(_))
+                && self
+                    .head_cell_unnarrow(&mut actual_code, &mut slot_tp)
+                    .is_some()
+            {
+                &slot_tp
+            } else {
+                actual_type
+            };
             if let (Type::Vector(to_tp, _), Type::Vector(a_tp, _)) = (&tp, actual_type)
                 && a_tp.is_unknown()
                 && !to_tp.is_unknown()

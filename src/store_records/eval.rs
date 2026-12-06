@@ -1182,6 +1182,17 @@ impl Run<'_> {
             join_arms(&present, &absent)
         } else {
             // Released only where the new value is not in it: the stores the value names stay.
+            // What `t` names is read AFTER the value: a value minted at the site `t`'s store
+            // came from (a loop's second pass) renames that store to its older generation, so
+            // the names read before would take the new store for the one displaced
+            // (`LOFT_RECORDS_LINK_OLD_BEFORE_VALUE=1` reads them before).
+            let old = if crate::env_once!(
+                std::env::var_os("LOFT_RECORDS_LINK_OLD_BEFORE_VALUE").is_some()
+            ) {
+                old
+            } else {
+                Self::pts(&s, t)
+            };
             let gone: BTreeSet<SKey> = Self::stores_of(&old)
                 .into_iter()
                 .filter(|k| !value.pts.contains(&Pt::Store(*k)))
@@ -1711,6 +1722,9 @@ impl Run<'_> {
             );
             if let Some(c) = &i.cover {
                 let _ = write!(o, " cover{:?}", names(c));
+            }
+            if !i.handed_by.is_empty() {
+                let _ = write!(o, " handed{:?}", names(&i.handed_by));
             }
             // The record correlations: captured by, and non-null / null wherever it is live.
             if !i.captured_by.is_empty() || !i.live_some.is_empty() || !i.live_null.is_empty() {
