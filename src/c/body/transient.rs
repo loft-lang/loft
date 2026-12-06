@@ -24,8 +24,9 @@
 
 use super::{E, FnWriter, K, var_name};
 use crate::c::{CType, Cx, c_name, held, passed};
-use crate::data::{Type, Value};
+use crate::data::{Data, Type, Value};
 use crate::database::Parts;
+use crate::variables::Function;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -505,6 +506,71 @@ fn dead_buffers(cx: &Cx, code: &Value, groups: &BTreeSet<u16>) -> HashSet<u16> {
     dead
 }
 
+/// The locals that only witness a dead buffer: `w` whose every mention is a save of a dead
+/// buffer in it (`OpPutRef(w, b)`), its own free (`OpFreeRef(w)`), the witness side of a guard
+/// on a dead buffer (`OpFreeRefIfDistinct(b, w)`) or its null init.  A dead buffer is never
+/// minted, so the save sits in a branch that never runs and `w` is null at every free: it is
+/// as dead as the buffer it witnesses (`opt::param_rebind` writes this shape).
+fn dead_witnesses(data: &Data, vars: &Function, code: &Value, dead: &HashSet<u16>) -> Vec<u16> {
+    let name = |d: u32| {
+        if (d as usize) < data.definitions.len() {
+            data.def(d).name()
+        } else {
+            ""
+        }
+    };
+    let var = |a: Option<&Value>| match a.map(Value::unspan) {
+        Some(Value::Var(v)) => Some(*v),
+        _ => None,
+    };
+    let mut saved: HashSet<u16> = HashSet::new();
+    code.walk(&mut |n| {
+        if let Value::Call(d, args) = n
+            && name(*d) == "OpPutRef"
+            && let (Some(w), Some(b)) = (var(args.first()), var(args.get(1)))
+            && dead.contains(&b)
+            && !vars.is_argument(w)
+        {
+            saved.insert(w);
+        }
+    });
+    saved
+        .into_iter()
+        .filter(|&w| !dead.contains(&w) && only_witnesses(data, code, w, dead))
+        .collect()
+}
+
+/// Every mention of `w` in `n` is one [`dead_witnesses`] admits.
+fn only_witnesses(data: &Data, n: &Value, w: u16, dead: &HashSet<u16>) -> bool {
+    let is = |a: Option<&Value>, set: &dyn Fn(u16) -> bool| matches!(a.map(Value::unspan), Some(Value::Var(v)) if set(*v));
+    match n.unspan() {
+        Value::Var(v) => *v != w,
+        Value::Set(v, rhs) if *v == w => matches!(rhs.unspan(), Value::Null),
+        Value::Call(d, args) if (*d as usize) < data.definitions.len() => {
+            let admitted = match data.def(*d).name() {
+                "OpPutRef" => {
+                    args.len() == 2
+                        && is(args.first(), &|v| v == w)
+                        && is(args.get(1), &|v| dead.contains(&v))
+                }
+                "OpFreeRef" => args.len() == 1 && is(args.first(), &|v| v == w),
+                "OpFreeRefIfDistinct" => {
+                    args.len() == 2
+                        && is(args.first(), &|v| dead.contains(&v))
+                        && is(args.get(1), &|v| v == w)
+                }
+                _ => false,
+            };
+            admitted || args.iter().all(|a| only_witnesses(data, a, w, dead))
+        }
+        other => {
+            let mut ok = true;
+            other.for_each_child(&mut |c| ok &= only_witnesses(data, c, w, dead));
+            ok
+        }
+    }
+}
+
 /// The buffer variable a call to a loft function returning a record hands it.
 fn producer_buffer(cx: &Cx, f: u32, args: &[Value]) -> Option<u16> {
     if (f as usize) >= cx.data.definitions.len() {
@@ -601,6 +667,8 @@ fn write_twin(cx: &Cx, key: TrKey, name: &str) -> Result<(String, String, Option
         }
     }
     tf.dead = dead_buffers(cx, def.code(), &groups);
+    let witnesses = dead_witnesses(cx.data, vars, def.code(), &tf.dead);
+    tf.dead.extend(witnesses);
     let mut bindings: Vec<(u16, &Value)> = Vec::new();
     def.code().walk(&mut |n| {
         if let Value::Set(v, x) = n {
@@ -755,6 +823,8 @@ pub(crate) fn site_plan(cx: &Cx, d: u32) -> Option<TrFn> {
         tf.roots.insert(root, "loft_tmf".to_string());
     }
     tf.dead = roots.iter().map(|(_, b)| *b).collect();
+    let witnesses = dead_witnesses(cx.data, vars, def.code(), &tf.dead);
+    tf.dead.extend(witnesses);
     // The locals bound from a projection, an element or an alias of a transient local, each
     // with the root it reads.
     let mut owner: HashMap<u16, u16> = root_vars.iter().map(|r| (*r, *r)).collect();
@@ -1809,6 +1879,16 @@ impl FnWriter<'_> {
                 );
                 self.flush(ind);
                 crate::rewrite_census::fired("R-SliceInto/transient", 1);
+                void()
+            }
+            // A dead buffer saved in its dead witness ([`dead_witnesses`]): neither holds a
+            // store, so the save is nothing.
+            "OpPutRef"
+                if args.len() == 2
+                    && args
+                        .iter()
+                        .all(|a| var_of(Some(a)).is_some_and(|v| self.tr_dead(v))) =>
+            {
                 void()
             }
             "OpPreAllocVector" | "OpFinishRecord"

@@ -6,11 +6,22 @@
 // `OpFreeRefIfDistinct(c, w)` the plain `OpFreeRef(w)`.  The caller's store is never freed.
 // Rewritten: r1 a literal, r2 a call answering its buffer, r3 a rebind on one path, r4 a rebind
 // in a loop that breaks, r5 two rebinds in a row, r6 a rebind in an `if` inside a loop, r7 two
-// parameters, r8 a rebind on the path that returns early, r9 a vector.  Kept: k1 a rebind to
+// parameters, r8 a rebind on the path that returns early, r9 a vector, r10 a rebind in an arm
+// with a value (the save stays before the value).  Kept: k1 a rebind to
 // another parameter, k2 a call that may answer an argument, k3 a returned parameter.
 // Every value is hand-computed; `LOFT_NO_PARAM_REBIND_OWNER=1`, `LOFT_STRICT_STORES=1`,
 // `LOFT_POISON=1` and `LOFT_NATIVE_LEAK_CHECK=1` answer the same.  IR pins:
 // `tests/answer_guards.rs`.
+//
+// @falsified-by: tests/falsified/239-a-rebound-parameter-owns-its-store.patch — interpret exit 1 -> 0, interpret leaked kt=102 Canvas×49, kt=20 main_vector<integer>×4 -> clean, native exit 1 -> 0, native leaked kt=102 Canvas×49, kt=20 main_vector<integer>×4 -> clean
+//   CHANNEL: leak, and the exit code it sets, on both backends.  The patch drops the
+//   witness's save after each rebind, so the plain frees release null.
+//   ARMED: LOFT_STRICT_STORES=1 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1
+//   WITNESS: the control leaks every rebound store: Canvas×49 (r1 4, r2 4, r3 2, r4 10, r5 8,
+//   r6 8, r7 8, r8 2, r10 3 over the four calls) and r9's vector×4.
+//   HOLDS: every assertion passes on both trees.  The kept shapes cannot falsify the
+//   freshness check: a bind copies (`@C181`), so k1's and k2's rebinds are fresh stores at
+//   run time, and the check is conservative for them.
 
 struct Canvas { data: vector<integer>, w: integer }
 
@@ -82,6 +93,16 @@ fn r9(v: vector<integer>, t: integer) -> integer {
   len(v) + v[0]?
 }
 
+fn r10(c: Canvas, t: integer) -> integer {
+  y = if t > 0 {
+    c = lit(t);
+    c.w + 1
+  } else {
+    0
+  };
+  y + c.w
+}
+
 fn k1(c: Canvas, d: Canvas) -> integer {
   z = c.w - 5;
   c = d;
@@ -103,7 +124,7 @@ fn main() {
   base = Canvas { data: [9], w: 5 };
   other = Canvas { data: [8], w: 7 };
   vs = [4];
-  s = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  s = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   for t in 0..4 {
     s[0] += r1(base, t);
     s[1] += r2(base, t);
@@ -117,6 +138,7 @@ fn main() {
     s[9] += k1(base, other);
     s[10] += k2(base, other, t);
     s[11] += k3(base, t).w;
+    s[12] += r10(base, t);
   }
   // r1: 2t+3 -> 3+5+7+9 = 24
   assert(s[0] == 24, "r1 {s[0]}");
@@ -142,6 +164,8 @@ fn main() {
   assert(s[10] == 24, "k2 {s[10]}");
   // k3: t -> 0+1+2+3 = 6
   assert(s[11] == 6, "k3 {s[11]}");
+  // r10: t=0 -> 0+5, else (t+1)+t: 5+3+5+7 = 20
+  assert(s[12] == 20, "r10 {s[12]}");
   assert(base.w == 5 && len(base.data) == 1 && base.data[0]? == 9, "base kept");
   assert(other.w == 7 && len(vs) == 1 && vs[0]? == 4, "other and vs kept");
   println("{s}");

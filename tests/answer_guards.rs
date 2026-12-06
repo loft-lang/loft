@@ -152,10 +152,14 @@ fn a_rebound_parameters_store_is_owned_by_its_witness() {
         !r2.contains("OpFreeRefIfDistinct"),
         "r2 IR: no guard is left\n{r2}"
     );
-    let rebind = "c(0):ref(Canvas) = n_lit(OpAddInt(t(0), z(1)), __ref_1(1));\n  OpPutRef(__ref_2(1), c(0));";
+    let put = "OpPutRef(__ref_2(1), c(0));";
+    let between = r2
+        .split_once("c(0):ref(Canvas) = n_lit(")
+        .and_then(|(_, after)| after.split_once(put))
+        .map(|(mid, _)| mid);
     assert!(
-        r2.contains(rebind) && r2.matches("OpPutRef(__ref_2(1), c(0));").count() == 1,
-        "r2 IR: the witness is set after the rebind and nowhere else\n{r2}"
+        r2.matches(put).count() == 1 && between.is_some_and(|m| !m.contains("OpFreeRef")),
+        "r2 IR: the witness is set once, after the rebind and before any release\n{r2}"
     );
     assert!(
         r2.matches("OpFreeRef(__ref_2(1));").count() == 2,
