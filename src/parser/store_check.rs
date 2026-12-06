@@ -830,9 +830,10 @@ impl Parser {
         inner.map(|(text, at)| (text, at.or(here)))
     }
 
-    /// The cure [`Self::leaf_cure`] gives one value position that is not an `if` or a block.
-    fn leaf_text(&self, leaf: &Value, declare: &str, place: bool) -> Option<String> {
-        // A keyed lookup (`h[k]`, `OpGetRecord`), or a field read off one.
+    /// A place that may be missing: `Some(true)` for a keyed lookup (`h[k]`, `OpGetRecord`)
+    /// or a field read off one, `Some(false)` for an element by index, `None` for anything
+    /// else.
+    fn lookup_kind(&self, leaf: &Value) -> Option<bool> {
         let mut lookup = leaf;
         while let Value::Call(d, args) = lookup
             && self.data.def(*d).name.starts_with("OpGet")
@@ -842,12 +843,41 @@ impl Parser {
             lookup = inner.unspan();
         }
         let keyed = matches!(lookup, Value::Call(d, _) if self.data.def(*d).name == "OpGetRecord");
-        if keyed || self.reads_a_collection_element(leaf) {
-            let keyed = keyed
+        if !keyed && !self.reads_a_collection_element(leaf) {
+            return None;
+        }
+        Some(
+            keyed
                 || leaf.any_node(&mut |n| {
                     matches!(n, Value::Call(d, _) if matches!(self.data.def(*d).name.as_str(),
                         "OpGetHash" | "OpGetSorted" | "OpGetIndex" | "OpGetRadix"))
-                });
+                }),
+        )
+    }
+
+    /// `@FR-B-RefType-Return`, @C182 — the tail of a `-> &τ` body names a place that may be
+    /// missing: every value position is a keyed lookup or an element by index.  binding.md
+    /// returns such a place as `-> &τ` — a miss names no place, a read gives null and a write
+    /// is lost — so it is not a nullable value stored into the return, and `(N-Store)` does not
+    /// ask it.  Reported, it gated with no writable spelling left (a consumer's `tower_at`).
+    pub(super) fn returns_a_place_that_may_be_missing(&self, code: &Value) -> bool {
+        self.data.def(self.context).returned_ref && self.each_value_is_a_lookup(code)
+    }
+
+    fn each_value_is_a_lookup(&self, code: &Value) -> bool {
+        match code.unspan() {
+            Value::Block(bl) => bl
+                .operators
+                .last()
+                .is_some_and(|t| self.each_value_is_a_lookup(t)),
+            Value::If(_, a, b) => self.each_value_is_a_lookup(a) && self.each_value_is_a_lookup(b),
+            leaf => self.lookup_kind(leaf).is_some(),
+        }
+    }
+
+    /// The cure [`Self::leaf_cure`] gives one value position that is not an `if` or a block.
+    fn leaf_text(&self, leaf: &Value, declare: &str, place: bool) -> Option<String> {
+        if let Some(keyed) = self.lookup_kind(leaf) {
             let (miss, unwrap) = if place {
                 ("", "")
             } else {

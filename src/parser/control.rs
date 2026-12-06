@@ -2102,7 +2102,11 @@ impl Parser {
             // not the other half of a design choice.  A diagnostic describes the SOURCE
             // program; which lowering the compiler picks for it cannot decide whether the
             // program is diagnosed.
-            if nullable_into_nonnull {
+            if nullable_into_nonnull
+                && !l
+                    .last()
+                    .is_some_and(|tail| self.returns_a_place_that_may_be_missing(tail))
+            {
                 // The tail's own span, else its first token: a tail with no span (a local
                 // read, an `if` the parser built) is the value, where the slot is the signature.
                 let at = l
@@ -2989,7 +2993,7 @@ impl Parser {
             } else {
                 None
             };
-            if is_return && !needs_convert {
+            if is_return && !needs_convert && !self.returns_a_place_that_may_be_missing(&l[last]) {
                 self.n_store_violation(t, result, "the return value", ret_at.as_ref());
             }
             if is_return && !self.data.def(self.context).returned_ref {
@@ -2998,7 +3002,18 @@ impl Parser {
             let converted = if needs_convert {
                 self.lexer.to((tail_pos.line, tail_pos.pos));
                 let done = if is_return {
-                    self.convert_store(&mut l[last], t, result, "the return value", ret_at.as_ref())
+                    // A `-> &τ` place that may be missing converts without the report (binding.md).
+                    let missing = self.returns_a_place_that_may_be_missing(&l[last]);
+                    self.admit_unwrap += u32::from(missing);
+                    let done = self.convert_store(
+                        &mut l[last],
+                        t,
+                        result,
+                        "the return value",
+                        ret_at.as_ref(),
+                    );
+                    self.admit_unwrap -= u32::from(missing);
+                    done
                 } else {
                     // An arm meeting its sibling's type is the JOIN (`(N-Join)`: the `if` is
                     // `τ?` when an arm is), not a store — wherever the joined value lands is
