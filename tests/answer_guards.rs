@@ -167,8 +167,13 @@ fn a_rebound_parameters_store_is_owned_by_its_witness() {
     );
     let k1 = ir_section(&on, "n_k1");
     assert!(
-        k1.contains("OpPutRef(__ref_1(1), c(0));")
-            && k1.matches("OpFreeRefIfDistinct(c(0), __ref_1(1));").count() == 2,
-        "k1 IR: a rebind to another parameter keeps the entry witness and its guards\n{k1}"
+        !k1.contains("OpFreeRefIfDistinct") && k1.matches("OpFreeRef(__ref_1(1));").count() == 2,
+        "k1 IR: a rebind to another parameter is a copy (`@C181`), so its witness owns it\n{k1}"
+    );
+    let k3 = ir_section(&on, "n_k3");
+    assert!(
+        k3.contains("OpPutRef(__ref_2(1), c(0));")
+            && k3.contains("OpFreeRefIfDistinct(c(0), __ref_2(1));"),
+        "k3 IR: a returned parameter keeps the entry witness and its guards\n{k3}"
     );
 }
