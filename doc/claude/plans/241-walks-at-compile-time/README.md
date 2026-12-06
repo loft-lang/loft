@@ -12,7 +12,7 @@ Next ([loft-lang/plans#241](https://github.com/loft-lang/plans/issues/241)).  Op
 settle is not wanted, and the walk table is a mechanism a reader cannot hold in their head.
 The owner's condition is care: the table is built and its answers are right, so nothing of it is
 removed before P0's cells have each been tried and the old and the new lowering have run side
-by side.  Nothing is built.  Three hand-written probes and one census are measured (§ What is
+by side.  P0 is done: the count by class.  Three hand-written probes and the census are measured (§ What is
 measured); P0 holds the cells that could still prove the design false.
 
 ## Goal
@@ -88,21 +88,28 @@ branch tip e931d13f41:
 | `236 …/follow/h4_removal_fixup_in_callee.loft` | `u3`: a callee that may remove any element | as C14's table gives G2 |
 
 Why each walk is registered today, read from the compiler's own report
-(`LOFT_DECLINE_CENSUS_FN`, rule `R-WalkPlain`), over 65 programs — the self-hosted compiler's
-entry programs in this tree and the libraries under `lib/`, functions counted once:
+(`LOFT_DECLINE_CENSUS_FN`, rule `R-WalkPlain`, its reason split by P0), over 65 programs — the
+self-hosted compiler's entry programs in this tree and the libraries under `lib/`, functions
+counted once:
 
-| reason | walks | functions |
-|---|---|---|
-| `move` — a move the compiler found, in the body or in a callee | 116 | 75 |
-| `call_ref` — a function value it could not resolve | 0 | 0 |
-| `yield` — a walk in a generator | 0 | 0 |
+| reason | what registers the walk | walks | functions |
+|---|---|---|---|
+| `move_param` | a move rooted at ANOTHER parameter, which may share the walked parameter's store (`data::store_sharing_params`); no move is known to reach the walk | 114 | 73 |
+| `move_body` | a move the body makes on the walked vector | 2 | 2 |
+| `move_callee`, and every mix of the three | a move a callee makes | 0 | 0 |
+| `move_cursor`, `call_ref`, `yield`, `holder` | a cursor's removal, an unresolved function value, a generator, a holder that grows | 0 | 0 |
 
-No `as iterator<…>` cursor and no iterator-typed field occurs in those sources.  So in this
-sample every registered walk has a mover the compiler already sees, and is a candidate to
-leave the table.  **Not counted:** five programs the build could not compile at all
-(`selfhost/front/loft.loft`, `front/elab.loft`, `front/create.loft`, `bench/run_front.loft`,
-`compare/passed.loft` abort in the compiler, with and without the census) — the largest
-program of the sample among them; and the consumer games.
+All 116 are in the self-hosted compiler; the libraries register none, and no `as
+iterator<…>` cursor or iterator-typed field occurs in the sample.  **So the table is not, in
+this code, serving walks whose vector changes under them: 98 % of its walks are there because
+the compiler cannot rule out that two parameters name one store.**  What takes them off is a
+proof that the two are apart, and then nothing reaches the walk — no fix-up is needed at all.
+
+**Not counted:** five programs the build could not compile (`selfhost/front/loft.loft`,
+`front/elab.loft`, `front/create.loft`, `bench/run_front.loft`, `compare/passed.loft` abort in
+the compiler, with and without the census) — the largest of the sample among them; and the
+consumer games.  **Not measured:** at how many CALLS of those 73 functions the two arguments
+are visibly apart.
 
 ## Where the design can fail — P0's cells
 
@@ -124,8 +131,9 @@ table and is listed here as what the table is still for.
 
 | phase | size | what | red when |
 |---|---|---|---|
-| **P0 — the count, by class** | XS | `(R-WalkPlain)`'s one reason `move` split into where the mover sits — the body, a callee, a recursive cycle, a parameter that may share its store — beside `call_ref` and `yield`; the census redone with the five programs compiling.  The count of registered walks per class becomes a ratchet that only falls | the split's classes do not add up to today's 116 on the same sample |
-| **P1 — a move in the walk's own body** | S | the fix-up beside each move the body makes, for the walk's POSITION only (the loop variable keeps today's behaviour); a walk whose every mover is in its body leaves the table.  The old lowering stays behind `LOFT_NO_WALK_FIXUP` for the comparison | `follow/w1` `w2` `w3` `w4` `w7`, `u8`, `v1`, `v2`, `k1`–`k7` differ from the table's answers on either backend |
+| **P0 — the count, by class — DONE** | XS | `(R-WalkPlain)`'s reason `move` split by where the movers sit (`walk_decline_reason`, `src/parser/walk_position.rs`): `move_body`, `move_callee`, `move_param` and their mixes, `move_cursor`.  The classes add up to the 116 of the unsplit count, and the IR of 13 programs is byte-identical before and after.  Owed: the count as a ratchet in CI, the five programs, a recursive cycle told from a plain callee | — |
+| **P1 — two parameters proved apart** | S–M | F2, the class that holds 114 of 116.  First the measure: over the calls of the 73 functions, how often the two arguments are apart by `(B-Ref-Reshape)`'s own overlap test.  Then the form: a twin of the callee under the assumption that the two parameters share no store (`src/twins.rs`, a new `Assumption`), chosen at each call that shows it; its walks are plain.  A call that cannot show it calls the function as it is, table and all | a twin called with two arguments that do share: `probes/f2-*`, and `g(buf, buf)`, `g(h.items, h)` of loft#2725's cells answering as the table does |
+| **P1b — a move in the walk's own body** | S | the fix-up beside each move the body makes, for the walk's POSITION only (the loop variable keeps today's behaviour); a walk whose every mover is in its body leaves the table.  The old lowering stays behind `LOFT_NO_WALK_FIXUP` for the comparison | `follow/w1` `w2` `w3` `w4` `w7`, `u8`, `v1`, `v2`, `k1`–`k7` differ from the table's answers on either backend |
 | **P2 — a move in a callee** | M | the followed form, on the variant registry (after @PLN239 P4 S4's first step) | `follow/w5`, `w6`, `u3`, `k4`; a callee two deep (F6) |
 | **P3 — the loop variable** | S | @PLN236 C13 step 4 for the walks P1 and P2 took off the table: the variable follows too, the copy only at the removal of its own element | `follow/u1`, `u3`, `u8`, `v1`, `v2` |
 | **P4 — one hard class at a time** | S–M each | F1–F5 in the order P0's count gives: its cell written by hand first, its walks off the table when the hand form is right | the class's cell; a walk of that class answering other than the table did |
@@ -163,7 +171,8 @@ Each cell that graduates becomes a suite cell under its rule with a `@falsified-
 
 - **@PLN236 C10 and C13** — the rules this plan re-implements; C13's steps 4 and 5 are its
   P1 and P2 seen from the link's side.
-- **@PLN239 P4 S4** — the variant registry P2 needs.
+- **`@FR-Fact-Twin`** (`src/twins.rs`, @PLN211) — the registry of twins P1 and P2 add an
+  assumption to; @PLN239 P4 S4 uses the same one.
 
 ## Documentation
 

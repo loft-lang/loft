@@ -1176,7 +1176,7 @@ impl Parser {
             return Some("call_ref");
         }
         if has_cursor_remove {
-            return Some("move");
+            return Some("move_cursor");
         }
         if src_places.is_empty() {
             return None;
@@ -1227,12 +1227,26 @@ impl Parser {
             }
         }
 
-        let moved = direct_moves.iter().chain(call_moves.iter()).any(|mp| {
-            mp_affects_walk(mp, src_places, &self.database)
-                || self.shares_a_param_store(env.d_nr, mp, src_places)
-        });
-        if moved {
-            return Some("move");
+        // @PLN241 P0 — the reason names WHERE the movers sit: `param` a move that reaches the
+        // walk only because two parameters may share a store, `callee` a move a callee makes,
+        // `body` a move the body itself makes.  Which walk is registered is unchanged.
+        let reaches = |mp: &ReplacePlace| mp_affects_walk(mp, src_places, &self.database);
+        let shared = |mp: &ReplacePlace| self.shares_a_param_store(env.d_nr, mp, src_places);
+        let by_param = direct_moves
+            .iter()
+            .chain(call_moves.iter())
+            .any(|mp| !reaches(mp) && shared(mp));
+        let by_callee = call_moves.iter().any(reaches);
+        let by_body = direct_moves.iter().any(reaches);
+        match (by_param, by_callee, by_body) {
+            (false, false, false) => {}
+            (false, false, true) => return Some("move_body"),
+            (false, true, false) => return Some("move_callee"),
+            (false, true, true) => return Some("move_body_callee"),
+            (true, false, false) => return Some("move_param"),
+            (true, false, true) => return Some("move_param_body"),
+            (true, true, false) => return Some("move_param_callee"),
+            (true, true, true) => return Some("move_param_body_callee"),
         }
 
         let holder_grown = direct_grows

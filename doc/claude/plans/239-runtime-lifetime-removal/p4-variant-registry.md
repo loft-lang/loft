@@ -12,6 +12,15 @@ removes from is compiled in a second form that takes the container and an index
 ([236 § C13](../236-feature-crossings/README.md#c13--a-link-follows-its-element-the-owners-direction)).
 This page fixes the part the two share, so that S4 builds it once and C13 adds a mode to it.
 
+**The registry exists.**  `src/twins.rs` (`@FR-Fact-Twin`, @PLN211) holds one key `(of,
+assume)` and one `Twins` registry for every specialised copy of a function, with eleven
+assumptions today (`Place(p)`, `Inputs`, `AppendBuf`, `Destination`, …), its naming, and the
+map from each copy back to the author's function.  S4's modes and C13's are new `Assumption`s
+in it, not a second registry; what this page adds is the mode per PARAMETER and the rule that
+a call's modes are chosen together.  To check before S4 builds: whether a key of one
+assumption can carry a mode for each of several parameters, and whether a twin's own calls
+are keyed again (closure under calls).
+
 ## The invariant
 
 **A call site names one compiled body, chosen at compile time from the source definition and
