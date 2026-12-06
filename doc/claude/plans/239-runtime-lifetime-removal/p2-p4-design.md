@@ -582,6 +582,26 @@ two rules reach: both backends green on and off, `own_sweep` 522 runs CLEAN.  No
 local whose `&` is passed between the bind and the guard (`899-unbound-file-read-temp`), and
 every function that calls through a function value.
 
+*S1, the reuse summary, built (2026-12-06).*  The hypothesis held: `opt::buffer_guards`
+removes the guard over `v = f(…, b)` when `b` is made live just before the call (the pooled
+`if b null { OpDatabase(b) } else { OpClear(b) }`, the mint arm an `Insert`) and `f` answers
+its buffer on every exit (`answers_live_buffer`; `LOFT_NO_LIVE_BUFFER_GUARDS=1` keeps them).
+The summary accepts an exit that is the buffer, a local all of whose binds answer it, a block
+or branch whose every tail answers it, the field-0 view of such a value, or a call handing the
+buffer on to a callee with the same summary (recursive, a cycle reads no).  It rejects a callee
+that mints into its buffer without the null guard (a mint over a live store would be a second
+store), writes the slot any other way, or frees it outside the rebound-parameter release
+`if OpDistinctStore(buf, w) { … }` against its entry witness `w = OpRefAlias(buf)`, which never
+runs over a live buffer.  A rebind of the buffer to a value that answers it is accepted.
+138 guards over the 3061-program corpus.  The guard script is
+`tests/scripts/239-a-call-over-a-live-buffer-answers-it.loft` (IR pins in
+`tests/answer_guards.rs`).  Gate: the emission diff differs only in removed guards and their
+consequences (IR 54 of 640 programs, C 138 of 3798: the guard, the temporary-arena reset its
+statement carried, a bind read only by the guard, layout); the suite on both backends, as off.
+Kept, by reason (`LOFT_LIVE_BUFFER_MISSES=1`): the buffer is not live at the call 247 (a buffer
+that may be null keeps its guard), an unguarded mint 62, an exit that answers another store 26,
+a rebind to another store 24, other 3.  The 606 row (a call returning a parameter) is next.
+
 **S2 — a rebound parameter not handed out (S).** The common case of G2: a parameter rebound in
 the body and not returned on any exit.  The rebind writes the fresh store to a parameter owner
 slot (its previous store freed plainly — null on the first rebind), the parameter views it, and
