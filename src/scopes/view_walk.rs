@@ -939,16 +939,12 @@ impl ViewWalk<'_> {
         }
     }
 
-    /// An `if`: the condition, then each arm from the state before the `if`, then the state
-    /// either path leaves.
-    fn walk_if(&mut self, cond: &Value, t: &Value, e: &Value) {
-        // The condition is evaluated before either branch and is not part of one.
-        self.leaf(cond);
-        // `@FR-P-Cap-View` — a pattern with a nested sub-pattern (`Neg { e: Neg { e: inner } }`)
-        // binds its captures inside the guard this condition is, and the arm reads them: each
-        // is a view of the subject's place from here on, as a capture bound in the arm is.
-        // Read only as part of the condition, `inner` named no place, and a whole write of the
-        // subject from it copied the record it had just released (`null`).
+    /// `@FR-P-Cap-View` — a pattern with a nested sub-pattern (`Neg { e: Neg { e: inner } }`)
+    /// binds its captures inside the guard an `if`'s condition is, and the arm reads them: each
+    /// is a view of the subject's place from there on, as a capture bound in the arm is.  Read
+    /// only as part of the condition, `inner` named no place, and a whole write of the subject
+    /// from it copied the record it had just released (`null`).
+    fn open_guard_captures(&mut self, cond: &Value) {
         let mut guard_binds = Vec::new();
         cond.walk(&mut |n| {
             if let Value::Set(p, rhs) = n
@@ -962,6 +958,14 @@ impl ViewWalk<'_> {
             self.note_binding_depth(bind);
             self.record_target(bind);
         }
+    }
+
+    /// An `if`: the condition, then each arm from the state before the `if`, then the state
+    /// either path leaves.
+    fn walk_if(&mut self, cond: &Value, t: &Value, e: &Value) {
+        // The condition is evaluated before either branch and is not part of one.
+        self.leaf(cond);
+        self.open_guard_captures(cond);
         // The arms are ALTERNATIVES (`(B-Disturb)` holds per path), so each starts from
         // the views open before the `if`, and a rebind in one arm does not end a view
         // the other arm binds.  What is open or shaken afterwards is what EITHER path
