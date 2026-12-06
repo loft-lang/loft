@@ -1,0 +1,13 @@
+diff --git a/src/scopes/link_reaim.rs b/src/scopes/link_reaim.rs
+index 826ddfda41..1d062e4e87 100644
+--- a/src/scopes/link_reaim.rs
++++ b/src/scopes/link_reaim.rs
+@@ -79,7 +79,7 @@ impl Reaim {
+     /// Before `stmt`'s own effects: a link it names that a growth left pending is used here
+     /// (confirmed), or bound again (dropped: the new bind names its own place).
+     pub fn at_statement(&mut self, stmt: &Value) {
+-        if self.pending.is_empty() && self.ended.is_empty() {
++        if self.pending.is_empty() {
+             return;
+         }
+         let rebound = match stmt.unspan() {

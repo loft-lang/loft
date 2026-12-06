@@ -172,7 +172,7 @@ impl Reaim {
                     continue;
                 }
                 if !placeable.contains(&bind.at)
-                    || !matches!(function.tp(x), crate::data::Type::Integer(_))
+                    || !matches!(function.tp(x).base(), crate::data::Type::Integer(_))
                     || function.is_amp_link(x)
                 {
                     dropped.push((*e, bind.clone()));
@@ -322,6 +322,8 @@ fn insert_rebinds(code: &mut Value, plan: &Plan) {
     code.for_each_child_mut(&mut |c| insert_rebinds(c, plan));
     let ops = match code {
         Value::Block(b) | Value::Loop(b) => &mut b.operators,
+        // A span's statement is its child, which the recursion above has written into.
+        Value::Span(_) => return,
         _ => return,
     };
     let mut edits: Vec<(usize, Vec<Value>)> = Vec::new();

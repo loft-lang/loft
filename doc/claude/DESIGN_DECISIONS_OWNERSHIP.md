@@ -783,19 +783,24 @@ position, so a `&` link bound by a projection of element and field reads — `c 
 &c.teams[1].parts[k]`, `p = &v[0].hq` — over locals not written since names its element again
 when that projection is evaluated again.  The compiler binds the link again right after each
 append in the link's own frame that it can follow, and a write through the link lands: `e =
-&v[1]; v += [x]; e.n = 20` sets the element it named.  It follows an append made inline, in
-source order, by a statement that does not itself name the link, under a link no other event
-has ended; inside an `if` a bind holds where both arms agree on it, and a bind made in a loop
-body does not cross its back edge or exit.  Every other disturbance under a live link stays
-refused, as `(B-Ref-Reshape)` says: an insert (it shifts the elements after it), a removal, a
-new value, an index written after the bind, a growth a loop's next turn makes before the link's
-use, and a growth inside a callee.  Nothing is kept or tested at run time.  **Why.** @PLN236's
+&v[1]; v += [x]; e.n = 20` sets the element it named.  It follows an append made inline by a statement that does not itself name
+the link, under a link no other event has ended; inside an `if` a bind holds where both arms
+agree on its projection, and a bind made in a loop body does not cross its back edge or exit.
+An integer local the projection reads that is written after the bind is read from a copy the
+compiler takes at the bind (`k = 1; e = &v[k]; k = 2; v += [x]` names `v[1]`).  A loop's
+appends are each followed in the body, so a use at the top of the next turn reads the element
+too; the body is walked a second time whenever a link it shakes is still shaken at its end,
+so a growth no re-bind follows still meets the next turn's uses.  Every other disturbance
+under a live link stays refused, as `(B-Ref-Reshape)` says: an insert (it shifts the elements
+after it), a removal, a new value, an index the compiler does not evaluate again (a call, a
+field of a record), and a growth inside a callee; a refusal names the event that ended the
+link, not an append before it that was followed.  Nothing is tested at run time; the copy of
+an index is a local the compiler writes.  **Why.** @PLN236's
 ruling P3-R2 (*a link follows its element*) and C13's step 1: the use case — spawn an element,
 then update the current one through its link (`element-link/c1a`, `c8a`) — was refused in every
 round, and the owner's direction is that an append under a link costs nothing at a use.
 
-**Revisit when.** C13's step 2 follows a growth inside a callee; an index written after the
-bind (`element-link/s9`) needs the index saved at the bind.  A link bound by a place return or
+**Revisit when.** C13's step 2 follows a growth inside a callee.  A link bound by a place return or
 to an out-of-line child is not a projection the compiler evaluates again, and stays refused.
 Decided 2026-12-06 by the owner's ruling P3-R2 (C13 step 1), building @PLN236 P3.
 **Holds at:** `@C191` — `scopes::link_reaim` (`src/scopes/link_reaim.rs`, run by
@@ -803,6 +808,6 @@ Decided 2026-12-06 by the owner's ruling P3-R2 (C13 step 1), building @PLN236 P3
 `followable_links` (`src/scopes/view_walk.rs`); switch `LOFT_NO_LINK_REAIM=1`;
 `(B-Ref-Reshape)` in [formal/binding.md](formal/binding.md); guard: the `loft-suite` cell
 `binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame`; the @PLN236
-probes `p3-field-links/element-link/c1a`, `c8a`.
+probes `p3-field-links/element-link/c1a`, `c8a`, `s9`.
 **Catalogue:** narrows `(B-Ref-Reshape)` · P3 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
