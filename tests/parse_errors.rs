@@ -4398,18 +4398,17 @@ fn b_ref_reshape_call_site_discharged_element_is_error() {
 /// loft#1554 (7) — the element BOUND EARLIER to a plain local: the local's deps name only the
 /// variable, so its own binding says which field it views.
 #[test]
-fn b_ref_reshape_call_site_element_bound_earlier_from_a_field_is_error() {
+fn b_ref_reshape_call_site_element_bound_earlier_from_a_field_runs() {
+    // `@FR-B-Ref-Reshape`: a plain LOCAL bind is exempt — it holds its copy (`(B-Copy)`, @C181),
+    // so `t` names no element of `b`, the callee's write lands in that copy and the removal is
+    // `b`'s alone (@C187 reads the copy rule's own copies).  A plain PARAMETER beside its
+    // container stays refused (the tests around this one).
     code!(
         "struct Box { n: integer } struct Bag { items: vector<Box>, spare: vector<Box> } \
          fn shift(target: Box, bag: Bag) { bag.items.remove(0); target.n = 99; } \
          fn test() { b = Bag { items: [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }] }; \
-           t = b.items[2]; shift(t, b); print(\"{b.items[1].n}\\n\"); }"
-    )
-    .error(
-        "cannot pass both `b` and a reference into it to `shift` — `shift` removes from `bag`, \
-         which renumbers the remaining elements while `target` still references one, so a write \
-         through `target` would be lost. Pass the INDEX instead and read the element again \
-         after the removal at b_ref_reshape_call_site_element_bound_earlier_from_a_field_is_error:1:1",
+           t = b.items[2]; shift(t, b); \
+           assert(\"{b.items[0].n} {b.items[1].n} {len(b.items)} {t.n}\" == \"22 33 2 99\", \"copy\"); }"
     );
 }
 

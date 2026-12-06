@@ -889,7 +889,7 @@ fn def_reshape_refusals(
         })
         .unwrap_or_default();
     walk_lined(&def.code, def.position.line, &mut |node, line| {
-        let (callee, args, via) = match node {
+        let (callee, args, via) = match node.unspan() {
             Value::Call(callee, args) => (Some(*callee), args, None),
             Value::CallRef(fv, args) if !no_fn_value => (
                 fn_targets.get(fv).copied().filter(|&d| d != u32::MAX),
