@@ -107,10 +107,66 @@ impl Reaim {
             self.pending.remove(e);
         }
     }
+
+    /// A loop: the binds its body may re-bind, or whose locals it writes, end at its entry,
+    /// since the body runs again after them.  The binds left are the state each walk of the
+    /// body starts from (`start_pass`) and the state after the loop (`leave_loop`): a bind
+    /// made inside the body does not cross the back edge or the exit.
+    pub fn enter_loop(&mut self, stmt: &Value, data: &Data) -> HashMap<u16, Value> {
+        let written = super::index_proof::written_vars(stmt, data);
+        self.binds
+            .retain(|e, rhs| !written.contains(e) && !reads_any(rhs, &written));
+        self.pending.retain(|e, _| self.binds.contains_key(e));
+        self.binds.clone()
+    }
+
+    pub fn start_pass(&mut self, entry: &HashMap<u16, Value>) {
+        self.binds.clone_from(entry);
+    }
+
+    pub fn leave_loop(&mut self, entry: HashMap<u16, Value>) {
+        self.binds = entry;
+        self.pending.retain(|e, _| self.binds.contains_key(e));
+    }
+
+    /// The two arms of an `if` walked from `entry`: each ended with its own binds, and after
+    /// the `if` a bind holds where both arms agree on it — or the one arm's, where the other
+    /// returns.
+    pub fn merge_arms(&mut self, ends: [HashMap<u16, Value>; 2], kept: Option<usize>) {
+        let [t, e] = ends;
+        self.binds = match kept {
+            Some(0) => t,
+            Some(_) => e,
+            None => t
+                .into_iter()
+                .filter(|(v, rhs)| e.get(v) == Some(rhs))
+                .collect(),
+        };
+        self.pending.retain(|e, _| self.binds.contains_key(e));
+    }
 }
 
-/// Is `rhs` an element read reached by field reads and element reads only, from locals and
-/// constants — a projection that reads its place again when it is evaluated again?
+/// Does every growth in `stmt` keep its container's positions — an append, never an insert
+/// (`OpInsertVector` shifts the elements after it) or a keyed fill (a `sorted` or `index`
+/// places by key)?  The growths are `disturbance::grown_containers`'s.
+pub(super) fn appends_only(stmt: &Value, data: &Data) -> bool {
+    let mut ok = true;
+    stmt.walk(&mut |n| {
+        if let Value::Call(d, _) = n
+            && matches!(
+                data.def(*d).name(),
+                "OpInsertVector" | "OpFillKeyed" | "OpHashAdd" | "OpSetKeyed"
+            )
+        {
+            ok = false;
+        }
+    });
+    ok
+}
+
+/// Is `rhs` a place reached by field reads and at least one element read, from locals and
+/// constants — an element or an in-line field of one, by a projection that reads its place
+/// again when it is evaluated again?
 fn pure_element_projection(rhs: &Value, data: &Data) -> bool {
     fn pure(v: &Value, data: &Data, elements: &mut u8) -> bool {
         match v.unspan() {
@@ -128,9 +184,7 @@ fn pure_element_projection(rhs: &Value, data: &Data) -> bool {
         }
     }
     let mut elements = 0;
-    matches!(rhs.unspan(), Value::Call(d, _) if data.def(*d).name() == "OpGetVector")
-        && pure(rhs, data, &mut elements)
-        && elements > 0
+    pure(rhs, data, &mut elements) && elements > 0
 }
 
 fn locals_of(v: &Value) -> Vec<u16> {
@@ -228,7 +282,6 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
         plans.push((d, at));
     }
     for (d, at) in plans {
-        crate::rewrite_census::fired("R-LinkReaim", at.values().map(Vec::len).sum());
         let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
         insert_rebinds(&mut code, &at);
         data.definitions[d as usize].code = code;
