@@ -376,6 +376,7 @@ impl Parser {
                     &grow_map,
                     links,
                     aliases,
+                    None,
                 );
                 for p in cr {
                     if record_param_or_capture_effect(
@@ -505,9 +506,20 @@ impl Parser {
         grow_map: &EffectMap,
         links: Option<&HashMap<u16, ReplacePlace>>,
         aliases: Option<&HashMap<u16, ReplacePlace>>,
+        fnrefs: Option<&HashMap<u16, Vec<(u32, u16)>>>,
     ) -> (Vec<ReplacePlace>, Vec<ReplacePlace>, Vec<ReplacePlace>) {
         let def = self.data.def(d_nr);
-        let fnref_targets = collect_fnref_targets(&def.code);
+        // A walk's own function is rewritten with its body taken out of the definition, so
+        // the binds of its function values come from the walk's snapshot (`FnWalkEnv`); read
+        // off the empty body, `g = flip; g(v)` reordered nothing a walk over `v` could see.
+        let own;
+        let fnref_targets = match fnrefs {
+            Some(t) => t,
+            None => {
+                own = collect_fnref_targets(&def.code);
+                &own
+            }
+        };
         let clos_builds = collect_closure_builds(&def.code, &self.data, self);
         let empty = HashMap::default();
         let links_map = links.unwrap_or(&empty);
@@ -1102,6 +1114,7 @@ impl Parser {
             env.grow_map,
             Some(&env.links),
             Some(&env.aliases),
+            Some(&env.fnref_targets),
         );
         for p in cr {
             push_unique(&mut reorders, p);
@@ -1205,6 +1218,7 @@ impl Parser {
                 env.grow_map,
                 Some(&env.links),
                 Some(&env.aliases),
+                Some(&env.fnref_targets),
             );
             for p in cm {
                 push_unique(&mut call_moves, p);
