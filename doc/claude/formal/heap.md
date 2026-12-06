@@ -397,7 +397,10 @@ parameter (via `&`) is host, a genuinely-copied one is script-owned.
                 and every reference that still names it reads null (H-Removed).  The compiler
                 clears each such reference at the null; where it cannot tell whether one still
                 names the record there — one at no variable's field, or one another path or
-                another name may have re-pointed — the null is refused.
+                another name may have re-pointed — the null is refused.  A tuple local's
+                member is no named local: a whole write of one whose record a stored reference
+                may name — the reference made before the write, or either in a loop — is
+                refused; its fields are written as any record's.
   (H-RefSet)    assigning to a `reference<T>` field re-points it: `h.r = x` makes the field
                 name `x`'s record, whether `x` is a place, a variable, a record literal or a
                 call, and never writes into the record the field named before.
@@ -502,6 +505,10 @@ through calls: what it cannot see, no `deps` can.
   at run time.  A field that may name another record, or a holder another name reaches
   (`Walk::opaque_holder`), refuses the null.  `LOFT_NO_HOME_IN_PLACE=1` reassigns such a local
   as any other: the bisect step.
+- *The tuple member.* `Parser::note_referenced_member` records, at the same two writes, a tuple
+  local's member a stored reference was set to; `Parser::refuse_referenced_member_write`
+  refuses a whole write of it where the reference may name its record
+  (`LOFT_NO_MEMBER_HOME_REFUSAL=1` lets it through: the bisect step).
 - `LOFT_NO_REF_HOME=1` withholds all four: the bisect step ([BOTH_BACKEND_SWITCHES.md](../BOTH_BACKEND_SWITCHES.md)).
 
 **Where `(H-RefSet)` holds in the code.** `Parser::towards_set` lowers an assignment to a

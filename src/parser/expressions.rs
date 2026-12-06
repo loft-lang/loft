@@ -11838,6 +11838,9 @@ use a separate collection or add after the loop"
         if let Some(lhs) = extract_nested_tuple_lhs(code)
             && self.lexer.has_token("=")
         {
+            if lhs.chain.is_empty() {
+                self.refuse_referenced_member_write(lhs.root, lhs.leaf_idx);
+            }
             let mut rhs = Value::Null;
             // loft#1067's member-ASSIGNMENT position.  The declared type of the member being
             // written is an inference context exactly as the tuple LITERAL's member is, so

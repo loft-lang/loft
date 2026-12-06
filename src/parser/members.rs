@@ -1685,6 +1685,68 @@ impl Parser {
         .then_some(*v)
     }
 
+    /// `@FR-H-RefHome` — a stored reference set to a tuple local's member (`R { r: t.0! }`,
+    /// `h.r = t.0`): the member's record is named by the reference, so a whole write of the
+    /// member is refused where the reference may still name it (@PLN236 P3-D28).
+    pub(super) fn note_referenced_member(&mut self, val: &Value) {
+        let mut v = val.unspan();
+        let mut stash = None;
+        if let Value::Block(b) = v {
+            for op in &b.operators {
+                if let Value::Set(x, rhs) = op.unspan()
+                    && let Value::TupleGet(t, k) = rhs.unspan()
+                {
+                    stash = Some((*x, *t, *k));
+                }
+            }
+            if let Some(last) = b.operators.last() {
+                v = last.unspan();
+            }
+        }
+        let member = match v {
+            Value::TupleGet(t, k) => Some((*t, *k)),
+            Value::Var(x) => stash.filter(|(s, _, _)| s == x).map(|(_, t, k)| (t, k)),
+            _ => None,
+        };
+        if let Some((t, k)) = member
+            && !self.vars.is_argument(t)
+        {
+            let key = (self.context, t, k);
+            self.referenced_members.insert(key);
+            if !self.first_pass {
+                self.referenced_members_seen.insert(key);
+            }
+        }
+    }
+
+    /// `@FR-H-RefHome`, `@FR-H-Removed` — refuse the whole write `t.k = …` of a tuple local's
+    /// member a stored reference names: the member owns its record, so a null or a new value
+    /// frees the record the reference still reads (@PLN236 P3-D28).  Where the reference is
+    /// made AFTER the write in source order and no `for` loop holds the write, nothing names
+    /// the record yet.  `(H-RefHome)` keeps a named local's record in place instead
+    /// (`referenced_record_write`); a member has no such lowering, so it is refused.
+    pub(super) fn refuse_referenced_member_write(&mut self, t: u16, k: u16) {
+        let key = (self.context, t, k);
+        // `LOFT_NO_MEMBER_HOME_REFUSAL=1` lets the write through: the bisect step, and the
+        // build the store checker is held to (`STORE_RECORDS.md` § Every new defect).
+        if self.first_pass
+            || crate::env_once!(std::env::var_os("LOFT_NO_MEMBER_HOME_REFUSAL").is_some())
+            || !(self.referenced_members_seen.contains(&key)
+                || (self.in_loop && self.referenced_members.contains(&key)))
+        {
+            return;
+        }
+        let name = self.vars.name(t).to_string();
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "cannot give `{name}.{k}` a new value while a stored reference names its record — \
+             the record would be freed under the reference. Write its fields instead \
+             (`{name}.{k}.field = …`), or hold the record in a variable of its own and store a \
+             reference to that"
+        );
+    }
+
     // The field is addressed by `(d_nr, f_nr, d_pos)` and the write by `(ref_code, val_code)`;
     // `emit_check` and `elm_override` are the two independent switches over that. Bundling them
     // would name a struct after this one call site.
@@ -2012,6 +2074,9 @@ impl Parser {
                 // A record local only through a stored `reference<T>` (non-empty deps): an
                 // owned field takes the record (`@FR-H-Move`), and a closure's capture record
                 // shares the local it captures (`@FR-L-CapRebind`).
+                if !deps.is_empty() && !self.data.def(d_nr).name().starts_with("__closure") {
+                    self.note_referenced_member(&val_code);
+                }
                 if let Some(v) = self.referenced_vector_local(&val_code).or_else(|| {
                     (!deps.is_empty() && !self.data.def(d_nr).name().starts_with("__closure"))
                         .then(|| self.referenced_record_local(&val_code))

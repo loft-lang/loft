@@ -739,6 +739,10 @@ compiler proves still names the record, with no test at run time, and refuses wh
 tell.  **`LOFT_NO_HOME_IN_PLACE=1`** reassigns such a local as any other: the reference reads
 the freed store
 (`loft-suite/rules/heap/H-RefHome/a-reassigned-home-local-writes-in-place-and-its-null-clears-the-references.loft`).
+A tuple local's member is no such local: its whole write is refused where a stored reference may
+name its record.  **`LOFT_NO_MEMBER_HOME_REFUSAL=1`** lets it through: the reference reads the
+freed store
+(`loft-suite/rules/heap/H-RefHome/a-whole-write-of-a-tuple-member-a-stored-reference-names-is-refused.loft`).
 
 **A field write frees a call's answer once (both backends, scope pass):** `OpSetChildRec`, like
 `OpCopyRecord` and `OpReplaceKeyed`, frees its source store under `COPY_FREE_SOURCE`, so the
