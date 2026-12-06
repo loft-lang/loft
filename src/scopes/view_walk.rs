@@ -611,8 +611,9 @@ pub(super) struct ViewWalk<'a> {
     line: u32,
     /// The collection variable the CURRENT statement gave a whole new value — read by the
     /// growth that fills it, which is a replacement to the author (`Disturbance::replaced`).
-    /// Cleared at every `Line` marker, the statement boundary the parser leaves even between
-    /// statements on one source line.  One slot, not a set: a statement replaces one
+    /// Cleared at every `Line` marker and at a bind of another variable the author named —
+    /// the parser marks a new source line and the end of a spliced statement, not a second
+    /// statement on one line.  One slot, not a set: a statement replaces one
     /// collection local, and the front end's allocation pin counts every walk.
     rebound: Option<u16>,
     /// The lowest frame a rebind has ended an open view in since the innermost loop began
@@ -1394,6 +1395,12 @@ impl ViewWalk<'_> {
             )
         {
             self.rebound = Some(*v);
+        } else if let Value::Set(v, _) = stmt.unspan()
+            && !self.function.is_compiler_generated(*v)
+        {
+            // A bind of another variable the author named starts another statement: the
+            // parser leaves no `Line` marker between two statements on one source line.
+            self.rebound = None;
         }
         self.disturb_reshaped(stmt);
         // A REBUILD (`w.a = [..]`, `w.a = f()`: an `OpClearVector` on the field, then the
