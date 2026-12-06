@@ -107,19 +107,22 @@ fn fresh_buffer(code: &Value, buf: u16, data: &Data, d: u32, free: u32) -> bool 
     ok
 }
 
-/// The statements of a statement list: a block's, a loop's or an `Insert`'s.
+/// The statements of a statement list: a block's, a loop's or an `Insert`'s, through a `Span`.
 fn list(n: &Value) -> Option<&[Value]> {
-    match n {
+    match n.unspan() {
         Value::Block(bl) | Value::Loop(bl) => Some(&bl.operators),
         Value::Insert(ops) => Some(ops),
         _ => None,
     }
 }
 
+/// [`list`] for the rewrite, which runs under `map_nodes`.  A `Span` answers none: `map_nodes`
+/// visits the list it wraps next, so peeling it here would rewrite that list twice.
 fn list_mut(n: &mut Value) -> Option<&mut Vec<Value>> {
     match n {
         Value::Block(bl) | Value::Loop(bl) => Some(&mut bl.operators),
         Value::Insert(ops) => Some(ops),
+        Value::Span(_) => None,
         _ => None,
     }
 }
