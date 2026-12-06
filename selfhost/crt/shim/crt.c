@@ -3651,7 +3651,7 @@ int64_t loft_crt_walk_is_last(int64_t store, int64_t rec, int64_t pos, int64_t w
 
 int64_t loft_crt_walk_item_at(int64_t walk) {
     loft_cx *cx = &loft_main_cx;
-    return (int64_t) loft_int_wide(loft_walk_item_at(cx, loft_int_of(walk)));
+    return (int64_t) loft_int_wide(loft_walk_item_at_value(cx, loft_int_of(walk)));
 }
 
 void loft_crt_walk_end(int64_t walk) {

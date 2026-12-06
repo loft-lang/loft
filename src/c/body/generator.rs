@@ -294,7 +294,7 @@ impl FnWriter<'_> {
             ("OpWalkItemAt", [w]) => {
                 let w = self.expr(w, ind)?;
                 Ok(Some(E::new(
-                    format!("loft_walk_item_at(cx, {})", super::as_int(w)?),
+                    format!("loft_walk_item_at_value(cx, {})", super::as_int(w)?),
                     K::Int,
                 )))
             }

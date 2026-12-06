@@ -1355,7 +1355,7 @@ fn OpWalkIsLast(vec: vector, walk: integer) -> boolean;
 #loft"crt::walk_is_last(vec.store_nr, vec.rec, vec.pos, walk ?? 0)"
 fn OpWalkItemAt(walk: integer) -> integer;
 #cold
-#rust"crate::walks::item_at(@walk, &s.database.allocations)"
+#rust"crate::walks::item_at_value(@walk, &s.database.allocations)"
 #loft"crt::walk_item_at(walk ?? 0)"
 fn OpWalkEndFrame();
 #cold

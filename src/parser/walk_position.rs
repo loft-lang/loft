@@ -57,6 +57,9 @@ struct WalkOpIds {
     op_remove: u32,
     stage_vec_rem: u32,
     cursor_rem: u32,
+    /// `OpCreateStack`, `OpVarRef`: a variable handed on by reference.
+    create_stack: u32,
+    var_ref: u32,
 }
 
 impl WalkOpIds {
@@ -82,6 +85,8 @@ impl WalkOpIds {
             op_remove: data.def_nr("OpRemove"),
             stage_vec_rem: data.def_nr("OpCursorStageVecRemove"),
             cursor_rem: data.def_nr("OpCursorRemove"),
+            create_stack: data.def_nr("OpCreateStack"),
+            var_ref: data.def_nr("OpVarRef"),
         })
     }
 }
@@ -1457,8 +1462,16 @@ impl Parser {
             vec![vec_expr.clone(), Value::Var(walk_var)],
         );
         let mut rem_var: Option<u16> = None;
+        let sources = unwritten_source_vars(&lp.operators[1..], src_places, &vec_expr, env.op_ids);
         for stmt in &mut lp.operators[1..] {
             rewrite_walk_last_in_body(stmt, iter_var, slice_bounds, &last_call, env.op_ids);
+            if !sources.is_empty()
+                && !crate::env_once!(std::env::var_os("LOFT_NO_SOURCE_INDEX_FOLLOW").is_some())
+            {
+                follow_source_index_reads(
+                    stmt, iter_var, walk_var, &sources, &live_vec, env.op_ids,
+                );
+            }
             self.rewrite_walk_remove_in_body(
                 stmt,
                 iter_var,
@@ -2373,4 +2386,71 @@ fn inject_vec_stage_before_yield(
             inject_vec_stage_before_yield(child, op_stage, live_vec, walk_var, elem_db_tp);
         }),
     }
+}
+
+/// `@FR-I-Index` (@PLN236 P3-D15) — `v[x#index]` reads `x`: where the walk's source is a plain
+/// variable `v` the body never re-binds, the user's `v[x#index]` is read at the walk's current
+/// position (`OpWalkItemAt`), as the walk's own `_vector_N[x#index]` already is
+/// (`rewrite_walk_remove_in_body`).  A removal or insert before `x` in the body moves `x`, and
+/// the walk follows it; the frame's `x#index` stays the position it was read at.
+/// `LOFT_NO_SOURCE_INDEX_FOLLOW=1` leaves the read at `x#index`: the bisect step.
+fn follow_source_index_reads(
+    node: &mut Value,
+    iter_var: u16,
+    walk_var: u16,
+    sources: &[u16],
+    live_vec: &Value,
+    ids: WalkOpIds,
+) {
+    // The element reads: `OpGetVector(v, size, i)` and its nullable twin, `OpVectorRef(v, i)`
+    // (a linked element) and its nullable twin.
+    if let Value::Call(d, args) = node
+        && let Some(at) = if *d == ids.get_v || *d == ids.get_vn {
+            Some(2)
+        } else if *d == ids.ref_v || *d == ids.ref_vn {
+            Some(1)
+        } else {
+            None
+        }
+        && matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if sources.contains(v))
+        && matches!(args.get(at).map(Value::unspan), Some(Value::Var(i)) if *i == iter_var)
+    {
+        args[0] = live_vec.clone();
+        args[at] = Value::Call(ids.item_at, vec![Value::Var(walk_var)]);
+    }
+    node.for_each_child_mut(&mut |c| {
+        follow_source_index_reads(c, iter_var, walk_var, sources, live_vec, ids);
+    });
+}
+
+/// The walk's sources that are plain variables, other than the walk's own copy, which the loop
+/// body neither re-binds nor hands on by reference: there `v` names the vector the walk holds.
+fn unwritten_source_vars(
+    body: &[Value],
+    src_places: &[ReplacePlace],
+    vec_expr: &Value,
+    ids: WalkOpIds,
+) -> Vec<u16> {
+    let own = match vec_expr.unspan() {
+        Value::Var(w) => Some(*w),
+        _ => None,
+    };
+    let mut out: Vec<u16> = src_places
+        .iter()
+        .filter(|p| p.steps.is_empty() && Some(p.root) != own)
+        .map(|p| p.root)
+        .collect();
+    out.dedup();
+    out.retain(|v| {
+        !body.iter().any(|s| {
+            s.any_node(&mut |n| match n {
+                Value::Set(x, _) => x == v,
+                Value::Call(d, a) if *d == ids.create_stack || *d == ids.var_ref => {
+                    matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if x == v)
+                }
+                _ => false,
+            })
+        })
+    });
+    out
 }
