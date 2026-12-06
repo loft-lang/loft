@@ -1,0 +1,14 @@
+diff --git a/src/opt/buffer_guards.rs b/src/opt/buffer_guards.rs
+index 4fc9b05425..9aebf29eeb 100644
+--- a/src/opt/buffer_guards.rs
++++ b/src/opt/buffer_guards.rs
+@@ -225,6 +225,9 @@ fn live_buffer_verdict(data: &Data, d: u32, active: &mut Vec<u32>) -> Result<(),
+     else {
+         return Err("no buffer");
+     };
++    if buf != u16::MAX {
++        return Ok(());
++    }
+     let code = def.code();
+     let mint = data.def_nr("OpDatabase");
+     let is_buf = |a: &Value| matches!(a.unspan(), Value::Var(x) if *x == buf);

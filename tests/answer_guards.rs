@@ -9,7 +9,13 @@
 //! - The answer is minted and the witness never holds it: `cv = null; OpDatabase(cv, …)` guarded
 //!   against the function's own buffer parameter always frees, and is the plain free.
 //!
-//! `LOFT_NO_ANSWER_GUARDS=1` keeps both guards; the values and the store census of both cells are
+//! - The answer is the live buffer: `m = lit(t, __ref_1)` over the pooled buffer, made live just
+//!   before, from a callee whose every exit answers its buffer (`answers_live_buffer`), so
+//!   `OpFreeRefIfDistinct(m, __ref_1)` never frees, and goes; an exit that answers another store
+//!   keeps it.
+//!
+//! `LOFT_NO_ANSWER_GUARDS=1` keeps the first two guards and `LOFT_NO_LIVE_BUFFER_GUARDS=1` the
+//! third; the values and the store census of both cells are
 //! the scripts' own (`158-mint-window.loft`, `1550-a-view-of-one-of-several-arguments-is-copied.loft`).
 use std::path::{Path, PathBuf};
 
@@ -26,6 +32,7 @@ fn introspect(file: &str, env: &[(&str, &str)]) -> String {
         .env("LOFT_NO_CACHE", "1")
         .env_remove("LOFT_NO_ANSWER_GUARDS")
         .env_remove("LOFT_NO_BUFFER_GUARDS")
+        .env_remove("LOFT_NO_LIVE_BUFFER_GUARDS")
         .arg("introspect")
         .arg(script(file));
     for (k, v) in env {
@@ -95,5 +102,31 @@ fn a_guard_over_a_minted_answer_is_the_plain_free() {
     assert!(
         pick.contains("OpFreeRefIfDistinct(pick(1), __ref_2(0));"),
         "pick_one IR: the guard over `either`'s answer stays\n{pick}"
+    );
+}
+
+#[test]
+fn a_guard_over_a_call_answering_the_live_buffer_goes() {
+    let file = "239-a-call-over-a-live-buffer-answers-it.loft";
+    let guard = "OpFreeRefIfDistinct(m(5), __ref_1(1));";
+    let kept = introspect(file, &[("LOFT_NO_LIVE_BUFFER_GUARDS", "1")]);
+    assert!(
+        ir_section(&kept, "n_c1").contains(guard),
+        "c1 IR under the switch: the scope pass's guard"
+    );
+    let on = introspect(file, &[]);
+    let c1 = ir_section(&on, "n_c1");
+    assert!(
+        c1.contains("m(5):ref(Canvas) = n_lit(t(3), __ref_1(1));"),
+        "c1 IR: the call handed the pooled buffer\n{c1}"
+    );
+    assert!(
+        !c1.contains("OpFreeRefIfDistinct(m(5)") && !c1.contains("OpFreeRef(m(5))"),
+        "c1 IR: the guard that never frees is gone, and no plain free took its place\n{c1}"
+    );
+    let c4 = ir_section(&on, "n_c4");
+    assert!(
+        c4.contains(guard),
+        "c4 IR: a callee with an exit answering another store keeps the guard\n{c4}"
     );
 }

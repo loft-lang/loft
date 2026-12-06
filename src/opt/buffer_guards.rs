@@ -34,8 +34,18 @@
 //!
 //! "A write of the slot" counts every spelling, not only `Set` ([`writes_slot`]).
 //!
+//! And one the callee's summary states (@PLN239 P4 S1, the reuse summary):
+//!
+//! - **The answer is the live buffer.**  `b` made live in a statement list (`if OpRefIsNull(b)
+//!   { OpDatabase(b, …) } else OpClear(b, …)`, the pooled buffer, or a plain mint), then
+//!   `v = f(…, b)` where `f` answers its buffer on every exit ([`answers_live_buffer`]), then
+//!   `OpFreeRefIfDistinct(v, b)` or `(b, v)`, with neither slot written between: `v` names
+//!   `b`'s store at the guard, which never frees, and goes.
+//!
 //! `LOFT_BUFFER_GUARDS=report` lists each decided guard without changing it; `LOFT_NO_BUFFER_GUARDS=1`
-//! keeps every guard.
+//! keeps every guard, `LOFT_NO_LIVE_BUFFER_GUARDS=1` the live-buffer ones; `LOFT_BUFFER_GUARDS=trace`
+//! lists the live-buffer guards as it removes them, `LOFT_LIVE_BUFFER_MISSES=1` the ones it keeps
+//! and why.
 
 use crate::data::{Data, DefType, Type, Value};
 
@@ -47,10 +57,15 @@ use crate::data::{Data, DefType, Type, Value};
 /// ever receives a store that was not minted into it: a null, a mint (`OpDatabase(v, …)`) and a
 /// release leave it holding nothing or its own mint.
 fn writes_slot(code: &Value, v: u16, data: &Data, fresh: bool) -> bool {
-    let is_v = |a: &Value| matches!(a.unspan(), Value::Var(x) if *x == v);
-    code.any_node(&mut |n| match n {
-        Value::Set(x, val) => {
-            *x == v
+    code.any_node(&mut |n| writes_slot_here(n, v, data, fresh))
+}
+
+/// [`writes_slot`] for the node itself, not its children.
+fn writes_slot_here(node: &Value, slot: u16, data: &Data, fresh: bool) -> bool {
+    let is_v = |arg: &Value| matches!(arg.unspan(), Value::Var(x) if *x == slot);
+    match node {
+        Value::Set(target, val) => {
+            *target == slot
                 && !(fresh
                     && (matches!(val.unspan(), Value::Null)
                         || matches!(val.unspan(), Value::Call(d, a) if a.is_empty()
@@ -61,7 +76,7 @@ fn writes_slot(code: &Value, v: u16, data: &Data, fresh: bool) -> bool {
         | Value::TupleGet(x, _)
         | Value::TuplePut(x, _, _)
         | Value::FnRef(_, x, _)
-        | Value::FnRefDnr(x) => *x == v,
+        | Value::FnRefDnr(x) => *x == slot,
         Value::Call(d, args) if args.iter().any(is_v) => {
             let def = data.def(*d);
             let name = def.name();
@@ -85,7 +100,7 @@ fn writes_slot(code: &Value, v: u16, data: &Data, fresh: bool) -> bool {
             }
         }
         _ => false,
-    })
+    }
 }
 
 /// The value an expression answers: through spans and the tails of blocks.
@@ -136,6 +151,374 @@ fn drop_never_free(code: &mut Value, guarded: u32, data: &Data, report: Option<&
         remove_statements(ops, &gone);
     });
     total
+}
+
+/// @PLN239 P4 S1, the reuse summary — does every exit of `d` answer the store its caller handed
+/// it as its hidden buffer, whenever that store is live at the call?  So a call `v = d(…, b)`
+/// over a live `b` binds `v` to `b`'s store.
+///
+/// The buffer's slot is never rebound, freed, or handed to a `&` parameter or a function
+/// value, and is minted into only in the null-guarded form (`buffer_mint_if_absent`), which
+/// over a live store does nothing — so the store at every exit is the store handed in.  An
+/// exit answers the buffer as the buffer variable, a local every assignment of which answers
+/// it, the field view `OpGetField(buf, 0, …)`, a block or both arms of an `if` that do, or a
+/// chain call handed the buffer (as its last argument only) to a callee this summary holds
+/// for.  Anything else answers `false`, and so does a cycle of chain calls: a `false` keeps
+/// the guard, which frees exactly as before.
+pub(crate) fn answers_live_buffer(data: &Data, d: u32, active: &mut Vec<u32>) -> bool {
+    live_buffer_verdict(data, d, active).is_ok()
+}
+
+/// The frees of `buf` under `if OpDistinctStore(buf, w)`, `w = OpRefAlias(buf)` bound once:
+/// the rebound-parameter release, which runs only once the buffer names another store — over
+/// a live buffer [`live_buffer_verdict`] rules that out, so these frees never run there.
+fn witnessed_frees(
+    code: &Value,
+    buf: u16,
+    assigns: &std::collections::HashMap<u16, Vec<&Value>>,
+    data: &Data,
+) -> usize {
+    let is_buf = |a: &Value| matches!(a.unspan(), Value::Var(x) if *x == buf);
+    let Some(witness) = assigns.iter().find_map(|(w, vals)| {
+        matches!(vals.as_slice(), [val] if matches!(val.unspan(), Value::Call(f, a)
+            if data.def(*f).name() == "OpRefAlias" && matches!(a.as_slice(), [x] if is_buf(x))))
+        .then_some(*w)
+    }) else {
+        return 0;
+    };
+    let mut frees = 0usize;
+    code.any_node(&mut |n| {
+        if let Value::If(c, then, _) = n
+            && matches!(c.unspan(), Value::Call(f, a) if data.def(*f).name() == "OpDistinctStore"
+                && matches!(a.as_slice(), [x, y] if is_buf(x)
+                    && matches!(y.unspan(), Value::Var(y) if *y == witness)))
+        {
+            then.any_node(&mut |m| {
+                if matches!(m, Value::Call(f, a) if data.def(*f).name().starts_with("OpFree")
+                    && a.first().is_some_and(is_buf))
+                {
+                    frees += 1;
+                }
+                false
+            });
+        }
+        false
+    });
+    frees
+}
+
+/// [`answers_live_buffer`], with the reason for a `false` (the report mode's census).
+fn live_buffer_verdict(data: &Data, d: u32, active: &mut Vec<u32>) -> Result<(), &'static str> {
+    if active.contains(&d) {
+        return Err("cycle");
+    }
+    let def = data.def(d);
+    if def.def_type != DefType::Function || matches!(def.code(), Value::Null) {
+        return Err("no body");
+    }
+    let vars = def.variables();
+    let Some(buf) = def
+        .hidden_return_buffer_attr()
+        .and_then(|i| def.attributes().get(i))
+        .map(|a| vars.var(&a.name))
+        .filter(|&v| v != u16::MAX)
+    else {
+        return Err("no buffer");
+    };
+    let code = def.code();
+    let mint = data.def_nr("OpDatabase");
+    let is_buf = |a: &Value| matches!(a.unspan(), Value::Var(x) if *x == buf);
+    // Every write of the slot: none but the null-guarded mint.
+    let mut guarded_mints = 0usize;
+    code.any_node(&mut |n| {
+        if buffer_mint_if_absent(n, buf, mint) {
+            guarded_mints += 1;
+        }
+        false
+    });
+    let mut assigns: std::collections::HashMap<u16, Vec<&Value>> = std::collections::HashMap::new();
+    let mut exits: Vec<&Value> = Vec::new();
+    code.any_node(&mut |n| {
+        match n {
+            Value::Set(v, val) => assigns.entry(*v).or_default().push(val),
+            Value::Return(e) => exits.push(e),
+            _ => {}
+        }
+        false
+    });
+    let witnessed_frees = witnessed_frees(code, buf, &assigns, data);
+    let mut mints = 0usize;
+    let mut frees = 0usize;
+    let mut rebinds: Vec<&Value> = Vec::new();
+    let written = code.any_node(&mut |n| match n {
+        Value::Set(x, val) if *x == buf => {
+            rebinds.push(val);
+            false
+        }
+        Value::Call(f, a)
+            if a.first().is_some_and(is_buf) && data.def(*f).name().starts_with("OpFree") =>
+        {
+            frees += 1;
+            false
+        }
+        Value::Call(f, a) if *f == mint && a.first().is_some_and(is_buf) => {
+            mints += 1;
+            false
+        }
+        _ => writes_slot_here(n, buf, data, true),
+    });
+    if written {
+        return Err("written");
+    }
+    if frees != witnessed_frees {
+        return Err("freed");
+    }
+    if mints != guarded_mints {
+        return Err("unguarded mint");
+    }
+    let Value::Block(body) = code.unspan() else {
+        return Err("no body");
+    };
+    if let Some(last) = body.operators.last()
+        && !matches!(last.unspan(), Value::Return(_))
+    {
+        exits.push(last);
+    }
+    if exits.is_empty() {
+        return Err("no exit");
+    }
+    active.push(d);
+    let mut seen = Vec::new();
+    // A rebind of the buffer to a value that answers it (`cv = lit(t)` over `cv`'s own
+    // buffer) leaves the slot naming the same store.
+    let kept = rebinds
+        .iter()
+        .all(|val| exit_answers(data, buf, &assigns, &mut seen, active, val));
+    let all = kept
+        && exits
+            .iter()
+            .all(|e| exit_answers(data, buf, &assigns, &mut seen, active, e));
+    active.pop();
+    if !kept {
+        return Err("rebound");
+    }
+    if all {
+        Ok(())
+    } else {
+        Err("an exit answers another store")
+    }
+}
+
+/// The exit walk of [`answers_live_buffer`].
+fn exit_answers(
+    data: &Data,
+    buf: u16,
+    assigns: &std::collections::HashMap<u16, Vec<&Value>>,
+    seen: &mut Vec<u16>,
+    active: &mut Vec<u32>,
+    v: &Value,
+) -> bool {
+    match v.unspan() {
+        Value::Var(x) if *x == buf => true,
+        Value::Var(x) => {
+            if seen.contains(x) {
+                return false;
+            }
+            let Some(vals) = assigns.get(x) else {
+                return false;
+            };
+            seen.push(*x);
+            let all = vals
+                .iter()
+                .all(|val| exit_answers(data, buf, assigns, seen, active, val));
+            seen.pop();
+            all
+        }
+        Value::Return(e) => exit_answers(data, buf, assigns, seen, active, e),
+        Value::Block(b) => b
+            .operators
+            .last()
+            .is_some_and(|last| exit_answers(data, buf, assigns, seen, active, last)),
+        Value::Insert(ls) => ls
+            .last()
+            .is_some_and(|last| exit_answers(data, buf, assigns, seen, active, last)),
+        Value::If(_, then, other) => {
+            exit_answers(data, buf, assigns, seen, active, then)
+                && exit_answers(data, buf, assigns, seen, active, other)
+        }
+        Value::Call(f, args) => {
+            let def = data.def(*f);
+            if def.name() == "OpGetField" {
+                matches!(args.get(1).map(Value::unspan), Some(Value::Int(0)))
+                    && args
+                        .first()
+                        .is_some_and(|a| exit_answers(data, buf, assigns, seen, active, a))
+            } else if def.name().starts_with("n_") {
+                let Some((last, rest)) = args.split_last() else {
+                    return false;
+                };
+                matches!(last.unspan(), Value::Var(x) if *x == buf)
+                    && !rest.iter().any(|a| a.reads_var(buf))
+                    && answers_live_buffer(data, *f, active)
+            } else {
+                false
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Is `n` the null-guarded mint into `buf` — `if if OpRefIsNull(buf) false else
+/// OpConvBoolFromRef(buf) null else OpDatabase(buf, …)` — which over a live store does nothing?
+fn buffer_mint_if_absent(n: &Value, buf: u16, mint: u32) -> bool {
+    let Value::If(cond, then, other) = n else {
+        return false;
+    };
+    let is_buf = |a: &Value| matches!(a.unspan(), Value::Var(x) if *x == buf);
+    let mints =
+        matches!(other.unspan(), Value::Call(f, a) if *f == mint && a.first().is_some_and(is_buf));
+    let present_test = matches!(cond.unspan(), Value::If(c, t, e)
+        if matches!(c.unspan(), Value::Call(_, a) if a.len() == 1 && is_buf(&a[0]))
+        && matches!(t.unspan(), Value::Boolean(false))
+        && matches!(e.unspan(), Value::Call(_, a) if a.len() == 1 && is_buf(&a[0])));
+    mints && present_test && matches!(then.unspan(), Value::Null)
+}
+
+/// Does statement `op` leave `b` naming a live store: the pooled buffer's `if
+/// OpRefIsNull(b) { OpDatabase(b, …) } else OpClear…(b, …)`, or a plain `OpDatabase(b, …)`?
+fn makes_live(op: &Value, b: u16, data: &Data) -> bool {
+    let is_b = |a: &Value| matches!(a.unspan(), Value::Var(x) if *x == b);
+    // A mint arm is a block or an `Insert` of statements: its last one mints.
+    let last = |v: &Value| -> Value {
+        match v.unspan() {
+            Value::Insert(ls) => ls.last().map_or(Value::Null, |l| tail(l).clone()),
+            other => tail(other).clone(),
+        }
+    };
+    let mint = |v: &Value| {
+        matches!(last(v), Value::Call(f, a) if data.def(f).name() == "OpDatabase"
+            && a.first().is_some_and(is_b))
+    };
+    match op.unspan() {
+        Value::If(cond, then, other) => {
+            matches!(cond.unspan(), Value::Call(f, a)
+                if data.def(*f).name() == "OpRefIsNull" && a.len() == 1 && is_b(&a[0]))
+                && mint(then)
+                && matches!(last(other), Value::Call(f, a)
+                    if data.def(f).name().starts_with("OpClear") && a.first().is_some_and(is_b))
+        }
+        _ => mint(op),
+    }
+}
+
+/// The live-buffer guards: in every statement list, `b` made live ([`makes_live`]), then
+/// `Set(v, f(…, b))` with `f` answering its buffer ([`answers_live_buffer`]), then the guard
+/// `OpFreeRefIfDistinct(v, b)` or `(b, v)`, with neither slot written between.  Each such guard
+/// is removed (or, in report mode, listed); answers how many.
+fn drop_live_buffer(code: &mut Value, guarded: u32, data: &Data, name: &str, mode: Live) -> usize {
+    let mut total = 0;
+    code.map_nodes(&mut |n| {
+        let (Value::Block(bl) | Value::Loop(bl)) = n else {
+            return;
+        };
+        let ops = &mut bl.operators;
+        let mut gone: Vec<usize> = Vec::new();
+        for i in 0..ops.len() {
+            let Value::Set(v, val) = ops[i].unspan() else {
+                continue;
+            };
+            let Value::Call(f, args) = tail(val) else {
+                continue;
+            };
+            let Some(Value::Var(b)) = args.last().map(Value::unspan) else {
+                continue;
+            };
+            let (v, b, f) = (*v, *b, *f);
+            if v == b || args[..args.len() - 1].iter().any(|a| a.reads_var(b)) {
+                continue;
+            }
+            // `b` live at the call: made live earlier in this list, untouched since.
+            let live = ops[..i]
+                .iter()
+                .rposition(|op| makes_live(op, b, data))
+                .is_some_and(|k| {
+                    !ops[k + 1..i]
+                        .iter()
+                        .any(|op| writes_slot(op, b, data, false))
+                });
+            let verdict = live_buffer_verdict(data, f, &mut Vec::new());
+            if !live || verdict.is_err() {
+                if mode == Live::Misses
+                    && ops[i + 1..]
+                        .iter()
+                        .any(|op| is_guard(op, guarded, v, b) || is_guard(op, guarded, b, v))
+                {
+                    let why = if live {
+                        verdict.err().unwrap_or("")
+                    } else {
+                        "not live"
+                    };
+                    eprintln!(
+                        "live-buffer-miss\t{name}\t{}\tvar {v}\tvar {b}\t{why}",
+                        data.def(f).name()
+                    );
+                }
+                continue;
+            }
+            for (j, op) in ops.iter().enumerate().skip(i + 1) {
+                if is_guard(op, guarded, v, b) || is_guard(op, guarded, b, v) {
+                    if matches!(mode, Live::Report | Live::Trace) {
+                        eprintln!("buffer-guard\t{name}\tvar {v}\tvar {b}\tthe live buffer");
+                    }
+                    if matches!(mode, Live::Rewrite | Live::Trace) {
+                        gone.push(j);
+                    }
+                    total += 1;
+                    continue;
+                }
+                if writes_slot(op, v, data, false) || writes_slot(op, b, data, false) {
+                    break;
+                }
+            }
+        }
+        remove_statements(ops, &gone);
+    });
+    total
+}
+
+/// What [`drop_live_buffer`] does with a guard it decides: remove it, list it, both
+/// (`LOFT_BUFFER_GUARDS=trace`), or list only the guards it keeps, with the reason
+/// (`LOFT_LIVE_BUFFER_MISSES=1`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Live {
+    Rewrite,
+    Report,
+    Trace,
+    Misses,
+}
+
+impl Live {
+    /// The rewrite, or the listing `LOFT_BUFFER_GUARDS=report|trace` asks for.
+    fn from_env() -> Live {
+        match std::env::var("LOFT_BUFFER_GUARDS").as_deref() {
+            Ok("report") => Live::Report,
+            Ok("trace") => Live::Trace,
+            _ => Live::Rewrite,
+        }
+    }
+}
+
+/// `LOFT_LIVE_BUFFER_MISSES=1`: every guard left over a call's buffer, with the reason the
+/// live-buffer rule keeps it — read after every rule here has run, and changing nothing.
+fn live_buffer_misses(data: &Data, guarded: u32) {
+    for d in 0..data.definitions() {
+        if data.def(d).def_type != DefType::Function {
+            continue;
+        }
+        let mut code = data.def(d).code().clone();
+        let name = data.def(d).name().to_string();
+        drop_live_buffer(&mut code, guarded, data, &name, Live::Misses);
+    }
 }
 
 /// Is `op` the guard `OpFreeRefIfDistinct(x, y)`?
@@ -229,6 +612,9 @@ pub fn rewrite_program(data: &mut Data) -> usize {
             let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
             let name = data.def(d).name().to_string();
             total += drop_never_free(&mut code, guarded, data, report.then_some(&name));
+            if !crate::keys::env_set("LOFT_NO_LIVE_BUFFER_GUARDS") {
+                total += drop_live_buffer(&mut code, guarded, data, &name, Live::from_env());
+            }
             data.definitions[d as usize].code = code;
         }
         let def = data.def(d);
@@ -300,6 +686,9 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
         apply(&mut code, &decided, guarded, plain);
         data.definitions[d as usize].code = code;
+    }
+    if crate::keys::env_set("LOFT_LIVE_BUFFER_MISSES") {
+        live_buffer_misses(data, guarded);
     }
     total
 }
