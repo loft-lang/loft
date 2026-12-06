@@ -8725,7 +8725,7 @@ struct PathLive<'a> {
     acc: Vec<(u16, u16)>,
     /// [`callee_written_params`]' memo, for [`Self::call_writes`].
     params: HashMap<u32, HashSet<u16>>,
-    /// [`crate::pure_reuse::effect_confined`]'s memo, for [`Self::writes_only_the_copy`].
+    /// [`crate::effect_confined::effect_confined`]'s memo, for [`Self::writes_only_the_copy`].
     confined: HashMap<u32, bool>,
     /// The function's body, and the locals a value read from the group can reach in it
     /// ([`spread_taint`]), made the first time a closure call needs them.
@@ -8886,7 +8886,7 @@ impl PathLive<'_> {
 
     /// Does `node` act on the copy and on nothing else (`@FR-B-Copy`)?  A statement that writes
     /// it — an operator store or a call that answers nothing — whose every operator only reads
-    /// or writes into the copy's own variable, whose every call is [`crate::pure_reuse::effect_confined`] with
+    /// or writes into the copy's own variable, whose every call is [`crate::effect_confined::effect_confined`] with
     /// each parameter it writes handed the copy, and which binds no other local: what it reads
     /// of the copy goes back into the copy.  A call whose answer is bound to another local
     /// qualifies too when that answer keeps nothing of the copy ([`answer_apart_from`]) and the
@@ -8948,7 +8948,7 @@ impl PathLive<'_> {
                             ok = crate::pure_reuse::reads_only(name)
                                 || crate::shared_call::pure_native(data, *d);
                         }
-                    } else if crate::pure_reuse::effect_confined(
+                    } else if crate::effect_confined::effect_confined(
                         data,
                         *d,
                         confined,
