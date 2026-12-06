@@ -19,7 +19,7 @@ index 55defde186..61ddff5c94 100644
                              && !function.tp(*c).depend().is_empty())
                  })
 diff --git a/src/scopes/view_walk.rs b/src/scopes/view_walk.rs
-index bac679fce7..43f955e2d9 100644
+index 74c6af9f0f..43f955e2d9 100644
 --- a/src/scopes/view_walk.rs
 +++ b/src/scopes/view_walk.rs
 @@ -968,7 +968,6 @@ impl ViewWalk<'_> {
@@ -30,18 +30,16 @@ index bac679fce7..43f955e2d9 100644
          // The arms are ALTERNATIVES (`(B-Disturb)` holds per path), so each starts from
          // the views open before the `if`, and a rebind in one arm does not end a view
          // the other arm binds.  What is open or shaken afterwards is what EITHER path
-@@ -2315,15 +2314,7 @@ impl ViewWalk<'_> {
+@@ -2315,13 +2314,7 @@ impl ViewWalk<'_> {
              // off `v` and onto `__vdb_1`: the `(B-Ref-Reshape)` refusal for `v.remove(2)`
              // under a live link then had no container to match and stopped firing.  A place
              // is only inside a container the author can reassign.
 -            // A match capture is the author's name for a view of the subject's place
 -            // (`@FR-P-Cap-View`), so a chain through one goes on to that place.
+-            let through_capture = self.function.pattern_captures.contains(&outer)
+-                && !crate::env_once!(std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some());
 -            if outer == container
--                || (self.function.is_compiler_generated(outer)
--                    && !(self.function.pattern_captures.contains(&outer)
--                        && !crate::env_once!(
--                            std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some()
--                        )))
+-                || (self.function.is_compiler_generated(outer) && !through_capture)
 -            {
 +            if outer == container || self.function.is_compiler_generated(outer) {
                  return ((container, field), depth, index);
