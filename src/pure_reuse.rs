@@ -116,7 +116,7 @@ pub(crate) fn text_write_target(name: &str) -> Option<usize> {
 
 /// Every operand an operator writes or consumes: [`write_target`]'s, a text's or a buffer's
 /// (the stream walk's list), and both sides of an adoption — the source gives up its storage.
-fn own_writes(name: &str) -> Option<[Option<usize>; 2]> {
+pub(crate) fn own_writes(name: &str) -> Option<[Option<usize>; 2]> {
     match name {
         "OpAdoptVector" => Some([Some(0), Some(1)]),
         n => text_write_target(n).map(|t| [Some(t), None]),

@@ -1,0 +1,69 @@
+diff --git b/src/parser/call_args.rs a/src/parser/call_args.rs
+index c1f30c8ad9..d97aa819d1 100644
+--- b/src/parser/call_args.rs
++++ a/src/parser/call_args.rs
+@@ -87,15 +87,11 @@ impl Parser {
+             // every head-node local's link does: the overload was picked on the record's type,
+             // and `convert` links a `&τ` to the payload of the slot (`__nullable<S>` into `&S`)
+             // and a `&τ?` to the slot itself, which the callee may write absent.
+-            // A LINK-WORD slot's read is already its record (`@C182`), so a `&τ` hand-on of it
+-            // keeps the record's type: read as `τ?` it was taken for a value that may be null.
+             let mut slot_tp = actual_type.clone();
+             let actual_type = if matches!(tp.base(), Type::RefVar(_))
+                 && self
+                     .head_cell_unnarrow(&mut actual_code, &mut slot_tp)
+                     .is_some()
+-                && !(matches!(tp.base(), Type::RefVar(inner) if !inner.is_optional())
+-                    && self.link_word_elem_kt(&slot_tp).is_some())
+             {
+                 &slot_tp
+             } else {
+diff --git b/src/parser/condition_facts.rs a/src/parser/condition_facts.rs
+index 5233292628..31515cdd35 100644
+--- b/src/parser/condition_facts.rs
++++ a/src/parser/condition_facts.rs
+@@ -242,14 +242,6 @@ impl Parser {
+         {
+             return Some((v, false));
+         }
+-        // The same where the field is a LINK WORD (`@C182`): its null test is
+-        // `OpRefIsNull(OpRefFromChildRec(<f of v>))`.
+-        if name == "OpRefIsNull"
+-            && args.len() == 1
+-            && let Some(v) = self.head_cell_slot_var(&args[0])
+-        {
+-            return Some((v, false));
+-        }
+         // `if v` (truthy) — a bare nullable read converted to boolean → non-null in THEN.
+         if name.starts_with("OpConvBoolFrom")
+             && args.len() == 1
+diff --git b/src/parser/head_cells.rs a/src/parser/head_cells.rs
+index e6f0bdf679..e308e2b959 100644
+--- b/src/parser/head_cells.rs
++++ a/src/parser/head_cells.rs
+@@ -237,25 +237,6 @@ impl Parser {
+                 t = dense;
+             }
+         }
+-        // The same for a slot that is a LINK WORD (`@C182`, `Data::element_is_link_word`): its
+-        // read already names the record (`OpRefFromChildRec`, as a `τ?` field read does), so a
+-        // present local is that read, typed `τ`.
+-        if !self.first_pass
+-            && (self.vars.head_dense(v) || self.narrowed_non_null.contains(&v))
+-            && !crate::env_once!(std::env::var_os("LOFT_HEAD_CELL_READS_SLOT").is_some())
+-            && t.is_optional()
+-            && let Type::Reference(struct_d, deps) = t.base()
+-            && !deps.is_pointer_marker()
+-            && self.data.element_is_link_word(*struct_d)
+-        {
+-            let dense = Type::Reference(*struct_d, Deps::none()).depending(v);
+-            let slot = code.clone();
+-            let payload = slot.clone();
+-            self.head_cell_narrowed.retain(|(n, ..)| *n != v);
+-            self.head_cell_narrowed.push((v, payload.clone(), slot, t));
+-            *code = payload;
+-            t = dense;
+-        }
+         self.head_cell_last = Some((v, code.clone()));
+         t
+     }

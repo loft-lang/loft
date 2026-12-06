@@ -1533,29 +1533,7 @@ impl Parser {
             };
             tp = self.wrap_refvar_place_call(code, &tp, store_text_ret, pre_ops);
         }
-        // loft#2146 — an argument linked through a temp is stored back once the call returns.
-        if !posts.is_empty() {
-            let call = std::mem::replace(code, Value::Null);
-            if matches!(tp.base(), Type::Void) {
-                let mut ops = pres;
-                ops.push(call);
-                ops.extend(posts);
-                *code = crate::data::v_block(ops, Type::Void, "amp slot write-back");
-            } else {
-                let r = self.create_unique("amp_ret", &tp);
-                self.vars.defined(r);
-                let mut ops = pres;
-                ops.push(crate::data::v_set(r, call));
-                ops.extend(posts);
-                ops.push(Value::Var(r));
-                *code = crate::data::v_block(ops, tp.clone(), "amp slot write-back");
-            }
-        } else if !pres.is_empty() {
-            let call = std::mem::replace(code, Value::Null);
-            let mut ops = pres;
-            ops.push(call);
-            *code = crate::data::v_block(ops, tp.clone(), "amp arg setup");
-        }
+        self.wrap_arg_write_backs(code, &tp, pres, posts);
         self.warn_text_len_byte_index(d_nr, code);
         // @PLN102 arc C step 3 — the recommended-idiom STEER.  A resolved call FROM
         // OWNED source (the entry project) to a `#superseded "Y"` symbol warns the
@@ -1740,6 +1718,40 @@ impl Parser {
             *code = crate::data::v_block(pre_ops, out_tp.clone(), "place_ref_call");
         }
         out_tp
+    }
+
+    /// loft#2146 — an argument linked through a temp (`Self::convert`'s `pending_arg_pres` /
+    /// `pending_arg_posts`) is set up before the call `code` and stored back once it returns;
+    /// `tp` is what the call answers.  A call by name and a call through a function value alike.
+    pub(crate) fn wrap_arg_write_backs(
+        &mut self,
+        code: &mut Value,
+        tp: &Type,
+        pres: Vec<Value>,
+        posts: Vec<Value>,
+    ) {
+        if !posts.is_empty() {
+            let call = std::mem::replace(code, Value::Null);
+            if matches!(tp.base(), Type::Void) {
+                let mut ops = pres;
+                ops.push(call);
+                ops.extend(posts);
+                *code = crate::data::v_block(ops, Type::Void, "amp slot write-back");
+            } else {
+                let r = self.create_unique("amp_ret", tp);
+                self.vars.defined(r);
+                let mut ops = pres;
+                ops.push(crate::data::v_set(r, call));
+                ops.extend(posts);
+                ops.push(Value::Var(r));
+                *code = crate::data::v_block(ops, tp.clone(), "amp slot write-back");
+            }
+        } else if !pres.is_empty() {
+            let call = std::mem::replace(code, Value::Null);
+            let mut ops = pres;
+            ops.push(call);
+            *code = crate::data::v_block(ops, tp.clone(), "amp arg setup");
+        }
     }
 
     /// `@FR-B-RefType-Return`, `@FR-B-OutOfLine` — bind a `-> &S` / `-> &S?` out-of-line slot-place

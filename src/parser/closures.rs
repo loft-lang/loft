@@ -515,6 +515,74 @@ pub(super) fn callee_param_writes(
     merged
 }
 
+/// For each parameter of `fn_nr`, is the WHOLE value written — the binding reassigned
+/// (`p = …`), or a record copied INTO the place a `&R` parameter names (@C185) — here or by
+/// a callee it is handed on to?  What the `slow-reference-parameter` advice asks: either is
+/// what `&` is for.  [`callee_param_reassigns`] stays the narrower question its scope users
+/// ask, what a callee DISPLACES, and a write into the place displaces nothing.
+pub(crate) fn callee_param_whole_writes(
+    fn_nr: u32,
+    data: &Data,
+    cache: &mut HashMap<u32, Vec<bool>>,
+) -> Vec<bool> {
+    if let Some(v) = cache.get(&fn_nr) {
+        return v.clone();
+    }
+    let def = data.def(fn_nr);
+    let n = def.attributes().len();
+    cache.insert(fn_nr, vec![false; n]);
+    if *def.code() == Value::Null || n == 0 {
+        return vec![false; n];
+    }
+    let mut out = vec![false; n];
+    collect_param_whole_writes(def.code(), data, n, &mut out, cache);
+    let prev = cache.get(&fn_nr).cloned().unwrap_or_else(|| vec![false; n]);
+    let merged: Vec<bool> = prev.iter().zip(out.iter()).map(|(a, b)| *a || *b).collect();
+    cache.insert(fn_nr, merged.clone());
+    merged
+}
+
+/// Is `code` a whole write of variable `v`: `v = …`, or a record copied into what `v` names
+/// (`OpCopyRecord(src, v, kt)`, a `&R` parameter's whole write, @C185)?
+pub(crate) fn writes_whole(code: &Value, data: &Data, v: u16) -> bool {
+    match code.unspan() {
+        Value::Set(x, _) => *x == v,
+        Value::Call(d, args) => {
+            data.def(*d).name() == "OpCopyRecord"
+                && matches!(args.get(1).map(Value::unspan), Some(Value::Var(x)) if *x == v)
+        }
+        _ => false,
+    }
+}
+
+fn collect_param_whole_writes(
+    code: &Value,
+    data: &Data,
+    n_params: usize,
+    out: &mut [bool],
+    cache: &mut HashMap<u32, Vec<bool>>,
+) {
+    for (p, slot) in out.iter_mut().enumerate() {
+        if writes_whole(code, data, p as u16) {
+            *slot = true;
+        }
+    }
+    if let Value::Call(fn_nr, args) = code.unspan()
+        && *data.def(*fn_nr).code() != Value::Null
+    {
+        let callee = callee_param_whole_writes(*fn_nr, data, cache);
+        for (i, arg) in args.iter().enumerate() {
+            if callee.get(i).copied().unwrap_or(false)
+                && let Value::Var(v) = arg.unspan()
+                && (*v as usize) < n_params
+            {
+                out[*v as usize] = true;
+            }
+        }
+    }
+    code.for_each_child(&mut |child| collect_param_whole_writes(child, data, n_params, out, cache));
+}
+
 /// Walk `code` marking every parameter slot that is reassigned — directly by a `Value::Set`,
 /// or by being handed on to a callee that reassigns the parameter it lands in.
 pub(super) fn collect_param_reassigns(

@@ -399,12 +399,7 @@ impl Parser {
                 (Value::Var(slot), Some(v_set(*v, read)))
             }
             Value::Var(_) => return None,
-            // A linked tagged field arrives read through its tag (C18 step 5b): its place is
-            // the link the read came from.
-            _ => match self.tag_read_place(orig) {
-                Some(place) => (self.out_of_line_place(&place)?.0, None),
-                None => (self.out_of_line_place(orig)?.0, None),
-            },
+            _ => (self.out_of_line_place(orig)?.0, None),
         };
         let tp = Type::Reference(d, Deps::none());
         let cell = self.vars.work_refs_p2(&tp, &mut self.lexer);
@@ -1459,7 +1454,12 @@ impl Parser {
                     // The caret goes on the value when it carries its own position — the arm
                     // the cure describes first, then the value itself: that is the code the
                     // cure rewrites, where the slot is only where it lands.
-                    let cure = self.null_cure(code, &what, &inner.source_name(&self.data));
+                    let cure = self.null_cure(
+                        code,
+                        &what,
+                        &inner.source_name(&self.data),
+                        matches!(should.base(), Type::RefVar(_)),
+                    );
                     let at = cure
                         .as_ref()
                         .and_then(|(_, at)| *at)
@@ -1730,20 +1730,6 @@ impl Parser {
         {
             return true;
         }
-        // `@C182`, C18 step 5b — a LINKED tagged field (`slot.left` of a recursive `Tree`) handed
-        // to a `&Tree?` parameter: the parameter's cell names the field, as before the link was
-        // tagged, and the cell's ops read and write the tagged record it links.
-        if let Type::RefVar(_) = should.base()
-            && let Type::Enum(_, true, _) = is_type.base()
-            && self.data.slot_link_def(should).is_some()
-            && self.linked_tag_read(code).is_some()
-        {
-            let orig = code.clone();
-            if let Some(linked) = self.slot_cell_argument(should, &orig) {
-                *code = linked;
-                return true;
-            }
-        }
         // loft#2146, `@FR-B-Ref-Lvalue` — a nullable struct SLOT (a field `b.s`, an element of
         // a `vector<S?>`, stored inline as `__nullable<S>`) handed to a `&S?` parameter.  The
         // slot holds a four-byte record pointer, `0` when absent (loft#1071), which no `&S?`
@@ -1954,6 +1940,7 @@ impl Parser {
                 if let Some(linked) = self.slot_cell_argument(should, &orig) {
                     *code = linked;
                 } else if let Value::Var(v) = orig {
+                    self.note_linked_local(v);
                     // @PLN167 decision 1 — handed to a `&` parameter, a narrow local holds its
                     // field encoding from here on (`Variable::linked_narrow`).
                     self.vars.set_linked_narrow(v);

@@ -259,7 +259,12 @@ score it; the compile-only report (`LOFT_LIFETIME_CHECK` with `--emit-image`) do
 A copy the code generator makes into a local lands in the store that local already names where
 that one is live, and is minted only where the local is null (`alloc_record_at`), so a loop's
 copy into one local is one store across its passes, as `OpDatabase`'s is
-(`LOFT_RECORDS_NO_COPY_IN_PLACE=1` mints every copy).
+(`LOFT_RECORDS_NO_COPY_IN_PLACE=1` mints every copy).  The exception is a copy the writers make
+after resetting the local's slot — the copy arm of a join bind (`OpBindOrCopy`), a witnessed
+local's whole-value copy, a call copy not re-initialising a stashed store: it is a store of its
+own on every pass, and an owner witness still naming the earlier pass's store names the older
+generation, which its plain release ends (`LOFT_RECORDS_NO_RESET_COPY_FRESH=1` reads these in
+place too).
 A record built inside another variable's store (`r = OpPlaceRecord(h, …)`, `@FR-H-RefHome`) is
 gone when that store is re-minted (`OpDatabase(h)` on a live store re-initialises it in place):
 `r` names an ended generation from there, and writing it into a field is a use after its end —
@@ -382,7 +387,13 @@ read an operator answering a heap value from a text (`OpCastVectorFromText`) as 
 struct-enum's null test (`OpRefIsNull(x) || tag(x) == 0`) rules out, on its absent side, every
 store whose tag the path wrote a present variant into (a variant literal's `OpSetEnum`), so a
 rebind under `if cond == null` loses no record an earlier pass built;
-`LOFT_RECORDS_NO_TAGGED_NULL_TEST=1` keeps them.  A collection null test decides where the tested
+`LOFT_RECORDS_NO_TAGGED_NULL_TEST=1` keeps them.  A `__nullable<S>` pick's tag test
+(`OpGetEnum(x, 0) == 0`) rules its absent side out where every store `x` names had a present
+variant written on the path, so a whole write through a nullable link (`cur = L { … }`) drops no
+copy at the pick's sentinel arm; `LOFT_RECORDS_NO_ENUM_TAG_TEST=1` follows both arms.  A link
+write reads the store the link
+named AFTER evaluating the value, so a value that re-mints the site in a loop is not mistaken for
+the store it replaces; `LOFT_RECORDS_LINK_OLD_BEFORE_VALUE=1` reads it before.  A collection null test decides where the tested
 value can name only null, a tuple's collection member included (`OpVectorIsNull(t.0)`), so a
 lazily built keyed member is followed to the member it is handed to; `LOFT_RECORDS_NO_EXACT_NULL_TEST=1`
 decides nothing there.  A literal
@@ -399,7 +410,12 @@ witness and is copied.  `LOFT_NO_TUPLE_JOIN_WITNESS=1` compares against the tupl
 holds no store: the records report the re-free (`store-re-free`, "a join's witness is a tuple").  A
 fn-ref whose closure record a return releases inside its arms (`free_record_in_omitting_arms`)
 takes no release of its own at that return (`if pick { return a; } return b;`);
-`LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN=1` releases both.  A `match` of lambdas carries every
+`LOFT_NO_ARM_RELEASED_FNREF_STAND_DOWN=1` releases both.  That arm release is placed once per
+`return`, by the return's own sweep: the body's tail sweep leaves an explicit `return` alone
+(`LOFT_NO_RETURN_ARM_SWEPT_ONCE=1` places it a second time).  The records read the second
+release as a free of the null its first left (every free of a variable resets it, `resets`), and
+both backends reset to the whole null, `rec` included, so the hook its null test guards does not
+run on the freed record.  A `match` of lambdas carries every
 arm's closure record in its deps, as the `if` twin does (`arm_join_type`);
 `LOFT_NO_MATCH_ARM_RECORD_DEP=1` keeps only the first arm's, and the fn-ref's release then pairs
 with that record alone.  A collection
@@ -792,6 +808,13 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     its own, which the IR the records read does not carry.  Owed: decide its home — a record of
     a local whose value moved on to another name (the slot names a store it no longer owns), or
     a lowering-census row for a first bind the C writer lowers into its held store.
+  - *A witnessed local lowered to a value tuple* — `tests/scripts/2045-…` `g7`, cure switch
+    `LOFT_NO_ALIASED_VALUE_LOCAL_DECLINE=1`.  An owner witness keeps a local's store
+    (`__own_pv = OpRefAlias(pv)`) and `R-ValueLocal` lowered the local to scalars; the witness
+    then read the tuple's words as a reference and freed an out-of-range store.  The sweep reads
+    **MISS** (wrong-free): the records run in the scope pass, before `compile`'s value-record
+    pass makes the tuple.  Owed: a record of the value-record lowering (the local holds no
+    store), or the records' run moved after the passes that change what a local holds.
   - *`Optional(Unknown)` in the pass-1 view mark* (`reads_a_record_local`, `@FR-O-Borrow-Final`)
     — the cure follows the self-host porter's report; no program here fails without it.  Owed:
     the porter's failing shape as a suite cell, then its checker reading.

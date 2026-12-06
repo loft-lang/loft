@@ -392,6 +392,12 @@ parameter (via `&`) is host, a genuinely-copied one is script-owned.
                 record, a record holding a stored reference, a callee answering a local.  A
                 record reached through a parameter has its home in the caller.  A local
                 collection a stored reference names into is emptied in place when reassigned.
+                A named local whose own record a stored reference names is reassigned in place,
+                so the reference reads the new value; a null written into it ends the record,
+                and every reference that still names it reads null (H-Removed).  The compiler
+                clears each such reference at the null; where it cannot tell whether one still
+                names the record there — one at no variable's field, or one another path or
+                another name may have re-pointed — the null is refused.
   (H-RefSet)    assigning to a `reference<T>` field re-points it: `h.r = x` makes the field
                 name `x`'s record, whether `x` is a place, a variable, a record literal or a
                 call, and never writes into the record the field named before.
@@ -485,7 +491,17 @@ through calls: what it cannot see, no `deps` can.
 - *The reassignment.* `Parser::referenced_locals` records, on both passes, the local vectors and
   keyed collections a stored reference was set into; `parse_assign_op_inner` lowers a
   reassignment of one as its clear (`Parser::referenced_local_clear`: `clear_vector_at`, or
-  `OpClearKeyed`) followed by the `+=` lowering.
+  `OpClearKeyed`) followed by the `+=` lowering.  A local record a stored reference was set
+  to, by a literal's field or `h.r = p` (`Parser::referenced_record_local`), is reassigned by
+  `Parser::referenced_record_write`: the value is built in a temporary and copied into the
+  local's record (`OpCopyRecord`), and a null goes in a `home_remove` block.  The walk logs
+  every write that may change a holder's reference field (`Walk::log_write`) and, for each
+  such null, `Walk::resolve_nulls` decides from the writes that reach it (`Walk::values_at`:
+  the latest that always runs before it, the later ones, those of a loop around it) which
+  fields name the record there; `scopes::insert_home_removals` sets each to null, with no test
+  at run time.  A field that may name another record, or a holder another name reaches
+  (`Walk::opaque_holder`), refuses the null.  `LOFT_NO_HOME_IN_PLACE=1` reassigns such a local
+  as any other: the bisect step.
 - `LOFT_NO_REF_HOME=1` withholds all four: the bisect step ([BOTH_BACKEND_SWITCHES.md](../BOTH_BACKEND_SWITCHES.md)).
 
 **Where `(H-RefSet)` holds in the code.** `Parser::towards_set` lowers an assignment to a

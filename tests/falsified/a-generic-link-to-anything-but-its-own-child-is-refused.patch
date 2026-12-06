@@ -1,0 +1,227 @@
+diff --git b/src/data.rs a/src/data.rs
+index d1d02a9087..83aa1f3eed 100644
+--- b/src/data.rs
++++ a/src/data.rs
+@@ -9155,7 +9155,9 @@ impl Data {
+             _ => return None,
+         };
+         match tail.unspan() {
+-            Value::Var(b) if *b < vars.count() && vars.name(*b).starts_with("__ref_p2_") => {
++            Value::Var(b) if *b < vars.count()
++                && vars.name(*b).starts_with("__ref_p2_") =>
++            {
+                 Some(*b)
+             }
+             _ => None,
+diff --git b/src/parser/expressions.rs a/src/parser/expressions.rs
+index 321516f964..fbfa7478aa 100644
+--- b/src/parser/expressions.rs
++++ a/src/parser/expressions.rs
+@@ -4386,21 +4386,6 @@ use a separate collection or add after the loop"
+         }
+     }
+ 
+-    /// P3-D8 — `slot.f` read off an OPEN instance in a generic template (`Parser::TV_FIELD`),
+-    /// wrapped as the field address its instances lower (`Parser::TV_SLOT_FIELD`).
+-    fn open_slot_field(place: &Value) -> Option<Value> {
+-        let Value::Block(bl) = place.unspan() else {
+-            return None;
+-        };
+-        (bl.name == Self::TV_FIELD).then(|| {
+-            v_block(
+-                vec![place.unspan().clone()],
+-                bl.result.clone(),
+-                Self::TV_SLOT_FIELD,
+-            )
+-        })
+-    }
+-
+     /// Pass 1 — what each `&` link is bound to and whether it is written whole
+     /// ([`Parser::slot_links`], loft#2433).
+     fn note_slot_link(&mut self, op: &str, to: &Value, rhs: &Value) {
+@@ -4523,8 +4508,7 @@ use a separate collection or add after the loop"
+             let link = self.cl("OpGetInt4", &[Value::Var(slot), Value::Int(0)]);
+             let empty = self.cl("OpEqInt", &[link, Value::Int(0)]);
+             let made = self.cl("OpChildRec", &[Value::Var(slot), Value::Int(kt)]);
+-            self.pending_link_slot
+-                .push(v_if(empty, v_set(given, made), Value::Null));
++            self.pending_link_slot.push(v_if(empty, v_set(given, made), Value::Null));
+         }
+     }
+ 
+@@ -4729,15 +4713,8 @@ use a separate collection or add after the loop"
+         let Some(d) = self.data.slot_link_def(self.vars.tp(var)) else {
+             return;
+         };
+-        let (field, kt) = if let Some(open) = Self::open_slot_field(code) {
+-            // P3-D8 — a template's child field of an open instance has no position yet: the
+-            // instance lowers the marker to the field the twin's tag takes.
+-            (open, -1)
+-        } else {
+-            let Some((field, kt)) = self.child_rec_place(code) else {
+-                return;
+-            };
+-            (field, kt)
++        let Some((field, kt)) = self.child_rec_place(code) else {
++            return;
+         };
+         if kt == 0 {
+             return;
+diff --git b/src/parser/generics.rs a/src/parser/generics.rs
+index 3e48213399..83486816a6 100644
+--- b/src/parser/generics.rs
++++ a/src/parser/generics.rs
+@@ -2158,19 +2158,7 @@ impl Parser {
+         {
+             Self::keep_returned_tuple_reads(&mut code, true, &returned);
+         }
+-        let before_refs: std::collections::HashSet<u16> =
+-            self.vars.work_references().into_iter().collect();
+         let mut code = self.rewrite_generic_type_defaults(code);
+-        // P3-D8 — every work ref the rewrite mints is declared at the instance's top, as the
+-        // twin's parse declares its own: a nullable slot write lowered here (a field of an
+-        // open instance's literal, `Node { v: x, next: slot }`) stashes into work refs that,
+-        // declared inside its block, were freed there before the write that displaced the
+-        // record they name.
+-        for r in self.vars.work_references() {
+-            if !before_refs.contains(&r) && !self.set_call_refs.contains(&r) {
+-                self.set_call_refs.push(r);
+-            }
+-        }
+         self.settle_boxed_callback_calls(&mut code, d_nr);
+         self.settle_parametric_yield_copies(&mut code);
+         self.stage_text_self_reads(&mut code, tmpl_vars);
+diff --git b/src/parser/mod.rs a/src/parser/mod.rs
+index 048f121fe3..2a076ef68f 100644
+--- b/src/parser/mod.rs
++++ a/src/parser/mod.rs
+@@ -2859,11 +2859,6 @@ impl Parser {
+     /// field has no position until the instance is known, so each instance lowers it through
+     /// `get_field` on the instance its bindings name.
+     pub(crate) const TV_FIELD: &'static str = "tvfield";
+-    /// @PLN236 P3-D8 — the ADDRESS of an out-of-line child field of an OPEN instance, the
+-    /// operand of the `OpSlotTag` a `&` parameter's re-point stores into its cell
+-    /// (`slot = &slot.next` with `slot: &Node<T>?`): `[tvfield]`.  Each instance lowers it to
+-    /// the field read the twin's `OpSlotTag(OpGetField(slot, …))` takes.
+-    pub(crate) const TV_SLOT_FIELD: &'static str = "tvslotfield";
+     /// A field WRITE of an open instance: `[Int(open instance), Int(field), Text(op),
+     /// receiver, TV_SELECT_ARG(value)]`, lowered through `towards_set` per instance.
+     pub(crate) const TV_FIELD_SET: &'static str = "tvfieldset";
+diff --git b/src/parser/monomorph.rs a/src/parser/monomorph.rs
+index 523111bcf0..9382a293c1 100644
+--- b/src/parser/monomorph.rs
++++ a/src/parser/monomorph.rs
+@@ -2062,7 +2062,6 @@ impl Parser {
+             // generic (a type still a variable) re-stamps through the same call.
+             Value::Block(bl) if bl.name == Self::TV_SELECT => self.lower_set_call(&bl),
+             Value::Block(bl) if bl.name == Self::TV_FIELD => self.lower_open_field(*bl),
+-            Value::Block(bl) if bl.name == Self::TV_SLOT_FIELD => self.lower_open_slot_field(*bl),
+             Value::Block(bl) if bl.name == Self::TV_FIELD_SET => self.lower_open_field_set(*bl),
+             Value::Block(bl) if bl.name == Self::TV_OBJECT => self.lower_open_object(&bl),
+             // A template lambda, non-capturing: the instance calls its own instance of it.
+@@ -2226,32 +2225,6 @@ impl Parser {
+         read
+     }
+ 
+-    /// Lower a [`Parser::TV_SLOT_FIELD`]: the ADDRESS of the instance's out-of-line child
+-    /// field, `OpGetField(receiver, pos, kt)` — what the twin's re-point tags
+-    /// (`Parser::repoint_slot_param`), not the record the field holds.
+-    pub(super) fn lower_open_slot_field(&mut self, mut bl: crate::data::Block) -> Value {
+-        let Some(Value::Block(field)) = bl.operators.pop() else {
+-            return Value::Null;
+-        };
+-        let mut ops = field.operators.into_iter();
+-        let (Some(Value::Int(open)), Some(Value::Int(f_nr)), Some(receiver)) =
+-            (ops.next(), ops.next(), ops.next())
+-        else {
+-            return Value::Null;
+-        };
+-        let receiver = self.rewrite_generic_type_defaults(receiver);
+-        let d = self.bound_instance(open as u32);
+-        let read = self.get_field(d, f_nr as usize, receiver);
+-        match read {
+-            Value::Call(c, mut args)
+-                if self.data.def(c).name() == "OpRefFromChildRec" && !args.is_empty() =>
+-            {
+-                args.swap_remove(0)
+-            }
+-            other => other,
+-        }
+-    }
+-
+     /// Lower a [`Parser::TV_FIELD_SET`] write: the instance's field read, turned into its
+     /// store by `towards_set` as the twin's `b.v = x` is.
+     pub(super) fn lower_open_field_set(&mut self, bl: crate::data::Block) -> Value {
+diff --git b/src/parser/operators.rs a/src/parser/operators.rs
+index 9b463fe73b..8b47ff2daf 100644
+--- b/src/parser/operators.rs
++++ a/src/parser/operators.rs
+@@ -2571,12 +2571,7 @@ impl Parser {
+                          where the variant is known (`if e is V {{ x = &e.f; … }}`)"
+                     );
+                     self.amp_pending = false;
+-                } else if matches!(code.unspan(), Value::Block(bl) if bl.name == Self::TV_FIELD)
+-                    && !self.is_open_slot_repoint(code)
+-                {
+-                    self.refuse_open_field_link();
+-                } else if !Self::is_amp_place(code, &self.data) && !self.is_open_slot_repoint(code)
+-                {
++                } else if !Self::is_amp_place(code, &self.data) {
+                     // #1 — a valid binding RHS still needs a PLACE operand.
+                     diagnostic!(
+                         self.lexer,
+diff --git b/src/parser/places.rs a/src/parser/places.rs
+index ead2c50ada..23c38919ff 100644
+--- b/src/parser/places.rs
++++ a/src/parser/places.rs
+@@ -110,14 +110,6 @@ impl Parser {
+                                 if matches!(t.unspan(), Value::Block(tb) if tb.name == "slot_tag_repoint")
+                         )
+                 }),
+-            // `@FR-B-Ref-Lvalue`, `@FR-L-OutOfLine` — the tag read of a child slot below another
+-            // (`b.root.right` read off `b.root`) names its slot into a borrowed temp first
+-            // (`Parser::emit_nullable_slot_read`); the record it picks is the place the slot
+-            // holds, so a field of it is a place when the slot it read is one.
+-            Value::Block(bl) if bl.name == "nullable_slot_read" => matches!(
+-                bl.operators.first().map(Value::unspan),
+-                Some(Value::Set(_, read)) if Self::is_amp_place(read, data)
+-            ),
+             Value::CallRef(_, args) => args.iter().any(|a| Self::is_amp_place(a, data)),
+             // `@FR-B-Ref-Lvalue` — a field of a variant not proven held reads off a GUARDED
+             // receiver; the guard changes the receiver only, so the field is the place it was.
+@@ -179,35 +171,6 @@ impl Parser {
+         }
+     }
+ 
+-    /// P3-D8 — `slot = &slot.f` in a generic template, `slot` a `&` parameter of an open
+-    /// instance held out of line and `slot.f` its child (`Parser::TV_FIELD`): the one link to
+-    /// an open instance's field the instances lower (`Parser::repoint_slot_param`).  Any other
+-    /// `&` of such a field stays refused.
+-    pub(super) fn is_open_slot_repoint(&self, val: &Value) -> bool {
+-        let target = self.assign_target;
+-        target != u16::MAX
+-            && self.vars.is_argument(target)
+-            && self.data.slot_link_def(self.vars.tp(target)).is_some()
+-            && matches!(val.unspan(), Value::Block(bl)
+-                if bl.name == Self::TV_FIELD
+-                    && matches!(bl.operators.last().map(Value::unspan), Some(Value::Var(r)) if *r == target))
+-    }
+-
+-    /// P3-D8 — refuse a `&` to a field of a generic type's instance other than
+-    /// [`Self::is_open_slot_repoint`]: the field has no position until the instance is known,
+-    /// and only that step is lowered per instance.
+-    pub(super) fn refuse_open_field_link(&mut self) {
+-        diagnostic!(
+-            self.lexer,
+-            Level::Error,
+-            "inside a generic function a `&` link to a field of a generic type is \
+-             taken only by a `&` parameter stepping into its own child \
+-             (`slot = &slot.next`) — take this link in a function written for the \
+-             concrete type"
+-        );
+-        self.amp_pending = false;
+-    }
+-
+     /// Is this a read of a text FIELD or ELEMENT — `OpGetText(<place>, fld)` over a variable, a
+     /// field or an element, the spelling `o.s` and `v[i]` of a `text` take?
+     pub(super) fn is_text_place(&self, code: &Value) -> bool {

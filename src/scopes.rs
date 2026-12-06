@@ -103,9 +103,11 @@ mod last_use;
 #[cfg(debug_assertions)]
 mod leak_check;
 mod move_elide;
+mod nested_ref_args;
 mod owner_handover;
 mod par_safety;
 mod par_writes;
+mod param_handoff;
 mod phase;
 mod places;
 mod rebound_captures;
@@ -150,8 +152,8 @@ pub(crate) use places::{named_place_depth, value_view_places_depth};
 pub use reshape_refusals::{ReshapeRefusal, reshape_refusals};
 pub(crate) use returns::return_has_null_arm;
 pub use stored_refs::{
-    Evacuation, Hoist, Place, PlaceOps, apply_places, borrowing, insert_evacuations, insert_hoists,
-    keep_placed_results, stored_reference_homes,
+    Evacuation, Hoist, HomeRemoval, Place, PlaceOps, apply_places, borrowing, insert_evacuations,
+    insert_hoists, insert_home_removals, keep_placed_results, stored_reference_homes,
 };
 use value_struct::value_struct_copy;
 pub(crate) use view_walk::link_set_repoints;
@@ -386,6 +388,11 @@ struct Scopes<'s> {
     /// loft#2594 — the locals whose literal store is MOVED in at the bind rather than paired
     /// with its buffer (`literal_moves_in`), decided once before the scan.
     literal_moves: HashSet<u16>,
+    /// P3-D17 — the `literal_moves` a `&` links and that are bound once: moved in their own
+    /// scope too, where a once-bound local otherwise pairs with its buffer (`literal_buffer`),
+    /// because a whole write through the link replaces and releases the store the pairing
+    /// would release again.
+    linked_moves: HashSet<u16>,
     /// loft#2594 — `(local, buffer)` of the bind being scanned that moves the buffer's store
     /// into `local`; that bind's `Set` call site appends `OpInitRefSentinel(buffer)`.  Keyed by
     /// the local: the literal's own `Set(buffer, null)` is scanned inside the bind.
@@ -716,6 +723,9 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             matches!(data.def(d).def_type, DefType::Function) && !data.def(d).variables.done
         })
         .collect();
+    // `@C188` — a plain heap parameter handed to a `&` parameter its callee writes whole is
+    // rebound to a copy of its own first, on the parser's bodies before any fact is read.
+    param_handoff::rewrite_program(data, &fresh);
     // `@FR-R-PureReuse` — on the parser's bodies, before any of this pass's own rewrites.
     crate::pure_reuse::rewrite_program(data, database);
     // `@FR-R-BoundAppend` — a bound call result appended whole, appended where it is made.

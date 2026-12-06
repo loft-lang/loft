@@ -2080,6 +2080,14 @@ fn plan_function(data: &Data, w: &World, f: u32, tuple: bool) -> (Plan, Verdict)
             Some("lent to a record parameter it cannot serve")
         } else if s.other.contains(&l) || (s.tests.contains(&l) && !w.layouts[&record].presence) {
             Some("a mention that is no read, hand-on, bind or free")
+        } else if s.aliases.iter().any(|(_, b)| *b == l)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_ALIASED_VALUE_LOCAL_DECLINE").is_some())
+        {
+            // An owner witness keeps the local's store (`__own_pv = OpRefAlias(pv)`, a witnessed
+            // mint released plainly, @PLN239 P3 S2) and frees it later: in the tuple form there
+            // is no store, and the witness would read the tuple's words as one (2045's `g7`
+            // under LOFT_VERIFY_STACK).
+            Some("aliased by a witness that keeps its store")
         } else if (vars.is_argument(l) && own != Some(l)) || vars.is_captured(l) {
             Some("a parameter or a capture")
         } else if !matches!(vars.tp(l).peel_link().base(), Type::Reference(rd, _) if *rd == rec_of(record))

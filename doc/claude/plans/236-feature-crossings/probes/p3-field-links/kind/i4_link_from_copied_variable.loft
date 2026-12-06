@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — where a link keeps the kind of its place (p3-field-links.md § The first design note, investigated).
+// A local copied whole (`x = head` copies, a field bind views) keeps its frame slot, so a link
+// that names it and a field would change kind: refused at the bind (C18 step 3).
+// EXPECT: error: 'cur' links the variable 'head' here and a field at another
+struct L { v: integer, next: L? }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+fn mk() -> L { L { v: 1, next: L { v: 2, next: L { v: 3 } } } }
+fn main() { head: L? = mk(); x = head; cur = &head; cur = &cur.next; cur.v = 7; println("{show(x)} {show(head)}"); }

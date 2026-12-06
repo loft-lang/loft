@@ -2422,6 +2422,17 @@ impl Parser {
         }
     }
 
+    /// The operand of a prefix `&`.  `@C183` — a `&` of a present head-node local links its
+    /// field, as its `&` hand-on does (`Parser::head_cell_unnarrow`): a link re-pointed along
+    /// `next` must reach the absent end, which the record in the field cannot hold.
+    fn parse_amp_operand(&mut self, var_tp: &Type, code: &mut Value, parent_tp: &mut Type) -> Type {
+        let mut t = self.parse_part(var_tp, code, parent_tp);
+        if !self.first_pass {
+            self.head_cell_unnarrow(code, &mut t);
+        }
+        t
+    }
+
     /// The operand of an expression: a prefix `&<place>` or whatever [`Self::parse_part`]
     /// reads: what every binary operator stands between.
     fn parse_primary(&mut self, var_tp: &Type, code: &mut Value, parent_tp: &mut Type) -> Type {
@@ -2452,7 +2463,7 @@ impl Parser {
         };
         if self.lexer.has_token("&") {
             self.amp_pending = true;
-            let t = self.parse_part(var_tp, code, parent_tp);
+            let t = self.parse_amp_operand(var_tp, code, parent_tp);
             // `@FR-E-Eq`, @C91 — `&a == &b` asks whether two names are ONE record.  A `&`
             // just before a `==` / `!=`, or opening the right operand of one, is recorded
             // rather than refused; the comparison claims it only when it is that whole
@@ -2571,7 +2582,12 @@ impl Parser {
                          where the variant is known (`if e is V {{ x = &e.f; … }}`)"
                     );
                     self.amp_pending = false;
-                } else if !Self::is_amp_place(code, &self.data) {
+                } else if matches!(code.unspan(), Value::Block(bl) if bl.name == Self::TV_FIELD)
+                    && !self.is_open_slot_repoint(code)
+                {
+                    self.refuse_open_field_link();
+                } else if !Self::is_amp_place(code, &self.data) && !self.is_open_slot_repoint(code)
+                {
                     // #1 — a valid binding RHS still needs a PLACE operand.
                     diagnostic!(
                         self.lexer,
@@ -3651,6 +3667,9 @@ impl Parser {
                         types.push(arg_tp);
                     }
                     self.lexer.token(")");
+                    if self.first_pass {
+                        self.note_fn_value_hand_ons(&param_types, &list);
+                    }
                     if !self.first_pass {
                         for (i, expected) in param_types.iter().enumerate() {
                             if let Some(arg) = list.get(i) {
@@ -3666,15 +3685,21 @@ impl Parser {
                             }
                         }
                         let mut converted = list;
+                        self.pending_arg_pres.clear();
+                        self.pending_arg_posts.clear();
                         for (i, expected) in param_types.iter().enumerate() {
                             if i < converted.len() {
                                 self.convert(&mut converted[i], &types[i], expected);
                             }
                         }
                         self.push_fnref_text_buffers(&mut converted, &work_vars);
+                        let pres = std::mem::take(&mut self.pending_arg_pres);
+                        let posts = std::mem::take(&mut self.pending_arg_posts);
+                        let mut call = Value::CallRef(fn_work, converted);
+                        self.wrap_arg_write_backs(&mut call, &ret_type, pres, posts);
                         let orig = std::mem::replace(code, Value::Null);
                         *code = v_block(
-                            vec![v_set(fn_work, orig), Value::CallRef(fn_work, converted)],
+                            vec![v_set(fn_work, orig), call],
                             *ret_type.clone(),
                             "fn_call_tmp",
                         );
@@ -5761,6 +5786,20 @@ impl Parser {
                 Value::Int(at.line as i32),
             ],
         );
+        // `@FR-B-Ref-Lvalue` — the `!` closing a `&` bind's operand (`x = &v[i]!`) keeps the
+        // PLACE, which a link needs and `E ?? halt` is not; the bind checks presence after
+        // linking (`amp_present`).  A record is checked even where its type says present: an
+        // index past the end still names no record.  Any other `!` inside the operand
+        // (`&v[i!]`, `&a!.b`) is followed by more of it and discharges as usual.
+        if self.amp_pending
+            && (self.lexer.peek_token(";") || self.lexer.peek_token("}"))
+            && Self::is_amp_place(code, &self.data)
+        {
+            if matches!(ctp, Type::Optional(_)) || matches!(ctp.base(), Type::Reference(..)) {
+                self.amp_present = Some(halt);
+            }
+            return;
+        }
         let base = ctp.peel_link().clone();
         *ctp = base;
         let lhs_type = ctp.clone();
@@ -7688,23 +7727,28 @@ impl Parser {
             // REASSIGNMENT rather than about writes — its sibling `callee_param_writes` would
             // also answer yes to a FIELD write, which is precisely the case this advice
             // exists to flag.
+            //
+            // A record written INTO the place (`OpCopyRecord(src, p, kt)`, @C185) is the same
+            // whole write, so `callee_param_whole_writes` — not `callee_param_reassigns`, which
+            // asks what a callee displaces — answers for the callees.
             let mut reassigned = false;
             let mut cache: std::collections::HashMap<u32, Vec<bool>> =
                 std::collections::HashMap::new();
             let body = &self.data.definitions[self.context as usize].code;
+            let data = &self.data;
             body.walk(&mut |node| {
-                if matches!(node, Value::Set(v, _) if *v == var) {
+                if crate::parser::closures::writes_whole(node, data, var) {
                     reassigned = true;
                 }
             });
             if !reassigned {
-                let data = &self.data;
                 body.walk(&mut |node| {
                     if let Value::Call(fn_nr, args) = node.unspan()
                         && *data.def(*fn_nr).code() != Value::Null
                     {
-                        let callee =
-                            crate::parser::callee_param_reassigns(*fn_nr, data, &mut cache);
+                        let callee = crate::parser::closures::callee_param_whole_writes(
+                            *fn_nr, data, &mut cache,
+                        );
                         for (i, arg) in args.iter().enumerate() {
                             if i < callee.len()
                                 && callee[i]

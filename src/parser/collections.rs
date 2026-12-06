@@ -825,7 +825,10 @@ impl Parser {
                     // same 4-byte slots.  Read inline, the loop variable named the SLOT as
                     // the record — its discriminant junk, so a `match` on it took no arm and
                     // answered null, while `v[i]` (which asks `is_linked`) read it right.
+                    // A `τ?` element of a struct on a size cycle is a link word (`@C182`): read
+                    // like the `Reference` element it holds.
                     let elem_ref_like = matches!(&**vtp, Type::Reference(_, _))
+                        || self.link_word_elem_kt(vtp).is_some()
                         || matches!(&**vtp, Type::Enum(d, true, _)
                             if self.data.def(*d).name.starts_with("__nullable<"))
                         || (matches!(vtp.base(), Type::Enum(_, true, _))
@@ -1678,6 +1681,59 @@ impl Parser {
         (Some(v_set(named, val.clone())), Value::Var(named))
     }
 
+    /// The name of the block that installs a fresh record into an empty `&R?` place
+    /// ([`Self::install_into_empty_param`]): it displaces nothing, so the swap questions
+    /// (`scopes::nested_ref_args`) do not count it.
+    pub(crate) const PARAM_INSTALL: &'static str = "param_install";
+
+    /// The whole write `p = val` through a `&R` / `&R?` parameter `v` whose place holds a record
+    /// of type `inner` (@C185): a copy INTO that record, after a fresh one is installed where a
+    /// nullable place is empty.
+    pub(crate) fn write_into_param(
+        &mut self,
+        to: &Value,
+        v: u16,
+        val: &Value,
+        inner: &Type,
+    ) -> Value {
+        let Type::Optional(rec) = inner else {
+            return self.copy_ref(to, val, inner);
+        };
+        let rec = (**rec).clone();
+        let copy = self.copy_ref(to, val, &rec);
+        if self.first_pass {
+            return copy;
+        }
+        let install = self.install_into_empty_param(v, &rec);
+        Value::Insert(vec![install, copy])
+    }
+
+    /// `if p == null { p = <a fresh empty record> }` for a `&R?` parameter `p` written whole
+    /// (@C185): the place then holds a record the write copies into.  The fresh record goes to
+    /// the place, which releases it as it releases every record it holds; the work ref that
+    /// made it is never this frame's to free.
+    fn install_into_empty_param(&mut self, v: u16, rec: &Type) -> Value {
+        let w = self.vars.work_refs_p2(rec, &mut self.lexer);
+        self.vars.set_skip_free(w);
+        let d = match rec.base() {
+            Type::Reference(d, _) | Type::Enum(d, true, _) => *d,
+            _ => unreachable!("param_written_into admits a record or a struct-enum"),
+        };
+        let kt = i32::from(self.data.def(d).known_type());
+        let fresh = v_block(
+            vec![
+                v_set(w, Value::Null),
+                self.cl("OpDatabase", &[Value::Var(w), Value::Int(kt)]),
+                Value::Var(w),
+            ],
+            rec.clone(),
+            Self::PARAM_INSTALL,
+        );
+        let held = self.cl("OpConvBoolFromRef", &[Value::Var(v)]);
+        let empty = self.cl("OpNot", &[held]);
+        v_if(empty, v_set(v, fresh), Value::Null)
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn towards_set(
         &mut self,
@@ -1955,14 +2011,22 @@ impl Parser {
             && !matches!(args[0].unspan(), Value::Var(v) if *v == self.closure_param)
         {
             let (r, p) = (args[0].clone(), args[1].clone());
+            // `@FR-H-RefHome` — the local whose record the field now names is reassigned in
+            // place from here on, as for a literal's reference field (`set_field_check`).
+            if let Some(v) = self
+                .referenced_vector_local(val)
+                .or_else(|| self.referenced_record_local(val))
+            {
+                self.referenced_locals.insert((self.context, v));
+                self.vars.set_observed(v);
+            }
             // `= null` clears the pointer: write the canonical null
             // sentinel DbRef (a bare `Value::Null` here makes codegen
             // allocate a typeless temp record that then leaks).
             let v = if matches!(val.unspan(), Value::Null) {
                 self.cl("OpNullRefSentinel", &[])
             } else {
-                // `@C182` — a linked tagged child is pointed at by its payload.
-                self.linked_payload_of(val.clone(), f_type)
+                val.clone()
             };
             return self.cl("OpSetDbRef", &[r, p, v]);
         }
@@ -2042,23 +2106,6 @@ impl Parser {
         // member reach the same slot through it.  A literal `S{…}` already built `Some` in
         // `parse_var`, so its `src_tp` is the enum itself and `needs_nullable_wrap` — which
         // reads BOTH spellings of the source, `S` and `S?` — answers no for it.
-        // `@C182`, C18 step 5b — a LINKED child's value (`t.right`, its wrapper) written into a
-        // tagged slot another way names it (`pl(h) = h.solid.right.right`, a place return's
-        // slot): the value is read through its tag and written as a value is, never copied as
-        // the wrapper record, whose copy released the slot's old subtree — the value's home —
-        // before reading it.
-        if op == "="
-            && !self.first_pass
-            && !matches!(to, Value::Var(_))
-            && let Type::Enum(syn, true, _) = f_type.base()
-            && self.data.def(*syn).name.starts_with("__nullable<")
-            && self.linked_tag_read(val).is_some()
-        {
-            let syn = *syn;
-            let read = self.linked_payload_of(val.clone(), src_tp);
-            let write = self.emit_nullable_slot_write(syn, to, read, false);
-            return v_block(write, Type::Void, "nullable_elem_convert");
-        }
         // `@FR-H-Removed` — a tagged value (a literal `S { … }` built as the slot's spelling,
         // another slot) written into a slot whose payload has a home of its own is read
         // through its tag and written as a value is: in place over a present child, so a
@@ -2174,6 +2221,26 @@ impl Parser {
             }
             setup.push(write);
             return Value::Insert(setup);
+        }
+        // C18 step 4, @C185, `@FR-F-ParamRef`, `@FR-B-Ref-Write` — a whole write through a `&Rec`
+        // PARAMETER is written INTO the record its link names, as a local link's is below: the
+        // link keeps naming the caller's place, so the holder, a second parameter and a closure
+        // read the write when it is made (P3-D5, P3-D12), and the caller has no copy to store
+        // back (P3-D10).  It swapped the parameter's handle before.  `LOFT_NO_PARAM_WRITE_INTO=1`
+        // restores the swap.
+        //
+        // A `&R?` (and a struct-enum `&E?`) place may be empty: a fresh record is installed
+        // there first (`install_into_empty_param`), so the write copies into a record either
+        // way and its value is this frame's to release — no run-time test picks a release.  A
+        // value that may be null keeps the swap, which ends the record as the place's release.
+        if op == "="
+            && let Value::Var(v) = to.unspan()
+            && self.param_writes_into(*v, src_tp)
+            && let Type::RefVar(inner) = f_type.base()
+            && (!rhs_link || self.produces_whole_record(val))
+        {
+            let inner = (**inner).clone();
+            return self.write_into_param(to, *v, val, &inner);
         }
         // @PLN25 index flip — an element WRITE `v[i] = h` is an lvalue slot, not a nullable
         // read: under the flip `v[i]` types `Optional(Reference/Enum)`, but the slot itself
@@ -3811,6 +3878,9 @@ use #count instead"
     pub(crate) fn format_vector_row(&mut self, cont: &Type) -> u16 {
         if let Some(narrow) = self.data.narrow_vector_content(cont, &mut self.database) {
             return self.database.vector(narrow);
+        }
+        if let Some(link) = self.data.link_word_row(cont, &mut self.database) {
+            return self.database.vector(link);
         }
         // @FR-N-Shape — `vector<T>?` is a nullability bit over `vector<T>`'s own row, so the
         // shape question is asked of the peeled element (the narrow call above keeps the `?`,

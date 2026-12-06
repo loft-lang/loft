@@ -643,6 +643,28 @@ pub(crate) fn in_place_copy_enabled() -> bool {
     *ON.get_or_init(|| !std::env::var("LOFT_NO_COPY_IN_PLACE").is_ok_and(|v| v != "0"))
 }
 
+/// Is `v` a `&` PARAMETER of `vars`' function — a variable whose whole write lands in the
+/// place its caller handed over?  `@FR-F-ParamRef`.
+pub(crate) fn through_ref_param(vars: &crate::variables::Function, v: u16) -> bool {
+    v < vars.count()
+        && vars.is_argument(v)
+        && matches!(vars.tp(v).base(), Type::RefVar(_))
+        && !no_ref_param_writes()
+}
+
+/// …of a fixed-width scalar, whose write moves nothing a header describes.
+pub(crate) fn scalar_ref_param(vars: &crate::variables::Function, v: u16) -> bool {
+    matches!(vars.tp(v).base(), Type::RefVar(inner) if matches!(inner.base(),
+        Type::Integer(..) | Type::Float | Type::Single | Type::Boolean | Type::Character
+            | Type::Enum(_, false, _)))
+}
+
+/// `LOFT_NO_REF_PARAM_WRITES=1` — a whole write through a `&` parameter is a frame-slot write
+/// again, as before P3-D9's fix (the bisect switch).
+pub(crate) fn no_ref_param_writes() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_REF_PARAM_WRITES").is_some())
+}
+
 /// Could running `node` write any store?
 ///
 /// Descends through called functions, so a loop calling a stdlib reader (`len(v)` is
@@ -929,6 +951,15 @@ pub(crate) fn blocks_header_hoist(
             false
         }
         Value::Call(..) if exit_frees.contains(&std::ptr::from_ref(n)) => false,
+        // `@FR-F-ParamRef` — a whole write through a `&` PARAMETER lands in the caller's place:
+        // a store write, in place where it is a fixed-width scalar.  Read as a frame-slot
+        // write, a callee whose only write went through `&integer` wrote nothing, and a
+        // caller's loop kept a scalar of the record it wrote (P3-D9).  So it is a store write
+        // to `may_write_store` (no tier: every caller asking "does this write a store?"
+        // declines on it, as on a direct `c.n += 1`), and in place under `(R-InPlace)`.
+        Value::Set(v, _) if vars.is_some_and(|vs| through_ref_param(vs, *v)) => {
+            !(tiers.in_place && vars.is_some_and(|vs| scalar_ref_param(vs, *v)))
+        }
         // @PLN157 § V-s (`@FR-R-Mint`) — track the element variables the body has minted
         // so far, in the same preorder the write-set walk uses (see `body_writes` for why
         // that order is the execution order of the group).
@@ -1266,6 +1297,8 @@ pub(crate) fn retbuf_only_writer(
                 call_writes_store(*op, data, fx, inner.as_ref())
             }
         }
+        // A write through a `&` parameter lands in the caller's place, not the buffer.
+        Value::Set(v, _) => through_ref_param(def.variables(), *v),
         Value::CallRef(_, _) | Value::Parallel(_) | Value::Yield(_) => true,
         _ => false,
     })

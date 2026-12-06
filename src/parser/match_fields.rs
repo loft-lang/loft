@@ -1847,6 +1847,25 @@ impl Parser {
             }
         }
     }
+    /// `@FR-H-RefHome`, `@FR-H-Removed` — a null written into a referenced home local: each
+    /// reference that still names its record is set to null before the null frees its store.
+    fn insert_home_removals(&mut self, removals: &[crate::scopes::HomeRemoval]) {
+        let mut removing: Vec<u32> = removals
+            .iter()
+            .map(|r| r.d_nr)
+            .filter(|&d| !self.data.def(d).variables.done)
+            .collect();
+        removing.sort_unstable();
+        removing.dedup();
+        for d in removing {
+            let here: Vec<&crate::scopes::HomeRemoval> =
+                removals.iter().filter(|r| r.d_nr == d).collect();
+            let mut code =
+                std::mem::replace(&mut self.data.definitions[d as usize].code, Value::Null);
+            crate::scopes::insert_home_removals(&self.data, &mut code, &here);
+            self.data.definitions[d as usize].code = code;
+        }
+    }
 
     /// Refuse container reshapes while a `&` reference into the container is still live
     /// ([loft#779](https://github.com/loft-lang/loft/issues/779)).
@@ -1950,6 +1969,7 @@ impl Parser {
                     .add_ref_evacuation(e.holder, e.fld, owner, e.tp);
             }
         }
+        self.insert_home_removals(&found.removals);
         let mut fresh: Vec<u32> = found
             .hoists
             .iter()

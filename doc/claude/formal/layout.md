@@ -239,7 +239,11 @@ change even though the field pointer is unchanged.
               claims its header word and its payload, an enum's at its largest variant.
               A NULLABLE field of a type on such a cycle is out of line wherever it sits, in a
               host on no cycle too (`h.u: Tree?`), so every place of `Tree?` is a slot of one
-              shape (@PLN236 C18; `Data::field_is_out_of_line`).
+              shape (@PLN236 C18; `Data::field_is_out_of_line`).  For a STRUCT `τ` on such
+              a cycle the slot of every `τ?` is that link word, `0` when absent: the field,
+              and a `vector<τ?>` element too, whose vector holds `child_rec<τ>` slots (a
+              `vector<τ>` of it is an `array<τ>`), so a field, an element and a link are
+              written alike as @C182 asks (`Data::element_is_link_word`).
 ```
 
 **In words.** `struct Tree { key: integer, left: Tree?, right: Tree? }` cannot store a `Tree`

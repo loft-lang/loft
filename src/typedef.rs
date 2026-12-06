@@ -974,12 +974,9 @@ fn synth_nullable_struct_fields(data: &mut Data, database: &mut Stores, lexer: &
                 if data.def(host).attributes[a_nr].constant {
                     continue;
                 }
-                // `@FR-L-OutOfLine` — an out-of-line field spells absence as record 0, in its
-                // own four bytes.  `@C182` (C18 step 5b): a STRUCT's `τ?` field takes the tag
-                // all the same, in the child record the link names, so the place of every
-                // `τ?` is a record whose tag says whether `τ` is there; `LOFT_NO_LINKED_TAG=1`
-                // keeps the link to `τ`.
-                if data.field_is_out_of_line(host, a_nr) && !crate::data::linked_tag_enabled() {
+                // `@FR-L-OutOfLine`, `@C182` — an out-of-line field spells absence as record 0,
+                // in its own four bytes: the link word is the slot, with no tag.
+                if data.field_is_out_of_line(host, a_nr) {
                     continue;
                 }
                 let Type::Optional(inner) = data.attr_type(host, a_nr) else {

@@ -2062,7 +2062,11 @@ impl Parser {
             // generic (a type still a variable) re-stamps through the same call.
             Value::Block(bl) if bl.name == Self::TV_SELECT => self.lower_set_call(&bl),
             Value::Block(bl) if bl.name == Self::TV_FIELD => self.lower_open_field(*bl),
+            Value::Block(bl) if bl.name == Self::TV_SLOT_FIELD => self.lower_open_slot_field(*bl),
             Value::Block(bl) if bl.name == Self::TV_FIELD_SET => self.lower_open_field_set(*bl),
+            Value::Block(bl) if bl.name == Self::TV_PARAM_SET => {
+                self.lower_instance_param_write(*bl)
+            }
             Value::Block(bl) if bl.name == Self::TV_OBJECT => self.lower_open_object(&bl),
             // A template lambda, non-capturing: the instance calls its own instance of it.
             Value::FnRef(d, w, _)
@@ -2225,6 +2229,32 @@ impl Parser {
         read
     }
 
+    /// Lower a [`Parser::TV_SLOT_FIELD`]: the ADDRESS of the instance's out-of-line child
+    /// field, `OpGetField(receiver, pos, kt)` — what the twin's re-point tags
+    /// (`Parser::repoint_slot_param`), not the record the field holds.
+    pub(super) fn lower_open_slot_field(&mut self, mut bl: crate::data::Block) -> Value {
+        let Some(Value::Block(field)) = bl.operators.pop() else {
+            return Value::Null;
+        };
+        let mut ops = field.operators.into_iter();
+        let (Some(Value::Int(open)), Some(Value::Int(f_nr)), Some(receiver)) =
+            (ops.next(), ops.next(), ops.next())
+        else {
+            return Value::Null;
+        };
+        let receiver = self.rewrite_generic_type_defaults(receiver);
+        let d = self.bound_instance(open as u32);
+        let read = self.get_field(d, f_nr as usize, receiver);
+        match read {
+            Value::Call(c, mut args)
+                if self.data.def(c).name() == "OpRefFromChildRec" && !args.is_empty() =>
+            {
+                args.swap_remove(0)
+            }
+            other => other,
+        }
+    }
+
     /// Lower a [`Parser::TV_FIELD_SET`] write: the instance's field read, turned into its
     /// store by `towards_set` as the twin's `b.v = x` is.
     pub(super) fn lower_open_field_set(&mut self, bl: crate::data::Block) -> Value {
@@ -2255,6 +2285,38 @@ impl Parser {
             rhs_link: false,
         };
         self.towards_set(&to, &value, &f_type, &src_tp, &op, &lhs)
+    }
+
+    /// Lower a [`Parser::TV_PARAM_SET`] write: an instance whose `&T` parameter names a
+    /// record writes the value INTO the record the link names, as a concrete `&R` parameter's
+    /// whole write does (@C185); any other instance keeps the template's own lowering.
+    pub(super) fn lower_instance_param_write(&mut self, bl: crate::data::Block) -> Value {
+        // The parameter is carried as its NUMBER: an instance's own rewrites reach a `Var` of a
+        // tuple parameter first (its read unboxes), and a lost match dropped the write.
+        let mut ops = bl.operators.into_iter();
+        let (Some(Value::Int(v)), Some(lowered), Some(Value::Block(val))) =
+            (ops.next(), ops.next(), ops.next())
+        else {
+            return Value::Null;
+        };
+        let Ok(v) = u16::try_from(v) else {
+            return Value::Null;
+        };
+        if !self.param_writes_into(v, &val.result) {
+            return self.rewrite_generic_type_defaults(lowered);
+        }
+        let Type::RefVar(inner) = self.vars.tp(v).base().clone() else {
+            return self.rewrite_generic_type_defaults(lowered);
+        };
+        // A TUPLE instance's value is a stack tuple, written back through the template's own
+        // tuple lowering (`(T-Ref)`), not copied as a record.
+        if matches!(inner.base(), Type::Reference(d, _) if self.data.def(*d).name().starts_with("__tuple<"))
+        {
+            return self.rewrite_generic_type_defaults(lowered);
+        }
+        let value = self
+            .rewrite_generic_type_defaults(val.operators.into_iter().next().unwrap_or(Value::Null));
+        self.write_into_param(&Value::Var(v), v, &value, &inner)
     }
 
     /// Lower a [`Parser::TV_OBJECT`] literal: a fresh record of the instance the open one

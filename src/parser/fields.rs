@@ -2699,7 +2699,14 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 // which internally uses elm_size=4 and dereferences to the actual record.
                 // Base/primitive types: array stores inline values → use OpGetVectorNullable + get_val.
                 let op = if self.database.is_linked(known) {
-                    self.cl("OpVectorRefNullable", &[code.clone(), *next.clone()])
+                    let r = self.cl("OpVectorRefNullable", &[code.clone(), *next.clone()]);
+                    // `@C145`, `@FR-H-Stride` — a linked tuple's record is read through its id
+                    // and unboxed into its members, as an inline one is.
+                    if let Type::Tuple(elems) = etp.base() {
+                        self.unbox_tuple_from_dbref(r, elems)
+                    } else {
+                        r
+                    }
                 } else {
                     let mut v = self.cl(
                         "OpGetVectorNullable",
@@ -2815,8 +2822,16 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         // known type is whichever slot the database registered first, not a property of this
         // element — so it is not asked here.
         let vector_element = matches!(etp.base(), Type::Vector(_, _));
-        if !vector_element && self.database.is_linked(known) {
+        if let Some(kt) = self.link_word_elem_kt(etp) {
+            *code = self.link_word_elem_read(code.clone(), p, kt);
+        } else if !vector_element && self.database.is_linked(known) {
             *code = self.cl("OpVectorRef", &[code.clone(), p]);
+            // `@C145`, `@FR-H-Stride` — a tuple holding a linked type inline is linked itself
+            // (`Stores::link_inline_holders`): its record is read through its id, then unboxed
+            // into its members as an inline element is.
+            if let Type::Tuple(elems) = etp.base() {
+                *code = self.unbox_tuple_from_dbref(code.clone(), elems);
+            }
         } else {
             *code = self.cl("OpGetVector", &[code.clone(), Value::Int(elm_size), p]);
             if vector_element || self.database.is_base(known) {
@@ -2894,7 +2909,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         };
         if !matches!(
             self.data.def(*d_nr).name(),
-            "OpGetVector" | "OpGetVectorNullable"
+            "OpGetVector" | "OpGetVectorNullable" | "OpVectorRef" | "OpVectorRefNullable"
         ) {
             return None;
         }

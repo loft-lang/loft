@@ -282,31 +282,22 @@ impl Parser {
     /// record's child is read through the same operator with row 0, inside its
     /// `fn_ref_field_read` block, and is never an assignment target, so it answers `None`.
     pub(crate) fn out_of_line_place(&self, to: &Value) -> Option<(Value, i32)> {
-        // A field linking a tagged `__nullable<S>` record (`@C182`) reads as its payload
-        // (`if tag { payload } else { null }`): the place is the field the record hangs from.
-        let mut to = to.unspan();
-        if let Value::If(c, t, e) = to
-            && let Some(payload) = crate::data::tag_read_payload(&self.data, c, t, e)
-            && let Value::Call(_, pa) = payload.unspan()
-        {
-            to = pa.first()?.unspan();
-        }
-        let Value::Call(d, args) = to else {
+        let Value::Call(d, args) = to.unspan() else {
             return None;
         };
         if self.data.def(*d).name() != "OpRefFromChildRec" {
             return None;
         }
         let field = args.first()?;
+        // @FR-B-RefType-Return — a call that hands back an out-of-line field's link word, by
+        // name or through a function value (`Parser::link_slot_call`).
+        if let Some(kt) = self.link_slot_call(field) {
+            return (kt != 0).then(|| (field.clone(), kt));
+        }
         let Value::Call(g, gargs) = field.unspan() else {
             return None;
         };
         let gdef = self.data.def(*g);
-        if gdef.returned_ref && gdef.returned_ref_ool {
-            // @FR-B-RefType-Return — a place-returning function returning an out-of-line field.
-            let kt = self.out_of_line_kt(gdef.returned());
-            return (kt != 0).then(|| (field.clone(), kt));
-        }
         if gdef.name() != "OpGetField" {
             return None;
         }
@@ -597,17 +588,7 @@ impl Parser {
             if *g != gf || ga.len() != 3 || !matches!(ga[1].unspan(), Value::Int(_)) {
                 return None;
             }
-            // `@C182` — a linked tagged child is read through its wrapper's payload
-            // (`if tag(W) W.payload else sentinel`): the chain goes on at `W`.
-            let mut base = ga[0].unspan();
-            if let Value::If(c, t, e) = base
-                && let Some(payload) = crate::use_analysis::tag_read_payload(&self.data, c, t, e)
-                && let Value::Call(pg, pa) = payload.unspan()
-                && *pg == gf
-            {
-                base = pa.first()?.unspan();
-            }
-            match base {
+            match ga[0].unspan() {
                 // A field link that keeps `field` itself.
                 Value::Var(v) => {
                     let keeps = matches!(field.unspan(), Value::Var(slot)
@@ -713,9 +694,6 @@ impl Parser {
     /// present child) or releases the child for a null.  A call's returned store is given up
     /// to the copy, as `copy_ref` gives it up to `OpCopyRecord`.
     pub(crate) fn out_of_line_set(&mut self, field: Value, kt: i32, val: &Value) -> Value {
-        if let Some(syn) = self.linked_tag_syn(kt) {
-            return self.linked_tag_set(&field, kt, syn, val);
-        }
         if let Some(demoted) = self.place_demote(&field, kt, val) {
             return demoted;
         }
@@ -1689,6 +1667,24 @@ impl Parser {
         }
     }
 
+    /// `@FR-H-RefHome` — the named local whose OWN record a stored reference is set to
+    /// (`R { r: p }`, `h.r = p!`), when there is one: its reassignment writes into that record
+    /// or removes it (`Parser::referenced_record_write`), where a new store would free it
+    /// under the reference.
+    pub(super) fn referenced_record_local(&self, val: &Value) -> Option<u16> {
+        let mut val = val.unspan();
+        if let Value::Block(b) = val {
+            val = b.operators.last()?.unspan();
+        }
+        let Value::Var(v) = val else {
+            return None;
+        };
+        (!self.vars.is_argument(*v)
+            && !self.vars.name(*v).starts_with("__")
+            && matches!(self.vars.tp(*v).base(), Type::Reference(_, _)))
+        .then_some(*v)
+    }
+
     // The field is addressed by `(d_nr, f_nr, d_pos)` and the write by `(ref_code, val_code)`;
     // `emit_check` and `elm_override` are the two independent switches over that. Bundling them
     // would name a struct after this one call site.
@@ -2013,8 +2009,16 @@ impl Parser {
                 }
                 // `@FR-H-RefHome` — on both passes and either arm below: pass 1 may take the
                 // copy arm for a write pass 2 lowers as a stored reference.
-                if let Some(v) = self.referenced_vector_local(&val_code) {
+                // A record local only through a stored `reference<T>` (non-empty deps): an
+                // owned field takes the record (`@FR-H-Move`), and a closure's capture record
+                // shares the local it captures (`@FR-L-CapRebind`).
+                if let Some(v) = self.referenced_vector_local(&val_code).or_else(|| {
+                    (!deps.is_empty() && !self.data.def(d_nr).name().starts_with("__closure"))
+                        .then(|| self.referenced_record_local(&val_code))
+                        .flatten()
+                }) {
                     self.referenced_locals.insert((self.context, v));
+                    self.vars.set_observed(v);
                 }
                 if deps.is_empty() {
                     // The value is a 12-byte DbRef; OpSetInt would only read 4 bytes of it.
@@ -2038,10 +2042,6 @@ impl Parser {
                     // closure records; today's user code paths keep
                     // empty deps and stay on the legacy OpCopyRecord
                     // path above.
-                    // `@C182`, C18 step 5b — a LINKED tagged child names its payload: the
-                    // reference holds the record the value is, never the wrapper around it.
-                    let val_code =
-                        self.linked_payload_of(val_code, &Type::Reference(inner_tp, deps.clone()));
                     self.cl("OpSetDbRef", &[ref_code, pos_val, val_code])
                 }
             }

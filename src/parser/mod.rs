@@ -663,6 +663,10 @@ pub struct Parser {
     /// `parse_assign_op` to lower a SCALAR reference to `OpCreateStack`. Cleared per
     /// binding so it never leaks into the next statement.
     pub(crate) amp_pending: bool,
+    /// `@FR-B-Ref-Lvalue` — `x = &E!`: the halt the `!` stands for, kept by `handle_present`
+    /// while the `&` operand stays the place `E`; the bind follows its `Set` with the presence
+    /// check and reads `x` present for the rest of the block.  Cleared per statement.
+    pub(crate) amp_present: Option<Value>,
     /// The variables whose FIRST binding is the assignment being parsed, innermost last.  A
     /// lambda on that right-hand side is created before the variable holds anything, so the
     /// name is not a capture there (`go = fn(i) { go(i - 1) }`); a rebinding is not listed and
@@ -1174,6 +1178,28 @@ pub struct Parser {
     /// answer did not widen the local.  `widen_late_call_joins` widens it between the passes,
     /// so pass 2 reads every use against the join, whatever order the two functions are in.
     late_call_joins: Vec<(u32, u16, String, u32)>,
+    /// C18 step 3 (@PLN236, `@FR-B-OutOfLine`) — pass 1's linked locals, `(function, local)`: a
+    /// `&` bind of the local, or the local handed to a `&` parameter.  `mint_head_cells` gives
+    /// each one of a type on a size cycle its head-node record before pass 1's layout.
+    head_marks: Vec<(u32, u16)>,
+    /// C18 step 3 — the last head-node local `parse_var` read, with the field read it gave: the
+    /// annotation of a declaration (`head: L? = …`) recognises its name through it.
+    head_cell_last: Option<(u16, Value)>,
+    /// Each PRESENT head-node local's read in this function (`Parser::head_cell_read`): the
+    /// local, the record it read, the slot it read it from and the slot's type, for
+    /// `Parser::head_cell_unnarrow`.
+    head_cell_narrowed: Vec<(u16, Value, Value, Type)>,
+    /// C18 step 3 — pass 1's `&` binds of a head-node candidate into a local link, `(function,
+    /// link name, local)`: the local gets its head node only when every link that names it
+    /// names fields alone (`mint_head_cells`), and the link's slot facts are settled then.
+    head_links: Vec<(u32, String, u16)>,
+    /// C18 step 3 — pass 1's whole-value binds `x = v` of a head-node candidate `v`, `(function,
+    /// v)`: a bind of a whole local copies it (`@FR-B-Copy`) where a bind of a field views it,
+    /// so such a local keeps its frame slot.
+    head_copied: Vec<(u32, u16)>,
+    /// C18 step 3 — the links refused for naming a slot-kept local and a field, `(function,
+    /// link)`: refused once, at the bind of the local.
+    head_refused: Vec<(u32, u16)>,
     /// `@FR-F-ParamTuple` — the entry seed of each tuple parameter shadow with a heap member in
     /// the function pass 2 is reading: the shadow and its whole-tuple bind copy.
     tuple_param_seeds: Vec<(u16, Value)>,
@@ -2221,6 +2247,7 @@ mod convert;
 pub(super) mod exposed_write;
 mod generic_writes;
 mod generics;
+mod head_cells;
 mod hints;
 mod imports;
 pub(crate) mod length_locals;
@@ -2416,6 +2443,7 @@ impl Parser {
             postfix_member: String::new(),
             pending_param_positions: Vec::new(),
             amp_pending: false,
+            amp_present: None,
             first_bind_targets: Vec::new(),
             first_bind_at: HashMap::new(),
             update_literals: HashSet::new(),
@@ -2479,6 +2507,12 @@ impl Parser {
             ret_site_unsettled: false,
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),
+            head_marks: Vec::new(),
+            head_cell_last: None,
+            head_cell_narrowed: Vec::new(),
+            head_links: Vec::new(),
+            head_copied: Vec::new(),
+            head_refused: Vec::new(),
             tuple_param_seeds: Vec::new(),
             last_forward_call: None,
             pending_reduce_fwd_init: None,
@@ -2835,9 +2869,19 @@ impl Parser {
     /// field has no position until the instance is known, so each instance lowers it through
     /// `get_field` on the instance its bindings name.
     pub(crate) const TV_FIELD: &'static str = "tvfield";
+    /// @PLN236 P3-D8 — the ADDRESS of an out-of-line child field of an OPEN instance, the
+    /// operand of the `OpSlotTag` a `&` parameter's re-point stores into its cell
+    /// (`slot = &slot.next` with `slot: &Node<T>?`): `[tvfield]`.  Each instance lowers it to
+    /// the field read the twin's `OpSlotTag(OpGetField(slot, …))` takes.
+    pub(crate) const TV_SLOT_FIELD: &'static str = "tvslotfield";
     /// A field WRITE of an open instance: `[Int(open instance), Int(field), Text(op),
     /// receiver, TV_SELECT_ARG(value)]`, lowered through `towards_set` per instance.
     pub(crate) const TV_FIELD_SET: &'static str = "tvfieldset";
+    /// A whole write through a template's `&T` parameter (`slot = x`, `slot: &T`):
+    /// `[Int(param number), the template's lowering, TV_SELECT_ARG(value)]`.  An instance whose `T`
+    /// is a record writes INTO the record the link names (@C185); any other keeps the
+    /// template's lowering (`lower_instance_param_write`).
+    pub(crate) const TV_PARAM_SET: &'static str = "tvparamset";
     /// A LITERAL of an open instance (`Box { v: x }` in a `-> Box<T>` template):
     /// `[Int(open instance), Text(file), Int(line), TV_OBJECT_FIELD…]`, built per instance
     /// into a fresh record; the position is the literal's, which its field checks report.
@@ -3520,6 +3564,9 @@ impl Parser {
         // defer `Undefined type` errors to `resolve_deferred_unknowns`
         // so forward-references across cyclic intra-package `use` declarations
         // get a chance to resolve once both sides of the cycle are registered.
+        if self.first_pass {
+            self.mint_head_cells();
+        }
         typedef::actual_types_deferred(
             &mut self.data,
             &mut self.database,
@@ -3579,6 +3626,12 @@ impl Parser {
         // and with the diagnostics still buffered, so the message naming the cure never
         // prints.  `fill_all` has already reported; stop before the layout.
         if !cyclic_type {
+            for d in start_def..self.data.definitions() {
+                let kt = self.data.def(d).known_type();
+                if kt != u16::MAX && self.data.element_is_link_word(d) {
+                    self.database.link_record(kt);
+                }
+            }
             self.database.finish();
         }
         // Validate layouts of all registered types — catches late-

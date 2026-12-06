@@ -24,7 +24,8 @@ change reached, against the rows the machine last committed.
 
 A routine MOVED when both of its numbers did, in the same direction, by `--threshold`
 percent or more (15): the RATIO to the Rust twin, measured interleaved on the same core in
-the same minute so the day's load cancels, and loft's OWN time (`native_ns`), which the
+the same minute so the day's load cancels, and loft's OWN time on the lane that ratio is
+taken on (`cship_ns`, the ship lane; `native_ns` in rows written before it), which the
 twin's noise cannot reach.  Either alone misleads: the ratio moves when only the twin did (a
 file read, a 200 ns routine), the native time when only the machine did (both lanes slower).
 A ratio that moved while loft's time stayed is listed apart, as the Rust lane moving; a
@@ -46,6 +47,15 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "bench" / "portal"))
 from portal import host_key  # noqa: E402
 RESULTS = ROOT / "bench" / "portal" / "results"
+
+
+def own_ns(row):
+    """Loft's own time on the lane the row's `ratio` is taken on: the ship lane (`cship_ns`), or
+    `native_ns` in a row written before the lanes were split.  KeyError when the row has neither."""
+    for col in ("cship_ns", "native_ns"):
+        if row.get(col):
+            return float(row[col])
+    raise KeyError("cship_ns")
 
 
 def read_tsv(path):
@@ -140,7 +150,7 @@ def main():
             record(cmd, out)
         return 0
     base = read_tsv(base_path)
-    moved, twin_only, missing = [], [], 0
+    moved, twin_only, missing, unread = [], [], 0, 0
     for key, r in sorted(now.items()):
         b = base.get(key)
         if not b:
@@ -148,8 +158,9 @@ def main():
             continue
         try:
             r0, r1 = float(b["ratio"]), float(r["ratio"])
-            n0, n1 = float(b["native_ns"]), float(r["native_ns"])
+            n0, n1 = own_ns(b), own_ns(r)
         except (KeyError, ValueError):
+            unread += 1
             continue
         d_ratio = (r1 - r0) / r0 * 100.0 if r0 else 0.0
         d_ns = (n1 - n0) / n0 * 100.0 if n0 else 0.0
@@ -158,6 +169,10 @@ def main():
             moved.append(row)
         elif abs(d_ratio) >= a.threshold:
             twin_only.append(row)
+    if unread:
+        # A row the comparison cannot read is not a routine that stayed: say so, or a missing
+        # column reads as "nothing moved".
+        print(f"{unread} routine(s) not compared: a ratio or own time missing from a row")
     print(f"{len(now)} routine(s) measured, {len(now) - missing} with a baseline row in {base_path.name}"
           + (f", {missing} new" if missing else ""))
     slower = [m for m in moved if m[0] > 0]

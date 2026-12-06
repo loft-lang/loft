@@ -1197,6 +1197,52 @@ fn a_write_no_path_reads_after_is_a_lost_write_native_c() {
     assert_path_of_a_copy("--native-c");
 }
 
+/// `@FR-B-Copy` — a copy written by a CALL, or in every pass of a loop, and dropped unread is a
+/// lost write: `q = out.quads; box_add(q, …)` lost hex_draw's stair and ladder faces under
+/// @C181 with no word.  Pins the EXACT set of locals warned, so the silent cells — read after
+/// the call, a reading callee, a `&` link, a literal, a link indexed by the copy, a read in the
+/// next pass, a callee that prints — are half the claim.
+fn assert_call_into_a_copy(backend: &str) {
+    let (stdout, diag, code) = run_env(
+        backend,
+        &workspace("tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft"),
+        &[],
+    );
+    assert_eq!(
+        code,
+        Some(0),
+        "[{backend}] fixture did not exit 0\n{stdout}\n---\n{diag}"
+    );
+    assert!(
+        stdout.contains("call-copy ok"),
+        "[{backend}] {stdout}\n---\n{diag}"
+    );
+    let mut warned: Vec<&str> = diag
+        .lines()
+        .filter_map(|l| l.strip_prefix("warning[lost-write]: '"))
+        .filter_map(|l| l.split('\'').next())
+        .collect();
+    warned.sort_unstable();
+    warned.dedup();
+    assert_eq!(
+        warned,
+        [
+            "cw_call", "cw_hand", "cw_kept", "cw_loop", "cw_meth", "fl_loop", "kp_loop", "kz_loop"
+        ],
+        "[{backend}] the copies written by a call or a loop and dropped, and nothing else\n{diag}"
+    );
+}
+
+#[test]
+fn a_copy_written_by_a_call_and_dropped_is_a_lost_write_interpret() {
+    assert_call_into_a_copy("--interpret");
+}
+
+#[test]
+fn a_copy_written_by_a_call_and_dropped_is_a_lost_write_native_c() {
+    assert_call_into_a_copy("--native-c");
+}
+
 /// @PLN219 `walk-or-write` — inside a loop, a whole write `cur = cur.f` through a field link or
 /// a `&` slot parameter drops the node's other subtrees, where a walk meant `cur = &cur.f`.
 /// The fixture holds the six rows of the plan's table and the parameter twin; the silent rows

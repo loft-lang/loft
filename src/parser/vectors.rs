@@ -2712,6 +2712,9 @@ or build a local and use that."
             );
             self.data.definitions[self.context as usize].returned = tp;
         }
+        if closure_rec_d != u32::MAX && self.first_pass {
+            self.note_captured_head_candidates(closure_rec_d);
+        }
         if closure_rec_d != u32::MAX && !self.first_pass {
             // A5.6-1/2 (16-byte fn-ref + embedded closure):
             // Allocate and populate the closure record at lambda DEFINITION time.
@@ -8105,6 +8108,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
             .is_some_and(|root| res.iter().any(|p| p.reads_var(root)));
         let mut stage_at: Option<usize> = None;
+        let link_kt = self.link_word_elem_kt(in_t);
         for p in res {
             // route through `vector_of` so narrow integer
             // aliases (i32, u8) produce the same narrow-element vector
@@ -8138,6 +8142,27 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     "OpAppendCopy",
                     &[container.clone(), *multiply.clone(), known],
                 ));
+                continue;
+            }
+            // `@C182` — an element that is a link word is a four-byte slot, `0` when absent: the
+            // append pushes an absent slot, and a value is written into it as into a `τ?`
+            // field, through the place the element's read names (`out_of_line_set`).
+            if let Some(kt) = link_kt {
+                let (push, field) = self.link_word_push(&container, kt);
+                ls.push(push);
+                if self.is_null_source(p) {
+                    continue;
+                }
+                if let Value::Insert(steps) = p {
+                    // A literal writes its fields into `elm`: the record the slot is filled with.
+                    ls.push(v_set(
+                        elm,
+                        self.cl("OpChildRecInPlace", &[field, Value::Int(kt)]),
+                    ));
+                    ls.extend(steps.iter().cloned());
+                } else {
+                    ls.push(self.out_of_line_set(field, kt, p));
+                }
                 continue;
             }
             // loft#1664 — a write through a VECTOR payload binding resolved to its origin field

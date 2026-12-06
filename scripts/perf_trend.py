@@ -79,7 +79,8 @@ def series(hist, host_filter=None):
             continue
         for r in rows:
             try:
-                nat = float(r.get("native_ns") or "nan")
+                # loft's own time on the ratio's lane: the ship lane, `native_ns` in older rows
+                nat = float(r.get("cship_ns") or r.get("native_ns") or "nan")
                 rust = float(r.get("rust_ns") or "nan")
                 ratio = float(r.get("ratio") or "nan")
             except ValueError:

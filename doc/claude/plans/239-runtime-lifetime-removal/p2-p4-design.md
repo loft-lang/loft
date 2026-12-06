@@ -396,7 +396,27 @@ that also drops the guard for `WitnessSet::Other`, which must go red.
 `MintReading` release the witness plainly — opt-in under `LOFT_WITNESS_PLAIN_MINT=1`: PR #2770's
 records ratchet read 15 findings in `a-view-taken-through-a-local-that-copies-on-a-later-pass-…`
 (runs clean on both backends either way) — the guard is what tells the store records the
-witness and the new value are distinct stores, so their half is owed before it runs by default.  The
+witness and the new value are distinct stores, so their half is owed before it runs by default.
+*S2's premise holds; its findings are the records' (2026-12-05, measured):* with S2 on, the
+records report 32 findings in 11 functions of four programs (2333, 2523, 2687 and
+`a-view-taken-through-a-local-that-copies-on-a-later-pass-materialises`), every one "a copy made
+at line N … freed".  All four pass on both backends under `LOFT_STRICT_STORES`, `LOFT_POISON` and
+the native leak check.  Read at `in_loop` line 46: `prog = callee` lowers to `OpBindOrCopy` with
+`callee` as both source and witness, so it takes the copy arm every pass — a mint, as the
+classifier says; `__own_prog` still names the previous pass's copy, and the plain free releases
+exactly that.  The records keep `__own_prog` aliased to `prog` across `prog`'s rebind to a fresh
+copy, so they see the free end `prog`'s new store.  S2's records half is therefore: a rebind that
+copies breaks the witness's alias (`store_records`), after which S2 runs by default — 377 fewer
+IR identity tests (`__own_` witnesses 792 → 415 over the corpus).
+*Built (2026-12-05):* the records read every copy the writers make after resetting the slot as
+a fresh store (`reset_copies_fresh`: the join arms, a witnessed local's var copy, a call copy not
+re-initialised in place) — the records report nothing over the 3060-program corpus with S2 on
+by default, and the 32 findings return under `LOFT_RECORDS_NO_RESET_COPY_FRESH=1`.  The
+falsifier that releases plainly on `WitnessSet::Other` too is CAUGHT by the records (2689: 7
+findings, 2699: 13) and fails 2699 at run time.  O-Witness, B-Copy, O-Owner, B-View, O-Detach
+and L-CapOwn pass on both backends (644 runs).  (An earlier reading here took
+`prog`'s deps on `ps` for a view bind; the deps are the union over every bind of `prog`, and the
+line-46 bind always copies.)  The
 O-Witness cells pass on both backends (68 runs); the falsifier that also drops the guard on
 `WitnessSet::Other` goes red on 2689 and 2699, both backends.  Over 600 `tests/scripts`
 programs only witnessed functions change; elsewhere only the absolute bytecode addresses after
@@ -433,6 +453,24 @@ binds go with S5.
 moved into the local at that bind.  Then `kept_displaced_free` (`:3071`), `claimant_disarms`
 (`tuple_members.rs:208`) and `disarm_at_release` (`:3339`), one per sub-step, each with its
 cell (loft#1323, loft#2680, the tuple claimant cell).  Red: as S3.
+
+*Record (2026-12-05) — S4 measured, folded into S5.*  A census of `view_temps` over
+`tests/scripts` and the suite (every function the scope pass sees, the standard library's
+included): 24,531 view temporaries — 24,418 VECTOR locals (20,286 viewing a literal's backing
+`__vdb_N`, 4,132 a call buffer), of which 1,807 are rebound; 14 RECORD locals viewing a call
+buffer, one rebound.  A vector lives inside its backing's record, so the backing cannot move
+"into the local": the guard at a vector local's rebind asks whether `v` still names the backing
+on that path, which is S5's per-site classification (A2), not a move.  S4 as written reaches
+the one rebound record local; its guards go with S5's sub-step (a), and `kept_displaced_free`,
+`claimant_disarms` and `disarm_at_release` with (b).
+
+*P3 re-cut (2026-12-05), from the attribution in [inventory.md § Attribution by
+witness](inventory.md#attribution-by-witness).*  P3 owns 30 % of the IR deciders left (1991 of
+6699): the lift witnesses 738, the `__own_` witnesses 792 (415 with S2), the view temporaries
+410, the `_ncr_` temps 51.  Its order from here: S2's records half, then S2 by default
+(XS, −377, built); **S5 per site over the lift witnesses and the view temporaries first** (they are
+twice the `__own_` residue), the `__own_` residue after; S6 as written.  P4 owns 62 % and is
+ranked ahead of P3's S5 (README § Phases).
 
 **S5 — the per-local decision replaces the witness (M).** `owner_witness_locals`
 (`witness.rs:315`) becomes the classifier — all-owning, all-viewing, mixed (S1's lowering).
@@ -499,6 +537,50 @@ plain borrow instead of the `lift_join_witness` leg (`scan_set.rs:1464`, `:2142`
 summary also printed beside `callee_buffer_exits` by `loft introspect` for every callee, and the
 two read against each other where both answer.  Red: a use after free in the loft#1257 and
 loft#2648 cells when "always parameter" is wrong, a leak when "always fresh" is wrong.
+
+*S1 measured (2026-12-05), before building:* the call-buffer group's largest shape is the
+answer's free `OpFreeRefIfDistinct(v, __ref_N)` (1706 sites over `tests/scripts` and the suite,
+read by a census run where `opt::buffer_guards` runs; the guard over an always-null buffer is
+already gone, P1 S5).  By what binds `v` (one bind at 1520 of them):
+
+| `v` is bound from | sites | the question S1 must answer |
+|---|---|---|
+| a call handed `__ref_N` as its buffer | 745 | does the callee answer its buffer on every exit? Deps: none 409, the hidden buffer only 323, `buffer_exits` already `Some(false)` 13 |
+| a call returning a parameter (`either(a, b)`), the buffer reached through an argument | 606 | "always parameter `i`", and is argument `i` the buffer's store |
+| a construction into the reuse buffer (`_comp_1 = {…; __ref_p2_1}`, minted only while null) | 147 | none: `v` names the buffer, the guard never frees |
+| no `Set` but its null: minted in place (`cv = null; OpDatabase(cv, …)`) | 90 | none where the witness is the function's own return-buffer parameter: a store `v` minted is never the caller's, the guard always frees |
+| two or more binds | 186 | mixed; kept |
+
+`buffer_exits` is not the summary S1 needs: it answers "mixed" for every callee that MINTS into
+its buffer parameter (it decides placement, where a mint over a place is wrong), and that is
+nearly all of the 745.  The fact S1 needs is the reuse one: a callee whose every exit answers
+the store it minted into its buffer parameter answers the CALLER'S store whenever the caller's
+buffer is live at the call (`OpDatabase` on a live store re-initialises it in place, both
+backends), so over a pooled buffer (`scopes/buffers.rs`, allocated once and refilled) the
+guard never frees and is dropped; over a buffer that may be null on some run it stays.  That
+is a hypothesis, falsified first on `164-adopt-buffer-reuse` r15/r16/r19/r20 (P1 S2's double
+frees) before the rewrite is built.  The 147 and 90 rows need no summary and go first: an XS
+step over facts the IR states — once the census counts every way a local is bound, not only
+its `Set`s: the 90 row was first read as "null only", and its locals are minted by
+`OpDatabase(v)`; a raw `OpPutRef(v, …)` and a callee's `&` write are the other spellings to
+count before any guard is dropped.
+
+*The XS step, built (2026-12-05).*  `opt::buffer_guards` decides two more guards
+(`LOFT_NO_ANSWER_GUARDS=1` keeps them; `tests/answer_guards.rs`).  **The answer is the buffer:**
+`v = {…; buf}` then `OpFreeRefIfDistinct(v, buf)` in the same statement list, neither slot
+written between, goes — 64 sites over `tests/scripts` and the suite.  **The minted pair:** a local
+whose slot only ever receives nulls and its own mints, guarded against a witness of the same kind
+or a by-value parameter never rebound, is the plain free — 838 sites, 6 of them the standard
+library's.  The 90 row was a narrow view of this class: its widest shapes are a call buffer, a
+vector backing or a reuse buffer guarded against the function's own return buffer (159, 136,
+122).  "Written" counts every spelling (`writes_slot`: a `Set`, a mint, an init, a free, a clear,
+an append, `OpPut*`, `OpCreateStack`, a `&` argument, a call through a function value).  A guard
+that goes is REMOVED from its statement list: replaced by `null` it was the value of
+`{v = …; OpEqInt(…); guard}` on the C backend (`E-Eq/a-value-struct-with-methods-…` answered
+false), and the always-null rule now removes too.  Over the 205 suite files and 56 scripts the
+two rules reach: both backends green on and off, `own_sweep` 522 runs CLEAN.  Not reached: a
+local whose `&` is passed between the bind and the guard (`899-unbound-file-read-temp`), and
+every function that calls through a function value.
 
 **S2 — a rebound parameter not handed out (S).** The common case of G2: a parameter rebound in
 the body and not returned on any exit.  The rebind writes the fresh store to a parameter owner

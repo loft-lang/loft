@@ -458,8 +458,18 @@ A plain heap parameter handed to a `&` callee whose write-back body settles afte
 is parsed — an interface `&Self` method in a bounded generic, or a `&` callee declared below its
 caller — receives its entry witness in `scopes::check` (`@FR-F-ParamRebind`, `@FR-G-Mono`,
 loft#2702); **`LOFT_NO_AMP_PARAM_WITNESS=1`** leaves the parameter unwitnessed, so the callee's <!-- doc-lint: ok -->
-write-back releases the caller's store and the rebound store has no exit free.  Guards
-`tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft`.
+write-back releases the caller's store and the rebound store has no exit free.  The witness is
+minted only where the callee REBINDS the parameter: under @C185 a whole write through a `&`
+record parameter is written into its record, so it is reached only with
+`LOFT_NO_PARAM_WRITE_INTO=1` (`tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft`
+under that switch).
+A plain heap parameter handed to a `&` parameter its callee writes whole is copied into a local
+of the forwarder's own at the statement that holds the first such hand-off, and every later use
+names the copy (`@FR-F-ParamRebind`, @C188); **`LOFT_NO_PARAM_HANDOFF_COPY=1`** hands the <!-- doc-lint: ok -->
+parameter itself, so the callee's write lands in the caller's record, and drops the refusals of
+the hand-offs a copy cannot answer.  Guards
+`tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft` and
+`loft-suite/rules/calls/F-ParamRebind/a-plain-parameter-*`.
 
 **A match lowered once per arm (`@FR-M-Once`, default-ON, both backends, parse time):** a
 guarded arm folds its guard into its own condition (`parser::control::guarded_arm`), so a
@@ -650,6 +660,7 @@ release that appeared with that pass.  The falsifiers are `LOFT_STRICT_STORES=1`
 | switch | pass | lowers | report |
 |---|---|---|---|
 | `LOFT_NO_BUFFER_GUARDS=1` | `opt::buffer_guards` | a call-buffer guard over a buffer the caller never puts a store in: the guard goes, or becomes the plain free of the answer | `LOFT_BUFFER_GUARDS=report` |
+| `LOFT_NO_ANSWER_GUARDS=1` | `opt::buffer_guards` | the guard over an answer that IS the buffer (`v = {…; buf}`, neither slot written before the guard): it goes; the guard over a local only ever minted into, against a witness only ever minted into or a by-value parameter: the plain free | `LOFT_BUFFER_GUARDS=report` |
 | `LOFT_NO_PREBUILD_GUARDS=1` | `opt::prebuild_guards` | a closure build's displaced-capture release where the build runs once per frame: the guard goes | — |
 | `LOFT_NO_ALIAS_GUARDS=1` | `opt::alias_guards` | a guard between two names that no route in the function can make one store (Sets, calls naming two stores, type deps; every argument and captured local counted as one): the free plain, the hook unguarded | `LOFT_ALIAS_GUARDS=report` |
 | `LOFT_NO_ARM_RELEASE=1` | `Scopes::join_released_per_arm` (scope pass) | a return join of locals: each source released, hook then store, in the arms that do not hand it up, instead of after the join under a store test | — |
@@ -683,6 +694,14 @@ through any channel, ends the record and a reference to it reads null.
 **`LOFT_NO_PAYLOAD_HOME=1`** keeps the payload inline: the slot's null leaves its bytes, and the
 reference reads a `P` the program never built
 (`loft-suite/rules/heap/H-Removed/a-null-written-into-a-nullable-slot-ends-the-record-a-reference-names.loft`).
+
+**A local a stored reference names is reassigned in place (`@FR-H-RefHome`, `@FR-H-Removed`,
+default-ON, both backends, parser and scope pass):** `p = value` copies the value into `p`'s
+record, so a reference reads the new value; `p = null` first sets to null each holder field the
+compiler proves still names the record, with no test at run time, and refuses where it cannot
+tell.  **`LOFT_NO_HOME_IN_PLACE=1`** reassigns such a local as any other: the reference reads
+the freed store
+(`loft-suite/rules/heap/H-RefHome/a-reassigned-home-local-writes-in-place-and-its-null-clears-the-references.loft`).
 
 **A field write frees a call's answer once (both backends, scope pass):** `OpSetChildRec`, like
 `OpCopyRecord` and `OpReplaceKeyed`, frees its source store under `COPY_FREE_SOURCE`, so the
@@ -811,16 +830,6 @@ on no cycle is a child record, so a link, a `-> &Tree?` place return and a link 
 empty it.  **`LOFT_NO_HOLDER_OUT_OF_LINE=1`** keeps it a tagged in-line record, through which a
 fill or a `null` is lost
 (`loft-suite/rules/layout/L-OutOfLine/a-holders-field-of-a-recursive-type-is-a-child-wherever-it-sits.loft`).
-
-**A recursive struct's `τ?` field links a tagged `__nullable<τ>` record (`@C182`,
-`@FR-L-OutOfLine`, `@FR-B-RefType-Return`, default-ON, layout, both backends)**: the place of
-every `τ?` is a record whose tag says whether `τ` is there, so a field, a `vector<τ?>` element
-and a link are one shape, and `pl(h) = Tree { … }` / `pl(h) = null` fill and empty the slot by
-name, through a function value and through a link to the call.  **`LOFT_NO_LINKED_TAG=1`**
-links the field to `τ` itself: those fills and nulls are lost (10 cells of the place matrix,
-`plans/236-feature-crossings/probes/p2-recursive/place-matrix/place_matrix.py`), and a plain
-bind `u = h.next` aliases the node where `@FR-B-Copy` copies it
-(`loft-suite/rules/binding/B-RefType-Return/a-writable-place-return-of-a-recursive-record-fills-and-empties-its-slot.loft`).
 
 **A generic enum's variant binds a type variable through its enum (`@FR-G-Type`, `@FR-C-Var`,
 default-ON, parse time, both backends)**: `o = Yes { v: 5 }; has(o)` binds `has<T>(o: Opt<T>)`'s

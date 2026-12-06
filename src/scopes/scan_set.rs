@@ -2646,15 +2646,16 @@ impl Scopes<'_> {
                 // value has been computed — so a mint releases what the witness held exactly as
                 // a mint that reads the local does.  Every copy into a witnessed local lands in
                 // a fresh store (`(O-Witness)`), so the witness never names the new value's store
-                // and the release could be plain (@PLN239 P3 S2) — opt-in under
-                // `LOFT_WITNESS_PLAIN_MINT=1` until the store records read it (the guard is what
-                // tells them the witness and the new value are distinct stores).
+                // and the release is plain (@PLN239 P3 S2): no store-identity test.  The store
+                // records read the same fact off the writers' reset before every such copy
+                // (`store_records::eval`'s `reset_copies_fresh`).
+                // `LOFT_NO_WITNESS_PLAIN_MINT=1` guards it again.
                 WitnessSet::Mint | WitnessSet::MintReading => {
                     self.transfer_lift_to_witness(&set_value, data);
-                    witness_ops.push(if crate::keys::env_set("LOFT_WITNESS_PLAIN_MINT") {
-                        plain_release
-                    } else {
+                    witness_ops.push(if crate::keys::env_set("LOFT_NO_WITNESS_PLAIN_MINT") {
                         guarded_release
+                    } else {
+                        plain_release
                     });
                     witness_ops.push(witness_points_at(w, v, data));
                 }
@@ -3294,6 +3295,24 @@ impl Scopes<'_> {
         function: &mut Function,
         data: &Data,
     ) {
+        // P3-D17, `@FR-F-ParamRef` — a whole write through a `&` link or parameter of a struct or
+        // struct-enum record built in a buffer (`slot = None`, `slot = Circle { r: 9 }`) hands the buffer's store
+        // over: written back it moves into the place the link names, written into a field it
+        // is copied there and released.  Either way the buffer owns nothing after the write,
+        // so it is reset to null behind it, as a literal a local takes is (loft#2594).  A tuple
+        // is written member by member into its place and its buffer keeps the store.
+        if at_bind
+            && matches!(function.tp(v).base(), Type::RefVar(inner)
+                if matches!(inner.base(), Type::Reference(t, _) | Type::Enum(t, true, _)
+                    if !data.is_tuple_def(*t)))
+            && crate::keys::linked_literal_move()
+            && !crate::scopes::link_set_repoints(data, function, v, rhs)
+            && let Some(av) = construction_work_ref(rhs.unspan(), function)
+            && av != v
+        {
+            self.moved_buffer = Some((ov, av));
+            return;
+        }
         if !matches!(
             function.tp(v).base(),
             Type::Reference(_, _) | Type::Enum(_, true, _)
@@ -3340,7 +3359,9 @@ impl Scopes<'_> {
             else {
                 continue;
             };
-            if v_scope <= av_scope {
+            let linked_move = (self.linked_moves.contains(&ov) || self.linked_moves.contains(&v))
+                && construction_work_ref(unspanned, function) == Some(av);
+            if v_scope <= av_scope && !linked_move {
                 self.literal_buffer.entry(av).or_insert(v);
             } else if (self.literal_moves.contains(&ov) || self.literal_moves.contains(&v))
                 && construction_work_ref(unspanned, function) == Some(av)

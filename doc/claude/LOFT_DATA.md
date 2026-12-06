@@ -136,6 +136,10 @@ To write the slot, link it with `&`:
 c = &v[0];  c.n = 99;  v.remove(2);  // `&` writes the slot; the link is done before `v` changes
 ```
 
+A link to `v[i]` may name no element — an index past the end — so its fields read as `τ?`.
+Where the element must be there, say so with `!`: `c = &v[i]!` links it, halts if it is
+absent, and reads `c`'s fields present after that (`for x in c.items` needs no `?? []`).
+
 A plain bind keeps its own copy through any change to the container, so a write to it never
 reaches the slot.  A write that nothing reads afterwards is reported (`lost-write`):
 

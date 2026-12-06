@@ -16,6 +16,7 @@ rules/binding/B-Ref-Write/a-whole-value-written-through-a-link-parameter-lands-i
 rules/binding/B-Scope/a-link-and-a-plain-bind-of-one-name-in-ended-scopes-are-two-bindings.loft	LOFT_NO_LINK_SPLIT	MISS
 rules/calls/F-ParamHeap/2735-a-walk-over-one-parameter-follows-a-removal-through-another-bound-to-the-same-vector.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/calls/F-ParamHeap/a-heap-argument-shares-the-callers-store-and-nothing-in-the-frame-releases-it.loft	LOFT_NO_ARG_BRANCH_ROOTS	MISS
+rules/calls/F-ParamRebind/a-plain-parameter-handed-to-a-callee-that-writes-it-whole-keeps-the-callers-record.loft	LOFT_NO_PARAM_HANDOFF_COPY	MISS
 rules/calls/F-ParamTuple/a-by-value-tuple-parameter-is-the-callees-own-value.loft	LOFT_NO_TUPLE_PARAM_COPY	MISS
 rules/calls/F-Ret/2673-a-coalesce-tail-answers-the-record-its-call-answered.loft	LOFT_NO_NCC_ENTRY_GUARD	STATIC
 rules/calls/F-Ret/a-nullable-return-hands-out-a-fresh-owned-value-as-its-dense-twin-does.loft	LOFT_NO_OWNER_WITNESS	MISS

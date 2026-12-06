@@ -1,0 +1,633 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
+
+//! `@C188`, `@FR-F-ParamRebind` with `@C185` — a PLAIN heap parameter handed to a `&`
+//! parameter that the callee writes whole.
+//!
+//! `(F-ParamRebind)` makes that write the forwarder's own: the caller two frames up keeps its
+//! value.  `(F-ParamRef)`/@C185 lowers the callee's whole write INTO the record its link names,
+//! and the record a plain heap parameter names is the caller's (`(F-ParamHeap)`), so the
+//! write would land there.  The callee cannot tell a parameter's place from any other, so the
+//! FORWARDER rebinds: before the call it gives the parameter a copy of its own, which the
+//! write then fills.
+//!
+//! The copy is made where it is the rule's answer, decided whole at compile time.  The callee
+//! must write the parameter whole first on every path through it, and nothing written through
+//! the parameter before.  The forwarder copies at its own top-level statement that holds the
+//! parameter's first hand-off, into a local of its own that every later use names, and the
+//! local is released as any local is: no witness, nothing told apart at run time.  So the
+//! forwarder must not tell the copy from the caller's record: after that point, a write through
+//! the parameter on a path where no hand-off ran yet, or a read of it there after an operation
+//! that could reach the caller's record another way, is refused at the call
+//! (`handoff_refusals`), as is a hand-off to a callee whose whole write is not first.
+//! `LOFT_NO_PARAM_HANDOFF_COPY=1` switches both halves off.
+
+use crate::data::{Data, DefType, Type, Value, v_set};
+use crate::fxhash::FxHashMap as HashMap;
+
+use super::reshape_refusals::{ReshapeRefusal, walk_lined};
+
+fn enabled() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_PARAM_HANDOFF_COPY").is_some())
+}
+
+/// How a callee treats its `&` record parameter `i`: `None` when it never writes the record
+/// whole, `Some(true)` when the whole write is first on every path (see the module comment),
+/// `Some(false)` otherwise.
+type Memo = HashMap<(u32, usize), Option<bool>>;
+
+fn is_var(v: &Value, p: u16) -> bool {
+    matches!(v.unspan(), Value::Var(x) if *x == p)
+}
+
+fn mentions(v: &Value, p: u16) -> bool {
+    v.any_node(&mut |n| {
+        matches!(n, Value::Var(x) if *x == p) || matches!(n, Value::Set(x, _) if *x == p)
+    })
+}
+
+/// The `&` argument shape: `OpCreateStack(Var(p))`, `OpVarRef(Var(p))`, or `p` itself (a `&`
+/// parameter handed on).
+fn handed_var(arg: &Value, data: &Data) -> Option<u16> {
+    match arg.unspan() {
+        Value::Var(v) => Some(*v),
+        Value::Call(d, a)
+            if a.len() == 1 && matches!(data.def(*d).name(), "OpCreateStack" | "OpVarRef") =>
+        {
+            match a[0].unspan() {
+                Value::Var(v) => Some(*v),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn record_link(tp: &Type) -> bool {
+    matches!(tp.base(), Type::RefVar(inner) if inner.heap_def_nr().is_some())
+}
+
+/// Is `x` a name a record outside this frame is reached through: a parameter or a link?
+fn reaches_out(f: &crate::variables::Function, x: u16) -> bool {
+    f.is_argument(x) || matches!(f.tp(x).base(), Type::RefVar(_))
+}
+
+/// Could evaluating `v` write a record some other name reaches, or leave the frame?  A call
+/// of a function (not an operator), a call through a function value, a write whose target
+/// mentions a parameter or a link, a parameter set whole, a `return` or a `break`.
+fn impure(v: &Value, data: &Data, f: &crate::variables::Function) -> bool {
+    v.any_node(&mut |n| match n {
+        Value::CallRef(..) | Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
+        Value::Set(x, _) => reaches_out(f, *x),
+        Value::Call(d, args) => {
+            let def = data.def(*d);
+            if !def.is_operator() {
+                return true;
+            }
+            crate::parser::writes_its_first_argument(def.name())
+                && args.first().is_some_and(|a| {
+                    a.any_node(&mut |m| matches!(m, Value::Var(x) if reaches_out(f, *x)))
+                })
+        }
+        _ => false,
+    })
+}
+
+/// Is `op` the whole write of `p` — `OpCopyRecord(src, p, tp)`, or `p` handed to a callee
+/// whose own whole write of it is first — with `dirty` (a write that may reach the record by
+/// another way already happened)?  `Some(ok)` when it is the write, `None` when it is not.
+fn whole_write(
+    op: &Value,
+    p: u16,
+    dirty: bool,
+    data: &Data,
+    f: &crate::variables::Function,
+    memo: &mut Memo,
+) -> Option<bool> {
+    let Value::Call(d, args) = op.unspan() else {
+        return None;
+    };
+    let name = data.def(*d).name();
+    if name == "OpCopyRecord" && args.len() == 3 && is_var(&args[1], p) {
+        let src = &args[0];
+        return Some((!mentions(src, p) || !dirty) && !writes_through(src, p, data));
+    }
+    if data.def(*d).is_operator() || !matches!(data.def(*d).def_type, DefType::Function) {
+        return None;
+    }
+    let mut at = None;
+    for (j, a) in args.iter().enumerate() {
+        if handed_var(a, data) == Some(p) {
+            if at.is_some() {
+                return Some(false);
+            }
+            at = Some(j);
+        }
+    }
+    let j = at?;
+    let attrs = data.def(*d).attributes();
+    if !attrs.get(j).is_some_and(|a| record_link(&a.typedef)) {
+        return None;
+    }
+    into_first(data, *d, j, memo).map(|first| {
+        first
+            && !dirty
+            && args
+                .iter()
+                .enumerate()
+                .all(|(k, a)| k == j || (!mentions(a, p) && !impure(a, data, f)))
+    })
+}
+
+/// Does `v` write through `p` other than whole: an operator that writes its first argument,
+/// handed `p`; `p` handed to any function.
+fn writes_through(v: &Value, p: u16, data: &Data) -> bool {
+    v.any_node(&mut |n| match n {
+        Value::Call(d, args) => {
+            let def = data.def(*d);
+            if def.is_operator() {
+                crate::parser::writes_its_first_argument(def.name())
+                    && args.first().is_some_and(|a| mentions(a, p))
+            } else {
+                args.iter().any(|a| mentions(a, p))
+            }
+        }
+        Value::CallRef(_, args) => args.iter().any(|a| mentions(a, p)),
+        _ => false,
+    })
+}
+
+/// `None`, `Some(true)` or `Some(false)` for parameter `i` of `callee` — see [`Memo`].
+fn into_first(data: &Data, callee: u32, i: usize, memo: &mut Memo) -> Option<bool> {
+    if let Some(r) = memo.get(&(callee, i)) {
+        return *r;
+    }
+    // A cycle answers "not first": the copy is made only where the answer is known.
+    memo.insert((callee, i), Some(false));
+    let def = data.def(callee);
+    let f = &def.variables;
+    let Some(name) = def.attributes().get(i).map(|a| a.name.clone()) else {
+        memo.insert((callee, i), None);
+        return None;
+    };
+    let p = f.var(&name);
+    let writes_whole = p != u16::MAX
+        && def.code.any_node(&mut |n| match n {
+            Value::Call(d, args) if data.def(*d).name() == "OpCopyRecord" => {
+                args.get(1).is_some_and(|a| is_var(a, p))
+            }
+            Value::Call(d, args)
+                if !data.def(*d).is_operator()
+                    && matches!(data.def(*d).def_type, DefType::Function) =>
+            {
+                args.iter().enumerate().any(|(j, a)| {
+                    handed_var(a, data) == Some(p)
+                        && data
+                            .def(*d)
+                            .attributes()
+                            .get(j)
+                            .is_some_and(|at| record_link(&at.typedef))
+                        && *d != callee
+                })
+            }
+            _ => false,
+        });
+    if !writes_whole {
+        memo.insert((callee, i), None);
+        return None;
+    }
+    let ops: &[Value] = match def.code.unspan() {
+        Value::Block(bl) => &bl.operators,
+        _ => &[],
+    };
+    let mut dirty = false;
+    let mut answer = Some(false);
+    let mut found_into = false;
+    for op in ops {
+        if let Some(ok) = whole_write(op, p, dirty, data, f, memo) {
+            answer = Some(ok);
+            found_into = true;
+            break;
+        }
+        if mentions(op, p) && (dirty || writes_through(op, p, data)) {
+            break;
+        }
+        if impure(op, data, f) {
+            dirty = true;
+        }
+    }
+    // A callee whose whole write is no `Into` of its own (a hand-on found none) never writes
+    // into the record.
+    if !found_into && answer == Some(false) && !writes_into_somewhere(data, callee, p, memo) {
+        answer = None;
+    }
+    memo.insert((callee, i), answer);
+    answer
+}
+
+/// Does `callee` write its parameter `p` INTO its record anywhere — its own `OpCopyRecord`
+/// into it, or a hand-on to a callee that does?
+fn writes_into_somewhere(data: &Data, callee: u32, p: u16, memo: &mut Memo) -> bool {
+    let def = data.def(callee);
+    let mut hand_ons: Vec<(u32, usize)> = Vec::new();
+    let own = def.code.any_node(&mut |n| match n {
+        Value::Call(d, args) if data.def(*d).name() == "OpCopyRecord" => {
+            args.get(1).is_some_and(|a| is_var(a, p))
+        }
+        Value::Call(d, args)
+            if !data.def(*d).is_operator()
+                && matches!(data.def(*d).def_type, DefType::Function)
+                && *d != callee =>
+        {
+            for (j, a) in args.iter().enumerate() {
+                if handed_var(a, data) == Some(p)
+                    && data
+                        .def(*d)
+                        .attributes()
+                        .get(j)
+                        .is_some_and(|at| record_link(&at.typedef))
+                {
+                    hand_ons.push((*d, j));
+                }
+            }
+            false
+        }
+        _ => false,
+    });
+    own || hand_ons
+        .into_iter()
+        .any(|(d, j)| into_first(data, d, j, memo).is_some())
+}
+
+/// The plain heap parameter `arg` hands to a `&` record parameter, if it is one.
+fn plain_heap_param(arg: &Value, data: &Data, d_nr: u32) -> Option<u16> {
+    let Value::Call(d, a) = arg.unspan() else {
+        return None;
+    };
+    if a.len() != 1 || data.def(*d).name() != "OpCreateStack" {
+        return None;
+    }
+    let Value::Var(p) = a[0].unspan() else {
+        return None;
+    };
+    let def = data.def(d_nr);
+    let f = &def.variables;
+    let hidden = def
+        .attributes()
+        .iter()
+        .any(|at| at.hidden && f.var(&at.name) == *p);
+    (f.is_argument(*p)
+        && !hidden
+        && !f.is_compiler_generated(*p)
+        && !matches!(f.tp(*p).base(), Type::RefVar(_))
+        && matches!(
+            f.tp(*p).base(),
+            Type::Reference(_, _) | Type::Enum(_, true, _)
+        )
+        && f.tp(*p).heap_def_nr().is_some())
+    .then_some(*p)
+}
+
+/// The hand-offs in `node`, a call: `(argument index, parameter, first?)`.
+fn handoffs(node: &Value, data: &Data, d_nr: u32, memo: &mut Memo) -> Vec<(usize, u16, bool)> {
+    let Value::Call(c, args) = node.unspan() else {
+        return Vec::new();
+    };
+    let cdef = data.def(*c);
+    if cdef.is_operator() || !matches!(cdef.def_type, DefType::Function) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (i, a) in args.iter().enumerate() {
+        if let Some(p) = plain_heap_param(a, data, d_nr)
+            && cdef
+                .attributes()
+                .get(i)
+                .is_some_and(|at| record_link(&at.typedef))
+            && let Some(first) = into_first(data, *c, i, memo)
+        {
+            out.push((i, p, first));
+        }
+    }
+    out
+}
+
+/// Where the forwarder `d_nr` copies plain parameter `p`: the index of its top-level statement
+/// that holds `p`'s first hand-off.  `Err(())` when the copy would differ from the rules (a
+/// hand-off to a callee whose whole write is not first, or a use after that statement the
+/// copy would answer otherwise); `Ok(None)` when `p` is handed to no whole writer.
+fn plan(data: &Data, d_nr: u32, p: u16, memo: &mut Memo) -> Result<Option<usize>, ()> {
+    let def = data.def(d_nr);
+    let Value::Block(bl) = def.code.unspan() else {
+        return Ok(None);
+    };
+    let mut first_at = None;
+    let mut refused = false;
+    for (i, op) in bl.operators.iter().enumerate() {
+        op.walk(&mut |n| {
+            for (_, q, first) in handoffs(n, data, d_nr, memo) {
+                if q == p {
+                    refused |= !first;
+                    first_at.get_or_insert(i);
+                }
+            }
+        });
+    }
+    let Some(at) = first_at else {
+        return Ok(None);
+    };
+    if refused {
+        return Err(());
+    }
+    let mut scan = Scan {
+        data,
+        d_nr,
+        f: &def.variables,
+        p,
+        memo,
+        bad: false,
+    };
+    let (mut done, mut dirty) = (false, false);
+    for op in &bl.operators[at..] {
+        scan.scan(op, &mut done, &mut dirty);
+    }
+    if scan.bad { Err(()) } else { Ok(Some(at)) }
+}
+
+/// The walk after the copy point: `done` — a hand-off of `p` (or a whole rebind) ran on every
+/// path to here, so `p` is the forwarder's own; `dirty` — an operation that could reach the
+/// caller's record another way ran where it was not.
+struct Scan<'a> {
+    data: &'a Data,
+    d_nr: u32,
+    f: &'a crate::variables::Function,
+    p: u16,
+    memo: &'a mut Memo,
+    bad: bool,
+}
+
+impl Scan<'_> {
+    fn scan(&mut self, node: &Value, done: &mut bool, dirty: &mut bool) {
+        let param = self.p;
+        match node.unspan() {
+            Value::If(cond, then, other) => {
+                self.scan(cond, done, dirty);
+                let (mut then_done, mut then_dirty) = (*done, *dirty);
+                self.scan(then, &mut then_done, &mut then_dirty);
+                let (mut other_done, mut other_dirty) = (*done, *dirty);
+                self.scan(other, &mut other_done, &mut other_dirty);
+                *done = then_done && other_done;
+                *dirty = then_dirty || other_dirty;
+            }
+            Value::Loop(bl) => {
+                // Twice: a pass sees what the previous one left dirty; a loop may run no pass.
+                let mut loop_dirty = *dirty;
+                for _ in 0..2 {
+                    let mut pass_done = *done;
+                    for op in &bl.operators {
+                        self.scan(op, &mut pass_done, &mut loop_dirty);
+                    }
+                }
+                *dirty = loop_dirty;
+            }
+            Value::Var(var) if *var == param => {
+                if !*done && *dirty {
+                    self.bad = true;
+                }
+            }
+            Value::Set(var, val) if *var == param => {
+                self.scan(val, done, dirty);
+                *done = true;
+            }
+            _ => {
+                let handed = handoffs(node, self.data, self.d_nr, self.memo)
+                    .iter()
+                    .any(|(_, q, _)| *q == param);
+                if !handed && !*done && self.writes_through_here(node) {
+                    self.bad = true;
+                }
+                node.for_each_child(&mut |child| self.scan(child, done, dirty));
+                if handed {
+                    *done = true;
+                } else if !*done && self.impure_here(node) {
+                    *dirty = true;
+                }
+            }
+        }
+    }
+
+    /// Does this node itself write through `p` other than whole: an operator that writes its
+    /// first argument, handed `p`; `p` handed to a parameter its function writes (a body-less
+    /// one: a `&` parameter); `p` handed to a function value.
+    fn writes_through_here(&self, v: &Value) -> bool {
+        let p = self.p;
+        match v.unspan() {
+            Value::Call(d, args) => {
+                let def = self.data.def(*d);
+                if def.is_operator() {
+                    crate::parser::writes_its_first_argument(def.name())
+                        && args.first().is_some_and(|a| mentions(a, p))
+                } else {
+                    args.iter()
+                        .enumerate()
+                        .any(|(j, a)| mentions(a, p) && self.writes_param(*d, j))
+                }
+            }
+            Value::CallRef(_, args) => args.iter().any(|a| mentions(a, p)),
+            _ => false,
+        }
+    }
+
+    /// Does function `d` write what its parameter `j` carries?  A scalar carries no record; a
+    /// body-less function writes a `&` parameter.
+    fn writes_param(&self, d: u32, j: usize) -> bool {
+        let def = self.data.def(d);
+        let Some(at) = def.attributes().get(j) else {
+            return true;
+        };
+        if scalar(&at.typedef) {
+            return false;
+        }
+        if matches!(def.code, Value::Null) {
+            matches!(at.typedef.base(), Type::RefVar(_))
+        } else {
+            crate::parser::callee_writes_param(d, self.data, j)
+        }
+    }
+
+    /// Could this node itself write a record another name reaches (see [`impure`])?
+    fn impure_here(&self, v: &Value) -> bool {
+        let f = self.f;
+        match v.unspan() {
+            Value::CallRef(..) => true,
+            Value::Set(x, _) => reaches_out(f, *x),
+            Value::Call(d, args) => {
+                let def = self.data.def(*d);
+                if !def.is_operator() {
+                    // A function changes a record only through a parameter that can carry one
+                    // and that it writes.
+                    return args.len() > def.attributes().len()
+                        || (0..args.len()).any(|j| self.writes_param(*d, j));
+                }
+                crate::parser::writes_its_first_argument(def.name())
+                    && args.first().is_some_and(|a| {
+                        a.any_node(&mut |m| matches!(m, Value::Var(x) if reaches_out(f, *x)))
+                    })
+            }
+            _ => false,
+        }
+    }
+}
+
+/// A type no record can be reached through: a scalar, a text, a plain enum.
+fn scalar(tp: &Type) -> bool {
+    matches!(
+        tp.base(),
+        Type::Null
+            | Type::Void
+            | Type::Never
+            | Type::Integer(..)
+            | Type::Boolean
+            | Type::Float
+            | Type::Single
+            | Type::Character
+            | Type::Text(_)
+            | Type::Keys
+            | Type::Enum(_, false, _)
+    )
+}
+
+/// The plain heap parameters of `d_nr` handed to a whole writer, each with its plan.
+fn plans(data: &Data, d_nr: u32, memo: &mut Memo) -> Vec<(u16, Result<usize, ()>)> {
+    let def = data.def(d_nr);
+    let mut params: Vec<u16> = Vec::new();
+    def.code.walk(&mut |n| {
+        for (_, q, _) in handoffs(n, data, d_nr, memo) {
+            if !params.contains(&q) {
+                params.push(q);
+            }
+        }
+    });
+    params
+        .into_iter()
+        .filter_map(|p| match plan(data, d_nr, p, memo) {
+            Ok(Some(at)) => Some((p, Ok(at))),
+            Ok(None) => None,
+            Err(()) => Some((p, Err(()))),
+        })
+        .collect()
+}
+
+/// `@C188` — the hand-offs no copy answers as the rules do, refused at the call.
+pub(super) fn handoff_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
+    let mut out = Vec::new();
+    if !enabled() {
+        return out;
+    }
+    let def = data.def(d_nr);
+    if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
+        return out;
+    }
+    let mut memo = Memo::default();
+    let refused: Vec<u16> = plans(data, d_nr, &mut memo)
+        .into_iter()
+        .filter_map(|(p, r)| r.is_err().then_some(p))
+        .collect();
+    if refused.is_empty() {
+        return out;
+    }
+    let file = def.position.file.to_string();
+    let mut reported: Vec<u16> = Vec::new();
+    walk_lined(&def.code, def.position.line, &mut |node, line| {
+        for (_, p, first) in handoffs(node, data, d_nr, &mut memo) {
+            if !refused.contains(&p) || (first && reported.contains(&p)) {
+                continue;
+            }
+            let Value::Call(c, _) = node.unspan() else {
+                continue;
+            };
+            let name = def.variables.name(p);
+            let callee = data.def(*c).original_name();
+            let message = if first {
+                reported.push(p);
+                format!(
+                    "cannot hand `{name}` to `{callee}` here: `{name}` is not `&`, so from this \
+                     call on it is this function's own copy, and a later use of it on a path \
+                     that skips the call would read or write that copy instead of the caller's \
+                     record. Declare `{name}` `&`, or hand `{callee}` a copy \
+                     (`c = {name}; {callee}(c)`)"
+                )
+            } else {
+                format!(
+                    "cannot hand `{name}` to `{callee}`, which writes it whole only on some \
+                     paths or after other work on it: `{name}` is not `&`, so its whole write \
+                     stays in this function while any other write through it reaches the \
+                     caller. Declare `{name}` `&` so the caller sees every write, or hand \
+                     `{callee}` a copy (`c = {name}; {callee}(c)`)"
+                )
+            };
+            out.push(ReshapeRefusal {
+                file: file.clone(),
+                line,
+                message,
+            });
+        }
+    });
+    out
+}
+
+/// `@C188` — give every plain heap parameter handed to a whole writer a copy of its own, in
+/// the functions this check is fresh for.
+pub(crate) fn rewrite_program(data: &mut Data, fresh: &[u32]) {
+    if !enabled() {
+        return;
+    }
+    let mut memo = Memo::default();
+    for &d_nr in fresh {
+        if matches!(data.def(d_nr).code, Value::Null) {
+            continue;
+        }
+        let params: Vec<u16> = plans(data, d_nr, &mut memo)
+            .into_iter()
+            .filter_map(|(p, r)| r.is_ok().then_some(p))
+            .collect();
+        for p in params {
+            // Planned again: an earlier parameter's copy moved the statements.
+            if let Ok(Some(at)) = plan(data, d_nr, p, &mut memo) {
+                copy_at(data, d_nr, p, at);
+            }
+        }
+    }
+}
+
+/// Copy `p` into a local of its own before top-level statement `at`, and name that local in
+/// every use from there on.  The local is bound there, as a local the author wrote there is:
+/// a path that leaves before it has nothing of it to release.
+fn copy_at(data: &mut Data, d_nr: u32, p: u16, at: usize) {
+    let tp = data.def(d_nr).variables.tp(p).without_deps();
+    let kt = i32::from(data.def(data.type_def_nr(&tp)).known_type());
+    let (database, copy_record) = (data.def_nr("OpDatabase"), data.def_nr("OpCopyRecord"));
+    let f = &mut data.definitions[d_nr as usize].variables;
+    let name = format!("__hoc_{}", f.name(p));
+    let h = f.add_temp_var(&name, &tp);
+    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    if let Value::Block(bl) = code.unspan_mut() {
+        for op in &mut bl.operators[at..] {
+            op.renumber_frame_var(p, h);
+        }
+        bl.operators.insert(
+            at,
+            Value::Call(
+                copy_record,
+                vec![Value::Var(p), Value::Var(h), Value::Int(kt)],
+            ),
+        );
+        bl.operators.insert(
+            at,
+            Value::Call(database, vec![Value::Var(h), Value::Int(kt)]),
+        );
+        bl.operators.insert(at, v_set(h, Value::Null));
+    }
+    data.definitions[d_nr as usize].code = code;
+}

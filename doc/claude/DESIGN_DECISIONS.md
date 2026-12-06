@@ -67,7 +67,11 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C150](DESIGN_DECISIONS_OWNERSHIP.md#c150--a-collections-size-reports-its-representation-which-the-compiler-may-size) — A collection's size() reports its representation, which the compiler may size
 - [C154](DESIGN_DECISIONS_OWNERSHIP.md#c154--store-memory-is-not-filled-only-a-store-whose-bytes-leave-the-process-is-written-whole) — Store memory is not filled; only a store whose bytes leave the process is written whole
 - [C181](DESIGN_DECISIONS_OWNERSHIP.md#c181--a-bind-copies-the-compiler-removes-the-copy-where-it-cannot-be-observed--is-the-link) — A bind copies; the compiler removes the copy where it cannot be observed; `&` is the link
-- [C182](DESIGN_DECISIONS_OWNERSHIP.md#c182--the--of-a-writable-place-return-is-what-the-place-holds-one-shape-for-the-place-of-a-τ) — The `?` of a writable place return is what the place holds; one shape for the place of a `τ?`
+- [C182](DESIGN_DECISIONS_OWNERSHIP.md#c182--the--of-a-writable-place-return-is-what-the-place-holds-every-place-of-a-τ-is-written-alike) — The `?` of a writable place return is what the place holds; every place of a `τ?` is written alike
+- [C183](DESIGN_DECISIONS_OWNERSHIP.md#c183--a-linked-local-of-a-recursive-type-lives-in-a-head-node) — A linked local of a recursive type lives in a head node
+- [C184](DESIGN_DECISIONS_OWNERSHIP.md#c184--two--arguments-one-inside-the-other-are-refused-where-the-callee-writes-the-outer-whole) — Two `&` arguments, one inside the other, are refused where the callee writes the outer whole
+- [C185](DESIGN_DECISIONS_OWNERSHIP.md#c185--a-write-through-a--parameter-lands-when-the-callee-makes-it) — A write through a `&` parameter lands when the callee makes it
+- [C188](DESIGN_DECISIONS_OWNERSHIP.md#c188--a-plain-parameter-handed-to-a-callee-that-writes-it-whole-is-rebound-at-the-hand-off) — A plain parameter handed to a callee that writes it whole is rebound at the hand-off
 
 ## Syntax, names and calls — [DESIGN_DECISIONS_SYNTAX.md](DESIGN_DECISIONS_SYNTAX.md)
 - [C132](DESIGN_DECISIONS_SYNTAX.md#c132--operators-are-defined-by-the-stdlib-only-a-user-fn-op-is-an-ordinary-function) — operators are defined by the stdlib only; a user `fn Op…` is an ordinary function

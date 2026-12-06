@@ -3719,6 +3719,12 @@ impl Parser {
             self.data.definitions[self.context as usize].returned = updated_ret;
         }
 
+        // A tagged slot place return (`-> &S?` of a struct off every size cycle) hands back the
+        // tagged record as it is.
+        let tagged_slot_return = self.data.def(self.context).returned_ref
+            && self
+                .data
+                .is_nullable_wrapper(self.data.def(self.context).returned());
         if self.data.is_slot_place_return(self.context) && !had_error {
             let expected = self.data.def(self.context).returned().clone();
             for op in l.iter_mut() {
@@ -3733,27 +3739,7 @@ impl Parser {
             {
                 self.lower_slot_return_leaf(last, &expected);
             }
-        } else if self.data.def(self.context).returned_ref
-            && self
-                .data
-                .is_nullable_wrapper(self.data.def(self.context).returned())
-            && !had_error
-        {
-            // `@C182`, C18 step 5b — the tagged slot form: an exit that reads a LINKED tagged
-            // field hands back the child record, given one marked absent when the link is empty.
-            for op in l.iter_mut() {
-                self.ensure_linked_in_returns(op);
-            }
-            if !matches!(tail_tp.base(), Type::Void | Type::Never)
-                && let Some(last) = l
-                    .iter_mut()
-                    .rev()
-                    .find(|o| !matches!(o.unspan(), Value::Line(_)))
-                && !matches!(last.unspan(), Value::Return(_))
-            {
-                self.ensure_linked_leaf(last);
-            }
-        } else if has_ool_leaf && !has_non_ool_leaf && !had_error {
+        } else if has_ool_leaf && !has_non_ool_leaf && !had_error && !tagged_slot_return {
             self.data.definitions[self.context as usize].returned_ref_ool = true;
             let null_sentinel = self.cl("OpNullRefSentinel", &[]);
             for op in l.iter_mut() {
@@ -4253,89 +4239,7 @@ impl Parser {
     /// `is_slot_place_return` function to the raw 12-byte slot `DbRef`: `*slot` via
     /// `OpGetStackRef(OpVarRef(slot), 0)` for a `&S?` slot link, `OpSlotTag(field)` for a direct
     /// or `slot_vars` out-of-line field, and `OpSlotTag(OpNullRefSentinel())` for `null`.
-    /// [`Self::ensure_linked_leaf`] on every `return` inside `node`.
-    fn ensure_linked_in_returns(&mut self, node: &mut Value) {
-        if let Value::Return(inner) = node {
-            self.ensure_linked_leaf(inner);
-            return;
-        }
-        node.for_each_child_mut(&mut |c| self.ensure_linked_in_returns(c));
-    }
-
-    /// `@C182`, C18 step 5b — the exit leaf of a tagged slot place return that reads a LINKED
-    /// tagged field (`OpRefFromChildRec(OpGetField(t, pos, kt))`) becomes the child record
-    /// itself, made marked absent when the link is empty: the place a fill or a `null` through
-    /// the returned place writes, as a field in line is one.
-    fn ensure_linked_leaf(&mut self, node: &mut Value) {
-        match node {
-            Value::Span(b) => self.ensure_linked_leaf(&mut b.1),
-            Value::If(_, t, e) => {
-                self.ensure_linked_leaf(t);
-                self.ensure_linked_leaf(e);
-            }
-            Value::Block(bl) => {
-                if let Some(last) = bl
-                    .operators
-                    .iter_mut()
-                    .rev()
-                    .find(|o| !matches!(o.unspan(), Value::Line(_)))
-                {
-                    self.ensure_linked_leaf(last);
-                }
-            }
-            Value::Insert(ops) => {
-                if let Some(last) = ops
-                    .iter_mut()
-                    .rev()
-                    .find(|o| !matches!(o.unspan(), Value::Line(_)))
-                {
-                    self.ensure_linked_leaf(last);
-                }
-            }
-            Value::Call(d, args)
-                if self.data.def(*d).name() == "OpRefFromChildRec" && args.len() == 1 =>
-            {
-                let field = args[0].clone();
-                let Value::Call(g, ga) = field.unspan() else {
-                    return;
-                };
-                if self.data.def(*g).name() != "OpGetField" {
-                    return;
-                }
-                let Some(Value::Int(kt)) = ga.get(2).map(Value::unspan) else {
-                    return;
-                };
-                let kt = *kt;
-                if self.linked_tag_syn(kt).is_none() {
-                    return;
-                }
-                let link = self.cl("OpGetInt4", &[field.clone(), Value::Int(0)]);
-                let empty = self.cl("OpEqInt", &[link, Value::Int(0)]);
-                let made = self.cl("OpChildRec", &[field.clone(), Value::Int(kt)]);
-                let held = self.cl("OpRefFromChildRec", &[field]);
-                *node = v_if(empty, made, held);
-            }
-            _ => {}
-        }
-    }
-
     pub(super) fn lower_slot_return_leaf(&mut self, node: &mut Value, expected: &Type) {
-        // `@C182`, C18 step 5b — an exit read through the tag of a LINKED tagged field, or of a
-        // local link that keeps one, hands back that field's cell as the untagged read did.
-        if let Some(slot) = self.tag_read_slot(node) {
-            if let Value::Var(v) = slot.unspan()
-                && let Some(&(slot_v, _)) = self.slot_vars.get(&(self.context, *v))
-            {
-                *node = self.cl("OpSlotTag", &[Value::Var(slot_v)]);
-                return;
-            }
-            if self.linked_tag_read(&slot).is_some()
-                && let Some((field, _)) = self.out_of_line_place(&slot)
-            {
-                *node = self.cl("OpSlotTag", &[field]);
-                return;
-            }
-        }
         match node {
             Value::Span(b) => self.lower_slot_return_leaf(&mut b.1, expected),
             Value::If(_, t, e) => {
@@ -7005,7 +6909,7 @@ impl Parser {
     /// `@FR-B-Ref-Uniform` — a `&τ` variable is used exactly like a τ variable, so a
     /// `&fn(…)` local names a fn-ref slot and is callable.  Both indirect-call sites ask
     /// through this rather than each peeling for itself.
-    fn fn_slot_type(tp: &Type) -> &Type {
+    pub(crate) fn fn_slot_type(tp: &Type) -> &Type {
         match tp {
             Type::RefVar(inner) => inner.base(),
             other => other.base(),
@@ -12102,8 +12006,8 @@ impl Parser {
                     Some(inner @ Value::Call(bd, _)) if *bd == get_field || *bd == get_vector => {
                         self.return_projects_into_local(inner)
                     }
-                    // A child record is read in its host's store (`is_projection_op`): the
-                    // payload of a linked tagged field (C18 step 5b) roots where the field does.
+                    // A child record is read in its host's store (`is_projection_op`): an
+                    // out-of-line field roots where its host does.
                     Some(Value::Call(bd, ba))
                         if ba.len() == 1 && self.data.def(*bd).name() == "OpRefFromChildRec" =>
                     {
@@ -15594,11 +15498,12 @@ impl Parser {
                         for &cv in &std::mem::take(&mut self.last_closure_captured_vars) {
                             self.var_usages(cv, true);
                         }
-                        *val = if through_link {
+                        let call = if through_link {
                             self.call_through_fn_link(v_nr, &slot_tp, args, ret_type.as_ref())
                         } else {
                             Value::CallRef(v_nr, args)
                         };
+                        *val = self.step_from_link_slot(call, ret_type.as_ref(), consts);
                     }
                     return *ret_type;
                 }
@@ -16619,6 +16524,7 @@ impl Parser {
         let work_vars = self.fnref_text_buffer_vars(param_types.len(), ret_type.as_ref());
         if self.first_pass {
             // Pass 1 answers the call's shape, as the zero-argument twin above does.
+            self.note_fn_value_hand_ons(&param_types, list);
             let mut callref_pres = Vec::new();
             for (i, expected) in param_types.iter().enumerate() {
                 if matches!(expected.base(), Type::RefVar(_))
@@ -16666,6 +16572,8 @@ impl Parser {
             }
             let mut converted = list.to_vec();
             let mut callref_pres = Vec::new();
+            self.pending_arg_pres.clear();
+            self.pending_arg_posts.clear();
             for (i, expected) in param_types.iter().enumerate() {
                 if matches!(expected.base(), Type::RefVar(_))
                     && let Some((setup, call, tail)) = Self::peel_place_ref_call(&converted[i])
@@ -16684,6 +16592,9 @@ impl Parser {
                 }
                 self.convert(&mut converted[i], &types[i], expected);
             }
+            // loft#2146 — the temps `convert` linked an argument through, set up and stored back.
+            let arg_pres = std::mem::take(&mut self.pending_arg_pres);
+            let arg_posts = std::mem::take(&mut self.pending_arg_posts);
             // `@FR-F-ParamText` — a closure may grow the store a text argument views.
             self.copy_store_text_args_to(&param_types, &mut converted);
             // inject hidden work-buffer DbRef args for text-returning lambdas.
@@ -16730,6 +16641,12 @@ impl Parser {
                 Value::CallRef(v_nr, converted)
             };
             self.wrap_break_checks(&mut call_ir, &ret_type, break_mark);
+            // `@C182` — a function value of a link-slot return hands back the link word.
+            if slot_ret_param.is_none() {
+                call_ir = self.step_from_link_slot(call_ir, ret_type.as_ref(), param_consts);
+            }
+            // The write-backs around the stepped call, as a named call's are (`calls.rs`).
+            self.wrap_arg_write_backs(&mut call_ir, &ret_type, arg_pres, arg_posts);
             // P215: detect "this name was captured from outer scope" by
             // checking `captured_names` (populated either in this turn
             // through Step 1 above, or in a prior pass).  `name_exists`

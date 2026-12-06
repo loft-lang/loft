@@ -34,6 +34,9 @@ impl Parser {
                 .iter()
                 .any(|a| matches!(a.typedef.base(), Type::RefVar(_)))
             || crate::env_once!(std::env::var_os("LOFT_NO_PLACE_VALUE_TWIN").is_some())
+            || self
+                .link_slot_kt(def.returned(), def.returned_ref, def.returned_const)
+                .is_some()
         {
             return d_nr;
         }
@@ -230,15 +233,127 @@ impl Parser {
         let Type::Reference(s, _) = inner.base() else {
             return None;
         };
-        // A recursive `S`'s `S?` field links a tagged record too (C18 step 5b), so its place
-        // is the same slot.
+        // A recursive `S`'s `S?` slot is a link word (`Self::link_slot_kt`), not a tagged record.
         if !matches!(self.data.def_type(*s), DefType::Struct)
             || self.data.def(*s).synthetic.is_some()
-            || self.data.held_out_of_line(*s) && !crate::data::linked_tag_enabled()
+            || self.data.held_out_of_line(*s)
         {
             return None;
         }
         self.data.existing_nullable_enum(*s)
+    }
+
+    /// `@C182`, `@FR-L-OutOfLine` — the content row of the link word a writable `-> &S?` of a
+    /// recursive struct `S` hands back, when the slot of `S?` is that link word (the field's own
+    /// four bytes, with no tagged record between it and `S`): every such function hands back
+    /// the slot, by name and as a function value alike, and the caller takes the step to the
+    /// record (`OpRefFromChildRec`) or fills and empties the slot through it.  Decided from the
+    /// signature, so a call through a function value of the type reads the same form a call by
+    /// name does and nothing is carried at run time.  `None` for every other return and in the
+    /// first pass (before the layout exists).
+    pub(crate) fn link_slot_kt(
+        &self,
+        returned: &Type,
+        ret_ref: bool,
+        ret_const: bool,
+    ) -> Option<i32> {
+        if self.first_pass || !ret_ref || ret_const {
+            return None;
+        }
+        if !returned.is_optional() {
+            return None;
+        }
+        let Type::Reference(s, deps) = returned.base() else {
+            return None;
+        };
+        if deps.is_pointer_marker()
+            || !matches!(self.data.def_type(*s), DefType::Struct)
+            || !self.data.held_out_of_line(*s)
+        {
+            return None;
+        }
+        let kt = self.out_of_line_kt(returned.base());
+        (kt > 0 && kt != i32::from(u16::MAX)).then_some(kt)
+    }
+
+    /// `@C182`, `@FR-L-OutOfLine` — the content row of a vector element of type `etp` when the
+    /// element is a link word ([`crate::data::Data::element_is_link_word`]): `τ?` of a struct
+    /// `τ` on a size cycle.  `u16::MAX` in the first pass, as an out-of-line field's is.
+    pub(crate) fn link_word_elem_kt(&self, etp: &Type) -> Option<i32> {
+        if !etp.is_optional() {
+            return None;
+        }
+        let Type::Reference(d, deps) = etp.base() else {
+            return None;
+        };
+        (!deps.is_pointer_marker() && self.data.element_is_link_word(*d))
+            .then(|| self.out_of_line_kt(etp.base()))
+    }
+
+    /// `@C182` — element `index` of a vector of link words, read as an out-of-line field is:
+    /// `OpRefFromChildRec(OpGetField(slot, 0, kt))`, the slot the element's four bytes.  So a
+    /// fill, a `null` and a whole write reach the element through the same place
+    /// ([`Self::out_of_line_place`]) a `τ?` field takes.
+    pub(crate) fn link_word_elem_read(&mut self, vector: Value, index: Value, kt: i32) -> Value {
+        let slot = self.cl("OpGetVector", &[vector, Value::Int(4), index]);
+        let field = self.cl("OpGetField", &[slot, Value::Int(0), Value::Int(kt)]);
+        self.cl("OpRefFromChildRec", &[field])
+    }
+
+    /// `@C182` — append an absent slot to a vector of link words and name it: the push, then
+    /// the field place of the new last element, which a value is written into as into a `τ?`
+    /// field (`out_of_line_set`).  A `null` needs nothing past the push.
+    pub(crate) fn link_word_push(&mut self, container: &Value, kt: i32) -> (Value, Value) {
+        let push = self.cl("OpPushInt4", &[container.clone(), Value::Int(0)]);
+        let len = self.cl("OpLengthVector", std::slice::from_ref(container));
+        let last = self.cl("OpMinInt", &[len, Value::Int(1)]);
+        let slot = self.cl("OpGetVector", &[container.clone(), Value::Int(4), last]);
+        let field = self.cl("OpGetField", &[slot, Value::Int(0), Value::Int(kt)]);
+        (push, field)
+    }
+
+    /// The link word a call hands back, with its content row: a call by name of a function
+    /// whose exits are out-of-line fields (`returned_ref_ool`), or a call through a function
+    /// value of a type [`Self::link_slot_kt`] answers.  `None` for any other call.
+    pub(crate) fn link_slot_call(&self, call: &Value) -> Option<i32> {
+        match call.unspan() {
+            Value::Call(g, _) => {
+                let gdef = self.data.def(*g);
+                if gdef.returned_ref && gdef.returned_ref_ool {
+                    return Some(self.out_of_line_kt(gdef.returned()));
+                }
+                None
+            }
+            Value::CallRef(fv, _) => {
+                let Type::Function(_, ret, _, consts) = Self::fn_slot_type(self.vars.tp(*fv))
+                else {
+                    return None;
+                };
+                self.link_slot_kt(ret, consts.ret_ref(), consts.ret_const())
+            }
+            Value::Block(bl) if bl.name == "fnlink" => {
+                bl.operators.last().and_then(|op| self.link_slot_call(op))
+            }
+            _ => None,
+        }
+    }
+
+    /// A call through a function value: the record, read through the link word its function
+    /// hands back when [`Self::link_slot_kt`] gives the type that form.
+    pub(crate) fn step_from_link_slot(
+        &mut self,
+        call: Value,
+        ret: &Type,
+        consts: crate::data::ConstParams,
+    ) -> Value {
+        if self
+            .link_slot_kt(ret, consts.ret_ref(), consts.ret_const())
+            .is_some()
+        {
+            self.cl("OpRefFromChildRec", &[call])
+        } else {
+            call
+        }
     }
 
     /// `@C182`, `@FR-B-RefType-Return`, `(L-Null)` — a writable `-> &E?` of a struct-enum `E`

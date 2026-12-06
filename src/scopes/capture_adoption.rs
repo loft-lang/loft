@@ -807,7 +807,16 @@ pub(super) fn free_record_in_omitting_arms(
 ) {
     match op {
         Value::Span(b) => free_record_in_omitting_arms(&mut b.1, r, function, tp, release),
-        Value::Return(inner) | Value::Drop(inner) => {
+        // `@FR-H-FreeTwice` — an explicit `return` was swept by its own `free_vars` (the scan's
+        // `Return` case), which put this release before its value already; the body's tail sweep
+        // reaching it again released the record twice (attic 1444, `if pick { return a; }
+        // return b;`).  `LOFT_NO_RETURN_ARM_SWEPT_ONCE=1` releases it twice.
+        Value::Return(inner) => {
+            if crate::env_once!(std::env::var_os("LOFT_NO_RETURN_ARM_SWEPT_ONCE").is_some()) {
+                free_record_in_omitting_arms(inner, r, function, tp, release);
+            }
+        }
+        Value::Drop(inner) => {
             free_record_in_omitting_arms(inner, r, function, tp, release);
         }
         Value::If(_, t, f) => {

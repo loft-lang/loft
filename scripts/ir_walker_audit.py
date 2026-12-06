@@ -923,7 +923,8 @@ TYPE_DESCEND = re.compile(r"\.(?:any_node|for_each_child|contains_def|type_menti
 # and `keyed_known_type` all peel MORE than they used to and all three scored worse for it.
 # An instrument that penalises the stronger peel argues against the fix it exists to find.
 # The free functions that peel a former, written `peel(tp)` rather than `tp.peel()`.
-FREE_PEELS = {"Optional": ("first_bind_shape",)}
+# `fn_slot_type` (`Parser::fn_slot_type`) answers `base()` of its argument, through one `&`.
+FREE_PEELS = {"Optional": ("first_bind_shape", "fn_slot_type")}
 
 FORMERS = {
     "Optional": (
@@ -965,7 +966,13 @@ class Former:
         # The FUNCTION unit's question is the weaker one — does this body know the wrapper
         # exists at all — so it reads the peels and the awareness verbs together.
         body_alt = "|".join(peels + aware)
-        self.aware_call = re.compile(rf"\.(?:{body_alt})\s*\(" if body_alt else r"(?!)")
+        # A free peel counts here as it does for a test (`free` below): `Self::fn_slot_type(t)`
+        # strips the wrapper exactly as `t.base()` does.
+        body_free = "|".join(FREE_PEELS.get(name, ()))
+        self.aware_call = re.compile(
+            (rf"\.(?:{body_alt})\s*\(" if body_alt else r"(?!)")
+            + (rf"|\b(?:{body_free})\s*\(" if body_free else "")
+        )
         # No peel verb: a regex that cannot match, rather than `(?:)` — which matches
         # the empty string and would score every site as seeing through.
         # A FREE function that peels counts as its method twin does: `first_bind_shape(tp)`

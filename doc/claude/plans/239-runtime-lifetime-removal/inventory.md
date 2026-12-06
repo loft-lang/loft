@@ -105,3 +105,32 @@ holds `@FR-R-Alias`'s versioned loop test, which decides no lifetime.
 **Closures (the P1c and P5 denominator).**  1034 functions build 1454 closure records; those
 functions emit 6217 deciders in the IR, 4.28 per build (M2 3679, M4 1561, M3 779, M5 188, M8 9,
 M10 1).  113 of the functions emit none.
+
+## Attribution by witness
+
+Measured on `tuxedo-work` 069c16fff6 (main 02a0a66b3a plus the copy-walk fix), 2026-12-05: every
+IR decider (`OpDistinctStore`, `OpFreeRefIfDistinct`, `OpReleaseRecIfDistinct`) over
+`tests/scripts` and the language suite (3060 programs, 891 emit one), attributed to the phase
+that removes it by its operands' names.  A record, not an input.
+
+| Witness or operand | IR deciders | share | phase |
+|---|---|---|---|
+| a call's hidden buffer `__ref_` / `__rref_` | 3465 | 51.7 % | P4 (G1–G3, M2-D) |
+| the return buffer `__ret*` | 353 | 5.3 % | P4 |
+| a parameter's rebind witness `__rbw_` | 316 | 4.7 % | P4 S2 |
+| the owner witness `__own_` | 792 (415 with P3 S2) | 11.8 % | P3 S2, S5 |
+| the lift witness `__lift_` | 738 | 11.0 % | P3 S5 |
+| a closure record `___clos` | 469 | 7.0 % | P5 |
+| a view temporary `__vdb_` | 410 | 6.1 % | P3 S5 |
+| user locals only | 105 | 1.6 % | read per site |
+| an `_ncr_` temp | 51 | 0.8 % | P3 S3 |
+
+**A decider the register missed: `OpBindOrCopy`.**  The `@PLN85` join bind adopts a call's
+answer when it is fresh and copies it when it is in the witness's store, decided per run by a
+store-number compare (`state/io.rs` `bind_or_copy`; the C writer spells it as a
+`.store_nr ==` test, which M2-w counts).  The bytecode census did not count it: 1773 sites.
+1401 of them push the SAME variable as source and witness: the whole-value copy of another
+local (`ReArm::VarCopy`, arm R2c, and its first-bind twin), which uses the op for its null test
+— a present source is copied, an absent one leaves null.  They decide no lifetime; a dedicated
+"copy unless null" op would make the census read only the 373 real joins, which are P4's (a
+callee summary says whether the answer is fresh).

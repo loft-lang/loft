@@ -110,6 +110,14 @@ impl Parser {
                                 if matches!(t.unspan(), Value::Block(tb) if tb.name == "slot_tag_repoint")
                         )
                 }),
+            // `@FR-B-Ref-Lvalue`, `@FR-L-OutOfLine` — the tag read of a child slot below another
+            // (`b.root.right` read off `b.root`) names its slot into a borrowed temp first
+            // (`Parser::emit_nullable_slot_read`); the record it picks is the place the slot
+            // holds, so a field of it is a place when the slot it read is one.
+            Value::Block(bl) if bl.name == "nullable_slot_read" => matches!(
+                bl.operators.first().map(Value::unspan),
+                Some(Value::Set(_, read)) if Self::is_amp_place(read, data)
+            ),
             Value::CallRef(_, args) => args.iter().any(|a| Self::is_amp_place(a, data)),
             // `@FR-B-Ref-Lvalue` — a field of a variant not proven held reads off a GUARDED
             // receiver; the guard changes the receiver only, so the field is the place it was.
@@ -169,6 +177,35 @@ impl Parser {
             }
             _ => false,
         }
+    }
+
+    /// P3-D8 — `slot = &slot.f` in a generic template, `slot` a `&` parameter of an open
+    /// instance held out of line and `slot.f` its child (`Parser::TV_FIELD`): the one link to
+    /// an open instance's field the instances lower (`Parser::repoint_slot_param`).  Any other
+    /// `&` of such a field stays refused.
+    pub(super) fn is_open_slot_repoint(&self, val: &Value) -> bool {
+        let target = self.assign_target;
+        target != u16::MAX
+            && self.vars.is_argument(target)
+            && self.data.slot_link_def(self.vars.tp(target)).is_some()
+            && matches!(val.unspan(), Value::Block(bl)
+                if bl.name == Self::TV_FIELD
+                    && matches!(bl.operators.last().map(Value::unspan), Some(Value::Var(r)) if *r == target))
+    }
+
+    /// P3-D8 — refuse a `&` to a field of a generic type's instance other than
+    /// [`Self::is_open_slot_repoint`]: the field has no position until the instance is known,
+    /// and only that step is lowered per instance.
+    pub(super) fn refuse_open_field_link(&mut self) {
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "inside a generic function a `&` link to a field of a generic type is \
+             taken only by a `&` parameter stepping into its own child \
+             (`slot = &slot.next`) — take this link in a function written for the \
+             concrete type"
+        );
+        self.amp_pending = false;
     }
 
     /// Is this a read of a text FIELD or ELEMENT — `OpGetText(<place>, fld)` over a variable, a

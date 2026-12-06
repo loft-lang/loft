@@ -7,8 +7,8 @@
 //! which caller frame a returned view borrows from, what a fn-ref value publishes.
 
 use super::{
-    ConstHandOff, Deps, HashMap, Level, Parser, Position, Type, Value, callee_param_reassigns,
-    callee_param_rebinds_owned, diagnostic_format, v_block, v_set,
+    ConstHandOff, Deps, HashMap, Level, Parser, Position, Type, Value, callee_param_rebinds_owned,
+    diagnostic_format, v_block, v_set,
 };
 
 impl Parser {
@@ -83,6 +83,24 @@ impl Parser {
                 continue;
             };
             let mut actual_code = a_code.clone();
+            // `@C183` — a present head-node local handed to a `&` parameter links its field, as
+            // every head-node local's link does: the overload was picked on the record's type,
+            // and `convert` links a `&τ` to the payload of the slot (`__nullable<S>` into `&S`)
+            // and a `&τ?` to the slot itself, which the callee may write absent.
+            // A LINK-WORD slot's read is already its record (`@C182`), so a `&τ` hand-on of it
+            // keeps the record's type: read as `τ?` it was taken for a value that may be null.
+            let mut slot_tp = actual_type.clone();
+            let actual_type = if matches!(tp.base(), Type::RefVar(_))
+                && self
+                    .head_cell_unnarrow(&mut actual_code, &mut slot_tp)
+                    .is_some()
+                && !(matches!(tp.base(), Type::RefVar(inner) if !inner.is_optional())
+                    && self.link_word_elem_kt(&slot_tp).is_some())
+            {
+                &slot_tp
+            } else {
+                actual_type
+            };
             if let (Type::Vector(to_tp, _), Type::Vector(a_tp, _)) = (&tp, actual_type)
                 && a_tp.is_unknown()
                 && !to_tp.is_unknown()
@@ -326,7 +344,10 @@ impl Parser {
             // reads after the call is the dead store its body-written spelling is (F-ParamRebind:
             // the caller two frames up never sees it).  Asked of a callee that reassigns that
             // parameter at all; one that only reads through its `&` writes nothing back.  A callee
-            // with no body (a native operator) is not asked: it has no assignment to find.
+            // with no body (a native operator) is not asked: it has no assignment to find.  A
+            // record written INTO the place (`OpCopyRecord(src, p, kt)`, @C185) replaces the value
+            // as a rebind does, so `callee_param_whole_writes` answers, not what a callee
+            // displaces (`callee_param_reassigns`).
             if !self.first_pass
                 && matches!(tp.base(), Type::RefVar(_))
                 && let Value::Var(v) = actual_code.unspan()
@@ -338,7 +359,7 @@ impl Parser {
             {
                 let v = *v;
                 let mut cache: HashMap<u32, Vec<bool>> = HashMap::new();
-                if callee_param_reassigns(d_nr, &self.data, &mut cache)
+                if super::closures::callee_param_whole_writes(d_nr, &self.data, &mut cache)
                     .get(nr)
                     .copied()
                     .unwrap_or(false)

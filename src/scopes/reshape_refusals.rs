@@ -23,7 +23,7 @@ use crate::variables::Function;
 /// A statement's line is not on the statement: a block interleaves `Value::Line(n)` markers
 /// with its operators, so the line has to be carried down the walk. `Block`, `Loop` and
 /// `Insert` therefore re-read it per operator; every other form inherits its parent's.
-fn walk_lined(code: &Value, line: u32, f: &mut impl FnMut(&Value, u32)) {
+pub(super) fn walk_lined(code: &Value, line: u32, f: &mut impl FnMut(&Value, u32)) {
     let node = code.unspan();
     let stmts: Option<&[Value]> = match node {
         Value::Block(b) | Value::Loop(b) => Some(&b.operators),
@@ -316,6 +316,22 @@ fn trace_plain_call_borrow(
 /// `?`-discharged or a nullable element read is the projection it is.  A value that names no
 /// place answers no: a scalar, a fresh record and a call's result alias nothing the callee
 /// can move.
+/// Does argument `arg` name exactly the record a whole write into `place` lands in — every
+/// place it views is `place` itself, at the depth the record sits (`at`), and none is inside
+/// it?  `(B-Disturb)`: the overwritten place does not end, the places inside it do.
+fn names_only_the_record(
+    arg: &Value,
+    place: ParamPlace,
+    at: ContainerAt,
+    function: &Function,
+    data: &Data,
+) -> bool {
+    let views = value_view_places_depth(arg_target(arg, data), data, function);
+    place.1 != ANY_FIELD
+        && !views.is_empty()
+        && views.iter().all(|(p, d)| *p == place && *d == at.depth)
+}
+
 fn names_element_in(value: &Value, place: ParamPlace, function: &Function, data: &Data) -> bool {
     if matches!(
         crate::use_analysis::view_source_place_indexed(data, value),
@@ -441,10 +457,17 @@ pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<
         crate::keys::callee_disturb_enabled().then(|| disturbed_params_map(data, Some(database)));
     let disturbed = disturbed.as_ref();
     let mut out: Vec<ReshapeRefusal> = Vec::new();
+    // `@C184` — two `&` arguments, one place inside the other, to a callee that writes the
+    // outer whole.
+    let written = super::nested_ref_args::whole_written_ref_params(data);
     for d_nr in 0..data.definitions() {
         out.extend(def_reshape_refusals(
             data, d_nr, &removed, disturbed, database,
         ));
+        out.extend(super::nested_ref_args::nested_ref_arg_refusals(
+            data, d_nr, &written,
+        ));
+        out.extend(super::param_handoff::handoff_refusals(data, d_nr));
     }
     out
 }
@@ -550,7 +573,7 @@ fn def_reshape_refusals(
     // the views the disturbances above did not already end: a view both reach keeps the
     // disturbance's message, which names the act on the container.
     if (0..function.count()).any(|v| data.type_owns_droppable_anywhere(function.tp(v)))
-        && let Some(set) = super::view_walk::copy_rule_locals(&def.code, data)
+        && let Some(set) = super::view_walk::copy_rule_locals(&def.code, function, data)
     {
         let seen: HashSet<u16> = views.iter().map(|(v, _)| *v).collect();
         views.extend(walk(Some(set)).into_iter().filter(|(v, d)| {
@@ -780,7 +803,7 @@ fn def_reshape_refusals(
         // argument naming an element of THAT container, and the test below asks for any element
         // of the place — so a growth there is left to the materialise, which reads the depth,
         // and only a removal keeps the reach it had when the map named it the whole parameter.
-        let mut places: Vec<(ParamPlace, ViewCause)> = disturbed
+        let mut places: Vec<(ParamPlace, ViewCause, ContainerAt)> = disturbed
             .and_then(|d| d.get(callee))
             .map(|m| {
                 m.iter()
@@ -788,40 +811,44 @@ fn def_reshape_refusals(
                         d.at.depth == 0
                             || matches!(d.cause, ViewCause::Reshaped | ViewCause::Released)
                     })
-                    .map(|(p, d)| (*p, d.cause))
+                    .map(|(p, d)| (*p, d.cause, d.at))
                     .collect()
             })
             .unwrap_or_default();
         if let Some(params) = removed.get(callee) {
-            places.extend(
-                params
-                    .iter()
-                    .map(|k| ((*k, ANY_FIELD), ViewCause::Reshaped)),
-            );
+            places.extend(params.iter().map(|k| {
+                (
+                    (*k, ANY_FIELD),
+                    ViewCause::Reshaped,
+                    ContainerAt {
+                        depth: 0,
+                        index: None,
+                    },
+                )
+            }));
         }
         if places.is_empty() {
             return;
         }
-        places.sort_by_key(|((slot, inner), cause)| {
+        places.sort_by_key(|((slot, inner), cause, _)| {
             (*slot, *inner, !matches!(cause, ViewCause::Reshaped))
         });
         let mut reported: HashSet<(usize, usize)> = HashSet::default();
-        for ((slot, inner), cause) in places {
+        for ((slot, inner), cause, inner_at) in places {
             let k = usize::from(slot);
-            let Some(place) =
+            let Some((place, place_at)) =
                 args.get(k)
                     .and_then(|a| call_arg_at(a, data))
                     .map(|(base, base_at)| {
-                        compose_param_at(
-                            base,
-                            base_at,
-                            inner,
-                            ContainerAt {
-                                depth: 0,
-                                index: None,
-                            },
-                        )
-                        .0
+                        // The place as before (the callee's own depth left out, which keeps the
+                        // field the views are matched on); the depth the disturbed record sits at
+                        // with it.
+                        let top = ContainerAt {
+                            depth: 0,
+                            index: None,
+                        };
+                        let place = compose_param_at(base, base_at, inner, top).0;
+                        (place, compose_param_at(base, base_at, inner, inner_at).1)
                     })
             else {
                 continue;
@@ -851,6 +878,14 @@ fn def_reshape_refusals(
                 // `@FR-N-Shape` — `heap_def_nr`, which peels `τ?`: a nullable record or
                 // struct-enum parameter aliases its element exactly as the dense one does.
                 if ptp.heap_def_nr().is_none() && !scalar_link {
+                    continue;
+                }
+                // `@FR-B-Disturb` — "the overwritten place itself does not end": an argument
+                // that names exactly the record a whole write lands in (the record a slot
+                // link holds, handed by value beside the link, @C185) reads the new value.
+                if cause == ViewCause::Overwritten
+                    && names_only_the_record(arg, place, place_at, function, data)
+                {
                     continue;
                 }
                 if !arg_references_element_in(arg, place, &def.code, function, data) {

@@ -184,6 +184,12 @@ pub struct WriteSet {
     /// scalar (the store may be reused under a name the prelude read), and nothing to a
     /// by-value parameter, whose record is the caller's.
     pub own: HashSet<u16>,
+    /// The `&` PARAMETERS (variables of the function the set describes) it writes WHOLE —
+    /// `x = 5` through `x: &integer`, directly or by handing `x` to a callee that does.  The
+    /// place is the caller's argument, which only the call can name: [`body_writes`] maps it
+    /// there (`@FR-F-ParamRef`).  A reader that cannot — a loop or a parameter of the same
+    /// function — takes it as a write of every record.
+    pub through: HashSet<u16>,
 }
 
 impl WriteSet {
@@ -193,6 +199,7 @@ impl WriteSet {
             || self.retbufs.contains(&tp)
             || self.own.contains(&tp)
             || self.offsets.contains(&(tp, fld))
+            || !self.through.is_empty()
     }
 
     /// Does the set reach a record of type `tp` that a CALLER could hold a view of — a
@@ -201,10 +208,20 @@ impl WriteSet {
     /// frame's own records are not such places.
     #[must_use]
     pub fn reaches_record(&self, tp: u16) -> bool {
-        self.whole.contains(&tp) || self.offsets.iter().any(|(t, _)| *t == tp)
+        self.whole.contains(&tp)
+            || self.offsets.iter().any(|(t, _)| *t == tp)
+            || !self.through.is_empty()
     }
 
+    /// Add a set of the SAME function: its `&` parameters are this one's.
     pub(crate) fn extend(&mut self, other: &WriteSet) {
+        self.extend_from_callee(other);
+        self.through.extend(other.through.iter().copied());
+    }
+
+    /// Add a CALLEE's set: everything but its `&` parameters, which name the callee's
+    /// variables and are mapped to the call's arguments instead ([`map_through`]).
+    pub(crate) fn extend_from_callee(&mut self, other: &WriteSet) {
         self.offsets.extend(other.offsets.iter().copied());
         self.whole.extend(other.whole.iter().copied());
         self.retbufs.extend(other.retbufs.iter().copied());
@@ -474,6 +491,11 @@ pub(crate) fn body_writes(
         {
             false
         }
+        // `@FR-F-ParamRef` — a whole write through a `&` parameter writes the caller's place.
+        Value::Set(v, _) if crate::opt::writes::through_ref_param(vars, *v) => {
+            set.through.insert(*v);
+            false
+        }
         Value::Set(v, inner) => {
             if matches!(inner.unspan(), Value::Call(d, args)
                 if (*d as usize) < data.definitions.len()
@@ -657,7 +679,12 @@ pub(crate) fn body_writes(
                     trace_write_decline(n);
                     return true;
                 };
-                set.extend(&w);
+                if !map_through(&w, *d, args, data, stores, vars, &mut set) {
+                    ok = false;
+                    trace_write_decline(n);
+                    return true;
+                }
+                set.extend_from_callee(&w);
             }
             false
         }
@@ -669,6 +696,66 @@ pub(crate) fn body_writes(
         _ => false,
     });
     ok.then_some(set)
+}
+
+/// `@FR-F-ParamRef` — the places a callee's whole writes through its `&` parameters land in,
+/// read off the call's arguments into `set`: a `&` parameter of this frame handed on stays one
+/// (`through`); a field's address (`OpGetField(rec, off, …)`) is the field of `rec`'s record
+/// types; a local's address writes that local, which swaps the record a record local names.
+/// `false` for an argument this cannot name — the caller then declines.
+fn map_through(
+    w: &WriteSet,
+    callee: u32,
+    args: &[Value],
+    data: &Data,
+    stores: &Stores,
+    vars: &crate::variables::Function,
+    set: &mut WriteSet,
+) -> bool {
+    let cdef = data.def(callee);
+    for t in &w.through {
+        let name = cdef.variables().name(*t);
+        let Some(arg) = cdef
+            .attributes()
+            .iter()
+            .position(|a| a.name == name)
+            .and_then(|i| args.get(i))
+        else {
+            return false;
+        };
+        if let Value::Var(x) = arg.unspan()
+            && crate::opt::writes::through_ref_param(vars, *x)
+        {
+            set.through.insert(*x);
+        } else if let Some(a) = call_named(arg, data, "OpCreateStack") {
+            let Some(Value::Var(x)) = a.first().map(Value::unspan) else {
+                return false;
+            };
+            if matches!(vars.tp(*x).base(), Type::RefVar(_)) {
+                return false;
+            }
+            if let Some(tp) = plain_record_type(data, vars.tp(*x)) {
+                set.whole.insert(tp);
+            }
+        } else if let Some(a) = call_named(arg, data, "OpGetField") {
+            let (Some(rec), Some(Value::Int(off))) = (a.first(), a.get(1).map(Value::unspan))
+            else {
+                return false;
+            };
+            match setter_target(rec, data, stores, vars) {
+                Target::Record(chain) => {
+                    for (tp, base) in chain {
+                        set.offsets.insert((tp, base + i64::from(*off)));
+                    }
+                }
+                Target::NoRecord => {}
+                Target::Unknown => return false,
+            }
+        } else {
+            return false;
+        }
+    }
+    true
 }
 
 /// What a WRITING callee the hoist gate admits can reach (@PLN157 P4c): an in-place-only
@@ -748,6 +835,7 @@ impl Kind for Writes<'_> {
                     whole: HashSet::new(),
                     retbufs: HashSet::from([tp]),
                     own: HashSet::new(),
+                    through: HashSet::new(),
                 })
         } else {
             None

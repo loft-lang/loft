@@ -382,12 +382,20 @@ fn copy_bind_verdict(
 /// closure's writes out.  `None` when the copy rule is switched off (`LOFT_NO_COPY_RULE=1`).
 /// The materialise and the droppable refusal (`reshape_refusals`) both ask it, so the two see
 /// one set.
-pub(super) fn copy_rule_locals(code: &Value, data: &Data) -> Option<HashSet<u16>> {
+pub(super) fn copy_rule_locals(
+    code: &Value,
+    function: &Function,
+    data: &Data,
+) -> Option<HashSet<u16>> {
     crate::keys::copy_rule().then(|| {
         let mut w = crate::use_analysis::written_through_locals(code, data);
         if !crate::keys::env_set("LOFT_NO_CLOSURE_WRITE_THROUGH") {
             w.extend(crate::use_analysis::closure_written_captures(code, data));
         }
+        // A write through a view — a loop variable (`@FR-I-Item`), a link the lowering made
+        // (`_vector_1 = f.bs`) — writes the place it names: `for b in f.bs { b.n = 1 }`
+        // writes through `f`, which takes its copy (`@FR-B-View`).
+        crate::use_analysis::links_reach_their_places(function, &mut w);
         identity_compared_locals(code, data, &mut w);
         w
     })
@@ -430,7 +438,7 @@ pub(super) fn collect_views_to_materialise(
     database: &crate::database::Stores,
     disturbed: Option<&DisturbedParams>,
 ) -> (HashMap<u16, Disturbance>, Vec<WriteBack>) {
-    let copy_rule = copy_rule_locals(code, data);
+    let copy_rule = copy_rule_locals(code, function, data);
     let (mut out, _, write_backs, spared) = ViewWalk::run_seeded(
         code,
         function,
@@ -636,6 +644,10 @@ pub(super) struct ViewWalk<'a> {
     /// The tail projections a `Set` binds to its target (`write_back::note_tail_binds`), by
     /// node identity: the tree is not changed while it is walked.
     tail_binds: HashSet<*const Value>,
+    /// `@FR-B-Ref-Write` — the slot temps a link is bound through (`_slot_n = OpGetField(…)`)
+    /// written since that link last re-read them.  A link's re-read of a slot NOT in here is
+    /// the relink after a whole write through it ([`Self::link_relink`]).
+    slots_set: HashSet<u16>,
 }
 
 /// One write [`ViewWalk::place_writes`] found: the place, its depth, its literal root index,
@@ -765,6 +777,7 @@ impl ViewWalk<'_> {
             written_back: HashMap::default(),
             backs_here: HashSet::default(),
             tail_binds: HashSet::default(),
+            slots_set: HashSet::default(),
         };
         walk.walk_block(std::slice::from_ref(code));
         walk.end_backs();
@@ -1312,11 +1325,37 @@ impl ViewWalk<'_> {
         for (place, at) in grown_containers(stmt, self.data, self.function, self.database) {
             self.shake_deeper_through_views(place, at.depth, at.index, ViewCause::Grown);
         }
-        let established = established_stores(stmt, self.function, self.data, Establish::Inline);
+        let mut established = established_stores(stmt, self.function, self.data, Establish::Inline);
+        if let Some(t) = self.null_released(stmt) {
+            established.insert(t);
+        }
         if via_calls {
             self.disturb_callees(stmt);
         }
         self.shake(&established, ViewCause::Reassigned, None);
+    }
+
+    /// `@FR-B-Disturb`, P3-D16 — `t = null` on a nullable record local that OWNS its record
+    /// (`t: Tree? = mk()`): the record is released as by a new value, so a link into it ends.
+    /// A local that is itself an open view (`cur = cur.next`'s absent arm) owns nothing and
+    /// releases nothing.
+    fn null_released(&self, stmt: &Value) -> Option<u16> {
+        let Value::Set(t, rhs) = stmt.unspan() else {
+            return None;
+        };
+        let Value::Call(f, _) = rhs.unspan() else {
+            return None;
+        };
+        (self.data.def(*f).name() == "OpNullRefSentinel"
+            && !self.function.is_compiler_generated(*t)
+            && !self.function.is_argument(*t)
+            && matches!(
+                self.function.tp(*t).peel_link(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            )
+            && !self.open.iter().flatten().any(|(v, _, _)| v == t)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_NULL_REASSIGN").is_some()))
+        .then_some(*t)
     }
 
     /// Shake for removals and out-of-line child releases inside `stmt`.
@@ -1743,8 +1782,46 @@ impl ViewWalk<'_> {
     /// view bound by this statement is live from here on.  Recorded LAST, so a statement that
     /// re-establishes a container and binds a view of the NEW value does not mark the fresh
     /// view against its own establishment.
+    /// `@FR-B-Ref-Write`, `@FR-B-OutOfLine` — `stmt` is the relink after a whole write
+    /// through a link to an out-of-line field (`Parser::slot_link_whole_write`: the write into
+    /// the slot temp, then `n = OpRefFromChildRec(slot)`): the link re-reads the slot it was
+    /// bound through, and nothing set that slot since.  A bind and a re-point set the slot
+    /// first.  The link `n`, which this statement uses and does not re-bind.
+    fn link_relink(&self, stmt: &Value) -> Option<u16> {
+        if crate::env_once!(std::env::var_os("LOFT_NO_LINK_RELINK_USE").is_some()) {
+            return None;
+        }
+        let Value::Set(n, rhs) = stmt.unspan() else {
+            return None;
+        };
+        let Value::Call(d, args) = rhs.unspan() else {
+            return None;
+        };
+        let [Value::Var(s)] = args.as_slice() else {
+            return None;
+        };
+        (self.data.def(*d).name() == "OpRefFromChildRec"
+            && !self.function.is_compiler_generated(*n)
+            && self.function.is_compiler_generated(*s)
+            && !self.slots_set.contains(s)
+            && self.open.iter().flatten().any(|(view, _, _)| view == n))
+        .then_some(*n)
+    }
+
     fn record_target(&mut self, stmt: &Value) {
+        let relink = self.link_relink(stmt);
         if let Value::Set(v, rhs) = stmt.unspan() {
+            if self.function.is_compiler_generated(*v) {
+                self.slots_set.insert(*v);
+            } else if let Value::Call(_, args) = rhs.unspan()
+                && let [Value::Var(s)] = args.as_slice()
+            {
+                self.slots_set.remove(s);
+            }
+            // A relink binds nothing: the link still names the place it named.
+            if relink.is_some() {
+                return;
+            }
             // A write through a place link (local or `&` parameter) binds nothing: the link still
             // names the place it named, so its open view and any shake of it stand (`note_uses`
             // saw the write).
@@ -2100,6 +2177,21 @@ impl ViewWalk<'_> {
                 let Some(Value::Var(src)) = args.first().map(Value::unspan) else {
                     return;
                 };
+                *src
+            }
+            // `@FR-B-Ref-Write` — a link to an out-of-line field kept through its slot temp
+            // (`_slot_n = OpGetField(…)`, `n = OpRefFromChildRec(_slot_n)`): the link names
+            // what the slot names, so a disturbance that ends the slot ends the link.
+            Value::Call(d, args)
+                if self.data.def(*d).name() == "OpRefFromChildRec"
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_LINK_RELINK_USE").is_some()) =>
+            {
+                let Some(Value::Var(src)) = args.first().map(Value::unspan) else {
+                    return;
+                };
+                if !self.function.is_compiler_generated(*src) {
+                    return;
+                }
                 *src
             }
             Value::Var(src)
@@ -2560,6 +2652,11 @@ impl ViewWalk<'_> {
             && !link_set_repoints(self.data, self.function, *x, rhs)
         {
             used.push(*x);
+        }
+        // The same for a link to an out-of-line field written whole (`n = T { … }`, `n = null`):
+        // the write goes through its slot temp, and the link then re-reads that slot.
+        if let Some(x) = self.link_relink(stmt) {
+            used.push(x);
         }
         // A write through a group-member binding is spelled against its origin FIELD and names
         // the binding only through the element it builds, whose type records the binding as
