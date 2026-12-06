@@ -936,6 +936,24 @@ impl ViewWalk<'_> {
     fn walk_if(&mut self, cond: &Value, t: &Value, e: &Value) {
         // The condition is evaluated before either branch and is not part of one.
         self.leaf(cond);
+        // `@FR-P-Cap-View` — a pattern with a nested sub-pattern (`Neg { e: Neg { e: inner } }`)
+        // binds its captures inside the guard this condition is, and the arm reads them: each
+        // is a view of the subject's place from here on, as a capture bound in the arm is.
+        // Read only as part of the condition, `inner` named no place, and a whole write of the
+        // subject from it copied the record it had just released (`null`).
+        let mut guard_binds = Vec::new();
+        cond.walk(&mut |n| {
+            if let Value::Set(p, rhs) = n
+                && self.function.pattern_captures.contains(p)
+                && !matches!(rhs.unspan(), Value::Null)
+            {
+                guard_binds.push(n.clone());
+            }
+        });
+        for bind in &guard_binds {
+            self.note_binding_depth(bind);
+            self.record_target(bind);
+        }
         // The arms are ALTERNATIVES (`(B-Disturb)` holds per path), so each starts from
         // the views open before the `if`, and a rebind in one arm does not end a view
         // the other arm binds.  What is open or shaken afterwards is what EITHER path
@@ -2282,7 +2300,12 @@ impl ViewWalk<'_> {
             // off `v` and onto `__vdb_1`: the `(B-Ref-Reshape)` refusal for `v.remove(2)`
             // under a live link then had no container to match and stopped firing.  A place
             // is only inside a container the author can reassign.
-            if outer == container || self.function.is_compiler_generated(outer) {
+            // A match capture is the author's name for a view of the subject's place
+            // (`@FR-P-Cap-View`), so a chain through one goes on to that place.
+            if outer == container
+                || (self.function.is_compiler_generated(outer)
+                    && !self.function.pattern_captures.contains(&outer))
+            {
                 return ((container, field), depth, index);
             }
             // A container that is a view on some paths only also names its OWN place: on the
