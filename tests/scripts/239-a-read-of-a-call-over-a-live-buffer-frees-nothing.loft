@@ -11,6 +11,13 @@
 // Every value is hand-computed; `LOFT_NO_BUFFER_AT_CALL=1`, `LOFT_STRICT_STORES=1`,
 // `LOFT_POISON=1` and `LOFT_NATIVE_LEAK_CHECK=1` answer the same.  IR pins:
 // `tests/answer_guards.rs`.
+// @falsified-by: tests/falsified/239-a-read-of-a-call-over-a-live-buffer-frees-nothing.patch — interpret leaked kt=102 Canvas×1 -> clean, native leaked kt=102 Canvas×1 -> clean
+//   CHANNEL: leak, on both backends.  The patch reads a buffer last set to null as live, so
+//   the guard over a call handed that buffer goes.
+//   ARMED: LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1
+//   WITNESS: the control leaks Canvas×1: k2(0)'s `b = lit(20)`, minted by `lit` into its own
+//   parameter because the caller's buffer `__ref_2` was still null at the call.
+//   HOLDS: every assertion passes on both trees; only the leak tells them apart.
 
 struct Canvas { data: vector<integer>, w: integer }
 
