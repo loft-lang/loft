@@ -1880,6 +1880,9 @@ impl Parser {
     /// can match field-number growths against byte-offset views using the struct layouts
     /// registered during declaration (`u16::MAX` when unknown).
     pub(crate) fn check_reshape_under_reference(&mut self) {
+        // @C191 — a `&` element link is bound again after a growth in its own frame that
+        // leaves it naming its element, before the refusal reads the bodies.
+        crate::scopes::reaim_element_links(&mut self.data, &self.database);
         for r in crate::scopes::reshape_refusals(&self.data, &self.database) {
             let pos = crate::lexer::Position {
                 file: crate::lexer::intern_file(&r.file),
