@@ -71,6 +71,9 @@ index.
 e: Neg { e: inner } } => { b.e = inner; } }` — and the same with `inner` captured out of `e` in
 a second `match`, or through a `&` parameter — left `b.e` empty.  It now holds `inner`.
 
+**Writing a tuple member held in a field or a vector works.**  `h.t.0 = null` left the member
+present, and a value written into an absent member was lost; both now land.
+
 **A link to an element survives an append to its vector.**  `e = &v[1]; v += [x]; e.n = 20`
 used to be refused; it now sets the element `e` named.  The same holds for a link into a vector
 an element holds, for an in-line field of an element, across the appends of a loop, and when
