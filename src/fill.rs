@@ -7348,7 +7348,7 @@ fn walk_is_last_r(s: &mut State, r: Regs) -> Regs {
 #[inline(always)]
 fn walk_item_at<const F: bool>(s: &mut State) {
     let v_walk = s.get_stack_m::<F, i64>();
-    let new_value = crate::walks::item_at_value(v_walk, &s.database.allocations);
+    let new_value = crate::walks::item_at(v_walk, &s.database.allocations);
     s.put_stack_m::<F, _>(new_value);
 }
 

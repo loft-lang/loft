@@ -326,16 +326,6 @@ pub fn item_at(h: i64, alloc: &Allocations) -> i64 {
         .map_or(-1, |s| s.item_at)
 }
 
-/// `OpWalkItemAt` as the program reads it: the current index of the latest yielded item, or
-/// null (`i64::MIN`) where there is none — the item was removed, or the walk has ended.  An
-/// index read there is out of range, so `v[x#index]` after `x` left reads null and a write
-/// through it lands nowhere, where `-1` would name the last element (`@FR-I-Index`).
-#[must_use]
-pub fn item_at_value(h: i64, alloc: &Allocations) -> i64 {
-    let at = item_at(h, alloc);
-    if at < 0 { i64::MIN } else { at }
-}
-
 /// End a single walk (`OpWalkEnd`).
 pub fn end(h: i64, alloc: &mut Allocations) {
     let wt = alloc.parts().0;

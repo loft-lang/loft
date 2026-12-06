@@ -2635,13 +2635,6 @@ static loft_int loft_walk_item_at(loft_cx *cx, loft_int h) {
     return s ? (loft_int) s->item_at : -1;
 }
 
-/* `OpWalkItemAt` as the program reads it (`walks::item_at_value`): null where no item is
- * current, so an index read there is out of range (`@FR-I-Index`). */
-static loft_int loft_walk_item_at_value(loft_cx *cx, loft_int h) {
-    loft_int at = loft_walk_item_at(cx, h);
-    return at < 0 ? LOFT_NULL : at;
-}
-
 static void loft_walk_end(loft_cx *cx, loft_int h) {
     if (!cx->nlive_walks) return;
     uint32_t idx = 0;
