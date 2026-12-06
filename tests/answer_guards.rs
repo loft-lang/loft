@@ -14,8 +14,12 @@
 //!   `OpFreeRefIfDistinct(m, __ref_1)` never frees, and goes; an exit that answers another store
 //!   keeps it.
 //!
-//! `LOFT_NO_ANSWER_GUARDS=1` keeps the first two guards and `LOFT_NO_LIVE_BUFFER_GUARDS=1` the
-//! third; the values and the store census of both cells are
+//! - A rebound parameter's store is owned by its entry witness (`opt::param_rebind`): the
+//!   entry put goes, each `OpFreeRefIfDistinct(c, w)` is `OpFreeRef(w)`, and `OpPutRef(w, c)`
+//!   follows each rebind; a rebind to another parameter keeps the guards.
+//!
+//! `LOFT_NO_ANSWER_GUARDS=1` keeps the first two guards, `LOFT_NO_LIVE_BUFFER_GUARDS=1` the
+//! third and `LOFT_NO_PARAM_REBIND_OWNER=1` the fourth; the values and the store census of both cells are
 //! the scripts' own (`158-mint-window.loft`, `1550-a-view-of-one-of-several-arguments-is-copied.loft`).
 use std::path::{Path, PathBuf};
 
@@ -33,6 +37,7 @@ fn introspect(file: &str, env: &[(&str, &str)]) -> String {
         .env_remove("LOFT_NO_ANSWER_GUARDS")
         .env_remove("LOFT_NO_BUFFER_GUARDS")
         .env_remove("LOFT_NO_LIVE_BUFFER_GUARDS")
+        .env_remove("LOFT_NO_PARAM_REBIND_OWNER")
         .arg("introspect")
         .arg(script(file));
     for (k, v) in env {
@@ -128,5 +133,38 @@ fn a_guard_over_a_call_answering_the_live_buffer_goes() {
     assert!(
         c4.contains(guard),
         "c4 IR: a callee with an exit answering another store keeps the guard\n{c4}"
+    );
+}
+
+#[test]
+fn a_rebound_parameters_store_is_owned_by_its_witness() {
+    let file = "239-a-rebound-parameter-owns-its-store.loft";
+    let guard = "OpFreeRefIfDistinct(c(0), __ref_2(1));";
+    let kept = introspect(file, &[("LOFT_NO_PARAM_REBIND_OWNER", "1")]);
+    let r2_kept = ir_section(&kept, "n_r2");
+    assert!(
+        r2_kept.contains("OpPutRef(__ref_2(1), c(0));") && r2_kept.contains(guard),
+        "r2 IR under the switch: the entry witness and its guards\n{r2_kept}"
+    );
+    let on = introspect(file, &[]);
+    let r2 = ir_section(&on, "n_r2");
+    assert!(
+        !r2.contains("OpFreeRefIfDistinct"),
+        "r2 IR: no guard is left\n{r2}"
+    );
+    let rebind = "c(0):ref(Canvas) = n_lit(OpAddInt(t(0), z(1)), __ref_1(1));\n  OpPutRef(__ref_2(1), c(0));";
+    assert!(
+        r2.contains(rebind) && r2.matches("OpPutRef(__ref_2(1), c(0));").count() == 1,
+        "r2 IR: the witness is set after the rebind and nowhere else\n{r2}"
+    );
+    assert!(
+        r2.matches("OpFreeRef(__ref_2(1));").count() == 2,
+        "r2 IR: the rebind's and the exit's release are plain frees of the witness\n{r2}"
+    );
+    let k1 = ir_section(&on, "n_k1");
+    assert!(
+        k1.contains("OpPutRef(__ref_1(1), c(0));")
+            && k1.matches("OpFreeRefIfDistinct(c(0), __ref_1(1));").count() == 2,
+        "k1 IR: a rebind to another parameter keeps the entry witness and its guards\n{k1}"
     );
 }
