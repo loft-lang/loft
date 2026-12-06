@@ -245,6 +245,10 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   across the arms of an `if`; a second link reaches the other place.
                       c = "ab"; o = O{s:"cd"}; t = &c; t = &o.s;       refused
                       t = &o.s; t = &o2.s;                             re-points
+                  A RECORD link has a kind as well: a record VARIABLE, a field or a
+                  vector element, and an element of a keyed collection are different
+                  places to it, so a re-point between two of them is refused (the
+                  keyed element `record-link-kind`, the rest as a retype; @C186).
   (B-View)        an OPTIMISATION of (B-Copy), not a meaning: a plain PROJECTION bind is
                   compiled as a VIEW of the place — no store, no copy — exactly where the copy
                   cannot be observed.  It can be observed, and the bind takes its copy, when
@@ -285,7 +289,11 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   renumbers every later position — collections.md Col-Remove),
                   GROWING it (an append, an insert or a keyed add: a container that
                   outgrows its allocation is copied into a larger record and every
-                  element moves), RE-KEYING an element (writing a key field: the record
+                  element moves — its own bytes, inline fields with them; a place a
+                  further element read reaches lies in a collection an element holds,
+                  a record of its own that stays, layout.md L-Ref, so a growth ends the
+                  places one element read below the container and none deeper, @C189),
+                  RE-KEYING an element (writing a key field: the record
                   moves, or becomes reachable by no key), REASSIGNING the container
                   itself (`bx = T{…}` leaves the place with nothing to point at), and
                   OVERWRITING a record that holds the place (`o.inner = other`,
@@ -332,7 +340,27 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   condition, not existence — `c = &v[0]; c.n = 1; v.remove(0);` is fine,
                   because the reference is dead at the disturbance.  The disturbance may
                   be in this frame or in anything the frame CALLS (`f(v[i], v)` where
-                  `f` removes from its container parameter, at any depth).
+                  `f` removes from its container parameter, at any depth).  A call through
+                  a FUNCTION VALUE is the same call: where the value can hold one function
+                  (`g = f`, a lambda bound once) that function answers, and a closure
+                  disturbs what it CAPTURED as it disturbs a parameter (`g(v[i])` with `g`
+                  removing from a captured `v`); where it can hold any (a parameter, a local
+                  given two, or one bound anywhere from something that names no function),
+                  the call may grow or remove from every argument that reaches a collection
+                  or a record field, for a reference the call itself hands it — an element
+                  read or a `&` link (@C187).  A walk reads the same value the same way: a
+                  reorder through a local holding one function is refused as the call by
+                  name is (I-Position), one through a value that may hold any halts.
+                  An APPEND in the link's own frame is honoured where the link can be
+                  bound again: a link bound by a projection of element and field reads
+                  over locals not written since is bound again by the compiler right
+                  after the append — which changes no position — and names its element
+                  there (`e = &v[1]; v += [x]; e.n = 20` sets the element).  It follows
+                  an append made inline by a statement that does not name the link, a
+                  loop's appends included; an integer index written after the bind is
+                  read from a copy taken at the bind.  An insert, a growth a callee
+                  makes, and an index the compiler does not evaluate again stay
+                  refused (@C191).
                   A plain LOCAL bind is exempt and keeps compiling — it holds its copy
                   (B-Copy).  A plain PARAMETER is NOT exempt: it aliases the caller's
                   element exactly as a `&` one does (calls.md F-ParamHeap), so the rule

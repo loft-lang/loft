@@ -58,6 +58,55 @@ parameter whole only on some paths, or after other work on it — or where the c
 change `p`, or read it after changing another record, on a path that skipped the call — the call
 is refused: declare the parameter `&`, or hand the function a copy (`c = p; f(c)`).
 
+**A call through a function value is checked as the call it makes.**  `g = spawn; g(v[1], v)`,
+the same through a lambda, and `f(v[1], v)` with `f` a function parameter are now refused
+where `spawn(v[1], v)` is — the function grows or removes from the vector it is handed while
+the element is still in use, and the write was lost or landed on the next element.  A
+closure that removes from a vector it captured, called with an element of it, is refused
+alike.  A function value that only reads, or that is handed values holding no collection
+(a `reduce` over records), runs as before.  Read the element before the call, or pass its
+index.
+
+**A value taken from deep inside a variable can be written back into it.**  `match b.e { Neg {
+e: Neg { e: inner } } => { b.e = inner; } }` — and the same with `inner` captured out of `e` in
+a second `match`, or through a `&` parameter — left `b.e` empty.  It now holds `inner`.
+
+**A link to an element survives an append to its vector.**  `e = &v[1]; v += [x]; e.n = 20`
+used to be refused; it now sets the element `e` named.  The same holds for a link into a vector
+an element holds, for an in-line field of an element, across the appends of a loop, and when
+the index variable changes after the link was made.  An insert or a removal is still refused,
+as is an append made inside a called function.  A refusal on a line that both gives a vector
+its value and appends to it now names the append, not a new value.
+
+**A loop that removes later elements keeps writing to the current one.**  In
+`for e in v { … while k > e#index { … v.remove(k) … } e.n += 100 }` the write through `e` now
+lands in `v`: the compiler sees that every removal lies after `e`, so `e` is not copied.  A
+removal it cannot place still copies `e`, as before.
+
+**A `par` worker can no longer crash by writing through a link into its input.**
+`cur = &a.next; cur.v = 99` inside a worker is refused at compile time, as handing `a.next` to
+a writing helper already was; it used to stop the run.
+
+**A link into an inner list survives growth of the outer one.**  `e = &c.teams[1].parts[1]`
+followed by `c.teams += [t]` and a write through `e` used to be refused, as if growing
+`c.teams` moved the elements of every list inside it; it moves only the teams themselves, so
+the program now runs and the write lands.  The same holds for a function that grows `c.teams`
+and is handed `c.teams[1].parts[1]` beside `c`.
+
+**A function stored in a variable is checked as the function it holds inside a loop too.**
+`g = flip; for e in v { … g(v) … }` with `flip` reversing `v` is now refused at compile time, as
+`flip(v)` there already was; it used to stop the program while it ran.  And a variable given a
+function on one path and a parameter on another (`g = noop; if c { g = p }`) is treated as able
+to hold any function: a walk over `v` calling `g(v)` with `p` removing from `v` read the
+wrong element.
+
+**A link keeps naming places of one kind.**  `p = &l; p = &h[k]` — a link to a variable
+re-pointed to an element of a hash, a `sorted` or an `index` — is now refused, as the same
+re-point to a field or a vector element already was.  It used to put the element itself into
+`l`.  Bind a second link for the element.  Also refused: a link to an element of a keyed
+collection handed to a `&` parameter the function writes whole, which would store the new
+record under the wrong key.  Write the record through the link instead.
+
 ### New
 
 **A vector built only to be walked once is not built.**  `sum([for x in v if x % 3 == 0 { x * 2
@@ -117,6 +166,16 @@ saved in the new form.  A store saved by this release can't be read by an earlie
 release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
+
+**A record written through a link to a local is a copy, wherever it was read from.**  After
+`p = &l`, `p = v[0]` (or a hash element, an element of a `sorted` or an `index`, an optional
+field) made `l` the element itself: a later write through `p` changed the collection, and the
+program could fail at exit or read a freed record.  `l` now gets a copy, as it already did from a
+field or another local.
+
+**A whole write through a link to a keyed element keeps its key.**  `e = &h["two"]; e = R { … }`
+stored the new record's key, so neither `h["two"]` nor the new key found it.  The element now
+keeps the key it sits under, as `h["two"] = R { … }` does.
 
 **A write through a `&integer` (or other scalar) parameter is seen by the caller's loop.**  In
 `for … { inc(c.n); s += c.n; }` the compiled program could keep reading the value of `c.n` from

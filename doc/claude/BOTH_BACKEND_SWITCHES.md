@@ -470,6 +470,43 @@ parameter itself, so the callee's write lands in the caller's record, and drops 
 the hand-offs a copy cannot answer.  Guards
 `tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft` and
 `loft-suite/rules/calls/F-ParamRebind/a-plain-parameter-*`.
+An element and its container handed to a call through a function value — a local holding a
+function, a lambda, a function parameter, a closure capturing the container — are refused where
+the call by name would be, and a value that may hold any function is taken to grow or remove
+from every argument reaching a collection (`@FR-B-Ref-Reshape`, @C187);
+**`LOFT_NO_FN_VALUE_RESHAPE=1`** reads a call by name only, so `g = spawn; g(v[1], v)` compiles <!-- doc-lint: ok -->
+and the callee's write through the element is lost or lands on the next one.  Guards
+`loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-through-a-function-value-is-refused.loft`.
+A match capture taken out of another capture, or bound by a nested sub-pattern, is a view of
+the subject's place (`@FR-P-Cap-View`), so a whole write of the subject from it copies it first;
+**`LOFT_NO_NESTED_CAPTURE_VIEW=1`** leaves such a capture naming no place, and `b.e = inner` <!-- doc-lint: ok -->
+copies the record the write has just released (`null`).  Guards
+`loft-suite/rules/binding/P-Cap-View/a-capture-nested-in-a-capture-is-a-view-of-the-subjects-place.loft`.
+
+**A growth's reach (`@FR-B-Disturb`, @C189, default-ON, both backends, scope pass):** a growth
+ends the places one element read below its container and none deeper, in the walk (its
+`reach`) and at a call handed the container and an element beside it (`arg_element_depth`).
+**`LOFT_NO_GROWTH_REACH=1`** ends every place below a grown container again, which refuses
+`e = &c.teams[1].parts[1]; c.teams += [t]; e.n = 20`.  It is the first bisect step for a link
+or view into an inner collection that reads a wrong value after its holder's container grew.
+Guards `loft-suite/rules/binding/B-Disturb/a-growth-leaves-a-place-inside-a-collection-an-element-holds.loft`
+and `…/a-growth-ends-the-places-one-element-read-below-its-container.loft`.
+
+**A link followed across an append in its frame (`@FR-B-Ref-Reshape`, @C191, default-ON, both
+backends, parser rewrite):** a `&` element link bound by a pure projection is bound again by
+that projection after an append the view walk can follow (`scopes::link_reaim`).
+**`LOFT_NO_LINK_REAIM=1`** writes no re-bind, so `e = &v[1]; v += [x]; e.n = 20` is refused
+again.  It is the first bisect step for a link that names the wrong element after an append,
+or a refusal across an append that the rule says is followed.  Guards
+`loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame.loft`.
+
+**A removal proved after the walk's current element (`@FR-I-Item`, @C190, default-ON, both
+backends, scope pass):** a removal from the walked vector reached only where `x#index < k`
+held, neither written since, leaves the loop variable a view (`scopes::index_proof`).
+**`LOFT_NO_INDEX_PROOF=1`** copies the loop variable at every removal again, so the mark in
+`while k > e#index { … v.remove(k) … } e.n += 100` is lost.  It is the first bisect step for a
+loop variable that reads or writes the wrong element after a removal in its walk.  Guards
+`loft-suite/rules/iteration/I-Item/a-removal-proved-after-the-current-element-leaves-the-loop-variable-a-view.loft`.
 
 **A match lowered once per arm (`@FR-M-Once`, default-ON, both backends, parse time):** a
 guarded arm folds its guard into its own condition (`parser::control::guarded_arm`), so a
@@ -661,6 +698,9 @@ release that appeared with that pass.  The falsifiers are `LOFT_STRICT_STORES=1`
 |---|---|---|---|
 | `LOFT_NO_BUFFER_GUARDS=1` | `opt::buffer_guards` | a call-buffer guard over a buffer the caller never puts a store in: the guard goes, or becomes the plain free of the answer | `LOFT_BUFFER_GUARDS=report` |
 | `LOFT_NO_ANSWER_GUARDS=1` | `opt::buffer_guards` | the guard over an answer that IS the buffer (`v = {…; buf}`, neither slot written before the guard): it goes; the guard over a local only ever minted into, against a witness only ever minted into or a by-value parameter: the plain free | `LOFT_BUFFER_GUARDS=report` |
+| `LOFT_NO_LIVE_BUFFER_GUARDS=1` | `opt::buffer_guards` | the guard over `v = f(…, b)`, `b` the caller's buffer made live just before (minted or cleared), `f` answering its buffer on every exit (`answers_live_buffer`): it goes | `LOFT_BUFFER_GUARDS=trace` lists the ones it removes; `LOFT_LIVE_BUFFER_MISSES=1` the ones it keeps, and why |
+| `LOFT_NO_PARAM_REBIND_OWNER=1` | `opt::param_rebind` | a heap parameter rebound to stores of the callee's own (a mint, a call answering a fresh buffer, a vector's new backing, `null`, a copy of another variable, a variant literal), read nowhere after its release: its entry witness owns the rebound store, and every `OpFreeRefIfDistinct(c, w)` is `OpFreeRef(w)` | `LOFT_PARAM_REBIND=report` lists the parameters, `=misses` the kept ones and why |
+| `LOFT_NO_NULL_VECTOR_PARAM_DETACH=1` | `Parser::rebind_local_heap_param` | a vector parameter rebound to `null` is detached and witnessed like every other heap parameter rebind (`@FR-F-ParamRebind`); off, the bare bind's stashed displaced free releases the caller's vector on the interpreter | the guard `tests/scripts/2774-a-vector-parameter-rebound-to-null-keeps-the-callers-vector.loft` |
 | `LOFT_NO_PREBUILD_GUARDS=1` | `opt::prebuild_guards` | a closure build's displaced-capture release where the build runs once per frame: the guard goes | — |
 | `LOFT_NO_ALIAS_GUARDS=1` | `opt::alias_guards` | a guard between two names that no route in the function can make one store (Sets, calls naming two stores, type deps; every argument and captured local counted as one): the free plain, the hook unguarded | `LOFT_ALIAS_GUARDS=report` |
 | `LOFT_NO_ARM_RELEASE=1` | `Scopes::join_released_per_arm` (scope pass) | a return join of locals: each source released, hook then store, in the arms that do not hand it up, instead of after the join under a store test | — |

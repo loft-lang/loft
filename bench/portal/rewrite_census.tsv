@@ -587,8 +587,8 @@
 17_consumer_moros_dryopea	-	c	R-Alias/versioned	1
 17_consumer_moros_dryopea	-	c	R-Apart/records	3
 17_consumer_moros_dryopea	-	c	R-Apart/records/boundary	1
-17_consumer_moros_dryopea	-	c	R-Base	14
-17_consumer_moros_dryopea	-	c	R-Base/counter	24
+17_consumer_moros_dryopea	-	c	R-Base	16
+17_consumer_moros_dryopea	-	c	R-Base/counter	28
 17_consumer_moros_dryopea	-	c	R-Base/guard	1
 17_consumer_moros_dryopea	-	c	R-Base/split	1
 17_consumer_moros_dryopea	-	c	R-BoundedNest/kernel	1
@@ -615,7 +615,7 @@
 17_consumer_moros_dryopea	-	c	R-GuardedChain	1
 17_consumer_moros_dryopea	-	c	R-GuardedChain/operators	6
 17_consumer_moros_dryopea	-	c	R-HandOver/rotate	2
-17_consumer_moros_dryopea	-	c	R-Header	14
+17_consumer_moros_dryopea	-	c	R-Header	16
 17_consumer_moros_dryopea	-	c	R-Header/apart	4
 17_consumer_moros_dryopea	-	c	R-Header/apart-param	10
 17_consumer_moros_dryopea	-	c	R-Header/rebind	18
@@ -637,7 +637,7 @@
 17_consumer_moros_dryopea	-	c	R-Range	593
 17_consumer_moros_dryopea	-	c	R-Range/index	1
 17_consumer_moros_dryopea	-	c	R-RangedCall	10
-17_consumer_moros_dryopea	-	c	R-RecPtr	44
+17_consumer_moros_dryopea	-	c	R-RecPtr	50
 17_consumer_moros_dryopea	-	c	R-RecPtr/held	21
 17_consumer_moros_dryopea	-	c	R-RecPtr/param	2
 17_consumer_moros_dryopea	-	c	R-RecPtr/text	7
@@ -655,7 +655,7 @@
 17_consumer_moros_dryopea	-	c	R-ValueLocal	11
 17_consumer_moros_dryopea	-	c	R-ValueRecord	20
 17_consumer_moros_dryopea	-	c	R-ValueRecord/view	2
-17_consumer_moros_dryopea	-	c	R-View	15
+17_consumer_moros_dryopea	-	c	R-View	17
 17_consumer_moros_dryopea	-	c	R-WalkPlain	26
 17_consumer_moros_dryopea	-	c	R-WorkPark	24
 17_consumer_moros_dryopea	-	c	R-WorkPark/bind	1

@@ -1,0 +1,13 @@
+diff --git a/src/scopes/disturbance.rs b/src/scopes/disturbance.rs
+index c5aef6c130..6b7ed5b4c3 100644
+--- a/src/scopes/disturbance.rs
++++ b/src/scopes/disturbance.rs
+@@ -683,7 +683,7 @@ const DEEPEST_BOUND: u8 = 16;
+ /// @C189 — whether a growth is bounded by [`ContainerAt::deepest`]; `LOFT_NO_GROWTH_REACH=1`
+ /// ends every place below a grown container again, the first step of a bisect.
+ pub(crate) fn growth_reach() -> bool {
+-    !crate::env_once!(std::env::var_os("LOFT_NO_GROWTH_REACH").is_some())
++    false
+ }
+ 
+ impl ContainerAt {

@@ -1,0 +1,114 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN239 P4 S1, the reuse summary (`@FR-O-Buffer`, `@FR-R-Reuse`): a call handed the caller's
+// LIVE buffer (the pooled `__ref_N`, refilled each pass of the loop) by a callee whose every
+// exit answers that buffer binds the result to the buffer's store, so the guard
+// `OpFreeRefIfDistinct(m, __ref_N)` never frees and goes (`opt::buffer_guards`,
+// `answers_live_buffer`).  c1 a literal callee, c2 a callee that promotes a local onto its
+// buffer, c3 a chain `lit(t + 10)` (its own rebound-buffer free never runs over a live buffer),
+// c5 a callee that rebinds its buffer from a chain over it: the guard goes.  c4, an exit that
+// answers another store: the guard stays, and frees what it must.
+// Every value is hand-computed; `LOFT_NO_LIVE_BUFFER_GUARDS=1`, `LOFT_STRICT_STORES=1` and
+// `LOFT_NATIVE_LEAK_CHECK=1` answer the same.  IR pins: `tests/answer_guards.rs`.
+// @falsified-by: tests/falsified/239-a-call-over-a-live-buffer-answers-it.patch — interpret exit 1 -> 0, interpret leaked kt=102 Canvas×2 -> clean; native INERT
+//   CHANNEL: leak, and the exit code it sets, on the interpreter.  The patch makes the
+//   summary answer yes for every callee with a buffer.
+//   ARMED: LOFT_STRICT_STORES=1 LOFT_LEAK_CHECK=1
+//   WITNESS: the control leaks Canvas×2: c4's answers at t=0 and t=2, the store `other`
+//   rebinds its buffer parameter to (`o = promoted(t)`).
+//   HOLDS: every assertion passes on both trees.  Native moves nothing: the C backend's
+//   parameter rebind (`loft_swap_rebind` / `loft_bind_copy`) keeps the caller's store, so the
+//   guard never frees there either.
+
+struct Canvas { data: vector<integer>, w: integer }
+
+fn lit(t: integer) -> Canvas { Canvas { data: [t, t + 1], w: t } }
+
+fn promoted(t: integer) -> Canvas {
+  cv = Canvas { data: [], w: t * 2 };
+  for k in 0..3 { cv.data += [t + k]; }
+  cv
+}
+
+fn wrap(t: integer) -> Canvas { lit(t + 10) }
+
+fn other(t: integer) -> Canvas {
+  cv = Canvas { data: [1], w: 1 };
+  if t % 2 == 0 {
+    o = promoted(t);
+    return o;
+  }
+  cv
+}
+
+fn rebinds(t: integer) -> Canvas {
+  cv = Canvas { data: [7, 7, 7], w: 7 };
+  w0 = cv.w;
+  cv = lit(t + w0 - 7);
+  cv
+}
+
+fn c1() -> integer {
+  s = 0;
+  for t in 0..4 {
+    m = lit(t);
+    s += m.data[1]? + m.w * 10;
+  }
+  // data[1] = t+1: 1+2+3+4 = 10; w*10 = 0+10+20+30 = 60
+  s
+}
+
+fn c2() -> integer {
+  s = 0;
+  for t in 0..3 {
+    m = promoted(t);
+    s += len(m.data) * 100 + m.data[2]? + m.w;
+  }
+  // len 3 each: 900; data[2] = t+2: 2+3+4 = 9; w = 2t: 0+2+4 = 6
+  s
+}
+
+fn c3() -> integer {
+  s = 0;
+  for t in 0..3 {
+    m = wrap(t);
+    s += m.w + m.data[0]?;
+  }
+  // w = t+10 and data[0] = t+10: 2 * (10+11+12) = 66
+  s
+}
+
+fn c4() -> integer {
+  s = 0;
+  for t in 0..4 {
+    m = other(t);
+    s += m.w * 10 + m.data[0]?;
+  }
+  // t=0: promoted(0) w 0, data[0] 0 -> 0; t=1: 10+1 = 11; t=2: promoted(2) w 4, data[0] 2 -> 42;
+  // t=3: 11.  0+11+42+11 = 64
+  s
+}
+
+fn c5() -> integer {
+  s = 0;
+  for t in 0..4 {
+    m = rebinds(t);
+    s += len(m.data) * 100 + m.data[1]?;
+  }
+  // len 2 each: 800; data[1] = t+1: 1+2+3+4 = 10
+  s
+}
+
+fn main() {
+  a = c1();
+  assert(a == 70, "c1 {a}");
+  b = c2();
+  assert(b == 915, "c2 {b}");
+  c = c3();
+  assert(c == 66, "c3 {c}");
+  d = c4();
+  assert(d == 64, "c4 {d}");
+  e = c5();
+  assert(e == 810, "c5 {e}");
+  println("{a} {b} {c} {d} {e}");
+}

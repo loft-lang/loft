@@ -3754,13 +3754,18 @@ fn b_ref_reshape_callee_removal_under_local_amp_link_is_error() {
 /// converts between them, and the refusal walk ran with no store — so `grown_containers` left
 /// every field-qualified growth uncollected.  The materialise walk always had the store, which is
 /// why that side copied the link and told the author while this side said nothing.
+///
+/// The index is returned by a call, which the compiler does not evaluate again, so the link
+/// cannot be bound again after the growth (`@FR-B-Ref-Reshape`, @C191): bound by a projection
+/// over locals it follows its element.
 #[test]
 fn b_ref_reshape_growth_of_a_field_container_under_amp_link_is_error() {
     code!(
         "struct Box { n: integer } \
          struct Bag { v: vector<Box>, tag: integer } \
+         fn at(i: integer) -> integer { i } \
          fn test() { b = Bag { v: [Box { n: 11 }, Box { n: 22 }], tag: 0 }; \
-           c = &b.v[0]; b.v += [Box { n: 33 }]; c.n = 99; print(\"{b.v[0].n}\\n\"); }"
+           c = &b.v[at(0)]; b.v += [Box { n: 33 }]; c.n = 99; print(\"{b.v[0].n}\\n\"); }"
     )
     .error(
         "cannot grow `b` while `c` references a place inside it — a container that outgrows its \
@@ -4398,18 +4403,17 @@ fn b_ref_reshape_call_site_discharged_element_is_error() {
 /// loft#1554 (7) — the element BOUND EARLIER to a plain local: the local's deps name only the
 /// variable, so its own binding says which field it views.
 #[test]
-fn b_ref_reshape_call_site_element_bound_earlier_from_a_field_is_error() {
+fn b_ref_reshape_call_site_element_bound_earlier_from_a_field_runs() {
+    // `@FR-B-Ref-Reshape`: a plain LOCAL bind is exempt — it holds its copy (`(B-Copy)`, @C181),
+    // so `t` names no element of `b`, the callee's write lands in that copy and the removal is
+    // `b`'s alone (@C187 reads the copy rule's own copies).  A plain PARAMETER beside its
+    // container stays refused (the tests around this one).
     code!(
         "struct Box { n: integer } struct Bag { items: vector<Box>, spare: vector<Box> } \
          fn shift(target: Box, bag: Bag) { bag.items.remove(0); target.n = 99; } \
          fn test() { b = Bag { items: [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }] }; \
-           t = b.items[2]; shift(t, b); print(\"{b.items[1].n}\\n\"); }"
-    )
-    .error(
-        "cannot pass both `b` and a reference into it to `shift` — `shift` removes from `bag`, \
-         which renumbers the remaining elements while `target` still references one, so a write \
-         through `target` would be lost. Pass the INDEX instead and read the element again \
-         after the removal at b_ref_reshape_call_site_element_bound_earlier_from_a_field_is_error:1:1",
+           t = b.items[2]; shift(t, b); \
+           assert(\"{b.items[0].n} {b.items[1].n} {len(b.items)} {t.n}\" == \"22 33 2 99\", \"copy\"); }"
     );
 }
 
@@ -6557,7 +6561,9 @@ fn test_text() { r = Row { cells: [], labels: [\"a\", \"b\"] }; p = &r.label_mut
 fn b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused() {
     // loft#2708 — `@FR-B-Ref-Reshape`, `@FR-B-RefType-Return`: outer growth, inner scalar growth,
     // inner `OpNewRecord` struct growth with non-zero field offset, inner scalar-field link,
-    // 2-hop callee body (`grid_cell`), and link-to-link `p = &b`.
+    // 2-hop callee body (`grid_cell`), and link-to-link `p = &b`.  `outer_grow` runs: `p` names
+    // an element of `cells`, a record of its own the growth of `g.rows` does not move
+    // (`@FR-B-Disturb`, @C189; it reads 11 after five hundred appends on both backends).
     code!(
         "struct Sub { v: integer }
 struct Row { pad: integer, tag: integer, cells: vector<integer>, subs: vector<Sub> }
@@ -6573,12 +6579,6 @@ fn inner_rec_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [], subs: [
 fn inner_field_outer_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [], subs: [] }], dummy: [], others: [] }; p = &g.row_mut(0).tag_mut(); g.rows += [Row { pad: 3, tag: 4, cells: [], subs: [] }]; p += 1; }
 fn callee_chain_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [10], subs: [] }], dummy: [], others: [] }; p = &grid_cell(g, 0, 0); g.row_mut(0).cells += [40]; p += 1; }
 fn link_to_link() { r = Row { pad: 1, tag: 2, cells: [10, 20], subs: [] }; b = &r.cells[0]; p = &b; r.cells += [40]; p += 1; }"
-    )
-    .error(
-        "cannot grow `g` while `p` references a place inside it — a container that outgrows its \
-         allocation moves every element, so a write through `p` would no longer reach the element \
-         it names. Move it after the last use of `p`, or bind without `&` to work on a copy at \
-         b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused:9:1",
     )
     .error(
         "cannot grow `g` while `p` references a place inside it — a container that outgrows its \

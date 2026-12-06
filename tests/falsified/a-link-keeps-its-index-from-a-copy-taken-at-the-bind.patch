@@ -1,0 +1,14 @@
+diff --git a/src/scopes/link_reaim.rs b/src/scopes/link_reaim.rs
+index 826ddfda41..d43f5079de 100644
+--- a/src/scopes/link_reaim.rs
++++ b/src/scopes/link_reaim.rs
+@@ -178,7 +178,8 @@ impl Reaim {
+                     dropped.push((*e, bind.clone()));
+                     return false;
+                 }
+-                bind.saved.push(x);
++                dropped.push((*e, bind.clone()));
++                return false;
+             }
+             true
+         });

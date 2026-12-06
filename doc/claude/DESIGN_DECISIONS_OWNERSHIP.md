@@ -609,6 +609,72 @@ the @PLN236 probes `p3-field-links/alias/`, `kind/r1` `r2`, `element-link/x1` `x
 **Catalogue:** narrows `(F-ParamRef)` · P3-R1 and C18 step 4 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
 
+## C186 — A link to an element of a keyed collection names a place under its key
+
+**Decision.** `e = &c[k]` names the element under `k` of a hash, a `sorted` or an `index`.  A
+whole write through it, `e = v`, is `c[k] = v` written at that element: `v` is copied into the
+record and its key fields stay `k` — the fields a write through the link may not change — so
+the link still names the element under its key (`(Col-Assign)`, `(B-Ref-Uniform)`).  Such a
+link handed to a `&` parameter the callee writes whole is refused at the call: the callee
+cannot know its place is keyed.  A record link names places of one kind, so `p = &l; p =
+&c[k]` — a link to a variable re-pointed to a keyed element — is refused (`record-link-kind`,
+`(B-Ref-Repoint)`), as the re-point to a field or a vector element already was.  **Why.** The
+whole write copied the new record's key into the element, which no key found afterwards, and
+the re-point was taken as a whole write of the element's own record into the variable, which
+then released it under the collection — both in silence (P3-D31, P3-D32).  The rules gave the
+answer: a link is used exactly as its place, and `c[k] = v` keeps `k`.
+
+**Revisit when.** A program needs a keyed link handed to a callee that writes it whole: that
+waits for the callee to learn the place's keys, a second form of it (C13's step 2).
+Decided 2026-12-05 by the rules (`(B-Ref-Uniform)` with `(Col-Assign)`), building @PLN236 K6.
+**Holds at:** `@C186` — `Parser::keyed_link_write` (`src/parser/collections.rs`, switch
+`LOFT_NO_KEYED_LINK_WRITE=1`, the flag `Variables::is_keyed_link`); `keyed_link_refusal`
+(`src/scopes/nested_ref_args.rs`); the `record-link-kind` refusal in the `&` bind lowering
+(`src/parser/expressions.rs`, switch `LOFT_NO_RECORD_LINK_KIND=1`); `(Col-Assign)` in
+[formal/collections.md](formal/collections.md), `(B-Ref-Repoint)` in
+[formal/binding.md](formal/binding.md); guards: `tests/e1_code_set.rs` (`record-link-kind`), the
+`loft-suite` cells `collections/Col-Assign/a-whole-write-through-a-link-to-a-keyed-element-keeps-its-key`,
+`collections/Col-Assign/a-link-to-a-keyed-element-handed-to-a-callee-that-writes-it-whole-is-refused`
+and `binding/B-Ref-Repoint/a-record-link-to-a-variable-re-pointed-to-a-keyed-element-is-refused`;
+the @PLN236 probes `p3-field-links/element-link/c10j` `c10o`, `uncrossed/i10j`.
+**Catalogue:** narrows `(Col-Assign)` · K6 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C187 — A call through a function value answers as the call it makes
+
+**Decision.** A call through a function value hands its arguments to whatever the value holds,
+so `(B-Ref-Reshape)`'s call half asks it what it asks a call by name.  Where the value can
+hold one function — `g = spawn`, a lambda bound once — that function's facts answer: an
+element and its container handed to a `g` that grows or removes from it are refused, as
+`spawn(v[1], v)` is, and a `g` that only reads runs.  A closure disturbs what it captured as
+it disturbs a parameter, so `g(v[1])` with `g` removing from a captured `v` is refused, unless
+the element is dead where the closure disturbs `v` (the same liveness walk, on the closure's
+body with its captures as variables).  Where the value can hold any function — a parameter of
+the function making the call, a local given two, or one bind of it that names no function
+(`g = noop; if c { g = p }`) — the call may grow or remove from every argument whose type
+reaches a collection or a record field, and is refused for a reference the call itself hands
+beside it: an element read (`f(v[1], v)`) or a `&` link.  A plain variable is
+not such a reference: `(B-View)` already copies it where a call through a function value can
+reach it, and its binding history (`acc = f(acc, x)` in a loop) is no alias.  **Why.** The
+call half read `Value::Call` alone, so the same program through `g = spawn; g(v[1], v)`, a
+lambda or a function parameter compiled and lost the callee's write, or landed it in the
+next element after a removal — in silence (P3-D13; `f1`–`f4`, `s7`).  `(B-View)` already
+says what the walk cannot see into counts as a write; this is its reshaping half.
+
+**Revisit when.** A function type can say that a parameter is only read, which lets an unknown
+callee hand an element and its container; or a program needs a keyed add inside a walk that
+reads the walked element after it: a keyed add moves the element (`(B-Disturb)`), measured
+— 500 adds lose the write through the walked record.
+Decided 2026-12-06 by the rules (`(B-View)`, `(B-Ref-Reshape)`), building @PLN236 K6.
+**Holds at:** `@C187` — the call half of `def_reshape_refusals`, `may_be_disturbed` and the
+capture liveness in `param_dead_at_disturbance` (`src/scopes/reshape_refusals.rs`, switch
+`LOFT_NO_FN_VALUE_RESHAPE=1`); `capture_view` (`src/scopes/disturbance.rs`); `(B-Ref-Reshape)`
+in [formal/binding.md](formal/binding.md); guard: the `loft-suite` cell
+`binding/B-Ref-Reshape/an-element-handed-with-its-container-through-a-function-value-is-refused`;
+the @PLN236 probes `p3-field-links/element-link/f1`–`f4`, `s7`.
+**Catalogue:** narrows `(B-Ref-Reshape)` · K6 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
 ## C188 — A plain parameter handed to a callee that writes it whole is rebound at the hand-off
 
 **Decision.** A plain (not `&`) heap parameter handed to a `&` parameter that the callee writes
@@ -644,4 +710,104 @@ its two callee-side refusals), `calls/F-ParamRebind/a-plain-parameter-used-on-a-
 (the two forwarder-side refusals), `tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft`
 and `records_flag_an_unreleased_handoff_copy` (`tests/ownership_oracle.rs`).
 **Catalogue:** narrows `(F-ParamRebind)` · C18 step 4 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C189 — A growth moves its container's elements, not what they hold
+
+**Decision.** Growing a container — an append, an insert, a keyed add — copies the bytes of its
+elements, inline fields with them, and nothing else.  A place a further element read reaches
+lies in a collection one of those elements holds, a record of its own (layout.md `(L-Ref)`: a
+collection field is a record pointer), and the growth does not move it.  So a growth ends the
+places ONE element read below the container — an element, a field of it, the slot of a
+collection it holds — and leaves a `&` link or a view two or more element reads below alone:
+`e = &c.teams[1].parts[1]; c.teams += [t]; e.n = 20` writes the element, and so does a callee
+growing `c.teams` handed `c.teams[1].parts[1]` beside `c`.  A place grown at two depths ends
+the places between them (`ContainerAt::deepest`).  A removal still ends every place below the
+container, at any depth: it releases what the removed element owned.  **Why.** The refusal
+said a container that outgrows its allocation moves every element, and refused a link into a
+collection an element only points at — programs whose write lands (P3 probes `follow/n1`,
+`element-link/c11a`; with the bound on, the matrix answered the hand-computed values on both
+backends under strict stores and poisoning, and every control stayed refused).
+
+**Revisit when.** A collection keeps the elements of a collection field inside its own bytes (a
+fixed-size array field, a small-vector layout): a deeper place would then move with the
+growth.  An out-of-line child (`(L-OutOfLine)`) is a record of its own as well, and a link
+bound to it (`cur = &v[0].left`) keeps it across the growth for a read or a field write; a
+whole write or a `null` through such a link writes the SLOT in the element, which moves, and
+stays refused (`soundness/r02`, measured with five hundred appends).  A linked element type
+(heap.md `(H-LongRef)`) keeps its records too, and is still ended: sparing it is a separate
+change.
+Decided 2026-12-06 by the rules (`(B-Disturb)`, layout.md `(L-Ref)`), building @PLN236 P3.
+**Holds at:** `@C189` — `ContainerAt::deepest` and its merge (`src/scopes/disturbance.rs`),
+`compose_param_at` (`src/scopes/places.rs`), the walk's `reach` (`shake_places_deeper`,
+`shake_places_keyed_here`, `src/scopes/view_walk.rs`) and the call half (`arg_element_depth`,
+`src/scopes/reshape_refusals.rs`); switch `LOFT_NO_GROWTH_REACH=1`; `(B-Disturb)` in
+[formal/binding.md](formal/binding.md); guard: the `loft-suite` cell
+`binding/B-Disturb/a-growth-leaves-a-place-inside-a-collection-an-element-holds`; the
+@PLN236 probes `p3-field-links/follow/n1`, `element-link/c11a`.
+**Catalogue:** narrows `(B-Disturb)`, `(B-Ref-Reshape)` · P3 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C190 — A removal proved after the walk's current element leaves its loop variable a view
+
+**Decision.** A removal renumbers the positions after the one it removes (`(B-Disturb)`), so
+it moves nothing of an element before it.  Where the compiler can see that a removal from the
+walked vector lies after the walk's current element — `v.remove(k)` reached only where a
+condition `x#index < k` (or `k > x#index`) held, as a loop's head test or an `if`, with neither
+`k` nor `x#index` written since and no loop between the test and the removal that writes
+either — that removal does not disturb the loop variable: it stays a view of its element and a
+write through it lands (`while k > e#index { if v[k].t == e.t { v.remove(k) } k -= 1 } e.n +=
+100` marks the element it walks).  Every other removal keeps `(I-Item)`'s copy: the index of a
+removal is a run-time value, and the walk keeps no state to tell at run time.  **Why.** The
+use case `follow/u1` — remove the later duplicates of the current element, then mark it — lost
+its mark to the copy in every round, with an advice; @PLN236's ruling P3-R2 (C14, G2) wants the
+loop variable to follow its element, and this is the part of it the compiler can prove
+without a run-time test.
+
+**Revisit when.** C13's step 4 lets the loop variable read the place the walk follows; this
+proof then names the cases where that costs nothing.  A removal through a callee, or one
+whose index is an expression (`v.remove(e#index + 1)`), is not proved yet.
+Decided 2026-12-06 by the rules (`(B-Disturb)`, `(I-Item)`), building @PLN236 P3.
+**Holds at:** `@C190` — `ProvenRemovals` (`src/scopes/index_proof.rs`) and
+`ViewWalk::disturb_reshaped` (`src/scopes/view_walk.rs`); switch `LOFT_NO_INDEX_PROOF=1`;
+`(I-Item)` in [formal/iteration.md](formal/iteration.md); guard: the `loft-suite` cell
+`iteration/I-Item/a-removal-proved-after-the-current-element-leaves-the-loop-variable-a-view`;
+the @PLN236 probe `p3-field-links/follow/u1`.
+**Catalogue:** narrows `(I-Item)` · P3 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C191 — A link to an element follows it across an append in its frame
+
+**Decision.** An append copies its container's elements to a new allocation and changes no
+position, so a `&` link bound by a projection of element and field reads — `c = &v[1]`, `e =
+&c.teams[1].parts[k]`, `p = &v[0].hq` — over locals not written since names its element again
+when that projection is evaluated again.  The compiler binds the link again right after each
+append in the link's own frame that it can follow, and a write through the link lands: `e =
+&v[1]; v += [x]; e.n = 20` sets the element it named.  It follows an append made inline by a statement that does not itself name
+the link, under a link no other event has ended; inside an `if` a bind holds where both arms
+agree on its projection, and a bind made in a loop body does not cross its back edge or exit.
+An integer local the projection reads that is written after the bind is read from a copy the
+compiler takes at the bind (`k = 1; e = &v[k]; k = 2; v += [x]` names `v[1]`).  A loop's
+appends are each followed in the body, so a use at the top of the next turn reads the element
+too; the body is walked a second time whenever a link it shakes is still shaken at its end,
+so a growth no re-bind follows still meets the next turn's uses.  Every other disturbance
+under a live link stays refused, as `(B-Ref-Reshape)` says: an insert (it shifts the elements
+after it), a removal, a new value, an index the compiler does not evaluate again (a call, a
+field of a record), and a growth inside a callee; a refusal names the event that ended the
+link, not an append before it that was followed.  Nothing is tested at run time; the copy of
+an index is a local the compiler writes.  **Why.** @PLN236's
+ruling P3-R2 (*a link follows its element*) and C13's step 1: the use case — spawn an element,
+then update the current one through its link (`element-link/c1a`, `c8a`) — was refused in every
+round, and the owner's direction is that an append under a link costs nothing at a use.
+
+**Revisit when.** C13's step 2 follows a growth inside a callee.  A link bound by a place return or
+to an out-of-line child is not a projection the compiler evaluates again, and stays refused.
+Decided 2026-12-06 by the owner's ruling P3-R2 (C13 step 1), building @PLN236 P3.
+**Holds at:** `@C191` — `scopes::link_reaim` (`src/scopes/link_reaim.rs`, run by
+`Parser::check_reshape_under_reference` before the refusal) and `ViewWalk::link_reaims` /
+`followable_links` (`src/scopes/view_walk.rs`); switch `LOFT_NO_LINK_REAIM=1`;
+`(B-Ref-Reshape)` in [formal/binding.md](formal/binding.md); guard: the `loft-suite` cell
+`binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame`; the @PLN236
+probes `p3-field-links/element-link/c1a`, `c8a`, `s9`.
+**Catalogue:** narrows `(B-Ref-Reshape)` · P3 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)

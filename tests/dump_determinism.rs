@@ -30,6 +30,11 @@ fn dump(file: &str) -> String {
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .env("LOFT_NO_CACHE", "1")
         .env("LOFT_TIMEOUT", "60")
+        // The scope pass's releases, read before the later passes decide them at compile
+        // time (`opt::buffer_guards`, `opt::param_rebind`, @PLN239 P4): their ORDER is what
+        // this guard watches, and those passes remove the guards it would read.
+        .env("LOFT_NO_BUFFER_GUARDS", "1")
+        .env("LOFT_NO_PARAM_REBIND_OWNER", "1")
         .args(["--interpret", "--dump", file])
         .output()
         .expect("spawn loft");

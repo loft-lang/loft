@@ -1080,6 +1080,13 @@ pub(crate) fn blocks_header_hoist(
                 && tiers.in_place
                 && in_place_copy(stores, data.def(*d).name(), args).is_some();
             let fresh_copy = known && fresh_write(data.def(*d).name(), args, fresh, tiers);
+            // A reference put into a LOCAL's frame slot (`OpPutRef(w, x)`, a witness's save):
+            // it writes the frame, not a store, so it moves no record a header or an address
+            // describes.  An argument's slot is the caller's place, so it is not exempt.
+            let frame_put = known
+                && data.def(*d).name() == "OpPutRef"
+                && matches!(args.first().map(Value::unspan), Some(Value::Var(w))
+                    if vars.is_some_and(|vs| *w < vs.count() && !vs.is_argument(*w)));
             if record_mint
                 && data.def(*d).name() == "OpFinishRecord"
                 && let Some(Value::Var(e)) = args.get(1).map(Value::unspan)
@@ -1095,6 +1102,7 @@ pub(crate) fn blocks_header_hoist(
                 || fresh_delivery
                 || record_copy
                 || fresh_copy
+                || frame_put
                 // `(R-Header)`'s text clause: the target and value still walk below.
                 || (known && tiers.text_set && is_text_set(data.def(*d).name()))
             {

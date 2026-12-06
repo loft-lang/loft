@@ -31,7 +31,8 @@
 <span class="kw">use</span> hex_field::*;
 <span class="kw">use</span> hex_way::*;</code></pre>
 <pre><code>const <span class="en">SQ3</span> = <span class="nm">1.7320508075688772</span>;</code></pre>
-<pre><code><span class="kw">fn</span> <span class="fn-call">near</span>(a: <span class="ty"><a href="stdlib-types.html">float</a></span>, b: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> { <span class="bi"><a href="stdlib-math.html">abs</a></span>(a - b) &lt; <span class="nm">0.000001</span> }</code></pre>
+<p>A few steps of a single (a 32-bit program's float: the cone recovered below lands 2e-6 off its apex there); a wrong fit is off by far more.</p>
+<pre><code><span class="kw">fn</span> <span class="fn-call">near</span>(a: <span class="ty"><a href="stdlib-types.html">float</a></span>, b: <span class="ty"><a href="stdlib-types.html">float</a></span>) -&gt; <span class="ty"><a href="stdlib-types.html">boolean</a></span> { <span class="bi"><a href="stdlib-math.html">abs</a></span>(a - b) &lt; <span class="nm">0.00001</span> }</code></pre>
 <p>A cell and its six neighbours, in a 5 x 5 window around the origin.</p>
 <pre><code><span class="kw">fn</span> <span class="fn-call">hexagon</span>() -&gt; <span class="en">HexSet</span> {
   s = <span class="fn-call">hexset_new</span>(<span class="nm">2</span>);

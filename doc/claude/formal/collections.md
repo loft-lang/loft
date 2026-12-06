@@ -207,10 +207,20 @@ Two source shapes the rule deliberately does NOT license, each with its own answ
                 A NULL v (an absent lookup, a `T?` that is null) leaves the place reading
                 null, as `c[k] = null` does (Col-Remove): the record under (s₁,…,sₙ) is
                 removed, and an absent key stays absent.
+                THROUGH A LINK, e = &c[s₁,…,sₙ]; e = v  is the same write at the
+                element the link names: v is copied INTO that record and its key fields
+                stay s₁,…,sₙ — the fields a write through the link may not change — so
+                the link still names the element under its key.  A `&` parameter the
+                callee writes whole cannot know its place is keyed: such a link is refused
+                as its argument (@C186).
 ```
 *Anchor:* `database/search.rs::set_keyed` (`insert_keyed_copy_at`, `keys::set_key`), both
-backends — the subscript's keys ride the op exactly as `OpGetRecord`'s do.  Guard
-`loft-suite/rules/collections/Col-Assign/a-keyed-assignment-places-its-record-under-the-subscript.loft`.
+backends — the subscript's keys ride the op exactly as `OpGetRecord`'s do; through a link
+`Parser::keyed_link_write` (`src/parser/collections.rs`, switch `LOFT_NO_KEYED_LINK_WRITE`) and
+the call refusal `keyed_link_refusal` (`src/scopes/nested_ref_args.rs`).  Guards
+`loft-suite/rules/collections/Col-Assign/a-keyed-assignment-places-its-record-under-the-subscript.loft`,
+`…/a-whole-write-through-a-link-to-a-keyed-element-keeps-its-key.loft` and
+`…/a-link-to-a-keyed-element-handed-to-a-callee-that-writes-it-whole-is-refused.loft`.
 
 **Why the subscript, and not the record's own key field (owner ruling 2026-09-28,
 loft#1716).**  Until then the subscript was parsed and dropped: `c[5] = K { key: 9 }` landed

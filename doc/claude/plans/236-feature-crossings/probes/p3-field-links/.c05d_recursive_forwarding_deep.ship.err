@@ -1,0 +1,7 @@
+warning[tail-call-not-jumped]: `append` calls itself in tail position, but this call stays an ordinary call, which stops at 10 000 frames: parameter `slot` (a `&L?`) can only be passed through as itself here.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/c05d_recursive_forwarding_deep.loft:10:94
+   |
+10 | fn append(slot: &L?, v: integer) { if slot == null { slot = L { v: v }; return; } append(slot.next, v); }
+   |                                                                                              ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

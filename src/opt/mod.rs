@@ -39,6 +39,7 @@ pub mod loop_records;
 pub mod names;
 pub mod native_key;
 pub mod non_sentinel;
+pub mod param_rebind;
 pub mod prebuild_guards;
 pub mod push_window;
 pub mod quiet_log;
