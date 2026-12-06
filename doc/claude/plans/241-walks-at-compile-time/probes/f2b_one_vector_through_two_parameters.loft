@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1 probe — the red cell: ONE vector handed to both parameters (README.md § Phases).
+// The body walks `a` and removes the first element of `b`, which is `a`.  The two are one type, so the walk stays followed by the table.  Guards @FR-I-Position: a removal before the place skips nothing.  A plain step here gives `1 2 4`.
+// Hand-computed: the walk stands on 2 (index 1) when 1 is removed; 2 is then at index 0 and the next element is 3.
+// EXPECT: 1 2 3 4 | 2 3 4
+fn h(a: vector<integer>, b: vector<integer>) -> text {
+  out = "";
+  for n in a { if n == 2 { b.remove(0); } out += "{n} "; }
+  out
+}
+fn main() {
+  v = [1, 2, 3, 4];
+  r = h(v, v);
+  rest = "";
+  for n in v { if rest != "" { rest += " "; } rest += "{n}"; }
+  println("{r}| {rest}");
+}

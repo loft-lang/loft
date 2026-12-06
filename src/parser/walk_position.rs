@@ -1295,7 +1295,7 @@ impl Parser {
                     .filter(|mp| !reaches(mp) && shared(mp))
                     .map(|mp| self.place_type(mp))
                     .collect();
-                return Some(match (walked, moved) {
+                let why = match (walked, moved) {
                     (Some(walked), Some(moved)) => {
                         if moved
                             .iter()
@@ -1307,7 +1307,15 @@ impl Parser {
                         }
                     }
                     _ => "move_param_type_unknown",
-                });
+                };
+                // `@FR-R-WalkPlain` — a move that is apart by type reaches no walk: the step
+                // stays plain.
+                // `LOFT_NO_WALK_APART=1` registers such a walk as before.
+                if why != "move_param_apart_by_type"
+                    || crate::env_once!(std::env::var("LOFT_NO_WALK_APART").is_ok_and(|v| v != "0"))
+                {
+                    return Some(why);
+                }
             }
             (true, false, true) => return Some("move_param_body"),
             (true, true, false) => return Some("move_param_callee"),
