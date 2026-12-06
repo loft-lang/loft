@@ -215,6 +215,25 @@ fn rebinds_slot(n: &Value, c: u16, data: &Data) -> bool {
             && { let name = data.def(*g).name(); name.starts_with("OpClear") || name.starts_with("OpAppend") })
 }
 
+/// Is a guard that rebinds nothing the frame's last word on `c`?  After it the list holds only
+/// other releases and then a `return`, or the body's own end.  The guard frees `c`'s store
+/// and, on the interpreter, resets `c`; the plain free of `w` frees the store and leaves `c`
+/// naming it, so nothing may read `c` after it: a tail self-jump (`@FR-R-TailSelf`) that
+/// continues the body does.
+fn exit_release(rest: &[Value], c: u16, top: bool, cx: &Cx) -> bool {
+    let reads_c = |v: &Value| v.any_node(&mut |n| matches!(n, Value::Var(x) if *x == c));
+    for (k, op) in rest.iter().enumerate() {
+        match op.unspan() {
+            Value::Return(e) => return !reads_c(e),
+            Value::Call(g, a)
+                if cx.data.def(*g).name().starts_with("OpFree") && !a.iter().any(reads_c) => {}
+            Value::Var(x) if top && k + 1 == rest.len() => return *x != c,
+            _ => return false,
+        }
+    }
+    top
+}
+
 /// What the checks read: the function, its body, the operators.
 struct Cx<'a> {
     data: &'a Data,
@@ -265,7 +284,9 @@ fn verdict(c: u16, w: u16, cx: &Cx) -> Result<usize, &'static str> {
         writes += usize::from(rebinds_slot(n, c, cx.data));
         false
     });
-    let (mut rebinds, mut guards, mut expected, mut fresh) = (0usize, 0usize, 0usize, true);
+    let top = list(code).map_or(std::ptr::null(), <[Value]>::as_ptr);
+    let (mut rebinds, mut guards, mut expected, mut fresh, mut last) =
+        (0usize, 0usize, 0usize, true, true);
     code.any_node(&mut |n| {
         if let Some(o) = list(n) {
             for i in 0..o.len() {
@@ -277,6 +298,8 @@ fn verdict(c: u16, w: u16, cx: &Cx) -> Result<usize, &'static str> {
                     rebinds += 1;
                     expected += r.writes;
                     fresh &= r.fresh;
+                } else {
+                    last &= exit_release(&o[i + 1..], c, std::ptr::eq(o.as_ptr(), top), cx);
                 }
             }
         }
@@ -284,6 +307,9 @@ fn verdict(c: u16, w: u16, cx: &Cx) -> Result<usize, &'static str> {
     });
     if !fresh {
         return Err("rebind to a store the caller may hold");
+    }
+    if !last {
+        return Err("read after its release");
     }
     if rebinds == 0 {
         return Err("no rebind");
