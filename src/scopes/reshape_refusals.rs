@@ -1023,10 +1023,10 @@ fn def_reshape_refusals(
                         Type::RefVar(inner) if matches!(inner.base(), Type::Text(_)))
                     && data.is_store_text_arg(arg);
                 let scalar_link = text_place_link
-                    || matches!(ptype, Type::RefVar(inner) if crate::data::is_scalar(inner));
-                let ptp = match ptype {
+                    || matches!(ptype.base(), Type::RefVar(inner) if crate::data::is_scalar(inner));
+                let ptp = match ptype.base() {
                     Type::RefVar(inner) => inner.as_ref(),
-                    other => other,
+                    _ => ptype,
                 };
                 // `@FR-N-Shape` — `heap_def_nr`, which peels `τ?`: a nullable record or
                 // struct-enum parameter aliases its element exactly as the dense one does.

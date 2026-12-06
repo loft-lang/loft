@@ -378,7 +378,7 @@ fn apply(code: &mut Value, param: u16, wit: u16, cx_ops: &Ops, data: &Data, def_
     };
     code.map_nodes(&mut |node| {
         // A block with a value ends in it: the save stays before that statement.
-        let has_value = matches!(node, Value::Block(bl) if !matches!(bl.result, Type::Void));
+        let has_value = matches!(node, Value::Block(bl) if !matches!(bl.result.base(), Type::Void));
         let Some(stmts) = list_mut(node) else {
             return;
         };
@@ -440,7 +440,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
             || def.is_operator()
             || !def.rust().is_empty()
             || !def.native().is_empty()
-            || matches!(def.returned, Type::Iterator(..))
+            || matches!(def.returned.base(), Type::Iterator(..))
         {
             continue;
         }
