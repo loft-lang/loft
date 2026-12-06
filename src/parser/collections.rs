@@ -2132,6 +2132,7 @@ impl Parser {
             // `@FR-H-RefHome` — the local whose record the field now names is reassigned in
             // place from here on, as for a literal's reference field (`set_field_check`).
             self.note_member_home(val);
+            self.refuse_reference_into_a_tuple_element(val);
             if let Some(v) = self
                 .referenced_vector_local(val)
                 .or_else(|| self.referenced_record_local(val))

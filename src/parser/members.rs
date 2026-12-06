@@ -1719,6 +1719,122 @@ impl Parser {
         }
     }
 
+    /// `@FR-H-LongRef` (@PLN236 P3-D25) — refuse a stored reference set to a record held in line
+    /// in a TUPLE element of a vector (`R { r: v[1].0 }`): a struct element holding a referenced
+    /// type is linked, so its records keep their place, but a tuple stays in line, so the
+    /// vector moves the record when an element before it is removed and the reference then
+    /// reads its neighbour.  A tuple PARAMETER's member is refused too: the parameter is passed
+    /// borrowed, and the caller's tuple may be such an element.
+    pub(super) fn refuse_reference_into_a_tuple_element(&mut self, val: &Value) {
+        if self.first_pass {
+            return;
+        }
+        let mut v = val.unspan();
+        if let Value::Block(b) = v
+            && let Some(Value::Var(x)) = b.operators.last().map(Value::unspan)
+        {
+            let set = b.operators.iter().find_map(|o| match o.unspan() {
+                Value::Set(y, rhs) if y == x => Some(rhs.unspan()),
+                _ => None,
+            });
+            if let Some(rhs) = set {
+                v = rhs;
+            }
+        }
+        // The vector the record sits in, when its elements are tuples: named by a variable, a
+        // field (its database type), or the view a loop variable is of one of its elements.
+        let vector: Option<String> = loop {
+            match v {
+                Value::Call(d, a) => match self.data.def(*d).name() {
+                    "OpGetField" | "OpRefFromChildRec" => match a.first() {
+                        Some(base) => v = base.unspan(),
+                        None => return,
+                    },
+                    "OpGetVector" | "OpGetVectorNullable" | "OpVectorRef" | "OpVectorRefNullable" => {
+                        match a.first().map(Value::unspan) {
+                            Some(Value::Var(x))
+                                if matches!(self.vars.tp(*x).base(),
+                                    Type::Vector(e, _) if matches!(e.base(), Type::Tuple(_))) =>
+                            {
+                                break Some(self.vars.name(*x).to_string());
+                            }
+                            Some(Value::Call(f, fa))
+                                if self.data.def(*f).name() == "OpGetField"
+                                    && let Some(Value::Int(kt)) = fa.get(2).map(Value::unspan)
+                                    && self.vector_of_tuples(*kt) =>
+                            {
+                                break None;
+                            }
+                            _ => return,
+                        }
+                    }
+                    _ => return,
+                },
+                // A tuple parameter is passed borrowed: the caller's tuple may be an element.  Its
+                // owned shadow (`__tp_t`) holds the member as a view of the parameter.
+                Value::TupleGet(t, k)
+                    if let Some(param) = self.tuple_member_of_a_parameter(*t, *k) =>
+                {
+                    let name = self.vars.name(param).to_string();
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a stored reference cannot name a record inside the tuple parameter \
+                         `{name}`: the caller's tuple may be an element of a vector, which moves \
+                         it. Pass the record itself (`{name}.0`) as a parameter of its own"
+                    );
+                    return;
+                }
+                Value::Var(x)
+                    if let Type::Reference(d, deps) = self.vars.tp(*x).base()
+                        && !deps.is_empty()
+                        && self.data.def(*d).name().starts_with("__tuple<") =>
+                {
+                    break None;
+                }
+                _ => return,
+            }
+        };
+        let of = vector.map_or_else(|| "a vector".to_string(), |n| format!("`{n}`"));
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "a stored reference cannot name a record inside an element of {of}: its elements \
+             are tuples, which the vector moves when it changes, and the reference would read \
+             another element. Make the element a struct (`struct E {{ … }}`), whose records keep \
+             their place"
+        );
+    }
+
+    /// The parameter whose tuple member `t.k` is: `t` itself, or a local whose member is a view
+    /// of the parameter (the owned shadow a written tuple parameter gets).
+    fn tuple_member_of_a_parameter(&self, t: u16, k: u16) -> Option<u16> {
+        if self.vars.is_argument(t) {
+            return Some(t);
+        }
+        let Type::Tuple(members) = self.vars.tp(t).base() else {
+            return None;
+        };
+        let Type::Reference(_, deps) = members.get(usize::from(k))?.base() else {
+            return None;
+        };
+        deps.frame_vars()
+            .iter()
+            .copied()
+            .find(|v| self.vars.is_argument(*v))
+    }
+
+    /// Is database type `kt` a vector whose elements are tuples, laid out in line?
+    fn vector_of_tuples(&self, kt: i32) -> bool {
+        let Ok(kt) = usize::try_from(kt) else {
+            return false;
+        };
+        let types = &self.database.types;
+        matches!(types.get(kt).map(|t| &t.parts),
+            Some(crate::database::Parts::Vector(c))
+                if types.get(*c as usize).is_some_and(|t| t.name.starts_with("__tuple<")))
+    }
+
     /// `@FR-H-RefHome`, `@FR-H-Removed` — refuse the whole write `t.k = …` of a tuple local's
     /// member a stored reference names: the member owns its record, so a null or a new value
     /// frees the record the reference still reads (@PLN236 P3-D28).  Where the reference is
@@ -2076,6 +2192,7 @@ impl Parser {
                 // shares the local it captures (`@FR-L-CapRebind`).
                 if !deps.is_empty() && !self.data.def(d_nr).name().starts_with("__closure") {
                     self.note_member_home(&val_code);
+                    self.refuse_reference_into_a_tuple_element(&val_code);
                 }
                 if let Some(v) = self.referenced_vector_local(&val_code).or_else(|| {
                     (!deps.is_empty() && !self.data.def(d_nr).name().starts_with("__closure"))
