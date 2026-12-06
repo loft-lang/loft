@@ -91,6 +91,22 @@ Two faults of the hand-written move, on the branch tip, both backends; not measu
    runs.  So the first probe is a caller compiled before the variant it names, the variant's
    protocol differing from the shared body's; it decides whether a variant is made as a
    definition during the parse, as a generic instance is, and only placed by the scope pass.
+   *Read (2026-12-06):* the readers of a callee's return protocol
+   (`returns_borrowed_view`, `return_adopts_fresh_store`) sit in all three phases.  Of the two
+   first consumers, only the field store-back bakes it in at parse time: `write_back_call`
+   (`members.rs`) builds its borrow and its guarded release from `returns_borrowed_view`.
+   The local store-back `t = f(t)` is decided where it is emitted, from the definition the
+   call names: `bind_lowering::re_bind`, read by both writers (`state/codegen.rs`,
+   `c/body.rs`) and by the store records.  The scope pass reads the definition too.  So:
+   (a) a variant is a definition that exists, with its key, name and `returned`, before the
+   scope pass; its body is the callee's final pass-2 IR, cloned after pass 2 (a clone taken
+   earlier is empty, the hazard `instantiate_template` defers for a template not yet written
+   back); (b) S4 rewrites a `write_back_call` block whole rather than retargeting its call,
+   and retargets the call of `t = f(t)`; (c) the variant's protocol follows from the mode
+   and the shared body's: a moved variant whose shared return names only moved parameters
+   hands the caller a store it owns, so `settle_returns` has nothing to settle for it.
+   Next: the registry with that skeleton, then the first rewrite (`t = f(t)`, the one with
+   no parse-time lowering to replace).
 2. **With S5:** the mode *copied at the answering exit*.
 3. **With C13 step 2:** the mode *by index* and its body builder.  Guard:
    `v1-variant-crossing-src.loft` answering A `410 7 614` and B `7410 7 7614`.
