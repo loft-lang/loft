@@ -1,8 +1,8 @@
 diff --git a/src/scopes/disturbance.rs b/src/scopes/disturbance.rs
-index 43cb8736b0..676852ea50 100644
+index d5cbf94afc..be5decbab7 100644
 --- a/src/scopes/disturbance.rs
 +++ b/src/scopes/disturbance.rs
-@@ -1145,24 +1145,27 @@ fn disturbed_param_places(
+@@ -1174,24 +1174,27 @@ fn disturbed_param_places(
      out
  }
  
@@ -46,7 +46,7 @@ index 43cb8736b0..676852ea50 100644
      let get_dbref = data.def_nr("OpGetDbRef");
      let mut fn_caps = Function::copy(function);
      let mut slot_of_var: HashMap<u16, u16> = HashMap::default();
-@@ -1186,31 +1189,9 @@ pub(crate) fn capture_view(data: &Data, d_nr: u32) -> Option<CaptureView> {
+@@ -1215,31 +1218,9 @@ pub(crate) fn capture_view(data: &Data, d_nr: u32) -> Option<CaptureView> {
              *n = Value::Var(cv);
          }
      });
@@ -81,7 +81,7 @@ index 43cb8736b0..676852ea50 100644
      for (place, at) in grown_containers(&code, data, &fn_caps, database) {
          if let Some(&slot) = slot_of_var.get(&place.0) {
 diff --git a/src/scopes/reshape_refusals.rs b/src/scopes/reshape_refusals.rs
-index 15d2156fdb..15bc2824a0 100644
+index 2e0842a4fd..5b9a9e9c5e 100644
 --- a/src/scopes/reshape_refusals.rs
 +++ b/src/scopes/reshape_refusals.rs
 @@ -6,15 +6,14 @@
@@ -102,7 +102,7 @@ index 15d2156fdb..15bc2824a0 100644
  use crate::fxhash::FxHashSet as HashSet;
  use crate::use_analysis::ANY_FIELD;
  use crate::variables::Function;
-@@ -495,32 +494,10 @@ fn param_dead_at_disturbance(
+@@ -517,32 +516,10 @@ fn param_dead_at_disturbance(
      if matches!(cdef.code, Value::Null) {
          return false;
      }
@@ -137,7 +137,7 @@ index 15d2156fdb..15bc2824a0 100644
              data,
              Some(removed),
              disturbed,
-@@ -537,37 +514,6 @@ fn param_dead_at_disturbance(
+@@ -559,37 +536,6 @@ fn param_dead_at_disturbance(
          && seeded.keys().all(|v| plain.contains_key(v))
  }
  
@@ -175,7 +175,7 @@ index 15d2156fdb..15bc2824a0 100644
  #[expect(clippy::too_many_lines, reason = "inherited")]
  fn def_reshape_refusals(
      data: &Data,
-@@ -848,97 +794,17 @@ fn def_reshape_refusals(
+@@ -870,89 +816,17 @@ fn def_reshape_refusals(
      // The places are visited in a fixed order so the report does not depend on hashing, and a
      // removal is reported where one place is both, because a renumbering is the one the author
      // can act on at the container.
@@ -253,15 +253,7 @@ index 15d2156fdb..15bc2824a0 100644
 -            }
 -            let off = i32::from(slot & !CAPTURE_SLOT_BIT) * 4;
 -            caps.and_then(|cs| cs.iter().find(|&&(o, _)| o == off))
--                .map(|&(_, cvar)| {
--                    (
--                        (cvar, ANY_FIELD),
--                        ContainerAt {
--                            depth: 0,
--                            index: None,
--                        },
--                    )
--                })
+-                .map(|&(_, cvar)| ((cvar, ANY_FIELD), ContainerAt::at(0, None)))
 +        let Value::Call(callee, args) = node else {
 +            return;
          };
@@ -277,7 +269,7 @@ index 15d2156fdb..15bc2824a0 100644
              .map(|m| {
                  m.iter()
                      .filter(|(_, d)| {
-@@ -949,25 +815,7 @@ fn def_reshape_refusals(
+@@ -963,22 +837,7 @@ fn def_reshape_refusals(
                      .collect()
              })
              .unwrap_or_default();
@@ -291,10 +283,7 @@ index 15d2156fdb..15bc2824a0 100644
 -                    places.push((
 -                        (i, ANY_FIELD),
 -                        ViewCause::Reshaped,
--                        ContainerAt {
--                            depth: 0,
--                            index: None,
--                        },
+-                        ContainerAt::at(0, None),
 -                    ));
 -                }
 -            }
@@ -304,7 +293,7 @@ index 15d2156fdb..15bc2824a0 100644
              places.extend(params.iter().map(|k| {
                  (
                      (*k, ANY_FIELD),
-@@ -988,17 +836,21 @@ fn def_reshape_refusals(
+@@ -996,14 +855,18 @@ fn def_reshape_refusals(
          let mut reported: HashSet<(usize, usize)> = HashSet::default();
          for ((slot, inner), cause, inner_at) in places {
              let k = usize::from(slot);
@@ -312,10 +301,7 @@ index 15d2156fdb..15bc2824a0 100644
 -                // The place as before (the callee's own depth left out, which keeps the
 -                // field the views are matched on); the depth the disturbed record sits at
 -                // with it.
--                let top = ContainerAt {
--                    depth: 0,
--                    index: None,
--                };
+-                let top = ContainerAt::at(0, None);
 -                let place = compose_param_at(base, base_at, inner, top).0;
 -                (place, compose_param_at(base, base_at, inner, inner_at).1)
 -            }) else {
@@ -326,10 +312,7 @@ index 15d2156fdb..15bc2824a0 100644
 +                        // The place as before (the callee's own depth left out, which keeps the
 +                        // field the views are matched on); the depth the disturbed record sits at
 +                        // with it.
-+                        let top = ContainerAt {
-+                            depth: 0,
-+                            index: None,
-+                        };
++                        let top = ContainerAt::at(0, None);
 +                        let place = compose_param_at(base, base_at, inner, top).0;
 +                        (place, compose_param_at(base, base_at, inner, inner_at).1)
 +                    })
@@ -337,7 +320,7 @@ index 15d2156fdb..15bc2824a0 100644
                  continue;
              };
              for (j, arg) in args.iter().enumerate() {
-@@ -1008,18 +860,18 @@ fn def_reshape_refusals(
+@@ -1013,18 +876,18 @@ fn def_reshape_refusals(
                  // Only a parameter that can NAME an element is a hazard; a plain scalar or a
                  // text copies, so there is nothing pinned to a position.  A scalar `&`
                  // parameter links to the element itself (@FR-B-Ref-Lvalue), so it names one.
@@ -360,7 +343,7 @@ index 15d2156fdb..15bc2824a0 100644
                      Type::RefVar(inner) => inner.as_ref(),
                      other => other,
                  };
-@@ -1036,95 +888,40 @@ fn def_reshape_refusals(
+@@ -1041,23 +904,6 @@ fn def_reshape_refusals(
                  {
                      continue;
                  }
@@ -382,6 +365,9 @@ index 15d2156fdb..15bc2824a0 100644
 -                    continue;
 -                }
                  if !arg_references_element_in(arg, place, &def.code, function, data) {
+                     continue;
+                 }
+@@ -1073,74 +919,36 @@ fn def_reshape_refusals(
                      continue;
                  }
                  let Ok(j16) = u16::try_from(j) else { continue };
@@ -475,7 +461,7 @@ index 15d2156fdb..15bc2824a0 100644
                           does not live inside `{cname}` instead"
                      )
                  } else {
-@@ -1142,15 +939,18 @@ fn def_reshape_refusals(
+@@ -1158,15 +966,18 @@ fn def_reshape_refusals(
                          )
                      };
                      format!(
@@ -498,7 +484,7 @@ index 15d2156fdb..15bc2824a0 100644
              }
          }
 diff --git a/src/scopes/view_walk.rs b/src/scopes/view_walk.rs
-index 74c6af9f0f..6c9b2bcea2 100644
+index 6ce8f97d67..866843cebf 100644
 --- a/src/scopes/view_walk.rs
 +++ b/src/scopes/view_walk.rs
 @@ -401,24 +401,6 @@ pub(super) fn copy_rule_locals(
@@ -526,7 +512,7 @@ index 74c6af9f0f..6c9b2bcea2 100644
  /// `@FR-B-Copy` — the locals an identity comparison reads (`&a == &b`, `OpEqRef`/`OpNeRef`):
  /// two plain binds are two copies, so the answer is whether they are the SAME copy, and a bind
  /// kept as a view of its place would answer for the place instead.  The comparison observes the
-@@ -2076,9 +2058,23 @@ impl ViewWalk<'_> {
+@@ -2117,9 +2099,23 @@ impl ViewWalk<'_> {
          }
      }
  

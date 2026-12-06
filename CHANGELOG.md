@@ -71,6 +71,15 @@ index.
 e: Neg { e: inner } } => { b.e = inner; } }` — and the same with `inner` captured out of `e` in
 a second `match`, or through a `&` parameter — left `b.e` empty.  It now holds `inner`.
 
+**A loop that removes later elements keeps writing to the current one.**  In
+`for e in v { … while k > e#index { … v.remove(k) … } e.n += 100 }` the write through `e` now
+lands in `v`: the compiler sees that every removal lies after `e`, so `e` is not copied.  A
+removal it cannot place still copies `e`, as before.
+
+**A `par` worker can no longer crash by writing through a link into its input.**
+`cur = &a.next; cur.v = 99` inside a worker is refused at compile time, as handing `a.next` to
+a writing helper already was; it used to stop the run.
+
 **A link into an inner list survives growth of the outer one.**  `e = &c.teams[1].parts[1]`
 followed by `c.teams += [t]` and a write through `e` used to be refused, as if growing
 `c.teams` moved the elements of every list inside it; it moves only the teams themselves, so

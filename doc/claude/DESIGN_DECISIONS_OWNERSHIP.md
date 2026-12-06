@@ -731,9 +731,12 @@ backends under strict stores and poisoning, and every control stayed refused).
 
 **Revisit when.** A collection keeps the elements of a collection field inside its own bytes (a
 fixed-size array field, a small-vector layout): a deeper place would then move with the
-growth.  An out-of-line child (`(L-OutOfLine)`) and a linked element type (heap.md
-`(H-LongRef)`) are records of their own too, but are not counted as element reads, so a
-growth still ends the places in them: sparing those is a separate change.
+growth.  An out-of-line child (`(L-OutOfLine)`) is a record of its own as well, and a link
+bound to it (`cur = &v[0].left`) keeps it across the growth for a read or a field write; a
+whole write or a `null` through such a link writes the SLOT in the element, which moves, and
+stays refused (`soundness/r02`, measured with five hundred appends).  A linked element type
+(heap.md `(H-LongRef)`) keeps its records too, and is still ended: sparing it is a separate
+change.
 Decided 2026-12-06 by the rules (`(B-Disturb)`, layout.md `(L-Ref)`), building @PLN236 P3.
 **Holds at:** `@C189` — `ContainerAt::deepest` and its merge (`src/scopes/disturbance.rs`),
 `compose_param_at` (`src/scopes/places.rs`), the walk's `reach` (`shake_places_deeper`,

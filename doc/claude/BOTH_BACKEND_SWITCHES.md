@@ -492,6 +492,14 @@ or view into an inner collection that reads a wrong value after its holder's con
 Guards `loft-suite/rules/binding/B-Disturb/a-growth-leaves-a-place-inside-a-collection-an-element-holds.loft`
 and `…/a-growth-ends-the-places-one-element-read-below-its-container.loft`.
 
+**A removal proved after the walk's current element (`@FR-I-Item`, @C190, default-ON, both
+backends, scope pass):** a removal from the walked vector reached only where `x#index < k`
+held, neither written since, leaves the loop variable a view (`scopes::index_proof`).
+**`LOFT_NO_INDEX_PROOF=1`** copies the loop variable at every removal again, so the mark in
+`while k > e#index { … v.remove(k) … } e.n += 100` is lost.  It is the first bisect step for a
+loop variable that reads or writes the wrong element after a removal in its walk.  Guards
+`loft-suite/rules/iteration/I-Item/a-removal-proved-after-the-current-element-leaves-the-loop-variable-a-view.loft`.
+
 **A match lowered once per arm (`@FR-M-Once`, default-ON, both backends, parse time):** a
 guarded arm folds its guard into its own condition (`parser::control::guarded_arm`), so a
 failed guard reaches the next arm by control flow and no arm is lowered twice;

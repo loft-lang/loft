@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P3 probe — a link whose own element is removed: the use cases and the alternatives (README.md § C14).
-// Use case: remove the LATER elements equal to the current one, then mark the current one.  The removed element is never the current one.  Today the mark is lost: `(I-Item)` copies the variable at any removal (`a:1 b:2`, an advice).
+// Use case: remove the LATER elements equal to the current one, then mark the current one.  The removed element is never the current one.  Every removal is reached only where `k > e#index` held, so it lies after the current element and the loop variable stays a view (@C190).
 // EXPECT: a:101 b:102
 struct Rec { n: integer, t: text }
 fn mk() -> vector<Rec> { [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }, Rec { n: 4, t: "four" }] }

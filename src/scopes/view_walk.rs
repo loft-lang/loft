@@ -2658,7 +2658,7 @@ impl ViewWalk<'_> {
         let deep_enough = |view: u16| {
             let depth = self.view_depth.get(&view).copied();
             depth.unwrap_or(u8::MAX) >= min_depth
-                && !reach.is_some_and(|r| depth.is_some_and(|d| d > r))
+                && reach.is_none_or(|r| depth.is_none_or(|d| d <= r))
         };
         let spared = |view: u16, place: (u16, u32)| -> bool {
             let (Some(removed), Some(held)) = (removal_keys.get(&place), self.view_keys.get(&view))
