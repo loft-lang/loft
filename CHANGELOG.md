@@ -53,6 +53,15 @@ captured to a `&` parameter the function may give a new record (it writes `null`
 nullable place): the closure would go on sharing the old record.  Build the closure after the
 call, or keep the value in a field of a struct the closure captures.
 
+**A call through a function value is checked as the call it makes.**  `g = spawn; g(v[1], v)`,
+the same through a lambda, and `f(v[1], v)` with `f` a function parameter are now refused
+where `spawn(v[1], v)` is — the function grows or removes from the vector it is handed while
+the element is still in use, and the write was lost or landed on the next element.  A
+closure that removes from a vector it captured, called with an element of it, is refused
+alike.  A function value that only reads, or that is handed values holding no collection
+(a `reduce` over records), runs as before.  Read the element before the call, or pass its
+index.
+
 **A link keeps naming places of one kind.**  `p = &l; p = &h[k]` — a link to a variable
 re-pointed to an element of a hash, a `sorted` or an `index` — is now refused, as the same
 re-point to a field or a vector element already was.  It used to put the element itself into

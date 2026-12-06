@@ -393,6 +393,24 @@ pub(super) fn copy_rule_locals(code: &Value, data: &Data) -> Option<HashSet<u16>
     })
 }
 
+/// `@FR-B-Copy` — is `Set(v, rhs)` a plain bind the copy rule covers?  An author's `=` of a
+/// projection or a place return.  Not a `&` link, a loop variable (`@FR-I-Item`), a match
+/// capture (`@FR-P-Cap-View`) or anything the lowering bound for itself.
+pub(super) fn plain_bind(f: &Function, v: u16, rhs: &Value) -> bool {
+    !f.name(v).starts_with('_')
+        && !f.is_compiler_generated(v)
+        && !matches!(f.tp(v).base(), Type::RefVar(_))
+        && !is_place_link(f, v)
+        && !f.is_amp_link(v)
+        && !f.is_amp_container_link(v)
+        && !f.text_payload_views.contains(&v)
+        && !f.group_write_views.contains_key(&v)
+        && !keyed_payload_view(f, v)
+        && !f.was_loop_var(v)
+        && !f.pattern_captures.contains(&v)
+        && !matches!(rhs.unspan(), Value::Var(src) if f.is_loop_step_view(*src))
+}
+
 /// `@FR-B-Copy` — the locals an identity comparison reads (`&a == &b`, `OpEqRef`/`OpNeRef`):
 /// two plain binds are two copies, so the answer is whether they are the SAME copy, and a bind
 /// kept as a view of its place would answer for the place instead.  The comparison observes the
@@ -2025,23 +2043,9 @@ impl ViewWalk<'_> {
         }
     }
 
-    /// `@FR-B-Copy` — is `Set(v, rhs)` a plain bind the copy rule covers?  An author's `=` of a
-    /// projection or a place return.  Not a `&` link, a loop variable (`@FR-I-Item`), a match
-    /// capture (`@FR-P-Cap-View`) or anything the lowering bound for itself.
+    /// `@FR-B-Copy` — [`plain_bind`] for this walk's function.
     fn is_plain_bind(&self, v: u16, rhs: &Value) -> bool {
-        let f = self.function;
-        !f.name(v).starts_with('_')
-            && !f.is_compiler_generated(v)
-            && !matches!(f.tp(v).base(), Type::RefVar(_))
-            && !is_place_link(f, v)
-            && !f.is_amp_link(v)
-            && !f.is_amp_container_link(v)
-            && !f.text_payload_views.contains(&v)
-            && !f.group_write_views.contains_key(&v)
-            && !keyed_payload_view(f, v)
-            && !f.was_loop_var(v)
-            && !f.pattern_captures.contains(&v)
-            && !matches!(rhs.unspan(), Value::Var(src) if f.is_loop_step_view(*src))
+        plain_bind(self.function, v, rhs)
     }
 
     /// Record a plain bind that was just opened as a view; one the function writes through takes

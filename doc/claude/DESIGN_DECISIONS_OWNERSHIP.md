@@ -634,3 +634,37 @@ and `binding/B-Ref-Repoint/a-record-link-to-a-variable-re-pointed-to-a-keyed-ele
 the @PLN236 probes `p3-field-links/element-link/c10j` `c10o`, `uncrossed/i10j`.
 **Catalogue:** narrows `(Col-Assign)` · K6 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C187 — A call through a function value answers as the call it makes
+
+**Decision.** A call through a function value hands its arguments to whatever the value holds,
+so `(B-Ref-Reshape)`'s call half asks it what it asks a call by name.  Where the value can
+hold one function — `g = spawn`, a lambda bound once — that function's facts answer: an
+element and its container handed to a `g` that grows or removes from it are refused, as
+`spawn(v[1], v)` is, and a `g` that only reads runs.  A closure disturbs what it captured as
+it disturbs a parameter, so `g(v[1])` with `g` removing from a captured `v` is refused, unless
+the element is dead where the closure disturbs `v` (the same liveness walk, on the closure's
+body with its captures as variables).  Where the value can hold any function — a parameter of
+the function making the call, a local given two — the call may grow or remove from every
+argument whose type reaches a collection or a record field, and is refused for a reference the
+call itself hands beside it: an element read (`f(v[1], v)`) or a `&` link.  A plain variable is
+not such a reference: `(B-View)` already copies it where a call through a function value can
+reach it, and its binding history (`acc = f(acc, x)` in a loop) is no alias.  **Why.** The
+call half read `Value::Call` alone, so the same program through `g = spawn; g(v[1], v)`, a
+lambda or a function parameter compiled and lost the callee's write, or landed it in the
+next element after a removal — in silence (P3-D13; `f1`–`f4`, `s7`).  `(B-View)` already
+says what the walk cannot see into counts as a write; this is its reshaping half.
+
+**Revisit when.** A function type can say that a parameter is only read, which lets an unknown
+callee hand an element and its container; or a program needs a keyed add inside a walk that
+reads the walked element after it: a keyed add moves the element (`(B-Disturb)`), measured
+— 500 adds lose the write through the walked record.
+Decided 2026-12-06 by the rules (`(B-View)`, `(B-Ref-Reshape)`), building @PLN236 K6.
+**Holds at:** `@C187` — the call half of `def_reshape_refusals`, `may_be_disturbed` and the
+capture liveness in `param_dead_at_disturbance` (`src/scopes/reshape_refusals.rs`, switch
+`LOFT_NO_FN_VALUE_RESHAPE=1`); `capture_view` (`src/scopes/disturbance.rs`); `(B-Ref-Reshape)`
+in [formal/binding.md](formal/binding.md); guard: the `loft-suite` cell
+`binding/B-Ref-Reshape/an-element-handed-with-its-container-through-a-function-value-is-refused`;
+the @PLN236 probes `p3-field-links/element-link/f1`–`f4`, `s7`.
+**Catalogue:** narrows `(B-Ref-Reshape)` · K6 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)

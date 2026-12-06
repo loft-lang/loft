@@ -333,7 +333,14 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   condition, not existence — `c = &v[0]; c.n = 1; v.remove(0);` is fine,
                   because the reference is dead at the disturbance.  The disturbance may
                   be in this frame or in anything the frame CALLS (`f(v[i], v)` where
-                  `f` removes from its container parameter, at any depth).
+                  `f` removes from its container parameter, at any depth).  A call through
+                  a FUNCTION VALUE is the same call: where the value can hold one function
+                  (`g = f`, a lambda bound once) that function answers, and a closure
+                  disturbs what it CAPTURED as it disturbs a parameter (`g(v[i])` with `g`
+                  removing from a captured `v`); where it can hold any (a parameter, a local
+                  given two), the call may grow or remove from every argument that reaches a
+                  collection or a record field, for a reference the call itself hands it —
+                  an element read or a `&` link (@C187).
                   A plain LOCAL bind is exempt and keeps compiling — it holds its copy
                   (B-Copy).  A plain PARAMETER is NOT exempt: it aliases the caller's
                   element exactly as a `&` one does (calls.md F-ParamHeap), so the rule

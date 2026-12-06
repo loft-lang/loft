@@ -1164,26 +1164,26 @@ fn disturbed_param_places(
     out
 }
 
-/// For a closure `d_nr`, rewrite `OpGetDbRef(__closure, off)` reads to synthetic variables so the
-/// inline disturbance producers and call-forwarding edges answer for captured containers too.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one rewrite per capture read form; a split is release work (M-file-split)"
-)]
-fn closure_capture_places(
-    data: &Data,
-    d_nr: u32,
-    database: Option<&crate::database::Stores>,
-) -> (
-    HashMap<ParamPlace, ParamDisturbance>,
-    Vec<(u32, u16, ParamPlace, ContainerAt)>,
-) {
+/// A closure's body with each capture read `OpGetDbRef(__closure, off)` turned into a variable
+/// of its own (typed as a stand-in collection), and the capture slot each such variable is
+/// (`CAPTURE_SLOT_BIT | off / 4`).  `None` for a definition that reads no capture.
+///
+/// The one rewrite both readers take: the disturbance producers below, and the call-side
+/// refusal that asks whether an argument is still live where the closure disturbs what it
+/// captured (`reshape_refusals`, @C187).
+pub(crate) struct CaptureView {
+    pub code: Value,
+    pub vars: Function,
+    pub slot_of_var: HashMap<u16, u16>,
+}
+
+pub(crate) fn capture_view(data: &Data, d_nr: u32) -> Option<CaptureView> {
     let def = data.def(d_nr);
     let function = &def.variables;
     let Some(clos_var) =
         (0..function.count()).find(|&v| function.is_argument(v) && function.name(v) == "__closure")
     else {
-        return (HashMap::default(), Vec::new());
+        return None;
     };
     let get_dbref = data.def_nr("OpGetDbRef");
     let mut fn_caps = Function::copy(function);
@@ -1208,9 +1208,35 @@ fn closure_capture_places(
             *n = Value::Var(cv);
         }
     });
-    if slot_of_var.is_empty() {
+    (!slot_of_var.is_empty()).then_some(CaptureView {
+        code,
+        vars: fn_caps,
+        slot_of_var,
+    })
+}
+
+/// For a closure `d_nr`, rewrite `OpGetDbRef(__closure, off)` reads to synthetic variables so the
+/// inline disturbance producers and call-forwarding edges answer for captured containers too.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one rewrite per capture read form; a split is release work (M-file-split)"
+)]
+fn closure_capture_places(
+    data: &Data,
+    d_nr: u32,
+    database: Option<&crate::database::Stores>,
+) -> (
+    HashMap<ParamPlace, ParamDisturbance>,
+    Vec<(u32, u16, ParamPlace, ContainerAt)>,
+) {
+    let Some(CaptureView {
+        code,
+        vars: fn_caps,
+        slot_of_var,
+    }) = capture_view(data, d_nr)
+    else {
         return (HashMap::default(), Vec::new());
-    }
+    };
     let mut out: HashMap<ParamPlace, ParamDisturbance> = HashMap::default();
     for (place, at) in grown_containers(&code, data, &fn_caps, database) {
         if let Some(&slot) = slot_of_var.get(&place.0) {
