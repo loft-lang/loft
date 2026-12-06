@@ -71,6 +71,12 @@ index.
 e: Neg { e: inner } } => { b.e = inner; } }` — and the same with `inner` captured out of `e` in
 a second `match`, or through a `&` parameter — left `b.e` empty.  It now holds `inner`.
 
+**An optional record returned from a field reads as absent when it is.**  `fn u(s: U) -> T
+{ s.u }` (or `-> &T`), where `u: T?` holds a plain record, answered a record of zeroes for an
+empty field — and an `if` of that field and a record built beside it returned the wrong
+value — with nothing said.  An empty field now comes back null, with the warning that a
+nullable value is stored into a non-null return.
+
 **An accessor that returns a lookup as a writable place compiles without a warning.**
 `fn tower_at(…) -> &Tower { ts.cells[q, r] }` drew "a nullable `Tower?` is stored into the
 return value", which stops a build that treats warnings as errors, while `-> &Tower?` is

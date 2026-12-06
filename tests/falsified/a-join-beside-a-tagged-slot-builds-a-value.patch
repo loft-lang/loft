@@ -1,0 +1,13 @@
+diff --git a/src/parser/arm_join.rs b/src/parser/arm_join.rs
+index abebf56075..1e1ee5fcd9 100644
+--- a/src/parser/arm_join.rs
++++ b/src/parser/arm_join.rs
+@@ -384,7 +384,7 @@ impl Parser {
+             self.data.def(self.context).returned().clone()
+         };
+         match self.tagged_pointer_type(sibling) {
+-            Some((_, pointer)) if self.return_leaves_its_slot(&returned) => pointer,
++            Some((_, pointer)) if false && self.return_leaves_its_slot(&returned) => pointer,
+             _ => Self::arm_expectation(sibling),
+         }
+     }
