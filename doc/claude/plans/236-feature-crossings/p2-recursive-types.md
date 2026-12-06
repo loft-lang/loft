@@ -32,7 +32,7 @@ check, the second starts at [§ The second batch](#the-second-batch--the-neighbo
 | `a09_gen` | a generator with `yield from` over a tree | 1 2 3 4 5 6 7 | holds ×3 |
 | `a10_closure` | a captured tree is shared (`L-CapHeap`) | 2 77 | holds ×3 |
 | `a11_vec` | `vector<Tree>`, `map` | 3 84 4,4,4 | holds ×3 |
-| `a12_tuple` | a tree as a tuple member returned by value | 2 4 99 2 | holds ×3 |
+| `a12_tuple` | a tree as a tuple member returned by value | 2 4 99 2 | holds ×3 — broke when @C182 made the member a link word (a read in line: a corrupt reference, a crash; found by main's F1 replay, 2026-12-06), fixed by `Parser::out_of_line_tuple_member` and its write; suite `layout/L-OutOfLine/a-tuple-member-of-a-recursive-type-is-a-child-wherever-it-sits` |
 | `a13_chain` | a read through an absent child, `??` | -1 1 | holds ×3 |
 | `a14_default` | declared defaults on a recursive struct | 7 7 true | holds ×3 |
 | `a15_roundtrip` | `{t:j}`, `{t}` and `Tree.parse` | true true | holds ×3 |

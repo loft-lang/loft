@@ -241,7 +241,8 @@ change even though the field pointer is unchanged.
               host on no cycle too (`h.u: Tree?`), so every place of `Tree?` is a slot of one
               shape (@PLN236 C18; `Data::field_is_out_of_line`).  For a STRUCT `τ` on such
               a cycle the slot of every `τ?` is that link word, `0` when absent: the field,
-              and a `vector<τ?>` element too, whose vector holds `child_rec<τ>` slots (a
+              a member of a record-backed tuple (read and written as the field is), and a
+              `vector<τ?>` element too, whose vector holds `child_rec<τ>` slots (a
               `vector<τ>` of it is an `array<τ>`), so a field, an element and a link are
               written alike as @C182 asks (`Data::element_is_link_word`).
 ```

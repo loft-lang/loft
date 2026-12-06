@@ -71,6 +71,10 @@ index.
 e: Neg { e: inner } } => { b.e = inner; } }` — and the same with `inner` captured out of `e` in
 a second `match`, or through a `&` parameter — left `b.e` empty.  It now holds `inner`.
 
+**A tuple holding an optional recursive value reads it right again.**  A function returning
+`(Tree?, integer)`, a struct field of that tuple type or a vector of them read the tree from
+the wrong bytes: a panic, a crash, or a wrong answer with nothing said.
+
 **`v[e#index]` reads `e` after an insert or a removal before it in the loop.**  The index
 moved with its element only at the next step; now it follows at the move itself.  A move made
 inside a called function is not followed yet.

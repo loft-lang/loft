@@ -1,0 +1,14 @@
+diff --git a/src/parser/members.rs b/src/parser/members.rs
+index fc8822eeb1..3fc6200eba 100644
+--- a/src/parser/members.rs
++++ b/src/parser/members.rs
+@@ -1343,7 +1343,8 @@ impl Parser {
+         elem_tp: &Type,
+         value: &Value,
+     ) -> Option<Value> {
+-        if self.first_pass
++        if true
++            || self.first_pass
+             || tuple_d_nr == u32::MAX
+             || !self.data.field_is_out_of_line(tuple_d_nr, i)
+         {
