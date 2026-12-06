@@ -71,6 +71,10 @@ index.
 e: Neg { e: inner } } => { b.e = inner; } }` — and the same with `inner` captured out of `e` in
 a second `match`, or through a `&` parameter — left `b.e` empty.  It now holds `inner`.
 
+**`v[e#index]` reads `e` after an insert or a removal before it in the loop.**  The index
+moved with its element only at the next step; now it follows at the move itself.  A move made
+inside a called function is not followed yet.
+
 **A stored reference into a tuple element of a vector is refused.**  The vector moves such a
 record when an element before it is removed, and the reference then read its neighbour; make the
 element a struct, whose records keep their place.
