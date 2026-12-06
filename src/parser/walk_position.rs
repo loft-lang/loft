@@ -1465,13 +1465,7 @@ impl Parser {
         let sources = unwritten_source_vars(&lp.operators[1..], src_places, &vec_expr, env.op_ids);
         for stmt in &mut lp.operators[1..] {
             rewrite_walk_last_in_body(stmt, iter_var, slice_bounds, &last_call, env.op_ids);
-            if !sources.is_empty()
-                && !crate::env_once!(std::env::var_os("LOFT_NO_SOURCE_INDEX_FOLLOW").is_some())
-            {
-                follow_source_index_reads(
-                    stmt, iter_var, walk_var, &sources, &live_vec, env.op_ids,
-                );
-            }
+            follow_source_index_reads(stmt, iter_var, walk_var, &sources, &live_vec, env.op_ids);
             self.rewrite_walk_remove_in_body(
                 stmt,
                 iter_var,
@@ -2402,6 +2396,9 @@ fn follow_source_index_reads(
     live_vec: &Value,
     ids: WalkOpIds,
 ) {
+    if sources.is_empty() {
+        return;
+    }
     // The element reads: `OpGetVector(v, size, i)` and its nullable twin, `OpVectorRef(v, i)`
     // (a linked element) and its nullable twin.
     if let Value::Call(d, args) = node
@@ -2431,6 +2428,9 @@ fn unwritten_source_vars(
     vec_expr: &Value,
     ids: WalkOpIds,
 ) -> Vec<u16> {
+    if crate::env_once!(std::env::var_os("LOFT_NO_SOURCE_INDEX_FOLLOW").is_some()) {
+        return Vec::new();
+    }
     let own = match vec_expr.unspan() {
         Value::Var(w) => Some(*w),
         _ => None,
