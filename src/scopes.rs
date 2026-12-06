@@ -96,6 +96,8 @@ mod handles;
 mod handoff;
 pub(crate) use handoff::handle_handoff;
 mod index_proof;
+mod link_reaim;
+pub(crate) use link_reaim::rewrite_program as reaim_element_links;
 mod inline_returns;
 mod insert_free;
 mod join_rewrite;

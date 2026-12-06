@@ -266,7 +266,7 @@ fn breaks(t: &Value) -> bool {
 }
 
 /// Every variable `n` may write: a `Set` target, or a variable handed by reference.
-fn written_vars(n: &Value, data: &Data) -> HashSet<u16> {
+pub(super) fn written_vars(n: &Value, data: &Data) -> HashSet<u16> {
     let mut out = HashSet::new();
     n.walk(&mut |c| match c {
         Value::Set(v, _) => {

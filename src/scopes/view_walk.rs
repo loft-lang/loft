@@ -668,6 +668,8 @@ pub(super) struct ViewWalk<'a> {
     slots_set: HashSet<u16>,
     /// @C190 — the removals proved to lie after a walk's current element.
     proven: super::index_proof::ProvenRemovals,
+    /// @C191 — the re-aim mode ([`Self::link_reaims`]); `None` in every other walk.
+    reaim: Option<super::link_reaim::Reaim>,
 }
 
 /// One write [`ViewWalk::place_writes`] found: the place, its depth, its literal root index,
@@ -745,6 +747,51 @@ impl ViewWalk<'_> {
         Vec<WriteBack>,
         Vec<u16>,
     ) {
+        let mut walk = Self::start(
+            code,
+            function,
+            data,
+            cross_frame,
+            disturbed,
+            database,
+            start_line,
+            seeds,
+            copy_rule,
+        );
+        walk.walk_block(std::slice::from_ref(code));
+        walk.end_backs();
+        let reached = seeds
+            .iter()
+            .map(|(v, _, _)| *v)
+            .filter(|v| walk.shaken.contains_key(v) || walk.out.contains_key(v))
+            .collect();
+        // `@FR-R-WriteBack` — the binds written back whose copy nothing condemned: spared.
+        let mut spared: Vec<u16> = walk
+            .written_back
+            .keys()
+            .copied()
+            .filter(|v| !walk.out.contains_key(v))
+            .collect();
+        spared.sort_unstable();
+        (walk.out, reached, walk.write_backs, spared)
+    }
+
+    /// The walk's state before its first statement (see [`Self::run_seeded`]).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "run's arguments plus the seeds and the copy rule"
+    )]
+    fn start<'a>(
+        code: &Value,
+        function: &'a Function,
+        data: &'a Data,
+        cross_frame: Option<&'a RemovedParams>,
+        disturbed: Option<&'a DisturbedParams>,
+        database: Option<&'a crate::database::Stores>,
+        start_line: u32,
+        seeds: &[(u16, u16, u32)],
+        copy_rule: Option<HashSet<u16>>,
+    ) -> ViewWalk<'a> {
         let has_fnref =
             (0..function.count()).any(|v| matches!(function.tp(v).base(), Type::Function(..)));
         let (fnref_targets, fnref_captures) = if has_fnref {
@@ -763,7 +810,7 @@ impl ViewWalk<'_> {
                 (!others.is_empty()).then_some((v, others))
             })
             .collect();
-        let mut walk = ViewWalk {
+        ViewWalk {
             function,
             data,
             open: vec![seeds.to_vec()],
@@ -799,23 +846,38 @@ impl ViewWalk<'_> {
             tail_binds: HashSet::default(),
             slots_set: HashSet::default(),
             proven: super::index_proof::ProvenRemovals::of(code, data),
-        };
+            reaim: None,
+        }
+    }
+
+    /// @C191 — the growths in `code`'s own frame a `&` element link can be bound again after:
+    /// each statement, the link, and the projection that binds it (`scopes::link_reaim`).
+    /// The walk runs as the refusal's does, with one difference: an inline growth in source
+    /// order that would end a qualifying link leaves it open and is remembered; a later use of
+    /// the link makes it a re-bind to write.
+    pub(super) fn link_reaims(
+        code: &Value,
+        function: &Function,
+        data: &Data,
+        removed: &RemovedParams,
+        disturbed: Option<&DisturbedParams>,
+        database: &crate::database::Stores,
+        start_line: u32,
+    ) -> Vec<(*const Value, u16, Value)> {
+        let mut walk = Self::start(
+            code,
+            function,
+            data,
+            Some(removed),
+            disturbed,
+            Some(database),
+            start_line,
+            &[],
+            None,
+        );
+        walk.reaim = Some(super::link_reaim::Reaim::of(code));
         walk.walk_block(std::slice::from_ref(code));
-        walk.end_backs();
-        let reached = seeds
-            .iter()
-            .map(|(v, _, _)| *v)
-            .filter(|v| walk.shaken.contains_key(v) || walk.out.contains_key(v))
-            .collect();
-        // `@FR-R-WriteBack` — the binds written back whose copy nothing condemned: spared.
-        let mut spared: Vec<u16> = walk
-            .written_back
-            .keys()
-            .copied()
-            .filter(|v| !walk.out.contains_key(v))
-            .collect();
-        spared.sort_unstable();
-        (walk.out, reached, walk.write_backs, spared)
+        walk.reaim.map(|r| r.confirmed).unwrap_or_default()
     }
 
     fn walk_block(&mut self, stmts: &[Value]) {
@@ -906,6 +968,9 @@ impl ViewWalk<'_> {
                     Value::If(_, _, _) | Value::Block(_) | Value::Insert(_)
                 ) =>
             {
+                if let Some(r) = self.reaim.as_mut() {
+                    r.at_statement(stmt);
+                }
                 self.note_binding_depth(stmt);
                 // A `match` payload binding (`_mv_<field>_N`) bound in an arm of this value
                 // belongs to the block that holds the statement, not to the arm: a value read
@@ -937,6 +1002,7 @@ impl ViewWalk<'_> {
                 // subject reassigned inside a branch arm disturbing nothing at all.
                 self.disturb(stmt);
                 self.record_target(stmt);
+                self.reaim_after(stmt);
             }
             other => self.leaf(other),
         }
@@ -1370,6 +1436,12 @@ impl ViewWalk<'_> {
             }
         }
         // A growth ends the views deeper than the container it grows (`shake_places_keyed`).
+        // @C191 — in the re-aim mode a link the statement can be followed past stays open.
+        let followed = self.followable_links(stmt);
+        let before: Vec<(u16, Option<Disturbance>, Option<Disturbance>)> = followed
+            .iter()
+            .map(|v| (*v, self.shaken.get(v).copied(), self.out.get(v).copied()))
+            .collect();
         for (place, at) in grown_containers(stmt, self.data, self.function, self.database) {
             self.shake_deeper_through_views(
                 place,
@@ -1378,6 +1450,25 @@ impl ViewWalk<'_> {
                 ViewCause::Grown,
                 Some(at.deepest),
             );
+        }
+        for (view, shaken, out) in before {
+            if self.shaken.get(&view).copied() == shaken {
+                continue;
+            }
+            match shaken {
+                Some(d) => self.shaken.insert(view, d),
+                None => self.shaken.remove(&view),
+            };
+            match out {
+                Some(d) => self.out.insert(view, d),
+                None => self.out.remove(&view),
+            };
+            if let Some(r) = self.reaim.as_mut() {
+                r.pending
+                    .entry(view)
+                    .or_default()
+                    .push(std::ptr::from_ref(stmt));
+            }
         }
         let mut established = established_stores(stmt, self.function, self.data, Establish::Inline);
         if let Some(t) = self.null_released(stmt) {
@@ -1745,6 +1836,9 @@ impl ViewWalk<'_> {
     /// is not live ACROSS the event (`@FR-B-View`, OWNERSHIP_MODEL.md § "A view lasts as
     /// long as the thing it names"; loft#2349).
     fn leaf(&mut self, stmt: &Value) {
+        if let Some(r) = self.reaim.as_mut() {
+            r.at_statement(stmt);
+        }
         self.step_backs(stmt);
         self.note_binding_depth(stmt);
         if let Some(early) = self.callee_argument_uses(stmt) {
@@ -1761,6 +1855,40 @@ impl ViewWalk<'_> {
         }
         self.record_target(stmt);
         self.backs_here.clear();
+        self.reaim_after(stmt);
+    }
+
+    /// @C191 — the links a growth in `stmt` may leave open in the re-aim mode: bound by a pure
+    /// projection, not ended by any event yet, not named by `stmt`, which a block holds, and
+    /// not the loop's edge, whose growth comes before uses of the next turn.
+    fn followable_links(&self, stmt: &Value) -> Vec<u16> {
+        let Some(r) = self.reaim.as_ref() else {
+            return Vec::new();
+        };
+        if self.loop_edge != 0 || !r.placeable.contains(&std::ptr::from_ref(stmt)) {
+            return Vec::new();
+        }
+        let mut named = HashSet::default();
+        stmt.walk(&mut |n| {
+            if let Value::Var(x) = n {
+                named.insert(*x);
+            }
+        });
+        r.binds
+            .keys()
+            .copied()
+            .filter(|e| !named.contains(e) && !self.shaken.contains_key(e))
+            .collect()
+    }
+
+    /// @C191 — after a statement: the binds it ends or records (`Reaim::after_statement`).
+    fn reaim_after(&mut self, stmt: &Value) {
+        let Some(mut r) = self.reaim.take() else {
+            return;
+        };
+        let open: HashSet<u16> = self.open.iter().flatten().map(|(v, _, _)| *v).collect();
+        r.after_statement(stmt, self.function, self.data, &|v| open.contains(&v));
+        self.reaim = Some(r);
     }
 
     /// loft#2349 — the variable reads that sit inside the arguments of the ONE call in
