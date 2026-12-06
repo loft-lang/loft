@@ -1,0 +1,405 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps): a guard whose answer the compiler knows
+//! A rebound parameter's store, owned by a slot of its own (@PLN239 P4 S2, `@FR-F-ParamRebind`).
+//!
+//! A heap parameter `c` rebound in the body holds the caller's store until its first rebind
+//! and a store of its own after it.  The scope pass records the caller's store at entry,
+//! `OpPutRef(w, c)`, and guards every release of `c` against it: `OpFreeRefIfDistinct(c, w)`
+//! before each rebind (the store the previous rebind made) and at each exit.  The guard asks at
+//! run time whether `c` was rebound.
+//!
+//! Where every rebind makes a store the caller does not hold, `w` can OWN that store instead:
+//! null at entry, `OpPutRef(w, c)` after each rebind, and each guard the plain `OpFreeRef(w)`.
+//! The witness stops being `skip_free` (it was, so as never to free the caller's store).
+//! At every guard `w` then holds exactly the store the guard would free, and the sentinel where
+//! it would free nothing (a free of the sentinel is a no-op on both backends,
+//! `@FR-H-FreeNull`).  So the release is decided at compile time and nothing is told apart at
+//! run time.
+//!
+//! A rebind makes a store the caller does not hold when it is a mint into `c`
+//! (`OpInitRefSentinel(c); OpDatabase(c, …)`) or a call `c = f(…, buf)` whose callee answers
+//! its buffer on every exit ([`answers_live_buffer`]) and whose `buf` is a local that only
+//! callees write.  Anything else keeps the guards: a rebind to another parameter or to a call
+//! that may answer an argument (`c = pick(c, d)`), `c` written any other way, or `w` named
+//! anywhere but its init, the entry put and the guards — which is how a returned parameter
+//! (`if OpDistinctStore(c, w) …` at the exit) stays as it is.
+//!
+//! `LOFT_NO_PARAM_REBIND_OWNER=1` keeps every guard; `LOFT_PARAM_REBIND=report` lists the
+//! parameters it rewrites, `LOFT_PARAM_REBIND=misses` the ones it keeps and why.
+
+use super::buffer_guards::{answers_live_buffer, writes_slot_here};
+use crate::data::{Data, DefType, Type, Value};
+
+struct Ops {
+    field: u32,
+    guarded: u32,
+    put: u32,
+    free: u32,
+    sentinel: u32,
+    mint: u32,
+}
+
+fn var_is(v: &Value, x: u16) -> bool {
+    matches!(v.unspan(), Value::Var(y) if *y == x)
+}
+
+fn call_is(v: &Value, op: u32, args: &[u16]) -> bool {
+    matches!(v.unspan(), Value::Call(g, a) if *g == op && a.len() == args.len()
+        && a.iter().zip(args).all(|(p, q)| var_is(p, *q)))
+}
+
+/// The heap parameters a function records at entry: `OpPutRef(w, c)`, `c` a by-value
+/// argument, `w` a local.
+fn entry_witnesses(code: &Value, data: &Data, ops: &Ops, d: u32) -> Vec<(u16, u16)> {
+    let vars = data.def(d).variables();
+    let mut found = Vec::new();
+    code.any_node(&mut |n| {
+        if let Value::Call(g, a) = n
+            && *g == ops.put
+            && let [w, c] = a.as_slice()
+            && let (Value::Var(w), Value::Var(c)) = (w.unspan(), c.unspan())
+            && vars.is_argument(*c)
+            && !vars.is_argument(*w)
+            && !vars.is_captured(*c)
+            && !vars.is_captured(*w)
+            && !matches!(vars.tp(*c).base(), Type::RefVar(_))
+        {
+            found.push((*c, *w));
+        }
+        false
+    });
+    found
+}
+
+/// A local `buf` that only a call writes: its init, its frees and the call arguments are all it
+/// is named in, so its store is one a callee minted and never the caller's.
+fn fresh_buffer(code: &Value, buf: u16, data: &Data, d: u32, free: u32) -> bool {
+    let vars = data.def(d).variables();
+    if vars.is_argument(buf) || vars.is_captured(buf) {
+        return false;
+    }
+    let mut ok = true;
+    code.any_node(&mut |n| {
+        match n {
+            Value::Set(x, val) if *x == buf => {
+                ok &= matches!(val.unspan(), Value::Null);
+            }
+            // A free of the buffer (on a path the call did not run, where it is null) puts no
+            // store into it.
+            Value::Call(g, a) if *g == free && a.len() == 1 && var_is(&a[0], buf) => {}
+            Value::Call(g, a) if a.iter().any(|x| var_is(x, buf)) => {
+                // Only as a user callee's last argument, its buffer.
+                ok &= !data.def(*g).name().starts_with("Op")
+                    && a.iter().filter(|x| var_is(x, buf)).count() == 1
+                    && a.last().is_some_and(|x| var_is(x, buf));
+            }
+            Value::Iter(x, ..)
+            | Value::TupleGet(x, _)
+            | Value::TuplePut(x, _, _)
+            | Value::FnRef(_, x, _)
+            | Value::FnRefDnr(x) => ok &= *x != buf,
+            _ => {}
+        }
+        false
+    });
+    ok
+}
+
+/// The statements of a statement list: a block's, a loop's or an `Insert`'s.
+fn list(n: &Value) -> Option<&[Value]> {
+    match n {
+        Value::Block(bl) | Value::Loop(bl) => Some(&bl.operators),
+        Value::Insert(ops) => Some(ops),
+        _ => None,
+    }
+}
+
+fn list_mut(n: &mut Value) -> Option<&mut Vec<Value>> {
+    match n {
+        Value::Block(bl) | Value::Loop(bl) => Some(&mut bl.operators),
+        Value::Insert(ops) => Some(ops),
+        _ => None,
+    }
+}
+
+/// A rebind of `c` in a statement list, found at its guard.
+#[derive(Clone, Copy)]
+struct Rebind {
+    /// The statement after which `c` names its new store.
+    value: usize,
+    /// The writes of `c`'s slot the sequence makes (the guard not counted).
+    writes: usize,
+    /// Its store is one the caller does not hold.
+    fresh: bool,
+}
+
+/// The rebind that starts with the guard `o[i]`, if `o[i]` is not an exit's guard:
+/// `OpInitRefSentinel(c)` then a mint into `c` or `c = f(…, buf)`; or a vector's
+/// `OpDatabase(x, …)` then `c = OpGetField(x, 0, …)`.
+fn rebind_at(o: &[Value], i: usize, c: u16, w: u16, cx: &Cx) -> Option<Rebind> {
+    let ops = cx.ops;
+    let next = o.get(i + 1)?;
+    let value = o.get(i + 2);
+    if call_is(next, ops.sentinel, &[c]) {
+        let fresh = value.is_some_and(|v| fresh_rebind(v, c, w, cx));
+        return Some(Rebind {
+            value: i + 2,
+            writes: 2,
+            fresh,
+        });
+    }
+    if let Value::Call(g, a) = next.unspan()
+        && *g == ops.mint
+        && let Some(Value::Var(x)) = a.first().map(Value::unspan)
+        && *x != c
+        && let Some(Value::Set(y, val)) = value.map(Value::unspan)
+        && *y == c
+        && matches!(val.unspan(), Value::Call(f, b) if *f == ops.field
+            && b.first().is_some_and(|v| var_is(v, *x)))
+    {
+        let fresh = minted_only(cx.code, *x, cx);
+        return Some(Rebind {
+            value: i + 2,
+            writes: 1,
+            fresh,
+        });
+    }
+    None
+}
+
+/// A local that only ever holds null or a store minted into it.
+fn minted_only(code: &Value, x: u16, cx: &Cx) -> bool {
+    let vars = cx.data.def(cx.d).variables();
+    if vars.is_argument(x) || vars.is_captured(x) {
+        return false;
+    }
+    !code.any_node(&mut |n| match n {
+        Value::Set(y, val) => *y == x && !matches!(val.unspan(), Value::Null),
+        Value::Call(g, a) => {
+            *g != cx.ops.mint
+                && a.first().is_some_and(|v| var_is(v, x))
+                && writes_slot_here(n, x, cx.data, true)
+        }
+        _ => false,
+    })
+}
+
+/// Is `op` the value of a rebind that makes a store the caller does not hold?
+fn fresh_rebind(op: &Value, c: u16, w: u16, cx: &Cx) -> bool {
+    match op.unspan() {
+        Value::Call(g, a) => *g == cx.ops.mint && a.first().is_some_and(|x| var_is(x, c)),
+        Value::Set(x, val) if *x == c => match val.unspan() {
+            Value::Call(f, a) => {
+                let Some(Value::Var(buf)) = a.last().map(Value::unspan) else {
+                    return false;
+                };
+                *buf != c
+                    && *buf != w
+                    && !a[..a.len() - 1].iter().any(|x| var_is(x, *buf))
+                    && cx.data.def(*f).def_type == DefType::Function
+                    && answers_live_buffer(cx.data, *f, &mut Vec::new())
+                    && fresh_buffer(cx.code, *buf, cx.data, cx.d, cx.ops.free)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// A write that can change which store `c` names: `writes_slot_here`, less the operations
+/// that only change the contents of the store it names (`OpClear*`, `OpAppend*`).
+fn rebinds_slot(n: &Value, c: u16, data: &Data) -> bool {
+    writes_slot_here(n, c, data, false)
+        && !matches!(n, Value::Call(g, a) if a.first().is_some_and(|x| var_is(x, c))
+            && { let name = data.def(*g).name(); name.starts_with("OpClear") || name.starts_with("OpAppend") })
+}
+
+/// What the checks read: the function, its body, the operators.
+struct Cx<'a> {
+    data: &'a Data,
+    d: u32,
+    code: &'a Value,
+    ops: &'a Ops,
+}
+
+/// Why the pair `(c, w)` keeps its guards, or `Ok` with the number of rebinds.
+fn verdict(c: u16, w: u16, cx: &Cx) -> Result<usize, &'static str> {
+    let (code, ops) = (cx.code, cx.ops);
+    // `w`: its null init, the entry put, and the guards — every `Var(w)` one of those.
+    let mut uses = 0usize;
+    let mut allowed = 0usize;
+    let mut bad_init = false;
+    let mut puts = 0usize;
+    code.any_node(&mut |n| {
+        match n {
+            Value::Var(x) if *x == w => uses += 1,
+            Value::Set(x, val) if *x == w => bad_init |= !matches!(val.unspan(), Value::Null),
+            Value::Iter(x, ..)
+            | Value::TupleGet(x, _)
+            | Value::TuplePut(x, _, _)
+            | Value::FnRef(_, x, _)
+            | Value::FnRefDnr(x) => bad_init |= *x == w,
+            _ if call_is(n, ops.guarded, &[c, w]) => allowed += 1,
+            _ if call_is(n, ops.put, &[w, c]) => {
+                allowed += 1;
+                puts += 1;
+            }
+            _ => {}
+        }
+        false
+    });
+    // The entry put is a statement of its own, so the rewrite can take it out.
+    let mut put_statements = 0usize;
+    code.any_node(&mut |n| {
+        if let Some(o) = list(n) {
+            put_statements += o.iter().filter(|s| call_is(s, ops.put, &[w, c])).count();
+        }
+        false
+    });
+    if bad_init || uses != allowed || puts != 1 || put_statements != 1 {
+        return Err("witness used");
+    }
+    let mut writes = 0usize;
+    code.any_node(&mut |n| {
+        writes += usize::from(rebinds_slot(n, c, cx.data));
+        false
+    });
+    let (mut rebinds, mut guards, mut expected, mut fresh) = (0usize, 0usize, 0usize, true);
+    code.any_node(&mut |n| {
+        if let Some(o) = list(n) {
+            for i in 0..o.len() {
+                if !call_is(&o[i], ops.guarded, &[c, w]) {
+                    continue;
+                }
+                guards += 1;
+                if let Some(r) = rebind_at(o, i, c, w, cx) {
+                    rebinds += 1;
+                    expected += r.writes;
+                    fresh &= r.fresh;
+                }
+            }
+        }
+        false
+    });
+    if !fresh {
+        return Err("rebind to a store the caller may hold");
+    }
+    if rebinds == 0 {
+        return Err("no rebind");
+    }
+    // Each guard and each rebind's own writes; nothing else may change what `c` names.
+    if writes != guards + expected {
+        return Err("written");
+    }
+    Ok(rebinds)
+}
+
+/// The rewrite of one accepted pair, over every statement list.
+fn apply(code: &mut Value, c: u16, w: u16, cx_ops: &Ops, data: &Data, d: u32) {
+    // The rebind positions are read on a copy, so the checks see the body as it was.
+    let snapshot = code.clone();
+    let cx = Cx {
+        data,
+        d,
+        code: &snapshot,
+        ops: cx_ops,
+    };
+    code.map_nodes(&mut |n| {
+        let Some(o) = list_mut(n) else {
+            return;
+        };
+        let values: Vec<usize> = (0..o.len())
+            .filter(|&i| call_is(&o[i], cx.ops.guarded, &[c, w]))
+            .filter_map(|i| rebind_at(o, i, c, w, &cx).map(|r| r.value))
+            .collect();
+        let old = std::mem::take(o);
+        for (k, mut op) in old.into_iter().enumerate() {
+            if call_is(&op, cx.ops.put, &[w, c]) {
+                continue;
+            }
+            if call_is(&op, cx.ops.guarded, &[c, w]) {
+                *op.unspan_mut() = Value::Call(cx.ops.free, vec![Value::Var(w)]);
+            }
+            o.push(op);
+            if values.contains(&k) {
+                o.push(Value::Call(cx.ops.put, vec![Value::Var(w), Value::Var(c)]));
+            }
+        }
+    });
+}
+
+/// The rewrite over every function: the number of parameters whose guards it decided.
+pub fn rewrite_program(data: &mut Data) -> usize {
+    if crate::keys::env_set("LOFT_NO_PARAM_REBIND_OWNER") {
+        return 0;
+    }
+    let mode = std::env::var("LOFT_PARAM_REBIND").unwrap_or_default();
+    let ops = Ops {
+        field: data.def_nr("OpGetField"),
+        guarded: data.def_nr("OpFreeRefIfDistinct"),
+        put: data.def_nr("OpPutRef"),
+        free: data.def_nr("OpFreeRef"),
+        sentinel: data.def_nr("OpInitRefSentinel"),
+        mint: data.def_nr("OpDatabase"),
+    };
+    let mut total = 0usize;
+    for d in 0..data.definitions() {
+        let def = data.def(d);
+        if def.def_type != DefType::Function
+            || matches!(def.code(), Value::Null)
+            || def.is_operator()
+            || !def.rust().is_empty()
+            || !def.native().is_empty()
+            || matches!(def.returned, Type::Iterator(..))
+        {
+            continue;
+        }
+        let pairs = entry_witnesses(def.code(), data, &ops, d);
+        let mut accepted = Vec::new();
+        for (c, w) in pairs {
+            let vars = data.def(d).variables();
+            let cx = Cx {
+                data,
+                d,
+                code: data.def(d).code(),
+                ops: &ops,
+            };
+            match verdict(c, w, &cx) {
+                Ok(n) => {
+                    if mode == "report" {
+                        eprintln!(
+                            "param-rebind\t{}\t{}\t{n} rebind(s)",
+                            data.def(d).name(),
+                            vars.name(c)
+                        );
+                    }
+                    accepted.push((c, w));
+                }
+                Err(why) => {
+                    if mode == "misses" {
+                        eprintln!(
+                            "param-rebind-miss\t{}\t{}\t{why}",
+                            data.def(d).name(),
+                            vars.name(c)
+                        );
+                    }
+                }
+            }
+        }
+        if accepted.is_empty() || mode == "report" || mode == "misses" {
+            total += accepted.len();
+            continue;
+        }
+        total += accepted.len();
+        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        for (c, w) in accepted {
+            apply(&mut code, c, w, &ops, data, d);
+            // The witness was `skip_free` because it named the caller's store; now it owns
+            // what the body made, and the interpreter drops a `skip_free` slot's free.
+            data.definitions[d as usize].variables.clear_skip_free(w);
+        }
+        data.definitions[d as usize].code = code;
+    }
+    total
+}

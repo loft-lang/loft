@@ -80,6 +80,9 @@ pub fn close_program(data: &mut Data, database: &mut crate::database::Stores) {
     // answer; after the rewrites that inline a call or reshape a body.
     crate::opt::buffer_guards::rewrite_program(data);
     laps.lap("buffer_guards");
+    // @PLN239 P4 S2 — a rebound parameter's store, owned by its entry witness.
+    crate::opt::param_rebind::rewrite_program(data);
+    laps.lap("param_rebind");
     // @PLN239 P1c S4 — a closure build that runs once per frame displaces no capture.
     crate::opt::prebuild_guards::rewrite_program(data);
     laps.lap("prebuild_guards");
