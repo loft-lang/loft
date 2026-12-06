@@ -424,10 +424,12 @@ fn assert_ref_param_reassign(mode: &str, env: &[(&str, &str)]) {
     );
     // The notice is for a capture, which only the reassignment copies (`@FR-P-Cap-View`); the
     // plain bind `p_write` copies because a bind means a copy (`@FR-B-Copy`), and is not told.
+    // `reset(s)` writes its new value INTO the place `s` names (@C185), so the reason names the
+    // part of `s` the call gives a whole new value.
     assert!(
         err.contains(
-            "in `k_write`, `xs` was copied out of `s` because `s` is reassigned while `xs` is in \
-             use"
+            "in `k_write`, `xs` was copied out of `s` because the part of `s` that holds it is \
+             given a whole new value inside the call to `reset` while `xs` is in use"
         ),
         "[{mode}] `k_write` writes through its capture after `s` is reassigned — the copy is owed \
          and the author is told\n{err}"
