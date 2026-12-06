@@ -826,6 +826,10 @@ impl Parser {
         let mut tuple_elems = Vec::with_capacity(elems_vec.len());
         for (i, et) in elems_vec.iter().enumerate() {
             let elem_pos = pos + u32::from(offsets[i]);
+            if let Some(read) = self.out_of_line_tuple_member(tuple_d_nr, i, et, elem_pos, code) {
+                tuple_elems.push(read);
+                continue;
+            }
             // @PLN25 — a member declared `S?` is stored behind its tag, so its bytes
             // here are the discriminant followed by the payload.
             if let Some(tagged) = self.tuple_elem_tag_read(tuple_d_nr, i, code, elem_pos, et) {
@@ -1221,6 +1225,12 @@ impl Parser {
                 // so a saturating placeholder is safe and keeps the
                 // arithmetic well-defined across both profiles.
                 let elem_pos = base_pos.saturating_add(offsets[i]);
+                if let Some(linked) = self.out_of_line_tuple_member_write(
+                    tuple_d_nr, i, ref_code, elem_pos, elem_tp, &value_i,
+                ) {
+                    ops.push(linked);
+                    continue;
+                }
                 if let Some(tagged) =
                     self.tuple_elem_tag_write(tuple_d_nr, i, ref_code, elem_pos, elem_tp, &value_i)
                 {
@@ -1303,6 +1313,12 @@ impl Parser {
         for (i, elem_tp) in elems_vec.iter().enumerate() {
             let elem_pos = base_pos.saturating_add(offsets[i]);
             let elem_val = Value::TupleGet(tmp, i as u16);
+            if let Some(linked) = self.out_of_line_tuple_member_write(
+                tuple_d_nr, i, ref_code, elem_pos, elem_tp, &elem_val,
+            ) {
+                ops.push(linked);
+                continue;
+            }
             if let Some(tagged) =
                 self.tuple_elem_tag_write(tuple_d_nr, i, ref_code, elem_pos, elem_tp, &elem_val)
             {
@@ -1312,6 +1328,37 @@ impl Parser {
             ops.extend(self.emit_set_one_element(ref_code, elem_pos, elem_tp, elem_val));
         }
         ops
+    }
+
+    /// `@FR-L-OutOfLine`, `@C182` — the write of tuple member `i` where it is a LINK WORD, the
+    /// mirror of [`Self::out_of_line_tuple_member`]: the struct field's own write
+    /// ([`Self::out_of_line_set`]) at the member's offset.  `None` for a member held in line.
+    /// Written in line, a record was copied over the four-byte word and its neighbours.
+    pub(crate) fn out_of_line_tuple_member_write(
+        &mut self,
+        tuple_d_nr: u32,
+        i: usize,
+        ref_code: &Value,
+        elem_pos: u16,
+        elem_tp: &Type,
+        value: &Value,
+    ) -> Option<Value> {
+        if self.first_pass
+            || tuple_d_nr == u32::MAX
+            || !self.data.field_is_out_of_line(tuple_d_nr, i)
+        {
+            return None;
+        }
+        let kt = self.out_of_line_kt(elem_tp);
+        let field = self.cl(
+            "OpGetField",
+            &[
+                ref_code.clone(),
+                Value::Int(i32::from(elem_pos)),
+                Value::Int(kt),
+            ],
+        );
+        Some(self.out_of_line_set(field, kt, value))
     }
 
     /// The tagged READ for tuple element `i`, or `None` when that element is not a tagged
