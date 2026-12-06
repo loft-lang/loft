@@ -14238,13 +14238,8 @@ use a separate collection or add after the loop"
     pub(crate) fn param_written_into(&self, v: u16) -> bool {
         // A template's TYPE VARIABLE (`slot: &B.Item`) is no record yet: its instances take the
         // lowering the template chose, and an `integer` instance cannot take a record copy.
-        // A TUPLE is a value with its own write channel through `&` (`(T-Ref)`), not a record
-        // a write lands in: its instance keeps the lowering it had.
         let record = |tp: &Type| match tp.base() {
-            Type::Reference(d, _) => {
-                !self.data.is_type_var_placeholder(*d)
-                    && !self.data.def(*d).name().starts_with("__tuple<")
-            }
+            Type::Reference(d, _) => !self.data.is_type_var_placeholder(*d),
             Type::Enum(_, true, _) => {
                 !crate::env_once!(std::env::var_os("LOFT_NO_ENUM_NULLABLE_WRITE_INTO").is_some())
             }

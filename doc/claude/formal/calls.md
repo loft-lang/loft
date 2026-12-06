@@ -226,7 +226,14 @@ the one explicit channel. (Verified: `e.h=99` in a callee ⇒ caller sees `99`; 
 **A rebind need not be WRITTEN in the body it is local to.** `(F-ParamRebind)` is about the
 binding, not about the spelling: a plain heap parameter handed to a `&` parameter is rebound by
 the CALLEE's write-back, and the rule reads the same — the caller two frames up keeps its value,
-and the frame the write-back landed in sees the fresh one for the rest of its body.
+and the frame the write-back landed in sees the fresh one for the rest of its body.  Under
+`(F-ParamRef)`'s write-into (@C185) the callee writes INTO the record its link names, which for a
+plain parameter is the caller's, so the forwarder copies the parameter into a local of its own
+at the statement that holds its first such hand-off, and the write fills the copy (@C188).  The
+copy is the rule's answer only where nothing can tell it from the caller's record: the callee's
+whole write comes first on every path through it, and after the copy point no path that skipped
+the hand-off writes through the parameter, or reads it after a call that writes a record another
+name could share.  Every other such hand-off is refused at the call.
 
     fn replace(b: &B)      { b = B { items: [9, 9] }; }
     fn forward(b: B)       { replace(b); }              // b rebinds LOCALLY

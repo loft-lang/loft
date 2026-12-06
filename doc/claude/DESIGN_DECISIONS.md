@@ -71,6 +71,7 @@ which entries nothing verifies, `./scripts/idx decision:C<n>` shows one.
 - [C183](DESIGN_DECISIONS_OWNERSHIP.md#c183--a-linked-local-of-a-recursive-type-lives-in-a-head-node) — A linked local of a recursive type lives in a head node
 - [C184](DESIGN_DECISIONS_OWNERSHIP.md#c184--two--arguments-one-inside-the-other-are-refused-where-the-callee-writes-the-outer-whole) — Two `&` arguments, one inside the other, are refused where the callee writes the outer whole
 - [C185](DESIGN_DECISIONS_OWNERSHIP.md#c185--a-write-through-a--parameter-lands-when-the-callee-makes-it) — A write through a `&` parameter lands when the callee makes it
+- [C188](DESIGN_DECISIONS_OWNERSHIP.md#c188--a-plain-parameter-handed-to-a-callee-that-writes-it-whole-is-rebound-at-the-hand-off) — A plain parameter handed to a callee that writes it whole is rebound at the hand-off
 
 ## Syntax, names and calls — [DESIGN_DECISIONS_SYNTAX.md](DESIGN_DECISIONS_SYNTAX.md)
 - [C132](DESIGN_DECISIONS_SYNTAX.md#c132--operators-are-defined-by-the-stdlib-only-a-user-fn-op-is-an-ordinary-function) — operators are defined by the stdlib only; a user `fn Op…` is an ordinary function

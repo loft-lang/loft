@@ -2308,6 +2308,12 @@ impl Parser {
         let Type::RefVar(inner) = self.vars.tp(v).base().clone() else {
             return self.rewrite_generic_type_defaults(lowered);
         };
+        // A TUPLE instance's value is a stack tuple, written back through the template's own
+        // tuple lowering (`(T-Ref)`), not copied as a record.
+        if matches!(inner.base(), Type::Reference(d, _) if self.data.def(*d).name().starts_with("__tuple<"))
+        {
+            return self.rewrite_generic_type_defaults(lowered);
+        }
         let value = self
             .rewrite_generic_type_defaults(val.operators.into_iter().next().unwrap_or(Value::Null));
         self.write_into_param(&Value::Var(v), v, &value, &inner)

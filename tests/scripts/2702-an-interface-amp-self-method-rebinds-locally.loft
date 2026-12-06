@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @catches: LOFT_NO_AMP_PARAM_WITNESS — leaves a plain heap parameter handed to a late-settled `&` callee without its entry witness.
+// @catches: LOFT_NO_PARAM_HANDOFF_COPY — the callee's whole write lands in the caller's record instead of the forwarder's own copy (@C188).
 //
 // Calling a `&` mutator on a plain heap parameter rebinds the parameter locally without
 // freeing or overwriting the caller's store (@FR-F-ParamRebind, @FR-G-Mono), whether the

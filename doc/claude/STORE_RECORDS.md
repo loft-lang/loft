@@ -387,7 +387,9 @@ read an operator answering a heap value from a text (`OpCastVectorFromText`) as 
 struct-enum's null test (`OpRefIsNull(x) || tag(x) == 0`) rules out, on its absent side, every
 store whose tag the path wrote a present variant into (a variant literal's `OpSetEnum`), so a
 rebind under `if cond == null` loses no record an earlier pass built;
-`LOFT_RECORDS_NO_TAGGED_NULL_TEST=1` keeps them.  A collection null test decides where the tested
+`LOFT_RECORDS_NO_TAGGED_NULL_TEST=1` keeps them.  A link write reads the store the link
+named AFTER evaluating the value, so a value that re-mints the site in a loop is not mistaken for
+the store it replaces; `LOFT_RECORDS_LINK_OLD_BEFORE_VALUE=1` reads it before.  A collection null test decides where the tested
 value can name only null, a tuple's collection member included (`OpVectorIsNull(t.0)`), so a
 lazily built keyed member is followed to the member it is handed to; `LOFT_RECORDS_NO_EXACT_NULL_TEST=1`
 decides nothing there.  A literal

@@ -458,8 +458,18 @@ A plain heap parameter handed to a `&` callee whose write-back body settles afte
 is parsed — an interface `&Self` method in a bounded generic, or a `&` callee declared below its
 caller — receives its entry witness in `scopes::check` (`@FR-F-ParamRebind`, `@FR-G-Mono`,
 loft#2702); **`LOFT_NO_AMP_PARAM_WITNESS=1`** leaves the parameter unwitnessed, so the callee's <!-- doc-lint: ok -->
-write-back releases the caller's store and the rebound store has no exit free.  Guards
-`tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft`.
+write-back releases the caller's store and the rebound store has no exit free.  The witness is
+minted only where the callee REBINDS the parameter: under @C185 a whole write through a `&`
+record parameter is written into its record, so it is reached only with
+`LOFT_NO_PARAM_WRITE_INTO=1` (`tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft`
+under that switch).
+A plain heap parameter handed to a `&` parameter its callee writes whole is copied into a local
+of the forwarder's own at the statement that holds the first such hand-off, and every later use
+names the copy (`@FR-F-ParamRebind`, @C188); **`LOFT_NO_PARAM_HANDOFF_COPY=1`** hands the <!-- doc-lint: ok -->
+parameter itself, so the callee's write lands in the caller's record, and drops the refusals of
+the hand-offs a copy cannot answer.  Guards
+`tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft` and
+`loft-suite/rules/calls/F-ParamRebind/a-plain-parameter-*`.
 
 **A match lowered once per arm (`@FR-M-Once`, default-ON, both backends, parse time):** a
 guarded arm folds its guard into its own condition (`parser::control::guarded_arm`), so a
