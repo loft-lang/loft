@@ -1,0 +1,13 @@
+diff --git a/src/parser/members.rs b/src/parser/members.rs
+index 0b720e9876..27b2cfaa9c 100644
+--- a/src/parser/members.rs
++++ b/src/parser/members.rs
+@@ -1729,7 +1729,7 @@ impl Parser {
+         let key = (self.context, t, k);
+         // `LOFT_NO_MEMBER_HOME_REFUSAL=1` lets the write through: the bisect step, and the
+         // build the store checker is held to (`STORE_RECORDS.md` § Every new defect).
+-        if self.first_pass
++        if true
+             || crate::env_once!(std::env::var_os("LOFT_NO_MEMBER_HOME_REFUSAL").is_some())
+             || !(self.referenced_members_seen.contains(&key)
+                 || (self.in_loop && self.referenced_members.contains(&key)))

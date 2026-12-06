@@ -505,7 +505,7 @@ through calls: what it cannot see, no `deps` can.
   at run time.  A field that may name another record, or a holder another name reaches
   (`Walk::opaque_holder`), refuses the null.  `LOFT_NO_HOME_IN_PLACE=1` reassigns such a local
   as any other: the bisect step.
-- *The tuple member.* `Parser::note_referenced_member` records, at the same two writes, a tuple
+- *The tuple member.* `Parser::note_member_home` records, at the same two writes, a tuple
   local's member a stored reference was set to; `Parser::refuse_referenced_member_write`
   refuses a whole write of it where the reference may name its record
   (`LOFT_NO_MEMBER_HOME_REFUSAL=1` lets it through: the bisect step).

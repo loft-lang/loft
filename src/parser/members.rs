@@ -1688,7 +1688,7 @@ impl Parser {
     /// `@FR-H-RefHome` — a stored reference set to a tuple local's member (`R { r: t.0! }`,
     /// `h.r = t.0`): the member's record is named by the reference, so a whole write of the
     /// member is refused where the reference may still name it (@PLN236 P3-D28).
-    pub(super) fn note_referenced_member(&mut self, val: &Value) {
+    pub(super) fn note_member_home(&mut self, val: &Value) {
         let mut v = val.unspan();
         let mut stash = None;
         if let Value::Block(b) = v {
@@ -2075,7 +2075,7 @@ impl Parser {
                 // owned field takes the record (`@FR-H-Move`), and a closure's capture record
                 // shares the local it captures (`@FR-L-CapRebind`).
                 if !deps.is_empty() && !self.data.def(d_nr).name().starts_with("__closure") {
-                    self.note_referenced_member(&val_code);
+                    self.note_member_home(&val_code);
                 }
                 if let Some(v) = self.referenced_vector_local(&val_code).or_else(|| {
                     (!deps.is_empty() && !self.data.def(d_nr).name().starts_with("__closure"))

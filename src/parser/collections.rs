@@ -1825,8 +1825,8 @@ impl Parser {
         call(absent, "OpNullRefSentinel")?;
         let not = call(cond, "OpNot")?;
         let eq = call(not.first()?, "OpEqInt")?;
-        let conv = call(eq.first()?, "OpConvIntFromEnum")?;
-        let tag = call(conv.first()?, "OpGetEnum")?;
+        let of_enum = call(eq.first()?, "OpConvIntFromEnum")?;
+        let tag = call(of_enum.first()?, "OpGetEnum")?;
         let slot = tag.first()?.unspan().clone();
         let payload = call(payload, "OpRefFromChildRec")
             .and_then(|a| a.first().cloned())
@@ -2131,7 +2131,7 @@ impl Parser {
             let (r, p) = (args[0].clone(), args[1].clone());
             // `@FR-H-RefHome` — the local whose record the field now names is reassigned in
             // place from here on, as for a literal's reference field (`set_field_check`).
-            self.note_referenced_member(val);
+            self.note_member_home(val);
             if let Some(v) = self
                 .referenced_vector_local(val)
                 .or_else(|| self.referenced_record_local(val))

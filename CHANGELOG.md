@@ -71,6 +71,10 @@ index.
 e: Neg { e: inner } } => { b.e = inner; } }` — and the same with `inner` captured out of `e` in
 a second `match`, or through a `&` parameter — left `b.e` empty.  It now holds `inner`.
 
+**A stored reference to a tuple member keeps its record.**  `t.0 = null` or `t.0 = P { … }` after
+`h = R { r: t.0! }` freed the record `h.r` still read; such a write is now refused, with the
+cure in the message.
+
 **Writing a tuple member held in a field or a vector works.**  `h.t.0 = null` left the member
 present, and a value written into an absent member was lost; both now land.
 
