@@ -70,7 +70,11 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                 then read as *"the callee minted this"* — the one reading that licenses a
                 free — and the caller releases its own argument on the arm where the closure
                 handed it back.  Where the type cannot record, the caller assumes the return
-                BORROWS every heap argument it passed.
+                BORROWS every heap argument it passed.  Nor can it record what its target
+                GROWS or REMOVES: where the value can hold any function, the call is taken to
+                grow or remove from every argument that reaches a collection or a record
+                field, and a reference into one handed beside it is refused
+                (binding.md B-Ref-Reshape, @C187).
   (O-Borrow)    BORROW TRACKING.  A value aliasing another (param / field / element / `&τ`)
                 carries the source in its `deps`; the borrower is skip-free; the single
                 owner frees once.

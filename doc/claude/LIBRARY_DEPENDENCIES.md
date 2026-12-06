@@ -59,6 +59,13 @@ Between 1 and 3 every dependent still resolves to the older base and still works
 declared break leaves no window in which something is broken, only one in which the
 change has not arrived.
 
+`scripts/registry_maintain.sh` holds the run to that: once its publishes are in, every new
+version must be installable from the index it signs — each dependency range met by a live
+release that is installable in turn.  A version that is not (its dependency was refused or
+skipped earlier in the run) is taken back with its dependents and reported as skipped, so a
+refused base never leaves dependents in the index that no one can install
+(`tests/registry_publish_installable.rs`).
+
 ## The checks, and what each one compares
 
 | Check | Run by | Compares against |

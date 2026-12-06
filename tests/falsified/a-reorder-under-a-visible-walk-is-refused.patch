@@ -1,0 +1,20 @@
+diff --git a/src/parser/walk_position.rs b/src/parser/walk_position.rs
+index 0c22dd863e..aa984b1c16 100644
+--- a/src/parser/walk_position.rs
++++ b/src/parser/walk_position.rs
+@@ -512,13 +512,8 @@ impl Parser {
+         // A walk's own function is rewritten with its body taken out of the definition, so
+         // the binds of its function values come from the walk's snapshot (`FnWalkEnv`); read
+         // off the empty body, `g = flip; g(v)` reordered nothing a walk over `v` could see.
+-        let own;
+-        let fnref_targets = if let Some(t) = fnrefs {
+-            t
+-        } else {
+-            own = collect_fnref_targets(&def.code);
+-            &own
+-        };
++        let _ = fnrefs;
++        let fnref_targets = collect_fnref_targets(&def.code);
+         let clos_builds = collect_closure_builds(&def.code, &self.data, self);
+         let empty = HashMap::default();
+         let links_map = links.unwrap_or(&empty);

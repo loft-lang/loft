@@ -1,0 +1,13 @@
+diff --git a/src/scopes/link_reaim.rs b/src/scopes/link_reaim.rs
+index 35d7abf4ac..e4e34b98c9 100644
+--- a/src/scopes/link_reaim.rs
++++ b/src/scopes/link_reaim.rs
+@@ -236,7 +236,7 @@ fn insert_rebinds(code: &mut Value, at: &HashMap<*const Value, Vec<(u16, Value)>
+ 
+ /// `LOFT_NO_LINK_REAIM=1` leaves every link a growth ends refused, as before @C191.
+ pub(crate) fn enabled() -> bool {
+-    !crate::env_once!(std::env::var_os("LOFT_NO_LINK_REAIM").is_some())
++    false
+ }
+ 
+ /// @C191 — re-bind each `&` element link after the growths in its own frame that leave it

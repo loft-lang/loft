@@ -1,0 +1,13 @@
+diff --git a/src/scopes/view_walk.rs b/src/scopes/view_walk.rs
+index 20d08ba2bb..71016d8d0f 100644
+--- a/src/scopes/view_walk.rs
++++ b/src/scopes/view_walk.rs
+@@ -961,7 +961,7 @@ impl ViewWalk<'_> {
+             .iter()
+             .flatten()
+             .map(|(v, _, _)| *v)
+-            .filter(|v| super::link_reaim::enabled() && self.function.is_amp_link(*v))
++            .filter(|_| false)
+             .map(|v| (v, self.shaken.get(&v).copied(), self.out.get(&v).copied()))
+             .collect();
+         self.disturb(stmt);

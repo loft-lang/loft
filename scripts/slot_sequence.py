@@ -916,6 +916,15 @@ def cmd_gate(args):
     cells, total = product(shapes, list(TYPES), GATE["length"], GATE["sample"], GATE["seed"])
     full = args.full or args.update
     on_c = None if full else {c["name"] for n, c in enumerate(cells) if n % GATE["c_every"] == 0}
+    # `--part K/N`: one of N runs of the same gate, so no test runs past the duration gate on a
+    # slow runner (309 s on Windows).  The sample and the C subset above are the whole gate's.
+    part = getattr(args, "part", None)
+    if part:
+        if args.update:
+            print("slot_matrix seq gate: --update rewrites the baseline from the whole gate, not a part")
+            return 2
+        k, n = (int(x) for x in part.split("/"))
+        cells = [c for i, c in enumerate(cells) if i % n == k]
     verdicts = evaluate(cells, ("interp", "c"), on_c)
     keys = set()
     for cell in cells:
@@ -935,6 +944,11 @@ def cmd_gate(args):
     stable, unstable = sm.load_baseline(BASELINE)
     # A baseline line of a cell this run did not compile says nothing here.
     stable = {k for k in stable if k[1] != "c" or on_c is None or k[0] in on_c}
+    # A part judges only the baseline lines of its own cells; the whole gate judges them all.
+    if part:
+        mine = {c["name"] for c in cells}
+        stable = {k for k in stable if k[0] in mine}
+        unstable = [u for u in unstable if u[0] in mine]
     excused = {(n, b) for n, b, _ in unstable}
     new = sorted(k for k in keys - stable if (k[0], k[1]) not in excused)
     gone = sorted(stable - keys)
@@ -1028,4 +1042,7 @@ def add_parser(sub):
     q = seq.add_parser("gate")
     q.add_argument("--update", action="store_true", help="rewrite the baseline from a full run")
     q.add_argument("--full", action="store_true", help="every cell on the C backend too, not the sample")
+    q.add_argument("--part", metavar="K/N", help="only every N-th cell from the K-th (0-based): the "
+                   "gate split into N runs that together cover the sample once; the C sample and the "
+                   "baseline are the whole gate's, each part judging only its own cells")
     q.set_defaults(fn=cmd_gate)

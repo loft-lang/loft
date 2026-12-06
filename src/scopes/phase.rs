@@ -54,11 +54,22 @@ pub(crate) fn collect_fnref_targets(code: &Value, function: &Function) -> HashMa
         // `Ownership::classify`'s `CallRef` arm, which resolves the same question off
         // its own `Defs` table.  `Some(u32::MAX)` is its "names two" answer and joins
         // the disagreement below rather than reading as a target.
-        if let Some(d) = crate::use_analysis::fnref_target_in(rhs) {
-            let slot = out.entry(*var).or_insert(d);
-            if d == u32::MAX || *slot != d {
-                *slot = u32::MAX;
+        //
+        // A bind that names no function — a parameter, another local, a call's answer — may
+        // hold any, so the local is unknown from then on: read as the one function its other
+        // binds name, `g = noop; if c { g = p }` was taken to remove nothing, and a walk over
+        // the vector `g` removed from read the next element (@C187).
+        match crate::use_analysis::fnref_target_in(rhs) {
+            Some(d) => {
+                let slot = out.entry(*var).or_insert(d);
+                if d == u32::MAX || *slot != d {
+                    *slot = u32::MAX;
+                }
             }
+            None if !matches!(rhs.unspan(), Value::Null) => {
+                out.insert(*var, u32::MAX);
+            }
+            None => {}
         }
     });
     out

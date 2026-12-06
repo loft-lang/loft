@@ -191,6 +191,11 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         reaches the collection.  This holds whatever x's place is
                                         underneath — a position (vector, slice, sorted) or a
                                         record (index, hash) — so the kinds cannot differ here.
+                                        A removal the compiler proves lies AFTER x's position
+                                        — `v.remove(k)` reached only where `x#index < k` held,
+                                        neither written since — renumbers no position up to x's
+                                        (B-Disturb), so it does not disturb x: x stays a view
+                                        and a write through it lands (@C190).
 ```
 
 **In words.** A loop and a cursor are one walk, and a write between its steps is classified

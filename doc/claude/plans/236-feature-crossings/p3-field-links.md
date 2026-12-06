@@ -308,7 +308,9 @@ aaa`).  The same write on the place keeps the element under its key (`c10m`: `tw
 a key FIELD write through the link is refused (`c10k`), and a whole write that keeps the
 key is right (`c10n`).  `(B-Ref-Uniform)` gives `c10m`'s answer, and `(B-Disturb)` names
 the event the link was let through: a re-key, after which the record is *"reachable by
-no key"*.  Both builds, the three configurations alike.
+no key"*.  Both builds, the three configurations alike.  **Built (@C186):** the whole write
+through the link keeps the key it sits under, as `c10m` does (P3-D32), and the link handed to
+a callee that writes its `&` whole is refused.
 
 ### D13 — a function value hides the callee's disturbance from the refusal (silent; a crash)
 
@@ -930,12 +932,12 @@ re-read against P3-R1, P3-R2, C13, C14, C18 and @C181 before it counts as a defe
 | class | what | probes |
 |---|---|---|
 | ~~K5~~ | a record stored in line handed to `&` (C18 steps 4 and 6; P3-D2) — **closed 2026-12-05** (@C185): a whole write through `&R`, `&R?`, `&E`, `&E?` writes into the place, an empty nullable place is given a record first, nothing is stored back, a template's `&T` decides it per instance; P3-D9's write through a `&` scalar is seen by the value-record and hoist passes.  `q06` `q07` `q08` `q12` `q16` `r1` `r2` `x1` `x5` run; `q22` `q23` are refused as P3-R1 says; `q14` (a local a closure captures, given a new record through `&L?`) is refused by `(L-CapHeap)`: which record the capture shares after the call is a run-time fact; `x7`, `c2a` `c2c` `s6` are refused until K6.  Step 6's tagged-slot shape for a linked variable is not built: what it would let run (P3-G1) stays a refusal | `alias/q14` |
-| K6 | a link to an element follows its element (P3-R2) | `element-link/c1a` `c2a` `c2c` `c2d`–`c2i` `x7` `step/s6` `c7a` `c8a` `c10c` `c10h` `c10j` `c10o` `c11a` `c11c` `s5` `s7` `s9` `f1`–`f4`; `alias/q22` `q23`; `follow/u1` `u3` `u8`; `uncrossed/i10j` |
+| K6 | a link to an element follows its element (P3-R2).  **An append in the link's frame built (@C191, P3-D38):** `c1a` `c8a` `s9` run (an index written after the bind is read from a copy taken at the bind).  **Keyed links built (@C186, P3-D30–D32):** `c10j` `c10o` `i10j` run; **a growth's reach built (@C189, P3-D35):** `c11a` and `follow/n1` run — the outer vector's growth leaves the inner one's record; `c11c` grows the inner vector too and stays K6's; `c7a` is not K6 — a plain bind copies `(B-Copy)`, its answer is `two:2` with `lost-write`; `step/s6` is C16's.  **Function values built (@C187, P3-D13):** `f1`–`f4` are refused as their calls by name are; `s7` is refused with `c2a` and runs with it | `element-link/c2a` `c2c` `c2d`–`c2i` `x7` `c10c` `c10h` `c11c` `s5` `s7`; `alias/q22` `q23`; `follow/u3` `u8` |
 | ~~K7~~ | an ancestor of a live link written null (P3-D14, P3-D16) — **closed 2026-12-05**: @C184 for the call, the whole write as a use, a link at any depth, the null of an owning local | `element-link/f7`–`f10`; `nested/a04` `a07` `a09`–`a13` `r01` `r02`; `soundness/r08*` `r09` |
 | tag leak | a link to a tagged slot shows `__nullable<τ>` to the user: a `..cur` spread base, an operator on it | `c01`, `c02` |
 | par read | a `par` worker that only reads through `&nx(a)` is refused: taking the place of an empty tagged child writes its absent mark | `uncrossed/p07` |
 | enum root | a link from an enum ROOT local re-pointed into a variant's child is refused | `uncrossed/v01a` `v01b` |
-| the rest | the unlink slip (C16), the walk-or-write lint on a list, a reorder through a function value in a walk, a library's types | `step/s1` `s2` `s5` `s6`; `lint/w2` `w3`; `follow/w9`; `library/use_lib` |
+| the rest | the unlink slip (C16), the walk-or-write lint on a list, a library's types.  A reorder through a function value in a walk is refused at compile time where the value holds one function (P3-D34, `follow/w9` runs) | `step/s1` `s2` `s5` `s6`; `lint/w2` `w3`; `library/use_lib` |
 
 Found on the way (K7): a link below a SIBLING of the written field is refused too
 (`b = &t.left.left; t.left.right = null`), at depth two as before and now at every depth — the

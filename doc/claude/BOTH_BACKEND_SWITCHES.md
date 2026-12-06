@@ -470,6 +470,43 @@ parameter itself, so the callee's write lands in the caller's record, and drops 
 the hand-offs a copy cannot answer.  Guards
 `tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft` and
 `loft-suite/rules/calls/F-ParamRebind/a-plain-parameter-*`.
+An element and its container handed to a call through a function value — a local holding a
+function, a lambda, a function parameter, a closure capturing the container — are refused where
+the call by name would be, and a value that may hold any function is taken to grow or remove
+from every argument reaching a collection (`@FR-B-Ref-Reshape`, @C187);
+**`LOFT_NO_FN_VALUE_RESHAPE=1`** reads a call by name only, so `g = spawn; g(v[1], v)` compiles <!-- doc-lint: ok -->
+and the callee's write through the element is lost or lands on the next one.  Guards
+`loft-suite/rules/binding/B-Ref-Reshape/an-element-handed-with-its-container-through-a-function-value-is-refused.loft`.
+A match capture taken out of another capture, or bound by a nested sub-pattern, is a view of
+the subject's place (`@FR-P-Cap-View`), so a whole write of the subject from it copies it first;
+**`LOFT_NO_NESTED_CAPTURE_VIEW=1`** leaves such a capture naming no place, and `b.e = inner` <!-- doc-lint: ok -->
+copies the record the write has just released (`null`).  Guards
+`loft-suite/rules/binding/P-Cap-View/a-capture-nested-in-a-capture-is-a-view-of-the-subjects-place.loft`.
+
+**A growth's reach (`@FR-B-Disturb`, @C189, default-ON, both backends, scope pass):** a growth
+ends the places one element read below its container and none deeper, in the walk (its
+`reach`) and at a call handed the container and an element beside it (`arg_element_depth`).
+**`LOFT_NO_GROWTH_REACH=1`** ends every place below a grown container again, which refuses
+`e = &c.teams[1].parts[1]; c.teams += [t]; e.n = 20`.  It is the first bisect step for a link
+or view into an inner collection that reads a wrong value after its holder's container grew.
+Guards `loft-suite/rules/binding/B-Disturb/a-growth-leaves-a-place-inside-a-collection-an-element-holds.loft`
+and `…/a-growth-ends-the-places-one-element-read-below-its-container.loft`.
+
+**A link followed across an append in its frame (`@FR-B-Ref-Reshape`, @C191, default-ON, both
+backends, parser rewrite):** a `&` element link bound by a pure projection is bound again by
+that projection after an append the view walk can follow (`scopes::link_reaim`).
+**`LOFT_NO_LINK_REAIM=1`** writes no re-bind, so `e = &v[1]; v += [x]; e.n = 20` is refused
+again.  It is the first bisect step for a link that names the wrong element after an append,
+or a refusal across an append that the rule says is followed.  Guards
+`loft-suite/rules/binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame.loft`.
+
+**A removal proved after the walk's current element (`@FR-I-Item`, @C190, default-ON, both
+backends, scope pass):** a removal from the walked vector reached only where `x#index < k`
+held, neither written since, leaves the loop variable a view (`scopes::index_proof`).
+**`LOFT_NO_INDEX_PROOF=1`** copies the loop variable at every removal again, so the mark in
+`while k > e#index { … v.remove(k) … } e.n += 100` is lost.  It is the first bisect step for a
+loop variable that reads or writes the wrong element after a removal in its walk.  Guards
+`loft-suite/rules/iteration/I-Item/a-removal-proved-after-the-current-element-leaves-the-loop-variable-a-view.loft`.
 
 **A match lowered once per arm (`@FR-M-Once`, default-ON, both backends, parse time):** a
 guarded arm folds its guard into its own condition (`parser::control::guarded_arm`), so a
