@@ -2291,10 +2291,15 @@ impl Parser {
     /// record writes the value INTO the record the link names, as a concrete `&R` parameter's
     /// whole write does (@C185); any other instance keeps the template's own lowering.
     pub(super) fn lower_instance_param_write(&mut self, bl: crate::data::Block) -> Value {
+        // The parameter is carried as its NUMBER: an instance's own rewrites reach a `Var` of a
+        // tuple parameter first (its read unboxes), and a lost match dropped the write.
         let mut ops = bl.operators.into_iter();
-        let (Some(Value::Var(v)), Some(lowered), Some(Value::Block(val))) =
+        let (Some(Value::Int(v)), Some(lowered), Some(Value::Block(val))) =
             (ops.next(), ops.next(), ops.next())
         else {
+            return Value::Null;
+        };
+        let Ok(v) = u16::try_from(v) else {
             return Value::Null;
         };
         if !self.param_writes_into(v, &val.result) {

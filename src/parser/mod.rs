@@ -2873,7 +2873,7 @@ impl Parser {
     /// receiver, TV_SELECT_ARG(value)]`, lowered through `towards_set` per instance.
     pub(crate) const TV_FIELD_SET: &'static str = "tvfieldset";
     /// A whole write through a template's `&T` parameter (`slot = x`, `slot: &T`):
-    /// `[Var(param), the template's lowering, TV_SELECT_ARG(value)]`.  An instance whose `T`
+    /// `[Int(param number), the template's lowering, TV_SELECT_ARG(value)]`.  An instance whose `T`
     /// is a record writes INTO the record the link names (@C185); any other keeps the
     /// template's lowering (`lower_instance_param_write`).
     pub(crate) const TV_PARAM_SET: &'static str = "tvparamset";
