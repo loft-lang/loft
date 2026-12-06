@@ -61,7 +61,7 @@ fn writes_slot(code: &Value, v: u16, data: &Data, fresh: bool) -> bool {
 }
 
 /// [`writes_slot`] for the node itself, not its children.
-fn writes_slot_here(node: &Value, slot: u16, data: &Data, fresh: bool) -> bool {
+pub(crate) fn writes_slot_here(node: &Value, slot: u16, data: &Data, fresh: bool) -> bool {
     let is_v = |arg: &Value| matches!(arg.unspan(), Value::Var(x) if *x == slot);
     match node {
         Value::Set(target, val) => {
