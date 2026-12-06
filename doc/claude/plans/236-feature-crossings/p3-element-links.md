@@ -222,7 +222,10 @@ re-aimed form has no hand-written probe in a frame.
 **G3 — refuse a removal that can be the linked element.**  Inserts and growth follow, a
 removal stays refused (`l1`, `u5`).  No run time and no second state; but `u1`, `u3` and
 `u8` are the programs the direction is for, and a loop cannot be refused where it runs
-today, so the loop keeps `(I-Item)`'s copy and its lost writes.
+today, so the loop keeps `(I-Item)`'s copy and its lost writes.  `u1` is the one of the three the compiler
+can settle: its every removal runs only where `k > e#index` held, so it lies after the current
+element and the loop variable stays a view (@C190, P3-D37).  `u3` and `u8` need the run-time
+position.
 
 **G4 — the link becomes absent.**  By hand: `g4`, right in three cells.  Explicit, and
 a use is the programmer's own test.  It takes the value away from `u2`, `u4` and `u7`,

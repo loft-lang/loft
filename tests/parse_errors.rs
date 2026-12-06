@@ -6556,7 +6556,9 @@ fn test_text() { r = Row { cells: [], labels: [\"a\", \"b\"] }; p = &r.label_mut
 fn b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused() {
     // loft#2708 — `@FR-B-Ref-Reshape`, `@FR-B-RefType-Return`: outer growth, inner scalar growth,
     // inner `OpNewRecord` struct growth with non-zero field offset, inner scalar-field link,
-    // 2-hop callee body (`grid_cell`), and link-to-link `p = &b`.
+    // 2-hop callee body (`grid_cell`), and link-to-link `p = &b`.  `outer_grow` runs: `p` names
+    // an element of `cells`, a record of its own the growth of `g.rows` does not move
+    // (`@FR-B-Disturb`, @C189; it reads 11 after five hundred appends on both backends).
     code!(
         "struct Sub { v: integer }
 struct Row { pad: integer, tag: integer, cells: vector<integer>, subs: vector<Sub> }
@@ -6572,12 +6574,6 @@ fn inner_rec_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [], subs: [
 fn inner_field_outer_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [], subs: [] }], dummy: [], others: [] }; p = &g.row_mut(0).tag_mut(); g.rows += [Row { pad: 3, tag: 4, cells: [], subs: [] }]; p += 1; }
 fn callee_chain_grow() { g = Grid { rows: [Row { pad: 1, tag: 2, cells: [10], subs: [] }], dummy: [], others: [] }; p = &grid_cell(g, 0, 0); g.row_mut(0).cells += [40]; p += 1; }
 fn link_to_link() { r = Row { pad: 1, tag: 2, cells: [10, 20], subs: [] }; b = &r.cells[0]; p = &b; r.cells += [40]; p += 1; }"
-    )
-    .error(
-        "cannot grow `g` while `p` references a place inside it — a container that outgrows its \
-         allocation moves every element, so a write through `p` would no longer reach the element \
-         it names. Move it after the last use of `p`, or bind without `&` to work on a copy at \
-         b_ref_reshape_2hop_place_return_chains_and_link_to_link_are_refused:9:1",
     )
     .error(
         "cannot grow `g` while `p` references a place inside it — a container that outgrows its \
