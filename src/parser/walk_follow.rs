@@ -84,6 +84,7 @@ struct Walked<'a> {
     scope: u16,
     ids: FollowIds,
     views: Option<&'a LoopViews>,
+    kept: std::cell::Cell<bool>,
 }
 
 /// The loop variables a followed move re-aims, the element's size, and the keep record a
@@ -91,8 +92,8 @@ struct Walked<'a> {
 struct LoopViews {
     views: Vec<u16>,
     size: Value,
-    /// A work ref of the function's: it owns the copy, released at the next copy and at the
-    /// function's end.
+    /// A local of the loop's pass: it owns the copy, released at the next copy and at the
+    /// pass's end.
     keep: u16,
     kt: Value,
 }
@@ -128,9 +129,15 @@ impl Parser {
             scope,
             ids,
             views: views.as_ref(),
+            kept: std::cell::Cell::new(false),
         };
         for stmt in &mut ops[1..] {
             self.follow_in(stmt, &w);
+        }
+        if let Some(lv) = &views
+            && w.kept.get()
+        {
+            ops.insert(1, v_set(lv.keep, Value::Null));
         }
     }
 
@@ -189,8 +196,8 @@ impl Parser {
             }
             _ => return None,
         };
-        let _ = scope;
-        let keep = self.vars.work_refs(&keep_tp, &mut self.lexer);
+        let keep = self.vars.add_unique("walk_keep", &keep_tp, scope);
+        self.vars.defined(keep);
         Some(LoopViews {
             views,
             size,
@@ -275,6 +282,7 @@ impl Parser {
                 v_block(copy, Type::Void, "walk follow"),
                 Value::Null,
             ));
+            w.kept.set(true);
             own
         });
         ops.push(v_set(r, FollowIds::call(w.ids.remove, args)));
@@ -288,7 +296,15 @@ impl Parser {
             let kept = lv
                 .views
                 .iter()
-                .map(|e| v_set(*e, Value::Var(lv.keep)))
+                .map(|e| {
+                    v_set(
+                        *e,
+                        self.cl(
+                            "OpGetField",
+                            &[Value::Var(lv.keep), Value::Int(0), lv.kt.clone()],
+                        ),
+                    )
+                })
                 .collect();
             let reaim = self.reaim(&vector, lv, w);
             ops.push(v_if(
