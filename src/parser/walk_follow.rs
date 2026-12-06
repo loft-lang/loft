@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): a part of src/parser/mod.rs
 
 //! `@FR-I-Index`, `@FR-I-Position` — a move before a walk's element, followed where it is made
 //! (@PLN236 C13 step 4, P3-D15).
@@ -8,8 +9,7 @@
 //! `x#index` is the position the element was read at: after `v.remove(0)` the program's
 //! `v[x#index]` named the element after `x`.  The compiler writes the fix-up BESIDE each move
 //! it can see on the walked vector — one off when the move lies before the element — so
-//! `x#index` names `x` again and a use reads nothing (the walk table is not read at a use:
-//! owner, 2026-12-06).  The removal of the element itself leaves the index where it was
+//! `x#index` names `x` again and a use reads nothing (no use reads the walk table).  The removal of the element itself leaves the index where it was
 //! (C14).  A move the compiler cannot see — a callee handed the vector — leaves the index as
 //! it is; its second form waits on the variant registry (@PLN239 P4, P3-D39).
 //!
