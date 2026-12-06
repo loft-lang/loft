@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1a cell — a call the pass must still see: the function is an instance of a generic one (p1a-apart-at-the-calls.md § The claims, C3).  The two arguments share a store.
+// The measure must report `i_7integer_n_f`'s pair not shown apart (`R-WalkPlain/apart-at-calls`: both arguments rooted at one variable); a rule that cleared the walk would skip the element after the removal.  Guards @FR-I-Position and @FR-F-ParamHeap.
+// EXPECT: c3e 4 | [2,3,4]
+// REPORTED: i_7integer_n_f
+struct Ctx { items: vector<integer>, tag: integer }
+fn drop_one(c: Ctx) { c.items.remove(0); }
+fn f<T>(walked: vector<T>, c: Ctx) -> integer {
+  k = 0;
+  for n in walked { k += 1; if k == 2 { drop_one(c); } }
+  k
+}
+fn main() {
+  c = Ctx { items: [1, 2, 3, 4], tag: 0 };
+  v = &c.items;
+  r = f(v, c);
+  println("c3e {r} | {c.items}");
+}

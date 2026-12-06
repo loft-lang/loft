@@ -351,8 +351,17 @@ impl Parser {
             let links = collect_local_links(&def.code, &def.variables, self);
             let aliases = collect_local_source_aliases(&def.code, &def.variables, self);
             def.code.walk(&mut |n| match n {
-                Value::FnRef(d, _, _) => {
-                    if let Ok(d) = u32::try_from(*d)
+                // A function value is a `FnRef`, or its definition number as a plain integer
+                // (`g = f`, a field, an argument).  An integer that happens to be a
+                // function's number counts too: the refusing direction.
+                Value::FnRef(_, _, _) | Value::FnRefDnr(_) | Value::Int(_) => {
+                    let d = match n {
+                        Value::FnRef(d, _, _) => u32::try_from(*d).ok(),
+                        Value::FnRefDnr(d) => Some(u32::from(*d)),
+                        Value::Int(d) => u32::try_from(*d).ok(),
+                        _ => None,
+                    };
+                    if let Some(d) = d
                         && is_user_fn(d)
                     {
                         let count = u16::try_from(self.data.def(d).attributes.len()).unwrap_or(0);

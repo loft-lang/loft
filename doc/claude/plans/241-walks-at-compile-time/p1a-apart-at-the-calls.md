@@ -37,7 +37,7 @@ calls can.
 | step | what | proof |
 |---|---|---|
 | **a — the measure** | report only: the pass, and a reason `move_param_apart_at_calls` in the census for a walk it would clear; every walk stays registered | the census, with the reason each remaining pair is not shown apart |
-| **b — the cells** | `probes/p1a/`: one program per way the two arguments DO share, each reported not apart by step a and each answering `1 2 3 4` while its walk is registered.  C1: a `&` link to the context's field, a `-> &` call's result, a stored reference, two links into one record, a loop variable, a `match` capture.  C2: the caller's own parameters, handed one place a call up.  Still to write: C3 (a function value, a `par` worker, a generator, an operator the compiler calls) | the cells, both backends, and the census row for each |
+| **b — the cells** | `probes/p1a/`: one program per way the two arguments DO share, each reported not apart by step a and each answering `1 2 3 4` while its walk is registered.  C1: a `&` link to the context's field, a `-> &` call's result, a stored reference, two links into one record, a loop variable, a `match` capture.  C2: the caller's own parameters, handed one place a call up.  C3: a function value in a local, as an argument and in a field; a method call; an operator; a method per variant; a generic instance; a call from a lambda | the cells, both backends, and the census row for each |
 | **c — the rule** | a walk the measure clears keeps its plain step, behind `LOFT_NO_WALK_APART_CALLS=1` | the cells and the sample, with the rule on and off |
 
 ## What the measure says
@@ -75,3 +75,16 @@ one-variable class is what C4 leaves.
 - **A walk a callee changes deeper than any walked place was not followed at all**
   (loft#2779, fixed): found by these cells, since each is a small program whose only walk is
   of a parameter.
+- **A function value is its definition's number as a plain integer** (`g = f`, an argument, a
+  field), not always a `FnRef`: the measure missed it (`c3a`).  It now counts every integer
+  that is a function's number as that function taken as a value — the refusing direction, since
+  an unrelated number that large keeps one function on the table.
+- **The other call forms are ordinary calls in the IR** and are read as such: a method, an
+  operator (`c + c`), the dispatch over an enum's variants (a function of its own whose calls
+  hand its parameters on), a generic instance, a lambda's body.
+- **A `par` worker cannot hold the shape**: a write to state the worker was handed is refused
+  at compile time, so no mover sits under its second parameter.
+- **A generator** takes its arguments at the call like any function; a walk that yields is
+  registered for that reason before this one is asked.
+- With the stored reference and the function value refused, the measure still clears 16 of the
+  37 walks of the sample.
