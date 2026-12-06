@@ -237,6 +237,25 @@ impl Parser {
                 t = dense;
             }
         }
+        // The same for a slot that is a LINK WORD (`@C182`, `Data::element_is_link_word`): its
+        // read already names the record (`OpRefFromChildRec`, as a `τ?` field read does), so a
+        // present local is that read, typed `τ`.
+        if !self.first_pass
+            && (self.vars.head_dense(v) || self.narrowed_non_null.contains(&v))
+            && !crate::env_once!(std::env::var_os("LOFT_HEAD_CELL_READS_SLOT").is_some())
+            && t.is_optional()
+            && let Type::Reference(struct_d, deps) = t.base()
+            && !deps.is_pointer_marker()
+            && self.data.element_is_link_word(*struct_d)
+        {
+            let dense = Type::Reference(*struct_d, Deps::none()).depending(v);
+            let slot = code.clone();
+            let payload = slot.clone();
+            self.head_cell_narrowed.retain(|(n, ..)| *n != v);
+            self.head_cell_narrowed.push((v, payload.clone(), slot, t));
+            *code = payload;
+            t = dense;
+        }
         self.head_cell_last = Some((v, code.clone()));
         t
     }

@@ -87,11 +87,15 @@ impl Parser {
             // every head-node local's link does: the overload was picked on the record's type,
             // and `convert` links a `&τ` to the payload of the slot (`__nullable<S>` into `&S`)
             // and a `&τ?` to the slot itself, which the callee may write absent.
+            // A LINK-WORD slot's read is already its record (`@C182`), so a `&τ` hand-on of it
+            // keeps the record's type: read as `τ?` it was taken for a value that may be null.
             let mut slot_tp = actual_type.clone();
             let actual_type = if matches!(tp.base(), Type::RefVar(_))
                 && self
                     .head_cell_unnarrow(&mut actual_code, &mut slot_tp)
                     .is_some()
+                && !(matches!(tp.base(), Type::RefVar(inner) if !inner.is_optional())
+                    && self.link_word_elem_kt(&slot_tp).is_some())
             {
                 &slot_tp
             } else {

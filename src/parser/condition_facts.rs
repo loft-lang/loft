@@ -242,6 +242,14 @@ impl Parser {
         {
             return Some((v, false));
         }
+        // The same where the field is a LINK WORD (`@C182`): its null test is
+        // `OpRefIsNull(OpRefFromChildRec(<f of v>))`.
+        if name == "OpRefIsNull"
+            && args.len() == 1
+            && let Some(v) = self.head_cell_slot_var(&args[0])
+        {
+            return Some((v, false));
+        }
         // `if v` (truthy) — a bare nullable read converted to boolean → non-null in THEN.
         if name.starts_with("OpConvBoolFrom")
             && args.len() == 1
