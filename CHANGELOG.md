@@ -71,6 +71,13 @@ index.
 e: Neg { e: inner } } => { b.e = inner; } }` — and the same with `inner` captured out of `e` in
 a second `match`, or through a `&` parameter — left `b.e` empty.  It now holds `inner`.
 
+**A function stored in a variable is checked as the function it holds inside a loop too.**
+`g = flip; for e in v { … g(v) … }` with `flip` reversing `v` is now refused at compile time, as
+`flip(v)` there already was; it used to stop the program while it ran.  And a variable given a
+function on one path and a parameter on another (`g = noop; if c { g = p }`) is treated as able
+to hold any function: a walk over `v` calling `g(v)` with `p` removing from `v` read the
+wrong element.
+
 **A link keeps naming places of one kind.**  `p = &l; p = &h[k]` — a link to a variable
 re-pointed to an element of a hash, a `sorted` or an `index` — is now refused, as the same
 re-point to a field or a vector element already was.  It used to put the element itself into

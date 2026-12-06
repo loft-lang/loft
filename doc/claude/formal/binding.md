@@ -341,9 +341,12 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   (`g = f`, a lambda bound once) that function answers, and a closure
                   disturbs what it CAPTURED as it disturbs a parameter (`g(v[i])` with `g`
                   removing from a captured `v`); where it can hold any (a parameter, a local
-                  given two), the call may grow or remove from every argument that reaches a
-                  collection or a record field, for a reference the call itself hands it —
-                  an element read or a `&` link (@C187).
+                  given two, or one bound anywhere from something that names no function),
+                  the call may grow or remove from every argument that reaches a collection
+                  or a record field, for a reference the call itself hands it — an element
+                  read or a `&` link (@C187).  A walk reads the same value the same way: a
+                  reorder through a local holding one function is refused as the call by
+                  name is (I-Position), one through a value that may hold any halts.
                   A plain LOCAL bind is exempt and keeps compiling — it holds its copy
                   (B-Copy).  A plain PARAMETER is NOT exempt: it aliases the caller's
                   element exactly as a `&` one does (calls.md F-ParamHeap), so the rule
