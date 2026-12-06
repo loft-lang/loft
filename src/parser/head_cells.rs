@@ -158,6 +158,7 @@ impl Parser {
             let Some(t) = head_target(&self.data, &vars.tp(v).clone()) else {
                 continue;
             };
+            let dense = !matches!(vars.tp(v), Type::Optional(_));
             let name = format!("__head<{}>", self.data.def(t).name());
             let mut cell = self.data.def_nr(&name);
             if cell == u32::MAX {
@@ -169,7 +170,7 @@ impl Parser {
             }
             self.data.definitions[f as usize]
                 .variables
-                .set_head_cell(v, cell);
+                .set_head_cell(v, cell, dense);
         }
         self.head_copied.clear();
         for (f, link, v) in links {
@@ -193,13 +194,89 @@ impl Parser {
             self.vars.set_type(v, cell_tp);
         }
         self.vars.defined(v);
-        let t = self
+        let mut t = self
             .data
             .stored_ref_read(self.data.attr_type(cell, 0))
             .depending(v);
         *code = self.get_field(cell, 0, Value::Var(v));
+        // A local that is PRESENT here — declared dense, or a `τ?` a guard proved non-null
+        // (`@FR-N-Guard`) — reads as the record its field holds, typed `τ`, as a local in its
+        // frame slot reads: the field is `τ?` only so one head-node struct serves every
+        // spelling.  Read as the slot, a dense or narrowed local picked the `&τ?` overload of a
+        // method (`@FR-F-Recv`) and its fields read `τ?`.  A whole write and a `&τ?` hand-on
+        // name the slot again (`Self::head_cell_unnarrow`).
+        // `LOFT_HEAD_CELL_READS_SLOT=1` reads the slot everywhere.
+        if !self.first_pass
+            && (self.vars.head_dense(v) || self.narrowed_non_null.contains(&v))
+            && !crate::env_once!(std::env::var_os("LOFT_HEAD_CELL_READS_SLOT").is_some())
+            && let Type::Enum(syn, true, _) = t.base()
+            && let Some(struct_d) = self.nullable_payload_struct(*syn)
+        {
+            let some_d = self.data.variant_of(*syn, "Some");
+            if some_d != u32::MAX {
+                let payload_pos = u32::from(
+                    self.database
+                        .position(self.data.def(some_d).known_type(), "payload"),
+                );
+                let dense = Type::Reference(struct_d, Deps::none()).depending(v);
+                let slot = code.clone();
+                // The present arm of the slot's pick (`Parser::nullable_pick`): the inline
+                // payload, or the child record it names where it has a home of its own.
+                let kt = i32::from(self.data.def(struct_d).known_type());
+                let mut payload = self.cl(
+                    "OpGetField",
+                    &[slot.clone(), Value::Int(payload_pos as i32), Value::Int(kt)],
+                );
+                if self.data.payload_has_home(struct_d) {
+                    payload = self.cl("OpRefFromChildRec", &[payload]);
+                }
+                self.head_cell_narrowed.retain(|(n, ..)| *n != v);
+                self.head_cell_narrowed.push((v, payload.clone(), slot, t));
+                *code = payload;
+                t = dense;
+            }
+        }
         self.head_cell_last = Some((v, code.clone()));
         t
+    }
+
+    /// The head-node local whose field `f` the slot read `slot` is (`OpGetField(v, 0, _)`,
+    /// read as a child record or not) — what a null test of the local tests.
+    pub(crate) fn head_cell_slot_var(&self, slot: &Value) -> Option<u16> {
+        let mut s = slot.unspan();
+        if let Value::Call(d, a) = s
+            && self.data.def(*d).name() == "OpRefFromChildRec"
+        {
+            s = a.first()?.unspan();
+        }
+        let Value::Call(d, a) = s else {
+            return None;
+        };
+        if self.data.def(*d).name() != "OpGetField"
+            || !matches!(a.get(1).map(Value::unspan), Some(Value::Int(0)))
+            || crate::env_once!(std::env::var_os("LOFT_HEAD_CELL_READS_SLOT").is_some())
+        {
+            return None;
+        }
+        let Some(Value::Var(v)) = a.first().map(Value::unspan) else {
+            return None;
+        };
+        (self.vars.exists(*v) && self.vars.head_cell(*v) != u32::MAX).then_some(*v)
+    }
+
+    /// A present head-node local's read (`Self::head_cell_read`) as the SLOT it reads from:
+    /// a whole write and a `&τ?` hand-on name the field, which can hold absence, not the
+    /// record in it.  Answers the local when `code` was that read.
+    pub(crate) fn head_cell_unnarrow(&mut self, code: &mut Value, tp: &mut Type) -> Option<u16> {
+        let (v, _, slot, slot_tp) = self
+            .head_cell_narrowed
+            .iter()
+            .find(|(_, payload, ..)| payload == code.unspan())?
+            .clone();
+        *code = slot;
+        *tp = slot_tp;
+        self.head_cell_last = Some((v, code.clone()));
+        Some(v)
     }
 
     /// The head-node local whose field read `code` is, as `parse_var` gave it.
@@ -213,6 +290,7 @@ impl Parser {
     /// The entry preamble's part — every head-node local of the body gets its record at entry,
     /// its field absent, so a bind anywhere in the body is a write of that field.
     pub(crate) fn head_cell_preamble(&mut self, ls: &mut Vec<Value>) {
+        self.head_cell_narrowed.clear();
         for v in 0..self.vars.count() {
             let cell = self.vars.head_cell(v);
             if cell == u32::MAX {

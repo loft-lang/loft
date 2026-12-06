@@ -226,6 +226,22 @@ impl Parser {
         {
             return Some((v, !polarity));
         }
+        // `@C183` — a head-node local's null test is its field's tag test
+        // (`OpEqInt(OpConvIntFromEnum(OpGetEnum(<f of v>, 0)), 0)`): a proof about the NAME, as
+        // the frame-slot local's `v == null` is, so it lasts as long (`LOFT_HEAD_CELL_READS_SLOT`
+        // leaves it unread).
+        if name == "OpEqInt"
+            && args.len() == 2
+            && matches!(args[1].unspan(), Value::Int(0))
+            && let Value::Call(c, ca) = args[0].unspan()
+            && self.data.def(*c).name() == "OpConvIntFromEnum"
+            && let Some(Value::Call(g, ga)) = ca.first().map(Value::unspan)
+            && self.data.def(*g).name() == "OpGetEnum"
+            && matches!(ga.get(1).map(Value::unspan), Some(Value::Int(0)))
+            && let Some(v) = ga.first().and_then(|slot| self.head_cell_slot_var(slot))
+        {
+            return Some((v, false));
+        }
         // `if v` (truthy) — a bare nullable read converted to boolean → non-null in THEN.
         if name.starts_with("OpConvBoolFrom")
             && args.len() == 1

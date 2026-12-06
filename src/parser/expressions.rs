@@ -11247,6 +11247,13 @@ use a separate collection or add after the loop"
         self.last_place_discharge = false;
         let vars_before_lhs = self.vars.next_var();
         let mut f_type = self.parse_operators(&Type::Unknown(0), code, &mut parent_tp, 0);
+        // `@C183` — a whole write of a present head-node local writes its field, which can
+        // hold absence, not the record in it; the proof it was present ends at the write.
+        let head_lhs = if self.lexer.peek_token("=") {
+            self.head_cell_unnarrow(code, &mut f_type)
+        } else {
+            None
+        };
         // A left-hand side that CREATED its variable in pass 1 is that variable's first
         // binding — recorded for both passes to read (`first_bind_at`).
         // A `( … ) =` destructure creates each of its names the same way.
@@ -12546,6 +12553,9 @@ use a separate collection or add after the loop"
                 // RHS above was parsed WITH the narrowing (so `if a!=null { a = a+1 }` reads `a`
                 // non-null), but any read AFTER this point widens back to `τ?` — the proof no
                 // longer holds once the slot is overwritten.
+                if let Some(h) = head_lhs {
+                    self.narrowed_non_null.retain(|&x| x != h);
+                }
                 if var_nr != u16::MAX {
                     self.narrowed_non_null.retain(|&x| x != var_nr);
                     self.divisor_nonzero.retain(|&x| x != var_nr);
