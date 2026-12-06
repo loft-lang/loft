@@ -1,0 +1,7 @@
+error: cannot grow `b` while `e` references a place inside it — a container that outgrows its allocation moves every element, so a write through `e` would no longer reach the element it names. Move it after the last use of `e`, or bind without `&` to work on a copy
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/element-link/c10c_keyed_grow_link.loft:10:1
+   |
+10 | fn main() { b = bk(); e = &b.by["two"]; b.by += [Rec { n: 4, t: "four" }]; e.n = 20; println(hn(b)); }
+   | ^
+
+error: aborting due to 1 previous error

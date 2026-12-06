@@ -1,0 +1,5 @@
+warning: a nullable `L?` is stored into parameter 1 of `plus` of the non-null type `L` — it becomes null there; `cur` is `L?` — line 9 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `cur` here (`if cur == null { … }` makes it `L` after)
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p3-field-links/c02_operator_through_link.loft:10:81
+   |
+10 |   if cur != null { cur = cur + L { v: 9 }; } if cur != null { cur += L { v: 7 }; } println(show(l)); }
+   |                                                                                 ^

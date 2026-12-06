@@ -1325,7 +1325,7 @@ impl ViewWalk<'_> {
             }
         });
         for (place, depth, index) in rebuilt {
-            self.shake_deeper_through_views(place, depth, index, ViewCause::Reassigned);
+            self.shake_deeper_through_views(place, depth, index, ViewCause::Reassigned, None);
         }
         // A whole record written into a place releases what the old value owned
         // (`(B-Disturb)`'s fifth event): the views deeper than the place and inside the record
@@ -1337,7 +1337,7 @@ impl ViewWalk<'_> {
                     place,
                     w.at.depth,
                     w.at.index,
-                    ViewCause::Overwritten,
+                    ViewCause::Overwritten, None
                 );
             }
         }
@@ -1354,7 +1354,7 @@ impl ViewWalk<'_> {
                         place,
                         w.at.depth,
                         w.at.index,
-                        ViewCause::Overwritten,
+                        ViewCause::Overwritten, None
                     );
                     continue;
                 }
@@ -1366,7 +1366,13 @@ impl ViewWalk<'_> {
         }
         // A growth ends the views deeper than the container it grows (`shake_places_keyed`).
         for (place, at) in grown_containers(stmt, self.data, self.function, self.database) {
-            self.shake_deeper_through_views(place, at.depth, at.index, ViewCause::Grown);
+            self.shake_deeper_through_views(
+                place,
+                at.depth,
+                at.index,
+                ViewCause::Grown,
+                Some(at.deepest),
+            );
         }
         let mut established = established_stores(stmt, self.function, self.data, Establish::Inline);
         if let Some(t) = self.null_released(stmt) {
@@ -1418,16 +1424,22 @@ impl ViewWalk<'_> {
         let reshaped = reshaped_containers(stmt, self.data, self.function);
         for (&place, &at) in &reshaped {
             if released.contains_key(&place) {
-                self.shake_deeper_through_views(place, at.depth, None, ViewCause::Released);
+                self.shake_deeper_through_views(place, at.depth, None, ViewCause::Released, None);
                 continue;
             }
             if at.depth == 0 {
                 whole.insert(place);
                 if let Some((root, depth)) = self.through_views(place, 0) {
-                    self.shake_places_deeper(root, depth, None, ViewCause::Reshaped, None);
+                    self.shake_places_deeper(root, depth, None, ViewCause::Reshaped, None, None);
                 }
             } else {
-                self.shake_deeper_through_views(place, at.depth, at.index, ViewCause::Reshaped);
+                self.shake_deeper_through_views(
+                    place,
+                    at.depth,
+                    at.index,
+                    ViewCause::Reshaped,
+                    None,
+                );
             }
         }
         if let Some((lv, prior)) = slot_self {
@@ -1446,6 +1458,7 @@ impl ViewWalk<'_> {
             None,
             &keyed_removal_keys(stmt, self.data, self.function, self.database),
             0,
+            None,
         );
     }
 
@@ -1463,16 +1476,19 @@ impl ViewWalk<'_> {
 
     /// [`Self::shake_places_deeper`] at `place` and, where it lies inside an open view, at the
     /// place that view names ([`Self::through_views`]).
+    /// `deepest` as [`Self::shake_places_deeper`] takes it, counted from `place`'s own root.
     fn shake_deeper_through_views(
         &mut self,
         place: (u16, u32),
         depth: u8,
         index: Option<(u32, i32)>,
         cause: ViewCause,
+        deepest: Option<u8>,
     ) {
-        self.shake_places_deeper(place, depth, index, cause, None);
+        self.shake_places_deeper(place, depth, index, cause, None, deepest);
         if let Some((root, at)) = self.through_views(place, depth) {
-            self.shake_places_deeper(root, at, None, cause, None);
+            let deepest = deepest.map(|d| at.saturating_sub(depth).saturating_add(d));
+            self.shake_places_deeper(root, at, None, cause, None, deepest);
         }
     }
 
@@ -1551,10 +1567,7 @@ impl ViewWalk<'_> {
                                 |&(_, cvar)| {
                                     (
                                         (cvar, ANY_FIELD),
-                                        ContainerAt {
-                                            depth: 0,
-                                            index: None,
-                                        },
+                                        ContainerAt::at(0, None),
                                     )
                                 },
                             )
@@ -1673,12 +1686,14 @@ impl ViewWalk<'_> {
             .iter()
             .map(|(v, _, _)| (*v, self.shaken.get(v).copied()))
             .collect();
-        self.shake_places_deeper(place, at.depth, at.index, cause, via);
+        let deepest = (cause == ViewCause::Grown).then_some(at.deepest);
+        self.shake_places_deeper(place, at.depth, at.index, cause, via, deepest);
         // A callee's write through an argument that is itself an open view (`bi = &h.items;
         // shrink(bi)`) is a write at the place that view names, as the inline path reads it
         // ([`Self::shake_deeper_through_views`]): the route never matters (`@FR-I-Write`).
         if let Some((root, depth)) = self.through_views(place, at.depth) {
-            self.shake_places_deeper(root, depth, None, cause, via);
+            let deepest = deepest.map(|d| depth.saturating_sub(at.depth).saturating_add(d));
+            self.shake_places_deeper(root, depth, None, cause, via, deepest);
         }
         for (view, prior) in before {
             match prior {
@@ -2375,7 +2390,7 @@ impl ViewWalk<'_> {
     /// growth of one FIELD does not end the places inside its siblings.  A view and a
     /// disturbance match when [`same_place`] says they name the same storage.
     fn shake_places(&mut self, places: &HashSet<(u16, u32)>, cause: ViewCause, via: Option<u32>) {
-        self.shake_places_keyed(places, cause, via, &HashMap::default(), 0);
+        self.shake_places_keyed(places, cause, via, &HashMap::default(), 0, None);
     }
 
     /// [`Self::shake_places`] for a container `depth` element reads below its root: only the
@@ -2383,6 +2398,10 @@ impl ViewWalk<'_> {
     /// `index` is the literal index of the container's element read nearest the root, with the
     /// field run it reads out of; a view whose own reads the SAME run at a different literal
     /// index names another element of one container and is spared.
+    ///
+    /// `deepest`, for a growth: the deepest depth the place was grown at, so the views more
+    /// than one element read below it are spared (`@FR-B-Disturb`, @C189).  `None` for every
+    /// other event, which ends every view deeper than the place.
     fn shake_places_deeper(
         &mut self,
         place: (u16, u32),
@@ -2390,8 +2409,12 @@ impl ViewWalk<'_> {
         index: Option<(u32, i32)>,
         cause: ViewCause,
         via: Option<u32>,
+        deepest: Option<u8>,
     ) {
-        self.shake_places_at(place, depth.saturating_add(1), index, cause, via);
+        let reach = deepest
+            .filter(|_| super::disturbance::growth_reach())
+            .map(|d| d.saturating_add(1));
+        self.shake_places_at(place, depth.saturating_add(1), index, cause, via, reach);
     }
 
     /// A tagged slot's null write at `place`, `depth` element reads below its root: every
@@ -2411,7 +2434,7 @@ impl ViewWalk<'_> {
             })
             .map(|(view, _, _)| (*view, self.shaken.get(view).copied()))
             .collect();
-        self.shake_places_at(place, depth, index, ViewCause::Released, None);
+        self.shake_places_at(place, depth, index, ViewCause::Released, None, None);
         for (view, prior) in slot_handles {
             match prior {
                 Some(d) => {
@@ -2433,6 +2456,7 @@ impl ViewWalk<'_> {
         index: Option<(u32, i32)>,
         cause: ViewCause,
         via: Option<u32>,
+        reach: Option<u8>,
     ) {
         let spared: Vec<u16> = match index {
             Some((run, i)) => self
@@ -2460,6 +2484,7 @@ impl ViewWalk<'_> {
             via,
             &HashMap::default(),
             min_depth,
+            reach,
         );
         for (view, prior) in before {
             match prior {
@@ -2514,8 +2539,9 @@ impl ViewWalk<'_> {
         via: Option<u32>,
         removal_keys: &HashMap<(u16, u32), Vec<Value>>,
         min_depth: u8,
+        reach: Option<u8>,
     ) {
-        self.shake_places_keyed_here(places, cause, via, removal_keys, min_depth);
+        self.shake_places_keyed_here(places, cause, via, removal_keys, min_depth, reach);
         // A removal, growth or re-key through a heap parameter is one through every parameter
         // that may name the same store (`@FR-F-ParamHeap`, `g(buf, buf)`; `@FR-I-Write`: the
         // route never matters), so it ends their element views too — every path that ends
@@ -2556,12 +2582,15 @@ impl ViewWalk<'_> {
             }
         }
         if !aliased.is_empty() {
+            // Where the shared store sits in the sibling is not known, so neither is how far
+            // below it the growth reaches: no `reach`.
             self.shake_places_keyed_here(
                 &aliased,
                 cause,
                 via,
                 &HashMap::default(),
                 min_depth.max(1),
+                None,
             );
         }
     }
@@ -2575,6 +2604,7 @@ impl ViewWalk<'_> {
         via: Option<u32>,
         removal_keys: &HashMap<(u16, u32), Vec<Value>>,
         min_depth: u8,
+        reach: Option<u8>,
     ) {
         if places.is_empty() {
             return;
@@ -2595,8 +2625,15 @@ impl ViewWalk<'_> {
         } else {
             min_depth.max(1)
         };
-        let deep_enough =
-            |view: u16| self.view_depth.get(&view).copied().unwrap_or(u8::MAX) >= min_depth;
+        // A growth moves its container's element bytes and nothing a further element read
+        // reaches (`@FR-B-Disturb`, @C189): a view deeper than `reach` lies in a collection an
+        // element holds, which keeps its record.  Spared only on a recorded depth — a view
+        // the walk could not place is read as inside.
+        let deep_enough = |view: u16| {
+            let depth = self.view_depth.get(&view).copied();
+            depth.unwrap_or(u8::MAX) >= min_depth
+                && !reach.is_some_and(|r| depth.is_some_and(|d| d > r))
+        };
         let spared = |view: u16, place: (u16, u32)| -> bool {
             let (Some(removed), Some(held)) = (removal_keys.get(&place), self.view_keys.get(&view))
             else {

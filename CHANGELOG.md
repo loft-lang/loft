@@ -71,6 +71,12 @@ index.
 e: Neg { e: inner } } => { b.e = inner; } }` — and the same with `inner` captured out of `e` in
 a second `match`, or through a `&` parameter — left `b.e` empty.  It now holds `inner`.
 
+**A link into an inner list survives growth of the outer one.**  `e = &c.teams[1].parts[1]`
+followed by `c.teams += [t]` and a write through `e` used to be refused, as if growing
+`c.teams` moved the elements of every list inside it; it moves only the teams themselves, so
+the program now runs and the write lands.  The same holds for a function that grows `c.teams`
+and is handed `c.teams[1].parts[1]` beside `c`.
+
 **A function stored in a variable is checked as the function it holds inside a loop too.**
 `g = flip; for e in v { … g(v) … }` with `flip` reversing `v` is now refused at compile time, as
 `flip(v)` there already was; it used to stop the program while it ran.  And a variable given a

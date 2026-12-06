@@ -650,9 +650,10 @@ element and its container handed to a `g` that grows or removes from it are refu
 it disturbs a parameter, so `g(v[1])` with `g` removing from a captured `v` is refused, unless
 the element is dead where the closure disturbs `v` (the same liveness walk, on the closure's
 body with its captures as variables).  Where the value can hold any function — a parameter of
-the function making the call, a local given two, or one bind of it that names no function (`g = noop; if c { g = p }`) — the call may grow or remove from every
-argument whose type reaches a collection or a record field, and is refused for a reference the
-call itself hands beside it: an element read (`f(v[1], v)`) or a `&` link.  A plain variable is
+the function making the call, a local given two, or one bind of it that names no function
+(`g = noop; if c { g = p }`) — the call may grow or remove from every argument whose type
+reaches a collection or a record field, and is refused for a reference the call itself hands
+beside it: an element read (`f(v[1], v)`) or a `&` link.  A plain variable is
 not such a reference: `(B-View)` already copies it where a call through a function value can
 reach it, and its binding history (`acc = f(acc, x)` in a loop) is no alias.  **Why.** The
 call half read `Value::Call` alone, so the same program through `g = spawn; g(v[1], v)`, a
@@ -709,4 +710,37 @@ its two callee-side refusals), `calls/F-ParamRebind/a-plain-parameter-used-on-a-
 (the two forwarder-side refusals), `tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft`
 and `records_flag_an_unreleased_handoff_copy` (`tests/ownership_oracle.rs`).
 **Catalogue:** narrows `(F-ParamRebind)` · C18 step 4 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C189 — A growth moves its container's elements, not what they hold
+
+**Decision.** Growing a container — an append, an insert, a keyed add — copies the bytes of its
+elements, inline fields with them, and nothing else.  A place a further element read reaches
+lies in a collection one of those elements holds, a record of its own (layout.md `(L-Ref)`: a
+collection field is a record pointer), and the growth does not move it.  So a growth ends the
+places ONE element read below the container — an element, a field of it, the slot of a
+collection it holds — and leaves a `&` link or a view two or more element reads below alone:
+`e = &c.teams[1].parts[1]; c.teams += [t]; e.n = 20` writes the element, and so does a callee
+growing `c.teams` handed `c.teams[1].parts[1]` beside `c`.  A place grown at two depths ends
+the places between them (`ContainerAt::deepest`).  A removal still ends every place below the
+container, at any depth: it releases what the removed element owned.  **Why.** The refusal
+said a container that outgrows its allocation moves every element, and refused a link into a
+collection an element only points at — programs whose write lands (P3 probes `follow/n1`,
+`element-link/c11a`; with the bound on, the matrix answered the hand-computed values on both
+backends under strict stores and poisoning, and every control stayed refused).
+
+**Revisit when.** A collection keeps the elements of a collection field inside its own bytes (a
+fixed-size array field, a small-vector layout): a deeper place would then move with the
+growth.  An out-of-line child (`(L-OutOfLine)`) and a linked element type (heap.md
+`(H-LongRef)`) are records of their own too, but are not counted as element reads, so a
+growth still ends the places in them: sparing those is a separate change.
+Decided 2026-12-06 by the rules (`(B-Disturb)`, layout.md `(L-Ref)`), building @PLN236 P3.
+**Holds at:** `@C189` — `ContainerAt::deepest` and its merge (`src/scopes/disturbance.rs`),
+`compose_param_at` (`src/scopes/places.rs`), the walk's `reach` (`shake_places_deeper`,
+`shake_places_keyed_here`, `src/scopes/view_walk.rs`) and the call half (`arg_element_depth`,
+`src/scopes/reshape_refusals.rs`); switch `LOFT_NO_GROWTH_REACH=1`; `(B-Disturb)` in
+[formal/binding.md](formal/binding.md); guard: the `loft-suite` cell
+`binding/B-Disturb/a-growth-leaves-a-place-inside-a-collection-an-element-holds`; the
+@PLN236 probes `p3-field-links/follow/n1`, `element-link/c11a`.
+**Catalogue:** narrows `(B-Disturb)`, `(B-Ref-Reshape)` · P3 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)

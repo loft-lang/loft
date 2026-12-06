@@ -254,10 +254,7 @@ fn view_place_in<'a>(
                             base_place,
                             base_at,
                             cf,
-                            ContainerAt {
-                                depth: eff_depth,
-                                index: cidx,
-                            },
+                            ContainerAt::at(eff_depth, cidx),
                         );
                         match out.iter_mut().find(|(pl, _)| *pl == composed) {
                             Some((_, d)) => *d = (*d).max(cat.depth),
@@ -438,6 +435,7 @@ pub fn compose_param_at(
         ContainerAt {
             depth: base_at.depth.saturating_add(inner_at.depth),
             index,
+            deepest: base_at.depth.saturating_add(inner_at.deepest),
         },
     )
 }
@@ -502,9 +500,8 @@ pub fn call_arg_place(arg: &Value, data: &Data) -> Option<ParamPlace> {
 /// own depth 0 is a disturbance at depth 1 here — the same answer `vv[0] += …` written inline
 /// gives, so a call cannot end the views `a = vv[1]` or `a = vv[0]` the inline spelling spares.
 pub fn call_arg_at(arg: &Value, data: &Data) -> Option<(ParamPlace, ContainerAt)> {
-    let at = |v: &Value, depth: u8| ContainerAt {
-        depth,
-        index: crate::use_analysis::root_element_index(data, v),
+    let at = |v: &Value, depth: u8| {
+        ContainerAt::at(depth, crate::use_analysis::root_element_index(data, v))
     };
     if let Value::Insert(ops) = arg.unspan() {
         let found = call_arg_at(ops.last()?, data)?;
