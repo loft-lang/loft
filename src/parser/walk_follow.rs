@@ -145,56 +145,6 @@ impl Parser {
         k
     }
 
-    /// `if k < 0 { if k + len + bias < i { i ± 1 } } else if k < i (or <=) { i ± 1 }`: the
-    /// position `k` names, against the length after the move.
-    fn index_fixup(
-        &self,
-        k: u16,
-        vector: &Value,
-        bias: i32,
-        before: u32,
-        step: u32,
-        w: &Walked<'_>,
-    ) -> Value {
-        let ids = w.ids;
-        let i = Value::Var(w.index);
-        let shift = || {
-            v_set(
-                w.index,
-                FollowIds::call(step, vec![i.clone(), Value::Int(1)]),
-            )
-        };
-        let from_end = FollowIds::call(
-            ids.add,
-            vec![
-                FollowIds::call(ids.len, vec![vector.clone()]),
-                Value::Int(bias),
-            ],
-        );
-        let normalised = FollowIds::call(ids.add, vec![Value::Var(k), from_end]);
-        v_if(
-            FollowIds::call(ids.lt, vec![Value::Var(k), Value::Int(0)]),
-            v_block(
-                vec![v_if(
-                    FollowIds::call(before, vec![normalised, i.clone()]),
-                    v_block(vec![shift()], Type::Void, "walk follow"),
-                    Value::Null,
-                )],
-                Type::Void,
-                "walk follow",
-            ),
-            v_block(
-                vec![v_if(
-                    FollowIds::call(before, vec![Value::Var(k), i.clone()]),
-                    v_block(vec![shift()], Type::Void, "walk follow"),
-                    Value::Null,
-                )],
-                Type::Void,
-                "walk follow",
-            ),
-        )
-    }
-
     /// `r = OpRemoveVector(v, tp, k); if r { <one off where k lay before the element> }; r`.
     /// A removal answers false where it removed nothing; the length after it is one less, so
     /// a negative `k` names `k + len + 1`.  The element's own removal leaves the index (C14).
@@ -207,7 +157,7 @@ impl Parser {
         self.vars.defined(r);
         let vector = args[0].clone();
         ops.push(v_set(r, FollowIds::call(w.ids.remove, args)));
-        let fix = self.index_fixup(k, &vector, 1, w.ids.lt, w.ids.min, w);
+        let fix = index_fixup(k, &vector, 1, w.ids.lt, w.ids.min, w);
         ops.push(v_if(
             Value::Var(r),
             v_block(vec![fix], Type::Void, "walk follow"),
@@ -224,7 +174,7 @@ impl Parser {
         let k = self.move_index(&mut args, 2, &mut ops, w);
         let vector = args[0].clone();
         ops.push(v_set(x, FollowIds::call(w.ids.insert, args)));
-        let fix = self.index_fixup(k, &vector, -1, w.ids.le, w.ids.add, w);
+        let fix = index_fixup(k, &vector, -1, w.ids.le, w.ids.add, w);
         let inserted = FollowIds::call(
             w.ids.not,
             vec![FollowIds::call(w.ids.is_null, vec![Value::Var(x)])],
@@ -236,6 +186,48 @@ impl Parser {
         ));
         Value::Insert(ops)
     }
+}
+
+/// `if k < 0 { if k + len + bias < i { i ± 1 } } else if k < i (or <=) { i ± 1 }`: the
+/// position `k` names, against the length after the move.
+fn index_fixup(k: u16, vector: &Value, bias: i32, before: u32, step: u32, w: &Walked<'_>) -> Value {
+    let ids = w.ids;
+    let i = Value::Var(w.index);
+    let shift = || {
+        v_set(
+            w.index,
+            FollowIds::call(step, vec![i.clone(), Value::Int(1)]),
+        )
+    };
+    let from_end = FollowIds::call(
+        ids.add,
+        vec![
+            FollowIds::call(ids.len, vec![vector.clone()]),
+            Value::Int(bias),
+        ],
+    );
+    let normalised = FollowIds::call(ids.add, vec![Value::Var(k), from_end]);
+    v_if(
+        FollowIds::call(ids.lt, vec![Value::Var(k), Value::Int(0)]),
+        v_block(
+            vec![v_if(
+                FollowIds::call(before, vec![normalised, i.clone()]),
+                v_block(vec![shift()], Type::Void, "walk follow"),
+                Value::Null,
+            )],
+            Type::Void,
+            "walk follow",
+        ),
+        v_block(
+            vec![v_if(
+                FollowIds::call(before, vec![Value::Var(k), i.clone()]),
+                v_block(vec![shift()], Type::Void, "walk follow"),
+                Value::Null,
+            )],
+            Type::Void,
+            "walk follow",
+        ),
+    )
 }
 
 fn names_walked(arg: Option<&Value>, vectors: &[Value]) -> bool {
