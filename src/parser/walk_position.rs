@@ -1161,23 +1161,28 @@ impl Parser {
                         PlaceStep::Field { struct_tp, offset },
                         Type::Reference(d, _) | Type::Enum(d, true, _),
                     ) => {
-                        let before = next.len();
                         // A step that names the value's own type, or none, names no variant.
                         let any_variant =
                             *struct_tp == u16::MAX || self.data.def(d).known_type() == *struct_tp;
-                        for owner in std::iter::once(d).chain(self.data.children_of(d)) {
+                        let variants: Vec<u32> = self.data.children_of(d).collect();
+                        for owner in std::iter::once(d).chain(variants.iter().copied()) {
                             let known = self.data.def(owner).known_type();
                             if !any_variant && known != *struct_tp {
                                 continue;
                             }
-                            let Some(Parts::Struct(fields) | Parts::EnumValue(_, fields)) = self
+                            let fields = match self
                                 .database
                                 .types
                                 .get(usize::from(known))
                                 .map(|k| &k.parts)
-                            else {
-                                continue;
+                            {
+                                Some(Parts::Struct(fields) | Parts::EnumValue(_, fields)) => fields,
+                                // The enum itself holds no field, and neither does a variant
+                                // without a record.
+                                _ if owner != d || !variants.is_empty() => continue,
+                                _ => return None,
                             };
+                            // A record with no field at this position is not the place's type.
                             let Some(field) = fields.iter().find(|f| f.position == *offset) else {
                                 continue;
                             };
@@ -1187,12 +1192,25 @@ impl Parser {
                             }
                             next.push(self.data.attr_type(owner, a));
                         }
-                        if next.len() == before {
-                            return None;
-                        }
                     }
+                    // A scalar, a record or an enum value has no element: the place reads
+                    // another variant's field, so this candidate is not its type.
+                    (
+                        PlaceStep::Element,
+                        Type::Integer(_)
+                        | Type::Boolean
+                        | Type::Float
+                        | Type::Single
+                        | Type::Character
+                        | Type::Text(_)
+                        | Type::Reference(_, _)
+                        | Type::Enum(_, _, _),
+                    ) => {}
                     _ => return None,
                 }
+            }
+            if next.is_empty() {
+                return None;
             }
             now = next;
         }
@@ -1308,14 +1326,42 @@ impl Parser {
                 // or on one whose elements hold it; the declared types of the two places
                 // rule that out wherever they sit.
                 let flat = |ts: Option<Vec<Vec<Type>>>| ts.map(|v| v.concat());
-                let walked = flat(src_places.iter().map(|sp| self.place_types(sp)).collect());
-                let moved = flat(
-                    direct_moves
-                        .iter()
-                        .chain(call_moves.iter())
-                        .filter(|mp| !reaches(mp) && shared(mp))
-                        .map(|mp| self.place_types(mp))
-                        .collect(),
+                // Of a place's candidate types the walk reads a vector and a move changes a
+                // collection: a candidate that is neither is another variant's field.
+                let peel = |mut t: &Type| {
+                    while let Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) = t {
+                        t = b;
+                    }
+                    t.clone()
+                };
+                let only = |ts: Option<Vec<Type>>, keep: fn(&Type) -> bool| {
+                    let kept: Vec<Type> = ts?.iter().map(peel).filter(keep).collect();
+                    (!kept.is_empty()).then_some(kept)
+                };
+                let walked = only(
+                    flat(src_places.iter().map(|sp| self.place_types(sp)).collect()),
+                    |t| matches!(t, Type::Vector(_, _)),
+                );
+                let moved = only(
+                    flat(
+                        direct_moves
+                            .iter()
+                            .chain(call_moves.iter())
+                            .filter(|mp| !reaches(mp) && shared(mp))
+                            .map(|mp| self.place_types(mp))
+                            .collect(),
+                    ),
+                    |t| {
+                        !matches!(
+                            t,
+                            Type::Integer(_)
+                                | Type::Boolean
+                                | Type::Float
+                                | Type::Single
+                                | Type::Character
+                                | Type::Text(_)
+                        )
+                    },
                 );
                 let why = match (walked, moved) {
                     (Some(walked), Some(moved)) => {

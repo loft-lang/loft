@@ -18,6 +18,10 @@ All notable changes to the loft language and interpreter.
   type with the walked vector's (`Parser::place_types`, `data::type_may_hold`): a move reaches a
   walk only on the walked vector or on one whose elements hold it.  A walk every such mover is
   apart from keeps its plain step.  `LOFT_NO_WALK_APART=1` registers it as before.
+- A field read from a struct-enum value whose variant the place does not name is typed over every
+  variant with a field at that position; a candidate the place's later steps rule out (no
+  element, no field there), a walked candidate that is no vector and a moved one that is a
+  scalar are not the place's type.
 - The decline reason `move` is split by where the movers sit: `move_body`, `move_callee`,
   `move_param` and their mixes, `move_param_apart_by_type` (under the switch),
   `move_param_type_unknown`, `move_cursor`.
