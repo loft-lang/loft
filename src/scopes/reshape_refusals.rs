@@ -6,14 +6,15 @@
 //! names an element of — found per definition and reported with the line they were written on.
 
 use super::disturbance::{
-    ContainerAt, Disturbance, DisturbedParams, RemovedParams, ViewCause, disturbed_params_map,
-    removed_params_map,
+    CAPTURE_SLOT_BIT, ContainerAt, Disturbance, DisturbedParams, RemovedParams, ViewCause,
+    disturbed_params_map, removed_params_map,
 };
 use super::places::{
     ParamPlace, call_arg_at, compose_param_at, same_place, value_view_places_depth,
 };
 use super::view_walk::{ViewWalk, is_place_link};
 use crate::data::{Data, DefType, Type, Value};
+use crate::fxhash::FxHashMap as HashMap;
 use crate::fxhash::FxHashSet as HashSet;
 use crate::use_analysis::ANY_FIELD;
 use crate::variables::Function;
@@ -494,10 +495,32 @@ fn param_dead_at_disturbance(
     if matches!(cdef.code, Value::Null) {
         return false;
     }
+    // @C187 — a place a closure CAPTURED is a variable of the rewritten body
+    // (`capture_view`), so the walk is seeded on that body as it is on a parameter's.
+    let captured = if place.0 & CAPTURE_SLOT_BIT == 0 {
+        None
+    } else {
+        let Some(view) = super::disturbance::capture_view(data, callee) else {
+            return false;
+        };
+        let Some(cv) = view
+            .slot_of_var
+            .iter()
+            .find(|(_, s)| **s == place.0)
+            .map(|(v, _)| *v)
+        else {
+            return false;
+        };
+        Some((view, cv))
+    };
+    let (code, vars, place) = match &captured {
+        Some((view, cv)) => (&view.code, &view.vars, (*cv, place.1)),
+        None => (&cdef.code, &cdef.variables, place),
+    };
     let walk = |seeds: &[(u16, u16, u32)]| {
         ViewWalk::run_seeded(
-            &cdef.code,
-            &cdef.variables,
+            code,
+            vars,
             data,
             Some(removed),
             disturbed,
@@ -512,6 +535,37 @@ fn param_dead_at_disturbance(
     reached.contains(&param)
         && !seeded.contains_key(&param)
         && seeded.keys().all(|v| plain.contains_key(v))
+}
+
+/// @C187 — can a callee end a place inside a value of this type?  Only by growing or removing
+/// from a collection, or by releasing or overwriting a record or struct-enum held in a field
+/// (`(B-Disturb)`'s events): a value that reaches neither — a scalar, a text, a record of
+/// those — has no place inside it a callee could end, whatever the callee does.
+fn may_be_disturbed(data: &Data, tp: &Type, seen: &mut HashSet<u32>) -> bool {
+    let fields_may = |d: u32, seen: &mut HashSet<u32>| -> bool {
+        if !seen.insert(d) {
+            return false;
+        }
+        let owned = |t: &Type| {
+            crate::data::is_collection(t)
+                || matches!(
+                    Type::peel_link(t).base(),
+                    Type::Reference(..) | Type::Enum(_, true, _)
+                )
+        };
+        data.def(d).attributes.iter().any(|a| owned(&a.typedef))
+            || data
+                .children_of(d)
+                .filter(|&c| data.def_type(c) == DefType::EnumValue)
+                .any(|c| data.def(c).attributes.iter().any(|a| owned(&a.typedef)))
+    };
+    if crate::data::is_collection(tp) {
+        return true;
+    }
+    match Type::peel_link(tp).base() {
+        Type::Reference(d, _) | Type::Enum(d, true, _) => fields_may(*d, seen),
+        _ => false,
+    }
 }
 
 #[expect(clippy::too_many_lines, reason = "inherited")]
@@ -794,17 +848,90 @@ fn def_reshape_refusals(
     // The places are visited in a fixed order so the report does not depend on hashing, and a
     // removal is reported where one place is both, because a renumbering is the one the author
     // can act on at the container.
-    walk_lined(&def.code, def.position.line, &mut |node, line| {
-        let Value::Call(callee, args) = node else {
-            return;
+    //
+    // @C187, `@FR-B-Ref-Reshape` — a call through a FUNCTION VALUE is the same call: the
+    // container and the reference are handed to whatever the value holds.  Where one
+    // definition is all it can hold (`g = spawn`, a lambda bound once) that definition's facts
+    // answer, captures included — a closure that removes from a vector it captured disturbs
+    // that vector, and an element of it handed in is the reference.  Where the value is a
+    // parameter, or a local given two functions, nothing is known of the callee, and what the
+    // walk cannot see into is taken to grow or remove from every heap value it is handed, as
+    // `(B-View)` takes it to write: the frame half (`ViewWalk`'s `CallRef` arm) reads it so.
+    let (fn_targets, fn_captures) =
+        if (0..function.count()).any(|v| matches!(function.tp(v).base(), Type::Function(..))) {
+            (
+                super::phase::collect_fnref_targets(&def.code, function),
+                super::phase::collect_fnref_captures(&def.code, function, data),
+            )
+        } else {
+            (HashMap::default(), HashMap::default())
         };
-        let cdef = data.def(*callee);
+    let no_fn_value = crate::keys::env_set("LOFT_NO_FN_VALUE_RESHAPE");
+    // @C187, `@FR-B-Copy` — the plain binds that hold their own copy: every bind of the local
+    // is a plain bind (`view_walk::plain_bind`) and something writes through it, so the copy
+    // rule copies it at the bind.  Handed beside its container it names no element of it.
+    let own_copies: HashSet<u16> = super::view_walk::copy_rule_locals(&def.code, function, data)
+        .map(|written| {
+            let mut binds: HashMap<u16, bool> = HashMap::default();
+            def.code.walk(&mut |n| {
+                if let Value::Set(v, rhs) = n
+                    && written.contains(v)
+                {
+                    let plain = super::view_walk::plain_bind(function, *v, rhs);
+                    *binds.entry(*v).or_insert(true) &= plain;
+                }
+            });
+            binds.into_iter().filter(|(_, p)| *p).map(|(v, _)| v).collect()
+        })
+        .unwrap_or_default();
+    walk_lined(&def.code, def.position.line, &mut |node, line| {
+        let (callee, args, via) = match node {
+            Value::Call(callee, args) => (Some(*callee), args, None),
+            Value::CallRef(fv, args) if !no_fn_value => (
+                fn_targets.get(fv).copied().filter(|&d| d != u32::MAX),
+                args,
+                Some(*fv),
+            ),
+            _ => return,
+        };
+        let cdef = callee.map(|c| data.def(c));
+        // The parameter types the call hands its arguments to: the definition's, or the
+        // function value's own type where the definition is not known.
+        let unknown_params: &[Type] = match via.map(|fv| function.tp(fv).peel_link().base()) {
+            Some(Type::Function(params, ..)) if cdef.is_none() => params,
+            _ => &[],
+        };
+        let param_type = |j: usize| -> Option<&Type> {
+            match cdef {
+                Some(c) => c.attributes.get(j).map(|a| &a.typedef),
+                None => unknown_params.get(j),
+            }
+        };
+        let caps = via.and_then(|fv| fn_captures.get(&fv));
+        // A place the callee disturbs, as the caller names it: an argument, or a local a
+        // closure captured.
+        let base_of = |slot: u16| -> Option<(ParamPlace, ContainerAt)> {
+            if slot & CAPTURE_SLOT_BIT == 0 {
+                return args.get(usize::from(slot)).and_then(|a| call_arg_at(a, data));
+            }
+            let off = i32::from(slot & !CAPTURE_SLOT_BIT) * 4;
+            caps.and_then(|cs| cs.iter().find(|&&(o, _)| o == off)).map(|&(_, cvar)| {
+                (
+                    (cvar, ANY_FIELD),
+                    ContainerAt {
+                        depth: 0,
+                        index: None,
+                    },
+                )
+            })
+        };
         // A container INSIDE an element of the parameter (`p[0] += …`) is a hazard only for an
         // argument naming an element of THAT container, and the test below asks for any element
         // of the place — so a growth there is left to the materialise, which reads the depth,
         // and only a removal keeps the reach it had when the map named it the whole parameter.
         let mut places: Vec<(ParamPlace, ViewCause, ContainerAt)> = disturbed
-            .and_then(|d| d.get(callee))
+            .zip(callee)
+            .and_then(|(d, c)| d.get(&c))
             .map(|m| {
                 m.iter()
                     .filter(|(_, d)| {
@@ -815,7 +942,25 @@ fn def_reshape_refusals(
                     .collect()
             })
             .unwrap_or_default();
-        if let Some(params) = removed.get(callee) {
+        if cdef.is_none() && via.is_some() {
+            // The callee is not known: every heap value it is handed may be grown or removed
+            // from, the removal being the one the author can act on.
+            for (i, pt) in unknown_params.iter().enumerate() {
+                if may_be_disturbed(data, pt, &mut HashSet::default())
+                    && let Ok(i) = u16::try_from(i)
+                {
+                    places.push((
+                        (i, ANY_FIELD),
+                        ViewCause::Reshaped,
+                        ContainerAt {
+                            depth: 0,
+                            index: None,
+                        },
+                    ));
+                }
+            }
+        }
+        if let Some(params) = callee.and_then(|c| removed.get(&c)) {
             places.extend(params.iter().map(|k| {
                 (
                     (*k, ANY_FIELD),
@@ -837,8 +982,7 @@ fn def_reshape_refusals(
         for ((slot, inner), cause, inner_at) in places {
             let k = usize::from(slot);
             let Some((place, place_at)) =
-                args.get(k)
-                    .and_then(|a| call_arg_at(a, data))
+                base_of(slot)
                     .map(|(base, base_at)| {
                         // The place as before (the callee's own depth left out, which keeps the
                         // field the views are matched on); the depth the disturbed record sits at
@@ -860,18 +1004,18 @@ fn def_reshape_refusals(
                 // Only a parameter that can NAME an element is a hazard; a plain scalar or a
                 // text copies, so there is nothing pinned to a position.  A scalar `&`
                 // parameter links to the element itself (@FR-B-Ref-Lvalue), so it names one.
-                let Some(attr) = cdef.attributes.get(j) else {
+                let Some(ptype) = param_type(j) else {
                     continue;
                 };
                 // A `&text` parameter handed a text field or element links that place too
                 // (@PLN167 C3): the argument is then the place op itself, never the
                 // `OpCreateStack` of a text variable, which names no element.
-                let text_place_link = matches!(attr.typedef.base(),
+                let text_place_link = matches!(ptype.base(),
                         Type::RefVar(inner) if matches!(inner.base(), Type::Text(_)))
                     && data.is_store_text_arg(arg);
                 let scalar_link = text_place_link
-                    || matches!(&attr.typedef, Type::RefVar(inner) if crate::data::is_scalar(inner));
-                let ptp = match &attr.typedef {
+                    || matches!(ptype, Type::RefVar(inner) if crate::data::is_scalar(inner));
+                let ptp = match ptype {
                     Type::RefVar(inner) => inner.as_ref(),
                     other => other,
                 };
@@ -888,40 +1032,95 @@ fn def_reshape_refusals(
                 {
                     continue;
                 }
+                // @C187 — an unknown callee is answered for the reference the CALL names: a
+                // projection argument, or a `&` link.  A plain variable is a copy wherever a
+                // write can reach it (`(B-View)`: a call through a function value counts as
+                // one), and its binding history — `acc = f(acc, x)` in a loop — is no alias.
+                if cdef.is_none()
+                    && let Value::Var(v) = arg_target(arg, data)
+                    && !(function.is_amp_link(*v)
+                        || is_place_link(function, *v)
+                        || function.is_amp_container_link(*v))
+                {
+                    continue;
+                }
+                if let Value::Var(v) = arg_target(arg, data)
+                    && own_copies.contains(v)
+                {
+                    continue;
+                }
                 if !arg_references_element_in(arg, place, &def.code, function, data) {
                     continue;
                 }
                 let Ok(j16) = u16::try_from(j) else { continue };
-                if param_dead_at_disturbance(
-                    data,
-                    *callee,
-                    (slot, inner),
-                    j16,
-                    removed,
-                    disturbed,
-                    database,
-                ) {
+                if let Some(c) = callee
+                    && param_dead_at_disturbance(
+                        data,
+                        c,
+                        (slot, inner),
+                        j16,
+                        removed,
+                        disturbed,
+                        database,
+                    )
+                {
                     continue;
                 }
                 reported.insert((k, j));
                 let cname = function.name(place.0);
-                let fname = cdef.original_name();
-                let cparam = &cdef.attributes[k].name;
-                let vparam = &attr.name;
+                let captured = slot & CAPTURE_SLOT_BIT != 0;
+                // The callee as the call names it, and its parameters as the reason names them.
+                let (to, fname) = match (via, cdef) {
+                    (None, Some(c)) => {
+                        let n = c.original_name();
+                        (format!("`{n}`"), format!("`{n}`"))
+                    }
+                    (Some(fv), c) => {
+                        let g = function.written_name(fv);
+                        let held = match c {
+                            Some(c) if c.name().starts_with("n___lambda_") => {
+                                format!("the lambda `{g}` holds")
+                            }
+                            Some(c) => format!("`{}`, which `{g}` holds,", c.original_name()),
+                            None => format!("`{g}`"),
+                        };
+                        (format!("`{g}`"), held)
+                    }
+                    (None, None) => continue,
+                };
+                let cparam = match cdef.and_then(|c| c.attributes.get(k)) {
+                    Some(a) if !captured => format!("`{}`", a.name),
+                    _ => format!("`{cname}`"),
+                };
+                let vparam = cdef
+                    .and_then(|c| c.attributes.get(j))
+                    .map_or_else(|| "the reference".to_string(), |a| format!("`{}`", a.name));
+                let head = if captured {
+                    format!("cannot pass a reference into `{cname}`, which {to} captures, to {to}")
+                } else {
+                    format!("cannot pass both `{cname}` and a reference into it to {to}")
+                };
                 // An overwrite moves no element: it releases the old value's records, so the
                 // cure is a value that does not live inside the container.
-                let reason = if cause == ViewCause::Released {
+                let reason = if cdef.is_none() {
                     format!(
-                        "`{fname}` writes null into a slot of `{cparam}`, which frees the \
-                         record that slot held while `{vparam}` still references it, so \
-                         `{vparam}` would read a freed record. Pass a value that does not \
+                        "{fname} holds a function this call cannot see into, which may grow or remove \
+                         from `{cname}` while the reference names an element of it, so a write \
+                         through the reference would be lost. Pass the INDEX instead and read \
+                         the element again after the call"
+                    )
+                } else if cause == ViewCause::Released {
+                    format!(
+                        "{fname} writes null into a slot of {cparam}, which frees the \
+                         record that slot held while {vparam} still references it, so \
+                         {vparam} would read a freed record. Pass a value that does not \
                          live inside `{cname}` instead"
                     )
                 } else if cause == ViewCause::Overwritten {
                     format!(
-                        "`{fname}` gives a part of `{cparam}` a whole new value, which releases \
-                         what the old value owned while `{vparam}` still references part of \
-                         it, so `{vparam}` would name a released record. Pass a value that \
+                        "{fname} gives a part of {cparam} a whole new value, which releases \
+                         what the old value owned while {vparam} still references part of \
+                         it, so {vparam} would name a released record. Pass a value that \
                          does not live inside `{cname}` instead"
                     )
                 } else {
@@ -939,18 +1138,15 @@ fn def_reshape_refusals(
                         )
                     };
                     format!(
-                        "`{fname}` {does} `{cparam}`, {why} while `{vparam}` still \
-                         references one, so a write through `{vparam}` would be lost. Pass \
+                        "{fname} {does} {cparam}, {why} while {vparam} still \
+                         references one, so a write through {vparam} would be lost. Pass \
                          the INDEX instead and read the element again after the {after}"
                     )
                 };
                 out.push(ReshapeRefusal {
                     file: file.to_string(),
                     line,
-                    message: format!(
-                        "cannot pass both `{cname}` and a reference into it to `{fname}` — \
-                         {reason}"
-                    ),
+                    message: format!("{head} — {reason}"),
                 });
             }
         }
