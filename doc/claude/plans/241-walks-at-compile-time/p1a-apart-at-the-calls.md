@@ -88,3 +88,25 @@ one-variable class is what C4 leaves.
   registered for that reason before this one is asked.
 - With the stored reference and the function value refused, the measure still clears 16 of the
   37 walks of the sample.
+
+## Open before step c: what "every call" means for a library
+
+C3 is not settled for one case.  A package with a `loft.toml` is built as a unit of its own
+(`opt::native_key::auto_cdylib_stem`: the artifact is named by the package's name and version)
+and that artifact serves every program that uses the package.  A fact read off ONE program's
+calls must not be compiled into it: another program may hand the same function two arguments
+that share.  The measure reads every call of the compilation it runs in and does not know
+this boundary.
+
+What step c needs first, in this order:
+
+1. Which definitions are compiled into an artifact that outlives the compilation — by the
+   package their file lies under, and whether the interpreter's program cache
+   (`LOFT_NO_CACHE`) is keyed by the whole program.  Read the code; do not assume.
+2. For those, only calls from inside the same package count, and a function that can be
+   called from outside it is not shown apart.
+3. A cell: a library function cleared by one program's calls, and a second program that hands
+   it two arguments that share.  It must be reported not apart in both.
+
+The existing summaries have the same exposure to check on the way: the depth bound of
+`build_vector_effect_maps` is read off the whole program too (it was half of loft#2779).
