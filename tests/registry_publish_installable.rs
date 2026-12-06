@@ -61,7 +61,7 @@ fn a_version_whose_dependency_cannot_be_installed_is_taken_back_with_its_depende
     fa::write(&index, INDEX).expect("write index");
     // This run published roof 0.1.12, draw 0.1.13, fine 0.2.0, and a/b — `a` listed before
     // the `b` it needs, as a run's order may have it.
-    let out = std::process::Command::new("python3")
+    let out = loft::platform::process::harness_command("python3")
         .arg(&script)
         .arg(&index)
         .args([
@@ -93,7 +93,7 @@ fn a_version_whose_dependency_cannot_be_installed_is_taken_back_with_its_depende
         "{stdout}"
     );
     // What the written index holds, read back the way the signer reads it: as JSON.
-    let left = std::process::Command::new("python3")
+    let left = loft::platform::process::harness_command("python3")
         .arg("-c")
         .arg(
             "import json,sys; p=json.load(open(sys.argv[1]))['packages']; \
