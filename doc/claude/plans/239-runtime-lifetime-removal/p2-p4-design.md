@@ -662,6 +662,23 @@ S2's guard script gains one case per shape, its kept k1/k2 among them.  Red: a f
 store (strict stores and poison on the 1312 and record-address cells), or a leak of the
 copy.  Done when `misses` lists no "a store the caller may hold".
 
+*S2b built (2026-12-06).*  `fresh_rebind` reads four more values as fresh, each built after
+`OpInitRefSentinel(c)` has emptied the slot: `null` (no store; for a keyed or vector local one
+minted into the empty slot, `gen_keyed_null`); another variable where `bind_lowering::re_bind`
+answers the copy (`ReArm::VarCopy`, the one decision both backends emit, `OpBindOrCopy` with the
+source as its own witness and `loft_bind_copy`, so a fresh store or null: `@C181`), which takes
+`t = o` and every call whose answer is bound through a temporary (`p = step(p, 5)`,
+`p = mk(…)`, `pick`); and a construction block whose result is a local only ever minted into
+(an enum variant's literal).  The hash literal is the `null` case followed by the inserts.
+The generic instance was the copy.  `misses` lists no "a store the caller may hold" over the
+corpus; what stays is the witness used otherwise 29 (S5), no rebind 8, read after its release
+6, written otherwise 3.  The guard script gains r11 (a call handed the parameter), r12 `null`,
+r13 a variant literal and r14 a hash literal, and its k1/k2 are rewritten now; k3 (a returned
+parameter) is the kept case.  Gate (S2 against S2b, one binary with a temporary switch): census
+M3 −78 IR, −78 bytecode, −78 C, M2 −78 bytecode, nothing up; the emission diff in 18 of 3822
+programs is only the guard turned plain free and the save moved (and an unused struct
+declaration in 1312's C).
+
 **S3 — read use: the caller frees its buffer unconditionally (S).** Where the call's result is
 only read (no bind, no store, no return), every G1 leg that frees the buffer unless it is the
 result becomes a plain free after the read; the buffer halves of `codegen.rs:2844`/`:3600` and

@@ -38,6 +38,7 @@ struct Ops {
     free: u32,
     sentinel: u32,
     mint: u32,
+    null_ref: u32,
 }
 
 fn var_is(v: &Value, x: u16) -> bool {
@@ -185,13 +186,43 @@ fn minted_only(code: &Value, x: u16, cx: &Cx) -> bool {
     })
 }
 
-/// Is `op` the value of a rebind that makes a store the caller does not hold?
+/// Is `op` the value of a rebind that makes a store the caller does not hold?  It runs after
+/// `OpInitRefSentinel(c)`, so `c`'s slot is null while the value is built.  Fresh are:
+/// - a mint into `c`;
+/// - a call answering a fresh buffer of this frame's;
+/// - `null`: no store, or for a keyed or vector local one minted into the null slot
+///   (`gen_keyed_null`);
+/// - another variable bound as the copy `bind_lowering::re_bind` answers (`ReArm::VarCopy`, the
+///   one decision both backends emit: `OpBindOrCopy` with the source as its own witness,
+///   `loft_bind_copy`), which is a fresh store or null (`@C181`, `@FR-B-Copy`);
+/// - a construction block whose result is a local only ever minted into (an enum variant's
+///   literal).
+///
+/// Anything else may be a store the caller holds, and keeps its guards.
 fn fresh_rebind(op: &Value, param: u16, wit: u16, cx: &Cx) -> bool {
     match op.unspan() {
         Value::Call(mint, args) => {
             *mint == cx.ops.mint && args.first().is_some_and(|arg| var_is(arg, param))
         }
         Value::Set(target, val) if *target == param => match val.unspan() {
+            Value::Null => true,
+            Value::Call(callee, args) if args.is_empty() && *callee == cx.ops.null_ref => true,
+            Value::Var(src) => {
+                *src != wit
+                    && matches!(
+                        crate::bind_lowering::re_bind(
+                            cx.data,
+                            cx.d,
+                            cx.data.def(cx.d).variables(),
+                            param,
+                            val
+                        )
+                        .arm,
+                        crate::bind_lowering::ReArm::VarCopy { .. }
+                    )
+            }
+            Value::Block(bl) => matches!(bl.operators.last().map(Value::unspan),
+                Some(Value::Var(x)) if *x != param && *x != wit && minted_only(cx.code, *x, cx)),
             Value::Call(callee, args) => {
                 let Some(Value::Var(buf)) = args.last().map(Value::unspan) else {
                     return false;
@@ -399,6 +430,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         free: data.def_nr("OpFreeRef"),
         sentinel: data.def_nr("OpInitRefSentinel"),
         mint: data.def_nr("OpDatabase"),
+        null_ref: data.def_nr("OpNullRefSentinel"),
     };
     let mut total = 0usize;
     for d in 0..data.definitions() {
