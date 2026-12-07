@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// every item declared BELOW its use: the struct, the reducer and the variant.
+// EXPECT: 2 1 B1,9,x
+fn main() {
+  s = State { tick: 0, log: [5] };
+  s = step(s);
+  s = step(s);
+  b = Bin { l: 1, r: 2, tag: "x" };
+  c = Bin { r: 9, ..b };
+  println("{s.tick} {len(s.log)} {show(c)}");
+}
+fn step(s: State) -> State { State { tick: s.tick + 1, ..s } }
+struct State { tick: integer, log: vector<integer> }
+enum Node { Leaf { v: integer }, Bin { l: integer, r: integer, tag: text } }
+fn show(n: Node) -> text { match n { Leaf { v } => "L{v}", Bin { l, r, tag } => "B{l},{r},{tag}" } }

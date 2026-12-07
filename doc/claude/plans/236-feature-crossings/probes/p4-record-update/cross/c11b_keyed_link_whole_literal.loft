@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// a WHOLE literal naming another key, written through the link: the element keeps the key it sits under (Col-Assign).
+// EXPECT: x7 y2 true
+struct E { key: text, value: integer }
+struct T { data: hash<E[key]>, n: integer }
+fn keys(t: T) -> text { r = ""; for row in t.data { if r != "" { r += " "; } r += "{row.key}{row.value}"; } r }
+fn main() {
+  t = T { data: [], n: 1 };
+  t.data += [E { key: "x", value: 1 }, E { key: "y", value: 2 }];
+  l = &t.data["x"];
+  l = E { key: "z", value: 7 };
+  println("{keys(t)} {t.data["z"] == null}");
+}

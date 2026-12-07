@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — C13 step 4, the loop variable follows a move in its walk (`@FR-I-Item`).
+// a removal inside an inner loop: not followed, the copy
+// EXPECT: two:2 three:3 four:4
+struct Rec { n: integer, t: text }
+fn mk() -> vector<Rec> { [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }, Rec { n: 4, t: "four" }] }
+fn names(v: vector<Rec>) -> text { r = ""; for e in v { if r != "" { r += " "; } r += "{e.t}:{e.n}"; } r }
+fn main() { v = mk(); w = [1, 2]; for e in v { for x in w { if e.n == 2 && x == 1 { v.remove(0); } } e.n += 10; } println(names(v)); }

@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe library — records with public and private fields, updated from inside and outside (p4-record-update.md).
+pub struct Open { pub a: integer, pub b: text }
+pub struct Card { pub rank: integer, pub suit: text, secret: integer }
+pub fn mk(rank: integer) -> Card { Card { rank: rank, suit: "h", secret: 42 } }
+pub fn peek(c: Card) -> integer { c.secret }
+pub fn up(c: Card) -> Card { Card { rank: c.rank + 1, ..c } }
+struct Hidden { pub n: integer }
+pub fn hid() -> Hidden { Hidden { n: 1 } }

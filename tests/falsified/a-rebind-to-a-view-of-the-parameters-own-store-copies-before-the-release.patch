@@ -1,0 +1,13 @@
+diff --git a/src/parser/expressions.rs b/src/parser/expressions.rs
+index 2a277ee2bc..24f4b470c4 100644
+--- a/src/parser/expressions.rs
++++ b/src/parser/expressions.rs
+@@ -5408,7 +5408,7 @@ use a separate collection or add after the loop"
+             let hoisted = self.vars.work_refs(&tp, &mut self.lexer);
+             let eval = Value::Set(hoisted, rhs.clone());
+             let adopt = Value::Set(var_nr, Box::new(Value::Var(hoisted)));
+-            if !crate::env_once!(std::env::var_os("LOFT_NO_DEFERRED_REBIND_FREE").is_some()) {
++            if false && !crate::env_once!(std::env::var_os("LOFT_NO_DEFERRED_REBIND_FREE").is_some()) {
+                 let keep = self.vars.work_refs(&tp, &mut self.lexer);
+                 // The keep owns nothing: its init is the sentinel, its value the raw reference.
+                 self.vars.set_skip_free(keep);

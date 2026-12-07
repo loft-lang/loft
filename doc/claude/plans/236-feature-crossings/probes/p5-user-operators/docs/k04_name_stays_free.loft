@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the claims of the docs (p5-user-operators.md § The claims check).
+// LOFT_OPERATORS.md: the name stays free for a program's own `fn plus`, beside the operator.
+// EXPECT: 2 4
+struct M { c: integer }
+operator plus(self: M, o: M) -> M { M { c: self.c + o.c } }
+fn plus(self: M, n: integer) -> M { M { c: self.c + n } }
+fn main() { a = M { c: 1 }; b = a + a; d = a.plus(3); println("{b.c} {d.c}"); }

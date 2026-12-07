@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — C13 step 4, the loop variable follows a move in its walk (`@FR-I-Item`).
+// a struct-enum element: a removal before, then the loop variable passed on
+// EXPECT: 2 3 | 2 3
+enum Sh { Sq { s: integer }, Ci { r: integer } }
+fn val(x: Sh) -> integer { match x { Sq { s } => s, Ci { r } => r } }
+fn main() { v = [Sq { s: 1 }, Ci { r: 2 }, Sq { s: 3 }]; seen = ""; for e in v { if val(e) == 2 { v.remove(0); } if val(e) > 1 { if seen != "" { seen += " "; } seen += "{val(e)}"; } } r = ""; for e in v { if r != "" { r += " "; } r += "{val(e)}"; } println("{seen} | {r}"); }

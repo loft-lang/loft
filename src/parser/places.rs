@@ -749,6 +749,17 @@ impl Parser {
                     return Some((*v, *src));
                 }
             }
+            // `@FR-B-Ref-Write` — a `&` link to a record FIELD (`cur = &l.next`, the struct
+            // projection the parser marks `is_amp_link`) names a place inside its root, and its
+            // step `cur = &cur.next` a place further down: a write through the link writes the
+            // root however many steps it took.  The step is a bind too, so it is blanked with
+            // the rest and is no write of its own.
+            if let Value::Set(v, rhs) = n.unspan()
+                && vars.is_amp_link(*v)
+                && let Some(root) = field_place_root(data, rhs)
+            {
+                return Some((*v, root));
+            }
             None
         };
         // EVERY place a link is bound to, not the last: `p = &a; p = 4; p = &b` writes `a`
@@ -1090,6 +1101,27 @@ impl Parser {
             | Type::Enum(_, true, _)
             | Type::Iterator(..) => self.cl("OpNullRefSentinel", &[]),
             _ => self.null(tp),
+        }
+    }
+}
+
+/// The variable a record-field place read is rooted at: `OpRefFromChildRec` (an out-of-line
+/// child) and `OpGetField` / `OpGetVector` / `OpVectorRef` steps down to a `Var`.  `None` for
+/// any other value.
+fn field_place_root(data: &Data, place: &Value) -> Option<u16> {
+    let mut at = place.unspan();
+    loop {
+        match at {
+            Value::Var(v) => return Some(*v),
+            Value::Call(d, args)
+                if matches!(
+                    data.def(*d).name(),
+                    "OpRefFromChildRec" | "OpGetField" | "OpGetVector" | "OpVectorRef"
+                ) =>
+            {
+                at = args.first()?.unspan();
+            }
+            _ => return None,
         }
     }
 }

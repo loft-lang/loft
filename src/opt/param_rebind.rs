@@ -173,6 +173,55 @@ fn rebind_at(stmts: &[Value], at: usize, param: u16, wit: u16, cx: &Cx) -> Optio
     None
 }
 
+/// The rebind that ends with the DEFERRED release `stmts[at]`: `keep` takes the store `c` held,
+/// `c` is detached and given its value, and the release then reads the keep —
+/// `OpPutRef(k, c); OpInitRefSentinel(c); c = …; OpFreeRefIfDistinct(k, w)` — the order a value
+/// that reads `c`'s store needs (`rebind_local_heap_param`, `@FR-O-Detach`).  The keep is named
+/// nowhere else but its null init.  `c` names its new store after the release.
+fn deferred_at(stmts: &[Value], at: usize, param: u16, wit: u16, cx: &Cx) -> Option<(Rebind, u16)> {
+    let Value::Call(g, a) = stmts.get(at)?.unspan() else {
+        return None;
+    };
+    let [Value::Var(keep), Value::Var(x)] = [a.first()?.unspan(), a.get(1)?.unspan()] else {
+        return None;
+    };
+    if *g != cx.ops.guarded || a.len() != 2 || *x != wit || *keep == param || *keep == wit || at < 3
+    {
+        return None;
+    }
+    let value = &stmts[at - 1];
+    if !call_is(&stmts[at - 3], cx.ops.put, &[*keep, param])
+        || !call_is(&stmts[at - 2], cx.ops.sentinel, &[param])
+        || !matches!(value.unspan(), Value::Set(t, _) if *t == param)
+    {
+        return None;
+    }
+    let mut named = 0usize;
+    let mut other = false;
+    cx.code.any_node(&mut |n| {
+        match n {
+            Value::Var(y) if y == keep => named += 1,
+            Value::Set(y, val) if y == keep => other |= !matches!(val.unspan(), Value::Null),
+            Value::Iter(y, ..)
+            | Value::TupleGet(y, _)
+            | Value::TuplePut(y, _, _)
+            | Value::FnRef(_, y, _)
+            | Value::FnRefDnr(y) => other |= y == keep,
+            _ => {}
+        }
+        false
+    });
+    if other || named != 2 {
+        return None;
+    }
+    let rebind = Rebind {
+        value: at,
+        writes: 2,
+        fresh: fresh_rebind(value, param, wit, cx),
+    };
+    Some((rebind, *keep))
+}
+
 /// A local that only ever holds null or a store minted into it.
 fn minted_only(code: &Value, x: u16, cx: &Cx) -> bool {
     let vars = cx.data.def(cx.d).variables();
@@ -287,6 +336,7 @@ fn verdict(c: u16, w: u16, cx: &Cx) -> Result<usize, &'static str> {
     let mut allowed = 0usize;
     let mut bad_init = false;
     let mut puts = 0usize;
+    let mut releases = 0usize;
     code.any_node(&mut |n| {
         match n {
             Value::Var(x) if *x == w => uses += 1,
@@ -297,6 +347,17 @@ fn verdict(c: u16, w: u16, cx: &Cx) -> Result<usize, &'static str> {
             | Value::FnRef(_, x, _)
             | Value::FnRefDnr(x) => bad_init |= *x == w,
             _ if call_is(n, ops.guarded, &[c, w]) => allowed += 1,
+            // A deferred release `OpFreeRefIfDistinct(keep, w)`; each must be one
+            // (`deferred_at`), counted below.
+            Value::Call(g, a)
+                if *g == ops.guarded
+                    && a.len() == 2
+                    && var_is(&a[1], w)
+                    && matches!(a[0].unspan(), Value::Var(k) if *k != c && *k != w) =>
+            {
+                allowed += 1;
+                releases += 1;
+            }
             _ if call_is(n, ops.put, &[w, c]) => {
                 allowed += 1;
                 puts += 1;
@@ -324,9 +385,17 @@ fn verdict(c: u16, w: u16, cx: &Cx) -> Result<usize, &'static str> {
     let top = list(code).map_or(std::ptr::null(), <[Value]>::as_ptr);
     let (mut rebinds, mut guards, mut expected, mut fresh, mut last) =
         (0usize, 0usize, 0usize, true, true);
+    let mut deferred = 0usize;
     code.any_node(&mut |n| {
         if let Some(o) = list(n) {
             for i in 0..o.len() {
+                if let Some((r, _)) = deferred_at(o, i, c, w, cx) {
+                    deferred += 1;
+                    rebinds += 1;
+                    expected += r.writes;
+                    fresh &= r.fresh;
+                    continue;
+                }
                 if !call_is(&o[i], ops.guarded, &[c, w]) {
                     continue;
                 }
@@ -342,6 +411,9 @@ fn verdict(c: u16, w: u16, cx: &Cx) -> Result<usize, &'static str> {
         }
         false
     });
+    if deferred != releases {
+        return Err("witness used");
+    }
     if !fresh {
         return Err("rebind to a store the caller may hold");
     }
@@ -358,15 +430,17 @@ fn verdict(c: u16, w: u16, cx: &Cx) -> Result<usize, &'static str> {
     Ok(rebinds)
 }
 
-/// A statement the witness's save may move past: it does not name `w`, and nothing in it
-/// leaves the list (a `return`, `break`, `continue` or `yield` would reach a release of `w`
-/// without the save).  What it does to `c` does not matter: `w` is read only by its releases.
-fn put_may_pass(s: &Value, w: u16) -> bool {
+/// A statement the witness's save may move past: it does not name `w`, nothing in it leaves
+/// the list (a `return`, `break`, `continue` or `yield` would reach a release of `w` without the
+/// save), and it does not change which store `c` names — a later rebind's detach, met where a
+/// rebind's release is deferred past its value: the save moved past it saved the sentinel.
+fn put_may_pass(s: &Value, w: u16, c: u16, data: &Data) -> bool {
     !s.any_node(&mut |n| {
         matches!(
             n,
             Value::Return(_) | Value::Break(_) | Value::Continue(_) | Value::Yield(_)
         ) || matches!(n, Value::Var(x) | Value::Set(x, _) if *x == w)
+            || rebinds_slot(n, c, data)
     })
 }
 
@@ -392,22 +466,47 @@ fn apply(code: &mut Value, param: u16, wit: u16, cx_ops: &Ops, data: &Data, def_
         // statements around a rebind as one run (a record's field inits after its mint, a
         // literal's pushes and the appends after it), which a save between them would break.
         let end = stmts.len().saturating_sub(usize::from(has_value));
+        let deferred: Vec<(usize, u16)> = (0..stmts.len())
+            .filter_map(|at| deferred_at(stmts, at, param, wit, &cx).map(|(_, k)| (at, k)))
+            .collect();
+        // A deferred rebind's save goes right after its release: the value is complete there,
+        // and the statements after it are the next rebind's.
         let saves: Vec<usize> = (0..stmts.len())
-            .filter(|&at| call_is(&stmts[at], cx.ops.guarded, &[param, wit]))
-            .filter_map(|at| rebind_at(stmts, at, param, wit, &cx).map(|r| r.value))
-            .map(|mut pos| {
-                while pos + 1 < end && put_may_pass(&stmts[pos + 1], wit) {
-                    pos += 1;
+            .filter_map(|at| {
+                if deferred.iter().any(|(d, _)| *d == at) {
+                    return Some(at);
                 }
-                pos
+                if !call_is(&stmts[at], cx.ops.guarded, &[param, wit]) {
+                    return None;
+                }
+                rebind_at(stmts, at, param, wit, &cx).map(|r| {
+                    let mut pos = r.value;
+                    while pos + 1 < end && put_may_pass(&stmts[pos + 1], wit, param, data) {
+                        pos += 1;
+                    }
+                    pos
+                })
             })
             .collect();
         let old = std::mem::take(stmts);
         for (idx, mut op) in old.into_iter().enumerate() {
-            if call_is(&op, cx.ops.put, &[wit, param]) {
+            if call_is(&op, cx.ops.put, &[wit, param])
+                || deferred
+                    .iter()
+                    .any(|(_, k)| call_is(&op, cx.ops.put, &[*k, param]))
+            {
+                // A save that moved up to a dropped statement stays in its place.
+                if saves.contains(&idx) {
+                    stmts.push(Value::Call(
+                        cx.ops.put,
+                        vec![Value::Var(wit), Value::Var(param)],
+                    ));
+                }
                 continue;
             }
-            if call_is(&op, cx.ops.guarded, &[param, wit]) {
+            if call_is(&op, cx.ops.guarded, &[param, wit])
+                || deferred.iter().any(|(d, _)| *d == idx)
+            {
                 *op.unspan_mut() = Value::Call(cx.ops.free, vec![Value::Var(wit)]);
             }
             stmts.push(op);

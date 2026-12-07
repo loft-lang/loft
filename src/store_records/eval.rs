@@ -1433,6 +1433,12 @@ impl Run<'_> {
         // came from moves it to the older generation, and a key kept outside the state would
         // then name the new store (a loop's `class = pick(class, c)`).
         s.vars.insert(OLD_NAME, old.clone());
+        // A copy reads every record of its source: a source that names a store already freed
+        // is read after its end (`@FR-O-Detach`: a rebind of a by-value parameter that freed its
+        // store before copying out of a view of it, `cur = cur.next`).
+        if let ReArm::VarCopy { src, .. } = rb.arm {
+            self.use_var(&s, src, "a copy");
+        }
         let bound = match rb.arm {
             ReArm::KeyedNull => Self::read(&s, x),
             // `OpBindOrCopy` copies what lies in the witness's store and adopts the rest, as at

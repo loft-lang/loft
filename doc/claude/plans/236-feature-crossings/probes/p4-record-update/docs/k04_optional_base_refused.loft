@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// LOFT_DATA § Structs: the base is never absent — a `Unit?` base is refused.
+// EXPECT: error: the base after `..` may be absent (Unit?)
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn main() {
+  m: Unit? = null;
+  d = Unit { hp: 1, ..m };
+  println("{d.hp}");
+}

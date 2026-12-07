@@ -1,0 +1,11 @@
+--- a/src/parser/walk_follow.rs
++++ b/src/parser/walk_follow.rs
+@@ -153,7 +153,7 @@
+         ids: FollowIds,
+         scope: u16,
+     ) -> Option<LoopViews> {
+-        if crate::env_once!(std::env::var_os("LOFT_NO_LOOP_VAR_FOLLOW").is_some()) {
++        if true || crate::env_once!(std::env::var_os("LOFT_NO_LOOP_VAR_FOLLOW").is_some()) {
+             return None;
+         }
+         let Value::Set(cur, rhs) = ops.first()?.unspan() else {

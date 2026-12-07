@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// naming a `const` field in an update is refused (LOFT_DATA.md § Structs).
+// EXPECT: error: cannot reassign const field 'id' of struct 'Id'
+struct Id { const id: integer, n: integer, t: text }
+fn main() {
+  a = Id { id: 5, n: 1, t: "a" };
+  b = Id { id: 6, ..a };
+  println("{b.id}");
+}

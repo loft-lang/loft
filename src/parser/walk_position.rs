@@ -320,10 +320,59 @@ impl Parser {
         Ok(rests_on)
     }
 
+    /// @PLN241 P1a — may a call this compilation does not hold reach `d`?  The standard
+    /// library and a library package (a `loft.toml` above its file) are each built as a unit
+    /// of their own, parsed without the program (`native_artifact::parse_library_alone`,
+    /// `compiled_stdlib`), and that unit serves every program: what one program's calls show
+    /// is not a fact of it.  A library's surface is its `pub` items (`parser::visibility`
+    /// refuses a reach past it), so a function that is not `pub` is called from its own
+    /// package only, and every such call is in any compilation that holds the package.  The
+    /// entry file is the program's own, whatever lies above it.
+    fn callable_from_outside(
+        &self,
+        d: u32,
+        manifest_dirs: &mut HashMap<std::path::PathBuf, bool>,
+    ) -> bool {
+        let def = self.data.def(d);
+        match def.source() {
+            crate::data::STD_SOURCE => true,
+            crate::data::MAIN_SOURCE => false,
+            _ => {
+                if !def.pub_visible {
+                    return false;
+                }
+                let mut dir = crate::file_access::parent(def.position().file.as_str());
+                let mut walked = Vec::new();
+                let mut found = false;
+                while let Some(at) = dir {
+                    if let Some(known) = manifest_dirs.get(&at) {
+                        found = *known;
+                        break;
+                    }
+                    if crate::file_access::exists(at.join("loft.toml")) {
+                        found = true;
+                        walked.push(at);
+                        break;
+                    }
+                    dir = crate::file_access::parent(&at);
+                    walked.push(at);
+                }
+                for at in walked {
+                    manifest_dirs.insert(at, found);
+                }
+                found
+            }
+        }
+    }
+
     /// @PLN241 P1a, the measure — the pairs of heap parameters that some call does NOT show
     /// apart ([`Self::arguments_apart`]), each with the first reason found.  A pair that is
-    /// absent is shown apart at every call the program holds.  Report only: the decline
-    /// census lists them under `R-WalkPlain/apart-at-calls`.
+    /// absent is shown apart at every call that can reach the function.  The decline census
+    /// lists them under `R-WalkPlain/apart-at-calls`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass over every call with its fixpoint; under active work on @PLN241 P1a"
+    )]
     fn param_pairs_shared_at_calls(&self) -> HashMap<(u32, u16, u16), &'static str> {
         let mut shared: HashMap<(u32, u16, u16), &'static str> = HashMap::default();
         // (callee, i, j) holds when (caller, p, q) does.
@@ -343,11 +392,29 @@ impl Parser {
                 })
                 .collect()
         };
+        // A unit built without the program that calls it holds no call of its surface.
+        let mut manifest_dirs: HashMap<std::path::PathBuf, bool> = HashMap::default();
+        for d in 0..self.data.definitions() {
+            if is_user_fn(d) && self.callable_from_outside(d, &mut manifest_dirs) {
+                let count = u16::try_from(self.data.def(d).attributes.len()).unwrap_or(0);
+                for (i, j) in pairs_of(d, count) {
+                    shared
+                        .entry((d, i, j))
+                        .or_insert("callable from outside the unit it is built in");
+                }
+            }
+        }
+        let mut called: std::collections::HashSet<u32> = std::collections::HashSet::new();
         for caller in 0..self.data.definitions() {
             if !is_user_fn(caller) {
                 continue;
             }
             let def = self.data.def(caller);
+            def.code.walk(&mut |n| {
+                if let Value::Call(d, _) = n {
+                    called.insert(*d);
+                }
+            });
             let links = collect_local_links(&def.code, &def.variables, self);
             let aliases = collect_local_source_aliases(&def.code, &def.variables, self);
             def.code.walk(&mut |n| match n {
@@ -387,6 +454,15 @@ impl Parser {
                 }
                 _ => {}
             });
+        }
+        // What runs a function no call names (a harness, an entry point) is not in view.
+        for d in 0..self.data.definitions() {
+            if is_user_fn(d) && !called.contains(&d) {
+                let count = u16::try_from(self.data.def(d).attributes.len()).unwrap_or(0);
+                for (i, j) in pairs_of(d, count) {
+                    shared.entry((d, i, j)).or_insert("no call names it");
+                }
+            }
         }
         loop {
             let before = shared.len();
@@ -1321,11 +1397,8 @@ impl Parser {
         let mut now = vec![self.vars.tp(p.root).clone()];
         for step in &p.steps {
             let mut next = Vec::new();
-            for mut t in now {
-                while let Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) = t {
-                    t = *b;
-                }
-                match (step, t) {
+            for t in now {
+                match (step, t.peel_link().clone()) {
                     (PlaceStep::Element, Type::Vector(e, _)) => next.push(*e),
                     (PlaceStep::TupleMember(i), Type::Tuple(ms)) => {
                         next.push(ms.get(usize::from(*i))?.clone());
@@ -1402,12 +1475,7 @@ impl Parser {
         let flat = |ts: Option<Vec<Vec<Type>>>| ts.map(|v| v.concat());
         // Of a place's candidate types the walk reads a vector and a move changes a
         // collection: a candidate that is neither is another variant's field.
-        let peel = |mut t: &Type| {
-            while let Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) = t {
-                t = b;
-            }
-            t.clone()
-        };
+        let peel = |t: &Type| t.peel_link().clone();
         let only = |ts: Option<Vec<Type>>, keep: fn(&Type) -> bool| {
             let kept: Vec<Type> = ts?.iter().map(peel).filter(keep).collect();
             (!kept.is_empty()).then_some(kept)
@@ -1417,7 +1485,11 @@ impl Parser {
         // keep every candidate.
         let named: Option<Vec<Vec<Type>>> = src_places
             .iter()
-            .map(|sp| only(self.place_types(sp), |t| matches!(t, Type::Vector(_, _))))
+            .map(|sp| {
+                only(self.place_types(sp), |t| {
+                    matches!(t.base(), Type::Vector(_, _))
+                })
+            })
             .collect();
         let walked = named.map(|named| {
             let common: Vec<Type> = named.first().map_or_else(Vec::new, |first| {
@@ -1437,7 +1509,7 @@ impl Parser {
             flat(movers.iter().map(|mp| self.place_types(mp)).collect()),
             |t| {
                 !matches!(
-                    t,
+                    t.base(),
                     Type::Integer(_)
                         | Type::Boolean
                         | Type::Float
@@ -1447,31 +1519,27 @@ impl Parser {
                 )
             },
         );
+        // @PLN241 P1a — does some call fail to show a mover's parameter apart from a walked
+        // one?  Asked of the calls alone: it needs no type.
+        let seen_shared = movers.iter().any(|mp| {
+            crate::data::store_sharing_params(&self.data, env.d_nr, mp.root)
+                .iter()
+                .filter(|o| src_places.iter().any(|sp| sp.root == **o))
+                .any(|o| {
+                    let key = (env.d_nr, mp.root.min(*o), mp.root.max(*o));
+                    env.shared_at_calls.contains_key(&key)
+                })
+        });
         match (walked, moved) {
-            (Some(walked), Some(moved)) => {
-                if moved
+            (Some(walked), Some(moved))
+                if !moved
                     .iter()
-                    .any(|m| crate::data::type_may_hold(&self.data, m, &walked))
-                {
-                    // @PLN241 P1a, report only — the walk stays registered.
-                    let seen_shared = movers.iter().any(|mp| {
-                        crate::data::store_sharing_params(&self.data, env.d_nr, mp.root)
-                            .iter()
-                            .filter(|o| src_places.iter().any(|sp| sp.root == **o))
-                            .any(|o| {
-                                let key = (env.d_nr, mp.root.min(*o), mp.root.max(*o));
-                                env.shared_at_calls.contains_key(&key)
-                            })
-                    });
-                    if seen_shared {
-                        "move_param"
-                    } else {
-                        "move_param_apart_at_calls"
-                    }
-                } else {
-                    "move_param_apart_by_type"
-                }
+                    .any(|m| crate::data::type_may_hold(&self.data, m, &walked)) =>
+            {
+                "move_param_apart_by_type"
             }
+            _ if !seen_shared => "move_param_apart_at_calls",
+            (Some(_), Some(_)) => "move_param",
             _ => "move_param_type_unknown",
         }
     }
@@ -1513,13 +1581,22 @@ impl Parser {
                 // `@FR-R-WalkPlain` — a move that is apart by type reaches no walk: the step
                 // stays plain.
                 // `LOFT_NO_WALK_APART=1` registers such a walk as before.
-                if why != "move_param_apart_by_type"
-                    || crate::env_once!(std::env::var("LOFT_NO_WALK_APART").is_ok_and(|v| v != "0"))
-                {
-                    Some(why)
-                } else {
-                    None
-                }
+                // @PLN241 P1a — and so does one whose two parameters every call shows apart
+                // (`param_pairs_shared_at_calls`): no call hands them one store, so the
+                // mover's store is never the walked one.  `LOFT_NO_WALK_APART_CALLS=1`
+                // registers it as before.
+                let off = match why {
+                    "move_param_apart_by_type" => {
+                        crate::env_once!(
+                            std::env::var("LOFT_NO_WALK_APART").is_ok_and(|v| v != "0")
+                        )
+                    }
+                    "move_param_apart_at_calls" => crate::env_once!(
+                        std::env::var("LOFT_NO_WALK_APART_CALLS").is_ok_and(|v| v != "0")
+                    ),
+                    _ => true,
+                };
+                off.then_some(why)
             }
             (true, false, true) => Some("move_param_body"),
             (true, true, false) => Some("move_param_callee"),
@@ -1809,39 +1886,33 @@ impl Parser {
             Value::Null,
         );
 
-        match kind {
-            VecWalkKind::Whole { .. } => {
-                patch_whole_iter_next(
-                    &mut lp.operators[0],
-                    iter_var,
-                    &vec_expr,
-                    &live_vec,
-                    step_call,
-                    break_on_exhausted,
-                    env.op_ids,
-                );
-                strip_redundant_vec_breaks(&mut lp.operators, iter_var, env.op_ids);
-            }
-            VecWalkKind::Slice { .. } => {
-                patch_slice_vector_index(
-                    &mut lp.operators[0],
-                    iter_var,
-                    &vec_expr,
-                    &live_vec,
-                    step_call,
-                    break_on_exhausted,
-                    env.op_ids,
-                );
-                strip_redundant_vec_breaks(&mut lp.operators, iter_var, env.op_ids);
-            }
-        }
+        let patch_cursor = match kind {
+            VecWalkKind::Whole { .. } => patch_whole_iter_next,
+            VecWalkKind::Slice { .. } => patch_slice_vector_index,
+        };
+        patch_cursor(
+            &mut lp.operators[0],
+            iter_var,
+            &vec_expr,
+            &live_vec,
+            step_call,
+            break_on_exhausted,
+            env.op_ids,
+        );
+        strip_redundant_vec_breaks(&mut lp.operators, iter_var, env.op_ids);
 
         let last_call = Value::Call(
             env.op_ids.is_last,
             vec![vec_expr.clone(), Value::Var(walk_var)],
         );
-        let body = &mut lp.operators[1..];
-        self.follow_walk_moves(body, iter_var, &vec_expr, src_places, env, fn_scope);
+        self.follow_walk_moves(
+            &mut lp.operators,
+            iter_var,
+            &vec_expr,
+            src_places,
+            env,
+            fn_scope,
+        );
         let mut rem_var: Option<u16> = None;
         for stmt in &mut lp.operators[1..] {
             rewrite_walk_last_in_body(stmt, iter_var, slice_bounds, &last_call, env.op_ids);
@@ -1885,15 +1956,15 @@ impl Parser {
     /// ([`Parser::follow_moves_before_the_element`]).
     fn follow_walk_moves(
         &mut self,
-        body: &mut [Value],
+        ops: &mut Vec<Value>,
         iter_var: u16,
         vec_expr: &Value,
         src_places: &[ReplacePlace],
         env: &FnWalkEnv<'_>,
         fn_scope: u16,
     ) {
-        let movers = self.exprs_moving_the_walked_vector(body, src_places, env);
-        self.follow_moves_before_the_element(body, iter_var, vec_expr, movers, fn_scope);
+        let movers = self.exprs_moving_the_walked_vector(&ops[1..], src_places, env);
+        self.follow_moves_before_the_element(ops, iter_var, vec_expr, movers, fn_scope);
     }
 
     /// The expressions an insert or a removal in `body` names the walked vector by (`v`,

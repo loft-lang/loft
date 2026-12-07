@@ -1,0 +1,14 @@
+diff --git a/src/parser/forward_links.rs b/src/parser/forward_links.rs
+index 66e39612ac..75b7f758aa 100644
+--- a/src/parser/forward_links.rs
++++ b/src/parser/forward_links.rs
+@@ -250,6 +250,9 @@ impl Parser {
+     /// when it types the link `&τ` there — that is, when `τ` is declared above; the head node
+     /// the local lives in holds a `τ?` field, so pass 2 says it itself, in pass 1's words.
+     pub(crate) fn refuse_null_into_dense_head(&mut self, code: &Value, tp: &Type) {
++        if !self.first_pass {
++            return;
++        }
+         if self.first_pass || !matches!(tp.base(), Type::Null) {
+             return;
+         }

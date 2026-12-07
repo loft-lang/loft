@@ -1,0 +1,13 @@
+diff --git a/src/parser/list_unlink.rs b/src/parser/list_unlink.rs
+index c075af6abe..2fff38edcb 100644
+--- a/src/parser/list_unlink.rs
++++ b/src/parser/list_unlink.rs
+@@ -99,7 +99,7 @@ impl Parser {
+ 
+     /// `@C192` — refuse `slot = slot.next` through a link to a list node.  `true` when refused.
+     pub(super) fn refuse_list_unlink(&mut self, op: &str, to: &Value, rhs: &Value) -> bool {
+-        if self.first_pass || op != "=" || self.amp_pending || self.unlink_word {
++        if true || self.first_pass || op != "=" || self.amp_pending || self.unlink_word {
+             return false;
+         }
+         let Value::Var(v) = to.unspan() else {

@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// generics bounded by `Addable` and `Subtractable` over a program's type and over integers; a compound form inside one.
+// EXPECT: 12 7 6 5 12
+value struct Money { cents: integer }
+operator plus(self: Money, o: Money) -> Money { Money { cents: self.cents + o.cents } }
+operator minus(self: Money, o: Money) -> Money { Money { cents: self.cents - o.cents } }
+fn total<T: Addable>(v: vector<T>, zero: T) -> T { s = zero; for x in v { s = s + x; } s }
+fn total2<T: Addable>(v: vector<T>, zero: T) -> T { s = zero; for x in v { s += x; } s }
+fn diff<T: Subtractable>(a: T, b: T) -> T { a - b }
+fn main() {
+  v = [Money { cents: 5 }, Money { cents: 7 }];
+  t = total(v, Money { cents: 0 }); d = diff(t, v[0]); i = total([1, 2, 3], 0); t2 = total2(v, Money { cents: 0 });
+  println("{t.cents} {d.cents} {i} {v[0].cents} {t2.cents}");
+}

@@ -6,6 +6,6 @@
 struct L { v: integer, next: L? }
 fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
 fn mk() -> L { L { v: 0, next: L { v: 10, next: L { v: 20, next: L { v: 30, next: L { v: 40 } } } } } }
-fn remove(slot: &L?) { slot = slot.next; }
+fn remove(slot: &L?) { slot#remove; }
 fn drop_even(slot: &L?) { while slot != null { if (slot.v! / 10) % 2 == 0 { remove(slot); } else { slot = &slot.next; } } }
 fn main() { l = mk(); drop_even(l.next); println(show(l)); }

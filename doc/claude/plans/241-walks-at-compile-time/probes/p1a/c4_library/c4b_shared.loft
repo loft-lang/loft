@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1a probe C4b — a second program hands the same library function one vector twice, and reaches the hidden function the same way.  Run with `--lib` at this directory.
+// Hand-computed: the walk stands on 2 when 1 is removed and goes on with 3 (a plain step gives `1 2 4`); `through` does the same on what is left.
+// EXPECT: 1 2 3 4 | [2,3,4] / 2 3 4 | [3,4]
+use walklib;
+fn main() {
+  b = walklib::Bag { items: [1, 2, 3, 4] };
+  r1 = walklib::walk(b.items, b);
+  s1 = "{b.items}";
+  r2 = walklib::through(b);
+  println("{r1}| {s1} / {r2}| {b.items}");
+}

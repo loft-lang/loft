@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// `operator to_text`: an operator's result in a format hole, `as text`, and a plain hole.
+// EXPECT: 4e25c 1e50c 2e75c
+struct Money { cents: integer }
+operator plus(self: Money, o: Money) -> Money { Money { cents: self.cents + o.cents } }
+operator to_text(self: Money) -> text { "{self.cents / 100}e{self.cents % 100}c" }
+fn main() { a = Money { cents: 150 }; b = Money { cents: 275 }; println("{a + b} {a as text} {b}"); }

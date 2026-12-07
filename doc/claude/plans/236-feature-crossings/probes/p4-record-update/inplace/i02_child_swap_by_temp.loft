@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// the same exchange by hand, through a temporary: a bind copies, so the three lines swap.
+// EXPECT: 5,6,7,4,1,2,3,
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn ino(t: Tree?) -> text { if t == null { "" } else { "{ino(t.left)}{t.key},{ino(t.right)}" } }
+fn mk() -> Tree { Tree { key: 4, left: Tree { key: 2, left: Tree { key: 1 }, right: Tree { key: 3 } }, right: Tree { key: 6, left: Tree { key: 5 }, right: Tree { key: 7 } } } }
+fn main() {
+  t = mk();
+  tmp = t.left;
+  t.left = t.right;
+  t.right = tmp;
+  println("{ino(t)}");
+}

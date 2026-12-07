@@ -32,6 +32,13 @@ what to write instead: declare the value `const` (a parameter `p: const T`, a lo
 happened — instead of stopping the program when it runs.  To change a copy, bind one
 (`w = x`).
 
+**On a linked list, a removal through a link is `slot#remove`.**  Through a `&` link to a node
+of a list, `slot = slot.next` (remove the node) and `slot = &slot.next` (step to the next one)
+differed by one `&`, and a forgotten `&` emptied the list without a word.  `slot = slot.next`
+there no longer builds; the message names both ways to write it.  A tree keeps
+`slot = slot.left`, which says which child takes the node's place, and a plain variable walking
+a list (`cur = cur.next` with no `&`) is unchanged.
+
 **A value you `expose` to a browser page must not be written until you `release` it.**  A
 compiled program no longer checks this: such a write goes through, and a push, insert, clear or
 text append may move the data the page is reading.  `--interpret` still stops at the write and
@@ -112,6 +119,19 @@ its value and appends to it now names the append, not a new value.
 `for e in v { … while k > e#index { … v.remove(k) … } e.n += 100 }` the write through `e` now
 lands in `v`: the compiler sees that every removal lies after `e`, so `e` is not copied.  A
 removal it cannot place still copies `e`, as before.
+
+**A loop variable keeps naming its element across an insert or a removal before it.**  In
+`for e in v { if … { v.remove(0); } e.n += 10 }` the write now lands in `v`, where it was lost
+on a copy.  When the loop removes `e`'s own element, `e` keeps the removed value: it can be
+read and changed, and the change lands nowhere unless `e` is added again.  A body that calls a
+function which may change `v`, or that makes another move after a removal in one step, still
+copies `e`, as before.
+
+**A link to an element survives a removal before it.**  `p = &v[2]; v.remove(0); p.n = 30`
+used to be refused; it now sets the element `p` named, now at position 1.  When the removal
+takes `p`'s own element, `p` keeps the removed value: it can be read and changed, and the
+change lands nowhere.  The removal must be a statement of its own in the block that made the
+link; one inside an `if` or a loop below it, or made by a called function, is still refused.
 
 **A `par` worker can no longer crash by writing through a link into its input.**
 `cur = &a.next; cur.v = 99` inside a worker is refused at compile time, as handing `a.next` to

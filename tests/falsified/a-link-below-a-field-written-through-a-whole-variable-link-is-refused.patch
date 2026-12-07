@@ -1,0 +1,13 @@
+diff --git a/src/scopes/view_walk.rs b/src/scopes/view_walk.rs
+index 0b1cf8e6d0..cd3ea878ee 100644
+--- a/src/scopes/view_walk.rs
++++ b/src/scopes/view_walk.rs
+@@ -2627,7 +2627,7 @@ impl ViewWalk<'_> {
+             // reaches, as a link to a by-value one does: a later step through a slot cell is a
+             // place inside it, not inside the link.
+             let src_tp = match self.function.tp(*src).base() {
+-                Type::RefVar(inner) if self.function.is_argument(*src) => inner.as_ref(),
++                Type::RefVar(inner) if false && self.function.is_argument(*src) => inner.as_ref(),
+                 tp => tp,
+             };
+             if !crate::data::holds_dbref(src_tp) || self.function.is_compiler_generated(*src) {

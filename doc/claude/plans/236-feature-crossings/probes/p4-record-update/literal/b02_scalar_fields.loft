@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a full literal that READS the record it is assigned to (p4-record-update.md § The literal that reads its target).
+// control: two scalar fields exchanged.
+// EXPECT: 2 1
+struct Pt { x: integer, y: integer }
+fn main() { p = Pt { x: 1, y: 2 }; p = Pt { x: p.y, y: p.x }; println("{p.x} {p.y}"); }

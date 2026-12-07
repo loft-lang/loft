@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — C13 step 4, the loop variable follows a move in its walk (`@FR-I-Item`).
+// a vector field in the kept copy: its deep copy is released
+// EXPECT: kept 2 [2,9] | 1:[1] 3:[3]
+struct R { n: integer, xs: vector<integer> }
+fn main() { v = [R { n: 1, xs: [1] }, R { n: 2, xs: [2] }, R { n: 3, xs: [3] }]; k = ""; for e in v { if e.n == 2 { v.remove(e#index); e.xs += [9]; k = "kept {e.n} {e.xs}"; } } r = ""; for e in v { if r != "" { r += " "; } r += "{e.n}:{e.xs}"; } println("{k} | {r}"); }

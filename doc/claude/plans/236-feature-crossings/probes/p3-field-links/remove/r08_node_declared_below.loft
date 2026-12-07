@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C16 ruling probe — on a list, the unlink is the word `#remove`; `slot = slot.next` through a link is refused.
+// REFUSED: the node struct declared below the function that unlinks.
+// EXPECT: error: `slot = slot.next`
+
+fn pop(slot: &L?) { slot = slot.next; }
+fn main() { l = L { v: 0, next: L { v: 10, next: L { v: 20 } } }; pop(l.next); println(show(l)); }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+struct L { v: integer, next: L? }

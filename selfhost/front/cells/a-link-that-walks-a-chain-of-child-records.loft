@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Gate E cell: a `&` link to a child record that is written whole later holds the child's slot in `_slot_<name>_N`: the bind reads the child through it, and `cur = cur.next` moves the next child into the slot (`OpMoveChildRec`) and reads it again.
-// @FR-B-Ref-Write: `cur = cur.next` on a `&` link writes the linked field, which is read again (6).
+// Gate E cell: a `&` link to a child record that is written whole later holds the child's slot in `_slot_<name>_N`: the bind reads the child through it, and `cur#remove` — the unlink `cur = cur.next`, spelled as a word on a list (`@C192`) — moves the next child into the slot (`OpMoveChildRec`) and reads it again.
+// @FR-B-Ref-Write: `cur#remove` on a `&` link writes the linked field, which is read again (6).
 // @FR-B-OutOfLine: a write `h.f = h.f.g` of an out-of-line field reads the value before releasing the old child.
 // Prints: 6
 
@@ -12,7 +12,7 @@ fn total(n: N) -> integer {
   cur = &n.next;
   while cur != null {
     k += cur.v;
-    cur = cur.next;
+    cur#remove;
   }
   k
 }

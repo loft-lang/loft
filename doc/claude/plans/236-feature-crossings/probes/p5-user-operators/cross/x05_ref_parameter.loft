@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// a `&` parameter as the LEFT operand: a compound form and a unary minus, given a local, an element and a field (P5-G3).
+// EXPECT: 11 12 14 16 -1 -2
+struct V2 { x: integer, y: integer }
+operator plus(self: V2, o: V2) -> V2 { V2 { x: self.x + o.x, y: self.y + o.y } }
+operator negate(self: V2) -> V2 { V2 { x: 0 - self.x, y: 0 - self.y } }
+struct Unit { pos: V2 }
+fn push(p: &V2, d: V2) { p += d; }
+fn flip(p: &V2) { p = -p; }
+fn main() {
+  a = V2 { x: 1, y: 2 }; v = [V2 { x: 3, y: 4 }]; u = Unit { pos: V2 { x: 1, y: 2 } };
+  push(a, V2 { x: 10, y: 10 }); push(v[0], a); flip(u.pos);
+  println("{a.x} {a.y} {v[0].x} {v[0].y} {u.pos.x} {u.pos.y}");
+}

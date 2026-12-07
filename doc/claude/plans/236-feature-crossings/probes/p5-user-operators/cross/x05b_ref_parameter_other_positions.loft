@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// control: a `&` parameter as the right operand, under `as`, and written whole from an operator's result.
+// EXPECT: 3 11 12
+struct V2 { x: integer, y: integer }
+operator plus(self: V2, o: V2) -> V2 { V2 { x: self.x + o.x, y: self.y + o.y } }
+operator negate(self: V2) -> V2 { V2 { x: 0 - self.x, y: 0 - self.y } }
+struct Sum { n: integer }
+operator to_sum(self: V2) -> Sum { Sum { n: self.x + self.y } }
+fn f(p: &V2, d: V2) -> integer { s = d + p; n = p as Sum; p = s; n.n }
+fn main() { a = V2 { x: 1, y: 2 }; r = f(a, V2 { x: 10, y: 10 }); println("{r} {a.x} {a.y}"); }

@@ -508,7 +508,10 @@ head node would show in its meaning: a parameter (its caller decides its place),
 itself a link, one a link also binds to something other than a field (a place return of a `&`
 parameter), one copied whole (`x = head` copies where `x = h.f` views), and one a closure
 captures.  A link that names such a local AND a field is refused at the bind of the local, the
-way a text link that names two kinds of place is.  **Why.** A link that started at a frame slot
+way a text link that names two kinds of place is.  A struct-enum `τ` on a size cycle holds its
+own type out of line too (`Neg { e: Expr }`), and its local takes the head node where a link
+that names it is also re-pointed into a variant's child: its link then reads `τ?` as a struct
+local's does, so a link that never steps keeps the frame slot and the type it had.  **Why.** A link that started at a frame slot
 and stepped into a child field had to change its kind on the way, which the run-time slot tag
 did (`SLOT_FIELD_BIT`) or which wrote the local (P3-D1).  The head node is what a programmer
 writes by hand for the same walk, and it is right in every cell of the head-node matrix
@@ -522,8 +525,9 @@ in a hot loop.
 `src/parser/expressions.rs`; `(B-OutOfLine)` in [formal/binding.md](formal/binding.md); switch
 `LOFT_NO_HEAD_CELL=1`, `LOFT_HEAD_CELL_READS_SLOT=1` (the present use, `head_cell_unnarrow` its
 write); guards: `tests/scripts/2701-*`, the `loft-suite` cell
-`binding/B-OutOfLine/a-link-that-starts-at-a-local-walks-like-one-from-a-field` and the
-@PLN236 probes `p3-field-links/kind/i3`–`i5`.
+`binding/B-OutOfLine/a-link-that-starts-at-a-local-walks-like-one-from-a-field` and
+`a-link-from-an-enum-local-walks-its-variants`, and the @PLN236 probes
+`p3-field-links/kind/i3`–`i5` and `uncrossed/v01b`.
 **Catalogue:** narrows `(B-OutOfLine)` · C18 step 3 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
 
@@ -792,22 +796,69 @@ appends are each followed in the body, so a use at the top of the next turn read
 too; the body is walked a second time whenever a link it shakes is still shaken at its end,
 so a growth no re-bind follows still meets the next turn's uses.  Every other disturbance
 under a live link stays refused, as `(B-Ref-Reshape)` says: an insert (it shifts the elements
-after it), a removal, a new value, an index the compiler does not evaluate again (a call, a
+after it), a new value, an index the compiler does not evaluate again (a call, a
 field of a record), and a growth inside a callee; a refusal names the event that ended the
-link, not an append before it that was followed.  Nothing is tested at run time; the copy of
+link, not an append before it that was followed.  A REMOVAL by position is followed where it
+is a statement of its own in the bind's block, from the vector the link names a whole element
+of (C13 step 5): the link's position is a local the compiler writes beside the bind, taken one
+down where the removal lay before it, and where the removal takes the link's own element that
+element is first copied into a keep the frame owns, which the link then names — it can be read
+and changed, and the changes land nowhere (C14, the owner's G2).  A link bound by a LITERAL
+KEY (`e = &b.by["two"]`, a `hash`, `sorted` or `index`) follows an add the same way: the key
+still names its element after the add is filed, so the compiler binds the link again after the
+filing, where the add writes its key with a literal that differs from the link's and reads
+nothing of the link before it is filed.  An add under the link's own key replaces the element
+(C14: the link keeps the replaced one) and a key no literal states proves nothing, so both stay
+refused.  Each keep is null from the
+function's entry and released at its end, whether a removal filled it or not.  A followed
+removal ends the bind, so a later event under the link is refused.  Nothing is tested at run time; the copy of
 an index is a local the compiler writes.  **Why.** @PLN236's
 ruling P3-R2 (*a link follows its element*) and C13's step 1: the use case — spawn an element,
 then update the current one through its link (`element-link/c1a`, `c8a`) — was refused in every
 round, and the owner's direction is that an append under a link costs nothing at a use.
 
-**Revisit when.** C13's step 2 follows a growth inside a callee.  A link bound by a place return or
+**Revisit when.** C13's step 2 follows a growth inside a callee; a removal inside a callee waits
+on the variant registry (@PLN239 P4).  A removal in a nested block, or under a link to a field
+of an element, is refused today and is the next reach.  A link bound by a place return or
 to an out-of-line child is not a projection the compiler evaluates again, and stays refused.
 Decided 2026-12-06 by the owner's ruling P3-R2 (C13 step 1), building @PLN236 P3.
 **Holds at:** `@C191` — `scopes::link_reaim` (`src/scopes/link_reaim.rs`, run by
-`Parser::check_reshape_under_reference` before the refusal) and `ViewWalk::link_reaims` /
-`followable_links` (`src/scopes/view_walk.rs`); switch `LOFT_NO_LINK_REAIM=1`;
+`Parser::check_reshape_under_reference` before the refusal; the removal's fix-up
+`removal_fixups`) and `ViewWalk::link_reaims` / `followable_links` /
+`followable_removal_links` (`src/scopes/view_walk.rs`); switch `LOFT_NO_LINK_REAIM=1`;
 `(B-Ref-Reshape)` in [formal/binding.md](formal/binding.md); guard: the `loft-suite` cell
-`binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame`; the @PLN236
-probes `p3-field-links/element-link/c1a`, `c8a`, `s9`.
+`binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame`, by key
+`…/a-link-by-key-follows-its-element-across-an-add-under-another-key` and its refusal twin
+(`keyed_follow`); the @PLN236 probes `p3-field-links/element-link/c1a`, `c8a`, `s9`, `c10c`.
 **Catalogue:** narrows `(B-Ref-Reshape)` · P3 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C192 — On a list, a removal through a link is the word `#remove`
+
+**Decision.** On a LIST node — a struct with exactly one field of its own kind — a removal
+through a `&` link is written `l#remove`, and the whole write `l = l.next` from a field path
+that starts at the link itself (`l.next`, `l.next.next`) is a compile-time error naming both
+cures: `l#remove` to remove, `l = &l.next` to step.  `l#remove` is that unlink: the place the
+link names takes `l.next`, and the link still names that place.  On a tree, `slot =
+slot.right` stays, since it says which child takes the place, and `#remove` on a tree link is
+refused.  A plain local or a by-value parameter (`cur = cur.next` with no `&`) walks and is not
+touched; nor are `l = null`, `l = L { … }` and a field write `h.next = h.next.next`.
+**Why.** The owner's C16 ruling (@PLN236): the step `l = &l.next` and the unlink
+`l = l.next` differ by one `&` that may stand far from the line, and on a list the unlink drops
+nothing the `walk-or-write` lint can see, so a forgotten `&` emptied a list in silence (the
+probes `step/s1`, `s2`, `s5`, `s6`: a sum that consumed its list, an insert that dropped the
+front).  Every loop that slips is also one someone could mean, so no warning can tell them
+apart; a word for the removal can.  `#remove` already means "take the item I stand on out of
+what holds it" on a loop variable and a cursor.  It lowers to the inline unlink, which is
+measured 9–13% cheaper than a helper call wrapping it.  A
+deliberate break: the published libraries and games held no such write; eight sites in five
+test programs were rewritten.
+**Holds at:** `@C192` — `Parser::refuse_list_unlink` and `Parser::remove_through_link`
+(`src/parser/list_unlink.rs`), the hook in `Parser::iter_op` (`src/parser/collections.rs`),
+`Data::list_link_field` (`src/data.rs`); `(I-Remove)` in [formal/iteration.md](formal/iteration.md)
+and `(B-OutOfLine)` in [formal/binding.md](formal/binding.md); guards: the `loft-suite` cells
+`iteration/I-Remove/a-remove-on-a-list-link-unlinks-the-node-it-names` and
+`binding/B-OutOfLine/a-whole-write-of-a-list-link-from-its-own-path-is-refused`; the @PLN236
+probes `p3-field-links/remove/` and `step/`.
+**Catalogue:** C16 of [plans/236-feature-crossings](plans/236-feature-crossings/README.md) ·
+@F21 (references)

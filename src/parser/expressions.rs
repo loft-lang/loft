@@ -4445,6 +4445,10 @@ use a separate collection or add after the loop"
             self.head_links.push((self.context, link, *src));
             return;
         }
+        // `(F-Order)` — a field read off a node type declared below is judged once it is known.
+        if self.defer_unresolved_bind(*v, rhs) {
+            return;
+        }
         let field = self.child_rec_place(rhs).is_some()
             || self.tagged_element_place(rhs)
             || matches!(rhs.unspan(), Value::Call(d, _)
@@ -4456,11 +4460,13 @@ use a separate collection or add after the loop"
                     self.data.def(*d).returned().base(),
                     Type::Reference(_, _) | Type::Enum(_, true, _)
                 ));
+        let inline = !field && !matches!(rhs.unspan(), Value::Var(_));
         let facts = self.slot_links.note(self.context, *v, self.vars.name(*v));
         if field {
             facts.field = true;
         } else {
             facts.other = true;
+            facts.inline |= inline;
         }
     }
 
@@ -4532,7 +4538,7 @@ use a separate collection or add after the loop"
     /// The link a slot-link or slot-parameter write names: a local that keeps an out-of-line
     /// field ([`Parser::slot_vars`]) or a `&` parameter of a type held out of line, with the
     /// definition of the node it names.
-    fn slot_link_node(&self, v: u16) -> Option<u32> {
+    pub(super) fn slot_link_node(&self, v: u16) -> Option<u32> {
         if v == u16::MAX || !self.vars.exists(v) {
             return None;
         }
@@ -4597,7 +4603,7 @@ use a separate collection or add after the loop"
 
     /// The local a field read's host names: itself, or — for a link to a field that holds a
     /// tagged `__nullable<S>` record (`@C182`) — the link read through its tag.
-    fn link_root(&self, base: &Value) -> Option<u16> {
+    pub(super) fn link_root(&self, base: &Value) -> Option<u16> {
         match base.unspan() {
             Value::Var(b) => Some(*b),
             Value::If(c, t, e) => {
@@ -4626,7 +4632,8 @@ use a separate collection or add after the loop"
         // A read of a field that holds a tagged `__nullable<S>` record (`@C182`) arrives stashed
         // (`{ tmp = <field read>; <tag test of tmp> }`): the walk names the field the stash reads.
         let rhs = stashed_slot_read(rhs).unwrap_or(rhs);
-        if self.first_pass || op != "=" {
+        // `@C192` — `slot#remove` says the removal is meant.
+        if self.first_pass || op != "=" || self.unlink_word {
             return;
         }
         let Value::Var(v) = to.unspan() else {
@@ -4723,8 +4730,16 @@ use a separate collection or add after the loop"
     /// goes into a cell of this frame ([`crate::keys::SLOT_FIELD_BIT`]) and the parameter points
     /// at the cell, so a later read sees the child and a whole write is the field write.
     /// Written as the write-through it was, the re-point rebound the caller's variable.
+    ///
+    /// `@FR-B-OutOfLine` — a local `&S` link to a whole variable that keeps its frame slot (a
+    /// parameter, `cur = &l; cur = &cur.next`) is typed as such a parameter is and read through
+    /// the same cell test, so it re-points the same way; a whole write through it has no one
+    /// place to land and is refused ([`Self::slot_link_whole_write`]).
     fn repoint_slot_param(&mut self, var: u16, code: &mut Value) {
-        if self.first_pass || var == u16::MAX || !self.vars.is_argument(var) {
+        if self.first_pass || var == u16::MAX || !self.vars.exists(var) {
+            return;
+        }
+        if !self.vars.is_argument(var) && !matches!(self.vars.tp(var).base(), Type::RefVar(_)) {
             return;
         }
         let Some(d) = self.data.slot_link_def(self.vars.tp(var)) else {
@@ -4783,12 +4798,36 @@ use a separate collection or add after the loop"
         if self.vars.is_argument(v) {
             return None;
         }
-        let Some(&(slot, kt)) = self.slot_vars.get(&(self.context, v)) else {
+        // A local `&S` link to a whole variable keeps a cell only for its re-points into a field
+        // (`Self::repoint_slot_param`): before one it names the variable, so a whole write has
+        // no one place to land.
+        let cell = if matches!(self.vars.tp(v).base(), Type::RefVar(_)) {
+            None
+        } else {
+            self.slot_vars.get(&(self.context, v))
+        };
+        let Some(&(slot, kt)) = cell else {
             let facts = self
                 .slot_links
                 .get(self.context, self.vars.name(v))
                 .unwrap_or_default();
-            if facts.field && facts.other && facts.whole && !self.head_link_refused(v) {
+            if facts.field && facts.other && facts.whole && facts.inline {
+                // `@FR-B-OutOfLine` — a field of a holder stored in line is a place of the
+                // holder's record, a child's field a slot of its own: no one kind of place.
+                let name = self.vars.name(v).to_string();
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "'{name}' is linked to a record stored in line at one `&` bind and to a \
+                     field holding its record apart at another, so writing it whole has no \
+                     one place to land — declare the first field nullable (`τ?`), which \
+                     holds its record apart too, or keep the parent and write its field \
+                     (`p.left = …`)"
+                );
+                // The refused write is lowered to nothing: lowered as a plain whole write it
+                // is refused a second time, as the overwrite of the link's own place.
+                return Some(Value::Null);
+            } else if facts.field && facts.other && facts.whole && !self.head_link_refused(v) {
                 let name = self.vars.name(v).to_string();
                 diagnostic!(
                     self.lexer,
@@ -5130,6 +5169,7 @@ use a separate collection or add after the loop"
         let place_fact = std::mem::take(&mut self.operand_fact);
         let outer_snapshot = self.tuple_self_snapshot.take();
         self.last_forward_call = None;
+        self.last_forward_value = None;
         self.assign_rhs_link = false;
         let tp = self.parse_assign_op_inner(code, op, f_type, to, parent_tp, var_nr, skip_validate);
         // `@FR-B-Ref-Write` — a `&` RECORD link (`l = &h.a`) is written through by every value
@@ -5164,6 +5204,13 @@ use a separate collection or add after the loop"
         {
             let (dst, rhs) = (*dst, rhs.clone());
             self.mark_const_view(dst, &rhs, false);
+        }
+        if self.first_pass && op == "=" {
+            let rhs = match to.unspan() {
+                Value::Var(dst) => bound_rhs(code, *dst),
+                _ => None,
+            };
+            self.note_forward_bind(to, rhs);
         }
         self.note_late_call_join(op, to);
         self.rebind_local_heap_param(code, op, to, var_nr);
@@ -5392,10 +5439,42 @@ use a separate collection or add after the loop"
                         .iter()
                         .any(|w| rhs.reads_var(*w))))
         {
+            // The hoisted value can itself be a view of the store: `cur = cur.next` hoists a
+            // reference INTO it, and the adopt copies through that reference — after the free,
+            // so a walk of a by-value parameter copied each node out of the one the previous
+            // turn had freed.  The hoist covers the reads of the binding, not the reads of its
+            // store; so the release is deferred past the assignment, as the rule allows: a keep
+            // names the store the binding held, and the release reads the keep once the binding
+            // names its copy.  `LOFT_NO_DEFERRED_REBIND_FREE=1` frees first.
             let tp = self.vars.tp(var_nr).clone();
             let hoisted = self.vars.work_refs(&tp, &mut self.lexer);
+            // The temporary owns or views what the value does: a view of the parameter's store
+            // (`cur.next!`) is not freed with the temporary, a fresh record (`bump(cur.next)`) is,
+            // once the adopt has copied it.  The parameter's own type said neither: its deps are
+            // whatever the last assignment parsed gave it — a view taken for an owner was freed
+            // twice, a fresh record taken for a view leaked.  `LOFT_NO_HOIST_VALUE_DEPS=1`.
+            if let Some(deps) = self.assign_value_deps.take()
+                && !crate::env_once!(std::env::var_os("LOFT_NO_HOIST_VALUE_DEPS").is_some())
+            {
+                let own = self.vars.tp(hoisted).without_deps();
+                self.vars.set_type(hoisted, own);
+                for d in deps {
+                    self.vars.depend(hoisted, d);
+                }
+            }
             let eval = Value::Set(hoisted, rhs.clone());
             let adopt = Value::Set(var_nr, Box::new(Value::Var(hoisted)));
+            if !crate::env_once!(std::env::var_os("LOFT_NO_DEFERRED_REBIND_FREE").is_some()) {
+                let keep = self.vars.work_refs(&tp, &mut self.lexer);
+                // The keep owns nothing: its init is the sentinel, its value the raw reference.
+                self.vars.set_skip_free(keep);
+                self.vars.mark_inline_ref(keep);
+                let init = Value::Set(keep, Box::new(Value::Null));
+                let stash = self.cl("OpPutRef", &[Value::Var(keep), Value::Var(var_nr)]);
+                let release = self.cl("OpFreeRefIfDistinct", &[Value::Var(keep), Value::Var(orig)]);
+                *code = Value::Insert(vec![eval, init, stash, detach, adopt, release]);
+                return;
+            }
             *code = Value::Insert(vec![eval, free, detach, adopt]);
             return;
         }
@@ -5540,6 +5619,7 @@ use a separate collection or add after the loop"
         mut var_nr: u16,
         skip_validate: bool,
     ) -> Type {
+        self.assign_value_deps = None;
         // loft#2441 — a field the variants lay out at different offsets is READ through the
         // tag-switching getter (`variant_field_getter`); a write has no such route, so it is
         // refused rather than landing in another field's bytes.
@@ -6129,6 +6209,9 @@ use a separate collection or add after the loop"
             && !rhs_link
             && matches!(to.unspan(), Value::Var(_))
             && let Value::Var(src) = code.unspan()
+            // `(F-Order)` — `x = x` is no copy: it is the destination a value pass 1 cannot
+            // build yet (a literal or call of an item declared below) left in place.
+            && !matches!(to.unspan(), Value::Var(t) if t == src)
             && self.head_candidate(*src)
         {
             self.head_copied.push((self.context, *src));
@@ -6474,8 +6557,15 @@ use a separate collection or add after the loop"
         let snapshot_len = std::mem::replace(&mut self.build_snapshot_len, prev_snapshot_len);
         self.amp_head = AmpHead::No;
         self.expected = prev_read_target;
+        if op == "=" && !self.amp_pending {
+            self.refuse_null_into_dense_head(to, &s_type);
+        }
         if let Some(steps) = self.ref_tuple_whole_write(op, to, code, &s_type) {
             *code = steps;
+            return Type::Void;
+        }
+        if self.refuse_list_unlink(op, to, code) {
+            *code = Value::Null;
             return Type::Void;
         }
         self.warn_walk_or_write(op, to, code);
@@ -6630,6 +6720,7 @@ use a separate collection or add after the loop"
             if let Value::Var(src) = code.unspan() {
                 self.note_linked_local(*src);
             }
+            self.note_dense_head_link(var_nr, code);
             // C18 step 3 — a local that keeps its frame slot cannot share a link with a field.
             if !self.first_pass
                 && let (Value::Var(link), Value::Var(src)) = (to.unspan(), code.unspan())
@@ -6738,7 +6829,10 @@ use a separate collection or add after the loop"
                                 | Type::Function(..)
                         )
                         || (var_nr != u16::MAX
-                            && matches!(self.vars.tp(src).base(), Type::Enum(_, true, _))) =>
+                            && matches!(self.vars.tp(src).base(), Type::Enum(_, true, _)))
+                        // `(F-Order)` — a local of a type declared below links as it will
+                        // once the type is known, or pass 2 reads the link as a retype.
+                        || (self.first_pass && self.names_undeclared_type(self.vars.tp(src))) =>
                 {
                     Some(src)
                 }
@@ -7197,6 +7291,7 @@ use a separate collection or add after the loop"
         if let Type::Rewritten(tp) = s_type {
             s_type = *tp;
         }
+        self.assign_value_deps = Some(s_type.depend());
         // @FR-N-Store / @FR-N-Join — a bare `null` written to a LOCAL is the same store a `τ?`
         // is, and takes the same two arms the `τ?` takes further down: a DECLARED local keeps
         // its type and asks the store face (a warning at full width, the local then holds the
@@ -7256,7 +7351,15 @@ use a separate collection or add after the loop"
         // for the scalar slot; a HEAP slot's `= null` is asked where it LOWERS, which is the
         // only place the five things that spelling can mean are told apart (loft#1404 —
         // `Parser::copy_ref`).
-        if s_type == Type::Null && op == "=" && !crate::data::is_dbref(f_type) {
+        // A `&` link to a record is no scalar slot either: a whole `null` through it is refused
+        // as a retype of the link (`Variables::change_var_type`), so there is no store to warn
+        // about — and pass 1 refuses it before this pass runs when the record is declared above
+        // (`(F-Order)`).
+        if s_type == Type::Null
+            && op == "="
+            && !crate::data::is_dbref(f_type)
+            && !matches!(f_type.base(), Type::RefVar(inner) if crate::data::is_dbref(inner))
+        {
             // loft#1616 — a `text?` local promoted to a hidden `&text` work buffer keeps its `?`
             // (`@FR-N-Shape`): the store is converted against the NULLABLE slot it is, which
             // lowers `null` to the sentinel without reporting an `@FR-N-Store` breach.
@@ -15683,7 +15786,7 @@ fn link_never_free_off() -> bool {
 
 /// The read a `nullable_slot_read` block stashes into its temp before testing that temp's
 /// tag, or `None` for any other value.
-fn stashed_slot_read(v: &Value) -> Option<&Value> {
+pub(super) fn stashed_slot_read(v: &Value) -> Option<&Value> {
     let Value::Block(bl) = v.unspan() else {
         return None;
     };

@@ -1558,7 +1558,7 @@ impl Parser {
                     // return … }` (or `if !(s is Circle) { return … }`) proves `s` is `Circle`
                     // (or in `V₁ | … | Vₖ`) for the rest of this block.
                     if let Some((subj, discs, false)) = self.variant_proof_from_condition(d) {
-                        self.variant_proven.push((subj, discs));
+                        self.prove_variant(subj, discs);
                     }
                 }
             }
@@ -1604,7 +1604,7 @@ impl Parser {
                     self.math_sign_proven.push((v, sg));
                 }
                 if let Some((subj, discs, true)) = self.variant_proof_from_condition(&test) {
-                    self.variant_proven.push((subj, discs));
+                    self.prove_variant(subj, discs);
                 }
             }
             if let Value::Insert(ls) = n {
@@ -15560,7 +15560,9 @@ impl Parser {
                 def.clear();
                 def.push_str("n_");
                 def.push_str(name);
-                self.last_forward_call = (self.data.def_nr(&def) == u32::MAX).then(|| def.clone());
+                let d = self.data.def_nr(&def);
+                self.last_forward_call = (d == u32::MAX).then(|| def.clone());
+                self.last_forward_value = self.forward_value(d, &def);
                 self.call_def_name = def;
             }
             return self.call(val, source, name, &list, &Vec::new(), &[], &[], name_pos);
@@ -15802,6 +15804,7 @@ impl Parser {
             def.push_str(name);
             named = self.data.def_nr(&def);
             self.last_forward_call = (named == u32::MAX).then(|| def.clone());
+            self.last_forward_value = self.forward_value(named, &def);
             self.call_def_name = def;
         }
         // The untyped lambda refused above is the whole answer (`@FR-Disp-Hint`).

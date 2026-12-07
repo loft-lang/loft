@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// `operator equals` is refused where it is written (Op-Eq).
+// EXPECT: error: `==` is always structural
+struct Card { rank: integer, suit: text }
+operator equals(self: Card, o: Card) -> boolean { self.rank == o.rank }
+fn main() { a = Card { rank: 3, suit: "a" }; b = Card { rank: 3, suit: "b" }; println("{a == b}"); }

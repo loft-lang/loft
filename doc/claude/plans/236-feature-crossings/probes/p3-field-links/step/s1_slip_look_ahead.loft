@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P3 probe — the step and the unlink on a list differ by one `&` (README.md § C16).
-// SLIP: walk to the last node, one `&` forgotten.  The expectation is what was MEANT; today `40 0,40,.`, silently.
-// EXPECT: 40 0,10,20,30,40,.
+// SLIP: walk to the last node, one `&` forgotten.  Refused since the C16 ruling (`@C192`): the spelling no longer compiles.
+// EXPECT: error: `slot = slot.next`
 struct L { v: integer, next: L? }
 fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
 fn mk() -> L { L { v: 0, next: L { v: 10, next: L { v: 20, next: L { v: 30, next: L { v: 40 } } } } } }

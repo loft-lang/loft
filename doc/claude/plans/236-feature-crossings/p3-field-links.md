@@ -781,10 +781,11 @@ loop variable and a cursor (`x1`).
 **Recommended: S4**, with S2 at once since it costs nothing and reports nothing on
 existing code.  The slip is silent because a list gives the lint nothing to see; the
 only cure that covers the common walks is for an intended removal to look different
-from a step, and the language already has the word.  **Assumed, not measured:** that
-`slot#remove` on a link is the call form's code and no more.  **Recorded as the plan's
-recommendation (2026-12-03), with its build order and guards; not built**:
-[README.md § C16](README.md#c16--the-step-and-the-unlink-on-a-list-recommended).
+from a step, and the language already has the word.  **Measured since:** `slot#remove`
+on a link is the inline unlink, 9–13% under the call form over 3 million nodes.  **Ruled
+(2026-12-07) one step further — the spelling refused everywhere, the word the removal — and
+built as `@C192`**:
+[§ C16](#c16--the-step-and-the-unlink-on-a-list-ruled-built).
 
 ## Rules owed
 
@@ -932,12 +933,12 @@ re-read against P3-R1, P3-R2, C13, C14, C18 and @C181 before it counts as a defe
 | class | what | probes |
 |---|---|---|
 | ~~K5~~ | a record stored in line handed to `&` (C18 steps 4 and 6; P3-D2) — **closed 2026-12-05** (@C185): a whole write through `&R`, `&R?`, `&E`, `&E?` writes into the place, an empty nullable place is given a record first, nothing is stored back, a template's `&T` decides it per instance; P3-D9's write through a `&` scalar is seen by the value-record and hoist passes.  `q06` `q07` `q08` `q12` `q16` `r1` `r2` `x1` `x5` run; `q22` `q23` are refused as P3-R1 says; `q14` (a local a closure captures, given a new record through `&L?`) is refused by `(L-CapHeap)`: which record the capture shares after the call is a run-time fact; `x7`, `c2a` `c2c` `s6` are refused until K6.  Step 6's tagged-slot shape for a linked variable is not built: what it would let run (P3-G1) stays a refusal | `alias/q14` |
-| K6 | a link to an element follows its element (P3-R2).  **An append in the link's frame built (@C191, P3-D38):** `c1a` `c8a` `s9` run (an index written after the bind is read from a copy taken at the bind).  **Keyed links built (@C186, P3-D30–D32):** `c10j` `c10o` `i10j` run; **a growth's reach built (@C189, P3-D35):** `c11a` and `follow/n1` run — the outer vector's growth leaves the inner one's record; `c11c` grows the inner vector too and stays K6's; `c7a` is not K6 — a plain bind copies `(B-Copy)`, its answer is `two:2` with `lost-write`; `step/s6` is C16's.  **Function values built (@C187, P3-D13):** `f1`–`f4` are refused as their calls by name are; `s7` is refused with `c2a` and runs with it | `element-link/c2a` `c2c` `c2d`–`c2i` `x7` `c10c` `c10h` `c11c` `s5` `s7`; `alias/q22` `q23`; `follow/u3` `u8` |
+| K6 | a link to an element follows its element (P3-R2).  **An append in the link's frame built (@C191, P3-D38):** `c1a` `c8a` `s9` run (an index written after the bind is read from a copy taken at the bind).  **An add by literal key in the link's frame built (@C191, 2026-12-07):** `c10c` runs.  **What is left is C13 step 2, a callee's growth** — every probe in the last column crosses a call, and the callee's second form is the *by index* mode of the variant registry (@PLN239 P4 step 3), which exists only on `tuxedo-performance` with the *moved* mode.  **Keyed links built (@C186, P3-D30–D32):** `c10j` `c10o` `i10j` run; **a growth's reach built (@C189, P3-D35):** `c11a` and `follow/n1` run — the outer vector's growth leaves the inner one's record; `c11c` grows the inner vector too and stays K6's; `c7a` is not K6 — a plain bind copies `(B-Copy)`, its answer is `two:2` with `lost-write`; `step/s6` is C16's.  **Function values built (@C187, P3-D13):** `f1`–`f4` are refused as their calls by name are; `s7` is refused with `c2a` and runs with it | `element-link/c2a` `c2c` `c2d` `c2e` `c2g` `c2h` `c10h` `c11c` `s5` `s6` `s7` `x7` (re-measured 2026-12-07); `follow/u3` (P3-D39) |
 | ~~K7~~ | an ancestor of a live link written null (P3-D14, P3-D16) — **closed 2026-12-05**: @C184 for the call, the whole write as a use, a link at any depth, the null of an owning local | `element-link/f7`–`f10`; `nested/a04` `a07` `a09`–`a13` `r01` `r02`; `soundness/r08*` `r09` |
-| tag leak | a link to a tagged slot shows `__nullable<τ>` to the user: a `..cur` spread base, an operator on it | `c01`, `c02` |
-| par read | a `par` worker that only reads through `&nx(a)` is refused: taking the place of an empty tagged child writes its absent mark | `uncrossed/p07` |
-| enum root | a link from an enum ROOT local re-pointed into a variant's child is refused | `uncrossed/v01a` `v01b` |
-| the rest | the unlink slip (C16), the walk-or-write lint on a list, a library's types.  A reorder through a function value in a walk is refused at compile time where the value holds one function (P3-D34, `follow/w9` runs) | `step/s1` `s2` `s5` `s6`; `lint/w2` `w3`; `library/use_lib` |
+| ~~tag leak~~ | **closed 2026-12-07**: `c01` runs; `c02` ran but warned on `cur += …` under `cur != null` — a compound assignment read its place with the declared `τ?` where the guard proved `τ` (any nullable record local, not only a link); now read as the guard proved (`(N-Guard)`, `compound/`) | `c01`, `c02`; `compound/` |
+| ~~par read~~ | **closed** (re-measured 2026-12-07): `p07` runs on both backends | `uncrossed/p07` |
+| ~~enum root~~ | **closed 2026-12-07**: a struct-enum local whose link steps into a variant's child lives in a head node (@C183), and `c is Neg` proves `c` present (`(N-Guard)`), so `&c.e` binds — `v01b` runs; a holder's dense field stored in line, then a child, is refused naming the cure (`v01a`; declared `Expr?` it runs, `enumroot/e15`) | `uncrossed/v01a` `v01b`; `enumroot/` |
+| ~~the rest~~ | **closed**: the unlink slip is C16 (built, @C192), the walk-or-write lint on a list with it, and a library's types run (re-measured 2026-12-07).  A reorder through a function value in a walk is refused at compile time where the value holds one function (P3-D34, `follow/w9` runs) | `step/s1` `s2` `s5` `s6`; `lint/w2` `w3`; `library/use_lib` |
 
 Found on the way (K7): a link below a SIBLING of the written field is refused too
 (`b = &t.left.left; t.left.right = null`), at depth two as before and now at every depth — the
@@ -947,6 +948,51 @@ control `B-OutOfLine/a-link-below-a-sibling-of-a-written-field-runs` keeps the r
 siblings apart.
 
 Beside the table: a refused generic `&` of an open recursive field (`c = &s.head` in a
-generic function) is followed by two errors about `c`; a linked local that is returned keeps
-its frame slot, so the old "linked to a variable and to a field" refusal still meets it; the
-tuple rows P3-D25, P3-D27 and P3-D28 are open.
+generic function) is followed by four more errors about `c` (P3-D8).  A linked local that is
+returned runs (`cur = &l; cur = &cur.next; cur.v = 9; l`), and the tuple rows P3-D25, P3-D27
+and P3-D28 are fixed (README.md § P3 defects), re-measured 2026-12-07.
+
+## C16 — the step and the unlink on a list (ruled, built)
+
+`slot = &slot.next` walks a list and `slot = slot.next` removes a node from it.  On a
+tree the `walk-or-write` lint catches the slip by the sibling it drops; a list node has
+none, so the commonest slip on the commonest recursive shape is silent — and it is the
+same loop as a program someone means: a search walk one `&` short is "remove the leading
+run", a sum one `&` short is "a walk that consumes"
+([the four slips](p3-field-links.md#the-second-design-note-investigated-the-step-and-the-unlink)).
+
+| | Alternative | Validated | Where it stops |
+|---|---|---|---|
+| S1 | the docs say the lint cannot guard a list | the three docs are named | every slip stays silent |
+| S2 | an advice on two loops that are never the best spelling: an empty drain (it is `slot = null`) and a loop whose condition reads the field it unlinks through | neither shape occurs in 5,037 files | catches two of the four slips; the search walk and the visiting walk stay silent |
+| S3 | the warning on every unlink in a loop, a list included; an intended one is written as a call | the call form is right in five shapes on both backends | 9 of 40 loops warn, all intended; a helper is a convention, not a word |
+| S4 | `slot#remove` on a list link, the word a loop variable and a cursor have; then `slot = slot.f` in a loop on a list warns as on a tree | the meaning is S3's call form; the compiler already tells a list node from a tree node; the form is free on a link | a feature to build; a tree keeps `slot = slot.right`; 9 loops rewritten, all in tests |
+| S5 | S4's word, and the spelling `slot = slot.next` through a link to a list REFUSED everywhere, in a loop or not | the same text on a plain local walks and on a link removes (`60 0,10,20,30,.` against `60 0,.`); 8 sites in 5 test programs, none in the libraries or games; the word is the inline unlink, 9–13% under the call form | a deliberate break; S2 and S3 fall away |
+
+**Ruled (owner, 2026-12-07): S5** — *"forbid the `slot = slot.next` way of deletion and point to
+the `#remove` there, that forces programmers to deliberately notate it."*  Built as `@C192`
+([DESIGN_DECISIONS_OWNERSHIP.md](../../DESIGN_DECISIONS_OWNERSHIP.md#c192--on-a-list-a-removal-through-a-link-is-the-word-remove)):
+a LIST node is a struct with one field of its own kind; `l#remove` parses as the unlink
+`l = l.next`, so both backends keep one lowering; the refusal names both cures; a tree keeps
+`slot = slot.right` and `#remove` on a tree link is refused, naming each write.
+
+| Built | Its guard |
+|---|---|
+| `slot#remove` on a `&` parameter, a field link, a link to a whole local; generic; a node holding another record; twice; on an empty place | `remove/w01`–`w11`; the suite cell `iteration/I-Remove/a-remove-on-a-list-link-unlinks-the-node-it-names`; `step/h*`, `m*` rewritten with the word |
+| `slot = slot.next` (and `slot.next.next`) through a link to a list refused | `remove/r01`–`r08`; `step/s1`, `s2`, `s5`, `s6`; `lint/w2`, `w3`; the cell `binding/B-OutOfLine/a-whole-write-of-a-list-link-from-its-own-path-is-refused` |
+| what stays legal: a plain walk, a tree unlink, `l = null`, a literal, a field write, the step | `remove/a01`–`a07` |
+| the 8 sites in 5 programs rewritten; `(I-Remove)`, `(B-OutOfLine)`, the docs and F21 | — |
+
+**Found on the way:** a field link to a list node declared BELOW its users escaped the
+refusal, the same root as three declaration-order defects met here — `cur = &l` with `l: L?`
+refused, a stepped link written whole refused, `cur = &l.next; cur = null` writing nothing; all
+four are fixed ([c4-declaration-order.md § Links into a list](c4-declaration-order.md#links-into-a-list)).
+Fixed too: a link to a parameter re-points through a slot cell (the step wrote into the
+parameter, silent); `#remove` and `@C192` reach a link to any whole variable; a stepped link's
+field write is a write of its `&` root; and that write no longer ends the link, which refused
+every tree insert through one (cells `B-OutOfLine/a-link-to-a-parameter-steps-…`, `I-Remove/a-remove-on-a-link-to-a-whole-…`, `I-Remove/an-unlink-through-…`, `B-Disturb/a-field-write-through-a-stepped-link-…`).  A by-value parameter's walk
+`cur = cur.next` read after a free (`remove/a02` under `LOFT_POISON`) is fixed: the release waits
+for the copy (`@FR-O-Detach`), and the records count a copy as a read of its source
+(`F-ParamRebind/a-rebind-to-a-view-of-the-parameters-own-store-copies-before-the-release`); so is
+its neighbour, the value's temporary owning or viewing as the parameter's type said rather than
+as the value does (`…/a-rebind-value-read-from-the-parameter-is-owned-or-viewed-as-the-value-is`).

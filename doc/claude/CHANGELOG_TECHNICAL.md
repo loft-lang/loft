@@ -28,6 +28,14 @@ All notable changes to the loft language and interpreter.
   type with the walked vector's (`Parser::place_types`, `data::type_may_hold`): a move reaches a
   walk only on the walked vector or on one whose elements hold it.  A walk every such mover is
   apart from keeps its plain step.  `LOFT_NO_WALK_APART=1` registers it as before.
+- `(R-WalkPlain)` also leaves plain a walk whose mover sits under another parameter that
+  EVERY CALL shows apart from the walked one (`Parser::param_pairs_shared_at_calls`,
+  `arguments_apart`): both arguments are variables of the caller that own their stores, or the
+  caller's own parameters shown apart by its calls (a fixpoint).  Never shown apart: an
+  argument with no place, one whose type holds a stored reference, a function taken as a value
+  or named by no call, and a function a unit built without its callers exports
+  (`callable_from_outside`: the standard library, a `pub` function under a `loft.toml`).
+  `LOFT_NO_WALK_APART_CALLS=1` registers such a walk as before.
 - A field read from a struct-enum value whose variant the place does not name is typed over every
   variant with a field at that position; a candidate the place's later steps rule out (no
   element, no field there), a walked candidate that is no vector and a moved one that is a

@@ -1,0 +1,12 @@
+diff --git a/src/parser/operators.rs b/src/parser/operators.rs
+index 0d06491258..f1f79850e0 100644
+--- a/src/parser/operators.rs
++++ b/src/parser/operators.rs
+@@ -2125,6 +2125,7 @@ impl Parser {
+         let f_type = match to.unspan() {
+             Value::Var(v)
+                 if self.vars.exists(*v)
++                    && false
+                     && self.narrowed_non_null.contains(v)
+                     && matches!(f_type, Type::Optional(_)) =>
+             {

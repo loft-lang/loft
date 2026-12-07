@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a value struct at a call (p5-user-operators.md).
+// a `&` parameter given a value-struct local, element and field writes each place, by a field write and by a whole write (P5-D2).
+// EXPECT: 2 6 8 | 40 40 40
+value struct V { x: integer }
+struct Hold { h: V }
+fn bump(q: &V) { q.x += 1; }
+fn setv(q: &V) { q = V { x: 40 }; }
+fn main() {
+  a = V { x: 1 }; bump(a); v = [V { x: 5 }]; bump(v[0]); s = Hold { h: V { x: 7 } }; bump(s.h);
+  b = V { x: 1 }; setv(b); w = [V { x: 5 }]; setv(w[0]); t = Hold { h: V { x: 7 } }; setv(t.h);
+  println("{a.x} {v[0].x} {s.h.x} | {b.x} {w[0].x} {t.h.x}");
+}

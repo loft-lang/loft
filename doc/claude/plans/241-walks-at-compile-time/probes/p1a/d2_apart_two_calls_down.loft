@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1a probe D2 — the two parameters are shown apart a call up: `outer` hands its own parameters on, and `main` hands `outer` two locals (claim C2).
+// Both `outer`'s and `walk`'s pair are cleared, so the walk keeps its plain step.  Guards @FR-R-WalkPlain and @FR-I-Position.
+// Hand-computed: the walk sees all four; the callee removes 7.
+// EXPECT: 1 2 3 4 | [8,9]
+struct Bag { items: vector<integer> }
+fn drop_first(c: Bag) { c.items.remove(0); }
+fn walk(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_first(c); } out += "{n} "; }
+  out
+}
+fn outer(walked: vector<integer>, c: Bag) -> text { walk(walked, c) }
+fn main() {
+  b = Bag { items: [7, 8, 9] };
+  v = [1, 2, 3, 4];
+  println("{outer(v, b)}| {b.items}");
+}

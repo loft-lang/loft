@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: the declaration is a plain enum's order (P5-R2, p5-user-operators.md).
+// a plain enum meets `Ordered` by its declaration: `<=>`, and a bounded generic (P5-R2; refused today, F4).
+// EXPECT: Less High
+enum Rank { Low, Mid, High }
+fn top<T: Ordered>(a: T, b: T) -> T { if a > b { a } else { b } }
+fn main() { o = Rank.Low <=> Rank.High; println("{o} {top(Rank.Mid, Rank.High)}"); }

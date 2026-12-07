@@ -1,0 +1,14 @@
+diff --git a/src/parser/condition_facts.rs b/src/parser/condition_facts.rs
+index 4b716677d4..9970039a0d 100644
+--- a/src/parser/condition_facts.rs
++++ b/src/parser/condition_facts.rs
+@@ -487,7 +487,8 @@ impl Parser {
+     /// them, so a name `v: τ?` is proven present too and reads as `τ`, as after `v != null`:
+     /// `if c is Neg { c.e }` reads the field of the record `c` names, a place.
+     pub(super) fn prove_variant(&mut self, subj: Value, discs: Vec<i32>) {
+-        if let Value::Var(v) = subj.unspan()
++        if false
++            && let Value::Var(v) = subj.unspan()
+             && !discs.is_empty()
+             && !discs.contains(&0)
+             && !self.narrowed_non_null.contains(v)

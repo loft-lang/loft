@@ -518,6 +518,17 @@ fix-up, so `v.remove(0); v[e#index].n = 20` writes the element after `e`.  Guard
 removal proof keeping its facts across the fix-up (`index_proof::Prover::lowers`):
 `…/I-Item/a-removal-proved-after-the-current-element-leaves-the-loop-variable-a-view.loft`.
 
+**A walk's loop variable follows a move before its element (`@FR-I-Item`, default-ON, both
+backends, parser and scope pass):** beside each followed move the loop variable is read again
+at `x#index`, and a removal of its own element first copies it into the iteration's keep
+local (`Parser::loop_views`, `src/parser/walk_follow.rs`); the scope pass then leaves the
+variable a view across a move holding that re-read (`index_proof::followed_moves`).  Only
+where every disturbance in the body is a followed move and a removal is the last move its pass
+can make.  **`LOFT_NO_LOOP_VAR_FOLLOW=1`** keeps `(I-Item)`'s copy, so
+`v.remove(0); e.n += 10` loses the write.  It is the first bisect step for a loop variable that
+reads or writes the wrong element after an insert or a removal in its walk.  Guards
+`loft-suite/rules/iteration/I-Item/a-loop-variable-follows-its-element-across-a-move-before-it.loft`.
+
 **A match lowered once per arm (`@FR-M-Once`, default-ON, both backends, parse time):** a
 guarded arm folds its guard into its own condition (`parser::control::guarded_arm`), so a
 failed guard reaches the next arm by control flow and no arm is lowered twice;
@@ -649,6 +660,18 @@ at its end unwritten when an earlier arm ran.  **`LOFT_NO_COND_HOIST_ENTRY_INIT=
 (`@FR-H-Free`, the same pass) keeps a value block's hoisted temp's null-init in place on the
 right of `&&` / `||`, where the other path skips it.  The records report both as
 `store-unwritten-free`; guards `loft-suite/rules/heap/H-Drop/2759-…`, `H-Free/2761-…`.
+
+**A rebound by-value parameter's store is released after its new value (`@FR-O-Detach`,
+`@FR-F-ParamRebind`, BOTH backends, parse time):** `cur = cur.next` on a heap parameter that
+already holds a store of its own hoists the value, keeps the old store in a keep, detaches,
+copies, and only then releases the keep (`OpFreeRefIfDistinct(keep, w)`; the owner form,
+`opt::param_rebind`, frees its witness at the same place).  **`LOFT_NO_DEFERRED_REBIND_FREE=1`**
+frees before the copy — the copy then reads the freed store, a use after free that
+`LOFT_POISON=1` shows and the store records report (`store-use-after-end`, "read by a copy").
+The hoisted value's temporary takes the deps of the value, not the parameter's, so it frees what
+the value made and leaves alone what it views; **`LOFT_NO_HOIST_VALUE_DEPS=1`** gives it the
+parameter's — `cur = cur.next!` on `cur: L` freed twice, `cur = bump(cur.next)` leaked.
+Guards `loft-suite/rules/calls/F-ParamRebind/`.
 
 ## Lowering: adopting and minting call buffers
 
@@ -962,6 +985,16 @@ the moved place's declared type is not the walked vector's and cannot hold it
 was when the two parameters' types alone were compared; the decline census names the class
 `move_param_apart_by_type`.  The bisect step when a walk skips or repeats an element while a
 callee or the body moves a vector through another parameter.
+
+**`LOFT_NO_WALK_APART_CALLS=1`** (`@FR-R-WalkPlain`, default-ON, post-pass-2, BOTH backends)
+registers a walk whose only possible mover is rooted at ANOTHER parameter that every call of
+the function shows apart from the walked one: each call hands the two parameters variables of
+the caller that own their stores, or the caller's own parameters shown apart the same way
+(`Parser::param_pairs_shared_at_calls`).  A function taken as a value, one no call names, a
+`pub` function of a library package and the standard library are never shown apart.  The
+decline census names the class `move_param_apart_at_calls`, and under
+`R-WalkPlain/apart-at-calls` why a pair of parameters is not shown apart.  The bisect step
+beside `LOFT_NO_WALK_APART` for the same symptom.
 
 ## Runtime policies
 

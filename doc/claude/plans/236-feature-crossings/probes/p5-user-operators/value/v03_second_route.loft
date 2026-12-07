@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators on a program's own type: a value struct at a call (p5-user-operators.md).
+// the argument's place written by a second route during the call: a value-struct parameter, like a text parameter, keeps the value it was given (P5-R1; today it reads the new value).
+// EXPECT: 1 old
+value struct V { x: integer }
+fn rd(p: V, v: vector<V>) -> integer { v[0].x = 9; p.x }
+fn rt(p: text, v: vector<text>) -> text { v[0] = "new"; p }
+fn main() { v = [V { x: 1 }]; w = ["old"]; println("{rd(v[0], v)} {rt(w[0], w)}"); }

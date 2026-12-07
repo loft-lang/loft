@@ -3495,6 +3495,7 @@ impl Parser {
             // `Never`; single-pass #284/#302 got this for free by skipping
             // pass 2, but two-pass deferral needs the explicit poison.)
             if self.first_pass {
+                self.last_forward_value = Some(name.to_string());
                 return Type::Unknown(0);
             }
             return Type::Never;
