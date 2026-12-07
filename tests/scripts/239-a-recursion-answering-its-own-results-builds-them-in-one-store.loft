@@ -1,0 +1,94 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN239 P4 S4, `host_result` (`@FR-R-HostStore`, its result clause; `@FR-H-Once`): a recursion
+// that answers the results of its own calls builds them all in ONE store, adopts the ones it
+// keeps into its nodes by record number and releases the ones it drops record by record — with
+// the buffer's kind decided at compile time.  The STORE body (`simplify@hs`, `dbl@hs`) is only
+// ever handed a live store buffer, so every result and literal of the recursion is a record of
+// that store and a dropped one is released as a record (`OpFreeRecordIn`); the ENTRY body makes
+// the store and calls the store body; the store goes with the answer.
+//
+// Every expected value is worked out by hand: `simplify` drops `0 + x`, `x + 0`, `1 * x`, `x * 1`
+// and folds `0 * x`, `x * 0` to `0`; `dbl` doubles every number and keeps the shape.  The leak
+// checks and strict stores hold every store: one released twice, or a host store freed under a
+// live answer, stops the run.
+// s1 a node kept; s2 the left dropped; s3 the right dropped; s4 both children simplified; s5 a
+// fresh literal over two dropped results; s6 a deep collapse; s7 into a field of a live host;
+// s8 into a vector; s9 rebound in a loop; d1 `dbl`, literals whose children are calls.
+// IR pin: `tests/answer_guards.rs` (`a_recursion_answering_its_own_results_asks_no_store_kind`).
+// @falsified-by: tests/falsified/239-a-recursion-answering-its-own-results-builds-them-in-one-store.patch — interpret exit 1 -> 0, native exit 1 -> 0
+// (the store body releasing a dropped result's whole store: "a store was freed twice")
+
+enum Expr { Num { v: integer }, Add { l: Expr, r: Expr }, Mul { l: Expr, r: Expr }, Neg { e: Expr } }
+struct H { e: Expr }
+
+fn is_num(e: Expr, n: integer) -> boolean {
+  match e { Num { v } => v == n, _ => false }
+}
+
+fn simplify(e: Expr) -> Expr {
+  match e {
+    Num { v } => Num { v: v },
+    Add { l, r } => {
+      a = simplify(l);
+      b = simplify(r);
+      if is_num(a, 0) { return b; }
+      if is_num(b, 0) { return a; }
+      Add { l: a, r: b }
+    },
+    Mul { l, r } => {
+      a = simplify(l);
+      b = simplify(r);
+      if is_num(a, 0) || is_num(b, 0) { return Num { v: 0 }; }
+      if is_num(a, 1) { return b; }
+      if is_num(b, 1) { return a; }
+      Mul { l: a, r: b }
+    },
+    Neg { e } => Neg { e: e }
+  }
+}
+
+fn dbl(x: Expr) -> Expr {
+  match x {
+    Num { v } => Num { v: v * 2 },
+    Add { l, r } => Add { l: dbl(l), r: dbl(r) },
+    Mul { l, r } => Mul { l: dbl(l), r: dbl(r) },
+    Neg { e } => Neg { e: dbl(e) }
+  }
+}
+
+fn render(e: Expr) -> text {
+  match e {
+    Num { v } => "{v}",
+    Add { l, r } => "({render(l)}+{render(r)})",
+    Mul { l, r } => "({render(l)}*{render(r)})",
+    Neg { e } => "-{render(e)}"
+  }
+}
+
+fn n(v: integer) -> Expr { Num { v: v } }
+fn deep(d: integer) -> Expr {
+  if d == 0 { return Num { v: 1 }; }
+  Mul { l: deep(d - 1), r: Add { l: Num { v: 0 }, r: Num { v: 1 } } }
+}
+
+fn main() {
+  assert(render(simplify(Add { l: n(3), r: n(4) })) == "(3+4)", "s1");
+  assert(render(simplify(Add { l: n(0), r: n(4) })) == "4", "s2");
+  assert(render(simplify(Add { l: n(5), r: n(0) })) == "5", "s3");
+  t4 = Mul { l: Add { l: n(0), r: n(2) }, r: Mul { l: n(1), r: n(7) } };
+  assert(render(simplify(t4)) == "(2*7)", "s4 {render(simplify(t4))}");
+  assert(render(simplify(Mul { l: Add { l: n(3), r: n(0) }, r: Add { l: n(0), r: n(0) } })) == "0", "s5");
+  assert(render(simplify(deep(12))) == "1", "s6");
+  h = H { e: n(9) };
+  h.e = simplify(t4);
+  assert(render(h.e) == "(2*7)", "s7 {render(h.e)}");
+  v: vector<Expr> = [];
+  v += [simplify(Add { l: n(6), r: Mul { l: n(1), r: n(8) } })];
+  assert(render(v[0]) == "(6+8)", "s8 {render(v[0])}");
+  s = Add { l: Add { l: n(0), r: n(5) }, r: n(0) };
+  for _ in 0..3 { s = simplify(Add { l: s, r: n(1) }); }
+  assert(render(s) == "(((5+1)+1)+1)", "s9 {render(s)}");
+  assert(render(dbl(Add { l: n(3), r: Neg { e: Mul { l: n(2), r: n(5) } } })) == "(6+-(4*10))", "d1");
+  println("a recursion answering its own results builds them in one store: every cell holds");
+}

@@ -5954,6 +5954,17 @@ impl Definition {
         }
     }
 
+    /// `@PLN239` P4 S4 — the parameters this MOVED variant (`<key>@mv<mask>`) owns, as an
+    /// attribute mask; 0 for every other definition.  Read off the name, which every image of
+    /// the program carries, so a writer run over a decoded image decides as the cold run did.
+    #[must_use]
+    pub fn moved_params(&self) -> u64 {
+        self.name
+            .rsplit_once("@mv")
+            .and_then(|(_, m)| m.parse::<u64>().ok())
+            .unwrap_or(0)
+    }
+
     /// Is this a STORE instance of a function (`<key>@st<mask>`, @PLN167 C3)?  Never a function
     /// value: it is reached only through the call or dispatch arm that names the function it
     /// copies, so a candidate walk over function values must pass it by.
@@ -6794,6 +6805,55 @@ pub fn type_may_hold(data: &Data, from: &Type, goals: &[Type]) -> bool {
             other => other,
         };
         if goals.iter().any(|g| shape_eq(&t, g)) {
+            return true;
+        }
+        match t.base() {
+            Type::Vector(e, _) => work.push((**e).clone()),
+            Type::Tuple(ms) => work.extend(ms.iter().cloned()),
+            Type::Reference(d, _)
+            | Type::Enum(d, true, _)
+            | Type::Sorted(d, _, _)
+            | Type::Index(d, _, _)
+            | Type::Hash(d, _, _)
+            | Type::Radix(d, _, _)
+            | Type::Trie(d, _, _) => {
+                if seen.contains(d) {
+                    continue;
+                }
+                seen.push(*d);
+                let mut defs = vec![*d];
+                defs.extend(data.children_of(*d));
+                for r in defs {
+                    for a in 0..data.attributes(r) {
+                        work.push(data.attr_type(r, a));
+                    }
+                }
+            }
+            Type::Unknown(_) | Type::Function(..) | Type::Iterator(..) => return true,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Can a value of type `from` hold, anywhere inside it, a STORED REFERENCE — a
+/// `reference<T>` field (`@FR-B-Ref-StoredRef`), which points into a store the value does
+/// not own?  Such a value reaches a store that no dependency of its variable names.  An
+/// unresolved or opaque type answers `true`, as in [`type_may_hold`].
+#[must_use]
+pub fn type_holds_stored_ref(data: &Data, from: &Type) -> bool {
+    let mut seen: Vec<u32> = Vec::new();
+    let mut work = vec![from.clone()];
+    while let Some(t) = work.pop() {
+        let t = match t {
+            Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) => {
+                work.push(*b);
+                continue;
+            }
+            other => other,
+        };
+        // The field's type carries the share marker (`u16::MAX`) that selects its layout.
+        if matches!(t.base(), Type::Reference(_, _)) && t.depend().contains(&u16::MAX) {
             return true;
         }
         match t.base() {

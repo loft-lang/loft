@@ -1591,6 +1591,27 @@ impl Run<'_> {
                 info.live.insert(tmp);
             }
         }
+        // A store `x` handed to a moved variant (`call.rs`: ended and handed under `x`) that the
+        // new value cannot name: the callee released it or answered it as the new value's
+        // store, so the stashed free releases it a second time.
+        for k in Self::stores_of(old) {
+            let info = info_of(s, k);
+            if info.has(ENDED)
+                && info.has(HANDED)
+                && info.ended.contains(&x)
+                && !bound.pts.contains(&Pt::Store(k))
+            {
+                let name = self.var_name(x);
+                self.find(
+                    "re-free",
+                    k.site,
+                    format!(
+                        "`{name}` is rebound, and the stashed free releases the store it moved \
+                         into the call"
+                    ),
+                );
+            }
+        }
         self.bind(s, x, bound);
         let shared: Vec<SKey> = Self::stores_of(old)
             .into_iter()

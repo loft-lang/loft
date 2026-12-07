@@ -5150,28 +5150,30 @@ Sites: `opt::frame_calls::GuardFree` (`registers_buffers`, `is_guard_free`), the
                  simplify(r)`, then `b`, `a`, a node over both or a fresh literal — and whose
                  results are only read by a function answering a plain value, adopted by an
                  answered literal's field, answered or freed, each bound at most once on any
-                 path and never in a loop, never handed to a call to itself: every call to
-                 itself and every literal is placed in the store of the first result bound
-                 before it on its path (`OpStoreBuf`), or with none in the caller's buffer
-                 where that names a store and no record (`OpStoreBufOnly` — a record a caller
-                 offers is never written); a call inside an answered literal is placed in the
-                 literal's own store (`OpStoreBuf(node)`, as the literal clause places it), so
-                 `Add { l: dbl(l), r: dbl(r) }` with no result bound before it never hands a
-                 child a buffer that names no store (`LOFT_NO_HOST_NODE_STORE=1`; guard
+                 path and never in a loop, never handed to a call to itself: the function
+                 gets two bodies (`LOFT_NO_HOST_RESULT_STATIC=1` keeps one that asks the
+                 buffer's kind at run time).  The ENTRY body makes a store of its own,
+                 calls the STORE body (`f@hs`) with a buffer naming it; the store goes with the
+                 answer, which is never null.  The store body is only ever handed a live store
+                 buffer: every call to itself is handed that buffer and every literal is
+                 claimed in its store, so each result and literal of the recursion is a record
+                 of that one store, never its root and never another result's record (a
+                 record a caller offers is never written).  A function a caller hands a store
+                 buffer of its own is declined.  `Add { l: dbl(l), r: dbl(r) }` with no result
+                 bound before it never hands a child a buffer that names no store (guard
                  `…/R-HostStore/a-call-inside-an-answered-literal-is-built-in-the-literals-store.loft`);
                  a field adopts a result by number and the local
                  lets go of it (null), so each record has ONE owner — a field, the caller or
-                 one local; a result a path drops is released by record
-                 (`OpReleaseRecIfDistinct`: null, a store buffer and the answer release
-                 nothing, a record of another store goes with its store, a record of the
-                 answer's store is released with what it owns while the store lives on); a
+                 one local; a result a path drops is released as a record of the store, with
+                 what it owns (`OpFreeRecordIn`, null-guarded); a
                  result is answered as it is — where the parser renamed the answered local
                  onto the buffer, the local is split off and the copy into the buffer
                  (`materialized_view_return`) becomes the answer of the local.  Each result's
                  one bind adopts the callee's record (`deferred_first_bind`).  Decided on the
                  function's own settled IR, its frame laid out again
                  (`host_result::rewrite_program`).  22_expr `expr_simplify` 11.7× → 1.04× Rust;
-                 `LOFT_NO_HOST_RESULT=1`; guard `…/R-HostStore/a-result-built-in-its-hosts-store-is-adopted-and-released-once.loft`.
+                 `LOFT_NO_HOST_RESULT=1`; guards `…/R-HostStore/a-result-built-in-its-hosts-store-is-adopted-and-released-once.loft`,
+                 `tests/scripts/239-a-recursion-answering-its-own-results-builds-them-in-one-store.loft`.
 
   (R-MoveChild)  a whole write into an out-of-line field whose value is a chain of child reads
                  rooted at the field's OWN child — `h.f = h.f.g`, `cur = cur.left` through a

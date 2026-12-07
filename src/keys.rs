@@ -3831,6 +3831,16 @@ pub fn other_bind_dep_off() -> bool {
     *ON.get_or_init(|| env_set("LOFT_NO_OTHER_BIND_DEP"))
 }
 
+/// `@PLN239` P4 S4 — `LOFT_NO_MOVED_VARIANT=1` keeps every `t = f(t)` on the shared body: the
+/// caller frees the displaced store unless the answer names it, where the moved variant
+/// (`variants::rewrite_program`) hands the store to the callee, which frees it on every exit
+/// that does not answer it.
+#[must_use]
+pub fn moved_variant_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_MOVED_VARIANT"))
+}
+
 /// `LOFT_NO_FRESH_COPY_OF_VIEW=1` — a reassignment from a call that reads the local and may
 /// answer a borrowed view keeps the plain pass-through even where the copy would land in a
 /// fresh store (`bind_lowering::re_arm`): the local then aliases what the call answered.

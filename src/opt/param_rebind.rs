@@ -28,8 +28,9 @@
 //! `LOFT_NO_PARAM_REBIND_OWNER=1` keeps every guard; `LOFT_PARAM_REBIND=report` lists the
 //! parameters it rewrites, `LOFT_PARAM_REBIND=misses` the ones it keeps and why.
 
-use super::buffer_guards::{answers_live_buffer, writes_slot_here};
+use super::buffer_guards::answers_live_buffer;
 use crate::data::{Data, DefType, Type, Value};
+use crate::use_analysis::writes_slot_here;
 
 struct Ops {
     field: u32,

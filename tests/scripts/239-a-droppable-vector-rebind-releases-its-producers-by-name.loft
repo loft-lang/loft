@@ -1,0 +1,86 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN239 S4, `vector_call_rebind` (`@FR-H-Drop`, `@FR-O-Owner`, `@FR-H-DropOnce`): a vector local
+// whose elements have a drop hook, bound from calls and literals, releases the value a rebind
+// displaces BY NAME.  Its producers — the buffer each call site hands its callee, and each
+// literal's backing — own its values; exactly one names the value at a time and every other holds
+// the sentinel, so the release asks no store identity at run time
+// (`backings::producer_owned_vectors`, `Scopes::producer_owned_rebind`).
+//
+// Each cell writes a trace: `M<id>` a value made, `D<id>` a drop hook, `R<n>` a read.  Every
+// expected trace is worked out by hand: the displaced value drops after the new one is made, once.
+// s1 straight-line call rebinds; g8 a store-back in a loop (`v = grow(v, i)`); z0 a loop that runs
+// no pass after a literal (the literal's elements drop once, at the exit); c1 the local scoped in a
+// loop body (each pass's first value drops at the rebind); c2 a rebind in an `if` arm in a loop;
+// c3 a `break` after a rebind; c4 a `return` inside the loop; c5 literal, call, literal in a loop;
+// c6 the local returned; c7 two call sites alternating; c8 an append through `&` between rebinds;
+// c10 a call-only loop that runs no pass.
+// IR pin: `tests/answer_guards.rs` (`a_droppable_vector_rebind_asks_no_store_identity`).
+// @falsified-by: tests/falsified/239-a-droppable-vector-rebind-releases-its-producers-by-name.patch — interpret exit 1 -> 0, native exit 1 -> 0
+//   CHANNEL: the assertion and the exit code, identically on both backends.
+//   ARMED: no instrument — each make, drop and read is written to this guard's own trace file.
+//   WITNESS: with no local qualifying (the identity rebind), z0 traces `R1,D40,D40`: the buffer's
+//   hook runs over the local, which names the literal's store, and the backing runs its own.
+//   Past z0 the same build traces c1 without `D11` and leaks a store (strict stores).
+//   HOLDS: s1, g8 and every #1596 / #1582 cell answer the same on both builds.
+
+struct Ch { id: integer }
+
+fn trace_path() -> text { return "loft_239_producer_owned_trace.tmp"; }
+fn note(s: text) {
+  f = file(trace_path());
+  cur = f.content() ?? "";
+  if cur != "" { cur += ","; }
+  cur += s;
+  bytes: vector<u8> = [];
+  for c in cur { bytes += [c as u8 ?? 0]; }
+  if !write_bytes(trace_path(), bytes) { println("trace write failed"); }
+}
+fn drain() -> text {
+  f = file(trace_path());
+  cur = f.content() ?? "";
+  empty: vector<u8> = [];
+  if !write_bytes(trace_path(), empty) { println("trace clear failed"); }
+  return cur;
+}
+fn check(nm: text, want: text) {
+  got = drain();
+  assert(got == want, "{nm}: {got}");
+}
+
+fn OpDrop(self: Ch) { note("D{self.id}"); }
+fn mk(id: integer) -> vector<Ch> { note("M{id}"); [Ch { id: id }] }
+fn grow(w: vector<Ch>, i: integer) -> vector<Ch> { id = i + 10 * len(w); note("M{id}"); [Ch { id: id }] }
+fn add(v: &vector<Ch>, id: integer) { v += [Ch { id: id }]; }
+
+fn s1() { v = mk(1); note("R{len(v)}"); v = mk(2); note("R{len(v)}"); }
+fn g8() { v = mk(1); for i in 1..4 { v = grow(v, i); note("R{v[0].id}"); } }
+fn z0(n: integer) { v: vector<Ch> = [Ch { id: 40 }]; for i in 0..n { v = mk(41 + i); } note("R{len(v)}"); }
+fn c1() { for i in 0..2 { w = mk(10 + i); note("R{w[0].id}"); w = mk(20 + i); note("R{w[0].id}"); } }
+fn c2() { v = mk(1); for i in 0..3 { if i % 2 == 0 { v = mk(10 + i); } } note("R{v[0].id}"); }
+fn c3() { v = mk(1); for i in 0..5 { v = grow(v, i); if i == 1 { break; } } note("R{v[0].id}"); }
+fn c4(n: integer) -> integer { v = mk(1); for i in 0..5 { v = grow(v, i); if i == n { return v[0].id; } } 0 }
+fn c5() { v: vector<Ch> = [Ch { id: 1 }]; for i in 0..2 { v = mk(10 + i); note("R{len(v)}"); v = [Ch { id: 20 + i }]; } note("R{v[0].id}"); }
+fn c6() -> vector<Ch> { v = mk(1); for i in 0..2 { v = grow(v, i); } v }
+fn c6_read() { x = c6(); note("R{x[0].id}"); }
+fn c7() { v = mk(1); for i in 0..4 { if i % 2 == 0 { v = grow(v, i); } else { v = mk(30 + i); } } note("R{v[0].id}"); }
+fn c8() { v = mk(1); add(v, 2); v = mk(3); note("R{len(v)}"); }
+fn c10(n: integer) { v = mk(1); for i in 0..n { v = grow(v, i); } note("R{v[0].id}"); }
+
+fn main() {
+  drain();
+  s1(); check("s1 straight line", "M1,R1,M2,D1,R1,D2");
+  g8(); check("g8 store-back in a loop", "M1,M11,D1,R11,M12,D11,R12,M13,D12,R13,D13");
+  z0(0); check("z0 a loop with no pass", "R1,D40");
+  z0(2); check("z0 two passes", "M41,D40,M42,D41,R1,D42");
+  c1(); check("c1 scoped in the loop body", "M10,R10,M20,D10,R20,D20,M11,R11,M21,D11,R21,D21");
+  c2(); check("c2 an if arm in a loop", "M1,M10,D1,M12,D10,R12,D12");
+  c3(); check("c3 break", "M1,M10,D1,M11,D10,R11,D11");
+  r = c4(1); note("R{r}"); check("c4 return in the loop", "M1,M10,D1,M11,D10,D11,R11");
+  c5(); check("c5 literal, call, literal", "M10,D1,R1,D10,M11,D20,R1,D11,R21,D21");
+  c6_read(); check("c6 returned", "M1,M10,D1,M11,D10,R11,D11");
+  c7(); check("c7 two sites", "M1,M10,D1,M31,D10,M12,D31,M33,D12,R33,D33");
+  c8(); check("c8 an append between", "M1,M3,D1,D2,R1,D3");
+  c10(0); check("c10 no pass", "M1,R1,D1");
+  println("a droppable vector rebind releases its producers by name: every cell holds");
+}

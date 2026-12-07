@@ -197,6 +197,12 @@ release refuses it and says so, rather than reading it wrong.
 
 ### Bug fixes
 
+**A loop over a vector no longer skips an element, or runs forever, when a function it calls changes
+that vector through another parameter.**  `for n in walked { helper(c) }` with `walked` being
+`c.items`: when `helper` removed from `c.items`, the loop skipped the element after the removal, and
+when it inserted, the loop never ended.  It happened only in a program with no other loop over a
+field as deep as the one changed, so adding an unrelated function could make it go away (loft#2779).
+
 **A record written through a link to a local is a copy, wherever it was read from.**  After
 `p = &l`, `p = v[0]` (or a hash element, an element of a `sorted` or an `index`, an optional
 field) made `l` the element itself: a later write through `p` changed the collection, and the

@@ -909,6 +909,9 @@ pub struct Function {
     /// Locals whose store may still be named by the work-ref that CONSTRUCTED it
     /// (loft#1522) — see [`Self::mark_buffer_witnessed`].
     buffer_witnessed_vars: BTreeSet<u16>,
+    /// Call buffers that release the collection they hold through THEMSELVES — see
+    /// [`Self::mark_self_dropping_buffer`].  Set and read by the scope pass only.
+    self_dropping_buffers: BTreeSet<u16>,
     // The names store only the last known instance of this variable in the function.
     names: HashMap<String, u16>,
     // Scope numbers that correspond to loop bodies (Value::Loop), i.e. scopes whose
@@ -1089,6 +1092,7 @@ impl Function {
             borrow_arm_vars: BTreeSet::new(),
             caller_record_vars: BTreeSet::new(),
             buffer_witnessed_vars: BTreeSet::new(),
+            self_dropping_buffers: BTreeSet::new(),
             names: HashMap::new(),
             loop_scopes: HashSet::new(),
             loop_seq_ranges: HashMap::new(),
@@ -1501,6 +1505,7 @@ impl Function {
             borrow_arm_vars: other.borrow_arm_vars.clone(),
             caller_record_vars: other.caller_record_vars.clone(),
             buffer_witnessed_vars: other.buffer_witnessed_vars.clone(),
+            self_dropping_buffers: other.self_dropping_buffers.clone(),
             names: other.names.clone(),
             loop_scopes: other.loop_scopes.clone(),
             loop_seq_ranges: other.loop_seq_ranges.clone(),
@@ -6262,6 +6267,21 @@ impl Function {
     /// refining its condition.
     pub fn mark_buffer_witnessed(&mut self, v: u16) {
         self.buffer_witnessed_vars.insert(v);
+    }
+
+    /// `@FR-O-Owner` — call buffer `b` holds, at any moment, either the whole value of the one
+    /// local its calls deliver to or the sentinel, and it is repointed at that local after each
+    /// call (`Scopes::producer_owned_rebind`).  So its own record IS the value, and its hook
+    /// runs over `b` rather than over the local, which may name another producer's store by
+    /// then (a literal backing, after a loop that ran no pass).
+    pub fn mark_self_dropping_buffer(&mut self, b: u16) {
+        self.self_dropping_buffers.insert(b);
+    }
+
+    /// Does buffer `b` release through itself — see [`Self::mark_self_dropping_buffer`]?
+    #[must_use]
+    pub fn is_self_dropping_buffer(&self, b: u16) -> bool {
+        self.self_dropping_buffers.contains(&b)
     }
 
     /// Does `v` adopt a construction work-ref's store — see

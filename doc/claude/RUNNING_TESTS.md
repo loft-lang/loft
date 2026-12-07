@@ -77,6 +77,10 @@ says it is running.  Poll with the script's `--peek` (reads state, not process t
 ./scripts/find_problems.sh --stop      # stop THIS checkout's --bg run
 ```
 
+Leave the working tree alone until a run ends: each nextest phase builds the tree as it is
+when the phase starts, so an edit made mid-run lands in the later phase's binaries and the
+run measures two trees.
+
 `--bg` starts the run in a detached subshell and writes the raw log to
 `/tmp/loft_test.<id>.log`, where `<id>` is a per-checkout tag derived from the repo root — so
 sibling working trees can run the script at once without sharing pid, log or summary files.

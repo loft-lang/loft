@@ -18,7 +18,7 @@ use super::walk_replace::{
 use super::{
     Data, DefType, Function, Level, Parser, Type, Value, diagnostic_format, v_block, v_if, v_set,
 };
-use crate::database::Stores;
+use crate::database::{Parts, Stores};
 use crate::fxhash::FxHashMap as HashMap;
 
 type EffectMap = HashMap<u32, Vec<(u16, Vec<PlaceStep>)>>;
@@ -100,6 +100,7 @@ struct FnWalkEnv<'a> {
     reorder_map: &'a EffectMap,
     move_map: &'a EffectMap,
     grow_map: &'a EffectMap,
+    shared_at_calls: &'a HashMap<(u32, u16, u16), &'static str>,
     op_ids: WalkOpIds,
     walk_tp: Type,
     next_site: u16,
@@ -113,6 +114,7 @@ impl Parser {
         };
         self.inject_stdlib_sort_reorder_guards();
         let (reorder_map, move_map, grow_map) = self.build_vector_effect_maps(op_ids);
+        let shared_at_calls = self.param_pairs_shared_at_calls();
         let walk_tp = self.data.def(op_ids.begin).returned.clone();
 
         let def_count = self.data.definitions();
@@ -182,6 +184,7 @@ impl Parser {
                 reorder_map: &reorder_map,
                 move_map: &move_map,
                 grow_map: &grow_map,
+                shared_at_calls: &shared_at_calls,
                 op_ids,
                 walk_tp: walk_tp.clone(),
                 next_site: 1,
@@ -236,6 +239,176 @@ impl Parser {
             let code = &mut self.data.definitions[d_nr as usize].code;
             prepend_stmt_once(code, guard, op_reordered);
         }
+    }
+
+    /// What an argument that names no place is, for the report of
+    /// [`Self::param_pairs_shared_at_calls`]: the first of the two that is none.
+    fn unplaced_argument(&self, a: &Value, b: &Value) -> &'static str {
+        let kind = |v: &Value| match v.unspan() {
+            _ if self.replace_place_of(v).is_some() => None,
+            Value::Null => Some("no place: null"),
+            Value::Call(c, _) if self.data.def(*c).name().starts_with("Op") => {
+                Some("no place: an operator's result")
+            }
+            Value::Call(c, _) if matches!(self.data.def(*c).code.unspan(), Value::Null) => {
+                Some("no place: a native call's result")
+            }
+            Value::Call(_, _) => Some("no place: a call's result"),
+            Value::Block(_) | Value::Insert(_) => Some("no place: a built value"),
+            Value::If(_, _, _) => Some("no place: a choice"),
+            _ => Some("no place: another expression"),
+        };
+        match (kind(a), kind(b)) {
+            (Some("no place: null"), _) | (_, Some("no place: null")) => "no place: null",
+            (Some(k), _) | (None, Some(k)) => k,
+            (None, None) => "no place: another expression",
+        }
+    }
+
+    /// @PLN241 P1a, the measure (`p1a-apart-at-the-calls.md`) — one call's two arguments,
+    /// handed to parameters that may share a store by type.  `Err` names why the call does
+    /// not show them apart; `Ok` holds the pairs of the CALLER's parameters the answer rests
+    /// on: the arguments are rooted at variables of the caller with no dependency between
+    /// them, and two of those that are its own parameters are apart only if its calls say so.
+    fn arguments_apart(
+        &self,
+        caller: u32,
+        (a, b): (&Value, &Value),
+        links: &HashMap<u16, ReplacePlace>,
+        aliases: &HashMap<u16, ReplacePlace>,
+    ) -> Result<Vec<(u16, u16)>, &'static str> {
+        let vars = &self.data.def(caller).variables;
+        let root = |v: &Value| {
+            self.replace_place_of(v)
+                .map(|raw| resolve_full_place(&raw, links, aliases).root)
+        };
+        let (Some(ra), Some(rb)) = (root(a), root(b)) else {
+            let why = self.unplaced_argument(a, b);
+            // Null is no store.
+            return if why == "no place: null" {
+                Ok(Vec::new())
+            } else {
+                Err(why)
+            };
+        };
+        let (Some(ba), Some(bb)) = (store_bases(vars, ra), store_bases(vars, rb)) else {
+            return Err("dependencies too deep");
+        };
+        if ba.iter().any(|v| bb.contains(v)) {
+            return Err("both arguments rooted at one variable");
+        }
+        // A stored reference points into a store no dependency of its variable names.
+        if ba
+            .iter()
+            .chain(&bb)
+            .chain([&ra, &rb])
+            .any(|v| crate::data::type_holds_stored_ref(&self.data, vars.tp(*v)))
+        {
+            return Err("an argument holds a stored reference");
+        }
+        let mut rests_on = Vec::new();
+        for p in &ba {
+            for q in &bb {
+                if vars.is_argument(*p)
+                    && vars.is_argument(*q)
+                    && crate::data::store_sharing_params(&self.data, caller, *p).contains(q)
+                {
+                    rests_on.push((*p.min(q), *p.max(q)));
+                }
+            }
+        }
+        Ok(rests_on)
+    }
+
+    /// @PLN241 P1a, the measure — the pairs of heap parameters that some call does NOT show
+    /// apart ([`Self::arguments_apart`]), each with the first reason found.  A pair that is
+    /// absent is shown apart at every call the program holds.  Report only: the decline
+    /// census lists them under `R-WalkPlain/apart-at-calls`.
+    fn param_pairs_shared_at_calls(&self) -> HashMap<(u32, u16, u16), &'static str> {
+        let mut shared: HashMap<(u32, u16, u16), &'static str> = HashMap::default();
+        // (callee, i, j) holds when (caller, p, q) does.
+        let mut needs: Vec<((u32, u16, u16), (u32, u16, u16))> = Vec::new();
+        let is_user_fn = |d: u32| {
+            (d as usize) < self.data.definitions.len()
+                && matches!(self.data.def(d).def_type, DefType::Function)
+                && !matches!(self.data.def(d).code.unspan(), Value::Null)
+        };
+        let pairs_of = |d: u32, count: u16| -> Vec<(u16, u16)> {
+            (0..count)
+                .flat_map(|i| {
+                    crate::data::store_sharing_params(&self.data, d, i)
+                        .into_iter()
+                        .filter(move |j| *j > i && *j < count)
+                        .map(move |j| (i, j))
+                })
+                .collect()
+        };
+        for caller in 0..self.data.definitions() {
+            if !is_user_fn(caller) {
+                continue;
+            }
+            let def = self.data.def(caller);
+            let links = collect_local_links(&def.code, &def.variables, self);
+            let aliases = collect_local_source_aliases(&def.code, &def.variables, self);
+            def.code.walk(&mut |n| match n {
+                // A function value is a `FnRef`, or its definition number as a plain integer
+                // (`g = f`, a field, an argument).  An integer that happens to be a
+                // function's number counts too: the refusing direction.
+                Value::FnRef(_, _, _) | Value::FnRefDnr(_) | Value::Int(_) => {
+                    let d = match n {
+                        Value::FnRef(d, _, _) => u32::try_from(*d).ok(),
+                        Value::FnRefDnr(d) => Some(u32::from(*d)),
+                        Value::Int(d) => u32::try_from(*d).ok(),
+                        _ => None,
+                    };
+                    if let Some(d) = d
+                        && is_user_fn(d)
+                    {
+                        let count = u16::try_from(self.data.def(d).attributes.len()).unwrap_or(0);
+                        for (i, j) in pairs_of(d, count) {
+                            shared.entry((d, i, j)).or_insert("taken as a value");
+                        }
+                    }
+                }
+                Value::Call(d, args) if is_user_fn(*d) => {
+                    for (i, j) in pairs_of(*d, u16::try_from(args.len()).unwrap_or(0)) {
+                        let pair = (&args[usize::from(i)], &args[usize::from(j)]);
+                        match self.arguments_apart(caller, pair, &links, &aliases) {
+                            Err(why) => {
+                                shared.entry((*d, i, j)).or_insert(why);
+                            }
+                            Ok(rests_on) => {
+                                for (p, q) in rests_on {
+                                    needs.push(((*d, i, j), (caller, p, q)));
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            });
+        }
+        loop {
+            let before = shared.len();
+            for (key, on) in &needs {
+                if shared.contains_key(on) {
+                    shared
+                        .entry(*key)
+                        .or_insert("the caller's own parameters are not shown apart");
+                }
+            }
+            if shared.len() == before {
+                break;
+            }
+        }
+        if crate::rewrite_census::declines_wanted() {
+            for ((d, i, j), why) in &shared {
+                let site = format!("{i},{j}");
+                let name = self.data.def(*d).name();
+                crate::rewrite_census::declined_in("R-WalkPlain/apart-at-calls", name, &site, why);
+            }
+        }
+        shared
     }
 
     #[expect(
@@ -353,8 +526,8 @@ impl Parser {
             }
         }
 
-        // Least fixpoint bounded by `max_steps` (`with_suffix_slice` never shrinks `steps.len()`,
-        // and every comparison against `src_places` requires `steps.len() <= max_steps`).
+        // Least fixpoint bounded by `max_steps`: `record_param_or_capture_effect` cuts a deeper
+        // place there and ends it with `PlaceStep::Deeper`.
         let mut changed = !reorder_map.is_empty() || !move_map.is_empty() || !grow_map.is_empty();
         while changed {
             changed = false;
@@ -1139,6 +1312,221 @@ impl Parser {
         !others.is_empty() && src_places.iter().any(|sp| others.contains(&sp.root))
     }
 
+    /// The declared types the place `p` may have, read off its root variable and its steps:
+    /// more than one where a field is read from a struct-enum value whose variant the place
+    /// does not name — every variant with a field at that offset counts.  `None` where a step
+    /// leaves what the declarations say (a keyed lookup, an unknown layout), which every
+    /// caller reads as "cannot tell".
+    fn place_types(&self, p: &ReplacePlace) -> Option<Vec<Type>> {
+        let mut now = vec![self.vars.tp(p.root).clone()];
+        for step in &p.steps {
+            let mut next = Vec::new();
+            for mut t in now {
+                while let Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) = t {
+                    t = *b;
+                }
+                match (step, t) {
+                    (PlaceStep::Element, Type::Vector(e, _)) => next.push(*e),
+                    (PlaceStep::TupleMember(i), Type::Tuple(ms)) => {
+                        next.push(ms.get(usize::from(*i))?.clone());
+                    }
+                    (
+                        PlaceStep::Field { struct_tp, offset },
+                        Type::Reference(d, _) | Type::Enum(d, true, _),
+                    ) => {
+                        // A step that names the value's own type, or none, names no variant.
+                        let any_variant =
+                            *struct_tp == u16::MAX || self.data.def(d).known_type() == *struct_tp;
+                        let variants: Vec<u32> = self.data.children_of(d).collect();
+                        for owner in std::iter::once(d).chain(variants.iter().copied()) {
+                            let known = self.data.def(owner).known_type();
+                            if !any_variant && known != *struct_tp {
+                                continue;
+                            }
+                            let fields = match self
+                                .database
+                                .types
+                                .get(usize::from(known))
+                                .map(|k| &k.parts)
+                            {
+                                Some(Parts::Struct(fields) | Parts::EnumValue(_, fields)) => fields,
+                                // The enum itself holds no field, and neither does a variant
+                                // without a record.
+                                _ if owner != d || !variants.is_empty() => continue,
+                                _ => return None,
+                            };
+                            // A record with no field at this position is not the place's type.
+                            let Some(field) = fields.iter().find(|f| f.position == *offset) else {
+                                continue;
+                            };
+                            let a = self.data.attr(owner, &field.name);
+                            if a >= self.data.attributes(owner) {
+                                return None;
+                            }
+                            next.push(self.data.attr_type(owner, a));
+                        }
+                    }
+                    // A scalar, a record or an enum value has no element: the place reads
+                    // another variant's field, so this candidate is not its type.
+                    (
+                        PlaceStep::Element,
+                        Type::Integer(_)
+                        | Type::Boolean
+                        | Type::Float
+                        | Type::Single
+                        | Type::Character
+                        | Type::Text(_)
+                        | Type::Reference(_, _)
+                        | Type::Enum(_, _, _),
+                    ) => {}
+                    _ => return None,
+                }
+            }
+            if next.is_empty() {
+                return None;
+            }
+            now = next;
+        }
+        Some(now)
+    }
+
+    /// Why a walk whose only movers sit under another parameter (`movers`) is registered:
+    /// `move_param_apart_by_type` where the declared types of the places rule every mover
+    /// out, else what holds it (`@FR-R-WalkPlain`).
+    fn param_move_reason(
+        &self,
+        env: &FnWalkEnv<'_>,
+        src_places: &[ReplacePlace],
+        movers: &[&ReplacePlace],
+    ) -> &'static str {
+        let flat = |ts: Option<Vec<Vec<Type>>>| ts.map(|v| v.concat());
+        // Of a place's candidate types the walk reads a vector and a move changes a
+        // collection: a candidate that is neither is another variant's field.
+        let peel = |mut t: &Type| {
+            while let Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) = t {
+                t = b;
+            }
+            t.clone()
+        };
+        let only = |ts: Option<Vec<Type>>, keep: fn(&Type) -> bool| {
+            let kept: Vec<Type> = ts?.iter().map(peel).filter(keep).collect();
+            (!kept.is_empty()).then_some(kept)
+        };
+        // The source places are names of the ONE walked vector (`walk_source_places`):
+        // its type is a candidate of each, so of all.  Names that agree on no type
+        // keep every candidate.
+        let named: Option<Vec<Vec<Type>>> = src_places
+            .iter()
+            .map(|sp| only(self.place_types(sp), |t| matches!(t, Type::Vector(_, _))))
+            .collect();
+        let walked = named.map(|named| {
+            let common: Vec<Type> = named.first().map_or_else(Vec::new, |first| {
+                first
+                    .iter()
+                    .filter(|t| named.iter().all(|n| n.iter().any(|o| o.is_equal(t))))
+                    .cloned()
+                    .collect()
+            });
+            if common.is_empty() {
+                named.concat()
+            } else {
+                common
+            }
+        });
+        let moved = only(
+            flat(movers.iter().map(|mp| self.place_types(mp)).collect()),
+            |t| {
+                !matches!(
+                    t,
+                    Type::Integer(_)
+                        | Type::Boolean
+                        | Type::Float
+                        | Type::Single
+                        | Type::Character
+                        | Type::Text(_)
+                )
+            },
+        );
+        match (walked, moved) {
+            (Some(walked), Some(moved)) => {
+                if moved
+                    .iter()
+                    .any(|m| crate::data::type_may_hold(&self.data, m, &walked))
+                {
+                    // @PLN241 P1a, report only — the walk stays registered.
+                    let seen_shared = movers.iter().any(|mp| {
+                        crate::data::store_sharing_params(&self.data, env.d_nr, mp.root)
+                            .iter()
+                            .filter(|o| src_places.iter().any(|sp| sp.root == **o))
+                            .any(|o| {
+                                let key = (env.d_nr, mp.root.min(*o), mp.root.max(*o));
+                                env.shared_at_calls.contains_key(&key)
+                            })
+                    });
+                    if seen_shared {
+                        "move_param"
+                    } else {
+                        "move_param_apart_at_calls"
+                    }
+                } else {
+                    "move_param_apart_by_type"
+                }
+            }
+            _ => "move_param_type_unknown",
+        }
+    }
+
+    /// Why the moves a walk's body makes or calls register it, or `None` where none does.
+    fn move_reason(
+        &self,
+        env: &FnWalkEnv<'_>,
+        src_places: &[ReplacePlace],
+        direct_moves: &[ReplacePlace],
+        call_moves: &[ReplacePlace],
+    ) -> Option<&'static str> {
+        // @PLN241 P0 — the reason names WHERE the movers sit: `param` a move that reaches the
+        // walk only because two parameters may share a store, `callee` a move a callee makes,
+        // `body` a move the body itself makes.  Which walk is registered is unchanged.
+        let reaches = |mp: &ReplacePlace| mp_affects_walk(mp, src_places, &self.database);
+        let shared = |mp: &ReplacePlace| self.shares_a_param_store(env.d_nr, mp, src_places);
+        let by_param = direct_moves
+            .iter()
+            .chain(call_moves.iter())
+            .any(|mp| !reaches(mp) && shared(mp));
+        let by_callee = call_moves.iter().any(reaches);
+        let by_body = direct_moves.iter().any(reaches);
+        match (by_param, by_callee, by_body) {
+            (false, false, false) => None,
+            (false, false, true) => Some("move_body"),
+            (false, true, false) => Some("move_callee"),
+            (false, true, true) => Some("move_body_callee"),
+            (true, false, false) => {
+                // @PLN241 P1, report only — a move reaches a walk only on the walked vector
+                // or on one whose elements hold it; the declared types of the two places
+                // rule that out wherever they sit.
+                let movers: Vec<&ReplacePlace> = direct_moves
+                    .iter()
+                    .chain(call_moves.iter())
+                    .filter(|mp| !reaches(mp) && shared(mp))
+                    .collect();
+                let why = self.param_move_reason(env, src_places, &movers);
+                // `@FR-R-WalkPlain` — a move that is apart by type reaches no walk: the step
+                // stays plain.
+                // `LOFT_NO_WALK_APART=1` registers such a walk as before.
+                if why != "move_param_apart_by_type"
+                    || crate::env_once!(std::env::var("LOFT_NO_WALK_APART").is_ok_and(|v| v != "0"))
+                {
+                    Some(why)
+                } else {
+                    None
+                }
+            }
+            (true, false, true) => Some("move_param_body"),
+            (true, true, false) => Some("move_param_callee"),
+            (true, true, true) => Some("move_param_body_callee"),
+        }
+    }
+
     fn walk_decline_reason(
         &self,
         loop_node: &Value,
@@ -1176,7 +1564,7 @@ impl Parser {
             return Some("call_ref");
         }
         if has_cursor_remove {
-            return Some("move");
+            return Some("move_cursor");
         }
         if src_places.is_empty() {
             return None;
@@ -1227,12 +1615,8 @@ impl Parser {
             }
         }
 
-        let moved = direct_moves.iter().chain(call_moves.iter()).any(|mp| {
-            mp_affects_walk(mp, src_places, &self.database)
-                || self.shares_a_param_store(env.d_nr, mp, src_places)
-        });
-        if moved {
-            return Some("move");
+        if let Some(why) = self.move_reason(env, src_places, &direct_moves, &call_moves) {
+            return Some(why);
         }
 
         let holder_grown = direct_grows
@@ -1799,6 +2183,29 @@ fn prepend_stmt_once(code: &mut Value, stmt: Value, guard_op: u32) {
     }
 }
 
+/// The variables whose store `root` may be: itself where it is a parameter or depends on
+/// nothing, and what it depends on, followed the same way.  `None` past a bound.
+fn store_bases(vars: &Function, root: u16) -> Option<Vec<u16>> {
+    let mut out = Vec::new();
+    let mut todo = vec![root];
+    let mut seen = Vec::new();
+    while let Some(v) = todo.pop() {
+        if seen.contains(&v) {
+            continue;
+        }
+        seen.push(v);
+        if seen.len() > 32 {
+            return None;
+        }
+        let deps = vars.tp(v).depend();
+        if vars.is_argument(v) || deps.is_empty() {
+            out.push(v);
+        }
+        todo.extend(deps);
+    }
+    Some(out)
+}
+
 fn collect_local_source_aliases(
     code: &Value,
     vars: &Function,
@@ -1884,8 +2291,19 @@ fn record_param_or_capture_effect(
         };
         (s, place.steps.clone())
     };
-    if rest_steps.len() > max_steps {
-        return false;
+    // `@FR-R-WalkPlain` x `@FR-F-ParamHeap` — an effect deeper than any walked place matches
+    // no walk by its steps, but it still changes a store under this parameter, and another
+    // parameter may name that store.  It is kept by its root, cut at the bound, which also
+    // bounds the fixpoint.
+    let mut rest_steps = rest_steps;
+    let cut = rest_steps
+        .iter()
+        .position(|st| matches!(st, PlaceStep::Deeper))
+        .unwrap_or(rest_steps.len())
+        .min(max_steps);
+    if cut < rest_steps.len() {
+        rest_steps.truncate(cut);
+        rest_steps.push(PlaceStep::Deeper);
     }
     let entry = (slot, rest_steps);
     let list = out.entry(d_nr).or_default();

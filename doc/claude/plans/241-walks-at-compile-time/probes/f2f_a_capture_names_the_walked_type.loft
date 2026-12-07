@@ -1,0 +1,34 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1 probe — the walked vector is named by a capture, and another variant holds a vector of the MOVER's type at the same position (README.md § Phases).
+// `rows[0].kids` is a `vector<text>` by the capture `rows`; read from the parameter without the variant it is `Group`'s `vector<text>` or `Table`'s `vector<integer>`.  The two are names of one vector, so its type is the one both give.  `same` hands the walked vector itself in as the second parameter, which removes from it: the walk stays followed by the table (a plain step gives `a b d`).  `other` removes from a `vector<integer>`: nothing reaches the walk.  Guards @FR-I-Position and @FR-R-WalkPlain.
+// Hand-computed: `same` stands on `b` when `a` is removed and goes on with `c`; `other` leaves one of its two integers.
+// EXPECT: a b c d | b c d / a b c d | 1
+struct Row { kids: vector<text> }
+struct Tab { kids: vector<integer> }
+enum Item { Group { rows: vector<Row> }, Table { tabs: vector<Tab> } }
+fn same(a: Item, stack: vector<text>) -> text {
+  out = "";
+  match a { Group { rows } => { for k in rows[0].kids { if k == "b" { stack.remove(0); } out += "{k} "; } }, _ => {} }
+  out
+}
+fn other(a: Item, stack: vector<integer>) -> text {
+  out = "";
+  match a { Group { rows } => { for k in rows[0].kids { if k == "b" { stack.remove(0); } out += "{k} "; } }, _ => {} }
+  out
+}
+fn run_same(x: Item) -> text { match x { Group { rows } => same(x, rows[0].kids), _ => "" } }
+fn show(i: Item) -> text {
+  r = "";
+  match i { Group { rows } => { for k in rows[0].kids { if r != "" { r += " "; } r += k; } }, _ => {} }
+  r
+}
+fn main() {
+  x = Group { rows: [Row { kids: ["a", "b", "c", "d"] }] };
+  r1 = run_same(x);
+  s1 = show(x);
+  y = Group { rows: [Row { kids: ["a", "b", "c", "d"] }] };
+  nums = [7, 8];
+  r2 = other(y, nums);
+  println("{r1}| {s1} / {r2}| {len(nums)}");
+}
