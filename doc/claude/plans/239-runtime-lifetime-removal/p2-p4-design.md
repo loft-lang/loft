@@ -830,7 +830,34 @@ returned closure captures its fn-ref parameter does not name the parameter in it
 `f = wrapc(f)` frees the closure the new one reads (`(L-CapOwn)` says the result borrows the
 argument; loft#2831).  Such a callee is refused the move and keeps the run-time test until that
 is fixed.
-Open: `host_result`.  The moved variant takes
+*Design (2026-12-07) — `host_result`, the last S4 sub-step.*  Reach: 2 programs, both the
+clause's own guard cells (`R-HostStore/a-result-built-in-its-hosts-store-…`, `…/a-call-inside-an-
+answered-literal-…`); `simplify` carries 3 `OpStoreBufOnly` and 9 `OpReleaseRecIfDistinct`.  The
+clause rests on one run-time bit, the buffer's `STORE_BUF_BIT`, read in four places: `OpDatabase`
+claims in the host's store when it is set, `OpStoreBufOnly` passes the buffer on only with it,
+`OpAdoptChildRec` adopts by number only when the value is in the field's store (else copies),
+and `OpReleaseRecIfDistinct` chooses nothing / a record / the whole store.  The static form is
+D2's one body per use, keyed on the buffer's KIND:
+- two bodies per admitted function: the ENTRY body (the caller's buffer is null or a record:
+  `OpStoreBufOnly(b)` is null, so the first result of a path makes its own store) and the
+  STORE body (the buffer names the host's store: `OpStoreBufOnly(b)` is `b`, every `OpDatabase`
+  claims there).  A self-call handed `OpStoreBuf(a)` names the STORE body where `a` is
+  non-null and the ENTRY body where it is null: a null test at the call, as `OpStoreBuf` itself
+  makes today (`keys::store_buf` answers null for a null host);
+- per path, the first result `r` dominating a release or an adoption decides the store: every
+  later result and literal of the path is in `r`'s store whenever `r` is non-null, and is never
+  `r`'s record (each call and literal claims a new one).  So `OpReleaseRecIfDistinct(x, ans)`
+  becomes a null test and a record release where `x` and `ans` both follow `r`, a null test and
+  a whole-store free where `x` is `r` itself in the ENTRY body and `ans` is not in its store,
+  and nothing where `x` is null on every path (the two releases after the match: the node arms
+  null `a` at the adoption, the `Num` arm never binds it);
+- `OpAdoptChildRec(field, x)` of a result that follows the node's own first result is the
+  by-number adoption with no store test; the copy arm stays only where the path's facts do not
+  place `x` in the node's store.
+Compare: the two cells' values, hooks and store counts on both backends under strict stores and
+poison, the census (M3's `OpReleaseRecIfDistinct` rows to zero), the `R-HostStore` perf rows
+(one store per recursion kept).  Red: a record released in a store the answer still reads, or a
+store freed whole under a live answer.  Open: `host_result`, to build to this design.  The moved variant takes
 record parameters only, and a callee whose every call is moved still emits its original body.
 
 **S5 — bound use: the move body when the argument is dead after, the copy body when it is live
