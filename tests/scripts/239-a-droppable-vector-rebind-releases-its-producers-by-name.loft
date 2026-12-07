@@ -16,6 +16,13 @@
 // c6 the local returned; c7 two call sites alternating; c8 an append through `&` between rebinds;
 // c10 a call-only loop that runs no pass.
 // IR pin: `tests/answer_guards.rs` (`a_droppable_vector_rebind_asks_no_store_identity`).
+// @falsified-by: tests/falsified/239-a-droppable-vector-rebind-releases-its-producers-by-name.patch — interpret exit 1 -> 0, native exit 1 -> 0
+//   CHANNEL: the assertion and the exit code, identically on both backends.
+//   ARMED: no instrument — each make, drop and read is written to this guard's own trace file.
+//   WITNESS: with no local qualifying (the identity rebind), z0 traces `R1,D40,D40`: the buffer's
+//   hook runs over the local, which names the literal's store, and the backing runs its own.
+//   Past z0 the same build traces c1 without `D11` and leaks a store (strict stores).
+//   HOLDS: s1, g8 and every #1596 / #1582 cell answer the same on both builds.
 
 struct Ch { id: integer }
 
