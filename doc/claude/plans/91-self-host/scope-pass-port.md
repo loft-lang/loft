@@ -386,3 +386,15 @@ CI runs the check on every pull request that touches the compiler or the port
 (`.github/workflows/loft-in-loft.yml`, advisory).  The compiler half reads Rust's front-end image
 today: joining the loft front end to the loft C generator is the step that makes it loft from
 source to C.
+
+**Catching up after `main` advances:**
+- **Mirror `src/` diffs top-down, not failing programs bottom-up.**  When `main` merges compiler
+  changes without mirroring `selfhost/`, inspect `git diff <last-synced>..origin/main -- src/`
+  (`src/parser/`, `src/scopes/`, `src/opt/`, `src/c/`) and transcribe each changed Rust function
+  into its `selfhost/src/{el,scope,ir,opt,cgen}_*.loft` twin in one batch before chasing
+  individual corpus failures.  One emitter or scope change can flip hundreds of corpus rows at
+  once; the diff names the exact sites.
+- **Read CI's shard reports instead of running full local sweeps.**  `loft-in-loft.yml` runs the
+  four corpus shards on `main` and uploads `loft-in-loft-<sha>-{0..3}` plus prebuilt `lil-bin-*`
+  artefacts (`gh run download <run-id> -p 'loft-in-loft-*'`).  Use those reports to triage the
+  corpus and run `lil_check.py` locally only on targeted slices or `--only-failing`.

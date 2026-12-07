@@ -340,8 +340,12 @@ stop.
 Three stages, in order:
 
 1. **Until parity** — a change lands in the Rust compiler first and loft-in-loft follows (the
-   porter's backlog: the `loft in loft — listed` legs).  Those legs are advisory; no change or
-   release is held to them.
+   porter's backlog: `selfhost/bench/loft_in_loft.fails.tsv` and the `loft-in-loft.yml` shard
+   reports).  Those legs are advisory; no change or release is held to them.  After a `main`
+   merge, the porter catches up top-down from `git diff <last-synced>..origin/main -- src/` into
+   the matching `selfhost/src/` modules and reads CI's `loft-in-loft-<sha>-*` shard artefacts
+   rather than debugging affected corpus programs one by one
+   ([scope-pass-port.md § The loft-in-loft gate](scope-pass-port.md#the-loft-in-loft-gate)).
 2. **At parity** — every loft change is also tested on loft-in-loft: its legs become a required
    check and a release-gate leg, and a new difference is a red the change itself fixes.
 3. **Once the tooling is ported too** — about a month after parity, because the Rust compiler
