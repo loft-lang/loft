@@ -183,6 +183,14 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         removal a locked store discards
                                         removes nothing, and the walk still goes on with the
                                         next element (collections.md Col-Remove).
+               l#remove                 on a `&` link to a node of a LIST — a struct with
+                                        exactly one field of its own kind, `next` — removes the
+                                        node l names: the place l names takes l.next, and l
+                                        still names that place, so it names the node that
+                                        followed (binding.md B-OutOfLine).  On an empty place
+                                        it removes nothing.  Refused on a link to a record of
+                                        any other shape: on a tree, which child takes the place
+                                        is the program's to write (`l = l.left`).  @C192
   (I-Item)     the loop variable x of a walk over a collection of records is a VIEW of the
                                         element it was given: a loop variable is not a bind, so
                                         binding.md B-Copy does not reach it.  When the

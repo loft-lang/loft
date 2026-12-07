@@ -1591,7 +1591,9 @@ impl Parser {
                 // registers it as before.
                 let off = match why {
                     "move_param_apart_by_type" => {
-                        crate::env_once!(std::env::var("LOFT_NO_WALK_APART").is_ok_and(|v| v != "0"))
+                        crate::env_once!(
+                            std::env::var("LOFT_NO_WALK_APART").is_ok_and(|v| v != "0")
+                        )
                     }
                     "move_param_apart_at_calls" => crate::env_once!(
                         std::env::var("LOFT_NO_WALK_APART_CALLS").is_ok_and(|v| v != "0")

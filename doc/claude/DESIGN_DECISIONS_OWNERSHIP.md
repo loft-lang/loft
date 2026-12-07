@@ -825,3 +825,33 @@ Decided 2026-12-06 by the owner's ruling P3-R2 (C13 step 1), building @PLN236 P3
 probes `p3-field-links/element-link/c1a`, `c8a`, `s9`.
 **Catalogue:** narrows `(B-Ref-Reshape)` · P3 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C192 — On a list, a removal through a link is the word `#remove`
+
+**Decision.** On a LIST node — a struct with exactly one field of its own kind — a removal
+through a `&` link is written `l#remove`, and the whole write `l = l.next` from a field path
+that starts at the link itself (`l.next`, `l.next.next`) is a compile-time error naming both
+cures: `l#remove` to remove, `l = &l.next` to step.  `l#remove` is that unlink: the place the
+link names takes `l.next`, and the link still names that place.  On a tree, `slot =
+slot.right` stays, since it says which child takes the place, and `#remove` on a tree link is
+refused.  A plain local or a by-value parameter (`cur = cur.next` with no `&`) walks and is not
+touched; nor are `l = null`, `l = L { … }` and a field write `h.next = h.next.next`.
+**Why.** The owner's C16 ruling (@PLN236): the step `l = &l.next` and the unlink
+`l = l.next` differ by one `&` that may stand far from the line, and on a list the unlink drops
+nothing the `walk-or-write` lint can see, so a forgotten `&` emptied a list in silence (the
+probes `step/s1`, `s2`, `s5`, `s6`: a sum that consumed its list, an insert that dropped the
+front).  Every loop that slips is also one someone could mean, so no warning can tell them
+apart; a word for the removal can.  `#remove` already means "take the item I stand on out of
+what holds it" on a loop variable and a cursor.  It lowers to the inline unlink, which is
+measured 9–13% cheaper than a helper call wrapping it.  A
+deliberate break: the published libraries and games held no such write; eight sites in five
+test programs were rewritten.
+**Holds at:** `@C192` — `Parser::refuse_list_unlink` and `Parser::remove_through_link`
+(`src/parser/list_unlink.rs`), the hook in `Parser::iter_op` (`src/parser/collections.rs`),
+`Data::list_link_field` (`src/data.rs`); `(I-Remove)` in [formal/iteration.md](formal/iteration.md)
+and `(B-OutOfLine)` in [formal/binding.md](formal/binding.md); guards: the `loft-suite` cells
+`iteration/I-Remove/a-remove-on-a-list-link-unlinks-the-node-it-names` and
+`binding/B-OutOfLine/a-whole-write-of-a-list-link-from-its-own-path-is-refused`; the @PLN236
+probes `p3-field-links/remove/` and `step/`.
+**Catalogue:** C16 of [plans/236-feature-crossings](plans/236-feature-crossings/README.md) ·
+@F21 (references)

@@ -4520,7 +4520,7 @@ use a separate collection or add after the loop"
     /// The link a slot-link or slot-parameter write names: a local that keeps an out-of-line
     /// field ([`Parser::slot_vars`]) or a `&` parameter of a type held out of line, with the
     /// definition of the node it names.
-    fn slot_link_node(&self, v: u16) -> Option<u32> {
+    pub(super) fn slot_link_node(&self, v: u16) -> Option<u32> {
         if v == u16::MAX || !self.vars.exists(v) {
             return None;
         }
@@ -4585,7 +4585,7 @@ use a separate collection or add after the loop"
 
     /// The local a field read's host names: itself, or — for a link to a field that holds a
     /// tagged `__nullable<S>` record (`@C182`) — the link read through its tag.
-    fn link_root(&self, base: &Value) -> Option<u16> {
+    pub(super) fn link_root(&self, base: &Value) -> Option<u16> {
         match base.unspan() {
             Value::Var(b) => Some(*b),
             Value::If(c, t, e) => {
@@ -4614,7 +4614,8 @@ use a separate collection or add after the loop"
         // A read of a field that holds a tagged `__nullable<S>` record (`@C182`) arrives stashed
         // (`{ tmp = <field read>; <tag test of tmp> }`): the walk names the field the stash reads.
         let rhs = stashed_slot_read(rhs).unwrap_or(rhs);
-        if self.first_pass || op != "=" {
+        // `@C192` — `slot#remove` says the removal is meant.
+        if self.first_pass || op != "=" || self.unlink_word {
             return;
         }
         let Value::Var(v) = to.unspan() else {
@@ -6480,6 +6481,10 @@ use a separate collection or add after the loop"
         self.expected = prev_read_target;
         if let Some(steps) = self.ref_tuple_whole_write(op, to, code, &s_type) {
             *code = steps;
+            return Type::Void;
+        }
+        if self.refuse_list_unlink(op, to, code) {
+            *code = Value::Null;
             return Type::Void;
         }
         self.warn_walk_or_write(op, to, code);
@@ -15687,7 +15692,7 @@ fn link_never_free_off() -> bool {
 
 /// The read a `nullable_slot_read` block stashes into its temp before testing that temp's
 /// tag, or `None` for any other value.
-fn stashed_slot_read(v: &Value) -> Option<&Value> {
+pub(super) fn stashed_slot_read(v: &Value) -> Option<&Value> {
     let Value::Block(bl) = v.unspan() else {
         return None;
     };

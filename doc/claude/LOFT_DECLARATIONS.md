@@ -165,9 +165,10 @@ writes through (`(B-Ref-Repoint)`).  A link can name a field that holds a child 
 `slot = &slot.left` steps down a tree, `slot = slot.right` writes the field (unlinking the node),
 and a `&Tree?` parameter takes a field directly (`take_min(t.right)`).  Inside a loop, a walk
 written without the `&` writes the field it stands on, and loft warns (`walk-or-write`) where
-that write drops another subtree with the node — a tree's sibling.  On a list it drops nothing
-else and reads as the unlink it is (`for _ in 0..k { slot = slot.next; }` unlinks `k` nodes),
-so nothing warns there: only the `&` tells the walk.
+that write drops another subtree with the node — a tree's sibling.  On a list the write drops
+nothing a lint could see, so there the spelling is refused: a removal through a link to a list
+node is the word `slot#remove` (`for _ in 0..k { slot#remove; }` removes `k` nodes), and
+`slot = slot.next` is a compile-time error that names both cures (`@C192`).
 
 The KEYED collections are not an exception. A `&` alias to a `hash` / `sorted` / `index` /
 `trie` / `spatial` (`a = &h; a += [rec]`) is a live link, so the append lands in `h` and both

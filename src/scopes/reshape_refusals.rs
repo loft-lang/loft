@@ -726,13 +726,12 @@ fn def_reshape_refusals(
         // { t.left = null; }`) can only write a field of it, which reads as the overwrite it is.
         let record_container =
             record_without_collection(data, crate::data::Type::peel_link(function.tp(d.container)));
-        let cause = if d.rebuilt_part
-            || (record_container && matches!(d.cause, ViewCause::Reshaped))
-        {
-            ViewCause::Overwritten
-        } else {
-            d.cause
-        };
+        let cause =
+            if d.rebuilt_part || (record_container && matches!(d.cause, ViewCause::Reshaped)) {
+                ViewCause::Overwritten
+            } else {
+                d.cause
+            };
         let (what, why) = match cause {
             ViewCause::Reshaped if record_per_element => (
                 format!("remove from `{container}`"),
@@ -1218,5 +1217,6 @@ fn record_without_collection(data: &crate::data::Data, tp: &Type) -> bool {
             _ => true,
         }
     }
-    matches!(tp.base(), Type::Reference(..) | Type::Enum(_, true, _)) && walk(data, tp, &mut Vec::new())
+    matches!(tp.base(), Type::Reference(..) | Type::Enum(_, true, _))
+        && walk(data, tp, &mut Vec::new())
 }

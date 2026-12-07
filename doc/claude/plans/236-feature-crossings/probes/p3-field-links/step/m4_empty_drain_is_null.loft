@@ -6,6 +6,6 @@
 struct L { v: integer, next: L? }
 fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
 fn mk() -> L { L { v: 0, next: L { v: 10, next: L { v: 20, next: L { v: 30, next: L { v: 40 } } } } } }
-fn drain(slot: &L?) { while slot != null { slot = slot.next; } }
+fn drain(slot: &L?) { while slot != null { slot#remove; } }
 fn clear(slot: &L?) { slot = null; }
 fn main() { a = mk(); drain(a.next); b = mk(); clear(b.next); println("{show(a)} {show(b)}"); }

@@ -3461,11 +3461,17 @@ use #count instead"
                     *code = self.emit_cursor_remove_op(name, loop_cur);
                     return;
                 }
+                // `@C192` — on a `&` link to a list node: the unlink of the node it names.
+                if let Some(unlink) = self.remove_through_link(name, index_var) {
+                    *t = Type::Void;
+                    *code = unlink;
+                    return;
+                }
                 if !self.first_pass {
                     diagnostic!(
                         self.lexer,
                         Level::Error,
-                        "'{}#remove' is only valid on a loop iteration variable (e.g. 'for {} in collection {{ {}#remove }}')",
+                        "'{}#remove' is only valid on a loop iteration variable (e.g. 'for {} in collection {{ {}#remove }}') or on a `&` link to a node of a list",
                         name,
                         name,
                         name

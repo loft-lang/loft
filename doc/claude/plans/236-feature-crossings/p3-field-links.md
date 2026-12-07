@@ -781,10 +781,11 @@ loop variable and a cursor (`x1`).
 **Recommended: S4**, with S2 at once since it costs nothing and reports nothing on
 existing code.  The slip is silent because a list gives the lint nothing to see; the
 only cure that covers the common walks is for an intended removal to look different
-from a step, and the language already has the word.  **Assumed, not measured:** that
-`slot#remove` on a link is the call form's code and no more.  **Recorded as the plan's
-recommendation (2026-12-03), with its build order and guards; not built**:
-[README.md § C16](README.md#c16--the-step-and-the-unlink-on-a-list-recommended).
+from a step, and the language already has the word.  **Measured since:** `slot#remove`
+on a link is the inline unlink, 9–13% under the call form over 3 million nodes.  **Ruled
+(2026-12-07) one step further — the spelling refused everywhere, the word the removal — and
+built as `@C192`**:
+[README.md § C16](README.md#c16--the-step-and-the-unlink-on-a-list-ruled-built).
 
 ## Rules owed
 

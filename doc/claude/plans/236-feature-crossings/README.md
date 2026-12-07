@@ -265,7 +265,7 @@ Seeded from P0 and P1; each pass adds its own.  `C` marks a rule candidate, `F` 
 | C13 | P3 | **A link follows its element — the owner's direction (2026-12-03).**  An insert, a removal or growth before the element a link names leaves the link on that element, as a walk's place already is `(I-Position)`; where the compiler proves the vector unaltered, the code is today's | the walk's table holds in 10 probes; a registered step costs 5.3 ns against 1.0 ns, and 54 of 2,607 walks in the self-hosted compiler are registered; the fix-up at the move is right by hand in 6 cells; every link that compiles today is already proved | **direction set; not built** — [§ C13](#c13--a-link-follows-its-element-the-owners-direction) |
 | C14 | P3 | **A link whose own element is removed — ruled (owner, 2026-12-03): the variable names the removed object.**  It can be observed and changed; the changes land nowhere unless it is added again before its scope ends.  The alternatives weighed: a halt, refusing the removal, an absent link | the ruling is the only column that breaks no program running today and it turns three lost writes right; its seven probes are right today on both backends, the store records silent; a halt would stop three programs that run | **ruled; not built** — [§ C14](#c14--a-link-whose-own-element-is-removed-ruled) |
 | C15 | P3 | **Two `&` arguments, one inside the other — ruled (owner, 2026-12-03): refused when the callee writes the outer whole.**  `zap(t.left, t.left.left)` is accepted today; when the callee ends the outer, a write through the inner is dropped, lands on another node or crashes (P3-D4).  A callee the call cannot see is taken to write it | the callee's fact exists and is transitive; in one frame the rule answers every shape (7 probes); the ruling costs two shapes that run right today; no call in 5,037 files hands nested tree places, and none outside a test hands any | **ruled; not built** — [§ C15](#c15--two--arguments-one-inside-the-other-ruled) |
-| C16 | P3 | **The step and the unlink on a list differ by one `&` — recommended: removal gets its own word.**  `slot = &slot.next` walks, `slot = slot.next` removes; on a list the slip is silent and is the same loop as an intended program (a search walk one `&` short is "remove the leading run").  Four alternatives: the docs; an advice on two shapes; a warning on every unlink in a loop; removal gets its own word, `slot#remove` | four slips silent on both backends, each deleting nodes; 40 loops move a link in 5,037 files, all tests; the call form of an intended unlink is right in five shapes; `slot#remove` is free on a link | **recommendation recorded** (2026-12-03): `slot#remove` on a list link, then `slot = slot.f` in a loop on a list warns as on a tree; the advice on the two shapes at once — [§ C16](#c16--the-step-and-the-unlink-on-a-list-recommended); not built |
+| C16 | P3 | **The step and the unlink on a list differ by one `&` — ruled: removal is a word, the spelling refused.**  `slot = &slot.next` walks, `slot = slot.next` removes; on a list the slip is silent and is the same loop as an intended program (a search walk one `&` short is "remove the leading run").  Four alternatives: the docs; an advice on two shapes; a warning on every unlink in a loop; removal gets its own word, `slot#remove` | four slips silent on both backends, each deleting nodes; 40 loops move a link in 5,037 files, all tests; the call form of an intended unlink is right in five shapes; `slot#remove` is free on a link | **ruled and built** (owner, 2026-12-07; `@C192`): `slot#remove` on a list link, and `slot = slot.next` through it refused everywhere — [§ C16](#c16--the-step-and-the-unlink-on-a-list-ruled-built) |
 | C17 | P4 | **A record update whose base ends there — not a decision: the answers are the same, so the code is the fast one (owner, 2026-12-03).**  `T { f: e, ..base }` is a copy by rule.  Three idioms end their base at the update and pay the copy for nothing: the self-update (two copies), the reducer `s = step(s)` (one a step), the persistent insert (the tree at every insert — quadratic).  Six alternatives: by design; an advice; in place in a frame; in place across a call; shared nodes counted at run time; the update consumes its base | 12 use cases right on three configurations and 5 in-place forms by hand answering the same; 2,797 ms against 1 ms for 4,000 keys; 116 updates in 7,012 files, 14 in working code, 13 of them keeping their base; a hook type already moves its base | **work for the builder**: in place in a frame and across a call, wherever the compiler proves the base ends at the update and no named field writes it; the copy otherwise — [§ C17](#c17--a-record-update-whose-base-ends-there-the-fast-code-no-decision); not built |
 | C18 | P3 | **One shape per place, no kind at run time — the owner's direction (2026-12-03).**  A link to a list or tree node is right from a field and wrong from every root, because a parameter tells a variable from a field by a tag read at run time, a local link has the kind fixed at compile time, and a record stored in line has neither.  Direction: fix the shape of the PLACE at compile time, by type, so a link has one kind and the tag goes | the tagged cell is read three times a loop turn in the emitted C; the head node written by hand is right in 500 of 500 matrix cells on both backends; 167 of the 171 failing root cells are at a place whose link holds no kind | **direction set; not built** — [§ C18](#c18--one-shape-per-place-no-kind-at-run-time-the-owners-direction) |
 | F1 | P2 | Classify OCAML_BAR A5: a generic recursive enum still needs `reference<Tree<T>>`, or `(T-Recursive)`'s out-of-line field now covers it | the bar row predates `T-Recursive` | P2 measures it |
@@ -637,7 +637,7 @@ functions take two or more `&` parameters and are called 1,185 times; 22 sites h
 same place twice and 6 a vector beside its element, all of them tests; none hands
 nested tree places.  P3-D14 and P3-D16 are holes in the same refusal.
 
-## C16 — the step and the unlink on a list (recommended)
+## C16 — the step and the unlink on a list (ruled, built)
 
 `slot = &slot.next` walks a list and `slot = slot.next` removes a node from it.  On a
 tree the `walk-or-write` lint catches the slip by the sibling it drops; a list node has
@@ -652,23 +652,27 @@ run", a sum one `&` short is "a walk that consumes"
 | S2 | an advice on two loops that are never the best spelling: an empty drain (it is `slot = null`) and a loop whose condition reads the field it unlinks through | neither shape occurs in 5,037 files | catches two of the four slips; the search walk and the visiting walk stay silent |
 | S3 | the warning on every unlink in a loop, a list included; an intended one is written as a call | the call form is right in five shapes on both backends | 9 of 40 loops warn, all intended; a helper is a convention, not a word |
 | S4 | `slot#remove` on a list link, the word a loop variable and a cursor have; then `slot = slot.f` in a loop on a list warns as on a tree | the meaning is S3's call form; the compiler already tells a list node from a tree node; the form is free on a link | a feature to build; a tree keeps `slot = slot.right`; 9 loops rewritten, all in tests |
+| S5 | S4's word, and the spelling `slot = slot.next` through a link to a list REFUSED everywhere, in a loop or not | the same text on a plain local walks and on a link removes (`60 0,10,20,30,.` against `60 0,.`); 8 sites in 5 test programs, none in the libraries or games; the word is the inline unlink, 9–13% under the call form | a deliberate break; S2 and S3 fall away |
 
-**Recommended, and recorded as the plan's position: S4, and S2 at once.**  A list gives a
-lint nothing to see, so the only cure that reaches the common walks is an intended removal
-that does not look like a step — and the language has the word already.  For the builder,
-in this order:
+**Ruled (owner, 2026-12-07): S5** — *"forbid the `slot = slot.next` way of deletion and point to
+the `#remove` there, that forces programmers to deliberately notate it."*  Built as `@C192`
+([DESIGN_DECISIONS_OWNERSHIP.md](../../DESIGN_DECISIONS_OWNERSHIP.md#c192--on-a-list-a-removal-through-a-link-is-the-word-remove)):
+a LIST node is a struct with one field of its own kind; `l#remove` parses as the unlink
+`l = l.next`, so both backends keep one lowering; the refusal names both cures; a tree keeps
+`slot = slot.right` and `#remove` on a tree link is refused, naming each write.
 
-| Step | What | Its guard |
-|---|---|---|
-| 1 | S2: `advice` on a drain with nothing else in its body (it is `slot = null`) and on a loop whose condition reads the field its body unlinks through | `step/s1` and `step/s6` report it; no loop in the 5,037 files does |
-| 2 | `slot#remove` on a link to a list node: the node is unlinked and the link stands on the one that moved up | `step/h3`, `h5`, `h7`, `h8`, `h9` rewritten with the word answer as their call forms do |
-| 3 | `slot = slot.f` in a loop through a link to a list node gives `walk-or-write`, as on a tree | `step/s1`, `s2`, `s5`, `s6` warn; `step/m3`, `m4`, `m5`, `m8` written with `slot#remove` are silent |
-| 4 | the 9 loops in the tests and the suite that unlink on purpose are rewritten; the three docs that promise the warning say what it covers | the census (`step/step_census.py`) finds no unlink in a loop on a list |
+| Built | Its guard |
+|---|---|
+| `slot#remove` on a `&` parameter, a field link, a link to a whole local; generic; a node holding another record; twice; on an empty place | `remove/w01`–`w11`; the suite cell `iteration/I-Remove/a-remove-on-a-list-link-unlinks-the-node-it-names`; `step/h*`, `m*` rewritten with the word |
+| `slot = slot.next` (and `slot.next.next`) through a link to a list refused | `remove/r01`–`r08`; `step/s1`, `s2`, `s5`, `s6`; `lint/w2`, `w3`; the cell `binding/B-OutOfLine/a-whole-write-of-a-list-link-from-its-own-path-is-refused` |
+| what stays legal: a plain walk, a tree unlink, `l = null`, a literal, a field write, the step | `remove/a01`–`a07` |
+| the 8 sites in 5 programs rewritten; `(I-Remove)`, `(B-OutOfLine)`, the docs and F21 | — |
 
-A tree keeps `slot = slot.right`: which child moves up has to be said, and the lint already
-tells that slip from an intention.  Owed with step 2: the decision's `@C` tag, and
-`(I-Remove)`'s sentence for a link.  **Assumed, not measured:** that `slot#remove` on a link
-is the call form's code and no more.
+**Found on the way, owed:** a local field link to a list node declared BELOW its users that
+never stepped escapes the refusal (pass 1 cannot see the field as a child), the same root as
+three declaration-order defects met here — `cur = &l` with `l: L?` refused, a stepped link
+written whole refused, `cur = &l.next; cur = null` writing nothing — and a by-value parameter's
+walk `cur = cur.next` read after a free (`remove/a02` under `LOFT_POISON`).
 
 ## C17 — a record update whose base ends there (the fast code; no decision)
 
@@ -939,7 +943,7 @@ defects that are not in the link itself (P3-D18, P3-D19) and one more reach of C
   link has one kind and the parameter's tag can go.  It does not give P3-C1's element link.
 - **The step and the unlink differ by one `&`, and no lint can guard a list.**  A limit of
   the spelling the owner chose over Rust's types, to be stated where the feature is taught.
-  **Investigated**: four alternatives, removal's own word recommended and recorded — C16.
+  **Ruled and built**: removal is the word `l#remove`, the spelling refused — C16, `@C192`.
 
 Rules owed: seven — the first ruled (P3-R1); the second ruled (C15); the third, fourth and fifth dissolve under C18; the sixth is C13's text for `(B-Disturb)`, with C14 for its last event; the seventh is `(O-Opaque)`'s sentence for a disturbance (P3-D13).  Features wanted: none.
 

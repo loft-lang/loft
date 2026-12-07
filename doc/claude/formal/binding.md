@@ -424,7 +424,12 @@ through the body writes or disturbs its place after binding it.  `a = w.inner` i
               A `&` link to an out-of-line field (`cur = &h.f`, re-pointed by `cur = &cur.g`)
               names the FIELD: it reads the child the field holds, and a WHOLE write through it
               — `cur = v`, `cur = null`, `cur = cur.g` — is the write `h.f = v` (B-Ref-Write),
-              after which the link reads what the field holds now.  A LOCAL of such a type
+              after which the link reads what the field holds now.  On a LIST node (one field
+              of its own kind) a whole write from a field path that starts at the link itself
+              (`cur = cur.next`, `cur = cur.next.next`) is a compile-time error: it differs
+              from the step `cur = &cur.next` by one `&` and drops nothing a reader could see,
+              so the removal is spelled `cur#remove` (iteration.md I-Remove, @C192).  On a
+              tree the write stays, since it names which child takes the place.  A LOCAL of such a type
               that a link names or a `&` parameter is handed is a field too: it lives as the
               field of a head record of its own (@C183), so `cur = &head; cur = &cur.next`
               re-points from field to field and writes nothing, and `head` reads every write

@@ -666,6 +666,10 @@ pub struct Parser {
     /// `parse_assign_op` to lower a SCALAR reference to `OpCreateStack`. Cleared per
     /// binding so it never leaks into the next statement.
     pub(crate) amp_pending: bool,
+    /// `@C192` — set while `slot#remove` on a link to a list node parses as the unlink
+    /// `slot = slot.next` it is: the refusal of that spelling and the `walk-or-write` warning
+    /// stand aside, since the word says the removal is meant.
+    pub(crate) unlink_word: bool,
     /// `@FR-B-Ref-Lvalue` — `x = &E!`: the halt the `!` stands for, kept by `handle_present`
     /// while the `&` operand stays the place `E`; the bind follows its `Set` with the presence
     /// check and reads `x` present for the rest of the block.  Cleared per statement.
@@ -2260,6 +2264,7 @@ mod head_cells;
 mod hints;
 mod imports;
 pub(crate) mod length_locals;
+mod list_unlink;
 mod match_captures;
 mod match_expr;
 mod match_fields;
@@ -2453,6 +2458,7 @@ impl Parser {
             postfix_member: String::new(),
             pending_param_positions: Vec::new(),
             amp_pending: false,
+            unlink_word: false,
             amp_present: None,
             first_bind_targets: Vec::new(),
             first_bind_at: HashMap::new(),

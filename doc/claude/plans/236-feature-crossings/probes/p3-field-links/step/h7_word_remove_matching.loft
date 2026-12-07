@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN236 P3 probe — the step and the unlink on a list differ by one `&` (README.md § C16).
-// Removal as its own word (a helper stands in for it): the unlink is not written in the loop.
+// Removal as its own word (a helper wraps it): the unlink is not written in the loop.
 // EXPECT: 0,30,40,.
 struct L { v: integer, next: L? }
 fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
 fn mk() -> L { L { v: 0, next: L { v: 10, next: L { v: 20, next: L { v: 30, next: L { v: 40 } } } } } }
-fn unlink(slot: &L?) { slot = slot.next; }
+fn unlink(slot: &L?) { slot#remove; }
 fn drop_below(slot: &L?, v: integer) { while slot != null { if slot.v! < v { unlink(slot); } else { slot = &slot.next; } } }
 fn main() { l = mk(); drop_below(l.next, 25); println(show(l)); }

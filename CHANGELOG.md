@@ -32,6 +32,13 @@ what to write instead: declare the value `const` (a parameter `p: const T`, a lo
 happened — instead of stopping the program when it runs.  To change a copy, bind one
 (`w = x`).
 
+**On a linked list, a removal through a link is `slot#remove`.**  Through a `&` link to a node
+of a list, `slot = slot.next` (remove the node) and `slot = &slot.next` (step to the next one)
+differed by one `&`, and a forgotten `&` emptied the list without a word.  `slot = slot.next`
+there no longer builds; the message names both ways to write it.  A tree keeps
+`slot = slot.left`, which says which child takes the node's place, and a plain variable walking
+a list (`cur = cur.next` with no `&`) is unchanged.
+
 **A value you `expose` to a browser page must not be written until you `release` it.**  A
 compiled program no longer checks this: such a write goes through, and a push, insert, clear or
 text append may move the data the page is reading.  `--interpret` still stops at the write and

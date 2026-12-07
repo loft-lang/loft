@@ -592,7 +592,7 @@ let k = take_min(&mut t.right);
 
 Upside The code reads as the textbook algorithm: no take(), no unwrap(), no as\_mut(), and about a third shorter.  A field is a place: handed to a & parameter, a whole write in the callee writes that field, so a user's own tree, trie or list is built and taken apart without an index arena.
 
-Downside Only the & tells a walk from a write: slot = &slot.left steps down, slot = slot.left replaces the field with its child.  Rust's types catch a forgotten &mut; loft warns (walk-or-write) where a walk writes the field it stands on and drops a sibling with it; on a list the same write is an unlink, and nothing warns.  The call take\_min(t.right) does not show that it writes.
+Downside Only the & tells a walk from a write: slot = &slot.left steps down, slot = slot.left replaces the field with its child.  Rust's types catch a forgotten &mut; loft warns (walk-or-write) where a walk writes the field it stands on and drops a sibling with it; on a list, where that write drops nothing a lint could see, the spelling is refused and a removal is the word slot\#remove.  The call take\_min(t.right) does not show that it writes.
 
 
 = vs Python
