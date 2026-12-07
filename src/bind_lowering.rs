@@ -723,16 +723,31 @@ pub(crate) fn rhs_reads_a_view_of(
     (0..n).any(|w| w != v && views[usize::from(w)] && value.reads_var(w))
 }
 
-/// Is `value` a call to a moved variant handed `v` at a moved parameter (`variants`)?
-fn moves_in(data: &Data, value: &Value, v: u16) -> bool {
+/// Is `value` a call to a moved variant handed `v` at a moved parameter (`variants`)?  Only a
+/// local that owns its store is moved in, which `owned_ref` states.
+fn moves_in(
+    data: &Data,
+    d_nr: u32,
+    function: &Function,
+    value: &Value,
+    v: u16,
+    owned_ref: bool,
+) -> bool {
     let Value::Call(f, args) = value.unspan() else {
         return false;
     };
     let mask = data.def(*f).moved_params();
-    mask != 0
+    let moved = mask != 0
         && args.iter().enumerate().any(|(i, a)| {
             i < 64 && mask & (1u64 << i) != 0 && matches!(a.unspan(), Value::Var(x) if *x == v)
-        })
+        });
+    debug_assert!(
+        !moved || owned_ref,
+        "{}: a moved call rebinds `{}`, which does not own its store",
+        data.def(d_nr).name(),
+        function.name(v)
+    );
+    moved
 }
 
 /// The facts a reassignment `v = value` in function `d_nr` is lowered on, and the lowering;
@@ -1051,13 +1066,7 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
         owned_ref && nullable_local && !rhs_reads_v && !rhs_is_new_record && !reads_view;
     // @PLN239 P4 S4 — the call MOVES `v` in (`variants`): the callee owns the store `v` held
     // and frees it on every exit that does not answer it, so this assignment displaces nothing.
-    let moved_in = moves_in(data, value, v);
-    debug_assert!(
-        !moved_in || owned_ref,
-        "{}: a moved call rebinds `{}`, which does not own its store",
-        data.def(d_nr).name(),
-        function.name(v)
-    );
+    let moved_in = moves_in(data, d_nr, function, value, v, owned_ref);
     let free = if null_reset_of_temp || moved_in {
         DisplacedFree::None
     } else if owned_ref && (rhs_reads_v || rhs_is_new_record || nullable_local || reads_view) {

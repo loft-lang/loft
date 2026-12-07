@@ -334,7 +334,7 @@ fn leaf_answers(data: &Data, f: u32, vars: &Function, p: u16, val: &Value, whole
             Own::Borrowed { base } | Own::Join { base } => {
                 base != u16::MAX && base != p && !vars.tp(base).depend().contains(&p)
             }
-            _ => false,
+            Own::Unknown => false,
         },
     }
 }
