@@ -428,14 +428,24 @@ fn decide_bound(
 /// may still own a live store.
 fn holders(data: &Data, caller: u32, function: &Function, t: u16, at: &Value) -> Vec<u16> {
     let mut out = vec![t];
-    if let Some(Some(b)) = reaching_buffer(data, function, data.def(caller).code(), t, at, None) {
+    if let Reach::Met(Some(b)) =
+        reaching_buffer(data, function, data.def(caller).code(), t, at, None)
+    {
         out.push(b);
     }
     out
 }
 
-/// The buffer of the binding of `t` that reaches `at` inside `node`, entered with `cur`; the
-/// outer `None` when `at` is not inside `node`.
+/// What [`reaching_buffer`] found under one node.
+enum Reach {
+    /// The node does not hold `at`.
+    Outside,
+    /// `at` is in the node, reached by the binding with this call buffer (none: no binding of
+    /// `t` with one before it).
+    Met(Option<u16>),
+}
+
+/// The buffer of the binding of `t` that reaches `at` inside `node`, entered with `cur`.
 fn reaching_buffer(
     data: &Data,
     function: &Function,
@@ -443,10 +453,10 @@ fn reaching_buffer(
     t: u16,
     at: &Value,
     cur: Option<u16>,
-) -> Option<Option<u16>> {
+) -> Reach {
     let is_at = |n: &Value| std::ptr::eq(n, at) || std::ptr::eq(n.unspan(), at);
     if is_at(node) {
-        return Some(cur);
+        return Reach::Met(cur);
     }
     let contains = |n: &Value| n.any_node(&mut |m| is_at(m));
     let list = match node.unspan() {
@@ -466,11 +476,11 @@ fn reaching_buffer(
                 cur = buffer_of(data, function, rhs);
             }
         }
-        return None;
+        return Reach::Outside;
     }
-    let mut found = None;
+    let mut found = Reach::Outside;
     node.for_each_child(&mut |c| {
-        if found.is_none() && contains(c) {
+        if matches!(found, Reach::Outside) && contains(c) {
             found = reaching_buffer(data, function, c, t, at, cur);
         }
     });
