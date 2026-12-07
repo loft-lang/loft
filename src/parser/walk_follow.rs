@@ -622,7 +622,8 @@ impl LoopVar {
         ]
     }
 
-    /// `if !at_home { var = <the element at the walk's index> }`.
+    /// @C192 — `if !at_home { var = <the element at the walk's index> }`: a move before the
+    /// element shifted it, and an insert may have moved the whole vector.
     fn reaim(&self, ids: FollowIds) -> Value {
         v_if(
             FollowIds::call(ids.not, vec![Value::Var(self.at_home)]),
