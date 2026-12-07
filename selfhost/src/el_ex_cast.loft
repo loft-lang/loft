@@ -222,7 +222,7 @@ pub fn cast_expr(e: el::El, vars: el_vars::Vars, ae: integer?, tn: integer?) -> 
         }
       }
       fb = el_types::base(x.tp);
-      if !(x.tp is TyNever) && !(x.tp is TyNull) && !el_types::is_unknown(x.tp) && (el_types::is_collection(fb) || el_ex_base::struct_ref(e, fb) >= 0 || el_types::struct_enum_def(fb) >= 0 || fb is TyTuple) {
+      if !(x.tp is TyNever) && !(x.tp is TyNull) && !el_types::is_unknown(x.tp) && el_types::type_var(e, fb) < 0 && (el_types::is_collection(fb) || el_ex_base::struct_ref(e, fb) >= 0 || el_types::struct_enum_def(fb) >= 0 || fb is TyTuple) {
         w = el_vars::work_text(vars);
         wt = ir::TyText { dep: [w] };
         if e.first_pass {

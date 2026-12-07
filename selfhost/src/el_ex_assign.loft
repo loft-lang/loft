@@ -1839,9 +1839,11 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           pre_ops += [el_ir::v_set(snap, ir::NdTuple { items: sitems })];
           tx = ex(rename_reads(tx.code, tvar, snap), tx.tp);
         }
-        if op == "=" && !(mt is TyOptional) && struct_ref(e, mt) >= 0 && struct_ref(e, el_types::base(tx.tp)) == struct_ref(e, mt) && !(tx.tp is TyOptional) {
-          put_r = ir::NdTuplePut { var: tvar, idx: tix, inner: tx.code };
-          return ex(if len(pre_ops) == 0 { put_r } else { ir::NdInsert { items: pre_ops + [put_r] } }, ir::TyVoid);
+        if op == "=" && (struct_ref(e, el_types::base(mt)) >= 0 || el_types::struct_enum_def(el_types::base(mt)) >= 0) {
+          trm = assign_tuple_record_member(e, vars, tvar, tix, mt, tx, rhs!, pre_ops);
+          if trm != null {
+            return trm!;
+          }
         }
         if op == "=" && !(mt is TyOptional) && mt is TyVector && !(tx.tp is TyOptional) && el_types::base(tx.tp) is TyVector {
           if e.p.nodes[rhs!] is SVecLit || e.p.nodes[rhs!] is SComprehension {
@@ -3685,4 +3687,29 @@ fn assign_nullable_link_var(e: el::El, vars: el_vars::Vars, v: integer, vb: ir::
     return ex(el_ex_into::nullable_set_null(e, syn, ir::NdVar { n: v }), ir::TyVoid);
   }
   ex(el_ir::v_block(el_ex_into::nullable_slot_write(e, vars, syn, ir::NdVar { n: v }, nx_nl.code), ir::TyVoid, "nullable_link_write"), ir::TyVoid)
+}
+
+fn assign_tuple_record_member(e: el::El, vars: el_vars::Vars, tvar: integer, tix: integer, mt: ir::TypeT, tx: Ex, rhs: integer, pre_ops: vector<ir::Node>) -> Ex? {
+  mb = el_types::base(mt);
+  tb = el_types::base(tx.tp);
+  if mt is TyOptional && tx.tp is TyNull {
+    put_nr = ir::NdTuplePut { var: tvar, idx: tix, inner: if e.first_pass { ir::NdNull } else { el_ir::cl(e, "OpNullRefSentinel", []) } };
+    return ex(if len(pre_ops) == 0 { put_nr } else { ir::NdInsert { items: pre_ops + [put_nr] } }, ir::TyVoid);
+  }
+  same_rec = struct_ref(e, mb) >= 0 && struct_ref(e, tb) == struct_ref(e, mb);
+  same_enm = el_types::struct_enum_def(mb) >= 0 && (el_types::struct_enum_def(tb) == el_types::struct_enum_def(mb) || (struct_ref(e, tb) >= 0 && el::def(e, struct_ref(e, tb)).parent == el_types::struct_enum_def(mb)));
+  if (!same_rec && !same_enm) || (!(mt is TyOptional) && (tx.tp is TyOptional)) {
+    return null;
+  }
+  is_fresh_lit = struct_literal_def(e, rhs) >= 0 || el_ex_pattern::variant_literal(e, rhs);
+  is_fresh_call = el_ir::unspan(tx.code) is NdCall && el_ex_link::gives_away_its_store(e, tx.code);
+  val = tx.code;
+  if !is_fresh_lit && !is_fresh_call {
+    rc = el_ex_tuple::tuple_member_copy(e, vars, ex(tx.code, el_types::base(tx.tp)));
+    if rc != null {
+      val = rc!.code;
+    }
+  }
+  put_r = ir::NdTuplePut { var: tvar, idx: tix, inner: val };
+  ex(if len(pre_ops) == 0 { put_r } else { ir::NdInsert { items: pre_ops + [put_r] } }, ir::TyVoid)
 }

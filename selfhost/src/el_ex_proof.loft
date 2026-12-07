@@ -197,6 +197,14 @@ pub fn presence_proof(e: el::El, vars: el_vars::Vars, test: ir::Node) -> DivProo
   match test {
     NdSpan { pos: _, inner } => presence_proof(e, vars, inner),
     NdVar { n } => DivProof { v: n, then: true },
+    NdBlock { block } => if len(block) > 0 && block[0].name == "tvnullcheck" && len(block[0].operators) == 1 {
+      match el_ir::unspan(block[0].operators[0]!) {
+        NdVar { n } => DivProof { v: n, then: true },
+        _ => none
+      }
+    } else {
+      none
+    },
     // `a && b` (`if a { b } else { false }`): where it holds, both conjuncts do — either one's
     // presence proof is the conjunction's (`narrowings_from_condition`).
     NdIf { cond, t, f } => if el_ir::unspan(t) == ir::NdBoolean { b: true } { or_presence(presence_proof(e, vars, cond), presence_proof(e, vars, f)) } else if el_ir::unspan(f) == ir::NdBoolean { b: false } { and_presence(presence_proof(e, vars, cond), presence_proof(e, vars, t)) } else { none },

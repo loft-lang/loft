@@ -729,9 +729,13 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer
           ob.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) }];
           return ir::NdBlock { block: [ob] };
         }
-        if nrow >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_copy::returns_in(mids) == 0 {
+        if nrow >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
           vm_del = deliver_opt_vector_match(e, vars, ptl, rb, nrow);
           if vm_del != null {
+            vm_ret0 = el::def(e, d).returned[0];
+            if ba >= 0 && !el_types::deps(vm_ret0).contains(ba) {
+              e.b.data.definitions[d].returned = [el_types::with_deps(vm_ret0, el_types::deps(vm_ret0) + [ba])];
+            }
             vm_deps = [rb];
             for vmc0 in el_types::deps(match ptl { NdBlock { block: vmb0 } => vmb0[0].result[0] ?? ir::TyVoid, _ => ir::TyVoid }) {
               for vmp0 in el_types::deps(el_vars::tp(vars, vmc0)) {
@@ -3277,7 +3281,7 @@ fn deliver_opt_vector_match(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: int
   match n {
     NdBlock { block } => {
       mb = block[0];
-      if mb.name != "vector_match" || len(mb.operators) == 0 {
+      if (mb.name != "vector_match" && mb.name != "ncc") || len(mb.operators) == 0 {
         return null;
       }
       arm = deliver_opt_vector_arm(e, vars, mb.operators[-1]!, rb, nrow);
@@ -3303,9 +3307,47 @@ fn deliver_opt_vector_arm(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integ
       if a == null || b == null { null } else { ir::NdIf { cond: cond, t: a!, f: b! } }
     },
     NdNull => el_ir::cl(e, "OpNullRefSentinel", []),
-    NdCall { def_nr } => if el::def(e, def_nr).name == "OpNullRefSentinel" { n } else { null },
+    NdVar { n: av } => if av >= 0 && av < len(vars.vars) && !vars.vars[av].argument && el_types::base(el_vars::tp(vars, av)) is TyVector {
+      av_bk = -1;
+      for avd in el_types::deps(el_vars::tp(vars, av)) {
+        if av_bk < 0 && avd >= 0 && avd < len(vars.vars) && !vars.vars[avd].argument && starts_with(el_vars::name_of(vars, avd), "__ref_") {
+          av_bk = avd;
+        }
+      }
+      vb = ir::NdVar { n: rb };
+      vitems: vector<ir::Node> = [el_ir::cl(e, "OpClearVector", [vb]), el_ir::cl(e, "OpAppendVector", [vb, ir::NdVar { n: av }, ir::NdInt { n: nrow }])];
+      if av_bk >= 0 {
+        vitems += [el_ir::cl(e, "OpFreeRef", [ir::NdVar { n: av_bk }])];
+      }
+      vitems += [vb];
+      ir::NdInsert { items: vitems }
+    } else {
+      null
+    },
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpNullRefSentinel" {
+      n
+    } else if len(args) > 0 && len(el::def(e, def_nr).attributes) == len(args) && el::def(e, def_nr).attributes[-1]!.hidden && el::def(e, def_nr).attributes[-1]!.name != "" {
+      cw = match el_ir::unspan(args[-1]!) { NdVar { n: cwn } => if cwn >= 0 && cwn < len(vars.vars) && !vars.vars[cwn].argument && starts_with(el_vars::name_of(vars, cwn), "__ref_") { cwn } else { -1 }, _ => -1 };
+      if cw >= 0 {
+        na = [for ca in args { ca }];
+        na[len(na) - 1] = ir::NdVar { n: rb };
+        ir::NdCall { def_nr: def_nr, args: na }
+      } else {
+        null
+      }
+    } else {
+      null
+    },
     NdBlock { block } => {
       ab = block[0];
+      if ab.name == "ncc" && len(ab.operators) > 0 {
+        narm = deliver_opt_vector_arm(e, vars, ab.operators[-1]!, rb, nrow);
+        if narm == null {
+          return null;
+        }
+        ab.operators[-1] = narm!;
+        return ir::NdBlock { block: [ab] };
+      }
       if ab.name != "slice_binding" || len(ab.operators) == 0 {
         return null;
       }

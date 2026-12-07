@@ -1423,6 +1423,8 @@ pub fn syn_bound_from_fresh_call(e: el::El, n: integer, name: text) -> boolean {
           }
         }
       },
+      SVarAttr { attr: va } => if va == "read" { return true; },
+      SMember { name: ma } => if ma == "#read" { return true; },
       SBin { op: bop, l: bl } => {
         if bop == "as" && bl != null {
           match e.p.nodes[bl!] {

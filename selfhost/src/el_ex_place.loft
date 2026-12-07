@@ -2775,7 +2775,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   };
   // A record local is composed through its `operator` member and bound the result
   // (`b = t_1V_minus(b, 1, __ref_N)`).
-  if !(vt is TyOptional) && !(vt is TyRefVar) && struct_ref(e, vt) >= 0 && el_ex_null::operator_member(e, el_ex_null::arith_form(bin), el_types::base(vt), x.tp) >= 0 {
+  if !(vt is TyOptional) && !(vt is TyRefVar) && (struct_ref(e, vt) >= 0 || el_convert::struct_enum(vt)) && el_ex_null::operator_member(e, el_ex_null::arith_form(bin), el_types::base(vt), x.tp) >= 0 {
     el_vars::drop_use(vars, v);
     // (Not on the first pass beside a struct-literal operand, as at a record place.)
     if e.first_pass && e.p.nodes[rhs] is SStructLit {
@@ -3070,7 +3070,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     TyTuple { elems: dte } => {
       for dm in dte {
         // (A vector member is written as an inferred tuple's is: no range to check.)
-        if match el_types::base(dm) { TyInteger { spec: ds } => el_types::narrow_width(ds) > 0 || ds.forced_size != 0, TyVector { inner: _ } => false, _ => !el_ex_call::scalar(el_types::base(dm)) && !(el_types::base(dm) is TyText) } && !vars.narrow_tuples.contains(v) {
+        if match el_types::base(dm) { TyInteger { spec: ds } => el_types::narrow_width(ds) > 0 || ds.forced_size != 0, TyVector { inner: _ } => false, _ => !el_ex_call::scalar(el_types::base(dm)) && !(el_types::base(dm) is TyText) && struct_ref(e, el_types::base(dm)) < 0 && el_types::struct_enum_def(el_types::base(dm)) < 0 } && !vars.narrow_tuples.contains(v) {
           vars.narrow_tuples += [v];
         }
       }

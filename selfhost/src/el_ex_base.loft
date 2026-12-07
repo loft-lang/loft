@@ -2033,6 +2033,9 @@ pub fn substitute_code(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> 
         if el::def(e, def_nr).operator_form && key_rest(el::def(e, def_nr).name) == "#to_text" && visible_count(el::def(e, def_nr)) == 1 && len(sa) == 2 {
           return ir::NdCall { def_nr: def_nr, args: sa + [ir::NdInt { n: -2147483641 }, ir::NdInt { n: h }] };
         }
+        if (key_rest(el::def(e, def_nr).name) == "OpEq" || key_rest(el::def(e, def_nr).name) == "#eq") && len(sa) == 2 {
+          return el_ir::cl(e, "OpEqContent", [sa[0]!, sa[1]!, ir::NdInt { n: el::def(e, h).known_type }]);
+        }
       }
       ir::NdCall { def_nr: def_nr, args: sa }
     },

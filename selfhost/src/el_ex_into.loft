@@ -147,6 +147,9 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     SStructLit { at: fat, name: sn, member, fields: fs, base } => {
       // (Declared below: not built on the first pass, `forward_literal`.)
       if base == null && el_ex_object::forward_literal(e, vars, sn, member, fat) {
+        if member == "" {
+          defer_forward_literal_fields(e, vars, sn, fs);
+        }
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
       if (member != "" && !el::use_exists(e, sn)) || base != null {
@@ -169,6 +172,9 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   // (A struct declared below its literal: not built on the first pass, `forward_literal`.)
   lat = match e.p.nodes[n] { SStructLit { at: sat } => sat, _ => -1 };
   if lat >= 0 && el_ex_object::forward_literal(e, vars, name, qual, lat) {
+    if qual == "" {
+      defer_forward_literal_fields(e, vars, name, fields);
+    }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if el_types::is_open_instance(e, d) || (d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, d).parent)) {
@@ -2317,14 +2323,6 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
     if vpr >= 0 && literal_place_read(e, vars, x.code, vpr, vpl) {
       vars.lit_declined = "variant_reads_place";
     }
-  }
-  // `place_demote` (`@FR-R-Demote`, the place clause): a literal written into this out-of-line
-  // field whose own out-of-line field is given the field's child (`h.next = N { …, next:
-  // h.next }`) moves the old child's payload instead of copying it, behind the place read the
-  // literal hoists first (`#330`) — neither carried: refused by name.
-  if literal && sets_child_from(e, x.code, el_ir::unspan(field)) {
-    el::refuse(e, "an out-of-line field of a literal given the place it is written into (the place demote)");
-    return null;
   }
   if !literal {
     xc = el_ir::unspan(x.code);

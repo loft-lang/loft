@@ -62,6 +62,24 @@ pub fn boxed_tail_into(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, 
       b = boxed_tail_into(e, vars, f, w, td);
       return if a == null || b == null { null } else { ir::NdIf { cond: cond, t: a!, f: b! } };
     },
+    NdCall { def_nr: cd0, args: ca0 } => {
+      if !e.first_pass {
+        cdef0 = el::def(e, cd0);
+        cattrs0 = cdef0.attributes;
+        takes_buf0 = len(cattrs0) > 0 && cattrs0[-1]!.hidden && cattrs0[-1]!.name == "__retbuf" && len(ca0) == len(cattrs0);
+        cret0 = cdef0.returned[0] ?? ir::TyVoid;
+        rtd0 = match el_types::base(cret0) { TyReference { n: rtdn } => if starts_with(el::def(e, rtdn).name, "__tuple<") { rtdn } else { -1 }, _ => -1 };
+        borrowed0 = len([for rd0 in el_types::deps(cret0) if rd0 >= 0 && rd0 < len(cattrs0) && !cattrs0[rd0]!.hidden { rd0 }]) > 0;
+        if takes_buf0 && !borrowed0 && rtd0 == td {
+          na0 = [for arg0 in ca0 { arg0 }];
+          na0[len(na0) - 1] = ir::NdVar { n: w };
+          return el_ir::v_block([el_ir::v_set(w, ir::NdCall { def_nr: cd0, args: na0 }), ir::NdVar { n: w }], owned, "one_buffer_chain");
+        }
+        if rtd0 == td {
+          return el_ir::v_block([el_ir::v_set(w, ir::NdNull), el_ir::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: el::def(e, td).known_type }]), el_ir::cl(e, "OpCopyRecord", [n, ir::NdVar { n: w }, ir::NdInt { n: el::def(e, td).known_type }]), ir::NdVar { n: w }], owned, "synthetic_tuple_return");
+        }
+      }
+    },
     NdBlock { block } => {
       ab = block[0];
       if !e.first_pass && ab.name == "tuple_unbox" && len(ab.operators) == 2 {
@@ -2742,7 +2760,7 @@ pub fn materialize_if_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: i
   // below: 1990's `if i == 99 { S { a: 5 } } else { e }` under `-> S?`.)
   // (A record's the same where an arm yields null; one with no null arm keeps the road below.)
   if_arms = el_ir::unspan(el_ir::last(bl.operators));
-  arms: ir::Node? = if result is TyOptional && (el_convert::struct_enum(el_types::base(result)) || branch_yields_null(e, if_arms)) { el_ex_copy::copy_arms(e, vars, if_arms, rb, td, owned) } else { null };
+  arms: ir::Node? = if result is TyOptional && (el_convert::struct_enum(el_types::base(result)) || branch_yields_null(e, if_arms) || match if_arms { NdBlock { block: ncb } => ncb[0].name == "ncc", _ => false }) { el_ex_copy::copy_arms(e, vars, if_arms, rb, td, owned) } else { null };
   if arms == null {
     arms = materialize_arm(e, vars, el_ir::unspan(el_ir::last(bl.operators)), rb, kt, owned, any_block: true);
   }

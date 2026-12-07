@@ -9,7 +9,7 @@ assignment, IR passes, bytecode writer, runner — and prints what `loft --inter
 
 | layer | measured | command |
 |---|---|---|
-| loft-in-loft plain corpus (both halves) | 1 248 of 1 312 programs pass both halves; 1 312 of 1 312 pass the C generator byte for byte; 64 hold on the front-end / runner path (`loft_in_loft.fails.tsv`) | `lil_check.py` |
+| loft-in-loft plain corpus (both halves) | 1 272 of 1 312 programs pass both halves; 1 312 of 1 312 pass the C generator byte for byte; 40 hold on the front-end / runner path (`loft_in_loft.fails.tsv`) | `lil_check.py` |
 | front (the whole loft path) | 882 of 1 201 programs agree; 55 stop at the scope pass, 243 at the elaborator, 17 at the bytecode writer; 0 differ; 3 faults (two `par` bodies and a timeout), no leak, none the scope pass's answer (step 17) | `run_image_survey.py --front` |
 | scope gate (Rust's parsed image in, per definition) | the transcription (`LOFT_SCOPE_PORT=1`, step 17): 2 117 of 2 311 programs, 39 430 of 40 531 definitions (libraries' included), 0 differ | `scope_survey.py` |
 

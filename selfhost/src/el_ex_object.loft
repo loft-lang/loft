@@ -516,7 +516,7 @@ pub fn hands_to_call(e: el::El, n: ir::Node, v: integer) -> boolean {
 // What a struct literal builds: a struct, or an enum's struct variant (a record whose `enum`
 // field, left out of every literal, is written its ordinal as an omitted field's default).
 pub fn literal_def(e: el::El, d: integer) -> boolean {
-  d >= 0 && (el::def(e, d).def_type == el::DT_STRUCT || el::def(e, d).def_type == el::DT_ENUM_VALUE && len(el::def(e, d).attributes) > 0)
+  d >= 0 && (el::def(e, d).def_type == el::DT_STRUCT || (el::def(e, d).def_type == el::DT_ENUM_VALUE && len(el::def(e, d).attributes) > 0 && (el::def(e, d).parent < 0 || el::def(e, el::def(e, d).parent).def_type != el::DT_TYPE_TEMPLATE)))
 }
 
 // `Parser::parse_object`'s fresh-record arm, a literal that is a value rather than a bind: on the
@@ -4462,8 +4462,10 @@ pub fn scalar_stored_size(e: el::El, t: ir::TypeT) -> integer {
 pub fn stubs_resolve(e: el::El, n: ir::Node, h: integer, bound: ir::TypeT) -> boolean {
   match n {
     NdCall { def_nr } => {
-      is_to_text = stub_call(e, def_nr, h) && el::def(e, def_nr).operator_form && key_rest(el::def(e, def_nr).name) == "#to_text" && visible_count(el::def(e, def_nr)) == 1;
-      if stub_call(e, def_nr, h) && !is_to_text && el_types::type_var(e, el_types::peel_link(bound)) < 0 && el_ex_base::bound_op_member(e, def_nr, h, bound) < 0 && re_resolve_stub(e, def_nr, h, bound) < 0 && el_ex_base::bound_stub_default_fn(e, def_nr) < 0 && !(el_ex_call::order_form(el::def(e, def_nr).name) != "" && el_ex_null::operator_member(e, "compare", bound, bound) >= 0) {
+      kr_stub = key_rest(el::def(e, def_nr).name);
+      is_to_text = stub_call(e, def_nr, h) && el::def(e, def_nr).operator_form && kr_stub == "#to_text" && (visible_count(el::def(e, def_nr)) == 1 || visible_count(el::def(e, def_nr)) == 2);
+      is_content_eq = stub_call(e, def_nr, h) && (kr_stub == "OpEq" || kr_stub == "#eq") && (el_types::base(bound) is TyTuple || (type_def_nr(e, el_types::base(bound)) >= 0 && el_dispatch::content_comparable(e, type_def_nr(e, el_types::base(bound)))));
+      if stub_call(e, def_nr, h) && !is_to_text && !is_content_eq && el_types::type_var(e, el_types::peel_link(bound)) < 0 && el_ex_base::bound_op_member(e, def_nr, h, bound) < 0 && re_resolve_stub(e, def_nr, h, bound) < 0 && el_ex_base::bound_stub_default_fn(e, def_nr) < 0 && !(el_ex_call::order_form(el::def(e, def_nr).name) != "" && el_ex_null::operator_member(e, "compare", bound, bound) >= 0) {
         return false;
       }
     },
@@ -4497,7 +4499,9 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding) {
     },
     _ => {}
   }
-  tv = el_types::type_var(e, el_types::base(p));
+  tv0 = el_types::type_var(e, el_types::base(p));
+  tvp = if tv0 >= 0 { el::def(e, tv0).parent } else { -1 };
+  tv = if tvp >= 0 && tvp < len(e.b.data.definitions) && el::def(e, tvp).def_type == el::DT_INTERFACE { -1 } else { tv0 };
   if tv >= 0 {
     // `resolve_type_var`: `null`, an untyped `[]`, a call answering nothing and a value poisoned
     // by its own report name no type — they bind nothing (`firstd(g, null)` against `d: T?`,
@@ -4714,9 +4718,12 @@ pub fn predict_template_return(e: el::El, d: integer, types: vector<ir::TypeT>, 
   r0 = el::def(e, d).returned[0] ?? ir::TyVoid;
   from_tv = len([for tv in fb_vars if match el_types::base(r0) { TyReference { n: rn } => rn == tv, _ => false } { 1 }]) > 0;
   r = r0;
+  ptbinds: vector<el_types::TypeBinding> = [];
   for t in fb_types {
     r = substitute(r, fb_vars[t#index] ?? -1, t);
+    ptbinds += [el_types::TypeBinding { holder: fb_vars[t#index] ?? -1, bound: t }];
   }
+  r = el_types::close_open(e, r, ptbinds);
   if el::def(e, d).returned_ref {
     return r;
   }

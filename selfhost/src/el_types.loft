@@ -1140,7 +1140,17 @@ pub fn tuple_def(e: el::El, elems: vector<ir::TypeT>, pos: ir::Position) -> inte
 // pointer marker (`u16::MAX`, a written `reference<T>`) kept.
 fn tuple_member_stored(t: ir::TypeT) -> ir::TypeT {
   match t {
+    TyText { dep: _ } => ir::TyText { dep: [] },
     TyReference { n, dep } => if len(dep) > 0 && !dep.contains(65535) { ir::TyReference { n: n, dep: [] } } else { t },
+    TyEnum { n, is_ref, dep: _ } => ir::TyEnum { n: n, is_ref: is_ref, dep: [] },
+    TyIndex { n, keys, dep: _ } => ir::TyIndex { n: n, keys: keys, dep: [] },
+    TyRadix { n, names, dep: _ } => ir::TyRadix { n: n, names: names, dep: [] },
+    TyTrie { n, key, dep: _ } => ir::TyTrie { n: n, key: key, dep: [] },
+    TyHash { n, names, dep: _ } => ir::TyHash { n: n, names: names, dep: [] },
+    TySorted { n, keys, dep: _ } => ir::TySorted { n: n, keys: keys, dep: [] },
+    TyVector { inner, dep: _ } => ir::TyVector { inner: tuple_member_stored(inner), dep: [] },
+    TyFunction { args, result, dep: _, consts } => ir::TyFunction { args: [for a in args { tuple_member_stored(a) }], result: tuple_member_stored(result), dep: [], consts: consts },
+    TyTuple { elems } => ir::TyTuple { elems: [for m in elems { tuple_member_stored(m) }] },
     TyOptional { inner } => ir::TyOptional { inner: tuple_member_stored(inner) },
     _ => t
   }

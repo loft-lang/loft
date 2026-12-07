@@ -643,6 +643,18 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text) 
       d = hd;
     }
   }
+  if d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 && el::def(e, el::def(e, d).parent).def_type == el::DT_TYPE_TEMPLATE {
+    tparent = el::def(e, d).parent;
+    exp_ed = match el_types::base(vars.expect) { TyEnum { n: een } => een, TyReference { n: ern } => ern, _ => -1 };
+    if exp_ed >= 0 && el::def(e, exp_ed).instance_of == tparent {
+      evd = el::variant_of(e, exp_ed, name);
+      if evd >= 0 {
+        d = evd;
+      }
+    } else if el_types::is_unknown(vars.expect) || (vars.expect is TyVoid) {
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+  }
   if d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && el::def(e, d).parent >= 0 {
     pd = el::def(e, d).parent;
     if (el::def(e, pd).returned[0]) == ir::TyEnum { n: pd, is_ref: false, dep: [] } {
@@ -993,11 +1005,18 @@ pub fn reflect_type_id(e: el::El, tp: ir::TypeT) -> integer {
   if kt < 0 { 0 } else { kt }
 }
 
+fn unwrap_sarg(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SArg { e: inner } => inner,
+    _ => n
+  }
+}
+
 pub fn reflect_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, args: vector<integer>) -> Ex {
   if name == "type_of" && len(args) == 1 {
     ti = el::def_nr(e, "TypeInfo");
     ret_ti = if ti < 0 { ir::TyUnknown { n: 0 } } else { ir::TyReference { n: ti, dep: [] } };
-    a0 = el_ex_assign::expression(e, vars, args[0]!);
+    a0 = el_ex_assign::expression(e, vars, unwrap_sarg(e, args[0]!));
     if e.first_pass {
       return ex(ir::NdNull, ret_ti);
     }
@@ -1017,13 +1036,13 @@ pub fn reflect_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, arg
   if name == "field_value" && len(args) == 2 {
     fv = el::def_nr(e, "ValueInfo");
     ret_fv = if fv < 0 { ir::TyUnknown { n: 0 } } else { ir::TyReference { n: fv, dep: [] } };
-    a0 = el_ex_assign::expression(e, vars, args[0]!);
-    a1 = el_ex_assign::expression(e, vars, args[1]!);
+    a0 = el_ex_assign::expression(e, vars, unwrap_sarg(e, args[0]!));
+    a1 = el_ex_assign::expression(e, vars, unwrap_sarg(e, args[1]!));
     if e.first_pass {
       return ex(ir::NdNull, ret_fv);
     }
     p0 = el_types::peel_link(a0.tp);
-    if !(p0 is TyReference) {
+    if !(p0 is TyReference) && !el_convert::struct_enum(p0) {
       el::refuse(e, "`field_value` on a non-record type");
       return ex(ir::NdNull, ret_fv);
     }
