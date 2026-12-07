@@ -970,9 +970,9 @@ beside `LOFT_NO_WALK_APART` for the same symptom.
 
 **`LOFT_NO_WALK_APART_RESULT=1`**, **`LOFT_NO_WALK_APART_BUILT=1`** (`@FR-R-WalkPlain`,
 default-ON, post-pass-2, BOTH backends) leave unplaced, for that measure, a call's result
-delivered through a hidden return buffer (`result_buffer_root`) and a block that opens a store
-of its own (`built_value_root`); each is otherwise rooted at its new store, apart from the other
-arguments.  The bisect step after `LOFT_NO_WALK_APART_CALLS` when the call hands such a value.
+delivered through a hidden return buffer (`result_buffer_root`, otherwise rooted at the buffer)
+and a block (`built_value_root`, otherwise rooted where the place it ends in is: a store it
+opens, or the operand of `x!`).  The bisect step after `LOFT_NO_WALK_APART_CALLS` when the call hands such a value.
 
 **`LOFT_NO_WALK_EXIT=1`** (`@FR-R-WalkPlain`, default-ON, post-pass-2, BOTH backends) reads a
 walk's whole body for moves, where the rule leaves out each statement after which every path

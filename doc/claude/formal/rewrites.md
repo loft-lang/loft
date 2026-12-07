@@ -8717,10 +8717,10 @@ not where every call that can reach the function hands the two parameters stores
 apart (`LOFT_NO_WALK_APART_CALLS=1`; a function taken as a value, one no call names, and one
 a unit built without its callers exports — a library's `pub` function, the standard library —
 are never shown so).  An argument that is new at the call is apart from the others: a call's
-result delivered into the buffer its caller hands (`LOFT_NO_WALK_APART_RESULT=1`), and a block
-that opens a store of its own and ends in a place rooted there (`LOFT_NO_WALK_APART_BUILT=1`);
-a `-> &` result, a block ending in another place and a value holding a stored reference are
-not.  Nor does a move reach a step when every path after its statement reaches
+result delivered into the buffer its caller hands (`LOFT_NO_WALK_APART_RESULT=1`); a block is
+where the place it ends in is, when each base of that place is a store the block opens or a
+variable from outside it (`LOFT_NO_WALK_APART_BUILT=1`).  A `-> &` result, a block ending in a
+temporary of its own and a value holding a stored reference are shown apart from nothing.  Nor does a move reach a step when every path after its statement reaches
 a `return` before any `break` or `continue`: the walk takes no step after it
 (`LOFT_NO_WALK_EXIT=1` reads the whole body).  Switch `LOFT_NO_WALK_PLAIN=1`
 registers every vector and slice walk (`both-backend` switch A/B); guard

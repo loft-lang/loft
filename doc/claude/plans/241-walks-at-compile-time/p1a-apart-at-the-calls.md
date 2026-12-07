@@ -51,11 +51,9 @@ that holds it (37 before the census gave each walk its own site, 1135b816d6):
 | what counts as a store of its own | walks the calls would clear | left |
 |---|---|---|
 | a variable of the caller with no dependency (the measure as built) | 13 | 25 |
-| and a built value — a record or vector literal handed in directly (a trial, not built) | 22 | 15 |
-| and a call's result (a trial, not built) | 26 | 11 |
+| and a call's result and a block (the trials, built: § The trials) | 20 | 18 |
 
-The two trial rows were counted out of 37, before the library refusal below and with the
-folding key.
+The trials were first estimated, out of 37 and before the library refusal, at 22 and 26.
 
 Why a pair is not shown apart, in `selfhost/front/cgen.loft` (1,910 pairs): the caller's own
 parameters are not shown apart, 900; an argument is a built value, 479; both arguments are
@@ -158,6 +156,32 @@ A walk the measure clears keeps its plain step (`param_move_reason` answers
 - **The library case:** `tests/walk_apart_at_calls.rs` (§ A library is built without its
   callers).
 - **The suite:** green with the rule on, after the new test binary joined a subject.
+
+## The trials — a call's result and a block
+
+Two kinds of argument name no variable and were left unplaced; each is now rooted at a store.
+
+- **A call's result** delivered through a hidden return buffer lives in the place the caller
+  hands as that buffer (`result_buffer_root`): a new store, apart from every other argument.
+  A `-> &` callee returns a place and has no buffer, so its result stays unplaced.
+- **A block** is where the place it ends in is (`built_value_root`), when each base of that
+  place is a store the block opens (`OpDatabase`: a record or vector literal) or a variable
+  from outside it (the null check of `x!` ends in its operand).  A variable the block sets and
+  does not open is a temporary whose store no dependency may name: refused.  In the sample the
+  blocks are mostly `x!`, not literals; the census still labels a refused one "a built value".
+- A value that holds a stored reference stays refused by its root's type, as for a variable.
+
+**What verifies it.**  The cell
+`rules/rewrites/R-WalkPlain/a-fresh-value-handed-to-a-walking-function-is-apart.loft`:
+eleven calls, each its own walking function; the six apart are cleared and the five that share
+stay followed — a result or a built record holding a `reference<Bag>`, a block ending in the
+moved record, a block opening one store and ending in another, a `-> &` result.  Its patch
+roots a block at the first store it opens and reads no stored reference; three tests then
+answer `1 2 4` on both backends.  The sample: 26 → 19 registered walks.  The probes of @PLN236
+and this plan whose emitted C changes with the trials (143) answer the same with them on and
+off on both backends, and so do the 70 sample programs on the interpreter.  No cell reaches the
+refused temporary: it is the refusing direction, kept because no rule says such a temporary
+owns its store.
 
 ## What the rule asks first
 
