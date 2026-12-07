@@ -10,6 +10,13 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+- A record or struct-enum return tail whose branch may borrow from two or more parameters (`ls`
+  holding multiple roots) and also evaluates a user call is materialised into `__retbuf` once
+  (`Parser::tail_delivers_var`, `copy_source_may_be_buffer`, and `!tail_copied` in `ref_return`,
+  `@FR-F-Ret`): a second `materialize_return_into` pass let `bind_call_block_source` split the
+  first `materialized_view_return` block out before the second `OpDatabase(__retbuf)`, clearing
+  the record `__retbuf` had just received (`tests/scripts/a-return-borrowing-two-parameters-with-a-call-delivers-once.loft`).
+
 ### A `??` is its reader's: inline the statement's, bound the local's; a null answer is handed no placeholder
 
 - An owned record `??` subject that no binding receives (the value is formatted, passed, or
