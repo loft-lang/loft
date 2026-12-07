@@ -2587,6 +2587,86 @@ fn a_seed_read_a_month_ago_is_too_old_to_install_with() {
 }
 
 // Guards the finding written up in doc/security/2026-11-registry-feed-rollback-and-freshness.md.
+/// A registry feed signed long ago and served again is as old as its signature, however
+/// recently it was read: the registry's own feed of 2026-11-20 (`tests/fixtures/
+/// registry_replayed_feed/`, signed by the registry key), replayed by a fixture registry and
+/// read in this very install, is reported as signed that many days ago.  The same copy with its
+/// signature taken away is an unsigned registry's, whose `updated` promises nothing: it is as
+/// old as its read.  Fails on a build that ages the copy in use from when it was last read.
+#[test]
+fn a_replayed_signed_feed_is_as_old_as_its_signature() {
+    use loft::registry_cache::{Since, current_age, rfc3339_secs};
+    use loft::registry_signing::Purpose;
+    let fixture =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/registry_replayed_feed");
+    let feed = fa::read(fixture.join("advisories.json")).expect("the replayed feed");
+    let sig = fa::read(fixture.join("advisories.json.sig")).expect("its signature");
+    let signed_at = rfc3339_secs("2026-11-20T21:30:00Z").unwrap();
+    let days = (loft::registry_cache::now_secs() - signed_at) / 86_400;
+
+    let tmp = tmpdir("replayed_signed_feed");
+    let home = tmp.join("home");
+    let scratch = tmp.join("tmp");
+    fa::create_dir_all(&scratch).unwrap();
+    let entries = publish_versions(&tmp, "ax", &["0.1.0", "0.1.1"], "");
+    let mut files = HashMap::new();
+    files.insert(
+        "/index.json".to_string(),
+        index_of(&[("ax", &entries)]).into_bytes(),
+    );
+    files.insert("/advisories.json".to_string(), feed.clone());
+    files.insert("/advisories.json.sig".to_string(), sig.clone());
+    let server = FixtureServer::new(files);
+    // `--allow-stale`: from 30 days on the install would stop instead; the line is the same.
+    let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .args(["install", "ax", "--allow-unsigned", "--allow-stale"])
+        .current_dir(&tmp)
+        .env("HOME", &home)
+        .env("LOFT_HOME", &home)
+        .env("TMPDIR", &scratch)
+        .env("XDG_CACHE_HOME", tmp.join("cache"))
+        .env("LOFT_REGISTRY_URL", server.url_for("/index.json"))
+        .env("LOFT_REGISTRY_SEED", tmp.join("no-seed"))
+        .env_remove("LOFT_OFFLINE")
+        .output()
+        .expect("run loft install");
+    drop(server);
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    let cached = home.join(".loft").join("registry").join("advisories.json");
+    let signed = {
+        let (_home, _lh) = HomeGuard::set(&home);
+        current_age(&cached, Purpose::Advisories)
+    };
+    // The control: the same copy, read just now, with no signature beside it.
+    let bare = tmp.join("bare").join("advisories.json");
+    write_file(&bare, &String::from_utf8_lossy(&feed));
+    loft::registry_cache::stamp(&bare, loft::registry_cache::now_secs());
+    let unsigned = current_age(&bare, Purpose::Advisories);
+    let _ = fa::remove_dir_all(&tmp);
+
+    assert!(
+        out.status.success(),
+        "the install goes on with --allow-stale: {err}"
+    );
+    assert!(
+        err.contains("advisory feed in use was signed by the registry")
+            && (err.contains(&format!("{days} days ago"))
+                || err.contains(&format!("{} days ago", days + 1))),
+        "and says the feed it just read was signed {days} days ago: {err}"
+    );
+    let (age, since) = signed.expect("the feed is cached");
+    assert_eq!(
+        since,
+        Since::Signed,
+        "the cached copy verifies, so its signature dates it"
+    );
+    assert!(age / 86_400 >= days, "{age} s, signed {days} days ago");
+    let (age, since) = unsigned.expect("the bare copy is there");
+    assert_eq!(since, Since::Read, "an unsigned copy is dated by its read");
+    assert!(age < 3600, "read just now: {age} s");
+}
+
+// Guards the finding written up in doc/security/2026-11-registry-feed-rollback-and-freshness.md.
 /// The cache only moves forward, whatever brings the copy: a seed older than the cached
 /// feed leaves it standing, and `loft bundle import` of a bundle whose index is older than
 /// the cached one imports nothing.  Fails on a build whose seed or import writes over a

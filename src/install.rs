@@ -238,7 +238,12 @@ fn refuse_by_advisories(graph: &[ResolvedPackage], opts: &InstallOptions) -> Res
         return Ok(());
     };
     let (feed_path, _) = crate::registry_advisories::advisories_paths();
-    report_age("advisory feed", &feed_path, opts)?;
+    report_age(
+        "advisory feed",
+        &feed_path,
+        crate::registry_signing::Purpose::Advisories,
+        opts,
+    )?;
     let mut refused = Vec::new();
     for r in graph {
         let verdict = crate::registry_advisories::assess(&r.name, &r.version.semver, &feed);
@@ -256,15 +261,20 @@ fn refuse_by_advisories(graph: &[ResolvedPackage], opts: &InstallOptions) -> Res
 
 /// The age of the cached `what` at `path` an install relies on: silent when recent, a line past
 /// a week, and past a month a refusal unless `--offline` or `--allow-stale` waives it
-/// ([`registry_cache::age_verdict`](crate::registry_cache::age_verdict)).  A copy read from the
-/// registry in this run is recent.
-fn report_age(what: &str, path: &Path, opts: &InstallOptions) -> Result<(), String> {
-    use crate::registry_cache::{Age, age_secs, age_verdict};
-    match age_verdict(
-        what,
-        age_secs(path).unwrap_or(0),
-        opts.offline || opts.allow_stale,
-    ) {
+/// ([`registry_cache::age_verdict`](crate::registry_cache::age_verdict)).  It is measured from
+/// the document's signed `updated` ([`registry_cache::current_age`](crate::registry_cache::current_age)),
+/// so a copy read in this run is as old as the registry's signature on it: an old signed copy
+/// served again does not pass for current.  A copy no key of ours signed is as old as when it
+/// was last read.
+fn report_age(
+    what: &str,
+    path: &Path,
+    purpose: crate::registry_signing::Purpose,
+    opts: &InstallOptions,
+) -> Result<(), String> {
+    use crate::registry_cache::{Age, Since, age_verdict, current_age};
+    let (age, since) = current_age(path, purpose).unwrap_or((0, Since::Read));
+    match age_verdict(what, age, since, opts.offline || opts.allow_stale) {
         Age::Fresh => Ok(()),
         Age::Old(line) => {
             eprintln!("{line}");
@@ -284,7 +294,12 @@ fn install_resolved(
     root_line: Option<&str>,
 ) -> Result<InstallReport, String> {
     let index = load_index(opts)?;
-    report_age("registry index", &registry_index::index_paths().0, opts)?;
+    report_age(
+        "registry index",
+        &registry_index::index_paths().0,
+        crate::registry_signing::Purpose::Index,
+        opts,
+    )?;
     let graph = resolve_named(
         &index,
         package_name,

@@ -1,0 +1,2 @@
+# The registry's own signed bytes: a changed byte is a signature that no longer verifies.
+* -text

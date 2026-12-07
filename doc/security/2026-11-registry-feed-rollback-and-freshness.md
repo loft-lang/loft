@@ -21,7 +21,7 @@ Whoever controls the transport to the registry or runs a mirror of it. They coul
 - The age of the copy in use is measured from when it was last verified (`<doc>.verified_at`), not from the file's mtime. `loft install` warns past 7 days and refuses past 30 days unless `--offline` or the new `--allow-stale` is given.
 - The registry is re-signed at least weekly with a fresh `updated` stamp (`scripts/registry-heartbeat.sh`), and a CI check (`registry-heartbeat` in `.github/workflows/ci.yml`, `scripts/check-registry-heartbeat.py`) fails from 7 days without a re-sign.
 
-Still open: the client measures a copy's age from when it last verified one, so a party that keeps serving the latest signed feed after a newer one is published is not detected by the client. The weekly re-signing is the registry side of closing that; the client check against the signed `updated` stamp is not built.
+- The client completes the heartbeat: a copy that verifies under loft's registry keys is aged by its signed `updated`, not by when it was last read (`registry_cache::current_age`), so a party that keeps serving the latest signed feed after a newer one is published is noticed within a week (a warning) and refused after 30 days (`--allow-stale` and `--offline` waive it). A copy no key of ours signed (a registry of one's own, read with `--allow-unsigned`) promises no re-signing and keeps the read clock. This part is in the loft release after v2026.12.0.
 
 Fixed on `main` in `9e84211ef8` (PR #2657), first in daily build `9e84211ef8` (2026-11-26), release v2026.12.0.
 
@@ -33,4 +33,5 @@ Fixed on `main` in `9e84211ef8` (PR #2657), first in daily build `9e84211ef8` (2
 - `tests/registry_e2e.rs` — `a_feed_that_cannot_be_read_stops_the_install` — a `500` feed with nothing cached and no seed stops the install, and nothing is extracted.
 - `tests/registry_e2e.rs` — `a_seed_read_a_month_ago_is_too_old_to_install_with` — a freshly placed seed verified 31 days ago is refused, `--allow-stale` installs, and an 8-day-old one installs.
 - `tests/registry_e2e.rs` — `a_seed_or_a_bundle_never_moves_the_cache_back` — a seed older than the cached feed leaves it standing, and `loft bundle import` of an older bundle imports nothing.
+- `tests/registry_e2e.rs` — `a_replayed_signed_feed_is_as_old_as_its_signature` — the registry's own signed feed of 2026-11-20, replayed and read in the install, is reported as signed that many days ago; the same copy unsigned is as old as its read.
 - The weekly re-sign is held by the CI check `registry-heartbeat` (`scripts/check-registry-heartbeat.py`), not by a test.
