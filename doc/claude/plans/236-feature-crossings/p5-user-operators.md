@@ -10,11 +10,12 @@ every use case tried.  What the reading found is in the type they are written fo
 small value (`Vec3`, `Point`, `DateTime`) is a `value struct`, and a value struct is a
 value where it is bound and a link where it is passed.  Nothing in loft was changed.
 Measured on 2026-12-07 on `main` at `405faba78`; probes in
-[probes/p5-user-operators/](probes/p5-user-operators/), run with
-`probes/p3-field-links/run_probes.sh` on the interpreter with the store checks on,
-`--native`, `--native --ship`, `--width 32`, and under the store checker.  The crossing
-batch against the other families, the declaration order and the claims check are owed:
-[§ Not crossed](#not-crossed).
+[probes/p5-user-operators/](probes/p5-user-operators/), run with its `one.sh`
+(`MODE=interp|w32|native|ship|html|records`) on the interpreter with the store checks on,
+`--native`, `--native --ship`, `--width 32`, in the browser (`--html`), and under the
+store checker.  The crossing batch, the declaration order and the claims check followed
+the same day on the same build: [§ The crossing batch](#the-crossing-batch),
+[§ The claims check](#the-claims-check).
 
 - [The reading](#the-reading)
 - [The use cases](#the-use-cases) — 11 cells, 10 right
@@ -24,6 +25,8 @@ batch against the other families, the declaration order and the claims check are
 - [A plain enum has two orders (P5-Q3)](#a-plain-enum-has-two-orders-p5-q3) — **the owner's call**
 - [A number on the left (P5-F1)](#a-number-on-the-left-p5-f1) — a feature candidate
 - [The accumulator: C17's second form, widened](#the-accumulator-c17s-second-form-widened)
+- [The crossing batch](#the-crossing-batch) — 80 cells in all, 71 right on the interpreter, every miss a finding below
+- [The claims check](#the-claims-check)
 - [Found on the way](#found-on-the-way)
 - [Not crossed](#not-crossed)
 
@@ -87,14 +90,6 @@ files outside this plan's probes, 149 functions and operators take a value-struc
 parameter and ONE writes it: the cell that pins today's answer (`tests/scripts/947`,
 `poke_value947`).  One suite cell puts `operator compare` on a plain enum, in its
 declaration order.
-
-**The cells.**  30 in [probes/p5-user-operators/](probes/p5-user-operators/) (`use/` 11,
-`design/` 13, `value/` 6), each on five configurations: 24 answer as their header says
-on the interpreter with the store checks on and at `--width 32`, 25 on `--native` and
-`--native --ship`, and the store checker is silent on 29.  The six that do not are the
-findings: `design/b03` (P5-Q3), `d01` (P5-G1), `d02` (P5-G2), `use/u11` (P5-D1, seen
-only where the store checks run), `value/v04` and `v05` (P5-D2).  A cell that pins
-today's answer to an open question says so in its header.
 
 **The cost**, `--native --ship`, milliseconds ([probes/p5-user-operators/cost/](probes/p5-user-operators/cost/)):
 
@@ -242,6 +237,67 @@ which a compound form `a ⊕= b` guarantees by its definition (`(Op-Compound)`:
 `a = a.m(b)`).  No decision: the answers are the same, so the code is the fast one.
 The wording of U4 wants those two shapes added; that is the builder stream's.
 
+## The crossing batch
+
+50 cells beside the reading's 30: `cross/` 27 (operators against recursive types, links,
+`&` parameters, the record update, presence, `match`, bounded generics, a program's
+interface, closures, collections, tuples, conversions, enums with fields, constants,
+keyed records, `operator next`), `library/` 6, `order/` 4, `docs/` 13.  Each answer is
+computed by hand in the cell's header; a cell that pins today's answer to an open
+question says so there.
+
+| Configuration | Right, of 80 | Not right |
+|---|---|---|
+| the interpreter, store checks on | 71 | the nine below |
+| `--native`, `--native --ship` | 72 | the same, less `use/u11` (its leak shows only where the store checks run) |
+| `--width 32` | 70 | the nine, and `cross/x18` (P5-D4) |
+| the browser (`--html`) | 72 | the same eight as `--native` (the browser logs a `print` without a line end as a line of its own; the runner joins them) |
+| the store checker (`LOFT_OWN_ORACLE=check-records`) | silent on 79 | `use/u11` |
+
+The nine: `design/b03` (P5-Q3), `d01` (P5-G1), `d02` (P5-G2), `use/u11` (P5-D1),
+`value/v04`, `v05` and `cross/x04b` (P5-D2), `cross/x05` (P5-G3), `docs/k11` (P5-D3).
+
+**What the crossings show.**
+
+- **The forms compose with every family tried.**  A recursive enum built and rewritten
+  by operators keeps its operands (`x01`, `x03`); an order on a recursive record sorts
+  (`x02`); a record update takes operator expressions that read its base, to a new name
+  and onto the base (`x06`), and an operator's body may be an update (`x07`); a narrowed,
+  defaulted or discharged operand and an operator that answers nothing (`x08`, `x09`); a
+  `match` on the `Ordering` (`x10`); `Addable` and `Subtractable` generics, a compound
+  form inside one (`x11`); a program's own interface with an operator member, met by a
+  built-in type too (`x12`); a lambda that captures an operand (`x13`); `sort`, `max_of`,
+  `contains` (`x14`); a tuple as operand and as result (`x17`); conversions chained
+  (`x18`); an enum with fields ordered and summed (`x20`); a compound form on a field of
+  a record found by key, with its index read once (`x22`, `x23`).
+- **A library's type is used through its forms with no import of them** (`l06`: `use
+  oplib;` alone); an operator on it from outside is refused, a conversion into this
+  source's type from it is admitted, and its bounded generics take this source's types
+  (`l02`, `l03`, `l04`).
+- **The declaration order changes nothing** (`o01` to `o04`): uses before the operators,
+  the operators before their type, an interface last, an operator whose body uses two
+  declared after it.
+- **A link is where it breaks.**  A `&` parameter of a program's type cannot be a LEFT
+  operand (`x05`, P5-G3), and a link to a value-struct field does not write it
+  (`x04b`, P5-D2) — the plain struct beside it does (`x04`).
+
+## The claims check
+
+LOFT_OPERATORS.md § Operators on your own type, @F124, @F37's last paragraph,
+LOFT_DATA.md § Value structs and § First-grade custom types, and the `loft-write` skill
+were read against the build; each claim that can be run is a cell in `docs/`.
+
+**Right:** a plain `fn plus` drives nothing and the refusal says so (`k01`); `fn OpAdd`
+is an ordinary function (`k02`); `a.plus(b)` is refused naming `a + b` (`k03`), and a
+program's own `fn plus` lives beside the operator (`k04`); `!x` is the presence test
+(`k05`); `[…]`, `**` and the bit operators are refused on a program's type, each naming
+a named method (`k06`, `k07`); @F124's example prints the eleven values it says
+(`k08`); `x as text` is the format hole (`k09`); the catalogue's `Scaled` interface
+(`k10`); the right operand's exact type is preferred over a conversion in either order
+of declaration (`k12`); `as` with no conversion is refused (`k13`).
+
+**Not right:** P5-D3 (`k11`), and the stale sentences P5-L1, P5-L4 and P5-L5 below.
+
 ## Found on the way
 
 Not filed; each is for the builder stream.
@@ -249,13 +305,20 @@ Not filed; each is for the builder stream.
 | Id | Kind | What | Where |
 |---|---|---|---|
 | P5-D2 | Defect (silent) | a `&V` parameter, or a local link `r = &place`, given a value-struct ELEMENT or FIELD writes a copy: the place keeps its value and nothing is said; with a `&` parameter the C backend refuses the program instead (*"the C backend does not carry this program yet: main: a link to the construct Insert"*).  A local is written.  `(B-Ref-Lvalue)` names an element and a field as places | `value/v04`, `v05` |
+| P5-D3 | Defect (refusal) | a format hole with a WIDTH before a spec of the type's own that starts with `e` or `E` — `"{m:>8eur}"`, `"{m:8e}"` — is refused with *"Problem parsing float"*: the width and the letter are read as one number.  `{m:eur}`, `{m:>12date}` and `{m:*>8x}` answer.  `(F-Spec)`: the rest reaches the operator as written | `docs/k11` |
+| P5-D4 | Defect (configuration) | at `--width 32` `operator to_integer` and `operator to_float` are refused (*"answers a type it names"*; *"answers `single`, whose conversion is `to_single`"*), and `to_i32` is refused at both widths: a conversion to the plain integer has no spelling at 32 bits, and one source cannot hold both widths.  `time` defines `operator to_integer` | `cross/x18` at `--width 32` |
 | P5-D1 | Defect (leak) | `for e in v { e += d; }` rebinds as P4-R1 rules and leaves one store a round unreleased (*"NEVER FREED: 2 stores"* under the store checks; the static checker reports it) | `use/u11` |
 | P5-G1 | Gap | no operator can be put on a generic struct: `operator plus<T: Addable>(self: Pair<T>, …)` and `operator plus(self: Pair<integer>, …)` are both refused with *"can only be defined where `Pair<…>` is declared"*, in the source that declares it; the first names the type `Pair<T#3>`.  A generic FUNCTION over the same struct is admitted.  `(Op-Home)` admits a type of the same source | `design/d01` |
+| P5-G3 | Gap | a `&T` parameter of a program's type cannot be a LEFT operand: `p + d`, `-p`, `p < d` and `p += d` are refused with *"No matching operator '+' on '&V2' and 'V2'"*.  As the right operand, under `as`, under `==`, and for a built-in `T` it answers; a local link (`r = &u.pos; r += d`) does too.  `(Op-Left)` asks the operand's type, and `&` is its binding | `cross/x05`, `x05b` |
+| P5-G4 | Gap | a file-scope constant of a program's type (`ORIGIN`, `UNIT`, `ZERO`) is refused, plain struct and value struct alike, with its cure — a function of no arguments | `cross/x21` |
 | P5-G2 | Gap | a value struct with `operator compare` cannot be the key of a `sorted`, `index` or `hash` (*"a key must be an immutable value — structs are mutable"*): events ordered by a `DateTime` are keyed by its number instead.  A value struct stored as a key is as fixed as the number it wraps, and the refusal's own text admits *"a tuple of those"* — the same fields without their names | `design/d02` |
 | P5-N1 | Cost | a value-struct local under operator arithmetic costs 136 ms where a plain struct costs 56 and three scalars 13 (ship tier), and a hundred times the scalars on the semantics build.  The cause is not read | `cost/t01` |
 | P5-M1 | Message | `operator plus(self: &M, …)` is refused where it is written only while nothing uses the form; with a use, the one error is *"No matching operator … declare `operator plus(self: M, other: M)`"*, which names a definition the source appears to hold | scratch |
 | P5-M2 | Message | an order form on two variants WITH fields suggests *"declare `operator compare(self: Circle, other: Box)`"* — the variants where the enum is meant | scratch |
 | P5-M3 | Message | `Low <=> High` on a plain enum with no operator answers *"'Low' is not a variant of 'Ordering' — it belongs to 'Rank'"*: the bare variants are read against the RESULT's type | scratch |
+| P5-M4 | Message | a library's operator that is not `pub`, used from outside, is refused with *"declare `operator minus(self: Money, other: Money)`"* — a definition the program may not write (`l02`) | `library/l05` |
+| P5-L4 | Stale doc | LOFT_DATA.md § First-grade custom types: an operator method is *"callable by its name as well"* — refused since `(Op-Name)` | `docs/k03` |
+| P5-L5 | Stale doc | the `loft-write` skill's second top trap says a struct-element bind is a VIEW; its own § Copy or view and this build say it copies (@C181) | read, probed |
 | P5-L1 | Stale doc | LOFT_DATA.md § Value structs: *"operators via `OpXxx` methods"* (`(Op-Name)`: the `operator` keyword), *"A plain `struct` binding is a view"* without @C181's line between a whole bind and a projection, *"`self` / `both`"* (`both` is deprecated), *"`value struct?` is a compile error"* (formal/types.md: a value struct IS nullable); @F95 repeats the last | read |
 | P5-L2 | Rule gap | no formal rule states what a value-struct parameter is: `(F-ParamHeap)` says *"a struct"*, and formal/VERIFICATION.md § Value structs marks the kind's rule text as a follow-up.  P5-Q1's answer is that rule | read |
 | P5-L3 | Rule text | `(Op-Conv)` says a conversion answers exactly `T`; `operator to_money(self: text) -> Money?` is admitted and `"x" as Money` answers null (`use/u07`) — which is what a text conversion needs.  The sentence wants the `T?` case | `use/u07` |
@@ -266,12 +329,11 @@ flows as null (`(Op-Result)`).
 
 ## Not crossed
 
-- **The crossing batch**: operators against the other families (recursive types, field
-  links, record update, presence and narrowing, match, generics and interfaces,
-  closures, collections, libraries) and the configurations at batch size.  The 30 cells
-  here ran on five configurations; the browser was not run.
-- **The declaration order** of an operator and its type, its uses, and a library's.
-- **The claims check** of @F124, @F37, @F26's operator interfaces, LOFT_OPERATORS.md and
-  the `loft-write` skill; LOFT_DATA.md § Value structs was read (P5-L1).
+- **Threads and coroutines**: an operator inside `par`, and inside a coroutine's body.
 - **The cause of P5-N1**, and whether B (P5-Q1) lifts `(R-ValueLocal)`'s gate as its
   text implies.
+- **@F26's operator interfaces** beyond the four the cells use (`Ordered`, `Addable`,
+  `Subtractable`, a program's own): `Numeric` with `negate` is read from `(Op-Bound)`,
+  not run.
+- **The value-struct cells after P5-Q1**: `value/v01` to `v03` and `design/a02` pin
+  today's answer and turn with the ruling.

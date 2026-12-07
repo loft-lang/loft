@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// an order on a recursive record, by its size: the order forms and `sort`.
+// EXPECT: false true 3 1 2 2
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn size(t: Tree?) -> integer { if t == null { return 0; } 1 + size(t.left) + size(t.right) }
+operator compare(self: Tree, o: Tree) -> Ordering { size(self) <=> size(o) }
+fn main() {
+  a = Tree { key: 1, left: Tree { key: 2, left: null, right: null }, right: null };
+  b = Tree { key: 3, left: null, right: null };
+  v = [a, b]; v.sort();
+  println("{a < b} {a > b} {v[0].key} {v[1].key} {size(a)} {size(v[1])}");
+}

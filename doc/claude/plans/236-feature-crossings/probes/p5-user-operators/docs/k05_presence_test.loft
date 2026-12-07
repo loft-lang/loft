@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the claims of the docs (p5-user-operators.md § The claims check).
+// LOFT_OPERATORS.md: `!x` is the presence test on every type.
+// EXPECT: true false
+struct M { c: integer }
+fn main() { a: M? = null; b: M? = M { c: 0 }; println("{!a} {!b}"); }

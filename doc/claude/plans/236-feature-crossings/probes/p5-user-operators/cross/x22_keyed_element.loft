@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// a compound form on a field of a record found by its key, and on a field of a loop variable: each writes its place.
+// EXPECT: 12 112
+struct Money { cents: integer }
+operator plus(self: Money, o: Money) -> Money { Money { cents: self.cents + o.cents } }
+struct Acc { id: text, bal: Money }
+struct Bank { accs: hash<Acc[id]> }
+fn main() {
+  b = Bank { accs: [] }; list = [Acc { id: "y", bal: Money { cents: 5 } }]; b.accs += [Acc { id: "x", bal: Money { cents: 5 } }]; k = "x";
+  b.accs[k].bal += Money { cents: 7 };
+  for e in list { e.bal += Money { cents: 7 }; }
+  list[0].bal += Money { cents: 100 };
+  println("{b.accs[k].bal.cents ?? -1} {list[0].bal.cents}");
+}

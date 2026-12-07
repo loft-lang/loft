@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// a tuple as the right operand and as the result.
+// EXPECT: 8 10 2 3 2 1
+struct V2 { x: integer, y: integer }
+operator plus(self: V2, o: (integer, integer)) -> V2 { V2 { x: self.x + o.0, y: self.y + o.1 } }
+operator divided_by(self: V2, n: integer) -> (V2, V2) { (V2 { x: self.x / n ?? 0, y: self.y / n ?? 0 }, V2 { x: self.x % n ?? 0, y: self.y % n ?? 0 }) }
+fn main() { a = V2 { x: 7, y: 9 }; b = a + (1, 1); (q, r) = b / 3; println("{b.x} {b.y} {q.x} {q.y} {r.x} {r.y}"); }

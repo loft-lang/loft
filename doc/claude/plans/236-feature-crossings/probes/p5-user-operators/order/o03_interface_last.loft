@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators and the declaration order (p5-user-operators.md § The crossing batch).
+// a program's interface with an operator member declared last, its generic first.
+// EXPECT: 2 4
+fn main() { b = twice(V2 { x: 1, y: 2 }); println("{b.x} {b.y}"); }
+fn twice<T: Stretch>(x: T) -> T { x * 2 }
+operator times(self: V2, k: integer) -> V2 { V2 { x: self.x * k, y: self.y * k } }
+struct V2 { x: integer, y: integer }
+interface Stretch { operator times(self: Self, k: integer) -> Self }

@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — operators against the other families (p5-user-operators.md § The crossing batch).
+// an operator whose body is a record update of its left operand; twice through the compound form.
+// EXPECT: a 11 22 a 21 42 10
+struct Stats { name: text, hp: integer, mp: integer }
+operator plus(self: Stats, o: Stats) -> Stats { Stats { hp: self.hp + o.hp, mp: self.mp + o.mp, ..self } }
+fn main() {
+  a = Stats { name: "a", hp: 1, mp: 2 }; b = Stats { name: "b", hp: 10, mp: 20 };
+  c = a + b; a += b; a += b;
+  println("{c.name} {c.hp} {c.mp} {a.name} {a.hp} {a.mp} {b.hp}");
+}
