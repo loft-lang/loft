@@ -431,7 +431,7 @@ pub(super) fn appends_only(stmt: &Value, data: &Data) -> bool {
     ok
 }
 
-/// @PLN236 C13 step 2 — does callee `d`, and everything it calls, change its collections only
+/// @C193, @PLN236 C13 step 2 — does callee `d`, and everything it calls, change its collections only
 /// by appending: no insert, keyed fill, removal, clear or reorder, and no call through a
 /// function value it cannot see into?  A growth such a callee makes keeps every position, so a
 /// link to an element names it again by its projection after the call, as after an append

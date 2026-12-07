@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @I60 — Scope & dependency/lifetime tracker (deps)
 
-//! @PLN236 C13 step 2 (`@FR-B-Ref-Reshape`, `@FR-B-Disturb`) — an element handed to a callee
+//! @C193, @PLN236 C13 step 2 (`@FR-B-Ref-Reshape`, `@FR-B-Disturb`) — an element handed to a callee
 //! that GROWS its container follows its element: the call names the callee's BY-INDEX form.
 //!
 //! `spawn(v[1], v)` with `fn spawn(e: &Rec, all: vector<Rec>) { all += [x]; e.n = 20 }` is a
@@ -336,7 +336,7 @@ fn decide(
     let target = first.callee;
     // A call through a function value reaches the form only where the value holds one named
     // function with nothing captured: the form is then called by name.
-    let (args, through) = match n {
+    let (args, through) = match n.unspan() {
         Value::Call(_, args) => (args, false),
         Value::CallRef(_, args) => (args, true),
         _ => return None,

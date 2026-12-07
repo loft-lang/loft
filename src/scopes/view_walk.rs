@@ -1773,7 +1773,7 @@ impl ViewWalk<'_> {
             }
             _ => {}
         });
-        // @PLN236 C13 step 2 — a callee that only appends keeps every position: the links
+        // @C193, @PLN236 C13 step 2 — a callee that only appends keeps every position: the links
         // an append written here would leave open are followed across the call too.
         let follow = self.reaim.is_some()
             && !hits.is_empty()
