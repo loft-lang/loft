@@ -12748,11 +12748,16 @@ use a separate collection or add after the loop"
                         .retain(|(subj, _)| !ir_mentions_var(subj, var_nr));
                 }
                 if var_nr != u16::MAX && matches!(self.vars.tp(var_nr).base(), Type::Function(..)) {
+                    // The lambda the local holds is the one the ASSIGNED VALUE answers, never
+                    // merely the last one built: a lambda built inside the value (an argument, one
+                    // arm) or before it (another function's tail) is not what `var_nr` holds, and
+                    // a closure capturing `var_nr` would release its record as the wrong type's
+                    // (`@FR-L-CapOwn`, loft#2831).
                     let lambda = self.last_closure_lambda;
-                    self.vars.note_fn_lambda(
-                        var_nr,
-                        (op == "=" && lambda != u32::MAX).then_some(lambda),
-                    );
+                    let held = op == "="
+                        && lambda != u32::MAX
+                        && assigned_fn_ref(code, var_nr) == Some(lambda);
+                    self.vars.note_fn_lambda(var_nr, held.then_some(lambda));
                 }
                 self.last_closure_lambda = u32::MAX;
                 // `@FR-B-Ref-Lvalue` — `x = &E!` links the place `E` and then halts where it is
@@ -15795,6 +15800,26 @@ pub(super) fn stashed_slot_read(v: &Value) -> Option<&Value> {
     }
     match bl.operators.first()?.unspan() {
         Value::Set(_, read) => Some(read),
+        _ => None,
+    }
+}
+
+/// The definition of the function value `var` is assigned in `code`: the `FnRef` the assigned
+/// value ends in, through the blocks and inserts an assignment's lowering wraps it in.  `None`
+/// for any other value — a call, a branch, a variable — whose function is a run-time fact, so
+/// a caller reading it as "no one known lambda" is never wrong, only less precise.
+fn assigned_fn_ref(code: &Value, var: u16) -> Option<u32> {
+    fn tail(v: &Value) -> Option<u32> {
+        match v.unspan() {
+            Value::FnRef(d, _, _) => u32::try_from(*d).ok(),
+            Value::Block(bl) => bl.operators.last().and_then(tail),
+            _ => None,
+        }
+    }
+    match code.unspan() {
+        Value::Set(v, value) if *v == var => tail(value),
+        Value::Insert(ops) => ops.iter().find_map(|op| assigned_fn_ref(op, var)),
+        Value::Block(bl) => bl.operators.iter().find_map(|op| assigned_fn_ref(op, var)),
         _ => None,
     }
 }
