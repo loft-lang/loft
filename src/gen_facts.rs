@@ -150,7 +150,7 @@ pub fn stopped_frame_release(data: &crate::data::Data, d: u32) -> Vec<(u16, Opti
                     add(*a, *w);
                 }
             }
-            Value::Set(v, val) => match crate::opt::buffer_guards::tail(val) {
+            Value::Set(v, val) => match val.tail().unspan() {
                 Value::Var(w) => add(*v, *w),
                 Value::Call(_, args) => {
                     if let Some(Value::Var(w)) = args.last().map(Value::unspan) {

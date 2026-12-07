@@ -69,7 +69,7 @@ fn writes_slot(code: &Value, v: u16, data: &Data, fresh: bool) -> bool {
 }
 
 /// The value an expression answers: through spans and the tails of blocks.
-pub(crate) fn tail(v: &Value) -> &Value {
+fn tail(v: &Value) -> &Value {
     match v.unspan() {
         Value::Block(bl) => bl.operators.last().map_or(&Value::Null, tail),
         other => other,
