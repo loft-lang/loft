@@ -347,12 +347,13 @@ into the main conversation is paid again on every later turn.
    implementations), run the reading in a read-only subagent and have it return only the sites,
    the invariant, and the exact diff specification.  The source text stays in the subagent's
    disposable context.
-3. **Batch compatible changes per slow build.**  Where verification compiles a heavy target (a
-   release binary, a full front-end image, or a corpus survey), group independent edits into
-   one build-and-measure pass.  Before starting that build, audit every touched site against
-   the language's common traps (sentinel indices such as `NO_TYPE`, `??` operator precedence,
-   cross-module visibility — see the `loft-write` skill) so a one-line slip does not cost
-   another full rebuild.
+3. **Batch compatible changes per slow build, and pre-flight with `--timeout <secs> --check`.**
+   Where verification compiles a heavy target (a release binary, a full front-end image, or a
+   corpus survey), group independent edits into one build-and-measure pass.  Audit every touched
+   site against the language's common traps (sentinel indices such as `NO_TYPE`, `??` operator
+   precedence, cross-module visibility — see the `loft-write` skill), and run a bounded
+   front-end check (`loft --timeout 30 --no-warnings --check … <entry.loft>`, never `--dump`)
+   before launching a multi-minute C-units build.
 4. **Keep command output quiet.**  Pass `-q` to `cargo` when crate progress adds no signal, and
    trim verbose command output to what answers the question so routine build logs do not live
    in the transcript.
