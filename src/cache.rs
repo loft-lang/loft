@@ -369,6 +369,9 @@ pub const INERT_ENV: &[(&str, EnvKey)] = &[
     ("LOFT_MEMORY_LIMIT", EnvKey::Parse),
     ("LOFT_PROGRAM_CACHE", EnvKey::Parse),
     ("LOFT_STDLIB_CACHE", EnvKey::Parse),
+    // Where the standard library's C unit lives, not what it is: the unit's own key names
+    // everything it was built from (`compiled_stdlib::units_dir`).
+    ("LOFT_STDLIB_UNIT_DIR", EnvKey::Parse),
     ("LOFT_CACHE_MAX_MB", EnvKey::Parse),
     ("LOFT_CACHE_TTL_HOURS", EnvKey::Parse),
     ("LOFT_ERRORS", EnvKey::Parse),

@@ -620,7 +620,11 @@ Two steps, in this order: the first is cheap and usually answers, the second is 
 > functions `native_gate::export_set` picks — the ones whose loft body loops — run as a C unit
 > the binary builds once in the user cache, and the sampler sees each as one call.
 > `LOFT_NO_COMPILED_STDLIB=1` interprets them instead, which is how to attribute inside one and
-> the A/B for anything the compiled bodies are suspected of.  `LOFT_TIMING=1` prints how many
+> the A/B for anything the compiled bodies are suspected of.  `LOFT_STDLIB_UNIT_DIR=<dir>` keeps
+> the units in `<dir>` instead of the user cache's `stdlib-units/`; a unit's key names the loft
+> build, the standard library's source and the switches, so one directory serves every cache.
+> The test harness sets it (`harness_command`, `target/<profile>/stdlib-units`), because a test
+> that gives loft a fresh cache would otherwise build the unit again, ~5 s each.  `LOFT_TIMING=1` prints how many
 > dispatched; 0 means the unit could not be built here (no C compiler — `LOFT_HOSTED_VERIFY=1`
 > says why).  That state is correct and 5–23× slower on text routines, so **`bench/stats.py`**
 > refuses an interpreter lane where none dispatched (`--allow-declined-stdlib` measures that

@@ -669,7 +669,28 @@ pub fn harness_command(program: impl AsRef<OsStr>) -> Command {
     {
         cmd.env("LOFT_TIMING_TEST", name);
     }
+    // Every test that gives loft a fresh cache would otherwise build the standard library's C
+    // unit again (`compiled_stdlib`, ~5 s at `-O3`).  The unit is keyed on the loft build, so
+    // all the tests of one build share one directory beside their binaries; a test that looks
+    // at the unit's own directory removes the variable.
+    if std::env::var_os("LOFT_STDLIB_UNIT_DIR").is_none()
+        && let Some(dir) = shared_stdlib_unit_dir()
+    {
+        cmd.env("LOFT_STDLIB_UNIT_DIR", dir);
+    }
     cmd
+}
+
+/// `target/<profile>/stdlib-units`, from the running test binary's place under
+/// `target/<profile>/`: in `deps/`, or in a build script's `build/<crate>/<hash>/out/`, where
+/// each binary has a directory of its own.  `None` for a binary outside a target directory.
+fn shared_stdlib_unit_dir() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let profile = exe
+        .ancestors()
+        .find(|d| crate::file_access::file_name(*d).is_some_and(|n| n == "deps" || n == "build"))?
+        .parent()?;
+    Some(profile.join("stdlib-units"))
 }
 
 /// Give the child a harness `cmd` will start a stack of at least `bytes`, within the hard
