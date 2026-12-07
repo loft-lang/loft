@@ -320,6 +320,51 @@ impl Parser {
         Ok(rests_on)
     }
 
+    /// @PLN241 P1a — may a call this compilation does not hold reach `d`?  The standard
+    /// library and a library package (a `loft.toml` above its file) are each built as a unit
+    /// of their own, parsed without the program (`native_artifact::parse_library_alone`,
+    /// `compiled_stdlib`), and that unit serves every program: what one program's calls show
+    /// is not a fact of it.  A library's surface is its `pub` items (`parser::visibility`
+    /// refuses a reach past it), so a function that is not `pub` is called from its own
+    /// package only, and every such call is in any compilation that holds the package.  The
+    /// entry file is the program's own, whatever lies above it.
+    fn callable_from_outside(
+        &self,
+        d: u32,
+        manifest_dirs: &mut HashMap<std::path::PathBuf, bool>,
+    ) -> bool {
+        let def = self.data.def(d);
+        match def.source() {
+            crate::data::STD_SOURCE => true,
+            crate::data::MAIN_SOURCE => false,
+            _ => {
+                if !def.pub_visible {
+                    return false;
+                }
+                let mut dir = crate::file_access::parent(def.position().file.as_str());
+                let mut walked = Vec::new();
+                let mut found = false;
+                while let Some(at) = dir {
+                    if let Some(known) = manifest_dirs.get(&at) {
+                        found = *known;
+                        break;
+                    }
+                    if crate::file_access::exists(at.join("loft.toml")) {
+                        found = true;
+                        walked.push(at);
+                        break;
+                    }
+                    dir = crate::file_access::parent(&at);
+                    walked.push(at);
+                }
+                for at in walked {
+                    manifest_dirs.insert(at, found);
+                }
+                found
+            }
+        }
+    }
+
     /// @PLN241 P1a, the measure — the pairs of heap parameters that some call does NOT show
     /// apart ([`Self::arguments_apart`]), each with the first reason found.  A pair that is
     /// absent is shown apart at every call the program holds.  Report only: the decline
@@ -343,6 +388,18 @@ impl Parser {
                 })
                 .collect()
         };
+        // A unit built without the program that calls it holds no call of its surface.
+        let mut manifest_dirs: HashMap<std::path::PathBuf, bool> = HashMap::default();
+        for d in 0..self.data.definitions() {
+            if is_user_fn(d) && self.callable_from_outside(d, &mut manifest_dirs) {
+                let count = u16::try_from(self.data.def(d).attributes.len()).unwrap_or(0);
+                for (i, j) in pairs_of(d, count) {
+                    shared
+                        .entry((d, i, j))
+                        .or_insert("callable from outside the unit it is built in");
+                }
+            }
+        }
         for caller in 0..self.data.definitions() {
             if !is_user_fn(caller) {
                 continue;
