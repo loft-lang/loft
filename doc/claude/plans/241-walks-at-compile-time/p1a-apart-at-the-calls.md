@@ -183,6 +183,36 @@ off on both backends, and so do the 70 sample programs on the interpreter.  No c
 refused temporary: it is the refusing direction, kept because no rule says such a temporary
 owns its store.
 
+## What holds the last 18, and what a twin would cost
+
+Measured 2026-12-07 with a throwaway print of every call's answer and of each shared pair's
+reason (removed again).  The 18 `move_param` walks sit in 13 functions of the `selfhost`
+package (`selfhost/loft.toml`), reached by five entry programs under `selfhost/`; no bench
+lane registers a walk.
+
+- **Where the chains end.**  Followed through the calls that hand a caller's own parameters
+  on, almost every shared pair ends at a `pub` function of the package: "callable from
+  outside the unit it is built in" (`range_guard`, `parallel_block`, `close_open`,
+  `tuple_def`, `stmt`, `loop_stmt`, …).  The rest end at "taken as a value" (the grammar of
+  `syntax.loft` names its rules as function values), "both arguments rooted at one variable"
+  (`char_walk_loop` 1,3, `walk`, `find`, `free_before_use`) and "no place" (a choice, an
+  operator's result, a built value).  The refusals are right: the package is built as a unit
+  of its own (`native-auto/`) and serves every program.
+- **A twin would reach almost all of them.**  Every walk function has a pair that some call
+  shows apart, directly or through a caller whose pair is shown apart; only three pairs have
+  no such call (`call` 2,3 in one program, `char_walk_loop` 1,3, `range_guard` 2,3).
+- **But a twin per call is not enough.**  The calls shown apart mostly rest on the caller's
+  own parameters, so the twin must be carried down the chain: a twin of every function
+  between an apart call and the walk.  In `compare/scoped.loft` that is 310 (function, pair)
+  contexts in 167 functions; in `front/cgen.loft` 282 in 139 — the statement recursion of
+  the C writer (`stmt` → `stmt_kind` → `ops_stmt` → `stmts_upto`) twinned whole.  The `pub`
+  originals keep the followed walk for callers outside the unit, so the count of registered
+  walks would not drop; only the twinned calls would run plain.
+- **The ratchet.**  The rewrite census (`scripts/rewrite_census.py`, every PR) already holds
+  the benches at zero registered walks: on a fixed body a walk is admitted or registered, and
+  a lost admission fails.  The 19 are outside that body, and one selfhost program takes about
+  a minute to census on the release binary.
+
 ## What the rule asks first
 
 - A `Deeper` mover gives `move_param_type_unknown` in a small program, which is asked before
