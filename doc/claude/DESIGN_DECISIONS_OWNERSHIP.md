@@ -876,7 +876,11 @@ The forms are closed under the calls they make, so a link handed on to a second 
 the callee itself (recursion), follows too, and a function value that holds one named function
 with nothing captured (@C187) calls that function's form by name.  In a frame, a link open
 across a call follows the call the same way where the callee, and everything it calls, changes
-collections only by appending.  A call is rewritten only where the refusal reads it as a hazard,
+collections only by appending.  A callee's own call through a function value counts as the
+same call does in a frame (@C187): a value holding one function answers with that function's
+facts, a closure's captures included, so its growth is followed too; a value that may hold any
+is taken to grow or remove from every heap value it is handed, and the refusal names that
+hand-over.  A call is rewritten only where the refusal reads it as a hazard,
 so a form exists only where a call names it; a form whose own body would still be refused is
 withdrawn and the call keeps its refusal.  Refused as before: an insert, a removal, a container
 the callee gives a new value, a keyed add under a key no literal states, a lambda with
@@ -891,13 +895,15 @@ design that keeps the no-run-time-test rule.  A removal inside a callee waits on
 callee half.
 **Holds at:** `@C193` — `scopes::by_index` (`src/scopes/by_index.rs`, run by
 `Parser::check_reshape_under_reference` before the re-aim, `withdraw_refused` after it), the
-hazards `def_reshape_hazards` (`src/scopes/reshape_refusals.rs`), and the in-frame half
+hazards `def_reshape_hazards` (`src/scopes/reshape_refusals.rs`), a callee's calls through a
+function value `disturbance::through_fn_values` (`src/scopes/disturbance.rs`), and the in-frame half
 `link_reaim::callee_appends_only` with `ViewWalk::disturb_via_calls` (`src/scopes/view_walk.rs`);
 the twin tag `Assumption::ByIndex`; switch `LOFT_NO_BY_INDEX=1`, reasons
 `LOFT_BY_INDEX=report`; `(B-Ref-Reshape)` in [formal/binding.md](formal/binding.md); guards:
 the `loft-suite` cells
-`binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth`
-and `…/an-element-handed-with-its-container-to-a-callee-it-cannot-follow-is-refused`; the
+`binding/B-Ref-Reshape/an-element-handed-with-its-container-follows-it-across-the-callees-growth`,
+`…/an-element-handed-with-its-container-to-a-callee-it-cannot-follow-is-refused` and
+`…/a-callee-that-hands-its-container-to-a-function-value-it-cannot-see-into-is-refused`; the
 @PLN236 probes `p3-field-links/element-link/c2a`–`c2h`, `c11c`, `s5`, `s7`, `x7`.
 **Catalogue:** narrows `(B-Ref-Reshape)` · C13 step 2 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · step 3 of

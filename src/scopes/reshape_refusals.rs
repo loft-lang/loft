@@ -563,7 +563,7 @@ fn param_dead_at_disturbance(
 /// from a collection, or by releasing or overwriting a record or struct-enum held in a field
 /// (`(B-Disturb)`'s events): a value that reaches neither — a scalar, a text, a record of
 /// those — has no place inside it a callee could end, whatever the callee does.
-fn may_be_disturbed(data: &Data, tp: &Type, seen: &mut HashSet<u32>) -> bool {
+pub(super) fn may_be_disturbed(data: &Data, tp: &Type, seen: &mut HashSet<u32>) -> bool {
     let fields_may = |d: u32, seen: &mut HashSet<u32>| -> bool {
         if !seen.insert(d) {
             return false;
@@ -760,6 +760,13 @@ pub(super) fn def_reshape_hazards(
                 d.cause
             };
         let (what, why) = match cause {
+            ViewCause::Reshaped if d.opaque => (
+                format!("hand `{container}` to a function value it cannot see into"),
+                format!(
+                    "such a function may grow or remove from it, so a write through \
+                     `{view_name}` would no longer reach the element it names"
+                ),
+            ),
             ViewCause::Reshaped if record_per_element => (
                 format!("remove from `{container}`"),
                 format!(
@@ -1010,6 +1017,18 @@ pub(super) fn def_reshape_hazards(
                 }
             }
         }
+        // @C193 — the places the callee hands to a function value it cannot see into: the
+        // reason names that hand-over, since the callee itself neither grows nor removes.
+        let opaque_at: HashSet<ParamPlace> = disturbed
+            .zip(callee)
+            .and_then(|(d, c)| d.get(&c))
+            .map(|m| {
+                m.iter()
+                    .filter(|(_, d)| d.opaque)
+                    .map(|(p, _)| *p)
+                    .collect()
+            })
+            .unwrap_or_default();
         if let Some(params) = callee.and_then(|c| removed.get(&c)) {
             places.extend(params.iter().map(|k| {
                 (
@@ -1172,6 +1191,18 @@ pub(super) fn def_reshape_hazards(
                          from `{cname}` while the reference names an element of it, so a write \
                          through the reference would be lost. Pass the INDEX instead and read \
                          the element again after the call"
+                    )
+                } else if opaque_at.contains(&(slot, inner)) {
+                    let cparam = if inner == ANY_FIELD {
+                        cparam
+                    } else {
+                        format!("a part of {cparam}")
+                    };
+                    format!(
+                        "{fname} hands {cparam} to a function value it cannot see into, which \
+                         may grow or remove from it while {vparam} still references an element \
+                         of it, so a write through {vparam} would be lost. Pass the INDEX \
+                         instead and read the element again after the call"
                     )
                 } else if cause == ViewCause::Released {
                     format!(
