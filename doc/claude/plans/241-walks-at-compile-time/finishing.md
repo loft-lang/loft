@@ -46,7 +46,7 @@ consumer's tree is read-only here.
 | class | census reason | cases | real use | route |
 |---|---|---|---|---|
 | **A move in the walk's own body** (P1b step b), with nested walks of one vector and a slice whose end moves (F5) and the loop variable after the move (P3) | `move_body` | @PLN236 `follow/w1` `w2` `w3` `w4` `w7` `u1` `u8` `v1` `v2`; `full/f10`; [`f5`](probes/f5_nested_walks_of_one_vector.loft) | none measured; it is the idiom readers bring from other languages | **form**: the fix-up of the README's lowering table beside each move, for every place the frame holds.  Every mover and every place is in one frame, so the proof is local |
-| **A vector held in another that grows** | `holder` | [`h7`](probes/h7_a_holder_grows_under_the_walk.loft) | none | **form**: the walk reads its vector through its place (the holder and the index) at each step.  No index changes, so no fix-up is needed |
+| **A vector held in another that grows** | `holder` | [`h7`](probes/h7_a_holder_grows_under_the_walk.loft) | none | **form**: the walk reads its vector through its place (the holder and the index) at each step.  Growth changes no index, so no fix-up is needed.  An insert or a removal in the holder before the walked vector, or of the vector itself, registers as `move_body` ([`h8`](probes/h8_the_holder_inserts_before_the_walked_vector.loft), [`h9`](probes/h9_the_holder_removes_before_the_walked_vector.loft), [`h10`](probes/h10_the_walked_vector_leaves_its_holder.loft)).  The table follows the vector, not the index that named it, so the holder's index takes item 1's fix-up |
 | **Two parameters that may name one store** (F2) | `move_param`, `move_param_type_unknown` | [`f2b`](probes/f2b_one_vector_through_two_parameters.loft)–`f2f`, `probes/p1a/` | **real**: 19 walks in selfhost, 1 in the tile-world game | **a finer proof, then the table**: see § F2 |
 | **A move in a callee** (P2), two calls deep (F6) | `move_callee` | `follow/w5` `u3` `k4`; [`f6`](probes/f6_a_move_two_calls_deep.loft) | none | **the table**, unless @PLN239's variant *by index, followed* exists for its own reasons: then the callee's fix-up is that variant's (README § The lowering).  This plan builds no variant machinery |
 | **A move through a function value** | `call_ref` | `follow/w6` | none | **the table**: an unresolved function value hides what it moves |
@@ -88,6 +88,35 @@ reach: their callers are not in view.  That is the table's purpose.
 Rejected: twins along each chain (139–167 functions copied per program, and the count would not
 drop); apartness as a contract checked across units; `const` read as "shares no store".  Each
 of these is a new structure or a new rule, built to avoid the table.
+
+## Cases still to write
+
+Each case is written first, hand-computed in its header and run on both backends with the
+table, before its form is built (README § Phases: each cell becomes a suite cell with a
+falsified receipt).
+
+**A move in the walk's own body** — the lowering table's rows with no case yet:
+- an insert ahead of the place (`j > i`);
+- an append in the body (growth: no index changes);
+- two moves in one step (two removals, or a removal and an insert);
+- a move inside an inner loop that is not a walk (`while` removing several);
+- a reverse walk with a removal before and after its place;
+- nested walks with the removal between the two places (ahead of the outer, before the inner);
+- a removal through another name of the walked vector in the same frame (a `&` link);
+- a walk over a vector of text (the element the keep place holds);
+- `#last` read after a move in the same step.
+
+**A vector held in another**: a holder that is a record's field in a vector
+(`rs[i].items` while `rs` grows or moves).
+
+**F2's finer proof**, one cell that clears and one that keeps for each step:
+- two different fields of one variable of the same vector type (`f(x.a, x.b)`: clears), and a
+  field with its whole (`f(x.a, x)`: keeps; `c1d` keeps two links into one record);
+- a choice whose every arm is apart (clears), and one with an arm that shares (keeps);
+- an operator's result: a concatenation, a new store (clears); a `??` default rooted at either
+  side (keeps when either shares).
+
+The classes the table keeps (§ The classes) have their cases.
 
 ## The order to close
 
