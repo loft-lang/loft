@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a removal under a walk, followed at compile time (README.md § C13 steps 4 and 5).
+// `u8` by hand with no table: the walk's element is (v, at); a removal the frame sees carries its fix-up — one off when it lies before, the value kept in a place of the element's own shape (a one-element vector the frame owns) and the link re-aimed at it when it IS the element (C14, G2) — and every use is a plain link use.  Second line: the same body removing the current element, whose write lands in the kept value.
+// EXPECT: one:11 three:13 four:14 / one:11 three:13 four:14 kept:two:12
+struct Rec { n: integer, t: text }
+fn mk() -> vector<Rec> { [Rec { n: 1, t: "one" }, Rec { n: 2, t: "two" }, Rec { n: 3, t: "three" }, Rec { n: 4, t: "four" }] }
+fn names(v: vector<Rec>) -> text { r = ""; for e in v { if r != "" { r += " "; } r += "{e.t}:{e.n}"; } r }
+fn walk(own: boolean) -> text {
+  v = mk(); keep = [Rec { n: 0, t: "" }]; i = 0;
+  while i < len(v) {
+    at = i; next = i + 1;
+    e = &v[at];
+    hit = if own { e.n == 2 } else { e.n == 1 };
+    if hit {
+      j = 1;
+      if j == at { keep[0] = v[at]!; v.remove(j); e = &keep[0]; next = at; }
+      else { v.remove(j); if j < at { at -= 1; next = at + 1; } e = &v[at]; }
+    }
+    e.n += 10;
+    i = next;
+  }
+  if own { "{names(v)} kept:{keep[0].t}:{keep[0].n}" } else { names(v) }
+}
+fn main() { println("{walk(false)} / {walk(true)}"); }

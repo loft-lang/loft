@@ -1,0 +1,127 @@
+// P4 S4 against @PLN236 C13 step 2: one callee that needs BOTH variant modes, written by hand.
+// `plant` (v1-variant-crossing-src.loft) takes an element of a vector by `&` and grows that
+// vector (C13 step 2: the element becomes its container and an index), and answers its tree
+// argument or a fresh node, which the caller stores back (P4 S4: the argument moves).
+// Guards @FR-F-ParamHeap (a parameter's store is the caller's: the move is taken only where
+// no other name reaches the argument's store) and @FR-B-Ref-Reshape (a growth changes no
+// position: the element is the one at its index after it).
+//
+// Four forms of the same four inserts (50, 20, 70, 60), slot 1 linked, slots' hits 1 2 3:
+//   A  the tree is stored OUTSIDE the linked slot (`y.spare`)
+//   B  the tree is stored INSIDE the linked slot (`y.slots[1].tree`): the by-index
+//      parameter reaches the store-back argument's place
+//   share  the tree parameter is the caller's store, as today
+//   move   the caller empties the place, hands the tree in, stores the answer
+//
+// Hand-computed.  Calls per insert 1 2 2 3 = 8; each call +1, each new leaf +100 and one
+// appended slot whose hits is the key; a call that reads a tree in its slot +1000.
+//   slot 1 without the read: 2 + 8 + 400 = 410; all slots: 1 + 410 + 3 + 200 = 614
+//   B share: the slot holds its tree in 7 of the 8 calls: 7410, all slots 7614
+//   B move:  the place is empty during every call: 410, all slots 614
+// The tree is 50(20(. .) 70(60(. .) .)) in all four.
+// The move is spelled through a local (`r = f(m); place = r`): the direct store-back of a
+// moved-out child is v2-moved-child-stored-back.loft's cell.
+//
+//   A share  410 7 614     A move  410 7 614     -- the move cannot be observed: take it
+//   B share 7410 7 7614    B move  410 7 614     -- it can: the move body is declined
+struct Node { key: integer, left: Node?, right: Node? }
+struct Slot { hits: integer, tree: Node? }
+struct Yard { slots: vector<Slot>, spare: Node? }
+
+fn show(t: Node?) -> text {
+  if t == null { return "."; }
+  "{t.key}({show(t.left)} {show(t.right)})"
+}
+
+// By index, the tree shared: the store-back writes the place the argument was read from.
+fn plant_share(all: &vector<Slot>, i: integer, t: Node?, k: integer) -> Node? {
+  all[i].hits += 1;
+  if all[i].tree != null { all[i].hits += 1000; }
+  if t == null {
+    all += [Slot { hits: k, tree: null }];
+    all[i].hits += 100;
+    return Node { key: k, left: null, right: null };
+  }
+  if k < t.key {
+    t.left = plant_share(all, i, t.left, k);
+  } else {
+    t.right = plant_share(all, i, t.right, k);
+  }
+  t
+}
+
+// By index, the tree moved: the caller empties the place before the call.
+fn plant_move(all: &vector<Slot>, i: integer, t: Node?, k: integer) -> Node? {
+  all[i].hits += 1;
+  if all[i].tree != null { all[i].hits += 1000; }
+  if t == null {
+    all += [Slot { hits: k, tree: null }];
+    all[i].hits += 100;
+    return Node { key: k, left: null, right: null };
+  }
+  if k < t.key {
+    m = t.left;
+    t.left = null;
+    r = plant_move(all, i, m, k);
+    t.left = r;
+  } else {
+    m = t.right;
+    t.right = null;
+    q = plant_move(all, i, m, k);
+    t.right = q;
+  }
+  t
+}
+
+fn yard() -> Yard {
+  Yard {
+    slots: [Slot { hits: 1, tree: null }, Slot { hits: 2, tree: null }, Slot { hits: 3, tree: null }],
+    spare: null
+  }
+}
+
+fn total(y: Yard) -> integer {
+  sum = 0;
+  for s in y.slots { sum += s.hits; }
+  sum
+}
+
+// One cell per run: `loft v1-variant-crossing-hand.loft A-move`; no argument runs all four.
+fn main(args: vector<text>) {
+  pick = if len(args) > 0 { args[0] } else { "" };
+  keys = [50, 20, 70, 60];
+
+  if pick == "" or pick == "A-share" {
+    a = yard();
+    for k in keys { a.spare = plant_share(a.slots, 1, a.spare, k); }
+    println("A share {a.slots[1].hits} {len(a.slots)} {total(a)} {show(a.spare)}");
+  }
+
+  if pick == "" or pick == "A-move" {
+    b = yard();
+    for k in keys {
+      m = b.spare;
+      b.spare = null;
+      r = plant_move(b.slots, 1, m, k);
+      b.spare = r;
+    }
+    println("A move  {b.slots[1].hits} {len(b.slots)} {total(b)} {show(b.spare)}");
+  }
+
+  if pick == "" or pick == "B-share" {
+    c = yard();
+    for k in keys { c.slots[1].tree = plant_share(c.slots, 1, c.slots[1].tree, k); }
+    println("B share {c.slots[1].hits} {len(c.slots)} {total(c)} {show(c.slots[1].tree)}");
+  }
+
+  if pick == "" or pick == "B-move" {
+    d = yard();
+    for k in keys {
+      m2 = d.slots[1].tree;
+      d.slots[1].tree = null;
+      r2 = plant_move(d.slots, 1, m2, k);
+      d.slots[1].tree = r2;
+    }
+    println("B move  {d.slots[1].hits} {len(d.slots)} {total(d)} {show(d.slots[1].tree)}");
+  }
+}

@@ -1036,7 +1036,9 @@ impl Run<'_> {
             // A reference WRITTEN into a slot is handed over, not read: the record (written)
             // and the offset are uses, the value's store is not touched.
             let (s, mut vals) = self.args(&args[..2], st)?;
-            let (s, value) = self.eval(&args[2], s)?;
+            let (mut s, value) = self.eval(&args[2], s)?;
+            // The graphs still follow what the value names into the slot (`Run::operand`).
+            self.shapes_arg(&mut s, &args[2]);
             vals.push(value);
             (s, vals)
         } else {

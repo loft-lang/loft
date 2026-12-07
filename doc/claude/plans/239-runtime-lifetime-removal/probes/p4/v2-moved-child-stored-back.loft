@@ -1,0 +1,14 @@
+// P4 S4: the move written by hand — a child read out, its place emptied, the call's answer
+// stored back into the place.  Guards @FR-F-ParamHeap: the callee answers its argument, the
+// caller's own store, so the store-back must not release what `m` still holds.
+// Hand-computed: the child with key 2 is back in its place: `2`, no store freed twice.
+// Spelled through a local (`r = same(m); t.left = r;`) it answers 2 with every store freed once.
+struct Node { key: integer, left: Node?, right: Node? }
+fn same(t: Node?) -> Node? { t }
+fn main() {
+  t = Node { key: 1, left: Node { key: 2, left: null, right: null }, right: null };
+  m = t.left;
+  t.left = null;
+  t.left = same(m);
+  println("{t.left.key ?? -1}");
+}

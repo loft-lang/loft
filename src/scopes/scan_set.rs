@@ -1674,9 +1674,17 @@ impl Scopes<'_> {
             // source, which is the container one view out (`@FR-P-Cap-View`).
             // `@FR-I-Item`: a loop variable bound from `{id}#cur` may hold a parser dep on the
             // loop's temp (`_vector_N` or `_hash_scratch_N`) rather than on `cause.container`.
+            // `@FR-B-Copy`: a dep THIS bind's value does not read is another bind's.  A body
+            // local bound in two loops is one variable to the parser, which keeps the LAST
+            // bind's deps; the `(B-Scope)` split comes later.  Declined on it, the first
+            // loop's view of a container it empties stayed a view and read the released
+            // child.  `LOFT_NO_OTHER_BIND_DEP=1` declines on it again.
             && (is_loop_view
                 || function.tp(v).depend().iter().all(|d| {
-                    *d == container || function.tp(container).depend().contains(d)
+                    *d == container
+                        || function.tp(container).depend().contains(d)
+                        || (!crate::keys::other_bind_dep_off()
+                            && !unspanned_value.reads_var(*d))
                 }))
         {
             let vname = function.name(v).to_string();

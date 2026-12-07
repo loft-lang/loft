@@ -4462,8 +4462,12 @@ impl Parser {
                 // in their bare spelling only, so a `boolean?` member would miss its arm and
                 // fall to the generic truthiness convert, where `false` reads as absent.
                 let nullable = matches!(elem_tp, Type::Optional(_));
+                let linked = self.out_of_line_tuple_member(d_nr, i, elem_tp, off, src);
                 let elem_tp = elem_tp.base();
-                let member = self.get_val(elem_tp, nullable, off, src.clone(), u32::MAX);
+                let member = match linked {
+                    Some(read) => read,
+                    None => self.get_val(elem_tp, nullable, off, src.clone(), u32::MAX),
+                };
                 // A member that is itself a tuple is bound first, for the reason the stack
                 // arm binds one: the tuple arms address members through a VAR, and a member
                 // read is a call.

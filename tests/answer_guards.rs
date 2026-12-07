@@ -18,8 +18,12 @@
 //!   entry put goes, each `OpFreeRefIfDistinct(c, w)` is `OpFreeRef(w)`, and `OpPutRef(w, c)`
 //!   follows each rebind; a rebind to another parameter keeps the guards.
 //!
+//! - The read use (@PLN239 P4 S3): the same live-buffer guard where the call sits inside a
+//!   statement (a format string, an `if` condition, an inline container) and the pooled buffer
+//!   is made live in an enclosing list; a buffer still null at the call keeps its guard.
+//!
 //! `LOFT_NO_ANSWER_GUARDS=1` keeps the first two guards, `LOFT_NO_LIVE_BUFFER_GUARDS=1` the
-//! third and `LOFT_NO_PARAM_REBIND_OWNER=1` the fourth; the values and the store census of both cells are
+//! third, `LOFT_NO_BUFFER_AT_CALL=1` the read use's and `LOFT_NO_PARAM_REBIND_OWNER=1` the fourth; the values and the store census of both cells are
 //! the scripts' own (`158-mint-window.loft`, `1550-a-view-of-one-of-several-arguments-is-copied.loft`).
 use std::path::{Path, PathBuf};
 
@@ -37,6 +41,7 @@ fn introspect(file: &str, env: &[(&str, &str)]) -> String {
         .env_remove("LOFT_NO_ANSWER_GUARDS")
         .env_remove("LOFT_NO_BUFFER_GUARDS")
         .env_remove("LOFT_NO_LIVE_BUFFER_GUARDS")
+        .env_remove("LOFT_NO_BUFFER_AT_CALL")
         .env_remove("LOFT_NO_PARAM_REBIND_OWNER")
         .arg("introspect")
         .arg(script(file));
@@ -133,6 +138,51 @@ fn a_guard_over_a_call_answering_the_live_buffer_goes() {
     assert!(
         c4.contains(guard),
         "c4 IR: a callee with an exit answering another store keeps the guard\n{c4}"
+    );
+}
+
+#[test]
+fn a_read_of_a_call_over_a_live_buffer_frees_nothing() {
+    let file = "239-a-read-of-a-call-over-a-live-buffer-frees-nothing.loft";
+    let pins = [
+        (
+            "n_r1",
+            "OpFreeRefIfDistinct(__ref_p2_1(6), __ref_2(1));",
+            "a format string",
+        ),
+        (
+            "n_r2",
+            "OpFreeRefIfDistinct(__lift_1(5), __ref_1(1));",
+            "an `if` condition",
+        ),
+        (
+            "n_r3",
+            "OpFreeRefIfDistinct(__ref_p2_1(7), __ref_1(1));",
+            "an inline container",
+        ),
+    ];
+    let kept = introspect(file, &[("LOFT_NO_BUFFER_AT_CALL", "1")]);
+    let on = introspect(file, &[]);
+    for (f, guard, shape) in pins {
+        assert!(
+            ir_section(&kept, f).contains(guard),
+            "{f} IR under the switch: the guard over a call in {shape}"
+        );
+        let ir = ir_section(&on, f);
+        assert!(
+            ir.contains("= n_promoted(t(3), __ref_") && !ir.contains(guard),
+            "{f} IR: the call in {shape} answers the live buffer, and its guard is gone\n{ir}"
+        );
+    }
+    let k1 = ir_section(&on, "n_k1");
+    assert!(
+        k1.contains("OpFreeRefIfDistinct(__ref_p2_1(7), __ref_1(1));"),
+        "k1 IR: a callee with an exit answering another store keeps the guard\n{k1}"
+    );
+    let k2 = ir_section(&on, "n_k2");
+    assert!(
+        k2.contains("OpFreeRefIfDistinct(b(2), __ref_2(1));"),
+        "k2 IR: a buffer still null at the call keeps the guard over the callee's own store\n{k2}"
     );
 }
 

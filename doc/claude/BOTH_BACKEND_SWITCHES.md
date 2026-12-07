@@ -508,6 +508,16 @@ held, neither written since, leaves the loop variable a view (`scopes::index_pro
 loop variable that reads or writes the wrong element after a removal in its walk.  Guards
 `loft-suite/rules/iteration/I-Item/a-removal-proved-after-the-current-element-leaves-the-loop-variable-a-view.loft`.
 
+**A walk's index follows a move before its element (`@FR-I-Index`, default-ON, both backends,
+parser):** each insert and removal in a registered walk's body that names the walked vector —
+by the walk's own place resolution, so a literal, a parameter or a field source counts — gets
+its fix-up beside it (`Parser::follow_moves_before_the_element`, `src/parser/walk_follow.rs`):
+`x#index` one off where the move lies before `x`.  **`LOFT_NO_WALK_MOVE_FOLLOW=1`** writes no
+fix-up, so `v.remove(0); v[e#index].n = 20` writes the element after `e`.  Guards
+`loft-suite/rules/iteration/I-Index/a-walks-index-follows-a-move-before-its-element.loft`; the
+removal proof keeping its facts across the fix-up (`index_proof::Prover::lowers`):
+`…/I-Item/a-removal-proved-after-the-current-element-leaves-the-loop-variable-a-view.loft`.
+
 **A match lowered once per arm (`@FR-M-Once`, default-ON, both backends, parse time):** a
 guarded arm folds its guard into its own condition (`parser::control::guarded_arm`), so a
 failed guard reaches the next arm by control flow and no arm is lowered twice;
@@ -699,7 +709,10 @@ release that appeared with that pass.  The falsifiers are `LOFT_STRICT_STORES=1`
 | `LOFT_NO_BUFFER_GUARDS=1` | `opt::buffer_guards` | a call-buffer guard over a buffer the caller never puts a store in: the guard goes, or becomes the plain free of the answer | `LOFT_BUFFER_GUARDS=report` |
 | `LOFT_NO_ANSWER_GUARDS=1` | `opt::buffer_guards` | the guard over an answer that IS the buffer (`v = {…; buf}`, neither slot written before the guard): it goes; the guard over a local only ever minted into, against a witness only ever minted into or a by-value parameter: the plain free | `LOFT_BUFFER_GUARDS=report` |
 | `LOFT_NO_LIVE_BUFFER_GUARDS=1` | `opt::buffer_guards` | the guard over `v = f(…, b)`, `b` the caller's buffer made live just before (minted or cleared), `f` answering its buffer on every exit (`answers_live_buffer`): it goes | `LOFT_BUFFER_GUARDS=trace` lists the ones it removes; `LOFT_LIVE_BUFFER_MISSES=1` the ones it keeps, and why |
+| `LOFT_NO_BUFFER_AT_CALL=1` | `opt::buffer_guards` | the live-buffer guard where the call sits inside a statement (a format string, an `if` condition, an inline container) or `b` is made live in an enclosing list (the mint-if-absent `else null` form too): it goes; off, only the call bound as its own statement, `b` made live in the same list | `LOFT_LIVE_BUFFER_MISSES=1` names a buffer still null at the call apart (`null at the call`) |
 | `LOFT_NO_PARAM_REBIND_OWNER=1` | `opt::param_rebind` | a heap parameter rebound to stores of the callee's own (a mint, a call answering a fresh buffer, a vector's new backing, `null`, a copy of another variable, a variant literal), read nowhere after its release: its entry witness owns the rebound store, and every `OpFreeRefIfDistinct(c, w)` is `OpFreeRef(w)` | `LOFT_PARAM_REBIND=report` lists the parameters, `=misses` the kept ones and why |
+| `LOFT_NO_OTHER_BIND_DEP=1` | `scopes::scan_set` (the view walk's copy at a bind) | a view the walk orders copied, where the variable carries a dep its bind's value does not read (another bind's: a body local bound in two loops keeps the last bind's deps): it is declined and stays a view of a container it empties; on, it is copied (`@FR-B-Copy`) | the cell `loft-suite/rules/binding/B-Copy/a-body-local-bound-in-two-loops-copies-in-each.loft` (`@catches: LOFT_NO_OTHER_BIND_DEP`) |
+| `LOFT_NO_WRITE_BACK_FOREIGN_ARG=1` | `Parser::write_back_call` | `h.f = g(a)` with `g` answering an argument outside `h`'s store (a local, a parameter, an element or field of another container, a call's temporary): it takes the borrowed write-back, whose release frees that argument under its owner; on, the plain assignment copies | the cell `loft-suite/rules/binding/B-OutOfLine/a-call-answering-an-argument-from-another-store-is-copied-into-the-field.loft` (`@catches: LOFT_NO_WRITE_BACK_FOREIGN_ARG`) |
 | `LOFT_NO_NULL_VECTOR_PARAM_DETACH=1` | `Parser::rebind_local_heap_param` | a vector parameter rebound to `null` is detached and witnessed like every other heap parameter rebind (`@FR-F-ParamRebind`); off, the bare bind's stashed displaced free releases the caller's vector on the interpreter | the guard `tests/scripts/2774-a-vector-parameter-rebound-to-null-keeps-the-callers-vector.loft` |
 | `LOFT_NO_PREBUILD_GUARDS=1` | `opt::prebuild_guards` | a closure build's displaced-capture release where the build runs once per frame: the guard goes | — |
 | `LOFT_NO_ALIAS_GUARDS=1` | `opt::alias_guards` | a guard between two names that no route in the function can make one store (Sets, calls naming two stores, type deps; every argument and captured local counted as one): the free plain, the hook unguarded | `LOFT_ALIAS_GUARDS=report` |
@@ -742,6 +755,10 @@ compiler proves still names the record, with no test at run time, and refuses wh
 tell.  **`LOFT_NO_HOME_IN_PLACE=1`** reassigns such a local as any other: the reference reads
 the freed store
 (`loft-suite/rules/heap/H-RefHome/a-reassigned-home-local-writes-in-place-and-its-null-clears-the-references.loft`).
+A tuple local's member is no such local: its whole write is refused where a stored reference may
+name its record.  **`LOFT_NO_MEMBER_HOME_REFUSAL=1`** lets it through: the reference reads the
+freed store
+(`loft-suite/rules/heap/H-RefHome/a-whole-write-of-a-tuple-member-a-stored-reference-names-is-refused.loft`).
 
 **A field write frees a call's answer once (both backends, scope pass):** `OpSetChildRec`, like
 `OpCopyRecord` and `OpReplaceKeyed`, frees its source store under `COPY_FREE_SOURCE`, so the

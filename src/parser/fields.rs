@@ -3088,6 +3088,12 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         let mut tuple_elems = Vec::new();
         for (i, et) in elems_vec.iter().enumerate() {
             let off = u32::from(offsets[i]);
+            if let Some(read) =
+                self.out_of_line_tuple_member(tuple_d_nr, i, et, off, &Value::Var(var))
+            {
+                tuple_elems.push(read);
+                continue;
+            }
             // @PLN25 — a member declared `S?` is STORED as the tagged `__nullable<S>`, so its
             // bytes at `off` are the discriminant followed by the payload.  Reading them as a
             // dense `S` starts one field early AND cannot spell absence, which is why an
@@ -3197,8 +3203,34 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         } else {
             crate::data::element_stack_offsets(elems)[idx] as u32
         };
+        if let Some(read) = self.out_of_line_tuple_member(d_nr, idx, &elems[idx], offset, &base) {
+            return read;
+        }
         let nullable = matches!(elems[idx], Type::Optional(_));
         self.get_val(&elems[idx], nullable, offset, base, u32::MAX)
+    }
+
+    /// `@FR-L-OutOfLine`, `@C182` — member `idx` of the record-backed tuple `d_nr` read at
+    /// `offset` off `base`, where it is a LINK WORD: a `τ?` of a type on a size cycle, as the
+    /// struct field is, which the tuple's builder writes as one (`OpChildRecInPlace`).  It
+    /// reads as a field's does, the child record it names.  `None` for a member held in
+    /// line.  The one answer every read of a tuple member asks — the projection, a place
+    /// pattern, a destructuring bind: read in line, it named the link word's own bytes as a
+    /// record (@PLN236 P2 probe `a12_tuple`).
+    pub(crate) fn out_of_line_tuple_member(
+        &mut self,
+        d_nr: u32,
+        idx: usize,
+        elem: &Type,
+        offset: u32,
+        base: &Value,
+    ) -> Option<Value> {
+        if d_nr == u32::MAX || !self.data.field_is_out_of_line(d_nr, idx) {
+            return None;
+        }
+        self.expr_not_null = false;
+        self.expr_not_null_name.clear();
+        Some(self.out_of_line_read(elem, offset, base.clone()))
     }
 
     /// [`Self::stored_tuple_member_place`] for an element of a tuple of a TYPE VARIABLE

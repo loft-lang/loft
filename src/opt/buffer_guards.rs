@@ -41,9 +41,16 @@
 //!   `v = f(…, b)` where `f` answers its buffer on every exit ([`answers_live_buffer`]), then
 //!   `OpFreeRefIfDistinct(v, b)` or `(b, v)`, with neither slot written between: `v` names
 //!   `b`'s store at the guard, which never frees, and goes.
+//! - **Read through the enclosing lists (@PLN239 P4 S3).**  A call whose answer is only read
+//!   sits inside a statement — an assert's condition, a format string, an inline container —
+//!   and its pooled buffer is made live in an enclosing list.  The same rule, with `b`'s state
+//!   at the call read back through every enclosing list ([`state_at`]: a loop on the way that
+//!   writes `b` anywhere makes it unknown), the mint-if-absent `else null` form read as live,
+//!   and the call anywhere in the statement that runs it on every run ([`binding_call`]).
 //!
 //! `LOFT_BUFFER_GUARDS=report` lists each decided guard without changing it; `LOFT_NO_BUFFER_GUARDS=1`
-//! keeps every guard, `LOFT_NO_LIVE_BUFFER_GUARDS=1` the live-buffer ones; `LOFT_BUFFER_GUARDS=trace`
+//! keeps every guard, `LOFT_NO_LIVE_BUFFER_GUARDS=1` the live-buffer ones, `LOFT_NO_BUFFER_AT_CALL=1`
+//! the ones only S3 reads; `LOFT_BUFFER_GUARDS=trace`
 //! lists the live-buffer guards as it removes them, `LOFT_LIVE_BUFFER_MISSES=1` the ones it keeps
 //! and why.
 
@@ -386,7 +393,9 @@ fn buffer_mint_if_absent(n: &Value, buf: u16, mint: u32) -> bool {
 
 /// Does statement `op` leave `b` naming a live store: the pooled buffer's `if
 /// OpRefIsNull(b) { OpDatabase(b, …) } else OpClear…(b, …)`, or a plain `OpDatabase(b, …)`?
-fn makes_live(op: &Value, b: u16, data: &Data) -> bool {
+/// `wide` (@PLN239 P4 S3) also takes the mint-if-absent `if OpRefIsNull(b) { OpDatabase(b, …)
+/// } else null`: after either arm `b` names a store.
+fn makes_live(op: &Value, b: u16, data: &Data, wide: bool) -> bool {
     let is_b = |a: &Value| matches!(a.unspan(), Value::Var(x) if *x == b);
     // A mint arm is a block or an `Insert` of statements: its last one mints.
     let last = |v: &Value| -> Value {
@@ -404,85 +413,395 @@ fn makes_live(op: &Value, b: u16, data: &Data) -> bool {
             matches!(cond.unspan(), Value::Call(f, a)
                 if data.def(*f).name() == "OpRefIsNull" && a.len() == 1 && is_b(&a[0]))
                 && mint(then)
-                && matches!(last(other), Value::Call(f, a)
+                && (matches!(last(other), Value::Call(f, a)
                     if data.def(f).name().starts_with("OpClear") && a.first().is_some_and(is_b))
+                    || (wide && matches!(other.unspan(), Value::Null)))
         }
         _ => mint(op),
     }
 }
 
-/// The live-buffer guards: in every statement list, `b` made live ([`makes_live`]), then
-/// `Set(v, f(…, b))` with `f` answering its buffer ([`answers_live_buffer`]), then the guard
-/// `OpFreeRefIfDistinct(v, b)` or `(b, v)`, with neither slot written between.  Each such guard
-/// is removed (or, in report mode, listed); answers how many.
-fn drop_live_buffer(code: &mut Value, guarded: u32, data: &Data, name: &str, mode: Live) -> usize {
-    let mut total = 0;
-    code.map_nodes(&mut |n| {
-        let (Value::Block(bl) | Value::Loop(bl)) = n else {
-            return;
-        };
-        let ops = &mut bl.operators;
-        let mut gone: Vec<usize> = Vec::new();
-        for i in 0..ops.len() {
-            let Value::Set(v, val) = ops[i].unspan() else {
-                continue;
-            };
-            let Value::Call(f, args) = tail(val) else {
-                continue;
-            };
-            let Some(Value::Var(b)) = args.last().map(Value::unspan) else {
-                continue;
-            };
-            let (v, b, f) = (*v, *b, *f);
-            if v == b || args[..args.len() - 1].iter().any(|a| a.reads_var(b)) {
-                continue;
+/// What a call's buffer `b` holds where the call runs (@PLN239 P4 S3).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BufState {
+    /// A store: made live by a statement every run passes ([`makes_live`]), untouched since.
+    Live,
+    /// Nothing: last set to null, untouched since.  The callee then mints a store of its own,
+    /// which the guard frees, so the guard stays (`LOFT_LIVE_BUFFER_MISSES` names it apart).
+    Null,
+    /// Anything else — written another way, or not reached by a statement the walk reads.
+    Unknown,
+}
+
+/// What a node's ancestors evaluate before it, as far as the buffer's state goes.
+enum Frame<'a> {
+    /// A statement list: the statements before this one, and — for a loop body — the buffers
+    /// the body writes anywhere, which a later pass round brings back to this statement.
+    List {
+        before: &'a [Value],
+        loop_writes: Option<&'a [u16]>,
+    },
+    /// Siblings evaluated first: an `if`'s condition before its arms, earlier call arguments.
+    Before(&'a [Value]),
+    /// A node with one child, or a transparent one.
+    Pass,
+    /// A shape this walk does not read (an iterator's parts): its state is unknown.
+    Opaque,
+}
+
+/// The chain of [`Frame`]s from a node up to the function body.
+struct Ctx<'a> {
+    frame: Frame<'a>,
+    up: Option<&'a Ctx<'a>>,
+}
+
+/// The last statement in `before` that touches `b`'s slot decides its state; `None` where none
+/// does.  `wide` reads the mint-if-absent as live and a null set as null; without it (S1's
+/// rule) only the live forms answer, and any other write is unknown.
+fn scan_back(before: &[Value], b: u16, data: &Data, wide: bool) -> Option<BufState> {
+    for op in before.iter().rev() {
+        if makes_live(op, b, data, wide) {
+            return Some(BufState::Live);
+        }
+        if wide
+            && matches!(op.unspan(), Value::Set(x, v) if *x == b
+                && (matches!(v.unspan(), Value::Null)
+                    || matches!(v.unspan(), Value::Call(d, a) if a.is_empty()
+                        && data.def(*d).name() == "OpNullRefSentinel")))
+        {
+            return Some(BufState::Null);
+        }
+        if writes_slot(op, b, data, false) {
+            return Some(BufState::Unknown);
+        }
+    }
+    None
+}
+
+/// `b`'s state where statement `i` of `ops` runs, `ops` a list under `up`: read back through
+/// the list, then through every enclosing node (@PLN239 P4 S3).  A loop on the way whose body
+/// writes `b` anywhere makes it unknown unless a statement inside that body already decided.
+/// Without `wide`, only the list itself is read: S1's same-list rule.  The fallback is
+/// `Unknown`, which keeps the guard: an unread shape can only keep a run-time test.
+fn state_at(
+    ops: &[Value],
+    i: usize,
+    loop_writes: Option<&[u16]>,
+    up: Option<&Ctx<'_>>,
+    b: u16,
+    data: &Data,
+    wide: bool,
+) -> BufState {
+    if let Some(s) = scan_back(&ops[..i], b, data, wide) {
+        return s;
+    }
+    if !wide || loop_writes.is_some_and(|w| w.contains(&b)) {
+        return BufState::Unknown;
+    }
+    let mut c = up;
+    while let Some(cx) = c {
+        match &cx.frame {
+            Frame::List {
+                before,
+                loop_writes,
+            } => {
+                if let Some(s) = scan_back(before, b, data, wide) {
+                    return s;
+                }
+                if loop_writes.is_some_and(|w| w.contains(&b)) {
+                    return BufState::Unknown;
+                }
             }
-            // `b` live at the call: made live earlier in this list, untouched since.
-            let live = ops[..i]
+            Frame::Before(xs) => {
+                if xs.iter().any(|x| writes_slot(x, b, data, false)) {
+                    return BufState::Unknown;
+                }
+            }
+            Frame::Pass => {}
+            Frame::Opaque => return BufState::Unknown,
+        }
+        c = cx.up;
+    }
+    BufState::Unknown
+}
+
+/// The fixed inputs of [`drop_live_buffer`]'s walk.
+struct Walk<'d> {
+    data: &'d Data,
+    d: u32,
+    guarded: u32,
+    mode: Live,
+    /// @PLN239 P4 S3: the buffer's state read through the enclosing lists, and the call
+    /// anywhere in the statement that runs it.
+    wide: bool,
+    /// The buffers some call in the function is handed: the slots a loop's writes are read for.
+    buffers: Vec<u16>,
+}
+
+/// The live-buffer guards (@PLN239 P4 S1, widened by S3): a guard `OpFreeRefIfDistinct(v, b)`
+/// or `(b, v)`, `v` bound by `f(…, b)` in an earlier statement of the guard's list
+/// ([`binding_call`]) with neither slot written between, `b` live where that statement runs
+/// ([`state_at`]) and `f` answering its buffer on every exit ([`answers_live_buffer`]): `v` names
+/// `b`'s store at the guard, which never frees, and goes.  S1 read only the `Set` itself and the
+/// statements before it in the same list; S3 (`LOFT_NO_BUFFER_AT_CALL=1` keeps S1's reach) reads
+/// the enclosing lists too, the mint-if-absent `else null` form, and a call inside the statement
+/// — an assert's condition, a format string, an inline container — which is where a call whose
+/// answer is only READ puts it.  A buffer still null at the call keeps its guard: the callee
+/// minted a store of its own, which the guard frees.
+///
+/// Each decided guard is removed (or, in report mode, listed); answers how many.
+fn drop_live_buffer(code: &mut Value, guarded: u32, data: &Data, d: u32, mode: Live) -> usize {
+    let wide = !crate::keys::env_set("LOFT_NO_BUFFER_AT_CALL");
+    let mut buffers: Vec<u16> = Vec::new();
+    code.any_node(&mut |n| {
+        if let Value::Set(_, val) = n
+            && let Value::Call(_, args) = tail(val)
+            && let Some(Value::Var(b)) = args.last().map(Value::unspan)
+            && !buffers.contains(b)
+        {
+            buffers.push(*b);
+        }
+        false
+    });
+    let w = Walk {
+        data,
+        d,
+        guarded,
+        mode,
+        wide,
+        buffers,
+    };
+    walk_guards(code, None, &w)
+}
+
+/// The recursion of [`drop_live_buffer`]: decide this node's list, then descend with each
+/// child's [`Frame`].
+fn walk_guards(n: &mut Value, up: Option<&Ctx<'_>>, walk: &Walk<'_>) -> usize {
+    let mut total = 0;
+    // A `Loop` is re-entered: the buffers its body writes anywhere.
+    let loop_writes: Option<Vec<u16>> = match &*n {
+        Value::Loop(bl) => Some(
+            walk.buffers
                 .iter()
-                .rposition(|op| makes_live(op, b, data))
-                .is_some_and(|k| {
-                    !ops[k + 1..i]
+                .copied()
+                .filter(|&b| {
+                    bl.operators
                         .iter()
-                        .any(|op| writes_slot(op, b, data, false))
-                });
-            let verdict = live_buffer_verdict(data, f, &mut Vec::new());
-            if !live || verdict.is_err() {
-                if mode == Live::Misses
-                    && ops[i + 1..]
-                        .iter()
-                        .any(|op| is_guard(op, guarded, v, b) || is_guard(op, guarded, b, v))
-                {
-                    let why = if live {
-                        verdict.err().unwrap_or("")
-                    } else {
-                        "not live"
-                    };
+                        .any(|op| writes_slot(op, b, walk.data, false))
+                })
+                .collect(),
+        ),
+        _ => None,
+    };
+    match n {
+        Value::Span(b) => total += walk_guards(&mut b.1, up, walk),
+        Value::Block(bl) | Value::Loop(bl) => {
+            total += decide_list(&mut bl.operators, loop_writes.as_deref(), up, walk);
+            for i in 0..bl.operators.len() {
+                let (before, rest) = bl.operators.split_at_mut(i);
+                let cx = Ctx {
+                    frame: Frame::List {
+                        before,
+                        loop_writes: loop_writes.as_deref(),
+                    },
+                    up,
+                };
+                total += walk_guards(&mut rest[0], Some(&cx), walk);
+            }
+        }
+        Value::Insert(items) => {
+            for i in 0..items.len() {
+                let (before, rest) = items.split_at_mut(i);
+                let cx = Ctx {
+                    frame: Frame::List {
+                        before,
+                        loop_writes: None,
+                    },
+                    up,
+                };
+                total += walk_guards(&mut rest[0], Some(&cx), walk);
+            }
+        }
+        Value::Call(_, items)
+        | Value::CallRef(_, items)
+        | Value::Tuple(items)
+        | Value::Parallel(items) => {
+            for i in 0..items.len() {
+                let (before, rest) = items.split_at_mut(i);
+                let cx = Ctx {
+                    frame: Frame::Before(before),
+                    up,
+                };
+                total += walk_guards(&mut rest[0], Some(&cx), walk);
+            }
+        }
+        Value::If(cond, then, other) => {
+            let cx = Ctx {
+                frame: Frame::Pass,
+                up,
+            };
+            total += walk_guards(cond, Some(&cx), walk);
+            let cx = Ctx {
+                frame: Frame::Before(std::slice::from_ref(&**cond)),
+                up,
+            };
+            total += walk_guards(then, Some(&cx), walk);
+            total += walk_guards(other, Some(&cx), walk);
+        }
+        _ => {
+            // One child (a `Set`, a `Return`, …) passes the state through; an iterator's parts
+            // run in an order this walk does not model, so they read it as unknown.
+            let frame = if matches!(n, Value::Iter(..)) {
+                Frame::Opaque
+            } else {
+                Frame::Pass
+            };
+            let cx = Ctx { frame, up };
+            n.for_each_child_mut(&mut |child| total += walk_guards(child, Some(&cx), walk));
+        }
+    }
+    total
+}
+
+/// The call that binds `v` inside statement `op`, run whenever `op` runs: `Set(v, f(…, b))`
+/// reached only through positions every run evaluates (a statement of a block, a bound value,
+/// a call argument, an `if` condition — never an `if` arm, a loop body or an iterator part),
+/// and the only write of `v`'s slot in `op`.  Answers `(f, b)`; `None` keeps the guard.  For
+/// S1's rule (`wide` off) `op` must be the `Set` itself.
+fn binding_call(op: &Value, v: u16, data: &Data, wide: bool) -> Option<(u32, u16)> {
+    fn always<'a>(n: &'a Value, v: u16, found: &mut Option<&'a Value>) {
+        match n {
+            Value::Span(b) => always(&b.1, v, found),
+            Value::Set(x, val) => {
+                if *x == v {
+                    *found = Some(n);
+                }
+                always(val, v, found);
+            }
+            Value::Block(bl) => bl.operators.iter().for_each(|o| always(o, v, found)),
+            Value::Insert(items)
+            | Value::Call(_, items)
+            | Value::CallRef(_, items)
+            | Value::Tuple(items) => items.iter().for_each(|o| always(o, v, found)),
+            Value::If(c, _, _) => always(c, v, found),
+            Value::Return(x) | Value::Drop(x) => always(x, v, found),
+            _ => {}
+        }
+    }
+    let set = if wide {
+        let mut writes = 0usize;
+        op.any_node(&mut |n| {
+            if writes_slot_here(n, v, data, false) {
+                writes += 1;
+            }
+            false
+        });
+        let mut found = None;
+        always(op, v, &mut found);
+        if writes != 1 {
+            return None;
+        }
+        found?
+    } else {
+        op.unspan()
+    };
+    let Value::Set(x, val) = set else {
+        return None;
+    };
+    let Value::Call(f, args) = tail(val) else {
+        return None;
+    };
+    let Some(Value::Var(b)) = args.last().map(Value::unspan) else {
+        return None;
+    };
+    if *x != v || *b == v || args[..args.len() - 1].iter().any(|a| a.reads_var(*b)) {
+        return None;
+    }
+    Some((*f, *b))
+}
+
+/// [`drop_live_buffer`]'s decision over one statement list: each guard `OpFreeRefIfDistinct`
+/// over the pair `(v, b)` in either order, with `v` bound by [`binding_call`] in the last
+/// earlier statement that writes either slot.
+fn decide_list(
+    ops: &mut Vec<Value>,
+    loop_writes: Option<&[u16]>,
+    up: Option<&Ctx<'_>>,
+    walk: &Walk<'_>,
+) -> usize {
+    let data = walk.data;
+    let name = data.def(walk.d).name();
+    let vars = data.def(walk.d).variables();
+    let mut total = 0;
+    let mut gone: Vec<usize> = Vec::new();
+    for gi in 0..ops.len() {
+        let Value::Call(op, args) = ops[gi].unspan() else {
+            continue;
+        };
+        let [first, second] = args.as_slice() else {
+            continue;
+        };
+        let (Value::Var(x), Value::Var(y)) = (first.unspan(), second.unspan()) else {
+            continue;
+        };
+        if *op != walk.guarded || x == y {
+            continue;
+        }
+        let (x, y) = (*x, *y);
+        // Which of the two is the answer: the one a call handed the other binds.
+        let found = [(x, y), (y, x)].into_iter().find_map(|(v, b)| {
+            let at = ops[..gi].iter().rposition(|st| {
+                writes_slot(st, v, data, false) || writes_slot(st, b, data, false)
+            })?;
+            if writes_slot(&ops[at], b, data, false) {
+                return None;
+            }
+            let (f, cb) = binding_call(&ops[at], v, data, walk.wide)?;
+            (cb == b).then_some((v, b, at, f))
+        });
+        let Some((v, b, at, callee)) = found else {
+            continue;
+        };
+        let decided = match state_at(ops, at, loop_writes, up, b, data, walk.wide) {
+            BufState::Live => match live_buffer_verdict(data, callee, &mut Vec::new()) {
+                Ok(()) if !crate::keys::env_set("LOFT_NO_LIVE_BUFFER_GUARDS") => {
+                    Ok("the live buffer")
+                }
+                Ok(()) => Err("live buffers kept"),
+                Err(why) => Err(why),
+            },
+            BufState::Null => Err("null at the call"),
+            BufState::Unknown => Err("not live"),
+        };
+        match decided {
+            Err(why) => {
+                if walk.mode == Live::Misses {
                     eprintln!(
-                        "live-buffer-miss\t{name}\t{}\tvar {v}\tvar {b}\t{why}",
-                        data.def(f).name()
+                        "live-buffer-miss\t{name}\t{}\t{}\t{}\t{why}",
+                        data.def(callee).name(),
+                        vars.name(v),
+                        vars.name(b)
                     );
                 }
-                continue;
             }
-            for (j, op) in ops.iter().enumerate().skip(i + 1) {
-                if is_guard(op, guarded, v, b) || is_guard(op, guarded, b, v) {
-                    if matches!(mode, Live::Report | Live::Trace) {
-                        eprintln!("buffer-guard\t{name}\tvar {v}\tvar {b}\tthe live buffer");
-                    }
-                    if matches!(mode, Live::Rewrite | Live::Trace) {
-                        gone.push(j);
-                    }
-                    total += 1;
-                    continue;
+            Ok(how) => {
+                if matches!(walk.mode, Live::Report | Live::Trace) {
+                    eprintln!(
+                        "buffer-guard\t{name}\t{}\t{}\t{how}",
+                        vars.name(v),
+                        vars.name(b)
+                    );
                 }
-                if writes_slot(op, v, data, false) || writes_slot(op, b, data, false) {
-                    break;
+                if matches!(walk.mode, Live::Rewrite | Live::Trace) {
+                    gone.push(gi);
+                }
+                if walk.mode != Live::Misses {
+                    total += 1;
                 }
             }
         }
-        remove_statements(ops, &gone);
-    });
+    }
+    remove_statements(ops, &gone);
     total
 }
 
@@ -516,8 +835,7 @@ fn live_buffer_misses(data: &Data, guarded: u32) {
             continue;
         }
         let mut code = data.def(d).code().clone();
-        let name = data.def(d).name().to_string();
-        drop_live_buffer(&mut code, guarded, data, &name, Live::Misses);
+        drop_live_buffer(&mut code, guarded, data, d, Live::Misses);
     }
 }
 
@@ -613,7 +931,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
             let name = data.def(d).name().to_string();
             total += drop_never_free(&mut code, guarded, data, report.then_some(&name));
             if !crate::keys::env_set("LOFT_NO_LIVE_BUFFER_GUARDS") {
-                total += drop_live_buffer(&mut code, guarded, data, &name, Live::from_env());
+                total += drop_live_buffer(&mut code, guarded, data, d, Live::from_env());
             }
             data.definitions[d as usize].code = code;
         }
