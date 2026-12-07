@@ -369,6 +369,10 @@ impl Parser {
     /// apart ([`Self::arguments_apart`]), each with the first reason found.  A pair that is
     /// absent is shown apart at every call that can reach the function.  The decline census
     /// lists them under `R-WalkPlain/apart-at-calls`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass over every call with its fixpoint; under active work on @PLN241 P1a"
+    )]
     fn param_pairs_shared_at_calls(&self) -> HashMap<(u32, u16, u16), &'static str> {
         let mut shared: HashMap<(u32, u16, u16), &'static str> = HashMap::default();
         // (callee, i, j) holds when (caller, p, q) does.

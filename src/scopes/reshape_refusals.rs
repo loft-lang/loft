@@ -721,13 +721,11 @@ fn def_reshape_refusals(
             Type::Hash(_, _, _) | Type::Index(_, _, _) | Type::Radix(_, _, _) | Type::Trie(_, _, _)
         );
         // The two causes destroy the place differently, so they read differently and have
-        // different ways out — but the verdict is the same.  A RECORD holds no elements to
-        // renumber: a call that reshapes one (`f = fn() { t.left = null; }`) writes a field of
-        // it, which reads as the overwrite it is.
-        let record_container = matches!(
-            crate::data::Type::peel_link(function.tp(d.container)),
-            Type::Reference(_, _) | Type::Enum(_, true, _)
-        );
+        // different ways out — but the verdict is the same.  A RECORD that holds no
+        // collection anywhere has no elements to renumber: a call that reshapes one (`f = fn()
+        // { t.left = null; }`) can only write a field of it, which reads as the overwrite it is.
+        let record_container =
+            record_without_collection(data, crate::data::Type::peel_link(function.tp(d.container)));
         let cause = if d.rebuilt_part
             || (record_container && matches!(d.cause, ViewCause::Reshaped))
         {
@@ -1182,4 +1180,43 @@ fn def_reshape_refusals(
     out.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.message.cmp(&b.message)));
     out.dedup_by(|a, b| a.line == b.line && a.message == b.message);
     out
+}
+
+/// Is `tp` a record — a struct, or a struct-enum through each of its variants — that holds no
+/// collection in any field, followed through the records its fields hold?  Such a record has
+/// no elements a removal could renumber.
+fn record_without_collection(data: &crate::data::Data, tp: &Type) -> bool {
+    fn walk(data: &crate::data::Data, tp: &Type, seen: &mut Vec<u32>) -> bool {
+        match tp.peel_optional().0.base() {
+            Type::Vector(..)
+            | Type::Sorted(..)
+            | Type::Index(..)
+            | Type::Radix(..)
+            | Type::Trie(..)
+            | Type::Hash(..)
+            | Type::Iterator(..)
+            | Type::Unknown(_) => false,
+            Type::Reference(d, _) | Type::Enum(d, true, _) => {
+                if seen.contains(d) {
+                    return true;
+                }
+                seen.push(*d);
+                let mut defs = vec![*d];
+                if data.def_type(*d) == crate::data::DefType::Enum {
+                    defs.extend(
+                        data.children_of(*d)
+                            .filter(|&c| data.def_type(c) == crate::data::DefType::EnumValue),
+                    );
+                }
+                defs.iter().all(|&def| {
+                    data.def(def)
+                        .attributes
+                        .iter()
+                        .all(|a| walk(data, &a.typedef, seen))
+                })
+            }
+            _ => true,
+        }
+    }
+    matches!(tp.base(), Type::Reference(..) | Type::Enum(_, true, _)) && walk(data, tp, &mut Vec::new())
 }
