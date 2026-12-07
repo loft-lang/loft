@@ -36,6 +36,10 @@ All notable changes to the loft language and interpreter.
   or named by no call, and a function a unit built without its callers exports
   (`callable_from_outside`: the standard library, a `pub` function under a `loft.toml`).
   `LOFT_NO_WALK_APART_CALLS=1` registers such a walk as before.
+- `(R-WalkPlain)` reads a walk's moves off its body without the statements after which every
+  path reaches a `return` before any `break` or `continue` (`body_without_exits`): such a move
+  meets no next step.  `v.remove(i); return;` and `return []` into the return buffer the walk
+  reads keep their plain step.  `LOFT_NO_WALK_EXIT=1` reads the whole body.
 - A field read from a struct-enum value whose variant the place does not name is typed over every
   variant with a field at that position; a candidate the place's later steps rule out (no
   element, no field there), a walked candidate that is no vector and a moved one that is a

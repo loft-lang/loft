@@ -968,6 +968,12 @@ decline census names the class `move_param_apart_at_calls`, and under
 `R-WalkPlain/apart-at-calls` why a pair of parameters is not shown apart.  The bisect step
 beside `LOFT_NO_WALK_APART` for the same symptom.
 
+**`LOFT_NO_WALK_EXIT=1`** (`@FR-R-WalkPlain`, default-ON, post-pass-2, BOTH backends) reads a
+walk's whole body for moves, where the rule leaves out each statement after which every path
+reaches a `return` before any `break` or `continue` (`body_without_exits`): a move made just
+before the function leaves meets no next step.  The bisect step when a walk skips an element
+after a move followed by an exit the rule read wrong.
+
 ## Runtime policies
 
 The runtime switches — repeat fills and self-appends, keyed collections, store claims and
