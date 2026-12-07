@@ -77,17 +77,138 @@ pub(super) struct Reaim {
     /// Each statement a block holds, by its own address and its unspanned one, so a re-bind
     /// can be written after it.
     pub placeable: HashSet<*const Value>,
+    /// Each claim of a keyed add, `_elm = OpNewRecord(c, …)` → the add it begins
+    /// ([`KeyedAdd`]).
+    pub keyed_adds: HashMap<*const Value, KeyedAdd>,
+}
+
+/// `@FR-B-Ref-Reshape`, @C191 — an add to a keyed collection spelled as its claim, the field
+/// writes of its literal and its filing, each a statement of one block:
+/// `_elm = OpNewRecord(c, …); OpSet…(_elm, pos, value); …; OpFinishRecord(c, _elm, …)`.  A
+/// hash keeps its entries in its table, so both the claim and the filing can move them
+/// (@C105); a link by key names its element again by its key once the add is filed, unless
+/// the add filed under that same key, which replaces the element (C14: the link keeps the
+/// replaced one).
+#[derive(Clone)]
+pub(super) struct KeyedAdd {
+    /// The filing statement, after which the key names its element again.
+    pub finish: *const Value,
+    /// The literal each written field of the entry was given, by its position.
+    pub literals: HashMap<u16, Value>,
+    /// The locals the statements between the claim and the filing read.
+    pub reads: HashSet<u16>,
+}
+
+/// The keyed adds of one block's statements ([`KeyedAdd`]), by the address of the claim.
+fn keyed_adds_of(ops: &[Value], data: &Data, out: &mut HashMap<*const Value, KeyedAdd>) {
+    for (k, claim) in ops.iter().enumerate() {
+        let Value::Set(elm, rhs) = claim.unspan() else {
+            continue;
+        };
+        let Value::Call(d, args) = rhs.unspan() else {
+            continue;
+        };
+        if data.def(*d).name() != "OpNewRecord" {
+            continue;
+        }
+        let Some(c) = args.first() else {
+            continue;
+        };
+        let mut literals = HashMap::new();
+        let mut reads = HashSet::new();
+        for o in &ops[k + 1..] {
+            let Value::Call(d, a) = o.unspan() else {
+                break;
+            };
+            let name = data.def(*d).name();
+            if name == "OpFinishRecord" {
+                if a.first() == Some(c)
+                    && matches!(a.get(1).map(Value::unspan), Some(Value::Var(x)) if x == elm)
+                {
+                    let add = KeyedAdd {
+                        finish: std::ptr::from_ref(o),
+                        literals,
+                        reads,
+                    };
+                    out.insert(std::ptr::from_ref(claim), add.clone());
+                    out.insert(std::ptr::from_ref(claim.unspan()), add);
+                }
+                break;
+            }
+            // A field write of the entry: `OpSet…(_elm, pos, value)`.
+            if !name.starts_with("OpSet")
+                || !matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if x == elm)
+            {
+                break;
+            }
+            if let (Some(Value::Int(pos)), Some(v)) = (a.get(1).map(Value::unspan), a.get(2))
+                && matches!(v.unspan(), Value::Text(_) | Value::Int(_) | Value::Long(_))
+                && let Ok(pos) = u16::try_from(*pos)
+            {
+                literals.insert(pos, v.unspan().clone());
+            }
+            for x in locals_of(o) {
+                if x != *elm {
+                    reads.insert(x);
+                }
+            }
+        }
+    }
+}
+
+/// The key read a link's bind ends in: `OpGetRecord(place, tp, n, k1 … kn)` with every key a
+/// literal — the hash's type and the literals.
+pub(super) fn literal_key_read(rhs: &Value, data: &Data) -> Option<(u16, Vec<Value>)> {
+    let Value::Call(d, args) = rhs.unspan() else {
+        return None;
+    };
+    if data.def(*d).name() != "OpGetRecord" || args.len() < 4 {
+        return None;
+    }
+    let Value::Int(tp) = args[1].unspan() else {
+        return None;
+    };
+    let keys: Vec<Value> = args[3..].iter().map(|k| k.unspan().clone()).collect();
+    keys.iter()
+        .all(|k| matches!(k, Value::Text(_) | Value::Int(_) | Value::Long(_)))
+        .then_some((u16::try_from(*tp).ok()?, keys))
+}
+
+/// Where a link bound by key follows the add `stmt` begins: its filing, when the add writes
+/// a key field with a literal that differs from the link's own key, and reads nothing of the
+/// link between the claim and the filing.
+pub(super) fn keyed_follow(
+    reaim: &Reaim,
+    stmt: &Value,
+    link: u16,
+    bind: &Bind,
+    data: &Data,
+    database: &crate::database::Stores,
+) -> Option<*const Value> {
+    let add = reaim.keyed_adds.get(&std::ptr::from_ref(stmt))?;
+    let (tp, keys) = literal_key_read(&bind.rhs, data)?;
+    if add.reads.contains(&link) {
+        return None;
+    }
+    let spec = database.keys(tp);
+    let differs = spec
+        .iter()
+        .zip(&keys)
+        .any(|(key, k)| add.literals.get(&key.position).is_some_and(|lit| lit != k));
+    differs.then_some(add.finish)
 }
 
 impl Reaim {
-    pub fn of(code: &Value) -> Self {
+    pub fn of(code: &Value, data: &Data) -> Self {
         let mut placeable = HashSet::new();
         let mut block_of = HashMap::new();
+        let mut keyed_adds = HashMap::new();
         code.walk(&mut |n| {
             let ops = match n {
                 Value::Block(b) | Value::Loop(b) => &b.operators,
                 _ => return,
             };
+            keyed_adds_of(ops, data, &mut keyed_adds);
             for o in ops {
                 placeable.insert(std::ptr::from_ref(o));
                 placeable.insert(std::ptr::from_ref(o.unspan()));
@@ -98,6 +219,7 @@ impl Reaim {
         Reaim {
             block_of,
             placeable,
+            keyed_adds,
             ..Reaim::default()
         }
     }
@@ -349,6 +471,14 @@ fn pure_element_projection(rhs: &Value, data: &Data) -> bool {
             }
             _ => false,
         }
+    }
+    // A read by literal key, as the projection's last step, names its element again by the
+    // key after an add that files under another one ([`keyed_follow`]).
+    if let Value::Call(_, args) = rhs.unspan()
+        && literal_key_read(rhs, data).is_some()
+    {
+        let mut elements = 0;
+        return pure(&args[0], data, &mut elements);
     }
     let mut elements = 0;
     pure(rhs, data, &mut elements) && elements > 0

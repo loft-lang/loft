@@ -365,9 +365,12 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   link's position beside it, and where it takes the link's own element
                   the link names a copy of that element the frame owns, which can be
                   read and changed while its changes land nowhere (C14).  The link's
-                  bind ends there.  An insert, a growth or a removal a callee makes,
-                  and an index the compiler does not evaluate again stay refused
-                  (@C191).
+                  bind ends there.  A link bound by a LITERAL KEY follows an add to
+                  its keyed collection likewise, bound again once the add is filed,
+                  where the add writes a key literal other than the link's; an add
+                  under the link's own key replaces its element and stays refused.
+                  An insert, a growth or a removal a callee makes, and an index the
+                  compiler does not evaluate again stay refused (@C191).
                   A plain LOCAL bind is exempt and keeps compiling — it holds its copy
                   (B-Copy).  A plain PARAMETER is NOT exempt: it aliases the caller's
                   element exactly as a `&` one does (calls.md F-ParamHeap), so the rule

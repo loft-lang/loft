@@ -887,7 +887,7 @@ impl ViewWalk<'_> {
             &[],
             None,
         );
-        walk.reaim = Some(super::link_reaim::Reaim::of(code));
+        walk.reaim = Some(super::link_reaim::Reaim::of(code, data));
         walk.walk_block(std::slice::from_ref(code));
         walk.reaim
             .map(|r| (r.confirmed, r.removals))
@@ -1947,9 +1947,16 @@ impl ViewWalk<'_> {
     /// [`Self::disturb_grown`] for every view, the spared ones included.
     fn disturb_grown_all(&mut self, stmt: &Value) {
         let followed = self.followable_links(stmt);
-        let before: Vec<(u16, Option<Disturbance>, Option<Disturbance>)> = followed
+        let before: Vec<(u16, *const Value, Option<Disturbance>, Option<Disturbance>)> = followed
             .iter()
-            .map(|v| (*v, self.shaken.get(v).copied(), self.out.get(v).copied()))
+            .map(|(v, after)| {
+                (
+                    *v,
+                    *after,
+                    self.shaken.get(v).copied(),
+                    self.out.get(v).copied(),
+                )
+            })
             .collect();
         for (place, at) in grown_containers(stmt, self.data, self.function, self.database) {
             self.shake_deeper_through_views(
@@ -1960,7 +1967,7 @@ impl ViewWalk<'_> {
                 Some(at.deepest),
             );
         }
-        for (view, shaken, out) in before {
+        for (view, after, shaken, out) in before {
             if self.shaken.get(&view).copied() == shaken {
                 continue;
             }
@@ -1973,10 +1980,7 @@ impl ViewWalk<'_> {
                 None => self.out.remove(&view),
             };
             if let Some(r) = self.reaim.as_mut() {
-                r.pending
-                    .entry(view)
-                    .or_default()
-                    .push(std::ptr::from_ref(stmt));
+                r.pending.entry(view).or_default().push(after);
             }
         }
     }
@@ -1985,16 +1989,17 @@ impl ViewWalk<'_> {
     /// projection, not ended by any event yet, not named by `stmt`, which a block holds, whose
     /// every growth is an append, and not the loop's edge, whose growth comes before uses of
     /// the next turn.
-    fn followable_links(&self, stmt: &Value) -> Vec<u16> {
+    ///
+    /// Each with the statement its re-bind goes after: `stmt` itself, or for a link bound by
+    /// key the filing of the keyed add `stmt` claims for ([`super::link_reaim::keyed_follow`]).
+    fn followable_links(&self, stmt: &Value) -> Vec<(u16, *const Value)> {
         let Some(r) = self.reaim.as_ref() else {
             return Vec::new();
         };
-        if self.loop_edge != 0
-            || !r.placeable.contains(&std::ptr::from_ref(stmt))
-            || !super::link_reaim::appends_only(stmt, self.data)
-        {
+        if self.loop_edge != 0 || !r.placeable.contains(&std::ptr::from_ref(stmt)) {
             return Vec::new();
         }
+        let appends = super::link_reaim::appends_only(stmt, self.data);
         let mut named = HashSet::default();
         stmt.walk(&mut |n| {
             if let Value::Var(x) = n {
@@ -2002,9 +2007,17 @@ impl ViewWalk<'_> {
             }
         });
         r.binds
-            .keys()
-            .copied()
-            .filter(|e| !named.contains(e) && !self.shaken.contains_key(e))
+            .iter()
+            .filter(|(e, _)| !named.contains(*e) && !self.shaken.contains_key(*e))
+            .filter_map(|(e, bind)| {
+                if super::link_reaim::literal_key_read(&bind.rhs, self.data).is_some() {
+                    let db = self.database?;
+                    super::link_reaim::keyed_follow(r, stmt, *e, bind, self.data, db)
+                        .map(|after| (*e, after))
+                } else {
+                    appends.then_some((*e, std::ptr::from_ref(stmt)))
+                }
+            })
             .collect()
     }
 

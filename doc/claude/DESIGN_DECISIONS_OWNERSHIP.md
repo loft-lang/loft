@@ -803,7 +803,13 @@ is a statement of its own in the bind's block, from the vector the link names a 
 of (C13 step 5): the link's position is a local the compiler writes beside the bind, taken one
 down where the removal lay before it, and where the removal takes the link's own element that
 element is first copied into a keep the frame owns, which the link then names — it can be read
-and changed, and the changes land nowhere (C14, the owner's G2).  Each keep is null from the
+and changed, and the changes land nowhere (C14, the owner's G2).  A link bound by a LITERAL
+KEY (`e = &b.by["two"]`, a `hash`, `sorted` or `index`) follows an add the same way: the key
+still names its element after the add is filed, so the compiler binds the link again after the
+filing, where the add writes its key with a literal that differs from the link's and reads
+nothing of the link before it is filed.  An add under the link's own key replaces the element
+(C14: the link keeps the replaced one) and a key no literal states proves nothing, so both stay
+refused.  Each keep is null from the
 function's entry and released at its end, whether a removal filled it or not.  A followed
 removal ends the bind, so a later event under the link is refused.  Nothing is tested at run time; the copy of
 an index is a local the compiler writes.  **Why.** @PLN236's
@@ -821,8 +827,9 @@ Decided 2026-12-06 by the owner's ruling P3-R2 (C13 step 1), building @PLN236 P3
 `removal_fixups`) and `ViewWalk::link_reaims` / `followable_links` /
 `followable_removal_links` (`src/scopes/view_walk.rs`); switch `LOFT_NO_LINK_REAIM=1`;
 `(B-Ref-Reshape)` in [formal/binding.md](formal/binding.md); guard: the `loft-suite` cell
-`binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame`; the @PLN236
-probes `p3-field-links/element-link/c1a`, `c8a`, `s9`.
+`binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame`, by key
+`…/a-link-by-key-follows-its-element-across-an-add-under-another-key` and its refusal twin
+(`keyed_follow`); the @PLN236 probes `p3-field-links/element-link/c1a`, `c8a`, `s9`, `c10c`.
 **Catalogue:** narrows `(B-Ref-Reshape)` · P3 of
 [plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
 
