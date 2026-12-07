@@ -175,6 +175,121 @@ impl Parser {
         }
     }
 
+    /// `@FR-I-Item`, `@FR-I-Remove` (C14) — a walk of a keyed collection (a `hash`, an
+    /// `index`, …) that removes its own record, `e#remove`, with a loop variable
+    /// read after it: the record is copied into a keep the loop's pass owns before it goes, and
+    /// the loop variables are bound to the keep after it, in a `walk follow keep` block.  The
+    /// writes before the removal land in the record, and the variable then holds the removed
+    /// one, which can be read and changed while the changes land nowhere.  The view walk reads
+    /// the block as a removal its loop variables follow (`ViewWalk::kept_by_own_removal`), so
+    /// they stay views of the record up to it.  Unfollowed, the variable was copied at its bind
+    /// and every write before the removal was lost.  A loop that rebinds a loop variable itself
+    /// is left alone: the variable may no longer name the record the removal takes.
+    /// `LOFT_NO_OWN_KEYED_REMOVAL_KEEP=1`.
+    pub(super) fn own_keyed_removal_keep(&mut self, loop_node: &mut Value, scope: u16) {
+        if crate::env_once!(std::env::var_os("LOFT_NO_OWN_KEYED_REMOVAL_KEEP").is_some()) {
+            return;
+        }
+        let hash_remove = self.data.def_nr("OpHashRemove");
+        let op_remove = self.data.def_nr("OpRemove");
+        let Value::Loop(lp) = loop_node.unspan() else {
+            return;
+        };
+        let Some(Value::Set(cur, _)) = lp.operators.first().map(Value::unspan) else {
+            return;
+        };
+        let cur = *cur;
+        let views: Vec<u16> = lp.operators[1..]
+            .iter()
+            .filter_map(|s| match s.unspan() {
+                Value::Set(v, r) if matches!(r.unspan(), Value::Var(c) if *c == cur) => Some(*v),
+                _ => None,
+            })
+            .collect();
+        let Some(&first) = views.first() else {
+            return;
+        };
+        // The walk's own removal: of the record it stands on from a snapshot walk
+        // (`OpHashRemove(h, cur, tp)`), or through its live cursor on a keyed collection
+        // (`OpRemove(state, coll, on, tp)`, the state its step reads; `on`'s low six bits name
+        // the kind, and a vector's — none set — is `own_removal_by_index`'s).
+        let step = lp.operators[0].clone();
+        let own = |n: &Value| match n {
+            Value::Call(d, args) if *d == hash_remove => {
+                matches!(args.get(1).map(Value::unspan), Some(Value::Var(c)) if *c == cur)
+            }
+            Value::Call(d, args) if *d == op_remove => {
+                matches!(args.get(2).map(Value::unspan), Some(Value::Int(on)) if on.trailing_zeros() < 6)
+                    && matches!(args.first().map(Value::unspan), Some(Value::Var(st))
+                        if step.any_node(&mut |m| matches!(m, Value::Var(x) if x == st)))
+            }
+            _ => false,
+        };
+        let mut removed = false;
+        let mut read_after = false;
+        let mut rebound = false;
+        for s in &lp.operators[1..] {
+            let bind = matches!(s.unspan(), Value::Set(v, r)
+                if views.contains(v) && matches!(r.unspan(), Value::Var(c) if *c == cur));
+            s.walk(&mut |n| {
+                if own(n) {
+                    removed = true;
+                } else if let Value::Set(v, _) = n
+                    && views.contains(v)
+                    && !bind
+                {
+                    rebound = true;
+                } else if removed && matches!(n, Value::Var(v) if views.contains(v)) {
+                    read_after = true;
+                }
+            });
+        }
+        if !read_after || rebound {
+            return;
+        }
+        let keep_tp = self.vars.tp(first).without_deps();
+        let kt = match keep_tp.base() {
+            Type::Reference(d, _) | Type::Enum(d, true, _) => {
+                Value::Int(i32::from(self.data.def(*d).known_type()))
+            }
+            _ => return,
+        };
+        let keep = self.vars.add_unique("walk_keep", &keep_tp, scope);
+        self.vars.defined(keep);
+        let k = Value::Var(keep);
+        let copy = vec![
+            self.cl("OpFreeRef", std::slice::from_ref(&k)),
+            self.cl("OpDatabase", &[k.clone(), kt.clone()]),
+            self.cl("OpCopyRecord", &[Value::Var(cur), k.clone(), kt.clone()]),
+        ];
+        let reaim: Vec<Value> = views
+            .iter()
+            .map(|v| {
+                v_set(
+                    *v,
+                    self.cl("OpGetField", &[k.clone(), Value::Int(0), kt.clone()]),
+                )
+            })
+            .collect();
+        fn wrap(n: &mut Value, own: &impl Fn(&Value) -> bool, copy: &[Value], reaim: &[Value]) {
+            if own(n) {
+                let mut ops = copy.to_vec();
+                ops.push(std::mem::replace(n, Value::Null));
+                ops.push(v_block(reaim.to_vec(), Type::Void, "walk follow reaim"));
+                *n = v_block(ops, Type::Void, "walk follow keep");
+                return;
+            }
+            n.for_each_child_mut(&mut |c| wrap(c, own, copy, reaim));
+        }
+        let Value::Loop(lp) = loop_node.unspan_mut() else {
+            return;
+        };
+        for s in &mut lp.operators[1..] {
+            wrap(s, &own, &copy, &reaim);
+        }
+        lp.operators.insert(1, v_set(keep, Value::Null));
+    }
+
     /// Write the fix-up beside each insert and removal on the walked vector in `body`, the
     /// statements of a registered walk's loop after its step.
     pub(super) fn follow_moves_before_the_element(

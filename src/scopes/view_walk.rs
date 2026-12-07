@@ -1575,6 +1575,7 @@ impl ViewWalk<'_> {
         let followed = self.followable_removal_links(stmt);
         let before: Vec<(u16, Option<Disturbance>, Option<Disturbance>)> = followed
             .iter()
+            .chain(&kept_by_own_removal(stmt, self.data))
             .map(|v| (*v, self.shaken.get(v).copied(), self.out.get(v).copied()))
             .collect();
         self.disturb_reshaped_all(stmt);
@@ -3425,4 +3426,49 @@ fn established_stores(
         _ => {}
     });
     out
+}
+
+/// `@FR-I-Item` (C14) — the loop variables a `walk follow keep` block binds to the keep after a
+/// walk's removal of its own keyed record (`Parser::own_keyed_removal_keep`): they view the
+/// record up to the removal and the keep after it, so the removal ends neither.  Empty unless
+/// every move in `stmt` is inside such a block: a move outside one is unfollowed, and the
+/// disturbance it makes stands.
+fn kept_by_own_removal(stmt: &Value, data: &Data) -> Vec<u16> {
+    let is_move = |n: &Value| {
+        matches!(n, Value::Call(d, _) if matches!(data.def(*d).name(),
+            "OpRemove" | "OpRemoveVector" | "OpInsertVector" | "OpKeepVectorRange"
+                | "OpPrependVector" | "OpHashRemove" | "OpClearVector"))
+    };
+    let mut moves = 0usize;
+    let mut kept_moves = 0usize;
+    let mut kept = Vec::new();
+    stmt.walk(&mut |n| {
+        if is_move(n) {
+            moves += 1;
+        }
+        if let Value::Block(b) = n
+            && b.name == "walk follow keep"
+        {
+            for op in &b.operators {
+                if is_move(op) {
+                    kept_moves += 1;
+                }
+                if let Value::Block(r) = op
+                    && r.name == "walk follow reaim"
+                {
+                    for set in &r.operators {
+                        if let Value::Set(v, _) = set
+                            && !kept.contains(v)
+                        {
+                            kept.push(*v);
+                        }
+                    }
+                }
+            }
+        }
+    });
+    if moves == 0 || moves != kept_moves {
+        return Vec::new();
+    }
+    kept
 }
