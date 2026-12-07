@@ -70,6 +70,11 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   plain or guarded — reads as the store handed on: on the path the move ran the owner is null
   and the closure holds the store, on the others the owner is its only name.
 - **Copy** — a deep copy into a new store.
+- **Moved in** — a moved variant's moved parameter (`f@mv<mask>`, `variants`): the caller handed
+  its store over, so in the variant it is a store of the frame's own, made at entry, ended on
+  every exit that does not answer it, and an answer that is fresh to the caller.  At the call
+  the argument's stores end for the caller under every name that held it; the heap graphs read
+  the same, and a stashed free of such a store is a re-free.
 - **Foreign** — a parameter's store, a constant or a global: held here, never ended here.
   A free of a foreign store is a fault.
 

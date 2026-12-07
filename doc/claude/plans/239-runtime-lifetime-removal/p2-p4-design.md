@@ -753,8 +753,13 @@ is in place and costs no store.  Its other conditions are read on the settled IR
 `__retbuf` (a variant made there and then not called was dead code the census counted: M2/M3
 rose by 13 in the first build).  What S4a takes is therefore the nullable local
 (`t: Tree? = insert_rec(t, k)`) and callees with no such buffer.  Guard
-`tests/scripts/239-a-local-stored-back-moves-its-store-into-the-callee.loft` (m1–m3 moved,
-r1–r3 in place, k1–k8 declined, v1), IR and byte-code pins in `tests/answer_guards.rs`, receipt
+`tests/scripts/239-a-local-stored-back-moves-its-store-into-the-callee.loft` (m1–m5 moved,
+r1–r3 in place, k1–k8 declined, v1), IR and byte-code pins in `tests/answer_guards.rs`.  m4: an
+early `return p` in a callee with a call buffer reaches the exit through a return temporary,
+which in a moved variant takes the local's store (`bind_return_temp`), never a record copy that
+leaves it unreleased (the C writer copied, the interpreter moved only by an unset use count);
+m5: `_mv_N` carries the parameter's use count, so a copy of it in the callee is no move.  The
+store records read the move too (STORE_RECORDS.md, the "moved in" origin), receipt
 `tests/falsified/239-a-local-stored-back-moves-its-store-into-the-callee.patch` (the caller
 still releasing the displaced store).  Switch: `LOFT_NO_MOVED_VARIANT=1`.
 
