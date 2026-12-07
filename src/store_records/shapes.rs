@@ -1352,6 +1352,15 @@ impl Run<'_> {
             {
                 self.operand(g, v)
             }
+            // `OpPlaceRecord(host, tp)` builds the record inside the host's store, so it names
+            // that store (`State::placed`); a null host makes a fresh root, which the call's own
+            // mint (`bind_target`'s `call_fresh`) answers, and an unknown one stays unknown.
+            Value::Call(d, a) if self.op_name(*d) == "OpPlaceRecord" => {
+                match a.first().map(|h| self.operand(g, h)) {
+                    Some(Tgt::Node(n)) => Tgt::Node(n),
+                    _ => Tgt::Unknown,
+                }
+            }
             _ => Tgt::Unknown,
         }
     }

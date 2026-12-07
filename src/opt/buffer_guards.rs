@@ -915,6 +915,10 @@ pub fn rewrite_program(data: &mut Data) -> usize {
                     && !vars.is_argument(b)
                     && !vars.is_captured(b)
                     && !vars.is_lazy_buffer(b)
+                    // A vector buffer's null init MINTS its store unless the lazy pass marked
+                    // it (`@FR-O-LazyBuffer`, off under `LOFT_NO_LAZY_BUFFER`): only a buffer
+                    // whose null init writes null is null where it is set to null.
+                    && !crate::bind_lowering::vector_null_mints(vars, b)
                     && always_null(def.code(), b, data)
             };
             // The minted pair: `x` a local, `y` a by-value parameter or a local, each slot

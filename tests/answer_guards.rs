@@ -55,6 +55,7 @@ fn introspect(file: &str, env: &[(&str, &str)]) -> String {
         .env_remove("LOFT_NO_MOVED_VARIANT")
         .env_remove("LOFT_NO_REBIND_PLACE")
         .env_remove("LOFT_NO_HOST_STORE_STATIC")
+        .env_remove("LOFT_NO_LAZY_BUFFER")
         .arg("introspect")
         .arg(script(file));
     for (k, v) in env {
@@ -357,4 +358,20 @@ fn a_field_stored_back_in_a_non_null_host_keeps_no_store_test() {
             "{f} IR: a host that may be null keeps the store test\n{ir}"
         );
     }
+}
+
+/// `@FR-O-LazyBuffer` × `@FR-H-FreeNull`: a vector buffer's null init MINTS its store unless the
+/// lazy pass marked it, so under `LOFT_NO_LAZY_BUFFER=1` the call buffer `__ref_1` holds the
+/// result `cur` lives in, and the guard against it is no plain free of `cur` — the store would
+/// be freed twice, once through `cur` and once at the buffer's own release.
+#[test]
+fn an_eagerly_minted_vector_buffer_keeps_its_guard() {
+    let file = "a-literal-takes-a-dead-vector-into-its-store.loft";
+    let eager = introspect(file, &[("LOFT_NO_LAZY_BUFFER", "1")]);
+    let c1 = ir_section(&eager, "n_c1");
+    assert!(
+        c1.contains("OpFreeRefIfDistinct(cur(1), __ref_1(1));")
+            && !c1.contains("OpFreeRef(cur(1));"),
+        "c1 IR under eager minting: the guard against the minted buffer stays\n{c1}"
+    );
 }
