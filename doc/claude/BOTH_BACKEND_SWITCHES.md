@@ -668,6 +668,9 @@ copies, and only then releases the keep (`OpFreeRefIfDistinct(keep, w)`; the own
 `opt::param_rebind`, frees its witness at the same place).  **`LOFT_NO_DEFERRED_REBIND_FREE=1`**
 frees before the copy — the copy then reads the freed store, a use after free that
 `LOFT_POISON=1` shows and the store records report (`store-use-after-end`, "read by a copy").
+The hoisted value's temporary takes the deps of the value, not the parameter's, so it frees what
+the value made and leaves alone what it views; **`LOFT_NO_HOIST_VALUE_DEPS=1`** gives it the
+parameter's — `cur = cur.next!` on `cur: L` freed twice, `cur = bump(cur.next)` leaked.
 Guards `loft-suite/rules/calls/F-ParamRebind/`.
 
 ## Lowering: adopting and minting call buffers

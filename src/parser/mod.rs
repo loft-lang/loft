@@ -670,6 +670,10 @@ pub struct Parser {
     /// `slot = slot.next` it is: the refusal of that spelling and the `walk-or-write` warning
     /// stand aside, since the word says the removal is meant.
     pub(crate) unlink_word: bool,
+    /// The deps of the value the assignment being parsed stores, once its type is final: what
+    /// a lowering that moves the value into a temporary hands that temporary, so the temporary
+    /// owns or views what the value does (`rebind_local_heap_param`).  `None` until then.
+    pub(crate) assign_value_deps: Option<Vec<u16>>,
     /// `@FR-B-Ref-Lvalue` — `x = &E!`: the halt the `!` stands for, kept by `handle_present`
     /// while the `&` operand stays the place `E`; the bind follows its `Set` with the presence
     /// check and reads `x` present for the rest of the block.  Cleared per statement.
@@ -2459,6 +2463,7 @@ impl Parser {
             pending_param_positions: Vec::new(),
             amp_pending: false,
             unlink_word: false,
+            assign_value_deps: None,
             amp_present: None,
             first_bind_targets: Vec::new(),
             first_bind_at: HashMap::new(),

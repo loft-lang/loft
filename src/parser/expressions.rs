@@ -5406,6 +5406,20 @@ use a separate collection or add after the loop"
             // names its copy.  `LOFT_NO_DEFERRED_REBIND_FREE=1` frees first.
             let tp = self.vars.tp(var_nr).clone();
             let hoisted = self.vars.work_refs(&tp, &mut self.lexer);
+            // The temporary owns or views what the value does: a view of the parameter's store
+            // (`cur.next!`) is not freed with the temporary, a fresh record (`bump(cur.next)`) is,
+            // once the adopt has copied it.  The parameter's own type said neither: its deps are
+            // whatever the last assignment parsed gave it — a view taken for an owner was freed
+            // twice, a fresh record taken for a view leaked.  `LOFT_NO_HOIST_VALUE_DEPS=1`.
+            if let Some(deps) = self.assign_value_deps.take()
+                && !crate::env_once!(std::env::var_os("LOFT_NO_HOIST_VALUE_DEPS").is_some())
+            {
+                let own = self.vars.tp(hoisted).without_deps();
+                self.vars.set_type(hoisted, own);
+                for d in deps {
+                    self.vars.depend(hoisted, d);
+                }
+            }
             let eval = Value::Set(hoisted, rhs.clone());
             let adopt = Value::Set(var_nr, Box::new(Value::Var(hoisted)));
             if !crate::env_once!(std::env::var_os("LOFT_NO_DEFERRED_REBIND_FREE").is_some()) {
@@ -5563,6 +5577,7 @@ use a separate collection or add after the loop"
         mut var_nr: u16,
         skip_validate: bool,
     ) -> Type {
+        self.assign_value_deps = None;
         // loft#2441 — a field the variants lay out at different offsets is READ through the
         // tag-switching getter (`variant_field_getter`); a write has no such route, so it is
         // refused rather than landing in another field's bytes.
@@ -7224,6 +7239,7 @@ use a separate collection or add after the loop"
         if let Type::Rewritten(tp) = s_type {
             s_type = *tp;
         }
+        self.assign_value_deps = Some(s_type.depend());
         // @FR-N-Store / @FR-N-Join — a bare `null` written to a LOCAL is the same store a `τ?`
         // is, and takes the same two arms the `τ?` takes further down: a DECLARED local keeps
         // its type and asks the store face (a warning at full width, the local then holds the

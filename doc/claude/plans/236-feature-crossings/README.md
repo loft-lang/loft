@@ -674,9 +674,9 @@ three declaration-order defects met here — `cur = &l` with `l: L?` refused, a 
 written whole refused, `cur = &l.next; cur = null` writing nothing.  A by-value parameter's walk
 `cur = cur.next` read after a free (`remove/a02` under `LOFT_POISON`) is fixed: the release waits
 for the copy (`@FR-O-Detach`), and the records count a copy as a read of its source
-(`F-ParamRebind/a-rebind-to-a-view-of-the-parameters-own-store-copies-before-the-release`).  Its
-neighbour is owed: the value's temporary takes owner-or-view from the parameter's type, so
-`cur = cur.next!` on `cur: L` frees twice and `cur = bump(cur.next)` leaks one record.
+(`F-ParamRebind/a-rebind-to-a-view-of-the-parameters-own-store-copies-before-the-release`); so is
+its neighbour, the value's temporary owning or viewing as the parameter's type said rather than
+as the value does (`…/a-rebind-value-read-from-the-parameter-is-owned-or-viewed-as-the-value-is`).
 
 ## C17 — a record update whose base ends there (the fast code; no decision)
 
