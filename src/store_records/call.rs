@@ -479,6 +479,31 @@ impl Run<'_> {
                 ),
             );
         }
+        // `@FR-H-DropOnce`: a hook on a store whose hook already ran on every path here, with
+        // no new content between, runs it twice for one value (a buffer's hook run over the
+        // local it delivered to, and the literal backing that local named ran its own).
+        // OPT-IN (`LOFT_RECORDS_HOOK_TWICE=1`): `dropped_must` is "hooked on every path where
+        // live", and a loop join leaves a store only maybe live, so the check reads correct
+        // loops as two drops (92 over the corpus).  A ratchet, not a gate, until it is path-
+        // sensitive (STORE_RECORDS.md § Open work).
+        if unless.is_none()
+            && crate::env_once!(std::env::var_os("LOFT_RECORDS_HOOK_TWICE").is_some())
+            && let Some(k) = Self::stores_of(&Self::pts(st, v))
+                .into_iter()
+                .find(|k| info_of(st, *k).has(LIVE) && st.dropped_must.contains(k))
+        {
+            let name = self.var_name(v);
+            let at = self.sites[k.site as usize].line;
+            self.find(
+                "hook-twice",
+                u32::MAX,
+                format!(
+                    "{} runs its drop hook on `{name}`, whose value (made at line {at}) already \
+                     had its hook run on every path here: one value, two drops",
+                    self.data.def(d).name()
+                ),
+            );
+        }
         for k in Self::stores_of(&Self::pts(st, v)) {
             if let Some(w) = unless {
                 st.dropped_unless.insert((k, w));
@@ -1931,6 +1956,24 @@ impl Run<'_> {
                 }
             }
         };
+        // A callee that fills a hidden buffer gives the store it answers new content, with a
+        // lease of its own: a hook run on the value it held before settles nothing now.
+        let function = &self.data.def(self.d_nr).variables;
+        let buffers: BTreeSet<SKey> = args
+            .iter()
+            .filter_map(|a| match a.unspan() {
+                Value::Var(b) if function.name(*b).starts_with("__ref_") => Some(*b),
+                _ => None,
+            })
+            .flat_map(|b| Self::stores_of(&Self::pts(&s, b)))
+            .collect();
+        for k in Self::stores_of(&val.pts) {
+            if buffers.contains(&k) {
+                s.dropped.remove(&k);
+                s.dropped_must.remove(&k);
+                s.dropped_unless.retain(|(x, _)| *x != k);
+            }
+        }
         self.call_write_backs(&mut s, node, d, args);
         Some((s, val))
     }

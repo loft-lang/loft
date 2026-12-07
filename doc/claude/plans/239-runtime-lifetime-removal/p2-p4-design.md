@@ -788,19 +788,28 @@ over the corpus and the suite; the checker reports each guard's defect with its 
 149.5 ns per node at 2000 against 153.2 off (noise), `tree_insert` 61.9: `insert_rec`'s root
 store-back is moved and its field write-backs keep no store test, so what is left between the two
 is the recursion, not a decider.
-*Record (2026-12-07) — `vector_call_rebind`: no move to make.*  Its deciders do not ask
-whether the callee answered the argument.  They ask which of the caller's rotating return
-buffers (`__ref_N`, swapped by `OpPutRef` each pass) names the displaced vector's store.
-`v = f(v)` reaches it only when the element type has a drop cascade.  Such an `f` cannot answer
-its parameter on any path: `copy-of-droppable` refuses `return w`, so the answer is always
-fresh, and the variant would only move the release into the callee.  The buffer that still
-names the freed store is the same unknown either way.  Reach over the corpus (tests/scripts,
-docs, examples, the suite): 18 `__vdisp` sites in 2 guard programs (H-Drop #1596, #1582).  One
-is a store-back (#1596's `g8`); the rest are rebinds from a call that takes no `v`.  No
-`fn OpDrop` appears in the published libraries or the two games.  A vector without a drop
-cascade (`vector<P>`, `vector<integer>`) already stores back with no decider in the caller.
-Deciding buffer identity statically means changing the rotation (a pass-one peel, or a buffer
-per binding).  That is a G1 question with this reach, so it is not built.
+*Record (2026-12-07) — `vector_call_rebind`, built: the producers own the value.*  The move
+does not reach it.  Its deciders ask which of the caller's buffers names the displaced value's
+store, not what the callee answered: `copy-of-droppable` refuses a droppable vector's `return
+w`, so the answer is always fresh.  The probe that released the displaced value's elements and
+left its store to the buffer failed on two axes.  A loop re-running a call that does not read
+`v` hands the callee the very buffer `v` names (#1596 `g6`, `g7`).  A value that came from a
+literal is released by its backing too (#1582 `g2`).  The fact the deciders stood in for is
+which producer holds the value, and that is made static instead: `@FR-O-Owner`, one producer
+names the value and every other holds the sentinel (`backings::producer_owned_vectors`,
+`Scopes::producer_owned_rebind`).  A call rebind takes the site's buffer aside before the call,
+points it at the new value by a raw slot write (`OpPutRef`: a `Set` of an owning reference
+releases its old store first on the interpreter), and releases the taken value and every other
+buffer through its own cascade; a literal rebind releases the buffers as it does the backings;
+a buffer's exit hook runs over the buffer.  The parser stops rotating a droppable vector's
+buffers.  `LOFT_NO_PRODUCER_OWNED=1` keeps the identity form.  It fixes two defects main has on
+both backends: a literal before a loop that runs no pass dropped its elements twice, and a local
+scoped in a loop body never dropped or freed its first value from pass two on.  Guard:
+`tests/scripts/239-a-droppable-vector-rebind-releases-its-producers-by-name.loft` (s1, g8, z0,
+c1–c10); IR pin `a_droppable_vector_rebind_asks_no_store_identity`; the #1596 and #1582 cells
+and the matrix on both backends under strict stores, poison and both leak checks; the records
+ratchet passes.  The checker reads the double drop only with `LOFT_RECORDS_HOOK_TWICE=1` and
+misses the loop-body leak (STORE_RECORDS.md § Open work).
 Open: `fnref_call_rebind` and `host_result`, each its own sub-step.  The moved variant takes
 record parameters only, and a callee whose every call is moved still emits its original body.
 

@@ -604,6 +604,21 @@ fn demote(st: &mut State, site: u32) {
         } else {
             st.tagged.remove(&old);
         }
+        // Its hook state goes with it, as its tag does: the merged generation has had its hook
+        // on every path only where both had, and the new one starts with none.
+        let must = st.dropped_must.remove(&cur) && (old_quiet || st.dropped_must.contains(&old));
+        if must {
+            st.dropped_must.insert(old);
+        } else {
+            st.dropped_must.remove(&old);
+        }
+        if st.dropped.remove(&cur) {
+            st.dropped.insert(old);
+        }
+        st.dropped_unless = std::mem::take(&mut st.dropped_unless)
+            .into_iter()
+            .map(|(k, w)| (if k == cur { old } else { k }, w))
+            .collect();
         let merged = match st.stores.get(&old) {
             Some(o) => join_info(o, &info),
             None => info,

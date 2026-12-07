@@ -1251,11 +1251,11 @@ impl Parser {
         }
     }
 
-    /// Is `v` a vector whose elements have a drop cascade (`OpDrop` on the element type or a
-    /// member of it)?
+    /// Is `v` a vector whose elements own a droppable (`OpDrop` on the element type or a member
+    /// of it)?  Asked of the TYPE: the cascade functions are synthesized after the parse.
     fn drops_elements(&self, v: u16) -> bool {
-        matches!(self.vars.tp(v).base(), Type::Vector(elem, _)
-            if self.data.drop_cascade_nr(self.data.collection_def_nr(elem)) != u32::MAX)
+        let tp = self.vars.tp(v).base();
+        matches!(tp, Type::Vector(..)) && self.data.type_owns_droppable_anywhere(tp)
     }
 
     /// Is `stmt` an assignment whose value is a user call that both writes into

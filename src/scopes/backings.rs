@@ -117,13 +117,13 @@ pub(super) fn producer_owned_vectors(
                     _ => ok = false,
                 },
             },
-            Value::Call(d, args) if !null_test.contains(d) => {
-                if args
-                    .iter()
-                    .any(|a| matches!(a.unspan(), Value::Var(b) if bufs.contains(b)))
-                {
-                    buffer_calls += 1;
-                }
+            Value::Call(d, args)
+                if !null_test.contains(d)
+                    && args
+                        .iter()
+                        .any(|a| matches!(a.unspan(), Value::Var(b) if bufs.contains(b))) =>
+            {
+                buffer_calls += 1;
             }
             _ => {}
         });

@@ -56,6 +56,7 @@ fn introspect(file: &str, env: &[(&str, &str)]) -> String {
         .env_remove("LOFT_NO_REBIND_PLACE")
         .env_remove("LOFT_NO_HOST_STORE_STATIC")
         .env_remove("LOFT_NO_LAZY_BUFFER")
+        .env_remove("LOFT_NO_PRODUCER_OWNED")
         .arg("introspect")
         .arg(script(file));
     for (k, v) in env {
@@ -373,5 +374,29 @@ fn an_eagerly_minted_vector_buffer_keeps_its_guard() {
         c1.contains("OpFreeRefIfDistinct(cur(1), __ref_1(1));")
             && !c1.contains("OpFreeRef(cur(1));"),
         "c1 IR under eager minting: the guard against the minted buffer stays\n{c1}"
+    );
+}
+
+/// `@FR-O-Owner` (@PLN239 S4, `vector_call_rebind`): a droppable vector local whose producers own
+/// its values releases what a rebind displaces by name — the straight-line rebind and the loop's
+/// store-back ask no store identity, and the buffer is pointed at the new value by a raw slot
+/// write.  `LOFT_NO_PRODUCER_OWNED=1` brings the identity form back: the control that the pin can
+/// fail.
+#[test]
+fn a_droppable_vector_rebind_asks_no_store_identity() {
+    let file = "239-a-droppable-vector-rebind-releases-its-producers-by-name.loft";
+    let on = introspect(file, &[]);
+    for f in ["n_s1", "n_g8", "n_c7"] {
+        let ir = ir_section(&on, f);
+        assert!(
+            !ir.contains("OpDistinctStore") && ir.contains("OpPutRef(__ref_"),
+            "{f} IR: the rebind releases by name\n{ir}"
+        );
+    }
+    let off = introspect(file, &[("LOFT_NO_PRODUCER_OWNED", "1")]);
+    let s1 = ir_section(&off, "n_s1");
+    assert!(
+        s1.contains("OpDistinctStore"),
+        "s1 IR under LOFT_NO_PRODUCER_OWNED=1: the identity form\n{s1}"
     );
 }
