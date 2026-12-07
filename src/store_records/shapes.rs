@@ -797,13 +797,51 @@ impl Run<'_> {
         let Shapes::Set(gs) = std::mem::take(&mut st.shapes) else {
             return;
         };
+        // Each node a record's slot held before the statement, by the output graph: `f` keeps
+        // the node numbers of the graph it reads, only adding nodes.
         let mut out = Vec::new();
+        let mut held: Vec<BTreeSet<u16>> = Vec::new();
         for g in gs {
-            out.extend(f(self, g));
+            let in_slot: BTreeSet<u16> = g
+                .nodes
+                .iter()
+                .flat_map(|n| n.slots.values())
+                .filter_map(|t| match t {
+                    Tgt::Node(m) => Some(*m),
+                    _ => None,
+                })
+                .collect();
+            let next = f(self, g);
+            held.extend(std::iter::repeat_n(in_slot, next.len()));
+            out.extend(next);
         }
-        for g in &out {
+        // loft#2835 — the records read a store a closure record captured on some path as the
+        // record's wherever it lives on, so a later loop pass's store of the same site (an
+        // older generation a record captured beside it), let go where no record took it, is no
+        // records leak.  A graph that lets such a store go live
+        // with no slot reaching it, and that no record's slot held before the statement (a
+        // record rebuilt in place lets its old capture go by a free the graphs do not model),
+        // shows the path: a leak (`LOFT_RECORDS_NO_CAPTURED_LOST=1`
+        // leaves it to the records).
+        let captured_lost =
+            !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_CAPTURED_LOST").is_some())
+                && !self.shape.in_shadow;
+        let mut leaks: Vec<String> = Vec::new();
+        for (g, held) in out.iter().zip(&held) {
             let reached = g.reach(g.names.values().chain(g.args.values()).copied());
             for n in Self::own_live(g) {
+                let node = &g.nodes[n as usize];
+                if captured_lost
+                    && !reached.contains(&n)
+                    && node.freed == LIVE
+                    && !held.contains(&n)
+                    && st
+                        .stores
+                        .iter()
+                        .any(|(k, i)| k.site == node.site && k.older && !i.captured_by.is_empty())
+                {
+                    leaks.push(self.label(g, Tgt::Node(n)));
+                }
                 if !reached.contains(&n)
                     && self.shape.lost.insert(g.nodes[n as usize].site)
                     && self.shape.explain
@@ -822,6 +860,15 @@ impl Run<'_> {
                     );
                 }
             }
+        }
+        for what in leaks {
+            self.shape_find(
+                "leak",
+                format!(
+                    "{what} is let go live on a path where no closure record holds it, though \
+                     a record captured a store of its site on another"
+                ),
+            );
         }
         st.shapes = Shapes::from_graphs(out);
         self.shapes_note(st);

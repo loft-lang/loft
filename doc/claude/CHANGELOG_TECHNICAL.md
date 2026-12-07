@@ -20,10 +20,12 @@ All notable changes to the loft language and interpreter.
   kept the backing's release for a capture rebound in a loop; a struct reference with deps
   rebound in a loop is now a borrow (`LOFT_NO_CAPTURED_VIEW_BORROWS=1` undoes both).
 - A capture the loop binds to a store of its own each pass is kept from its pass's release only
-  by a record whose capture field holds that store (`free_unless_record_built`'s `held_at`,
-  `OpDistinctStore` on the field); before, any record there kept every later pass's copy
-  (`LOFT_NO_PASS_CAPTURE_IDENTITY=1`).  The store checker catches the first half; the second
-  is owed (STORE_RECORDS.md § Open work).
+  by a record built in that pass: the scope pass clears the record slot where the pass's frees
+  end (`get_free_vars`' `pass_records`), so "a record is there" is decided at compile time and
+  no identity test runs; before, any record there kept every later pass's copy
+  (`LOFT_NO_PASS_CAPTURE_RECORD=1`).  The store checker catches both halves: the heap graphs
+  report a store of a captured site let go live where no record held it
+  (`LOFT_RECORDS_NO_CAPTURED_LOST=1` leaves it to the records, which miss it).
 - Guard: `rules/closures/L-CapOwn/2835-a-closure-over-a-view-the-loop-binds-again-borrows-it.loft`.
 
 ### A callee's change deeper than any walked place is kept by its root (loft#2779)

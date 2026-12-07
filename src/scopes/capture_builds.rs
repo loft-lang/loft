@@ -1376,15 +1376,12 @@ pub(super) fn adoption_build_is_conditional(builds: &CaptureBuilds, v: u16) -> b
 ///
 /// `hook` is the release's drop (`@FR-H-Drop`), run ahead of the free on the same path.
 ///
-/// `held_at` gives, per record, the field its capture of `v` sits in, where it is known.  A
-/// record there then stands the free down only while that field names `v`'s store: a local
-/// the loop binds again holds a new store each pass, and the record keeps the one its build
-/// took — the passes after it free their own (loft#2835).  A record without an entry keeps
-/// "a record is there", which is the same fact for a local assigned once.
+/// For a local the loop binds again, "a record is there" is asked of a record slot the pass
+/// ends: the scope pass clears it where the pass's frees end (`pass_records`, loft#2835), so a
+/// record there is this pass's, and holds this pass's store.
 pub(super) fn free_unless_record_built(
     v: u16,
     records: &[u16],
-    held_at: &[(u16, i32)],
     witness: Option<u16>,
     hook: Option<Value>,
     data: &Data,
@@ -1397,32 +1394,10 @@ pub(super) fn free_unless_record_built(
         .iter()
         .rev()
         .map(|&record| {
-            let there = call("OpConvBoolFromRef", record, data);
-            let there = match held_at.iter().find(|(r, _)| *r == record) {
-                Some(&(_, off)) => v_if(
-                    there,
-                    v_if(
-                        Value::Call(
-                            data.def_nr("OpDistinctStore"),
-                            vec![
-                                Value::Call(
-                                    data.def_nr("OpGetDbRef"),
-                                    vec![Value::Var(record), Value::Int(off)],
-                                ),
-                                Value::Var(v),
-                            ],
-                        ),
-                        Value::Boolean(false),
-                        Value::Boolean(true),
-                    ),
-                    Value::Boolean(false),
-                ),
-                None => there,
-            };
             v_if(
                 call("OpRefIsNull", record, data),
                 Value::Boolean(false),
-                there,
+                call("OpConvBoolFromRef", record, data),
             )
         })
         .reduce(|acc, one| v_if(one, Value::Boolean(true), acc))
