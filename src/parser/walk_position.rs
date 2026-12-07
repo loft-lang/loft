@@ -1196,6 +1196,9 @@ impl Parser {
                     *iter_var
                 }
             };
+            if let VecWalkKind::Whole { iter_var, .. } = &kind {
+                self.own_removal_by_index(&mut ops[i], *iter_var);
+            }
             let decline_reason =
                 self.decline_or_plain_form(ops, &mut i, &kind, &src_places, env, fn_scope);
             let Some(why) = decline_reason else {
