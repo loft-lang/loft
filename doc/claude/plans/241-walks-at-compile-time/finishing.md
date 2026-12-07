@@ -47,11 +47,13 @@ full test suite (6,429 tests, the `code!` programs included):
 test program outside the suite cells written for the rules.**  `holder` does occur, in
 selfhost, and a generator walk in one published library.
 
-**Only one class occurs in the real programs measured above: two parameters that may name one store (F2).**  No real
-program removes from a vector inside its own walk, through a callee, in a generator, through a
-cursor or a function value, or under recursion.  What these programs write instead: a new
-vector that replaces the old one (`kept += [old]; l.bars = kept` in `apply_shape`),
-`e#remove` for the element the loop is on, and "collect, then remove after the loop".
+**Real code has four classes:** two parameters that may name one store (F2: 19 selfhost walks
+and `apply_shape`), a vector held in another (13 selfhost walks, which the decline census does
+not list), one move in a callee (selfhost `finish_enum`) and the generator walks of the stdlib
+and `script`.  No real program removes from a vector inside its own walk, through a cursor or
+a function value, or under recursion.  What these programs write instead: a new vector that
+replaces the old one (`kept += [old]; l.bars = kept` in `apply_shape`), `e#remove` for the
+element the loop is on, and "collect, then remove after the loop".
 
 **Not measured:**
 - `crawler`: its dependencies declare the removed native-library protocol, and one function
@@ -68,8 +70,8 @@ consumer's tree is read-only here.
 | class | census reason | cases | real use | route |
 |---|---|---|---|---|
 | **A move in the walk's own body** (P1b step b), with nested walks of one vector and a slice whose end moves (F5) and the loop variable after the move (P3) | `move_body` | @PLN236 `follow/w1` `w2` `w3` `w4` `w7` `u1` `u8` `v1` `v2`; `full/f10`; [`f5`](probes/f5_nested_walks_of_one_vector.loft) | none measured; it is the idiom readers bring from other languages | **form**: the fix-up of the README's lowering table beside each move, for every place the frame holds.  Every mover and every place is in one frame, so the proof is local |
-| **A vector held in another that grows** | `holder` | [`h7`](probes/h7_a_holder_grows_under_the_walk.loft) | 13 walks in selfhost (the loud sweep) | **form**: the walk reads its vector through its place (the holder and the index) at each step.  Growth changes no index, so no fix-up is needed.  An insert or a removal in the holder before the walked vector, or of the vector itself, registers as `move_body` ([`h8`](probes/h8_the_holder_inserts_before_the_walked_vector.loft), [`h9`](probes/h9_the_holder_removes_before_the_walked_vector.loft), [`h10`](probes/h10_the_walked_vector_leaves_its_holder.loft)).  The table follows the vector, not the index that named it, so the holder's index takes item 1's fix-up |
-| **Two parameters that may name one store** (F2) | `move_param`, `move_param_type_unknown` | [`f2b`](probes/f2b_one_vector_through_two_parameters.loft)–`f2f`, `probes/p1a/` | **real**: 19 walks in selfhost, 1 in the tile-world game | **a finer proof, then the table**: see § F2 |
+| **A vector held in another that grows** | `holder` | [`h7`](probes/h7_a_holder_grows_under_the_walk.loft), [`h12`](probes/h12_a_match_capture_while_the_holder_grows.loft) | 13 walks in selfhost (the loud sweep) | **form**: the walk reads its vector through its place (the holder and the index) at each step.  Growth changes no index, so no fix-up is needed.  An insert or a removal in the holder before the walked vector, or of the vector itself, registers as `move_body` ([`h8`](probes/h8_the_holder_inserts_before_the_walked_vector.loft), [`h9`](probes/h9_the_holder_removes_before_the_walked_vector.loft), [`h10`](probes/h10_the_walked_vector_leaves_its_holder.loft)).  The table follows the vector, not the index that named it, so the holder's index takes item 1's fix-up |
+| **Two parameters that may name one store** (F2) | `move_param`, `move_param_type_unknown` | [`f2b`](probes/f2b_one_vector_through_two_parameters.loft)–`f2f`, `probes/p1a/`, `g1`–`g3` | **real**: 19 walks in selfhost, 1 in the tile-world game | **a finer proof, then the table**: see § F2 |
 | **A move in a callee** (P2), two calls deep (F6) | `move_callee` | `follow/w5` `u3` `k4`; [`f6`](probes/f6_a_move_two_calls_deep.loft) | none | **the table**, unless @PLN239's variant *by index, followed* exists for its own reasons: then the callee's fix-up is that variant's (README § The lowering).  This plan builds no variant machinery |
 | **A move through a function value** | `call_ref` | `follow/w6` | none | **the table**: an unresolved function value hides what it moves |
 | **Recursion under a walk** (F1) | `move_body_callee` in a cycle | [`f1`](probes/f1_recursion_under_a_walk.loft) | none | **the table**: a place per depth is a chain of places, the table in another shape |
@@ -111,45 +113,89 @@ Rejected: twins along each chain (139–167 functions copied per program, and th
 drop); apartness as a contract checked across units; `const` read as "shares no store".  Each
 of these is a new structure or a new rule, built to avoid the table.
 
-## Cases still to write
+## The cases
 
-Each case is written first, hand-computed in its header and run on both backends with the
-table, before its form is built (README § Phases: each cell becomes a suite cell with a
-falsified receipt).
+Every shape the lowering table and the classes name has a case, hand-computed in its header
+and answering so on both backends with the table.  The suite cell
+`rules/iteration/I-Position/a-vector-walk-follows-its-elements.loft` holds most of them; the
+probes here hold the rest, and graduate to suite cells with the form each one tests.
 
-**A move in the walk's own body** — the lowering table's rows with no case yet:
-- an insert ahead of the place (`j > i`);
-- an append in the body (growth: no index changes);
-- two moves in one step (two removals, or a removal and an insert);
-- a move inside an inner loop that is not a walk (`while` removing several);
-- a reverse walk with a removal before and after its place;
-- nested walks with the removal between the two places (ahead of the outer, before the inner);
-- a removal through another name of the walked vector in the same frame (a `&` link);
-- a walk over a vector of text (the element the keep place holds);
-- `#last` read after a move in the same step.
+**A move in the walk's own body** (`move_body`):
 
-**A vector held in another**: a holder that is a record's field in a vector
-(`rs[i].items` while `rs` grows or moves).
+| shape | case |
+|---|---|
+| removal at, before and after the place; insert before, at and ahead of it; clear, then append | the suite cell, `test_remove_at_before_after_and_combo`, `test_insert_before_at_after_and_append`, `test_clear_and_post_clear_append` |
+| a reverse walk, a removal and an insert either side of its place | the suite cell, `test_rev_vector_walk` |
+| a slice whose bounds move | the suite cell, `test_slice_walk_follows_bounds_and_elements` |
+| `#last` read after a removal at the tail | the suite cell, `test_cursors_consumers_last_and_reorder_before_exit` |
+| a removal through a `&` link to the walked vector | `rules/iteration/I-Write/2733-…` |
+| two moves in one step | [`b3`](probes/b3_two_moves_in_one_step.loft) |
+| the moves made by an inner `while`, so their count is known only at run time | [`b4`](probes/b4_removals_in_an_inner_while.loft) |
+| two walks of one vector, the removal before both | [`f5`](probes/f5_nested_walks_of_one_vector.loft) |
+| two walks of one vector, the removal between their places | [`b6`](probes/b6_nested_walks_removal_between.loft) |
+| a walk over texts, the loop variable read after its element is removed | [`b7`](probes/b7_a_vector_of_text.loft) |
 
-**F2's finer proof**, one cell that clears and one that keeps for each step:
-- two different fields of one variable of the same vector type (`f(x.a, x.b)`: clears), and a
-  field with its whole (`f(x.a, x)`: keeps; `c1d` keeps two links into one record);
-- a choice whose every arm is apart (clears), and one with an arm that shares (keeps);
-- an operator's result: a concatenation, a new store (clears); a `??` default rooted at either
-  side (keeps when either shares).
+An append in the walk's own body is refused (`@FR-I-For`: the walk would never end), so it
+needs no form.  An append through a helper is followed, and the suite cell has it.
 
-The classes the table keeps (§ The classes) have their cases.
+**A vector held in another** (`holder`): the holder grows ([`h7`](probes/h7_a_holder_grows_under_the_walk.loft));
+a record's field in a vector whose holder grows, then a removal in the walked vector (the
+suite cell, `test_outer_growth_rekey_early_return_and_forward_callee`); the elaborator's shape,
+a `match` capture of a node's vector field while a callee appends nodes
+([`h12`](probes/h12_a_match_capture_while_the_holder_grows.loft)); an insert or a removal in the
+holder before the walked vector, and the walked vector leaving it (`h8`–`h10`).
+
+**F2's finer proof**, one call that the proof clears and one that it keeps:
+
+| step | clears | keeps | census today |
+|---|---|---|---|
+| two fields of one variable | `f(t.a.items, t.b)` | `f(t.a.items, t.a)` | `move_param`, both ([`g1`](probes/g1_two_fields_of_one_variable.loft)) |
+| a choice | every arm a field apart from the walked one | one arm holds it | `move_param`, both ([`g2`](probes/g2_a_choice_as_the_argument.loft)) |
+| an operator's result | a concatenation `t.a.items + [5]` | an unwrap `t.o!` of the record that holds the walked vector | no line and `move_param` ([`g3`](probes/g3_an_operators_result.loft)): the measure already reads a concatenation as a new store |
+
+Two findings from these cases shape the proof.  The selfhost leaf "an operator's result" is
+not a concatenation, which is already shown apart: it is an unwrap `x!`, so the step for it
+reads the root of the unwrapped place.  And a move made by a callee that takes the record
+(`drop_first(c)` removing from `c.items`) reads `move_param_type_unknown`, not `move_param`
+(`p1a/d3`), because the mover's place is not typed through the call.  Typing that place is the
+first part of the finer proof: without it the type test of the parted suffixes has nothing to
+compare.  selfhost has one such walk (`State::push_hidden`).
+
+## What each class is for in loft
+
+The use each class has in a loft program, with the code where it occurs.  "Real" counts the
+walks the loud sweep found outside the suite and the probes.
+
+| class | the use in loft | where it occurs | real |
+|---|---|---|---|
+| **a vector held in another** | A tree or an IR kept as one node list, where a node's children are walked while the work appends nodes to the list: an elaborator lowering a pattern, a scene graph that spawns nodes, an arena-backed parser | selfhost: `elab_file` walks a file's items (a `match` capture of `e.p.nodes[file]`) while `top_item` appends nodes; `sub_pattern_cond`, `variant_arm`, `tuple_match` and nine more in `el_ex_*.loft` | 13 |
+| **two parameters that may name one store** | A context record handed down with a part of the data it holds, where the callee walks the part and writes the context: a code generator, a game rule applied to a world | selfhost: `stmts_upto(x: Cx, w: W, ops, …)` walks `ops` while `stmt(x, w, o, ind)` writes `w`; `twin_call`, `call`, `char_walk_loop`.  The tile-world game: `apply_shape` walks a template level's bars while it rewrites the target level's | 20 |
+| **a move in the walk's own body** | Remove-while-scanning: filter a list in place, drop duplicates, expire timers.  The loft idioms are `e#remove` for the element the loop stands on and a new vector that replaces the old one; the index form is what readers bring from other languages | the suite cells for the rules only | 0 |
+| **a move in a callee** | A game update loop that calls `despawn(world, id)` while walking `world.entities`; a type finisher that finishes the types a type refers to | selfhost: `finish_enum` walks an enum's variants while `finish_type` finishes each one | 1 |
+| **a function value** | A higher-order helper whose function argument could move the walked vector: `max_by(units, fn(u) { u.hp })` | the stdlib's `min_by`, `max_by`, `sum_by`, `reduce`, one walk per instance; no real program in the sweep calls them | 0 callers |
+| **a generator** | A vector or slice handed on as `iterator<T>`, stepped by a consumer that may change the vector between steps; a script interpreter that walks statements from a point | the stdlib's cursor casts (`__cursor_vector`, `__cursor_slice`); the library `script` 0.4.0, `walk_from` | every `as iterator` |
+| **recursion under a walk** | A worklist or a tree pass that recurses over one shared vector and removes from it | the probe and the suite cell only | 0 |
+| **a cursor that leaves its frame** | A tokenizer or a reader that keeps an `iterator<T>` over its input in a struct and steps it from several functions | the suite cells only | 0 |
+| **a reorder under a walk** | Sorting the list being scanned | refused where the walk is seen; halted where it is not | 0 |
+| **a keyed cursor** | Resuming a walk over a `sorted` or an `index` after records were added or removed | by design: resuming by key is what a keyed walk means | — |
+
+So real code needs, in order: the holder form (13), F2's finer proof (20), a callee's move (1),
+and the generator, which only the table can follow.  A move in the walk's own body is the
+class the README started from, and no program measured has it.
 
 ## The order to close
 
-1. **P1b step b — the form for a move in the walk's own body**, with F5 (every place in the
-   frame) and P3 (the loop variable).  Compared side by side with the table on both backends,
-   with the switch `LOFT_NO_WALK_FIXUP` on and off (README § Phases).  The cases above must
-   answer the same.
-2. **The holder form**, the same way.
-3. **F2's finer proof**: the three steps of § F2, each behind its own `LOFT_NO_*` switch, each
-   with a suite cell under `R-WalkPlain` and a falsified receipt.  The census of the sample is
-   re-measured after each.
+1. **The holder form**, for growth: the walk reads its vector through its place (the holder
+   and the index) at each step, so no fix-up is needed.  It clears the 13 selfhost walks.
+   Compared side by side with the table on both backends, with the switch on and off
+   (README § Phases); `h7`, `h12` and the suite cell must answer the same.
+2. **F2's finer proof**: first type a mover's place through a call, then the three steps of
+   § F2, each behind its own `LOFT_NO_*` switch, each with a suite cell under `R-WalkPlain`
+   (from `g1`–`g3`) and a falsified receipt.  The census of the sample is re-measured after
+   each.
+3. **P1b step b — the form for a move in the walk's own body**, with F5 (every place in the
+   frame), P3 (the loop variable) and the holder's moves (`h8`–`h10`), which take the same
+   fix-up.  The cases of § The cases must answer the same with `LOFT_NO_WALK_FIXUP` on and off.
 4. **What the table is for**, written in `doc/claude/plans/236-feature-crossings/c10-full-iterator.md`
    and in `(I-Position)`: one line per class that stays, with its case.  The F1, F4 and F6
    cases graduate to suite cells under `I-Position`.
@@ -159,7 +205,7 @@ The classes the table keeps (§ The classes) have their cases.
    (`LOFT_NO_WALK_FIXUP`), the `@C` entry for the owner's ruling, `CHANGELOG_TECHNICAL.md`.
    Then the close.
 
-P2 joins step 1 only if @PLN239's variant *by index, followed* is built before this plan
+P2 joins step 3 only if @PLN239's variant *by index, followed* is built before this plan
 closes.  Otherwise a move in a callee is a class the table keeps.
 
 ## Found on the way

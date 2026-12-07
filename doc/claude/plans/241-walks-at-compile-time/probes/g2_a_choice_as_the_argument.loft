@@ -1,0 +1,37 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 F2 finer-proof pair 2 — an argument that is a choice (finishing.md § F2).  `apart`
+// gets `if … { t.b } else { t.c }` beside `t.a.items`: every arm parts from the walked vector
+// at a field, so the walk could keep its plain step.  `shared` gets `if … { t.b } else { t.a }`:
+// one arm holds the walked vector, so the walk stays on the table.  Guards @FR-R-WalkPlain and
+// @FR-I-Position: either way the walk gives every element once.
+// Census today: `move_param` for both.  With the finer proof: no line for `apart`,
+// `move_param` for `shared`.
+// Hand-computed: k is 3, so A takes t.c and removes its 5; B takes t.a and removes its 1,
+// which stands before the place, so 3 is not skipped.
+// EXPECT: A 1 2 3 4 | [6] [7,8,9]
+// EXPECT: B 1 2 3 4 | [2,3,4]
+struct Bag { items: vector<integer> }
+struct Three { a: Bag, b: Bag, c: Bag }
+fn apart(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { c.items.remove(0); } out += "{n} "; }
+  out
+}
+fn shared(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { c.items.remove(0); } out += "{n} "; }
+  out
+}
+fn fresh() -> Three {
+  Three { a: Bag { items: [1, 2, 3, 4] }, b: Bag { items: [7, 8, 9] }, c: Bag { items: [5, 6] } }
+}
+fn main() {
+  t = fresh();
+  k = len(t.b.items);
+  ra = apart(t.a.items, if k > 5 { t.b } else { t.c });
+  println("A {ra}| {t.c.items} {t.b.items}");
+  u = fresh();
+  rb = shared(u.a.items, if k > 5 { u.b } else { u.a });
+  println("B {rb}| {u.a.items}");
+}

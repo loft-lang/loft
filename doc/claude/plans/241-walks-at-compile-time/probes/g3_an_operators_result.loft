@@ -1,0 +1,32 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 F2 finer-proof pair 3 — an argument that is an operator's result (finishing.md
+// § F2).  `apart` gets `t.a.items + [5]`, a concatenation: a new vector, and the measure
+// already shows it apart, so the walk keeps its plain step today.  `shared` gets `t.o!` beside
+// `t.o!.items`: the unwrap reads the record that holds the walked vector, so the walk stays on
+// the table.  Guards @FR-R-WalkPlain and @FR-I-Position: either way the walk gives every
+// element once.
+// Census today, and with the finer proof: no line for `apart`, `move_param` for `shared`.
+// Hand-computed: A walks 1 2 3 4 and removes the 1 of the new vector, so t.a keeps all four;
+// B walks 1 2 3 4 and removes the 1 of the walked vector, which stands before the place.
+// EXPECT: A 1 2 3 4 | [1,2,3,4]
+// EXPECT: B 1 2 3 4 | [2,3,4]
+struct Bag { items: vector<integer> }
+struct Holds { a: Bag, o: Bag? }
+fn apart(walked: vector<integer>, c: vector<integer>) -> text {
+  out = "";
+  for n in walked { if n == 2 { c.remove(0); } out += "{n} "; }
+  out
+}
+fn shared(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { c.items.remove(0); } out += "{n} "; }
+  out
+}
+fn main() {
+  t = Holds { a: Bag { items: [1, 2, 3, 4] }, o: Bag { items: [1, 2, 3, 4] } };
+  ra = apart(t.a.items, t.a.items + [5]);
+  println("A {ra}| {t.a.items}");
+  rb = shared(t.o!.items, t.o!);
+  println("B {rb}| {t.o!.items}");
+}
