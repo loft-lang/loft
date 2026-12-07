@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P3 probe — a compound assignment under a guard (found by `c02`, the tag-leak class).
+// a field link, += under != null
+// EXPECT: 1,2,7,.
+struct L { v: integer, next: L? }
+operator minus(self: L, o: L) -> L { L { v: self.v - o.v, next: self.next } }
+fn show(l: L?) -> text { if l == null { return "."; } "{l.v},{show(l.next)}" }
+operator plus(self: L, o: L) -> L { n = self.next; if n == null { return L { v: self.v, next: o }; } L { v: self.v, next: n + o } }
+fn main() { l = L { v: 1, next: L { v: 2 } }; cur = &l.next; if cur != null { cur += L { v: 7 }; } println(show(l)); }

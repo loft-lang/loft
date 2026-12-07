@@ -2119,6 +2119,20 @@ impl Parser {
         if op == "=" {
             return (val.clone(), src_tp.clone());
         }
+        // `@FR-N-Guard` — the READ half of `a ⊕= b` reads `a` where a guard proved it present,
+        // so it is typed as that read is (`τ`); the write keeps the place's declared `τ?`.
+        let narrowed;
+        let f_type = match to.unspan() {
+            Value::Var(v)
+                if self.vars.exists(*v)
+                    && self.narrowed_non_null.contains(v)
+                    && matches!(f_type, Type::Optional(_)) =>
+            {
+                narrowed = f_type.base().clone();
+                &narrowed
+            }
+            _ => f_type,
+        };
         // `@FR-Op-Compound` — `a ⊕= b` is `a = a.m(b)` for ⊕'s `operator` method m; the place
         // is read once here and written by the caller.
         if let Some(form) = Self::arith_form(op)
