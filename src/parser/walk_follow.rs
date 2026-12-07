@@ -107,6 +107,74 @@ struct LoopViews {
 }
 
 impl Parser {
+    /// `@FR-I-Item`, `@FR-I-Remove` (C14) — the walk's own removal `e#remove` of a vector, where
+    /// a loop variable is read after it, spelled as the removal by index `v.remove(e#index)`
+    /// (`drop OpRemoveVector(v, tp, e#index)`, as the parser writes it): the plain walk follows
+    /// that one — the writes before it land in the element, and the loop variable then names a
+    /// keep holding the removed element, which can be read and changed while the changes land
+    /// nowhere.  As the walk's own `OpRemove` it was a move nothing followed, so the scope pass
+    /// copied the loop variable at its bind and every write before the removal was lost.  The
+    /// two removals are one removal: the walk's step after either reads the next element, on
+    /// the plain step and on the table.  Left alone where no loop variable is read after it:
+    /// there is nothing to keep, and the walk's own step already answers.
+    /// `LOFT_NO_OWN_REMOVAL_BY_INDEX=1`.
+    pub(super) fn own_removal_by_index(&self, loop_node: &mut Value, index: u16) {
+        if crate::env_once!(std::env::var_os("LOFT_NO_OWN_REMOVAL_BY_INDEX").is_some()) {
+            return;
+        }
+        let op_remove = self.data.def_nr("OpRemove");
+        let by_index = self.data.def_nr("OpRemoveVector");
+        let Value::Loop(lp) = loop_node else {
+            return;
+        };
+        let Some(Value::Set(cur, _)) = lp.operators.first().map(Value::unspan) else {
+            return;
+        };
+        let cur = *cur;
+        let views: Vec<u16> = lp.operators[1..]
+            .iter()
+            .filter_map(|s| match s.unspan() {
+                Value::Set(v, r) if matches!(r.unspan(), Value::Var(c) if *c == cur) => Some(*v),
+                _ => None,
+            })
+            .collect();
+        // The walk's own removal of a VECTOR element: `on` names the collection kind in its
+        // low six bits (0 a vector; bit 6 the reverse walk), so a vector's has six zero bits.
+        let own = |n: &Value| {
+            matches!(n, Value::Call(d, args) if *d == op_remove
+                && matches!(args.first().map(Value::unspan), Some(Value::Var(i)) if *i == index)
+                && matches!(args.get(2).map(Value::unspan), Some(Value::Int(on)) if on.trailing_zeros() >= 6))
+        };
+        let mut removed = false;
+        let mut read_after = false;
+        for s in &lp.operators[1..] {
+            s.walk(&mut |n| {
+                if own(n) {
+                    removed = true;
+                } else if removed && matches!(n, Value::Var(v) if views.contains(v)) {
+                    read_after = true;
+                }
+            });
+        }
+        if !read_after {
+            return;
+        }
+        fn respell(n: &mut Value, own: &impl Fn(&Value) -> bool, by_index: u32) {
+            if own(n)
+                && let Value::Call(_, args) = n
+                && let [ix, coll, _, tp] = args.as_slice()
+            {
+                let call = Value::Call(by_index, vec![coll.clone(), tp.clone(), ix.clone()]);
+                *n = Value::Drop(Box::new(call));
+                return;
+            }
+            n.for_each_child_mut(&mut |c| respell(c, own, by_index));
+        }
+        for s in &mut lp.operators[1..] {
+            respell(s, &own, by_index);
+        }
+    }
+
     /// Write the fix-up beside each insert and removal on the walked vector in `body`, the
     /// statements of a registered walk's loop after its step.
     pub(super) fn follow_moves_before_the_element(
