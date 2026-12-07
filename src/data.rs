@@ -930,6 +930,26 @@ impl Value {
         }
     }
 
+    /// `@FR-C-Var`, `@FR-B-Ref-Lvalue` — the receiver of a variant-guarded field access, the
+    /// shape `Parser::guard_variant_receiver` puts on a receiver whose variant is not proven:
+    /// `if <tag test> { recv } else { OpNullRefSentinel() }`.  Only the receiver changes, so
+    /// the access is still a place: on the declaring variants it is `recv`'s field, on any
+    /// other a null receiver, which reads as null and swallows a write.  `None` for every
+    /// other value — an `if` whose else side is anything but the bare sentinel is a value
+    /// branch, which names no single place.
+    #[must_use]
+    pub fn variant_guarded_receiver(&self, data: &Data) -> Option<&Value> {
+        if let Value::If(_, recv, absent) = self.unspan()
+            && let Value::Call(d, args) = absent.unspan()
+            && args.is_empty()
+            && data.def(*d).name() == "OpNullRefSentinel"
+        {
+            Some(recv)
+        } else {
+            None
+        }
+    }
+
     /// `@FR-B-RefType-Return` — the underlying `Call` or `CallRef` inside a `place_ref_call` or
     /// `place_ref_ret` block, scanning setup statements in reverse past any `slot_tag_repoint`.
     #[must_use]
@@ -6372,6 +6392,11 @@ pub struct Data {
     /// aliased via a DbRef, non-null. A thin marker (a set, not a Definition field — those
     /// serialize) consulted by the few value-semantics chokepoints.
     pub value_structs: HashSet<u32>,
+    /// `@FR-H-Removed`, `@C145` — the struct def_nrs a stored `reference<T>` field names,
+    /// recomputed at each `fill_all` before the layout (`note_stored_ref_targets`).  A `τ?`
+    /// slot of such a `τ` holds `τ` in a record of its own, so a `null` written to the slot
+    /// removes the record a reference may name ([`Self::payload_has_home`]).
+    pub stored_ref_targets: HashSet<u32>,
     /// `@FR-Op-Conv` — whether the program declares any function named `to_<type>`, an
     /// `operator` or not; `x as T` asks for one only then, so a program without conversions
     /// pays nothing at its casts.
@@ -7238,6 +7263,9 @@ impl Data {
         if let Some(narrow) = self.narrow_vector_content(content, database) {
             return Some(narrow);
         }
+        if let Some(row) = self.link_word_row(content, database) {
+            return Some(row);
+        }
         // A nested vector element is itself a vector.  `type_elm` collapses a
         // level here (`Vector(inner)` → `type_def_nr(inner)`), which loses the
         // inner width; recurse instead so the registered outer content type is
@@ -7284,6 +7312,7 @@ impl Data {
             twins: crate::twins::Twins::default(),
             source: STD_SOURCE,
             value_structs: HashSet::new(),
+            stored_ref_targets: HashSet::new(),
             user_operator_conversions: false,
             default_sources: std::collections::BTreeMap::new(),
             surviving: None,
@@ -8902,8 +8931,156 @@ impl Data {
     /// size cycle answers yes, which is what leaves no cycle behind
     /// ([`has_value_cycle`](Self::has_value_cycle) skips these edges).  A cycle through a
     /// TUPLE member answers no and keeps its refusal: a member has no field to hold the number.
+    ///
+    /// C18 step 5 widens it to every NULLABLE embedded field whose record lies on a size cycle,
+    /// wherever it sits (`h.head: L?` in a holder that is on no cycle): one place shape per type,
+    /// so a `&L?` place — a link, a `&` parameter, a place return and a function value of one —
+    /// is a child slot whatever field it names, and a whole write or `null` through it lands
+    /// (@PLN236 P2-D7).  A non-null field stays in line: it has no absence for a place to write.
+    /// `LOFT_NO_HOLDER_OUT_OF_LINE=1` keeps only the fields that close a cycle.
     #[must_use]
     pub fn field_is_out_of_line(&self, d_nr: u32, a_nr: usize) -> bool {
+        if self.field_closes_cycle(d_nr, a_nr) {
+            return true;
+        }
+        // `@FR-H-Removed` — the payload of a `__nullable<τ>` whose `τ` a stored reference names
+        // is a record of its own ([`Self::payload_has_home`]).
+        if a_nr != usize::MAX
+            && let attr = &self.def(d_nr).attributes[a_nr]
+            && attr.name == "payload"
+            && self.is_nullable_wrapper_variant(d_nr)
+            && let Type::Reference(t, _) = attr.typedef.base()
+        {
+            return self.payload_has_home(*t);
+        }
+        if a_nr == usize::MAX
+            || !crate::keys::out_of_line_enabled()
+            || crate::env_once!(std::env::var_os("LOFT_NO_HOLDER_OUT_OF_LINE").is_some())
+        {
+            return false;
+        }
+        let attr = &self.def(d_nr).attributes[a_nr];
+        if attr.constant {
+            return false;
+        }
+        if !matches!(attr.typedef, Type::Optional(_)) {
+            return false;
+        }
+        let target = match attr.typedef.base() {
+            Type::Reference(t, deps) if !deps.is_pointer_marker() => *t,
+            Type::Enum(t, true, _) => *t,
+            _ => return false,
+        };
+        !self.def(target).name.starts_with("__") && self.on_size_cycle(target)
+    }
+
+    /// `@FR-H-Removed`, `@C145` — record the struct each stored `reference<T>` field names:
+    /// a field the program declares, outside a closure's capture record, naming a record it
+    /// declares (the filter `Stores::finish` links by).  Run over every definition, so the
+    /// answer does not depend on where the reference is declared (`@FR-F-Order`).
+    pub fn note_stored_ref_targets(&mut self) {
+        let mut targets = HashSet::new();
+        for d in 0..self.definitions() {
+            if !matches!(self.def_type(d), DefType::Struct | DefType::EnumValue)
+                || self.def(d).name.starts_with("__closure_")
+            {
+                continue;
+            }
+            for at in self.def(d).attributes() {
+                if let Type::Reference(t, deps) = at.typedef.base()
+                    && !deps.is_empty()
+                    && self.def_type(*t) == DefType::Struct
+                    && !self.def(*t).name.starts_with("__")
+                {
+                    targets.insert(*t);
+                }
+            }
+        }
+        self.stored_ref_targets = targets;
+    }
+
+    /// `@FR-H-Removed`, `@C145` — does a `τ?` slot of struct `struct_d` hold `τ` in a record
+    /// of its own (the `payload` of its `__nullable<τ>` out of line)?  Where a stored
+    /// reference can name a `τ`: a `null` written to the slot through any channel releases
+    /// what the payload owns, which then removes that record, so the reference reads null
+    /// and a later fill is a new record.  Held in line, the slot's bytes stay and the
+    /// reference read a value the program never built.  A `τ` on a size cycle answers no: its
+    /// `τ?` field already links its tagged record out of line (`@C182`), which is the record a
+    /// reference names and the null of the field frees.  `LOFT_NO_PAYLOAD_HOME=1` keeps the
+    /// payload in line: the bisect step.
+    /// Whether the `__nullable<τ>` whose database row is `kt` keeps its payload in a record of
+    /// its own ([`Self::payload_has_home`]): a null written into such a slot frees the
+    /// payload's record, which every view of the payload names.
+    #[must_use]
+    pub fn nullable_row_payload_homed(&self, kt: u16) -> bool {
+        (0..self.definitions())
+            .find(|&d| {
+                self.def(d).known_type() == kt && self.def(d).name.starts_with("__nullable<")
+            })
+            .and_then(|syn| self.nullable_payload_struct(syn))
+            .is_some_and(|struct_d| self.payload_has_home(struct_d))
+    }
+
+    #[must_use]
+    pub fn payload_has_home(&self, struct_d: u32) -> bool {
+        struct_d != u32::MAX
+            && self.stored_ref_targets.contains(&struct_d)
+            && !self.on_size_cycle(struct_d)
+            && crate::keys::out_of_line_enabled()
+            && !crate::env_once!(std::env::var_os("LOFT_NO_PAYLOAD_HOME").is_some())
+    }
+
+    /// `@C182`, `@FR-L-OutOfLine` — is a `τ?` slot of struct `d_nr` a LINK WORD wherever it
+    /// sits: four bytes naming `τ`'s record, `0` when absent?  A struct on a size cycle, its
+    /// `τ?` field already one (`field_is_out_of_line`), and so its `vector<τ?>` element too:
+    /// the vector is an `array<τ>` (`Stores` lays every collection of such a struct out by
+    /// reference) and the element rides the `Optional` marker, so a writable `-> &τ?` names
+    /// a field and an element through the same steps.
+    #[must_use]
+    pub fn element_is_link_word(&self, d_nr: u32) -> bool {
+        d_nr != u32::MAX
+            && self.def_type(d_nr) == DefType::Struct
+            && !self.def(d_nr).name.starts_with("__")
+            && self.on_size_cycle(d_nr)
+    }
+
+    /// `@C182`, `@FR-L-OutOfLine` — the store row of a vector element of type `content` that is
+    /// a link word ([`Self::element_is_link_word`]): a `child_rec<τ>`, the slot a `τ?` field
+    /// is, four bytes naming `τ`'s record, `0` when absent.  `None` for any other element.
+    pub fn link_word_row(
+        &self,
+        content: &Type,
+        database: &mut crate::database::Stores,
+    ) -> Option<u16> {
+        if !content.is_optional() {
+            return None;
+        }
+        let Type::Reference(d, deps) = content.base() else {
+            return None;
+        };
+        if deps.is_pointer_marker() || !self.element_is_link_word(*d) {
+            return None;
+        }
+        let kt = self.def(*d).known_type();
+        (kt != u16::MAX).then(|| database.child_rec(kt))
+    }
+
+    /// Is `d_nr` a variant of a synthetic `__nullable<τ>` wrapper (its `Some`, whose `payload`
+    /// holds `τ` in line)?
+    #[must_use]
+    pub fn is_nullable_wrapper_variant(&self, d_nr: u32) -> bool {
+        if self.def_type(d_nr) != DefType::EnumValue {
+            return false;
+        }
+        let parent = self.def(d_nr).parent;
+        parent != u32::MAX && self.def(parent).name.starts_with("__nullable<")
+    }
+
+    /// Does field `a_nr` of `d_nr` make its host contain itself — the fields that MUST be out
+    /// of line, which [`held_out_of_line`](Self::held_out_of_line) reads to tell a type on a
+    /// size cycle from a holder of one.
+    #[must_use]
+    fn field_closes_cycle(&self, d_nr: u32, a_nr: usize) -> bool {
         if !crate::keys::out_of_line_enabled() || a_nr == usize::MAX {
             return false;
         }
@@ -8934,26 +9111,55 @@ impl Data {
     /// SLOT CELL ([`crate::keys::SLOT_FIELD_BIT`]).
     #[must_use]
     pub fn held_out_of_line(&self, d_nr: u32) -> bool {
+        self.on_size_cycle(d_nr)
+    }
+
+    /// Does the struct or struct-enum `d_nr` lie on a size cycle: does a field of its own
+    /// close one?  Read from the cycle-closing fields only, so a holder of such a type is not
+    /// on the cycle because its field of that type is out of line.
+    #[must_use]
+    pub(crate) fn on_size_cycle(&self, d_nr: u32) -> bool {
         if d_nr == u32::MAX || !crate::keys::out_of_line_enabled() {
             return false;
         }
-        let holders: Vec<u32> = match self.def_type(d_nr) {
-            DefType::Struct | DefType::EnumValue => vec![d_nr],
+        // Asked of every struct at layout (`Data::element_is_link_word`): no allocation.
+        let closes = |h: u32| (0..self.attributes(h)).any(|a| self.field_closes_cycle(h, a));
+        match self.def_type(d_nr) {
+            DefType::Struct | DefType::EnumValue => closes(d_nr),
             DefType::Enum => self
                 .children_of(d_nr)
                 .filter(|&c| self.def_type(c) == DefType::EnumValue)
-                .collect(),
-            _ => return false,
-        };
-        holders
-            .into_iter()
-            .any(|h| (0..self.attributes(h)).any(|a| self.field_is_out_of_line(h, a)))
+                .any(closes),
+            _ => false,
+        }
     }
 
     /// @PLN219 — the field address a whole write through slot parameter `var` MOVES from: `Some(X)`
     /// for the value `OpRefFromChildRec(X)` with `X = OpGetField(var, pos, kt)` — a child of the
     /// node the parameter names (`slot = slot.right`), which lies inside the record the write
-    /// replaces.  `None` for any other value, or under `LOFT_NO_MOVE_CHILD=1`.
+    /// replaces — read directly.  `None` for
+    /// any other value, or under `LOFT_NO_MOVE_CHILD=1`.
+    /// `@FR-F-ParamRef`, P3-D3 — the pass-2 construction buffer (`__ref_p2_N`) an owned whole
+    /// write through a slot cell takes its record from (`slot = L { v: x }`).  The write gives
+    /// that record up — a field cell copies it into the child and releases it, a variable's
+    /// cell takes it — so the buffer must not name it after: a loop's next turn would build
+    /// its literal by clearing the record the caller now holds.  Both backends store the null
+    /// sentinel into the buffer after the write; nothing is tested at run time.
+    #[must_use]
+    pub fn slot_write_buffer(value: &Value, vars: &crate::variables::Function) -> Option<u16> {
+        let tail = match value.unspan() {
+            Value::Block(bl) => bl.operators.last()?,
+            Value::Insert(ops) => ops.last()?,
+            _ => return None,
+        };
+        match tail.unspan() {
+            Value::Var(b) if *b < vars.count() && vars.name(*b).starts_with("__ref_p2_") => {
+                Some(*b)
+            }
+            _ => None,
+        }
+    }
+
     #[must_use]
     pub fn slot_self_step(&self, value: &Value, var: u16) -> Option<Value> {
         if std::env::var("LOFT_NO_MOVE_CHILD").is_ok_and(|v| v != "0") {
@@ -11616,6 +11822,18 @@ impl Data {
         if types.is_empty() {
             return vec![Type::Unknown(0)];
         }
+        // `@FR-L-Null-Which` — a tagged `__nullable<S>` is a slot's spelling of `S?` (a vector
+        // element, a field linking one, `@C182`): the call is chosen by the `S?` its read gives.
+        if types.iter().any(|t| self.tagged_pointer_type(t).is_some()) {
+            let read: Vec<Type> = types
+                .iter()
+                .map(|t| {
+                    self.tagged_pointer_type(t)
+                        .map_or_else(|| t.clone(), |(_, p)| p)
+                })
+                .collect();
+            return self.routed_types(&read);
+        }
         if types.iter().any(|t| matches!(t, Type::Optional(_))) {
             types
                 .iter()
@@ -11648,6 +11866,41 @@ impl Data {
             [one] => *one,
             _ => u32::MAX,
         }
+    }
+
+    /// The struct `S` a tagged `__nullable<S>` enum `syn` carries in its `Some` payload, or
+    /// `None` for any other definition.
+    #[must_use]
+    pub fn nullable_payload_struct(&self, syn: u32) -> Option<u32> {
+        if !self.def(syn).name.starts_with("__nullable<") {
+            return None;
+        }
+        let some_d = self.variant_of(syn, "Some");
+        if some_d == u32::MAX {
+            return None;
+        }
+        let payload_attr = self.attr(some_d, "payload");
+        if payload_attr == usize::MAX {
+            return None;
+        }
+        match self.attr_type(some_d, payload_attr) {
+            Type::Reference(struct_d, _) => Some(struct_d),
+            _ => None,
+        }
+    }
+
+    /// `@FR-L-Null-Which` — for a tagged `__nullable<S>` type, its enum and the pointer `S?`
+    /// a read through its tag gives (with `tp`'s deps); `None` for any other type.
+    #[must_use]
+    pub fn tagged_pointer_type(&self, tp: &Type) -> Option<(u32, Type)> {
+        let Type::Enum(syn, true, _) = tp else {
+            return None;
+        };
+        let struct_d = self.nullable_payload_struct(*syn)?;
+        let pointer = Type::Optional(Box::new(
+            Type::Reference(struct_d, Deps::none()).with_deps_of(tp),
+        ));
+        Some((*syn, pointer))
     }
 
     /// The definition a BARE call `name(arg, …)` reaches: [`Self::select`] over the argument
@@ -12648,6 +12901,21 @@ impl Data {
         }
     }
 
+    /// `@C182` — the tag rows a slot cell's operators take (`OpGetSlotRef`, `OpSetSlotRef`,
+    /// `OpMoveSlotRef`, `OpDemoteRec`): none, since a `τ?` slot of a recursive struct is the
+    /// link word itself and no tagged record stands between it and `τ`.  The operands remain
+    /// on the operators (their removal changes the operator surface and the self-host port).
+    pub const NO_SLOT_TAG_ROWS: (u16, u16) = (u16::MAX, u16::MAX);
+
+    /// The `__nullable<S>` a struct's nullable slots already use, without minting one: `None`
+    /// when no field, element or local of the program holds an `S?` in a tagged slot.
+    #[must_use]
+    pub fn existing_nullable_enum(&self, struct_d: u32) -> Option<u32> {
+        let name = format!("__nullable<{}>", self.def(struct_d).name);
+        self.def_names
+            .get(&name, self.definitions[struct_d as usize].source)
+    }
+
     pub fn nullable_enum_for(&mut self, lexer: &mut Lexer, struct_d: u32) -> u32 {
         let struct_name = self.def(struct_d).name.clone();
         let name = format!("__nullable<{struct_name}>");
@@ -13440,16 +13708,19 @@ impl Data {
     }
 
     /// The skip-capable variant of the cascade —
-    /// `t_<LEN><Type>_OpDropAllExcept(self, skip, depth)` releases everything the type owns
+    /// `t_<LEN><Type>_OpDropAllExcept(self, skip, depth, at)` releases everything the type owns
     /// EXCEPT the member the PATH `(skip, depth)` names: `skip` byte offsets from this
     /// record, `depth` levels below it.  Both, because a member at offset 0 of a nested
-    /// record shares its owner's address.
+    /// record shares its owner's address.  An ELEMENT has no byte path from its owner (it
+    /// lives in its vector's record): `at` names it by reference, and each element walk of the
+    /// record's own vector members skips the element equal to it — the null reference, and a
+    /// path of depth 0, where nothing is skipped that way.
     ///
-    /// `(H-Drop)`'s responsibility clause, field-grained: a copy OUT of one member makes the
-    /// copy that member's owner, so the source record's death must release every OTHER member
-    /// and leave that one to the copy (D-heap-3, loft#1506). `u32::MAX` when the type has no
-    /// such variant — the caller falls back to the full cascade, which is the pre-transfer
-    /// double release rather than anything unsound.
+    /// `(H-Drop)`'s responsibility clause, field-grained: a closure that took a record's store
+    /// over through one member (`@FR-L-CapOwn`, @C180, `capture_takeover`) runs that member's
+    /// hooks at its own release, so the record's end releases every OTHER member.  A struct
+    /// whose cascade releases a member has one (`Parser::synth_drop_cascades`); `u32::MAX` for
+    /// any other type, and the take-over then leaves the record a borrow.
     #[must_use]
     pub fn drop_cascade_except_nr(&self, type_def: u32) -> u32 {
         if type_def == u32::MAX || type_def as usize >= self.definitions.len() {
@@ -17275,4 +17546,47 @@ mod package_tests {
         assert!(data.shares_internals("mem/a.loft", "mem/b.loft"));
         assert!(!data.shares_internals("mem/a.loft", "elsewhere/b.loft"));
     }
+}
+
+/// The present arm of a tagged nullable slot's read — `Parser::nullable_pick`'s
+/// `if tag(slot) != 0 { slot.payload } else { OpNullRefSentinel() }` — or `None` for any
+/// other `if`.
+///
+/// Recognised by what the builder BUILDS: the absent arm is the sentinel, the present arm a
+/// field read of a slot, and the condition the discriminant test of that SAME slot.  A
+/// user's `if` with a sentinel arm is not a projection (see `use_analysis::variant_check_subject`).
+pub(crate) fn tag_read_payload<'a>(
+    data: &Data,
+    cond: &Value,
+    then_arm: &'a Value,
+    else_arm: &Value,
+) -> Option<&'a Value> {
+    fn call<'v>(data: &Data, v: &'v Value, op: &str) -> Option<&'v [Value]> {
+        match v.unspan() {
+            Value::Call(d, args) if data.def(*d).name() == op => Some(args),
+            _ => None,
+        }
+    }
+    let is_zero = |v: &Value| matches!(v.unspan(), Value::Int(0));
+    if !call(data, else_arm, "OpNullRefSentinel").is_some_and(<[Value]>::is_empty) {
+        return None;
+    }
+    // A payload with a home of its own (`@FR-H-Removed`) is read through its child record.
+    let field = call(data, then_arm, "OpRefFromChildRec")
+        .and_then(<[Value]>::first)
+        .unwrap_or(then_arm);
+    let slot = call(data, field, "OpGetField")?.first()?;
+    let [absent] = call(data, cond, "OpNot")? else {
+        return None;
+    };
+    let [as_int, zero] = call(data, absent, "OpEqInt")? else {
+        return None;
+    };
+    let [disc] = call(data, as_int, "OpConvIntFromEnum")? else {
+        return None;
+    };
+    let [tag_slot, at] = call(data, disc, "OpGetEnum")? else {
+        return None;
+    };
+    (is_zero(zero) && is_zero(at) && tag_slot.unspan() == slot.unspan()).then_some(then_arm)
 }

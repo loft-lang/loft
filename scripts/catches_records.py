@@ -9,6 +9,9 @@ holds the STATIC half: with the cure off, the store records (the compile-time li
 must report the defect the cell was written for — `scripts/own_sweep.py` reads such a run as
 CAUGHT.  A cure whose defect the records cannot see (a stale value rather than a store's
 lifetime) is listed in the baseline with the verdict it reads today, and the list only shrinks.
+A cell's failed assertion counts as the run's fault (`own_sweep.py --wrong`): a cure's defect is
+often a wrong answer no store detector sees (a generator frame released under its holder), and
+the records reporting it before the run is the catch.
 
     scripts/catches_records.py                # check every pair against the baseline
     scripts/catches_records.py --update       # write today's non-CAUGHT verdicts as the baseline
@@ -70,7 +73,7 @@ def measure(loft, suite, todo):
         with tempfile.NamedTemporaryFile(suffix=".tsv", delete=False) as tmp:
             out = tmp.name
         cmd = [sys.executable, os.path.join(HERE, "scripts", "own_sweep.py"), "--loft", loft,
-               "--suite", suite, "--switch", sw, "--out", out]
+               "--suite", suite, "--wrong", "--switch", sw, "--out", out]
         for c in cells:
             cmd += ["--cell", c]
         subprocess.run(cmd, cwd=HERE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -1176,13 +1176,22 @@ static int loft_pr_struct(loft_cx *cx, loft_pw *w, loft_jp *p, loft_werrs *errs,
         }
         if (ct->kind == LOFT_P_CHILD && ct->elem != 0xFFFF && loft_jp_opening(cx, p) == LOFT_OPEN_OBJECT) {
             const loft_ptype *et = &w->P[ct->elem];
-            if (et->kind == LOFT_P_RECORD
+            /* `@C182`, C18 step 5b — a LINKED tagged child (`__nullable<S>` of a recursive S): the
+             * object is the `Some` variant, its fields read into the payload record in this
+             * same loop, so a chain of them takes no stack per link either. */
+            int tagged = et->kind == LOFT_P_ENUM && et->some && et->payload_tp != 0xFFFF
+                         && w->P[et->payload_tp].kind == LOFT_P_RECORD;
+            if (et->kind == LOFT_P_RECORD || tagged
                 || (et->kind == LOFT_P_ENUM && et->strict_enum && !et->some && !loft_p_is_json(cx, w, ct->elem))) {
                 loft_ref ch = loft_pr_child(cx, w, ct->elem, target);
                 uint16_t body_tp = ct->elem;
                 int wrap = 0;
                 size_t wrap_start = 0;
-                if (et->kind == LOFT_P_ENUM) {
+                if (tagged) {
+                    *loft_at(cx, loft_store_of(cx, ch), ch.rec, ch.pos) = et->some;
+                    ch.pos += et->payload_tp == 0xFFFF ? 0 : et->payload_pos;
+                    body_tp = et->payload_tp;
+                } else if (et->kind == LOFT_P_ENUM) {
                     /* `{"Tag":{…}}`: the tag picks the variant, whose payload is a record. */
                     size_t wstart, wkey, wat;
                     loft_text tag = { 0, 0, 0 };

@@ -62,26 +62,7 @@ pub fn view_offs(vr: opt_vr_layout::ValueRecords, key: integer) -> vector<intege
 // body's converted `Object` leaves when `v` is the phantom return buffer (empty otherwise).
 pub fn local_uses_ok(c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, body: ir::Node, sz: vector<integer>, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, phantom_objects: vector<boolean>, value_objects: vector<boolean>) -> boolean {
   b = c.b;
-  key = opt_vr_shape::at(c.locals, v);
-  nullable = opt_vr_layout::is_nullable_layout(key);
   def = b.data.definitions[c.d]!;
-  temp_unserved = !nullable && binds::is_compiler_generated(def.variables, v) && opt_vr_shape::own_retbuf(b, c.own) != v;
-  present_state = 0;
-  view_reads = opt_vr_leaves::view_field_reads(b, body, sz, v, offs);
-  edges: vector<integer> = [];
-  edges_done = false;
-  // Every node inside a converted `Object` (the phantom's), per number.
-  inside_obj: vector<boolean> = [for _ in sz { false }];
-  if phantom {
-    for o in phantom_objects {
-      if o {
-        for k in o#index..o#index + sz[o#index]! {
-          inside_obj[k] = true;
-        }
-      }
-    }
-  }
-  // `moot` per variable: no droppable, and a value local or a converted build's work-ref.
   nv = len(def.variables.variables);
   built = opt_vr_leaves::converted_build_refs(body, sz, value_objects, nv);
   moot: vector<boolean> = [];
@@ -89,14 +70,41 @@ pub fn local_uses_ok(c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, body
     w = x#index;
     moot += [!opt_vr_leaves::owns_droppable(b, x.type_def[0] ?? ir::TyVoid) && (opt_vr_shape::at(c.locals, w) >= 0 || built[w]!)];
   }
+  no_inside: vector<boolean> = if phantom { [] } else { [for _ in sz { false }] };
+  edges: vector<integer> = [];
+  edges_done = false;
+  local_uses_ok_in(c, vr, body, sz, v, served, offs, phantom, phantom_objects, no_inside, moot, edges, edges_done)
+}
+
+fn local_uses_ok_in(c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, body: ir::Node, sz: vector<integer>, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, phantom_objects: vector<boolean>, no_inside: vector<boolean>, moot: vector<boolean>, edges: &vector<integer>, edges_done: &boolean) -> boolean {
+  b = c.b;
+  key = opt_vr_shape::at(c.locals, v);
+  nullable = opt_vr_layout::is_nullable_layout(key);
+  def = b.data.definitions[c.d]!;
+  temp_unserved = !nullable && binds::is_compiler_generated(def.variables, v) && opt_vr_shape::own_retbuf(b, c.own) != v;
+  present_state = 0;
+  view_reads: vector<boolean> = if len(offs) == 0 { [] } else { opt_vr_leaves::view_field_reads(b, body, sz, v, offs) };
+  // Every node inside a converted `Object` (the phantom's), per number.
+  inside_obj: vector<boolean> = if phantom {
+    p_in: vector<boolean> = [for _ in sz { false }];
+    for o in phantom_objects {
+      if o {
+        for k in o#index..o#index + sz[o#index]! {
+          p_in[k] = true;
+        }
+      }
+    }
+    p_in
+  } else {
+    no_inside
+  };
   mentions = 0;
   accounted = 0;
-  nodes: vector<integer> = [];
   lu_walk(c, vr, loop_shape::unspan(body), 0, sz, v, served, offs, phantom, inside_obj, moot, view_reads, key, nullable, temp_unserved, present_state, edges, edges_done, body, mentions, accounted);
   mentions == accounted
 }
 
-fn lu_walk(c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, n: ir::Node, num: integer, sz: vector<integer>, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, inside_obj: vector<boolean>, moot: vector<boolean>, view_reads: vector<boolean>, key: integer, nullable: boolean, temp_unserved: boolean, present_state: &integer, edges: vector<integer>, edges_done: &boolean, body: ir::Node, mentions: &integer, accounted: &integer) {
+fn lu_walk(c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, n: ir::Node, num: integer, sz: vector<integer>, v: integer, served: vector<boolean>, offs: vector<integer>, phantom: boolean, inside_obj: vector<boolean>, moot: vector<boolean>, view_reads: vector<boolean>, key: integer, nullable: boolean, temp_unserved: boolean, present_state: &integer, edges: &vector<integer>, edges_done: &boolean, body: ir::Node, mentions: &integer, accounted: &integer) {
   b = c.b;
   inside = inside_obj[num]!;
   match n {
@@ -135,15 +143,13 @@ fn lu_walk(c: opt_vr_shape::Ctx, vr: opt_vr_layout::ValueRecords, n: ir::Node, n
             accounted += 1;
           }
         }
-        if name == "OpGetField" && arg_is(args, 0, v) && view_reads[num]! {
+        if len(offs) > 0 && name == "OpGetField" && arg_is(args, 0, v) && view_reads[num]! {
           accounted += 1;
         }
         copies = name == "OpCopyRecord" && (len(offs) > 0 || (!nullable && arg_is(args, 0, v) && !present(c, v, present_state)));
         src_served = name == "OpCopyRecord" && len(args) > 0 && served[num + 1]!;
         if (name == "OpFreeRefIfDistinct" || name == "OpDistinctStore") && !edges_done {
-          for e in opt_vr_leaves::hold_graph(body) {
-            edges += [e];
-          }
+          edges = opt_vr_leaves::hold_graph(body);
           edges_done = true;
         }
         accounted += opt_vr_leaves::release_uses(edges, name, args, v, copies || src_served, moot);
@@ -196,6 +202,10 @@ pub fn value_locals_in(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layo
   rb = opt_vr_shape::own_retbuf(b, own_d);
   sz = opt_vr_shape::sizes(body);
   dropped = opt_vr_leaves::dropped_reads(body, sz);
+  no_inside: vector<boolean> = [for _ in sz { false }];
+  not_drop: vector<boolean> = [for x in def.variables.variables { !opt_vr_leaves::owns_droppable(b, x.type_def[0] ?? ir::TyVoid) }];
+  edges: vector<integer> = [];
+  edges_done = false;
   for _ in 0..nv + 1 {
     // GROW.
     cands: vector<integer> = [for _ in 0..nv { -1 }];
@@ -229,6 +239,8 @@ pub fn value_locals_in(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layo
       shapes = opt_vr_shape::bind_shapes(cx);
       leaves = opt_vr_leaves::collect_leaves(b, body, sz, with, own_d >= 0);
       served = [for r in leaves.reads { r || dropped[r#index]! }];
+      built = opt_vr_leaves::converted_build_refs(body, sz, leaves.objects, nv);
+      moot: vector<boolean> = [for w in 0..nv { not_drop[w]! && (opt_vr_shape::at(cx.locals, w) >= 0 || built[w]!) }];
       kept: vector<integer> = [for _ in 0..nv { -1 }];
       kcount = 0;
       ccount = 0;
@@ -242,7 +254,7 @@ pub fn value_locals_in(b: ir::Bundle, ops: own::Ops, d: integer, vr: opt_vr_layo
         if dk < 0 {
           continue;
         }
-        if local_uses_ok(cx, vr, body, sz, vi, served, view_offs(vr, dk), vi == rb, leaves.objects, leaves.objects) {
+        if local_uses_ok_in(cx, vr, body, sz, vi, served, view_offs(vr, dk), vi == rb, leaves.objects, no_inside, moot, edges, edges_done) {
           kept[vi] = dk;
           kcount += 1;
         }

@@ -208,6 +208,31 @@ impl Stores {
         }
         let keep = self.types_len();
         let result = self.materialize_layout(old, old_root).and_then(|old_ids| {
+            // `@FR-S-Sound` (@C178): the old image is walked under its own layout before the
+            // conversion follows a number of it — every loader walks what it loads, this one
+            // included.  Its stored references still name the slot it was written from.
+            let mut problems = 0u32;
+            let older = self.validate_image_claims(
+                &DbRef {
+                    store_nr: slot,
+                    rec: crate::store::PRIMARY,
+                    pos: 8,
+                },
+                old_ids[&old_root],
+                "store upgrade",
+                &mut problems,
+                super::image_sound::Own::Image(self_slot),
+            );
+            if problems > 0 {
+                return Err(
+                    "a number inside the stored image does not hold (the lines above say which)"
+                        .to_string(),
+                );
+            }
+            // `(S-Inline)` — the conversion reads entries through this build's placement.
+            for (nr, claim) in older {
+                crate::hash::inline_densify(&mut self.allocations[nr as usize], claim)?;
+            }
             let mut run = Run {
                 map: &map,
                 old_ids,

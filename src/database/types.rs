@@ -731,6 +731,8 @@ impl Stores {
             linked.insert(t);
             self.types[t as usize].linked = true;
         }
+        self.link_inline_holders(&mut linked);
+        self.link_recursive_records(&mut linked);
         let mut in_progress = HashSet::new();
         for t_nr in 0..self.types.len() {
             self.finish_type(&linked, t_nr, &mut in_progress);
@@ -742,6 +744,95 @@ impl Stores {
             }
         }
         // self.dump_types();
+    }
+
+    /// `@C145`, `@FR-H-LongRef` — a linked type held INLINE in another record lives at that
+    /// record's home, so the holder is linked too: a reference to `ws[1].p` (`W { p: P }`) or to
+    /// `v[1]!` of a `vector<P?>` (a `__nullable<P>` holds `P` at offset 8) names a record inside
+    /// an element, which growth relocates unless the element's own type is laid out by
+    /// reference.  Closed outward to a fixpoint: a struct or variant with an inline field of a
+    /// linked struct or enum is linked, and a linked variant links its enum (a collection
+    /// names the enum).  A field held out of line (`ChildRec`), a collection field and a stored
+    /// reference move nothing of the holder's.  `LOFT_NO_INLINE_HOLDER_LINK=1` leaves the
+    /// holders inline: the bisect step.
+    fn link_inline_holders(&mut self, linked: &mut HashSet<u16>) {
+        if linked.is_empty()
+            || crate::env_once!(std::env::var("LOFT_NO_INLINE_HOLDER_LINK").is_ok())
+        {
+            return;
+        }
+        let mut parent_enum = std::collections::HashMap::new();
+        for (t_nr, t) in self.types.iter().enumerate() {
+            if let Parts::Enum(values) = &t.parts {
+                for (v, _) in values {
+                    if *v != u16::MAX {
+                        parent_enum.insert(*v, t_nr as u16);
+                    }
+                }
+            }
+        }
+        let inline_record = |parts: &Parts| {
+            matches!(
+                parts,
+                Parts::Struct(_) | Parts::EnumValue(_, _) | Parts::Enum(_)
+            )
+        };
+        loop {
+            let mut grown = Vec::new();
+            for (t_nr, t) in self.types.iter().enumerate() {
+                let t_nr = t_nr as u16;
+                // A tuple's `__tuple<…>` record stays inline: its element reads do not yet go
+                // through a record id, so linking it would read the id as the tuple.
+                if linked.contains(&t_nr)
+                    || t.name.starts_with("__closure_")
+                    || t.name.starts_with("__tuple<")
+                {
+                    continue;
+                }
+                let holds = match &t.parts {
+                    Parts::Struct(fields) | Parts::EnumValue(_, fields) => fields.iter().any(|f| {
+                        linked.contains(&f.content)
+                            && inline_record(&self.types[f.content as usize].parts)
+                    }),
+                    Parts::Enum(values) => values.iter().any(|(v, _)| linked.contains(v)),
+                    _ => false,
+                };
+                if holds {
+                    grown.push(t_nr);
+                    if let Some(&e) = parent_enum.get(&t_nr) {
+                        grown.push(e);
+                    }
+                }
+            }
+            grown.retain(|t| linked.insert(*t));
+            if grown.is_empty() {
+                return;
+            }
+            for t in grown {
+                self.types[t as usize].linked = true;
+            }
+        }
+    }
+
+    /// `@C182`, `@FR-L-OutOfLine` — the structs marked by [`Self::link_record`] before this
+    /// layout: every collection of one is laid out by reference, so a `vector<τ?>` element is
+    /// a four-byte link word, `0` when absent — the same slot as the `τ?` field.  Added after
+    /// [`Self::link_inline_holders`]: nothing moves a record held inline, so a holder of `τ`
+    /// keeps its own layout.
+    fn link_recursive_records(&mut self, linked: &mut HashSet<u16>) {
+        for (t_nr, t) in self.types.iter().enumerate() {
+            if t.linked && matches!(t.parts, Parts::Struct(_)) {
+                linked.insert(t_nr as u16);
+            }
+        }
+    }
+
+    /// `@C182` — lay every collection of struct row `kt` out by reference
+    /// (`Data::element_is_link_word`); read by the next [`Self::finish`].
+    pub fn link_record(&mut self, kt: u16) {
+        if let Some(t) = self.types.get_mut(kt as usize) {
+            t.linked = true;
+        }
     }
 
     /// `@FR-L-Align` — every place in a finished record where a scalar would sit at an address
@@ -1766,7 +1857,9 @@ impl Stores {
     #[must_use]
     pub fn child_rec_is_value(&self, content: u16) -> bool {
         (content as usize) < self.types.len()
-            && !self.types[content as usize].name.starts_with("__")
+            && (!self.types[content as usize].name.starts_with("__")
+                // `@C182` — a recursive struct's `τ?` field links its tagged `__nullable<τ>`.
+                || self.types[content as usize].name.starts_with("__nullable<"))
     }
 
     /// P213: register a `Parts::ChildRec(content)` type — a 4-byte u32

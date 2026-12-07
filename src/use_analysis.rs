@@ -253,7 +253,7 @@ impl AccessCx<'_> {
 
     fn appended_copy(&self, v: u16) -> bool {
         self.func.user_appended(v)
-            && (self.func.copy_bound(v) || self.value_struct_copies.contains(&v))
+            && (self.func.holds_a_copy(v) || self.value_struct_copies.contains(&v))
     }
 }
 
@@ -3124,7 +3124,13 @@ impl<'a> Ownership<'a> {
         visited: &mut Vec<u16>,
     ) -> Option<u16> {
         match node.unspan() {
-            Value::Call(d, args) if self.projections.contains(d) => {
+            // `OpRefFromChildRec` is a read in arg 0's store ([`is_projection_op`]): the payload
+            // of a linked tagged child (`OpGetField(OpRefFromChildRec(…), payload)`, C18 step
+            // 5b) views the host as the child itself does.
+            Value::Call(d, args)
+                if self.projections.contains(d)
+                    || (args.len() == 1 && self.data.def(*d).name() == "OpRefFromChildRec") =>
+            {
                 match args.first().map(Value::unspan) {
                     Some(Value::Var(b)) => Some(*b),
                     // A struct-ENUM payload projection names its subject through a
@@ -3186,6 +3192,11 @@ impl<'a> Ownership<'a> {
                 .last()
                 .and_then(|t| self.borrow_base_guarded(t, func, defs, visited)),
             Value::Return(v) => self.borrow_base_guarded(v, func, defs, visited),
+            // A tuple member is a place inside the tuple: a projection off `t.1` views `t`, as
+            // the `TupleGet` arm of `classify` answers for the member itself.  Without it the
+            // field of a member named no base and classified `Owned`, so a link into it
+            // (`cur = &t.1.next`) was given an owner witness that freed the tuple's record.
+            Value::TupleGet(base, _) => Some(*base),
             _ => None,
         }
     }
@@ -4005,7 +4016,23 @@ fn projection_walk_depth(
     // and the field run walked since it — which, at the root, is the run that read indexes.
     let mut root_index: Option<i32> = None;
     let mut run_since_elem = ANY_FIELD;
+    // The temps a `nullable_slot_read` block on the chain binds, each read as the value it
+    // was bound to.
+    let mut slot_reads: Vec<(u16, &Value)> = Vec::new();
     loop {
+        // `@FR-B-OutOfLine`, C18 step 5b — the tag read of a child slot below another
+        // (`t.left.left.left`) names its slot into a temp first (`Parser::emit_nullable_slot_read`)
+        // and reads the payload through it: the place is the one the temp was bound to, so the
+        // walk goes on through the block's tail and, at the temp, through its binding.
+        if let Value::Block(bl) = cur.unspan()
+            && bl.name == "nullable_slot_read"
+            && let [Value::Set(tmp, read), tail] = bl.operators.as_slice()
+            && !crate::env_once!(std::env::var_os("LOFT_NO_SLOT_READ_PLACE").is_some())
+        {
+            slot_reads.push((*tmp, read));
+            cur = tail;
+            continue;
+        }
         if let Value::If(_, t, e) = cur.unspan()
             && let Some(v) = variant_check_subject(data, t, e)
         {
@@ -4155,6 +4182,10 @@ fn projection_walk_depth(
             .map(|a| discharged_variable(a).unwrap_or(a.unspan()))
         {
             Some(Value::Var(c)) => {
+                if let Some((_, read)) = slot_reads.iter().find(|(t, _)| t == c) {
+                    cur = read;
+                    continue;
+                }
                 return Some((
                     *c,
                     field,
@@ -4549,44 +4580,8 @@ pub(crate) fn discharged_variable(v: &Value) -> Option<&Value> {
     }
 }
 
-/// The present arm of a tagged nullable slot's read — `Parser::nullable_pick`'s
-/// `if tag(slot) != 0 { slot.payload } else { OpNullRefSentinel() }` — or `None` for any
-/// other `if`.
-///
-/// Recognised by what the builder BUILDS: the absent arm is the sentinel, the present arm a
-/// field read of a slot, and the condition the discriminant test of that SAME slot.  A
-/// user's `if` with a sentinel arm is not a projection (see [`variant_check_subject`]).
-fn tag_read_payload<'a>(
-    data: &Data,
-    cond: &Value,
-    then_arm: &'a Value,
-    else_arm: &Value,
-) -> Option<&'a Value> {
-    fn call<'v>(data: &Data, v: &'v Value, op: &str) -> Option<&'v [Value]> {
-        match v.unspan() {
-            Value::Call(d, args) if data.def(*d).name() == op => Some(args),
-            _ => None,
-        }
-    }
-    let is_zero = |v: &Value| matches!(v.unspan(), Value::Int(0));
-    if !call(data, else_arm, "OpNullRefSentinel").is_some_and(<[Value]>::is_empty) {
-        return None;
-    }
-    let slot = call(data, then_arm, "OpGetField")?.first()?;
-    let [absent] = call(data, cond, "OpNot")? else {
-        return None;
-    };
-    let [as_int, zero] = call(data, absent, "OpEqInt")? else {
-        return None;
-    };
-    let [disc] = call(data, as_int, "OpConvIntFromEnum")? else {
-        return None;
-    };
-    let [tag_slot, at] = call(data, disc, "OpGetEnum")? else {
-        return None;
-    };
-    (is_zero(zero) && is_zero(at) && tag_slot.unspan() == slot.unspan()).then_some(then_arm)
-}
+/// The present arm of a tagged nullable slot's read ([`crate::data::tag_read_payload`]).
+pub(crate) use crate::data::tag_read_payload;
 
 /// The subject of a VARIANT-CHECK `if` — the shape a struct-enum payload projection wraps its
 /// base in: one arm is the subject variable, the other `OpNullRefSentinel()`.
@@ -8049,7 +8044,7 @@ fn with_view_groups(
             && sets[t as usize] == 1
             && !func.is_argument(t)
             && !func.is_captured(t)
-            && !func.copy_bound(t)
+            && !func.holds_a_copy(t)
             // `@FR-N-Shape` — a `&τ?` links exactly as its dense twin does.
             && !matches!(func.tp(t).base(), crate::data::Type::RefVar(_))
             && !is_value_struct_local(func.tp(t), data)
@@ -8201,7 +8196,9 @@ pub fn warn_dead_stores(
             // The parser's own `(B-Copy)` verdict comes first: a bind it lowered as a COPY of a
             // place owns that copy, whatever dep the local's type keeps for its lifetime — a
             // text local bound from a field (`t = s.name`) carries the field's base (loft#1840).
-            let owns = func.copy_bound(v)
+            // The scope pass's too: a bind it MATERIALISED holds a copy whatever dep the type
+            // kept before the copy was decided (`Function::holds_a_copy`).
+            let owns = func.holds_a_copy(v)
                 || is_value_struct_local(func.tp(v), data)
                 || match ownership_of(data, d_nr, &Value::Var(v)) {
                     // A LINT screen, not an emitter: `owns` decides whether to look at `v`
@@ -8292,7 +8289,7 @@ fn report_lost_field_writes(
     if !matches!(data.def(*d).def_type, DefType::Struct) || holds_a_group(data, *d) {
         return;
     }
-    let copies = func.copy_bound(v)
+    let copies = func.holds_a_copy(v)
         || is_value_struct_local(func.tp(v).base(), data)
         || binds_a_returned_place(data, func, &def.code, v);
     if !copies {
@@ -8373,8 +8370,10 @@ fn report_lost_field_writes(
 /// lands in the copy and is freed with it.  Answers whether it reported.
 ///
 /// A backward liveness pass over the body for `v` and every local bound from it.  Anything the
-/// pass cannot follow — a jump inside an expression, an iterator, a generator — counts as a
-/// read, so it under-approximates: a write it reports is lost on every run that reaches it.
+/// pass cannot follow — a jump inside an expression that names the copy, an iterator, a
+/// generator — counts as a read, so it under-approximates: a write it reports is lost on every
+/// run that reaches it.  A statement that writes the copy and nothing else is no read of it
+/// (`for … { box_add(q, …) }`): the next pass reads the copy only to write it again.
 fn report_writes_dead_after(
     data: &Data,
     def: &crate::data::Definition,
@@ -8402,11 +8401,13 @@ fn report_writes_dead_after(
     def.code.walk(&mut |n| match n {
         Value::Set(to, rhs) if *to == v => match rhs.unspan() {
             Value::Null => {}
+            // The absent arm of a linked tagged child's read (`@C182`).
+            Value::Call(d, a) if a.is_empty() && data.def(*d).name() == "OpNullRefSentinel" => {}
             r if place_root(r, data) == Some(v) && !matches!(r, Value::Var(_)) => {}
             r if steps_into(r, v, data) => {}
             _ if copies_a_place(data, func, rhs, v) => copies = true,
             // A projection the parser lowered as a copy (`v = s.items`, `(B-Copy)`).
-            r if func.copy_bound(v) && place_root(r, data).is_some_and(|x| x != v) => {
+            r if func.holds_a_copy(v) && place_root(r, data).is_some_and(|x| x != v) => {
                 copies = true;
             }
             _ => other = true,
@@ -8428,6 +8429,9 @@ fn report_writes_dead_after(
             if let Value::Set(to, rhs) = n
                 && !group.contains(to)
                 && !func.name(*to).starts_with("__own_")
+                // `@FR-B-Copy` — a projection bind the scope pass materialised is a copy of
+                // its own: a write through it never reaches `v`.
+                && !(func.is_materialised(*to) && place_root(rhs, data).is_some())
                 && !matches!(
                     func.tp(*to).base(),
                     Type::Integer(_)
@@ -8439,6 +8443,7 @@ fn report_writes_dead_after(
                         | Type::Enum(_, false, _)
                 )
                 && mentions_any(rhs, &group)
+                && !answers_apart(data, rhs, &group)
             {
                 group.insert(*to);
             }
@@ -8460,6 +8465,10 @@ fn report_writes_dead_after(
         line: None,
         lost: Vec::new(),
         acc: Vec::new(),
+        params: HashMap::default(),
+        confined: HashMap::default(),
+        code: &def.code,
+        reach: None,
     };
     walk.live_in(&def.code, false, true);
     if walk.lost.is_empty() {
@@ -8480,6 +8489,140 @@ fn report_writes_dead_after(
         report_dead_after_write(func.name(v), file, (line, col), diags);
     }
     true
+}
+
+/// Is `rhs` a call whose result views none of `group` (`@FR-B-Copy`, `@FR-F-Ret`)?  A loft
+/// function's result views only the parameters its return type's deps name — the borrow fact
+/// the scope pass trusts — so `g = balustrade_quads(q, …)`, built in the caller's own return
+/// buffer, holds no part of the copy `q` and reading `g` is no read of `q`.  A function that
+/// returns a place (`returned_ref`) or has no loft body answers no: its result may be the copy.
+fn answers_apart(data: &Data, rhs: &Value, group: &HashSet<u16>) -> bool {
+    let Value::Call(fn_nr, args) = rhs.unspan() else {
+        return false;
+    };
+    let def = data.def(*fn_nr);
+    if def.returned_ref
+        || def.name().starts_with("Op")
+        || *def.code() == Value::Null
+        || !matches!(def.def_type, DefType::Function)
+    {
+        return false;
+    }
+    !def.returned()
+        .depend()
+        .iter()
+        .any(|&j| args.get(j as usize).is_none_or(|a| mentions_any(a, group)))
+}
+
+/// Does `callee`'s ANSWER carry nothing of the VALUE of its parameter `p` (`@FR-B-Copy`)?
+/// `answers_apart` asks whether the result VIEWS an argument; this asks whether anything read
+/// from `p` reaches it: `balustrade_quads(q, a, b)` writes `q` and answers a line built from
+/// `a` and `b`, while `put_at(b, v)` answers `b`'s count.  The walk spreads a taint from `p`
+/// to a fixpoint — to every local bound from a tainted value, and to every argument an
+/// operator stores into, or a call may write, when a tainted value is handed to it — and the
+/// answer is apart when neither the body's tail nor any `return` names a tainted local
+/// ([`spread_taint`]).  A
+/// callee with no loft body, one that returns a place, or one whose result's deps name `p`
+/// answers no: whatever the walk cannot follow counts as carried.
+fn answer_apart_from(
+    data: &Data,
+    callee: u32,
+    p: u16,
+    params: &mut HashMap<u32, HashSet<u16>>,
+) -> bool {
+    let def = data.def(callee);
+    if def.returned == Type::Void {
+        return true;
+    }
+    if def.returned_ref
+        || def.name().starts_with("Op")
+        || *def.code() == Value::Null
+        || !matches!(def.def_type, DefType::Function)
+        || def.returned().depend().contains(&p)
+    {
+        return false;
+    }
+    let mut seed: HashSet<u16> = HashSet::default();
+    seed.insert(p);
+    let taint = spread_taint(data, def.code(), seed, params);
+    let names_taint = |v: &Value, taint: &HashSet<u16>| {
+        v.any_node(&mut |n| n.var_named_here().is_some_and(|x| taint.contains(&x)))
+    };
+    let mut carried = names_taint(def.code().tail(), &taint);
+    def.code().any_node(&mut |n| {
+        if let Value::Return(e) = n
+            && names_taint(e, &taint)
+        {
+            carried = true;
+        }
+        false
+    });
+    !carried
+}
+
+/// The locals of `code` a value read from `seed` can reach (`@FR-B-Copy`): `seed` itself, every
+/// local bound from a value naming one of them, and every argument an operator stores into —
+/// or a call may write — when such a value is handed to it.  Flow-insensitive, to a fixpoint;
+/// a native call the walk cannot read may store into any of its arguments, so too wide an
+/// answer is the only error it makes — every caller treats a reached local as carrying the
+/// value.
+fn spread_taint(
+    data: &Data,
+    code: &Value,
+    seed: HashSet<u16>,
+    params: &mut HashMap<u32, HashSet<u16>>,
+) -> HashSet<u16> {
+    let mut taint = seed;
+    let names_taint = |v: &Value, taint: &HashSet<u16>| {
+        v.any_node(&mut |n| n.var_named_here().is_some_and(|x| taint.contains(&x)))
+    };
+    loop {
+        let mut reached: Vec<u16> = Vec::new();
+        code.any_node(&mut |n| {
+            match n {
+                Value::Set(to, rhs) | Value::TuplePut(to, _, rhs) if names_taint(rhs, &taint) => {
+                    reached.push(*to);
+                }
+                Value::Call(c, args) if args.iter().any(|a| names_taint(a, &taint)) => {
+                    let name = data.def(*c).name();
+                    if let Some(t) = crate::pure_reuse::write_target(name) {
+                        reached.extend(args.get(t).map(|a| arg_roots(data, a)).unwrap_or_default());
+                    } else if name.starts_with("Op") && crate::pure_reuse::reads_only(name) {
+                    } else if name.starts_with("Op") || *data.def(*c).code() == Value::Null {
+                        for a in args {
+                            reached.extend(arg_roots(data, a));
+                        }
+                    } else {
+                        let written = callee_written_params(data, *c, params, &mut Vec::new());
+                        for (i, a) in args.iter().enumerate() {
+                            if written.contains(&(i as u16)) {
+                                reached.extend(arg_roots(data, a));
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            false
+        });
+        let before = taint.len();
+        taint.extend(reached);
+        if taint.len() == before {
+            return taint;
+        }
+    }
+}
+
+/// How many nodes of `node` name a variable of `group`, in any of the spellings
+/// [`Value::var_named_here`] lists.
+fn group_namings(node: &Value, group: &HashSet<u16>) -> usize {
+    let mut n = 0;
+    node.walk(&mut |m| {
+        if m.var_named_here().is_some_and(|x| group.contains(&x)) {
+            n += 1;
+        }
+    });
+    n
 }
 
 /// One [`report_writes_dead_after`] finding, with the `&` cure.
@@ -8519,10 +8662,19 @@ fn report_dead_after_write(
 }
 
 /// Does `rhs` step `v` into what it already holds — a child reached through an out-of-line
-/// field (`cur = cur.left`, `OpRefFromChildRec(OpGetField(cur, …))`)?
+/// field (`cur = cur.left`, `OpRefFromChildRec(OpGetField(cur, …))`), or the payload of a
+/// linked tagged child (`@C182`: `OpGetField(OpRefFromChildRec(OpGetField(cur, …)), payload)`)?
 fn steps_into(rhs: &Value, v: u16, data: &Data) -> bool {
     match rhs.unspan() {
         Value::Call(_, args) if args.len() == 1 => place_root(&args[0], data) == Some(v),
+        Value::Call(d, args)
+            if data.def(*d).name() == "OpGetField"
+                && args.first().is_some_and(
+                    |a| matches!(a.unspan(), Value::Call(_, inner) if inner.len() == 1),
+                ) =>
+        {
+            steps_into(&args[0], v, data)
+        }
         _ => false,
     }
 }
@@ -8571,6 +8723,14 @@ struct PathLive<'a> {
     /// [`Self::stmt`]'s per-variable access counts, reset for each statement: one buffer for
     /// the walk, not one per statement (`tests/frontend_counts.rs`).
     acc: Vec<(u16, u16)>,
+    /// [`callee_written_params`]' memo, for [`Self::call_writes`].
+    params: HashMap<u32, HashSet<u16>>,
+    /// [`crate::effect_confined::effect_confined`]'s memo, for [`Self::writes_only_the_copy`].
+    confined: HashMap<u32, bool>,
+    /// The function's body, and the locals a value read from the group can reach in it
+    /// ([`spread_taint`]), made the first time a closure call needs them.
+    code: &'a Value,
+    reach: Option<HashSet<u16>>,
 }
 
 impl PathLive<'_> {
@@ -8666,7 +8826,7 @@ impl PathLive<'_> {
     /// One statement the walk treats as a unit.
     fn stmt(&mut self, node: &Value, out: bool, report: bool) -> bool {
         if holds_jump(node) {
-            return true;
+            return self.jump_live(node, out);
         }
         self.acc.clear();
         self.acc.resize(self.func.var_count(), (0, 0));
@@ -8678,6 +8838,7 @@ impl PathLive<'_> {
                 writes += u32::from(w);
             }
         }
+        writes += self.call_writes(node);
         if report && writes > 0 && !out {
             let at = match (self.span, self.line) {
                 (Some(p), Some(l)) if p.line != l => Some(Position {
@@ -8695,11 +8856,169 @@ impl PathLive<'_> {
             };
             self.lost.push(at);
         }
+        // A statement that writes the copy and nothing else reads it only to write it: the
+        // next pass of a loop (`for … { box_add(q, …) }`, `q.n += i`) observes nothing.
+        if writes > 0 && self.writes_only_the_copy(node) {
+            return out;
+        }
         // A whole rebind of `v` to a fresh copy ends the old one, when nothing else views it.
         let kills = self.group.len() == 1
             && matches!(node.unspan(), Value::Set(to, rhs) if *to == self.v
                 && place_root(rhs, self.data) != Some(self.v));
         reads > 0 || (out && !kills)
+    }
+
+    /// Liveness before a statement that jumps from inside an expression — a `for` header's
+    /// `i = {… if done break …}`.  One that never names the copy is live where its successors
+    /// are: after it, at each loop it breaks or continues, and nowhere past a `return`.  One
+    /// that names the copy, or holds a loop of its own (whose jumps count from it), counts as
+    /// a read: the walk cannot follow it, so it keeps every write before it quiet.
+    fn jump_live(&self, node: &Value, out: bool) -> bool {
+        let mut live = out || mentions_any(node, self.group);
+        node.walk(&mut |n| match n {
+            Value::Loop(_) | Value::Iter(..) | Value::Yield(_) => live = true,
+            Value::Break(k) => live |= Self::jump(&self.breaks, *k),
+            Value::Continue(k) => live |= Self::jump(&self.continues, *k),
+            _ => {}
+        });
+        live
+    }
+
+    /// Does `node` act on the copy and on nothing else (`@FR-B-Copy`)?  A statement that writes
+    /// it — an operator store or a call that answers nothing — whose every operator only reads
+    /// or writes into the copy's own variable, whose every call is [`crate::effect_confined::effect_confined`] with
+    /// each parameter it writes handed the copy, and which binds no other local: what it reads
+    /// of the copy goes back into the copy.  A call whose answer is bound to another local
+    /// qualifies too when that answer keeps nothing of the copy ([`answer_apart_from`]) and the
+    /// copy is named only as the argument of such a call: `g = balustrade_quads(q, a, b)` in a
+    /// loop writes `q` and reads it only to write it.  Any other shape answers no, so a read
+    /// stays a read.
+    fn writes_only_the_copy(&mut self, node: &Value) -> bool {
+        let data = self.data;
+        let top = node.unspan();
+        let outward = matches!(top, Value::Set(to, rhs) if !self.group.contains(to)
+            && matches!(rhs.unspan(), Value::Call(d, _) if !data.def(*d).name().starts_with("Op")
+                && *data.def(*d).code() != Value::Null));
+        let top_quiet = outward
+            || match top {
+                Value::Call(d, _) if data.def(*d).name().starts_with("Op") => {
+                    crate::pure_reuse::write_target(data.def(*d).name()).is_some()
+                }
+                Value::Call(d, _) => data.def(*d).returned == Type::Void,
+                _ => false,
+            };
+        if !top_quiet {
+            return false;
+        }
+        let (v, group) = (self.v, self.group);
+        // A closure called in the statement may hold the copy only when what built it reached
+        // the copy: a capture is a store into the closure's record.
+        if outward
+            && self.reach.is_none()
+            && node.any_node(&mut |n| matches!(n, Value::CallRef(..)))
+        {
+            self.reach = Some(spread_taint(
+                data,
+                self.code,
+                group.clone(),
+                &mut self.params,
+            ));
+        }
+        let reach = self.reach.as_ref();
+        let (params, confined) = (&mut self.params, &mut self.confined);
+        let in_copy = |a: &Value| {
+            let roots = arg_roots(data, a);
+            !roots.is_empty() && roots.iter().all(|r| *r == v)
+        };
+        let mut ok = true;
+        // Bound elsewhere, the answer leaves the statement: the copy may be named only as an
+        // argument the callee's answer keeps nothing of.
+        let mut excused = 0usize;
+        node.any_node(&mut |n| {
+            if outward && std::ptr::eq(n, top) {
+                return false;
+            }
+            match n {
+                Value::Call(d, args) => {
+                    let name = data.def(*d).name();
+                    if name.starts_with("Op") || *data.def(*d).code() == Value::Null {
+                        if let Some(t) = crate::pure_reuse::write_target(name) {
+                            ok = args.get(t).is_some_and(in_copy);
+                        } else {
+                            ok = crate::pure_reuse::reads_only(name)
+                                || crate::shared_call::pure_native(data, *d);
+                        }
+                    } else if crate::effect_confined::effect_confined(
+                        data,
+                        *d,
+                        confined,
+                        &mut Vec::new(),
+                    ) {
+                        let written = callee_written_params(data, *d, params, &mut Vec::new());
+                        ok = args
+                            .iter()
+                            .enumerate()
+                            .all(|(i, a)| !written.contains(&(i as u16)) || in_copy(a));
+                        if ok && outward {
+                            for (i, a) in args.iter().enumerate() {
+                                let named = group_namings(a, group);
+                                if named == 0 {
+                                    continue;
+                                }
+                                if in_copy(a) && answer_apart_from(data, *d, i as u16, params) {
+                                    excused += named;
+                                } else {
+                                    ok = false;
+                                }
+                            }
+                        }
+                    } else {
+                        ok = false;
+                    }
+                }
+                Value::Set(to, _) => ok = group.contains(to),
+                Value::CallRef(x, _) if outward => {
+                    ok = reach.is_some_and(|r| !r.contains(x));
+                }
+                Value::CallRef(..)
+                | Value::Yield(_)
+                | Value::Parallel(_)
+                | Value::Iter(..)
+                | Value::Return(_)
+                | Value::Break(_)
+                | Value::Continue(_) => ok = false,
+                _ => {}
+            }
+            !ok
+        });
+        ok && (!outward || group_namings(node, group) == excused)
+    }
+
+    /// The writes `node` makes through a CALL (`@FR-B-Copy`): the copy handed to a parameter the
+    /// callee writes through (`q = out.quads; box_add(q, …)`) is written as surely as by a field
+    /// store — [`classify_access`] counts the argument a read only.  Only the copy itself counts:
+    /// the group is wide for READS, and a local whose bind merely mentions the copy — a link
+    /// indexed by one of its fields (`b = &s.buffers[old.at]`), a plain bind of a part, which is
+    /// a copy of its own — is not written into it.  A callee with no loft body, or a parameter
+    /// it only reads, counts as no write: a write the walk misses is never reported.
+    fn call_writes(&mut self, node: &Value) -> u32 {
+        let (data, v) = (self.data, self.v);
+        let params = &mut self.params;
+        let mut writes = 0u32;
+        node.walk(&mut |n| {
+            if let Value::Call(callee, args) = n
+                && !data.def(*callee).name().starts_with("Op")
+                && *data.def(*callee).code() != Value::Null
+            {
+                let written = callee_written_params(data, *callee, params, &mut Vec::new());
+                for (i, arg) in args.iter().enumerate() {
+                    if written.contains(&(i as u16)) && arg_roots(data, arg).contains(&v) {
+                        writes += 1;
+                    }
+                }
+            }
+        });
+        writes
     }
 }
 
@@ -8864,7 +9183,10 @@ impl FieldUses<'_> {
             }
             Value::Set(to, rhs) if *to == self.v => {
                 self.visit(rhs);
-                self.copied = copies_a_place(self.data, self.func, rhs, self.v);
+                // A bind the scope pass materialised copies whatever its right side's shape
+                // (`v = f.vars[0]!` is a null-checked block) — `Function::holds_a_copy`.
+                self.copied = copies_a_place(self.data, self.func, rhs, self.v)
+                    || self.func.is_materialised(self.v);
                 return;
             }
             Value::Call(op, _) if releases_first_arg(self.data, *op) => return,
@@ -9869,31 +10191,8 @@ pub(crate) fn written_through_locals(body: &Value, data: &Data) -> HashSet<u16> 
     let mut memo: HashMap<u32, HashSet<u16>> = HashMap::default();
     body.any_node(&mut |n| {
         match n {
-            Value::Call(callee, args) => {
-                let def = data.def(*callee);
-                if def.name().starts_with("Op") {
-                    return false;
-                }
-                let params = callee_written_params(data, *callee, &mut memo, &mut Vec::new());
-                for (i, arg) in args.iter().enumerate() {
-                    if let Some(v) = arg_root(data, arg)
-                        && (params.contains(&(i as u16))
-                            || *def.code() == Value::Null
-                            || matches!(
-                                def.attributes.get(i).map(|a| a.typedef.base()),
-                                Some(Type::RefVar(_))
-                            ))
-                    {
-                        written.insert(v);
-                    }
-                }
-            }
-            Value::CallRef(_, args) => {
-                for arg in args {
-                    if let Some(v) = arg_root(data, arg) {
-                        written.insert(v);
-                    }
-                }
+            Value::Call(..) | Value::CallRef(..) => {
+                written.extend(call_written_roots(n, data, &mut memo));
             }
             Value::Return(inner) => {
                 if let Value::Var(v) = inner.unspan() {
@@ -9907,22 +10206,344 @@ pub(crate) fn written_through_locals(body: &Value, data: &Data) -> HashSet<u16> 
     written
 }
 
-/// The variable an argument is a place of: the variable itself, or the root of a projection
-/// chain on it.
-fn arg_root(data: &Data, arg: &Value) -> Option<u16> {
+/// The locals ONE call writes through, its own arguments only (a call nested in an argument is
+/// its own call): [`written_through_locals`]'s answer for a single `Call` or `CallRef` node, and
+/// the view walk's test of whether a call writes below this frame
+/// (`ViewWalk::call_disturbs_below`), so the two never disagree on which calls write.  An
+/// operator (`Op*`) answers none: its writes are the field writes `find_field_written_vars`
+/// reads.  Any other node answers none.
+pub(crate) fn call_written_roots(
+    n: &Value,
+    data: &Data,
+    memo: &mut HashMap<u32, HashSet<u16>>,
+) -> Vec<u16> {
+    let mut written = Vec::new();
+    match n.unspan() {
+        Value::Call(callee, args) => {
+            let def = data.def(*callee);
+            if def.name().starts_with("Op") {
+                return written;
+            }
+            let params = callee_written_params(data, *callee, memo, &mut Vec::new());
+            for (i, arg) in args.iter().enumerate() {
+                if params.contains(&(i as u16))
+                    || (*def.code() == Value::Null && !native_reads_its_arguments(def.name()))
+                    || matches!(
+                        def.attributes.get(i).map(|a| a.typedef.base()),
+                        Some(Type::RefVar(_))
+                    )
+                {
+                    written.extend(arg_roots(data, arg));
+                }
+            }
+        }
+        Value::CallRef(_, args) => {
+            for arg in args {
+                written.extend(arg_roots(data, arg));
+            }
+        }
+        _ => {}
+    }
+    written
+}
+
+/// The natives that READ their reference arguments and write none of the records they hold
+/// (`@FR-B-Copy`).  Every other native counts as writing all of them, since its body cannot be
+/// read.  The walk over a hash — `for e in h` lowers to `hash_sorted(h, tp)`, `unordered` and
+/// `par` to `hash_unsorted` — builds its scratch in the hash's store and frees it after the
+/// walk: no record of the argument changes, so a plain binding iterated so reads the same
+/// from the place as from a copy, and needs none.
+fn native_reads_its_arguments(name: &str) -> bool {
+    matches!(name, "n_hash_sorted" | "n_hash_unsorted")
+}
+
+/// The locals of `body` a CLOSURE built in it writes through (`@FR-B-Copy`, `@FR-L-CapWrite`):
+/// the closure writes through them when it is called, a site [`written_through_locals`] does
+/// not see — the write sits in the lambda's own body, and the closure is not called by name.
+/// Each build (`fn_ref_with_closure`) fills the record's capture fields
+/// (`OpSetDbRef(record, offset, fill)`) and ends in the lambda's `FnRef`; a fill whose offset
+/// the lambda writes through ([`lambda_written_fields`]) names the local written.  Matched by
+/// the offset the build fills, never by name, so a split variable of the same name is not
+/// reached.  Anything else answers no capture: a fn-ref to a named function captures nothing.
+pub(crate) fn closure_written_captures(body: &Value, data: &Data) -> HashSet<u16> {
+    let mut written = HashSet::default();
+    let mut memo: HashMap<u32, HashSet<i32>> = HashMap::default();
+    body.any_node(&mut |n| {
+        if let Some((d_nr, fills)) = closure_build(n, data) {
+            let fields = lambda_written_fields(data, d_nr, &mut memo, &mut Vec::new());
+            for (off, fill) in fills {
+                if fields.contains(&off) {
+                    written.extend(arg_roots(data, fill));
+                }
+            }
+        }
+        false
+    });
+    written
+}
+
+/// A closure build (`fn_ref_with_closure`): the lambda it makes, and each capture field the
+/// build fills with the value it is filled from.  Any other node is no build.
+fn closure_build<'a>(n: &'a Value, data: &Data) -> Option<(u32, Vec<(i32, &'a Value)>)> {
+    let Value::Block(bl) = n.unspan() else {
+        return None;
+    };
+    if bl.name != "fn_ref_with_closure" {
+        return None;
+    }
+    let Some(Value::FnRef(d_nr, _, _)) = bl.operators.last().map(Value::unspan) else {
+        return None;
+    };
+    if *d_nr < 0 || (*d_nr as usize) >= data.definitions.len() {
+        return None;
+    }
+    let fills = bl
+        .operators
+        .iter()
+        .filter_map(|op| match op.unspan() {
+            Value::Call(set, args) if args.len() == 3 && data.def(*set).name() == "OpSetDbRef" => {
+                match args[1].unspan() {
+                    Value::Int(off) => Some((*off, &args[2])),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect();
+    Some((*d_nr as u32, fills))
+}
+
+/// The capture fields (record offsets) lambda `d_nr`'s body WRITES THROUGH — the closure-field
+/// form of [`written_through_locals`], by the same rules: a field or element write rooted at
+/// the capture, the capture handed to a callee that writes that parameter, to a `&` parameter,
+/// a native or a call through a function value, the capture returned bare, and a nested
+/// closure built over the capture that writes it.  The body reads a capture as
+/// `OpGetDbRef(__closure, offset)`.  A capture rebound in the lambda (`x = …`, an
+/// `OpSetDbRef` INTO the record) is not a write through it (`(L-CapRebind)`).  `visiting`
+/// breaks a recursion: a cycle adds nothing a body on it does not already write.
+fn lambda_written_fields(
+    data: &Data,
+    d_nr: u32,
+    memo: &mut HashMap<u32, HashSet<i32>>,
+    visiting: &mut Vec<u32>,
+) -> HashSet<i32> {
+    if let Some(w) = memo.get(&d_nr) {
+        return w.clone();
+    }
+    let def = data.def(d_nr);
+    let Some(cp) = (0..def.variables.count()).find(|v| def.variables.name(*v) == "__closure")
+    else {
+        return HashSet::default();
+    };
+    if visiting.contains(&d_nr) {
+        return HashSet::default();
+    }
+    visiting.push(d_nr);
+    let mut written: HashSet<i32> = HashSet::default();
+    let mut params_memo: HashMap<u32, HashSet<u16>> = HashMap::default();
+    let mut nested: Vec<(u32, Vec<(i32, Value)>)> = Vec::new();
+    def.code().any_node(&mut |n| {
+        match n {
+            Value::Call(callee, args) => {
+                let cdef = data.def(*callee);
+                if cdef.name().starts_with("Op") {
+                    if crate::parser::writes_its_first_argument(cdef.name())
+                        && let Some(off) = args.first().and_then(|a| field_root(data, a, cp))
+                    {
+                        written.insert(off);
+                    }
+                    if matches!(cdef.name(), "OpCopyRecord" | "OpRemove")
+                        && let Some(off) = args.get(1).and_then(|a| field_root(data, a, cp))
+                    {
+                        written.insert(off);
+                    }
+                    return false;
+                }
+                let params =
+                    callee_written_params(data, *callee, &mut params_memo, &mut Vec::new());
+                for (i, arg) in args.iter().enumerate() {
+                    if let Some(off) = field_root(data, arg, cp)
+                        && (params.contains(&(i as u16))
+                            || *cdef.code() == Value::Null
+                            || matches!(
+                                cdef.attributes.get(i).map(|a| a.typedef.base()),
+                                Some(Type::RefVar(_))
+                            ))
+                    {
+                        written.insert(off);
+                    }
+                }
+            }
+            Value::CallRef(_, args) => {
+                written.extend(args.iter().filter_map(|a| field_root(data, a, cp)));
+            }
+            Value::Return(inner) => {
+                if let Some(off) = field_root(data, inner, cp) {
+                    written.insert(off);
+                }
+            }
+            Value::Block(_) => {
+                if let Some((inner, fills)) = closure_build(n, data) {
+                    nested.push((
+                        inner,
+                        fills.into_iter().map(|(o, f)| (o, f.clone())).collect(),
+                    ));
+                }
+            }
+            _ => {}
+        }
+        false
+    });
+    for (inner, fills) in nested {
+        let inner_fields = lambda_written_fields(data, inner, memo, visiting);
+        for (off2, fill) in fills {
+            if inner_fields.contains(&off2)
+                && let Some(off) = field_root(data, &fill, cp)
+            {
+                written.insert(off);
+            }
+        }
+    }
+    visiting.pop();
+    memo.insert(d_nr, written.clone());
+    written
+}
+
+/// The capture field a lambda's argument is a place of — [`arg_root`] with the closure's
+/// capture read (`OpGetDbRef(__closure, offset)`) in the place of a variable.
+fn field_root(data: &Data, arg: &Value, cp: u16) -> Option<i32> {
     match arg.unspan() {
-        Value::Var(v) => Some(*v),
+        Value::Call(op, items) if data.def(*op).name() == "OpGetDbRef" && items.len() == 2 => {
+            match (items[0].unspan(), items[1].unspan()) {
+                (Value::Var(c), Value::Int(off)) if *c == cp => Some(*off),
+                _ => None,
+            }
+        }
         Value::Call(op, items) if is_projection_op(data, *op) => {
-            items.first().and_then(|a| arg_root(data, a))
+            items.first().and_then(|a| field_root(data, a, cp))
+        }
+        Value::Call(op, items)
+            if items.len() == 1 && matches!(data.def(*op).name(), "OpCreateStack" | "OpVarRef") =>
+        {
+            field_root(data, &items[0], cp)
+        }
+        Value::Insert(items) => {
+            let last = items.last()?;
+            if let Some(off) = field_root(data, last, cp) {
+                return Some(off);
+            }
+            let Value::Call(op, inner) = last.unspan() else {
+                return None;
+            };
+            let Some(Value::Var(t)) = inner.first().map(Value::unspan) else {
+                return None;
+            };
+            if !matches!(data.def(*op).name(), "OpCreateStack" | "OpVarRef") {
+                return None;
+            }
+            items.iter().find_map(|it| match it.unspan() {
+                Value::Set(v, val) if v == t => field_root(data, val, cp),
+                _ => None,
+            })
         }
         _ => None,
     }
 }
 
+/// The variables an argument is a place of: the variable itself, the root of a projection
+/// chain on it, what a `&` argument links (`OpCreateStack(Var(x))` / `OpVarRef(Var(x))`, the
+/// link's spelling at a call: `poke(sc.els)` to a `&vector` parameter hands
+/// `OpCreateStack(__ref_1)` with `__ref_1 = sc.els`, in an `Insert` that binds the temporary),
+/// and every arm of a value branch — a `??` (`set(find() ?? w)`, an `ncc` block whose tail
+/// chooses `__ncc_N` or `w`) or an `if` — since the callee writes whichever arm ran.  A
+/// temporary the argument's own block binds to a value that is no place (`__ncc_N = find()`)
+/// names nothing.  Any other shape answers none: a value the call computes, not a place of a
+/// local, which leaves the bind a view only where nothing the walk can see writes it.
+fn arg_roots(data: &Data, arg: &Value) -> Vec<u16> {
+    let mut out = Vec::new();
+    collect_arg_roots(data, arg, &mut Vec::new(), 0, &mut out);
+    out
+}
+
+/// [`arg_roots`] with the statements of the sequences the argument sits in (`env`), so a
+/// temporary one of them binds is read as what it was bound to.
+fn collect_arg_roots<'a>(
+    data: &Data,
+    arg: &'a Value,
+    env: &mut Vec<&'a Value>,
+    depth: u8,
+    out: &mut Vec<u16>,
+) {
+    if depth > 16 {
+        return;
+    }
+    match arg.unspan() {
+        Value::Var(v) => {
+            let bound = env.iter().rev().find_map(|it| match it.unspan() {
+                Value::Set(t, val) if t == v => Some(&**val),
+                _ => None,
+            });
+            match bound {
+                Some(val) => collect_arg_roots(data, val, env, depth + 1, out),
+                None => out.push(*v),
+            }
+        }
+        Value::Call(op, items) if is_projection_op(data, *op) => {
+            if let Some(a) = items.first() {
+                collect_arg_roots(data, a, env, depth + 1, out);
+            }
+        }
+        Value::Call(op, items)
+            if items.len() == 1 && matches!(data.def(*op).name(), "OpCreateStack" | "OpVarRef") =>
+        {
+            collect_arg_roots(data, &items[0], env, depth + 1, out);
+        }
+        // `LOFT_NO_ARG_BRANCH_ROOTS=1` reads no arm of a branch and no block's tail: a `??` or
+        // `if` argument names no place again.
+        Value::If(_, t, e) if !crate::keys::env_set("LOFT_NO_ARG_BRANCH_ROOTS") => {
+            collect_arg_roots(data, t, env, depth + 1, out);
+            collect_arg_roots(data, e, env, depth + 1, out);
+        }
+        Value::Block(_) if crate::keys::env_set("LOFT_NO_ARG_BRANCH_ROOTS") => {}
+        Value::Insert(_) | Value::Block(_) => {
+            let items: &'a [Value] = match arg.unspan() {
+                Value::Insert(items) => items,
+                Value::Block(bl) => &bl.operators,
+                _ => return,
+            };
+            let Some((last, init)) = items.split_last() else {
+                return;
+            };
+            let mark = env.len();
+            env.extend(init);
+            let before = out.len();
+            collect_arg_roots(data, last, env, depth + 1, out);
+            env.truncate(mark);
+            // A `&` link's temporary bound to a value that names no place is still the place the
+            // callee writes (`Insert([Set(t, mk()), OpCreateStack(t)])`): keep it, as a bare
+            // local is kept.
+            if out.len() == before
+                && matches!(arg.unspan(), Value::Insert(_))
+                && let Value::Call(_, li) = last.unspan()
+                && let Some(Value::Var(t)) = li.first().map(Value::unspan)
+            {
+                out.push(*t);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The parameters `callee` writes through, its callees' writes included: the variable numbers
+/// of its arguments.
+pub(crate) fn params_written_through(data: &Data, callee: u32) -> HashSet<u16> {
+    callee_written_params(data, callee, &mut HashMap::default(), &mut Vec::new())
+}
+
 /// [`write_through_params`] closed over the call graph: a parameter the callee writes through,
 /// or hands on to a callee that does.  `visiting` breaks a recursion: a cycle adds nothing a
 /// body on it does not already write.
-fn callee_written_params(
+pub(crate) fn callee_written_params(
     data: &Data,
     callee: u32,
     memo: &mut HashMap<u32, HashSet<u16>>,
@@ -9947,9 +10568,10 @@ fn callee_written_params(
             && !data.def(*c).name().starts_with("Op")
         {
             for (i, arg) in args.iter().enumerate() {
-                if let Some(v) = arg_root(data, arg)
-                    && func.is_argument(v)
-                {
+                for v in arg_roots(data, arg) {
+                    if !func.is_argument(v) {
+                        continue;
+                    }
                     onward.push((*c, i, v));
                 }
             }
@@ -9964,6 +10586,66 @@ fn callee_written_params(
     visiting.pop();
     memo.insert(callee, written.clone());
     written
+}
+
+/// `@FR-B-View` — a write through a LINK local reaches the place the link names
+/// (`cur = &t.left; cur = Tree {…}` writes `t`): every written local that is a link — one the
+/// compiler made (`_slot_cur_1`, a field temp), a `&` binding, a `RefVar` — adds the variables
+/// its type depends on, to a fixpoint (a link re-pointed from another link).  A user's plain
+/// bind is no link: it copies (`@FR-B-Copy`), and a write through it reaches nothing else.
+pub(crate) fn links_reach_their_places(
+    func: &crate::variables::Function,
+    written: &mut HashSet<u16>,
+) {
+    // Allocation-free (the summary walks every function of every compile): each pass adds
+    // one variable a written link reaches, until none is left; the sets are small.
+    let is_link = |v: u16| {
+        // A table the scope pass holds out of `data` while it rewrites that function reads
+        // empty: nothing to follow there.
+        v < func.count()
+            && !func.is_argument(v)
+            && (func.is_compiler_generated(v)
+                || func.is_amp_link(v)
+                || func.is_amp_container_link(v)
+                // `@FR-I-Item` — a loop variable is a view of the element it was given
+                || func.was_loop_var(v)
+                || matches!(func.tp(v).base(), Type::RefVar(_)))
+    };
+    loop {
+        let reached = written
+            .iter()
+            .copied()
+            .filter(|&v| is_link(v))
+            .find_map(|v| {
+                direct_deps(func.tp(v))
+                    .and_then(|deps| deps.iter().copied().find(|d| !written.contains(d)))
+            });
+        match reached {
+            Some(d) => {
+                written.insert(d);
+            }
+            None => break,
+        }
+    }
+}
+
+/// The variables a type depends on, borrowed — [`Type::depend`] without its copy, for the
+/// kinds a link can have; `None` for a tuple or a type with no deps.
+fn direct_deps(tp: &Type) -> Option<&[u16]> {
+    match tp {
+        Type::Text(dep)
+        | Type::Reference(_, dep)
+        | Type::Index(_, _, dep)
+        | Type::Radix(_, _, dep)
+        | Type::Trie(_, _, dep)
+        | Type::Hash(_, _, dep)
+        | Type::Sorted(_, _, dep)
+        | Type::Enum(_, _, dep)
+        | Type::Vector(_, dep)
+        | Type::Function(_, _, dep, ..) => Some(dep),
+        Type::RefVar(inner) | Type::Optional(inner) => direct_deps(inner),
+        _ => None,
+    }
 }
 
 /// Which of `callee`'s parameters does its body WRITE THROUGH — `fn hurt(e: E) { e.taken = … }`?
@@ -9981,6 +10663,7 @@ fn write_through_params(data: &Data, callee: u32) -> HashSet<u16> {
     let mut written = HashSet::default();
     crate::parser::find_field_written_vars(&def.code, data, &mut written);
     let func = &def.variables;
+    links_reach_their_places(func, &mut written);
     written.retain(|&v| {
         func.is_argument(v)
             && !matches!(func.tp(v), Type::RefVar(_))
@@ -11972,9 +12655,10 @@ pub(crate) fn written_params_summary(data: &Data) -> WrittenParamsSummary {
                 && !data.def(*c).name().starts_with("Op")
             {
                 for (i, arg) in args.iter().enumerate() {
-                    if let Some(v) = arg_root(data, arg)
-                        && func.is_argument(v)
-                    {
+                    for v in arg_roots(data, arg) {
+                        if !func.is_argument(v) {
+                            continue;
+                        }
                         on.push((*c, i, v));
                     }
                 }

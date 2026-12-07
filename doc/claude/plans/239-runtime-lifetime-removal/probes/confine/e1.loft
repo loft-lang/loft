@@ -1,0 +1,3 @@
+// escapes: returned from a factory
+fn mk() -> fn() -> integer { v = [1, 2]; fn() -> integer { v += [9]; len(v) } }
+fn main() { f = mk(); println("{f()} {f()}"); }

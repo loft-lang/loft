@@ -1,5 +1,6 @@
 // `@FR-R-RecPtr` — a plain-record VIEW carries its address: `e = v[i]?`, `s = o.inner` or a copy
-// of another view fixes the binding's DbRef `(B-View)`, so the record's first byte is one
+// of another view, kept a view where its copy cannot be observed, or a `&` link (`e = &v[i]`),
+// fixes the binding's DbRef `(B-View)`, so the record's first byte is one
 // address for as long as the place lives, and every scalar field read and in-place field write
 // of the view in the rest of its block is one load or store through that address (`__pa_N`)
 // instead of a store resolution each.  Admitted where the remainder grows no store, frees no
@@ -38,7 +39,7 @@ fn rp_ex(e: const RpE, y: integer) -> integer { (y - e.b) * e.a }
 /// because a message's formatting is a store write the remainder gate must decline.
 fn rp_r4() -> integer {
   o4 = RpO { inner: RpE { a: 7, b: 8, s: 1.5f, f: 2.5 }, k: 3 };
-  s4 = o4.inner;
+  s4 = &o4.inner;
   r4 = s4.a + s4.b;
   s4.b = 20;
   r4 * 1000 + o4.inner.b
@@ -54,7 +55,7 @@ fn rp_mkone() -> RpE { return RpE { a: 5, b: 6, s: 0.5f, f: 1.5 }; }
 
 /// Answers `1000 * a + b` read back through the vector = 999077.
 fn rp_r11(v11: vector<RpE>) -> integer {
-  e11 = v11[3]?;
+  e11 = &v11[3];
   v11[3].a = 999;
   r11 = e11.a;
   e11.b = 77;
@@ -69,9 +70,9 @@ fn main() {
   for i in 0..12 { e = v1[i]?; r1a += e.a; r1b += e.b; }
   assert(r1a == 660 && r1b == 78, "r1: {r1a} {r1b}");
 
-  // r2 — writes through the view: a = 100 i → sum 6600, last 1100, b untouched.
+  // r2 — writes through a `&` link: a = 100 i → sum 6600, last 1100, b untouched.
   v2 = rp_mk();
-  for i in 0..12 { e = v2[i]?; e.a = i * 100; }
+  for i in 0..12 { e2 = &v2[i]; e2.a = i * 100; }
   r2 = 0;
   for el2 in v2 { r2 += el2.a; }
   assert(r2 == 6600 && v2[11].a == 1100 && v2[11].b == 12, "r2: {r2} {v2[11].a} {v2[11].b}");

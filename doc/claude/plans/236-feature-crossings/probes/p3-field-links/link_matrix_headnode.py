@@ -7,6 +7,10 @@ root in field shape (p3-field-links.md § The first design note, investigated).
 
     LOFT=<binary> link_matrix_headnode.py [--native] [-v]
 """
+import sys
+if sys.argv[1:2] in (["-h"], ["--help"]):
+    print(__doc__.strip())
+    sys.exit(0)
 import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import link_matrix as m

@@ -237,11 +237,22 @@ change even though the field pointer is unchanged.
               type of infinite size.  A cycle through a tuple member has no field to hold the
               number and stays refused.  Record 0 is absence, for `τ?` and `τ` alike.  A child
               claims its header word and its payload, an enum's at its largest variant.
+              A NULLABLE field of a type on such a cycle is out of line wherever it sits, in a
+              host on no cycle too (`h.u: Tree?`), so every place of `Tree?` is a slot of one
+              shape (@PLN236 C18; `Data::field_is_out_of_line`).  For a STRUCT `τ` on such
+              a cycle the slot of every `τ?` is that link word, `0` when absent: the field,
+              a member of a record-backed tuple (read and written as the field is), and a
+              `vector<τ?>` element too, whose vector holds `child_rec<τ>` slots (a
+              `vector<τ>` of it is an `array<τ>`), so a field, an element and a link are
+              written alike as @C182 asks (`Data::element_is_link_word`).
 ```
 
 **In words.** `struct Tree { key: integer, left: Tree?, right: Tree? }` cannot store a `Tree`
 inside a `Tree`, so `left` and `right` hold the number of a record in the same store as the
-tree.  The field's type stays `Tree?`; only the bytes differ.  Every walker — copy, release,
+tree.  The field's type stays `Tree?`; only the bytes differ.  A `Holder` with a field
+`u: Tree?` stores it the same way, though a `Holder` contains no `Holder`: a link, a place
+return or a function value of `&Tree?` then names the same kind of slot whichever field it
+came from, and a whole write or `null` through it fills or empties that slot.  Every walker — copy, release,
 equality, rendering, the text parse — follows the number and then runs the content type's own
 routine, so a child behaves exactly as a nested value.  The decision is @C159; the write is
 binding.md `(B-OutOfLine)`.
@@ -354,6 +365,11 @@ The rule wants splitting rather than weakening, and the split is decidable from 
                size(S?) > size(S).  Absence is discriminant 0.  Every writer and reader of such
                a slot goes through the tag; the pair that holds this is
                `Parser::emit_nullable_slot_write` / `emit_nullable_slot_read`.
+               An `S` a stored `reference<S>` targets keeps its payload in a record of its own:
+               layout(S?) = discriminant ++ the record's 4-byte id, so a null written into the
+               slot ends that record and a reference to it reads null `(H-Removed)`.  A value
+               written over a present payload writes into that record.  One home:
+               `Data::payload_has_home` (`LOFT_NO_PAYLOAD_HOME=1` keeps the payload inline).
   (L-Null-Which) which of the two governs a FIELD is decided by the field, not by the type it
                names: `Type::Reference(S, deps)` is the IR spelling of BOTH an embedded `S`
                and a `reference<S>` pointer, and the `u16::MAX` share marker in `deps` (#328)
@@ -367,10 +383,17 @@ The rule wants splitting rather than weakening, and the split is decidable from 
                local took whichever spelling its last assignment parsed (loft#1367).  A view
                taken this way holds the PAYLOAD's address: a later clear of the slot is not
                visible through it, exactly as through a `reference<S>?` field after the field
-               is cleared; the slot's own reads see the tag.  The base of a FIELD READ or a
+               is cleared; the slot's own reads see the tag.  A payload in a record of its own
+               ends with the clear instead, so a call handed both the holder and that payload,
+               whose callee writes the slot null, is refused `(B-OutOfLine)`.  The base of a FIELD READ or a
                METHOD CALL is not a slot either: `v[i].n` and `v[i].m()` on a tagged element
                read the receiver through its tag first, so an absent element's field is the
-               typed null and its method receives `nullref`, as a `S?` local's would.
+               typed null and its method receives `nullref`, as a `S?` local's would.  A JOIN
+               is a value too: beside an `if`, `else if` or `match` arm that reads a tagged
+               slot, an arm that builds a record builds it as itself, not as a slot record
+               of the function (`Parser::sibling_arm_expectation`); only in a `-> &τ?` place
+               return, where every arm is a slot the caller writes through, do the arms keep
+               the slot's spelling.
                The same clause holds for a nullable STRUCT-ENUM slot, whose absence is
                `(L-Null)`'s discriminant 0 in its own bytes rather than a tag beside a
                payload: a field or `vector<E?>` element read, or a variable viewing one, is a

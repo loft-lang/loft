@@ -721,7 +721,22 @@ fn record_release(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: inte
   if jw >= 0 {
     hook = scope_free_vars::unless_moved(s, b, delivered, v, scope_drops::scope_end_hook(s, b, f, v, delivered.arm_dropped));
     if hook != null {
-      ls += [hook!];
+      hk = hook!;
+      if len(env_variable("LOFT_NO_LIFT_WITNESS_HOOK_GUARD")) == 0 {
+        guards: vector<integer> = [jw];
+        if len(env_variable("LOFT_NO_VIEW_TEMP_SCOPE_END_GUARD")) == 0 {
+          for t in scope_scan::list_of(s.view_temps, v) {
+            if t != v && t != jw && !scope_fn::is_skip_free(f, t) {
+              guards += [t];
+            }
+          }
+        }
+        guards += scope_scan::list_of(s.lift_extra_witnesses, v);
+        for g in guards {
+          hk = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: v }, ir::NdVar { n: g }] }, t: hk, f: ir::NdNull };
+        }
+      }
+      ls += [hk];
     }
     free = ir::NdCall { def_nr: s.ops.free_if_distinct, args: [ir::NdVar { n: v }, ir::NdVar { n: jw }] };
     for t in scope_scan::list_of(s.view_temps, v) {

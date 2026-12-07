@@ -717,7 +717,14 @@ impl Parser {
                 if let Value::Var(nr) = code {
                     t = t.depending(*nr);
                 }
-                if self.first_pass {
+                if self.first_pass && self.amp_pending {
+                    // `@FR-B-Ref-Lvalue` — under a `&` bind the first pass needs the field as
+                    // the PLACE it is, because a scalar or text link is typed from the read's
+                    // shape (`scalar_place_ref`, `is_text_place`): a placeholder there typed
+                    // `x = &sh.n` as `integer` on this pass and `&integer` on the next.  The
+                    // read's offset is the struct path's first-pass one; only its shape is used.
+                    *code = self.get_field(found_d_nr, found_fnr, code.clone());
+                } else if self.first_pass {
                     // Type-only: leave a non-Var placeholder so the caller's
                     // `change_var` does not re-type the receiver.
                     *code = Value::Null;
@@ -2692,7 +2699,14 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 // which internally uses elm_size=4 and dereferences to the actual record.
                 // Base/primitive types: array stores inline values → use OpGetVectorNullable + get_val.
                 let op = if self.database.is_linked(known) {
-                    self.cl("OpVectorRefNullable", &[code.clone(), *next.clone()])
+                    let r = self.cl("OpVectorRefNullable", &[code.clone(), *next.clone()]);
+                    // `@C145`, `@FR-H-Stride` — a linked tuple's record is read through its id
+                    // and unboxed into its members, as an inline one is.
+                    if let Type::Tuple(elems) = etp.base() {
+                        self.unbox_tuple_from_dbref(r, elems)
+                    } else {
+                        r
+                    }
                 } else {
                     let mut v = self.cl(
                         "OpGetVectorNullable",
@@ -2808,8 +2822,16 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         // known type is whichever slot the database registered first, not a property of this
         // element — so it is not asked here.
         let vector_element = matches!(etp.base(), Type::Vector(_, _));
-        if !vector_element && self.database.is_linked(known) {
+        if let Some(kt) = self.link_word_elem_kt(etp) {
+            *code = self.link_word_elem_read(code.clone(), p, kt);
+        } else if !vector_element && self.database.is_linked(known) {
             *code = self.cl("OpVectorRef", &[code.clone(), p]);
+            // `@C145`, `@FR-H-Stride` — a tuple holding a linked type inline is linked itself
+            // (`Stores::link_inline_holders`): its record is read through its id, then unboxed
+            // into its members as an inline element is.
+            if let Type::Tuple(elems) = etp.base() {
+                *code = self.unbox_tuple_from_dbref(code.clone(), elems);
+            }
         } else {
             *code = self.cl("OpGetVector", &[code.clone(), Value::Int(elm_size), p]);
             if vector_element || self.database.is_base(known) {
@@ -2887,7 +2909,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         };
         if !matches!(
             self.data.def(*d_nr).name(),
-            "OpGetVector" | "OpGetVectorNullable"
+            "OpGetVector" | "OpGetVectorNullable" | "OpVectorRef" | "OpVectorRefNullable"
         ) {
             return None;
         }
@@ -3066,6 +3088,12 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         let mut tuple_elems = Vec::new();
         for (i, et) in elems_vec.iter().enumerate() {
             let off = u32::from(offsets[i]);
+            if let Some(read) =
+                self.out_of_line_tuple_member(tuple_d_nr, i, et, off, &Value::Var(var))
+            {
+                tuple_elems.push(read);
+                continue;
+            }
             // @PLN25 — a member declared `S?` is STORED as the tagged `__nullable<S>`, so its
             // bytes at `off` are the discriminant followed by the payload.  Reading them as a
             // dense `S` starts one field early AND cannot spell absence, which is why an
@@ -3175,8 +3203,34 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         } else {
             crate::data::element_stack_offsets(elems)[idx] as u32
         };
+        if let Some(read) = self.out_of_line_tuple_member(d_nr, idx, &elems[idx], offset, &base) {
+            return read;
+        }
         let nullable = matches!(elems[idx], Type::Optional(_));
         self.get_val(&elems[idx], nullable, offset, base, u32::MAX)
+    }
+
+    /// `@FR-L-OutOfLine`, `@C182` — member `idx` of the record-backed tuple `d_nr` read at
+    /// `offset` off `base`, where it is a LINK WORD: a `τ?` of a type on a size cycle, as the
+    /// struct field is, which the tuple's builder writes as one (`OpChildRecInPlace`).  It
+    /// reads as a field's does, the child record it names.  `None` for a member held in
+    /// line.  The one answer every read of a tuple member asks — the projection, a place
+    /// pattern, a destructuring bind: read in line, it named the link word's own bytes as a
+    /// record (@PLN236 P2 probe `a12_tuple`).
+    pub(crate) fn out_of_line_tuple_member(
+        &mut self,
+        d_nr: u32,
+        idx: usize,
+        elem: &Type,
+        offset: u32,
+        base: &Value,
+    ) -> Option<Value> {
+        if d_nr == u32::MAX || !self.data.field_is_out_of_line(d_nr, idx) {
+            return None;
+        }
+        self.expr_not_null = false;
+        self.expr_not_null_name.clear();
+        Some(self.out_of_line_read(elem, offset, base.clone()))
     }
 
     /// [`Self::stored_tuple_member_place`] for an element of a tuple of a TYPE VARIABLE

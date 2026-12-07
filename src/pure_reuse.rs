@@ -116,7 +116,7 @@ pub(crate) fn text_write_target(name: &str) -> Option<usize> {
 
 /// Every operand an operator writes or consumes: [`write_target`]'s, a text's or a buffer's
 /// (the stream walk's list), and both sides of an adoption — the source gives up its storage.
-fn own_writes(name: &str) -> Option<[Option<usize>; 2]> {
+pub(crate) fn own_writes(name: &str) -> Option<[Option<usize>; 2]> {
     match name {
         "OpAdoptVector" => Some([Some(0), Some(1)]),
         n => text_write_target(n).map(|t| [Some(t), None]),
@@ -125,7 +125,7 @@ fn own_writes(name: &str) -> Option<[Option<usize>; 2]> {
 
 /// The variable a store place is rooted at: a variable, a field or element of one, or the
 /// last value of a block.  `None` for anything else — the caller declines.
-fn root(v: &Value, data: &Data) -> Option<u16> {
+pub(crate) fn root(v: &Value, data: &Data) -> Option<u16> {
     match v.unspan() {
         Value::Var(x) => Some(*x),
         Value::Call(d, args)

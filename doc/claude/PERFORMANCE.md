@@ -574,6 +574,26 @@ Both are REPORTS.  A routine on a 200 ns twin swings 10 % between two runs (`ben
 flags those rows noisy and coarse), so a move is one that repeats; and the density of the
 history is the density of the commits, which is why `--record` exists.
 
+### Finding what made a routine slower
+
+Two steps, in this order: the first is cheap and usually answers, the second is sure.
+
+1. **The rewrites first.**  Diff the program's rows in `bench/portal/rewrite_census.tsv`
+   between the commit of the old measurement and now
+   (`git show <old>:bench/portal/rewrite_census.tsv`).  A rewrite that stopped firing, or
+   fires less, is the lead: two rewrites can interact so that one now declines the shape the
+   other produces.  Confirm it with that rewrite's `LOFT_NO_*` switch
+   ([NATIVE_SWITCHES.md](NATIVE_SWITCHES.md)) and its trace.
+2. **With equal rewrites, diff the emitted C.**  Build `loft` at the old commit in its own
+   worktree (`git worktree add --detach <dir> <old>`, then `cargo build --release --bin loft`
+   there): a binary that cannot be tied to the commit proves nothing.  Emit the bench's unit
+   with each binary exactly as its lane does (`LOFT_RELEASE_PASS_PROBE=1 loft --emit-c out.c …`
+   for `cship`, with the bench's own `--path` or package directory).  Compare the two units
+   function by function, ignoring the renumbering of temporaries: the routine's own body
+   first, then every runtime function it reaches that changed (a lost `LOFT_HOT_INLINE`, a
+   new check on the hot path).  That names what actually changed, where a profile only says
+   where the time goes now.
+
 ---
 
 ## Measuring native code
@@ -734,6 +754,18 @@ design of each is in the record; the delivered items are listed below the table.
 | **`out += f(…)` for a text `f`** — `(R-AppendTwin)` has no text clause (zttext `materialise`) | C | the rule's clauses name vector buffers only | the same section |
 | **A keyed removal shifts its bucket run back** — `lru_mixed` | both | `loft_h_remove_at` shifts; `(Col-RemoveKeyed)` asks only that every other key stays reachable.  A tombstone removal changes the table in both runtimes and in the image: the owner's decision | the same section |
 | **Pixels are `vector<integer>`, 8 bytes each** — graphics `canvas`, `clear` | both | `u32` cannot hold opaque white (`(N-Reserve)` keeps its top code), so the width is a language question, not a rewrite | the same section |
+| **Pitfall: a comprehension of texts walked once is built** — `for s in [for … { "…" }]` | both | `(R-Stream)` takes scalar and record elements: a record element is read in the store its literal keeps across the turns (`(R-LoopRecord)`'s literal clause), 3× the direct walk shipped and 5× interpreted.  A text element, and a helper's small record answer handed over as fields (`(R-ValueRecord)`), keep the vector.  Write the walk over the source | `fusion_text`, `fusion_records` |
+| **Pitfall: a log message calling a helper that answers a record is formatted below the level** | both | `(R-QuietLog)` counts the store the helper claims as an effect, by design.  A helper answering a scalar or a text is skipped | `log_record` |
+| **Pitfall: a small accessor taking a record, called per element** — crawler `build_vis` | interpreter | `(R-InlineLeaf)` admits scalar leaves; inlining gains only with loop-invariant field reads and a range proof on top.  Deferred to the C backend, which libraries ship on | `accessor` |
+| **Pitfall: `text_from_bytes(b[lo..hi])` builds the slice** | interpreter | the C build reads the range in place; the interpreter copies it.  `text_from_byte_range(b, lo, hi)` reads in place on both | `bytes_slice` |
+| **Pitfall: a small text wrapper costs a call** — `contains`, `size` | interpreter | `(R-InlineLeaf)` admits no text; a fifth of the call's cost | `contains` |
+
+A **pitfall** row's last column names its routine pair in `bench/pitfalls/`: `python3
+bench/pitfalls/run.py` times the costly spelling against the one that avoids it, on the
+interpreter, `--ship` and Python ([bench/README.md § The pitfalls](../../bench/README.md#the-pitfalls-pitfallsrunpy));
+the readings are in [PERFORMANCE-history.md § Pitfall readings](PERFORMANCE-history.md#pitfall-readings).
+Writing a binary file value by value is not a pitfall: a program that needs the speed maps the
+file and writes it with one system call.
 
 **Delivered, for reference:** P1 (operand fusion — [INTERPRETER_PERFORMANCE.md § Operand fusion](INTERPRETER_PERFORMANCE.md#operand-fusion--superinstructions)), N4 (`cr_call_push` suppressed on `#pure` leaves), N6 (no compiler
 probe on a cache hit), F1 (the front end's hot spots), F2 (the allocation gate's two pins), BUILD1 (no lib/bin double compile),

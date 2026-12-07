@@ -72,7 +72,18 @@ SPDX-License-Identifier: LGPL-3.0-or-later
                      pass-through writes run).  For an out-of-line record type
                      (B-OutOfLine), `f(a)` names the slot itself so a whole write
                      populates an absent field; for a tuple `&(…)`, `f(a)` names the
-                     `__tuple<…>` record (tuples.md T-Ref-Rep, T-Ref-El).  A `&τ`
+                     `__tuple<…>` record (tuples.md T-Ref-Rep, T-Ref-El).  The `?` of a
+                     writable `-> &τ?` is what the place HOLDS, never whether it exists:
+                     every place its body returns holds a `τ?` (a nullable field, a
+                     `vector<τ?>` element, a `&τ?` parameter or link, another such call)
+                     or is `null`, no place; through it a whole write fills the slot and
+                     `= null` empties it, by a call, a link and a function value alike.
+                     A place of a `τ` that may be missing (an element by index, a keyed
+                     lookup) is returned as `-> &τ`: when it misses it names no place, a
+                     read gives null and a write is lost; no `τ?` value is stored into the
+                     return, so `(N-Store)` does not ask it.  A `-> const &τ?` may name
+                     either, as nothing writes through it and a read cannot tell a missing
+                     place from an empty slot (@C182).  A `&τ`
                      return rooted in a value-const parameter requires `const` on the
                      return (`-> const &τ`, Const-Value).  A `fn(…) -> &τ` value
                      records which parameter the returned place lives in, and
@@ -95,7 +106,10 @@ parameters, and calling it stands for that place everywhere. There is no `&` ope
                      It records "b's type is a link to a" — it does NOT evaluate `a`
                      into a fresh value.
   (B-Ref-Lvalue)     the linked source is an lvalue (variable / field / element, or a
-                     `-> &τ` call, B-RefType-Return).
+                     `-> &τ` call, B-RefType-Return).  An lvalue asserted present
+                     (`x = &v[i]!`, N-Present) is one: the bind links the lvalue, then
+                     halts where it is absent, and the rest of the block reads `x`
+                     present, as after a guard (N-Guard).
   (B-Ref-AnnotationOnly)  ⚑ VITAL.  `&` occurs ONLY as a reference-type annotation — in a
                      type (`&τ`, including a parameter or `-> &τ` return signature) or at
                      the bind site that gives a variable that type.  A
@@ -167,14 +181,19 @@ source's current value; write it and the source changes (`a=3; b=&a; b=4` leaves
 because it lives in the type. (In the type system, this read-through is the conversion
 rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
 
-### `&` vs the default — a plain bind COPIES; `&` links; a struct projection views
+### `&` vs the default — a plain bind COPIES; `&` links
 
 ```
-  (B-Copy)        a PLAIN bind COPIES the source — a scalar (`d = a`) AND a heap
-                  WHOLE-VALUE (`d = v`, `d = self.data`, a struct-enum `c = e`): the
-                  bound variable is INDEPENDENT, and mutating it does NOT reach the
-                  source.  This is [heap.md](heap.md) H-Copy (`fv = e.items; fv[0]=99`
-                  leaves `e.items[0]`).  A struct-enum value is a heap RECORD exactly as
+  (B-Copy)        a PLAIN bind COPIES the source — a scalar (`d = a`), a heap WHOLE-VALUE
+                  (`d = v`, `d = self.data`, a struct-enum `c = e`) AND a PROJECTION
+                  (`c = o.inner`, `e = v[i]`, `e = v[i]?`, `e = h[k]`, `a = vv[0]`,
+                  `c = o.inner.deep`, a place return `e = first(s)`, an arm of a value
+                  branch): the binding holds the source's value AT THE BIND.  Nothing
+                  written after it — through the binding, or into the source place by any
+                  route — is seen by the other side.  This is [heap.md](heap.md) H-Copy
+                  (`fv = e.items; fv[0]=99` leaves `e.items[0]`; `c = o.i; c.v = 9` leaves
+                  `o.i.v`).  The compiler keeps a projection a view where the copy cannot be
+                  observed (B-View); that changes no answer (@C181).  A struct-enum value is a heap RECORD exactly as
                   a struct is — `Type::heap_def_nr` names both — and a `(C-Var)` widening
                   `c: E = s` from a variant is a copy like any other.  A record UPDATE
                   `S { f: e, ..b }` is this bind followed by the writes `d.f = e`: a copy
@@ -188,10 +207,12 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   owns a droppable without `OpCopy`, such a bind is a compile-time error on
                   its own line, whatever follows it ([heap.md](heap.md) H-Copy-Refuse); with
                   `OpCopy` it takes a second lease (H-Copy-Lease).
-                  The SHAPE decides between this rule and (B-View), never the type's
-                  nullability: a STRUCT-typed projection views, every other plain bind copies —
-                  a nullable whole-value bind copies like its dense twin (loft#1319) — and the
-                  `&` of (B-Ref-Alias) overrides both into a link.  A tuple literal copies every
+                  The nullability of the bound value changes nothing: a nullable bind copies
+                  like its dense twin (loft#1319), and the `&` of (B-Ref-Alias) makes either a
+                  link.  NOT binds, so not reached: a loop variable (iteration.md I-Item), a
+                  pattern capture (P-Cap-View), a parameter (calls.md F-ParamHeap) and a
+                  closure's capture (closures.md L-CapHeap — it shares the store the LOCAL
+                  names, which after a plain bind is the local's copy).  A tuple literal copies every
                   heap member the same way (T-Cons, loft#1674).
                   A copy of an ABSENT value is absent: (L-Null) keeps the sentinel in the same
                   bytes, so the copy carries it — a materialised `value struct` view keeps its
@@ -203,10 +224,12 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   NON-OWNING (the source frees the store).  `&` is how you OPT INTO
                   aliasing; without it a heap bind copies.  This is B-Ref-Write for a
                   vector lvalue.
-                  A `&` projection is a LINK where the plain projection is (B-View)'s view: it
-                  never materialises — a disturbance of its container is (B-Ref-Reshape)'s
-                  refusal instead — and `&`, the view and the copy are the three answers a
-                  binding has, decided by the spelling and the shape alone (loft#201).
+                  A `&` projection is a LINK: it never becomes a copy — a disturbance of its
+                  container is (B-Ref-Reshape)'s refusal instead — and the link and the copy are
+                  the two answers a binding has, decided by the spelling alone (loft#201).
+                  `&` cannot be spelled on a `!`-discharged element (`x[i]!`), on a `??` chain
+                  or inside a `match` arm; there the copy is changed and written back
+                  (`e = v[i]!; e.a = 5; v[i] = e`).
   (B-Ref-Repoint) `p = &q` on a variable that IS a `&τ` link RE-POINTS the link to `q`:
                   the link's own slot takes the new cell, the old source is neither
                   written nor released (a link owns nothing, B-Ref-Alias), and reads
@@ -223,89 +246,73 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   across the arms of an `if`; a second link reaches the other place.
                       c = "ab"; o = O{s:"cd"}; t = &c; t = &o.s;       refused
                       t = &o.s; t = &o2.s;                             re-points
-  (B-View)        a STRUCT-typed PROJECTION (`s = o.inner`, `e = v[i]` where the element
-                  IS a struct) is a VIEW that aliases WITHOUT `&` ([heap.md](heap.md)
-                  H-View: `c = o.i; c.v=9` ⇒ `o.i.v==9`) — the one place aliasing is the
-                  default, because a struct projection names an interior place, not a
-                  fresh whole value.  The alias lasts as long as the PLACE: where the
-                  container is DISTURBED (B-Disturb) while the view is still live, the
-                  binding MATERIALISES — it is given its own copy, taken at the bind,
-                  and the author is told — so writes through it stop reaching the
-                  container (@PLN130 F2/F4/F8).  A plain bind already copies, so this
-                  is consistent with what it meant; a `&` gets B-Ref-Reshape instead.
-                  The LOOP VARIABLE of a walk over a collection of records is such a view of
-                  the element it was given, bound afresh each round, and materialises on the
-                  same terms ([iteration.md](iteration.md) I-Item).
-                  A `?`-DISCHARGED element read (`e = v[i]?`) is the same projection with
-                  its absence discharged and is a VIEW on the same terms: the PRESENT
-                  element is viewed, and an ABSENT one discharges to the type's DEFAULT
-                  RECORD, built in a per-site buffer of this frame's (LOFT.md § `?`,
-                  `points[i]?` ⇒ `Point{}`) — not to null, which is what this clause said
-                  until @PLN164 C3 measured every backend answering the default.  There is
-                  nothing of the container to view on that arm, so the buffer is what the
-                  binding names there, and no copy is taken on either.
-                  A view of a member that owns a droppable without `OpCopy` never
-                  materialises: disturbing its container while the view is used is an error
-                  at the disturbance ([heap.md](heap.md) H-View-Drop).
-                  A GENERATOR HANDLE read out of a member (`h = t.g`, `h = tasks[i]`, a
-                  `for` over a collection of handles) is a view on the same terms: it names
-                  the member's frame, and the member releases it ([coroutines.md](coroutines.md)
-                  G-Hold).
-                  Its refinement for an index read and a nested field read is (B-View-Depth),
-                  and the materialisation on a disturbance is the same for both: a view
-                  assigned back onto its own source (`w = Outer { inner: a }`) takes its copy
-                  at the bind (loft#1184), and the nullability of the bound value changes
-                  nothing (loft#1319).
-  (B-View-Base)   a projection off a BORROWED base is a VIEW at EVERY element type — not only
-                  a struct-typed one.  `for b in bv { c = b.vecf; … }` aliases exactly as
-                  `c = b.strf` does, and so does a tuple element.  Ownership of the BASE is the
-                  axis: off an OWNED base a COLLECTION projection copies (B-Copy, `af = bx.v`,
-                  and `af = bx.v ?? d` the same — D-own-35)
-                  while a STRUCT projection views (B-View); off a BORROWED base everything
-                  views.  A BORROWED base is a binding that names another's place — a loop
-                  variable over a collection, a view, a `&` binding.  A plain PARAMETER is
-                  not one for this rule: `xs = b.items` off a plain parameter `b` is a
-                  SEMANTIC COPY (B-Copy; the compiler may elide it where nothing observes the
-                  difference), exactly as off an owned local, and `xs = &b.items` is the
-                  spelling that asks for the view.  The lost-write lint names the first when
-                  its write is dropped (loft#1792).  `classify_vec_bind`'s
-                  `depend().is_empty()` is where the parser asks it, and @PLN25 p379 depends
-                  on the write-through (`cells = sc.v; cells[i] = h`).
-  (B-View-Depth)  a vector INDEX read (`a = vv[0]`) and a NESTED field read
-                  (`c = o.inner.v`) are VIEWS whatever the element type and whatever the
-                  collection kind — `c = o.inner.h` views as the vector does (loft#1759) —
-                  #426's RESOLUTION,
-                  whose FILED premise (*"these must COPY"*) was recorded as the wrong read:
-                  under the reference-default model a binding to a heap value aliases the
-                  source and in-place mutation writes through.  A view survives the realloc
-                  of a container it does NOT name — `a = vv[0]; vv[0] += [9]` grows the INNER
-                  vector and `a`, which names the outer element SLOT, reads the repointed
-                  handle (`85-store-lifetime-reference-default-views.loft` cell A, and this
-                  is the only realloc it measures).  The realloc of the container the view
-                  DOES name ends the place instead: B-Disturb's GROWING event.
-                  Also guarded by `294-vector-element-view-semantics.loft`.
-                  A TUPLE element is not reached: a tuple is a value (tuples.md `(T-Cons)`),
-                  its whole read is the tuple of its member reads, and `t = v[i]` copies as
-                  `t = k.p` does (D-tup-18, D-tup-19) — while `v[i].k` is a place.
+                  A RECORD link has a kind as well: a record VARIABLE, a field or a
+                  vector element, and an element of a keyed collection are different
+                  places to it, so a re-point between two of them is refused (the
+                  keyed element `record-link-kind`, the rest as a retype; @C186).
+  (B-View)        an OPTIMISATION of (B-Copy), not a meaning: a plain PROJECTION bind is
+                  compiled as a VIEW of the place — no store, no copy — exactly where the copy
+                  cannot be observed.  It can be observed, and the bind takes its copy, when
+                  while the binding is in use
+                    - something writes THROUGH it (a field or element write rooted at it, a
+                      callee that writes that parameter, a `&` argument, a call through a
+                      function value, a native, a closure that writes it as its capture —
+                      what the walk cannot see into counts as a write);
+                    - the place it names, or a place inside it, is WRITTEN by another route
+                      (a field set, a record copied in, in this frame or by a callee); or
+                    - its container is DISTURBED (B-Disturb).
+                  Every other projection bind stays a view: one only READ, whose source nothing
+                  writes while it is live, costs nothing (heap.md H-View).  The decision is the
+                  scope pass's view walk (`scopes::view_walk`); `LOFT_NO_COPY_RULE=1` keeps the
+                  view for the two write events and is the falsifier of every guard of this rule.
+                  A `?`-DISCHARGED element read (`e = v[i]?`) binds the PRESENT element on the
+                  same terms, and an ABSENT one discharges to the type's DEFAULT RECORD, built in
+                  a per-site buffer of this frame's (LOFT.md § `?`, `points[i]?` ⇒ `Point{}`):
+                  there is nothing of the container on that arm, so the buffer is what the
+                  binding holds, and no copy is taken.
+                  A member that owns a droppable without `OpCopy` cannot be copied, so a bind of
+                  one that the copy can be observed in is an error at its line ([heap.md](heap.md)
+                  H-View-Drop, H-Copy-Refuse); `&` is the spelling that keeps the member where
+                  it is.  A GENERATOR HANDLE read out of a member (`h = t.g`, `h = tasks[i]`)
+                  names the member's frame, and the member releases it
+                  ([coroutines.md](coroutines.md) G-Hold).
+  (B-View-Base)   a projection off a BORROWED base — a loop variable, a view, a `&` binding, a
+                  parameter — binds as any projection does: (B-Copy) is its meaning and
+                  (B-View) its optimisation, at every element type.  `for b in bv { c = b.vecf;
+                  c[0] = 9 }` leaves `bv`; `c = &b.vecf` is the spelling that writes through.
+  (B-View-Depth)  a vector INDEX read (`a = vv[0]`) and a NESTED field read (`c = o.inner.v`)
+                  are projections, so they bind as (B-View-Base) says, whatever the element type
+                  and the collection kind.  A TUPLE element is not reached: a tuple is a value
+                  (tuples.md `(T-Cons)`), its whole read is the tuple of its member reads, and
+                  `t = v[i]` copies as `t = k.p` does — while `v[i].k` is a place.
   (B-Disturb)     five events END the place a reference names, and they are the same
                   five for every rule below: REMOVING from the container (`v.remove(i)`
                   renumbers every later position — collections.md Col-Remove),
                   GROWING it (an append, an insert or a keyed add: a container that
                   outgrows its allocation is copied into a larger record and every
-                  element moves), RE-KEYING an element (writing a key field: the record
+                  element moves — its own bytes, inline fields with them; a place a
+                  further element read reaches lies in a collection an element holds,
+                  a record of its own that stays, layout.md L-Ref, so a growth ends the
+                  places one element read below the container and none deeper, @C189),
+                  RE-KEYING an element (writing a key field: the record
                   moves, or becomes reachable by no key), REASSIGNING the container
                   itself (`bx = T{…}` leaves the place with nothing to point at), and
                   OVERWRITING a record that holds the place (`o.inner = other`,
                   `v[0] = r`, `t.left = T{…}`, a `sort` writing each element): the new
                   value is copied INTO the place, and what the OLD value owned — its
                   vectors, its children, their elements — is released.
-                  The overwritten place itself does not end: a view OF it (`c = o.inner`,
-                  `e = v[0]`) names the slot and re-reads the new value.  The places
-                  INSIDE it end, at any depth (`x = o.inner.v[0]`, `g = t.left.left`); a
-                  view of a SIBLING field is untouched.  A COLLECTION field given a new
-                  value (`sc.els = [x]`, `w.a = f()`) is the same event on the field: a
-                  view OF the field (`c = sc.els`) re-reads it, a view into its elements
-                  ends.  The literal and the call spelling answer alike: `w.a = f()`
+                  The overwritten place itself does not end: a `&` link OF it
+                  (`c = &o.inner`, `e = &v[0]`) names the slot and reads the new value,
+                  while a plain binding of it keeps the value it was bound to (B-Copy).  The
+                  places INSIDE what it owned end, at any depth (`x = &o.inner.v[0]`,
+                  `g = &t.left.left`); a place stored in the record's own bytes (`i =
+                  &o.inner.a`, an in-line field) is not released and reads the new value as
+                  the overwritten place does (@C185); a binding of a SIBLING field is
+                  untouched.  A whole write through a `&` parameter is this event at the place
+                  the parameter links, in the caller as in the callee.  A
+                  COLLECTION field given a new value (`sc.els = [x]`, `w.a = f()`) is the
+                  same event on the field: a link OF the field (`c = &sc.els`) reads the new
+                  one, a link into its elements ends.  The literal and the call spelling answer alike: `w.a = f()`
                   leaves the old elements freed, so a view into them cannot survive one
                   spelling and not the other.
                   ANY growth disturbs, not only one that provably crosses the capacity:
@@ -315,7 +322,7 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   appends and `4294967296` after two hundred, loft#1373).
                   And an event disturbs WHEREVER IT HAPPENS — in this frame, or in
                   anything the frame CALLS, at any depth.  B-Ref-Reshape states this for
-                  the refusal and B-View inherits it for the materialise: the same
+                  the refusal and B-View inherits it for the copy: the same
                   `e = sc.els[0]?; grow(sc); e.a` that answers `3` with the append written
                   inline read `4294967401` with it one frame down, on both backends, until
                   @PLN164 C3 gave the walk the callee's half of the question.  Which side
@@ -334,52 +341,55 @@ rule `C-Ref` in [types.md](types.md): a `&τ` is accepted wherever a `τ` is.)
                   condition, not existence — `c = &v[0]; c.n = 1; v.remove(0);` is fine,
                   because the reference is dead at the disturbance.  The disturbance may
                   be in this frame or in anything the frame CALLS (`f(v[i], v)` where
-                  `f` removes from its container parameter, at any depth).
-                  A plain LOCAL bind is exempt and keeps compiling — it materialises
-                  (B-View).  A plain PARAMETER is NOT exempt: it aliases the caller's
+                  `f` removes from its container parameter, at any depth).  A call through
+                  a FUNCTION VALUE is the same call: where the value can hold one function
+                  (`g = f`, a lambda bound once) that function answers, and a closure
+                  disturbs what it CAPTURED as it disturbs a parameter (`g(v[i])` with `g`
+                  removing from a captured `v`); where it can hold any (a parameter, a local
+                  given two, or one bound anywhere from something that names no function),
+                  the call may grow or remove from every argument that reaches a collection
+                  or a record field, for a reference the call itself hands it — an element
+                  read or a `&` link (@C187).  A walk reads the same value the same way: a
+                  reorder through a local holding one function is refused as the call by
+                  name is (I-Position), one through a value that may hold any halts.
+                  An APPEND in the link's own frame is honoured where the link can be
+                  bound again: a link bound by a projection of element and field reads
+                  over locals not written since is bound again by the compiler right
+                  after the append — which changes no position — and names its element
+                  there (`e = &v[1]; v += [x]; e.n = 20` sets the element).  It follows
+                  an append made inline by a statement that does not name the link, a
+                  loop's appends included; an integer index written after the bind is
+                  read from a copy taken at the bind.  An insert, a growth a callee
+                  makes, and an index the compiler does not evaluate again stay
+                  refused (@C191).
+                  A plain LOCAL bind is exempt and keeps compiling — it holds its copy
+                  (B-Copy).  A plain PARAMETER is NOT exempt: it aliases the caller's
                   element exactly as a `&` one does (calls.md F-ParamHeap), so the rule
                   keys on the aliasing relation, not on the token.
 ```
 
-**In words.** Binding copies by default — a scalar and a whole vector alike (`d = v`
-gives you an independent copy). Writing `&` at the bind turns it into a live link, so
-`d = &self.data; d[i] = x` writes through to the source (a game can grab a sub-vector and
-mutate it in place).
+**In words.** A bind copies — a scalar, a whole vector and a field or element alike (`d = v`
+and `c = o.inner` both give an independent value).  Writing `&` at the bind turns it into a
+live link, so `d = &self.data; d[i] = x` and `c = &o.inner; c.n = 7` write through to the
+source (a game can grab a sub-vector or a record and mutate it in place).  The compiler keeps
+a projection as a view wherever nothing can tell the difference, so a bind only read costs no
+copy (B-View).  The whole boundary — which spellings copy and which link — is pinned in one
+place: `loft-suite/rules/layout/L-Null/bind-copies-or-views-the-whole-boundary.loft`.
 
-**The exceptions are not one but three, and stating only the first is what made three separate
-correct behaviours read as bugs in one week** (D-bind-12's collection half, a nested field read,
-a vector index read — all three filed against `B-Copy` and all three correct).  A projection is
-a VIEW when *any* of these holds: its type is a STRUCT (`o.inner`, B-View); its base is
-BORROWED, at every element type (B-View-Base); or the read is an INDEX or NESTED one
-(B-View-Depth, #426).  What is left for `B-Copy` is a whole VALUE, a scalar, and a one-level
-COLLECTION projection off an OWNED base — which is exactly `OWNERSHIP_MODEL § The law`'s
-`af = bx.v`.
+A plain binding and a link both last as long as the place they name, and the five things that
+end a place are the same for both (B-Disturb).  What differs is the answer: a plain binding
+already holds its value, so nothing changes for it; a `&` gets an **error**, because the
+author asked for a live link, and silently handing back a copy would make that request a lie.
 
-**The whole boundary is pinned in one place:**
-`loft-suite/rules/layout/L-Null/bind-copies-or-views-the-whole-boundary.loft`, seventeen cells, measured identical
-on both backends.  Ask it rather than re-deriving: the cells existed before, scattered across four
-files, and no single one said what the rule was.
-
-Both kinds of alias last exactly as long as the place they name, and the five things
-that end a place are the same for both (B-Disturb). What differs is the answer. A plain
-view gets a **copy** and is told so: it already meant value semantics, so losing
-write-through is consistent. A `&` gets an **error**, because it did not — the author
-asked for a live link, and silently handing back a copy would make that request a lie.
-That is the consequence of writing `&`: it is an ownership decision, so loft declines the
-program rather than quietly changing what it means.
-
-**LIVENESS is not lexical, and reading it as lexical is what makes the materialise miss.** A
-view lives as long as its VARIABLE, not as long as the block the binding was written in: a
-re-bind of an outer local inside an `if` or a loop body still names a place that the code after
-the block can read. And a LOOP body's own disturbances precede every use on the NEXT turn, so
-the back edge is a second disturbance a single forward reading cannot see.  It is not one
-for a use AFTER the loop: the exit leaves from the head without running the body again, so a
-view read there is copied only where some path through the body disturbs its container after
-binding it. Both halves of that
-are what `a = w.inner` inside `for … { w = Outer{inner: a}; a = w.inner }` needs: the container
-is reassigned around a live view, so B-View materialises it and says so. Pinned by
-`loft-suite/rules/binding/B-View/1184-a-view-assigned-back-onto-its-own-source.loft`, whose last two cells are the
-control — an UNDISTURBED view still aliases and still writes through, on both backends.
+**LIVENESS is not lexical.**  A binding lives as long as its VARIABLE, not as long as the
+block the bind was written in: a re-bind of an outer local inside an `if` or a loop body still
+names a place that the code after the block can read.  And a LOOP body's own writes and
+disturbances precede every use on the NEXT turn, so the back edge is a second event a single
+forward reading cannot see.  It is not one for a use AFTER the loop: the exit leaves from the
+head without running the body again, so a binding read there is copied only where some path
+through the body writes or disturbs its place after binding it.  `a = w.inner` inside
+`for … { w = Outer{inner: a}; a = w.inner }` needs both halves.  Pinned by
+`loft-suite/rules/binding/B-View/1184-a-view-assigned-back-onto-its-own-source.loft`.
 
 ### An out-of-line field — an inline field's values, a child record's bytes
 
@@ -387,7 +397,8 @@ control — an UNDISTURBED view still aliases and still writes through, on both 
   (B-OutOfLine) an out-of-line field (layout.md `L-OutOfLine`) binds as an inline field does.
               A read `h.f` is a view of the child with the host's store attached (B-View).  A
               write `h.f = v` copies v into the host's store: into a present child IN PLACE —
-              the child keeps its record, so a view of it reads the new value, while what the
+              the child keeps its record, so a `&` link of it reads the new value (a plain
+              binding keeps its copy, B-Copy), while what the
               old child owned is released, so a view deeper than the child ends (B-Disturb's
               OVERWRITING event) — and into a fresh record where the field was absent.  The value is read before the old
               content is released, so `h.f = h.f.g` and `h.f = h` are defined.  A write of null
@@ -400,14 +411,23 @@ control — an UNDISTURBED view still aliases and still writes through, on both 
               payload (`c = h.g`) or deeper (`d = h.g.next`) is a place inside the host, an
               overwrite ends the deeper one and the view of the slot re-reads, and a write that
               may be null copies both out at their bind.  A `&` link to the slot itself
-              (`c = &h.g`) names the slot and reads the absence.
+              (`c = &h.g`) names the slot and reads the absence.  Where the payload is a record
+              of its own (layout.md `L-Null-Tag`), a null ends it as it ends an out-of-line
+              child, so a call handed both the host and that payload, whose callee writes the
+              slot null, is refused.
               A `&` link to an out-of-line field (`cur = &h.f`, re-pointed by `cur = &cur.g`)
               names the FIELD: it reads the child the field holds, and a WHOLE write through it
               — `cur = v`, `cur = null`, `cur = cur.g` — is the write `h.f = v` (B-Ref-Write),
-              after which the link reads what the field holds now.  A link bound to a whole
-              variable at one `&` bind and to an out-of-line field at another has no one place
-              such a write could land in, and the write is a compile-time error that names the
-              cure; a field write through that link (`cur.k = 1`) is not affected.
+              after which the link reads what the field holds now.  A LOCAL of such a type
+              that a link names or a `&` parameter is handed is a field too: it lives as the
+              field of a head record of its own (@C183), so `cur = &head; cur = &cur.next`
+              re-points from field to field and writes nothing, and `head` reads every write
+              made through `cur`.  A local that keeps its frame slot (a parameter, a local
+              copied whole or captured) and a link bound to it at one `&` bind and to a field
+              at another have no one kind of place: a whole write through such a link is a
+              compile-time error that names the cure, and for a copied or captured local so is
+              the bind; a field write through a parameter's link (`cur.k = 1`) is not
+              affected.
               A `&` PARAMETER of a type held out of line names its caller's place the same way:
               handed an out-of-line field (`take_min(t.right)`, or a field link `cur`), a whole
               write through it is that field write, made when the callee makes it — before
@@ -536,8 +556,8 @@ different lowering path (`Value::Insert`) that the reassignment guard never sees
 
 ```
   (P-Cap-View)   a SINGLE structural capture that names an INTERIOR place of the subject (a struct
-                 field, a struct-typed element) is a VIEW (B-View / heap.md H-View): it aliases
-                 WITHOUT `&`, and carries the subject's borrow-dep (`Deps::frame1(subject)`) so both
+                 field, a struct-typed element) is a VIEW of that place: a capture is not a bind,
+                 so (B-Copy) does not reach it, and it aliases WITHOUT `&`, and carries the subject's borrow-dep (`Deps::frame1(subject)`) so both
                  backends agree on free.  A capture of the WHOLE subject at the arm root
                  (`whole: Rect { w, h }`, `other: _`) names the subject's own place and is a view
                  on the same terms: a write through it reaches the subject.
@@ -546,8 +566,8 @@ different lowering path (`Value::Insert`) that the reassignment guard never sees
 ```
 
 **In words.** Binding a single interior piece of the matched value — a field, a struct element — is
-a *view* onto that place, exactly like reading `o.inner` today (`B-View`): no copy, and a mutation
-writes through. A `..rest` tail or a repetition's collected vector is instead a *fresh* vector,
+a *view* onto that place — a capture is not a bind, so it is not copied — and a mutation writes
+through. A `..rest` tail or a repetition's collected vector is instead a *fresh* vector,
 independent of the subject — the same "fresh result vector" a comprehension builds (`I-Comp`) — so
 mutating a captured `rest` never touches the original. This split keeps the cheap case cheap while
 avoiding an interior-sub-slice lifetime that neither backend models cleanly.
@@ -593,9 +613,17 @@ checks).
 
 ## Deviations
 
-**OPEN: 0.**
+**OPEN: 1.**
 
-(none)
+**D-bind-29 OPEN — a `&τ?` parameter handed back by a writable `-> &τ?` (@C182, @PLN236 C18
+step 6).**  `(B-RefType-Return)` admits a `&τ?` parameter as a place a writable `-> &τ?`
+returns.  For a record `τ` off every size cycle that function hands back its tagged slot, and
+such a parameter is not one: it holds the caller's VALUE in a cell of the call, stored back into
+a field when the call ends — after which a write through the returned place reaches neither.
+Measured before the refusal, both backends: a field write through `e_link(l)` landed, `=
+null` and a fill of `e_link(h.inner)` were lost.  Refused at compile time
+(`Parser::missing_place_exit`) until a `&τ?` parameter holds the slot itself, which is C18 step
+6; the refusal is dropped then.  A recursive `τ` is unaffected (its parameter is a slot cell).
 
 **D-bind-28 CLOSED 2026-09-07, the collection half of `(B-Ref-Uniform)`.**
 The rule says a `&τ` variable is used *exactly* like a `τ` variable and that no operation is

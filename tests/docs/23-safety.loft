@@ -219,9 +219,9 @@ fn main() {
   // the same loop shape as `sorted` and `index`, which yield records too. A hash
   // key runs one way only: the `-` prefix that reverses a `sorted` key is refused
   // on a hash, so reach for `sorted` when the order has to run the other way.
-  // The one loop attribute a hash does not carry is `e#remove`, because the walk
-  // is over a sorted snapshot — remove through the key instead, with
-  // `my_hash[key] = null`.
+  // The walk is over a sorted snapshot: `e#remove` removes the record from the
+  // hash and the walk goes on with the next one, and a record added during the
+  // walk is not visited.
   //
   // loft's store is an in-memory database, and collections over the same record
   // type in one struct are INDEXES ON ONE TABLE — as ordinary here as several

@@ -1,0 +1,18 @@
+// Idiom (memoised recursion: Python @lru_cache, a HashMap memo) × @FR-S-Inline P3 — fib(80) =
+// 23416728348467685 with a memo filled by a recursive function through its parameter: 81 entries.
+// @EXPECT: memo 23416728348467685 81
+struct M { n: integer, f: integer }
+fn fib(memo: hash<M[n]>, n: integer) -> integer {
+  if n < 2 { return n; }
+  m = memo[n];
+  if m != null { return m.f; }
+  r = fib(memo, n - 1) + fib(memo, n - 2);
+  memo += [M { n: n, f: r }];
+  r
+}
+fn main() {
+  memo: hash<M[n]> = [];
+  memo += [M { n: 0, f: 0 }];
+  memo += [M { n: 1, f: 1 }];
+  println("memo {fib(memo, 80)} {len(memo)}");
+}

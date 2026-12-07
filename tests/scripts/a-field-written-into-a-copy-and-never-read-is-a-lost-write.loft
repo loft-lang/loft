@@ -10,8 +10,9 @@
 // Each warning cell names its local after the cell; `tests/dead_code_lint.rs` runs this file
 // and asserts the EXACT set of locals warned — the silent cells are half the claim: a field
 // read back, the copy used whole (passed on, returned, written back, rendered, a method), a
-// `&` bind and a direct projection (both write through), a literal's own fields, a group's
-// sibling member, and a field read in the next pass of a loop.
+// `&` bind (it writes through), a literal's own fields, a group's sibling member, and a field
+// read in the next pass of a loop.  A direct projection (`pj_v = f.vars[0]!`) is a copy like
+// any plain bind.
 //
 // @falsified-at: a102fed3d — BY HAND, because `make falsify` cannot see a warning: 0 per-field
 //   `lost-write` reports there, 6 here (ap_v cl_v fc_v ne_v tx_v vs_m), on both backends;
@@ -43,6 +44,8 @@ fn text_field(f: Func) -> boolean { tx_v = pick(f, 0); tx_v.name = "lost"; tx_v.
 fn copy_of_a_local(f: Func) -> text { u = pick(f, 0); cl_v = u; cl_v.on = true; "{cl_v.name} {u.on}" }
 // @EXPECT_WARNING: 'vs_m' holds a COPY, and this field written into it is never read
 fn value_struct_copy(f: Func) -> integer { w = f.vars[0]!; vs_m = w.vp; vs_m.x = 9; vs_m.y }
+// @EXPECT_WARNING: 'pj_v' holds a COPY, and this field written into it is never read
+fn projection(f: Func) -> text { pj_v = f.vars[0]!; pj_v.items += [3]; pj_v.name }
 
 // ------------------------------------------------------------------ the write is observed
 
@@ -53,7 +56,6 @@ fn written_back(f: Func) { wb_v = pick(f, 0); wb_v.pos.x = 7; f.vars[0] = wb_v; 
 fn rendered(f: Func) -> text { rn_v = pick(f, 0); rn_v.on = true; "{rn_v}" }
 fn method(f: Func) -> text { me_v = pick(f, 0); me_v.on = true; me_v.shown() }
 fn linked(f: Func) -> text { lk_v = &f.vars[0]; lk_v.pos.y = 8; lk_v.name }
-fn projection(f: Func) -> text { pj_v = f.vars[0]!; pj_v.items += [3]; pj_v.name }
 fn literal() -> text {
   li_v = Var { name: "lit", on: false, pos: P { x: 1, y: 2 }, vp: VP { x: 0, y: 0 }, items: [] };
   li_v.on = true;
@@ -80,7 +82,7 @@ fn main() {
   written_back(f);
   assert(f.vars[0]!.pos.x == 7, "a write-back lands");
   assert(linked(f) == "a" && f.vars[0]!.pos.y == 8, "a & bind writes through");
-  assert(projection(f) == "a" && len(f.vars[0]!.items) == 1, "a projection writes through");
+  assert(projection(f) == "a" && len(f.vars[0]!.items) == 0, "a projection's copy never reaches f");
   g = G { tag: 1 };
   g.grp += [S { k: 1, w: 11 }];
   assert(group_sibling(g) == 77 && g.grp[0].w == 11, "a group's sibling sees the write; the source does not");

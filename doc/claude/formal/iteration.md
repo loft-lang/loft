@@ -49,7 +49,11 @@ Uses [operational.md](operational.md)'s `⟨e, σ⟩ → ⟨e', σ'⟩` and [hea
   (I-Done)     ⟨next(it), σ⟩ → ⟨done, σ⟩                                when i ≥ len(src)
   (I-Index)    in the body, x#index is the position x was read at: the cursor i of (I-Next)
                over a vector; over a slice v[a..b] — and rev of either — the position in v,
-               so v[x#index] reads x whichever part of v is walked.  (A text's or text
+               so v[x#index] reads x whichever part of v is walked.  An insert or a
+               removal in the body on the walked vector moves x#index with x where it lies
+               before x — the compiler writes the fix-up beside the move, so a use reads
+               nothing at run time; the removal of x itself leaves x#index the position x
+               was removed at.  A move inside a callee is not followed.  (A text's or text
                slice's c#index and c#next are its byte offsets in the underlying text t,
                (I-Text).)
   (I-Count)    in the body, x#count is the number of passes of THIS loop before this one, and
@@ -180,7 +184,8 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         removes nothing, and the walk still goes on with the
                                         next element (collections.md Col-Remove).
   (I-Item)     the loop variable x of a walk over a collection of records is a VIEW of the
-                                        element it was given (binding.md B-View).  When the
+                                        element it was given: a loop variable is not a bind, so
+                                        binding.md B-Copy does not reach it.  When the
                                         collection is disturbed while x is still used (B-Disturb:
                                         a removal, an insert, a same-key replace, a replacement —
                                         any route, I-Write), x keeps the value it had when it was
@@ -190,6 +195,11 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         reaches the collection.  This holds whatever x's place is
                                         underneath — a position (vector, slice, sorted) or a
                                         record (index, hash) — so the kinds cannot differ here.
+                                        A removal the compiler proves lies AFTER x's position
+                                        — `v.remove(k)` reached only where `x#index < k` held,
+                                        neither written since — renumbers no position up to x's
+                                        (B-Disturb), so it does not disturb x: x stays a view
+                                        and a write through it lands (@C190).
 ```
 
 **In words.** A loop and a cursor are one walk, and a write between its steps is classified

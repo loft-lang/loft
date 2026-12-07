@@ -17,6 +17,10 @@
 The expected lines are link_matrix.py's: a Python list, never a run.  One line per cell that is
 not right, then the grid, as link_matrix.py prints them.
 """
+import sys
+if sys.argv[1:2] in (["-h"], ["--help"]):
+    print(__doc__.strip())
+    sys.exit(0)
 import os, re, resource, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -80,8 +84,8 @@ def one(job):
     f = os.path.join(cd, "cell.loft")
     if mode == "lib":
         lib, text = split(text)
-        open(os.path.join(cd, "mlib.loft"), "w").write(lib)
-    open(f, "w").write(text)
+        open(os.path.join(cd, "mlib.loft"), "w", encoding="utf-8").write(lib)
+    open(f, "w", encoding="utf-8").write(text)
     try:
         if mode == "html":
             p = subprocess.run([loft, "--html", "cell.html", "cell.loft"], env=env, capture_output=True, text=True, cwd=cd, timeout=300)
@@ -139,6 +143,6 @@ if __name__ == "__main__":
     if "starts" in a:
         starts_variant()
     pick = m.arg(a, "--cells")
-    pick = set(open(pick).read().split()) if pick else None
+    pick = set(open(pick, encoding="utf-8").read().split()) if pick else None
     runner = os.path.abspath(m.arg(a, "--runner") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "html_run.js"))
     sys.exit(run(a[0], "--native" in a, "-v" in a, int(m.arg(a, "--jobs") or 3), pick, runner))

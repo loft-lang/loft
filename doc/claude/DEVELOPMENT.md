@@ -84,6 +84,11 @@ The mechanics of rebasing onto a squash and of joining sibling checkouts are
 
 ### Opening a PR is the owner's call
 
+**When** there is a PR is the owner's decision; **one agent runs it**: the merger (the
+`loft3` checkout's session), through § The PR cycle.  Every other agent offers its cut to the
+merger — a sha, what it holds, what it needs at the join — and neither asks the owner for a PR
+nor opens one.
+
 Do not propose a PR, hint that work is ready for one, or treat a finished issue as a milestone
 that wants one.  Fix, gate, push, and say what is done.  A PR is a GATHERING: when the work
 across the agents' active branches is stabilising, the owner asks for it, and it joins those
@@ -137,7 +142,7 @@ for the PR with tickets open, and then it is opened as asked.  The measurements 
 
 ### The PR cycle
 
-Once the owner asks for a PR, it runs in three phases — **before-PR open-issue validation**,
+Once the owner asks for a PR, it runs in three phases — **before-PR open-issue validation** (with the run-time lifetime audit),
 **PR red-step validation**, and **after-PR CI monitoring that stops once the post-merge runs
 finish** — on a box where other agents work on their own branches at the same time (no step
 waits on them, and none touches their trees):
@@ -170,22 +175,30 @@ waits on them, and none touches their trees):
    (`cargo fmt`), then clippy (`scripts/join.py verify` runs them in that order): rustfmt
    can lengthen a function past clippy's `too_many_lines`, so a clippy run before it passes
    code the PR's Clippy job then refuses.
-4. **Check each fix on its own**, with a targeted CI probe on the step it repairs
+4. **Audit the run-time lifetime machinery** ([RUNTIME_LIFETIME.md](RUNTIME_LIFETIME.md)).
+   The owner's rule: who owns and frees a store is the compiler's decision, never a count, a
+   thread local or a per-run test.  Read the PR's diff for every site that releases or keeps
+   a store and ask whether the release is decided by the compiler or by a value only the run
+   knows; no count catches every such decider, so the reading is the audit.  Then run the
+   floor, `scripts/runtime_lifetime.py --against origin/main`.  A run-time decider the PR adds
+   is removed before opening, or carries the owner's recorded acceptance.  The PR body
+   carries the census table and the analysis of one register row toward its removal.
+5. **Check each fix on its own**, with a targeted CI probe on the step it repairs
    (`gh workflow run linux-probe.yml -f filter=…` or `-f run=…`; `windows-probe.yml` for a
    Windows step), not with a full gate.  A probe that cannot fail proves nothing: check that
    its filter selects the test.
-5. **Open the PR** on the joined branch, current on `origin/main` (CLAUDE.md § Branch policy
+6. **Open the PR** on the joined branch, current on `origin/main` (CLAUDE.md § Branch policy
    rule 6), and arm `gh pr merge --auto --squash`.  Then dispatch the PR-head nightly
    (§ The PR-head nightly below), so its reds join run 1's.
-6. **Validate and fix red steps on the stacked branch** (`<host>-pr<N>-next`), each checked
-   with its own probe as in step 4.  **Work each red job as it
+7. **Validate and fix red steps on the stacked branch** (`<host>-pr<N>-next`), each checked
+   with its own probe as in step 5.  **Work each red job as it
    ends, not when the run does**: `scripts/pr_watch.py <N>` in the background (or a 5-minute
    schedule) looks every five minutes and reports each newly red job with its log saved, so its
    fix starts at once and is ready when the run finishes; cover required checks, advisory and
    internal-invariant gates (`Debug-assertions gate`, `Loft in loft`, `revalidate-libs`), and
    **main's nightly reds** (`Nightly health (informational)` names them, and `pr_watch.py`'s
    first call lists the latest red run of each scheduled workflow on `main`).
-7. **Push those fixes to the PR branch only after its current run has finished**, all at once.
+8. **Push those fixes to the PR branch only after its current run has finished**, all at once.
    Each run is then read whole, and its red steps are fixed before the next run starts.
    Cancel the runs a push made obsolete (`gh run cancel`).  **Push with `scripts/pr_push.py
    <N>`**: it refuses while any check is still running, without a fast-forward, or off current
@@ -210,7 +223,7 @@ waits on them, and none touches their trees):
    another branch.  **A refused or failing step is a prompt to find the plain spelling of the
    same intent, not a reason to wait**: if that is refused too, say so to the owner at once,
    in one line, with what is needed.
-8. **Once it has merged, stop the PR watch, install `main`, and notify local agents**: run
+9. **Once it has merged, stop the PR watch, install `main`, and notify local agents**: run
    `make install-main` (into `~/.local`, from main's daily build for this host, else rebuilt
    where only what changed is compiled; [GUARDS.md](GUARDS.md) § The control is
    installed main), and message active local sibling sessions so they can rebase onto the new
@@ -218,7 +231,7 @@ waits on them, and none touches their trees):
    (`make falsify` without `REF`); a stale one makes each score against an older main, and a
    fix main now holds reads INERT only once the install has it.  `cat
    ~/.local/share/loft/SOURCE` names the commit it was built from.
-9. **Monitor the after-PR CI runs on `main`, fix any red steps, and stop when finished.**  The
+10. **Monitor the after-PR CI runs on `main`, fix any red steps, and stop when finished.**  The
    squash commit starts `CI`, `revalidate-libs`, `Loft in loft`, `Daily build`, `CodeQL`,
    `Browser threading`, and `Advisory failures` on `main` (alongside any active `loft-suite` or
    `loft-libs-*` run): poll them on a 15-minute schedule (`gh run list -R loft-lang/loft
@@ -232,7 +245,7 @@ waits on them, and none touches their trees):
 **Two runs, two jobs.**  The FIRST run is discovery: with optimization work this destructive, a
 union is not green before the checks the PR exists for have run, so a red first run is the
 design working.  Every red it shows — the tests, the informational and advisory steps, and
-main's nightly reds (step 6) — is fixed on the next branch before the second run, and the
+main's nightly reds (step 7) — is fixed on the next branch before the second run, and the
 SECOND run is meant to be entirely green: it lands the PR on `main`.  What slips through to
 it is sorted by whether it blocks the merge, which only a REQUIRED check does (the six of
 [§ Remote CI](#remote-ci); the Linux `Test` gathers every test shard).  A red required check
@@ -261,7 +274,7 @@ instead of `main`'s.  A push moves the head, and the comment falls back to `main
 the nightly is dispatched again.
 
 It never blocks the PR: neither the status nor `Nightly health` is a required check, so
-auto-merge does not wait for it.  Dispatched with the PR (step 5) it runs beside run 1, about
+auto-merge does not wait for it.  Dispatched with the PR (step 6) it runs beside run 1, about
 1 h 20 min, and its reds are fixed on the next branch with run 1's: the aim is a green nightly
 on `main` the night after the merge.  It costs about one nightly's runner time per PR (about
 1150 runner-minutes, most of them on macOS and Windows).
@@ -633,7 +646,7 @@ platform only is usually a path separator or timing; reproduce it on that platfo
 Pushing a green branch needs no ask; opening a PR does.  With a PR open, nothing is pushed to
 it while its run is in flight: the fixes wait on the next branch and go out together with
 `scripts/pr_push.py`, which refuses an early push ([CLAUDE.md § Branch policy](../../CLAUDE.md)
-rule 4, [§ The PR cycle](#the-pr-cycle) step 7).
+rule 4, [§ The PR cycle](#the-pr-cycle) step 8).
 
 ---
 

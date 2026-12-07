@@ -825,7 +825,10 @@ impl Parser {
                     // same 4-byte slots.  Read inline, the loop variable named the SLOT as
                     // the record — its discriminant junk, so a `match` on it took no arm and
                     // answered null, while `v[i]` (which asks `is_linked`) read it right.
+                    // A `τ?` element of a struct on a size cycle is a link word (`@C182`): read
+                    // like the `Reference` element it holds.
                     let elem_ref_like = matches!(&**vtp, Type::Reference(_, _))
+                        || self.link_word_elem_kt(vtp).is_some()
                         || matches!(&**vtp, Type::Enum(d, true, _)
                             if self.data.def(*d).name.starts_with("__nullable<"))
                         || (matches!(vtp.base(), Type::Enum(_, true, _))
@@ -1206,29 +1209,35 @@ impl Parser {
                 let db_tp = *db_tp_val;
                 let get_args = get_args.clone();
                 let get_rec = self.cl("OpGetRecord", &get_args);
-                if let Some(group) = self.keyed_group_remove(&get_args[0], db_tp, &get_rec, f_type)
-                {
-                    return Some(group);
-                }
-                // loft#1601, @FR-G-Hold — the record taken out releases the generator frames it
-                // holds, and nothing else (`(H-Drop-Not)`).  Looked up where it is used rather
-                // than bound: a binding would be a view of the collection the removal changes.
-                if self.data.type_holds_generator(f_type)
-                    && let Some(release) = self.element_frame_release(f_type, &get_rec)
-                {
-                    let remove = self.cl(
-                        "OpHashRemove",
-                        &[get_args[0].clone(), get_rec, Value::Int(db_tp)],
-                    );
-                    return Some(Value::Insert(vec![release, remove]));
-                }
-                return Some(self.cl(
-                    "OpHashRemove",
-                    &[get_args[0].clone(), get_rec, Value::Int(db_tp)],
-                ));
+                return Some(self.keyed_remove_record(&get_args[0], db_tp, get_rec, f_type));
             }
         }
         None
+    }
+
+    /// Remove the record `rec` from the keyed collection `coll` of database type `db_tp`:
+    /// `coll[key] = null` hands the record its lookup found, `x#remove` in a snapshot walk the
+    /// record the walk gave (`@FR-I-Remove`).  `f_type` is the element's type.
+    fn keyed_remove_record(
+        &mut self,
+        coll: &Value,
+        db_tp: i32,
+        rec: Value,
+        f_type: &Type,
+    ) -> Value {
+        if let Some(group) = self.keyed_group_remove(coll, db_tp, &rec, f_type) {
+            return group;
+        }
+        // loft#1601, @FR-G-Hold — the record taken out releases the generator frames it
+        // holds, and nothing else (`(H-Drop-Not)`).  Looked up where it is used rather
+        // than bound: a binding would be a view of the collection the removal changes.
+        if self.data.type_holds_generator(f_type)
+            && let Some(release) = self.element_frame_release(f_type, &rec)
+        {
+            let remove = self.cl("OpHashRemove", &[coll.clone(), rec, Value::Int(db_tp)]);
+            return Value::Insert(vec![release, remove]);
+        }
+        self.cl("OpHashRemove", &[coll.clone(), rec, Value::Int(db_tp)])
     }
 
     /// Is `to` an element of a KEYED collection, `c[k]` — the place `OpSetKeyed` writes?  Its
@@ -1652,6 +1661,184 @@ impl Parser {
         }
     }
 
+    /// A source that may be absent, written into a nullable struct-enum slot (`(L-Null)`): read
+    /// twice — its null test, then the copy — so one that is not free to repeat is named first.
+    /// A call that gives its store away leaves the name OWNING it, so the frame frees it once
+    /// the copy is made; any other source stays a borrow.  Marked a borrow, the call's record
+    /// was never freed (one store per write, both backends; `LOFT_NO_MAYBE_SOURCE_OWNS=1`).
+    fn name_maybe_absent_source(&mut self, val: &Value, src_tp: &Type) -> (Option<Value>, Value) {
+        if Self::is_repeatable_place(&self.data, val) {
+            return (None, val.clone());
+        }
+        let named = self.vars.work_refs(src_tp.base(), &mut self.lexer);
+        if !(matches!(val.unspan(), Value::Call(_, _))
+            && self.call_gives_away_its_store(val)
+            && !crate::env_once!(std::env::var_os("LOFT_NO_MAYBE_SOURCE_OWNS").is_some()))
+        {
+            self.vars.set_skip_free(named);
+        }
+        self.vars.mark_inline_ref(named);
+        (Some(v_set(named, val.clone())), Value::Var(named))
+    }
+
+    /// The name of the block that installs a fresh record into an empty `&R?` place
+    /// ([`Self::install_into_empty_param`]): it displaces nothing, so the swap questions
+    /// (`scopes::nested_ref_args`) do not count it.
+    pub(crate) const PARAM_INSTALL: &'static str = "param_install";
+
+    /// @C186, `@FR-Col-Assign`, `@FR-B-Ref-Uniform` — the whole write `e = val` through a link to an
+    /// element of a keyed collection.  `c[k] = v` reads back as `c[k]` whatever `v`'s own key
+    /// says; the link names the element under its key, so the write lands in that record and
+    /// leaves its key fields — the fields a write through the link may not change, which a
+    /// key is — as they were.  They are saved into a scratch record of the element's type
+    /// around the copy, so a value that is a place itself is never written.
+    fn keyed_link_write(&mut self, to: &Value, val: &Value, tp: &Type) -> Value {
+        let d = self.data.type_def_nr(tp);
+        // The keys a collection held as a struct field gave the element type (`set_mutable`),
+        // and the keys a collection held in a local names in its own type, which the link's
+        // deps reach (as `note_key_field_write` reads them).
+        let mut keys: Vec<usize> = (0..self.data.attributes(d))
+            .filter(|&a| {
+                let attr = &self.data.def(d).attributes[a];
+                !attr.mutable && !matches!(attr.typedef.base(), Type::Routine(_))
+            })
+            .collect();
+        if let Value::Var(v) = to.unspan() {
+            for dep in self.vars.tp(*v).depend().clone() {
+                if dep == u16::MAX || dep == *v {
+                    continue;
+                }
+                let names: Vec<String> = match self.vars.tp(dep).base() {
+                    Type::Sorted(c, k, _) | Type::Index(c, k, _) if *c == d => {
+                        k.iter().map(|(n, _)| n.clone()).collect()
+                    }
+                    Type::Trie(c, k, _) if *c == d => vec![k.clone()],
+                    Type::Hash(c, k, _) | Type::Radix(c, k, _) if *c == d => k.clone(),
+                    _ => continue,
+                };
+                for n in names {
+                    let a = self.data.attr(d, &n);
+                    if a != usize::MAX && !keys.contains(&a) {
+                        keys.push(a);
+                    }
+                }
+            }
+        }
+        let copy = self.copy_ref(to, val, tp);
+        if keys.is_empty() {
+            return copy;
+        }
+        // The scratch is a record of its own (typed without the link's deps, it is no borrow),
+        // released here and left at the sentinel, which a loop's next pass and the scope exit
+        // find empty.
+        let w = self.vars.work_refs_p2(&tp.without_deps(), &mut self.lexer);
+        let kt = i32::from(self.data.def(d).known_type());
+        let sentinel = self.cl("OpNullRefSentinel", &[]);
+        let mut ops = vec![
+            v_set(w, sentinel.clone()),
+            self.cl("OpDatabase", &[Value::Var(w), Value::Int(kt)]),
+        ];
+        for &a in &keys {
+            let read = self.get_field(d, a, to.clone());
+            ops.push(self.set_field_check(d, a, 0, Value::Var(w), read, false, None));
+        }
+        ops.push(copy);
+        for &a in &keys {
+            let read = self.get_field(d, a, Value::Var(w));
+            ops.push(self.set_field_check(d, a, 0, to.clone(), read, false, None));
+        }
+        ops.push(self.cl("OpFreeRef", &[Value::Var(w)]));
+        ops.push(v_set(w, sentinel));
+        v_block(ops, Type::Void, "keyed_link_write")
+    }
+
+    /// The whole write `p = val` through a `&R` / `&R?` parameter `v` whose place holds a record
+    /// of type `inner` (@C185): a copy INTO that record, after a fresh one is installed where a
+    /// nullable place is empty.
+    pub(crate) fn write_into_param(
+        &mut self,
+        to: &Value,
+        v: u16,
+        val: &Value,
+        inner: &Type,
+    ) -> Value {
+        let Type::Optional(rec) = inner else {
+            return self.copy_ref(to, val, inner);
+        };
+        let rec = (**rec).clone();
+        let copy = self.copy_ref(to, val, &rec);
+        if self.first_pass {
+            return copy;
+        }
+        let install = self.install_into_empty_param(v, &rec);
+        Value::Insert(vec![install, copy])
+    }
+
+    /// `if p == null { p = <a fresh empty record> }` for a `&R?` parameter `p` written whole
+    /// (@C185): the place then holds a record the write copies into.  The fresh record goes to
+    /// the place, which releases it as it releases every record it holds; the work ref that
+    /// made it is never this frame's to free.
+    fn install_into_empty_param(&mut self, v: u16, rec: &Type) -> Value {
+        let w = self.vars.work_refs_p2(rec, &mut self.lexer);
+        self.vars.set_skip_free(w);
+        let d = match rec.base() {
+            Type::Reference(d, _) | Type::Enum(d, true, _) => *d,
+            _ => unreachable!("param_written_into admits a record or a struct-enum"),
+        };
+        let kt = i32::from(self.data.def(d).known_type());
+        let fresh = v_block(
+            vec![
+                v_set(w, Value::Null),
+                self.cl("OpDatabase", &[Value::Var(w), Value::Int(kt)]),
+                Value::Var(w),
+            ],
+            rec.clone(),
+            Self::PARAM_INSTALL,
+        );
+        let held = self.cl("OpConvBoolFromRef", &[Value::Var(v)]);
+        let empty = self.cl("OpNot", &[held]);
+        v_if(empty, v_set(v, fresh), Value::Null)
+    }
+
+    /// The tagged slot a read `if tag(slot) != 0 { payload(slot) } else { null }` picks from
+    /// ([`Parser::nullable_pick`]), with its `__nullable<S>`, where `f_type` is that read's
+    /// `S?`; `None` for any other value.
+    fn tagged_slot_of_pick(&self, to: &Value, f_type: &Type) -> Option<(Value, u32)> {
+        let Type::Reference(struct_d, _) = f_type.base() else {
+            return None;
+        };
+        let syn = self
+            .data
+            .def_nr(&format!("__nullable<{}>", self.data.def(*struct_d).name()));
+        if syn == u32::MAX {
+            return None;
+        }
+        let Value::If(cond, payload, absent) = to.unspan() else {
+            return None;
+        };
+        let call = |v: &Value, name: &str| -> Option<Vec<Value>> {
+            match v.unspan() {
+                Value::Call(d, args) if self.data.def(*d).name() == name => Some(args.clone()),
+                _ => None,
+            }
+        };
+        call(absent, "OpNullRefSentinel")?;
+        let not = call(cond, "OpNot")?;
+        let eq = call(not.first()?, "OpEqInt")?;
+        let of_enum = call(eq.first()?, "OpConvIntFromEnum")?;
+        let tag = call(of_enum.first()?, "OpGetEnum")?;
+        let slot = tag.first()?.unspan().clone();
+        let payload = call(payload, "OpRefFromChildRec")
+            .and_then(|a| a.first().cloned())
+            .unwrap_or_else(|| payload.unspan().clone());
+        let read = call(&payload, "OpGetField")?;
+        let slot_kt = call(&slot, "OpGetField")?;
+        let same = read.first().map(Value::unspan) == Some(&slot);
+        let kt_ok = matches!(slot_kt.get(2).map(Value::unspan),
+            Some(Value::Int(k)) if *k == i32::from(self.data.def(syn).known_type()));
+        (same && kt_ok).then_some((slot, syn))
+    }
+
     #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn towards_set(
         &mut self,
@@ -1691,6 +1878,76 @@ impl Parser {
                 Type::Void,
                 Self::TV_FIELD_SET,
             );
+        }
+        // `@FR-L-Null-Tag`, `@FR-T-Record` — a whole write into a tuple member's TAGGED slot
+        // reached through a place (`h.t.0 = x`, `w[0].0 = x`, `t: (P?, integer)` held in a
+        // field or an element): the member arrives as the slot's read, the pick of its payload
+        // by its tag, and written as a record the write went into that pick — nothing for a
+        // null, nothing for an absent slot, so `h.t.0 = null` left the member present (@PLN236
+        // P3-D27).  The slot is written as a field's own `S?` slot is.
+        if op == "="
+            && !self.first_pass
+            && let Some((slot, syn)) = self.tagged_slot_of_pick(to, f_type)
+        {
+            let slot_tp = Type::Enum(syn, true, crate::data::Deps::none()).with_deps_of(f_type);
+            return self.towards_set(&slot, val, &slot_tp, src_tp, op, lhs);
+        }
+        // `@FR-B-Ref-Uniform` — a local link bound to a TAGGED slot (`r = &p.inner`, `inner: I?`;
+        // `r = &v[i]` of a `vector<S?>`) holds the slot's address, and a whole write through it
+        // is written as the slot's own spelling is: `r = x` sets the tag and copies the payload,
+        // `r = null` clears it.  Copied as a record, the payload's address went where the slot's
+        // was meant and the write was lost (@PLN236 P2-D7, C18 step 6).
+        // Both passes: in the first, the plain variable write this replaces re-typed the link to
+        // the value's pointer spelling, and a view so typed is ended by a `null` it survives.
+        if op == "="
+            && let Value::Var(v) = to.unspan()
+            && self.vars.is_amp_link(*v)
+            // the bind `r = &p.inner` is the re-point that defines the link (`rhs_link`, see
+            // the record-link arm below); every other value is written through it
+            && (!rhs_link || self.produces_whole_record(val))
+            // the PLACE's type, which is the slot's spelling; the link variable's own type is
+            // the pointer spelling `S?` its reads answer in
+            && let Type::Enum(syn, true, _) = f_type.base()
+            && self.data.def(*syn).name.starts_with("__nullable<")
+            && !crate::env_once!(std::env::var_os("LOFT_NO_TAGGED_LINK_WRITE").is_some())
+        {
+            let syn = *syn;
+            if self.is_null_source(val) {
+                return self.build_nullable_set_null(syn, to.clone());
+            }
+            let write = self.emit_nullable_slot_write(syn, to, val.clone(), false);
+            return v_block(write, Type::Void, "nullable_link_write");
+        }
+        // `@FR-B-Ref-Uniform`, `(L-Null)` — a link bound to a nullable STRUCT-ENUM slot
+        // (`r = &h.e`, `r = &v[i]` of a `vector<E?>`) holds the slot's record, whose tag word
+        // says whether `E` is there.  `r = null` clears that word, as `h.e = null` does; a source
+        // that may be absent clears it or copies.  Copied as a record, the null copied nothing and
+        // the slot stayed present.  A present source is the record copy below, which writes the
+        // variant's tag with it.  `LOFT_NO_LINK_ENUM_SLOT=1` leaves the plain copy.
+        if op == "="
+            && (matches!(to.unspan(), Value::Var(v) if self.vars.is_amp_link(*v))
+                || self.call_returns_enum_slot(to))
+            && !rhs_link
+            && let Type::Enum(e_nr, true, _) = f_type.base()
+            && !self.data.def(*e_nr).name.starts_with("__nullable<")
+            && self.data.def(*e_nr).name != "JsonValue"
+            && !crate::env_once!(std::env::var_os("LOFT_NO_LINK_ENUM_SLOT").is_some())
+        {
+            if self.is_null_source(val) {
+                return self.cl("OpSetInt4", &[to.clone(), Value::Int(0), Value::Int(0)]);
+            }
+            if !self.first_pass && matches!(src_tp, Type::Optional(_)) {
+                let (prelude, source) = self.name_maybe_absent_source(val, src_tp);
+                if let Some(absent) = self.null_test(source.clone(), src_tp, false) {
+                    let clear = self.cl("OpSetInt4", &[to.clone(), Value::Int(0), Value::Int(0)]);
+                    let copy = self.copy_ref(to, &source, f_type.base());
+                    let write = v_if(absent, clear, copy);
+                    return match prelude {
+                        Some(p) => Value::Insert(vec![p, write]),
+                        None => write,
+                    };
+                }
+            }
         }
         // `@FR-B-OutOfLine` — a write to an out-of-line field copies into the host's store.
         if op == "="
@@ -1872,6 +2129,17 @@ impl Parser {
             && !matches!(args[0].unspan(), Value::Var(v) if *v == self.closure_param)
         {
             let (r, p) = (args[0].clone(), args[1].clone());
+            // `@FR-H-RefHome` — the local whose record the field now names is reassigned in
+            // place from here on, as for a literal's reference field (`set_field_check`).
+            self.note_member_home(val);
+            self.refuse_reference_into_a_tuple_element(val);
+            if let Some(v) = self
+                .referenced_vector_local(val)
+                .or_else(|| self.referenced_record_local(val))
+            {
+                self.referenced_locals.insert((self.context, v));
+                self.vars.set_observed(v);
+            }
             // `= null` clears the pointer: write the canonical null
             // sentinel DbRef (a bare `Value::Null` here makes codegen
             // allocate a typeless temp record that then leaks).
@@ -1958,6 +2226,27 @@ impl Parser {
         // member reach the same slot through it.  A literal `S{…}` already built `Some` in
         // `parse_var`, so its `src_tp` is the enum itself and `needs_nullable_wrap` — which
         // reads BOTH spellings of the source, `S` and `S?` — answers no for it.
+        // `@FR-H-Removed` — a tagged value (a literal `S { … }` built as the slot's spelling,
+        // another slot) written into a slot whose payload has a home of its own is read
+        // through its tag and written as a value is: in place over a present child, so a
+        // stored reference to it reads the new value.  Copied as the wrapper record, the copy
+        // released the child first and the reference read null after a plain overwrite.
+        if op == "="
+            && !self.first_pass
+            && !matches!(to, Value::Var(_))
+            && let Type::Enum(syn, true, _) = f_type.base()
+            && matches!(src_tp.base(), Type::Enum(s, true, _) if s == syn)
+            && self
+                .nullable_payload_struct(*syn)
+                .is_some_and(|d| self.data.payload_has_home(d))
+        {
+            let syn = *syn;
+            let mut read = val.clone();
+            let mut read_tp = src_tp.clone();
+            self.read_through_tag(&mut read, &mut read_tp);
+            let write = self.emit_nullable_slot_write(syn, to, read, false);
+            return v_block(write, Type::Void, "nullable_elem_convert");
+        }
         if op == "="
             && !self.first_pass
             && !matches!(to, Value::Var(_))
@@ -1987,14 +2276,7 @@ impl Parser {
             && !self.data.def(*e_nr).name.starts_with("__nullable<")
             && let Some((base, fld)) = self.inline_slot_word(to)
         {
-            let (prelude, source) = if Self::is_repeatable_place(&self.data, val) {
-                (None, val.clone())
-            } else {
-                let named = self.vars.work_refs(src_tp.base(), &mut self.lexer);
-                self.vars.set_skip_free(named);
-                self.vars.mark_inline_ref(named);
-                (Some(v_set(named, val.clone())), Value::Var(named))
-            };
+            let (prelude, source) = self.name_maybe_absent_source(val, src_tp);
             if let Some(absent) = self.null_test(source.clone(), src_tp, false) {
                 let clear = self.cl("OpSetInt4", &[base, fld, Value::Int(0)]);
                 let copy = self.copy_ref(to, &source, f_type.base());
@@ -2060,6 +2342,26 @@ impl Parser {
             setup.push(write);
             return Value::Insert(setup);
         }
+        // C18 step 4, @C185, `@FR-F-ParamRef`, `@FR-B-Ref-Write` — a whole write through a `&Rec`
+        // PARAMETER is written INTO the record its link names, as a local link's is below: the
+        // link keeps naming the caller's place, so the holder, a second parameter and a closure
+        // read the write when it is made (P3-D5, P3-D12), and the caller has no copy to store
+        // back (P3-D10).  It swapped the parameter's handle before.  `LOFT_NO_PARAM_WRITE_INTO=1`
+        // restores the swap.
+        //
+        // A `&R?` (and a struct-enum `&E?`) place may be empty: a fresh record is installed
+        // there first (`install_into_empty_param`), so the write copies into a record either
+        // way and its value is this frame's to release — no run-time test picks a release.  A
+        // value that may be null keeps the swap, which ends the record as the place's release.
+        if op == "="
+            && let Value::Var(v) = to.unspan()
+            && self.param_writes_into(*v, src_tp)
+            && let Type::RefVar(inner) = f_type.base()
+            && (!rhs_link || self.produces_whole_record(val))
+        {
+            let inner = (**inner).clone();
+            return self.write_into_param(to, *v, val, &inner);
+        }
         // @PLN25 index flip — an element WRITE `v[i] = h` is an lvalue slot, not a nullable
         // read: under the flip `v[i]` types `Optional(Reference/Enum)`, but the slot itself
         // holds the base record, so a whole-element assign is still a `copy_ref` (OpCopyRecord).
@@ -2104,6 +2406,13 @@ impl Parser {
                 p.copy_ref(&t, val, f_type.base())
             }) {
                 return Value::Insert(ops);
+            }
+            if let Value::Var(v) = to.unspan()
+                && self.vars.is_keyed_link(*v)
+                && !self.first_pass
+                && !crate::keys::env_set("LOFT_NO_KEYED_LINK_WRITE")
+            {
+                return self.keyed_link_write(to, val, f_type.base());
             }
             return self.copy_ref(to, val, f_type.base());
         }
@@ -3196,88 +3505,56 @@ use #count instead"
                     return;
                 }
             }
-            // C60 Step 9: reject #remove on a SNAPSHOT walk.  The parser substitutes such
-            // iteration with a scratch rec-nr vector (see parse_for, the
-            // `{id}#hash_scratch` variable), so #remove would remove from the snapshot and
-            // not from the collection — silently diverging from what was written.
-            //
-            // Three kinds take that substitution — `hash`, `trie` and `spatial`
-            // (`Type::Hash | Type::Trie | Type::Radix` at the scratch's creation) — and they
-            // share the one scratch NAME, so a message spelled for the hash told a `trie`
-            // author their loop was "hash iteration" and prescribed `hash[key] = null` for a
-            // collection they never wrote.  The kind is recovered from the scratch's own
-            // deps, which name the source collection; where it cannot be
-            // (a field, a call result — nothing to name), the wording stays kind-neutral
-            // rather than guessing, and the cure is right either way.
+            // `@FR-I-Remove` on a SNAPSHOT walk (`@FR-I-Snapshot`): the parser walks a `hash`,
+            // `trie` or `spatial` through a scratch of its records (`keyed_snapshot`), so
+            // `x#remove` removes the record `x` from the collection the program wrote — the
+            // removal `coll[key] = null` makes, handed the record instead of a lookup — and
+            // never from the scratch.  The walk goes on with the next snapshot record.
             if !self.first_pass {
-                let coll = self.vars.loop_snapshot_var(index_var);
-                if coll != u16::MAX {
-                    // NOT peeled through `.base()`, and the reason is reachability rather
-                    // than taste: a NULLABLE collection cannot be iterated at all ("cannot
-                    // iterate over `hash<Ent,["k"]>?`"), so a `τ?` never reaches this
-                    // question by the direct route — and where one is a SIBLING field, it is
-                    // not a candidate for "which field is this loop over" either.  Peeling
-                    // counted it as a second match and made a decidable case answer with the
-                    // kind-neutral wording (measured: `{ data: hash<E[k]>, spare:
-                    // hash<E[k]>? }` said "this collection" where it can say `hash`).
-                    fn snapshot_kind(tp: &Type) -> Option<&'static str> {
-                        match tp {
-                            Type::Hash(_, _, _) => Some("hash"),
-                            Type::Trie(_, _, _) => Some("trie"),
-                            Type::Radix(_, _, _) => Some("spatial"),
-                            _ => None,
-                        }
-                    }
-                    let source = self
-                        .vars
-                        .tp(coll)
-                        .depend()
-                        .first()
-                        .map(|d| self.vars.tp(*d).clone());
-                    let kind = match &source {
-                        // A local: the dep names it and its type IS the collection.
-                        Some(tp) if snapshot_kind(tp).is_some() => snapshot_kind(tp),
-                        // A FIELD (`for e in b.data`): the dep names the STRUCT, so the kind
-                        // is the one snapshot-walked field it declares.  Named only when
-                        // there is exactly one — with two the loop's own field is not
-                        // decidable from here, and a guess in a refusal is worse than the
-                        // kind-neutral wording below.
-                        Some(Type::Reference(d, _)) => {
-                            let mut found = self
-                                .data
-                                .def(*d)
-                                .attributes
-                                .iter()
-                                .filter_map(|a| snapshot_kind(&a.typedef));
-                            match (found.next(), found.next()) {
-                                (Some(k), None) => Some(k),
-                                _ => None,
-                            }
-                        }
-                        _ => None,
-                    };
-                    let what =
-                        kind.map_or_else(|| "this collection".to_string(), |k| format!("a `{k}`"));
-                    // A `spatial` is keyed by its 1-3 coordinate AXES, so `[key]` is not a
-                    // spelling its author can copy; the other two are keyed by one value.
-                    let cure = match kind {
-                        Some("spatial") => "spatial[x, y]",
-                        Some(k) => {
-                            if k == "trie" {
-                                "trie[key]"
-                            } else {
-                                "hash[key]"
-                            }
-                        }
-                        None => "collection[key]",
-                    };
+                let (snapshot, mut db_tp) = self.vars.loop_snapshot_var(index_var);
+                let mut coll = self.vars.loop_value(index_var).clone();
+                // A range or prefix SLICE (`xs[(0, 0)..]`, `t["ab"..]`) builds its scratch
+                // itself and names no type; the loop records the collection it slices.
+                // Only a variable that holds one: a walk over a call's answer records no
+                // collection of its own.
+                let sliced = self.vars.loop_coll_var(index_var);
+                if !Self::is_source_place(&coll, &self.data)
+                    && sliced != u16::MAX
+                    && let tp = self.vars.tp(sliced).peel_link().clone()
+                    && matches!(tp, Type::Hash(..) | Type::Radix(..) | Type::Trie(..))
+                {
+                    coll = Value::Var(sliced);
+                    db_tp = self.get_type(&tp);
+                }
+                if snapshot != u16::MAX
+                    && db_tp != u16::MAX
+                    && Self::is_source_place(&coll, &self.data)
+                {
+                    let elem_tp = self.vars.tp(index_var).clone();
+                    // The walk's STEP view is the record itself; the loop variable may be a
+                    // copy of it, made because this very removal disturbs the collection
+                    // (`@FR-B-Disturb`), and the copy is in no collection.
+                    let rec = self.vars.ensure_loop_step_var(index_var, &mut self.lexer);
+                    *t = Type::Void;
+                    *code = self.keyed_remove_record(
+                        &coll,
+                        i32::from(db_tp),
+                        Value::Var(rec),
+                        &elem_tp,
+                    );
+                    return;
+                }
+            }
+            // A snapshot walk over no collection the program can name — a call's answer, which
+            // no variable holds — has nothing for the removal to reach, so it is refused.
+            if !self.first_pass {
+                let (snapshot, _) = self.vars.loop_snapshot_var(index_var);
+                if snapshot != u16::MAX {
                     diagnostic!(
                         self.lexer,
                         Level::Error,
-                        "#remove is not supported when iterating {what} — the loop walks a \
-                         snapshot of the records, so the removal would not reach the \
-                         collection; remove by key instead (`{} = null`)",
-                        cure
+                        "'{name}#remove' has no collection to remove from: the loop walks a \
+                         collection no variable or field holds; store it in one, and walk that"
                     );
                     *t = Type::Void;
                     return;
@@ -3307,7 +3584,16 @@ use #count instead"
             } else {
                 recorded
             };
-            let coll = self.vars.loop_value(index_var).clone();
+            let mut coll = self.vars.loop_value(index_var).clone();
+            // `@FR-I-Remove` (loft#2753) — a source that runs a call (`for x in make()`,
+            // `mk().items`) is walked from the temp that holds its answer, which the loop
+            // records as its collection.  Named here, the removal reaches the vector the walk
+            // steps; the written source would run the call again and remove from a fresh
+            // answer, and the walk, stepped back each time, never ended.
+            let held = self.vars.loop_coll_var(index_var);
+            if held != u16::MAX && self.ir_has_user_call(&coll) {
+                coll = Value::Var(held);
+            }
             // loft#1585 — the element's generator frames go with it (`element_holds_frames`):
             // a handle element is the loop variable's value, a record element its reference.
             // The handle is read out of the element's slot rather than off the loop variable:
@@ -3353,25 +3639,28 @@ use #count instead"
             }
             *t = Type::Void;
         } else if self.lexer.has_keyword("lock") {
-            // d#lock — read the lock state of the store containing a reference or vector variable.
-            // Assignment d#lock = true/false is resolved in towards_set.
-            if !self.first_pass
-                && !matches!(
-                    self.vars.tp(index_var),
-                    Type::Reference(_, _) | Type::Vector(_, _)
-                )
-            {
+            // `#lock` is removed (@C179): a value is made read-only by `const`, and a write
+            // through `const` is refused when the program is built.
+            if !self.first_pass {
                 diagnostic!(
                     self.lexer,
                     Level::Error,
-                    "#lock is only valid on reference or vector variables, not on '{}'",
-                    name
+                    "`{name}#lock` is removed — declare the value `const` to make it read-only (a \
+                     write to it is then refused when the program is built), or bind a copy \
+                     (`w = {name}`) to change"
                 );
-                *t = Type::Unknown(0);
-            } else {
-                *code = self.cl("n_get_store_lock", &[Value::Var(index_var)]);
-                *t = Type::Boolean;
             }
+            // `x#lock = v`: the assignment is taken here too, so the one mistake gives one
+            // error and not a second about assigning to an unknown type.
+            if self.lexer.peek_token("=") {
+                self.lexer.has_token("=");
+                let mut dropped = Value::Null;
+                let _ = self.expression(&mut dropped);
+                *t = Type::Void;
+            } else {
+                *t = Type::Unknown(0);
+            }
+            *code = Value::Null;
         } else {
             // Name the attribute written, and take it, so nothing after it is read as a second
             // mistake; list only the attributes this site answers (`#break` is the label's).
@@ -3717,6 +4006,9 @@ use #count instead"
         if let Some(narrow) = self.data.narrow_vector_content(cont, &mut self.database) {
             return self.database.vector(narrow);
         }
+        if let Some(link) = self.data.link_word_row(cont, &mut self.database) {
+            return self.database.vector(link);
+        }
         // @FR-N-Shape — `vector<T>?` is a nullability bit over `vector<T>`'s own row, so the
         // shape question is asked of the peeled element (the narrow call above keeps the `?`,
         // which picks a nullable narrow encoding).  Asked of `Optional(Vector)` the test
@@ -3880,9 +4172,14 @@ use #count instead"
                 Type::Integer(_) => {
                     matches!(state.radix, 2 | 8 | 10 | 16) || state.radix == hex_upper
                 }
-                Type::Vector(_, _) | Type::Reference(_, _) | Type::Enum(_, _, _) => {
-                    matches!(state.radix, 10 | -1)
-                }
+                Type::Vector(_, _)
+                | Type::Reference(_, _)
+                | Type::Enum(_, _, _)
+                | Type::Sorted(..)
+                | Type::Index(..)
+                | Type::Hash(..)
+                | Type::Radix(..)
+                | Type::Trie(..) => matches!(state.radix, 10 | -1),
                 _ => state.radix == 10,
             };
             if matches!(tp, Type::Integer(_)) && !radix_ok {
@@ -4038,6 +4335,29 @@ use #count instead"
             }
             Type::Iterator(vtp, ..) => {
                 self.append_iter(list, append, append_value, vtp.as_ref(), format, state);
+            }
+            // `@FR-F-Render`, `@FR-Op-Conv` (@PLN236 C6) — every value that is not a text
+            // formats, a keyed collection included: as the list of its records in its own order
+            // (a hash in key order), which is how it already rendered as a struct's field.  The
+            // row is the collection's, so the runtime walks it as the field path does
+            // (`write_list`).
+            Type::Sorted(..)
+            | Type::Index(..)
+            | Type::Hash(..)
+            | Type::Radix(..)
+            | Type::Trie(..)
+                if self.database.keyed_type(&self.data, &tp) != u16::MAX =>
+            {
+                let keyed = self.database.keyed_type(&self.data, &tp);
+                list.push(self.cl(
+                    &(start.to_owned() + "Database"),
+                    &[
+                        var,
+                        format.clone(),
+                        Value::Int(i32::from(keyed)),
+                        Value::Int(state.db_format()),
+                    ],
+                ));
             }
             // A record-backed `&(…)` names a `__tuple<…>` RECORD (`(T-Ref-Rep)`), and
             // `@FR-B-Ref-Uniform` makes it formatted exactly as the tuple it stands for — which
@@ -4746,6 +5066,22 @@ use #count instead"
         None
     }
 
+    /// The database type of the collection a snapshot fill reads: the `tp` handed to its
+    /// builder (`scratch = n_hash_sorted(coll, tp)`).  `u16::MAX` for a fill that names none —
+    /// a range or prefix slice builds its scratch itself, and a type not yet resolved is 0.
+    fn snapshot_source_tp(fill: &Value) -> u16 {
+        if let Value::Set(_, call) = fill
+            && let Value::Call(_, args) = call.unspan()
+            && let Some(Value::Int(tp)) = args.get(1)
+            && *tp > 0
+            && let Ok(tp) = u16::try_from(*tp)
+        {
+            tp
+        } else {
+            u16::MAX
+        }
+    }
+
     /// Release a walk's snapshot scratch as the walk ends, and NULL the handle so the
     /// scope-exit release (`scopes.rs`, every `hash_scratch` local — it catches the `return`
     /// out of the loop that skips this epilogue) finds nothing left to release.  The one home
@@ -5184,10 +5520,12 @@ use #count instead"
                 self.record_source_places(sub);
             }
             let mut hash_scratch_var: u16 = u16::MAX;
+            let mut snapshot_tp: u16 = u16::MAX;
             if let Some((scratch_var, snapshot)) =
                 self.keyed_snapshot(&mut expr, &mut in_type, is_par)
             {
                 hash_scratch_var = scratch_var;
+                snapshot_tp = Self::snapshot_source_tp(&snapshot);
                 fill = snapshot;
             }
             if matches!(in_type, Type::Vector(_, _)) {
@@ -5325,7 +5663,7 @@ use #count instead"
                     self.vars.set_coll_var(orig_coll_var);
                 }
                 if hash_scratch_var != u16::MAX {
-                    self.vars.set_snapshot_var(hash_scratch_var);
+                    self.vars.set_snapshot_var(hash_scratch_var, snapshot_tp);
                 }
                 // Always restore the original collection expression so that
                 // is_iterated_value() can match field-access forms like `db.items`.
@@ -6077,13 +6415,24 @@ use #count instead"
                 } else {
                     crate::data::element_stack_offsets(&elem_types)[idx] as u32
                 };
-                let mut read = self.get_val(
+                let tuple_arg = Value::Var(t_var);
+                let linked = self.out_of_line_tuple_member(
+                    tuple_d_nr,
+                    idx,
                     &elem_types[idx],
-                    matches!(elem_types[idx], Type::Optional(_)),
                     elem_offset,
-                    Value::Var(t_var),
-                    u32::MAX,
+                    &tuple_arg,
                 );
+                let mut read = match linked {
+                    Some(read) => read,
+                    None => self.get_val(
+                        &elem_types[idx],
+                        matches!(elem_types[idx], Type::Optional(_)),
+                        elem_offset,
+                        tuple_arg,
+                        u32::MAX,
+                    ),
+                };
                 if let Some(ptp) = &param_tp {
                     if matches!(ptp.base(), Type::RefVar(_)) {
                         diagnostic!(
@@ -8696,6 +9045,16 @@ use #count instead"
 
     /// Compute the in-store byte size of a vector element type.  A linked element is a 4-byte
     /// record id (`@FR-H-LongRef`: its record has a home of its own; `@FR-H-Stride`).
+    /// `@FR-H-Stride`, `@FR-H-LongRef` — is a vector of `elm` laid out by reference, each slot
+    /// a four-byte record id?  Every element read and every byte move asks this one question:
+    /// a reader that takes the slot for the record reads the id's bytes as fields.
+    /// Read off the def `type_elm` resolves rather than through `get_type`: a lookup that
+    /// MINTS a type here would renumber every id after it (loft#739).
+    pub(crate) fn element_is_linked(&self, elm: &Type) -> bool {
+        let elm_td = self.data.type_elm(elm);
+        elm_td != u32::MAX && self.database.is_linked(self.data.def(elm_td).known_type())
+    }
+
     pub(crate) fn element_store_size(&mut self, elm: &Type) -> i32 {
         // @FR-H-Stride — a NESTED vector element is the inner vector's handle, the row
         // `vector_element_type` registers the outer storage with (`append_elem_tp` asks it
@@ -8736,10 +9095,7 @@ use #count instead"
         // every index and `reverse` answered `null,null,3` for `3,2,1`, silently and on both
         // backends (loft#1670).  It is the same defect loft#903 closed for `remove`, whose own
         // comment records it, arriving at the two operations that one did not reach.
-        //
-        // Read off the def already resolved above rather than through `get_type`: a lookup
-        // that MINTS a type here would renumber every id after it (loft#739).
-        if elm_td != u32::MAX && self.database.is_linked(self.data.def(elm_td).known_type()) {
+        if self.element_is_linked(elm) {
             return 4;
         }
         // B5 (2026-04-13): for a mixed struct-enum element type

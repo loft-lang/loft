@@ -24,8 +24,9 @@
 
 use super::{E, FnWriter, K, var_name};
 use crate::c::{CType, Cx, c_name, held, passed};
-use crate::data::{Type, Value};
+use crate::data::{Data, Type, Value};
 use crate::database::Parts;
+use crate::variables::Function;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
@@ -505,6 +506,71 @@ fn dead_buffers(cx: &Cx, code: &Value, groups: &BTreeSet<u16>) -> HashSet<u16> {
     dead
 }
 
+/// The locals that only witness a dead buffer: `w` whose every mention is a save of a dead
+/// buffer in it (`OpPutRef(w, b)`), its own free (`OpFreeRef(w)`), the witness side of a guard
+/// on a dead buffer (`OpFreeRefIfDistinct(b, w)`) or its null init.  A dead buffer is never
+/// minted, so the save sits in a branch that never runs and `w` is null at every free: it is
+/// as dead as the buffer it witnesses (`opt::param_rebind` writes this shape).
+fn dead_witnesses(data: &Data, vars: &Function, code: &Value, dead: &HashSet<u16>) -> Vec<u16> {
+    let name = |d: u32| {
+        if (d as usize) < data.definitions.len() {
+            data.def(d).name()
+        } else {
+            ""
+        }
+    };
+    let var = |a: Option<&Value>| match a.map(Value::unspan) {
+        Some(Value::Var(v)) => Some(*v),
+        _ => None,
+    };
+    let mut saved: HashSet<u16> = HashSet::new();
+    code.walk(&mut |n| {
+        if let Value::Call(d, args) = n
+            && name(*d) == "OpPutRef"
+            && let (Some(w), Some(b)) = (var(args.first()), var(args.get(1)))
+            && dead.contains(&b)
+            && !vars.is_argument(w)
+        {
+            saved.insert(w);
+        }
+    });
+    saved
+        .into_iter()
+        .filter(|&w| !dead.contains(&w) && only_witnesses(data, code, w, dead))
+        .collect()
+}
+
+/// Every mention of `w` in `n` is one [`dead_witnesses`] admits.
+fn only_witnesses(data: &Data, n: &Value, w: u16, dead: &HashSet<u16>) -> bool {
+    let is = |a: Option<&Value>, set: &dyn Fn(u16) -> bool| matches!(a.map(Value::unspan), Some(Value::Var(v)) if set(*v));
+    match n.unspan() {
+        Value::Var(v) => *v != w,
+        Value::Set(v, rhs) if *v == w => matches!(rhs.unspan(), Value::Null),
+        Value::Call(d, args) if (*d as usize) < data.definitions.len() => {
+            let admitted = match data.def(*d).name() {
+                "OpPutRef" => {
+                    args.len() == 2
+                        && is(args.first(), &|v| v == w)
+                        && is(args.get(1), &|v| dead.contains(&v))
+                }
+                "OpFreeRef" => args.len() == 1 && is(args.first(), &|v| v == w),
+                "OpFreeRefIfDistinct" => {
+                    args.len() == 2
+                        && is(args.first(), &|v| dead.contains(&v))
+                        && is(args.get(1), &|v| v == w)
+                }
+                _ => false,
+            };
+            admitted || args.iter().all(|a| only_witnesses(data, a, w, dead))
+        }
+        other => {
+            let mut ok = true;
+            other.for_each_child(&mut |c| ok &= only_witnesses(data, c, w, dead));
+            ok
+        }
+    }
+}
+
 /// The buffer variable a call to a loft function returning a record hands it.
 fn producer_buffer(cx: &Cx, f: u32, args: &[Value]) -> Option<u16> {
     if (f as usize) >= cx.data.definitions.len() {
@@ -601,6 +667,8 @@ fn write_twin(cx: &Cx, key: TrKey, name: &str) -> Result<(String, String, Option
         }
     }
     tf.dead = dead_buffers(cx, def.code(), &groups);
+    let witnesses = dead_witnesses(cx.data, vars, def.code(), &tf.dead);
+    tf.dead.extend(witnesses);
     let mut bindings: Vec<(u16, &Value)> = Vec::new();
     def.code().walk(&mut |n| {
         if let Value::Set(v, x) = n {
@@ -685,28 +753,32 @@ fn write_twin(cx: &Cx, key: TrKey, name: &str) -> Result<(String, String, Option
     let (body, _) = FnWriter::new(cx, key.d, shapes, ret)
         .transient(tf)
         .write()?;
-    // A twin that holds texts for a halt (`LOFT_HOLD`) gives them back on its way out, as the
-    // ordinary function's wrapper does (`LOFT_HOLD_MARK` / `LOFT_HOLD_BACK`): left on the held
-    // list, a halt after the twin returns frees texts in a frame that has ended — a stack use
-    // after scope.
-    if body.contains("LOFT_HOLD(") {
-        let inner = format!("{name}__in");
-        let call = format!("{inner}({})", crate::c::cx_args(&call_args));
-        let wrapper = if rtype == "void" {
-            format!("    LOFT_HOLD_MARK(hm);\n    {call};\n    LOFT_HOLD_BACK(hm);\n")
-        } else {
-            format!(
-                "    LOFT_HOLD_MARK(hm);\n    {rtype} r = {call};\n    LOFT_HOLD_BACK(hm);\n    return r;\n"
-            )
-        };
-        let inner_sig = format!("static {rtype} {inner}({params})");
-        return Ok((
-            sig,
-            format!("{wrapper}}}\n\n{inner_sig} {{\n{body}"),
-            Some(inner_sig),
-        ));
-    }
-    Ok((sig, body, None))
+    // The twin is a call of the function, so it keeps the function's frame as the ordinary
+    // wrapper does (`crate::c::frame_push`): the chain a halt prints, and the call-depth cap
+    // of a development build.  A twin that holds texts for a halt (`LOFT_HOLD`) also gives them
+    // back on its way out (`LOFT_HOLD_MARK` / `LOFT_HOLD_BACK`): left on the held list, a halt
+    // after the twin returns frees texts in a frame that has ended — a stack use after scope.
+    let inner = format!("{name}__in");
+    let call = format!("{inner}({})", crate::c::cx_args(&call_args));
+    let (mark, back) = if body.contains("LOFT_HOLD(") {
+        ("    LOFT_HOLD_MARK(hm);\n", "    LOFT_HOLD_BACK(hm);\n")
+    } else {
+        ("", "")
+    };
+    let push = crate::c::frame_push(cx, key.d);
+    let wrapper = if rtype == "void" {
+        format!("{push}{mark}    {call};\n{back}    loft_frame_pop(cx);\n")
+    } else {
+        format!(
+            "{push}{mark}    {rtype} r = {call};\n{back}    loft_frame_pop(cx);\n    return r;\n"
+        )
+    };
+    let inner_sig = format!("static {rtype} {inner}({params})");
+    Ok((
+        sig,
+        format!("{wrapper}}}\n\n{inner_sig} {{\n{body}"),
+        Some(inner_sig),
+    ))
 }
 
 /// The site plan of ordinary function `d`: its one root local — bound from a call to a
@@ -751,6 +823,8 @@ pub(crate) fn site_plan(cx: &Cx, d: u32) -> Option<TrFn> {
         tf.roots.insert(root, "loft_tmf".to_string());
     }
     tf.dead = roots.iter().map(|(_, b)| *b).collect();
+    let witnesses = dead_witnesses(cx.data, vars, def.code(), &tf.dead);
+    tf.dead.extend(witnesses);
     // The locals bound from a projection, an element or an alias of a transient local, each
     // with the root it reads.
     let mut owner: HashMap<u16, u16> = root_vars.iter().map(|r| (*r, *r)).collect();
@@ -846,9 +920,13 @@ fn lives(
                     return;
                 }
                 Value::Call(d, args) if self.free_op(*d) => {
-                    // A free names its root without reading it.
-                    for (i, a) in args.iter().enumerate() {
-                        if i == 0 && matches!(a.unspan(), Value::Var(_)) {
+                    // A free names its root without reading it, and so does the WITNESS of an
+                    // `OpFreeRefIfDistinct` — a store compared, never read; against a transient
+                    // root the two are always distinct (`tr_operator`).  A destructured tuple's
+                    // record is a function-scope temporary whose only mention after its block is
+                    // that witness, at the function's exit.
+                    for a in args {
+                        if matches!(a.unspan(), Value::Var(_)) {
                             continue;
                         }
                         self.go(a);
@@ -1046,22 +1124,30 @@ impl Cx<'_> {
             .work_return(args[p])
             .decode_view(false)
             .write()?;
-        let Some(b) = dv_root else {
-            let _ = writeln!(self.gen_decls.borrow_mut(), "{sig};");
-            let _ = write!(self.gen_bodies.borrow_mut(), "\n{sig} {{\n{body}}}\n");
-            return Ok(());
-        };
+        // The twin is a call of the function: it keeps the function's frame, as the ordinary
+        // wrapper does (`crate::c::frame_push`) — the chain a halt prints, and the call-depth
+        // cap of a development build.
         let inner = format!("{name}__dvw");
         let inner_sig = format!("static inline void {inner}({params})");
         let call: Vec<&str> = params
             .split(", ")
             .map(|p| p.rsplit([' ', '*']).next().unwrap_or(""))
             .collect();
-        let frame = super::var_name(self.data.def(d).variables().name(b), b);
+        let push = crate::c::frame_push(self, d);
+        let (enter, leave) = match dv_root {
+            Some(b) => {
+                let frame = super::var_name(self.data.def(d).variables().name(b), b);
+                (
+                    format!("    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {frame};\n"),
+                    "    cx->dv_frame = dvo;\n",
+                )
+            }
+            None => (String::new(), ""),
+        };
         let _ = writeln!(self.gen_decls.borrow_mut(), "{inner_sig};\n{sig};");
         let _ = write!(
             self.gen_bodies.borrow_mut(),
-            "\n{inner_sig} {{\n{body}}}\n\n{sig} {{\n    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {frame};\n    {inner}({});\n    cx->dv_frame = dvo;\n}}\n",
+            "\n{inner_sig} {{\n{body}}}\n\n{sig} {{\n{push}{enter}    {inner}({});\n{leave}    loft_frame_pop(cx);\n}}\n",
             call.join(", ")
         );
         Ok(())
@@ -1311,7 +1397,7 @@ impl FnWriter<'_> {
                 } else if let Some(tp) = default_object(self.cx, yes) {
                     (no, tp, false)
                 } else {
-                    return Err("a choice between two transient values".into());
+                    return self.tr_choice_of_two(cond, yes, no, ind);
                 };
                 let g = self.cx.tr_group(tp);
                 let tmp = format!("trp{}", self.decls.len() + 1);
@@ -1461,6 +1547,45 @@ impl FnWriter<'_> {
         match self.tr_place(v, ind)? {
             Place::Rec(lv, _) | Place::Vec(lv, _) => Ok(format!("&{lv}")),
         }
+    }
+
+    /// `@FR-R-Transient` — a choice between two transient RECORDS, `if c { a } else { b }` where
+    /// each arm builds or names one: a function answering a record from an `if` or `match` arm,
+    /// a tuple return above all (`rewrite_tail_tuple_with_work_ref` builds the record in each
+    /// arm and the `if` answers it).  Each arm's statements run in its own branch and the
+    /// choice is a pointer to the record the taken arm built, so nothing is copied and nothing
+    /// is built for the arm not taken.  Both arms must be records of ONE group — the pointer has
+    /// one C type; a vector choice, or two groups, declines as before.
+    fn tr_choice_of_two(
+        &mut self,
+        cond: &Value,
+        yes: &Value,
+        no: &Value,
+        ind: usize,
+    ) -> Result<Place, String> {
+        // The slot is reserved before the arms are written: an arm that is itself a choice (a
+        // `match` lowers to nested `if`s) declares its own temporary meanwhile.
+        let slot = self.decls.len();
+        self.decls.push(String::new());
+        let tmp = format!("trc{}", slot + 1);
+        let test = super::as_cond(self.expr(cond, ind)?)?;
+        self.line(ind, &format!("if ({}) {{", super::bare(&test)));
+        let Place::Rec(y, gy) = self.tr_place(yes, ind + 1)? else {
+            return Err("a choice between two transient vectors".into());
+        };
+        self.line(ind + 1, &format!("{tmp} = &{y};"));
+        self.line(ind, "} else {");
+        let Place::Rec(n, gn) = self.tr_place(no, ind + 1)? else {
+            return Err("a choice between two transient vectors".into());
+        };
+        if gy != gn {
+            return Err("a choice between transient records of two types".into());
+        }
+        self.line(ind + 1, &format!("{tmp} = &{n};"));
+        self.line(ind, "}");
+        let gi = self.cx.type_ident(gy);
+        self.decls[slot] = format!("lt_{gi} *{tmp} = 0;");
+        Ok(Place::Rec(format!("(*{tmp})"), gy))
     }
 
     /// The null a getter of `m` answers through a missing record.
@@ -1754,6 +1879,16 @@ impl FnWriter<'_> {
                 );
                 self.flush(ind);
                 crate::rewrite_census::fired("R-SliceInto/transient", 1);
+                void()
+            }
+            // A dead buffer saved in its dead witness ([`dead_witnesses`]): neither holds a
+            // store, so the save is nothing.
+            "OpPutRef"
+                if args.len() == 2
+                    && args
+                        .iter()
+                        .all(|a| var_of(Some(a)).is_some_and(|v| self.tr_dead(v))) =>
+            {
                 void()
             }
             "OpPreAllocVector" | "OpFinishRecord"

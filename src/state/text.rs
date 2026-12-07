@@ -371,12 +371,13 @@ impl State {
     #[inline]
     pub fn get_slot_ref(&mut self) {
         let fld = self.code::<u16>();
+        let pp = self.code::<u16>();
         let r = self.get_stack::<DbRef>();
         let t = self
             .database
             .store(&r)
             .read::<DbRef>(r.rec, r.pos + u32::from(fld));
-        let v = self.database.slot_read(&t);
+        let v = self.database.slot_read(&t, pp);
         self.put_stack(v);
     }
 
@@ -384,10 +385,12 @@ impl State {
     #[inline]
     pub fn move_slot_ref(&mut self) {
         let tp = self.code::<u16>();
+        let wkt = self.code::<u16>();
+        let pp = self.code::<u16>();
         let src = self.get_stack::<DbRef>();
         let r = self.get_stack::<DbRef>();
         let mut cell = self.database.store(&r).read::<DbRef>(r.rec, r.pos);
-        self.database.slot_move(&mut cell, &src, tp);
+        self.database.slot_move(&mut cell, &src, tp, wkt, pp);
         *self.database.store_mut(&r).addr_mut::<DbRef>(r.rec, r.pos) = cell;
     }
 
@@ -395,10 +398,12 @@ impl State {
     #[inline]
     pub fn set_slot_ref(&mut self) {
         let tp = self.code::<u16>();
+        let wkt = self.code::<u16>();
+        let pp = self.code::<u16>();
         let v1 = self.get_stack::<DbRef>();
         let r = self.get_stack::<DbRef>();
         let mut cell = self.database.store(&r).read::<DbRef>(r.rec, r.pos);
-        self.database.slot_write(&mut cell, &v1, tp);
+        self.database.slot_write(&mut cell, &v1, tp, wkt, pp);
         *self.database.store_mut(&r).addr_mut::<DbRef>(r.rec, r.pos) = cell;
     }
 

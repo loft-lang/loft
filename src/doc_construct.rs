@@ -34,7 +34,6 @@ pub const CONSTRUCTS: &[&str] = &[
     "kw:par",
     "kw:null",
     "kw:#fields",
-    "attr:#lock",
     "op:??",
     "op:??-return",
     "op:?",
@@ -402,11 +401,10 @@ pub fn construct_at(
                 .iter()
                 .take_while(|c| is_word(**c))
                 .count();
-        // `#lock`, `#fields`: the attribute after a `#`.
+        // `#fields`, `#superseded`: the attribute after a `#`.
         if start > 0 && chars[start - 1] == '#' {
             let word: String = chars[start..end].iter().collect();
             return match word.as_str() {
-                "lock" => Some("attr:#lock"),
                 "fields" => Some("kw:#fields"),
                 "superseded" => Some("attr:#superseded"),
                 _ => None,

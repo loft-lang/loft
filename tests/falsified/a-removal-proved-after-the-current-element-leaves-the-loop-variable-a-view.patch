@@ -1,0 +1,13 @@
+diff --git a/src/scopes/index_proof.rs b/src/scopes/index_proof.rs
+index 5ff4bd97c0..142acdc0e9 100644
+--- a/src/scopes/index_proof.rs
++++ b/src/scopes/index_proof.rs
+@@ -33,7 +33,7 @@ impl ProvenRemovals {
+     /// Read `code` once.  Empty — and free — for a function without a walk.
+     pub(super) fn of(code: &Value, data: &Data) -> Self {
+         let mut out = ProvenRemovals::default();
+-        if crate::env_once!(std::env::var_os("LOFT_NO_INDEX_PROOF").is_some()) {
++        if true {
+             return out;
+         }
+         let mut sources: HashMap<u16, Value> = HashMap::new();

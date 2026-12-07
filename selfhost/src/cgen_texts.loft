@@ -68,8 +68,32 @@ fn view_bind(b: ir::Bundle, def: ir::Definition, borrowed: vector<boolean>, v: i
       (borrowed[n] ?? false) || (var.argument && plain_text(var.type_def[0]!))
     },
     NdText { s: _ } => true,
-    // A substring is left out: the C may copy its source into a statement temporary first.
-    NdCall { def_nr, args: _ } => b.data.definitions[def_nr]!.name == "OpGetText",
+    // `@FR-R-SliceBorrow`: a substring of a variable that is itself a view, with plain integer
+    // arithmetic bounds (no non-`Op` call and no `Text` op that could queue a temporary).
+    NdCall { def_nr, args } => {
+      nm = b.data.definitions[def_nr]!.name;
+      if nm == "OpGetTextSub" {
+        if len(args) == 0 || !(loop_shape::unspan(args[0]!) is NdVar) || !view_bind(b, def, borrowed, args[0]!) {
+          return false;
+        }
+        bad = [false];
+        for i in 1..len(args) {
+          opt_non_sentinel::walk(args[i]!, fn(n: ir::Node) {
+            match n {
+              NdCall { def_nr: g, args: _ } => {
+                gn = b.data.definitions[g]!.name;
+                if !gn.starts_with("Op") || gn.contains("Text") {
+                  bad[0] = true;
+                }
+              },
+              _ => {},
+            }
+          });
+        }
+        return !bad[0]!;
+      }
+      nm == "OpGetText"
+    },
     _ => false,
   }
 }
@@ -124,7 +148,15 @@ pub fn borrowed_texts(b: ir::Bundle, d: integer) -> Texts {
       walks[t#index] = true;
     }
   }
-  store = opt_store_text_borrow::borrowed_store_texts(b, d, walks, true);
+  versioned: vector<opt_store_text_borrow::VersionedWalk> = [];
+  if !env_on("LOFT_NO_DISTINCT_VERSION") && !env_on("LOFT_NO_C_TESTED_BORROW") && opt_store_text_borrow::retbuf_var(b, d) >= 0 {
+    versioned = opt_store_text_borrow::versioned_text_walks(b, d, sliced, out.tables);
+  }
+  already: vector<boolean> = [for wv in walks { wv }];
+  for vw in versioned {
+    already[vw.var] = true;
+  }
+  store = opt_store_text_borrow::borrowed_store_texts(b, d, already, true);
   out.slices = store.slices;
   no_work = env_on("LOFT_NO_C_WORK_BORROW");
   work: vector<boolean> = [for v in 0..count { !no_work && store.work[v]! }];
@@ -138,6 +170,18 @@ pub fn borrowed_texts(b: ir::Bundle, d: integer) -> Texts {
       if !store.work[t.var]! {
         tested += [opt_store_text_borrow::Tested { var: t.var, roots: t.roots }];
       }
+    }
+  }
+  for vw in versioned {
+    replaced = false;
+    for t in tested {
+      if t.var == vw.var {
+        t.roots = [vw.root];
+        replaced = true;
+      }
+    }
+    if !replaced {
+      tested += [opt_store_text_borrow::Tested { var: vw.var, roots: [vw.root] }];
     }
   }
   for v in 0..count {

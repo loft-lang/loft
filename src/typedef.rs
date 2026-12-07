@@ -660,6 +660,7 @@ pub fn fill_all(data: &mut Data, database: &mut Stores, lexer: &mut Lexer, start
     // any hand-written enum.  Called unconditionally: the registration sweep
     // inside is a no-op when no `__nullable<>` enum exists (gate off), and the
     // field-rewrite arm is gated internally.
+    data.note_stored_ref_targets();
     synth_nullable_struct_fields(data, database, lexer);
     // Start from 0 (not start_def) so struct-enum variants defined in earlier
     // default library files are processed when later files trigger fill_all.
@@ -973,8 +974,8 @@ fn synth_nullable_struct_fields(data: &mut Data, database: &mut Stores, lexer: &
                 if data.def(host).attributes[a_nr].constant {
                     continue;
                 }
-                // `@FR-L-OutOfLine` — an out-of-line field spells absence as record 0, in its
-                // own four bytes; it needs no tag.
+                // `@FR-L-OutOfLine`, `@C182` — an out-of-line field spells absence as record 0,
+                // in its own four bytes: the link word is the slot, with no tag.
                 if data.field_is_out_of_line(host, a_nr) {
                     continue;
                 }

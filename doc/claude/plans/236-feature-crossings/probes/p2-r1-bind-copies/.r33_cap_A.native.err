@@ -1,0 +1,7 @@
+warning[never-read]: Variable j is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p2-r1-bind-copies/r33_cap_A.loft:10:53
+   |
+10 | fn main() { b = bx(); for _i in 0..2 { r = t(b); j = mk(99); println("{r} {b.inner.v}"); } }
+   |                                                     ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

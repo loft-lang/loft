@@ -88,6 +88,67 @@ impl Run<'_> {
                 self.in_field_reset -= 1;
                 out
             }
+            // @C180 (`capture_takeover`) — the release of an owner a closure may have taken over:
+            // freed here, or handed to the record that outlives it; either way it leaves this
+            // frame's hands.  Before a loop's re-mint the owner keeps its store or is reset to a
+            // fresh one, and at a pass's end it keeps its store, emptied, or is reset where a
+            // closure took it ("capture takeover clear"): nothing this frame holds changes.
+            // `LOFT_RECORDS_NO_TAKEOVER=1` reads each as the ops it is.
+            Value::Block(b)
+                if matches!(
+                    b.name,
+                    "capture takeover" | "capture takeover mint" | "capture takeover clear"
+                ) && !crate::env_once!(
+                    std::env::var_os("LOFT_RECORDS_NO_TAKEOVER").is_some()
+                ) =>
+            {
+                let mut s = st;
+                // The release arm is the free, or the owner's drop hook then the free (a taken
+                // store whose hooks the closure runs, "owner release"): the free is last.
+                if b.name == "capture takeover"
+                    && let Some(Value::If(_, _, free)) = b.operators.last().map(Value::unspan)
+                    && let free = match free.unspan() {
+                        Value::Block(r) if r.name == "owner release" => {
+                            r.operators.last().map_or(&Value::Null, Value::unspan)
+                        }
+                        f => f,
+                    }
+                    && let Value::Call(_, a) = free.unspan()
+                    && let Some(Value::Var(o)) = a.first().map(Value::unspan)
+                {
+                    let v = Self::read(&s, *o);
+                    Self::hand_on_var(&mut s, Some(*o), &v);
+                }
+                Some((s, Val::null()))
+            }
+            // @PLN239 P5 S4 (`capture_takeover::escape_moves`) — a static escape move: the
+            // closure's owner slot takes the owner's store, then the owner lets it go with a
+            // null.  The store leaves this frame's hands to the closure record, as the take-over
+            // above hands it on; the ops then run as they are.
+            Value::Block(b) if b.name == crate::capture_takeover::ESCAPE_MOVE => {
+                let mut s = st;
+                // Read as a hand-over only where the block does one: its first statement copies
+                // a closure's capture slot into that closure's owner slot.  A block without it
+                // is read as the ops it is, so a move that lost its hand-over is still caught.
+                let names = |n: &Value, op: &str| {
+                    matches!(n.unspan(), Value::Call(d, _)
+                    if self.data.def(*d).name() == op)
+                };
+                let hands_over = b.operators.first().is_some_and(|op| {
+                    matches!(op.unspan(), Value::Call(d, a)
+                        if self.data.def(*d).name() == "OpSetDbRef"
+                            && a.len() == 3
+                            && names(&a[0], "OpFnRefClosure")
+                            && names(&a[2], "OpGetDbRef"))
+                });
+                if hands_over && let Some(Value::Set(o, _)) = b.operators.last().map(Value::unspan)
+                {
+                    let v = Self::read(&s, *o);
+                    Self::hand_on_var(&mut s, Some(*o), &v);
+                    self.escape_moved.insert(*o);
+                }
+                self.seq(&b.operators, s)
+            }
             Value::Block(b) => {
                 let out = self.seq(&b.operators, st);
                 out.map(|(mut s, val)| {
@@ -147,6 +208,11 @@ impl Run<'_> {
                 };
                 let child_rec = matches!(val.unspan(), Value::Call(n, _)
                     if self.data.def(*n).name() == "OpChildRec");
+                let branch_pairs = if branch_pairs_on() {
+                    self.branch_tail_pairs(&st, *x, val)
+                } else {
+                    Vec::new()
+                };
                 let (mut st, out) = self.assign(v, *x, val, st)?;
                 if child_rec {
                     st.nonnull.insert(*x);
@@ -178,6 +244,7 @@ impl Run<'_> {
                 // A slot read the pair relation shows naming one store with a local is a copy
                 // of that local (`pairs.rs`).
                 let twin = self.pairs_bound(&mut st, *x, val);
+                Self::pairs_branch_bound(&mut st, *x, branch_pairs);
                 if let Some(q) = twin
                     && copied.is_none()
                     && copy_alias()
@@ -305,6 +372,11 @@ impl Run<'_> {
             Value::CallRef(g, args) => {
                 let (mut s, _) = self.args(args, st)?;
                 self.shapes_call_ref(&mut s, *g);
+                // @C180 — a closure a FACTORY answered names the arguments it shares (the call's
+                // answer, `captured_params`): calling it reads them.
+                if !self.fn_record.contains_key(g) {
+                    self.use_var(&s, *g, "a closure call");
+                }
                 // A call through a closure reads what its record captured.
                 if let Some(w) = self.fn_record.get(g).copied() {
                     let held: Vec<SKey> = Self::stores_of(&Self::held_by_record(&s, w, None));
@@ -458,12 +530,19 @@ impl Run<'_> {
     /// per pass (loft-suite O-Borrow/2338's `looped`).  `LOFT_RECORDS_NO_COPY_IN_PLACE=1` mints
     /// every copy.
     pub(super) fn copied(&mut self, st: &mut State, node: &Value) -> Val {
+        self.copied_into(st, node, true)
+    }
+
+    /// [`Self::copied`], with `in_place` false where the writers reset the variable before the
+    /// copy, so it lands in a store of its own on every pass.
+    pub(super) fn copied_into(&mut self, st: &mut State, node: &Value, in_place: bool) -> Val {
         self.lease_copy(st, node);
         let site = self.site(node, Origin::Copy);
         // A loop's head joins the null of the first pass with the store an earlier pass copied
         // in here: the null path mints that same store and the others re-initialise it, so the
         // copy names this site's current store, as `OpDatabase`'s loop case does.
-        if let Value::Set(x, _) = node.unspan()
+        if in_place
+            && let Value::Set(x, _) = node.unspan()
             && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_COPY_IN_PLACE").is_some())
         {
             let cur = Self::pts(st, *x);
@@ -611,10 +690,53 @@ impl Run<'_> {
         }
     }
 
+    /// A tuple local bound from anything but a literal (a call's answer): what its members
+    /// named before is gone, and what they name now the records do not follow.  A member kept
+    /// naming the store an earlier bind put there reads a later `OpFreeRef(t.i)` as its second
+    /// end (`u = pair(i)` on the next pass, the member still naming the frame the last pass's
+    /// literal bound and freed).  A literal, or a branch whose tails are literals, binds every
+    /// member itself, so a member it displaces is still judged there.
+    fn forget_members(&mut self, x: u16, val: &Value, st: State) -> State {
+        let function = &self.data.def(self.d_nr).variables;
+        let tail = match val.unspan() {
+            Value::Block(b) => b.operators.last().unwrap_or(val),
+            Value::Insert(ops) => ops.last().unwrap_or(val),
+            _ => val,
+        };
+        if !matches!(function.tp(x).base(), crate::data::Type::Tuple(_))
+            || matches!(tail.unspan(), Value::Tuple(_))
+            || branch_ends_in_tuples(val)
+        {
+            return st;
+        }
+        let unknown = Val::unknown();
+        let members: Vec<u16> = (0..16)
+            .filter_map(|i| member_key(x, i))
+            .filter(|k| st.vars.get(k).is_some_and(|p| *p != unknown.pts))
+            .collect();
+        let mut st = st;
+        for k in &members {
+            self.bind(&mut st, *k, &unknown);
+        }
+        st
+    }
+
     /// `x = val`, as the code generator lowers it: the arm `bind_lowering` decides, with its
     /// store meaning — a bind, a copy into a store of `x`'s own, a copy-or-adopt, a move —
     /// and, for a reassignment, the free of the store `x` displaces.
     pub(super) fn assign(
+        &mut self,
+        node: &Value,
+        x: u16,
+        val: &Value,
+        st: State,
+    ) -> Option<(State, Val)> {
+        let st = self.forget_members(x, val, st);
+        self.assign_bound(node, x, val, st)
+    }
+
+    /// [`Self::assign`] once a tuple local's members are settled.
+    fn assign_bound(
         &mut self,
         node: &Value,
         x: u16,
@@ -754,7 +876,11 @@ impl Run<'_> {
         let mut owned = value.clone();
         owned.corr.retain(|k| !held.contains(k));
         Self::consume(s, &owned);
-        let mut bound = self.copied(s, node);
+        // `@FR-B-Copy` — both writers reset `x` to the null sentinel before the copy arm
+        // (`gen_set_first_ref_join`, the C writer's `loft_ref_null`), so the copy is a store of
+        // its own on every pass, never the earlier pass's refilled: a witness still naming that
+        // one names the OLDER store ([`reset_copies_fresh`]).
+        let mut bound = self.copied_into(s, node, !reset_copies_fresh());
         // Adopted on the paths where the value names them, so they stay correlated with the
         // bound value as they were with the source.
         bound
@@ -1067,6 +1193,17 @@ impl Run<'_> {
             join_arms(&present, &absent)
         } else {
             // Released only where the new value is not in it: the stores the value names stay.
+            // What `t` names is read AFTER the value: a value minted at the site `t`'s store
+            // came from (a loop's second pass) renames that store to its older generation, so
+            // the names read before would take the new store for the one displaced
+            // (`LOFT_RECORDS_LINK_OLD_BEFORE_VALUE=1` reads them before).
+            let old = if crate::env_once!(
+                std::env::var_os("LOFT_RECORDS_LINK_OLD_BEFORE_VALUE").is_some()
+            ) {
+                old
+            } else {
+                Self::pts(&s, t)
+            };
             let gone: BTreeSet<SKey> = Self::stores_of(&old)
                 .into_iter()
                 .filter(|k| !value.pts.contains(&Pt::Store(*k)))
@@ -1297,7 +1434,13 @@ impl Run<'_> {
                 let mut owned = value.clone();
                 owned.corr.retain(|k| !held.contains(k));
                 Self::consume(&mut s, &owned);
-                let mut bound = self.copied(&mut s, node);
+                // `@FR-B-Copy` — with the old store stashed for its free after the bind, both
+                // writers reset `x` before the copy arm (`OpInitRefSentinel`, the C writer's
+                // `loft_ref_null`), so the copy is a store of its own on every pass and the
+                // stashed one is not refilled: a witness still naming it names the OLDER
+                // store ([`reset_copies_fresh`]).
+                let fresh = rb.free == DisplacedFree::Stash && reset_copies_fresh();
+                let mut bound = self.copied_into(&mut s, node, !fresh);
                 bound
                     .corr
                     .extend(held.iter().copied().filter(|k| value.corr.contains(k)));
@@ -1308,51 +1451,25 @@ impl Run<'_> {
                 Self::consume(&mut s, &value);
                 self.copied(&mut s, node)
             }
-            ReArm::CallCopy { .. } => {
-                if crate::use_analysis::call_return_frees_source(data, self.d_nr, val) {
-                    Self::consume(&mut s, &value);
-                    if rb.free != DisplacedFree::Stash {
-                        self.unprotected_source_free(&mut s, val, &value, pre_protected.as_ref());
-                    }
-                    // The copy's source-free releases what the call answered, and a call that
-                    // reads `x` may answer `x`'s own store.  Unprotected (`ReBind::protects_old`),
-                    // that store is then released by the copy AND by the stashed free after it.
-                    let x_arg = crate::use_analysis::protectable_ref_args(data, self.d_nr, val)
-                        .0
-                        .contains(&x);
-                    if rb.free == DisplacedFree::Stash
-                        && rb.copies_into_fresh()
-                        && rb.rhs_reads_v
-                        && x_arg
-                        && !rb.protects_old(x_arg)
-                        && let Some(k) = Self::stores_of(&old).first()
-                    {
-                        let name = self.var_name(x);
-                        self.find(
-                            "re-free",
-                            k.site,
-                            format!(
-                                "`{name}`'s old store is released by the copy's source-free and \
-                                 again by the stashed free"
-                            ),
-                        );
-                    }
-                }
-                // A stashed local re-initialises its own store in place after the call unless
-                // the copy lands in a fresh store (`ReBind::copies_into_fresh`, the code
-                // generator's own answer); anything else starts from a fresh one.
-                // An exchange (`ReBind::exchange`, STORE_MODEL D43) keeps `x`'s store too: the
-                // answer moves into it and the old tree leaves with the released slot.
-                let in_place =
-                    (rb.free == DisplacedFree::Stash && !rb.copies_into_fresh()) || rb.exchange;
-                if in_place && Self::stores_of(&old).len() == 1 && old.len() == 1 {
-                    Val {
-                        pts: old.clone(),
-                        corr: Self::stores_of(&old).into_iter().collect(),
-                    }
-                } else {
-                    self.copied(&mut s, node)
-                }
+            ReArm::CallCopy { .. } => self.call_copy_bound(
+                &mut s,
+                node,
+                x,
+                val,
+                &value,
+                &old,
+                rb,
+                pre_protected.as_ref(),
+            ),
+            // `@FR-O-Witness` — a witnessed local owns nothing its slot names (its witness does),
+            // so both writers reset the slot before the copy (`OpInitRef`, the C writer's
+            // `fresh_unless_owned`): the copy is a store of its own, never the one the witness
+            // still names ([`reset_copies_fresh`]).
+            ReArm::VarCopy { .. }
+                if reset_copies_fresh()
+                    && data.def(self.d_nr).variables.owner_witness(x).is_some() =>
+            {
+                self.copied_into(&mut s, node, false)
             }
             ReArm::VarCopy { .. } | ReArm::ElementCopy { .. } => self.copied(&mut s, node),
             ReArm::Plain => value,
@@ -1364,6 +1481,74 @@ impl Run<'_> {
         }
         self.bind(&mut s, x, &bound);
         Some((s, Val::null()))
+    }
+
+    /// What a call copy (arm R2b) leaves in `x`: the copy's source-free consumes the answer, and
+    /// the copy lands in `x`'s own store where the code generator re-initialises it in place, in
+    /// a store of its own everywhere else.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "reassign's state, passed through unchanged"
+    )]
+    fn call_copy_bound(
+        &mut self,
+        s: &mut State,
+        node: &Value,
+        x: u16,
+        val: &Value,
+        value: &Val,
+        old: &Pts,
+        rb: crate::bind_lowering::ReBind,
+        pre_protected: Option<&BTreeSet<SKey>>,
+    ) -> Val {
+        use crate::bind_lowering::DisplacedFree;
+        if crate::use_analysis::call_return_frees_source(self.data, self.d_nr, val) {
+            Self::consume(s, value);
+            if rb.free != DisplacedFree::Stash {
+                self.unprotected_source_free(s, val, value, pre_protected);
+            }
+            // The copy's source-free releases what the call answered, and a call that
+            // reads `x` may answer `x`'s own store.  Unprotected (`ReBind::protects_old`),
+            // that store is then released by the copy AND by the stashed free after it.
+            let x_arg = crate::use_analysis::protectable_ref_args(self.data, self.d_nr, val)
+                .0
+                .contains(&x);
+            if rb.free == DisplacedFree::Stash
+                && rb.copies_into_fresh()
+                && rb.rhs_reads_v
+                && x_arg
+                && !rb.protects_old(x_arg)
+                && let Some(k) = Self::stores_of(old).first()
+            {
+                let name = self.var_name(x);
+                self.find(
+                    "re-free",
+                    k.site,
+                    format!(
+                        "`{name}`'s old store is released by the copy's source-free and \
+                         again by the stashed free"
+                    ),
+                );
+            }
+        }
+        // A stashed local re-initialises its own store in place after the call unless
+        // the copy lands in a fresh store (`ReBind::copies_into_fresh`, the code
+        // generator's own answer); anything else starts from a fresh one.
+        // An exchange (`ReBind::exchange`, STORE_MODEL D43) keeps `x`'s store too: the
+        // answer moves into it and the old tree leaves with the released slot.
+        let in_place = (rb.free == DisplacedFree::Stash && !rb.copies_into_fresh()) || rb.exchange;
+        if in_place && Self::stores_of(old).len() == 1 && old.len() == 1 {
+            Val {
+                pts: old.clone(),
+                corr: Self::stores_of(old).into_iter().collect(),
+            }
+        } else {
+            // Outside the in-place case (a stash re-initialised in place, an exchange) the
+            // code generator resets the slot before the copy's `OpDatabase` — before the
+            // call (`OpInitRef`), or after it on the fresh path — so the copy is a store
+            // of its own ([`reset_copies_fresh`]).
+            self.copied_into(s, node, in_place || !reset_copies_fresh())
+        }
     }
 
     /// The stashed old reference of a reassignment, freed unless the new value names the
@@ -1596,6 +1781,9 @@ impl Run<'_> {
             );
             if let Some(c) = &i.cover {
                 let _ = write!(o, " cover{:?}", names(c));
+            }
+            if !i.handed_by.is_empty() {
+                let _ = write!(o, " handed{:?}", names(&i.handed_by));
             }
             // The record correlations: captured by, and non-null / null wherever it is live.
             if !i.captured_by.is_empty() || !i.live_some.is_empty() || !i.live_null.is_empty() {
@@ -1974,4 +2162,12 @@ impl Run<'_> {
             _ => None,
         }
     }
+}
+
+/// A copy the writers make after resetting the variable's slot lands in a store of its own:
+/// the join binds (`OpBindOrCopy`'s copy arm, first bind and stashed rebind), a witnessed
+/// local's whole-value copy, and a call copy that does not re-initialise its stashed store.  `LOFT_RECORDS_NO_RESET_COPY_FRESH=1` reads them as refilled in
+/// place, as every other copy is.
+fn reset_copies_fresh() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_RESET_COPY_FRESH").is_some())
 }

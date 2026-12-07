@@ -1111,11 +1111,21 @@ static inline loft_ref loft_slot_tag(loft_cx *cx, loft_ref f) {
     f.pos |= LOFT_SLOT_FIELD_BIT;
     return f;
 }
-/* Stores::slot_read: the child a field-naming cell holds, else the cell's own view. */
-static inline loft_ref loft_slot_read(loft_cx *cx, loft_ref c) {
+/* Stores::tagged_payload (`@C182`, C18 step 5b): the payload at `pp` of the tagged record `w`, or
+ * null when `w` is null or its tag says absent (0). */
+static inline loft_ref loft_tagged_payload(loft_cx *cx, loft_ref w, uint16_t pp) {
+    if (w.store_nr == 0xFFFF || w.rec == 0) return loft_ref_null(cx);
+    if (*(const uint8_t *) loft_at(cx, loft_store_of(cx, w), w.rec, w.pos) == 0) return loft_ref_null(cx);
+    w.pos += pp;
+    return w;
+}
+/* Stores::slot_read: the child a field-naming cell holds, else the cell's own view; `pp` is a
+ * tagged link's payload position (0xFFFF for a field that links its content directly). */
+static inline loft_ref loft_slot_read(loft_cx *cx, loft_ref c, uint16_t pp) {
     if (!loft_slot_is_field(cx, c)) return c;
     c.pos &= ~LOFT_SLOT_FIELD_BIT;
-    return loft_ref_from_child_rec(cx, c);
+    loft_ref child = loft_ref_from_child_rec(cx, c);
+    return pp == 0xFFFF ? child : loft_tagged_payload(cx, child, pp);
 }
 
 /* OpChildRec (Stores::new_child_rec): a fresh `tp` child record in field `f`'s store, filled with
@@ -1199,13 +1209,23 @@ static void loft_set_child_rec(loft_cx *cx, const loft_tdesc *T, uint16_t tp, lo
 }
 
 /* OpDemoteRec (Stores::demote_rec, `@FR-R-Demote`): `r`'s record bytes move into a fresh child of
- * r's store (its handles with them), r's record is zeroed and its field at `fld` names the child. */
-static void loft_demote_rec(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft_ref r, uint32_t fld) {
+ * r's store (its handles with them), r's record is zeroed and its field at `fld` names the child.
+ * `wkt`/`pp`: the tagged `__nullable<τ>` record a linking field holds (`@C182`, 0xFFFF for a
+ * direct link) — the child is one, marked present, the bytes in its payload at `pp`. */
+static void loft_demote_rec(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft_ref r, uint32_t fld, uint16_t wkt,
+                            uint32_t pp) {
     if (r.store_nr == 0xFFFF || r.rec == 0) return;
     uint32_t size = T[tp].size;
+    uint32_t csize = wkt == 0xFFFF ? size : T[wkt].size;
     loft_store_t *s = loft_store_of(cx, r);
-    uint32_t c = loft_claim(cx, s, 1 + (size + 7) / 8);
+    uint32_t c = loft_claim(cx, s, 1 + (csize + 7) / 8);
     loft_ref child = { r.store_nr, c, 8, 0 };
+    if (wkt != 0xFFFF) {
+        uint8_t *w = loft_at(cx, s, c, 8);
+        memset(w, 0, csize);
+        w[0] = 2;
+        child.pos = 8 + pp;
+    }
     loft_copy_bytes(cx, child, 0, r, 0, size);
     if (size) memset(loft_at(cx, s, r.rec, r.pos), 0, size);
     loft_set_u32(cx, s, r.rec, r.pos + fld, c);
@@ -1276,26 +1296,82 @@ static loft_ref loft_child_rec_in_place(loft_cx *cx, const loft_tdesc *T, uint16
 }
 
 /* Stores::slot_move (@PLN219): `slot = slot.f` — a field-naming cell takes the child by number,
- * any other cell the child's view. */
-static void loft_slot_move(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft_ref *cell, loft_ref src_f) {
+ * any other cell the child's view.  `wkt`/`pp` name a TAGGED link's record and its payload
+ * position (0xFFFF for a direct link): the field takes the tagged record, a variable its payload. */
+static void loft_slot_move(loft_cx *cx, const loft_tdesc *T, uint16_t tp, uint16_t wkt, uint16_t pp, loft_ref *cell,
+                           loft_ref src_f) {
     if (loft_slot_is_field(cx, *cell)) {
         loft_ref f = *cell;
         f.pos &= ~LOFT_SLOT_FIELD_BIT;
-        loft_move_child_rec(cx, T, tp, f, src_f);
+        loft_move_child_rec(cx, T, wkt == 0xFFFF ? tp : wkt, f, src_f);
     } else {
         loft_ref old = *cell;
-        *cell = loft_ref_from_child_rec(cx, src_f);
+        loft_ref child = loft_ref_from_child_rec(cx, src_f);
+        *cell = pp == 0xFFFF ? child : loft_tagged_payload(cx, child, pp);
         loft_free_displaced(cx, old, *cell);
     }
 }
 
+/* Stores::set_tagged_child (`@C182`, C18 step 5b): a whole write of the `tp` value `v` into field
+ * `f`, which links a tagged `wkt` record with its payload at `pp`.  A null is the field's own null:
+ * it releases what the payload held and the record, and empties the link (`@FR-H-Removed`); a
+ * value is copied into the payload of
+ * the record the field holds — given one, marked absent, when the link is empty — through a fresh
+ * record first, because the value may lie inside the payload it replaces. */
+static void loft_set_tagged_child(loft_cx *cx, const loft_tdesc *T, uint16_t tp, uint16_t wkt, uint16_t pp, loft_ref f,
+                                  loft_ref src, int free_source) {
+    int present = src.store_nr != 0xFFFF && src.rec != 0;
+    if (f.store_nr == 0xFFFF || f.rec == 0) {
+        if (free_source && present && src.store_nr != f.store_nr && !loft_free_protected(cx, src)) loft_free_ref(cx, src);
+        return;
+    }
+    loft_store_t *s = loft_store_of(cx, f);
+    uint32_t old = loft_u32(cx, s, f.rec, f.pos);
+    int held = old != 0 && *(const uint8_t *) loft_at(cx, s, old, 8) != 0;
+    loft_ref payload = { f.store_nr, old, 8u + pp, 0 };
+    uint32_t size = T[tp].size;
+    if (!present) {
+        if (old != 0) {
+            if (held) loft_remove_claims(cx, T, tp, payload);
+            s = loft_store_of(cx, f);
+            loft_set_u32(cx, s, f.rec, f.pos, 0);
+            loft_st_delete(cx, s, old);
+        }
+        return;
+    }
+    if (held && src.store_nr == payload.store_nr && src.rec == payload.rec && src.pos == payload.pos) return;
+    uint32_t fresh = loft_claim(cx, s, 1 + (size + 7) / 8);
+    loft_ref nw = { f.store_nr, fresh, 8, 0 };
+    loft_copy_bytes(cx, nw, 0, src, 0, size);
+    loft_copy_claims(cx, T, tp, src, nw);
+    s = loft_store_of(cx, f);
+    uint32_t w = old;
+    if (w == 0) {
+        uint32_t wsize = T[wkt].size;
+        w = loft_claim(cx, s, 1 + (wsize + 7) / 8);
+        s = loft_store_of(cx, f);
+        memset(loft_at(cx, s, w, 8), 0, wsize);
+        loft_set_u32(cx, s, f.rec, f.pos, w);
+    } else if (held) {
+        loft_remove_claims(cx, T, tp, payload);
+        s = loft_store_of(cx, f);
+    }
+    loft_ref dst = { f.store_nr, w, 8u + pp, 0 };
+    loft_copy_bytes(cx, dst, 0, nw, 0, size);
+    loft_st_delete(cx, s, fresh);
+    *(uint8_t *) loft_at(cx, s, w, 8) = 2;
+    if (free_source && src.store_nr != f.store_nr && !loft_free_protected(cx, src)) loft_free_ref(cx, src);
+}
+
 /* Stores::slot_write (@PLN219): a whole write through a slot cell — the field write when the cell
  * names a field (its free bit giving up an owned value's store), else the value written back. */
-static void loft_slot_write(loft_cx *cx, const loft_tdesc *T, uint16_t tp, loft_ref *cell, loft_ref v, int free_source) {
+static void loft_slot_write(loft_cx *cx, const loft_tdesc *T, uint16_t tp, uint16_t wkt, uint16_t pp, loft_ref *cell,
+                            loft_ref v, int free_source) {
     if (loft_slot_is_field(cx, *cell)) {
         loft_ref f = *cell;
         f.pos &= ~LOFT_SLOT_FIELD_BIT;
-        loft_set_child_rec(cx, T, tp, f, v, free_source);
+        if (wkt == 0xFFFF) loft_set_child_rec(cx, T, tp, f, v, free_source);
+        else loft_set_tagged_child(cx, T, tp, wkt, pp, f, v, free_source);
     } else {
         *cell = v;
     }
@@ -2005,6 +2081,8 @@ static void loft_cx_end(loft_cx *cx) {
     free(cx->pg_refusal);
     free(cx->vc_starts);
     free(cx->vc_kind);
+    free(cx->vc_fields);
+    free(cx->vc_field_at);
     for (size_t i = 0; i < cx->jerr_n; i++) loft_text_free(cx, &cx->jerr[i]);
     free(cx->jerr);
     loft_text_free(cx, &cx->rd_path);

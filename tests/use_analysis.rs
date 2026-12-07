@@ -1840,3 +1840,72 @@ fn the_literal_host_admits_and_declines_where_the_cells_say() {
         assert_eq!(verdict(f), Some("declined"), "{f}:\n{err}");
     }
 }
+
+const VIEW_SRC: &str = "struct P { x: integer }
+struct Sim { w: integer, vis: vector<integer>, rows: vector<P> }
+fn walk(s: Sim) -> integer { vis = s.vis; a = 0; for i in 0..s.w { a += vis[i] ?? 0; } a }
+fn rows_sum(s: Sim) -> integer { rows = s.rows; a = 0; for i in 0..len(rows) { r = rows[i]; a += r.x; } a }
+fn main() {
+  s = Sim { w: 4, vis: [3, 5, 7, 11], rows: [P { x: 100 }, P { x: 20 }] };
+  println(\"borrow-view {walk(s)} {rows_sum(s)}\");
+}
+";
+
+/// `@FR-O-Borrow`: a Borrow-verdict copy `v = s.f` becomes a view BOUND ONCE where the copy
+/// was — `v` names `s` in its deps and every read goes through `v` — never the field path
+/// spelled again at each read.  A loop's reads stay on a local vector (the interpreter's
+/// fused element read; no field path per element), an element borrower (`r = rows[i]`) still
+/// reads the live record, and both backends answer as the copy would: 3+5+7+11 and 100+20,
+/// no store left behind.
+/// @falsified-at 6fc40adb39 (the view pasted at every read: no `vis(…) = OpGetField(s(…` bind,
+/// `OpGetVectorNullable(OpGetField(` in the loop).
+#[test]
+fn a_borrowed_field_copy_is_one_view_bound_where_the_copy_was() {
+    let path = write_probe("loft_use_analysis", "view", VIEW_SRC);
+    for f in ["n_walk", "n_rows_sum"] {
+        let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .args(["--interpret"])
+            .arg(&path)
+            .env("LOFT_LOG", format!("fn:{f}"))
+            .env("LOFT_NO_CACHE", "1")
+            .output()
+            .expect("spawn loft");
+        let all = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let local = if f == "n_walk" { "vis(" } else { "rows(" };
+        assert!(
+            all.lines()
+                .any(|l| l.contains(local) && l.contains("= OpGetField(s(")),
+            "{f}: the view is not bound once from s:\n{all}"
+        );
+        assert!(
+            !all.contains("OpGetVectorNullable(OpGetField(")
+                && !all.contains("OpGetVector(OpGetField("),
+            "{f}: an element read spells the field path again:\n{all}"
+        );
+    }
+    for backend in ["--interpret", "--native"] {
+        let out = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+            .arg(backend)
+            .arg(&path)
+            .env("LOFT_STORES", "warn")
+            .env("LOFT_NO_CACHE", "1")
+            .env("LOFT_TIMEOUT", "180")
+            .output()
+            .expect("spawn loft");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stdout.contains("borrow-view 26 120"),
+            "{backend}:\nstdout:{stdout}\nstderr:{stderr}"
+        );
+        assert!(
+            !stderr.contains("not freed"),
+            "{backend} leaked a store:\n{stderr}"
+        );
+    }
+    let _ = fa::remove_file(&path);
+}

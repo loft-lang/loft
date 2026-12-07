@@ -117,7 +117,8 @@ value is unrestricted under [capabilities.md](capabilities.md)'s `Cap-Own`).
                 TYPE τ, NEVER by the DEFINITION τ resolves to.  A definition names a KIND; the
                 width lives in the type's own spec, and one definition may serve many widths.
                 And where the container is LINKED — its slots hold 4-byte record ids rather
-                than the elements — the stride is FOUR, whatever τ's own record measures.
+                than the elements — the stride is FOUR, whatever τ's own record measures, and
+                every element read — `v[i]`, a walk, a slice pattern — goes through the id.
 ```
 
 **In words.** Reading a field/element is a read at the pointer's offset (`pos + field_offset`,
@@ -175,11 +176,16 @@ index becomes `nullref` plus a recoverable fault rather than a silent read.
   (H-WriteOOB)   ⟨write(r[i], v), σ⟩ → ⟨v, σ⟩                           when i out of bounds (no-op, CONTINUE)
                  A NEGATIVE i in [-len(r), -1) is NOT out of bounds — it names the element from
                  the END (H-Index), and the write LANDS there.
-  (H-WriteLocked)  a write to a read_only store is a STATIC reject where provable; else a
-                   DEVELOPMENT run halts with the lock report and a PRODUCTION run logs the
-                   write and DISCARDS it — the store keeps its bytes (@C80).  Never a silent
-                   successful write.
-  (H-WriteLocked-Whole)  a discarded write is discarded WHOLE.  An operation of several
+  (H-WriteLocked)  a write to a read_only store is a DEFECT of the program, never a feature: a
+                   store is read-only by construction (H-WriteLocked-Static), refused when the
+                   program is built, or because `expose` pinned it for a host, which the
+                   program promises not to write until `release` (@C179).  A RELEASE build
+                   does not test it: the write lands, and one that grows, inserts into or
+                   clears a vector or a text may move the bytes the host reads.  The
+                   interpreter and the C verify build (`LOFT_VERIFY`) test every write: a
+                   DEVELOPMENT run halts with the report naming the cure, a PRODUCTION run
+                   logs the write and DISCARDS it — the store keeps its bytes (@C80).
+  (H-WriteLocked-Whole)  where the test runs, a discarded write is discarded WHOLE.  An operation of several
                    store steps — a text replaced in place, a removal (the element's claims, the
                    shift), an insert, a keyed filing, a sort, a reverse — changes nothing in a
                    locked store, not only the step the lock was met at.  It answers what a
@@ -193,22 +199,19 @@ index becomes `nullref` plus a recoverable fault rather than a silent read.
                    file's bytes, a native library's) are never written through: a write to one
                    is refused when the program is built (`const-to-plain-parameter`, the
                    constant-write refusal), and a constant handed to a writing parameter is a
-                   COPY, so the locked store itself never reaches a write.  That leaves the lock
-                   a program sets at run time, `d#lock = true`, as the one source of a locked
-                   store a write can meet: the lock test stays on exactly the writes whose
-                   store can be one a `#lock = true` reaches, and every other write through a
-                   held header carries no test.  Never a switch over the whole program: a
-                   `#lock` on one store costs nothing to writes into another.  THE RISK: a
-                   new way for a store to become read-only at run time joins `#lock` here, or
-                   a refused write becomes a silent successful one — the one outcome
-                   (H-WriteLocked) rules out.  Not built yet: every write through a held
-                   header tests the lock.
+                   COPY, so the locked store itself never reaches a write.  A `par` worker's
+                   copy of its parent's data is refused the same way, through every call.
+                   `#lock`, the lock a program could set at run time, is removed (@C179):
+                   the one store still made read-only at run time is a value `expose` pins
+                   for a host, under the program's no-write contract.  THE RISK: a new way
+                   for a store to become read-only at run time, which no release build would
+                   test — each source is listed in @C179 with its build-time guard.
   (H-Write-Else)  an assignment STATEMENT may end in `else { B }`: `place = v else { B }`
                    (and `place op= v else { B }`).  The place and `v` are each evaluated ONCE,
                    the write is attempted, and B runs exactly when it did NOT take — (H-WriteNull)
                    or (H-WriteOOB) at the element, an absent key or a null view at any step of the
                    place's path, a value the slot cannot hold ((E-Uncomp-NN), a narrow non-nullable
-                   slot), or a write (H-WriteLocked) discards.  A write that landed never runs B,
+                   slot), or a write (H-WriteLocked) discards where it is tested.  A write that landed never runs B,
                    whatever it wrote (a stored null is a landed write); a place discharged WITH A RECORD (`k[5]?.f`, (N-Default)) always lands, so its B never runs (warned `else-never-runs`).
                    An APPEND is such a store (`c += [v]`, `c += other`, a keyed `h += [E { … }]`): a locked or absent collection is left unchanged
                    (H-WriteLocked-Whole) and B runs.  `else` belongs to the nearest statement that
@@ -265,17 +268,18 @@ only that local's own store (see `H-Copy`) — the exact fact [capabilities.md](
 ### Copy vs view — a whole-value / vector bind COPIES; a struct-typed projection is a VIEW
 
 ```
-  (H-Copy)   ⟨x = r, ⟨ρ, H⟩⟩ → ⟨r', ⟨ρ[x ↦ r'], H'⟩⟩            when x = r is a PLAIN bind of a
-               WHOLE VALUE — a local variable, or a VECTOR-typed projection (`fv = e.items`) —
-               where r' = (fresh(H),0,0) and H'[store(r')] := deep-copy of the record graph at r.
-               x and the source are then INDEPENDENT (@C86, #415).
+  (H-Copy)   ⟨x = r, ⟨ρ, H⟩⟩ → ⟨r', ⟨ρ[x ↦ r'], H'⟩⟩            when x = r is a PLAIN bind — a
+               whole value (a local variable) or a PROJECTION (`fv = e.items`, `c = o.i`,
+               `s = v[0]`) — where r' = (fresh(H),0,0) and H'[store(r')] := deep-copy of the record
+               graph at r.  x and the source are then INDEPENDENT (@C86, #415, binding.md B-Copy).
   (H-Ref)    ⟨x = &r, ⟨ρ, H⟩⟩ → ⟨r, ⟨ρ[x ↦ r], H⟩⟩              an EXPLICIT `&`-bind aliases: x
                shares r's backing (NO fresh store), so `x[0] = 99` mutates r (@C77).  This is the
                vector twin of a parameter — both reach the source; only a plain bind copies.
-  (H-View)   ⟨x = r, ⟨ρ, H⟩⟩ → ⟨r, ⟨ρ[x ↦ r], H⟩⟩               when r is a STRUCT-TYPED PROJECTION
-               — a struct FIELD (`c = o.i`) or a struct ELEMENT of a vector (`s = v[0]`).  x is a
-               VIEW: it aliases the place inside the container, so a write through x mutates the
-               container (#426, ownership.md).  No store is allocated.
+  (H-View)   ⟨x = r, ⟨ρ, H⟩⟩ → ⟨r, ⟨ρ[x ↦ r], H⟩⟩               when r is a PROJECTION and the
+               copy H-Copy takes CANNOT BE OBSERVED (binding.md B-View): nothing writes through x,
+               and nothing writes x's place, while x is used.  x is then a VIEW of the place inside
+               the container and no store is allocated — the same answers H-Copy gives, without the
+               copy.  This is an optimisation of H-Copy, not a meaning of its own.
   (H-Materialise)  H-View holds only while the PLACE does.  Where the container is DISTURBED
                ([binding.md](binding.md) B-Disturb — a removal, a re-key, or a reassignment of the
                container) while x is still LIVE, the bind takes the H-Copy step instead: x gets a
@@ -342,7 +346,15 @@ parameter (via `&`) is host, a genuinely-copied one is script-owned.
                 its own; a link over its type (a keyed collection of it, anywhere in the
                 program) lays every collection of that type out by reference — `array` /
                 `ordered`, each element a record id, the records pushed out
-                (`Stores::is_linked`, H-Stride's four-byte layout).
+                (`Stores::is_linked`, H-Stride's four-byte layout).  A linked type held
+                INLINE in another record — an embedded field, a variant's field, the payload
+                of the `__nullable<τ>` a `τ?` element is — has that record's home, so the
+                holder is linked too, to a fixpoint: `vector<τ?>` and `vector<W>` with
+                `W { p: τ }` are laid out by reference as `vector<τ>` is.  A tuple is not
+                linked: a `vector<(τ, …)>` keeps its elements in line, so a stored reference
+                is refused where it would name a record held in one — `v[i].0`, a loop
+                variable's member, a member of a tuple parameter (passed borrowed, it may be
+                such an element).
   (H-ShortRef)  a variable or a parameter may name string or vector content, or a record
                 inline in a collection.  While it lives, the store it names into takes no
                 addition to a string or a vector, and the collection no reordering.  A
@@ -358,7 +370,13 @@ parameter (via `&`) is host, a genuinely-copied one is script-owned.
                 so a holder of one equals a holder of null and a holder of any other removed
                 record; the rest of the record is freed (its bytes: structures.md S-Tomb).
                 Emptying a collection removes each of its records: a clear of a linked vector
-                releases them one by one, and a store minted again in place keeps the marks.
+                releases them one by one, and a store minted again in place — by `OpDatabase`
+                or by the clear of a vector that is its store's whole root — keeps the marks.
+                A null written into a `τ?` slot removes the τ it held, whatever writes it: the
+                field or element itself, a `&` link to the slot, a `&τ?` parameter, a place
+                return (layout.md L-Null-Tag keeps such a τ in a record of its own); a value
+                written into the slot after it is a new τ.  A value written over a PRESENT τ
+                is written into it, so a reference reads the new value.
   (H-RefElem)   a reference is a struct field, never a collection's element: `vector`,
                 `sorted` and the keyed kinds refuse `reference<T>` elements.  Wrapped in a
                 struct (`struct Ref { r: reference<T> }`, `vector<Ref>`) it is a field again.
@@ -378,6 +396,15 @@ parameter (via `&`) is host, a genuinely-copied one is script-owned.
                 record, a record holding a stored reference, a callee answering a local.  A
                 record reached through a parameter has its home in the caller.  A local
                 collection a stored reference names into is emptied in place when reassigned.
+                A named local whose own record a stored reference names is reassigned in place,
+                so the reference reads the new value; a null written into it ends the record,
+                and every reference that still names it reads null (H-Removed).  The compiler
+                clears each such reference at the null; where it cannot tell whether one still
+                names the record there — one at no variable's field, or one another path or
+                another name may have re-pointed — the null is refused.  A tuple local's
+                member is no named local: a whole write of one whose record a stored reference
+                may name — the reference made before the write, or either in a loop — is
+                refused; its fields are written as any record's.
   (H-RefSet)    assigning to a `reference<T>` field re-points it: `h.r = x` makes the field
                 name `x`'s record, whether `x` is a place, a variable, a record literal or a
                 call, and never writes into the record the field named before.
@@ -400,6 +427,8 @@ through calls: what it cannot see, no `deps` can.
 - *The link.* `Stores::finish` links the element type of every keyed collection field (`hash`,
   `radix`, `trie`, `index`), of every field group, and the target of every stored
   `reference<T>` (recorded by `typedef::record_reference_targets` / `set_field_target`);
+  `Stores::link_inline_holders` then links every type that holds a linked one inline
+  (`LOFT_NO_INLINE_HOLDER_LINK=1` leaves them inline: the bisect step);
   `finish_type` lays a linked type's `vector` / `sorted` out as `array` / `ordered`.  The
   native `init()` replays the reference targets before its own `finish`, so both backends lay
   the type out alike.
@@ -407,7 +436,9 @@ through calls: what it cannot see, no `deps` can.
   `insert_record`'s array and ordered arms store its id (`array_add`, `vector::ordered_finish`);
   `remove_vector_at` unlinks an id where an inline element would be shifted.
 - *The stride.* `Parser::element_store_size` and `vector_elem_read` read a linked element as a
-  4-byte id through `OpVectorRef` (H-Stride); `vector_slice` and `vector_keep_range` refuse one.
+  4-byte id through `OpVectorRef` (H-Stride), and so does a slice pattern
+  (`Parser::read_slice_elem`, asking `Parser::element_is_linked`); `vector_slice` and
+  `vector_keep_range` refuse one.
 - *The field, not the content.* A field value is a `DbRef` to its slot (`get_field`,
   `Store::collection_rec`); `vector_append` and `vector_reserve` rewrite the owner slot when
   growth moves the vector's record; `set_text` and `refill_str` replace a text's block and
@@ -431,8 +462,18 @@ through calls: what it cannot see, no `deps` can.
   view releases nothing (`Stores::clear_releases_records`).  `OpDatabase` on a live store keeps
   its marks: `Stores::clear` answers `Store::kept_positions`, which the mint marks removed after
   the root's claim (`Store::entomb_kept`).  `claims_rebuild` and `Store::usage` skip them.
+- *The null of a slot.* A `τ?` slot whose payload has a record of its own
+  (`Data::payload_has_home`, set by `Data::note_stored_ref_targets` before the nullable wrappers
+  are made) lays the payload out as a `ChildRec` link (`Data::field_is_out_of_line`): the
+  slot's null releases it through `remove_claims`, a write through a slot cell through
+  `Stores::set_tagged_child` (`loft_set_tagged_child`), and a value over a present payload goes
+  in place (`Parser::towards_set`'s tagged-source arm, `nullable_slot_write_from`).
+- *The clear of a root vector.* `Stores::clear_vector_release` (`loft_vec_clear_release_body`)
+  makes the store again in place and keeps its marks as `OpDatabase` does.
 - *The read.* `Stores::get_db_ref` (`OpGetDbRef`) and the formatter answer null for a removed
   record (`Stores::reference_removed`).
+- `LOFT_NO_PAYLOAD_HOME=1` keeps a `τ?` payload inline, where its bytes outlive the slot's null:
+  the bisect step for the null of a slot.
 - `LOFT_NO_TOMBSTONE=1` frees such a record like any other: the bisect step
   ([BOTH_BACKEND_SWITCHES.md](../BOTH_BACKEND_SWITCHES.md)).
 
@@ -457,7 +498,21 @@ through calls: what it cannot see, no `deps` can.
 - *The reassignment.* `Parser::referenced_locals` records, on both passes, the local vectors and
   keyed collections a stored reference was set into; `parse_assign_op_inner` lowers a
   reassignment of one as its clear (`Parser::referenced_local_clear`: `clear_vector_at`, or
-  `OpClearKeyed`) followed by the `+=` lowering.
+  `OpClearKeyed`) followed by the `+=` lowering.  A local record a stored reference was set
+  to, by a literal's field or `h.r = p` (`Parser::referenced_record_local`), is reassigned by
+  `Parser::referenced_record_write`: the value is built in a temporary and copied into the
+  local's record (`OpCopyRecord`), and a null goes in a `home_remove` block.  The walk logs
+  every write that may change a holder's reference field (`Walk::log_write`) and, for each
+  such null, `Walk::resolve_nulls` decides from the writes that reach it (`Walk::values_at`:
+  the latest that always runs before it, the later ones, those of a loop around it) which
+  fields name the record there; `scopes::insert_home_removals` sets each to null, with no test
+  at run time.  A field that may name another record, or a holder another name reaches
+  (`Walk::opaque_holder`), refuses the null.  `LOFT_NO_HOME_IN_PLACE=1` reassigns such a local
+  as any other: the bisect step.
+- *The tuple member.* `Parser::note_member_home` records, at the same two writes, a tuple
+  local's member a stored reference was set to; `Parser::refuse_referenced_member_write`
+  refuses a whole write of it where the reference may name its record
+  (`LOFT_NO_MEMBER_HOME_REFUSAL=1` lets it through: the bisect step).
 - `LOFT_NO_REF_HOME=1` withholds all four: the bisect step ([BOTH_BACKEND_SWITCHES.md](../BOTH_BACKEND_SWITCHES.md)).
 
 **Where `(H-RefSet)` holds in the code.** `Parser::towards_set` lowers an assignment to a

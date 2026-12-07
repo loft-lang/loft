@@ -10,7 +10,14 @@
     scripts/c_sweep.py --all            # every refusal reason and every refused program, not the
                                         # top 25 reasons with five programs each
     scripts/c_sweep.py --mode default   # one macro mode (strict, default, verify) instead of all
-    scripts/c_sweep.py --shard K/N      # every N-th program from offset K (CI splits the sweep)
+    scripts/c_sweep.py --shard K/N      # shard K of N, balanced by scripts/c_sweep_costs.tsv (each
+                                        # program's measured sweep time); every N-th program
+                                        # from offset K where that file is absent
+    scripts/c_sweep.py --write-costs    # after the sweep, file each program's total time into
+                                        # scripts/c_sweep_costs.tsv (merged with the rows kept)
+    LOFT_CSWEEP_CACHE=<dir>             # reuse each program's C result while its unit, links,
+                                        # compiler and flags are unchanged (the interpreter
+                                        # always runs); LOFT_CSWEEP_PRUNE=1 drops the rest
     scripts/c_sweep.py --stderr         # also compare stderr: a fault's message, its `-->` line,
                                         # excerpt and call chain (the oracle runs --no-warnings)
     scripts/c_sweep.py --log            # also compare the runtime log: each side writes its own
@@ -72,7 +79,9 @@ in one bucket:
 Exit 1 when any program differs or fails to compile, else 0.  Needs `cc` on PATH.
 """
 import concurrent.futures
+import hashlib
 import os
+import pickle
 import re
 import subprocess
 import sys
@@ -322,6 +331,70 @@ def killed(path: str, mode: str, out) -> str:
     return f"[{mode}] killed at {limit(path, mode):.1f}s; its last sweep took {LAST[(path, mode)]:.2f}s"
 
 
+# `LOFT_CSWEEP_CACHE=<dir>`: a C run's result, reused while nothing it depends on changed.  The
+# interpreter is the oracle and changes with the compiler, so it always runs; the C side — a
+# compile of seconds against the interpreter's hundredths — is keyed on everything that decides
+# what it prints: the unit (it carries the whole runtime; only system headers are included), the
+# archives and shim sources it links, the compiler, its version and flags, the program's source,
+# and the directories it runs in (a program may print them).  Unset, nothing is cached.
+CSWEEP_CACHE = os.environ.get("LOFT_CSWEEP_CACHE") or None
+CACHE_HITS = [0]
+CACHE_LOCK = threading.Lock()
+# The keys this run read or wrote: `LOFT_CSWEEP_PRUNE=1` drops every other entry at the end, so
+# a cache saved after the run holds only results the corpus still produces.
+CACHE_USED = set()
+_CC_VERSION = None
+
+
+def cc_version() -> str:
+    global _CC_VERSION
+    if _CC_VERSION is None:
+        try:
+            out = subprocess.run([HOST_CC, "--version"], capture_output=True, timeout=30)
+            _CC_VERSION = (out.stdout or out.stderr).decode(errors="replace")
+        except (OSError, subprocess.SubprocessError):
+            _CC_VERSION = "unknown"
+    return _CC_VERSION
+
+
+def cache_key(parts: list) -> str:
+    h = hashlib.sha256()
+    for part in parts:
+        h.update(part if isinstance(part, bytes) else str(part).encode())
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def file_bytes(path: str) -> bytes:
+    try:
+        return Path(path).read_bytes()
+    except OSError:
+        return path.encode()
+
+
+def cache_get(key: str):
+    if not CSWEEP_CACHE:
+        return None
+    with CACHE_LOCK:
+        CACHE_USED.add(key)
+    try:
+        with open(os.path.join(CSWEEP_CACHE, key[:2], key), "rb") as f:
+            return pickle.load(f)
+    except (OSError, pickle.PickleError, EOFError):
+        return None
+
+
+def cache_put(key: str, value) -> None:
+    if not CSWEEP_CACHE:
+        return
+    d = os.path.join(CSWEEP_CACHE, key[:2])
+    os.makedirs(d, exist_ok=True)
+    tmp = os.path.join(d, f"{key}.{os.getpid()}.{threading.get_ident()}")
+    with open(tmp, "wb") as f:
+        pickle.dump(value, f)
+    os.replace(tmp, os.path.join(d, key))
+
+
 def one(path: str, asan: bool = False, modes=tuple(MODES), stderr: bool = False,
         log: bool = False):
     src = ROOT / path
@@ -388,7 +461,26 @@ def one(path: str, asan: bool = False, modes=tuple(MODES), stderr: bool = False,
         # as the interpreter's own message says to.
         if mode in STRICT_MODES and b"exhausted by the checking mode" in i_out[2]:
             return path, "refused", "more stores than the checking mode can number", None, times
-        if mode == "wasm":
+        key, hit = None, None
+        if CSWEEP_CACHE and not log:
+            # The scratch root carries the run's pid: the key names the program's directory
+            # under it, and a hit from another run has its directory replaced in what it said.
+            key = cache_key([unit, mode, flags, asan, HOST_CC, cc_version(), CC,
+                             text, rundir, os.path.relpath(tmpdir, SCRATCH),
+                             str(src.parent.resolve())]
+                            + [file_bytes(l) for l in links + shim_sources])
+            hit = cache_get(key)
+        cached = hit is not None
+        if cached:
+            (c_code, c_stdout, c_stderr), times[mode], was = hit
+            if was != tmpdir:
+                old, new = was.encode(), tmpdir.encode()
+                c_stdout, c_stderr = c_stdout.replace(old, new), c_stderr.replace(old, new)
+            c_out = (c_code, c_stdout, c_stderr)
+            code, err = 0, b""
+            with CACHE_LOCK:
+                CACHE_HITS[0] += 1
+        elif mode == "wasm":
             code, _, err = run(WASM_CC + [c] + shim_sources + ["-o", exe + ".wasm"] + WASM_LIBS, 120)
         elif mode in CROSS:
             code, _, err = run(CROSS[mode] + [c] + shim_sources + ["-o", exe, "-lm"], 300)
@@ -406,12 +498,15 @@ def one(path: str, asan: bool = False, modes=tuple(MODES), stderr: bool = False,
         run_cmd = wasm_run(exe + ".wasm", src.parent, tmpdir) if mode == "wasm" else \
             ["qemu-riscv32", exe] if mode == "riscv32" else [exe]
         cenv = {**tenv, **log_config(tmp, "c")} if log else tenv
-        c_out, times[mode] = timed(run_cmd,
-                                   limit(path, mode), cwd=rundir,
-                                   env={**cenv, "LOFT_SOURCE_DIR": str(src.parent.resolve())})
+        if not cached:
+            c_out, times[mode] = timed(run_cmd,
+                                       limit(path, mode), cwd=rundir,
+                                       env={**cenv, "LOFT_SOURCE_DIR": str(src.parent.resolve())})
         why = killed(path, mode, c_out)
         if why:
             return path, "slow", why, None, times
+        if key is not None and not cached:
+            cache_put(key, (c_out, times[mode], tmpdir))
         # The C past the mode's numbers where the interpreter is not: the interpreter's
         # exchange frees the top slot, which the mode makes again, and the C's adopted result
         # frees the one under it (STORE_MODEL.md D33) — not a lifetime fault either way.
@@ -631,6 +726,60 @@ def report_times(timings: dict, label: str) -> None:
                 print(f"  {factor:7.1f}x  [{mode}] {prog}  {a:.2f}s -> {b:.2f}s")
 
 
+COSTS = ROOT / "scripts" / "c_sweep_costs.tsv"
+
+
+def cost_name(path: str) -> str:
+    """A program's name in the costs file: a suite cell from `loft-suite/` on, wherever the
+    suite is checked out (`../loft-suite` here, `loft-suite` on a runner)."""
+    at = path.find("loft-suite/")
+    return path[at:] if at >= 0 else path
+
+
+def load_costs() -> dict:
+    """Each program's measured sweep time (`--write-costs`), the same file on every shard."""
+    costs = {}
+    if COSTS.exists():
+        for line in COSTS.read_text(encoding="utf-8").splitlines()[1:]:
+            name, _, secs = line.partition("\t")
+            try:
+                costs[name] = float(secs)
+            except ValueError:
+                pass
+    return costs
+
+
+def shard_files(files: list[str], k: int, n: int) -> list[str]:
+    """Shard `k` of `n`: the programs dealt longest-first to the least-loaded shard, by the
+    committed costs, so no shard drifts toward the job's limit as the corpus grows; a program
+    the file does not know costs the median.  Every shard reads the same committed file and
+    deals the same way, so each program lands in exactly one shard.  Without the file, every
+    `n`-th program from offset `k`."""
+    costs = load_costs()
+    if not costs:
+        return [f for i, f in enumerate(files) if i % n == k]
+    known = sorted(costs.values())
+    median = known[len(known) // 2]
+    cost = lambda f: costs.get(cost_name(f), median)
+    order = sorted(files, key=lambda f: (-cost(f), cost_name(f)))
+    load = [0.0] * n
+    mine = []
+    for f in order:
+        j = min(range(n), key=lambda s: (load[s], s))
+        load[j] += cost(f)
+        if j == k:
+            mine.append(f)
+    return sorted(mine)
+
+
+def write_costs(totals: dict) -> None:
+    costs = load_costs()
+    costs.update({cost_name(f): round(secs, 2) for f, secs in totals.items()})
+    body = "program\tseconds\n" + "".join(f"{f}\t{v:.2f}\n" for f, v in sorted(costs.items()))
+    COSTS.write_text(body, encoding="utf-8")
+    print(f"wrote {COSTS.relative_to(ROOT)}: {len(costs)} programs, {sum(costs.values()):.0f} s")
+
+
 def main(argv: list[str]) -> int:
     if "-h" in argv or "--help" in argv:
         print(__doc__)
@@ -674,9 +823,7 @@ def main(argv: list[str]) -> int:
         del argv[i:i + 2]
     files = [a for a in argv[1:] if not a.startswith("--")] or corpus()
     if shard:
-        # Every n-th program from offset k of the sorted list: each program in exactly one
-        # shard, so n runners together sweep the whole corpus.
-        files = [f for i, f in enumerate(sorted(files)) if i % shard[1] == shard[0]]
+        files = shard_files(sorted(files), shard[0], shard[1])
     global SCRATCH
     sys.path.insert(0, str(ROOT / "scripts"))
     from run_scratch import run_root
@@ -689,14 +836,21 @@ def main(argv: list[str]) -> int:
     bad = []
     flaky = []
     timings = {}
+    totals = {}
     # The emulator needs the cores too: beside it, a few builds keep its one queue fed.
     workers = min(4, os.cpu_count() or 4) if android else (os.cpu_count() or 4)
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
         asan = "--asan" in argv
         stderr = "--stderr" in argv
         log = "--log" in argv
-        work = (lambda f: one_android(f)) if android else \
+        inner = (lambda f: one_android(f)) if android else \
             (lambda f: one(f, asan, modes, stderr, log))
+
+        def work(f):
+            started = time.monotonic()
+            result = inner(f)
+            totals[f] = time.monotonic() - started
+            return result
         for path, bucket, why, outs, times in ex.map(work, files):
             timings[path] = times
             buckets[bucket] += 1
@@ -728,6 +882,18 @@ def main(argv: list[str]) -> int:
                 print(f"      interpreter stderr: {scrubbed(ie)[:400]!r}")
                 print(f"      C           stderr: {scrubbed(ce)[:400]!r}")
     report_times(timings, label)
+    if CSWEEP_CACHE:
+        print(f"C results reused from the cache: {CACHE_HITS[0]} of the runs")
+        if os.environ.get("LOFT_CSWEEP_PRUNE"):
+            dropped = 0
+            for d in Path(CSWEEP_CACHE).glob("*/"):
+                for entry in d.iterdir():
+                    if entry.name not in CACHE_USED:
+                        entry.unlink(missing_ok=True)
+                        dropped += 1
+            print(f"C results dropped from the cache, no longer produced: {dropped}")
+    if "--write-costs" in argv:
+        write_costs(totals)
     if reasons:
         every = "--all" in argv
         listing = os.path.join(SCRATCH, "refused.tsv")

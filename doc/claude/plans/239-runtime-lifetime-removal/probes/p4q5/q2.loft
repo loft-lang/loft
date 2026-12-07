@@ -1,0 +1,12 @@
+// q2: const arg is a FIELD of the & arg; callee rebinds r, then reads c
+struct In { k: integer, s: text }
+struct T { inner: In, m: integer }
+fn reset(r: &T, c: const In) -> text {
+  r = T { inner: In { k: 1, s: "new" }, m: 2 };
+  "{c.k}/{c.s}/{r.inner.k}"
+}
+fn main() {
+  t = T { inner: In { k: 7, s: "old" }, m: 3 };
+  x = reset(t, t.inner);
+  println("{x} {t.inner.k} {t.inner.s}");
+}

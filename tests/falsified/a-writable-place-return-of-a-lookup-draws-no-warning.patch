@@ -1,0 +1,13 @@
+diff --git a/src/parser/store_check.rs b/src/parser/store_check.rs
+index e23a456875..a2aa66a5f0 100644
+--- a/src/parser/store_check.rs
++++ b/src/parser/store_check.rs
+@@ -861,7 +861,7 @@ impl Parser {
+     /// is lost — so it is not a nullable value stored into the return, and `(N-Store)` does not
+     /// ask it.  Reported, it gated with no writable spelling left (a consumer's `tower_at`).
+     pub(super) fn returns_a_place_that_may_be_missing(&self, code: &Value) -> bool {
+-        self.data.def(self.context).returned_ref && self.each_value_is_a_lookup(code)
++        false && self.data.def(self.context).returned_ref && self.each_value_is_a_lookup(code)
+     }
+ 
+     fn each_value_is_a_lookup(&self, code: &Value) -> bool {

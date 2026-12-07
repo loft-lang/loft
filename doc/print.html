@@ -35,7 +35,7 @@
 <li><a href="#15-lexer">Lexer</a> — <span class="toc-desc">Lexer library.</span></li>
 <li><a href="#16-parser">Parser</a> — <span class="toc-desc">Parsing Loft source code programmatically</span></li>
 <li><a href="#17-libraries">Libraries</a> — <span class="toc-desc">Library system — importing and using external loft modules.</span></li>
-<li><a href="#18-locks">Store Locks</a> — <span class="toc-desc">Immutability with const and runtime store locks</span></li>
+<li><a href="#18-locks">Store Locks</a> — <span class="toc-desc">Immutability with const</span></li>
 <li><a href="#19-threading">Parallel execution</a> — <span class="toc-desc">Parallel processing with the par(...) for-loop clause</span></li>
 <li><a href="#20-logging">Logging</a> — <span class="toc-desc">Recording events with the logging system</span></li>
 <li><a href="#22-time">Time</a> — <span class="toc-desc">Wall-clock time and elapsed time</span></li>
@@ -737,7 +737,7 @@
   y: <span class="ty"><a href="stdlib-types.html">integer</a></span>
 }</code></pre>
 <h2 id="a-struct-that-contains-itself">A struct that contains itself</h2>
-<p>A field may have the struct's own type: a tree node holds its children. Write the field nullable — <code>left: Tree?</code> — so a branch can end. A <code>Tree</code> that must always hold another <code>Tree</code> would never end, and the compiler refuses it: "<code>Tree.left: Tree</code> makes every Tree contain another Tree — make it <code>Tree?</code>". A child is a value like any other field. Reading <code>t.left</code> gives a view, writing it copies the new subtree in, <code>null</code> removes the subtree, and a copy of the tree copies its children too. It prints, compares and converts to JSON as a nested record. When one node must be SHARED by two places, use <code>reference&lt;Tree&gt;</code> instead — that field holds a link, not a copy. To test a child and pass it on, bind it to a local first: <code>l = t.left; if l { ... }</code>. The test narrows <code>l</code> to a present <code>Tree</code>.</p>
+<p>A field may have the struct's own type: a tree node holds its children. Write the field nullable — <code>left: Tree?</code> — so a branch can end. A <code>Tree</code> that must always hold another <code>Tree</code> would never end, and the compiler refuses it: "<code>Tree.left: Tree</code> makes every Tree contain another Tree — make it <code>Tree?</code>". A child is a value like any other field. Reading <code>t.left</code> gives a view, writing it copies the new subtree in, <code>null</code> removes the subtree, and a copy of the tree copies its children too. It prints, compares and converts to JSON as a nested record. When one node must be SHARED by two places, use <code>reference&lt;Tree&gt;</code> instead — that field holds a link, not a copy. To test a child and pass it on to be changed, link it first: <code>l = &amp;t.left; if l { ... }</code>. The test narrows <code>l</code> to a present <code>Tree</code>; a plain <code>l = t.left</code> would be a copy of the child.</p>
 <pre><code><span class="kw">struct</span> <span class="en">Tree</span> {
   key: <span class="ty"><a href="stdlib-types.html">integer</a></span>,
   left: <span class="en">Tree</span>?,
@@ -751,10 +751,10 @@
 }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call"><a href="stdlib-vector-aggregates.html">insert</a></span>(t: <span class="en">Tree</span>, key: <span class="ty"><a href="stdlib-types.html">integer</a></span>) {
   <span class="kw">if</span> key &lt; t.key {
-    l = t.left;
+    l = &amp;t.left;
     <span class="kw">if</span> l { <span class="fn-call"><a href="stdlib-vector-aggregates.html">insert</a></span>(l, key); } <span class="kw">else</span> { t.left = <span class="en">Tree</span> { key: key }; }
   } <span class="kw">else</span> {
-    r = t.right;
+    r = &amp;t.right;
     <span class="kw">if</span> r { <span class="fn-call"><a href="stdlib-vector-aggregates.html">insert</a></span>(r, key); } <span class="kw">else</span> { t.right = <span class="en">Tree</span> { key: key }; }
   }
 }</code></pre>
@@ -819,11 +819,14 @@
 <pre><code>  q.x = <span class="nm">99</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pts[<span class="nm">0</span>].x == <span class="nm">1</span>, <span class="st">"value struct copy does not write back"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(q.x == <span class="nm">99</span>, <span class="st">"the copy itself did change"</span>);</code></pre>
-<p>A PLAIN struct answers the same two questions differently, so here they are side by side. Reading one out of an element gives a view, and writing the view reaches the element.</p>
+<p>A PLAIN struct binds the same way: reading one out of an element copies it, so the element keeps its stock. Write <code>&amp;</code> to link the element instead, and a write through the link reaches it.</p>
 <pre><code>  shelf =[<span class="en">Product</span> {name: <span class="st">"Pear"</span>, price: <span class="nm">90</span>, stock: <span class="nm">10</span> }];
-  item = shelf[<span class="nm">0</span>];
+  snapshot = shelf[<span class="nm">0</span>];
+  snapshot.stock = <span class="nm">5</span>;
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(snapshot.stock == <span class="nm">5</span> <span class="kw">and</span> shelf[<span class="nm">0</span>].stock == <span class="nm">10</span>, <span class="st">"binding a plain struct element copies it"</span>);
+  item = &amp;shelf[<span class="nm">0</span>];
   item.stock = <span class="nm">7</span>;
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shelf[<span class="nm">0</span>].stock == <span class="nm">7</span>, <span class="st">"a plain struct element read is a view"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shelf[<span class="nm">0</span>].stock == <span class="nm">7</span>, <span class="st">"'&amp;' links the element"</span>);</code></pre>
 <p>Binding the whole value copies it, so the original keeps its own stock.</p>
 <pre><code>  spare = item;
   spare.stock = <span class="nm">3</span>;
@@ -837,16 +840,16 @@
   cx8 = <span class="en">Holder8</span> { v: [<span class="nm">1</span>, <span class="nm">2</span>, <span class="nm">3</span>] };
   <span class="fn-call">touch8</span>(cx8.v);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cx8.v[<span class="nm">0</span>] == <span class="nm">99</span>, <span class="st">"passing the same field shares it"</span>);</code></pre>
-<p>Write <code>&amp;</code> to get a live link where a bind would otherwise copy.</p>
+<p><code>&amp;</code> on a name links the record that name holds.</p>
 <pre><code>  linked = &amp;item;
   linked.stock = <span class="nm">1</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(item.stock == <span class="nm">1</span>, <span class="st">"'&amp;' binds a live link"</span>);</code></pre>
 <p>A <code>-&gt; &amp;Product</code> helper reaches the element inside <code>shelf</code> directly.</p>
 <pre><code>  <span class="fn-call">first_product</span>(shelf).stock = <span class="nm">12</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shelf[<span class="nm">0</span>].stock == <span class="nm">12</span>, <span class="st">"writing through a -&gt; &amp;Product call updates shelf[0]"</span>);
-  viewed = <span class="fn-call">first_product</span>(shelf);
-  viewed.stock -= <span class="nm">2</span>;
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shelf[<span class="nm">0</span>].stock == <span class="nm">10</span>, <span class="st">"a plain bind of -&gt; &amp;Product views the element"</span>);
+  copied = <span class="fn-call">first_product</span>(shelf);
+  copied.stock -= <span class="nm">2</span>;
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(copied.stock == <span class="nm">10</span> <span class="kw">and</span> shelf[<span class="nm">0</span>].stock == <span class="nm">12</span>, <span class="st">"a plain bind of -&gt; &amp;Product copies the element"</span>);
   linked_first = &amp;<span class="fn-call">first_product</span>(shelf);
   linked_first.stock = <span class="nm">6</span>;
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(shelf[<span class="nm">0</span>].stock == <span class="nm">6</span>, <span class="st">"'&amp;' on a -&gt; &amp;Product call links the element"</span>);</code></pre>
@@ -1338,7 +1341,7 @@
 <h2 id="iterating-a-hash">Iterating a Hash</h2>
 <p><code>for e in h { ... }</code> walks the hash in ascending key order.  The loop variable has the same shape as a <code>sorted&lt;T&gt;</code> iteration — a <code>reference&lt;T&gt;</code> with <code>#index</code>, <code>#count</code>, and <code>#first</code> available.  Multi-field keys sort lexicographically.</p>
 <p>Under the hood the compiler builds a one-shot sorted snapshot of the hash's record-numbers and walks it, so iteration cost is O(n) + O(n log n) per <code>for</code>, not amortised across calls.  For a hot loop, pair the hash with a <code>vector&lt;T&gt;</code> or <code>sorted&lt;T[k]&gt;</code> on the same record type and iterate the companion collection.</p>
-<p><code>e#remove</code> is rejected at compile time — the snapshot is detached from the hash, so removing from it would not actually remove from the hash. Use <code>h[key] = null</code> to remove an entry. Adding the values up cannot show you the order — a sum is the same whichever way you walk. Collect the keys instead: they come out alphabetically, not in the order they went in.</p>
+<p><code>e#remove</code> removes the record from the hash itself, as <code>h[key] = null</code> does, and the walk goes on with the next record of its snapshot; a record added during the walk is not visited. Adding the values up cannot show you the order — a sum is the same whichever way you walk. Collect the keys instead: they come out alphabetically, not in the order they went in.</p>
 <pre><code>  sum = <span class="nm">0</span>;
   order = <span class="st">""</span>;
   <span class="kw">for</span> e <span class="kw">in</span> c.lookup { sum += e.v; order += <span class="st">"{e.t} "</span>; }
@@ -1749,9 +1752,7 @@ entry = "src/mylib.loft"   override the default entry path
 </section>
 <section class="print-section" id="18-locks">
 <h1>Store Locks</h1>
-<p>Loft gives you two separate ways to protect a value from accidental changes:</p>
-<p>1. <strong>Compile-time const</strong>: mark a variable or parameter with <code>const</code> and the compiler refuses to compile the writes that word forbids. The check happens before the program even runs — zero runtime cost.</p>
-<p>2. <strong>Runtime lock</strong>: the <code>#lock</code> attribute on a reference lets you lock a store at runtime so that any write attempt panics immediately, even across function boundaries. This is useful for debugging: turn it on when you suspect an unexpected mutation.</p>
+<p>Loft protects a value from accidental changes with one word, <code>const</code>: mark a variable or parameter with it and the compiler refuses to compile the writes that word forbids.  The check happens before the program runs, so it costs nothing while it runs, and it reaches every write — through a field, an element, a function the value is handed to.</p>
 <pre><code><span class="kw">struct</span> <span class="en">Counter</span> {
   value: <span class="ty"><a href="stdlib-types.html">integer</a></span>
 }</code></pre>
@@ -1792,31 +1793,8 @@ entry = "src/mylib.loft"   override the default entry path
 <pre><code>  const cfg = <span class="en">Counter</span> {value: <span class="nm">42</span> };
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(cfg.value == <span class="nm">42</span>, <span class="st">"const reference is readable"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">read_value</span>(cfg) == <span class="nm">42</span>, <span class="st">"const passed to const param"</span>);</code></pre>
-<h2 id="runtime-store-locks-with-lock">Runtime store locks with #lock</h2>
-<p><code>const</code> is checked once, when the program is compiled. A lock is checked on every write, while the program runs — so it catches a write the compiler cannot see coming, wherever in the program it happens.</p>
-<p><code>#lock</code> is an attribute on any reference variable: a struct, a vector, any value that lives in a store. A freshly created one starts unlocked.</p>
-<pre><code>  d = <span class="en">Counter</span> {value: <span class="nm">5</span> };
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!d#lock, <span class="st">"new store starts unlocked"</span>);
-  d#lock = <span class="kw">true</span>;
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(d#lock, <span class="st">"store is locked after assignment"</span>);</code></pre>
-<p>Reading a locked store is still fine — only writes are blocked.</p>
-<pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">read_value</span>(d) == <span class="nm">5</span>, <span class="st">"locked store is still readable"</span>);</code></pre>
-<p>A write is not. <code>d.value = 6</code> panics here, and so does <code>increment(d)</code> — the guard is on the store, so it fires wherever the write is written. That is the point of the lock: the program stops at the write instead of carrying a value someone changed behind your back.</p>
-<p>Set it back to false to lift the guard.</p>
-<pre><code>  d#lock = <span class="kw">false</span>;
-  <span class="fn-call">increment</span>(d);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(d.value == <span class="nm">6</span>, <span class="st">"unlocking lets the write through again"</span>);</code></pre>
-<h2 id="when-to-use-each-approach">When to use each approach</h2>
-<ul>
-<li>Use <code>const</code> on parameters and locals to express your design intent and get compile-time safety at zero cost.</li>
-<li>Use <code>#lock = true</code> when you want a runtime tripwire: you suspect some code path is mutating a value it should not touch, and you want the program to stop at that write rather than corrupt silently.</li>
-</ul>
-<p>get_store_lock() is the function form of the #lock attribute. Both return the same boolean.</p>
-<pre><code>  e = <span class="en">Counter</span> {value: <span class="nm">99</span> };
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">get_store_lock</span>(e) == e#lock, <span class="st">"function form matches attribute before lock"</span>);
-  e#lock = <span class="kw">true</span>;
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">get_store_lock</span>(e) == e#lock, <span class="st">"function form matches attribute after lock"</span>);
-}</code></pre>
+<p>A value that must not change while some code runs is passed as a <code>const</code> parameter, as <code>read_value</code> takes it: the compiler then refuses every write in that code, and in the functions it hands the value on to, before the program runs.  A copy (<code>w = cfg</code>) is free to change.</p>
+<pre><code>}</code></pre>
 </section>
 <section class="print-section" id="19-threading">
 <h1>Parallel execution</h1>
@@ -2231,7 +2209,7 @@ elapsed_ms  = elapsed_us / 1000
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(<span class="st">"{{}}"</span>) == <span class="nm">2</span>, <span class="st">"double braces produce literal brace chars"</span>);</code></pre>
 <p>Forgetting to escape braces in expected output is a common mistake in assertions and comparisons.</p>
 <h2 id="a-hash-iterates-and-collections-over-one-record-type-index-one-table">A hash iterates, and collections over one record type index one table</h2>
-<p><code>for e in my_hash { }</code> works and visits the records in ascending key order — the same loop shape as <code>sorted</code> and <code>index</code>, which yield records too. A hash key runs one way only: the <code>-</code> prefix that reverses a <code>sorted</code> key is refused on a hash, so reach for <code>sorted</code> when the order has to run the other way. The one loop attribute a hash does not carry is <code>e#remove</code>, because the walk is over a sorted snapshot — remove through the key instead, with <code>my_hash[key] = null</code>.</p>
+<p><code>for e in my_hash { }</code> works and visits the records in ascending key order — the same loop shape as <code>sorted</code> and <code>index</code>, which yield records too. A hash key runs one way only: the <code>-</code> prefix that reverses a <code>sorted</code> key is refused on a hash, so reach for <code>sorted</code> when the order has to run the other way. The walk is over a sorted snapshot: <code>e#remove</code> removes the record from the hash and the walk goes on with the next one, and a record added during the walk is not visited.</p>
 <p>loft's store is an in-memory database, and collections over the same record type in one struct are INDEXES ON ONE TABLE — as ordinary here as several indexes on a table are in any database, and declared for the same reason. A vector beside a hash gives you insertion order and keyed lookup over the same rows; add a <code>sorted</code> and you have a third way in. The rows live in the table, so filling any one index fills them all, a write through one is visible through the others, and a removal through one removes the row itself.</p>
 <p>What that asks of you is only at construction: hand the rows to ONE member and write <code>[]</code> for the others. That <code>[]</code> declares an index; it does not declare an empty collection to be filled separately. Hand rows to two members and the table gets both sets, so a vector you wrote two rows into holds four. loft advises on that literal (<code>advice[linked-group-double-fill]</code>).</p>
 <pre><code>  cat = <span class="en">Catalogue</span> { all: [<span class="en">Item</span>{key:<span class="st">"zebra"</span>, count:<span class="nm">1</span>}, <span class="en">Item</span>{key:<span class="st">"apple"</span>, count:<span class="nm">5</span>}], by_key: [] };
@@ -3524,7 +3502,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <section class="print-section" id="33-features">
 <h1>Feature catalogue</h1>
 <p>Every language surface and every part of the toolchain the catalogue tracks, in one list.  Each entry has a page of its own in <code>doc/features/</code> in the repository, where <code>@F2</code> is <code>F2.md</code>.</p>
-<p>The two halves read differently.  An <code>@F</code> page says what the feature is and how it aids you, and 77 of the 93 carry a runnable example; the rest name what demonstrates them instead, because a loft program cannot run the compiler that runs it.  An <code>@I</code> page says what the part does and where it lives in the source — it describes how loft is built, not something you write.</p>
+<p>The two halves read differently.  An <code>@F</code> page says what the feature is and how it aids you, and 76 of the 92 carry a runnable example; the rest name what demonstrates them instead, because a loft program cannot run the compiler that runs it.  An <code>@I</code> page says what the part does and where it lives in the source — it describes how loft is built, not something you write.</p>
 <p>The catalogue is generated from the <code>loft-lang/features</code> issue tracker, which is the single source of truth: every entry is an issue, and <code>make features-check</code> regenerates this page and fails on any difference.  A feature you can name and cannot find below is missing from the TRACKER — that is a gap in the catalogue rather than a gap in loft, and the chapters of this reference are the wider list.</p>
 <h2 id="language-features">Language features</h2>
 <ul>
@@ -3610,7 +3588,6 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <li><strong>@F114</strong> — A library type reads an element through a named method — <code>[…]</code> is the built-in collections'</li>
 <li><strong>@F115</strong> — <code>OpDrop</code> — a type runs code when its scope lets it die</li>
 <li><strong>@F118</strong> — Time (now / ticks)</li>
-<li><strong>@F119</strong> — Store locks (#lock)</li>
 <li><strong>@F120</strong> — Lexer in loft (lib/lexer.loft) — part of the loft-in-loft front end, not a user library yet</li>
 <li><strong>@F121</strong> — Parser in loft (lib/parser.loft) — part of the loft-in-loft front end, not a user library yet</li>
 <li><strong>@F122</strong> — Multiple dispatch — one name, a definition per combination of parameter types</li>

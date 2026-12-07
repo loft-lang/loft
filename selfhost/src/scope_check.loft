@@ -36,7 +36,6 @@ use scope_bound_append;
 use scope_buffer_detach;
 use scope_take_local;
 use scope_byte_copy;
-use scope_loop_kernel;
 use scope_view_walk;
 use scope_vec_copy;
 use scope_forward_result;
@@ -61,6 +60,7 @@ use scope_exit_record;
 use scope_handles;
 use scope_capture_builds;
 use scope_rebound_captures;
+use store_records;
 
 // port: scopes.rs fn check — every function not laid out yet (`d#index >= from`, after the
 // standard library's definitions, which arrive scoped), each laid out or refused by name.
@@ -297,8 +297,6 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
     code = scope_compact::rewrite(b, code);
     // `(R-MoveLast)`'s local clause, after `(R-Compact)` (refused above where it would fire).
     code = scope_take_local::rewrite(b, code, ph.function);
-    // `(R-BoundedNest)`'s reduction is its loop kernel's call.
-    code = scope_loop_kernel::rewrite(b, code);
     // `@FR-R-ByteCopy` + `@FR-R-TextRun`.
     code = scope_byte_copy::rewrite(b, d, ph.function, code);
     // `@FR-R-RepeatRun`.
@@ -316,7 +314,8 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
     f = b.data.definitions[d_nr].variables;
     iv = scope::intervals(code, f, iops);
     scope::assign_slots(f, iv, scope::range_aliases(code, f, iops), scope::local_start(f));
-    b.data.definitions[d_nr].code = [scope::zero_var_size(code)];
+    zcode = scope::zero_var_size(code);
+    b.data.definitions[d_nr].code = [zcode];
     settled[d_nr] = true;
   }
   // `@FR-O-Owner` — a literal buffer whose store a local owner takes over is detached, now that
@@ -388,6 +387,9 @@ pub fn check(b: ir::Bundle, from: integer) -> vector<text> {
   // `@FR-H-TextReplace` — which text-field assignments release what they replace.
   for i in scope_text_replace::admit(b, from, settled) {
     refused += ["{b.data.definitions[i]!.name}: text_replace::admit: a text field assigned through a parameter a refused caller decides"];
+  }
+  if (env_variable("LOFT_REPORT_STATE") ?? "") == "1" {
+    store_records::populate_store_facts(b, from, settled);
   }
   refused
 }

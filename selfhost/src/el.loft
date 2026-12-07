@@ -28,7 +28,8 @@ pub struct TypeVar {
 // A local of the enclosing function a lambda reads (`Parser::captured_names`): its name and type.
 pub struct Capture {
   pub name: text,
-  pub tp: ir::TypeT
+  pub tp: ir::TypeT,
+  pub held_d: integer = -1
 }
 
 // `closure_shared_vectors`: a closure record's attribute that shares a captured VECTOR (its
@@ -256,6 +257,8 @@ pub struct El {
   pub package_files: vector<text>,
   pub private: hash<PrivateImport[key]>,
   pub pending: vector<PendingImport>,
+  pub applied_imports: vector<PendingImport>,
+  pub deferred_imports: vector<PendingImport>,
   pub loading: vector<integer>,
   // @PLN187 (@C140) the NAME-ONLY types: not `pub`, but named by a `pub` signature of their own
   // file (`api_surface::name_only_defs`) — they pass on to an importer, which may name them
@@ -271,7 +274,26 @@ pub struct El {
   pub referenced_locals: vector<integer>,
   // `Parser::loop_sources_replaced` (`"{context}:{name}"`): root variables of walked collection
   // places that a body write replaces whole — pass 2 materialises the walked source first.
-  pub loop_sources_replaced: vector<text>
+  pub loop_sources_replaced: vector<text>,
+  // `@FR-O-Borrow-Final` (`Parser::pass1_ended`, `unsettled_calls`, `ret_site_unsettled`,
+  // `unsettled_sites`, `Variable::unresolved_pass1_read`): pass-1/pass-2 return and view facts.
+  pub pass1_ended: vector<integer>,
+  pub unsettled_calls: integer,
+  pub ret_site_unsettled: boolean,
+  pub unsettled_sites: vector<text>,
+  pub unresolved_pass1: vector<integer>,
+  pub par_deferred: vector<DeferredPar>,
+  pub pending_reflect_types: vector<ir::TypeT> = [],
+  pub forward_bound_holders: vector<integer> = []
+}
+
+pub struct DeferredPar {
+  pub result_name: text,
+  pub worker: integer,
+  pub loop_nr: integer,
+  pub elem_var: integer,
+  pub elem_tp: ir::TypeT,
+  pub extra_tps: vector<ir::TypeT>
 }
 
 // An operator's `#loft` template: its definition and its loft body.
@@ -366,13 +388,39 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     package_files: [],
     private: [],
     pending: [],
+    applied_imports: [],
+    deferred_imports: [],
     loading: [],
     name_only: [],
     adopted: [],
     speculative: [],
     loft_ops: [],
     referenced_locals: [],
-    loop_sources_replaced: []
+    loop_sources_replaced: [],
+    pass1_ended: [],
+    unsettled_calls: 0,
+    ret_site_unsettled: false,
+    unsettled_sites: [],
+    unresolved_pass1: [],
+    par_deferred: []
+  }
+}
+
+pub fn body_end(el: El, d: integer) {
+  if el.first_pass && d >= 0 && !el.pass1_ended.contains(d) {
+    el.pass1_ended += [d];
+  }
+}
+
+pub fn mark_site_unsettled(el: El, key: text, mark: integer) -> boolean {
+  if el.first_pass {
+    moved = el.unsettled_calls > mark;
+    if moved && !el.unsettled_sites.contains(key) {
+      el.unsettled_sites += [key];
+    }
+    moved
+  } else {
+    el.unsettled_sites.contains(key)
   }
 }
 
@@ -553,6 +601,8 @@ pub fn rename_def(el: El, d: integer, name: text) {
 pub fn reset_uses(el: El) {
   el.use_names = [UseSource { name: "std", source: STD_SOURCE }];
   el.pending = [];
+  el.applied_imports = [];
+  el.deferred_imports = [];
 }
 
 // `Data::use_exists`.
@@ -770,9 +820,9 @@ pub fn importable_names(el: El, lib: integer, into: integer) -> vector<DefName> 
 }
 
 // `Data::import_all`: everything `lib` makes importable to `into`, bound in `into`.
-pub fn import_all(el: El, lib: integer, into: integer, public: boolean) {
+pub fn import_all(el: El, lib: integer, into: integer, public: boolean, over_stub: boolean = false) {
   for n in importable_names(el, lib, into) {
-    bind_import(el, n.key, into, n.nr, public);
+    bind_import(el, n.key, into, n.nr, public, over_stub: over_stub);
   }
 }
 
@@ -805,7 +855,7 @@ fn method_name_of_key(k: text) -> text {
 // `Data::import_name`: one name of `lib` bound in `into` as `bind` — the definition, the
 // function (`n_<name>`), and, imported under its own name, every `pub` method of that name.
 // False when the library passes on none of them.
-pub fn import_name(el: El, lib: integer, into: integer, name: text, bind: text, public: boolean) -> boolean {
+pub fn import_name(el: El, lib: integer, into: integer, name: text, bind: text, public: boolean, over_stub: boolean = false) -> boolean {
   plain = el.names[key(lib, name)];
   found_plain = if plain != null && !is_private_import(el, lib, name, plain!.nr) && (passes_on(el, plain!.nr) || shared_with(el, lib, name, plain!.nr, into)) { plain!.nr } else { -1 };
   fnk = el.names[key(lib, "n_{name}")];
@@ -826,13 +876,13 @@ pub fn import_name(el: El, lib: integer, into: integer, name: text, bind: text, 
     return false;
   }
   for m in methods {
-    bind_import(el, m.key, into, m.nr, public);
+    bind_import(el, m.key, into, m.nr, public, over_stub: over_stub);
   }
   if found_plain >= 0 {
-    bind_import(el, bind, into, found_plain, public);
+    bind_import(el, bind, into, found_plain, public, over_stub: over_stub);
   }
   if found_fn >= 0 {
-    bind_import(el, "n_{bind}", into, found_fn, public);
+    bind_import(el, "n_{bind}", into, found_fn, public, over_stub: over_stub);
   }
   true
 }
@@ -949,6 +999,16 @@ pub fn add_def(el: El, name: text, position: ir::Position, def_type: integer) ->
 // `Data::set_returned`.
 pub fn set_returned(el: El, d: integer, tp: ir::TypeT) {
   el.b.data.definitions[d].returned = [tp];
+}
+
+// `Data::is_operator_form_name` / `Data::op_key` (`@FR-Op-Name`, @C176): an `operator` definition
+// is registered and looked up under `#<form>` so the bare name stays free for user functions.
+pub fn is_operator_form_name(name: text) -> boolean {
+  name == "compare" || name == "plus" || name == "minus" || name == "times" || name == "divided_by" || name == "remainder" || name == "negate" || name == "next" || name.starts_with("to_")
+}
+
+pub fn op_key(form: text) -> text {
+  if form.starts_with("#") || !is_operator_form_name(form) { form } else { "#{form}" }
 }
 
 // `typedef::complete_definition`: the builtin types the standard library declares by name.
@@ -1200,5 +1260,30 @@ fn beneath(file: text, dir: text) -> text {
     return "";
   }
   file[len(dd) + 1..]
+}
+
+// `@FR-G-Iface` (`Data::expand_interface_bounds`): transitive superinterface closure, sub-first.
+pub fn expand_interface_bounds(e: El, direct: vector<integer>) -> vector<integer> {
+  out: vector<integer> = [];
+  for b in direct {
+    if b >= 0 && b < len(e.b.data.definitions) && !out.contains(b) {
+      out += [b];
+    }
+  }
+  idx = 0;
+  while idx < len(out) {
+    cur = out[idx]!;
+    for sup in def(e, cur).bounds {
+      if sup >= 0 && sup < len(e.b.data.definitions) && def(e, sup).def_type == DT_INTERFACE && !out.contains(sup) {
+        out += [sup];
+      }
+    }
+    idx += 1;
+  }
+  out
+}
+
+pub fn interface_extends(e: El, sub: integer, sup: integer) -> boolean {
+  sub == sup || expand_interface_bounds(e, [sub]).contains(sup)
 }
 

@@ -1,0 +1,5 @@
+// a ?? b over two owned locals, a sometimes null
+struct D { id: integer }
+fn OpDrop(self: D) { println("drop{self.id}"); }
+fn either(c: boolean, k: integer) -> D { a: D? = null; if c { a = D { id: k * 10 + 1 }; } b = D { id: k * 10 + 2 }; a ?? b }
+fn main() { for k in 1..5 { r = either(k % 2 == 1, k); println("got{r.id}"); } }

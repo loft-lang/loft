@@ -62,7 +62,7 @@ optimisation that relied on the unwrapped shape.
 
 | sites a `Span` hides the shape from — must not grow |
 |---:|
-| **23** |
+| **26** |
 
 `python3 scripts/ir_walker_audit.py unspan` reports it; `quality_unspan_table_matches_the_audit`
 holds this row.  Origin: [QUALITY-history.md § B4f](QUALITY-history.md).
@@ -74,7 +74,7 @@ resolves it by op name sees only the first.
 
 | functions ALSO handling the `TupleGet` spelling — must not shrink |
 |---:|
-| **20** |
+| **22** |
 
 `python3 scripts/ir_walker_audit.py spellings` prints three figures — functions resolving a
 projection by op name, those also handling `TupleGet`, those seeing only the call spelling.

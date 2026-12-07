@@ -1,0 +1,5 @@
+// r3 mixed in one field: one holder of H places its record, another links an outer one
+struct N { v: integer, tag: vector<integer> }
+fn OpDrop(self: N) { println("d{self.v}"); }
+struct H { id: integer, r: reference<N>? }
+fn main() { n = N { v: 3, tag: [7] }; { a = H { id: 1, r: N { v: 30, tag: [1] } }; b = H { id: 2, r: null }; b.r = n; println("in {a.r!.v} {b.r!.v}"); } println("after {n.v}"); }

@@ -855,7 +855,7 @@ reads as a browser-specific defect. The same corrupted `rec` on a 64-bit build c
 representable offset and reads whatever lies there — the silent-wrong half of the same bug.
 Before believing "only the browser", ask whether the other targets have a guard that could have
 spoken; `LOFT_STRICT_STORES=1` speaks on all of them, a C build included, as `LOFT_COPY_CHECK`
-and `LOFT_LEAK_SITES` do (C_BACKEND.md § What switching to C loses).
+and `LOFT_LEAK_SITES` do (C_BACKEND_PARITY.md).
 
 ## Using the Test Framework for Quick Iteration
 

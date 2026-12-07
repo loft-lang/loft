@@ -229,6 +229,8 @@ impl Scopes<'_> {
 
     fn enter_scope(&mut self) -> u16 {
         self.stack.push(self.scope);
+        self.cond_stack
+            .push(std::mem::replace(&mut self.cond_in_scope, false));
         self.scope = self.max_scope;
         self.max_scope += 1;
         self.scope
@@ -237,6 +239,9 @@ impl Scopes<'_> {
     fn exit_scope(&mut self) {
         if let Some(scope) = self.stack.pop() {
             self.scope = scope;
+        }
+        if let Some(cond) = self.cond_stack.pop() {
+            self.cond_in_scope = cond;
         }
     }
 
@@ -332,6 +337,7 @@ impl Scopes<'_> {
                         via.as_deref(),
                         disturbance_site(data, self.d_nr, &cause),
                         self.copy_is_observable(v),
+                        function.var_source(v),
                     );
                 }
                 Value::Null
@@ -417,12 +423,26 @@ impl Scopes<'_> {
                 };
                 // loft#2594 — the bind took the buffer's store (`literal_moves`): the buffer's
                 // slot is reset to the null sentinel behind it, freeing nothing.
-                match self.moved_buffer.take_if(|(local, _)| *local == *ov) {
-                    Some((_, av)) => Value::Insert(vec![
-                        set,
-                        Value::Call(data.def_nr("OpInitRefSentinel"), vec![Value::Var(av)]),
-                    ]),
-                    None => set,
+                let mut resets: Vec<u16> = Vec::new();
+                if let Some((_, av)) = self.moved_buffer.take_if(|(local, _)| *local == *ov) {
+                    resets.push(av);
+                }
+                self.moved_temps.retain(|&(local, t)| {
+                    if local == *ov {
+                        resets.push(t);
+                        false
+                    } else {
+                        true
+                    }
+                });
+                if resets.is_empty() {
+                    set
+                } else {
+                    let mut ops = vec![set];
+                    ops.extend(resets.into_iter().map(|t| {
+                        Value::Call(data.def_nr("OpInitRefSentinel"), vec![Value::Var(t)])
+                    }));
+                    Value::Insert(ops)
                 }
             }
             Value::Loop(lp) => {
@@ -579,6 +599,12 @@ impl Scopes<'_> {
                         self.var_scope.insert(ret_v, self.scope);
                         self.var_order.push(ret_v);
                         hoisted_ref = Some(ret_v);
+                        // On a path only some runs of this scope take — the right side of a
+                        // `&&` — the in-place init below is skipped by the others, while the
+                        // scope's end releases the temp on every path (`@FR-H-Free`).
+                        if self.cond_in_scope && crate::keys::cond_hoist_entry_init() {
+                            self.entry_inits.push(ret_v);
+                        }
                     }
                 }
                 // @FR-F-Call / @FR-F-Block — the TEXT twin of the hoist above.  A text value

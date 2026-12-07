@@ -105,8 +105,11 @@ struct Iterator {
     /// The ordered snapshot a `hash` / `spatial` / `trie` loop walks (`keyed_snapshot`'s
     /// scratch variable), or `u16::MAX`.  Apart from `coll_var` because the two answer
     /// different questions: an append is refused against the collection the program wrote
-    /// (`coll_var`), a `#remove` is refused because the walk is a snapshot (this).
+    /// (`coll_var`), a `#remove` is lowered against the collection, not this snapshot.
     snapshot_var: u16,
+    /// The database type of the collection a snapshot walk reads (the `tp` its builder was
+    /// handed), or `u16::MAX`: `x#remove` removes `x` from that collection (`@FR-I-Remove`).
+    snapshot_tp: u16,
     /// `@FR-I-Cursor` — the cursor VARIABLE this loop steps in place (`for x in c`), or
     /// `u16::MAX`: `c#break` names the loop by it, and a call handed `c` may end it.
     cursor: u16,
@@ -378,6 +381,11 @@ pub struct Variable {
     /// collection bind off a borrowed base aliases identically, and `(B-View)` says THAT one
     /// must still be copied when its container is disturbed (loft#1543).
     amp_container_link: bool,
+    /// Bound with `&` to an element of a keyed collection (`e = &h[k]`, a hash, a sorted or an
+    /// index lookup): the place sits under its key, so a whole write through the link keeps
+    /// the key fields (`@FR-Col-Assign`), and a callee that writes the place whole is refused
+    /// it.  `is_keyed_link`.
+    keyed_link: bool,
     /// Is this the temp a `for` loop holds its iteration SOURCE in?
     ///
     /// A vector-valued `for … in <expr>` binds the source to a temp and iterates THAT
@@ -405,6 +413,18 @@ pub struct Variable {
     /// Variable is captured by a closure.  Suppresses the "never read"
     /// warning in `test_used` without affecting the dead-assignment uses counter.
     pub captured: bool,
+    /// `@FR-H-RefHome` — a stored reference names this local's record, so every write to the
+    /// local is seen through it (in place, or a null that ends the record): no write is dead.
+    /// Read by the dead-assignment lints only.
+    pub observed: bool,
+    /// `@FR-B-OutOfLine`, C18 step 3 (@PLN236) — the head-node struct this local lives in, or
+    /// `u32::MAX`.  A local of a type on a size cycle whose link is taken, or that is handed to
+    /// a `&τ?` parameter, is stored as field `f` of a record of its own, so every place a link
+    /// can name is a field (`Parser::head_cell_read`).  Set between pass 1 and its layout.
+    pub head_cell: u32,
+    /// `@C183` — the head-node local was declared dense (`τ`, not `τ?`): its field is `τ?`, but a
+    /// read of the local is typed `τ`, as declared (`Parser::head_cell_read`).
+    pub head_dense: bool,
     /// Sequence number of the first `Value::Set` node for this variable; `u32::MAX` = never defined.
     pub first_def: u32,
     /// Sequence number of the last `Value::Var` (or implicit `OpFreeText`/`OpFreeRef`) for this variable.
@@ -691,6 +711,12 @@ pub struct Function {
     /// view means (loft#1665).  Carried like `tuphold_origin`: the scope pass reads it after
     /// parsing.
     pub text_payload_views: std::collections::HashSet<u16>,
+    /// The bindings a PATTERN made: a slice element (`[first, ..]`), a struct field or a
+    /// struct-enum payload field captured in a `match` arm.  A capture is a view of the
+    /// subject's place (`@FR-P-Cap-View`), not a bind, so the copy rule (`@FR-B-Copy`) leaves
+    /// it out (`scopes::view_walk`).  A slice capture keeps the author's name, so no naming
+    /// convention tells it from a bind.  Carried like `text_payload_views`.
+    pub pattern_captures: std::collections::HashSet<u16>,
     /// The locals a plain bind made a VIEW of a keyed collection PROJECTION (`g = n.inn.h`,
     /// `g = vs[0].h` — `(B-View-Depth)`, loft#1759).  The disturbance walk opens each like a
     /// keyed payload view, and where its container is disturbed while it is still used the
@@ -1032,6 +1058,7 @@ impl Function {
             loop_step_views: HashMap::new(),
             walk_replace: None,
             text_payload_views: std::collections::HashSet::new(),
+            pattern_captures: std::collections::HashSet::new(),
             keyed_views: std::collections::HashSet::new(),
             materialised_views: std::collections::HashSet::new(),
             group_write_views: HashMap::new(),
@@ -1187,6 +1214,9 @@ impl Function {
                 stack_allocated: r.stack_allocated,
                 skip_free: r.skip_free,
                 captured: r.captured,
+                observed: false,
+                head_cell: u32::MAX,
+                head_dense: false,
                 caller_hidden_buf: r.caller_hidden_buf,
                 view_elided: r.view_elided,
                 text_view: false,
@@ -1219,6 +1249,7 @@ impl Function {
                 amp_linked_by: u16::MAX,
                 amp_linked_many: false,
                 amp_container_link: false,
+                keyed_link: false,
                 iteration_source: false,
                 walk_scratch: false,
                 first_def: u32::MAX,
@@ -1298,6 +1329,7 @@ impl Function {
         self.walk_replace = other.walk_replace.take();
         self.text_payload_views
             .clone_from(&other.text_payload_views);
+        self.pattern_captures.clone_from(&other.pattern_captures);
         self.keyed_views.clone_from(&other.keyed_views);
         self.materialised_views
             .clone_from(&other.materialised_views);
@@ -1421,6 +1453,7 @@ impl Function {
             loop_step_views: other.loop_step_views.clone(),
             walk_replace: other.walk_replace.clone(),
             text_payload_views: other.text_payload_views.clone(),
+            pattern_captures: other.pattern_captures.clone(),
             keyed_views: other.keyed_views.clone(),
             materialised_views: other.materialised_views.clone(),
             group_write_views: other.group_write_views.clone(),
@@ -1509,6 +1542,7 @@ impl Function {
             value: Box::new(Value::Null),
             coll_var: u16::MAX,
             snapshot_var: u16::MAX,
+            snapshot_tp: u16::MAX,
             cursor: u16::MAX,
             counter: u16::MAX,
             len_bound: None,
@@ -1605,8 +1639,10 @@ impl Function {
     }
 
     /// Record the snapshot variable the current loop walks (see `Loop::snapshot_var`).
-    pub fn set_snapshot_var(&mut self, var_nr: u16) {
-        self.loops[self.current_loop as usize].snapshot_var = var_nr;
+    pub fn set_snapshot_var(&mut self, var_nr: u16, db_tp: u16) {
+        let l = &mut self.loops[self.current_loop as usize];
+        l.snapshot_var = var_nr;
+        l.snapshot_tp = db_tp;
     }
 
     /// Override the iterated collection `value` expression after `set_loop`.
@@ -2051,17 +2087,20 @@ impl Function {
     }
 
     /// The snapshot variable of the loop whose loop variable is `var_nr`, or `u16::MAX` when
-    /// that loop walks its collection directly.  Used by `#remove` to refuse a snapshot walk.
+    /// that loop walks its collection directly, with the database type of the collection the
+    /// snapshot was built from (`u16::MAX` when the builder was handed none).  Used by `#remove`
+    /// to remove from that collection rather than the snapshot.
     #[must_use]
-    pub fn loop_snapshot_var(&self, var_nr: u16) -> u16 {
+    pub fn loop_snapshot_var(&self, var_nr: u16) -> (u16, u16) {
         let mut c = self.current_loop;
         while c != u16::MAX {
-            if self.loops[c as usize].variable == var_nr {
-                return self.loops[c as usize].snapshot_var;
+            let l = &self.loops[c as usize];
+            if l.variable == var_nr {
+                return (l.snapshot_var, l.snapshot_tp);
             }
-            c = self.loops[c as usize].inside;
+            c = l.inside;
         }
-        u16::MAX
+        (u16::MAX, u16::MAX)
     }
 
     /// Number of variables declared in this function (arguments + locals).
@@ -2873,7 +2912,11 @@ impl Function {
             });
             lexer.to(here);
             self.variables[var_nr as usize].incoming_reported = true;
-        } else if var.write_source != (0, 0) && var.reads() == var.uses_at_write && !var.captured {
+        } else if var.write_source != (0, 0)
+            && var.reads() == var.uses_at_write
+            && !var.captured
+            && !var.observed
+        {
             // Variable was written before but not read since — dead assignment
             let name = self.lint_name(var_nr).to_string();
             let prev_source = var.write_source;
@@ -3616,11 +3659,15 @@ impl Function {
             amp_linked_by: u16::MAX,
             amp_linked_many: false,
             amp_container_link: false,
+            keyed_link: false,
             iteration_source: false,
             walk_scratch: false,
             stack_allocated: false,
             skip_free: false,
             captured: false,
+            observed: false,
+            head_cell: u32::MAX,
+            head_dense: false,
             first_def: u32::MAX,
             last_use: 0,
             pre_assigned_pos: u16::MAX,
@@ -3684,6 +3731,7 @@ impl Function {
             linked_narrow: self.variables[var as usize].linked_narrow,
             store_text_link: self.variables[var as usize].store_text_link,
             amp_container_link: self.variables[var as usize].amp_container_link,
+            keyed_link: self.variables[var as usize].keyed_link,
             iteration_source: self.variables[var as usize].iteration_source,
             walk_scratch: self.variables[var as usize].walk_scratch,
             stack_allocated: false,
@@ -3694,6 +3742,9 @@ impl Function {
             // freed text (loft#2175).
             skip_free: self.variables[var as usize].skip_free,
             captured: false,
+            observed: false,
+            head_cell: u32::MAX,
+            head_dense: false,
             first_def: u32::MAX,
             last_use: 0,
             pre_assigned_pos: u16::MAX,
@@ -3747,11 +3798,15 @@ impl Function {
             amp_linked_by: u16::MAX,
             amp_linked_many: false,
             amp_container_link: false,
+            keyed_link: false,
             iteration_source: false,
             walk_scratch: false,
             stack_allocated: false,
             skip_free: false,
             captured: false,
+            observed: false,
+            head_cell: u32::MAX,
+            head_dense: false,
             first_def: u32::MAX,
             last_use: 0,
             pre_assigned_pos: u16::MAX,
@@ -3804,11 +3859,15 @@ impl Function {
             amp_linked_by: u16::MAX,
             amp_linked_many: false,
             amp_container_link: false,
+            keyed_link: false,
             iteration_source: false,
             walk_scratch: false,
             stack_allocated: false,
             skip_free: false,
             captured: false,
+            observed: false,
+            head_cell: u32::MAX,
+            head_dense: false,
             first_def: u32::MAX,
             last_use: 0,
             pre_assigned_pos: u16::MAX,
@@ -4309,6 +4368,15 @@ impl Function {
             // the same promotion as its dense twin and its null is the null text in the same
             // slot.  An author's `&text`, and a buffer promoted from a non-null `text`, keep
             // `@FR-N-Store`'s refusal (`fn g(s: &text) { s = null; }`).
+            // `@C182`, C18 step 5b — and a re-point to a field that links a tagged record
+            // (`slot = &slot.left`, the field spelled `__nullable<S>`): the place holds an `S?`,
+            // which is what a `&S?` or `&S` link names.
+            if let Type::RefVar(in_tp) = var_tp.base()
+                && let Type::Reference(s_d, _) = in_tp.base()
+                && data.nullable_struct_payload(type_def.base()) == Some(*s_d)
+            {
+                return self.is_new(var_nr);
+            }
             if let Type::RefVar(in_tp) = var_tp
                 && (in_tp.is_equal(type_def.base())
                     || in_tp.base().is_equal(type_def.base())
@@ -5067,6 +5135,11 @@ impl Function {
         self.variables[var_nr as usize].walk_scratch = true;
     }
 
+    #[must_use]
+    pub fn is_walk_scratch(&self, var_nr: u16) -> bool {
+        self.variables[var_nr as usize].walk_scratch
+    }
+
     /// `@FR-I-Replace`, `@FR-I-Item` — `var_nr` is a walk's hold on its collection: the local
     /// a `for` (or a comprehension) binds its source to before the first step and reads at
     /// every step — a vector walk's source temp, a held ordered source, a keyed walk's scratch.
@@ -5078,6 +5151,31 @@ impl Function {
     pub fn is_walk_hold(&self, var_nr: u16) -> bool {
         let v = &self.variables[var_nr as usize];
         v.iteration_source || v.walk_scratch
+    }
+
+    /// `@FR-B-Copy` — did the view walk MATERIALISE `var_nr`: does the copy rule copy its
+    /// projection binds (`scopes::view_walk::collect_views_to_materialise`)?  Kept through the
+    /// IR cache, so the copy arms both backends lower and the owner witness the scope pass
+    /// built read one fact on every run.
+    #[must_use]
+    pub fn is_materialised(&self, var_nr: u16) -> bool {
+        self.materialised_views.contains(&var_nr)
+    }
+
+    /// `@FR-B-Copy`, `@FR-L-CapHeap` — does a projection bound into captured local `var_nr`
+    /// COPY into a store of its own?  So for a capture the copy rule materialised: the capture
+    /// shares the store the local names at the build, so the bind's value cannot be the
+    /// container's.  The one answer the interpreter's first-bind and rebind copy arms
+    /// (`bind_lowering`), the C writer's `element_copy` and the owner witness's reading of the
+    /// bind as a mint (`scopes::witness::witness_set_kind`) all take, so the two backends
+    /// and the witness never disagree on what the bind left in the local.
+    /// `LOFT_NO_CAPTURED_ELEMENT_COPY=1` answers no everywhere: the bind stays the view the
+    /// witness then reads it as.
+    #[must_use]
+    pub fn copies_captured_projection(&self, var_nr: u16) -> bool {
+        self.is_captured(var_nr)
+            && self.is_materialised(var_nr)
+            && !crate::keys::env_set("LOFT_NO_CAPTURED_ELEMENT_COPY")
     }
 
     pub fn set_amp_link(&mut self, var_nr: u16) {
@@ -5141,6 +5239,18 @@ impl Function {
     /// `a = &s.h` — which `(B-Ref-Alias)` makes a live link to the container.
     pub fn set_amp_container_link(&mut self, var_nr: u16) {
         self.variables[var_nr as usize].amp_container_link = true;
+    }
+
+    /// Mark `var_nr` as a link to an element of a keyed collection (`e = &h[k]`).
+    pub fn set_keyed_link(&mut self, var_nr: u16) {
+        self.variables[var_nr as usize].keyed_link = true;
+    }
+
+    /// `@FR-Col-Assign` — whether `var_nr` was bound with `&` to an element of a keyed
+    /// collection, whose key fields a whole write through it must leave as the key it sits
+    /// under.
+    pub fn is_keyed_link(&self, var_nr: u16) -> bool {
+        (var_nr as usize) < self.variables.len() && self.variables[var_nr as usize].keyed_link
     }
 
     /// Whether `var_nr` was spelled `&` at a COLLECTION bind.
@@ -5443,6 +5553,7 @@ impl Function {
             && var.write_source != (0, 0)
             && var.reads() == var.uses_at_write
             && !var.captured
+            && !var.observed
     }
 
     fn report_unread_last_write(lexer: &mut Lexer, var: &Variable, spelled: &str) {
@@ -6626,6 +6737,33 @@ impl Function {
         }
     }
 
+    /// `@FR-H-RefHome` — a stored reference names `v`'s record: its writes are seen through it.
+    pub fn set_observed(&mut self, v: u16) {
+        self.variables[v as usize].observed = true;
+    }
+
+    /// C18 step 3 — the head-node struct `v` lives in (`Variable::head_cell`), `u32::MAX` for none.
+    #[must_use]
+    pub fn head_cell(&self, v: u16) -> u32 {
+        self.variables
+            .get(v as usize)
+            .map_or(u32::MAX, |x| x.head_cell)
+    }
+
+    /// C18 step 3 — store `v` as field `f` of a `cell` record from here on.
+    pub fn set_head_cell(&mut self, v: u16, cell: u32, dense: bool) {
+        if let Some(x) = self.variables.get_mut(v as usize) {
+            x.head_cell = cell;
+            x.head_dense = dense;
+        }
+    }
+
+    /// `@C183` — head-node local `v` was declared dense (`Variable::head_dense`).
+    #[must_use]
+    pub fn head_dense(&self, v: u16) -> bool {
+        self.variables.get(v as usize).is_some_and(|x| x.head_dense)
+    }
+
     /// Undo [`Self::set_captured`]: every record that captured `v` took a copy instead
     /// (loft#1676, a yielded lambda's own stores), so the frame owns `v` again.
     pub fn clear_captured(&mut self, v: u16) {
@@ -6724,6 +6862,16 @@ impl Function {
         self.variables.get(v as usize).is_some_and(|var| {
             var.copy_bound && !var.amp_link && !var.amp_container_link && !var.store_text_link
         })
+    }
+
+    /// `@FR-B-Copy` — does `v` hold a COPY of the place it was bound from?  The parser's verdict
+    /// ([`Self::copy_bound`]) or the scope pass's ([`Self::is_materialised`]): under the copy
+    /// rule a plain bind the view walk could not prove unobservable is copied there, after the
+    /// parser kept its dep.  The question the lost-write lints ask before they judge a write
+    /// lost — a local neither answers for is a view, whose write reaches its source.
+    #[must_use]
+    pub fn holds_a_copy(&self, v: u16) -> bool {
+        self.copy_bound(v) || self.is_materialised(v)
     }
 
     /// `v` is a pass-1 capture placeholder ([`Self::capture_placeholders`]).

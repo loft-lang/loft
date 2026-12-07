@@ -28,6 +28,7 @@ use crate::variables::Function;
 /// for a statement that is not in the function pays for the difference, and a disturbance one
 /// frame down is exactly that — nothing in `c_grow_callee` appends to `sc`.
 ///
+/// `bound` is the binding's own line and column, which the trace names.
 /// `observable` is [`Scopes::copy_is_observable`]: a view nothing writes through reads the same
 /// values from its copy, so the author is told only of one that is written through.  Every
 /// copy is still named under `LOFT_TRACE_DISTURB=1`, which is how a guard sees one the
@@ -45,17 +46,29 @@ pub(super) fn report_materialised_view(
     via: Option<&str>,
     at: (&str, u32),
     observable: bool,
+    bound: (u32, u32),
 ) {
     // The advice is the author's to read, so a payload binding is named as they wrote it.
     let vname = crate::variables::author_spelling(vname);
     let vname = vname.as_str();
     if crate::env_once!(std::env::var_os("LOFT_TRACE_DISTURB").is_some()) {
-        eprintln!("[materialise] {fname} `{vname}` out of `{cname}` ({cause:?})");
+        eprintln!(
+            "[materialise] {fname} `{vname}` out of `{cname}` ({cause:?}) bound at {}:{}:{}, \
+             disturbed at line {}{}",
+            at.0,
+            bound.0,
+            bound.1,
+            at.1,
+            via.map_or(String::new(), |c| format!(" by `{c}`"))
+        );
     }
     if !observable || vname.starts_with('_') || cname.starts_with('_') {
         return;
     }
     match cause {
+        // A plain bind copies (`@FR-B-Copy`): the copy is what the program says, so there is
+        // nothing to tell the author.
+        ViewCause::Written | ViewCause::WrittenThrough => {}
         ViewCause::Reshaped => {
             crate::copy_manifest::note_materialised_view(data, vname, cname, fname, via, at);
         }
@@ -260,10 +273,9 @@ pub(super) fn released_children_except_slot(
         {
             for c in function.tp(*lv).depend() {
                 if !function.is_compiler_generated(c) {
-                    let at = out.entry((c, ANY_FIELD)).or_insert(ContainerAt {
-                        depth: 0,
-                        index: None,
-                    });
+                    let at = out
+                        .entry((c, ANY_FIELD))
+                        .or_insert(ContainerAt::at(0, None));
                     at.depth = 0;
                 }
             }
@@ -284,10 +296,9 @@ pub(super) fn released_children_except_slot(
                 {
                     for c in function.tp(*lv).depend() {
                         if !function.is_compiler_generated(c) {
-                            let at = out.entry((c, ANY_FIELD)).or_insert(ContainerAt {
-                                depth: 0,
-                                index: None,
-                            });
+                            let at = out
+                                .entry((c, ANY_FIELD))
+                                .or_insert(ContainerAt::at(0, None));
                             at.depth = 0;
                         }
                     }
@@ -327,10 +338,9 @@ pub(super) fn released_children_except_slot(
         if let Some(field) = field
             && let Some((place, depth)) = named_place_depth(field, data)
         {
-            let at = out
-                .entry(place)
-                .or_insert(ContainerAt { depth, index: None });
-            at.depth = at.depth.min(depth);
+            out.entry(place)
+                .and_modify(|at| at.merge(ContainerAt::at(depth, None)))
+                .or_insert(ContainerAt::at(depth, None));
         }
     });
     out
@@ -376,11 +386,12 @@ pub(super) fn overwritten_records(
                     let tp = raw & crate::keys::COPY_TP_MASK;
                     out.push(Overwrite {
                         place,
-                        at: ContainerAt {
+                        at: ContainerAt::at(
                             depth,
-                            index: crate::use_analysis::root_element_index(data, dst),
-                        },
+                            crate::use_analysis::root_element_index(data, dst),
+                        ),
                         size: database.map(|db| u32::from(db.size(tp))),
+                        homed: None,
                     });
                 }
             }
@@ -388,11 +399,12 @@ pub(super) fn overwritten_records(
                 if let Some((place, depth)) = named_place_depth(field, data) {
                     out.push(Overwrite {
                         place,
-                        at: ContainerAt {
-                            depth: depth.saturating_add(1),
-                            index: crate::use_analysis::root_element_index(data, field),
-                        },
+                        at: ContainerAt::at(
+                            depth.saturating_add(1),
+                            crate::use_analysis::root_element_index(data, field),
+                        ),
                         size: Some(4),
+                        homed: None,
                     });
                 }
             }
@@ -402,11 +414,12 @@ pub(super) fn overwritten_records(
                 {
                     out.push(Overwrite {
                         place,
-                        at: ContainerAt {
-                            depth: depth.saturating_add(1),
-                            index: crate::use_analysis::root_element_index(data, field),
-                        },
+                        at: ContainerAt::at(
+                            depth.saturating_add(1),
+                            crate::use_analysis::root_element_index(data, field),
+                        ),
                         size: Some(4),
+                        homed: None,
                     });
                 }
             }
@@ -459,17 +472,32 @@ pub(super) fn cleared_tagged_slots(
             out.push((
                 Overwrite {
                     place,
-                    at: ContainerAt {
-                        depth,
-                        index: crate::use_analysis::root_element_index(data, slot),
-                    },
+                    at: ContainerAt::at(depth, crate::use_analysis::root_element_index(data, slot)),
                     size: Some(u32::from(db.size(kt))),
+                    homed: homed_payload_pos(data, db, kt),
                 },
                 value_clears.contains(&at) || inner.contains(&at),
             ));
         }
     });
     out
+}
+
+/// The payload's byte offset inside a `__nullable<τ>` slot (row `kt`) whose payload is a
+/// record of its own ([`crate::data::Data::nullable_row_payload_homed`]); `None` for an inline
+/// payload.
+fn homed_payload_pos(data: &Data, db: &crate::database::Stores, kt: u16) -> Option<u32> {
+    if !data.nullable_row_payload_homed(kt) {
+        return None;
+    }
+    let syn = (0..data.definitions())
+        .find(|&d| data.def(d).known_type() == kt && data.def(d).name.starts_with("__nullable<"))?;
+    let some = data.variant_of(syn, "Some");
+    if some == u32::MAX {
+        return None;
+    }
+    let some_kt = data.def(some).known_type();
+    (some_kt != u16::MAX).then(|| u32::from(db.position(some_kt, "payload")))
 }
 
 /// The tagged-slot clears in `ops` that open a VALUE write: a may-be-null write's present arm
@@ -509,6 +537,10 @@ pub(super) struct Overwrite {
     pub(super) place: (u16, u32),
     pub(super) at: ContainerAt,
     pub(super) size: Option<u32>,
+    /// A cleared tagged slot whose payload is a record of its own
+    /// ([`crate::data::Data::nullable_row_payload_homed`]): the payload's byte offset in the
+    /// slot.  The clear frees that record, which a view of the payload names there.
+    pub(super) homed: Option<u32>,
 }
 
 /// Every container variable `code` GROWS — @FR-B-Disturb's fourth place-ending event.
@@ -541,11 +573,9 @@ pub(super) fn grown_containers(
 ) -> HashMap<(u16, u32), ContainerAt> {
     let mut out: HashMap<(u16, u32), ContainerAt> = HashMap::default();
     let mut add = |place: (u16, u32), depth: u8, index: Option<(u32, i32)>| {
-        let g = out.entry(place).or_insert(ContainerAt { depth, index });
-        g.depth = g.depth.min(depth);
-        if g.index != index {
-            g.index = None;
-        }
+        out.entry(place)
+            .and_modify(|g| g.merge(ContainerAt::at(depth, index)))
+            .or_insert(ContainerAt::at(depth, index));
     };
     code.walk(&mut |v| {
         let Value::Call(d, args) = v else { return };
@@ -646,10 +676,52 @@ pub(super) fn grown_containers(
 /// and its root ([`named_place_depth`]), and the literal index of the one nearest the root when
 /// every event at that place used the same one ([`crate::use_analysis::root_element_index`]) —
 /// the proof a view of a DIFFERENT element is spared on.
+///
+/// `deepest` is the DEEPEST of the containers merged into one place, where `depth` is the
+/// shallowest: a growth moves the bytes of its own container's elements and nothing a further
+/// element read reaches (`@FR-B-Disturb`, @C189), so a growth at depth `d` ends the views at
+/// depth `d + 1` only — and a place grown at two depths ends the views between them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ContainerAt {
     pub depth: u8,
     pub index: Option<(u32, i32)>,
+    pub deepest: u8,
+}
+
+/// Past this many element reads a deepest growth is read as unbounded: a recursive callee
+/// composes its own growth one element deeper on every round, and [`ParamDisturbance::merge`]
+/// must move one way to a fixed point.
+const DEEPEST_BOUND: u8 = 16;
+
+/// @C189 — whether a growth is bounded by [`ContainerAt::deepest`]; `LOFT_NO_GROWTH_REACH=1`
+/// ends every place below a grown container again, the first step of a bisect.
+pub(crate) fn growth_reach() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_GROWTH_REACH").is_some())
+}
+
+impl ContainerAt {
+    /// A container reached once, `depth` element reads below its root.
+    #[must_use]
+    pub fn at(depth: u8, index: Option<(u32, i32)>) -> Self {
+        ContainerAt {
+            depth,
+            index,
+            deepest: depth,
+        }
+    }
+
+    /// Fold a second reach of the same place in: the shallowest depth, the deepest one (past
+    /// [`DEEPEST_BOUND`], unbounded), and the literal index only where both agree.
+    pub fn merge(&mut self, other: ContainerAt) {
+        self.depth = self.depth.min(other.depth);
+        self.deepest = self.deepest.max(other.deepest);
+        if self.deepest > DEEPEST_BOUND {
+            self.deepest = u8::MAX;
+        }
+        if self.index != other.index {
+            self.index = None;
+        }
+    }
 }
 
 /// The PLACES `code` disturbs at the argument `which` picks, for the ops it picks.
@@ -688,11 +760,9 @@ fn places_named_by(
         let Some(arg) = args.get(at) else { return };
         if let Some((place, depth)) = named_place_depth(arg, data) {
             let index = crate::use_analysis::root_element_index(data, arg);
-            let c = out.entry(place).or_insert(ContainerAt { depth, index });
-            c.depth = c.depth.min(depth);
-            if c.index != index {
-                c.index = None;
-            }
+            out.entry(place)
+                .and_modify(|c| c.merge(ContainerAt::at(depth, index)))
+                .or_insert(ContainerAt::at(depth, index));
         }
     });
     out
@@ -841,6 +911,12 @@ pub enum ViewCause {
     /// A whole record is written into a place, which releases what the old value owned
     /// (@FR-B-Disturb's fifth event, loft#2391).
     Overwritten,
+    /// `@FR-B-Copy` — the place a plain bind names is written by another route while the
+    /// binding is live: the binding holds the value AT THE BIND, so it takes its copy there.
+    Written,
+    /// `@FR-B-Copy` — something writes THROUGH a plain bind: the write lands in the binding's
+    /// own copy, never in the place it was read from.
+    WrittenThrough,
 }
 
 /// One disturbance of a container, as the walk saw it.
@@ -927,10 +1003,7 @@ impl ParamDisturbance {
     /// ends [`disturbed_params_map`]'s worklist.
     fn merge(&mut self, other: ParamDisturbance) -> bool {
         let before = *self;
-        self.at.depth = self.at.depth.min(other.at.depth);
-        if self.at.index != other.at.index {
-            self.at.index = None;
-        }
+        self.at.merge(other.at);
         if other.cause == ViewCause::Reshaped {
             self.cause = ViewCause::Reshaped;
         }
@@ -1004,7 +1077,7 @@ fn disturbed_param_places(
                 place,
                 ParamDisturbance {
                     cause: ViewCause::Reshaped,
-                    at: ContainerAt { depth, index },
+                    at: ContainerAt::at(depth, index),
                     span: None,
                 },
             );
@@ -1075,6 +1148,24 @@ fn disturbed_param_places(
             record_param(&mut out, w.place, d);
         }
     }
+    // `@FR-H-Removed`, `@FR-B-OutOfLine` — a null written into a tagged slot of a parameter
+    // whose payload is a record of its own frees that record, as `t.left = null` frees an
+    // out-of-line child: a view of the payload the caller handed in beside the holder ends.
+    // An inline payload's bytes stay, and its view reads them (`@FR-L-Null-Which`).
+    for (w, value_write) in cleared_tagged_slots(&def.code, data, database, &HashSet::default()) {
+        if let Some(pos) = w.homed
+            && !value_write
+            && visible(w.place.0)
+            && w.place.1 != ANY_FIELD
+        {
+            let d = ParamDisturbance {
+                cause: ViewCause::Released,
+                at: w.at,
+                span: None,
+            };
+            record_param(&mut out, (w.place.0, w.place.1 + pos), d);
+        }
+    }
     if def.closure_record() != u32::MAX {
         for (place, d) in closure_capture_places(data, d_nr, database).0 {
             record_param(&mut out, place, d);
@@ -1083,27 +1174,24 @@ fn disturbed_param_places(
     out
 }
 
-/// For a closure `d_nr`, rewrite `OpGetDbRef(__closure, off)` reads to synthetic variables so the
-/// inline disturbance producers and call-forwarding edges answer for captured containers too.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one rewrite per capture read form; a split is release work (M-file-split)"
-)]
-fn closure_capture_places(
-    data: &Data,
-    d_nr: u32,
-    database: Option<&crate::database::Stores>,
-) -> (
-    HashMap<ParamPlace, ParamDisturbance>,
-    Vec<(u32, u16, ParamPlace, ContainerAt)>,
-) {
+/// A closure's body with each capture read `OpGetDbRef(__closure, off)` turned into a variable
+/// of its own (typed as a stand-in collection), and the capture slot each such variable is
+/// (`CAPTURE_SLOT_BIT | off / 4`).  `None` for a definition that reads no capture.
+///
+/// The one rewrite both readers take: the disturbance producers below, and the call-side
+/// refusal that asks whether an argument is still live where the closure disturbs what it
+/// captured (`reshape_refusals`, @C187).
+pub(crate) struct CaptureView {
+    pub code: Value,
+    pub vars: Function,
+    pub slot_of_var: HashMap<u16, u16>,
+}
+
+pub(crate) fn capture_view(data: &Data, d_nr: u32) -> Option<CaptureView> {
     let def = data.def(d_nr);
     let function = &def.variables;
-    let Some(clos_var) =
-        (0..function.count()).find(|&v| function.is_argument(v) && function.name(v) == "__closure")
-    else {
-        return (HashMap::default(), Vec::new());
-    };
+    let clos_var = (0..function.count())
+        .find(|&v| function.is_argument(v) && function.name(v) == "__closure")?;
     let get_dbref = data.def_nr("OpGetDbRef");
     let mut fn_caps = Function::copy(function);
     let mut slot_of_var: HashMap<u16, u16> = HashMap::default();
@@ -1127,9 +1215,31 @@ fn closure_capture_places(
             *n = Value::Var(cv);
         }
     });
-    if slot_of_var.is_empty() {
+    (!slot_of_var.is_empty()).then_some(CaptureView {
+        code,
+        vars: fn_caps,
+        slot_of_var,
+    })
+}
+
+/// For a closure `d_nr`, rewrite `OpGetDbRef(__closure, off)` reads to synthetic variables so the
+/// inline disturbance producers and call-forwarding edges answer for captured containers too.
+fn closure_capture_places(
+    data: &Data,
+    d_nr: u32,
+    database: Option<&crate::database::Stores>,
+) -> (
+    HashMap<ParamPlace, ParamDisturbance>,
+    Vec<(u32, u16, ParamPlace, ContainerAt)>,
+) {
+    let Some(CaptureView {
+        code,
+        vars: fn_caps,
+        slot_of_var,
+    }) = capture_view(data, d_nr)
+    else {
         return (HashMap::default(), Vec::new());
-    }
+    };
     let mut out: HashMap<ParamPlace, ParamDisturbance> = HashMap::default();
     for (place, at) in grown_containers(&code, data, &fn_caps, database) {
         if let Some(&slot) = slot_of_var.get(&place.0) {
@@ -1170,7 +1280,7 @@ fn closure_capture_places(
                 (slot, place.1),
                 ParamDisturbance {
                     cause: ViewCause::Reshaped,
-                    at: ContainerAt { depth, index },
+                    at: ContainerAt::at(depth, index),
                     span: None,
                 },
             );

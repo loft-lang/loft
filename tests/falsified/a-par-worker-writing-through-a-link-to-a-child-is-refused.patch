@@ -1,0 +1,13 @@
+diff --git a/src/scopes/par_writes.rs b/src/scopes/par_writes.rs
+index de0e4c65d3..5bc7e92cd3 100644
+--- a/src/scopes/par_writes.rs
++++ b/src/scopes/par_writes.rs
+@@ -66,7 +66,7 @@ fn collect_refvar_links(def: &Definition, data: &Data) -> RefVarLinks {
+             if (*d as usize) < data.definitions.len()
+                 && matches!(
+                     data.definitions[*d as usize].name.as_str(),
+-                    "OpSlotTag" | "OpRefFromChildRec"
++                    "OpSlotTag"
+                 ))
+         };
+         if let Value::Set(v, rhs) = node.unspan()

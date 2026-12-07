@@ -1,0 +1,5 @@
+// a named local adopting an arm's fresh record, returned (the par t4 shape)
+enum E { Pass { n: integer }, Fail { n: integer } }
+fn OpDrop(self: E) { println("drop{self.n}"); }
+fn mk(c: boolean, k: integer) -> E { v: E = Pass { n: k }; if c { v = Fail { n: k + 100 }; } v }
+fn main() { for k in 1..5 { r = mk(k % 2 == 0, k); match r { Pass { n } => println("pass{n}"), Fail { n } => println("fail{n}") } } }

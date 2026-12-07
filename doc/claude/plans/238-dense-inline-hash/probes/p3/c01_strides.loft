@@ -1,0 +1,33 @@
+// @FR-S-Inline P3 — every entry stride: 8 (key only), 16, a 48-byte record holding a vector and
+// a text, and a text key; 1000 records each, those with i mod 3 = 0 removed (334), 666 live.
+//   S16 v = 2i: 2·(499500 − 3·(0+…+333) = 166833) = 665334
+//   Big tags [i, i+1]: Σ(2i+1) over the live = 2·332667 + 666 = 666000
+//   Big name "n{i}" lengths: 6·2 + 60·3 + 600·4 = 2592
+//   W "w{i}" v = i: 332667; "w3" was removed
+// @EXPECT: strides 666 665334 666000 2592 332667 true
+struct S8 { k: integer }
+struct S16 { k: integer, v: integer }
+struct Big { k: integer, v: integer, tags: vector<integer>, name: text, a: integer, b: integer }
+struct W { name: text, v: integer }
+fn main() {
+  a: hash<S8[k]> = [];
+  b: hash<S16[k]> = [];
+  c: hash<Big[k]> = [];
+  d: hash<W[name]> = [];
+  for i in 0..1000 {
+    a += [S8 { k: i * 7 }];
+    b += [S16 { k: i * 7, v: i * 2 }];
+    c += [Big { k: i * 7, v: i, tags: [i, i + 1], name: "n{i}", a: 1, b: 2 }];
+    d += [W { name: "w{i}", v: i }];
+  }
+  for i in 0..1000 {
+    if i % 3 == 0 { a[i * 7] = null; b[i * 7] = null; c[i * 7] = null; d["w{i}"] = null; }
+  }
+  sb = 0; st = 0; sn = 0; sw = 0;
+  for i in 0..1000 {
+    e = b[i * 7]; if e != null { sb += e.v; }
+    f = c[i * 7]; if f != null { st += f.tags[0] + f.tags[1]; sn += len(f.name); }
+    g = d["w{i}"]; if g != null { sw += g.v; }
+  }
+  println("strides {len(a)} {sb} {st} {sn} {sw} {d[\"w3\"] == null}");
+}

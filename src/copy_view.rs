@@ -437,13 +437,7 @@ fn disturbs(s: &Value, vars: &Function, data: &Data, reach: &Reach) -> Option<&'
                 }
                 let loft_fn = def.is_loft_defined() && !name.starts_with("Op");
                 for (i, a) in args.iter().enumerate() {
-                    let reaches = match a.unspan() {
-                        Value::Var(x) => reach.reaches(vars.tp(*x)),
-                        // A computed heap operand's precise type is not known here.
-                        Value::Call(f, _) => data.def(*f).returned().heap_dep().is_some(),
-                        _ => false,
-                    };
-                    if !reaches {
+                    if !operand_reaches(a, vars, data, reach) {
                         continue;
                     }
                     let to_const =
@@ -583,11 +577,19 @@ fn strip(n: &mut Value, dead: &HashSet<u16>, frees: &[u32]) {
 // second walk); each bind is admitted on its own source.  Its owner witness and frees go: it
 // owns nothing.
 
-/// Is `rhs` a step of `t` to one of its out-of-line children: `OpRefFromChildRec(OpGetField(t, …))`?
+/// Is `rhs` a step of `t` to one of its out-of-line children: `OpRefFromChildRec(OpGetField(t, …))`,
+/// or the payload of a linked tagged child (`@C182`):
+/// `OpGetField(OpRefFromChildRec(OpGetField(t, …)), payload, τ)`, its absent arm the sentinel.
 fn is_self_step(rhs: &Value, t: u16, data: &Data) -> bool {
     let Value::Call(rf, a) = rhs.unspan() else {
         return false;
     };
+    if data.def(*rf).name() == "OpGetField"
+        && let Some(inner) = a.first()
+        && matches!(inner.unspan(), Value::Call(c, _) if data.def(*c).name() == "OpRefFromChildRec")
+    {
+        return is_self_step(inner, t, data);
+    }
     if data.def(*rf).name() != "OpRefFromChildRec" {
         return false;
     }
@@ -596,6 +598,15 @@ fn is_self_step(rhs: &Value, t: u16, data: &Data) -> bool {
     };
     data.def(*gf).name() == "OpGetField"
         && matches!(ga.first().map(Value::unspan), Some(Value::Var(x)) if *x == t)
+}
+
+/// `null`, or the sentinel a linked tagged child's absent arm sets (`@C182`).
+fn is_null_value(v: &Value, data: &Data) -> bool {
+    match v.unspan() {
+        Value::Null => true,
+        Value::Call(d, a) => a.is_empty() && data.def(*d).name() == "OpNullRefSentinel",
+        _ => false,
+    }
 }
 
 /// The record a walk cursor holds, nullable or not, and its deps.
@@ -673,7 +684,7 @@ fn walk_sources(code: &Value, t: u16, data: &Data, step_locals: &[u16]) -> Optio
     code.walk(&mut |n| {
         if let Value::Set(x, rhs) = n
             && *x == t
-            && !matches!(rhs.unspan(), Value::Null)
+            && !is_null_value(rhs, data)
         {
             match rhs.unspan() {
                 Value::Var(a) if step_locals.contains(a) => steps += 1,
@@ -823,23 +834,27 @@ fn walk_disturbs(s: &Value, cx: &WalkCx, sources: &[u16]) -> Option<&'static str
                 return;
             }
             let owners_only = !data.def(*op).is_loft_defined() || name.starts_with("Op");
-            let foreign_owner = |a: &Value| match a.unspan() {
-                Value::Var(x) => {
-                    *x != t
-                        && !steps.contains(x)
-                        && !sources.contains(x)
-                        && !vars.is_argument(*x)
-                        && walk_record(vars.tp(*x)).is_some_and(|(_, deps)| deps.is_empty())
+            let other = |x: u16| {
+                x != t && !steps.contains(&x) && !sources.contains(&x) && !vars.is_argument(x)
+            };
+            let owner = |x: u16| {
+                other(x) && walk_record(vars.tp(x)).is_some_and(|(_, deps)| deps.is_empty())
+            };
+            // An operand rooted at such an owner, or at a view whose every dep is one (a
+            // temporary of a rewrite over that owner — R-Demote's placed record and the child
+            // it claims): the write lands in that owner's store.
+            let foreign_owner = |a: &Value| match operand_root(a, data) {
+                Some(x) if owner(x) => true,
+                Some(x) => {
+                    other(x)
+                        && walk_record(vars.tp(x))
+                            .is_some_and(|(_, deps)| !deps.is_empty() && deps.iter().all(|&d| owner(d)))
                 }
-                _ => false,
+                None => false,
             };
             let reaching: Vec<&Value> = args
                 .iter()
-                .filter(|a| match a.unspan() {
-                    Value::Var(x) => reach.reaches(vars.tp(*x)),
-                    Value::Call(f, _) => data.def(*f).returned().heap_dep().is_some(),
-                    _ => false,
-                })
+                .filter(|a| operand_reaches(a, vars, data, reach))
                 .collect();
             if owners_only && !reaching.is_empty() && reaching.iter().all(|a| foreign_owner(a)) {
                 return;
@@ -848,7 +863,7 @@ fn walk_disturbs(s: &Value, cx: &WalkCx, sources: &[u16]) -> Option<&'static str
                 *op,
                 args.iter()
                     .map(|a| match a.unspan() {
-                        Value::Call(..) | Value::Var(_) => a.clone(),
+                        Value::Call(..) | Value::Var(_) | Value::If(..) => a.clone(),
                         _ => Value::Null,
                     })
                     .collect(),
@@ -868,23 +883,62 @@ fn walk_disturbs(s: &Value, cx: &WalkCx, sources: &[u16]) -> Option<&'static str
     why
 }
 
+/// The local an operand names a record through: itself, or the root of a field read, a child
+/// read or a linked tagged child's payload read (`@C182`) rooted at it.  `None` for anything
+/// else.
+fn operand_root(a: &Value, data: &Data) -> Option<u16> {
+    let mut cur = a;
+    loop {
+        match cur.unspan() {
+            Value::Var(x) => return Some(*x),
+            Value::Call(f, args)
+                if matches!(data.def(*f).name(), "OpGetField" | "OpRefFromChildRec") =>
+            {
+                cur = args.first()?;
+            }
+            Value::If(c, t, e) => cur = crate::use_analysis::tag_read_payload(data, c, t, e)?,
+            _ => return None,
+        }
+    }
+}
+
 /// `disturbs` asked of one call node only, its operands not descended into (the walk above
 /// visits them on its own).
+/// Can operand `a` name a record of the reach?  A computed heap operand's precise type is not
+/// known here, so a call answering one counts; a choice (`if tag { payload } else { sentinel }`,
+/// the read of a linked tagged child, `@C182`) reaches what either arm reaches.
+fn operand_reaches(a: &Value, vars: &Function, data: &Data, reach: &Reach) -> bool {
+    match a.unspan() {
+        Value::Var(x) => reach.reaches(vars.tp(*x)),
+        Value::Call(f, _) => data.def(*f).returned().heap_dep().is_some(),
+        Value::If(_, t, f) => {
+            operand_reaches(t, vars, data, reach) || operand_reaches(f, vars, data, reach)
+        }
+        _ => false,
+    }
+}
+
 fn disturbs_one(call: &Value, vars: &Function, data: &Data, reach: &Reach) -> Option<&'static str> {
     let Value::Call(op, args) = call else {
         return None;
     };
-    let shallow = Value::Call(
-        *op,
-        args.iter()
-            .map(|a| match a.unspan() {
-                Value::Var(_) => a.clone(),
-                Value::Call(f, _) => Value::Call(*f, Vec::new()),
-                _ => Value::Null,
-            })
-            .collect(),
-    );
+    let shallow = Value::Call(*op, args.iter().map(shallow_operand).collect());
     disturbs(&shallow, vars, data, reach)
+}
+
+/// An operand with its own operands dropped, for [`disturbs_one`]: what the operand is, not
+/// what it reads.  A choice keeps both arms so [`operand_reaches`] sees them.
+fn shallow_operand(a: &Value) -> Value {
+    match a.unspan() {
+        Value::Var(_) => a.clone(),
+        Value::Call(f, _) => Value::Call(*f, Vec::new()),
+        Value::If(_, t, f) => Value::If(
+            Box::new(Value::Null),
+            Box::new(shallow_operand(t)),
+            Box::new(shallow_operand(f)),
+        ),
+        _ => Value::Null,
+    }
 }
 
 /// The walk clause refused local `t` of `function` at clause `why`: counted, and traced.

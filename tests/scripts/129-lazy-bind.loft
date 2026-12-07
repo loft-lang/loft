@@ -39,11 +39,11 @@ fn main() {
 
   println("bound={store_bind_lazy(people, path)}");
 
-  p = people[42];
+  p = &people[42];
   println("fetched={p != null} name={p.name} resident={people.len()}");
 
   // The same key twice is one record, and a HIT fetches nothing.
-  q = people[42];
+  q = &people[42];
   println("same={&p == &q} after_hit={people.len()}");
 
   r = people[7];

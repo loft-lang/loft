@@ -136,8 +136,8 @@ fn d1(n: integer) -> Mark {
 }
 
 /// d2 — the source is a `?`-DISCHARGED element, whose ownership is a JOIN: the absent arm
-/// mints its record in the frame's own store.  This is the spelling a programmer who knows
-/// the store model writes, and it is exactly the one the rule cannot admit.
+/// mints its record in the frame's own store.  `d2_o` holds a COPY of the element
+/// (`@FR-B-Copy`), so its appends never reach `sc`, and the record is the copy's own.
 fn d2(sc: Sc, n: integer) -> Mark {
   sc.ops += [Op { opts: [], ow: n }];
   d2_o = sc.ops[len(sc.ops) - 1]?;
@@ -485,7 +485,7 @@ fn a_copied_source() {
   // d2 — the `?`-discharged source.
   sd2 = Sc { ops: [], seen: 0 };
   md2 = d2(sd2, 3);
-  ok("d2 discharged source  ", "{len(md2.mpts)},{totp(md2.mpts)},{totp(sd2.ops[0]?.opts)}", "3,9,9");
+  ok("d2 discharged source  ", "{len(md2.mpts)},{totp(md2.mpts)},{totp(sd2.ops[0]?.opts)}", "3,9,0");
 
   // d3 — two destinations.
   sd3 = Sc { ops: [], seen: 0 };

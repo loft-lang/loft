@@ -378,6 +378,75 @@ Read cycles before instructions: `perf record -e cycles` and `perf annotate` put
 on the instruction AFTER a stalled load, so a hot `mov %rax,0x20(%rsp)` straight after an
 eight-byte read of a just-written stack slot is this stall, not the move.
 
+## What the dense inline table bought (2026-12-04, @PLN238)
+
+An inline table kept each entry at its bucket's position, so every empty bucket carried
+entry space: gridmesh `build_index`'s 100,000 entries took 262,144 × (8 + 16) B = 6.0 MB, past
+the 2 MB L2, at 0.71 L2 misses an insert against the twin's 0.03.  `(S-Inline)` now keeps the
+entries dense in insertion order (entry n at `ent0 + (n − 1)·stride`, an area of ⌈count / 2⌉
+places), the bucket naming it by the insertion number it already held: 4.0 MB.
+
+**The load limit is not the lever.**  Each limit at its fullest, absent-key lookups:
+
+| load limit | miss, in cache | miss after removing half | keyed `hash_find` | `build_index` |
+|---|---|---|---|---|
+| 0.5 | 20 ns | 23 ns | — | — |
+| 0.75 | 29 ns | 44 ns | +42 % | +18 % |
+| 7/8 | 46 ns | 90 ns | +37 % | −19 % |
+
+A miss walks to the first empty bucket through every tombstone; the 32-bit tag rejects a wrong
+bucket but does not shorten the walk.  So the table stays at half.
+
+**Measured** (`stats.py`, cship and interpreter, the old build run before and after the new
+one; the two old runs differ by 1–4 %, every hash the twin's):
+
+| routine | C ship | interpreter | ratio to Rust |
+|---|---|---|---|
+| gridmesh `build_index` | 6.94 → 5.32 ms (−23 %) | −9.5 % | 3.62× → 2.80× |
+| gridmesh `field_add_cell` | −7.4 % | −3.6 % | 2.27× → 2.13× |
+| keyed `hash_fill` | −4.4 % | −8.3 % | 1.34× → 1.30× |
+| keyed `hash_find`, `hash_update` | −5 % | −1 to −4 % | 1.88× → 1.79×, 1.69× → 1.61× |
+| keyed `hash_remove` | −1.4 % | −5.8 % | 1.61× |
+
+Every other keyed and gridmesh row is within the drift.  `hash_remove` stayed level at first,
+because a removal found its bucket by walking the key's digest again; @PLN238 P2 tombstones the
+bucket the typed removal's own walk stands on: C `hash_remove` −8.7 % against the build before
+the dense table, 1.61× → 1.47×, no other row moved.  `build_index` remains over the 2× bar: the bucket array is 2 MB on its own.
+
+## What the narrow bucket bought (2026-12-04, @PLN238 P4)
+
+An inline table whose key parts are all fixed-width takes 4-byte buckets at its first rebuild:
+the tag's top byte above a 24-bit insertion number (`(S-Inline)`), each rebuild hashing the
+live keys again in insertion order.  The bucket array of a 100,000-entry table is 1 MiB where it
+was 2 MiB.  `LOFT_NO_HASH_NARROW=1` keeps every table wide.
+
+**Measured** against the build before P4 (`stats.py` with the old build run before and after;
+pinned `perf stat` cycle counts where the box drifted more than the effect):
+
+| routine | C ship | interpreter |
+|---|---|---|
+| gridmesh `build_index` | 5.39 → 3.88 ms (−28 %, drift 0.9 %) | −4.2 % |
+| 100,000-entry lookups (probe, hit and miss) | 416M → 360M cycles (−13 %); wide unchanged | — |
+| keyed bench, whole program (5,000 entries) | +0.9 % narrow, +0.7 % wide | within drift |
+| keyed `hash_update` (5,000 entries) | +5.1 % narrow, +3.5 % wide (drift 0.5 %) | within drift |
+| keyed `hash_walk` (5,000 entries, key order) | +4.4 % narrow (range +1.1 to +8.2 %), wide 0.99× (`ab.py` against 2026.12.0, 7 rounds) | — |
+| every other keyed and gridmesh row | within drift | within drift |
+
+Every hash is the old build's.  The prediction written before the build said `build_index` at
+most 4.4 ms (met), lookups on a 100,000-entry table at least 10 % faster (met), and no portal
+hash routine more than 2 % slower: `hash_update` misses it, and so does `hash_walk`, whose
+bucket sweep masks the insertion number out of each live narrow word (+5.5 % instructions over
+the whole program at the same cycle count; the portal's single run read it as +16 %).  Its lookup runs ~20 instructions
+more than before at either width; without P4's inline lookup loop, and with that loop as one
+copy per width, it measured slower still.
+
+**What the first build cost, and why.**  As first built, the interpreter's hash routines ran
+7–22 % slower and C's 5–8 %, at either width: the bucket width, a constant 8 before, was read
+from the header inside loops that had been written without a data-dependent branch, and the
+compilers turned the decode and the dead-bucket select back into branches (the key-order
+walk's branch misses went 0.5M → 2.4M).  Each such loop is now one copy per width, the
+decode is branch-free, and liveness is one compare on the raw word.
+
 ## What is left
 
 A lookup is 444 instructions against Rust's 177, and ~3.5× in time — the time ratio is

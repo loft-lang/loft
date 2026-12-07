@@ -139,7 +139,6 @@
 561-file-write-result.loft
 562-file-read-missing-null.loft
 586-h6-list-dir-survives-file-read.loft
-59-locks.loft
 60-sequential-file-lines.loft
 624-nested-narrow-width.loft
 682-closure-capture-borrow.loft

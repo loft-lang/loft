@@ -7,6 +7,10 @@
 #   mixed     both forms (the remove-while-walking shape)
 #   unlink    every move is an unlink; then: `cond` = under an `if`, `ahead` = the loop's
 #             condition reads x.f, `drain` = the loop's condition reads x itself, `counted` = a for
+import sys
+if sys.argv[1:2] in (["-h"], ["--help"]):
+    print("step_census.py DIR... — loops that move a LINK along its own field: by a step (`x = &x.f`) or by\nan unlink (`x = x.f`).  A link is a `&` parameter or a local bound with `x = &place`.\nFor each `while` or `for` whose body moves a link, the loop is classed:\n  step      every move is a step\n  mixed     both forms (the remove-while-walking shape)\n  unlink    every move is an unlink; then: `cond` = under an `if`, `ahead` = the loop's\n            condition reads x.f, `drain` = the loop's condition reads x itself, `counted` = a for")
+    sys.exit(0)
 import os, re, sys
 def blocks(text, start):  # the {...} block starting at text[start] == '{'
     depth = 0
@@ -25,7 +29,7 @@ for root in sys.argv[1:]:
         for f in fs:
             if not f.endswith('.loft'): continue
             path = os.path.join(d, f); nfiles += 1
-            try: t = strip_comments(open(path, errors='replace').read())
+            try: t = strip_comments(open(path, errors='replace', encoding="utf-8").read())
             except OSError: continue
             for m in re.finditer(r'\bfn\s+[a-z_][a-z0-9_]*[^{;]*\{', t):
                 head = m.group(0); body = blocks(t, m.end() - 1)

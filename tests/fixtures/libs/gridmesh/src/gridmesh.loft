@@ -217,7 +217,7 @@ pub fn field_new(layout: integer, xs: vector<integer>, ys: vector<integer>,
     if !f.buckets[k.ck] {
       f.buckets += [ChunkBucket{ck: k.ck, cx: k.cx, cy: k.cy, cell_ixs: []}];
     }
-    b = f.buckets[k.ck];
+    b = &f.buckets[k.ck];
     b.cell_ixs += [fn_i];
   }
   f
@@ -256,7 +256,7 @@ pub fn field_add_cell(f: &ChunkField, x: integer, y: integer) {
   if !f.buckets[k.ck] {
     f.buckets += [ChunkBucket{ck: k.ck, cx: k.cx, cy: k.cy, cell_ixs: []}];
   }
-  b = f.buckets[k.ck];
+  b = &f.buckets[k.ck];
   b.cell_ixs += [ix];
   mark_borders(f, x, y);
 }
@@ -285,7 +285,7 @@ pub fn field_remove_cell(f: &ChunkField, x: integer, y: integer) {
   ix = cr.ix;
   f.cidx[enc_coord(x, y)] = null;    // drop from the spatial index
   k = chunk_of(x, y, f.chunk_shift);
-  b = f.buckets[k.ck];
+  b = &f.buckets[k.ck];
   if b != null {
     keep: vector<integer> = [];
     for frc_cix in b.cell_ixs { if frc_cix != ix { keep += [frc_cix]; } }
@@ -419,7 +419,7 @@ pub fn all_groups(f: ChunkField, group_dim: integer) -> vector<GroupInput> {
   for b in f.buckets {
     g = group_of(b.cx, b.cy, group_dim);
     if !acc[g.gk] { acc += [GroupAcc{gk: g.gk, gx: g.gx, gy: g.gy, chunk_cks: []}]; }
-    a = acc[g.gk];
+    a = &acc[g.gk];
     a.chunk_cks += [b.ck];
   }
   out: vector<GroupInput> = [];

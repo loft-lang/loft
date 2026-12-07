@@ -403,6 +403,14 @@ fn write_function(stores: &mut Stores, parent: &Record, base: u32, f: &Function)
         r.set_field_bool(stores, ds::VAR_WAS_LOOP_VAR, f.was_loop_var(i as u16));
         r.set_field_bool(stores, ds::VAR_PLACE_BUFFER, f.is_place_buffer(i as u16));
         r.set_field_bool(stores, ds::VAR_REF_HOME, f.is_ref_home(i as u16));
+        r.set_field_bool(
+            stores,
+            ds::VAR_ITERATION_SOURCE,
+            f.is_iteration_source(i as u16),
+        );
+        r.set_field_bool(stores, ds::VAR_WALK_SCRATCH, f.is_walk_scratch(i as u16));
+        r.set_field_bool(stores, ds::VAR_AMP_LINK, f.is_amp_link(i as u16));
+        r.set_field_bool(stores, ds::VAR_MATERIALISED, f.is_materialised(i as u16));
         let viewed = r.field_recvec(ds::VAR_VIEWED, ds::INT_STRIDE);
         for d in f.viewed_of(i as u16) {
             viewed.push(stores).set_field_int(stores, 0, i64::from(*d));
@@ -610,6 +618,17 @@ pub fn materialize_data_at(stores: &mut Stores, root: DbRef, data: &Data) {
         let tr = tvbs.push(stores);
         tr.set_field_int(stores, ds::TVB_HOLDER, i64::from(*holder));
         tr.set_field_str(stores, ds::TVB_BOUNDS, bounds);
+    }
+    let wrs = r.field_recvec(ds::DATA_WALK_REPLACED, ds::INT_STRIDE);
+    let mut wr_entries: Vec<(u32, u16)> = data
+        .walk_replaced
+        .iter()
+        .flat_map(|(d, ps)| ps.iter().map(move |p| (*d, *p)))
+        .collect();
+    wr_entries.sort_unstable();
+    for (d, p) in wr_entries {
+        wrs.push(stores).set_field_int(stores, 0, i64::from(d));
+        wrs.push(stores).set_field_int(stores, 0, i64::from(p));
     }
 }
 

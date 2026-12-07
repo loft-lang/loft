@@ -570,6 +570,12 @@ Each is one rule; the measured incident behind it is in
   (declarations match the union of every parse round, loft#1242).  Give each cell a
   distinguishable subject.  Prove a refusal guard by hand: replace each expected substring in
   turn with a word the compiler never prints, check the suite fails, restore.
+- **An `@EXPECT_WARNING` claims EVERY warning containing its substring**, so a guard that the
+  defect's own warning should fail is blind when a control in the same file expects the same
+  text: a `Cell` control claimed every `Cell` accessor's warning, and switching the cure off
+  read INERT.  Give the controls types no guarded site uses.  And the suite runs without
+  `--deny-warnings`: a warning nothing claims fails the cell only under
+  `// @ARMED: LOFT_DENY_WARNINGS=1`, which `make falsify` arms as the suite does.
 
 ### The channel read is the wrong one
 

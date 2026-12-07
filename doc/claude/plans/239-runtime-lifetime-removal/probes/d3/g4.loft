@@ -1,0 +1,4 @@
+// g4 one handle, two holders in one scope: the caller's local and a wrapping generator (G-Hold cell)
+fn from(k: integer) -> iterator<integer> { for i in k..k + 100 { yield i; } }
+fn wrap(g: iterator<integer>) -> iterator<integer> { yield next(g) * 10; yield next(g) * 10; }
+fn main() { h = from(1); w = wrap(h); a = next(h); b = next(w); c = next(h); d = next(w); println("{a} {b} {c} {d}"); }

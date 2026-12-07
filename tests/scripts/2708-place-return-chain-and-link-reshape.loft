@@ -77,9 +77,10 @@ fn main() {
   bump_dead_then_grow(lref, g.row_mut(0));
   assert(loc == 46, "unrelated local scalar link");
 
-  // 6. Plain view `o = g.others[0]!` keeps write-through when `grow_subs(g.row_mut(0))` grows
-  //    `Row.subs` (`+8` inside `Row`, which must not collide with `Grid.others` at `+8`).
-  o = g.others[0]!;
+  // 6. A `&` link `o = &g.others[0]` stays legal and writes through when `grow_subs(g.row_mut(0))`
+  //    grows `Row.subs` (`+8` inside `Row`, which must not collide with `Grid.others` at `+8`):
+  //    a false disturbance would refuse the link (`@FR-B-Ref-Reshape`).
+  o = &g.others[0];
   grow_subs(g.row_mut(0));
   o.tag = 999;
   assert((g.others[0].tag ?? -1) == 999, "sibling view kept write-through: {g.others[0].tag ?? -1}");

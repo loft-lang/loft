@@ -51,7 +51,6 @@ const CELLS: &[(&str, &str, &str)] = &[
     ("  x = null;", "null", "kw:null"),
     ("  for f in p#fields { }", "fields", "kw:#fields"),
     ("  sort(v, both);", "both", "kw:both"),
-    ("  d#lock = true;", "lock", "attr:#lock"),
     ("#superseded(newer)", "superseded", "attr:#superseded"),
     ("  a = b ?? 0;", "??", "op:??"),
     ("  a = b ?? return;", "??", "op:??-return"),

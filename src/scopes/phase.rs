@@ -54,11 +54,22 @@ pub(crate) fn collect_fnref_targets(code: &Value, function: &Function) -> HashMa
         // `Ownership::classify`'s `CallRef` arm, which resolves the same question off
         // its own `Defs` table.  `Some(u32::MAX)` is its "names two" answer and joins
         // the disagreement below rather than reading as a target.
-        if let Some(d) = crate::use_analysis::fnref_target_in(rhs) {
-            let slot = out.entry(*var).or_insert(d);
-            if d == u32::MAX || *slot != d {
-                *slot = u32::MAX;
+        //
+        // A bind that names no function — a parameter, another local, a call's answer — may
+        // hold any, so the local is unknown from then on: read as the one function its other
+        // binds name, `g = noop; if c { g = p }` was taken to remove nothing, and a walk over
+        // the vector `g` removed from read the next element (@C187).
+        match crate::use_analysis::fnref_target_in(rhs) {
+            Some(d) => {
+                let slot = out.entry(*var).or_insert(d);
+                if d == u32::MAX || *slot != d {
+                    *slot = u32::MAX;
+                }
             }
+            None if !matches!(rhs.unspan(), Value::Null) => {
+                out.insert(*var, u32::MAX);
+            }
+            None => {}
         }
     });
     out
@@ -165,7 +176,8 @@ pub(super) fn run_scan_phase(
     }
     // Read by `literal_moves_in` as well as kept in the scan's state: computed once.
     let null_led_first = null_led_first_binds_in(orig_code, data);
-    let literal_moves = literal_moves_in(orig_code, orig_vars, data, &null_led_first);
+    let (literal_moves, linked_moves) =
+        literal_moves_in(orig_code, orig_vars, data, &null_led_first);
     let mut scopes = Scopes {
         database,
         d_nr,
@@ -190,6 +202,9 @@ pub(super) fn run_scan_phase(
         ncc_home: HashMap::default(),
         ncc_bound: HashMap::default(),
         lift_texts: Vec::new(),
+        cond_in_scope: false,
+        cond_stack: Vec::new(),
+        entry_inits: Vec::new(),
         ret_temp_counter: 0,
         paired_witness: HashMap::default(),
         minted_pairs: HashSet::default(),
@@ -198,6 +213,7 @@ pub(super) fn run_scan_phase(
         lift_join_witness: HashMap::default(),
         lift_extra_witnesses: HashMap::default(),
         lift_viewers: HashMap::default(),
+        lift_let_go: Vec::new(),
         late_owners: late_owners.clone(),
         skipped_viewers: HashSet::default(),
         value_hoists: Vec::new(),
@@ -213,7 +229,9 @@ pub(super) fn run_scan_phase(
         null_led: null_led_in(orig_code, data),
         null_led_first,
         literal_moves,
+        linked_moves,
         moved_buffer: None,
+        moved_temps: Vec::new(),
         split_binds: HashMap::default(),
         mentions: var_mentions_in(orig_code),
         sunk: sunk.clone(),
@@ -390,7 +408,13 @@ pub(super) fn run_scan_phase(
     }
     // loft#2145 — the view locals a `&` callee may rebind, and the snapshot of the store each
     // views.  Minted before the scan: `scan_args` protects the snapshot at every such call.
-    for v in view_rebind_locals(orig_code, &function, data, &scopes.owner_witness) {
+    for v in view_rebind_locals(
+        orig_code,
+        &function,
+        data,
+        &scopes.owner_witness,
+        &scopes.views_to_materialise,
+    ) {
         let name = format!("__vrb_{}", function.name(v));
         let tp = function.tp(v).without_deps();
         let w = function.add_temp_var(&name, &tp);
@@ -715,6 +739,16 @@ pub(super) fn run_scan_phase(
             bl.operators.insert(0, v_set(v, Value::Null));
         }
     }
+    if !scopes.entry_inits.is_empty() {
+        let mut inits: Vec<(u16, u16)> = scopes
+            .entry_inits
+            .iter()
+            .filter_map(|v| scopes.var_scope.get(v).map(|s| (*s, *v)))
+            .collect();
+        inits.sort_unstable();
+        inits.dedup();
+        prepend_scope_inits(&mut code, &inits);
+    }
     if !scopes.lift_texts.is_empty()
         && let Some(bl) = body_block_mut(&mut code)
     {
@@ -732,6 +766,7 @@ pub(super) fn run_scan_phase(
         &reassigned_locals(&scopes),
     );
     lazy_buffer_mints(&mut code, &mut function, data);
+    super::capture_builds::insert_lift_let_go(&mut code, &function, data, &scopes.lift_let_go);
     function.set_capture_builds(std::mem::take(&mut scopes.capture_build_backing));
     function.set_adopter_released(scopes.adopter_released.drain().collect());
     data.definitions[d_nr as usize].code = code;
@@ -1152,11 +1187,15 @@ pub(super) fn hidden_return_buffer_var(d_nr: u32, function: &Function, data: &Da
 /// release placed before a second one would be the only safe spelling of a rebind, and a
 /// local bound once never needs it.  A local the owner witness already carries has its own
 /// release protocol and is left to it; an argument is loft#1287's, a compiler temp is a slot.
+/// A MATERIALISED one is no view: it owns the copy its bind took (`@FR-B-Copy`), and the
+/// snapshot would mark that copy as the container's, so the store a write-back displaces from
+/// it was released by nothing.
 fn view_rebind_locals(
     code: &Value,
     function: &Function,
     data: &Data,
     owner_witness: &HashMap<u16, u16>,
+    materialised: &HashMap<u16, crate::scopes::disturbance::Disturbance>,
 ) -> Vec<u16> {
     let rebound = super::buffers::amp_rebound_locals(std::slice::from_ref(code), data);
     if rebound.is_empty() {
@@ -1176,6 +1215,7 @@ fn view_rebind_locals(
             !function.is_argument(v)
                 && !function.is_compiler_generated(v)
                 && !owner_witness.contains_key(&v)
+                && !materialised.contains_key(&v)
                 && matches!(
                     function.tp(v).base(),
                     Type::Reference(_, _) | Type::Enum(_, true, _)
@@ -1351,7 +1391,7 @@ fn literal_moves_in(
     vars: &Function,
     data: &Data,
     null_led_first: &HashSet<u16>,
-) -> HashSet<u16> {
+) -> (HashSet<u16>, HashSet<u16>) {
     fn owning_bind(rhs: &Value, v: u16, vars: &Function, data: &Data) -> bool {
         match rhs.unspan() {
             Value::Null => true,
@@ -1376,6 +1416,10 @@ fn literal_moves_in(
         path: Vec<usize>,
         next: usize,
         binds: HashMap<u16, (Vec<usize>, usize, bool)>,
+        /// P3-D17 — the locals a `&` links (`OpCreateStack(l)`, a `&` argument or a local
+        /// link): a whole write through the link rebinds the local, so its one bind is not
+        /// its last.
+        linked: HashSet<u16>,
     }
     fn walk(n: &Value, vars: &Function, data: &Data, w: &mut Walk) {
         if let Value::Set(v, rhs) = n.unspan()
@@ -1392,6 +1436,13 @@ fn literal_moves_in(
                 e.1 += 1;
             }
             e.2 &= owning;
+        }
+        if let Value::Call(d, args) = n.unspan()
+            && data.def(*d).name == "OpCreateStack"
+            && let Some(Value::Var(v)) = args.first().map(Value::unspan)
+            && (w.candidate)(*v)
+        {
+            w.linked.insert(*v);
         }
         let block = matches!(n.unspan(), Value::Block(_) | Value::Loop(_));
         if block {
@@ -1413,18 +1464,74 @@ fn literal_moves_in(
             )
     };
     if !(0..vars.count()).any(candidate) {
-        return HashSet::default();
+        return (HashSet::default(), HashSet::default());
     }
     let mut w = Walk {
         candidate: &candidate,
         path: Vec::new(),
         next: 0,
         binds: HashMap::default(),
+        linked: HashSet::default(),
     };
     walk(code, vars, data, &mut w);
-    w.binds
-        .into_iter()
-        .filter(|(v, (_, count, owning))| *owning && *count >= 2 && !null_led_first.contains(v))
-        .map(|(v, _)| v)
-        .collect()
+    let mut moves = HashSet::default();
+    let mut linked = HashSet::default();
+    for (v, (_, count, owning)) in w.binds {
+        if !owning || null_led_first.contains(&v) {
+            continue;
+        }
+        if count >= 2 {
+            moves.insert(v);
+        } else if w.linked.contains(&v)
+            && crate::keys::linked_literal_move()
+            && !matches!(vars.tp(v).base(), Type::Reference(t, _) if data.is_tuple_def(*t))
+        {
+            moves.insert(v);
+            linked.insert(v);
+        }
+    }
+    (moves, linked)
+}
+
+/// loft#2761 — put `Set(v, Null)` at the head of the block whose scope is `s`, for
+/// each `(s, v)` in `inits` (sorted by scope): a hoisted value block's null-init that stands in a
+/// conditional position of its scope then also runs on the paths that skip it.
+fn prepend_scope_inits(code: &mut Value, inits: &[(u16, u16)]) {
+    match code {
+        Value::Block(bl) | Value::Loop(bl) => {
+            for op in &mut bl.operators {
+                prepend_scope_inits(op, inits);
+            }
+            let scope = bl.scope;
+            for &(_, v) in inits.iter().rev().filter(|(s, _)| *s == scope) {
+                bl.operators.insert(0, v_set(v, Value::Null));
+            }
+        }
+        Value::Set(_, v)
+        | Value::Return(v)
+        | Value::Drop(v)
+        | Value::Yield(v)
+        | Value::TuplePut(_, _, v) => prepend_scope_inits(v, inits),
+        Value::Call(_, args)
+        | Value::CallRef(_, args)
+        | Value::Insert(args)
+        | Value::Tuple(args)
+        | Value::Parallel(args) => {
+            for a in args {
+                prepend_scope_inits(a, inits);
+            }
+        }
+        Value::If(c, t, f) => {
+            prepend_scope_inits(c, inits);
+            prepend_scope_inits(t, inits);
+            prepend_scope_inits(f, inits);
+        }
+        Value::Iter(_, a, b, c) => {
+            prepend_scope_inits(a, inits);
+            prepend_scope_inits(b, inits);
+            prepend_scope_inits(c, inits);
+        }
+        Value::Span(sp) => prepend_scope_inits(&mut sp.1, inits),
+        _ => {}
+    }
 }

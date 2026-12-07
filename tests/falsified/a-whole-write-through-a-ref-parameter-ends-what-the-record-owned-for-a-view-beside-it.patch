@@ -1,0 +1,14 @@
+--- a/src/scopes/reshape_refusals.rs	2026-12-05 22:49:03.267197511 +0100
++++ b/src/scopes/reshape_refusals.rs	2026-12-05 22:49:03.283410466 +0100
+@@ -327,9 +327,8 @@
+     data: &Data,
+ ) -> bool {
+     let views = value_view_places_depth(arg_target(arg, data), data, function);
+-    place.1 != ANY_FIELD
+-        && !views.is_empty()
+-        && views.iter().all(|(p, d)| *p == place && *d == at.depth)
++    let _ = at;
++    place.1 != ANY_FIELD && views.iter().all(|(p, _)| *p == place)
+ }
+ 
+ fn names_element_in(value: &Value, place: ParamPlace, function: &Function, data: &Data) -> bool {

@@ -294,6 +294,10 @@ pub fn signature_of(data: &Data, d: u32, kind: &str) -> String {
         })
     };
     let ty = |t: &Type| {
+        // A field stored as the tagged `__nullable<S>` (a recursive struct's `S?`, `@C182`) is
+        // spelled as the author wrote it.
+        let declared = data.tagged_pointer_type(t).map(|(_, p)| p);
+        let t = declared.as_ref().unwrap_or(t);
         if generic(t) {
             t.source_name(data)
         } else {
@@ -467,6 +471,35 @@ pub(crate) fn name_only_defs(data: &Data) -> HashSet<u32> {
                 work.push(r);
             }
         }
+    }
+    out
+}
+
+/// Every def of ANOTHER package that a `pub` item of `own` names in its signature: a `pub fn`'s
+/// parameters and result, a `pub` record's `pub` fields — through type arguments (`-> Box<T>`
+/// names `Box` and `T`).  What a consumer of `own` can be handed, and so store; the layout
+/// roots of one package ([`crate::layout_schema::package_roots`]).  A private item, or a
+/// private field, names nothing outside its package.
+#[must_use]
+pub(crate) fn defs_named_by_pub_items(data: &Data, own: &HashSet<u32>) -> HashSet<u32> {
+    let mut out = HashSet::new();
+    for &d in own {
+        if !data.def(d).pub_visible || classify(data, d).is_none() {
+            continue;
+        }
+        let mut refs = referenced_defs_of(data, d, true);
+        let mut i = 0;
+        while i < refs.len() {
+            if refs[i] < data.definitions() && data.def(refs[i]).instance_of != u32::MAX {
+                let def = data.def(refs[i]);
+                for a in &def.instance_args {
+                    collect_type_defs(a, &mut refs);
+                }
+                refs[i] = def.instance_of;
+            }
+            i += 1;
+        }
+        out.extend(refs.into_iter().filter(|r| !own.contains(r)));
     }
     out
 }

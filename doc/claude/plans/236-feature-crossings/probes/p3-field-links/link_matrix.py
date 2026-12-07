@@ -24,10 +24,14 @@ place is 1,2,3; the expected line comes from a Python list, never from a run:
 The rules that give the answers: `(B-Ref-Repoint)` — `cur = &cur.next` re-points, and the
 place it left is neither written nor released; `(B-OutOfLine)` — a whole write through a
 link or a `&` parameter IS the field write, and an `S?` field stored in line answers as a
-child does; `(B-Ref-Uniform)` — a link is used as its source is.  One cell kind is a
-REFUSAL by rule: a local link bound to a whole variable and then re-pointed to a field
-takes no whole write (`(B-OutOfLine)`: "has no one place such a write could land in").
+child does; `(B-Ref-Uniform)` — a link is used as its source is.  A local link bound to a
+whole variable and re-pointed to a field is no exception: the variable lives in a head node
+(C18 step 3), so the link names a field from its first bind on.
 """
+import sys
+if sys.argv[1:2] in (["-h"], ["--help"]):
+    print(__doc__.strip())
+    sys.exit(0)
 import os, resource, subprocess, sys, tempfile
 
 HEAD = """// Copyright (c) 2026 Jurjen Stellingwerff
@@ -57,7 +61,6 @@ DEPTHS = [0, 1, 3]
 OPS = ["read", "fieldwrite", "insert", "replace", "unlink", "clear", "walk", "fill2", "fill"]
 WHOLE = ("insert", "replace", "unlink", "clear", "fill2", "fill")
 STEPS = ("fill2", "fill")            # these re-point after their first write
-REFUSAL = "error: 'cur' is linked to a variable at one `&` bind and to a field at another"
 
 def model(depth, op):
     xs, got = [1, 2, 3], 0
@@ -99,8 +102,6 @@ def cell(start, walker, depth, op):
         body, r = statements("cur", depth, op)
         code = f"{setup}cur = &{place}; {body}"
         res = "{r}" if r else "0"
-        if start == "var" and op in WHOLE and (depth > 0 or op in STEPS):
-            expect = REFUSAL
     else:
         body, r = statements("slot", depth, op)
         if not body.strip() or op in ("read", "walk"):
@@ -146,7 +147,7 @@ def run(native, verbose, start, walker, pick):
             if pick and name not in pick:
                 continue
             f = os.path.join(d, name.replace(".", "_") + ".loft")
-            open(f, "w").write(text)
+            open(f, "w", encoding="utf-8").write(text)
             try:
                 p = subprocess.run([loft, "--native" if native else "--interpret", f], env=env, capture_output=True,
                                    text=True, cwd=d, preexec_fn=None if native else limit, timeout=300)
@@ -200,10 +201,10 @@ if __name__ == "__main__":
     elif a[:1] == ["gen"]:
         os.makedirs(a[1], exist_ok=True)
         for n, t, _ in cells():
-            open(os.path.join(a[1], n.replace(".", "_") + ".loft"), "w").write(t)
+            open(os.path.join(a[1], n.replace(".", "_") + ".loft"), "w", encoding="utf-8").write(t)
     elif a[:1] == ["run"]:
         pick = arg(a, "--cells")
-        pick = set(open(pick).read().split()) if pick else None
+        pick = set(open(pick, encoding="utf-8").read().split()) if pick else None
         sys.exit(run("--native" in a, "-v" in a, arg(a, "--start"), arg(a, "--walker"), pick))
     else:
         print(__doc__)

@@ -122,7 +122,8 @@ fn split_public(b: ir::Bundle, vr: opt_vr_layout::ValueRecords) -> boolean {
     if def.def_type != 1 || len(def.code) == 0 || !calls_any(def.code[0]!, to) {
       continue;
     }
-    b.data.definitions[def#index].code = [redirect_calls(def.code[0]!, to)];
+    nc = redirect_calls(def.code[0]!, to);
+    b.data.definitions[def#index].code = [nc];
   }
   true
 }

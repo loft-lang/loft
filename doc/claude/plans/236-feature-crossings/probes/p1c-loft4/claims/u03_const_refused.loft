@@ -1,0 +1,3 @@
+// EXPECT err: const
+struct A { const id: integer, n: integer }
+fn main() { a = A { id: 1, n: 2 }; b = A { id: 9, ..a }; println("{b.id}"); }

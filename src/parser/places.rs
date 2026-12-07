@@ -110,7 +110,20 @@ impl Parser {
                                 if matches!(t.unspan(), Value::Block(tb) if tb.name == "slot_tag_repoint")
                         )
                 }),
+            // `@FR-B-Ref-Lvalue`, `@FR-L-OutOfLine` — the tag read of a child slot below another
+            // (`b.root.right` read off `b.root`) names its slot into a borrowed temp first
+            // (`Parser::emit_nullable_slot_read`); the record it picks is the place the slot
+            // holds, so a field of it is a place when the slot it read is one.
+            Value::Block(bl) if bl.name == "nullable_slot_read" => matches!(
+                bl.operators.first().map(Value::unspan),
+                Some(Value::Set(_, read)) if Self::is_amp_place(read, data)
+            ),
             Value::CallRef(_, args) => args.iter().any(|a| Self::is_amp_place(a, data)),
+            // `@FR-B-Ref-Lvalue` — a field of a variant not proven held reads off a GUARDED
+            // receiver; the guard changes the receiver only, so the field is the place it was.
+            Value::If(..) => val
+                .variant_guarded_receiver(data)
+                .is_some_and(|recv| Self::is_amp_place(recv, data)),
             Value::Call(d_nr, args) => {
                 let def = data.def(*d_nr);
                 if def.returned_ref {
@@ -166,6 +179,35 @@ impl Parser {
         }
     }
 
+    /// P3-D8 — `slot = &slot.f` in a generic template, `slot` a `&` parameter of an open
+    /// instance held out of line and `slot.f` its child (`Parser::TV_FIELD`): the one link to
+    /// an open instance's field the instances lower (`Parser::repoint_slot_param`).  Any other
+    /// `&` of such a field stays refused.
+    pub(super) fn is_open_slot_repoint(&self, val: &Value) -> bool {
+        let target = self.assign_target;
+        target != u16::MAX
+            && self.vars.is_argument(target)
+            && self.data.slot_link_def(self.vars.tp(target)).is_some()
+            && matches!(val.unspan(), Value::Block(bl)
+                if bl.name == Self::TV_FIELD
+                    && matches!(bl.operators.last().map(Value::unspan), Some(Value::Var(r)) if *r == target))
+    }
+
+    /// P3-D8 — refuse a `&` to a field of a generic type's instance other than
+    /// [`Self::is_open_slot_repoint`]: the field has no position until the instance is known,
+    /// and only that step is lowered per instance.
+    pub(super) fn refuse_open_field_link(&mut self) {
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "inside a generic function a `&` link to a field of a generic type is \
+             taken only by a `&` parameter stepping into its own child \
+             (`slot = &slot.next`) — take this link in a function written for the \
+             concrete type"
+        );
+        self.amp_pending = false;
+    }
+
     /// Is this a read of a text FIELD or ELEMENT — `OpGetText(<place>, fld)` over a variable, a
     /// field or an element, the spelling `o.s` and `v[i]` of a `text` take?
     pub(super) fn is_text_place(&self, code: &Value) -> bool {
@@ -204,6 +246,64 @@ impl Parser {
         } else {
             None
         }
+    }
+
+    /// `@FR-B-Ref-Alias` — the link and the copy are the two answers a BINDING has, decided by
+    /// the spelling alone.  A `&` bind of a live binding that was bound plain would give it
+    /// both: `(B-Ref-Repoint)` re-points only a binding that IS a link, and the earlier plain
+    /// bind holds a copy.  So it is refused, on any path, as `text-link-kind` refuses a link
+    /// of two kinds.  The other order is `(B-Ref-Write)`: a plain bind of a live link writes
+    /// a whole value into the place it names.  A bind after the name's block ended is a new
+    /// binding with a variable of its own (`@FR-B-Scope`), so it never meets this.
+    /// `LOFT_NO_BIND_SPELLING_REFUSE=1` accepts the mix.
+    pub(crate) fn check_bind_spelling(&mut self, var_nr: u16, tp: &Type) {
+        if self.first_pass
+            || var_nr == u16::MAX
+            || var_nr >= self.vars.count()
+            || self.vars.is_argument(var_nr)
+            || self.vars.was_loop_var(var_nr)
+            || !matches!(
+                tp.base(),
+                Type::Reference(..) | Type::Enum(_, true, _) | Type::Vector(..)
+            )
+        {
+            return;
+        }
+        let link = self.amp_pending;
+        let prev = *self
+            .bind_spellings
+            .entry((self.context, var_nr))
+            .or_insert(link);
+        if prev || !link || crate::keys::env_set("LOFT_NO_BIND_SPELLING_REFUSE") {
+            return;
+        }
+        let name = self.vars.name(var_nr).to_string();
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            code = "link-of-a-copy",
+            "`{name}` was bound without `&`, so it holds a copy of its own; it cannot also link a place. Spell its first bind `&` to link both places in turn, or use a second name for the link"
+        );
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: format!("bind the link under a second name: `{name}_link = &…`"),
+            condition: Some(format!(
+                "`{name}` is meant to keep its own copy, and the place is wanted beside it"
+            )),
+            edit: None,
+            concept: "references",
+            concept_ref: "@F21",
+        });
+        self.lexer.fix_last(crate::diagnostics::Fix {
+            kind: crate::diagnostics::FixKind::Conditional,
+            title: format!("spell `{name}`'s first bind with `&`"),
+            condition: Some(format!(
+                "`{name}` is meant to name places in turn, writing through to each"
+            )),
+            edit: None,
+            concept: "references",
+            concept_ref: "@F21",
+        });
     }
 
     /// Record the kind a `&text` bind gives link `var_nr`: `store` for a text field or element,

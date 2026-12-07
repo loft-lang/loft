@@ -35,7 +35,7 @@ pub enum Syn {
   SVariant { pub at: integer, pub name: text, pub fields: vector<integer> },
   SAlias { pub at: integer, pub public: boolean, pub name: text, pub tp: integer?, pub size: integer? },
   // `end` is the token after the closing `}`, before an optional `;`.
-  SInterface { pub at: integer, pub public: boolean, pub name: text, pub members: vector<integer>, pub end: integer },
+  SInterface { pub at: integer, pub public: boolean, pub name: text, pub supers: vector<text> = [], pub members: vector<integer>, pub end: integer },
   SIType { pub at: integer, pub name: text, pub bounds: vector<text> },
   // `end` is the token after the member (before its optional `;`): where the Rust parser stands
   // when it records the member's definitions.
@@ -69,7 +69,8 @@ pub enum Syn {
   // ── expressions ──
   SBin { pub at: integer, pub op: text, pub l: integer, pub r: integer },
   SOpTail { pub at: integer, pub op: text, pub r: integer },
-  SIs { pub at: integer, pub e: integer?, pub variant: text, pub caps: vector<text>, pub has_caps: boolean },
+  SIs { pub at: integer, pub e: integer?, pub variant: text, pub caps: vector<text>, pub has_caps: boolean, pub negated: boolean = false, pub arms: vector<integer> = [] },
+  SIsArm { pub at: integer, pub enum_name: text, pub variant: text, pub caps: vector<text>, pub has_caps: boolean },
   SAs { pub at: integer, pub e: integer?, pub tp: integer?, pub checked: boolean },
   SUnary { pub at: integer, pub op: text, pub e: integer? },
   SMember { pub at: integer, pub e: integer?, pub name: text, pub args: vector<integer>, pub call: boolean },
@@ -884,12 +885,17 @@ fn alias_size(p: Syntax) -> integer? {
   }
 }
 
-// Interface <- 'interface' Ident '{' IMember* '}' ';'?                  parse_interface
+// Interface <- 'interface' Ident (':' Ident ('+' Ident)*)? '{' IMember* '}' ';'?   parse_interface
 fn interface_decl(p: Syntax) -> integer? {
   at = p.pos;
   match p {
+    [(pb: pub_mark)?, KwInterface, Ident { name }, Colon, s0: ident, (ss: more_bound)*, LBrace, (ms: interface_member)*, RBrace, (s: semi)?] => {
+      all = [s0];
+      all += ss;
+      add(p, SInterface { at: at, public: pb != null, name: name, supers: texts(p, all), members: ms, end: if s == null { p.pos } else { p.pos - 1 } })
+    },
     [(pb: pub_mark)?, KwInterface, Ident { name }, LBrace, (ms: interface_member)*, RBrace, (s: semi)?] =>
-      add(p, SInterface { at: at, public: pb != null, name: name, members: ms, end: if s == null { p.pos } else { p.pos - 1 } }),
+      add(p, SInterface { at: at, public: pb != null, name: name, supers: [], members: ms, end: if s == null { p.pos } else { p.pos - 1 } }),
     _ => null
   }
 }
@@ -1106,10 +1112,31 @@ fn void_if_ahead(p: Syntax) -> integer? {
     return null;
   }
   while i < len(p.src) && p.src[i] is KwIf {
-    // (The condition: up to the `{` at bracket depth 0.)
+    // (The condition: up to the `{` at bracket depth 0, skipping any capture / literal `{ … }`
+    // followed by `{`, `|` or another condition operator.)
     i += 1;
     depth = 0;
-    while i < len(p.src) && !(depth == 0 && p.src[i] is LBrace) {
+    while i < len(p.src) {
+      if depth == 0 && p.src[i] is LBrace {
+        bd0 = 0;
+        k = i;
+        while k < len(p.src) {
+          if p.src[k] is LBrace {
+            bd0 += 1;
+          } else if p.src[k] is RBrace {
+            bd0 -= 1;
+            if bd0 == 0 {
+              break;
+            }
+          }
+          k += 1;
+        }
+        if k + 1 < len(p.src) && (p.src[k + 1] is LBrace || p.src[k + 1] is Pipe || p.src[k + 1] is Dot) {
+          i = k + 1;
+          continue;
+        }
+        break;
+      }
       if p.src[i] is LParen || p.src[i] is LBracket {
         depth += 1;
       } else if p.src[i] is RParen || p.src[i] is RBracket {
@@ -1548,12 +1575,52 @@ fn cmp_tail(p: Syntax) -> integer? {
     [EqEq, r: bor_expr] => add(p, SOpTail { at: at, op: "==", r: r }),
     [Ne, r: bor_expr] => add(p, SOpTail { at: at, op: "!=", r: r }),
     [Le, r: bor_expr] => add(p, SOpTail { at: at, op: "<=", r: r }),
+    [Spaceship, r: bor_expr] => add(p, SOpTail { at: at, op: "<=>", r: r }),
     [Lt, r: bor_expr] => add(p, SOpTail { at: at, op: "<", r: r }),
     [Gt, AssignGlued, r: bor_expr] => add(p, SOpTail { at: at, op: ">=", r: r }),
     [Gt, r: bor_expr] => add(p, SOpTail { at: at, op: ">", r: r }),
-    [KwIs, Ident { name }, LBrace, (cs: ident)+(Comma), (_t: trailing_comma)?, RBrace, _b: brace_next] =>
-      add(p, SIs { at: at, e: null, variant: name, caps: texts(p, cs), has_caps: true }),
-    [KwIs, Ident { name }] => add(p, SIs { at: at, e: null, variant: name, caps: [], has_caps: false }),
+    [KwIs, (neg: is_not_mark)?, a0: is_arm, (rest: more_is_arm)*] => {
+      arms = [a0];
+      arms += rest;
+      first_v = match p.nodes[a0] { SIsArm { variant } => variant, _ => "" };
+      first_c: vector<text> = match p.nodes[a0] { SIsArm { caps } => caps, _ => [] };
+      any_cap = len([for ai in arms if match p.nodes[ai] { SIsArm { has_caps } => has_caps, _ => false } { 1 }]) > 0;
+      add(p, SIs { at: at, e: null, variant: first_v, caps: first_c, has_caps: any_cap, negated: neg != null, arms: arms })
+    },
+    _ => null
+  }
+}
+
+fn is_not_mark(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    ["not"] => at,
+    _ => null
+  }
+}
+
+fn is_cap_next(p: Syntax) -> integer? {
+  if p.src[p.pos] is LBrace || p.src[p.pos] is Pipe { p.pos } else { null }
+}
+
+fn is_arm(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    [Ident { name: en }, Scope, Ident { name: vn }, LBrace, (cs: ident)+(Comma), (_t: trailing_comma)?, RBrace, _b: is_cap_next] =>
+      add(p, SIsArm { at: at, enum_name: en, variant: vn, caps: texts(p, cs), has_caps: true }),
+    [Ident { name: en }, Scope, Ident { name: vn }] =>
+      add(p, SIsArm { at: at, enum_name: en, variant: vn, caps: [], has_caps: false }),
+    [Ident { name: vn }, LBrace, (cs: ident)+(Comma), (_t: trailing_comma)?, RBrace, _b: is_cap_next] =>
+      add(p, SIsArm { at: at, enum_name: "", variant: vn, caps: texts(p, cs), has_caps: true }),
+    [Ident { name: vn }] =>
+      add(p, SIsArm { at: at, enum_name: "", variant: vn, caps: [], has_caps: false }),
+    _ => null
+  }
+}
+
+fn more_is_arm(p: Syntax) -> integer? {
+  match p {
+    [Pipe, a: is_arm] => a,
     _ => null
   }
 }
@@ -1693,8 +1760,8 @@ fn fold(p: Syntax, l: integer, ts: vector<integer>) -> integer {
       SOpTail { at, op, r } => {
         acc = add(p, SBin { at: at, op: op, l: acc, r: r });
       },
-      SIs { at, variant, caps, has_caps } => {
-        acc = add(p, SIs { at: at, e: acc, variant: variant, caps: caps, has_caps: has_caps });
+      SIs { at, variant, caps, has_caps, negated, arms } => {
+        acc = add(p, SIs { at: at, e: acc, variant: variant, caps: caps, has_caps: has_caps, negated: negated, arms: arms });
       },
       SAs { at, tp } => {
         acc = add(p, SAs { at: at, e: acc, tp: tp, checked: false });
@@ -1952,8 +2019,8 @@ fn struct_lit(p: Syntax) -> integer? {
   at = p.pos;
   match p {
     [n: path, LBrace, DotDot, b: expr, (_t: trailing_comma)?, RBrace] => lit_node(p, at, n, [], b),
-    [n: path, LBrace, (fs: field_init)+(Comma), Comma, DotDot, b: expr, (_t: trailing_comma)?, RBrace] => lit_node(p, at, n, fs, b),
-    [n: path, LBrace, (fs: field_init)+(Comma), (_t: trailing_comma)?, RBrace] => lit_node(p, at, n, fs, null),
+    [n: path, LBrace, _s: shorthand_literal_allowed, (fs: struct_field_init)+(Comma), Comma, DotDot, b: expr, (_t: trailing_comma)?, RBrace] => lit_node(p, at, n, fs, b),
+    [n: path, LBrace, _s: shorthand_literal_allowed, (fs: struct_field_init)+(Comma), (_t: trailing_comma)?, RBrace] => lit_node(p, at, n, fs, null),
     [n: path, LBrace, RBrace, _ok: empty_literal_allowed] => lit_node(p, at, n, [], null),
     _ => null
   }
@@ -1961,6 +2028,36 @@ fn struct_lit(p: Syntax) -> integer? {
 
 fn lit_node(p: Syntax, at: integer, n: integer, fs: vector<integer>, base: integer?) -> integer {
   add(p, SStructLit { at: at, name: name_of(p, n), member: member_of(p, n), fields: fs, base: base })
+}
+
+// A `{` whose body is one bare field (`Name { x }`) is a struct literal only when the name is
+// CamelCase — the Rust parser's look-ahead (objects.rs peek_struct_literal_body, `is_camel_name`):
+// `if c { a } else { b }` is a condition and its body.  In a control head it is a literal only
+// when a body `{` follows its `}`: Rust also rules out a name it knows is no struct (the enum in
+// `for c in Ew { c }`, the constant in `for i in 0..N { i }`), which the syntax cannot see.
+// Every other body (`x: …`, `x, …`, `..b`) decides as before.
+fn shorthand_literal_allowed(p: Syntax) -> integer? {
+  i = p.pos;
+  if !(i + 1 < len(p.src) && p.src[i] is Ident && p.src[i + 1] is RBrace) {
+    return p.pos;
+  }
+  name = if i >= 2 { match p.src[i - 2] { Ident { name } => name, _ => "" } } else { "" };
+  if len(name) == 0 || name[0..1].is_lowercase() || name.contains("_") {
+    return null;
+  }
+  if p.head && !(i + 2 < len(p.src) && p.src[i + 2] is LBrace) {
+    return null;
+  }
+  p.pos
+}
+
+fn struct_field_init(p: Syntax) -> integer? {
+  at = p.pos;
+  match p {
+    [f: field_init] => f,
+    [Ident { name }] => add(p, SFieldInit { at: at, name: name, quoted: false, e: add(p, SName { at: at, name: name, member: "" }) }),
+    _ => null
+  }
 }
 
 // Field <- (Ident / Str) ':' OpExpr                               objects.rs parse_object_field

@@ -1,0 +1,21 @@
+// @FR-S-Inline × @FR-S-Format P3 — a 48-byte record table with removals written and read back
+// whole and by key.  k = 5i, v = i, tags [i], name "n{i}" for i in 0…2999; i mod 4 = 0 removed
+// (750): 2250 live, Σv = 4498500 − 4·280875 = 3375000 (and Σtags the same); k 5 is i = 1 ("n1"),
+// k 0 was removed.  Paged: k 10 (i = 2) is there, k 20 (i = 4) is not; one record loaded, "n2".
+// @EXPECT: image 2250 3375000 3375000 n1 true true false 1 n2
+struct Big { k: integer, v: integer, tags: vector<integer>, name: text }
+fn main() {
+  path = "{env_variable(\"TMPDIR\") ?? \"/tmp\"}/pln238-p3-image.store";
+  h: hash<Big[k]> = [];
+  for i in 0..3000 { h += [Big { k: i * 5, v: i, tags: [i], name: "n{i}" }]; }
+  for i in 0..3000 { if i % 4 == 0 { h[i * 5] = null; } }
+  if !store_persist_copy(h, path) { println("not written"); return; }
+  g: hash<Big[k]> = [];
+  if !store_load(g, path) { println("not loaded"); return; }
+  sv = 0; st = 0;
+  for e in g { sv += e.v; st += e.tags[0]; }
+  p: hash<Big[k]> = [];
+  ok1 = store_load_key(p, path, 10);
+  ok2 = store_load_key(p, path, 20);
+  println("image {len(g)} {sv} {st} {g[5].name} {g[0] == null} {ok1} {ok2} {len(p)} {p[10].name}");
+}

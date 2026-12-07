@@ -117,7 +117,10 @@ pub fn report(e: el::El, vars: el_vars::Vars, code: ir::Node, body: integer, end
     rpos = el::pos_at(e, at);
     ctx.tail_syn = rv;
     ctx.tail_ir = inner ?? ir::NdNull;
+    prev_un = e.ret_site_unsettled;
+    e.ret_site_unsettled = e.unsettled_sites.contains("{e.context}:ret:{at}");
     so = classify_site(e, vars, code, ls, ctx, dep);
+    e.ret_site_unsettled = prev_un;
     for v in so.shown {
       eprintln("state {pass} {rpos.line}:{rpos.pos} route {v}");
     }
@@ -131,7 +134,10 @@ pub fn report(e: el::El, vars: el_vars::Vars, code: ir::Node, body: integer, end
   // Step 4 — the body tail of a RECORD result: `classify_reference_delivery` decides how it is
   // delivered and which locals the ladder is asked about.
   if !(el_types::base(ret) is TyVector) && !keyed_return(ret) {
+    prev_tail_un = e.ret_site_unsettled;
+    e.ret_site_unsettled = e.unsettled_sites.contains("{e.context}:tail:{body}");
     record_tail(e, vars, code, body, end_tok, ctx, dep);
+    e.ret_site_unsettled = prev_tail_un;
     return;
   }
   // Step 1 — the body tail of a VECTOR result: as it stood before the lowering delivered it
@@ -441,6 +447,9 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
   // An attribute has nothing left to place: the return borrows it.
   a = name_index(ctx.names, n);
   if a >= 0 {
+    if buf_attr >= 0 && a != buf_attr && !el::def(e, e.context).attributes[a]!.hidden && e.ret_site_unsettled {
+      return says("Bind {{ buf_attr: {buf_attr}, buf_var: {buf_var}, substitute: false }}", buf_attr);
+    }
     chain = ctx.site == MID_RETURN && is_work_ref && !transitive && el::def(e, e.context).attributes[a]!.hidden;
     return says("MergeAttr {{ a: {a}, chain_site: {b(chain)} }}", a);
   }

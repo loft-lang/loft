@@ -129,7 +129,7 @@ pub fn collect_views_to_materialise(b: ir::Bundle, code: ir::Node, f: ir::Functi
   for o in w.out {
     v = o#index;
     nm = scope_fn::name(f, v);
-    if o >= 0 && !nm.starts_with("_plink") && !nm.starts_with("__vplace") {
+    if o >= 0 && !nm.starts_with("_plink") && !nm.starts_with("__vplace") && !nm.starts_with("__ref_") {
       res[v] = w.out_c[v]!;
     }
   }
@@ -935,9 +935,12 @@ fn link_set_repoints(b: ir::Bundle, f: ir::Function, var: integer, value: ir::No
       }
       nm = d!.name;
       ret_base = scope_fn::base(d!.returned[0] ?? ir::TyVoid);
-      ret_ref = (ret_base is TyReference) || (d!.returned_ref && (ret_base is TyRefVar));
       store_text = f.variables[var] != null && f.variables[var]!.store_text_link;
-      nm == "OpCreateStack" || nm == "OpVarRef" || (scalar_link && ret_ref) || store_text
+      nm == "OpCreateStack" || nm == "OpVarRef" || (d!.returned_ref && (ret_base is TyRefVar)) || (scalar_link && (ret_base is TyReference)) || store_text
+    },
+    NdCallRef { var: fv } => match scope_fn::base(scope_fn::tp(f, fv)) {
+      TyFunction { result, consts } => ((consts >> 32) & 1) != 0 && (scope_fn::base(result) is TyRefVar),
+      _ => false
     },
     _ => false
   }
@@ -1051,7 +1054,7 @@ fn record_target(w: VW, b: ir::Bundle, stmt: ir::Node) {
   }
   // A binding the loop ITERATES is not materialised (`Function::is_iteration_source`): the
   // parser mints it as `_vector_N` at the three loop-source sites and nowhere else.
-  if !viewish || (scope_fn::is_compiler_generated(w.f, var) && scope_fn::name(w.f, var).starts_with("_vector_")) {
+  if !viewish || w.f.variables[var]!.iteration_source || (scope_fn::is_compiler_generated(w.f, var) && scope_fn::name(w.f, var).starts_with("_vector_")) {
     return;
   }
   if scope_fn::name(w.f, var).starts_with("_mv_") {

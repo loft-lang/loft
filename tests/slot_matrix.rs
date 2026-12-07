@@ -111,9 +111,23 @@ family_gates! {
 /// @falsified-at: hand-measured — with `LOFT` naming origin/main @ ebff34f71 the sequence
 /// cells of loft#2671, #2673, #2674, #2677, #2681 and #2684 fail
 /// (`slot_matrix.py seq run --cells <their names>`); on the build with their fixes they pass.
+///
+/// Run in two halves (`--part`), each a test of its own: the whole gate took 319.6 s on
+/// main's Windows `[rest-c]` shard (run 47622595808), past the duration gate's 300 s.
 #[test]
 fn sequences_hold_their_baseline() {
-    run_gate(&["seq", "gate"], "the sequences");
+    run_gate(
+        &["seq", "gate", "--part", "0/2"],
+        "the sequences (first half)",
+    );
+}
+
+#[test]
+fn sequences_hold_their_baseline_second_half() {
+    run_gate(
+        &["seq", "gate", "--part", "1/2"],
+        "the sequences (second half)",
+    );
 }
 
 #[test]

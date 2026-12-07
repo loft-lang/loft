@@ -289,15 +289,15 @@ impl Parser {
             return None;
         }
         let field = args.first()?;
+        // @FR-B-RefType-Return — a call that hands back an out-of-line field's link word, by
+        // name or through a function value (`Parser::link_slot_call`).
+        if let Some(kt) = self.link_slot_call(field) {
+            return (kt != 0).then(|| (field.clone(), kt));
+        }
         let Value::Call(g, gargs) = field.unspan() else {
             return None;
         };
         let gdef = self.data.def(*g);
-        if gdef.returned_ref && gdef.returned_ref_ool {
-            // @FR-B-RefType-Return — a place-returning function returning an out-of-line field.
-            let kt = self.out_of_line_kt(gdef.returned());
-            return (kt != 0).then(|| (field.clone(), kt));
-        }
         if gdef.name() != "OpGetField" {
             return None;
         }
@@ -311,11 +311,73 @@ impl Parser {
     /// ARGUMENT or a record it built in the caller's buffer (`t.left = insert(t.left, k)`, the
     /// textbook recursion).  The result is bound as a borrow, never copied at the bind:
     /// `OpSetChildRec` copies what it must and leaves the child the field already holds as it
-    /// is.  Afterwards a result in a store that is neither the host's (the argument handed back)
-    /// nor the buffer's (the buffer filled in place) is the store the callee minted for this
-    /// call, and is released.  Lifted and copied at the bind instead, every write-back cost the
+    /// is.  Afterwards a result in a store that is neither the host's (the argument handed back,
+    /// which every argument it may answer is in: [`Self::answers_only_host_stores`]) nor the
+    /// buffer's (the buffer filled in place) is the store the callee minted for this call, and
+    /// is released.  Lifted and copied at the bind instead, every write-back cost the
     /// argument's whole subtree.
     fn write_back_call(&mut self, field: &Value, kt: i32, val: &Value) -> Option<Value> {
+        let (r, buf, host) = self.write_back_borrow(field, val)?;
+        let set = self.cl(
+            "OpSetChildRec",
+            &[field.clone(), Value::Var(r), Value::Int(kt)],
+        );
+        let distinct = self.cl("OpDistinctStore", &[Value::Var(r), Value::Var(host)]);
+        let release = self.cl("OpFreeRefIfDistinct", &[Value::Var(r), Value::Var(buf)]);
+        Some(v_block(
+            vec![
+                v_set(r, val.clone()),
+                set,
+                v_if(distinct, release, Value::Null),
+            ],
+            Type::Void,
+            "write_back_call",
+        ))
+    }
+
+    /// `@FR-B-OutOfLine` — may [`Self::write_back_call`]'s release read an answer in neither the
+    /// host's store nor the buffer's as the store the callee minted?  Only where every argument
+    /// the callee may answer is null or a projection of `host` itself
+    /// ([`projection_container_var`](crate::use_analysis::projection_container_var)): an
+    /// argument in any other store — a local, a parameter, an element of another container, a
+    /// call's temporary — has an owner in the caller, and the release freed it under that owner
+    /// (a store freed twice, or read after its free).  Such a call is written by the plain
+    /// assignment, which copies.  The arguments it may answer are the visible ones its return
+    /// names (`Def::returns_borrowed_view`); a `&` return, or a dep this cannot place, names
+    /// every argument.  `LOFT_NO_WRITE_BACK_FOREIGN_ARG=1` admits every argument.
+    fn answers_only_host_stores(&self, fn_nr: u32, args: &[Value], host: u16) -> bool {
+        let def = self.data.def(fn_nr);
+        let attrs = def.attributes();
+        let deps = def.returned().depend();
+        let every = def.returned_ref || deps.iter().any(|&d| attrs.get(d as usize).is_none());
+        let null = |a: &Value| match a.unspan() {
+            Value::Null => true,
+            Value::Call(f, xs) => xs.is_empty() && self.data.def(*f).name() == "OpNullRefSentinel",
+            _ => false,
+        };
+        attrs.iter().enumerate().all(|(i, attr)| {
+            let answered = !attr.hidden
+                && attr.typedef.base().heap_def_nr().is_some()
+                && (every || deps.iter().any(|&d| usize::from(d) == i));
+            !answered
+                || args.get(i).is_some_and(|a| {
+                    null(a)
+                        || matches!(a.unspan(), Value::Var(v) if *v == host)
+                        || crate::use_analysis::projection_container_var(&self.data, a)
+                            == Some(host)
+                })
+        })
+    }
+
+    /// The borrow [`Self::write_back_call`] binds a call's result to: `(r, buf, host)` — the
+    /// borrow, the call's return buffer and the field's host — when `val` is a call that may
+    /// answer an argument in the host's store ([`Self::answers_only_host_stores`]), with a
+    /// buffer it is handed.  `None` for any other value.
+    pub(crate) fn write_back_borrow(
+        &mut self,
+        field: &Value,
+        val: &Value,
+    ) -> Option<(u16, u16, u16)> {
         if self.first_pass {
             return None;
         }
@@ -340,6 +402,11 @@ impl Parser {
             }
         });
         let host = host?;
+        if !crate::keys::write_back_foreign_arg_off()
+            && !self.answers_only_host_stores(*fn_nr, args, host)
+        {
+            return None;
+        }
         let d = match self.vars.tp(buf).base() {
             Type::Reference(d, _) => *d,
             _ => return None,
@@ -352,21 +419,7 @@ impl Parser {
         // Read by the write and the guarded release alone: the call's result is delivered to it
         // as it is, on every backend — never the bind's copy (@PLN157 § V-g's elision).
         self.vars.mark_view_elided(r);
-        let set = self.cl(
-            "OpSetChildRec",
-            &[field.clone(), Value::Var(r), Value::Int(kt)],
-        );
-        let distinct = self.cl("OpDistinctStore", &[Value::Var(r), Value::Var(host)]);
-        let release = self.cl("OpFreeRefIfDistinct", &[Value::Var(r), Value::Var(buf)]);
-        Some(v_block(
-            vec![
-                v_set(r, val.clone()),
-                set,
-                v_if(distinct, release, Value::Null),
-            ],
-            Type::Void,
-            "write_back_call",
-        ))
+        Some((r, buf, host))
     }
 
     /// `@FR-R-Demote`, the PLACE clause — `o.f = T { …, g: o.f, … }`, where `f` and `g` are
@@ -517,7 +570,13 @@ impl Parser {
         let mut present_ops = if crate::parser::objects::direct_demote() {
             vec![self.cl(
                 "OpDemoteRec",
-                &[Value::Var(r), Value::Int(g_off), Value::Int(kt)],
+                &[
+                    Value::Var(r),
+                    Value::Int(g_off),
+                    Value::Int(kt),
+                    Value::Int(i32::from(u16::MAX)),
+                    Value::Int(i32::from(u16::MAX)),
+                ],
             )]
         } else {
             vec![v_set(placed, place), out, v_set(child, claim), back, free]
@@ -596,7 +655,7 @@ impl Parser {
     /// subtree lay inside the record the write replaces, which nothing reads afterwards — a
     /// view of it live across the write is copied at its bind, as for any write that may be
     /// null (B-Disturb).  `LOFT_NO_MOVE_CHILD=1` keeps the copy.
-    fn move_child(&mut self, field: &Value, kt: i32, val: &Value) -> Option<Value> {
+    pub(crate) fn move_child(&mut self, field: &Value, kt: i32, val: &Value) -> Option<Value> {
         if self.first_pass || kt <= 0 || !move_child_enabled() {
             return None;
         }
@@ -745,6 +804,26 @@ impl Parser {
         crate::data::v_block(vec![read_dnr, read_clos], tp.clone(), "fn_ref_field_read")
     }
 
+    /// `@FR-B-RefType-Return`, `@FR-T-Ref-Rep` — is the function being parsed a `-> &(…)`, whose
+    /// call names the `__tuple<…>` record its body returns?  Then a struct's tuple field it
+    /// reads may be that place (`fn pair(h: Holder) -> &(integer, integer) { h.p }`), so it is
+    /// read with its address as a `&` link's source is (@PLN236 P2-G3).  The read is the same
+    /// value either way; only a return of it peels the address.  `LOFT_NO_TUPLE_PLACE_RETURN=1`
+    /// reads it without, which refuses the function again.
+    fn returns_tuple_place(&self) -> bool {
+        if (self.context as usize) >= self.data.definitions.len()
+            || crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PLACE_RETURN").is_some())
+        {
+            return false;
+        }
+        let def = self.data.def(self.context);
+        // The declared `&(…)` is held as the record type with `returned_ref` beside it, the
+        // type `prepare_place_return_expr` peels a returned tuple read to.
+        def.returned_ref
+            && matches!(def.returned().base(), Type::Reference(t, _)
+                if self.data.def(*t).name().starts_with("__tuple<"))
+    }
+
     /// A struct field of tuple type, read member by member at the synthetic `__tuple<…>`
     /// record's own offsets — [`Self::get_val`]'s tuple arm.
     pub(super) fn get_tuple_field(
@@ -766,7 +845,7 @@ impl Parser {
         // a `tuple_field_place` block holding the field's `OpGetField` beside the
         // member-wise read, which `stored_tuple_dest` peels for the link (loft#1883).
         // The same value, and no work-ref, so both passes allocate alike.
-        let place = (self.amp_pending || self.tuple_place_wanted)
+        let place = (self.amp_pending || self.tuple_place_wanted || self.returns_tuple_place())
             && tuple_d_nr != u32::MAX
             && crate::data::ref_tuple_is_record(&elems_vec);
         let field = place.then(|| {
@@ -788,6 +867,10 @@ impl Parser {
         let mut tuple_elems = Vec::with_capacity(elems_vec.len());
         for (i, et) in elems_vec.iter().enumerate() {
             let elem_pos = pos + u32::from(offsets[i]);
+            if let Some(read) = self.out_of_line_tuple_member(tuple_d_nr, i, et, elem_pos, code) {
+                tuple_elems.push(read);
+                continue;
+            }
             // @PLN25 — a member declared `S?` is stored behind its tag, so its bytes
             // here are the discriminant followed by the payload.
             if let Some(tagged) = self.tuple_elem_tag_read(tuple_d_nr, i, code, elem_pos, et) {
@@ -1183,13 +1266,11 @@ impl Parser {
                 // so a saturating placeholder is safe and keeps the
                 // arithmetic well-defined across both profiles.
                 let elem_pos = base_pos.saturating_add(offsets[i]);
-                if let Some(tagged) =
-                    self.tuple_elem_tag_write(tuple_d_nr, i, ref_code, elem_pos, elem_tp, &value_i)
-                {
-                    ops.extend(tagged);
-                    continue;
-                }
-                ops.extend(self.emit_set_one_element(ref_code, elem_pos, elem_tp, value_i));
+                ops.extend(
+                    self.emit_tuple_member_write(
+                        tuple_d_nr, i, ref_code, elem_pos, elem_tp, value_i,
+                    ),
+                );
             }
             return ops;
         }
@@ -1265,15 +1346,66 @@ impl Parser {
         for (i, elem_tp) in elems_vec.iter().enumerate() {
             let elem_pos = base_pos.saturating_add(offsets[i]);
             let elem_val = Value::TupleGet(tmp, i as u16);
-            if let Some(tagged) =
-                self.tuple_elem_tag_write(tuple_d_nr, i, ref_code, elem_pos, elem_tp, &elem_val)
-            {
-                ops.extend(tagged);
-                continue;
-            }
-            ops.extend(self.emit_set_one_element(ref_code, elem_pos, elem_tp, elem_val));
+            ops.extend(
+                self.emit_tuple_member_write(tuple_d_nr, i, ref_code, elem_pos, elem_tp, elem_val),
+            );
         }
         ops
+    }
+
+    /// The write of tuple member `i` at `elem_pos`: a link word as a field's
+    /// ([`Self::out_of_line_tuple_member_write`]), a tagged `S?` behind its tag, else in line.
+    fn emit_tuple_member_write(
+        &mut self,
+        tuple_d_nr: u32,
+        i: usize,
+        ref_code: &Value,
+        elem_pos: u16,
+        elem_tp: &Type,
+        value: Value,
+    ) -> Vec<Value> {
+        if let Some(linked) =
+            self.out_of_line_tuple_member_write(tuple_d_nr, i, ref_code, elem_pos, elem_tp, &value)
+        {
+            return vec![linked];
+        }
+        if let Some(tagged) =
+            self.tuple_elem_tag_write(tuple_d_nr, i, ref_code, elem_pos, elem_tp, &value)
+        {
+            return tagged;
+        }
+        self.emit_set_one_element(ref_code, elem_pos, elem_tp, value)
+    }
+
+    /// `@FR-L-OutOfLine`, `@C182` — the write of tuple member `i` where it is a LINK WORD, the
+    /// mirror of [`Self::out_of_line_tuple_member`]: the struct field's own write
+    /// ([`Self::out_of_line_set`]) at the member's offset.  `None` for a member held in line.
+    /// Written in line, a record was copied over the four-byte word and its neighbours.
+    pub(crate) fn out_of_line_tuple_member_write(
+        &mut self,
+        tuple_d_nr: u32,
+        i: usize,
+        ref_code: &Value,
+        elem_pos: u16,
+        elem_tp: &Type,
+        value: &Value,
+    ) -> Option<Value> {
+        if self.first_pass
+            || tuple_d_nr == u32::MAX
+            || !self.data.field_is_out_of_line(tuple_d_nr, i)
+        {
+            return None;
+        }
+        let kt = self.out_of_line_kt(elem_tp);
+        let field = self.cl(
+            "OpGetField",
+            &[
+                ref_code.clone(),
+                Value::Int(i32::from(elem_pos)),
+                Value::Int(kt),
+            ],
+        );
+        Some(self.out_of_line_set(field, kt, value))
     }
 
     /// The tagged READ for tuple element `i`, or `None` when that element is not a tagged
@@ -1629,6 +1761,202 @@ impl Parser {
         }
     }
 
+    /// `@FR-H-RefHome` — the named local whose OWN record a stored reference is set to
+    /// (`R { r: p }`, `h.r = p!`), when there is one: its reassignment writes into that record
+    /// or removes it (`Parser::referenced_record_write`), where a new store would free it
+    /// under the reference.
+    pub(super) fn referenced_record_local(&self, val: &Value) -> Option<u16> {
+        let mut val = val.unspan();
+        if let Value::Block(b) = val {
+            val = b.operators.last()?.unspan();
+        }
+        let Value::Var(v) = val else {
+            return None;
+        };
+        (!self.vars.is_argument(*v)
+            && !self.vars.name(*v).starts_with("__")
+            && matches!(self.vars.tp(*v).base(), Type::Reference(_, _)))
+        .then_some(*v)
+    }
+
+    /// `@FR-H-RefHome` — a stored reference set to a tuple local's member (`R { r: t.0! }`,
+    /// `h.r = t.0`): the member's record is named by the reference, so a whole write of the
+    /// member is refused where the reference may still name it (@PLN236 P3-D28).
+    pub(super) fn note_member_home(&mut self, val: &Value) {
+        let mut v = val.unspan();
+        let mut stash = None;
+        if let Value::Block(b) = v {
+            for op in &b.operators {
+                if let Value::Set(x, rhs) = op.unspan()
+                    && let Value::TupleGet(t, k) = rhs.unspan()
+                {
+                    stash = Some((*x, *t, *k));
+                }
+            }
+            if let Some(last) = b.operators.last() {
+                v = last.unspan();
+            }
+        }
+        let member = match v {
+            Value::TupleGet(t, k) => Some((*t, *k)),
+            Value::Var(x) => stash.filter(|(s, _, _)| s == x).map(|(_, t, k)| (t, k)),
+            _ => None,
+        };
+        if let Some((t, k)) = member
+            && !self.vars.is_argument(t)
+        {
+            let key = (self.context, t, k);
+            self.referenced_members.insert(key);
+            if !self.first_pass {
+                self.referenced_members_seen.insert(key);
+            }
+        }
+    }
+
+    /// `@FR-H-LongRef` (@PLN236 P3-D25) — refuse a stored reference set to a record held in line
+    /// in a TUPLE element of a vector (`R { r: v[1].0 }`): a struct element holding a referenced
+    /// type is linked, so its records keep their place, but a tuple stays in line, so the
+    /// vector moves the record when an element before it is removed and the reference then
+    /// reads its neighbour.  A tuple PARAMETER's member is refused too: the parameter is passed
+    /// borrowed, and the caller's tuple may be such an element.
+    pub(super) fn refuse_reference_into_a_tuple_element(&mut self, val: &Value) {
+        if self.first_pass {
+            return;
+        }
+        let mut v = val.unspan();
+        if let Value::Block(b) = v
+            && let Some(Value::Var(x)) = b.operators.last().map(Value::unspan)
+        {
+            let set = b.operators.iter().find_map(|o| match o.unspan() {
+                Value::Set(y, rhs) if y == x => Some(rhs.unspan()),
+                _ => None,
+            });
+            if let Some(rhs) = set {
+                v = rhs;
+            }
+        }
+        // The vector the record sits in, when its elements are tuples: named by a variable, a
+        // field (its database type), or the view a loop variable is of one of its elements.
+        let vector: Option<String> = loop {
+            match v {
+                Value::Call(d, a) => match self.data.def(*d).name() {
+                    "OpGetField" | "OpRefFromChildRec" => match a.first() {
+                        Some(base) => v = base.unspan(),
+                        None => return,
+                    },
+                    "OpGetVector"
+                    | "OpGetVectorNullable"
+                    | "OpVectorRef"
+                    | "OpVectorRefNullable" => match a.first().map(Value::unspan) {
+                        Some(Value::Var(x))
+                            if matches!(self.vars.tp(*x).base(),
+                                    Type::Vector(e, _) if matches!(e.base(), Type::Tuple(_))) =>
+                        {
+                            break Some(self.vars.name(*x).to_string());
+                        }
+                        Some(Value::Call(f, fa))
+                            if self.data.def(*f).name() == "OpGetField"
+                                && let Some(Value::Int(kt)) = fa.get(2).map(Value::unspan)
+                                && self.vector_of_tuples(*kt) =>
+                        {
+                            break None;
+                        }
+                        _ => return,
+                    },
+                    _ => return,
+                },
+                // A tuple parameter is passed borrowed: the caller's tuple may be an element.  Its
+                // owned shadow (`__tp_t`) holds the member as a view of the parameter.
+                Value::TupleGet(t, k)
+                    if let Some(param) = self.tuple_member_of_a_parameter(*t, *k) =>
+                {
+                    let name = self.vars.name(param).to_string();
+                    diagnostic!(
+                        self.lexer,
+                        Level::Error,
+                        "a stored reference cannot name a record inside the tuple parameter \
+                         `{name}`: the caller's tuple may be an element of a vector, which moves \
+                         it. Pass the record itself (`{name}.0`) as a parameter of its own"
+                    );
+                    return;
+                }
+                Value::Var(x)
+                    if let Type::Reference(d, deps) = self.vars.tp(*x).base()
+                        && !deps.is_empty()
+                        && self.data.def(*d).name().starts_with("__tuple<") =>
+                {
+                    break None;
+                }
+                _ => return,
+            }
+        };
+        let of = vector.map_or_else(|| "a vector".to_string(), |n| format!("`{n}`"));
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "a stored reference cannot name a record inside an element of {of}: its elements \
+             are tuples, which the vector moves when it changes, and the reference would read \
+             another element. Make the element a struct (`struct E {{ … }}`), whose records keep \
+             their place"
+        );
+    }
+
+    /// The parameter whose tuple member `t.k` is: `t` itself, or its owned shadow `__tp_<name>`
+    /// (loft#1278), whose record members are still the caller's.
+    fn tuple_member_of_a_parameter(&self, t: u16, k: u16) -> Option<u16> {
+        let param = if self.vars.is_argument(t) {
+            t
+        } else {
+            // The body's `t` names the shadow, so the parameter is found among the arguments.
+            let name = self.vars.name(t).strip_prefix("__tp_")?;
+            (0..self.vars.count())
+                .find(|p| self.vars.is_argument(*p) && self.vars.name(*p) == name)?
+        };
+        let Type::Tuple(members) = self.vars.tp(param).base() else {
+            return None;
+        };
+        matches!(members.get(usize::from(k))?.base(), Type::Reference(_, _)).then_some(param)
+    }
+
+    /// Is database type `kt` a vector whose elements are tuples, laid out in line?
+    fn vector_of_tuples(&self, kt: i32) -> bool {
+        let Ok(kt) = usize::try_from(kt) else {
+            return false;
+        };
+        let types = &self.database.types;
+        matches!(types.get(kt).map(|t| &t.parts),
+            Some(crate::database::Parts::Vector(c))
+                if types.get(*c as usize).is_some_and(|t| t.name.starts_with("__tuple<")))
+    }
+
+    /// `@FR-H-RefHome`, `@FR-H-Removed` — refuse the whole write `t.k = …` of a tuple local's
+    /// member a stored reference names: the member owns its record, so a null or a new value
+    /// frees the record the reference still reads (@PLN236 P3-D28).  Where the reference is
+    /// made AFTER the write in source order and no `for` loop holds the write, nothing names
+    /// the record yet.  `(H-RefHome)` keeps a named local's record in place instead
+    /// (`referenced_record_write`); a member has no such lowering, so it is refused.
+    pub(super) fn refuse_referenced_member_write(&mut self, t: u16, k: u16) {
+        let key = (self.context, t, k);
+        // `LOFT_NO_MEMBER_HOME_REFUSAL=1` lets the write through: the bisect step, and the
+        // build the store checker is held to (`STORE_RECORDS.md` § Every new defect).
+        if self.first_pass
+            || crate::env_once!(std::env::var_os("LOFT_NO_MEMBER_HOME_REFUSAL").is_some())
+            || !(self.referenced_members_seen.contains(&key)
+                || (self.in_loop && self.referenced_members.contains(&key)))
+        {
+            return;
+        }
+        let name = self.vars.name(t).to_string();
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "cannot give `{name}.{k}` a new value while a stored reference names its record — \
+             the record would be freed under the reference. Write its fields instead \
+             (`{name}.{k}.field = …`), or hold the record in a variable of its own and store a \
+             reference to that"
+        );
+    }
+
     // The field is addressed by `(d_nr, f_nr, d_pos)` and the write by `(ref_code, val_code)`;
     // `emit_check` and `elm_override` are the two independent switches over that. Bundling them
     // would name a struct after this one call site.
@@ -1953,8 +2281,20 @@ impl Parser {
                 }
                 // `@FR-H-RefHome` — on both passes and either arm below: pass 1 may take the
                 // copy arm for a write pass 2 lowers as a stored reference.
-                if let Some(v) = self.referenced_vector_local(&val_code) {
+                // A record local only through a stored `reference<T>` (non-empty deps): an
+                // owned field takes the record (`@FR-H-Move`), and a closure's capture record
+                // shares the local it captures (`@FR-L-CapRebind`).
+                if !deps.is_empty() && !self.data.def(d_nr).name().starts_with("__closure") {
+                    self.note_member_home(&val_code);
+                    self.refuse_reference_into_a_tuple_element(&val_code);
+                }
+                if let Some(v) = self.referenced_vector_local(&val_code).or_else(|| {
+                    (!deps.is_empty() && !self.data.def(d_nr).name().starts_with("__closure"))
+                        .then(|| self.referenced_record_local(&val_code))
+                        .flatten()
+                }) {
                     self.referenced_locals.insert((self.context, v));
+                    self.vars.set_observed(v);
                 }
                 if deps.is_empty() {
                     // The value is a 12-byte DbRef; OpSetInt would only read 4 bytes of it.
@@ -2087,6 +2427,6 @@ fn move_child_enabled() -> bool {
 }
 
 /// `@FR-R-InPlaceLiteral`'s out-of-line clause; `LOFT_NO_CHILD_LITERAL=1` keeps the copy.
-fn child_literal_enabled() -> bool {
+pub(crate) fn child_literal_enabled() -> bool {
     !crate::env_once!(std::env::var("LOFT_NO_CHILD_LITERAL").is_ok_and(|v| v != "0"))
 }

@@ -797,6 +797,23 @@ fn emit_ownership(
                  interpreter orphans it"
             )?;
         }
+        // @PLN239 P1c — one line per closure build: the class its release reads.
+        // `pass` names a build whose record type today's per-pass confinement admits
+        // (`pass_confined_records`): each such build must class `Confined`.
+        let classes = crate::scopes::closure_classes(data, vars, def.code());
+        if !classes.is_empty() {
+            let pass = crate::scopes::pass_confined_records(data, vars, def.code());
+            for (rec, class) in classes {
+                let admitted = matches!(vars.tp(rec).base(),
+                    crate::data::Type::Reference(r, _) if pass.contains(r));
+                writeln!(
+                    w,
+                    "  build {} class={class:?}{}",
+                    vars.name(rec),
+                    if admitted { " pass" } else { "" }
+                )?;
+            }
+        }
         writeln!(w, "  {:<4} {:<4} {:<22} ownership", "#", "arg", "name")?;
         writeln!(w, "  {}", "-".repeat(66))?;
         for v in 0..vars.count() {

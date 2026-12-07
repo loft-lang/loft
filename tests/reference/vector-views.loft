@@ -1,33 +1,33 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @PAGE: LOFT_DATA.md § Vectors — a bind to an element is a VIEW of that slot, so a swap through a
-// temp loses one record, and a view used after the vector changed is a copy taken first.
+// @PAGE: LOFT_DATA.md § Vectors — a bind to an element COPIES that slot's record (`@FR-B-Copy`), so
+// a swap through a temp swaps, and `&` is the spelling that writes the slot.
 // The refusal of `&` to a keyed element is in vector-views-refused.loft.
 
 struct Box { n: integer }
 struct Keyed { key: integer, n: integer }
 
-fn test_a_swap_through_a_temp_duplicates_one_record() {
+fn test_a_swap_through_a_temp_swaps() {
   v = [Box { n: 10 }, Box { n: 20 }, Box { n: 30 }];
   j = 0;
   k = 2;
-  tmp = v[j];     // a view of slot j
-  v[j] = v[k];    // copies k's record INTO slot j — tmp now reads k's record
-  v[k] = tmp;     // writes k's record back: j's record is LOST, k's DUPLICATED
-  assert((v[0].n ?? -1) == 30 and (v[2].n ?? -1) == 30, "slot j's record is lost and k's is duplicated");
+  tmp = v[j];     // a copy of slot j's record
+  v[j] = v[k];    // copies k's record into slot j
+  v[k] = tmp;     // and j's into slot k: the two records swap
+  assert((v[0].n ?? -1) == 30 and (v[2].n ?? -1) == 10, "the records swapped");
 }
 
-fn test_a_view_finished_before_the_change_writes_through() {
+fn test_a_link_finished_before_the_change_writes_the_slot() {
   v = [Box { n: 1 }, Box { n: 2 }, Box { n: 3 }];
-  c = v[0];  c.n = 99;  v.remove(2);   // no copy — `c` is done before `v` changes
-  assert((v[0].n ?? -1) == 99 and len(v) == 2, "the write through the view reached the slot");
+  c = &v[0];  c.n = 99;  v.remove(2);  // `&` writes the slot; the link is done before `v` changes
+  assert((v[0].n ?? -1) == 99 and len(v) == 2, "the write through the link reached the slot");
 }
 
-fn test_a_view_used_after_the_change_is_a_copy() {
+fn test_a_plain_bind_is_its_own_copy() {
   v = [Box { n: 1 }, Box { n: 2 }, Box { n: 3 }];
-  c = v[0];  v.remove(2);  c.n = 99;   // copied — `c` is used after `v` changed
-  assert(c.n == 99 and (v[0].n ?? -1) == 1, "the late write lands in `c`'s own copy, not the slot");
+  c = v[0];  v.remove(2);  c.n = 99;   // a copy: the write stays in `c`
+  assert(c.n == 99 and (v[0].n ?? -1) == 1, "the write lands in `c`'s own copy, not the slot");
 }
 
 fn shift(idx: integer, all: &vector<Box>) { all.remove(0); all[idx - 1].n = 99; }

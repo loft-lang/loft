@@ -374,9 +374,9 @@ fn a_copy_that_cannot_lease_stays_refused() {
 /// value it copied however the caller's store is written afterwards.  The borrow elision used to
 /// prove that from `s`'s own name staying unwritten, and every route below wrote the store without
 /// naming `s`: `u` then read `9` instead of `1`.  Two parameters are never proven apart (`f(s, s)`,
-/// and a view of one, `o.inn` beside `o`); a closure writes through to its capture, called here or
-/// by a named function; a function reference runs code the body cannot see; and a generator lets
-/// the caller write between two resumes.  The CONTROLS keep the elision: a read-only copy beside an
+/// and a link into one, `&o.inn` beside `o` — a plain bind of it is a copy of its own); a closure
+/// writes through to its capture, called here or by a named function; a function reference runs
+/// code the body cannot see; and a generator lets the caller write between two resumes.  The CONTROLS keep the elision: a read-only copy beside an
 /// unwritten parameter, or a written SCALAR one, runs no hook and no drop for the copy.
 #[test]
 fn an_elided_copy_reads_its_own_value_when_the_callers_store_is_written() {
@@ -405,14 +405,14 @@ fn an_elided_copy_reads_its_own_value_when_the_callers_store_is_written() {
         ),
         (
             "view_of_param",
-            "fn f(s: SI, t: O) { u = s.v; w = t.inn; w.v[0] = 9; println(\"R{u[0]} {s.v[0]}\"); }\n\
+            "fn f(s: SI, t: O) { u = s.v; w = &t.inn; w.v[0] = 9; println(\"R{u[0]} {s.v[0]}\"); }\n\
              fn main() { o = O { inn: SI { v: [1, 2], n: 0 } }; f(o.inn, o); \
              println(\"back {o.inn.v[0]}\"); }",
             "R1 9 back 9",
         ),
         (
             "view_to_callee",
-            "fn f(s: SI, t: O) { u = s.v; w = t.inn; grow(w); println(\"R{u[0]} {s.v[0]}\"); }\n\
+            "fn f(s: SI, t: O) { u = s.v; w = &t.inn; grow(w); println(\"R{u[0]} {s.v[0]}\"); }\n\
              fn main() { o = O { inn: SI { v: [1, 2], n: 0 } }; f(o.inn, o); \
              println(\"back {o.inn.v[0]}\"); }",
             "R1 9 back 9",

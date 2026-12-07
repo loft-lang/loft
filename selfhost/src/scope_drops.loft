@@ -55,6 +55,44 @@ pub fn drop_hook(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, v: integ
   ir::NdIf { cond: live, t: ir::NdCall { def_nr: nr, args: [ir::NdVar { n: v }] }, f: ir::NdNull }
 }
 
+// port: drops.rs fn scope_hook_var — the variable whose scope-end hook `op` is (-1 for none).
+pub fn scope_hook_var(s: scope_scan::Scopes, b: ir::Bundle, op: ir::Node) -> integer {
+  match scope_fn::unspan(op) {
+    NdIf { cond, t, f } => {
+      if !(scope_fn::unspan(f) is NdNull) {
+        return -1;
+      }
+      w = match scope_fn::unspan(cond) {
+        NdCall { def_nr, args } => if def_nr == s.ops.conv_bool_from_ref && len(args) > 0 {
+          match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -1 }
+        } else { -1 },
+        _ => -1
+      };
+      if w < 0 {
+        return -1;
+      }
+      match scope_fn::unspan(t) {
+        NdCall { def_nr: hook, args: hargs } => {
+          x = if len(hargs) > 0 { match scope_fn::unspan(hargs[0]!) { NdVar { n } => n, _ => -1 } } else { -1 };
+          if x != w || hook < 0 || hook >= len(b.data.definitions) {
+            return -1;
+          }
+          hd = b.data.definitions[hook]!;
+          cascade_only = len(env_variable("LOFT_NO_OWN_HOOK_GUARD")) > 0;
+          hook_ok = if cascade_only {
+            hd.name.ends_with("_OpDropAll")
+          } else {
+            hd.def_type == 1 && (hd.name.ends_with("_OpDrop") || hd.name.ends_with("_OpDropAll") || hd.name.ends_with("_OpDropAllExcept"))
+          };
+          if hook_ok { w } else { -1 }
+        },
+        _ => -1
+      }
+    },
+    _ => -1
+  }
+}
+
 // port: data.rs fn keyed_frames_name — `__frames_<Type::name>` for a keyed collection type.
 pub fn keyed_frames_walk_nr(b: ir::Bundle, t: ir::TypeT) -> integer {
   kn = match scope_fn::base(t) {

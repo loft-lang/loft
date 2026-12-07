@@ -1275,7 +1275,11 @@ impl Parser {
         // the two types are the same and nothing else would convert it.  Only a STORE: a
         // comparison or a null test asks the slot itself.
         if !self.store_ctx.is_empty() && matches!(should, Type::Optional(_)) {
-            self.read_through_enum_slot(code, is_type);
+            if self.returning_enum_slot() {
+                self.enum_slot_exit(code, is_type);
+            } else {
+                self.read_through_enum_slot(code, is_type);
+            }
         }
         // A tuple's members are narrow slots of their own (`narrow_tuple_members`).
         if !self.first_pass
@@ -1450,7 +1454,12 @@ impl Parser {
                     // The caret goes on the value when it carries its own position — the arm
                     // the cure describes first, then the value itself: that is the code the
                     // cure rewrites, where the slot is only where it lands.
-                    let cure = self.null_cure(code, &what, &inner.source_name(&self.data));
+                    let cure = self.null_cure(
+                        code,
+                        &what,
+                        &inner.source_name(&self.data),
+                        matches!(should.base(), Type::RefVar(_)),
+                    );
                     let at = cure
                         .as_ref()
                         .and_then(|(_, at)| *at)
@@ -1931,6 +1940,7 @@ impl Parser {
                 if let Some(linked) = self.slot_cell_argument(should, &orig) {
                     *code = linked;
                 } else if let Value::Var(v) = orig {
+                    self.note_linked_local(v);
                     // @PLN167 decision 1 — handed to a `&` parameter, a narrow local holds its
                     // field encoding from here on (`Variable::linked_narrow`).
                     self.vars.set_linked_narrow(v);

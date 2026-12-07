@@ -783,6 +783,106 @@ PYEOF
     fi
 done
 
+# Every version this run publishes must be INSTALLABLE from the index it is about to sign:
+# each dependency range needs a live (unyanked) release that satisfies it, and that release
+# must be installable too.  A dependency skipped above (a refused floor, a failed package)
+# is absent, and its dependents were otherwise published anyway — hex_way 0.1.9 was refused
+# for its hex_edge floor while hex_roof 0.1.12 and hex_draw 0.1.12, which need it, went in,
+# so neither could be installed and every later hex_* PR's compat check failed on them.
+# Checked once all of this run's publishes are in, so the order they ran in does not matter;
+# a version dropped here takes its own dependents with it.
+if [ ${#EXPECTS[@]} -gt 0 ]; then
+    unsat=$(python3 - "$REG_DIR/index.json" "${EXPECTS[@]}" <<'UNSAT'
+import json, sys
+# `index_path, *published = …`: the run's own new versions, `name@ver`.
+index_path, *published = sys.argv[1:]
+index = json.load(open(index_path))
+packages = index["packages"]
+
+
+def vkey(v):
+    return [int(p) if p.isdigit() else -1 for p in v.split(".")]
+
+
+def satisfies(rng, v):
+    for part in (p.strip() for p in rng.split(",")):
+        if not part or part == "*":
+            continue
+        for op in (">=", "<=", ">", "<", "="):
+            if part.startswith(op):
+                bound = vkey(part[len(op):].strip())
+                k = vkey(v)
+                if not {">=": k >= bound, "<=": k <= bound, ">": k > bound,
+                        "<": k < bound, "=": k == bound}[op]:
+                    return False
+                break
+        else:
+            if vkey(v) != vkey(part):
+                return False
+    return True
+
+
+dropped = {}  # (name, ver) -> why
+
+
+def live(name):
+    pkg = packages.get(name) or {}
+    yanked = set(pkg.get("yanked") or [])
+    return [v for v in (pkg.get("versions") or {})
+            if v not in yanked and (name, v) not in dropped and "-" not in v]
+
+
+def installable(name, ver, seen):
+    """Can `name ver` be installed: every dependency resolved to its newest satisfying live
+    release, which is installable in turn?  A cycle is not a refusal."""
+    if (name, ver) in seen:
+        return None
+    seen = seen | {(name, ver)}
+    for dep, rng in sorted(((packages[name]["versions"][ver].get("deps")) or {}).items()):
+        cands = sorted((v for v in live(dep) if satisfies(rng, v)), key=vkey)
+        if not cands:
+            return f"{dep} {rng}: no release in the index satisfies it"
+        why = installable(dep, cands[-1], seen)
+        if why:
+            return f"{dep} {rng} resolves to {cands[-1]}, which cannot be installed ({why})"
+    return None
+
+
+mine = [tuple(p.rsplit("@", 1)) for p in published]
+changed = True
+while changed:
+    changed = False
+    for name, ver in mine:
+        if (name, ver) in dropped or ver not in (packages.get(name) or {}).get("versions", {}):
+            continue
+        why = installable(name, ver, frozenset())
+        if why:
+            dropped[(name, ver)] = why
+            changed = True
+
+for (name, ver), why in dropped.items():
+    del packages[name]["versions"][ver]
+    if not packages[name]["versions"]:
+        del packages[name]
+    print(f"{name}@{ver}\t{why}")
+if dropped:
+    json.dump(index, open(index_path, "w"), indent=2, ensure_ascii=False)
+    open(index_path, "a").write("\n")
+UNSAT
+    ) || { echo "  ⚠ the installability check failed to run — refusing to sign"; exit 1; }
+    while IFS=$'\t' read -r nv why; do
+        [ -n "$nv" ] || continue
+        echo "  ⚠ $nv could not be installed from this index — $why; not published"
+        n="${nv%@*}"; v="${nv##*@}"
+        SKIPPED_LIBS+=("$n-$v")
+        kept=(); for e in "${EXPECTS[@]}"; do [ "$e" = "$nv" ] || kept+=("$e"); done
+        EXPECTS=(${kept[@]+"${kept[@]}"})
+        kept=(); for p in "${published[@]}"; do [ "$p" = "$n-$v" ] || kept+=("$p"); done
+        published=(${kept[@]+"${kept[@]}"})
+        # A metadata refresh the fold made stays in the index, so its `--expect-meta` stays too.
+    done <<< "$unsat"
+fi
+
 # Summary — never drop a skip silently.
 if [ "${#SKIPPED_PRS[@]}" -gt 0 ] || [ "${#SKIPPED_LIBS[@]}" -gt 0 ] || [ "$n_blocked" != 0 ]; then
     echo

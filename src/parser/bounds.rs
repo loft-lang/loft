@@ -215,7 +215,8 @@ impl Parser {
     /// `(G-Sat-Print)`, `@FR-G-Sat-Print` — does `(F-Render)` format `concrete_nr` out of the
     /// box when it declares no `to_text` of its own: a concrete struct (excluding synthetic
     /// `__tuple<…>` and uninstantiated type-variable placeholders), an enum or variant, a
-    /// `vector`, or a generator handle (its kind)?
+    /// `vector` or a keyed collection (the list of its records), or a generator handle (its
+    /// kind)?
     pub(super) fn structurally_printable(&self, concrete_nr: u32) -> bool {
         if self.data.is_type_var_placeholder(concrete_nr) {
             return false;
@@ -226,7 +227,10 @@ impl Parser {
             DefType::Enum | DefType::EnumValue => true,
             // A generator handle renders as its kind (loft#1585): the bound follows the
             // formatter (`@C177`, one predicate).
-            _ => name == "vector" || name == "iterator",
+            _ => matches!(
+                name,
+                "vector" | "iterator" | "hash" | "sorted" | "index" | "spatial" | "trie"
+            ),
         }
     }
 
@@ -1494,6 +1498,26 @@ impl Parser {
                     .map(|(t, a)| Self::resolve_type_var_in(data, t, tv_nr, a, false))
                     .find(|r| !r.is_unknown())
                     .unwrap_or(Type::Unknown(0))
+            }
+            // `@FR-C-Var`, `@FR-G-Type` — a VARIANT of an instance (`o = Yes { v: 5 }` is
+            // `Opt<integer>`'s `Yes`) satisfies its enum, so against an open `Opt<T>` it binds
+            // through that enum's arguments, as an annotated `o: Opt<integer>` does.  Read as
+            // itself it related to nothing, and `has(o)` was refused ("cannot tell what T is")
+            // though the literal's field names T (@PLN236 P2-G1).
+            // `LOFT_NO_VARIANT_TYPE_BIND=1` reads the variant alone again.
+            Type::Reference(o, _) | Type::Enum(o, _, _)
+                if data.is_open_instance(*o)
+                    && data.def(*o).instance_of != u32::MAX
+                    && let Type::Reference(c, deps) = concrete_tp.base()
+                    && data.def_type(*c) == DefType::EnumValue
+                    && data.def(*c).parent != u32::MAX
+                    && data.def(data.def(*c).parent).instance_of == data.def(*o).instance_of
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_NO_VARIANT_TYPE_BIND").is_some()
+                    ) =>
+            {
+                let parent = Type::Enum(data.def(*c).parent, true, deps.clone());
+                Self::resolve_type_var_in(data, template_tp, tv_nr, &parent, value)
             }
             Type::Reference(o, _) | Type::Enum(o, _, _)
                 if data.is_open_instance(*o)

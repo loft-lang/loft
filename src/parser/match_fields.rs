@@ -38,6 +38,7 @@ impl Parser {
         let bound = self.pattern_field_value(variant_def_nr, attr_idx, subject_val.clone());
         if v_nr != u16::MAX {
             self.vars.defined(v_nr);
+            self.vars.pattern_captures.insert(v_nr);
             // loft#1160 — remember which field this binding projects, so a
             // write spelled through it can take the field path and reach the
             // linked group the field belongs to.
@@ -1846,6 +1847,25 @@ impl Parser {
             }
         }
     }
+    /// `@FR-H-RefHome`, `@FR-H-Removed` — a null written into a referenced home local: each
+    /// reference that still names its record is set to null before the null frees its store.
+    fn insert_home_removals(&mut self, removals: &[crate::scopes::HomeRemoval]) {
+        let mut removing: Vec<u32> = removals
+            .iter()
+            .map(|r| r.d_nr)
+            .filter(|&d| !self.data.def(d).variables.done)
+            .collect();
+        removing.sort_unstable();
+        removing.dedup();
+        for d in removing {
+            let here: Vec<&crate::scopes::HomeRemoval> =
+                removals.iter().filter(|r| r.d_nr == d).collect();
+            let mut code =
+                std::mem::replace(&mut self.data.definitions[d as usize].code, Value::Null);
+            crate::scopes::insert_home_removals(&self.data, &mut code, &here);
+            self.data.definitions[d as usize].code = code;
+        }
+    }
 
     /// Refuse container reshapes while a `&` reference into the container is still live
     /// ([loft#779](https://github.com/loft-lang/loft/issues/779)).
@@ -1859,7 +1879,15 @@ impl Parser {
     /// on `self.lexer`. Passes `self.database` alongside `self.data` so `Stores::field_position`
     /// can match field-number growths against byte-offset views using the struct layouts
     /// registered during declaration (`u16::MAX` when unknown).
+    ///
+    /// @C191 — first a `&` element link is bound again after each append it follows
+    /// (`scopes::link_reaim`), so the refusal reads the re-bound body.
     pub(crate) fn check_reshape_under_reference(&mut self) {
+        crate::scopes::reaim_element_links(&mut self.data, &self.database);
+        self.refuse_reshape_under_reference();
+    }
+
+    fn refuse_reshape_under_reference(&mut self) {
         for r in crate::scopes::reshape_refusals(&self.data, &self.database) {
             let pos = crate::lexer::Position {
                 file: crate::lexer::intern_file(&r.file),
@@ -1949,6 +1977,7 @@ impl Parser {
                     .add_ref_evacuation(e.holder, e.fld, owner, e.tp);
             }
         }
+        self.insert_home_removals(&found.removals);
         let mut fresh: Vec<u32> = found
             .hoists
             .iter()

@@ -222,7 +222,10 @@ re-aimed form has no hand-written probe in a frame.
 **G3 — refuse a removal that can be the linked element.**  Inserts and growth follow, a
 removal stays refused (`l1`, `u5`).  No run time and no second state; but `u1`, `u3` and
 `u8` are the programs the direction is for, and a loop cannot be refused where it runs
-today, so the loop keeps `(I-Item)`'s copy and its lost writes.
+today, so the loop keeps `(I-Item)`'s copy and its lost writes.  `u1` is the one of the three the compiler
+can settle: its every removal runs only where `k > e#index` held, so it lies after the current
+element and the loop variable stays a view (@C190, P3-D37).  `u3` and `u8` need the run-time
+position.
 
 **G4 — the link becomes absent.**  By hand: `g4`, right in three cells.  Explicit, and
 a use is the programmer's own test.  It takes the value away from `u2`, `u4` and `u7`,
@@ -254,3 +257,48 @@ is visible through which name is arduous:
    has no site to name.  The docs say what a write to a removed element is.
 3. **`e#index` keeps the position the element was removed at**, which costs no change
    of type.
+
+## A removal followed at compile time (2026-12-06)
+
+The owner's direction for C13's steps 4 and 5: following a removal adds no run-time
+behaviour.  No link or loop variable is registered and no use reads the walk table; the
+table stays what it is on `tuxedo-loft2`, the walk's own next step where `(R-WalkPlain)`
+has no proof.
+
+**The lowering.**  The followed element is its container and an index, as in steps 1–3.
+At each removal the compiler can see, it writes the fix-up beside the removal:
+
+| the removal at `j`, the element at `i` | the fix-up | after it |
+|---|---|---|
+| `j > i` | nothing | the link names `v[i]` |
+| `j < i` | `i -= 1` | the link names `v[i]`, bound again |
+| `j == i` | the element's value is written to the keep place before the removal | the link names the keep place (C14, G2) |
+
+The compare is on two positions, at the move; a use is a plain link use in every row.  The
+keep place is owned by the frame that holds the link: one place per followed element, of the
+element's own shape (C18 — a link to an element and a link to a plain local are two types
+today, so a kept value in a local cannot take the link over), released where its frame
+ends whether or not a removal filled it.  Nothing about it is decided at run time: it is
+written or it is not, and its release is unconditional.
+
+**Across a call.**  A callee that removes from the container is compiled in a second form
+that takes the followed position by `&` and the keep place, and carries the fix-up at its
+own removals; the caller binds its link again once, after the call.  It is the by-index form
+of step 2 with a position the callee may change, and one mode of the variant registry
+([p4-variant-registry.md](../239-runtime-lifetime-removal/p4-variant-registry.md)).
+
+**Where it stops.**  A remover the compiler cannot see — a call through a function value
+that may hold more than one function, a body outside the compilation — gets no second form.
+There a link keeps `(B-Ref-Reshape)`'s refusal, and a loop variable keeps `(I-Item)`'s copy
+with its advice: today's behaviour, and nothing new.
+
+**By hand, both backends, `LOFT_STRICT_STORES=1`, branch tip e931d13f41:**
+
+| probe | what | answer |
+|---|---|---|
+| `follow/h3_removal_fixup_in_frame` | `u8`'s loop with the fix-up in the frame, then the same loop removing its own element | `one:11 three:13 four:14` / `one:11 three:13 four:14 kept:two:12` |
+| `follow/h4_removal_fixup_in_callee` | `u3`: the callee in its second form, the link bound again after the call | `one:11 three:13 four:14 kept:two:12` |
+
+Both are the answers C14's table gives G2.  **Not measured:** the code the second form
+adds; the fix-up under a loop that removes at more than one site; a keyed container, where
+a removal changes no other element's key and only the `j == i` row is left.

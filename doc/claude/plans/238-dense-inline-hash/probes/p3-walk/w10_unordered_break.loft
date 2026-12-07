@@ -1,0 +1,14 @@
+// @FR-I-Remove — over `unordered(h)`, and a removal followed by `break`: 0…9; the unordered walk
+// removes k 3 and 6; a second walk removes the first key it is given (0) and breaks: 7 left,
+// Σ 45 − 9 − 0 = 36.
+// @EXPECT: unordered 7 36
+struct S16 { k: integer, v: integer }
+fn main() {
+  h: hash<S16[k]> = [];
+  for i in 0..10 { h += [S16 { k: i, v: i }]; }
+  for e in unordered(h) { if e.k == 3 || e.k == 6 { e#remove; } }
+  for e in h { e#remove; break; }
+  s = 0;
+  for e in h { s += e.v; }
+  println("unordered {len(h)} {s}");
+}

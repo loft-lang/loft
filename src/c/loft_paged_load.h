@@ -133,30 +133,34 @@ static uint32_t loft_pg_hash_find(loft_cx *cx, loft_pg *r, uint32_t root_rec, ui
     uint32_t room = loft_pg_record_extent(cx, r, claim);
     if (room < LOFT_H_RESERVED) return 0;
     uint32_t flags = loft_pg_u32(cx, r, claim, LOFT_H_STRIDE_FLD);
-    uint32_t sb = (flags & LOFT_H_TAGGED) ? 8 : LOFT_H_SLOT_BYTES, stride = flags & LOFT_H_STRIDE_MASK;
-    int inl = (flags & LOFT_H_INLINE) != 0;
+    /* `(S-Inline)`: a narrow inline table's bucket is 4 bytes, a tag byte above the entry number. */
+    int narrow = (flags & LOFT_H_NARROW) != 0;
+    uint32_t sb = (flags & LOFT_H_TAGGED) && !narrow ? 8 : LOFT_H_SLOT_BYTES, stride = flags & LOFT_H_STRIDE_MASK;
+    int inl = (flags & LOFT_H_INLINE) != 0, dense = (flags & LOFT_H_DENSE) != 0;
     uint32_t elms = inl ? 1u << ((flags >> LOFT_H_COUNT_SHIFT) & 31) : loft_h_slots_in(cx, room - LOFT_H_RESERVED, sb);
-    /* An inline table's count comes from its flags: its buckets and entries must fit the record. */
-    if (inl && LOFT_H_BUCKET0 + (uint64_t) elms * (8 + (uint64_t) stride) > (uint64_t) room * 8) return 0;
+    uint32_t places = dense ? loft_h_inline_capacity(cx, elms) : elms;
+    /* An inline table's count comes from its flags: its buckets and entries must fit the record.
+     * A dense one keeps entry number `slot` (`(S-Inline)`); one written before, at its bucket. */
+    if (inl && LOFT_H_BUCKET0 + (uint64_t) elms * sb + (uint64_t) places * stride > (uint64_t) room * 8) return 0;
     uint64_t seed = (uint64_t) loft_pg_i64(cx, r, claim, LOFT_H_SEED_FLD);
     uint32_t index = loft_h_home(cx, loft_kv_digest(cx, kv, n, seed), elms);
-    uint32_t slot = loft_pg_u32(cx, r, claim, LOFT_H_BUCKET0 + index * sb);
+    uint32_t slot = loft_h_bucket_seq(loft_pg_u32(cx, r, claim, LOFT_H_BUCKET0 + index * sb), narrow);
     for (uint32_t i = 0; i < elms; i++) {
         if (slot == 0) return 0;
         if (!inl) {
             loft_pg_entry_at(cx, r, claim, slot, stride, &rec, &pos);
-        } else if (slot == LOFT_H_TOMB) {
+        } else if (slot == LOFT_H_TOMB || (dense && slot > places)) {
             rec = pos = 0;
         } else {
             rec = claim;
-            pos = loft_h_ent0(cx, elms) + index * stride;
+            pos = dense ? loft_h_inline_pos(cx, loft_h_ent0(cx, elms, sb), slot, stride) : loft_h_ent0(cx, elms, sb) + index * stride;
         }
         if (rec != 0 && loft_pg_key_cmp(cx, r, kv, n, rec, pos, keys) == 0) {
             *pos_out = pos;
             return rec;
         }
         index = (index + 1) % elms;
-        slot = loft_pg_u32(cx, r, claim, LOFT_H_BUCKET0 + index * sb);
+        slot = loft_h_bucket_seq(loft_pg_u32(cx, r, claim, LOFT_H_BUCKET0 + index * sb), narrow);
     }
     return 0;
 }

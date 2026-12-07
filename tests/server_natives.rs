@@ -1,5 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// The TLS half reads the crypto provider `loft::tls_provider` answers, built with the features
+// that build the TLS module (as `tests/c_https.rs` and `tests/tls_trust.rs` are).
+#![cfg(any(feature = "registry", feature = "remote-store"))]
 
 //! The server library's natives, loft's `net` component (`[native] component = "net"`;
 //! `src/c/loft_server.h` in `src/c/components/net.c`, built by `loft-components`), answer the
@@ -282,13 +285,11 @@ fn tls_client(port: u16) -> rustls::StreamOwned<rustls::ClientConnection, TcpStr
     for c in rustls::pki_types::CertificateDer::pem_slice_iter(pem("ca.pem").as_bytes()) {
         roots.add(c.expect("the CA")).expect("a usable CA");
     }
-    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .expect("versions")
-    .with_root_certificates(roots)
-    .with_no_client_auth();
+    let cfg = rustls::ClientConfig::builder_with_provider(Arc::new(loft::tls_provider()))
+        .with_safe_default_protocol_versions()
+        .expect("versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     let name =
         rustls::pki_types::ServerName::IpAddress(std::net::IpAddr::from([127, 0, 0, 1]).into());
     let mut conn = rustls::ClientConnection::new(Arc::new(cfg), name).expect("a session");

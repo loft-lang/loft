@@ -1,0 +1,21 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C18 step 5c probe — @FR-L-OutOfLine, @FR-B-RefType-Return: a `vector<Tree?>` element is a link word.  Expected output: the `.expect` file beside it (hand-worked).
+struct Tree { key: integer, left: Tree?, right: Tree? }
+struct Holder { n: integer, u: Tree?, vs: vector<Tree?>, m: integer }
+fn pass(t: &Tree?) -> &Tree? { t }
+fn pick(h: Holder, e: boolean) -> &Tree? { if e { h.vs[1] } else { h.u } }
+fn main() {
+  h = Holder { n: 1, m: 2 };
+  h.vs += [null, null];
+  pass(h.u) = Tree { key: 7 };
+  println("a {h.u.key ?? -1}");
+  pass(h.u) = null;
+  println("b {h.u.key ?? -1}");
+  pick(h, true) = Tree { key: 8 };
+  pick(h, false) = Tree { key: 9 };
+  println("c {h.vs[1].key ?? -1} {h.u.key ?? -1}");
+  g = pick;
+  g(h, true) = null;
+  println("d {h.vs[1].key ?? -1} {h.u.key ?? -1} {h.n} {h.m}");
+}

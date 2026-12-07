@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2 probe — a plain bind of a place return, and its `&` form.
+// TODAY (@PLN232 Q2, a view for a record): 9 9.  Under the ruling of 2026-12-03 (a bind copies, `&` links): 2 9.
+// EXPECT: 2 9
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn kid(t: Tree) -> &Tree? { t.left }
+fn main() { t = Tree { key: 4, left: Tree { key: 2 } }; e = kid(t); e.key = 9; a = t.left.key; t.left.key = 2; l = &kid(t); l.key = 9; println("{a} {t.left.key}"); }

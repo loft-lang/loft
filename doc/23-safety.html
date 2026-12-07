@@ -163,7 +163,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="bi"><a href="stdlib-text.html">len</a></span>(<span class="st">"{{}}"</span>) == <span class="nm">2</span>, <span class="st">"double braces produce literal brace chars"</span>);</code></pre>
 <p>Forgetting to escape braces in expected output is a common mistake in assertions and comparisons.</p>
 <h2 id="a-hash-iterates-and-collections-over-one-record-type-index-one-table">A hash iterates, and collections over one record type index one table</h2>
-<p><code>for e in my_hash { }</code> works and visits the records in ascending key order — the same loop shape as <code>sorted</code> and <code>index</code>, which yield records too. A hash key runs one way only: the <code>-</code> prefix that reverses a <code>sorted</code> key is refused on a hash, so reach for <code>sorted</code> when the order has to run the other way. The one loop attribute a hash does not carry is <code>e#remove</code>, because the walk is over a sorted snapshot — remove through the key instead, with <code>my_hash[key] = null</code>.</p>
+<p><code>for e in my_hash { }</code> works and visits the records in ascending key order — the same loop shape as <code>sorted</code> and <code>index</code>, which yield records too. A hash key runs one way only: the <code>-</code> prefix that reverses a <code>sorted</code> key is refused on a hash, so reach for <code>sorted</code> when the order has to run the other way. The walk is over a sorted snapshot: <code>e#remove</code> removes the record from the hash and the walk goes on with the next one, and a record added during the walk is not visited.</p>
 <p>loft's store is an in-memory database, and collections over the same record type in one struct are INDEXES ON ONE TABLE — as ordinary here as several indexes on a table are in any database, and declared for the same reason. A vector beside a hash gives you insertion order and keyed lookup over the same rows; add a <code>sorted</code> and you have a third way in. The rows live in the table, so filling any one index fills them all, a write through one is visible through the others, and a removal through one removes the row itself.</p>
 <p>What that asks of you is only at construction: hand the rows to ONE member and write <code>[]</code> for the others. That <code>[]</code> declares an index; it does not declare an empty collection to be filled separately. Hand rows to two members and the table gets both sets, so a vector you wrote two rows into holds four. loft advises on that literal (<code>advice[linked-group-double-fill]</code>).</p>
 <pre><code>  cat = <span class="en">Catalogue</span> { all: [<span class="en">Item</span>{key:<span class="st">"zebra"</span>, count:<span class="nm">1</span>}, <span class="en">Item</span>{key:<span class="st">"apple"</span>, count:<span class="nm">5</span>}], by_key: [] };
@@ -451,9 +451,9 @@ fn main() {
   // the same loop shape as `sorted` and `index`, which yield records too. A hash
   // key runs one way only: the `-` prefix that reverses a `sorted` key is refused
   // on a hash, so reach for `sorted` when the order has to run the other way.
-  // The one loop attribute a hash does not carry is `e#remove`, because the walk
-  // is over a sorted snapshot — remove through the key instead, with
-  // `my_hash[key] = null`.
+  // The walk is over a sorted snapshot: `e#remove` removes the record from the
+  // hash and the walk goes on with the next one, and a record added during the
+  // walk is not visited.
   //
   // loft's store is an in-memory database, and collections over the same record
   // type in one struct are INDEXES ON ONE TABLE — as ordinary here as several

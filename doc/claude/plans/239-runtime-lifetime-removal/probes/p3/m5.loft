@@ -1,0 +1,4 @@
+// m5 descent with the deeper node kept after the walk, the root then rebound
+struct T { v: integer, child: T? }
+fn chain(n: integer) -> T? { if n == 0 { return null; } T { v: n, child: chain(n - 1) } }
+fn main() { x = chain(3)!; x = x.child!; y = x.v; x = chain(2)!; println("{y} {x.v}"); }

@@ -1,0 +1,107 @@
+// P3 (one ownership per local) met while writing P4's hand move: v1-variant-crossing-hand.loft
+// with ONE name for the moved tree in both of main's move blocks (`m`, `r` — the hand form
+// names the second pair `m2`, `r2`).  Guards @FR-B-Copy: a plain bind copies, so each `m`
+// keeps its tree when its source is set to null, whatever a sibling block binds to the name.
+// Hand-computed: the hand form's four lines, with every store live.
+//   A share  410 7 614     A move  410 7 614     B share 7410 7 7614    B move  410 7 614
+struct Node { key: integer, left: Node?, right: Node? }
+struct Slot { hits: integer, tree: Node? }
+struct Yard { slots: vector<Slot>, spare: Node? }
+
+fn show(t: Node?) -> text {
+  if t == null { return "."; }
+  "{t.key}({show(t.left)} {show(t.right)})"
+}
+
+// By index, the tree shared: the store-back writes the place the argument was read from.
+fn plant_share(all: &vector<Slot>, i: integer, t: Node?, k: integer) -> Node? {
+  all[i].hits += 1;
+  if all[i].tree != null { all[i].hits += 1000; }
+  if t == null {
+    all += [Slot { hits: k, tree: null }];
+    all[i].hits += 100;
+    return Node { key: k, left: null, right: null };
+  }
+  if k < t.key {
+    t.left = plant_share(all, i, t.left, k);
+  } else {
+    t.right = plant_share(all, i, t.right, k);
+  }
+  t
+}
+
+// By index, the tree moved: the caller empties the place before the call.
+fn plant_move(all: &vector<Slot>, i: integer, t: Node?, k: integer) -> Node? {
+  all[i].hits += 1;
+  if all[i].tree != null { all[i].hits += 1000; }
+  if t == null {
+    all += [Slot { hits: k, tree: null }];
+    all[i].hits += 100;
+    return Node { key: k, left: null, right: null };
+  }
+  if k < t.key {
+    m = t.left;
+    t.left = null;
+    r = plant_move(all, i, m, k);
+    t.left = r;
+  } else {
+    m = t.right;
+    t.right = null;
+    q = plant_move(all, i, m, k);
+    t.right = q;
+  }
+  t
+}
+
+fn yard() -> Yard {
+  Yard {
+    slots: [Slot { hits: 1, tree: null }, Slot { hits: 2, tree: null }, Slot { hits: 3, tree: null }],
+    spare: null
+  }
+}
+
+fn total(y: Yard) -> integer {
+  sum = 0;
+  for s in y.slots { sum += s.hits; }
+  sum
+}
+
+// One cell per run: `loft v1-variant-crossing-hand.loft A-move`; no argument runs all four.
+fn main(args: vector<text>) {
+  pick = if len(args) > 0 { args[0] } else { "" };
+  keys = [50, 20, 70, 60];
+
+  if pick == "" or pick == "A-share" {
+    a = yard();
+    for k in keys { a.spare = plant_share(a.slots, 1, a.spare, k); }
+    println("A share {a.slots[1].hits} {len(a.slots)} {total(a)} {show(a.spare)}");
+  }
+
+  if pick == "" or pick == "A-move" {
+    b = yard();
+    for k in keys {
+      m = b.spare;
+      b.spare = null;
+      r = plant_move(b.slots, 1, m, k);
+      b.spare = r;
+    }
+    println("A move  {b.slots[1].hits} {len(b.slots)} {total(b)} {show(b.spare)}");
+  }
+
+  if pick == "" or pick == "B-share" {
+    c = yard();
+    for k in keys { c.slots[1].tree = plant_share(c.slots, 1, c.slots[1].tree, k); }
+    println("B share {c.slots[1].hits} {len(c.slots)} {total(c)} {show(c.slots[1].tree)}");
+  }
+
+  if pick == "" or pick == "B-move" {
+    d = yard();
+    for k in keys {
+      m = d.slots[1].tree;
+      d.slots[1].tree = null;
+      r = plant_move(d.slots, 1, m, k);
+      d.slots[1].tree = r;
+    }
+    println("B move  {d.slots[1].hits} {len(d.slots)} {total(d)} {show(d.slots[1].tree)}");
+  }
+}

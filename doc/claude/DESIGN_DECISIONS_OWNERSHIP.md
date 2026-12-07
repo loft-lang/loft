@@ -64,7 +64,8 @@ emitted code).
 an addressable source — not a general operator.  A plain binding follows
 [@C86](#c86--whole-value-heap-binds-copy-aliasing-is-a-last-use-elision-the-rustc-rule): a
 whole-value heap bind COPIES (aliased only when the source is dead), a projection (`a = vv[0]`, `w =
-o.inner`) is a view, and in-place path mutation writes through.  `&` exists to write through to
+o.inner`) is a view, and in-place path mutation writes through.  (A projection bind copies now:
+[@C181](#c181--a-bind-copies-the-compiler-removes-the-copy-where-it-cannot-be-observed--is-the-link).)  `&` exists to write through to
 a parameter's content, and a stored `reference<T>` to reach a deep record inside another structure
 without re-walking its keys.  Neither is a construction every combination of expressions must
 accept: a combination beyond those uses may be refused, with the rewrite in the message, and no
@@ -114,7 +115,8 @@ being clipped (then fix that path).  Decided 2026-06-24 — [record](DESIGN_DECI
 **Decision.** `p = o` of a whole heap value (struct, vector, vector-typed field) is a copy, aliased
 only when the source is provably dead afterwards.  A struct-typed projection (`a = vv[0]`, `w =
 o.inner`) is a view, materialised (a reported copy) when its container is reshaped, re-keyed or
-reassigned.  `&` is the explicit live reference; reshaping a container under a live `&` is a compile
+reassigned — narrowed by [@C181](#c181--a-bind-copies-the-compiler-removes-the-copy-where-it-cannot-be-observed--is-the-link):
+a projection bind copies, and the view is the compiler's where the copy cannot be observed.  `&` is the explicit live reference; reshaping a container under a live `&` is a compile
 error.  **Why.** "Every variable is its own value" is the easiest rule to carry; a link is the
 compiler's invisible optimisation or the programmer's explicit `&`.
 
@@ -301,13 +303,19 @@ string or a vector — so a reference may only point where nothing moves while i
   `sorted` has no home of its own — growth relocates it, a sorted insert shifts it — so a link
   over a type (a keyed collection of it, anywhere in the program) lays out every collection of
   that type by reference (`array` / `ordered`), the records pushed out to homes of their own.
+  A type held inline in another record lives at that record's home, so the link reaches every
+  type that holds a linked one inline: a `vector<W>` with `W { p: T }` is laid out by reference
+  as `vector<T>` is.  A `T?` slot holds its `T` in a record of its own instead: the slot is the
+  tag beside that record's id.
 - A **short-term** reference, a variable or a parameter, may point at string or vector content
   or at an inline record.  While it lives, the store it points into takes no addition to a
   string or a vector and the collection no reordering; a user-written view whose container is
   disturbed materialises or is refused instead (binding.md B-Disturb).
 - **Removing** a record a long-term reference has named does not hand its space straight back:
   the record's position stays behind as a mark that no claim reuses, so the reference sees the
-  record is gone and reads null.  The rest of the record's space is freed.
+  record is gone and reads null.  The rest of the record's space is freed.  A null written into
+  a `T?` slot removes the `T` it held, whatever writes it, and a value written into the slot
+  later is a new `T` (the owner, loft#2762); a value written over a present `T` writes into it.
 - **Re-pointing** a reference releases nothing.  A record the compiler built in its holder's
   store (`(H-RefHome)`) stays there until that store is freed, even when no holder names it
   any more: freeing it would need to know that no other holder or variable still names it,
@@ -322,13 +330,18 @@ the removed record leaves its mark instead of a list of referrers; the mark cost
 
 **Revisit when.** Not stated.  Decided 2026-10-10 — [record](DESIGN_DECISIONS-history.md#c145--no-back-references-inside-a-store-what-a-reference-points-at-never-moves-under-it).
 **Holds at:** `@C145` — `Stores::finish` (a keyed collection, a field group and a stored
-`reference<T>` link a type), `Stores::is_linked`, and `Store::entomb` (the removal's mark); the
+`reference<T>` link a type), `Stores::link_inline_holders` (and so does every type holding a
+linked one inline), `Stores::is_linked`, `Data::payload_has_home` (a `T?` slot's record),
+and `Store::entomb` (the removal's mark); the
 rules `(H-LongRef)`, `(H-ShortRef)`, `(H-Removed)`, `(H-RefElem)`, `(H-RefHome)` and `(H-RefSet)`
-in [formal/heap.md](formal/heap.md), with the code sites that keep each, and no open
-deviation; guards
+in [formal/heap.md](formal/heap.md), with the code sites that keep each; open defects:
+@PLN236 P3-D25 (a tuple held in a vector element) and P3-D28 (a tuple member's `P?` nulled or
+replaced); guards
 `loft-suite/rules/heap/H-LongRef/a-stored-reference-keeps-its-record-when-the-collection-moves.loft`,
+`loft-suite/rules/heap/H-LongRef/a-linked-type-held-inline-moves-out-with-its-holder.loft`,
 `loft-suite/rules/heap/H-Removed/a-stored-reference-to-a-removed-record-reads-null.loft`,
 `loft-suite/rules/heap/H-Removed/a-cleared-vector-releases-the-records-a-reference-named.loft`,
+`loft-suite/rules/heap/H-Removed/a-null-written-into-a-nullable-slot-ends-the-record-a-reference-names.loft`,
 `loft-suite/rules/heap/H-RefHome/a-stored-reference-cannot-outlive-the-record-it-names.loft`,
 `loft-suite/rules/heap/H-RefHome/a-record-a-stored-reference-names-lives-as-long-as-its-holder-however-it-was-built.loft`,
 `loft-suite/rules/heap/H-RefHome/a-stored-reference-its-record-outlives-reads-it.loft` and
@@ -381,3 +394,420 @@ such a store would be defined by construction.  Decided 2026-10-24 — [record](
 `(H-FreeFooter)` in [formal/allocator.md](formal/allocator.md); guard
 `store::tests::a_delete_never_reads_an_unwritten_claim` in the Miri job.
 **Catalogue:** reads @C137 · `formal/heap.md` `(H-Claim)` · `formal/allocator.md` `(H-FreeFooter)`
+
+## C180 — a closure that outlives the owner of a parameter it captured takes that store over
+
+**Decision.** A closure shares a captured heap parameter (`(L-CapHeap)`), and a function returning
+such a closure borrows that parameter: its return names it, and at the call the result borrows the
+argument.  Where the result reaches a holder that outlives the argument's owner — a variable of an
+outer scope, a field, a return — the closure takes the argument's store over on that run: the
+owner's release is skipped, and the record's cascade releases the store once.  On a run where the
+closure does not outlive it, the owner releases as before.  **Why.** Copying the parameter when
+the closure escapes would give up the sharing `(L-CapHeap)` promises — a write to the argument
+after the call is seen inside the closure — and change what existing programs answer; leaving it
+as a borrow lets the closure read a store its owner has released.  Taking it over keeps both.
+
+**Revisit when.** Now: the take-over is tested on each run at the owner's release, which is
+a run-time lifetime mechanism ([RUNTIME_LIFETIME.md](RUNTIME_LIFETIME.md) row M6); it is owed
+a static design that places the release at compile time.  Decided 2026-12-04 (owner,
+loft#2747).
+**Holds at:** `@C180` — `(L-CapOwn)` in [formal/closures.md](formal/closures.md); the take-over in
+`src/capture_takeover.rs` (a captured struct or vector parameter's owner slot, filled by the
+caller at the argument owner's release, at a loop pass's end that empties a vector over its store,
+and before a loop's re-mint of a compiler temp or loop buffer; the owner of a field or element
+argument, `mk(o.inner)`, `mk(vs[0])`, is the local it is read from, and a taken owner that holds
+more than the captured member runs its type's `OpDropAllExcept(self, skip, depth, at)`, every
+release but that member's — an element named by reference, `at`; one holder takes a store, and
+a second closure over it stays a borrow); the store records' "Call, factory" origin; the guards
+`loft-suite/rules/closures/L-CapOwn/2747-…` (a record parameter, a vector parameter, a field or
+element, an owner holding more than the member, an element with hooked siblings).  Owed, each
+still a borrow: a second closure over a store another holder took, when that holder ends first
+(one store, two owners); a member of a compiler temp (`mk(O { … }.h)`); a field of a parameter
+handed on through a second factory (`via(o)` calling `mk(o.inner)`); and a tuple element
+(`mk(t.0)`).
+
+## C181 — A bind copies; the compiler removes the copy where it cannot be observed; `&` is the link
+
+**Decision.** A plain bind holds the source's value AT THE BIND, whatever the source is: a
+scalar, a whole value, a field, an element, a nested or index read, a place return, an arm of a
+value branch.  Nothing written afterwards — through the binding, or into the source place by any
+route — reaches the other side.  The compiler keeps a projection bind as a view of the place
+exactly where the copy cannot be observed: nothing writes through the binding, nothing writes
+its place, and its container is not disturbed, while it is used.  `&` binds the live link,
+which is the only spelling that writes through.  A loop variable, a pattern capture, a
+parameter and a closure's capture are not binds: they stay views of what they name.  This
+narrows [@C77](#c77--binding-ownership-heap-aliases-by-default--binds-a-live-reference) and
+[@C86](#c86--whole-value-heap-binds-copy-aliasing-is-a-last-use-elision-the-rustc-rule), which
+made a struct-typed projection a view by rule.  **Why.** One meaning for every bind is the rule
+a reader can carry: a projection that viewed by default made the same spelling copy or alias by
+the TYPE of the place, and a write through a binding reached a record the reader did not see
+named.  The view stays as the implementation, so a bind only read costs no copy.
+
+**Revisit when.** A copy the walk cannot remove dominates a real consumer's profile — which
+argues for widening what the walk proves unobservable, never for a view by rule again.  Decided
+2026-12-03 (the owner's ruling on @PLN236 finding 4,
+[p2-recursive-types.md](plans/236-feature-crossings/p2-recursive-types.md)); delivered with the
+lint that reports a copy written and dropped (@PLN236 P2-L1), under `freeze:broken`.
+**Holds at:** `@C181` — the copy rule's events in `scopes::view_walk::collect_views_to_materialise`
+(`src/scopes/view_walk.rs`), `(B-Copy)` and `(B-View)` in [formal/binding.md](formal/binding.md),
+`(H-Copy)` / `(H-View)` in [formal/heap.md](formal/heap.md); guard
+`tests/scripts/164-callee-disturb.loft` and the `loft-suite` cells under `binding/B-Copy`.
+**Catalogue:** narrows @C77 and @C86 · @F21 (references) · `formal/binding.md` `(B-Copy)`, `(B-View)`
+
+## C182 — The `?` of a writable place return is what the place holds; every place of a `τ?` is written alike
+
+**Decision.** A writable `-> &τ?` names a place that HOLDS a `τ?` — a nullable field, a
+`vector<τ?>` element, a `&τ?` parameter or link — or `null`, no place.  Through it a whole
+write fills the slot and `= null` empties it, by a call, a link and a function value alike.
+A place of a `τ` that may be missing (an element by index, a keyed lookup) is a `-> &τ`:
+when it misses it names no place, a read gives null and a write is lost.  A `-> const &τ?`
+may name either: nothing writes through it, and a read cannot tell a missing place from an
+empty slot.  Every place of one `τ?` takes the same reads and writes, whichever field,
+element, parameter or link it names, so what a write through a place does follows from its
+signature and no call, link or parameter carries a kind at run time.  How a slot of `τ?` is
+stored is the layout's to choose ([formal/layout.md](formal/layout.md) `(L-OutOfLine)`,
+`(L-Null-Tag)`), on that one condition.  **Why.** One spelling meant two things — a slot
+that can be filled and emptied, and a place that may not exist — and a function value of the
+one type could hold either, so a fill through it had no answer the compiler could place; a
+kind read at run time is the mechanism the owner rules out (2026-12-04, with the rule of
+`RUNTIME_LIFETIME.md` (the register of run-time lifetime mechanisms)).  The read-only lookups
+the libraries publish (`cbor`'s `get`, `pluginabi`'s `pa_get`) keep their `-> const &τ?`.
+The entry states what a program may rely on and leaves the representation to the layout
+rules, as @C122 asks of every contract (the owner, 2026-12-05).
+
+**Revisit when.** A writable lookup that must also EMPTY its place (a removal through a place
+return) is asked for by a real consumer — that is a removal operation, not a `?` on the place.
+Decided 2026-12-04 (the owner, on @PLN236 P2-D6/D7: "no runtime mechanic at all … do
+something here in our typing system").
+**Holds at:** `@C182` — `Parser::missing_place_exit` (the exit check, called from
+`check_place_return_value`) and `Parser::tagged_slot_form` (the slot form from the signature),
+both in `src/parser/place_values.rs`; `(B-RefType-Return)` in
+[formal/binding.md](formal/binding.md), its open deviation D-bind-29 (a `&τ?` parameter handed
+back, until C18 step 6); guards: the `loft-suite` cells
+`binding/B-RefType-Return/a-writable-place-return-fills-and-empties-its-slot`,
+`…/a-writable-place-return-of-a-recursive-record-fills-and-empties-its-slot` and
+`…/a-writable-place-return-of-a-place-that-may-be-missing-is-refused`, and the place matrix
+(`plans/236-feature-crossings/probes/p2-recursive/place-matrix/place_matrix.py`).
+**Catalogue:** narrows `(B-RefType-Return)` · C18 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C183 — A linked local of a recursive type lives in a head node
+
+**Decision.** A local whose type is `τ` or `τ?` for a struct `τ` on a size cycle, and which a
+`&` link names (`cur = &head`) or which is handed to a `&` parameter, is stored as the field `f`
+of a record of its own, `__head<τ> { f: τ? }`, made at function entry with `f` absent.  Every
+use of the name is that field's use.  So every place a link to a list or tree node can name is a
+field, a re-point from the local to a child (`cur = &cur.next`) changes no kind, writes nothing,
+and the local reads every write made through the link.  Which locals get a head node is decided
+at the end of pass 1 from what pass 1 saw; nothing is told apart at run time.  A use where the
+local is PRESENT — declared `τ`, or a `τ?` a guard proved non-null, whose test of the local is
+its field's tag test — reads the record the field holds, typed `τ`, as the local in its frame
+slot reads, so the overload a method picks and the type of a field read are the frame-slot
+local's; a whole write and a `&` hand-on name the field.  A local keeps its frame slot where the
+head node would show in its meaning: a parameter (its caller decides its place), a local that is
+itself a link, one a link also binds to something other than a field (a place return of a `&`
+parameter), one copied whole (`x = head` copies where `x = h.f` views), and one a closure
+captures.  A link that names such a local AND a field is refused at the bind of the local, the
+way a text link that names two kinds of place is.  **Why.** A link that started at a frame slot
+and stepped into a child field had to change its kind on the way, which the run-time slot tag
+did (`SLOT_FIELD_BIT`) or which wrote the local (P3-D1).  The head node is what a programmer
+writes by hand for the same walk, and it is right in every cell of the head-node matrix
+(`link_matrix_headnode.py`, 300 of 300 on both backends).
+
+**Revisit when.** A program needs a linked local that is also copied or captured — the refusal
+names the hand-written head record as the cure — or the head node costs a measured allocation
+in a hot loop.
+**Holds at:** `@C183` — `src/parser/head_cells.rs` (`mint_head_cells`, the choice;
+`head_cell_read`, the use; `refuse_mixed_head_link`, the refusal) and the slot-link facts in
+`src/parser/expressions.rs`; `(B-OutOfLine)` in [formal/binding.md](formal/binding.md); switch
+`LOFT_NO_HEAD_CELL=1`, `LOFT_HEAD_CELL_READS_SLOT=1` (the present use, `head_cell_unnarrow` its
+write); guards: `tests/scripts/2701-*`, the `loft-suite` cell
+`binding/B-OutOfLine/a-link-that-starts-at-a-local-walks-like-one-from-a-field` and the
+@PLN236 probes `p3-field-links/kind/i3`–`i5`.
+**Catalogue:** narrows `(B-OutOfLine)` · C18 step 3 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C184 — Two `&` arguments, one inside the other, are refused where the callee writes the outer whole
+
+**Decision.** A call that hands two `&` parameters a place and a place inside it
+(`zap(t.left, t.left.left)`) is refused when the callee writes the OUTER parameter whole —
+anywhere in its body or in what it calls, at any depth — and a call through a function value,
+whose callee the call cannot see, is taken to do so.  A write INTO the outer record (@C185)
+ends only what hangs below an out-of-line step inside it — a child record, an element — so a
+pair whose inner place is in line inside the outer runs.  The same place handed twice is one place
+(`(B-Ref-Alias)`) and runs; so do two siblings, and a pair whose callee writes only the inner
+one whole or neither.  The fact is one bit per parameter, closed over the call graph when every
+body is parsed, and the pair is read off the two arguments' places at the call; nothing is
+tested at run time.  **Why.** A whole write of the outer place ends every place inside it, so a
+write through the inner parameter after it was dropped, landed on the node that moved up, or
+read a released record, in silence (P3-D4); inside the callee the two are unrelated parameters,
+so only the call can see the pair.  Of the four alternatives tabled (refuse by shape alone; this;
+the frame's liveness rule seen through the call; the ended subtree living on), this is the
+simplest rule that reads as logical (the owner).
+
+**Revisit when.** Real code needs the pair where the callee ends the outer only after its last
+use of the inner (`nested/a07`): the frame accepts that order, and seeing it through a call needs
+a fact per ordered pair of parameters.
+Decided 2026-12-03 (the owner, on @PLN236 C15: "N2").
+**Holds at:** `@C184` — `src/scopes/nested_ref_args.rs` (`whole_written_ref_params`, the fact;
+`nested_ref_arg_refusals`, the call), run from `reshape_refusals`; `(F-ParamRef)` in
+[formal/calls.md](formal/calls.md); switch `LOFT_NO_NESTED_REF_ARGS=1`; guards: the
+`loft-suite` cells
+`calls/F-ParamRef/two-ref-arguments-one-inside-the-other-are-refused-where-the-callee-writes-the-outer-whole`
+and its control `…-run-where-the-callee-writes-neither-whole`; the @PLN236 probes
+`p3-field-links/nested/a04`–`a13`.
+**Catalogue:** narrows `(F-ParamRef)` · C15 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C185 — A write through a `&` parameter lands when the callee makes it
+
+**Decision.** A `&` parameter is a link to the place its argument names — a variable, a field
+or an element stored in line, a link's source — for the whole call, and a write through it
+lands there when the callee makes it.  A WHOLE write of a record (`p = R { … }` through
+`p: &R`) is written INTO the record the link names, as `h.f = R { … }` writes into the field:
+the link still names the same place, so the holder handed beside it, the same record handed
+by value, and a closure read the new record at once, and nothing is stored back after the
+call.  A nullable record and a struct-enum are written into alike; an empty nullable place is
+given a fresh record first, which the place holds and releases as any record it holds (a
+`&S?` of a struct held out of line is a slot link, whose write is the slot's own).  Only the
+record's owned parts end with the write: an in-line place inside it, and the record itself
+handed by value beside the link, read the new value (`(B-Disturb)` as the same overwrite
+written in the caller).  A call that hands an element with its vector to a callee that grows
+or shrinks the vector and then replaces the element is refused, as its field-write twin is;
+so is a call that may give a NEW record to a local a closure built before it captures (a
+null or a may-be-null value written whole, any whole write into a nullable place): the
+closure shares the record the local held at its build, and which record that is after the
+call is a run-time fact (`(L-CapHeap)`).  **Why.** The
+caller used to hand a record stored in line over as a copy and store it back at return, and a
+whole write swapped the parameter's handle: a write through a second path was undone, an
+index with an effect ran twice, the store-back landed in another element after a removal,
+and a by-value parameter of the same record read the displaced one — each in silence
+(P3-D5, D10, D12).  The owner ruled the live meaning the one programmers expect.
+
+**Revisit when.** A program needs an element handed with its vector to a callee that grows
+it and replaces the element: that waits for a link to an element to follow its element (C12);
+or a captured local given a new record through `&`: that waits for a capture whose release
+follows the local's record statically.
+Decided 2026-12-03 (the owner, @PLN236 P3-R1: "the one the programmers expect").
+**Holds at:** `@C185` — `Parser::param_written_into` (`src/parser/expressions.rs`) and its arm
+in `towards_set` (`src/parser/collections.rs`); the template instance's whole write,
+`Parser::lower_instance_param_write` (`src/parser/monomorph.rs`); the empty nullable place,
+`Parser::install_into_empty_param` (`src/parser/collections.rs`); the call-site guards a swap
+needed, `Scopes::call_may_displace` (`src/scopes/args.rs`); the captured-local refusal,
+`captured_local_refusal` (`src/scopes/nested_ref_args.rs`); the record itself beside its link,
+`names_only_the_record` (`src/scopes/reshape_refusals.rs`); `(F-ParamRef)` in
+[formal/calls.md](formal/calls.md), `(B-Disturb)` in [formal/binding.md](formal/binding.md),
+`(L-CapHeap)` in [formal/closures.md](formal/closures.md); switches `LOFT_NO_PARAM_WRITE_INTO=1`,
+`LOFT_NO_ENUM_NULLABLE_WRITE_INTO=1` (the nullable and struct-enum half),
+`LOFT_NO_CAPTURED_REF_REFUSAL=1`; guards: the
+`loft-suite` cells
+`calls/F-ParamRef/a-whole-write-through-a-ref-parameter-lands-in-the-place-when-the-callee-makes-it`
+`binding/B-Ref-Reshape/an-element-handed-with-its-vector-to-a-callee-that-reshapes-it-and-replaces-the-element-is-refused`,
+`closures/L-CapHeap/a-captured-local-a-callee-may-give-a-new-record-through-a-ref-parameter-is-refused`
+and `binding/B-Disturb/a-whole-write-through-a-ref-parameter-ends-what-the-record-owned-for-a-view-beside-it`;
+the @PLN236 probes `p3-field-links/alias/`, `kind/r1` `r2`, `element-link/x1` `x5`.
+**Catalogue:** narrows `(F-ParamRef)` · P3-R1 and C18 step 4 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C186 — A link to an element of a keyed collection names a place under its key
+
+**Decision.** `e = &c[k]` names the element under `k` of a hash, a `sorted` or an `index`.  A
+whole write through it, `e = v`, is `c[k] = v` written at that element: `v` is copied into the
+record and its key fields stay `k` — the fields a write through the link may not change — so
+the link still names the element under its key (`(Col-Assign)`, `(B-Ref-Uniform)`).  Such a
+link handed to a `&` parameter the callee writes whole is refused at the call: the callee
+cannot know its place is keyed.  A record link names places of one kind, so `p = &l; p =
+&c[k]` — a link to a variable re-pointed to a keyed element — is refused (`record-link-kind`,
+`(B-Ref-Repoint)`), as the re-point to a field or a vector element already was.  **Why.** The
+whole write copied the new record's key into the element, which no key found afterwards, and
+the re-point was taken as a whole write of the element's own record into the variable, which
+then released it under the collection — both in silence (P3-D31, P3-D32).  The rules gave the
+answer: a link is used exactly as its place, and `c[k] = v` keeps `k`.
+
+**Revisit when.** A program needs a keyed link handed to a callee that writes it whole: that
+waits for the callee to learn the place's keys, a second form of it (C13's step 2).
+Decided 2026-12-05 by the rules (`(B-Ref-Uniform)` with `(Col-Assign)`), building @PLN236 K6.
+**Holds at:** `@C186` — `Parser::keyed_link_write` (`src/parser/collections.rs`, switch
+`LOFT_NO_KEYED_LINK_WRITE=1`, the flag `Variables::is_keyed_link`); `keyed_link_refusal`
+(`src/scopes/nested_ref_args.rs`); the `record-link-kind` refusal in the `&` bind lowering
+(`src/parser/expressions.rs`, switch `LOFT_NO_RECORD_LINK_KIND=1`); `(Col-Assign)` in
+[formal/collections.md](formal/collections.md), `(B-Ref-Repoint)` in
+[formal/binding.md](formal/binding.md); guards: `tests/e1_code_set.rs` (`record-link-kind`), the
+`loft-suite` cells `collections/Col-Assign/a-whole-write-through-a-link-to-a-keyed-element-keeps-its-key`,
+`collections/Col-Assign/a-link-to-a-keyed-element-handed-to-a-callee-that-writes-it-whole-is-refused`
+and `binding/B-Ref-Repoint/a-record-link-to-a-variable-re-pointed-to-a-keyed-element-is-refused`;
+the @PLN236 probes `p3-field-links/element-link/c10j` `c10o`, `uncrossed/i10j`.
+**Catalogue:** narrows `(Col-Assign)` · K6 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C187 — A call through a function value answers as the call it makes
+
+**Decision.** A call through a function value hands its arguments to whatever the value holds,
+so `(B-Ref-Reshape)`'s call half asks it what it asks a call by name.  Where the value can
+hold one function — `g = spawn`, a lambda bound once — that function's facts answer: an
+element and its container handed to a `g` that grows or removes from it are refused, as
+`spawn(v[1], v)` is, and a `g` that only reads runs.  A closure disturbs what it captured as
+it disturbs a parameter, so `g(v[1])` with `g` removing from a captured `v` is refused, unless
+the element is dead where the closure disturbs `v` (the same liveness walk, on the closure's
+body with its captures as variables).  Where the value can hold any function — a parameter of
+the function making the call, a local given two, or one bind of it that names no function
+(`g = noop; if c { g = p }`) — the call may grow or remove from every argument whose type
+reaches a collection or a record field, and is refused for a reference the call itself hands
+beside it: an element read (`f(v[1], v)`) or a `&` link.  A plain variable is
+not such a reference: `(B-View)` already copies it where a call through a function value can
+reach it, and its binding history (`acc = f(acc, x)` in a loop) is no alias.  **Why.** The
+call half read `Value::Call` alone, so the same program through `g = spawn; g(v[1], v)`, a
+lambda or a function parameter compiled and lost the callee's write, or landed it in the
+next element after a removal — in silence (P3-D13; `f1`–`f4`, `s7`).  `(B-View)` already
+says what the walk cannot see into counts as a write; this is its reshaping half.
+
+**Revisit when.** A function type can say that a parameter is only read, which lets an unknown
+callee hand an element and its container; or a program needs a keyed add inside a walk that
+reads the walked element after it: a keyed add moves the element (`(B-Disturb)`), measured
+— 500 adds lose the write through the walked record.
+Decided 2026-12-06 by the rules (`(B-View)`, `(B-Ref-Reshape)`), building @PLN236 K6.
+**Holds at:** `@C187` — the call half of `def_reshape_refusals`, `may_be_disturbed` and the
+capture liveness in `param_dead_at_disturbance` (`src/scopes/reshape_refusals.rs`, switch
+`LOFT_NO_FN_VALUE_RESHAPE=1`); `capture_view` (`src/scopes/disturbance.rs`); `(B-Ref-Reshape)`
+in [formal/binding.md](formal/binding.md); guard: the `loft-suite` cell
+`binding/B-Ref-Reshape/an-element-handed-with-its-container-through-a-function-value-is-refused`;
+the @PLN236 probes `p3-field-links/element-link/f1`–`f4`, `s7`.
+**Catalogue:** narrows `(B-Ref-Reshape)` · K6 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C188 — A plain parameter handed to a callee that writes it whole is rebound at the hand-off
+
+**Decision.** A plain (not `&`) heap parameter handed to a `&` parameter that the callee writes
+whole keeps `(F-ParamRebind)`: the write is the forwarder's own, and the caller two frames up
+keeps its value.  The forwarder copies the parameter into a local of its own at the statement
+of its body that holds the first such hand-off, every later use names that local, and the local
+is released as any local is — no witness, nothing told apart at run time.  That is the answer
+only where nothing can tell the copy from the caller's record, so the compiler refuses at the
+call:
+- a hand-off to a callee whose whole write is not first on every path through it (a write
+  through the parameter before it, or the write on some paths only);
+- after the copy point, on a path where no hand-off ran yet, a write through the parameter (an
+  operator that writes it, or a callee that writes the parameter it lands in), or a read of it
+  after a call that writes a record another name could share.
+Each refusal names the two cures: declare the parameter `&`, or hand the callee a copy.
+**Why.** @C185 writes a whole write INTO the record the link names, and a plain heap parameter
+names its caller's record (`(F-ParamHeap)`), so the forwarder's rebind reached the caller two
+frames up, in silence (loft#2702, loft#1291).  The callee cannot tell a parameter's place from
+any other; the forwarder can, and a copy before the hand-off is the rebind `(F-ParamRebind)`
+describes.  Placing the copy at a point fixed at compile time keeps the release static (no
+run-time lifetime mechanism, [RUNTIME_LIFETIME.md](RUNTIME_LIFETIME.md)); a path that skips
+the hand-off would then work on the copy where the rules say the caller's record, which is why
+those uses are refused rather than answered.
+
+**Revisit when.** A program needs a plain parameter used through a path that skips its hand-off
+— the refusal names both cures.
+**Holds at:** `@C188` — `src/scopes/param_handoff.rs` (`plan`, the copy point and the uses after
+it; `copy_at`, the copy; `handoff_refusals`, the refusal, reached from
+`src/scopes/reshape_refusals.rs`); `(F-ParamRebind)` in [formal/calls.md](formal/calls.md);
+switch `LOFT_NO_PARAM_HANDOFF_COPY=1`; guards: the `loft-suite` cells
+`calls/F-ParamRebind/a-plain-parameter-handed-to-a-callee-that-writes-it-whole-*` (the copy and
+its two callee-side refusals), `calls/F-ParamRebind/a-plain-parameter-used-on-a-path-that-skips-its-hand-off-*`
+(the two forwarder-side refusals), `tests/scripts/2702-an-interface-amp-self-method-rebinds-locally.loft`
+and `records_flag_an_unreleased_handoff_copy` (`tests/ownership_oracle.rs`).
+**Catalogue:** narrows `(F-ParamRebind)` · C18 step 4 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C189 — A growth moves its container's elements, not what they hold
+
+**Decision.** Growing a container — an append, an insert, a keyed add — copies the bytes of its
+elements, inline fields with them, and nothing else.  A place a further element read reaches
+lies in a collection one of those elements holds, a record of its own (layout.md `(L-Ref)`: a
+collection field is a record pointer), and the growth does not move it.  So a growth ends the
+places ONE element read below the container — an element, a field of it, the slot of a
+collection it holds — and leaves a `&` link or a view two or more element reads below alone:
+`e = &c.teams[1].parts[1]; c.teams += [t]; e.n = 20` writes the element, and so does a callee
+growing `c.teams` handed `c.teams[1].parts[1]` beside `c`.  A place grown at two depths ends
+the places between them (`ContainerAt::deepest`).  A removal still ends every place below the
+container, at any depth: it releases what the removed element owned.  **Why.** The refusal
+said a container that outgrows its allocation moves every element, and refused a link into a
+collection an element only points at — programs whose write lands (P3 probes `follow/n1`,
+`element-link/c11a`; with the bound on, the matrix answered the hand-computed values on both
+backends under strict stores and poisoning, and every control stayed refused).
+
+**Revisit when.** A collection keeps the elements of a collection field inside its own bytes (a
+fixed-size array field, a small-vector layout): a deeper place would then move with the
+growth.  An out-of-line child (`(L-OutOfLine)`) is a record of its own as well, and a link
+bound to it (`cur = &v[0].left`) keeps it across the growth for a read or a field write; a
+whole write or a `null` through such a link writes the SLOT in the element, which moves, and
+stays refused (`soundness/r02`, measured with five hundred appends).  A linked element type
+(heap.md `(H-LongRef)`) keeps its records too, and is still ended: sparing it is a separate
+change.
+Decided 2026-12-06 by the rules (`(B-Disturb)`, layout.md `(L-Ref)`), building @PLN236 P3.
+**Holds at:** `@C189` — `ContainerAt::deepest` and its merge (`src/scopes/disturbance.rs`),
+`compose_param_at` (`src/scopes/places.rs`), the walk's `reach` (`shake_places_deeper`,
+`shake_places_keyed_here`, `src/scopes/view_walk.rs`) and the call half (`arg_element_depth`,
+`src/scopes/reshape_refusals.rs`); switch `LOFT_NO_GROWTH_REACH=1`; `(B-Disturb)` in
+[formal/binding.md](formal/binding.md); guard: the `loft-suite` cell
+`binding/B-Disturb/a-growth-leaves-a-place-inside-a-collection-an-element-holds`; the
+@PLN236 probes `p3-field-links/follow/n1`, `element-link/c11a`.
+**Catalogue:** narrows `(B-Disturb)`, `(B-Ref-Reshape)` · P3 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C190 — A removal proved after the walk's current element leaves its loop variable a view
+
+**Decision.** A removal renumbers the positions after the one it removes (`(B-Disturb)`), so
+it moves nothing of an element before it.  Where the compiler can see that a removal from the
+walked vector lies after the walk's current element — `v.remove(k)` reached only where a
+condition `x#index < k` (or `k > x#index`) held, as a loop's head test or an `if`, with neither
+`k` nor `x#index` written since and no loop between the test and the removal that writes
+either — that removal does not disturb the loop variable: it stays a view of its element and a
+write through it lands (`while k > e#index { if v[k].t == e.t { v.remove(k) } k -= 1 } e.n +=
+100` marks the element it walks).  Every other removal keeps `(I-Item)`'s copy: the index of a
+removal is a run-time value, and the walk keeps no state to tell at run time.  **Why.** The
+use case `follow/u1` — remove the later duplicates of the current element, then mark it — lost
+its mark to the copy in every round, with an advice; @PLN236's ruling P3-R2 (C14, G2) wants the
+loop variable to follow its element, and this is the part of it the compiler can prove
+without a run-time test.
+
+**Revisit when.** C13's step 4 lets the loop variable read the place the walk follows; this
+proof then names the cases where that costs nothing.  A removal through a callee, or one
+whose index is an expression (`v.remove(e#index + 1)`), is not proved yet.
+Decided 2026-12-06 by the rules (`(B-Disturb)`, `(I-Item)`), building @PLN236 P3.
+**Holds at:** `@C190` — `ProvenRemovals` (`src/scopes/index_proof.rs`) and
+`ViewWalk::disturb_reshaped` (`src/scopes/view_walk.rs`); switch `LOFT_NO_INDEX_PROOF=1`;
+`(I-Item)` in [formal/iteration.md](formal/iteration.md); guard: the `loft-suite` cell
+`iteration/I-Item/a-removal-proved-after-the-current-element-leaves-the-loop-variable-a-view`;
+the @PLN236 probe `p3-field-links/follow/u1`.
+**Catalogue:** narrows `(I-Item)` · P3 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)
+
+## C191 — A link to an element follows it across an append in its frame
+
+**Decision.** An append copies its container's elements to a new allocation and changes no
+position, so a `&` link bound by a projection of element and field reads — `c = &v[1]`, `e =
+&c.teams[1].parts[k]`, `p = &v[0].hq` — over locals not written since names its element again
+when that projection is evaluated again.  The compiler binds the link again right after each
+append in the link's own frame that it can follow, and a write through the link lands: `e =
+&v[1]; v += [x]; e.n = 20` sets the element it named.  It follows an append made inline by a statement that does not itself name
+the link, under a link no other event has ended; inside an `if` a bind holds where both arms
+agree on its projection, and a bind made in a loop body does not cross its back edge or exit.
+An integer local the projection reads that is written after the bind is read from a copy the
+compiler takes at the bind (`k = 1; e = &v[k]; k = 2; v += [x]` names `v[1]`).  A loop's
+appends are each followed in the body, so a use at the top of the next turn reads the element
+too; the body is walked a second time whenever a link it shakes is still shaken at its end,
+so a growth no re-bind follows still meets the next turn's uses.  Every other disturbance
+under a live link stays refused, as `(B-Ref-Reshape)` says: an insert (it shifts the elements
+after it), a removal, a new value, an index the compiler does not evaluate again (a call, a
+field of a record), and a growth inside a callee; a refusal names the event that ended the
+link, not an append before it that was followed.  Nothing is tested at run time; the copy of
+an index is a local the compiler writes.  **Why.** @PLN236's
+ruling P3-R2 (*a link follows its element*) and C13's step 1: the use case — spawn an element,
+then update the current one through its link (`element-link/c1a`, `c8a`) — was refused in every
+round, and the owner's direction is that an append under a link costs nothing at a use.
+
+**Revisit when.** C13's step 2 follows a growth inside a callee.  A link bound by a place return or
+to an out-of-line child is not a projection the compiler evaluates again, and stays refused.
+Decided 2026-12-06 by the owner's ruling P3-R2 (C13 step 1), building @PLN236 P3.
+**Holds at:** `@C191` — `scopes::link_reaim` (`src/scopes/link_reaim.rs`, run by
+`Parser::check_reshape_under_reference` before the refusal) and `ViewWalk::link_reaims` /
+`followable_links` (`src/scopes/view_walk.rs`); switch `LOFT_NO_LINK_REAIM=1`;
+`(B-Ref-Reshape)` in [formal/binding.md](formal/binding.md); guard: the `loft-suite` cell
+`binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame`; the @PLN236
+probes `p3-field-links/element-link/c1a`, `c8a`, `s9`.
+**Catalogue:** narrows `(B-Ref-Reshape)` · P3 of
+[plans/236-feature-crossings](plans/236-feature-crossings/README.md) · @F21 (references)

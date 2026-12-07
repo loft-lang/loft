@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 F7 probe — ownership of a by-value tuple local with a text member; NNN = iterations (M4) (f7-tuple-by-value.md).
+fn mk(s: text) -> (text, integer) {
+  t = (s + "!", 1);
+  t
+}
+fn main() {
+  n = NNN;
+  acc = 0;
+  for i in 0..n {
+    x = "{i % 10}";
+    (a, b) = mk(x);
+    acc += len(a) + b;
+  }
+  println("{acc}");
+}

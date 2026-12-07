@@ -9,6 +9,11 @@
 // and out-of-line fields), non-null/`?` `&` overload pairs, and `&Self` interface bounds.
 // @falsified-at: 488fde84e — interpret exit 1 -> 0, native exit 1 -> 0
 // HOLDS: make falsify GUARD=tests/scripts/2701-a-self-amp-method-works-on-every-type.loft
+// @falsified-at: 106edcf647 — interpret exit 1 -> 0, interpret 1 assertion failures -> 0, native exit 1 -> 0, native 1 assertion failures -> 0
+// @falsified-by: tests/falsified/2701-a-self-amp-method-works-on-every-type.patch — interpret exit 1 -> 0, interpret 1 assertion failures -> 0, native exit 1 -> 0, native 1 assertion failures -> 0
+//   CHANNEL: the asserts — on the control a dense `Tree` local, whose `τ?` slot is a link word
+//   (@C182), still reads as `Tree?`: `dense_t.bump_tree()` picks the `&Tree?` overload (105).
+// HOLDS: scripts/falsify.sh tests/scripts/2701-a-self-amp-method-works-on-every-type.loft --patch tests/falsified/2701-a-self-amp-method-works-on-every-type.patch
 
 enum Color { Red, Green, Blue }
 enum Shape { Circle { r: float }, Rect { w: float, h: float } }

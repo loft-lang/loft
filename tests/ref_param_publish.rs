@@ -87,12 +87,15 @@ fn assert_cells_green(backend: &str, env: &[(&str, &str)], tag: &str) {
 /// itself, visible in the IR without needing the freed bytes to have been disturbed.
 #[test]
 fn publishes_are_witness_freed() {
+    // The scope pass's frees, read before `opt::buffer_guards` drops the guards over buffers
+    // no path mints (pinned in `adopt_first_bind`); the plain-free check holds either way.
     let out = loft::platform::process::harness_command(loft_bin())
         .arg("introspect")
         .arg("--show-ownership")
         .arg("--show-bytecode")
         .arg(probe())
         .env("LOFT_TIMEOUT", "180")
+        .env("LOFT_NO_BUFFER_GUARDS", "1")
         .output()
         .expect("failed to invoke loft introspect");
     assert!(out.status.success(), "introspect must exit 0");

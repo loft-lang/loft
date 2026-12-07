@@ -184,6 +184,10 @@ impl Run<'_> {
             && (self.data.def(self.d_nr).variables.is_skip_free(x) || self.moved_away.contains(&x))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per free op; the arms share the state they read and write"
+    )]
     pub(super) fn free_op(&mut self, d: u32, args: &[Value], st: State) -> State {
         let ops = self.ops;
         self.hook_skipped(d, args, &st);
@@ -209,7 +213,16 @@ impl Run<'_> {
                 // record stores (`u.2` of `(s, w, (h, w))`) are their work-refs' to free.
                 let text_of_member = d == ops.text_free && x >= MEMBER_BASE;
                 if !dropped && !text_of_member {
-                    self.end(&mut st, x, &name, true);
+                    // An owner an escape move took on some path: there it is null and the
+                    // closure holds the store; on the others it is the store's only name.
+                    // Either way the store leaves this frame's hands, as the take-over's
+                    // release reads (`capture_takeover::ESCAPE_MOVE`, "capture takeover").
+                    if self.escape_moved.contains(&x) && name == "OpFreeRef" {
+                        let v = Self::read(&st, x);
+                        Self::hand_on_var(&mut st, Some(x), &v);
+                    } else {
+                        self.end(&mut st, x, &name, true);
+                    }
                 }
             }
             return st;
@@ -220,6 +233,15 @@ impl Run<'_> {
             let mut st = st;
             // A capture SLOT freed unless the witness names its store.
             if self.free_slot_unless_witness(args, &name, &mut st) {
+                return st;
+            }
+            // A moved owner's guarded release leaves the store with the closure or frees it, as
+            // its plain free does above (`capture_takeover::ESCAPE_MOVE`).
+            if let Some(x) = Self::first_var(args, 0)
+                && self.escape_moved.contains(&x)
+            {
+                let v = Self::read(&st, x);
+                Self::hand_on_var(&mut st, Some(x), &v);
                 return st;
             }
             if let Some(x) = Self::first_var(args, 0) {
@@ -362,7 +384,16 @@ impl Run<'_> {
                 .copied()
                 .filter(|r| Self::pts(st, *r).contains(&Pt::Store(k)))
                 .collect();
-            if aliases_end && held_by_x && record && !is_link(x) && info_of(st, k).has(LIVE) {
+            // An owner an escape move took on some path: on that path it holds nothing and the
+            // closure holding the store is its receiver; on the others it is the store's only
+            // name — so its re-mint ends no alias (`capture_takeover::ESCAPE_MOVE`).
+            if aliases_end
+                && held_by_x
+                && record
+                && !is_link(x)
+                && !self.escape_moved.contains(&x)
+                && info_of(st, k).has(LIVE)
+            {
                 for (&r, p) in &st.vars {
                     if r != x
                         && !gone.contains(&r)
@@ -1005,7 +1036,9 @@ impl Run<'_> {
             // A reference WRITTEN into a slot is handed over, not read: the record (written)
             // and the offset are uses, the value's store is not touched.
             let (s, mut vals) = self.args(&args[..2], st)?;
-            let (s, value) = self.eval(&args[2], s)?;
+            let (mut s, value) = self.eval(&args[2], s)?;
+            // The graphs still follow what the value names into the slot (`Run::operand`).
+            self.shapes_arg(&mut s, &args[2]);
             vals.push(value);
             (s, vals)
         } else {
@@ -1316,6 +1349,29 @@ impl Run<'_> {
                 // unless a variable the program named still holds it, or it is the host's own
                 // store.  A stored reference then only points (`reference<T>`), and the named
                 // owner still releases the store (`u`'s child linked into `k.to`).
+                // A capture into a fn field's record whose cascade does not release that slot
+                // (a BORROWED capture, `@FR-L-CapOwn`, loft#2764): the record takes nothing
+                // over, and the frame still owes the store its release.
+                Some(w)
+                    if self.is_closure_record(w)
+                        && super::borrowed_capture_hold()
+                        && Self::const_offset(args.get(1)).is_some_and(|at| {
+                            let recs = Self::stores_of(&Self::pts(&s, w));
+                            !recs.is_empty()
+                                && recs.iter().all(|&k| {
+                                    self.cascade_frees(k)
+                                        .is_some_and(|offs| !offs.contains(&at))
+                                })
+                        }) =>
+                {
+                    self.hold(
+                        &mut s,
+                        w,
+                        Self::const_offset(args.get(1)),
+                        value,
+                        Self::first_var(args, 2),
+                    );
+                }
                 // A capture into a record built inside another store (a fn field): the
                 // record takes it over, and its slot still answers a guard that reads it.
                 Some(w) if self.is_closure_record(w) => {
@@ -1462,7 +1518,55 @@ impl Run<'_> {
                 },
             ));
         }
+        // `@FR-G-Hold` — a generator call answers a handle that holds a frame of its own: the
+        // one hold the call hands over, which the handle's holder releases (`OpFreeRef`) or
+        // hands on.  The type says no heap, so it read as no store, and two holders of one hold
+        // releasing it each were invisible (loft#2748: `held = g` with no retain of its own).
+        // `LOFT_RECORDS_NO_GENERATOR_FRAME=1` reads it so.
+        if self.is_generator(d)
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_GENERATOR_FRAME").is_some())
+        {
+            let site = self.site(node, Origin::Call(d));
+            let k = Self::fresh(&mut s, site);
+            return Some((
+                s,
+                Val {
+                    pts: [Pt::Store(k)].into(),
+                    corr: [k].into(),
+                },
+            ));
+        }
         let bodied = !matches!(def.code.unspan(), Value::Null) && !def.name().starts_with("Op");
+        // @C180 — a factory's closure shares the arguments it captured (`(L-CapHeap)`): the
+        // answer names their stores, so the owner's release before a read through the closure
+        // is a read after the end.  `LOFT_RECORDS_NO_FACTORY_CAPTURE=1` reads it as holding none.
+        let captured = if matches!(def.returned().base(), crate::data::Type::Function(..))
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FACTORY_CAPTURE").is_some())
+        {
+            crate::capture_takeover::captured_params(self.data, d)
+        } else {
+            Vec::new()
+        };
+        if !captured.is_empty() {
+            if bodied {
+                self.call_write_backs(&mut s, node, d, args);
+            }
+            let pts: Pts = captured
+                .iter()
+                .filter_map(|i| vals.get(*i))
+                .flat_map(|v| v.pts.iter().copied())
+                .collect();
+            for k in Self::stores_of(&pts) {
+                self.factory_shared.insert(k.site);
+            }
+            return Some((
+                s,
+                Val {
+                    pts,
+                    corr: BTreeSet::new(),
+                },
+            ));
+        }
         if def.returned().heap_dep().is_none() && !fn_answer {
             if bodied {
                 self.call_write_backs(&mut s, node, d, args);

@@ -16,6 +16,9 @@ use el_ex_vector;
 // `assert` proves its condition.
 pub fn statement_proofs(e: el::El, vars: el_vars::Vars, code: ir::Node) {
   match el_ir::unspan(code) {
+    NdInsert { items } => if len(items) > 0 && el_ir::unspan(items[0]!) is NdIf {
+      statement_proofs(e, vars, items[0]!);
+    },
     NdIf { cond, t, f } => {
       if f is NdNull && cannot_fall_through(e, t) {
         p = divisor_proof(e, cond);
@@ -25,6 +28,14 @@ pub fn statement_proofs(e: el::El, vars: el_vars::Vars, code: ir::Node) {
         sp = math_sign_proof(e, cond);
         if !sp.then {
           push_sign(vars, sp);
+        }
+        pp = presence_proof(e, vars, cond);
+        if !pp.then {
+          push_present(vars, pp.v);
+        }
+        vp = variant_proof(e, cond);
+        if vp != null && !vp!.then {
+          vars.proven += [vp!];
         }
         push_bounds(vars, guard_pairs_negated(e, cond));
       }
@@ -156,6 +167,10 @@ pub fn and_presence(a: DivProof, b: DivProof) -> DivProof {
   if a.v >= 0 && a.then { a } else if b.v >= 0 && b.then { b } else { DivProof { v: -1, then: false } }
 }
 
+pub fn or_presence(a: DivProof, b: DivProof) -> DivProof {
+  if a.v >= 0 && !a.then { a } else if b.v >= 0 && !b.then { b } else { DivProof { v: -1, then: false } }
+}
+
 // The local whose tag `n` reads (`OpConvIntFromEnum(OpGetEnum(v, 0))`), or -1.
 pub fn tag_read_of(e: el::El, n: ir::Node) -> integer {
   match el_ir::unspan(n) {
@@ -184,7 +199,7 @@ pub fn presence_proof(e: el::El, vars: el_vars::Vars, test: ir::Node) -> DivProo
     NdVar { n } => DivProof { v: n, then: true },
     // `a && b` (`if a { b } else { false }`): where it holds, both conjuncts do — either one's
     // presence proof is the conjunction's (`narrowings_from_condition`).
-    NdIf { cond, t, f } => if el_ir::unspan(t) == ir::NdBoolean { b: true } { presence_proof(e, vars, cond) } else if el_ir::unspan(f) == ir::NdBoolean { b: false } { and_presence(presence_proof(e, vars, cond), presence_proof(e, vars, t)) } else { none },
+    NdIf { cond, t, f } => if el_ir::unspan(t) == ir::NdBoolean { b: true } { or_presence(presence_proof(e, vars, cond), presence_proof(e, vars, f)) } else if el_ir::unspan(f) == ir::NdBoolean { b: false } { and_presence(presence_proof(e, vars, cond), presence_proof(e, vars, t)) } else { none },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
       // `heap_null_test`'s tagged arm: `s == null` on a `__nullable<S>` local reads its tag
@@ -361,11 +376,9 @@ pub fn assume_condition(e: el::El, vars: el_vars::Vars, test: ir::Node, side: bo
   if jp != null && jp!.then == side {
     vars.present_exprs += [jp!.place];
   }
-  if side {
-    vp = variant_proof(e, test);
-    if vp != null {
-      vars.proven += [vp!];
-    }
+  vp = variant_proof(e, test);
+  if vp != null && vp!.then == side {
+    vars.proven += [vp!];
   }
   push_bounds(vars, if side { guard_pairs(e, test) } else { guard_pairs_negated(e, test) });
   mark
@@ -478,11 +491,19 @@ pub fn bounded_by_guard(e: el::El, vars: el_vars::Vars, i: integer, vec: ir::Nod
   false
 }
 
-// `variant_proof_from_condition`: an `is` test, `OpEqInt(OpConvIntFromEnum(OpGetEnum(p, …)), d)`,
-// proves its place `p` holds the variant `d` where it holds; null for any other test.
+// `variant_proof_from_condition`: an `is` or `is not` test (single or `|`-alternation) proves its
+// place `p` holds one of the listed variants on the `then` or `else` side; null for any other test.
 pub fn variant_proof(e: el::El, test: ir::Node) -> el_vars::Proven? {
   match el_ir::unspan(test) {
+    NdInsert { items } => if len(items) > 0 { return variant_proof(e, items[-1]!); } else { return null; },
     NdCall { def_nr: eq, args: eargs } => {
+      if el::def(e, eq).name == "OpNot" && len(eargs) == 1 {
+        ivp = variant_proof(e, eargs[0]!);
+        if ivp == null {
+          return null;
+        }
+        return el_vars::Proven { place: ivp!.place, disc: ivp!.disc, discs: ivp!.discs, then: !ivp!.then };
+      }
       if el::def(e, eq).name != "OpEqInt" || len(eargs) != 2 {
         return null;
       }
@@ -495,13 +516,23 @@ pub fn variant_proof(e: el::El, test: ir::Node) -> el_vars::Proven? {
           match el_ir::unspan(cargs[0]!) {
             NdCall { def_nr: ge, args: gargs } => {
               if el::def(e, ge).name == "OpGetEnum" && len(gargs) > 0 && disc >= 0 {
-                return el_vars::Proven { place: el_ir::unspan(gargs[0]!), disc: disc };
+                return el_vars::Proven { place: el_ir::unspan(gargs[0]!), disc: disc, discs: [disc], then: true };
               }
             },
             _ => {}
           }
         },
         _ => {}
+      }
+    },
+    NdIf { cond, t, f } => {
+      if el_ir::unspan(t) == ir::NdBoolean { b: true } {
+        lv = variant_proof(e, cond);
+        rv = variant_proof(e, f);
+        if lv != null && rv != null && lv!.then && rv!.then && el_ex_base::same_expression(lv!.place, rv!.place) {
+          ds = lv!.discs + rv!.discs;
+          return el_vars::Proven { place: lv!.place, disc: if len(ds) == 1 { ds[0]! } else { -1 }, discs: ds, then: true };
+        }
       }
     },
     _ => {}

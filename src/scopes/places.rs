@@ -254,10 +254,7 @@ fn view_place_in<'a>(
                             base_place,
                             base_at,
                             cf,
-                            ContainerAt {
-                                depth: eff_depth,
-                                index: cidx,
-                            },
+                            ContainerAt::at(eff_depth, cidx),
                         );
                         match out.iter_mut().find(|(pl, _)| *pl == composed) {
                             Some((_, d)) => *d = (*d).max(cat.depth),
@@ -282,9 +279,38 @@ fn view_place_in<'a>(
         // (`@FR-P-Cap-View`).  Only a vector: a record temp of the `&`-walk lowering borrows
         // too, and naming its places would refuse writes no program made through a view.
         other => {
+            // `@C182`, C18 step 5b — a read rooted at a temp the surrounding block bound (the
+            // tag read of a linked `__nullable<S>` child, `Parser::emit_nullable_slot_read`; a
+            // `match` payload binding, `_mv_<field>_N`) views what that binding views, the
+            // read's own element hops added below it.  `LOFT_NO_TEMP_VIEW_PLACE=1` leaves such
+            // a read naming no place.
+            if let Some(((c, _), elems)) = crate::use_analysis::view_source_place_depth(data, other)
+                && function.is_compiler_generated(c)
+                && !crate::env_once!(std::env::var_os("LOFT_NO_TEMP_VIEW_PLACE").is_some())
+                && let Some((_, bound)) = env.iter().rev().find(|(v, _)| *v == c)
+            {
+                let mut inner = Vec::new();
+                view_place_in(bound, data, function, env, depth + 1, &mut inner);
+                for (place, d) in inner {
+                    let d = d.saturating_add(elems);
+                    match out.iter_mut().find(|(p, _)| *p == place) {
+                        Some((_, e)) => *e = (*e).max(d),
+                        None => out.push((place, d)),
+                    }
+                }
+                return;
+            }
             if let Some((place, elems)) = crate::use_analysis::view_source_place_depth(data, other)
                 .filter(|((c, _), _)| {
+                    // `@FR-P-Cap-View` — a match capture is a view the author named: a read
+                    // rooted at one (`inner` out of a capture `e`) views a place inside it, and
+                    // the walk resolves the capture on to the subject's place.  Dropped, a whole
+                    // write of the subject from `inner` copied a released record (`null`).
                     !function.is_compiler_generated(*c)
+                        || (function.pattern_captures.contains(c)
+                            && !crate::env_once!(
+                                std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some()
+                            ))
                         || (matches!(function.tp(*c).base(), crate::data::Type::Vector(..))
                             && !function.tp(*c).depend().is_empty())
                 })
@@ -409,6 +435,7 @@ pub fn compose_param_at(
         ContainerAt {
             depth: base_at.depth.saturating_add(inner_at.depth),
             index,
+            deepest: base_at.depth.saturating_add(inner_at.deepest),
         },
     )
 }
@@ -473,9 +500,8 @@ pub fn call_arg_place(arg: &Value, data: &Data) -> Option<ParamPlace> {
 /// own depth 0 is a disturbance at depth 1 here — the same answer `vv[0] += …` written inline
 /// gives, so a call cannot end the views `a = vv[1]` or `a = vv[0]` the inline spelling spares.
 pub fn call_arg_at(arg: &Value, data: &Data) -> Option<(ParamPlace, ContainerAt)> {
-    let at = |v: &Value, depth: u8| ContainerAt {
-        depth,
-        index: crate::use_analysis::root_element_index(data, v),
+    let at = |v: &Value, depth: u8| {
+        ContainerAt::at(depth, crate::use_analysis::root_element_index(data, v))
     };
     if let Value::Insert(ops) = arg.unspan() {
         let found = call_arg_at(ops.last()?, data)?;

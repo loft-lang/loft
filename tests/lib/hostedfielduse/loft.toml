@@ -1,0 +1,10 @@
+[package]
+name    = "hostedfielduse"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[dependencies]
+hostedfield = ">=0.1.0"
+
+[library]
+entry   = "src/hostedfielduse.loft"

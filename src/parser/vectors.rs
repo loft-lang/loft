@@ -1468,6 +1468,7 @@ impl Parser {
             // it for call args / return body.  This only feeds parse_var's
             // last-resort variant branch — a name that resolves as a variable,
             // field, function, or `$` is handled by an earlier branch unaffected.
+            let outer = parent_tp.clone();
             if !self.enum_context(parent_tp) {
                 if self.enum_context(var_tp) {
                     *parent_tp = var_tp.clone();
@@ -1475,7 +1476,18 @@ impl Parser {
                     *parent_tp = self.enum_hint();
                 }
             }
-            self.parse_var(val, &name, parent_tp, &name_pos)
+            let t = self.parse_var(val, &name, parent_tp, &name_pos);
+            // …and ONLY that branch: a name that resolved as anything but a value of the
+            // supplied enum hands the caller back the context it came with.  Left behind, the
+            // seed outlived the name: the target `w` of `w: Way = Up` took the function's
+            // return enum from the leaving-value hint (the statement is not known not to be
+            // the tail), the assignment handed that context to its value, and `Up` was
+            // resolved against the return enum and refused (loft#2768, `@FR-T-Chk-Var`: a
+            // bare variant is checked against its TARGET's enum).
+            if *parent_tp != outer && self.enum_def_of(&t) != self.enum_def_of(parent_tp) {
+                *parent_tp = outer;
+            }
+            t
         } else if self.lexer.peek_token("$") {
             let name_pos = *self.lexer.peek_pos();
             self.lexer.has_token("$");
@@ -1624,6 +1636,7 @@ impl Parser {
             diagnostic!(self.lexer, Level::Error, "'{name}' is not a function");
             return Type::Unknown(0);
         }
+        let d_nr = self.fn_value_def(d_nr);
         *code = Value::Int(d_nr as i32);
         self.data.def_used(d_nr);
         let n_args = self.data.attributes(d_nr);
@@ -1994,7 +2007,7 @@ or build a local and use that."
 
         // Parse optional return type annotation.
         let (result, ret_ref, ret_const) = if self.lexer.has_token("->") {
-            let (tp, rr, rc, _) = self.parse_return_type(d_nr);
+            let (tp, rr, rc, _) = self.parse_def_return_type(d_nr);
             (tp, rr, rc)
         } else {
             (Type::Void, false, false)
@@ -2699,6 +2712,9 @@ or build a local and use that."
             );
             self.data.definitions[self.context as usize].returned = tp;
         }
+        if closure_rec_d != u32::MAX && self.first_pass {
+            self.note_captured_head_candidates(closure_rec_d);
+        }
         if closure_rec_d != u32::MAX && !self.first_pass {
             // A5.6-1/2 (16-byte fn-ref + embedded closure):
             // Allocate and populate the closure record at lambda DEFINITION time.
@@ -2943,7 +2959,10 @@ or build a local and use that."
             self.last_closure_captured_vars = captured_var_nrs;
             // Block result: push d_nr (4B via OpConstInt) + closure DbRef (12B via OpVarRef).
             // Together these 16 bytes constitute the fn-ref slot value.
-            alloc_steps.push(Value::FnRef(d_nr as i32, w, Box::new(fn_type.clone())));
+            // `Parser::fn_value_def` — a lambda answering an out-of-line child's slot is called
+            // through its twin, which forwards the closure and takes the step to the record.
+            let value_d = self.fn_value_def(d_nr);
+            alloc_steps.push(Value::FnRef(value_d as i32, w, Box::new(fn_type.clone())));
             *code = crate::data::v_block(alloc_steps, fn_type, "fn_ref_with_closure");
             // A5.6-1/2: closure is embedded in fn-ref — no explicit call-site injection.
             self.last_closure_alloc = None;
@@ -2989,6 +3008,7 @@ or build a local and use that."
             );
             *code = Value::FnRef(d_nr as i32, u16::MAX, Box::new(tp));
         } else {
+            let d_nr = self.fn_value_def(d_nr);
             *code = Value::Int(d_nr as i32);
         }
     }
@@ -3669,17 +3689,29 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 let Type::Reference(d, _) = self.data.attr_type(rec, a).base().clone() else {
                     continue;
                 };
-                if name.starts_with("__")
-                    || self.data.def(d).def_type != DefType::Struct
-                    || self.data.def(d).name.starts_with("__")
-                {
+                if name.starts_with("__") {
                     continue;
                 }
                 let v = self.vars.var(&name);
-                if v == u16::MAX
-                    || self.vars.is_argument(v)
-                    || !matches!(self.vars.tp(v).base(), Type::Reference(_, _))
+                if v == u16::MAX {
+                    continue;
+                }
+                // A captured VECTOR parameter gets one too (@C180, loft#2747): the capture slot
+                // holds the vector's DbRef (`closure_attr_type`), and the owner slot the store
+                // the caller hands over — typed as the capture is, since the cascade releases
+                // it by `OpFreeRef` alone (`push_closure_releases`).  A vector LOCAL is not
+                // given one: its release is the frame's own (`(L-CapOwn)`'s first half).
+                let vector_param = self.vars.is_argument(v)
+                    && matches!(self.vars.tp(v).peel_link().base(), Type::Vector(..));
+                if !vector_param
+                    && (self.data.def(d).def_type != DefType::Struct
+                        || self.data.def(d).name.starts_with("__"))
                 {
+                    continue;
+                }
+                // A captured PARAMETER gets one too (@C180): its caller hands the store over
+                // where the closure outlives the argument's owner (`capture_takeover`).
+                if !vector_param && !matches!(self.vars.tp(v).base(), Type::Reference(_, _)) {
                     continue;
                 }
                 slots.push((name, d));
@@ -8076,6 +8108,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
             .is_some_and(|root| res.iter().any(|p| p.reads_var(root)));
         let mut stage_at: Option<usize> = None;
+        let link_kt = self.link_word_elem_kt(in_t);
         for p in res {
             // route through `vector_of` so narrow integer
             // aliases (i32, u8) produce the same narrow-element vector
@@ -8109,6 +8142,27 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                     "OpAppendCopy",
                     &[container.clone(), *multiply.clone(), known],
                 ));
+                continue;
+            }
+            // `@C182` — an element that is a link word is a four-byte slot, `0` when absent: the
+            // append pushes an absent slot, and a value is written into it as into a `τ?`
+            // field, through the place the element's read names (`out_of_line_set`).
+            if let Some(kt) = link_kt {
+                let (push, field) = self.link_word_push(&container, kt);
+                ls.push(push);
+                if self.is_null_source(p) {
+                    continue;
+                }
+                if let Value::Insert(steps) = p {
+                    // A literal writes its fields into `elm`: the record the slot is filled with.
+                    ls.push(v_set(
+                        elm,
+                        self.cl("OpChildRecInPlace", &[field, Value::Int(kt)]),
+                    ));
+                    ls.extend(steps.iter().cloned());
+                } else {
+                    ls.push(self.out_of_line_set(field, kt, p));
+                }
                 continue;
             }
             // loft#1664 — a write through a VECTOR payload binding resolved to its origin field

@@ -4,6 +4,10 @@
 # Reads every .loft file: collects `fn name(params)` with the positions of its `&` parameters,
 # then every call `name(args)` whose arguments at two of those positions are place paths
 # (a.b[c].d) with one a strict prefix of the other, or equal.
+import sys
+if sys.argv[1:2] in (["-h"], ["--help"]):
+    print('pair_census.py DIR... — calls that hand two `&` parameters places of which one lies inside the other.\nReads every .loft file: collects `fn name(params)` with the positions of its `&` parameters,\nthen every call `name(args)` whose arguments at two of those positions are place paths\n(a.b[c].d) with one a strict prefix of the other, or equal.')
+    sys.exit(0)
 import os, re, sys
 defs = {}; files = []
 for root in sys.argv[1:]:
@@ -30,7 +34,7 @@ def paren(text, i):  # text[i] == '(' -> the inside, or None
     return None
 texts = {}
 for f in files:
-    try: t = open(f, errors='replace').read()
+    try: t = open(f, errors='replace', encoding="utf-8").read()
     except OSError: continue
     texts[f] = t
     for m in re.finditer(r'\bfn\s+([a-z_][a-z0-9_]*)\s*(?:<[^>]*>)?\s*\(', t):

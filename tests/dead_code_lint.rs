@@ -204,10 +204,10 @@ fn opt_out_silences_native() {
 #[test]
 fn s4a_aliases_stay_silent() {
     // (script, dead-store reports it owes).  The two element-view scripts each carry ONE
-    // deliberate lost write: `mut_elem` binds `xs = g.c` (a copy), writes through `e = xs[i]`
+    // deliberate lost write: `mut_elem` binds `xs = g.c` and `e = xs[i]`, writes `e.v = 99`
     // and returns the untouched source — their own comment: the write "hits the discarded
-    // snapshot".  loft#1864 made the lint see a copy read only through its views, so that one
-    // is reported, on `xs`; every alias in the scripts stays silent.
+    // snapshot".  Both binds copy (`@FR-B-Copy`), and the one written and never read is `e`, so
+    // that is the report; every alias in the scripts stays silent.
     let aliases = [
         ("tests/scripts/434-pln87-scalar-reference.loft", 0), // & scalar reference
         ("tests/scripts/25-index-elision-borrower.loft", 1),  // e = v[i] element view
@@ -221,8 +221,8 @@ fn s4a_aliases_stay_silent() {
             "alias script {rel} must emit {owed} dead-store warning(s) (an alias's write propagates)\n{diag}"
         );
         assert!(
-            owed == 0 || diag.contains("'xs' is mutated but its value is never read"),
-            "the one report in {rel} is mut_elem's copy `xs`\n{diag}"
+            owed == 0 || diag.contains("'e' is mutated but its value is never read"),
+            "the one report in {rel} is mut_elem's copy `e`\n{diag}"
         );
     }
 }
@@ -398,7 +398,7 @@ fn assert_670(backend: &str) {
         "field_write=0",     // field write into a copy — discarded
         "ref_local=7.25",    // `&` on a local vector — propagates
         "ref_field=9.25",    // `&` on a field: 7.25 written back + 2 elements after the append
-        "element_view=7.25", // an element view writes into the vector it views
+        "element_view=7.25", // a `&` element link writes into the vector it links
     ] {
         assert!(
             stdout.contains(want),
@@ -896,9 +896,10 @@ fn an_unknown_method_with_a_named_argument_reports_one_error() {
 //
 // `v = p` from a record parameter — plain or `&` — deep-copies (`@FR-B-Copy`; through a `&` by
 // `@FR-C-Ref`), so `v.a = 7` with `v` never read goes nowhere.  `ownership_of` follows the bind
-// to the parameter and answers `Borrowed`, the answer for a PROJECTION off it (`m = w.f`), whose
-// write does reach the caller — so the lint stayed silent on the copy.  The pair is the claim:
-// both copies warn, and the projection, whose write is not lost, stays silent.
+// to the parameter and answers `Borrowed`, the answer for a LINK to a projection off it
+// (`m = &w.f`), whose write does reach the caller — so the lint stayed silent on the copy.  The
+// pair is the claim: both copies warn, and a plain projection (`m = w.f`) is a copy too, while
+// the link, whose write is not lost, stays silent.
 
 const PARAM_COPY: &str = "struct Foo { a: integer, b: integer }\n\
 fn plain(s: Foo) { snap = s; snap.a = 7; }\n\
@@ -907,7 +908,8 @@ fn main() { f = Foo { a: 0, b: 5 }; plain(f); linked(f); print(\"r={f.a},{f.b}\"
 const PARAM_PROJECTION: &str = "struct Foo { a: integer, b: integer }\n\
 struct W { f: Foo }\n\
 fn g(w: W) { m = w.f; m.a = 7; }\n\
-fn main() { x = W { f: Foo { a: 0, b: 5 } }; g(x); print(\"r={x.f.a}\"); }\n";
+fn h(w: W) { n = &w.f; n.b = 9; }\n\
+fn main() { x = W { f: Foo { a: 0, b: 5 } }; g(x); h(x); print(\"r={x.f.a},{x.f.b}\"); }\n";
 
 fn run_body(body: &str, backend: &str, tag: &str) -> (String, String) {
     let path = std::env::temp_dir().join(format!("loft_dcl_{}_{tag}.loft", std::process::id()));
@@ -935,17 +937,21 @@ fn a_mutated_copy_of_a_parameter_is_a_lost_write() {
 }
 
 #[test]
-fn a_mutated_projection_of_a_parameter_stays_silent() {
+fn a_mutated_projection_of_a_parameter_is_lost_and_its_link_stays_silent() {
     for backend in ["--interpret", "--native"] {
         let (out, diag) = run_body(PARAM_PROJECTION, backend, &format!("pproj_{backend}"));
         assert!(
-            out.contains("r=7"),
-            "[{backend}] a projection is a view: {out:?}\n{diag}"
+            out.contains("r=0,9"),
+            "[{backend}] a plain projection copies, a `&` one links: {out:?}\n{diag}"
         );
         assert_eq!(
             dead_stores(&diag),
-            0,
-            "[{backend}] the write reaches the caller\n{diag}"
+            1,
+            "[{backend}] the copy's write is lost and the link's reaches the caller\n{diag}"
+        );
+        assert!(
+            diag.contains("'m' is mutated") && !diag.contains("'n' is mutated"),
+            "[{backend}] the lost write is `m`'s\n{diag}"
         );
     }
 }
@@ -1060,10 +1066,10 @@ fn an_append_to_an_unread_copy_is_a_lost_write_native() {
     assert_append_to_a_copy("--native");
 }
 
-/// loft#1864 — a copy written through a VIEW bound off it, and read only through such views,
-/// is a copy nothing reads.  Pins the EXACT set of locals warned, so the silent cells — a view
-/// read for its value, a write-back into the source, a `&` bind, a read after the write, a
-/// borrowed base — are half the claim, as in the 1840 fixture.
+/// loft#1864 — a copy written, and read only to write it back into another copy, is a copy
+/// nothing reads; a binding written and never read loses its own write (`@FR-B-Copy`).  Pins
+/// the EXACT set of locals warned, so the silent cells — a write-back into the source, a `&`
+/// bind, a read after the write — are half the claim, as in the 1840 fixture.
 fn assert_copy_through_its_view(backend: &str) {
     let (stdout, diag, code) = run_env(
         backend,
@@ -1088,9 +1094,9 @@ fn assert_copy_through_its_view(backend: &str) {
     assert_eq!(
         warned,
         [
-            "cw_es", "ln_es", "nv_es", "rmw_es", "th_es", "vr_es", "vv_es"
+            "bb_es", "cw_es", "ln_es", "nv_es", "rmw_es", "th_e", "tv_a", "vr_es", "vv_s"
         ],
-        "[{backend}] the copies written only through their own views, and nothing else\n{diag}"
+        "[{backend}] the copies written and never read, and nothing else\n{diag}"
     );
 }
 
@@ -1106,9 +1112,9 @@ fn a_copy_written_through_its_own_view_is_a_lost_write_native() {
 
 /// R-3 (`@FR-B-Copy`, `@FR-F-Ret`) — a FIELD written into a copy and never read is a lost write
 /// even when another field of the copy is read.  Pins the EXACT set of locals warned, so the
-/// silent cells — a field read back, the copy used whole, a `&` bind, a direct projection, a
-/// literal's own fields, a group's sibling member, a read in the next loop pass — are half the
-/// claim, as in the 1840 and 1864 fixtures.
+/// silent cells — a field read back, the copy used whole, a `&` bind, a literal's own fields, a
+/// group's sibling member, a read in the next loop pass — are half the claim, as in the 1840
+/// and 1864 fixtures.  A direct projection (`pj_v = f.vars[0]!`) is a copy and warns.
 fn assert_field_of_a_copy(backend: &str) {
     let (stdout, diag, code) = run_env(
         backend,
@@ -1132,7 +1138,7 @@ fn assert_field_of_a_copy(backend: &str) {
     warned.sort_unstable();
     assert_eq!(
         warned,
-        ["ap_v", "cl_v", "fc_v", "ne_v", "tx_v", "vs_m"],
+        ["ap_v", "cl_v", "fc_v", "ne_v", "pj_v", "tx_v", "vs_m"],
         "[{backend}] the fields written into copies and never read, and nothing else\n{diag}"
     );
 }
@@ -1189,6 +1195,52 @@ fn a_write_no_path_reads_after_is_a_lost_write_interpret() {
 #[test]
 fn a_write_no_path_reads_after_is_a_lost_write_native_c() {
     assert_path_of_a_copy("--native-c");
+}
+
+/// `@FR-B-Copy` — a copy written by a CALL, or in every pass of a loop, and dropped unread is a
+/// lost write: `q = out.quads; box_add(q, …)` lost hex_draw's stair and ladder faces under
+/// @C181 with no word.  Pins the EXACT set of locals warned, so the silent cells — read after
+/// the call, a reading callee, a `&` link, a literal, a link indexed by the copy, a read in the
+/// next pass, a callee that prints — are half the claim.
+fn assert_call_into_a_copy(backend: &str) {
+    let (stdout, diag, code) = run_env(
+        backend,
+        &workspace("tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft"),
+        &[],
+    );
+    assert_eq!(
+        code,
+        Some(0),
+        "[{backend}] fixture did not exit 0\n{stdout}\n---\n{diag}"
+    );
+    assert!(
+        stdout.contains("call-copy ok"),
+        "[{backend}] {stdout}\n---\n{diag}"
+    );
+    let mut warned: Vec<&str> = diag
+        .lines()
+        .filter_map(|l| l.strip_prefix("warning[lost-write]: '"))
+        .filter_map(|l| l.split('\'').next())
+        .collect();
+    warned.sort_unstable();
+    warned.dedup();
+    assert_eq!(
+        warned,
+        [
+            "cw_call", "cw_hand", "cw_kept", "cw_loop", "cw_meth", "fl_loop", "kp_loop", "kz_loop"
+        ],
+        "[{backend}] the copies written by a call or a loop and dropped, and nothing else\n{diag}"
+    );
+}
+
+#[test]
+fn a_copy_written_by_a_call_and_dropped_is_a_lost_write_interpret() {
+    assert_call_into_a_copy("--interpret");
+}
+
+#[test]
+fn a_copy_written_by_a_call_and_dropped_is_a_lost_write_native_c() {
+    assert_call_into_a_copy("--native-c");
 }
 
 /// @PLN219 `walk-or-write` — inside a loop, a whole write `cur = cur.f` through a field link or

@@ -1826,6 +1826,30 @@ pub fn arm_scope_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_ARM_SCOPE"))
 }
 
+/// loft#2759 (`@FR-H-Drop`'s scope-end clause), **DEFAULT ON**, both backends: a local is
+/// declared in an `if` arm ([`arm_scope_enabled`]) only when that arm opens a scope of its own
+/// — a block, or an `else if` whose own `if` gives it one.  `LOFT_NO_ARM_SCOPE_NEEDS_A_SCOPE=1`
+/// confines it to a scopeless arm as before: an `else if` whose arms both bind the local pre-inits
+/// it inside the `else`, at the function's scope, and the exit frees the unwritten slot when an
+/// earlier arm ran (the interpreter refuses the stack store; a stale ref there is freed).
+#[must_use]
+pub fn arm_scope_needs_a_scope() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_ARM_SCOPE_NEEDS_A_SCOPE"))
+}
+
+/// loft#2761 (`@FR-H-Free`), **DEFAULT ON**, both backends: a value block's hoisted
+/// temp (a `!` discharge's `_ncr_N`) whose null-init stands where only some paths through its
+/// scope run — the right side of `&&` / `||`, an `if` arm that opens no block — also gets that
+/// init at the head of its scope's block.  `LOFT_NO_COND_HOIST_ENTRY_INIT=1` keeps the in-place
+/// init alone: `c && f()!.v == 1` with `c` false reaches the temp's release at the scope's end
+/// with its slot unwritten and frees the frame's leftover (a re-free of another call's store).
+#[must_use]
+pub fn cond_hoist_entry_init() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_COND_HOIST_ENTRY_INIT"))
+}
+
 /// `@FR-O-Buffer` in the C writer's joined rebind (loft#2686): a promoted return buffer — an
 /// argument — frees the store it displaces only with its entry witness and never the store the
 /// caller handed, as the bytecode writer's `re_bind` and the C writer's `displacing_rebind` do —
@@ -3344,6 +3368,17 @@ pub fn host_letgo_frees() -> bool {
     *ON.get_or_init(|| env_set("LOFT_HOST_LETGO_FREES"))
 }
 
+/// `LOFT_NO_HOST_NODE_STORE=1` — `(R-HostStore)`'s result clause hands a call inside an answered
+/// literal the caller's buffer again, not the literal's own store (`host_result::place`): with
+/// no result bound before the literal each child claims a store of its own, the field copies it
+/// and the let-go leaves it with no owner — the leak the store records must then report
+/// (@PLN236 P2-D1).
+#[must_use]
+pub fn host_node_store_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_HOST_NODE_STORE"))
+}
+
 /// `LOFT_LINK_PARAM_RELEASES=1` — a whole write through a link to a plain parameter releases
 /// what it displaces again (`Function::link_write_releases`): the wrong end, a free of the
 /// caller's store, the store records must then report.
@@ -3401,6 +3436,15 @@ pub fn arm_frees_param_deps() -> bool {
 /// loft#2688: a loop body's literal whose name is bound again after the loop (another binding)
 /// was moved into the loop's binding, which the later bind typed as a view, and each pass's
 /// record leaked.
+/// P3-D17 — a once-bound local a `&` links takes its literal's store by move
+/// (`literal_moves_in`); `LOFT_NO_LINKED_LITERAL_MOVE=1` pairs it with the buffer again, whose
+/// guarded free then releases the store a write through the link already released.
+#[must_use]
+pub fn linked_literal_move() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LINKED_LITERAL_MOVE"))
+}
+
 #[must_use]
 pub fn move_per_binding() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -3666,6 +3710,16 @@ pub fn held_fn_skip_free() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_HELD_FN_SKIP_FREE"))
 }
 
+/// `LOFT_NO_SHARED_SLOT_FRAME_RELEASE=1` — two closure records of ONE record type that adopted
+/// one store by the same capture slot (a fn field's union record, loft#2764) demote the second
+/// to a borrow as any pair does; the borrow marker is the type's, so the first stops releasing
+/// too, the frame had given its release away, and the store leaks.
+#[must_use]
+pub fn shared_slot_frame_release() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_SHARED_SLOT_FRAME_RELEASE"))
+}
+
 /// `LOFT_NO_LOOP_CAPTURE_GROUP=1` — two closure records built over a capture the loop
 /// re-assigns are never grouped by the store they adopt (`capture_adoption`), so each owns it
 /// and both cascades free it.
@@ -3757,6 +3811,24 @@ pub fn loop_local_capture_unconfines() -> bool {
 pub fn ended_capture_scope_off() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_NO_ENDED_CAPTURE_SCOPE"))
+}
+
+/// `LOFT_NO_WRITE_BACK_FOREIGN_ARG=1` — `h.f = g(a)` takes the borrowed write-back
+/// (`Parser::write_back_call`) whatever store the argument `g` may answer is in; its release then
+/// frees an argument a caller variable owns (`@FR-B-OutOfLine`).
+#[must_use]
+pub fn write_back_foreign_arg_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_WRITE_BACK_FOREIGN_ARG"))
+}
+
+/// `LOFT_NO_OTHER_BIND_DEP=1` — a view the walk orders copied is declined where the variable
+/// carries a dep its bind's value does not read (another bind's, `scopes::scan_set`): the
+/// first of two loops binding one name then keeps a view of a container it empties.
+#[must_use]
+pub fn other_bind_dep_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_OTHER_BIND_DEP"))
 }
 
 /// `LOFT_NO_FRESH_COPY_OF_VIEW=1` — a reassignment from a call that reads the local and may
@@ -3861,6 +3933,46 @@ pub fn nullable_join_source() -> bool {
 pub fn join_backing_disarm() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_JOIN_BACKING_DISARM"))
+}
+
+/// `LOFT_NO_LIFT_VIEW_CAPTURE=1` — a temp a captured local VIEWS on one path (a `?? return`
+/// chain's `_ncr_N`, the arm of the branch the local is bound from) releases its store and runs
+/// its hook at the frame's end even where the closure record adopted that store, as before
+/// loft#2756: the record's cascade and the temp both release it
+/// (`scopes::capture_builds::lift_viewed_capture`).
+#[must_use]
+pub fn lift_view_capture() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LIFT_VIEW_CAPTURE"))
+}
+
+/// `LOFT_NO_CAPTURED_ADOPTER_PAIR=1` — a literal's work-ref whose store a captured local adopted
+/// outside a join (`r = { …; S { … } }`, `r = id(S { … })`) keeps its plain free, as before
+/// loft#2766: the closure record's cascade and the work-ref both release the store
+/// (`scopes::capture_builds::captured_adopter_released`).
+#[must_use]
+pub fn captured_adopter_pair() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_CAPTURED_ADOPTER_PAIR"))
+}
+
+/// `LOFT_NO_LITERAL_MEMBER_COPY=1` — a member that owns no droppable, bound out of a
+/// struct-literal temp (`r = Q { g: G { … } }.g`), aliases the literal's record again, as before
+/// loft#2765: the binding takes the alias for its own and frees the store the literal's work-ref
+/// frees too (`Parser::projects_a_literal_temp`).
+#[must_use]
+pub fn literal_member_copy() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_MEMBER_COPY"))
+}
+
+/// `LOFT_NO_LITERAL_MEMBER_VIEW=1` — a droppable member of a struct-literal temp handed as an
+/// argument or read through (`take(O { h: H { … } }.h)`) is copied out again, as before loft#2751:
+/// the copy and the literal's cascade both release the member (`Parser::call_member_view`).
+#[must_use]
+pub fn literal_member_view() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LITERAL_MEMBER_VIEW"))
 }
 
 /// `LOFT_NO_NCC_WITNESS_HANDOVER=1` — a witnessed local rebound in a loop from a `??` keeps viewing
@@ -4005,6 +4117,14 @@ pub fn null_letgo_frees() -> bool {
 pub fn c_own_call_copy() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| env_set("LOFT_C_OWN_CALL_COPY"))
+}
+
+/// `LOFT_NO_NULL_VECTOR_PARAM_DETACH=1` — a vector parameter rebound to `null` keeps the bare
+/// bind instead of `Parser::rebind_local_heap_param`'s detach (loft#2774, `@FR-F-ParamRebind`).
+#[must_use]
+pub fn null_vector_param_detach() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    !*OFF.get_or_init(|| env_set("LOFT_NO_NULL_VECTOR_PARAM_DETACH"))
 }
 
 /// `LOFT_ARG_DISPLACED_FREE=1` — a rebound argument without an entry witness frees the store it
@@ -5308,6 +5428,17 @@ pub fn width32_implied_by() -> Option<String> {
 pub fn kept_element_copy() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_KEPT_ELEMENT_COPY"))
+}
+
+/// `@FR-B-Copy` — does a plain bind copy (the copy rule's two events, `WrittenThrough` and
+/// `Written`, in the scope pass's view walk)?  **DEFAULT ON**; `LOFT_NO_COPY_RULE=1` leaves a
+/// plain bind of a projection the view it was before the rule, on both backends: the falsifier of
+/// every guard the rule owns, and the A/B a corpus runs to find the programs whose answer the
+/// rule changes.
+#[must_use]
+pub fn copy_rule() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_COPY_RULE"))
 }
 
 /// Is `LOFT_POISON_CLAIM` set: is a hosted unit built to fill its claims as the interpreter does

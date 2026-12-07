@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2-R1 probe — a bind COPIES, `&` links (owner ruling 2026-12-03); the EXPECT is the copy rule's answer.
+// a callee writes the bound element handed by itself (control)  EXPECT: 1 99
+struct El { a: integer }
+fn poke(x: El) { x.a = 99; }
+fn main() { v = [El { a: 1 }, El { a: 2 }]; e = v[0]; poke(v[0]); println("{e.a} {v[0].a}"); }

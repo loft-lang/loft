@@ -1,0 +1,12 @@
+diff --git a/src/scopes/view_walk.rs b/src/scopes/view_walk.rs
+index 010e305e02..6d81cd7be6 100644
+--- a/src/scopes/view_walk.rs
++++ b/src/scopes/view_walk.rs
+@@ -1400,7 +1400,6 @@ impl ViewWalk<'_> {
+         {
+             // A bind of another variable the author named starts another statement: the
+             // parser leaves no `Line` marker between two statements on one source line.
+-            self.rebound = None;
+         }
+         self.disturb_reshaped(stmt);
+         // A REBUILD (`w.a = [..]`, `w.a = f()`: an `OpClearVector` on the field, then the

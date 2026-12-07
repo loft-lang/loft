@@ -125,6 +125,8 @@ SLOT = "<S>"
 BIND = "<BIND>"
 HOLE = re.compile(r"<I:(\w+)>")
 COUNTER = "<C>"
+# A place `&` can link: a local followed by fields and indexes (`h.ws[at(<C>, 0)]`).
+PLACE_PATH = re.compile(r"[a-z_]\w*(?:\.[a-z_]\w*|\[(?:[^\[\]]|\[[^\[\]]*\])*\])+")
 
 
 
@@ -604,10 +606,18 @@ def make_cells(slots, fillers, which_filler, which_slot, which_kind, contexts=No
                 # exactly once and sits in the frame; elsewhere the plain variable says it.
                 # `against_plain` asks the other question — does the FILLER give its type's
                 # plain value — so there the plain variable is what the cell is compared with.
-                if (not against_plain and not is_var and slot["count"] in ONCE
+                # A statement that writes THROUGH its operand (`<S>.n = j`) writes the place the
+                # operand names; a plain bind is a copy of its own (`@FR-B-Copy`, @C181), so
+                # there the twin LINKS (`t0 = &<S>`).  A conditional of places names a place no
+                # `&` can spell, so it has no twin: count, order and leak still judge it.
+                through = slot["family"] == "write" and slot["stmt"].lstrip().startswith(SLOT + ".")
+                linkable = PLACE_PATH.fullmatch(expr) is not None
+                if through and not linkable and expr.lstrip().startswith("if "):
+                    cell["base"] = None
+                elif (not against_plain and not is_var and slot["count"] in ONCE
                         and (not slot["decl"] or BIND in slot["decl"])):
                     cell["base"] = cell["name"] + ".twin"
-                    bind = f"t0 = {expr}; "
+                    bind = f"t0 = &{expr}; " if through and linkable else f"t0 = {expr}; "
                     out.append(dict(
                         cell, name=cell["base"], base=cell["base"], want=passes,
                         decl=slot["decl"].replace(BIND, bind).replace(SLOT, "t0"),

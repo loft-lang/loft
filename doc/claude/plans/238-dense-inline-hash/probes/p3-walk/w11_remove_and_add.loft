@@ -1,0 +1,17 @@
+// @FR-I-Remove × @FR-I-Snapshot — the walk removes each even key and adds k + 1000 for each odd
+// one (growing the table past rebuilds, not given): 1000 given, 500 + 500 = 1000 left,
+// Σk = 250000 + 250000 + 500000 = 1000000.
+// @EXPECT: both 1000 1000 1000000
+struct S16 { k: integer, v: integer }
+fn main() {
+  h: hash<S16[k]> = [];
+  for i in 0..1000 { h += [S16 { k: i, v: i }]; }
+  n = 0;
+  for e in h {
+    n += 1;
+    if e.k % 2 == 0 { e#remove; } else { h += [S16 { k: e.k + 1000, v: 0 }]; }
+  }
+  s = 0;
+  for e in h { s += e.k; }
+  println("both {n} {len(h)} {s}");
+}

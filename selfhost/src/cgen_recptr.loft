@@ -71,6 +71,53 @@ fn element_read(x: Cx, w: W, node: ir::Node) -> HeldElem {
   }
 }
 
+fn arm_value(t: ir::Node) -> ir::Node {
+  match loop_shape::unspan(t) {
+    NdBlock { block } => {
+      only: vector<ir::Node> = [];
+      for o in block[0].operators {
+        if !(loop_shape::unspan(o) is NdLine) {
+          only += [o];
+        }
+      }
+      if len(only) == 1 { only[0]! } else { t }
+    },
+    _ => t,
+  }
+}
+
+fn halts_on_null(x: Cx, stmt: ir::Node, ncr: integer) -> boolean {
+  match loop_shape::unspan(stmt) {
+    NdIf { cond, t, f } => {
+      tests_null = match loop_shape::unspan(cond) {
+        NdCall { def_nr: not_nr, args: a } => len(a) == 1 && cgen_fn::def_name(x.b, not_nr) == "OpNot" && match loop_shape::unspan(a[0]) {
+          NdCall { def_nr: conv_nr, args: b } => len(b) == 1 && cgen_fn::def_name(x.b, conv_nr) == "OpConvBoolFromRef" && loop_shape::unspan(b[0]) == NdVar { n: ncr },
+          _ => false,
+        },
+        _ => false,
+      };
+      panics = match loop_shape::unspan(arm_value(t)) {
+        NdCall { def_nr: p, args: _ } => cgen_fn::def_name(x.b, p) == "n_panic",
+        _ => false,
+      };
+      nothing_else = (loop_shape::unspan(arm_value(f)) is NdNull) || match loop_shape::unspan(f) {
+        NdBlock { block } => {
+          all_lines = true;
+          for o in block[0].operators {
+            if !(loop_shape::unspan(o) is NdLine) {
+              all_lines = false;
+            }
+          }
+          all_lines
+        },
+        _ => false,
+      };
+      tests_null && panics && nothing_else
+    },
+    _ => false,
+  }
+}
+
 // `held_element_bind`: the element of a held vector statement `op` binds — directly, as a
 // `for e in v` step and read, or through a null discharge that answers the element.
 fn held_element_bind(x: Cx, w: W, op: ir::Node) -> HeldElem {
@@ -94,6 +141,22 @@ fn held_element_bind(x: Cx, w: W, op: ir::Node) -> HeldElem {
     if !(loop_shape::unspan(o) is NdLine) {
       ops += [o];
     }
+  }
+  if len(ops) == 3 {
+    ncr = -1;
+    found3 = no_elem();
+    match loop_shape::unspan(ops[0]) {
+      NdSet { var, inner } => {
+        ncr = var;
+        found3 = element_read(x, w, inner);
+      },
+      _ => return no_elem(),
+    }
+    if found3.header != "" && loop_shape::unspan(ops[2]) == NdVar { n: ncr } && halts_on_null(x, ops[1], ncr) {
+      found3.ncc = w.names[ncr]!;
+      return found3;
+    }
+    return no_elem();
   }
   if len(ops) != 2 {
     return no_elem();
@@ -132,22 +195,7 @@ fn held_element_bind(x: Cx, w: W, op: ir::Node) -> HeldElem {
         NdCall { def_nr, args } => len(args) == 1 && cgen_fn::def_name(x.b, def_nr) == "OpConvBoolFromRef" && loop_shape::unspan(args[0]) == NdVar { n: ncc },
         _ => false,
       };
-      // The arm's value: a block's one statement that is no line marker, else the arm.
-      arm = t;
-      match loop_shape::unspan(t) {
-        NdBlock { block } => {
-          only: vector<ir::Node> = [];
-          for o in block[0].operators {
-            if !(loop_shape::unspan(o) is NdLine) {
-              only += [o];
-            }
-          }
-          if len(only) == 1 {
-            arm = only[0];
-          }
-        },
-        _ => {},
-      }
+      arm = arm_value(t);
       if tests && loop_shape::unspan(arm) == NdVar { n: ncc } {
         found.ncc = w.names[ncc]!;
         return found;

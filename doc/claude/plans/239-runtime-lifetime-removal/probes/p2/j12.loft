@@ -1,0 +1,5 @@
+// alt(x) ?? x where alt answers its own argument
+struct D { id: integer }
+fn alt(x: D) -> D? { if x.id % 2 == 0 { x } else { null } }
+fn step(k: integer) -> D { x = D { id: k }; alt(x) ?? x }
+fn main() { for k in 1..5 { r = step(k); println("got{r.id}"); } }

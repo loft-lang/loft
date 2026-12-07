@@ -47,10 +47,10 @@
 //!
 //! The fragment is the unit's code after the runtime, so the unit's FACTS reach it in three ways:
 //!
-//! - a fact the runtime reads as a `#define` (`LOFT_NO_LOCKS`, `LOFT_NO_THREADS`,
-//!   `LOFT_FRAMES`, `LOFT_PATH_FOLD`) is the SHIM's here, not the stub program's: the bodies'
-//!   text is the same either way, and a body that writes a store (a vector answer filled in the
-//!   destination record the caller pushed) meets the shim's lock test and its tables;
+//! - a fact the runtime reads as a `#define` (`LOFT_NO_THREADS`, `LOFT_FRAMES`,
+//!   `LOFT_PATH_FOLD`) is the SHIM's here, not the stub program's: the bodies' text is the same
+//!   either way, and a body that writes a store (a vector answer filled in the destination
+//!   record the caller pushed) meets the shim's tables;
 //! - the unit's TYPES are named by the bodies (`loft_types`, a type number): the fragment keeps
 //!   its own table — the standard library's types — and an entry that works on records runs only
 //!   once `loft_body_types_ok` has found each of them the same in the table the runner loaded;

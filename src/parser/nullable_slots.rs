@@ -37,21 +37,7 @@ impl Parser {
     /// Reads it off the `Some` variant's `payload` field rather than parsing the enum's
     /// NAME, so it answers with the def the layout actually uses.
     pub(crate) fn nullable_payload_struct(&self, syn: u32) -> Option<u32> {
-        if !self.data.def(syn).name.starts_with("__nullable<") {
-            return None;
-        }
-        let some_d = self.data.variant_of(syn, "Some");
-        if some_d == u32::MAX {
-            return None;
-        }
-        let payload_attr = self.data.attr(some_d, "payload");
-        if payload_attr == usize::MAX {
-            return None;
-        }
-        match self.data.attr_type(some_d, payload_attr) {
-            Type::Reference(struct_d, _) => Some(struct_d),
-            _ => None,
-        }
+        self.data.nullable_payload_struct(syn)
     }
 
     /// Write a value that is spelled `S?` into a slot that is STORED as the tagged
@@ -104,16 +90,44 @@ impl Parser {
         // it views the projection's root and frees nothing; typed as the owner it was freed
         // at the scope's end beside the root's own release of that member
         // (`@FR-H-FreeTwice`).  `LOFT_NO_STASH_VIEW_DEP=1` leaves it typed as an owner.
-        if !self.first_pass
-            && !stash_view_dep_off()
-            && let Some(root) = crate::use_analysis::projection_root(&value, &self.data)
-            && root < self.vars.count()
-        {
-            self.vars.depend(src_var, root);
+        // A RECURSIVE payload (`@C182`'s linked child) is the exception: its source may hold
+        // the slot itself (`child(e) = e.solid` writes a record into its own child), so the
+        // stash stays an owner — a copy taken at the bind, `@FR-B-Copy`'s — and the slot's
+        // clear cannot reach what is copied.  Borrowed, the copy walked into the subtree it
+        // was writing and never ended.
+        if !self.first_pass && !stash_view_dep_off() && !self.data.on_size_cycle(struct_d) {
+            self.stash_views(src_var, &value);
         }
         let mut list = vec![v_set(src_var, value)];
         list.push(self.nullable_slot_write_from(syn, slot_ref, src_var, fresh));
         list
+    }
+
+    /// `@FR-B-View` — a stash `src` of `val` views what `val` views: the root of a projection
+    /// (`a.1`, `s.h`), or what the tag read of a slot says it views (`c7 = c7.right`, and a
+    /// literal wrapped as the slot's record and read back, `w = I { … }` through `w = &p.inner`).
+    /// Typed as an owner, the stash was freed at the scope's end beside the root's own release
+    /// (`@FR-H-FreeTwice`), and the store records read its bind as a copy left to leak.
+    fn stash_views(&mut self, src: u16, val: &Value) {
+        if let Some(root) = crate::use_analysis::projection_root(val, &self.data)
+            && root < self.vars.count()
+        {
+            self.vars.depend(src, root);
+        } else if let Value::Block(bl) = val.unspan()
+            && bl.name == "nullable_slot_read"
+        {
+            let mut deps = bl.result.depend();
+            // The read picks its payload out of the name its first bind sets (`named`, or the
+            // call's `owner`): the answer views that name.
+            if let Some(Value::Set(named, _)) = bl.operators.first() {
+                deps.push(*named);
+            }
+            for d in deps {
+                if d < self.vars.count() {
+                    self.vars.depend(src, d);
+                }
+            }
+        }
     }
 
     /// [`Self::emit_nullable_slot_write`] from a value already held in `src_var`, a reference
@@ -134,7 +148,13 @@ impl Parser {
         // `@FR-H-Claim` — a FRESH slot, an element the construction just minted, holds no value yet, so
         // there is nothing to release and nothing to read: its bytes are not zero by any
         // promise.  Every other slot may hold a previous value whose payload is released.
-        if kt != u16::MAX && !fresh {
+        // `@FR-H-Removed` — a payload with a home of its own is written by `OpSetChildRec`, in
+        // place over a present child, so a stored reference to it reads the new value as any
+        // overwrite's does; a clear here would end the child and the reference with it.
+        let homed = self
+            .nullable_payload_struct(syn)
+            .is_some_and(|d| self.data.payload_has_home(d));
+        if kt != u16::MAX && !fresh && !homed {
             present.push(self.cl(
                 "OpClearKeyed",
                 &[slot_ref.clone(), Value::Int(i32::from(kt))],
@@ -185,14 +205,7 @@ impl Parser {
     /// tagged nullable.  The type half of [`Self::read_through_tag`], for a site that has
     /// to know the local's type before the value's read exists (the tuple destructure).
     pub(crate) fn tagged_pointer_type(&self, tp: &Type) -> Option<(u32, Type)> {
-        let Type::Enum(syn, true, _) = tp else {
-            return None;
-        };
-        let struct_d = self.nullable_payload_struct(*syn)?;
-        let pointer = Type::Optional(Box::new(
-            Type::Reference(struct_d, crate::data::Deps::none()).with_deps_of(tp),
-        ));
-        Some((*syn, pointer))
+        self.data.tagged_pointer_type(tp)
     }
 
     /// `@FR-L-Null-Which` — a tagged `__nullable<S>` is a SLOT's spelling of `S?` (an
@@ -266,7 +279,7 @@ impl Parser {
         if Self::is_repeatable_place(&self.data, &slot_ref)
             || Self::is_place_through_discharge(&self.data, &slot_ref)
         {
-            let pick = self.nullable_pick(slot_ref.clone(), slot_ref, payload_pos, struct_kt);
+            let pick = self.nullable_pick(slot_ref.clone(), slot_ref, payload_pos, struct_d);
             return pick;
         }
         // loft#2577 — a slot read off a CALL's answer (`f().0` of a `(S?, …)`) views a store no
@@ -294,7 +307,7 @@ impl Parser {
                 struct_d,
                 crate::data::Deps::frame1(owner),
             )));
-            let pick = self.nullable_pick(rooted.clone(), rooted, payload_pos, struct_kt);
+            let pick = self.nullable_pick(rooted.clone(), rooted, payload_pos, struct_d);
             return v_block(vec![v_set(owner, call), pick], viewed, "nullable_slot_read");
         }
         let named = self.vars.work_refs(src_tp, &mut self.lexer);
@@ -305,7 +318,7 @@ impl Parser {
         // scope-exit sweep must not free it, and it allocates nothing of its own.
         self.vars.set_skip_free(named);
         self.vars.mark_inline_ref(named);
-        let pick = self.nullable_pick(Value::Var(named), Value::Var(named), payload_pos, struct_kt);
+        let pick = self.nullable_pick(Value::Var(named), Value::Var(named), payload_pos, struct_d);
         v_block(
             vec![v_set(named, slot_ref), pick],
             result_tp,
@@ -319,7 +332,7 @@ impl Parser {
     /// sub-reference into the holder and never itself null.  The two shapes are exactly the
     /// two slot branches of [`Parser::null_test`], which is where the question was first
     /// answered: an `OpGetField` read (a field, and an element, which is read as a field at
-    /// offset 0) and a variable [`Parser::views_a_nullable_element_slot`] says is one.
+    /// offset 0) and a variable [`Parser::var_holds_enum_slot`] says is one.
     /// The tagged `__nullable<S>` has its own reader ([`Self::read_through_tag`]).
     pub(crate) fn enum_slot_view(&self, code: &Value, tp: &Type) -> bool {
         if !matches!(tp, Type::Optional(_)) {
@@ -332,7 +345,32 @@ impl Parser {
             return false;
         }
         self.inline_slot_word(code).is_some()
-            || (matches!(code.unspan(), Value::Var(_)) && self.views_a_nullable_element_slot(tp))
+            || matches!(code.unspan(), Value::Var(v) if self.var_holds_enum_slot(*v, tp))
+            || self.call_returns_enum_slot(code)
+    }
+
+    /// A call handing back an `E?` slot ([`Parser::call_returns_enum_slot`]), named once — a
+    /// borrow of the holder's slot — with its absence test: the slot's word is 0, or the call
+    /// named no place at all (a `null` exit).
+    pub(crate) fn named_slot_call(
+        &mut self,
+        call: &Value,
+        tp: &Type,
+    ) -> Option<(Value, u16, Value)> {
+        let named = self.vars.work_refs(tp.base(), &mut self.lexer);
+        if named == u16::MAX {
+            return None;
+        }
+        self.vars.set_skip_free(named);
+        self.vars.mark_inline_ref(named);
+        let no_place = self.cl("OpRefIsNull", &[Value::Var(named)]);
+        let word = self.cl("OpGetInt4", &[Value::Var(named), Value::Int(0)]);
+        let empty = self.cl("OpEqInt", &[word, Value::Int(0)]);
+        Some((
+            v_set(named, call.clone()),
+            named,
+            v_if(no_place, Value::Boolean(true), empty),
+        ))
     }
 
     /// `(L-Null-Which)` for a nullable struct-enum slot: a value LEAVING the slot for a
@@ -356,6 +394,18 @@ impl Parser {
             };
             let null = self.cl("OpNullRefSentinel", &[]);
             *code = v_if(absent, null, code.clone());
+            return true;
+        }
+        if self.call_returns_enum_slot(code) {
+            let Some((bind, named, absent)) = self.named_slot_call(code, tp) else {
+                return false;
+            };
+            let null = self.cl("OpNullRefSentinel", &[]);
+            *code = v_block(
+                vec![bind, v_if(absent, null, Value::Var(named))],
+                tp.clone(),
+                "enum_slot_read_named",
+            );
             return true;
         }
         let Value::Call(get_d, args) = code.unspan().clone() else {
@@ -417,13 +467,14 @@ impl Parser {
         for_tag: Value,
         for_payload: Value,
         payload_pos: i32,
-        struct_kt: u16,
+        struct_d: u32,
     ) -> Value {
+        let struct_kt = self.data.def(struct_d).known_type();
         let disc = self.cl("OpGetEnum", &[for_tag, Value::Int(0)]);
         let as_int = self.cl("OpConvIntFromEnum", &[disc]);
         let is_absent = self.cl("OpEqInt", &[as_int, Value::Int(0)]);
         let present = self.cl("OpNot", &[is_absent]);
-        let payload = self.cl(
+        let mut payload = self.cl(
             "OpGetField",
             &[
                 for_payload,
@@ -431,6 +482,11 @@ impl Parser {
                 Value::Int(i32::from(struct_kt)),
             ],
         );
+        // `@FR-H-Removed` — a payload with a home of its own (`Data::payload_has_home`) is a
+        // child record: the field holds its number, read as every out-of-line field is.
+        if self.data.payload_has_home(struct_d) {
+            payload = self.cl("OpRefFromChildRec", &[payload]);
+        }
         let absent = self.cl("OpNullRefSentinel", &[]);
         v_if(present, payload, absent)
     }

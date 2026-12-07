@@ -1,0 +1,13 @@
+// EXPECT out: [w] v3
+interface Named {
+    fn name(self: Self) -> text
+    fn banner(self: Self) -> text { "[{self.name()}]" }
+}
+interface Versioned: Named {
+    fn version(self: Self) -> integer
+}
+struct W { v: integer }
+fn name(self: W) -> text { "w" }
+fn version(self: W) -> integer { self.v }
+fn describe<T: Versioned>(x: T) -> text { "{x.banner()} v{x.version()}" }
+fn main() { println(describe(W { v: 3 })); }

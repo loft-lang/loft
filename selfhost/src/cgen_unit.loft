@@ -92,7 +92,7 @@ fn hands_up(t: ir::TypeT) -> boolean {
 // `dv_frame`: the frame a `@FR-R-DecodeView` root names for the length of its call ("" none).
 pub fn wrapper(x: Cx, d: integer, wr: Written, dv_frame: text) -> text {
   def = x.b.data.definitions[d]!;
-  frame_name = if def.name.starts_with("n_") { def.name[2..def.name.size()] } else { def.name };
+  frame_name = if def.name.starts_with("n_") { cgen_names::original_name(def) } else { def.name };
   push = "    loft_frame_push(cx, {c_string(frame_name)}, {c_string(source_name(x, def.position.file))}, {def.position.line});\n    LOFT_HOLD_MARK(hm);\n";
   ret_up = len(def.returned) > 0 && hands_up(def.returned[0]!);
   guard_free = !ret_up && (env_variable("LOFT_NO_GUARD_FREE") ?? "0") == "0" && opt_frame_calls::is_guard_free(x.b, x.guard, d);
@@ -100,6 +100,10 @@ pub fn wrapper(x: Cx, d: integer, wr: Written, dv_frame: text) -> text {
   if !ret_up && !guard_free {
     push += "    size_t fm = cx->nfnrefs;\n";
     release = "    if (cx->nfnrefs != fm) loft_fnref_release(cx, fm);\n";
+  }
+  if wr.text.contains("loft_walk_begin(") {
+    push += "    uint32_t wm = ++cx->walk_depth;\n";
+    release += "    if (cx->nlive_walks) loft_walk_end_frame(cx, wm);\n    cx->walk_depth--;\n";
   }
   call = "{wr.name}__fr({arg_names(wr.list).join(", ")})";
   // `@FR-R-DecodeView`: the frame a root's spans read, named for the call and given back after.
@@ -191,8 +195,8 @@ fn reaches(b: ir::Bundle, reached: vector<boolean>, name: text) -> boolean {
   false
 }
 
-// `unit_defines` for a unit that reaches no library needing a define of its own: no locked
-// store, one thread, the call-depth cap.  A reached function that would add a define refuses
+// `unit_defines` for a unit that reaches no library needing a define of its own: one thread,
+// the call-depth cap.  A reached function that would add a define refuses
 // the unit, naming it.
 fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, refused: &text) -> text {
   fold = false;
@@ -200,7 +204,6 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
   parse_errors = false;
   frames = false;
   foreign = false;
-  locked = false;
   reflects = false;
   fetches = false;
   lazy = false;
@@ -221,11 +224,6 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
     if n == "n_file_map" {
       // `file_map` is the one producer of a foreign store, and a mapped file is read-only.
       foreign = true;
-      locked = true;
-    } else if n == "n_set_store_lock" {
-      // `@FR-R-NoLocks`: a store is read-only only through `#lock = …`, a mapped file or a
-      // constant store.
-      locked = true;
     } else if d.position.file.ends_with("02_files.loft") && !n.starts_with("Op") && !n.contains("#") {
       // `@FR-Path-Case`: a name is compared with its directory's entries through the full
       // lowercase mapping, the table `to_lowercase` registers.  The library is the file's
@@ -253,17 +251,10 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
     }
   }
   head = if foreign { "#define LOFT_FOREIGN 1\n" } else { "" };
-  locks = locked;
-  for c in x.consts {
-    if c {
-      locks = true;
-    }
-  }
   if fold {
     cgen_unicode::unicode_case(x, false);
     head += "#define LOFT_PATH_FOLD 1\n";
   }
-  no_locks = if locks { "" } else { "#define LOFT_NO_LOCKS 1\n" };
   // `cx.frames`: a unit that reads its own stack trace keeps the frames, laid out as the
   // standard library's `StackFrame` record is.
   frame_defs = "";
@@ -311,7 +302,7 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
     }
     json += "#define LOFT_NET 1\n{b.tls_lines}";
   }
-  "{head}{no_locks}{no_threads}{json}{frame_defs}#define LOFT_MAX_CALL_DEPTH {max_depth}\n#define LOFT_STACK_OVERFLOW_HELP \"{STACK_OVERFLOW_HELP}\"\n"
+  "{head}{no_threads}{json}{frame_defs}#define LOFT_MAX_CALL_DEPTH {max_depth}\n#define LOFT_STACK_OVERFLOW_HELP \"{STACK_OVERFLOW_HELP}\"\n"
 }
 
 // `reflects`: does the unit reach a reflection native (`unit_defines`' third answer)?
@@ -340,7 +331,7 @@ fn reflect_entry() -> text {
     "}}",
     "",
     "static loft_ref loft_reflect_field_path(loft_cx *cx, loft_ref value, loft_ref path, int64_t kt) {{",
-    "    return loft_reflect_field_path_at(cx, &loft_rlay, loft_rtypes, loft_nrtypes, value, path, (uint16_t) kt);",
+    "    return loft_reflect_field_path_at(cx, &loft_rlay, loft_rtypes, loft_nrtypes, value, path, (uint16_t) kt, (uint32_t) (((uint64_t) kt >> 16) & 0xFF));",
     "}}",
     "",
     "static loft_ref loft_type_named(loft_cx *cx, loft_str name) {{",
@@ -482,7 +473,7 @@ pub fn assemble(b: ir::Bundle, root: integer, head: text, names: text, max_depth
   protos = pieces.protos;
   fr_bodies = x.gen_bodies;
   bodies = pieces.bodies;
-  // `unit_defines`, after the bodies: a constant they read makes a locked store possible.
+  // `unit_defines`, after the bodies.
   defs = defines(x, b, reached, max_depth, why);
   if why != "" {
     return not_carried(why);

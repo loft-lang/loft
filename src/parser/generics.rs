@@ -983,11 +983,53 @@ impl Parser {
         // `instantiate_nested_generics` retargets this call at that monomorph while
         // building it — the same path any other call to a generic takes from inside a
         // template. Self-recursion terminates there on the `existing` check.
+        // Only from inside a template: OUTSIDE one, a variable bound to the template's own
+        // variable came from a value that names none (`has(No)`, a variant with no field of
+        // `T`), and `(G-Type)` refuses that naming the variable — answered the template, the
+        // call reported an internal `Unknown definition n_has` (@PLN236 P2-G1).
+        let in_template =
+            self.context != u32::MAX && self.data.def_type(self.context) == DefType::Generic;
         if var_bindings
             .iter()
             .any(|(_, b)| tvs.iter().any(|tv| self.data.type_mentions(b, *tv)))
         {
-            return g_nr;
+            if in_template
+                || self.first_pass
+                || crate::env_once!(std::env::var_os("LOFT_NO_VARIANT_TYPE_BIND").is_some())
+            {
+                return g_nr;
+            }
+            let unbound: Vec<String> = var_bindings
+                .iter()
+                .filter(|(_, b)| tvs.iter().any(|tv| self.data.type_mentions(b, *tv)))
+                .map(|(v, _)| Data::type_var_spelling(self.data.def(*v).name()).to_string())
+                .collect();
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "`{name}` cannot tell what {} is — no argument's type names it (a variant with no \
+                 field of that type names none); give it a type where it is bound: `x: {}<…> = …`",
+                unbound.join(" and "),
+                self.data
+                    .def(g_nr)
+                    .attributes()
+                    .first()
+                    .map_or(String::new(), |a| {
+                        let t = a.typedef.base();
+                        match t {
+                            Type::Reference(d, _) | Type::Enum(d, _, _) => {
+                                let i = self.data.def(*d).instance_of;
+                                self.data
+                                    .def(if i == u32::MAX { *d } else { i })
+                                    .original_name()
+                                    .clone()
+                            }
+                            _ => String::new(),
+                        }
+                    })
+            );
+            self.reported_binding_clash = true;
+            return u32::MAX;
         }
         // An INFERRED tuple bound to a variable (`same((1, 2), (1, 2))`) has no stored form
         // until something registers it, and the monomorph's body is built on that form —
@@ -2116,7 +2158,19 @@ impl Parser {
         {
             Self::keep_returned_tuple_reads(&mut code, true, &returned);
         }
+        let before_refs: std::collections::HashSet<u16> =
+            self.vars.work_references().into_iter().collect();
         let mut code = self.rewrite_generic_type_defaults(code);
+        // P3-D8 — every work ref the rewrite mints is declared at the instance's top, as the
+        // twin's parse declares its own: a nullable slot write lowered here (a field of an
+        // open instance's literal, `Node { v: x, next: slot }`) stashes into work refs that,
+        // declared inside its block, were freed there before the write that displaced the
+        // record they name.
+        for r in self.vars.work_references() {
+            if !before_refs.contains(&r) && !self.set_call_refs.contains(&r) {
+                self.set_call_refs.push(r);
+            }
+        }
         self.settle_boxed_callback_calls(&mut code, d_nr);
         self.settle_parametric_yield_copies(&mut code);
         self.stage_text_self_reads(&mut code, tmpl_vars);

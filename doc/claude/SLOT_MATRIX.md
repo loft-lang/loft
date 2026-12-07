@@ -201,8 +201,9 @@ about twenty sequences.
 statements, 69,000 cells, runs in about nine minutes of CPU on four processes.  A compiled cell costs about
 a quarter of a second on a loaded machine, so the C backend gets samples: 6,000 cells is
 about fifty minutes of CPU.  The PR gate (`tests/slot_matrix.rs`
-`sequences_hold_their_baseline`: 1,500 cells interpreted, 250 compiled) takes 15 s here on
-four processes; `seq gate --full`, which the nightly leg runs and `--update` is, several
+`sequences_hold_their_baseline` and `…_second_half`, `seq gate --part 0/2` and `1/2`: 1,500
+cells interpreted, 250 compiled, between them) takes 15 s here on four processes and passed
+the 300 s duration gate on a Windows runner as one test, so it runs as two; `seq gate --full`, which the nightly leg runs and `--update` is, several
 minutes.  `SLOT_MATRIX_JOBS` (or `--jobs`) bounds how many programs run at once on a shared
 machine.
 

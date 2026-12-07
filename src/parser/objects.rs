@@ -371,6 +371,16 @@ impl Parser {
     /// itself ("cannot change type from Shape? to Circle") — while the same literal in a
     /// bare `Shape` slot beside it was accepted. Whether the slot may be ABSENT says
     /// nothing about which variants it can hold.
+    /// The enum a type names (through a link), for asking whether two types are the SAME
+    /// enum context; `None` for a type that is no enum.
+    pub(crate) fn enum_def_of(&self, tp: &Type) -> Option<u32> {
+        match tp.peel_link() {
+            Type::Enum(d_nr, _, _) => Some(*d_nr),
+            Type::Reference(d_nr, _) if self.data.def_type(*d_nr) == DefType::Enum => Some(*d_nr),
+            _ => None,
+        }
+    }
+
     pub(crate) fn enum_context(&self, tp: &Type) -> bool {
         match tp.peel_link() {
             Type::Enum(_, _, _) => true,
@@ -402,6 +412,21 @@ impl Parser {
     ///
     /// Bounded, because a self-dep (`e` depending on `e`) is exactly the shape that makes
     /// the walk necessary and would otherwise make it loop.
+    /// Does local `v` (of type `tp`) hold a nullable struct-enum SLOT, so that absence is the
+    /// tag word at its offset 0 and not a null handle?  A loop variable over a `vector<E?>`
+    /// ([`Self::views_a_nullable_element_slot`]), a `&` link (`r = &h.e`, `r = &v[i]`) and a
+    /// `&E?` parameter each hold the slot's record (`@FR-B-Ref-Uniform`: a link reads as its
+    /// source does).  The word test is right for a whole handle too — a present struct-enum
+    /// record's tag is never 0 — so a link that names a plain local needs no separate answer.
+    pub(crate) fn var_holds_enum_slot(&self, v: u16, tp: &Type) -> bool {
+        self.views_a_nullable_element_slot(tp)
+            || (v < self.vars.count()
+                && (self.vars.is_amp_link(v)
+                    || (self.vars.is_argument(v)
+                        && matches!(self.vars.tp(v).base(), Type::RefVar(_))))
+                && !crate::env_once!(std::env::var_os("LOFT_NO_LINK_ENUM_SLOT").is_some()))
+    }
+
     pub(crate) fn views_a_nullable_element_slot(&self, tp: &Type) -> bool {
         let mut deps: Vec<u16> = tp.depend();
         let mut seen: Vec<u16> = Vec::new();
@@ -704,6 +729,14 @@ impl Parser {
         name_pos: &Position,
     ) -> Type {
         let t = self.parse_var_inner(code, name, parent_tp, name_pos);
+        // C18 step 3 — a linked local of a type on a size cycle lives in a head node.
+        if !self.first_pass
+            && let Value::Var(v) = code
+            && self.vars.head_cell(*v) != u32::MAX
+        {
+            let v = *v;
+            return self.head_cell_read(code, v);
+        }
         // A local whose latest pass-1 bind had no type yet reads as untyped there, as a fresh
         // local bound from that call would (`Function::pass1_untyped_bind`).
         if self.first_pass
@@ -1102,6 +1135,7 @@ impl Parser {
                 if fn_d_nr != u32::MAX && matches!(self.data.def_type(fn_d_nr), DefType::Function) {
                     // Suppress "never read" warning on the pass-1 placeholder.
                     self.var_usages(index_var, true);
+                    let fn_d_nr = self.fn_value_def(fn_d_nr);
                     *code = Value::Int(fn_d_nr as i32);
                     self.data.def_used(fn_d_nr);
                     self.record_sandbox_fn_ref(fn_d_nr);
@@ -1109,7 +1143,7 @@ impl Parser {
                     // A forward-declared value-returning fn re-resolved on pass 2
                     // reaches here; same buffer-exclusion as the bare-name path.
                     let arg_types = self.fn_ref_arg_types(fn_d_nr);
-                    let ret_type = self.data.def(fn_d_nr).returned().clone();
+                    let ret_type = self.fn_value_return(fn_d_nr);
                     return Type::Function(
                         arg_types,
                         Box::new(ret_type),
@@ -1375,12 +1409,13 @@ impl Parser {
             let lib = name.to_string();
             match (fq != u32::MAX).then(|| self.data.def_type(fq)) {
                 Some(DefType::Function) => {
+                    let fq = self.fn_value_def(fq);
                     *code = Value::Int(fq as i32);
                     self.data.def_used(fq);
                     self.record_sandbox_fn_ref(fq);
                     self.refuse_breaking_fn_value(fq);
                     let arg_types = self.fn_ref_arg_types(fq);
-                    let ret_type = self.data.def(fq).returned().clone();
+                    let ret_type = self.fn_value_return(fq);
                     t = Type::Function(
                         arg_types,
                         Box::new(ret_type),
@@ -1611,13 +1646,14 @@ impl Parser {
                     // signature the slot expects.
                     match self.overload_as_value(dnr, name) {
                         Some(member) => {
+                            let member = self.fn_value_def(member);
                             *code = Value::Int(member as i32);
                             self.data.def_used(member);
                             self.record_sandbox_fn_ref(member);
                             self.refuse_breaking_fn_value(member);
                             Type::Function(
                                 self.fn_ref_arg_types(member),
-                                Box::new(self.data.def(member).returned().clone()),
+                                Box::new(self.fn_value_return(member)),
                                 crate::data::Deps::none(),
                                 self.fn_ref_consts(member),
                             )
@@ -1718,12 +1754,13 @@ impl Parser {
                 && matches!(self.data.def_type(fn_d_nr), DefType::Function)
                 && !self.at_binding_name()
             {
+                let fn_d_nr = self.fn_value_def(fn_d_nr);
                 *code = Value::Int(fn_d_nr as i32);
                 self.data.def_used(fn_d_nr);
                 self.record_sandbox_fn_ref(fn_d_nr);
                 self.refuse_breaking_fn_value(fn_d_nr); // @PLN86 L4
                 let arg_types = self.fn_ref_arg_types(fn_d_nr);
-                let ret_type = self.data.def(fn_d_nr).returned().clone();
+                let ret_type = self.fn_value_return(fn_d_nr);
                 t = Type::Function(
                     arg_types,
                     Box::new(ret_type),
@@ -1779,6 +1816,18 @@ impl Parser {
                     );
                     *code = Value::Null;
                     t = Type::Never;
+                } else if self.discovering > 0
+                    && self.one_generic_declaration(&variant_enums)
+                    && !crate::env_once!(std::env::var_os("LOFT_NO_VARIANT_TYPE_BIND").is_some())
+                {
+                    // `@FR-G-Type` — the first read of an inferred generic literal learns its
+                    // instance from the field values, each read with no expected type.  A bare
+                    // variant of the literal's own generic enum (`Node { left: Leaf, value: 1,
+                    // right: Leaf }`) names no type variable, so it binds nothing, as a `null`
+                    // field does; the second read, against the instance, resolves it.  Refused
+                    // here it ended the literal before its `value` was read (@PLN236 P2-G1).
+                    *code = Value::Null;
+                    return Type::Unknown(0);
                 } else if let Some(e_nr) = self.sole_visible_variant_enum(&variant_enums) {
                     // @C157 — exactly one enum this file sees owns the name, so the name
                     // means its variant: a name is refused only when two definitions exist
@@ -2692,6 +2741,23 @@ impl Parser {
     /// this file can name, which a bare variant with no type context then belongs to; `None`
     /// when the file sees none of them or more than one.  An instance of a generic enum
     /// (`Slot<integer>`) never qualifies: which `T` is meant comes only from the context.
+    /// Do all of `variant_enums` belong to ONE generic declaration — its template and its
+    /// instances?  Then a bare variant name means that declaration's variant, at whichever
+    /// instance its context names; with no context there is none to choose, and an empty list
+    /// or a plain enum answers no.
+    fn one_generic_declaration(&self, variant_enums: &[u32]) -> bool {
+        let root = |e: u32| {
+            let i = self.data.def(e).instance_of;
+            if i == u32::MAX { e } else { i }
+        };
+        let Some(&first) = variant_enums.first() else {
+            return false;
+        };
+        let r = root(first);
+        self.data.def_type(r) == DefType::TypeTemplate
+            && variant_enums.iter().all(|&e| root(e) == r)
+    }
+
     fn sole_visible_variant_enum(&self, variant_enums: &[u32]) -> Option<u32> {
         let mut found = None;
         for &e_nr in variant_enums {
@@ -3354,12 +3420,22 @@ impl Parser {
             // a fresh record, meeting the `..`, and abandoning it (pass 1's other literals record
             // the same at their `..`).
             let literal_pos = *self.lexer.pos();
+            // loft#2763 — pass 1 PARSES the entries it can, against no field type: what they
+            // define is named by the order pass 1 meets it (a lambda is `__lambda_<fn>_<k>`,
+            // the def pass 2 looks up by that name), so a value stepped over here left pass 2
+            // a lambda with no def and every later lambda of the function one name off.
+            let entry_start = if self.first_pass {
+                let stub = self.data.def_nr(name);
+                self.defer_literal_entries(literal_pos, stub)
+            } else {
+                true
+            };
             let mut depth = 1u32;
             // A spread starts an ENTRY of this literal: right after its `{` or a `,` of its own,
             // with no bracket or parenthesis open — a range's `..` (`[for i in 0..n { i }]`)
             // starts none.
             let mut nested = 0u32;
-            let mut entry_start = true;
+            let mut entry_start = entry_start;
             while depth > 0 {
                 let before = self.lexer.peek().position;
                 if self.lexer.has_token("{") {
@@ -3424,6 +3500,59 @@ impl Parser {
             return Type::Never;
         }
         Type::Null
+    }
+
+    /// loft#2763 — the entries of a literal whose type pass 1 cannot name yet, each value
+    /// parsed against no field type and discarded, so the definitions inside it (a lambda,
+    /// a nested literal's) exist and are named as pass 2 will name them.  A `..base` is
+    /// recorded as the update it is (`update_literals`).  Stops before the closing `}`, or at
+    /// the first entry it cannot read, leaving the caller's skip to step over the rest;
+    /// answers whether that rest starts an entry.  A capturing lambda written into a field is
+    /// recorded against the type's stub (`deferred_lambda_fields`): the field's split layout
+    /// needs it, and the field cannot be named until the type is declared.
+    fn defer_literal_entries(&mut self, literal_pos: crate::lexer::Position, stub: u32) -> bool {
+        loop {
+            if self.lexer.peek_token("}") {
+                return false;
+            }
+            let mut value = Value::Null;
+            let outer = std::mem::replace(&mut self.expected, Type::Unknown(0));
+            if self.lexer.has_token("..") {
+                if self.context != u32::MAX {
+                    self.update_literals
+                        .insert((self.context, literal_pos.line, literal_pos.pos));
+                }
+                self.expression(&mut value);
+            } else {
+                let field_link = self.lexer.link();
+                let (field, is_ident) = if let Some(id) = self.lexer.has_identifier() {
+                    (id, true)
+                } else if let Some(s) = self.lexer.has_cstring() {
+                    (s, false)
+                } else {
+                    self.expected = outer;
+                    return true;
+                };
+                if self.lexer.has_token(":") {
+                    self.expression(&mut value);
+                    if stub != u32::MAX
+                        && let Some((lambda, _)) = super::find_capturing_fn_ref(&self.data, &value)
+                    {
+                        self.deferred_lambda_fields
+                            .push((stub, field, lambda as u32));
+                    }
+                } else if !(is_ident && (self.lexer.peek_token(",") || self.lexer.peek_token("}")))
+                {
+                    self.lexer.revert(field_link);
+                    self.expected = outer;
+                    return true;
+                }
+            }
+            self.expected = outer;
+            if !self.lexer.has_token(",") {
+                return true;
+            }
+        }
     }
 
     /// Peek past a `{` to decide whether it opens a struct literal (`{ field:
@@ -6361,7 +6490,8 @@ impl Parser {
         if nr == usize::MAX || !self.data.field_is_out_of_line(td_nr, nr) {
             return None;
         }
-        let content = match self.data.attr_type(td_nr, nr).base() {
+        let attr_tp = self.data.attr_type(td_nr, nr);
+        let content = match attr_tp.base() {
             Type::Reference(d, _) | Type::Enum(d, true, _) => *d,
             _ => return None,
         };
@@ -6390,7 +6520,13 @@ impl Parser {
         let demote = if direct_demote() {
             let d = self.cl(
                 "OpDemoteRec",
-                &[Value::Var(h), Value::Int(off), Value::Int(tp)],
+                &[
+                    Value::Var(h),
+                    Value::Int(off),
+                    Value::Int(tp),
+                    Value::Int(i32::from(u16::MAX)),
+                    Value::Int(i32::from(u16::MAX)),
+                ],
             );
             v_block(vec![d], Type::Void, "demote")
         } else {
@@ -7144,6 +7280,16 @@ impl Parser {
             if let Some((_, b)) = bound {
                 bindings.push((v, b));
             } else if refusal.is_none() {
+                // The binding's type is the TYPE the literal builds: a generic enum's variant
+                // has none of its own (`P<integer>` names nothing), so the cure names its enum.
+                let typed = if self.data.def_type(fields_of) == crate::data::DefType::EnumValue {
+                    self.data
+                        .def(self.data.def(fields_of).parent())
+                        .name()
+                        .to_string()
+                } else {
+                    name.clone()
+                };
                 let through_lambda = fields.iter().find(|(f, declared, _)| {
                     lambdas.contains(f) && self.data.type_mentions(declared, v)
                 });
@@ -7151,12 +7297,12 @@ impl Parser {
                     format!(
                         "`{name} {{ … }}` cannot tell what {spelled} is — the `|…|` lambda in \
                          `{f}` takes its types from the field; spell it `fn(…) -> <type> {{ … }}`, \
-                         or give the binding its type, `x: {name}<integer> = {name} {{ … }}`"
+                         or give the binding its type, `x: {typed}<integer> = {name} {{ … }}`"
                     )
                 } else {
                     format!(
                         "`{name} {{ … }}` cannot tell what {spelled} is — no field value names it; \
-                         give the binding its type, `x: {name}<integer> = {name} {{ … }}`"
+                         give the binding its type, `x: {typed}<integer> = {name} {{ … }}`"
                     )
                 });
             }
@@ -7810,8 +7956,12 @@ impl Parser {
                 // it — `w` must NOT be freed here (skip_free), else the temp's
                 // scope-exit free would orphan the caller's binding (a UAF) AND
                 // leave the OLD caller store unfreed (the pre-P2.2 leak).
+                // C18 step 4: a `&Rec` parameter's write copies the literal INTO the caller's
+                // record (`param_written_into`), and `w` is this frame's to free.
                 if matches!(self.vars.tp(*v_nr), Type::RefVar(_)) {
-                    self.vars.set_skip_free(w);
+                    if !self.param_written_into(*v_nr) {
+                        self.vars.set_skip_free(w);
+                    }
                 } else if !self.vars.is_compiler_generated(*v_nr) {
                     rebind_through = Some((*v_nr, w));
                 }
@@ -8683,6 +8833,19 @@ impl Parser {
                 Value::Int(i32::from(struct_kt)),
             ],
         );
+        // `@FR-H-Removed` — a payload with a home of its own is a child record: claim it in
+        // `w`'s store and build the body there, through a view of `w` named once.
+        if self.data.payload_has_home(struct_d) {
+            let child_tp = Type::Reference(struct_d, crate::data::Deps::frame1(w));
+            let c = self.vars.work_refs(&child_tp, &mut self.lexer);
+            self.vars.set_skip_free(c);
+            let claim = self.cl(
+                "OpChildRecInPlace",
+                &[payload_ref, Value::Int(i32::from(struct_kt))],
+            );
+            list.push(v_set(c, claim));
+            payload_ref = Value::Var(c);
+        }
         self.parse_object(struct_d, &mut payload_ref);
         list.push(payload_ref);
         list.push(Value::Var(w));

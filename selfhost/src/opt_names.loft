@@ -16,7 +16,14 @@ NONE = 4294967295;
 
 // `Definition.def_type` ordinals (`DefType`).
 FUNCTION = 1;
+ENUM = 3;
 ENUM_VALUE = 4;
+STRUCT = 5;
+
+pub struct RenderOverride {
+  pub store_tp: integer,
+  pub fn_nr: integer,
+}
 
 fn mark(calls: vector<boolean>, d: integer) {
   if d >= 0 && d < len(calls) {
@@ -346,11 +353,69 @@ pub fn drop_cascade_nr(b: ir::Bundle, type_def: integer) -> integer {
   named(b, def.source, "t_{def.name.size()}{def.name}_OpDrop")
 }
 
+// `@C177` — `Data::display_owner`: a variant held as itself takes its enum's display.
+fn display_owner(b: ir::Bundle, d_nr: integer) -> integer {
+  defs = b.data.definitions;
+  if d_nr >= 0 && d_nr < len(defs) && defs[d_nr]!.def_type == ENUM_VALUE {
+    parent = defs[d_nr]!.parent;
+    if parent != NONE && parent != d_nr && parent >= 0 && parent < len(defs) {
+      return parent;
+    }
+  }
+  d_nr
+}
+
+// `@C177` — `Data::render_override`: the `operator to_text` of `type_nr`, or -1.
+fn render_override(b: ir::Bundle, type_nr: integer) -> integer {
+  defs = b.data.definitions;
+  if type_nr < 0 || type_nr >= len(defs) {
+    return -1;
+  }
+  owner = display_owner(b, type_nr);
+  if owner != type_nr {
+    return render_override(b, owner);
+  }
+  def = defs[type_nr]!;
+  if def.name == "" || (def.def_type != STRUCT && def.def_type != ENUM) {
+    return -1;
+  }
+  mangled = "t_{def.name.size()}{def.name}_#to_text";
+  found = image_def_nr(b, mangled);
+  if found < 0 {
+    for x in defs {
+      if x.name == mangled && x.source == def.source {
+        found = x#index;
+        break;
+      }
+    }
+  }
+  if found >= 0 && defs[found]!.operator_form {
+    return found;
+  }
+  -1
+}
+
+// `@C177` — `Data::render_overrides`: every type with its own `operator to_text`.
+pub fn render_overrides(b: ir::Bundle) -> vector<RenderOverride> {
+  out: vector<RenderOverride> = [];
+  for d in b.data.definitions {
+    o = render_override(b, d#index);
+    kt = d.known_type;
+    if o >= 0 && kt >= 0 && kt != 65535 {
+      out += [RenderOverride { store_tp: kt, fn_nr: o }];
+    }
+  }
+  out
+}
+
 // `reachable_functions`: every definition reachable from `roots` through calls and function
 // values, the roots included, as marks.
 pub fn reachable_functions(b: ir::Bundle, roots: vector<integer>) -> vector<boolean> {
   defs = b.data.definitions;
   reachable: vector<boolean> = [for _ in 0..len(defs) { false }];
+  overrides = render_overrides(b);
+  fmt_db = image_def_nr(b, "OpFormatDatabase");
+  fmt_sdb = image_def_nr(b, "OpFormatStackDatabase");
   // A function's store instances (`<key>@st<mask>`) are reachable with it.
   instances: vector<integer> = [];
   for d in defs {
@@ -376,6 +441,11 @@ pub fn reachable_functions(b: ir::Bundle, roots: vector<integer>) -> vector<bool
       collect_calls(def.code[0], defs, calls);
       returns_fn = len(def.returned) > 0 && function_type(def.returned[0]);
       collect_fn_ref_literals(def.code[0], defs, def.variables.variables, calls, returns_fn);
+    }
+    if (fmt_db >= 0 && calls[fmt_db]!) || (fmt_sdb >= 0 && calls[fmt_sdb]!) {
+      for ov in overrides {
+        mark(calls, ov.fn_nr);
+      }
     }
     // A reachable lambda's closure record can be released through a function value no local
     // record names: its cascade is reachable with it.

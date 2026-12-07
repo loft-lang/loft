@@ -9,16 +9,14 @@ the branch-level view of what is still IN FLIGHT. A branch with an **open PR** i
 that is **unmerged with no open PR** is an *orphan* — stranded work to land or delete.
 Source: `scripts/lib-branch-audit.sh` (@PLN112 / @PLN20 lib-health).
 
-**7 unmerged branch(es) across 4 repo(s); 7 orphan(s) (unmerged, no open PR).**
+**7 unmerged branch(es) across 4 repo(s); 6 orphan(s) (unmerged, no open PR).**
 
 ## loft-libs-game
 
-- `mac-screen-cocoa-next` — PR no-PR · (9 files) — screen: program_keys() - whether its keys are   ⚠ orphan
 - `pln217-audio-mixer-width32` — PR no-PR · (2 files) — audio: the mixer steps a voice in whole number  ⚠ orphan
 
 ## loft-libs-graphics
 
-- `gpu-include-by-name` — PR #87 closed/draft · (11 files) — gpu_record, gpu_gl: include gpu's header by th  ⚠ orphan
 - `pln217-gpu-gl-width32` — PR no-PR · (6 files) — gpu, gpu_gl, graphics, scene3d, tiles: compile  ⚠ orphan
 - `tuxedo-graphics-u32-colours` — PR no-PR · (11 files) — graphics: colours are u32 — the same 32 bits u  ⚠ orphan
 
@@ -28,4 +26,6 @@ Source: `scripts/lib-branch-audit.sh` (@PLN112 / @PLN20 lib-health).
 
 ## loft-libs-world
 
+- `details-at-scale` — PR no-PR · (36 files) — hex_draw: the chimney and the coped gable writ  ⚠ orphan
 - `pln217-hex-ground-width32` — PR no-PR · (1 files) — hex_ground: a corner index from an angle is a   ⚠ orphan
+- `roof-thickness` — PR #71 open · (34 files) — Compose a building's faces: nothing drawn twic

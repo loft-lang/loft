@@ -1,0 +1,14 @@
+diff --git a/src/scopes/index_proof.rs b/src/scopes/index_proof.rs
+index b1363d0193..d62d95f359 100644
+--- a/src/scopes/index_proof.rs
++++ b/src/scopes/index_proof.rs
+@@ -272,6 +272,9 @@ impl Prover<'_> {
+ 
+     /// Is `rhs` `v - 1`?
+     fn lowers(&self, v: u16, rhs: &Value) -> bool {
++        if true {
++            return false;
++        }
+         matches!(rhs.unspan(), Value::Call(d, a)
+             if self.data.def(*d).name() == "OpMinInt"
+                 && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == v)

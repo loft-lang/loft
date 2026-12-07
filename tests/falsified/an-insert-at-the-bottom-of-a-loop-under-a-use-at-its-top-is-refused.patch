@@ -1,0 +1,13 @@
+diff --git a/src/scopes/view_walk.rs b/src/scopes/view_walk.rs
+index 20d08ba2bb..ea23b08144 100644
+--- a/src/scopes/view_walk.rs
++++ b/src/scopes/view_walk.rs
+@@ -928,7 +928,7 @@ impl ViewWalk<'_> {
+         // @C191 — a growth the first pass followed is confirmed by a use at the top of the
+         // next turn, which only the second pass reaches.
+         let followed = self.reaim.as_ref().is_some_and(|r| !r.pending.is_empty())
+-            || left.iter().any(|v| self.shaken.contains_key(v));
++;
+         if self.shaken.keys().any(|v| !before.contains(v)) || self.ended_below < floor || followed {
+             if let (Some(r), Some(entry)) = (self.reaim.as_mut(), reaim_entry.as_ref()) {
+                 r.start_pass(entry);

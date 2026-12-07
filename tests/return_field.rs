@@ -100,7 +100,9 @@ const OFF: &[(&str, &str)] = &[("LOFT_NO_RETURN_FIELD", "1")];
 /// exit).  The parameter cell (r4) keeps the copy.
 #[test]
 fn the_exits_hand_the_root_store_over() {
-    let on = introspect(&[]);
+    // The scope pass's frees, read before `opt::buffer_guards` drops the guards over buffers
+    // no path mints (pinned in `adopt_first_bind`).
+    let on = introspect(&[("LOFT_NO_BUFFER_GUARDS", "1")]);
     for (name, ret, witnessed) in [
         (
             "n_r1",

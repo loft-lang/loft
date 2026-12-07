@@ -79,7 +79,12 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  displaces, since the closure still shares it (loft#1085), the record keeps that
                  store whatever the local is rebound to, a join chosen by an `if` (loft#1725) or
                  a null that arrived as a value (loft#1715) included, and the one release is
-                 then (L-CapOwn)'s.
+                 then (L-CapOwn)'s.  A CALL that may give the local a new record through a `&`
+                 parameter — a null or a may-be-null value written whole, any whole write into
+                 a nullable place — is refused while a closure built before it (its own
+                 arguments, a loop around it) captures the local: which record the local holds
+                 after it is a run-time fact (@C185).  A write INTO a non-null place lands in
+                 the shared record and runs.
   (L-CapWrite)   a captured SCALAR the closure REASSIGNS is SHARED IN THE WRITE DIRECTION:
                  the closure's write reaches the outer variable, and a later call sees what
                  the previous one wrote.  This does not weaken (L-CapScalar) — the closure
@@ -109,6 +114,19 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  Which record owns is (L-CapOne)'s pick: among records adopting one store that
                  can coexist exactly one owns it, and that one's release runs the captures'
                  hooks first, once (loft#1606).
+                 A captured PARAMETER is the caller's store, so the defining frame has no
+                 release to hand over — but the record can still outlive the store's owner.
+                 A function whose returned closure captures a heap parameter therefore
+                 BORROWS that parameter: its return names it (@FR-O-Borrow), and at the call
+                 the result borrows the ARGUMENT.  Where that result reaches a holder that
+                 outlives the argument's owner, the closure TAKES THE STORE OVER on that run:
+                 the owner's release is skipped and the record's cascade releases the store,
+                 once; on a run where it does not, the owner releases as before and the record
+                 borrows (@C180, loft#2747).  Sharing is unchanged: until the owner ends, a
+                 write through it is seen inside the closure (L-CapHeap).  An argument that is
+                 a FIELD or ELEMENT of a local (`mk(o.inner)`, `mk(vs[0])`) has that local as
+                 its owner: the closure takes the local's store over.  The (H-Drop) hooks of
+                 what the closure captured run at its release; the owner's end runs the rest.
   (L-CapKeep)    each RUN of a closure build is its own record.  A fn-ref that still names
                  the record an earlier run built (a pass of a loop kept in a local declared
                  outside it, a `&fn(…)` link, a copy in another local) goes on answering from

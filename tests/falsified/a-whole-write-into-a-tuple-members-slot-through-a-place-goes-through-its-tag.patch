@@ -1,0 +1,13 @@
+diff --git a/src/parser/collections.rs b/src/parser/collections.rs
+index 1f20b2ca62..624e22dbba 100644
+--- a/src/parser/collections.rs
++++ b/src/parser/collections.rs
+@@ -1887,7 +1887,7 @@ impl Parser {
+         // P3-D27).  The slot is written as a field's own `S?` slot is.
+         if op == "="
+             && !self.first_pass
+-            && let Some((slot, syn)) = self.tagged_slot_of_pick(to, f_type)
++            && let Some((slot, syn)) = self.tagged_slot_of_pick(to, f_type).filter(|_| false)
+         {
+             let slot_tp = Type::Enum(syn, true, crate::data::Deps::none()).with_deps_of(f_type);
+             return self.towards_set(&slot, val, &slot_tp, src_tp, op, lhs);

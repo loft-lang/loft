@@ -1,0 +1,331 @@
+diff --git b/src/parser/call_args.rs a/src/parser/call_args.rs
+index d97aa819d1..8c66241bdd 100644
+--- b/src/parser/call_args.rs
++++ a/src/parser/call_args.rs
+@@ -83,20 +83,6 @@ impl Parser {
+                 continue;
+             };
+             let mut actual_code = a_code.clone();
+-            // `@C183` — a present head-node local handed to a `&` parameter links its field, as
+-            // every head-node local's link does: the overload was picked on the record's type,
+-            // and `convert` links a `&τ` to the payload of the slot (`__nullable<S>` into `&S`)
+-            // and a `&τ?` to the slot itself, which the callee may write absent.
+-            let mut slot_tp = actual_type.clone();
+-            let actual_type = if matches!(tp.base(), Type::RefVar(_))
+-                && self
+-                    .head_cell_unnarrow(&mut actual_code, &mut slot_tp)
+-                    .is_some()
+-            {
+-                &slot_tp
+-            } else {
+-                actual_type
+-            };
+             if let (Type::Vector(to_tp, _), Type::Vector(a_tp, _)) = (&tp, actual_type)
+                 && a_tp.is_unknown()
+                 && !to_tp.is_unknown()
+diff --git b/src/parser/condition_facts.rs a/src/parser/condition_facts.rs
+index 31515cdd35..655c9b20d2 100644
+--- b/src/parser/condition_facts.rs
++++ a/src/parser/condition_facts.rs
+@@ -226,22 +226,6 @@ impl Parser {
+         {
+             return Some((v, !polarity));
+         }
+-        // `@C183` — a head-node local's null test is its field's tag test
+-        // (`OpEqInt(OpConvIntFromEnum(OpGetEnum(<f of v>, 0)), 0)`): a proof about the NAME, as
+-        // the frame-slot local's `v == null` is, so it lasts as long (`LOFT_HEAD_CELL_READS_SLOT`
+-        // leaves it unread).
+-        if name == "OpEqInt"
+-            && args.len() == 2
+-            && matches!(args[1].unspan(), Value::Int(0))
+-            && let Value::Call(c, ca) = args[0].unspan()
+-            && self.data.def(*c).name() == "OpConvIntFromEnum"
+-            && let Some(Value::Call(g, ga)) = ca.first().map(Value::unspan)
+-            && self.data.def(*g).name() == "OpGetEnum"
+-            && matches!(ga.get(1).map(Value::unspan), Some(Value::Int(0)))
+-            && let Some(v) = ga.first().and_then(|slot| self.head_cell_slot_var(slot))
+-        {
+-            return Some((v, false));
+-        }
+         // `if v` (truthy) — a bare nullable read converted to boolean → non-null in THEN.
+         if name.starts_with("OpConvBoolFrom")
+             && args.len() == 1
+diff --git b/src/parser/expressions.rs a/src/parser/expressions.rs
+index ce87969609..4ae86df081 100644
+--- b/src/parser/expressions.rs
++++ a/src/parser/expressions.rs
+@@ -11247,13 +11247,6 @@ use a separate collection or add after the loop"
+         self.last_place_discharge = false;
+         let vars_before_lhs = self.vars.next_var();
+         let mut f_type = self.parse_operators(&Type::Unknown(0), code, &mut parent_tp, 0);
+-        // `@C183` — a whole write of a present head-node local writes its field, which can
+-        // hold absence, not the record in it; the proof it was present ends at the write.
+-        let head_lhs = if self.lexer.peek_token("=") {
+-            self.head_cell_unnarrow(code, &mut f_type)
+-        } else {
+-            None
+-        };
+         // A left-hand side that CREATED its variable in pass 1 is that variable's first
+         // binding — recorded for both passes to read (`first_bind_at`).
+         // A `( … ) =` destructure creates each of its names the same way.
+@@ -12553,9 +12546,6 @@ use a separate collection or add after the loop"
+                 // RHS above was parsed WITH the narrowing (so `if a!=null { a = a+1 }` reads `a`
+                 // non-null), but any read AFTER this point widens back to `τ?` — the proof no
+                 // longer holds once the slot is overwritten.
+-                if let Some(h) = head_lhs {
+-                    self.narrowed_non_null.retain(|&x| x != h);
+-                }
+                 if var_nr != u16::MAX {
+                     self.narrowed_non_null.retain(|&x| x != var_nr);
+                     self.divisor_nonzero.retain(|&x| x != var_nr);
+diff --git b/src/parser/head_cells.rs a/src/parser/head_cells.rs
+index 2b973aedfa..947d786ff7 100644
+--- b/src/parser/head_cells.rs
++++ a/src/parser/head_cells.rs
+@@ -158,7 +158,6 @@ impl Parser {
+             let Some(t) = head_target(&self.data, &vars.tp(v).clone()) else {
+                 continue;
+             };
+-            let dense = !matches!(vars.tp(v), Type::Optional(_));
+             let name = format!("__head<{}>", self.data.def(t).name());
+             let mut cell = self.data.def_nr(&name);
+             if cell == u32::MAX {
+@@ -170,7 +169,7 @@ impl Parser {
+             }
+             self.data.definitions[f as usize]
+                 .variables
+-                .set_head_cell(v, cell, dense);
++                .set_head_cell(v, cell);
+         }
+         self.head_copied.clear();
+         for (f, link, v) in links {
+@@ -194,91 +193,15 @@ impl Parser {
+             self.vars.set_type(v, cell_tp);
+         }
+         self.vars.defined(v);
+-        let mut t = self
++        let t = self
+             .data
+             .stored_ref_read(self.data.attr_type(cell, 0))
+             .depending(v);
+         *code = self.get_field(cell, 0, Value::Var(v));
+-        // A local that is PRESENT here — declared dense, or a `τ?` a guard proved non-null
+-        // (`@FR-N-Guard`) — reads as the record its field holds, typed `τ`, as a local in its
+-        // frame slot reads: the field is `τ?` only so one head-node struct serves every
+-        // spelling.  Read as the slot, a dense or narrowed local picked the `&τ?` overload of a
+-        // method (`@FR-F-Recv`) and its fields read `τ?`.  A whole write and a `&τ?` hand-on
+-        // name the slot again (`Self::head_cell_unnarrow`).
+-        // `LOFT_HEAD_CELL_READS_SLOT=1` reads the slot everywhere.
+-        if !self.first_pass
+-            && (self.vars.head_dense(v) || self.narrowed_non_null.contains(&v))
+-            && !crate::env_once!(std::env::var_os("LOFT_HEAD_CELL_READS_SLOT").is_some())
+-            && let Type::Enum(syn, true, _) = t.base()
+-            && let Some(struct_d) = self.nullable_payload_struct(*syn)
+-        {
+-            let some_d = self.data.variant_of(*syn, "Some");
+-            if some_d != u32::MAX {
+-                let payload_pos = u32::from(
+-                    self.database
+-                        .position(self.data.def(some_d).known_type(), "payload"),
+-                );
+-                let dense = Type::Reference(struct_d, Deps::none()).depending(v);
+-                let slot = code.clone();
+-                // The present arm of the slot's pick (`Parser::nullable_pick`): the inline
+-                // payload, or the child record it names where it has a home of its own.
+-                let kt = i32::from(self.data.def(struct_d).known_type());
+-                let mut payload = self.cl(
+-                    "OpGetField",
+-                    &[slot.clone(), Value::Int(payload_pos as i32), Value::Int(kt)],
+-                );
+-                if self.data.payload_has_home(struct_d) {
+-                    payload = self.cl("OpRefFromChildRec", &[payload]);
+-                }
+-                self.head_cell_narrowed.retain(|(n, ..)| *n != v);
+-                self.head_cell_narrowed.push((v, payload.clone(), slot, t));
+-                *code = payload;
+-                t = dense;
+-            }
+-        }
+         self.head_cell_last = Some((v, code.clone()));
+         t
+     }
+ 
+-    /// The head-node local whose field `f` the slot read `slot` is (`OpGetField(v, 0, _)`,
+-    /// read as a child record or not) — what a null test of the local tests.
+-    pub(crate) fn head_cell_slot_var(&self, slot: &Value) -> Option<u16> {
+-        let mut s = slot.unspan();
+-        if let Value::Call(d, a) = s
+-            && self.data.def(*d).name() == "OpRefFromChildRec"
+-        {
+-            s = a.first()?.unspan();
+-        }
+-        let Value::Call(d, a) = s else {
+-            return None;
+-        };
+-        if self.data.def(*d).name() != "OpGetField"
+-            || !matches!(a.get(1).map(Value::unspan), Some(Value::Int(0)))
+-            || crate::env_once!(std::env::var_os("LOFT_HEAD_CELL_READS_SLOT").is_some())
+-        {
+-            return None;
+-        }
+-        let Some(Value::Var(v)) = a.first().map(Value::unspan) else {
+-            return None;
+-        };
+-        (self.vars.exists(*v) && self.vars.head_cell(*v) != u32::MAX).then_some(*v)
+-    }
+-
+-    /// A present head-node local's read (`Self::head_cell_read`) as the SLOT it reads from:
+-    /// a whole write and a `&τ?` hand-on name the field, which can hold absence, not the
+-    /// record in it.  Answers the local when `code` was that read.
+-    pub(crate) fn head_cell_unnarrow(&mut self, code: &mut Value, tp: &mut Type) -> Option<u16> {
+-        let (v, _, slot, slot_tp) = self
+-            .head_cell_narrowed
+-            .iter()
+-            .find(|(_, payload, ..)| payload == code.unspan())?
+-            .clone();
+-        *code = slot;
+-        *tp = slot_tp;
+-        self.head_cell_last = Some((v, code.clone()));
+-        Some(v)
+-    }
+-
+     /// The head-node local whose field read `code` is, as `parse_var` gave it.
+     pub(crate) fn head_cell_of(&self, code: &Value) -> Option<u16> {
+         self.head_cell_last
+@@ -290,7 +213,6 @@ impl Parser {
+     /// The entry preamble's part — every head-node local of the body gets its record at entry,
+     /// its field absent, so a bind anywhere in the body is a write of that field.
+     pub(crate) fn head_cell_preamble(&mut self, ls: &mut Vec<Value>) {
+-        self.head_cell_narrowed.clear();
+         for v in 0..self.vars.count() {
+             let cell = self.vars.head_cell(v);
+             if cell == u32::MAX {
+diff --git b/src/parser/mod.rs a/src/parser/mod.rs
+index c8aa26d7e2..8e29c021d0 100644
+--- b/src/parser/mod.rs
++++ a/src/parser/mod.rs
+@@ -1181,10 +1181,6 @@ pub struct Parser {
+     /// C18 step 3 — the last head-node local `parse_var` read, with the field read it gave: the
+     /// annotation of a declaration (`head: L? = …`) recognises its name through it.
+     head_cell_last: Option<(u16, Value)>,
+-    /// Each PRESENT head-node local's read in this function (`Parser::head_cell_read`): the
+-    /// local, the record it read, the slot it read it from and the slot's type, for
+-    /// `Parser::head_cell_unnarrow`.
+-    head_cell_narrowed: Vec<(u16, Value, Value, Type)>,
+     /// C18 step 3 — pass 1's `&` binds of a head-node candidate into a local link, `(function,
+     /// link name, local)`: the local gets its head node only when every link that names it
+     /// names fields alone (`mint_head_cells`), and the link's slot facts are settled then.
+@@ -2504,7 +2500,6 @@ impl Parser {
+             late_call_joins: Vec::new(),
+             head_marks: Vec::new(),
+             head_cell_last: None,
+-            head_cell_narrowed: Vec::new(),
+             head_links: Vec::new(),
+             head_copied: Vec::new(),
+             head_refused: Vec::new(),
+diff --git b/src/parser/operators.rs a/src/parser/operators.rs
+index a9aa66f99e..f45304b672 100644
+--- b/src/parser/operators.rs
++++ a/src/parser/operators.rs
+@@ -2422,17 +2422,6 @@ impl Parser {
+         }
+     }
+ 
+-    /// The operand of a prefix `&`.  `@C183` — a `&` of a present head-node local links its
+-    /// field, as its `&` hand-on does (`Parser::head_cell_unnarrow`): a link re-pointed along
+-    /// `next` must reach the absent end, which the record in the field cannot hold.
+-    fn parse_amp_operand(&mut self, var_tp: &Type, code: &mut Value, parent_tp: &mut Type) -> Type {
+-        let mut t = self.parse_part(var_tp, code, parent_tp);
+-        if !self.first_pass {
+-            self.head_cell_unnarrow(code, &mut t);
+-        }
+-        t
+-    }
+-
+     /// The operand of an expression: a prefix `&<place>` or whatever [`Self::parse_part`]
+     /// reads: what every binary operator stands between.
+     fn parse_primary(&mut self, var_tp: &Type, code: &mut Value, parent_tp: &mut Type) -> Type {
+@@ -2463,7 +2452,7 @@ impl Parser {
+         };
+         if self.lexer.has_token("&") {
+             self.amp_pending = true;
+-            let t = self.parse_amp_operand(var_tp, code, parent_tp);
++            let t = self.parse_part(var_tp, code, parent_tp);
+             // `@FR-E-Eq`, @C91 — `&a == &b` asks whether two names are ONE record.  A `&`
+             // just before a `==` / `!=`, or opening the right operand of one, is recorded
+             // rather than refused; the comparison claims it only when it is that whole
+diff --git b/src/variables/mod.rs a/src/variables/mod.rs
+index 8a4c4d7716..2625b8780d 100644
+--- b/src/variables/mod.rs
++++ a/src/variables/mod.rs
+@@ -417,9 +417,6 @@ pub struct Variable {
+     /// a `&τ?` parameter, is stored as field `f` of a record of its own, so every place a link
+     /// can name is a field (`Parser::head_cell_read`).  Set between pass 1 and its layout.
+     pub head_cell: u32,
+-    /// `@C183` — the head-node local was declared dense (`τ`, not `τ?`): its field is `τ?`, but a
+-    /// read of the local is typed `τ`, as declared (`Parser::head_cell_read`).
+-    pub head_dense: bool,
+     /// Sequence number of the first `Value::Set` node for this variable; `u32::MAX` = never defined.
+     pub first_def: u32,
+     /// Sequence number of the last `Value::Var` (or implicit `OpFreeText`/`OpFreeRef`) for this variable.
+@@ -1211,7 +1208,6 @@ impl Function {
+                 captured: r.captured,
+                 observed: false,
+                 head_cell: u32::MAX,
+-                head_dense: false,
+                 caller_hidden_buf: r.caller_hidden_buf,
+                 view_elided: r.view_elided,
+                 text_view: false,
+@@ -3660,7 +3656,6 @@ impl Function {
+             captured: false,
+             observed: false,
+             head_cell: u32::MAX,
+-            head_dense: false,
+             first_def: u32::MAX,
+             last_use: 0,
+             pre_assigned_pos: u16::MAX,
+@@ -3736,7 +3731,6 @@ impl Function {
+             captured: false,
+             observed: false,
+             head_cell: u32::MAX,
+-            head_dense: false,
+             first_def: u32::MAX,
+             last_use: 0,
+             pre_assigned_pos: u16::MAX,
+@@ -3797,7 +3791,6 @@ impl Function {
+             captured: false,
+             observed: false,
+             head_cell: u32::MAX,
+-            head_dense: false,
+             first_def: u32::MAX,
+             last_use: 0,
+             pre_assigned_pos: u16::MAX,
+@@ -3857,7 +3850,6 @@ impl Function {
+             captured: false,
+             observed: false,
+             head_cell: u32::MAX,
+-            head_dense: false,
+             first_def: u32::MAX,
+             last_use: 0,
+             pre_assigned_pos: u16::MAX,
+@@ -6729,19 +6721,12 @@ impl Function {
+     }
+ 
+     /// C18 step 3 — store `v` as field `f` of a `cell` record from here on.
+-    pub fn set_head_cell(&mut self, v: u16, cell: u32, dense: bool) {
++    pub fn set_head_cell(&mut self, v: u16, cell: u32) {
+         if let Some(x) = self.variables.get_mut(v as usize) {
+             x.head_cell = cell;
+-            x.head_dense = dense;
+         }
+     }
+ 
+-    /// `@C183` — head-node local `v` was declared dense (`Variable::head_dense`).
+-    #[must_use]
+-    pub fn head_dense(&self, v: u16) -> bool {
+-        self.variables.get(v as usize).is_some_and(|x| x.head_dense)
+-    }
+-
+     /// Undo [`Self::set_captured`]: every record that captured `v` took a copy instead
+     /// (loft#1676, a yielded lambda's own stores), so the frame owns `v` again.
+     pub fn clear_captured(&mut self, v: u16) {

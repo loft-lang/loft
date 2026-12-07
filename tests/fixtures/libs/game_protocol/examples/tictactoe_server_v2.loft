@@ -186,7 +186,7 @@ fn handle_click(
   h_spec_gameover: integer,
   h_shutdown: integer
 ) {
-  cs = state.ss_clients[client_id];
+  cs = &state.ss_clients[client_id];
   if !cs { return; }
   if cs.cs_game.winner != null { return; }   // game over already
 
@@ -279,7 +279,7 @@ fn handle_connect(
   // pushing a duplicate-key entry — `hash<T[K]>` does not
   // overwrite on duplicate-key insert, and ss_count must not
   // grow on slot reuse.
-  existing = state.ss_clients[cid];
+  existing = &state.ss_clients[cid];
   if existing {
     existing.cs_partner = partner;
     existing.cs_game    = new_game();

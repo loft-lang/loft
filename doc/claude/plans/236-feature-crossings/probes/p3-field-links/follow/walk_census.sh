@@ -5,6 +5,7 @@
 # walk table, against all of them: the IR of each file is read twice, as compiled and with
 # LOFT_NO_WALK_PLAIN=1 (every walk registered), and `OpWalkBegin(` is counted in both.
 # A file that imports the rest of a program counts the whole program.  LOFT names the binary.
+case "${1:-}" in -h|--help) sed -n '4,7p' "$0" | sed 's/^# \{0,1\}//'; exit 0;; esac
 L=${LOFT:-loft}; label=$1; shift; reg=0; all=0; files=0; fail=0
 ulimit -v 6000000
 for f in "$@"; do

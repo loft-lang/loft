@@ -1,0 +1,1189 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — `src/opt/stream.rs` transcribed (`@FR-R-Stream`): a vector that a comprehension
+// builds and one forward walk then reads, and that nothing else names, is not built — the
+// walk's body runs at the push, its element bound to the pushed value.  The shape, in any
+// statement list: `V = {Vector comprehension}`, `I = -1`, the walk over `V` at `I`.  Admitted
+// only when the walk's body is LOCAL against the producer (and the producer too, when the walk
+// can break out).  `LOFT_NO_STREAM=1` keeps every vector; `LOFT_TRACE_STREAM=1` names each walk.
+
+use ir;
+use scope_fn;
+use lower;
+use ir_pass_tree;
+use ir_tail_frame;
+use scope_move_elide;
+
+COMPREHENSION = "Vector comprehension";
+
+// The operators that neither write a store nor raise (`stream.rs`'s `PURE`), matched by family;
+// `OpNew…` is none of them.
+PURE = ["OpGet", "OpLength", "OpEq", "OpNe", "OpLt", "OpLe", "OpGt", "OpGe", "OpAdd", "OpMin", "OpMul", "OpNeg", "OpAbs", "OpNot", "OpAnd", "OpOr", "OpXor", "OpConvFloatFrom", "OpConvLongFromInt", "OpConvBoolFrom", "OpConvTextFrom"];
+
+fn nonzero_literal(v: ir::Node) -> boolean {
+  match scope_fn::unspan(v) {
+    NdInt { n } => n != 0,
+    // `i64::MIN`, which loft reads as null, is not zero either.
+    NdLong { n } => if n == null { true } else { n! != 0 },
+    NdFloat { f } => f != 0.0,
+    NdSingle { f } => f != 0.0f,
+    _ => false
+  }
+}
+
+// port: stream.rs fn pure_op — the operator neither writes a store nor raises.
+fn pure_op(name: text, args: vector<ir::Node>) -> boolean {
+  if name.starts_with("OpDiv") || name.starts_with("OpRem") {
+    return len(args) > 1 && nonzero_literal(args[1]!);
+  }
+  if name.starts_with("OpNew") {
+    return false;
+  }
+  for p in PURE {
+    if name.starts_with(p) {
+      return true;
+    }
+  }
+  false
+}
+
+struct Ops {
+  add_int: integer,
+  le_int: integer,
+  lt_int: integer,
+  length_vector: integer,
+  get_vector_nullable: integer,
+  get_field: integer,
+  new_record: integer,
+  copy_record: integer,
+  finish_record: integer,
+  free_if_distinct: integer,
+  free_ref: integer,
+  pushes: vector<integer>,
+  gets: vector<integer>
+}
+
+// The walk a loop is: its element variable, its element read, where its body starts.
+struct WalkAt {
+  elm: integer,
+  get: integer,
+  body_at: integer
+}
+
+// The one push of a comprehension's result: the path of operator positions and its operator;
+// for a RECORD append (`E = OpNewRecord(R, …)`, `OpCopyRecord(B, OpGetField(E, 0, tp), …)`,
+// `OpFinishRecord(R, E, …)`) the built record `B`, the finish's position and the type.
+struct PushAt {
+  path: vector<integer>,
+  op: integer,
+  ok: boolean,
+  built: integer,
+  finish_at: integer,
+  tp: integer
+}
+
+struct Count { n: integer }
+
+fn trace() -> boolean {
+  (env_variable("LOFT_TRACE_STREAM") ?? "0") != "0"
+}
+
+fn is_push(ops: Ops, d: integer) -> boolean {
+  ops.pushes.contains(d)
+}
+
+// `Value::var_named_here`: the variable this node names, -1 for none.
+fn named_here(n: ir::Node) -> integer {
+  match n {
+    NdVar { n: v } => v,
+    NdSet { var, inner: _ } => var,
+    NdTupleGet { var, idx: _ } => var,
+    NdTuplePut { var, idx: _, inner: _ } => var,
+    NdFnRefDnr { n: v } => v,
+    NdCallRef { var, args: _ } => var,
+    NdIter { var, create: _, next: _, init: _ } => var,
+    NdFnRef { def_nr: _, var, t: _ } => var,
+    _ => -1,
+  }
+}
+
+// `if <c> break else null`, either spelling of the break: `c`, or `Null` for any other node.
+fn break_test(v: ir::Node) -> ir::Node {
+  match scope_fn::unspan(v) {
+    NdIf { cond, t, f } => {
+      brk = match scope_fn::unspan(t) {
+        NdBreak { n } => n == 0,
+        NdBlock { block } => {
+          o = block[0]!.operators;
+          len(o) == 1 && match scope_fn::unspan(o[0]!) { NdBreak { n } => n == 0, _ => false }
+        },
+        _ => false
+      };
+      if brk && scope_fn::unspan(f) is NdNull { cond } else { ir::NdNull }
+    },
+    _ => ir::NdNull
+  }
+}
+
+// The operator positions of `list` that are not `Line` markers.
+fn statements(list: vector<ir::Node>) -> vector<integer> {
+  [for o in list if !(o is NdLine) { o#index }]
+}
+
+// Every variable `n` names (`named`), and every variable it sets (`set`).
+fn collect(n: ir::Node, named: &vector<integer>, set: &vector<integer>) {
+  x = named_here(n);
+  if x >= 0 && !named.contains(x) {
+    named += [x];
+  }
+  match n {
+    NdSet { var, inner: _ } => if !set.contains(var) { set += [var]; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    collect(c, named, set);
+  }
+}
+
+// How many nodes under `n` name `v`.
+fn count_names(n: ir::Node, v: integer) -> integer {
+  k = if named_here(n) == v { 1 } else { 0 };
+  for c in scope_fn::children(n) {
+    k += count_names(c, v);
+  }
+  k
+}
+
+// port: stream.rs fn match_walk — the walk over `vec` at index `idx` the loop `lp` is.
+fn match_walk(ops: Ops, lp: ir::Block, vec: integer, idx: integer) -> WalkAt? {
+  st = statements(lp.operators);
+  if len(st) < 2 {
+    return null;
+  }
+  elm = -1;
+  next = ir::NdNull;
+  match scope_fn::unspan(lp.operators[st[0]!]!) {
+    NdSet { var, inner } => { elm = var; next = inner; },
+    _ => return null
+  }
+  nb = match scope_fn::unspan(next) { NdBlock { block } => block[0]!, _ => return null };
+  nst = statements(nb.operators);
+  if len(nst) != 2 || nb.name != "iter next" {
+    return null;
+  }
+  match scope_fn::unspan(nb.operators[nst[0]!]!) {
+    NdSet { var, inner } => {
+      if var != idx || !ir_pass_tree::is_call(inner, ops.add_int) {
+        return null;
+      }
+      sa = ir_pass_tree::args_of(inner);
+      if ir_pass_tree::var_of(sa[0]!) != idx || ir_pass_tree::int_of(sa[1]!) != 1 {
+        return null;
+      }
+    },
+    _ => return null
+  }
+  read = scope_fn::unspan(nb.operators[nst[1]!]!);
+  get = ir_pass_tree::call_def(read);
+  ga = ir_pass_tree::args_of(read);
+  // A record element is the vector's own record, read bare; a scalar one is read out of it.
+  ea = ga;
+  if get != ops.get_vector_nullable {
+    if len(ga) != 2 || ir_pass_tree::int_of(ga[1]!) != 0 || !ops.gets.contains(get) {
+      return null;
+    }
+    if !ir_pass_tree::is_call(ga[0]!, ops.get_vector_nullable) {
+      return null;
+    }
+    ea = ir_pass_tree::args_of(ga[0]!);
+  }
+  if ir_pass_tree::var_of(ea[0]!) != vec || ir_pass_tree::var_of(ea[2]!) != idx {
+    return null;
+  }
+  end = break_test(lp.operators[st[1]!]!);
+  if !ir_pass_tree::is_call(end, ops.le_int) {
+    return null;
+  }
+  en = ir_pass_tree::args_of(end);
+  if !ir_pass_tree::is_call(en[0]!, ops.length_vector) || ir_pass_tree::var_of(ir_pass_tree::args_of(en[0]!)[0]!) != vec || ir_pass_tree::var_of(en[1]!) != idx {
+    return null;
+  }
+  // A `for` also tests the index below zero, which only a reverse step makes true.
+  last = st[1]!;
+  if len(st) > 2 {
+    below = break_test(lp.operators[st[2]!]!);
+    if ir_pass_tree::is_call(below, ops.lt_int) {
+      ba = ir_pass_tree::args_of(below);
+      if ir_pass_tree::var_of(ba[0]!) == idx && ir_pass_tree::int_of(ba[1]!) == 0 {
+        last = st[2]!;
+      }
+    }
+  }
+  WalkAt { elm: elm, get: get, body_at: last + 1 }
+}
+
+// port: stream.rs fn comprehension_result — the result variable and its store, or null.
+fn comprehension_result(ops: Ops, comp: ir::Block) -> vector<integer>? {
+  st = statements(comp.operators);
+  if len(st) == 0 {
+    return null;
+  }
+  r = ir_pass_tree::var_of(comp.operators[st[len(st) - 1]!]!);
+  if r == null {
+    return null;
+  }
+  for i in st {
+    match scope_fn::unspan(comp.operators[i]!) {
+      NdSet { var, inner } => if var == r! && ir_pass_tree::is_call(inner, ops.get_field) {
+        s = ir_pass_tree::var_of(ir_pass_tree::args_of(inner)[0]!);
+        if s == null {
+          return null;
+        }
+        return [r!, s!];
+      },
+      _ => {}
+    }
+  }
+  null
+}
+
+// port: stream.rs fn record_push — the record append at statement `k` of `list`, ending the
+// list (the last three statements, or those and one free); `ok` false otherwise.
+fn record_push(ops: Ops, list: vector<ir::Node>, st: vector<integer>, k: integer, r: integer, p: vector<integer>) -> PushAt {
+  no = PushAt { path: p, op: ops.new_record, ok: false, built: -1, finish_at: -1, tp: 0 };
+  if k + 2 >= len(st) {
+    return no;
+  }
+  elm = -1;
+  match scope_fn::unspan(list[st[k]!]!) {
+    NdSet { var, inner: _ } => { elm = var; },
+    _ => return no
+  }
+  copy = scope_fn::unspan(list[st[k + 1]!]!);
+  if !ir_pass_tree::is_call(copy, ops.copy_record) {
+    return no;
+  }
+  ca = ir_pass_tree::args_of(copy);
+  if len(ca) < 2 || !ir_pass_tree::is_call(ca[1]!, ops.get_field) {
+    return no;
+  }
+  built = ir_pass_tree::var_of(ca[0]!) ?? -1;
+  place = ir_pass_tree::args_of(ca[1]!);
+  if built < 0 || len(place) < 3 || ir_pass_tree::var_of(place[0]!) != elm {
+    return no;
+  }
+  tp = ir_pass_tree::int_of(place[2]!) ?? -1;
+  fin = scope_fn::unspan(list[st[k + 2]!]!);
+  if !ir_pass_tree::is_call(fin, ops.finish_record) {
+    return no;
+  }
+  fa = ir_pass_tree::args_of(fin);
+  if len(fa) < 2 || ir_pass_tree::var_of(fa[0]!) != r || ir_pass_tree::var_of(fa[1]!) != elm || tp < 0 {
+    return no;
+  }
+  ends = len(st) == k + 3;
+  if len(st) == k + 4 {
+    f = scope_fn::unspan(list[st[k + 3]!]!);
+    ends = ir_pass_tree::is_call(f, ops.free_if_distinct) || ir_pass_tree::is_call(f, ops.free_ref);
+  }
+  PushAt { path: p, op: ops.new_record, ok: ends, built: built, finish_at: st[k + 2]!, tp: tp }
+}
+
+fn find_push(ops: Ops, list: vector<ir::Node>, r: integer, depth: integer, loop_list: boolean, path: vector<integer>, out: &vector<PushAt>) {
+  st = statements(list);
+  last = if len(st) > 0 { st[len(st) - 1]! } else { -1 };
+  for v in list {
+    i = v#index;
+    p = path + [i];
+    u = scope_fn::unspan(v);
+    match u {
+      NdCall { def_nr, args } => if is_push(ops, def_nr) && len(args) > 0 && ir_pass_tree::var_of(args[0]!) == r {
+        out += [PushAt { path: p, op: def_nr, ok: depth == 1 && loop_list && last == i, built: -1, finish_at: i, tp: 0 }];
+      },
+      NdLoop { block } => find_push(ops, block[0]!.operators, r, depth + 1, true, p, out),
+      NdBlock { block } => find_push(ops, block[0]!.operators, r, depth, false, p, out),
+      NdSet { var: _, inner } => {
+        if ir_pass_tree::is_call(inner, ops.new_record) && ir_pass_tree::var_of(ir_pass_tree::args_of(inner)[0]!) == r {
+          k = -1;
+          for s in st {
+            if s == i {
+              k = s#index;
+            }
+          }
+          rp = record_push(ops, list, st, k, r, p);
+          out += [PushAt { path: rp.path, op: rp.op, ok: rp.ok && depth == 1 && loop_list, built: rp.built, finish_at: rp.finish_at, tp: rp.tp }];
+        } else {
+          match scope_fn::unspan(inner) {
+            NdBlock { block } => find_push(ops, block[0]!.operators, r, depth, false, p, out),
+            _ => {}
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
+// port: stream.rs fn push_site — the one push of `r`, last in a loop's own list, in no other
+// loop of the comprehension; null otherwise.
+fn push_site(ops: Ops, comp: ir::Block, r: integer) -> PushAt? {
+  out: vector<PushAt> = [];
+  find_push(ops, comp.operators, r, 0, false, [], out);
+  if len(out) != 1 || !out[0]!.ok {
+    return null;
+  }
+  out[0]!
+}
+
+// The node at `path[k]` of `list` rebuilt with the push replaced by `with` (`list_at`'s descent).
+// At the deepest level the positions `path[last] ..= end` are replaced (a record append's
+// three statements; a scalar push's one, `end` its own position).
+fn splice_at(list: vector<ir::Node>, path: vector<integer>, k: integer, with: vector<ir::Node>, end: integer) -> vector<ir::Node> {
+  i = path[k]!;
+  deepest = k == len(path) - 1;
+  out: vector<ir::Node> = [];
+  for o in list {
+    j = o#index;
+    if deepest && j > i && j <= end {
+      continue;
+    }
+    if j != i {
+      out += [o];
+    } else if deepest {
+      for w in with {
+        out += [w];
+      }
+    } else {
+      out += [sub_replace(o, path, k + 1, with, end)];
+    }
+  }
+  out
+}
+
+fn sub_replace(n: ir::Node, path: vector<integer>, k: integer, with: vector<ir::Node>, end: integer) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: sub_replace(inner, path, k, with, end) },
+    NdLoop { block } => ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, splice_at(block[0]!.operators, path, k, with, end))] },
+    NdBlock { block } => ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, splice_at(block[0]!.operators, path, k, with, end))] },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: sub_replace(inner, path, k, with, end) },
+    _ => n
+  }
+}
+
+// The node at `path` (the push), by the same descent.
+fn node_at(list: vector<ir::Node>, path: vector<integer>, k: integer) -> ir::Node {
+  o = list[path[k]!]!;
+  if k == len(path) - 1 {
+    return scope_fn::unspan(o);
+  }
+  match scope_fn::unspan(o) {
+    NdLoop { block } => node_at(block[0]!.operators, path, k + 1),
+    NdBlock { block } => node_at(block[0]!.operators, path, k + 1),
+    NdSet { var: _, inner } => match scope_fn::unspan(inner) {
+      NdBlock { block } => node_at(block[0]!.operators, path, k + 1),
+      _ => ir::NdNull
+    },
+    _ => ir::NdNull
+  }
+}
+
+// port: stream.rs fn breaks_out — a `break` that leaves the walk's loop.
+fn breaks_out(n: ir::Node, depth: integer) -> boolean {
+  u = scope_fn::unspan(n);
+  match u {
+    NdBreak { n: k } => return k >= depth,
+    NdLoop { block } => {
+      for c in block[0]!.operators {
+        if breaks_out(c, depth + 1) {
+          return true;
+        }
+      }
+      return false;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if breaks_out(c, depth) {
+      return true;
+    }
+  }
+  false
+}
+
+// Why a walk body node `n` is not local on its own: a call that is no operator, a call through
+// a reference, a return or a yield; also gathers the push targets.  "" when none.
+fn walk_calls(b: ir::Bundle, ops: Ops, n: ir::Node, pushed: &vector<integer>) -> text {
+  why = "";
+  match n {
+    NdCall { def_nr, args } => {
+      name = ir_pass_tree::def_name(b, def_nr);
+      t = if len(args) > 0 { ir_pass_tree::var_of(args[0]!) } else { null };
+      if !name.starts_with("Op") {
+        why = "the walk calls a function";
+      } else if is_push(ops, def_nr) && t != null {
+        if !pushed.contains(t!) {
+          pushed += [t!];
+        }
+      } else if !pure_op(name, args) {
+        why = "the walk may write a store or fault";
+      }
+    },
+    NdCallRef => why = "the walk calls through a function reference",
+    NdReturn => why = "the walk returns or yields",
+    NdYield => why = "the walk returns or yields",
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    w = walk_calls(b, ops, c, pushed);
+    if why == "" {
+      why = w;
+    }
+  }
+  why
+}
+
+fn push_targets(ops: Ops, n: ir::Node, x: integer) -> integer {
+  k = 0;
+  match n {
+    NdCall { def_nr, args } => if is_push(ops, def_nr) && len(args) > 0 && ir_pass_tree::var_of(args[0]!) == x { k = 1; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    k += push_targets(ops, c, x);
+  }
+  k
+}
+
+// port: stream.rs fn walk_not_local — why the walk body is not LOCAL against the producer.
+fn walk_not_local(b: ir::Bundle, ops: Ops, f: ir::Function, body: vector<ir::Node>, elm: integer, hidden: vector<integer>, fresh: vector<integer>, p_named: vector<integer>, p_set: vector<integer>) -> text {
+  named: vector<integer> = [];
+  set: vector<integer> = [];
+  pushed: vector<integer> = [];
+  why = "";
+  for o in body {
+    collect(o, named, set);
+    w = walk_calls(b, ops, o, pushed);
+    if why == "" {
+      why = w;
+    }
+  }
+  if why != "" {
+    return why;
+  }
+  for x in named {
+    if x == elm {
+      continue;
+    }
+    if hidden.contains(x) {
+      return "the walk names the vector, its result or its index";
+    }
+    if fresh.contains(x) && pushed.contains(x) && !p_named.contains(x) {
+      names = 0;
+      pushes = 0;
+      for o in body {
+        names += count_names(o, x);
+        pushes += push_targets(ops, o, x);
+      }
+      if names != pushes {
+        return "the walk reads the result it pushes into";
+      }
+      continue;
+    }
+    if !ir_tail_frame::is_scalar(scope_fn::tp(f, x)) {
+      return "the walk names a variable that is not a scalar";
+    }
+    if set.contains(x) {
+      if p_named.contains(x) {
+        return "the walk sets a variable the producer names";
+      }
+    } else if p_set.contains(x) {
+      return "the walk reads a variable the producer sets";
+    }
+  }
+  ""
+}
+
+// Every variable `n` names, counted into `counts` (indexed by variable number).
+fn count_all(n: ir::Node, counts: &vector<integer>) {
+  x = named_here(n);
+  if x >= 0 {
+    while len(counts) <= x {
+      counts += [0];
+    }
+    counts[x] = counts[x]! + 1;
+  }
+  for c in scope_fn::children(n) {
+    count_all(c, counts);
+  }
+}
+
+fn producer_effect(b: ir::Bundle, ops: Ops, n: ir::Node, r: integer, store: integer, inside: vector<integer>, counts: vector<integer>) -> text {
+  why = "";
+  match n {
+    NdSet { var, inner: _ } => if !own(var, r, store, inside, counts) {
+      why = "the walk breaks and the producer sets a variable named outside it";
+    },
+    NdCall { def_nr, args } => {
+      name = ir_pass_tree::def_name(b, def_nr);
+      if !name.starts_with("Op") {
+        why = "the walk breaks and the producer calls a function";
+      } else if !pure_op(name, args) {
+        t = if len(args) > 0 { ir_pass_tree::var_of(args[0]!) } else { null };
+        pushes_r = is_push(ops, def_nr) && t != null && t! == r;
+        if !pushes_r && (t == null || !own(t!, r, store, inside, counts)) {
+          why = "the walk breaks and the producer writes a store or may fault";
+        }
+      }
+    },
+    NdCallRef => why = "the walk breaks and the producer calls through a reference",
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    w = producer_effect(b, ops, c, r, store, inside, counts);
+    if why == "" {
+      why = w;
+    }
+  }
+  why
+}
+
+// The producer's own variable: its result, its store, or one named nowhere outside it.
+fn own(x: integer, r: integer, store: integer, inside: vector<integer>, counts: vector<integer>) -> boolean {
+  x == r || x == store || (inside[x] ?? 0) == (counts[x] ?? 0)
+}
+
+// port: stream.rs fn producer_not_local — why the producer is not LOCAL (a walk that breaks):
+// it calls only operators that neither write nor raise, and writes only `r`, its store and
+// variables named nowhere outside it.
+fn producer_not_local(b: ir::Bundle, ops: Ops, prod: ir::Node, r: integer, store: integer, counts: vector<integer>) -> text {
+  inside: vector<integer> = [];
+  count_all(prod, inside);
+  producer_effect(b, ops, prod, r, store, inside, counts)
+}
+
+// port: stream.rs fn fuse_list — every pattern in `list` whose parts pass, fused.
+fn fuse_list(b: ir::Bundle, ops: Ops, f: ir::Function, list: vector<ir::Node>, fresh: vector<integer>, fname: text, c: Count, counts: vector<integer>) -> vector<ir::Node> {
+  at = 0;
+  while true {
+    st = statements(list);
+    k = -1;
+    for s in st {
+      if k < 0 && s >= at {
+        k = s#index;
+      }
+    }
+    if k < 0 || k + 2 >= len(st) {
+      break;
+    }
+    a = st[k]!;
+    bb = st[k + 1]!;
+    cc = st[k + 2]!;
+    at = a + 1;
+    vec = -1;
+    prod = ir::NdNull;
+    match scope_fn::unspan(list[a]!) {
+      NdSet { var, inner } => { vec = var; prod = inner; },
+      _ => continue
+    }
+    idx = -1;
+    start = ir::NdNull;
+    match scope_fn::unspan(list[bb]!) {
+      NdSet { var, inner } => { idx = var; start = inner; },
+      _ => continue
+    }
+    lp = match scope_fn::unspan(list[cc]!) { NdLoop { block } => block[0]!, _ => continue };
+    comp = match scope_fn::unspan(prod) { NdBlock { block } => block[0]!, _ => continue };
+    if comp.name != COMPREHENSION || ir_pass_tree::int_of(start) != -1 {
+      continue;
+    }
+    wm = match_walk(ops, lp, vec, idx);
+    if wm == null {
+      continue;
+    }
+    w = wm!;
+    why = "";
+    res = comprehension_result(ops, comp);
+    ps: PushAt? = null;
+    if res == null {
+      why = "the producer's result is not a fresh vector";
+    } else {
+      ps = push_site(ops, comp, res![0]!);
+      if ps == null {
+        why = "the producer does not push once, last, in its outer loop";
+      }
+    }
+    r = if res == null { -1 } else { res![0]! };
+    store = if res == null { -1 } else { res![1]! };
+    record = ps != null && ps!.built >= 0;
+    if why == "" {
+      paired = record && w.get == ops.get_vector_nullable;
+      for p in ops.pushes {
+        if p == ps!.op && ops.gets[p#index]! == w.get {
+          paired = true;
+        }
+      }
+      if !paired {
+        why = "the walk reads another kind than the producer pushes";
+      }
+    }
+    if why == "" {
+      rn = 0;
+      for o in comp.operators {
+        rn += count_names(o, r);
+      }
+      if rn != (if record { 4 } else { 3 }) {
+        why = "the producer's result is named elsewhere";
+      }
+    }
+    body = [for i in w.body_at..len(lp.operators) { lp.operators[i]! }];
+    if why == "" {
+      for i in cc + 1..len(list) {
+        if why == "" && (scope_fn::reads_var(list[i]!, vec) || scope_fn::reads_var(list[i]!, idx)) {
+          why = "the vector or its index is named after the walk";
+        }
+      }
+    }
+    if why == "" {
+      p_named: vector<integer> = [];
+      p_set: vector<integer> = [];
+      collect(prod, p_named, p_set);
+      why = walk_not_local(b, ops, f, body, w.elm, [vec, idx, r], fresh, p_named, p_set);
+    }
+    if why == "" {
+      brk = false;
+      for o in body {
+        if breaks_out(o, 0) {
+          brk = true;
+        }
+      }
+      if brk {
+        why = producer_not_local(b, ops, prod, r, store, counts);
+      }
+    }
+    if why != "" {
+      if trace() {
+        eprintln("stream: {fname} loop{lp.scope} declined: {why}");
+      }
+      continue;
+    }
+    // Admitted: the walk's body replaces the push, the element bound to the pushed value — for
+    // a record append, a view of the built record, the element's deps moved onto it.
+    path = ps!.path;
+    pushed = ir::NdNull;
+    if record {
+      pushed = ir::NdCall { def_nr: ops.get_field, args: [ir::NdVar { n: ps!.built }, ir::NdInt { n: 0 }, ir::NdInt { n: ps!.tp }] };
+      scope_fn::make_independent(f, w.elm, vec);
+      scope_move_elide::depend(f, w.elm, ps!.built);
+    } else {
+      pushed = ir_pass_tree::args_of(node_at(comp.operators, path, 0))[1]!;
+    }
+    with: vector<ir::Node> = [ir::NdSet { var: w.elm, inner: pushed }];
+    for o in body {
+      with += [o];
+    }
+    new_a = sub_replace(list[a]!, path, 0, with, ps!.finish_at);
+    out: vector<ir::Node> = [];
+    for o in list {
+      i = o#index;
+      if i == a {
+        out += [new_a];
+      } else if i != bb && i != cc {
+        out += [o];
+      }
+    }
+    list = out;
+    c.n += 1;
+    if trace() {
+      eprintln("stream: {fname} loop{lp.scope} fused");
+    }
+  }
+  list
+}
+
+// port: stream.rs fn rewrite — bottom-up, so a chain fuses stage by stage; `fresh` the results
+// of the comprehensions enclosing the node.
+fn rewrite(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, fresh: vector<integer>, fname: text, c: Count, counts: vector<integer>, scope: integer) -> ir::Node {
+  inner_fresh = fresh;
+  inner = scope;
+  match scope_fn::unspan(v) {
+    NdBlock { block } => {
+      inner = block[0]!.scope;
+      if block[0]!.name == COMPREHENSION {
+        res = comprehension_result(ops, block[0]!);
+        if res != null {
+          inner_fresh = fresh + [res![0]!];
+        }
+      }
+    },
+    NdLoop { block } => inner = block[0]!.scope,
+    _ => {}
+  }
+  kids = scope_fn::children(v);
+  if len(kids) == 0 {
+    return v;
+  }
+  v2 = ir_pass_tree::with_children(v, [for k in kids { rewrite(b, ops, f, k, inner_fresh, fname, c, counts, inner) }]);
+  v3 = match v2 {
+    NdBlock { block } => ir::NdBlock { block: [ir_pass_tree::with_operators(block[0]!, fuse_list(b, ops, f, block[0]!.operators, inner_fresh, fname, c, counts))] },
+    NdLoop { block } => ir::NdLoop { block: [ir_pass_tree::with_operators(block[0]!, fuse_list(b, ops, f, block[0]!.operators, inner_fresh, fname, c, counts))] },
+    _ => v2
+  };
+  walker_call(b, ops, f, v3, fresh, fname, c, counts, scope)
+}
+
+// Every node of `n`, in order, handed to `seen` — the walks below ask one question each.
+struct Seen { calls_self: boolean, yields: boolean, early_return: boolean, sources: integer }
+
+fn see(n: ir::Node, fnr: integer, p: integer, top_ok: boolean, sn: Seen) {
+  match n {
+    NdCall { def_nr } => if def_nr == fnr { sn.calls_self = true; },
+    NdYield => sn.yields = true,
+    NdReturn => if !top_ok { sn.early_return = true; },
+    NdSet { inner } => if p >= 0 && (match scope_fn::unspan(inner) { NdVar { n: x } => x == p, _ => false }) { sn.sources += 1; },
+    _ => {}
+  }
+  for k in scope_fn::children(n) {
+    see(k, fnr, p, top_ok, sn);
+  }
+}
+
+// port: stream.rs fn walker_param — `p` when `f` is a WALKER of its parameter `p`, else the
+// reason it is not, as `why`.
+fn walker_param(b: ir::Bundle, fnr: integer, why: &text) -> integer {
+  def = b.data.definitions[fnr]!;
+  if !ir_pass_tree::has_body(def) {
+    why = "the callee is not a function";
+    return -1;
+  }
+  if !(scope_fn::unspan(def.code[0]!) is NdBlock) {
+    why = "the callee has no body block";
+    return -1;
+  }
+  body: vector<ir::Node> = [];
+  match scope_fn::unspan(def.code[0]!) {
+    NdBlock { block } => body = block[0]!.operators,
+    _ => {}
+  }
+  st = statements(body);
+  if len(st) == 0 {
+    why = "the callee's body is empty";
+    return -1;
+  }
+  last = st[len(st) - 1]!;
+  sn = Seen { calls_self: false, yields: false, early_return: false, sources: 0 };
+  for op in body {
+    i = op#index;
+    top_ok = i == last && (scope_fn::unspan(op) is NdReturn);
+    see(op, fnr, -1, top_ok, sn);
+  }
+  if sn.calls_self || sn.yields || sn.early_return {
+    why = "the callee calls itself, yields, or returns before its end";
+    return -1;
+  }
+  counts: vector<integer> = [];
+  count_all(def.code[0]!, counts);
+  why = "no parameter is a vector of scalars";
+  for a in def.attributes {
+    p = a#index;
+    scalar_vector = match scope_fn::base(a.typedef[0]!) { TyVector { inner } => ir_tail_frame::is_scalar(inner), _ => false };
+    if !scalar_vector {
+      continue;
+    }
+    if !a.value_const {
+      why = "the vector parameter is not `const`";
+      continue;
+    }
+    if (counts[p] ?? 0) != 1 {
+      why = "the vector parameter is named more than once";
+      continue;
+    }
+    ps = Seen { calls_self: false, yields: false, early_return: false, sources: 0 };
+    see(def.code[0]!, -2, p, true, ps);
+    if ps.sources != 1 {
+      why = "the vector parameter is not a walk's source";
+      continue;
+    }
+    return p;
+  }
+  -1
+}
+
+// port: stream.rs fn reads_store — does `v` read a store (an element, a field, a length)?
+fn reads_store(b: ir::Bundle, v: ir::Node) -> boolean {
+  match v {
+    NdCall { def_nr } => {
+      name = ir_pass_tree::def_name(b, def_nr);
+      if name.starts_with("OpGet") || name.starts_with("OpLength") {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for k in scope_fn::children(v) {
+    if reads_store(b, k) {
+      return true;
+    }
+  }
+  false
+}
+
+// Does `v` call only operators that neither write a store nor raise?
+fn quiet(b: ir::Bundle, v: ir::Node) -> boolean {
+  match v {
+    NdCall { def_nr, args } => {
+      name = ir_pass_tree::def_name(b, def_nr);
+      if !name.starts_with("Op") || !pure_op(name, args) {
+        return false;
+      }
+    },
+    NdCallRef => return false,
+    NdReturn => return false,
+    NdYield => return false,
+    _ => {}
+  }
+  for k in scope_fn::children(v) {
+    if !quiet(b, k) {
+      return false;
+    }
+  }
+  true
+}
+
+// port: stream.rs fn prologue_not_quiet — why the statements of a walker before its walk could
+// be seen running before the producer, or "".
+fn prologue_not_quiet(b: ir::Bundle, stmts: vector<ir::Node>, p: integer, prod_local: boolean) -> text {
+  for s in stmts {
+    sn = Seen { calls_self: false, yields: false, early_return: false, sources: 0 };
+    see(s, -2, p, true, sn);
+    if sn.sources > 0 {
+      return match scope_fn::unspan(s) {
+        NdBlock { block } => prologue_not_quiet(b, block[0]!.operators, p, prod_local),
+        NdSet => "",
+        _ => "the walker reaches its walk through an expression"
+      };
+    }
+    if !quiet(b, s) {
+      return "the walker does work before its walk";
+    }
+    if !prod_local && reads_store(b, s) {
+      return "the walker reads stored data before its walk, which the producer writes";
+    }
+  }
+  ""
+}
+
+// port: stream.rs fn renamed — `v` over the caller's names (`map[x]`, -1 for none), each block
+// in `scope`, the callee's line markers dropped.
+fn renamed(v: ir::Node, map: vector<integer>, scope: integer) -> ir::Node {
+  w = match v {
+    NdBlock { block } => {
+      bl = block[0]!;
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: [for o in bl.operators if !(o is NdLine) { o }], result: [for t in bl.result { t }], scope: scope, var_size: bl.var_size }] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      ir::NdLoop { block: [ir::Block { name: bl.name, operators: [for o in bl.operators if !(o is NdLine) { o }], result: [for t in bl.result { t }], scope: scope, var_size: bl.var_size }] }
+    },
+    _ => v
+  };
+  kids = scope_fn::children(w);
+  if len(kids) > 0 {
+    w = ir_pass_tree::with_children(w, [for k in kids { renamed(k, map, scope) }]);
+  }
+  match w {
+    NdVar { n } => ir::NdVar { n: mapped(map, n) },
+    NdSet { var, inner } => ir::NdSet { var: mapped(map, var), inner: inner },
+    NdTupleGet { var, idx } => ir::NdTupleGet { var: mapped(map, var), idx: idx },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: mapped(map, var), idx: idx, inner: inner },
+    NdFnRefDnr { n } => ir::NdFnRefDnr { n: mapped(map, n) },
+    NdCallRef { var, args } => ir::NdCallRef { var: mapped(map, var), args: args },
+    NdIter { var, create, next, init } => ir::NdIter { var: mapped(map, var), create: create, next: next, init: init },
+    NdFnRef { def_nr, var, t } => ir::NdFnRef { def_nr: def_nr, var: mapped(map, var), t: t },
+    _ => w
+  }
+}
+
+fn mapped(map: vector<integer>, x: integer) -> integer {
+  t = map[x] ?? -1;
+  if t >= 0 { t } else { x }
+}
+
+// The comprehension still to be placed: `has` until the walk's source takes it.
+struct Source { has: boolean, node: ir::Node }
+
+// port: stream.rs fn place_source — `X = p` becomes `X = A`.
+fn place_source(v: ir::Node, p: integer, src: Source) -> ir::Node {
+  if !src.has {
+    return v;
+  }
+  match v {
+    NdSet { var, inner } => if (match scope_fn::unspan(inner) { NdVar { n } => n == p, _ => false }) {
+      src.has = false;
+      return ir::NdSet { var: var, inner: src.node };
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(v);
+  if len(kids) == 0 {
+    return v;
+  }
+  ir_pass_tree::with_children(v, [for k in kids { place_source(k, p, src) }])
+}
+
+// port: stream.rs fn typed_null — the typed null a parameter of type `t` is filled with, for
+// the value types whose null is a sentinel of their own; `NdNull` for any other type.
+fn typed_null(b: ir::Bundle, t: ir::TypeT) -> ir::Node {
+  op = match scope_fn::base(t) {
+    TyInteger => "OpConvIntFromNull",
+    TyFloat => "OpConvFloatFromNull",
+    TySingle => "OpConvSingleFromNull",
+    TyBoolean => "OpConvBoolFromNull",
+    TyCharacter => "OpConvCharacterFromNull",
+    TyText => "OpConvTextFromNull",
+    _ => ""
+  };
+  if op == "" {
+    return ir::NdNull;
+  }
+  ir::NdCall { def_nr: lower::find(b, op) ?? -1, args: [] }
+}
+
+// Does `n` assign variable `x` anywhere?
+fn sets_var(n: ir::Node, x: integer) -> boolean {
+  match n {
+    NdSet { var } => if var == x { return true; },
+    _ => {}
+  }
+  for k in scope_fn::children(n) {
+    if sets_var(k, x) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is `t` named once in `n`, by the one set that binds it to a comprehension?
+fn walk_fused(n: ir::Node, t: integer) -> boolean {
+  count_names(n, t) == 1 && comp_sets(n, t) == 1
+}
+
+fn comp_sets(n: ir::Node, t: integer) -> integer {
+  k = match n {
+    NdSet { var, inner } => if var == t && (match scope_fn::unspan(inner) { NdBlock { block } => block[0]!.name == COMPREHENSION, _ => false }) { 1 } else { 0 },
+    _ => 0
+  };
+  for c in scope_fn::children(n) {
+    k += comp_sets(c, t);
+  }
+  k
+}
+
+// port: stream.rs fn walker_call — the WALKER clause at `v`: a call of a walker whose argument
+// for the walked parameter is a comprehension becomes the walker's body over fresh locals, when
+// the walk then fuses.
+fn walker_call(b: ir::Bundle, ops: Ops, f: ir::Function, v: ir::Node, fresh: vector<integer>, fname: text, c: Count, counts: vector<integer>, scope: integer) -> ir::Node {
+  fnr = -1;
+  args: vector<ir::Node> = [];
+  match scope_fn::unspan(v) {
+    NdCall { def_nr, args: a } => {
+      fnr = def_nr;
+      args = a;
+    },
+    _ => return v
+  }
+  at = -1;
+  for a in args {
+    if at < 0 && (match scope_fn::unspan(a) { NdBlock { block } => block[0]!.name == COMPREHENSION, _ => false }) {
+      at = a#index;
+    }
+  }
+  if at < 0 {
+    return v;
+  }
+  def = b.data.definitions[fnr]!;
+  if def.name.starts_with("Op") || !ir_pass_tree::has_body(def) {
+    return v;
+  }
+  why = "";
+  p = walker_param(b, fnr, why);
+  if p < 0 {
+    walker_decline(fname, def.name, why);
+    return v;
+  }
+  if p != at || len(args) != len(def.attributes) {
+    walker_decline(fname, def.name, "the comprehension is not the walked argument");
+    return v;
+  }
+  body: vector<ir::Node> = [];
+  match scope_fn::unspan(def.code[0]!) {
+    NdBlock { block } => body = block[0]!.operators,
+    _ => {}
+  }
+  // The parts that move to before the producer see what they read unchanged only when the
+  // producer writes nothing outside itself, or when they read no stored data and no variable
+  // the producer names.
+  producer = args[at]!;
+  prod_local = false;
+  match scope_fn::unspan(producer) {
+    NdBlock { block } => {
+      res = comprehension_result(ops, block[0]!);
+      if res != null {
+        prod_local = producer_not_local(b, ops, producer, res![0]!, res![1]!, counts) == "";
+      }
+    },
+    _ => {}
+  }
+  pro = prologue_not_quiet(b, body, p, prod_local);
+  if pro != "" {
+    walker_decline(fname, def.name, pro);
+    return v;
+  }
+  p_named: vector<integer> = [];
+  p_set: vector<integer> = [];
+  collect(producer, p_named, p_set);
+  for a in args {
+    if a#index <= at {
+      continue;
+    }
+    reads_named = false;
+    for x in p_named {
+      if count_names(a, x) > 0 {
+        reads_named = true;
+      }
+    }
+    if !quiet(b, a) || (!prod_local && (reads_named || reads_store(b, a))) {
+      walker_decline(fname, def.name, "an argument after the comprehension could see it move");
+      return v;
+    }
+  }
+  // A parameter that is not a scalar names the caller's value: its argument must be a plain
+  // variable the producer does not name, read in place, and the walker never assigns it.
+  callee = def.variables;
+  map: vector<integer> = [for _ in 0..len(callee.variables) { -1 }];
+  in_place: vector<integer> = [];
+  for a in args {
+    x = a#index;
+    if x == p || ir_tail_frame::is_scalar(scope_fn::tp(callee, x)) {
+      continue;
+    }
+    assigned = sets_var(def.code[0]!, x);
+    ok = match scope_fn::unspan(a) { NdVar { n } => !p_named.contains(n) && !assigned, _ => false };
+    if !ok {
+      walker_decline(fname, def.name, "a record or text argument is not a plain variable the producer leaves alone");
+      return v;
+    }
+    map[x] = match scope_fn::unspan(a) { NdVar { n } => n, _ => -1 };
+    in_place += [x];
+  }
+  // The copy, over fresh caller locals.
+  saved = len(f.variables);
+  saved_n = c.n;
+  for x in 0..len(callee.variables) {
+    if x == p || in_place.contains(x) {
+      continue;
+    }
+    map[x] = ir_pass_tree::add_unique(f, "iw_{scope_fn::name(callee, x)}", scope_fn::tp(callee, x), scope);
+  }
+  // A bare `null` argument takes its parameter's typed null.
+  out: vector<ir::Node> = [];
+  for a in args {
+    if a#index == at || in_place.contains(a#index) {
+      continue;
+    }
+    arg = a;
+    if scope_fn::unspan(a) is NdNull {
+      nl = typed_null(b, scope_fn::tp(callee, a#index));
+      if nl is NdNull {
+        while len(f.variables) > saved {
+          f.variables.remove(len(f.variables) - 1);
+        }
+        walker_decline(fname, def.name, "a null argument has no typed null here");
+        return v;
+      }
+      arg = nl;
+    }
+    out += [ir::NdSet { var: map[a#index]!, inner: arg }];
+  }
+  stmts = [for o in body if !(o is NdLine) { o }];
+  if len(stmts) > 0 {
+    match scope_fn::unspan(stmts[len(stmts) - 1]!) {
+      NdReturn { inner } => stmts[len(stmts) - 1] = inner,
+      _ => {}
+    }
+  }
+  src = Source { has: true, node: args[at]! };
+  for s in stmts {
+    out += [place_source(renamed(s, map, scope), p, src)];
+  }
+  copy = ir::NdBlock { block: [ir_pass_tree::block("Inline", out, def.returned[0]!, scope)] };
+  counts: vector<integer> = [];
+  count_all(copy, counts);
+  copy = rewrite(b, ops, f, copy, fresh, fname, c, counts, scope);
+  fused = false;
+  for t in map {
+    if t >= 0 && walk_fused(copy, t) {
+      fused = true;
+    }
+  }
+  if !fused {
+    // The call keeps its arguments, whose own fusions were made before the copy.
+    while len(f.variables) > saved {
+      f.variables.remove(len(f.variables) - 1);
+    }
+    c.n = saved_n;
+    walker_decline(fname, def.name, "the walker's walk does not fuse");
+    return v;
+  }
+  if trace() {
+    eprintln("stream: {fname} walker {def.name} fused");
+  }
+  copy
+}
+
+fn walker_decline(fname: text, callee: text, why: text) {
+  if trace() {
+    eprintln("stream: {fname} walker {callee} declined: {why}");
+  }
+}
+
+// port: stream.rs fn rewrite_program — every admitted pattern in the program fused; answers how
+// many vectors are no longer built.
+pub fn rewrite_program(b: ir::Bundle) -> integer {
+  if (env_variable("LOFT_NO_STREAM") ?? "0") != "0" {
+    return 0;
+  }
+  pair_names = [["OpPushInt", "OpGetInt"], ["OpPushFloat", "OpGetFloat"], ["OpPushSingle", "OpGetSingle"], ["OpPushBoolean", "OpGetBoolean"], ["OpPushCharacter", "OpGetCharacter"]];
+  ops = Ops {
+    add_int: lower::find(b, "OpAddInt") ?? -1,
+    le_int: lower::find(b, "OpLeInt") ?? -1,
+    lt_int: lower::find(b, "OpLtInt") ?? -1,
+    length_vector: lower::find(b, "OpLengthVector") ?? -1,
+    get_vector_nullable: lower::find(b, "OpGetVectorNullable") ?? -1,
+    get_field: lower::find(b, "OpGetField") ?? -1,
+    new_record: lower::find(b, "OpNewRecord") ?? -1,
+    copy_record: lower::find(b, "OpCopyRecord") ?? -1,
+    finish_record: lower::find(b, "OpFinishRecord") ?? -1,
+    free_if_distinct: lower::find(b, "OpFreeRefIfDistinct") ?? -1,
+    free_ref: lower::find(b, "OpFreeRef") ?? -1,
+    pushes: [for p in pair_names { lower::find(b, p[0]!) ?? -1 }],
+    gets: [for p in pair_names { lower::find(b, p[1]!) ?? -1 }]
+  };
+  total = 0;
+  for d in b.data.definitions {
+    if !ir_pass_tree::has_body(d) || !ir_pass_tree::has_block(d.code[0]!, COMPREHENSION) {
+      continue;
+    }
+    d_nr = d#index;
+    c = Count { n: 0 };
+    counts: vector<integer> = [];
+    count_all(d.code[0]!, counts);
+    code = rewrite(b, ops, d.variables, d.code[0]!, [], d.name, c, counts, 0);
+    if c.n > 0 {
+      b.data.definitions[d_nr].code = [code];
+      ir_pass_tree::relayout(b, d_nr);
+      total += c.n;
+    }
+  }
+  total
+}

@@ -1,0 +1,33 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A `u32` record field read inside a loop is a scalar the C backend hoists out of the loop
+// (@FR-R-Scalar), like every other scalar field.  Its reader is `OpGetInt4Full`, and the C
+// writer had no shape for that operator's local, so the program was refused natively —
+// "the C backend does not carry this program yet: operator OpGetInt4Full" — on loft 2026.12
+// too, which stopped the graphics libraries' colours from becoming `u32` (stage's
+// `paint_band`, drawing's `lock_layer`).  Values are hand-computed; the top byte at 128 and
+// above is the case a signed read would get wrong.  Both widths.
+//
+// @falsified-at: hand-measured — without the two `OP_INT` rows in src/c/body.rs the C backend
+//   refuses `layer` and `both` ("operator OpGetInt4Full"); the interpreter answers as below.
+struct St { dark: u32 = 0, light: u32 = 0 }
+
+fn layer(st: const St, n: integer) -> integer {
+  t = 0;
+  for _ in 0..n { c0 = st.dark; t += ((c0 >> 16) & 255) as integer; }
+  t
+}
+
+fn both(st: const St, n: integer) -> integer {
+  t = 0;
+  for _ in 0..n { t += ((st.dark >> 24) & 255) as integer; t += (st.light & 255) as integer; }
+  t
+}
+
+fn test_a_u32_field_read_in_a_loop() {
+  // 0xFF100000 >> 16 & 255 = 0x10 = 16, three passes.
+  assert(layer(St { dark: 0xFF100000 }, 3) == 48, "one field");
+  // top byte 128 + low byte 254 = 382 a pass, three passes.
+  assert(both(St { dark: 0x80000000, light: 0xFF0000FE }, 3) == 1146, "two fields, top byte at 128");
+}

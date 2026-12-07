@@ -155,9 +155,17 @@ fn an_inline_container_over_an_adopting_callee_is_released() {
         via.contains("__ref_p2_1(2):ref(Mk) = null;"),
         "via_chain: the container is hoisted to the statement's scope"
     );
+    // The container IS the pooled buffer the chain callee answers, which `opt::buffer_guards`
+    // decides at compile time where the call sits inside the statement (@PLN239 P4 S3): one
+    // release of the buffer, no identity test.  `LOFT_NO_BUFFER_AT_CALL=1` keeps the guard.
     assert!(
-        via.contains("OpFreeRefIfDistinct(__ref_p2_1(2), __ref_1(1))"),
-        "via_chain: and released unless it is the pooled buffer"
+        via.contains("OpFreeRef(__ref_1(1))") && !via.contains("OpFreeRefIfDistinct"),
+        "via_chain: the container's release is decided at compile time — one free of the buffer"
+    );
+    let guarded = introspect(&[("LOFT_NO_BUFFER_AT_CALL", "1")]);
+    assert!(
+        section(&guarded, "n_via_chain").contains("OpFreeRefIfDistinct(__ref_p2_1(2), __ref_1(1))"),
+        "via_chain, LOFT_NO_BUFFER_AT_CALL: released unless it is the pooled buffer"
     );
     // And with the adopt switched off (`(R-Switch)`'s off form copies): the temp still OWNS
     // what the call answered, so it is still hoisted and released (loft#1704).

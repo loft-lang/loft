@@ -1,0 +1,7 @@
+// EXPECT out: 5
+enum Shape {
+    Circle { label: text, radius: integer },
+    Square { label: text, side: integer },
+    Dot
+}
+fn main() { c: Shape = Circle { label: "a", radius: 5 }; v = match c { Circle { radius } => radius, Square { side } => side }; println("{v}"); }

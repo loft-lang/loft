@@ -176,6 +176,9 @@ make perf-portal                         # WHERE NATIVE STANDS AGAINST RUST, BY 
                                          #   probed (`cship`, fault checks dropped, @PLN201),
                                          #   the checked hash VALIDATED (bench/README.md
                                          #   § The C lanes).  A REPORT, never a gate
+                                         #   Run it, and perf-check, on the benchmark
+                                         #   machine (the tester's laptop), never on the
+                                         #   shared build box: it times the others' builds too
 make perf-check [ARGS="--only 16,17"]     # ONCE PER ARC, IN THE BACKGROUND, never a foreground
                                          #   wait — a commit needs the matrix, the pins, clippy
                                          #   and one targeted A/B on its own row; CI_BUDGET.md

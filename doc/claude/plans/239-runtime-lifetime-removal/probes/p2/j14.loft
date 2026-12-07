@@ -1,0 +1,6 @@
+// f() ?? b: a fresh call result as the subject, a local default
+struct D { id: integer }
+fn OpDrop(self: D) { println("drop{self.id}"); }
+fn mk(c: boolean, k: integer) -> D? { if c { D { id: k * 10 + 1 } } else { null } }
+fn step(c: boolean, k: integer) -> D { b = D { id: k * 10 + 2 }; mk(c, k) ?? b }
+fn main() { for k in 1..5 { r = step(k % 2 == 1, k); println("got{r.id}"); } }

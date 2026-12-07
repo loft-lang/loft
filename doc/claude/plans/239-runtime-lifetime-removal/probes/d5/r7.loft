@@ -1,0 +1,6 @@
+// r7 mixed for real: the same field placed in one holder (returned) and linked in another
+struct N { v: integer, tag: vector<integer> }
+fn OpDrop(self: N) { println("d{self.v}"); }
+struct H { id: integer, r: reference<N>? }
+fn mk(k: integer) -> H { H { id: k, r: N { v: k, tag: [k] } } }
+fn main() { n = N { v: 7, tag: [7] }; { a = mk(70); b = H { id: 2, r: null }; b.r = n; println("in {a.r!.v} {b.r!.v}"); } println("after {n.v}"); }

@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C18 step 5c probe — @FR-L-OutOfLine, @FR-B-RefType-Return: a `vector<Tree?>` element is a link word.  Expected output: the `.expect` file beside it (hand-worked).
+// probe: vector<Tree?> of a recursive Tree, every element operation.
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn keys(v: vector<Tree?>) -> text {
+  s = "";
+  for e in v { s += "{e.key ?? -1},"; }
+  s
+}
+fn main() {
+  v: vector<Tree?> = [Tree { key: 1 }, null, Tree { key: 3, left: Tree { key: 31 } }];
+  println("a {len(v)} {keys(v)}");
+  v[1] = Tree { key: 2 };
+  println("b {keys(v)}");
+  v[0] = null;
+  println("c {keys(v)} {v[0] == null} {v[2].left.key ?? -1}");
+  v += [null, Tree { key: 5 }];
+  println("d {len(v)} {keys(v)}");
+  w = v;
+  w[1].key = 22;
+  println("e {keys(v)} {keys(w)}");
+  v[2].left = null;
+  println("f {v[2].left.key ?? -1} {w[2].left.key ?? -1}");
+  println("g {v}");
+}

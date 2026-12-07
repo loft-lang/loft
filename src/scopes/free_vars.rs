@@ -771,9 +771,34 @@ impl Scopes<'_> {
                 "OpFreeRefIfDistinct"
             });
             let mut result = Vec::with_capacity(ls.len() + null_arm_record_sources.len() + 2);
-            result.extend(self.bind_return_temp(tmp, expr, function, data));
             let distinct = data.def_nr("OpDistinctStore");
             let join_arm_dropped = &join_arm_dropped;
+            // @PLN239 P2 S3 — the sources released in the arms that do not hand them up, where
+            // nothing below reads one; the guarded releases otherwise.
+            let per_arm = if rebound_sources.is_empty()
+                && !view_guarded
+                && free_if == data.def_nr("OpFreeRefIfDistinct")
+                && !return_sources
+                    .iter()
+                    .any(|s| self.owner_witness.contains_key(s))
+            {
+                self.join_released_per_arm(
+                    expr,
+                    function,
+                    data,
+                    &null_arm_record_sources,
+                    join_arm_dropped,
+                    &ls,
+                )
+            } else {
+                None
+            };
+            let released_in_arms = per_arm.is_some();
+            if let Some(arms) = per_arm {
+                result.push(v_set(tmp, arms));
+            } else {
+                result.extend(self.bind_return_temp(tmp, expr, function, data));
+            }
             // The sweep's frees go FIRST: they name the returned local as their WITNESS (its
             // store may be one a block-bound local also owns), and the releases below may
             // reset that local's slot on the interpreter even when they decline.  Released
@@ -812,7 +837,12 @@ impl Scopes<'_> {
                 hooks_follow_returned_frees(&mut ls, tmp, data);
             }
             result.append(&mut ls);
-            for &src in &null_arm_record_sources {
+            let guarded_sources: &[u16] = if released_in_arms {
+                &[]
+            } else {
+                &null_arm_record_sources
+            };
+            for &src in guarded_sources {
                 // D-heap-7, `(H-Drop)` — the free below releases a source only on the paths that
                 // did not return it, and a record's release is its HOOK as well as its store: this
                 // leg ran no hook, so the arm that returned `a` lost `b`'s release entirely
@@ -1592,6 +1622,162 @@ pub(super) struct Delivered {
 }
 
 impl Scopes<'_> {
+    /// @PLN239 P2 S3 — a return join whose sources are released in its arms, where the arm is
+    /// the path: each arm releases, hook then store, every source it does not hand up, ahead of
+    /// the value it yields.  No release then asks which arm ran (`OpDistinctStore` / `OpFreeRefIfDistinct`
+    /// against `tmp`).
+    ///
+    /// Taken only where the arm's local is the whole answer and nothing else reads a source:
+    /// every arm is a source local or `null` (a call may answer a source's store); every source
+    /// is a record of this frame's own or the promoted return buffer, released under its entry
+    /// witness as the guarded leg releases it; no source or arm local views another source; and
+    /// the sweep that follows names no source, so moving the releases ahead of it changes
+    /// nothing it reads (loft#2194: a sweep witnessed by the buffer read it after its release
+    /// had reset it).  Otherwise `None`, and the join keeps
+    /// its guarded releases.  `LOFT_NO_ARM_RELEASE=1` keeps them everywhere.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one walk whose arms share its state; a split would pass that state through every part"
+    )]
+    fn join_released_per_arm(
+        &self,
+        expr: &Value,
+        function: &Function,
+        data: &Data,
+        sources: &[u16],
+        arm_dropped: &HashSet<u16>,
+        sweep: &[Value],
+    ) -> Option<Value> {
+        if sources.is_empty() || crate::keys::env_set("LOFT_NO_ARM_RELEASE") {
+            return None;
+        }
+        // A materialised field return is `return_field`'s to hand over (`R-ReturnField`): that
+        // pass reads the present arm's copy beside a bare null arm and replaces both with the
+        // root's store, copy and guards gone — better than releasing per arm, so the join keeps
+        // the form it reads.
+        if crate::keys::return_field_enabled()
+            && expr.any_node(
+                &mut |n| matches!(n, Value::Block(bl) if bl.name == "materialized_view_return"),
+            )
+        {
+            return None;
+        }
+        let mut arms = Vec::new();
+        if !join_arm_values(expr, data, data.def_nr("OpNullRefSentinel"), &mut arms) {
+            return None;
+        }
+        let own_record = |s: u16| {
+            matches!(
+                function.tp(s).base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            ) && (!function.is_argument(s) || self.is_promoted_ret_buffer(function, data, s))
+        };
+        let views_a_source = |v: u16| {
+            function
+                .tp(v)
+                .depend()
+                .iter()
+                .any(|d| *d != v && sources.contains(d))
+        };
+        if !sources.iter().all(|&s| own_record(s) && !views_a_source(s))
+            || !arms
+                .iter()
+                .flatten()
+                .all(|a| sources.contains(a) && !views_a_source(*a))
+        {
+            return None;
+        }
+        // No two sources may name one store on any run: a source bound from a call that may
+        // answer another source (`__ncc_1 = alt(x)` beside `x`, `a = id(b)` beside `b`) would
+        // have the arm handing up one release the other.  Read as S2's partition does, over
+        // the body as the parser left it and the return being rewritten.  A source the parser
+        // body never names is a temp of this pass, whose writes that body does not show.
+        if self.d_nr == u32::MAX {
+            return None;
+        }
+        let body = data.def(self.d_nr).code();
+        let named = |s: u16| body.any_node(&mut |n| matches!(n, Value::Var(v) if *v == s));
+        if !sources.iter().all(|&s| named(s)) {
+            return None;
+        }
+        let mut classes = super::alias_partition::partition(&[body, expr], function, data);
+        let roots: Vec<u16> = sources.iter().map(|&s| classes.find(s)).collect();
+        if (1..roots.len()).any(|i| roots[..i].contains(&roots[i])) {
+            return None;
+        }
+        // The sweep that follows runs after the arms' releases.  A source it names only as the
+        // WITNESS of a guard on another local of another class — `OpFreeRefIfDistinct(w, src)`,
+        // `if OpDistinctStore(w, src) <hook of w>` — answers "distinct" whether `src` still
+        // holds its store or has been released to null, since `w` can never hold that store; so
+        // releasing `src` first changes nothing it reads.  Any other mention of a source, or a
+        // witness that may share its store (loft#2194: a sweep witnessed by the buffer a
+        // block-bound local aliases), keeps the guarded leg.
+        let guard_nr = data.def_nr("OpFreeRefIfDistinct");
+        let distinct_nr = data.def_nr("OpDistinctStore");
+        let mut witness_only = |op: &Value| -> bool {
+            let pair = match op.unspan() {
+                Value::Call(d, a) if *d == guard_nr => a.as_slice(),
+                Value::If(c, _, f) if matches!(f.unspan(), Value::Null) => match c.unspan() {
+                    Value::Call(d, a) if *d == distinct_nr => a.as_slice(),
+                    _ => return false,
+                },
+                _ => return false,
+            };
+            let [w, src] = pair else { return false };
+            let (Value::Var(w), Value::Var(src)) = (w.unspan(), src.unspan()) else {
+                return false;
+            };
+            if sources.contains(w) || !sources.contains(src) {
+                return false;
+            }
+            // The guarded body (a hook of `w`) must name no source either.
+            let body_ok = match op.unspan() {
+                Value::If(_, t, _) => {
+                    !t.any_node(&mut |n| matches!(n, Value::Var(v) if sources.contains(v)))
+                }
+                _ => true,
+            };
+            body_ok && classes.find(*w) != classes.find(*src)
+        };
+        for op in sweep {
+            let mentions_source =
+                op.any_node(&mut |n| matches!(n, Value::Var(v) if sources.contains(v)));
+            if mentions_source && !witness_only(op) {
+                return None;
+            }
+        }
+        let free_nr = data.def_nr("OpFreeRef");
+        let release = |handed: Option<u16>| {
+            let mut ops = Vec::new();
+            for &s in sources {
+                if handed == Some(s) {
+                    continue;
+                }
+                if !arm_dropped.contains(&s)
+                    && let Some(hook) = self.scope_end_drop(function, s, data)
+                {
+                    ops.push(hook);
+                }
+                let free = Value::Call(free_nr, vec![Value::Var(s)]);
+                // `@FR-O-Buffer` — the promoted buffer may hold the store the CALLER handed,
+                // which this frame never frees; its entry witness says so per run (P4 S3's).
+                ops.push(match self.entry_witness {
+                    Some((buf, w)) if buf == s => v_if(
+                        Value::Call(
+                            data.def_nr("OpDistinctStore"),
+                            vec![Value::Var(s), Value::Var(w)],
+                        ),
+                        free,
+                        Value::Null,
+                    ),
+                    _ => free,
+                });
+            }
+            ops
+        };
+        release_in_arms(expr, data, data.def_nr("OpNullRefSentinel"), &release)
+    }
+
     /// Bind the value a return hands up to its `__ret_N` temp, as the one `Set` the first-bind
     /// dispatch reads.
     ///
@@ -1750,6 +1936,123 @@ fn sink_return_branch(tmp: u16, expr: &Value, data: &Data) -> Option<Value> {
     let mut out = expr.clone();
     sink(&mut out, tmp, data);
     Some(out)
+}
+
+/// What each arm of a return join hands up — a local, or nothing (`null`) — in arm order;
+/// `false` where an arm is any other shape (a call, a literal, a `??` block), which may answer
+/// a store no name here holds.
+fn join_arm_values(node: &Value, data: &Data, null_nr: u32, out: &mut Vec<Option<u16>>) -> bool {
+    match node.unspan() {
+        Value::Null => {
+            out.push(None);
+            true
+        }
+        Value::Call(d, a) if *d == null_nr && a.is_empty() => {
+            out.push(None);
+            true
+        }
+        Value::Var(v) => {
+            out.push(Some(*v));
+            true
+        }
+        Value::If(_, t, f) => {
+            join_arm_values(t, data, null_nr, out) && join_arm_values(f, data, null_nr, out)
+        }
+        // A `??` block (`ncc`) is read as any value block: its value is the test on its subject
+        // (P2 S4).  A literal's block (`Object`) builds the record in its own work reference and
+        // ends in it: the arm hands up that fresh store, read like any value block.
+        Value::Block(bl) if !matches!(bl.result.base(), Type::Void | Type::Null) => {
+            last_non_free_result(&bl.operators, data)
+                .is_some_and(|l| join_arm_values(l, data, null_nr, out))
+        }
+        Value::Insert(ops) => {
+            last_non_free_result(ops, data).is_some_and(|l| join_arm_values(l, data, null_nr, out))
+        }
+        _ => false,
+    }
+}
+
+/// The join `expr` with each arm's releases placed just ahead of the value it hands up:
+/// `release(v)` for an arm yielding the local `v`, `release(None)` for a null arm.  The join stays
+/// one value, bound once — a bind per arm would be a reassignment, and a reassignment copies
+/// (`@FR-B-Copy`).  Ahead of the value is safe because no released local is the one handed up
+/// nor a view of it.  `None` where an arm's value is not the last operator of a block (a bare
+/// arm has nowhere to take a statement).
+fn release_in_arms(
+    expr: &Value,
+    data: &Data,
+    null_nr: u32,
+    release: &dyn Fn(Option<u16>) -> Vec<Value>,
+) -> Option<Value> {
+    fn value_index(ops: &[Value], data: &Data) -> Option<usize> {
+        let tail = last_non_free_result(ops, data)?;
+        ops.iter().rposition(|op| std::ptr::eq(op, tail))
+    }
+    fn in_ops(
+        ops: &mut Vec<Value>,
+        data: &Data,
+        null_nr: u32,
+        release: &dyn Fn(Option<u16>) -> Vec<Value>,
+    ) -> bool {
+        let Some(i) = value_index(ops, data) else {
+            return false;
+        };
+        let handed = match ops[i].unspan() {
+            Value::Var(v) => Some(Some(*v)),
+            Value::Null => Some(None),
+            Value::Call(d, a) if *d == null_nr && a.is_empty() => Some(None),
+            _ => None,
+        };
+        match handed {
+            Some(h) => {
+                let rel = release(h);
+                ops.splice(i..i, rel);
+                true
+            }
+            None => walk(&mut ops[i], data, null_nr, release),
+        }
+    }
+    fn walk(
+        node: &mut Value,
+        data: &Data,
+        null_nr: u32,
+        release: &dyn Fn(Option<u16>) -> Vec<Value>,
+    ) -> bool {
+        match node {
+            Value::Span(b) => walk(&mut b.1, data, null_nr, release),
+            Value::If(_, t, f) => arm(t, data, null_nr, release) && arm(f, data, null_nr, release),
+            Value::Block(bl) => in_ops(&mut bl.operators, data, null_nr, release),
+            Value::Insert(ops) => in_ops(ops, data, null_nr, release),
+            _ => false,
+        }
+    }
+    /// An `if` arm: a bare local or `null` takes its releases as an `Insert` in the arm slot,
+    /// the spelling `free_record_in_omitting_arms` gives a bare arm (loft#1476) and both
+    /// writers read; any other arm is walked.
+    fn arm(
+        node: &mut Value,
+        data: &Data,
+        null_nr: u32,
+        release: &dyn Fn(Option<u16>) -> Vec<Value>,
+    ) -> bool {
+        let handed = match node.unspan() {
+            Value::Var(v) => Some(Some(*v)),
+            Value::Null => Some(None),
+            Value::Call(d, a) if *d == null_nr && a.is_empty() => Some(None),
+            _ => None,
+        };
+        let Some(h) = handed else {
+            return walk(node, data, null_nr, release);
+        };
+        let mut ops = release(h);
+        if !ops.is_empty() {
+            ops.push(std::mem::replace(node, Value::Null));
+            *node = Value::Insert(ops);
+        }
+        true
+    }
+    let mut out = expr.clone();
+    walk(&mut out, data, null_nr, release).then_some(out)
 }
 
 /// loft#2282 — `tp`, a definition's declared return type, with a dep on its hidden TEXT

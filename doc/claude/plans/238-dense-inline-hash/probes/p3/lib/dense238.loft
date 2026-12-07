@@ -1,0 +1,16 @@
+// @FR-S-Inline P3 — a library that builds, prunes and sums an inline hash for its caller.
+pub struct Ent { pub k: integer, pub v: integer }
+
+pub fn fill(h: hash<Ent[k]>, n: integer) {
+  for i in 0..n { h += [Ent { k: i, v: i * 2 }]; }
+}
+
+pub fn prune(h: hash<Ent[k]>, m: integer) {
+  for i in 0..len(h) { if i % m == 0 { h[i] = null; } }
+}
+
+pub fn total(h: hash<Ent[k]>) -> integer {
+  s = 0;
+  for e in h { s += e.v; }
+  s
+}

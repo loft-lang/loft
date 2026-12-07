@@ -16,7 +16,7 @@ fn bag_of(n: integer) -> Bag {
   b = Bag { counts: [], total: 0 };
   for i in 0..n {
     w = "w{i % 3}";
-    c = b.counts[w];
+    c = &b.counts[w];
     if c {
       c.n += 1;
     } else {

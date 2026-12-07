@@ -1,0 +1,10 @@
+// EXPECT out: [1,2]|ok
+struct K { k: text }
+fn show<T: Printable>(x: T) -> text { "{x}" }
+fn main() {
+  v: vector<integer> = [1, 2];
+  println(show(v));
+  h: hash<K[k]> = [K { k: "a" }];
+  s = show(h);
+  println(if len(s) > 0 { "ok" } else { "empty" });
+}

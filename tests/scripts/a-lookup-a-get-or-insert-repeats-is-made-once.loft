@@ -17,7 +17,7 @@ fn add(f: F, ck: integer, ix: integer) {
   if !f.buckets[ck] {
     f.buckets += [B{ck: ck, cx: ck * 2, ixs: []}];
   }
-  b = f.buckets[ck];
+  b = &f.buckets[ck];
   b.ixs += [ix];
 }
 
@@ -27,7 +27,7 @@ fn add_moved(f: F, ck: integer, ix: integer) -> integer {
     k = k + 100;
     f.buckets += [B{ck: k, cx: 0, ixs: []}];
   }
-  b = f.buckets[k];
+  b = &f.buckets[k];
   b.ixs += [ix];
   b.ck?
 }
@@ -52,7 +52,7 @@ fn add_index(f: I, ck: integer, ix: integer) {
   if !f.buckets[ck] {
     f.buckets += [B{ck: ck, cx: ck * 3, ixs: []}];
   }
-  b = f.buckets[ck];
+  b = &f.buckets[ck];
   b.ixs += [ix];
 }
 

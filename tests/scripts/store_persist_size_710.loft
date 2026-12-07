@@ -60,7 +60,7 @@ fn main() {
     }
     for j in 0..per {
       for i in 0..n {
-        t = idx[i];
+        t = &idx[i];
         if t != null {
           t.pts += [Pt { x: ((i * 37 + j * 11) % 100000) as i32? ?? (0 as i32),
                          y: ((i * 53 + j * 17) % 100000) as i32? ?? (0 as i32) }];

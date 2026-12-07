@@ -7,15 +7,29 @@
 //! the function's exit leaves live.
 
 use super::{
-    ABSENT, BTreeSet, ENDED, FREED_NAME, Finding, HANDED, LIVE, MEMBER_BASE, Pt, Pts, Run, SKey,
-    State, Val, Value, cover_on, field_record_holds, forget_holder, guarded_rest_reports, info_of,
-    maybe_stale, normal_alts, slot_holders_off, slot_sole_holder, stale_on_end, uncover_all,
+    ABSENT, BTreeSet, ENDED, FREED_NAME, HANDED, LIVE, MEMBER_BASE, Pt, Pts, Run, SKey, State, Val,
+    Value, cover_on, field_record_holds, forget_holder, guarded_rest_reports, info_of, maybe_stale,
+    normal_alts, slot_holders_off, slot_sole_holder, stale_on_end, uncover_all,
 };
 
 impl Run<'_> {
     /// End the stores `v` names.  `report` is off for a guarded free, whose skip the
     /// analysis may not have seen.
     pub(super) fn end(&mut self, st: &mut State, v: u16, how: &str, report: bool) {
+        // @C180 — a fn-ref's release frees its closure record, not the arguments a factory's
+        // closure shares (`factory_shared`).
+        let function = &self.data.def(self.d_nr).variables;
+        if !self.factory_shared.is_empty()
+            && v < function.count()
+            && matches!(function.tp(v).base(), crate::data::Type::Function(..))
+        {
+            let own: BTreeSet<SKey> = Self::stores_of(&Self::pts(st, v))
+                .into_iter()
+                .filter(|k| !self.factory_shared.contains(&k.site))
+                .collect();
+            self.end_only(st, v, how, report, Some(&own));
+            return;
+        }
         self.end_only(st, v, how, report, None);
     }
 
@@ -986,13 +1000,11 @@ impl Run<'_> {
             } else {
                 holders.join(", ")
             };
-            let f = Finding {
-                kind: "leak",
-                site: k.site,
-                detail: format!("a path reaches {how} with the store live, held by {held}"),
-            };
-            let line = self.line;
-            self.findings.entry(f).or_insert(line);
+            self.find(
+                "leak",
+                k.site,
+                format!("a path reaches {how} with the store live, held by {held}"),
+            );
         }
     }
 

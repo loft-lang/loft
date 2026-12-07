@@ -1,0 +1,26 @@
+diff --git a/src/scopes/reshape_refusals.rs b/src/scopes/reshape_refusals.rs
+index 5199c129fc..d67440c036 100644
+--- a/src/scopes/reshape_refusals.rs
++++ b/src/scopes/reshape_refusals.rs
+@@ -1072,7 +1072,7 @@ fn def_reshape_refusals(
+                 if cause == ViewCause::Grown
+                     && super::disturbance::growth_reach()
+                     && arg_element_depth(arg, data).is_some_and(|(root, d)| {
+-                        root == place.0 && d > place_at.deepest.saturating_add(1)
++                        root == place.0 && d > place_at.deepest
+                     })
+                 {
+                     continue;
+diff --git a/src/scopes/view_walk.rs b/src/scopes/view_walk.rs
+index 15c0d0b92a..9ab8b73ad3 100644
+--- a/src/scopes/view_walk.rs
++++ b/src/scopes/view_walk.rs
+@@ -2413,7 +2413,7 @@ impl ViewWalk<'_> {
+     ) {
+         let reach = deepest
+             .filter(|_| super::disturbance::growth_reach())
+-            .map(|d| d.saturating_add(1));
++            .map(|d| d);
+         self.shake_places_at(place, depth.saturating_add(1), index, cause, via, reach);
+     }
+ 

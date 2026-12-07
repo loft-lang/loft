@@ -663,6 +663,10 @@ pub struct Parser {
     /// `parse_assign_op` to lower a SCALAR reference to `OpCreateStack`. Cleared per
     /// binding so it never leaks into the next statement.
     pub(crate) amp_pending: bool,
+    /// `@FR-B-Ref-Lvalue` — `x = &E!`: the halt the `!` stands for, kept by `handle_present`
+    /// while the `&` operand stays the place `E`; the bind follows its `Set` with the presence
+    /// check and reads `x` present for the rest of the block.  Cleared per statement.
+    pub(crate) amp_present: Option<Value>,
     /// The variables whose FIRST binding is the assignment being parsed, innermost last.  A
     /// lambda on that right-hand side is created before the variable holds anything, so the
     /// name is not a capture there (`go = fn(i) { go(i - 1) }`); a rebinding is not listed and
@@ -847,6 +851,13 @@ pub struct Parser {
     file: u32,
     pub diagnostics: Diagnostics,
     default: bool,
+    /// `@FR-L-Escape` (loft#2749) — the first definition whose layout pass 1 deferred to
+    /// `between_passes`, so a fn field's split layout sees every file's assignments.
+    pub(super) deferred_layout_from: Option<u32>,
+    /// loft#2763 — `(type stub, field, lambda)` for each capturing lambda pass 1 met in a
+    /// literal of a type declared further down: recorded on the field (`assigned_lambda_d_nr`)
+    /// in `between_passes`, before the layout that gives the field its closure half.
+    pub(super) deferred_lambda_fields: Vec<(u32, String, u32)>,
     /// The definition that is currently parsed (function or struct)
     context: u32,
     /// Extra library directories for 'use' resolution (from --lib / --project flags)
@@ -1167,6 +1178,28 @@ pub struct Parser {
     /// answer did not widen the local.  `widen_late_call_joins` widens it between the passes,
     /// so pass 2 reads every use against the join, whatever order the two functions are in.
     late_call_joins: Vec<(u32, u16, String, u32)>,
+    /// C18 step 3 (@PLN236, `@FR-B-OutOfLine`) — pass 1's linked locals, `(function, local)`: a
+    /// `&` bind of the local, or the local handed to a `&` parameter.  `mint_head_cells` gives
+    /// each one of a type on a size cycle its head-node record before pass 1's layout.
+    head_marks: Vec<(u32, u16)>,
+    /// C18 step 3 — the last head-node local `parse_var` read, with the field read it gave: the
+    /// annotation of a declaration (`head: L? = …`) recognises its name through it.
+    head_cell_last: Option<(u16, Value)>,
+    /// Each PRESENT head-node local's read in this function (`Parser::head_cell_read`): the
+    /// local, the record it read, the slot it read it from and the slot's type, for
+    /// `Parser::head_cell_unnarrow`.
+    head_cell_narrowed: Vec<(u16, Value, Value, Type)>,
+    /// C18 step 3 — pass 1's `&` binds of a head-node candidate into a local link, `(function,
+    /// link name, local)`: the local gets its head node only when every link that names it
+    /// names fields alone (`mint_head_cells`), and the link's slot facts are settled then.
+    head_links: Vec<(u32, String, u16)>,
+    /// C18 step 3 — pass 1's whole-value binds `x = v` of a head-node candidate `v`, `(function,
+    /// v)`: a bind of a whole local copies it (`@FR-B-Copy`) where a bind of a field views it,
+    /// so such a local keeps its frame slot.
+    head_copied: Vec<(u32, u16)>,
+    /// C18 step 3 — the links refused for naming a slot-kept local and a field, `(function,
+    /// link)`: refused once, at the bind of the local.
+    head_refused: Vec<(u32, u16)>,
     /// `@FR-F-ParamTuple` — the entry seed of each tuple parameter shadow with a heap member in
     /// the function pass 2 is reading: the shadow and its whole-tuple bind copy.
     tuple_param_seeds: Vec<(u16, Value)>,
@@ -1241,6 +1274,10 @@ pub struct Parser {
     /// `(function, variable)`: `true` for a text field or element (the store kind), `false` for
     /// a text variable (the stack kind).  A second bind of the other kind is refused.
     text_link_kinds: std::collections::HashMap<(u32, u16), bool>,
+    /// The spelling of each record or vector local's binds, per `(function, variable)`: `true`
+    /// for a `&` link, `false` for a plain bind (`@FR-B-Ref-Alias`).  Pass 2 only; read by
+    /// [`Self::check_bind_spelling`].
+    bind_spellings: std::collections::HashMap<(u32, u16), bool>,
     /// loft#1371 — vector LOCALS bound by a `&` link (`pe = &e`, `pe: &vector<T> = e`),
     /// keyed `(function, name)`.  The bind SHARES the source's `DbRef`, which already
     /// aliases every element write and every append; a WHOLE-VALUE write is the one
@@ -1349,6 +1386,10 @@ pub struct Parser {
     /// the present arm of a discharge (`if OpConvBoolFromRef(x) x else …`) copies `x` with
     /// no absence test of its own (`materialize_return_into`).
     ret_proven_present: Option<u16>,
+    /// @PLN239 P2 S5 — set while the DEFAULT arm of a `??` whose subject is the return buffer
+    /// is copied: the buffer has just tested absent there, so no source is the buffer and the
+    /// copy needs no store test (`copy_source_may_be_buffer`).
+    ret_buffer_tested_absent: bool,
     /// loft#2673 — set while a return is copied into a buffer that pass 1 renamed onto a local
     /// the body still assigns: the copy's source may be that very store
     /// (`materialize_return_into`).
@@ -1737,6 +1778,12 @@ pub struct Parser {
     /// The `referenced_locals` pass 2 has seen assigned already: the next `=` is a
     /// reassignment.
     pub(crate) referenced_assigned: crate::fxhash::FxHashSet<(u32, u16)>,
+    /// `@FR-H-RefHome` — the tuple locals' `S?` members a stored `reference<T>` was set to, as
+    /// (function, tuple, member), kept across both passes; and those pass 2 has parsed the
+    /// reference of so far.  A whole write of such a member is refused where the reference
+    /// may still name its record ([`Parser::refuse_referenced_member_write`]).
+    pub(crate) referenced_members: crate::fxhash::FxHashSet<(u32, u16, u16)>,
+    pub(crate) referenced_members_seen: crate::fxhash::FxHashSet<(u32, u16, u16)>,
     /// #314: capturing lambdas synthesized during each function body in
     /// pass 1, keyed by the enclosing context's def_nr.  Consumed by
     /// `reject_shared_mutable_scalar_captures` at the parent's body end
@@ -1833,6 +1880,10 @@ pub struct Parser {
     /// so `x?` reuses the whole `??` emission path and is bytecode-identical to a
     /// hand-written `x ?? <default>`.  Set at the `?` site, taken exactly once.
     pub(crate) pending_default_rhs: Option<(Value, Type)>,
+    /// loft#2754 — the `??` about to be read has, as its left side, an UNPARENTHESISED `||`,
+    /// `&&` or comparison that `parse_operators` just combined: a test, never null, that the
+    /// coalesce cannot discharge (`build_null_coalesce_default_inner` takes it).
+    pub(crate) coalesce_lhs_is_test: bool,
     /// @PLN116 `x?` — a synthetic default-value SOURCE for the postfix operator, used
     /// when the default must be parsed IN the `??` right-operand context rather than
     /// pre-built (an empty collection `[]`, whose ownership view-model depends on that
@@ -2199,8 +2250,10 @@ mod compare;
 mod condition_facts;
 mod contract;
 mod convert;
+pub(super) mod exposed_write;
 mod generic_writes;
 mod generics;
+mod head_cells;
 mod hints;
 mod imports;
 pub(crate) mod length_locals;
@@ -2216,6 +2269,7 @@ mod nullable_slots;
 mod packages;
 mod parallel;
 mod passes;
+mod place_values;
 mod places;
 mod sandbox;
 mod state_trace;
@@ -2226,6 +2280,7 @@ mod suggest;
 mod type_intrinsics;
 pub(super) mod vectors;
 mod visibility;
+mod walk_follow;
 pub(crate) mod walk_position;
 pub(crate) mod walk_replace;
 mod width32;
@@ -2395,6 +2450,7 @@ impl Parser {
             postfix_member: String::new(),
             pending_param_positions: Vec::new(),
             amp_pending: false,
+            amp_present: None,
             first_bind_targets: Vec::new(),
             first_bind_at: HashMap::new(),
             update_literals: HashSet::new(),
@@ -2433,6 +2489,8 @@ impl Parser {
             file: 1,
             diagnostics: Diagnostics::new(),
             default: false,
+            deferred_layout_from: None,
+            deferred_lambda_fields: Vec::new(),
             context: u32::MAX,
             first_pass: true,
             limit_refused: false,
@@ -2456,6 +2514,12 @@ impl Parser {
             ret_site_unsettled: false,
             pass1_returns: Vec::new(),
             late_call_joins: Vec::new(),
+            head_marks: Vec::new(),
+            head_cell_last: None,
+            head_cell_narrowed: Vec::new(),
+            head_links: Vec::new(),
+            head_copied: Vec::new(),
+            head_refused: Vec::new(),
             tuple_param_seeds: Vec::new(),
             last_forward_call: None,
             pending_reduce_fwd_init: None,
@@ -2472,6 +2536,7 @@ impl Parser {
             pattern_binds_pending: Vec::new(),
             pattern_bind_frames: Vec::new(),
             text_link_kinds: std::collections::HashMap::new(),
+            bind_spellings: std::collections::HashMap::new(),
             amp_vector_locals: std::collections::HashSet::new(),
             amp_vector_link_partners: std::collections::HashMap::new(),
             literal_chain_lhs: std::collections::HashSet::new(),
@@ -2496,6 +2561,7 @@ impl Parser {
             rev_cursor_pending: false,
             loop_lasts: Vec::new(),
             ret_proven_present: None,
+            ret_buffer_tested_absent: false,
             ret_copy_may_alias: false,
             iterable_context: false,
             last_range_from: None,
@@ -2621,6 +2687,8 @@ impl Parser {
             capture_records: std::collections::HashMap::new(),
             yield_copied_captures: std::collections::HashMap::new(),
             referenced_locals: crate::fxhash::FxHashSet::default(),
+            referenced_members: crate::fxhash::FxHashSet::default(),
+            referenced_members_seen: crate::fxhash::FxHashSet::default(),
             referenced_assigned: crate::fxhash::FxHashSet::default(),
             init_field_tracking: false,
             init_field_deps: Vec::new(),
@@ -2647,6 +2715,7 @@ impl Parser {
             store_ctx: Vec::new(),
             admit_unwrap: 0,
             pending_default_rhs: None,
+            coalesce_lhs_is_test: false,
             pending_default_src: None,
             pending_link_slot: Vec::new(),
             slot_nulled: HashMap::new(),
@@ -2809,9 +2878,19 @@ impl Parser {
     /// field has no position until the instance is known, so each instance lowers it through
     /// `get_field` on the instance its bindings name.
     pub(crate) const TV_FIELD: &'static str = "tvfield";
+    /// @PLN236 P3-D8 — the ADDRESS of an out-of-line child field of an OPEN instance, the
+    /// operand of the `OpSlotTag` a `&` parameter's re-point stores into its cell
+    /// (`slot = &slot.next` with `slot: &Node<T>?`): `[tvfield]`.  Each instance lowers it to
+    /// the field read the twin's `OpSlotTag(OpGetField(slot, …))` takes.
+    pub(crate) const TV_SLOT_FIELD: &'static str = "tvslotfield";
     /// A field WRITE of an open instance: `[Int(open instance), Int(field), Text(op),
     /// receiver, TV_SELECT_ARG(value)]`, lowered through `towards_set` per instance.
     pub(crate) const TV_FIELD_SET: &'static str = "tvfieldset";
+    /// A whole write through a template's `&T` parameter (`slot = x`, `slot: &T`):
+    /// `[Int(param number), the template's lowering, TV_SELECT_ARG(value)]`.  An instance whose `T`
+    /// is a record writes INTO the record the link names (@C185); any other keeps the
+    /// template's lowering (`lower_instance_param_write`).
+    pub(crate) const TV_PARAM_SET: &'static str = "tvparamset";
     /// A LITERAL of an open instance (`Box { v: x }` in a `-> Box<T>` template):
     /// `[Int(open instance), Text(file), Int(line), TV_OBJECT_FIELD…]`, built per instance
     /// into a fresh record; the position is the literal's, which its field checks report.
@@ -3351,10 +3430,12 @@ impl Parser {
             if !bare_calls.is_empty() {
                 let _ = self.trigger_map(auto_use_scan_file.as_str());
                 let mut catalog: Option<std::collections::HashMap<String, String>> = None;
+                // No second look at whether the name is defined: the scan filtered the stdlib's
+                // and the loaded files' names when this file was FIRST read, and its cache is
+                // what every later visit reads.  A look here sees the builder's own definition —
+                // on the visit after the load, and on all of pass 2, which then never loaded the
+                // package, so the builder was called with its pass-1 body (@PLN236 D7).
                 for f in bare_calls {
-                    if self.data.def_nr(&format!("n_{f}")) != u32::MAX {
-                        continue;
-                    }
                     let pkg = if let Some(p) = self.auto_use_builder_map.get(&f) {
                         Some(p.clone())
                     } else {
@@ -3492,6 +3573,9 @@ impl Parser {
         // defer `Undefined type` errors to `resolve_deferred_unknowns`
         // so forward-references across cyclic intra-package `use` declarations
         // get a chance to resolve once both sides of the cycle are registered.
+        if self.first_pass {
+            self.mint_head_cells();
+        }
         typedef::actual_types_deferred(
             &mut self.data,
             &mut self.database,
@@ -3499,36 +3583,21 @@ impl Parser {
             start_def,
             Some(&mut self.deferred_unknown),
         );
-        let cyclic_type = typedef::fill_all(
-            &mut self.data,
-            &mut self.database,
-            &mut self.lexer,
-            start_def,
-        );
-        // A type that contains itself has no finite size, so there is nothing for the record
-        // builder to finish: `finish_type` follows the cycle into itself and the `u16` offset
-        // accumulator wraps.  That panic is what the user meets — an internal compiler error,
-        // and with the diagnostics still buffered, so the message naming the cure never
-        // prints.  `fill_all` has already reported; stop before the layout.
-        if !cyclic_type {
-            self.database.finish();
-        }
-        // Validate layouts of all registered types — catches late-
-        // mutation bugs (e.g. P191's bookkeeping fields landing at
-        // overlapping positions because finish_type already ran).
-        // Skip when the parser has already reported errors: an
-        // incomplete struct (e.g. a self-referential type that the
-        // parser correctly rejected) can have unlaid fields whose
-        // position == u16::MAX, and re-flagging that here just adds
-        // noise on top of the real diagnostic.
-        let already_failed = matches!(
-            self.lexer.diagnostics().level(),
-            Level::Error | Level::Fatal
-        );
-        if !already_failed {
-            for issue in self.database.validate_all_layouts() {
-                diagnostic!(self.lexer, Level::Error, "type layout: {}", issue);
-            }
+        // @FR-L-Escape (loft#2749) — on pass 1 of a program the layout waits for the whole
+        // program: a fn field's split layout comes from a capturing lambda ASSIGNED to it
+        // (`assigned_lambda_d_nr`), and that assignment may sit in any later file.  Laid out
+        // here, a struct declared in a library or a sibling module had its fn field fixed at
+        // four bytes before the program that stores a capturing closure in it was read.  Pass 1
+        // of a single-file program already reads no layout of its own types, so deferring the
+        // rest makes every file of a program read pass 1 as that one file does.  The stdlib's
+        // own parse keeps laying out per file: nothing after it can assign into its types.
+        if self.first_pass && !self.default {
+            self.deferred_layout_from = Some(
+                self.deferred_layout_from
+                    .map_or(start_def, |d| d.min(start_def)),
+            );
+        } else {
+            self.lay_out_types(start_def);
         }
         self.enum_fn();
         let lvl = self.lexer.diagnostics().level();
@@ -3548,6 +3617,48 @@ impl Parser {
             self.lexer.switch(&t);
             self.data.source = s;
             self.parse_file();
+        }
+    }
+
+    /// Lay out every type registered from `start_def` on: resolve the fields, refuse a
+    /// type that contains itself, finish the record shapes and validate them.
+    pub(super) fn lay_out_types(&mut self, start_def: u32) {
+        let cyclic_type = typedef::fill_all(
+            &mut self.data,
+            &mut self.database,
+            &mut self.lexer,
+            start_def,
+        );
+        // A type that contains itself has no finite size, so there is nothing for the record
+        // builder to finish: `finish_type` follows the cycle into itself and the `u16` offset
+        // accumulator wraps.  That panic is what the user meets — an internal compiler error,
+        // and with the diagnostics still buffered, so the message naming the cure never
+        // prints.  `fill_all` has already reported; stop before the layout.
+        if !cyclic_type {
+            for d in start_def..self.data.definitions() {
+                let kt = self.data.def(d).known_type();
+                if kt != u16::MAX && self.data.element_is_link_word(d) {
+                    self.database.link_record(kt);
+                }
+            }
+            self.database.finish();
+        }
+        // Validate layouts of all registered types — catches late-
+        // mutation bugs (e.g. P191's bookkeeping fields landing at
+        // overlapping positions because finish_type already ran).
+        // Skip when the parser has already reported errors: an
+        // incomplete struct (e.g. a self-referential type that the
+        // parser correctly rejected) can have unlaid fields whose
+        // position == u16::MAX, and re-flagging that here just adds
+        // noise on top of the real diagnostic.
+        let already_failed = matches!(
+            self.lexer.diagnostics().level(),
+            Level::Error | Level::Fatal
+        );
+        if !already_failed {
+            for issue in self.database.validate_all_layouts() {
+                diagnostic!(self.lexer, Level::Error, "type layout: {}", issue);
+            }
         }
     }
 
@@ -3983,6 +4094,37 @@ pub(crate) fn writes_its_first_argument(name: &str) -> bool {
         // (a `__retbuf = call(…)` Set, or the BlockTail path's `OpClearVector`), so
         // the omission is masked INCIDENTALLY rather than by design.
         || name == "OpReplaceVector"
+        // The child-record rewrites (`@FR-R-InPlaceLiteral`, `@FR-R-Demote`, `@FR-B-OutOfLine`'s
+        // move) write the field they claim, reset or move into — a callee that writes its
+        // parameter's child only through one of them still writes that parameter
+        // (`@FR-B-View`: a caller's bind of the child is copied).
+        || name == "OpChildRecInPlace"
+        || name == "OpChildRec"
+        || name == "OpMoveChildRec"
+        || name == "OpDemoteRec"
+        || name == "OpMoveField"
+}
+
+/// The variables a write into the place `target` writes (`@FR-B-Copy`'s written-through set):
+/// a projection's BASE chain — `stack[base + op.a] = x` writes `stack`, never `base` or `op`,
+/// which only choose the element — and every variable of any other shape, the conservative
+/// answer where the place is no plain chain.  Counted as written, an index's local was copied
+/// at its bind by the copy rule, once per pass of a loop that only read it.
+/// `LOFT_NO_WRITE_ROOT_INDEX=1` collects every variable of the place.
+pub(crate) fn collect_write_roots(
+    target: &Value,
+    data: &Data,
+    written: &mut crate::fxhash::FxHashSet<u16>,
+) {
+    if let Value::Call(op, args) = target.unspan()
+        && data.op_sets().projections.contains(op)
+        && let Some(base) = args.first()
+        && !crate::env_once!(std::env::var_os("LOFT_NO_WRITE_ROOT_INDEX").is_some())
+    {
+        collect_write_roots(base, data, written);
+        return;
+    }
+    collect_vars_in(target, written);
 }
 
 /// Like `find_written_vars` but only collects variables that are FIELD-written
@@ -4003,13 +4145,12 @@ pub(crate) fn find_field_written_vars(
             let first_arg_write = writes_its_first_argument(def.name());
             // OpRemove(state_var, data, on, tp) — a walk's `x#remove` — removes from the walked
             // collection `data` (arg[1]), as OpCopyRecord writes its destination.
-            let second_arg_write = matches!(def.name(), "OpCopyRecord" | "OpRemove");
+            // OpMoveField(src, dst, tp) moves a record's bytes into `dst` as it empties `src`.
+            let second_arg_write =
+                matches!(def.name(), "OpCopyRecord" | "OpRemove" | "OpMoveField");
             for (i, arg) in args.iter().enumerate() {
-                if i == 0 && first_arg_write {
-                    collect_vars_in(arg, written);
-                }
-                if i == 1 && second_arg_write {
-                    collect_vars_in(arg, written);
+                if i == 0 && first_arg_write || i == 1 && second_arg_write {
+                    collect_write_roots(arg, data, written);
                 }
                 find_field_written_vars(arg, data, written);
             }

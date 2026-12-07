@@ -1,0 +1,46 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 C18 step 5c probe — @FR-L-OutOfLine, @FR-B-RefType-Return: a `vector<Tree?>` element is a link word.  Expected output: the `.expect` file beside it (hand-worked).
+// crossings of vector<Tree?> (link-word element) with the other vector operations.
+struct Tree { key: integer, left: Tree?, right: Tree? }
+struct Holder { n: integer, vs: vector<Tree?>, m: integer }
+struct Forest { key: integer, kids: vector<Forest?> }
+fn ks(v: vector<Tree?>) -> text {
+  s = "";
+  for e in v { s += "{e.key ?? -1},"; }
+  s
+}
+fn mk(n: integer) -> vector<Tree?> {
+  r: vector<Tree?> = [];
+  for i in 0..n { if i % 2 == 0 { r += [Tree { key: i }]; } else { r += [null]; } }
+  r
+}
+fn first(v: &vector<Tree?>) -> &Tree? { v[0] }
+fn main() {
+  v = mk(5);
+  println("a {ks(v)} {len(v)}");
+  h = Holder { n: 1, m: 2 };
+  h.vs += v;
+  h.vs[1] = Tree { key: 11, left: Tree { key: 111 } };
+  println("b {ks(h.vs)} {ks(v)} {h.vs[1].left.key ?? -1} {h.n} {h.m}");
+  d: vector<Tree> = [Tree { key: 7 }, Tree { key: 8 }];
+  v += [d[1]];
+  println("c {ks(v)}");
+  v.remove(1);
+  println("d {ks(v)}");
+  u = v[1..3];
+  println("e {ks(u)}");
+  c = [for t in v { t }];
+  println("f {len(c)}");
+  first(v) = Tree { key: 99 };
+  println("g {ks(v)}");
+  first(v) = null;
+  println("h {ks(v)}");
+  f = Forest { key: 1 };
+  f.kids += [Forest { key: 2 }, null];
+  f.kids[0].kids += [Forest { key: 3 }];
+  println("i {f}");
+  x = h;
+  x.vs[0] = null;
+  println("j {ks(h.vs)} {ks(x.vs)}");
+}

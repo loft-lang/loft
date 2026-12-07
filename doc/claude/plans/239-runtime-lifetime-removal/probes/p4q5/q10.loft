@@ -1,0 +1,5 @@
+// q10: PLAIN (non-const) c, a field of r; callee rebinds r then writes c
+struct In { k: integer }
+struct T { inner: In, m: integer }
+fn reset(r: &T, c: In) -> integer { r = T { inner: In { k: 1 }, m: 2 }; c.k = 99; c.k + r.inner.k }
+fn main() { t = T { inner: In { k: 7 }, m: 3 }; x = reset(t, t.inner); println("{x} {t.inner.k}"); }

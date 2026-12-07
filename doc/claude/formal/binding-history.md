@@ -2271,3 +2271,124 @@ Closed entries moved here from the rules chapter's register (RELEASE.md § 5b), 
   Guarded by `1463-a-closure-written-through-a-link-lands-on-a-capturing-slot.loft`, whose
   CONTROLS are loft#1443's non-capturing cells — the shape that always worked — so the file says
   both are closed rather than one traded for the other.
+
+## The view rule carried by binding.md until 2026-12-03
+
+The owner ruled on 2026-12-03 (@PLN236 P2-R1): a bind semantically COPIES, the compiler
+optimises the copy away where it cannot be observed, and `&` is the link.  Before it, a
+struct-typed projection, an index or nested read and any projection off a borrowed base were
+VIEWS by rule — a write through them reached the source, and an overwrite of their place was
+re-read.  The text below is what binding.md said until then; the rules now state the copy, and
+(B-View) is the optimisation.
+
+```
+  was B-View:      a STRUCT-typed PROJECTION (`s = o.inner`, `e = v[i]` where the element
+                  IS a struct) is a VIEW that aliases WITHOUT `&` ([heap.md](heap.md)
+                  H-View: `c = o.i; c.v=9` ⇒ `o.i.v==9`) — the one place aliasing is the
+                  default, because a struct projection names an interior place, not a
+                  fresh whole value.  The alias lasts as long as the PLACE: where the
+                  container is DISTURBED (B-Disturb) while the view is still live, the
+                  binding MATERIALISES — it is given its own copy, taken at the bind,
+                  and the author is told — so writes through it stop reaching the
+                  container (@PLN130 F2/F4/F8).  A plain bind already copies, so this
+                  is consistent with what it meant; a `&` gets B-Ref-Reshape instead.
+                  The LOOP VARIABLE of a walk over a collection of records is such a view of
+                  the element it was given, bound afresh each round, and materialises on the
+                  same terms ([iteration.md](iteration.md) I-Item).
+                  A `?`-DISCHARGED element read (`e = v[i]?`) is the same projection with
+                  its absence discharged and is a VIEW on the same terms: the PRESENT
+                  element is viewed, and an ABSENT one discharges to the type's DEFAULT
+                  RECORD, built in a per-site buffer of this frame's (LOFT.md § `?`,
+                  `points[i]?` ⇒ `Point{}`) — not to null, which is what this clause said
+                  until @PLN164 C3 measured every backend answering the default.  There is
+                  nothing of the container to view on that arm, so the buffer is what the
+                  binding names there, and no copy is taken on either.
+                  A view of a member that owns a droppable without `OpCopy` never
+                  materialises: disturbing its container while the view is used is an error
+                  at the disturbance ([heap.md](heap.md) H-View-Drop).
+                  A GENERATOR HANDLE read out of a member (`h = t.g`, `h = tasks[i]`, a
+                  `for` over a collection of handles) is a view on the same terms: it names
+                  the member's frame, and the member releases it ([coroutines.md](coroutines.md)
+                  G-Hold).
+                  Its refinement for an index read and a nested field read is (B-View-Depth),
+                  and the materialisation on a disturbance is the same for both: a view
+                  assigned back onto its own source (`w = Outer { inner: a }`) takes its copy
+                  at the bind (loft#1184), and the nullability of the bound value changes
+                  nothing (loft#1319).
+
+
+  was B-View-Base: a projection off a BORROWED base is a VIEW at EVERY element type — not only
+                  a struct-typed one.  `for b in bv { c = b.vecf; … }` aliases exactly as
+                  `c = b.strf` does, and so does a tuple element.  Ownership of the BASE is the
+                  axis: off an OWNED base a COLLECTION projection copies (B-Copy, `af = bx.v`,
+                  and `af = bx.v ?? d` the same — D-own-35)
+                  while a STRUCT projection views (B-View); off a BORROWED base everything
+                  views.  A BORROWED base is a binding that names another's place — a loop
+                  variable over a collection, a view, a `&` binding.  A plain PARAMETER is
+                  not one for this rule: `xs = b.items` off a plain parameter `b` is a
+                  SEMANTIC COPY (B-Copy; the compiler may elide it where nothing observes the
+                  difference), exactly as off an owned local, and `xs = &b.items` is the
+                  spelling that asks for the view.  The lost-write lint names the first when
+                  its write is dropped (loft#1792).  `classify_vec_bind`'s
+                  `depend().is_empty()` is where the parser asks it, and @PLN25 p379 depends
+                  on the write-through (`cells = sc.v; cells[i] = h`).
+  was B-View-Depth: a vector INDEX read (`a = vv[0]`) and a NESTED field read
+                  (`c = o.inner.v`) are VIEWS whatever the element type and whatever the
+                  collection kind — `c = o.inner.h` views as the vector does (loft#1759) —
+                  #426's RESOLUTION,
+                  whose FILED premise (*"these must COPY"*) was recorded as the wrong read:
+                  under the reference-default model a binding to a heap value aliases the
+                  source and in-place mutation writes through.  A view survives the realloc
+                  of a container it does NOT name — `a = vv[0]; vv[0] += [9]` grows the INNER
+                  vector and `a`, which names the outer element SLOT, reads the repointed
+                  handle (`85-store-lifetime-reference-default-views.loft` cell A, and this
+                  is the only realloc it measures).  The realloc of the container the view
+                  DOES name ends the place instead: B-Disturb's GROWING event.
+                  Also guarded by `294-vector-element-view-semantics.loft`.
+                  A TUPLE element is not reached: a tuple is a value (tuples.md `(T-Cons)`),
+                  its whole read is the tuple of its member reads, and `t = v[i]` copies as
+                  `t = k.p` does (D-tup-18, D-tup-19) — while `v[i].k` is a place.
+
+
+**In words.** Binding copies by default — a scalar and a whole vector alike (`d = v`
+gives you an independent copy). Writing `&` at the bind turns it into a live link, so
+`d = &self.data; d[i] = x` writes through to the source (a game can grab a sub-vector and
+mutate it in place).
+
+**The exceptions are not one but three, and stating only the first is what made three separate
+correct behaviours read as bugs in one week** (D-bind-12's collection half, a nested field read,
+a vector index read — all three filed against `B-Copy` and all three correct).  A projection is
+a VIEW when *any* of these holds: its type is a STRUCT (`o.inner`, B-View); its base is
+BORROWED, at every element type (B-View-Base); or the read is an INDEX or NESTED one
+(B-View-Depth, #426).  What is left for `B-Copy` is a whole VALUE, a scalar, and a one-level
+COLLECTION projection off an OWNED base — which is exactly `OWNERSHIP_MODEL § The law`'s
+`af = bx.v`.
+
+**The whole boundary is pinned in one place:**
+`loft-suite/rules/layout/L-Null/bind-copies-or-views-the-whole-boundary.loft`, seventeen cells, measured identical
+on both backends.  Ask it rather than re-deriving: the cells existed before, scattered across four
+files, and no single one said what the rule was.
+
+Both kinds of alias last exactly as long as the place they name, and the five things
+that end a place are the same for both (B-Disturb). What differs is the answer. A plain
+view gets a **copy** and is told so: it already meant value semantics, so losing
+write-through is consistent. A `&` gets an **error**, because it did not — the author
+asked for a live link, and silently handing back a copy would make that request a lie.
+That is the consequence of writing `&`: it is an ownership decision, so loft declines the
+program rather than quietly changing what it means.
+
+**LIVENESS is not lexical, and reading it as lexical is what makes the materialise miss.** A
+view lives as long as its VARIABLE, not as long as the block the binding was written in: a
+re-bind of an outer local inside an `if` or a loop body still names a place that the code after
+the block can read. And a LOOP body's own disturbances precede every use on the NEXT turn, so
+the back edge is a second disturbance a single forward reading cannot see.  It is not one
+for a use AFTER the loop: the exit leaves from the head without running the body again, so a
+view read there is copied only where some path through the body disturbs its container after
+binding it. Both halves of that
+are what `a = w.inner` inside `for … { w = Outer{inner: a}; a = w.inner }` needs: the container
+is reassigned around a live view, so B-View materialises it and says so. Pinned by
+`loft-suite/rules/binding/B-View/1184-a-view-assigned-back-onto-its-own-source.loft`, whose last two cells are the
+control — an UNDISTURBED view still aliases and still writes through, on both backends.
+
+
+```

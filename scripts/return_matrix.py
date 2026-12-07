@@ -339,7 +339,7 @@ def run_batch(workdir, kind, origin, ways, backend, extra=()):
     d = os.path.join(workdir, f"{tag}.{backend}")
     os.makedirs(d, exist_ok=True)
     path = os.path.join(d, f"{tag.replace('.', '_')}.loft")
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write(program(kind, origin, ways, extra))
     rc, out, err = run_loft(path, backend)
     lines = dict(l.split("|", 1) for l in out.splitlines() if "|" in l)
@@ -385,7 +385,7 @@ def run_records(workdir, kind, origin, ways):
     d = os.path.join(workdir, f"{kind}.{origin}.records")
     os.makedirs(d, exist_ok=True)
     path = os.path.join(d, f"{kind}_{origin}.loft")
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write(program(kind, origin, ways))
     _, out, err = run_loft(path, "interp", records=True)
     red = {}
@@ -458,9 +458,9 @@ def cmd_gen(args):
         groups.setdefault((kind, origin), []).append(way)
     for (kind, origin), ways in groups.items():
         base = os.path.join(args.dir, f"{kind}_{origin}")
-        with open(base + ".loft", "w") as f:
+        with open(base + ".loft", "w", encoding="utf-8") as f:
             f.write(program(kind, origin, ways))
-        with open(base + ".expect", "w") as f:
+        with open(base + ".expect", "w", encoding="utf-8") as f:
             f.write(f"ctl|{ctl_expected(kind, origin)}\n")
             for way in ways:
                 e = expected(kind, origin, way)
@@ -472,7 +472,7 @@ def cmd_gen(args):
 def cmd_run(args):
     results = run_matrix(args, backends_of(args.backend))
     if args.tsv:
-        with open(args.tsv, "w") as f:
+        with open(args.tsv, "w", encoding="utf-8") as f:
             for (cid, b), (verdict, detail) in sorted(results.items()):
                 f.write(f"{cid}\t{b}\t{verdict}\t{detail}\n")
     return 1 if report(results, args.verbose) else 0
@@ -526,7 +526,7 @@ def cmd_selftest(args):
 def read_baseline():
     known = {}
     if os.path.exists(BASELINE):
-        for line in open(BASELINE):
+        for line in open(BASELINE, encoding="utf-8"):
             line = line.split("#")[0].split()
             if len(line) >= 3:
                 known[(line[0], line[1])] = line[2]
@@ -537,7 +537,7 @@ def cmd_gate(args):
     results = run_matrix(args, ["interp", "c"])
     now = {k: v[0] for k, v in results.items() if v[0] != "ok"}
     if args.update:
-        with open(BASELINE, "w") as f:
+        with open(BASELINE, "w", encoding="utf-8") as f:
             f.write("# The cells of scripts/return_matrix.py that are not ok, by backend (`static`: the store\n"
                     "# records).  Written by `return_matrix.py gate --update`; a line leaves with its fix.\n")
             for (cid, b), verdict in sorted(now.items()):

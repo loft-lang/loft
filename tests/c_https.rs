@@ -33,14 +33,12 @@ fn server_config() -> Arc<rustls::ServerConfig> {
         .collect();
     let key = PrivateKeyDer::from_pem_file(format!("{FIXTURES}server.key")).expect("server.key");
     Arc::new(
-        rustls::ServerConfig::builder_with_provider(
-            rustls::crypto::ring::default_provider().into(),
-        )
-        .with_safe_default_protocol_versions()
-        .expect("ring supports the default versions")
-        .with_no_client_auth()
-        .with_single_cert(certs, key)
-        .expect("the fixture certificate and key match"),
+        rustls::ServerConfig::builder_with_provider(loft::tls_provider().into())
+            .with_safe_default_protocol_versions()
+            .expect("ring supports the default versions")
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .expect("the fixture certificate and key match"),
     )
 }
 

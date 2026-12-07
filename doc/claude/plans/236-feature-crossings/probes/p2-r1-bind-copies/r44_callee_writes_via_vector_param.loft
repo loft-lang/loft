@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P2-R1 probe — a bind COPIES, `&` links (owner ruling 2026-12-03); the EXPECT is the copy rule's answer.
+// a callee writes the bound element through a by-value vector parameter (control)  EXPECT: 1 99
+struct El { a: integer }
+struct Sc { els: vector<El> }
+fn poke(v: vector<El>) { v[0].a = 99; }
+fn main() { sc = Sc { els: [El { a: 1 }, El { a: 2 }] }; e = sc.els[0]; poke(sc.els); println("{e.a} {sc.els[0].a}"); }

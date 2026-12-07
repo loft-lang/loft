@@ -1,0 +1,58 @@
+// P4 S4 against @PLN236 C13 step 2: the SOURCE form of v1-variant-crossing-hand.loft.
+// `plant` needs both variant modes at once: `s` is an element of `all`, which the body grows
+// (by index, C13 step 2), and `t` is answered or replaced by a fresh node that the caller
+// stores back (the move body, P4 S4).
+// Guards @FR-F-ParamHeap and @FR-B-Ref-Reshape.
+//
+// The answers the variant registry owes (hand-computed in the hand form's header):
+//   A  410 7 614  50(20(. .) 70(60(. .) .))     -- by index, and the tree moved
+//   B 7410 7 7614 50(20(. .) 70(60(. .) .))     -- by index, the tree shared: `s` reaches it
+struct Node { key: integer, left: Node?, right: Node? }
+struct Slot { hits: integer, tree: Node? }
+struct Yard { slots: vector<Slot>, spare: Node? }
+
+fn show(t: Node?) -> text {
+  if t == null { return "."; }
+  "{t.key}({show(t.left)} {show(t.right)})"
+}
+
+fn plant(s: &Slot, all: &vector<Slot>, t: Node?, k: integer) -> Node? {
+  s.hits += 1;
+  if s.tree != null { s.hits += 1000; }
+  if t == null {
+    all += [Slot { hits: k, tree: null }];
+    s.hits += 100;
+    return Node { key: k, left: null, right: null };
+  }
+  if k < t.key {
+    t.left = plant(s, all, t.left, k);
+  } else {
+    t.right = plant(s, all, t.right, k);
+  }
+  t
+}
+
+fn yard() -> Yard {
+  Yard {
+    slots: [Slot { hits: 1, tree: null }, Slot { hits: 2, tree: null }, Slot { hits: 3, tree: null }],
+    spare: null
+  }
+}
+
+fn total(y: Yard) -> integer {
+  sum = 0;
+  for s in y.slots { sum += s.hits; }
+  sum
+}
+
+fn main() {
+  keys = [50, 20, 70, 60];
+
+  a = yard();
+  for k in keys { a.spare = plant(a.slots[1], a.slots, a.spare, k); }
+  println("A {a.slots[1].hits} {len(a.slots)} {total(a)} {show(a.spare)}");
+
+  b = yard();
+  for k in keys { b.slots[1].tree = plant(b.slots[1], b.slots, b.slots[1].tree, k); }
+  println("B {b.slots[1].hits} {len(b.slots)} {total(b)} {show(b.slots[1].tree)}");
+}

@@ -1,0 +1,3 @@
+// k2 an element copied out (bound, then written): the copy holds a link into the vector's store
+struct N { v: integer, next: reference<N>? }
+fn main() { ns = [N { v: 1, next: null }, N { v: 2, next: null }]; ns[0].next = ns[1]; x = ns[0]; x.v = 10; ns[1].v = 20; println("{x.v} {x.next!.v} {ns[0].v}"); }

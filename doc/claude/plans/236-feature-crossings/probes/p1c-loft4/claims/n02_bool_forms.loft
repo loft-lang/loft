@@ -1,0 +1,11 @@
+// EXPECT out: true false true false
+enum Shape {
+    Circle { label: text, radius: integer },
+    Square { label: text, side: integer },
+    Dot
+}
+fn main() {
+  a: Shape = Circle { label: "a", radius: 1 }; d: Shape = Dot;
+  found = a is Circle | Square; skip = a is not Circle;
+  println("{found} {skip} {d is not Shape::Circle} {d is Circle | Square}");
+}

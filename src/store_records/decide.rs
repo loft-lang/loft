@@ -95,6 +95,35 @@ impl Run<'_> {
                     (Some(absent), present)
                 }
             }
+            // `OpEqInt(OpConvIntFromEnum(OpGetEnum(x, 0)), 0)`: the same absent-tag test, read
+            // off the tag byte as a `__nullable<S>` pick spells it.  Where every store `x` names
+            // had a present variant written into its tag on this path (`State::tagged`), the
+            // absent side cannot run: the pick of a `Some` literal written through a nullable
+            // link (`cur = L { … }`) has no absent arm (`LOFT_RECORDS_NO_ENUM_TAG_TEST=1`
+            // follows both).
+            Value::Call(op, a)
+                if a.len() == 2
+                    && self.data.def(*op).name() == "OpEqInt"
+                    && matches!(a[1].unspan(), Value::Int(0))
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_RECORDS_NO_ENUM_TAG_TEST").is_some()
+                    )
+                    && let Value::Call(c, ca) = a[0].unspan()
+                    && self.data.def(*c).name() == "OpConvIntFromEnum"
+                    && let Some(Value::Call(g, ga)) = ca.first().map(Value::unspan)
+                    && self.data.def(*g).name() == "OpGetEnum"
+                    && matches!(ga.get(1).map(Value::unspan), Some(Value::Int(0)))
+                    && let Some(Value::Var(x)) = ga.first().map(Value::unspan)
+                    && {
+                        let pts = Self::pts(&st, *x);
+                        !pts.is_empty()
+                            && pts
+                                .iter()
+                                .all(|p| matches!(p, Pt::Store(k) if st.tagged.contains(k)))
+                    } =>
+            {
+                (None, Some(st))
+            }
             Value::Call(op, a) if *op == self.ops.distinct => {
                 let (distinct, same) = self.decide_distinct(a, st);
                 let (distinct, mut same) = self.pair_arms(a, distinct, same);
@@ -225,6 +254,15 @@ impl Run<'_> {
                     // still names one, so this is the null test turned round, never a
                     // liveness test.
                     let (null, present) = Self::null_test(*x, st);
+                    // A Confined or OneHolder record (`@PLN239` P1c S3, whose cascade this
+                    // test guards) is handed to no other name: null, it was never built here
+                    // or was released and reset, and its slots hold nothing — what the live
+                    // test's dead arm says of every record.
+                    let null = if self.plain_records.contains(x) {
+                        self.no_record_holds(*x, null)
+                    } else {
+                        null
+                    };
                     (present, null)
                 } else if *op == self.ops.store_live {
                     let (live, dead) = Self::live_test(*x, st);

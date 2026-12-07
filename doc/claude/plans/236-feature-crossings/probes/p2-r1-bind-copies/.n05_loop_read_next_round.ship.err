@@ -1,0 +1,13 @@
+warning[never-read]: Variable i is never read
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p2-r1-bind-copies/n05_loop_read_next_round.loft:10:45
+   |
+10 | fn main() { w = mw(); t = 0; for i in 0..2 { e = w.units[0]; t += w.units[0].hp; e.hp += 1; } println("{t}"); }
+   |                                             ^
+
+warning[lost-write]: 'e' is mutated but its value is never read — the write is LOST. A whole-value bind (`e = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> /home/jurjens/workspace/loft2/doc/claude/plans/236-feature-crossings/probes/p2-r1-bind-copies/n05_loop_read_next_round.loft:9:19
+  |
+9 | fn hit(w: W) { e = w.units[0]; e.hp = 9; }
+  |                   ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`

@@ -1,0 +1,5 @@
+// g3 escapes to one holder: an iterator over a local vector, returned out of its function in a struct
+fn gen(v: vector<integer>) -> iterator<integer> { for x in v { yield x; } }
+struct Box { it: iterator<integer> }
+fn mk(k: integer) -> Box { v = [k, k + 1, k + 2]; Box { it: gen(v) } }
+fn main() { b = mk(10); s = 0; for x in b.it { s += x; } println("{s}"); }

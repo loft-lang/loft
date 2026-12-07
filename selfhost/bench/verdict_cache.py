@@ -140,8 +140,8 @@ def closures(root, loft, env):
         return cached
 
     ho = hashlib.sha256()
-    if os.path.isfile(loft_abs):
-        _hash_path(ho, loft_abs)
+    ho.update(scratch.loft_compiler_identity(root, loft_abs).encode("utf-8"))
+    ho.update(b"\0")
     _walk_digest(ho, root, os.path.join(root, "default"))
     _walk_digest(ho, root, os.path.join(root, "src", "c"))
     oracle_d = ho.hexdigest()[:24]
@@ -510,10 +510,29 @@ def get_elab_verdict(root, loft, env, path, libs=()):
     return None, ""
 
 
-def set_elab_verdict(root, loft, env, path, libs, verdict, why=""):
+def get_elab_full_verdict(root, loft, env, path, libs=()):
     cl = closures(root, loft, env)
     pk = prog_digest(path, libs)
-    update_verdicts(root, cl["oracle"], pk, {"elab": {"d": cl["elab"], "v": verdict, "why": why}})
+    rec = read_verdicts(root, cl["oracle"], pk).get("elab")
+    if rec and rec.get("d") == cl["elab"] and "fns" in rec:
+        fns = {k: tuple(v) if isinstance(v, list) else v for k, v in rec.get("fns", {}).items()}
+        why = rec.get("whys")
+        if why is None:
+            w = rec.get("why", "")
+            why = [w] if w else []
+        return rec.get("v"), why, fns
+    return None, None, None
+
+
+def set_elab_verdict(root, loft, env, path, libs, verdict, why="", *, whys=None, fns=None):
+    cl = closures(root, loft, env)
+    pk = prog_digest(path, libs)
+    entry = {"d": cl["elab"], "v": verdict, "why": why}
+    if whys is not None:
+        entry["whys"] = list(whys)
+    if fns is not None:
+        entry["fns"] = fns
+    update_verdicts(root, cl["oracle"], pk, {"elab": entry})
 
 
 def get_scope_verdict(root, loft, env, path, libs=()):

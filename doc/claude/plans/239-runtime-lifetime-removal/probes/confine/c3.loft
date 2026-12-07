@@ -1,0 +1,3 @@
+// confined: handed to a callee that only calls it
+fn twice(g: fn() -> integer) -> integer { g() + g() }
+fn main() { v = [1, 2, 3]; n = twice(fn() -> integer { v += [0]; len(v) }); println("{n} {len(v)}"); }
