@@ -39,7 +39,6 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) {
         store_buf: data.def_nr("OpStoreBuf"),
         get_field: data.def_nr("OpGetField"),
         from_child: data.def_nr("OpRefFromChildRec"),
-        distinct_store: data.def_nr("OpDistinctStore"),
         is_null: data.def_nr("OpRefIsNull"),
     };
     if [ids.adopt, ids.store_buf].contains(&u32::MAX) {
@@ -106,7 +105,6 @@ struct Ids {
     store_buf: u32,
     get_field: u32,
     from_child: u32,
-    distinct_store: u32,
     is_null: u32,
 }
 
@@ -163,11 +161,13 @@ fn rewrite(n: &mut Value, data: &Data, ids: &Ids, me: &Me, count: &mut usize) {
         if let Value::Call(op, _) = bl.operators[1].unspan_mut() {
             *op = ids.adopt;
         }
-        // The release of an answer in a store of its own goes where no answer can be one.
+        // The release of an answer in a store of its own goes where no answer can be one.  The
+        // `if` is known by its branch: `write_back_call` guards that `OpFreeRefIfDistinct` and
+        // nothing else.
         if answer_in_host
             && bl.operators.len() == 3
-            && matches!(bl.operators[2].unspan(), Value::If(test, _, _)
-                if matches!(test.unspan(), Value::Call(d, _) if *d == ids.distinct_store))
+            && matches!(bl.operators[2].unspan(), Value::If(_, then, _)
+                if matches!(then.unspan(), Value::Call(d, _) if *d == ids.free_distinct))
         {
             bl.operators.pop();
             crate::rewrite_census::fired("R-HostStore-Static", 1);
