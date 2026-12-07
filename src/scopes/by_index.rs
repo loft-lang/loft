@@ -58,14 +58,28 @@ pub(crate) struct Made {
     pub callers: Vec<(u32, Vec<Value>)>,
 }
 
-/// The value an argument hands on, past `OpCreateStack` and `OpVarRef`.
+/// The value an argument hands on, past `OpCreateStack` and `OpVarRef`, and past the temp a
+/// lifting preamble inside the argument binds (`&vector` parameters take their place so).
 fn handed(arg: &Value, data: &Data) -> Value {
-    let t = arg.tail().unspan();
+    let mut t = arg.tail().unspan();
     if let Value::Call(d, a) = t
         && matches!(data.def(*d).name(), "OpCreateStack" | "OpVarRef")
         && let Some(first) = a.first()
     {
-        return first.tail().unspan().clone();
+        t = first.tail().unspan();
+    }
+    if let Value::Var(v) = t {
+        let mut bound = None;
+        arg.walk(&mut |n| {
+            if let Value::Set(s, rhs) = n
+                && s == v
+            {
+                bound = Some(rhs.unspan().clone());
+            }
+        });
+        if let Some(b) = bound {
+            return b;
+        }
     }
     t.clone()
 }
@@ -175,7 +189,12 @@ fn shape_of(
     let proj = passed_projection(&args[elem], data, links).ok_or("no projection")?;
     let root = handed(&args[container], data);
     let mut holes = Vec::new();
-    let template = split(&proj, &root, data, &mut holes).ok_or("not a projection of the container")?;
+    let Some(template) = split(&proj, &root, data, &mut holes) else {
+        if report() {
+            eprintln!("by-index\tprojection {proj:?}\tcontainer {root:?}");
+        }
+        return Err("not a projection of the container");
+    };
     if holes.is_empty() {
         return Err("no element read in the projection");
     }
