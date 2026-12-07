@@ -226,9 +226,7 @@ fn decide(
             return Err("the call's buffer is made live");
         }
     }
-    if !answers_param_whole(data, *f, i) {
-        return Err("an exit answers a view of the parameter");
-    }
+    answers_param_whole(data, *f, i)?;
     Ok((*f, 1u64 << i))
 }
 
@@ -254,42 +252,56 @@ fn movable_callee(data: &Data, f: u32) -> bool {
 /// answer views.  The return's deps may name `i` and hidden buffers, never another visible
 /// parameter: a variant answering the caller's other argument would change what the caller
 /// binds.  A leaf the ownership oracle cannot place answers no.
-fn answers_param_whole(data: &Data, f: u32, i: usize) -> bool {
+fn answers_param_whole(data: &Data, f: u32, i: usize) -> Result<(), &'static str> {
     let def = data.def(f);
     let attrs = def.attributes();
     let p = def.variables.var(&attrs[i].name);
     if def.returned().depend().iter().any(|&d| {
         d != u16::MAX && usize::from(d) != i && !attrs.get(usize::from(d)).is_some_and(|a| a.hidden)
     }) {
-        return false;
+        return Err("the return may answer another parameter");
+    }
+    // `(F-ParamRebind)`: the parser lowers a rebind of a parameter so that its entry store is
+    // never freed (an entry witness guards the release), which in a body owning that store
+    // keeps it forever.  A callee that writes the parameter's slot stays shared.
+    if def
+        .code
+        .any_node(&mut |n| crate::opt::buffer_guards::writes_slot_here(n, p, data, false))
+    {
+        return Err("the callee writes the parameter's slot");
     }
     let mut ok = true;
     def.code.walk(&mut |n| {
         if let Value::Return(x) = n {
-            ok = ok && leaf_answers(data, f, &def.variables, p, x);
+            ok = ok && leaf_answers(data, f, &def.variables, p, x, true);
         }
     });
-    ok && match def.code.unspan() {
+    let tail = match def.code.unspan() {
         Value::Block(bl) if !matches!(bl.result, Type::Void) => bl
             .operators
             .last()
-            .is_none_or(|l| leaf_answers(data, f, &def.variables, p, l)),
+            .is_none_or(|l| leaf_answers(data, f, &def.variables, p, l, true)),
         _ => true,
+    };
+    if ok && tail {
+        Ok(())
+    } else {
+        Err("an exit answers a view of the parameter, or the parameter in an arm")
     }
 }
 
-fn leaf_answers(data: &Data, f: u32, vars: &Function, p: u16, val: &Value) -> bool {
+/// `whole`: `val` is an exit's value as it is, not an arm of a value `if`.  The scope pass
+/// delivers a value `if` through a join temporary whose bind COPIES an owned local, so the
+/// parameter answered in an arm would leave the moved store unowned: it is answered only as a
+/// whole exit.
+fn leaf_answers(data: &Data, f: u32, vars: &Function, p: u16, val: &Value, whole: bool) -> bool {
+    let leaf = |l: &Value, whole: bool| leaf_answers(data, f, vars, p, l, whole);
     match val.unspan() {
-        Value::Var(x) if *x == p => true,
+        Value::Var(x) if *x == p => whole,
         Value::Null | Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
-        Value::If(_, t, e) => {
-            leaf_answers(data, f, vars, p, t) && leaf_answers(data, f, vars, p, e)
-        }
-        Value::Block(bl) => bl
-            .operators
-            .last()
-            .is_none_or(|l| leaf_answers(data, f, vars, p, l)),
-        Value::Insert(ops) => ops.last().is_none_or(|l| leaf_answers(data, f, vars, p, l)),
+        Value::If(_, t, e) => leaf(t, false) && leaf(e, false),
+        Value::Block(bl) => bl.operators.last().is_none_or(|l| leaf(l, whole)),
+        Value::Insert(ops) => ops.last().is_none_or(|l| leaf(l, whole)),
         _ => match crate::use_analysis::ownership_of(data, f, val) {
             Own::Owned => true,
             Own::Borrowed { base } | Own::Join { base } => {

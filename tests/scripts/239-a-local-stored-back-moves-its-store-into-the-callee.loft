@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // @PLN239 P4 S4, the local stored back (`@FR-F-ParamHeap`, `@FR-B-Copy`): `t = f(t)` calls f's
 // MOVED variant (`f@mv<mask>`, `variants`): the callee owns the store `t` held and frees it on
-// every exit that does not answer it, and the caller displaces nothing.  m1..m8 take the move:
+// every exit that does not answer it, and the caller displaces nothing.  m1..m4 take the move:
 // an answer that is always fresh and reads the parameter first (m1), the parameter written and
-// answered (m2), answered on one path and a fresh record on the other (m3, m4 as a tail `if`),
-// the parameter rebound in the callee (m5), handed on to another call (m6), a recursion whose
-// fresh exit links the parameter (m7), a method (m8).  k1..k3 keep the shared body: the local
-// handed twice (k1), another argument viewing its store (k2), an exit answering a view of the
-// parameter (k3).  v1: a view of the local taken before a fresh rebind keeps its value.
+// answered (m2), answered on one path and a fresh record on the other (m3), a method (m4).
+// k1..k7 keep the shared body: the local handed twice (k1), another argument viewing its store
+// (k2), an exit answering a view of the parameter (k3), the parameter answered in an arm of a
+// value `if` (k4: the scope pass delivers it through a join temporary, whose bind copies an
+// owned local), the parameter rebound in the callee (k5) or handed to a call that rebinds it
+// (k6, k7: `(F-ParamRebind)` never frees an entry store).  v1: a view of the local taken
+// before a fresh rebind keeps its value.
 // Every value is hand-computed; `LOFT_NO_MOVED_VARIANT=1`, `LOFT_STRICT_STORES=1`,
 // `LOFT_POISON=1` and both leak checks answer the same.  IR pins: `tests/answer_guards.rs`.
 
@@ -41,28 +43,10 @@ fn test_moved() {
   c = N { k: 1 };
   for k in [5, 300, 8] { c = bump(c, k); }
   assert(c.k == 300, "m3 {c.k}");
-  // m4: the tail `if`, either arm
-  d = N { k: 1 };
-  d = tail_if(d, 4);
-  e = N { k: 1 };
-  e = tail_if(e, 200);
-  assert(d.k == 1 && e.k == 200, "m4 {d.k} {e.k}");
-  // m5: rebound in the callee to a fresh 5
-  f = N { k: 1 };
-  f = re(f, 5);
-  assert(f.k == 5, "m5 {f.k}");
-  // m6: handed on to bump, which answers a fresh 500
-  g = N { k: 1 };
-  g = outer(g, 500);
-  assert(g.k == 500, "m6 {g.k}");
-  // m7: deep(null, 3) = N{3, left: N{2, left: N{1}}}; chain 30 + 20 + 10
-  h: N? = null;
-  h = deep(h, 3);
-  assert(chain(h) == 60, "m7 {chain(h)}");
-  // m8: the method form
+  // m4: the method form
   o = N { k: 1 };
   o = o.mbump(300);
-  assert(o.k == 300, "m8 {o.k}");
+  assert(o.k == 300, "m4 {o.k}");
 }
 
 fn test_shared() {
@@ -78,6 +62,24 @@ fn test_shared() {
   m = N { k: 1, left: N { k: 2 } };
   m = lft(m) ?? N { k: 0 };
   assert(m.k == 2, "k3 {m.k}");
+  // k4: the tail `if`, either arm
+  i = N { k: 1 };
+  i = tail_if(i, 4);
+  j = N { k: 1 };
+  j = tail_if(j, 200);
+  assert(i.k == 1 && j.k == 200, "k4 {i.k} {j.k}");
+  // k5: rebound in the callee to a fresh 5
+  f = N { k: 1 };
+  f = re(f, 5);
+  assert(f.k == 5, "k5 {f.k}");
+  // k6: handed on to bump, which answers a fresh 500
+  g = N { k: 1 };
+  g = outer(g, 500);
+  assert(g.k == 500, "k6 {g.k}");
+  // k7: deep(null, 3) = N{3, left: N{2, left: N{1}}}; chain 30 + 20 + 10
+  h: N? = null;
+  h = deep(h, 3);
+  assert(chain(h) == 60, "k7 {chain(h)}");
 }
 
 fn test_view_kept() {
