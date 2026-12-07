@@ -485,7 +485,7 @@ impl Parser {
         }
         if crate::rewrite_census::declines_wanted() {
             for ((d, i, j), why) in &shared {
-                let site = format!("{i},{j}");
+                let site = format!("{i},{j}@{d}");
                 let name = self.data.def(*d).name();
                 crate::rewrite_census::declined_in("R-WalkPlain/apart-at-calls", name, &site, why);
             }
@@ -1029,12 +1029,15 @@ impl Parser {
             };
 
             if !env.is_default_file {
-                crate::rewrite_census::declined_in(
-                    "R-WalkPlain",
-                    env.def_name.as_str(),
+                // A site per walk: functions of one name in two files, and two loops of one
+                // variable name, are each counted (`n_call:a` was one site for several walks).
+                let at = format!(
+                    "{}@{}#{}",
                     self.vars.name(iter_var),
-                    why,
+                    env.decl_line,
+                    env.next_site
                 );
+                crate::rewrite_census::declined_in("R-WalkPlain", env.def_name.as_str(), &at, why);
             }
 
             let site = env.next_site;
