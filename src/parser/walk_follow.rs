@@ -16,7 +16,6 @@
 //! `LOFT_NO_WALK_MOVE_FOLLOW=1` writes no fix-up.
 
 use super::{Data, Parser, Type, Value, v_block, v_if, v_set};
-use crate::data::{DefType, Deps};
 
 #[derive(Clone, Copy)]
 struct FollowIds {
@@ -31,12 +30,6 @@ struct FollowIds {
     not: u32,
     create_stack: u32,
     var_ref: u32,
-    eq: u32,
-    own_remove: u32,
-    copy_record: u32,
-    database: u32,
-    get_nullable: u32,
-    get_field: u32,
 }
 
 impl FollowIds {
@@ -53,12 +46,6 @@ impl FollowIds {
             not: data.def_nr("OpNot"),
             create_stack: data.def_nr("OpCreateStack"),
             var_ref: data.def_nr("OpVarRef"),
-            eq: data.def_nr("OpEqInt"),
-            own_remove: data.def_nr("OpRemove"),
-            copy_record: data.def_nr("OpCopyRecord"),
-            database: data.def_nr("OpDatabase"),
-            get_nullable: data.def_nr("OpGetVectorNullable"),
-            get_field: data.def_nr("OpGetField"),
         };
         let all = [
             ids.remove,
@@ -70,12 +57,6 @@ impl FollowIds {
             ids.min,
             ids.is_null,
             ids.not,
-            ids.eq,
-            ids.own_remove,
-            ids.copy_record,
-            ids.database,
-            ids.get_nullable,
-            ids.get_field,
         ];
         all.iter().all(|d| *d != u32::MAX).then_some(ids)
     }
@@ -95,33 +76,7 @@ struct Walked<'a> {
     /// was removed, and the one after it moved into its place (@PLN241 P1b step b).  A
     /// registered walk steps from the table and has none.
     stay: Option<u16>,
-    /// The loop variable that follows its element (@PLN241 P3); `None` where it keeps
-    /// `(I-Item)`'s copy.
-    follows: Option<LoopVar>,
 }
-
-/// @C192 (`@FR-I-Item`, `@FR-I-Position`) — @PLN241 P3, the loop variable that follows its element
-/// (@PLN236 C14, G2).  Beside each move the walk follows, the variable is aimed at the element
-/// the walk stands on again (`var = read`); at the removal of that element its value is copied
-/// into the walk's `home` first and the variable is aimed there, so it keeps the removed record
-/// and a write through it lands nowhere.  `at_home` says the variable names the home, which no
-/// later move re-aims; the walk's step clears it.  The home is one record the walk makes before
-/// its loop and the scope pass frees where the walk's block ends, on every path: its end is the
-/// compiler's, the same on every run.
-#[derive(Clone)]
-pub(super) struct LoopVar {
-    var: u16,
-    home: u16,
-    at_home: u16,
-    /// The element read at the walk's index, as its step reads it.
-    read: Value,
-    kt: i32,
-}
-
-/// The block names the scope pass reads a followed move by (`scopes::index_proof`): a removal,
-/// and the re-aim beside an insert.
-pub(crate) const FOLLOWS_REMOVE: &str = "walk variable follows remove";
-pub(crate) const FOLLOWS: &str = "walk variable follows";
 
 impl Parser {
     /// Write the fix-up beside each insert and removal on the walked vector in `body`, the
@@ -150,7 +105,6 @@ impl Parser {
             scope,
             ids,
             stay: None,
-            follows: None,
         };
         for stmt in body {
             self.follow_in(stmt, &w);
@@ -166,10 +120,6 @@ impl Parser {
     /// table, README § The lowering).  A reverse walk steps down from the index and needs no
     /// flag.  Answers the statements to put before the loop (the one that clears the flag), or
     /// `None` when the step is not the shape this rewrites (the walk then stays on the table).
-    ///
-    /// `follow_var` asks for the loop variable to follow as well (@PLN241 P3,
-    /// [`LoopVar`]): a walk whose vector is re-read through a holder that grows keeps
-    /// `(I-Item)`'s copy, since the growth may move the vector the variable views.
     pub(super) fn follow_moves_in_a_plain_walk(
         &mut self,
         loop_node: &mut Value,
@@ -177,14 +127,13 @@ impl Parser {
         vectors: &[Value],
         rev: bool,
         scope: u16,
-        follow_var: bool,
     ) -> Option<Vec<Value>> {
         let ids = FollowIds::of(&self.data)?;
         let Value::Loop(lp) = loop_node.unspan_mut() else {
             return None;
         };
         let (header, body) = lp.operators.split_first_mut()?;
-        let (stay, mut init) = if rev {
+        let (stay, init) = if rev {
             (None, Vec::new())
         } else {
             if !has_forward_step(header, index, ids.add) {
@@ -195,193 +144,17 @@ impl Parser {
             stay_step(header, index, stay, ids.add, self.vars.tp(index));
             (Some(stay), vec![v_set(stay, Value::Boolean(false))])
         };
-        let follows = if follow_var {
-            self.loop_variable_that_follows(header, body, index, scope, ids)
-                .map(|(f, more)| {
-                    init.extend(more);
-                    f
-                })
-        } else {
-            None
-        };
         let w = Walked {
             index,
             vectors,
             scope,
             ids,
             stay,
-            follows,
         };
         for stmt in body {
             self.follow_in(stmt, &w);
         }
         Some(init)
-    }
-
-    /// `@FR-I-Item` — @PLN241 P3 for a plain walk whose only move is the removal of its own
-    /// element (`e#remove`): the loop variable stays a view of the element, and is copied into
-    /// the walk's home at that removal only ([`LoopVar`]).  Answers the statements to put
-    /// before the loop, or `None` where the variable keeps `(I-Item)`'s copy.
-    pub(super) fn follow_own_removals(
-        &mut self,
-        loop_node: &mut Value,
-        index: u16,
-        scope: u16,
-    ) -> Option<Vec<Value>> {
-        let ids = FollowIds::of(&self.data)?;
-        let Value::Loop(lp) = loop_node.unspan_mut() else {
-            return None;
-        };
-        let (header, body) = lp.operators.split_first_mut()?;
-        let own = |n: &Value| {
-            matches!(n, Value::Call(d, a) if *d == ids.own_remove
-                && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == index))
-        };
-        if !body.iter().any(|s| s.any_node(&mut |n| own(n))) {
-            return None;
-        }
-        let (follows, init) = self.loop_variable_that_follows(header, body, index, scope, ids)?;
-        let w = Walked {
-            index,
-            vectors: &[],
-            scope,
-            ids,
-            stay: None,
-            follows: Some(follows),
-        };
-        for stmt in body {
-            self.follow_in(stmt, &w);
-        }
-        Some(init)
-    }
-
-    /// The loop variable of the walk `header` steps, when it can follow its element
-    /// ([`LoopVar`]): bound once from the step's element (`e = __cur_e`), a record of a struct
-    /// held in the vector, never bound again or handed on by reference in `body`, and the
-    /// step's element read nowhere else.  Clears `at_home` in the step and answers the
-    /// statements that make the home before the loop.  `None` — the variable keeps
-    /// `(I-Item)`'s copy — for any other shape, and under `LOFT_NO_WALK_FOLLOW_VAR=1`.
-    fn loop_variable_that_follows(
-        &mut self,
-        header: &mut Value,
-        body: &[Value],
-        index: u16,
-        scope: u16,
-        ids: FollowIds,
-    ) -> Option<(LoopVar, Vec<Value>)> {
-        if crate::env_once!(std::env::var("LOFT_NO_WALK_FOLLOW_VAR").is_ok_and(|v| v != "0")) {
-            return None;
-        }
-        let Value::Set(cur, step) = header.unspan() else {
-            return None;
-        };
-        let cur = *cur;
-        let Value::Block(next) = step.unspan() else {
-            return None;
-        };
-        if next.name != "iter next" {
-            return None;
-        }
-        let read = next.operators.last()?.unspan().clone();
-        if !matches!(&read, Value::Call(d, a) if *d == ids.get_nullable
-            && matches!(a.get(2).map(Value::unspan), Some(Value::Var(x)) if *x == index))
-        {
-            return None;
-        }
-        let mut var = None;
-        for s in body {
-            if let Value::Set(e, rhs) = s.unspan()
-                && matches!(rhs.unspan(), Value::Var(c) if *c == cur)
-            {
-                if var.is_some() {
-                    return None;
-                }
-                var = Some(*e);
-            }
-        }
-        let var = var?;
-        // A nullable variable (`e: Rec?`) is not a walk's view of a record held in place: it
-        // keeps the copy.
-        let (shape, nullable) = self.vars.tp(var).peel_optional();
-        let Type::Reference(d, _) = shape.clone() else {
-            return None;
-        };
-        if nullable {
-            return None;
-        }
-        if !matches!(self.data.def_type(d), DefType::Struct) {
-            return None;
-        }
-        // A closure that captures the variable may outlive the walk, and with it the home the
-        // variable is aimed at after its own removal: the variable keeps the copy, which the
-        // closure's record holds (`@FR-L-CapOwn`).
-        if self.vars.is_captured(var) {
-            return None;
-        }
-        // The variable is bound once, by the step, and handed on by value only; the step's
-        // element is read by that bind only.
-        let mut binds = 0;
-        let mut other = false;
-        for s in body {
-            s.walk(&mut |n| match n {
-                Value::Set(x, rhs) if *x == var => {
-                    binds += 1;
-                    if !matches!(rhs.unspan(), Value::Var(c) if *c == cur) {
-                        other = true;
-                    }
-                }
-                Value::Call(f, a) if *f == ids.create_stack || *f == ids.var_ref => {
-                    if matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == var) {
-                        other = true;
-                    }
-                }
-                _ => {}
-            });
-        }
-        let cur_reads = body
-            .iter()
-            .map(|s| {
-                let mut n = 0;
-                s.walk(&mut |c| {
-                    if matches!(c, Value::Var(x) if *x == cur) {
-                        n += 1;
-                    }
-                });
-                n
-            })
-            .sum::<usize>();
-        if other || binds != 1 || cur_reads != 1 {
-            return None;
-        }
-        let kt = i32::from(self.data.def(d).known_type());
-        let home = self
-            .vars
-            .add_unique("walk_home", &Type::Reference(d, Deps::none()), scope);
-        self.vars.defined(home);
-        let at_home = self.vars.add_unique("walk_at_home", &Type::Boolean, scope);
-        self.vars.defined(at_home);
-        if let Value::Set(_, step) = header.unspan_mut()
-            && let Value::Block(next) = step.unspan_mut()
-        {
-            let at = 1.min(next.operators.len());
-            next.operators
-                .insert(at, v_set(at_home, Value::Boolean(false)));
-        }
-        let init = vec![
-            v_set(at_home, Value::Boolean(false)),
-            v_set(home, Value::Null),
-            FollowIds::call(ids.database, vec![Value::Var(home), Value::Int(kt)]),
-        ];
-        Some((
-            LoopVar {
-                var,
-                home,
-                at_home,
-                read,
-                kt,
-            },
-            init,
-        ))
     }
 
     /// `@FR-I-Position`, `@FR-R-WalkPlain` — the holder's moves, followed (@PLN241 step 3): a
@@ -430,7 +203,6 @@ impl Parser {
             scope,
             ids,
             stay: Some(gone),
-            follows: None,
         };
         for stmt in body {
             self.follow_in(stmt, &w);
@@ -455,31 +227,6 @@ impl Parser {
         {
             let args = args.clone();
             *node.unspan_mut() = self.followed_removal(args, w);
-        } else if let Some(f) = &w.follows
-            && let Value::Call(d, args) = node.unspan()
-            && *d == w.ids.own_remove
-            && matches!(args.first().map(Value::unspan), Some(Value::Var(x)) if *x == w.index)
-        {
-            // `e#remove`: the element the variable names leaves, so its value goes home first.
-            let removal = node.unspan().clone();
-            let away = FollowIds::call(w.ids.not, vec![Value::Var(f.at_home)]);
-            *node.unspan_mut() = v_block(
-                vec![
-                    v_if(
-                        away.clone(),
-                        v_block(vec![f.keep(w.ids)], Type::Void, FOLLOWS),
-                        Value::Null,
-                    ),
-                    removal,
-                    v_if(
-                        away,
-                        v_block(f.go_home(w.ids), Type::Void, FOLLOWS),
-                        Value::Null,
-                    ),
-                ],
-                Type::Void,
-                FOLLOWS_REMOVE,
-            );
         }
     }
 
@@ -513,37 +260,6 @@ impl Parser {
             .add_unique("walk_removed", &Type::Boolean, w.scope);
         self.vars.defined(r);
         let vector = args[0].clone();
-        // P3: is it the variable's own element, asked before the removal (`len` the length
-        // before it)?  Then its value goes home first.
-        let own = w.follows.as_ref().map(|f| {
-            let own = self.vars.add_unique("walk_own", &Type::Boolean, w.scope);
-            self.vars.defined(own);
-            let at = v_if(
-                FollowIds::call(w.ids.lt, vec![Value::Var(k), Value::Int(0)]),
-                FollowIds::call(
-                    w.ids.add,
-                    vec![
-                        Value::Var(k),
-                        FollowIds::call(w.ids.len, vec![vector.clone()]),
-                    ],
-                ),
-                Value::Var(k),
-            );
-            ops.push(v_set(
-                own,
-                v_if(
-                    Value::Var(f.at_home),
-                    Value::Boolean(false),
-                    FollowIds::call(w.ids.eq, vec![at, Value::Var(w.index)]),
-                ),
-            ));
-            ops.push(v_if(
-                Value::Var(own),
-                v_block(vec![f.keep(w.ids)], Type::Void, FOLLOWS),
-                Value::Null,
-            ));
-            own
-        });
         ops.push(v_set(r, FollowIds::call(w.ids.remove, args)));
         let mut fix = index_fixup(k, &vector, 1, w.ids.lt, w.ids.min, w);
         if let Some(stay) = w.stay {
@@ -560,18 +276,8 @@ impl Parser {
             v_block(vec![fix], Type::Void, "walk follow"),
             Value::Null,
         ));
-        let name = if let (Some(f), Some(own)) = (&w.follows, own) {
-            ops.push(v_if(
-                Value::Var(own),
-                v_block(f.go_home(w.ids), Type::Void, FOLLOWS),
-                f.reaim(w.ids),
-            ));
-            FOLLOWS_REMOVE
-        } else {
-            "walk follow remove"
-        };
         ops.push(Value::Var(r));
-        v_block(ops, Type::Boolean, name)
+        v_block(ops, Type::Boolean, "walk follow remove")
     }
 
     /// `x = OpInsertVector(v, size, k, tp); if x != null { <one on where k lay at or before
@@ -591,55 +297,7 @@ impl Parser {
             v_block(vec![fix], Type::Void, "walk follow"),
             Value::Null,
         ));
-        if let Some(f) = &w.follows {
-            ops.push(f.reaim(w.ids));
-        }
         Value::Insert(ops)
-    }
-}
-
-impl LoopVar {
-    /// `OpCopyRecord(var, home, kt)`: the element's value, kept before it leaves.
-    fn keep(&self, ids: FollowIds) -> Value {
-        FollowIds::call(
-            ids.copy_record,
-            vec![
-                Value::Var(self.var),
-                Value::Var(self.home),
-                Value::Int(self.kt),
-            ],
-        )
-    }
-
-    /// `at_home = true; var = home.0`: the variable views the home's record through a
-    /// projection, as it viewed the element.  A plain `var = home` would copy it
-    /// (`@FR-B-Copy`); the projection is bound where the variable is a view and copied where
-    /// the scope pass keeps `(I-Item)`'s copy, so the home is never freed twice.
-    fn go_home(&self, ids: FollowIds) -> Vec<Value> {
-        vec![
-            v_set(self.at_home, Value::Boolean(true)),
-            v_set(
-                self.var,
-                FollowIds::call(
-                    ids.get_field,
-                    vec![Value::Var(self.home), Value::Int(0), Value::Int(self.kt)],
-                ),
-            ),
-        ]
-    }
-
-    /// @C192 — `if !at_home { var = <the element at the walk's index> }`: a move before the
-    /// element shifted it, and an insert may have moved the whole vector.
-    fn reaim(&self, ids: FollowIds) -> Value {
-        v_if(
-            FollowIds::call(ids.not, vec![Value::Var(self.at_home)]),
-            v_block(
-                vec![v_set(self.var, self.read.clone())],
-                Type::Void,
-                FOLLOWS,
-            ),
-            Value::Null,
-        )
     }
 }
 

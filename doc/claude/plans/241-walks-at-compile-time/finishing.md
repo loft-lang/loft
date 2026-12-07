@@ -222,21 +222,14 @@ class the README started from, and no program measured has it.
    position**, F5 included (every walk of the vector in the frame follows the move).  The
    cases of § The cases answer the same with `LOFT_NO_WALK_FIXUP` on and off.  The
    holder's element moves (`h8`–`h10`) are BUILT: the walk reads its vector at a holder index
-   that takes the same fix-up, and ends when its vector is removed.  **P3, the loop variable,
-   BUILT (@C192):** in every walk the compiler follows — P1b step b's, and a plain walk whose
-   only move is `e#remove` — the variable stays a view, aimed at its element again beside each
-   move; at the removal of its own element its value is copied into a home record the walk
-   makes before its loop and frees where its block ends, and the variable names the home
-   (`LoopVar`, `walk_follow.rs`).  The scope pass spares the variable at those moves: the
-   proof of `scopes/index_proof.rs` has a third answer, "followed", beside "after the element"
-   (@C190) and "unknown".  `LOFT_NO_WALK_FOLLOW_VAR=1` keeps the copy.  `u8`, `v1` and a write
-   before an `e#remove` land; `u2`, `k1`–`k7` answer as before and lose the `view-copied`
-   advice.  `u3` (a callee's move) stays the table's, with the copy, by this plan's route for
-   a callee.  A walk whose holder grows (P1c) keeps the copy too.  Its cell:
-   `rules/iteration/I-Item/a-followed-walks-loop-variable-follows-its-element-and-keeps-it-when-removed`
-   (14 cases, both backends; 9 fail under `LOFT_NO_WALK_FOLLOW_VAR=1`); the @C190 cell gained a walk on the
-   table, the one place its proof still decides, and its three controls now read the landed
-   writes.
+   that takes the same fix-up, and ends when its vector is removed.  P3, the loop variable that
+   follows (`u3`, `u8`), is @PLN236 C13 step 4 (`loop_views`), which places the variable at
+   compile time; a removal kept apart from its element lands in a keep record per pass.  This
+   plan's own form (a walk-owned home and a run-time `at_home` flag) was removed for it.  Owed
+   to C13 step 4 from this plan's matrix, both backends: a reverse walk whose element removes
+   itself loses every write (`m06`), a nested walk whose inner loop removes an earlier element
+   writes the outer variable's value to the next element (`m07`), and a write before a later
+   `e#remove` is lost (`m03`).
 4. **What the table is for**, written in `doc/claude/plans/236-feature-crossings/c10-full-iterator.md`
    and in `(I-Position)`: one line per class that stays, with its case.  The F1, F4 and F6
    cases graduate to suite cells under `I-Position`.
@@ -270,6 +263,5 @@ P3's matrix found a defect of main and of release 2026.12.0, fixed on this branc
 closure built in one pass of a loop over the loop variable, or over a field projection bound in
 the pass, freed the store the view points into: the walked vector was empty after the loop, a
 compiled program crashed, and a projection read garbage.  Two halves of `@FR-L-CapOwn` disagreed
-about who releases a view the loop binds again.  A loop variable a closure captures now keeps
-`(I-Item)`'s copy, since the closure may outlive the walk's home.  Guard:
+about who releases a view the loop binds again.  Guard:
 `rules/closures/L-CapOwn/2835-a-closure-over-a-view-the-loop-binds-again-borrows-it.loft`.
