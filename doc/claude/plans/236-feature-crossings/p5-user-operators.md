@@ -17,7 +17,8 @@ store checker.  The crossing batch, the declaration order and the claims check f
 the same day on the same build: [§ The crossing batch](#the-crossing-batch),
 [§ The claims check](#the-claims-check).  The first question was ruled that day
 (P5-R1): **a value struct is a value everywhere**; the third too (P5-R2): **the
-declaration is a plain enum's order**.
+declaration is a plain enum's order**.  A second batch on the same build crossed what the
+first left out and leans on no unbuilt ruling: [§ The second batch](#the-second-batch).
 
 - [The reading](#the-reading)
 - [The use cases](#the-use-cases) — 11 cells, 10 right
@@ -29,6 +30,7 @@ declaration is a plain enum's order**.
 - [The accumulator: C17's second form, widened](#the-accumulator-c17s-second-form-widened)
 - [The crossing batch](#the-crossing-batch) — 98 cells in all, 78 right on the interpreter, every miss a finding or a cell awaiting a ruling's build
 - [The claims check](#the-claims-check)
+- [The second batch](#the-second-batch) — every form of expression as an operand (1,080 cells a backend) and 28 cells; five defects, four of them silent
 - [What waits on the build](#what-waits-on-the-build) — P6 does not start before it
 - [Found on the way](#found-on-the-way)
 - [Not crossed](#not-crossed)
@@ -388,12 +390,108 @@ of declaration (`k12`); `as` with no conversion is refused (`k13`).
 
 **Not right:** P5-D3 (`k11`), and the stale sentences P5-L1, P5-L4 and P5-L5 below.
 
+## The second batch
+
+What the first batch left out and today's build can answer: none of it states a ruling
+that is not built.  Same day, same build.
+
+**Every form of expression in every operand position**
+([operand/operand_matrix.py](probes/p5-user-operators/operand/operand_matrix.py)).
+`scripts/slot_matrix.py` crosses the BUILT-IN operators with the forms of expression; a
+program's operator is `decl:` in its outside table and gets no cell.  This generates that
+crossing: 3 kinds of type (a plain struct, a value struct, a struct with a text field) ×
+20 operand positions (both sides of `+` and `-`, `*`, unary `-`, `<`, `>=`, `<=>`, `==`,
+`as`, a hole, three compound forms, a chain, mixed precedence, an argument, a `while`
+condition) × 18 forms (a local, a call, a field, an element, a literal, `if`, `match`, a
+block, `??`, a method, a tuple member, an update, an operator's result …).  Each cell
+prints its answer, how often its operand ran and when; the operators are modelled in the
+script, not read from a run.
+
+| Configuration | Right, of 1,080 | Not right |
+|---|---|---|
+| the interpreter, store checks on | 963 | 108 wrong order (P5-D5), 6 run thrice (P5-D6), 3 crashes (P5-D8) |
+| `--native` | 966 | the same, less the crashes |
+
+No cell leaks, with the text field too: the temporaries of a chain are released.
+
+**Twenty-eight cells** beside it — `iface/` 3, `conc/` 3, `shape/` 2, `resolve/` 3,
+`eval/` 2, `hole/` 6, `once/` 9 — 14 right on the interpreter and at `--width 32`, 15 on
+`--native`, `--native --ship` and in the browser; the store checker reports the three
+cells of P5-D7 and is silent on the other 25.
+
+**Right.**  `Numeric` met by a program's type, three bounds on one generic (`i01`); the
+stdlib generics whose KEY is bounded — `min_by`, `max_by`, `sum_by`, `sort_by` — with a
+program's type as the key (`i02`); `Printable` in a generic reaches the type's own
+`to_text` (`i03`); a `par` worker that uses its element's operators and answers the type
+(`n01`); a generator whose items are operator results, walked and collected (`n02`); a
+type walked through `operator next` under a filter, `#count`, `break`, a comprehension
+and a nested walk (`n03`); precedence and grouping (`s01`); a result used where it
+stands — a field, a method, an index, a range bound, a condition (`s02`); an operator
+whose RIGHT operand is a bounded generic (`r01`) or is declared `T?` and receives an
+absent one (`r02`); operators between two types, chained, and on a recursive record
+(`r03`); the place of a compound form addressed once (`c09`); a container renders its
+elements by their own `to_text` and `:j` does not (`h06`).  The `time` library's own 28
+tests pass under the store checks (a scratch copy; its tree was not written).
+
+**Not right — five defects, four of them silent.**
+
+- **P5-D7: a hole frees the store its subject lives in.**  `s = "{v[0]!}"`, where the
+  element's type has its own `operator to_text`, frees `v`'s store.  The next collection
+  built takes that store, and `v` then IS it: `hole/h02` prints `91 100 3` for `4 4 2`
+  on the interpreter, `--native` and `--native --ship`, and the run ends with *"a store was freed twice"* after
+  the wrong answer is out.  The same for `?`, `??`, an optional field (`"{o.t!}"`), an
+  enum with fields, `as text` and a spec (`h03`), and for an element or field of a
+  call's result (`h04`).  Not for a value struct (`time`'s `DateTime` is one), the
+  built-in rendering, a generic `Printable` function, or a subject that is a local, a
+  constant index or a field path (`h06`).  Read from the compiler:
+  `append_user_text_unless_null` binds a subject it may not repeat to a local
+  `_hole_subject_N` of the record's type, which is then released as an owner whatever
+  it views.  The static store checker reports each (`store-re-free`,
+  `store-use-after-end`): no program in the suite has the shape.
+- **P5-D6: the same hole runs its subject's index three times.**  `"{v[step(c)]}"`
+  prints element 2 for element 0 (`h01`), also `"{ws[i()].t}"`, a keyed read, a width,
+  `as text`.  The subject is written out for the null test, the presence test and the
+  call; `is_repeatable_place` admits it because it asks about a place's BASE and not
+  its index.
+- **P5-D9: that predicate has eight more callers, and seven forms repeat the index.**
+  Not operator forms — enum-with-fields elements and `E?` slots — found by following
+  the predicate: an element written into an `E?` slot (`c01`), `is` with captures
+  (three times, `c02`) and with plain alternatives (`c03`), an `E?` field read to a
+  local (`c04`) or under `??` (`c07`), a slice of an element's vector field (`c05`),
+  and **an element written with a literal** (`c06`): `es[step(c)] = Sphere { r: 9 }`
+  writes the fields to element 0 and the tag to element 1 — `Circle {r:9} Sphere {r:2}`,
+  two values the program never made.  An index that picks at random does this.  The
+  null test, `!`, a text joined, the built-in hole and `match` run it once (`c08`).
+- **P5-D5: a built left operand runs after the right one.**  `T { x: f() } + g()` runs
+  `g` first when `g` answers a record: 108 cells of the matrix on each backend, every
+  form that BUILDS its record where it stands (a literal, `if`, `match`, a block, `??`,
+  an update); a function of two parameters does the same (`eval/v01`), and where the
+  left reads what the right writes the answer changes (`v02`: 4 for 3).  `(E-Left)`,
+  `(F-Args)`.  It is what is left of calls-history.md's D-call-30: `keep_operand_order`
+  takes an earlier argument into a temp unless it is *"a heap value, which is passed by
+  reference and read by the callee"* — true of a variable, not of a record built in the
+  argument.  formal/calls.md reads `OPEN: 0`.
+- **P5-D8: the interpreter crashes** (`SIGSEGV` in `OpAppendStackText`) in a function
+  that answers a format text and holds a local text formed from a literal of a type
+  with its own `to_text` (`h05`); `--native` answers.
+
+**What this says about the plan's method.**  Three of the five came out of the
+generated crossing with its counter, D7 from bisecting one of those, D9 from reading one
+predicate's callers; no hand-written cell of the first batch met any.  The slot matrix reaches none of them: it has no cell for a
+program's operator, none for a hole over a type's own `to_text`, and none where an
+enum-with-fields element is written or tested under an index that is a call.
+
 ## Found on the way
 
 Not filed; each is for the builder stream.
 
 | Id | Kind | What | Where |
 |---|---|---|---|
+| P5-D7 | Defect (silent, corrupts) | a hole, `as text` or `println` over a type with its own `operator to_text`, whose subject is discharged (`!`, `?`, `??`) or lies inside a call's result, frees the store the subject lives in; later reads and writes of the owner reach whatever took the store | `hole/h02`, `h03`, `h04` |
+| P5-D9 | Defect (silent) | `(E-Once)`: seven forms over enum-with-fields elements and `E?` slots run a place's index two or three times; an element written with a literal puts its fields and its tag in two elements | `once/c01`–`c07` |
+| P5-D6 | Defect (silent) | the same hole over an indexed place runs the index three times | `hole/h01`; 6 matrix cells |
+| P5-D5 | Defect (silent) | `(E-Left)`, `(F-Args)`: an earlier operand or argument that builds its record where it stands runs after a later call that answers a record | `eval/v01`, `v02`; 108 matrix cells |
+| P5-D8 | Defect (crash) | the interpreter, in a text function with a local text formed from a literal of a type with its own `to_text` | `hole/h05` |
 | P5-D2 | Defect (silent) | a `&V` parameter, or a local link `r = &place`, given a value-struct ELEMENT or FIELD writes a copy: the place keeps its value and nothing is said; with a `&` parameter the C backend refuses the program instead (*"the C backend does not carry this program yet: main: a link to the construct Insert"*).  A local is written.  `(B-Ref-Lvalue)` names an element and a field as places | `value/v04`, `v05` |
 | P5-D3 | Defect (refusal) | a format hole with a WIDTH before a spec of the type's own that starts with `e` or `E` — `"{m:>8eur}"`, `"{m:8e}"` — is refused with *"Problem parsing float"*: the width and the letter are read as one number.  `{m:eur}`, `{m:>12date}` and `{m:*>8x}` answer.  `(F-Spec)`: the rest reaches the operator as written | `docs/k11` |
 | P5-D4 | Defect (configuration) | at `--width 32` `operator to_integer` and `operator to_float` are refused (*"answers a type it names"*; *"answers `single`, whose conversion is `to_single`"*), and `to_i32` is refused at both widths: a conversion to the plain integer has no spelling at 32 bits, and one source cannot hold both widths.  `time` defines `operator to_integer` | `cross/x18` at `--width 32` |
@@ -407,6 +505,8 @@ Not filed; each is for the builder stream.
 | P5-M2 | Message | an order form on two variants WITH fields suggests *"declare `operator compare(self: Circle, other: Box)`"* — the variants where the enum is meant | scratch |
 | P5-M3 | Message | `Low <=> High` on a plain enum with no operator answers *"'Low' is not a variant of 'Ordering' — it belongs to 'Rank'"*: the bare variants are read against the RESULT's type | scratch |
 | P5-M4 | Message | a library's operator that is not `pub`, used from outside, is refused with *"declare `operator minus(self: Money, other: Money)`"* — a definition the program may not write (`l02`) | `library/l05` |
+| P5-M5 | Message | `operator plus(self: T?, …)` is admitted and matches no use (*"No matching operator '+' on 'T' and 'T'"*), where a `T?` RIGHT operand is honoured (`resolve/r02`); and P5-M1 is general — the refusal of ANY operator definition (an extra parameter, no `self`) is dropped once its form is used | scratch |
+| P5-M6 | Message | `operator` written inside a function body is *"Expect token ;"*; `fn` there is *"'fn' definitions must be at file scope"*.  A second definition of one operator is reported twice (*"Cannot redefine 'plus'"*, *"cannot redefine method `plus` on `T`"*).  A failure's trace names the frame `t_1T_#plus` — as it names every method by its internal name | scratch |
 | P5-L4 | Stale doc | LOFT_DATA.md § First-grade custom types: an operator method is *"callable by its name as well"* — refused since `(Op-Name)` | `docs/k03` |
 | P5-L5 | Stale doc | the `loft-write` skill's second top trap says a struct-element bind is a VIEW; its own § Copy or view and this build say it copies (@C181) | read, probed |
 | P5-L1 | Stale doc | LOFT_DATA.md § Value structs: *"operators via `OpXxx` methods"* (`(Op-Name)`: the `operator` keyword), *"A plain `struct` binding is a view"* without @C181's line between a whole bind and a projection, *"`self` / `both`"* (`both` is deprecated), *"`value struct?` is a compile error"* (formal/types.md: a value struct IS nullable); @F95 repeats the last | read |
@@ -441,12 +541,14 @@ third column as a second batch.  P6 starts after that, not before.
 
 ## Not crossed
 
-- **Threads and coroutines**: an operator inside `par`, and inside a coroutine's body.
 - **The cause of P5-N1**, and whether B (P5-Q1) lifts `(R-ValueLocal)`'s gate as its
   text implies.
-- **@F26's operator interfaces** beyond the four the cells use (`Ordered`, `Addable`,
-  `Subtractable`, a program's own): `Numeric` with `negate` is read from `(Op-Bound)`,
-  not run.
+- **The tools**: `loft api` on a library's operators, `loft debug` stopped inside one,
+  the formatter on an `operator` line.
+- **The operand matrix at `--width 32`, `--ship` and in the browser**, and over an enum
+  with fields as the operand type.
+- **The other callers of `is_repeatable_place`** with a type's own operators in reach
+  (P5-D9 tried the built-in forms only).
 - **Captures beyond a value struct**: met while probing P5-R1 and left for the closures
   pass — a captured tuple written in a lambda stays the lambda's own where a captured
   scalar's write lands in the outer name, and a lambda that reassigns a captured scalar

@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// `Printable` in a generic reaches the type's own `operator to_text`: a hole, a walk, `as text`.
+// EXPECT: [1250c] [7] 1250c;5c; 1250c
+struct Money { c: integer }
+operator to_text(self: Money) -> text { "{self.c}c" }
+fn show<T: Printable>(x: T) -> text { "[{x}]" }
+fn show_all<T: Printable>(v: vector<T>) -> text { s = ""; for x in v { s += "{x};"; } s }
+fn as_t<T: Printable>(x: T) -> text { x as text }
+fn main() {
+  m = Money { c: 1250 };
+  println("{show(m)} {show(7)} {show_all([m, Money { c: 5 }])} {as_t(m)}");
+}

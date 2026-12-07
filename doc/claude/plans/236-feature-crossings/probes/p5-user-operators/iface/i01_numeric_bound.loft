@@ -1,0 +1,21 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// `Numeric` (times, negate) met by a program's type; three bounds on one generic; a built-in beside it.
+// 1/2 squared is 1/4; negated -1/4; x*x - c*x + c at x = 1/2, c = 3/1 is 1/4 - 3/2 + 3/1 = -10/8 + 3/1 = 14/8.
+// EXPECT: 1/4 -1/4 14/8 3/1 | 49 -2.25 1
+struct F { n: integer, d: integer }
+operator times(self: F, o: F) -> F { F { n: self.n * o.n, d: self.d * o.d } }
+operator negate(self: F) -> F { F { n: 0 - self.n, d: self.d } }
+operator plus(self: F, o: F) -> F { F { n: self.n * o.d + o.n * self.d, d: self.d * o.d } }
+operator minus(self: F, o: F) -> F { F { n: self.n * o.d - o.n * self.d, d: self.d * o.d } }
+operator compare(self: F, o: F) -> Ordering { (self.n * o.d) <=> (o.n * self.d) }
+fn square<T: Numeric>(x: T) -> T { x * x }
+fn neg_square<T: Numeric>(x: T) -> T { -(x * x) }
+fn poly<T: Numeric + Addable + Subtractable>(x: T, c: T) -> T { x * x - c * x + c }
+fn clamp_lo<T: Ordered>(x: T, lo: T) -> T { if x < lo { lo } else { x } }
+fn main() {
+  h = F { n: 1, d: 2 }; t = F { n: 3, d: 1 };
+  a = square(h); b = neg_square(h); p = poly(h, t); q = clamp_lo(h, t);
+  println("{a.n}/{a.d} {b.n}/{b.d} {p.n}/{p.d} {q.n}/{q.d} | {square(7)} {neg_square(1.5)} {poly(2, 3)}");
+}

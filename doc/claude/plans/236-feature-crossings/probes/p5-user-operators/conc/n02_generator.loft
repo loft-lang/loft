@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// a generator whose items are operator results: walked, and collected (each item its own value).
+// EXPECT: 0,0;1,2;2,4;3,6; | 0,0;1,2;2,4;3,6; | 6,12
+struct V { x: integer, y: integer }
+operator plus(self: V, o: V) -> V { V { x: self.x + o.x, y: self.y + o.y } }
+fn walk(start: V, step: V, n: integer) -> iterator<V> { p = start; for _i in 0..n { yield p; p += step; } }
+fn main() {
+  s = ""; for p in walk(V { x: 0, y: 0 }, V { x: 1, y: 2 }, 4) { s += "{p.x},{p.y};"; }
+  all = [for p in walk(V { x: 0, y: 0 }, V { x: 1, y: 2 }, 4) { p }];
+  t = ""; for p in all { t += "{p.x},{p.y};"; }
+  acc = V { x: 0, y: 0 }; for p in walk(V { x: 0, y: 0 }, V { x: 1, y: 2 }, 4) { acc += p; }
+  println("{s} | {t} | {acc.x},{acc.y}");
+}

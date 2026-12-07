@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P5 probe — the second batch, on today's build (p5-user-operators.md § The second batch).
+// (E-Once): an element written into an `E?` slot: its index runs once.
+// EXPECT: Circle {r:1} / 1
+enum E { Circle { r: integer }, Sphere { r: integer }, Box { w: integer } }
+struct W { e: E?, items: vector<integer> }
+struct O { e: E? }
+struct Ctr { calls: integer = 0 }
+// the index answers 0, 1, 2 … on successive calls: a second evaluation reads another element
+fn step(c: Ctr) -> integer { c.calls += 1; c.calls - 1 }
+fn main() {
+  c = Ctr {};
+  es = [Circle { r: 1 }, Box { w: 2 }, Sphere { r: 3 }]; o = O {};
+  o.e = es[step(c)];
+  println("{o.e} / {c.calls}");
+}
