@@ -1154,6 +1154,9 @@ struct Run<'a> {
     /// a fn-ref names them so a call through it reads them, but its own release frees its
     /// closure record, never them.
     factory_shared: BTreeSet<u32>,
+    /// `@FR-H-FreeTwice` — the findings the release of a frame stopped at a yield made
+    /// (`Run::stop_at_yield`).  The heap graphs follow no such stop, so they veto none of them.
+    stop_found: BTreeSet<Finding>,
     /// The closure records that leave the frame: the function returns their fn-ref, or the
     /// record is built inside another store (a fn field).  Such a record adopts what it
     /// captures (`@FR-L-CapOwn`); every other record only holds it.
@@ -1554,6 +1557,7 @@ fn run_fn<'a>(
         released_records: BTreeSet::new(),
         fn_record: BTreeMap::new(),
         factory_shared: BTreeSet::new(),
+        stop_found: BTreeSet::new(),
         leaving: BTreeSet::new(),
         protected: Vec::new(),
         call_bracket: None,
@@ -1877,13 +1881,14 @@ fn analyse_all(
                         let subject = f.detail.split('`').nth(1).unwrap_or_default();
                         // @C180 — not a store a factory's closure shares: the graphs do not
                         // follow a call's answer into the arguments it captured.
-                        let vetoed = if run.factory_shared.contains(&f.site) {
-                            false
-                        } else if f.kind == "leak" {
-                            run.shape.vetoes_leak(f.site)
-                        } else {
-                            run.shape.vetoes(f.kind, subject, *line)
-                        };
+                        let vetoed =
+                            if run.factory_shared.contains(&f.site) || run.stop_found.contains(f) {
+                                false
+                            } else if f.kind == "leak" {
+                                run.shape.vetoes_leak(f.site)
+                            } else {
+                                run.shape.vetoes(f.kind, subject, *line)
+                            };
                         if f.kind == "leak"
                             && run.shape.explain
                             && let Some(why) = run.shape.leak_kept_by(f.site)

@@ -111,7 +111,7 @@ pub(crate) fn writes_slot_here(node: &Value, slot: u16, data: &Data, fresh: bool
 }
 
 /// The value an expression answers: through spans and the tails of blocks.
-fn tail(v: &Value) -> &Value {
+pub(crate) fn tail(v: &Value) -> &Value {
     match v.unspan() {
         Value::Block(bl) => bl.operators.last().map_or(&Value::Null, tail),
         other => other,
@@ -120,15 +120,8 @@ fn tail(v: &Value) -> &Value {
 
 /// The answer-is-the-buffer guards: in every statement list, `Set(v, {…; buf})` followed by
 /// `OpFreeRefIfDistinct(v, buf)` with no write of either slot between.  Each such guard is
-/// replaced by `null` (or, in report mode, listed); answers how many.  Each removed pair goes
-/// into `answered` (`Function::buffer_answers`).
-fn drop_never_free(
-    code: &mut Value,
-    guarded: u32,
-    data: &Data,
-    report: Option<&str>,
-    answered: &mut Vec<(u16, u16)>,
-) -> usize {
+/// replaced by `null` (or, in report mode, listed); answers how many.
+fn drop_never_free(code: &mut Value, guarded: u32, data: &Data, report: Option<&str>) -> usize {
     let mut total = 0;
     code.map_nodes(&mut |n| {
         let (Value::Block(bl) | Value::Loop(bl)) = n else {
@@ -153,7 +146,6 @@ fn drop_never_free(
                         eprintln!("buffer-guard\t{f}\tvar {x}\tvar {b}\tnever frees");
                     } else {
                         gone.push(j);
-                        answered.push((x, b));
                     }
                     total += 1;
                     break;
@@ -544,8 +536,6 @@ struct Walk<'d> {
     wide: bool,
     /// The buffers some call in the function is handed: the slots a loop's writes are read for.
     buffers: Vec<u16>,
-    /// The removed guards' `(v, b)` pairs (`Function::buffer_answers`).
-    answered: std::cell::RefCell<Vec<(u16, u16)>>,
 }
 
 /// The live-buffer guards (@PLN239 P4 S1, widened by S3): a guard `OpFreeRefIfDistinct(v, b)`
@@ -560,14 +550,7 @@ struct Walk<'d> {
 /// minted a store of its own, which the guard frees.
 ///
 /// Each decided guard is removed (or, in report mode, listed); answers how many.
-fn drop_live_buffer(
-    code: &mut Value,
-    guarded: u32,
-    data: &Data,
-    d: u32,
-    mode: Live,
-    answered: &mut Vec<(u16, u16)>,
-) -> usize {
+fn drop_live_buffer(code: &mut Value, guarded: u32, data: &Data, d: u32, mode: Live) -> usize {
     let wide = !crate::keys::env_set("LOFT_NO_BUFFER_AT_CALL");
     let mut buffers: Vec<u16> = Vec::new();
     code.any_node(&mut |n| {
@@ -587,11 +570,8 @@ fn drop_live_buffer(
         mode,
         wide,
         buffers,
-        answered: std::cell::RefCell::new(Vec::new()),
     };
-    let total = walk_guards(code, None, &w);
-    answered.extend(w.answered.into_inner());
-    total
+    walk_guards(code, None, &w)
 }
 
 /// The recursion of [`drop_live_buffer`]: decide this node's list, then descend with each
@@ -814,7 +794,6 @@ fn decide_list(
                 }
                 if matches!(walk.mode, Live::Rewrite | Live::Trace) {
                     gone.push(gi);
-                    walk.answered.borrow_mut().push((v, b));
                 }
                 if walk.mode != Live::Misses {
                     total += 1;
@@ -856,7 +835,7 @@ fn live_buffer_misses(data: &Data, guarded: u32) {
             continue;
         }
         let mut code = data.def(d).code().clone();
-        drop_live_buffer(&mut code, guarded, data, d, Live::Misses, &mut Vec::new());
+        drop_live_buffer(&mut code, guarded, data, d, Live::Misses);
     }
 }
 
@@ -925,32 +904,6 @@ fn always_null(code: &Value, buf: u16, data: &Data) -> bool {
     !other && calls == 1 && vars == allowed
 }
 
-/// The answer-is-the-buffer and live-buffer guards of function `d` (@PLN239 P4 S1): removed
-/// (or listed), and each removed pair recorded on the function (`Function::buffer_answers`) for
-/// the release of a generator stopped before its end.  Answers how many.
-fn drop_answer_guards(data: &mut Data, d: u32, guarded: u32, report: bool) -> usize {
-    let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
-    let name = data.def(d).name().to_string();
-    let mut answered = Vec::new();
-    let mut total = drop_never_free(
-        &mut code,
-        guarded,
-        data,
-        report.then_some(&name),
-        &mut answered,
-    );
-    if !crate::keys::env_set("LOFT_NO_LIVE_BUFFER_GUARDS") {
-        total += drop_live_buffer(&mut code, guarded, data, d, Live::from_env(), &mut answered);
-    }
-    data.definitions[d as usize].code = code;
-    for (v, b) in answered {
-        data.definitions[d as usize]
-            .variables
-            .note_buffer_answer(v, b);
-    }
-    total
-}
-
 /// Remove (or, in report mode, list) every call-buffer guard over an always-null buffer;
 /// answers how many.
 pub fn rewrite_program(data: &mut Data) -> usize {
@@ -974,7 +927,13 @@ pub fn rewrite_program(data: &mut Data) -> usize {
             continue;
         }
         if answers {
-            total += drop_answer_guards(data, d, guarded, report);
+            let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+            let name = data.def(d).name().to_string();
+            total += drop_never_free(&mut code, guarded, data, report.then_some(&name));
+            if !crate::keys::env_set("LOFT_NO_LIVE_BUFFER_GUARDS") {
+                total += drop_live_buffer(&mut code, guarded, data, d, Live::from_env());
+            }
+            data.definitions[d as usize].code = code;
         }
         let def = data.def(d);
         let vars = def.variables();

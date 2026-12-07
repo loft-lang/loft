@@ -593,12 +593,6 @@ pub struct Function {
     /// owning local assigned more than once releases their store (`Scopes::pair_literal_buffers`),
     /// kept for the static leak mirrors.  Empty on a function restored from the IR cache.
     adopter_released: std::collections::HashSet<u16>,
-    /// `@FR-H-FreeTwice` — the `(v, buf)` call-buffer guards `opt::buffer_guards` removed
-    /// because `v` names `buf`'s store there (`v = f(…, buf)` over a live `buf`, or
-    /// `v = {…; buf}`): the guard never frees.  A generator stopped before its end frees its
-    /// locals in its own release (`c::body::generator`), which must still free `v` only where
-    /// it names another store; the removed guard was that release's only sign of the pair.
-    buffer_answers: Vec<(u16, u16)>,
     /// loft#1466 — the locals whose borrow list pass 2 has already rebuilt.
     ///
     /// A CALL RESULT's deps are the CALLEE's answer and pass 1 has not read the callee's body,
@@ -1030,19 +1024,6 @@ impl Function {
         self.capture_builds.as_ref()
     }
 
-    /// Records a call-buffer guard `(v, buf)` removed because `v` names `buf`'s store there.
-    pub(crate) fn note_buffer_answer(&mut self, v: u16, buf: u16) {
-        if !self.buffer_answers.contains(&(v, buf)) {
-            self.buffer_answers.push((v, buf));
-        }
-    }
-
-    /// The call-buffer guards `(v, buf)` removed because `v` names `buf`'s store there.
-    #[must_use]
-    pub fn buffer_answers(&self) -> &[(u16, u16)] {
-        &self.buffer_answers
-    }
-
     pub(crate) fn set_adopter_released(&mut self, buffers: std::collections::HashSet<u16>) {
         self.adopter_released = buffers;
     }
@@ -1058,7 +1039,6 @@ impl Function {
         Function {
             capture_builds: None,
             adopter_released: std::collections::HashSet::new(),
-            buffer_answers: Vec::new(),
             pass2_rebuilt: std::collections::HashSet::new(),
             untyped_binds: std::collections::HashSet::new(),
             pass1_untyped_bind: std::collections::HashSet::new(),
@@ -1451,7 +1431,6 @@ impl Function {
             // The build facts belong to one finished scope pass, and a copy starts another.
             capture_builds: None,
             adopter_released: std::collections::HashSet::new(),
-            buffer_answers: Vec::new(),
             pass2_rebuilt: std::collections::HashSet::new(),
             untyped_binds: std::collections::HashSet::new(),
             pass1_untyped_bind: std::collections::HashSet::new(),

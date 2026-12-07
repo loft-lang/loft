@@ -117,37 +117,54 @@ pub fn owned_store_local_slots(def: &Definition) -> Vec<u16> {
 
 /// `@FR-H-FreeTwice` — what a generator frame stopped before its end releases, in order: each
 /// of [`owned_store_locals`], as `(v, Some(w))` where `v` may name its witness `w`'s store
-/// (freed only where it names another), else `(v, None)` (freed plainly).  The pairs come first,
-/// before the witness's own release nulls it.  A pair is a guard `OpFreeRefIfDistinct(v, w)`
-/// of two locals in the body, or one `opt::buffer_guards` removed because `v` names `w`'s store
-/// there (`Function::buffer_answers`): either way the body never frees `v` by name where the
-/// two are one store.  The one answer the C writer's release (`c::body::generator`) and the
-/// store records' stop at a yield (`store_records`) both read.
-/// `LOFT_C_PLAIN_ABANDON_FREE=1` frees each plainly: the cure off, for the checker's reading.
+/// (freed only where it names another), else `(v, None)` (freed plainly).  The pairs come
+/// first, before the witness's own release nulls it.
+///
+/// `v` may name `w`'s store where the body says so: a guard `OpFreeRefIfDistinct(v, w)`, or a
+/// bind that can hand `v` the store `w` holds — `v = f(…, w)`, a call building its answer in
+/// the buffer it is handed last, or `v = {…; w}`, a construction into a reuse buffer.  Read
+/// from the binds and not from the guards alone: `opt::buffer_guards` removes the guard where
+/// `v` IS the buffer (@PLN239 P4 S1), and a release that then freed `v` plainly freed `w`'s
+/// store twice (1586's `built1586` left after one value).  A pair whose two never share a store
+/// costs one comparison.  The one answer the C writer's release (`c::body::generator`) and the
+/// store records' stop at a yield (`store_records`) both read; `LOFT_C_PLAIN_ABANDON_FREE=1`
+/// frees each plainly, the cure off.
 #[must_use]
 pub fn stopped_frame_release(data: &crate::data::Data, d: u32) -> Vec<(u16, Option<u16>)> {
+    use crate::data::Value;
     let def = data.def(d);
-    let vars = def.variables();
     let owned = owned_store_locals(def);
     let mut pairs: Vec<(u16, u16)> = Vec::new();
     if !crate::env_once!(std::env::var_os("LOFT_C_PLAIN_ABANDON_FREE").is_some()) {
-        pairs.extend_from_slice(vars.buffer_answers());
         let if_distinct = data.def_nr("OpFreeRefIfDistinct");
-        def.code().walk(&mut |n| {
-            if let crate::data::Value::Call(op, args) = n
-                && *op == if_distinct
-                && let [a, w] = args.as_slice()
-                && let (crate::data::Value::Var(a), crate::data::Value::Var(w)) =
-                    (a.unspan(), w.unspan())
-                && !pairs.contains(&(*a, *w))
-            {
-                pairs.push((*a, *w));
+        let mut add = |v: u16, w: u16| {
+            if v != w && owned.contains(&v) && owned.contains(&w) && !pairs.contains(&(v, w)) {
+                pairs.push((v, w));
             }
+        };
+        def.code().walk(&mut |n| match n {
+            Value::Call(op, args) if *op == if_distinct => {
+                if let [a, w] = args.as_slice()
+                    && let (Value::Var(a), Value::Var(w)) = (a.unspan(), w.unspan())
+                {
+                    add(*a, *w);
+                }
+            }
+            Value::Set(v, val) => match crate::opt::buffer_guards::tail(val) {
+                Value::Var(w) => add(*v, *w),
+                Value::Call(_, args) => {
+                    if let Some(Value::Var(w)) = args.last().map(Value::unspan) {
+                        add(*v, *w);
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
         });
     }
     let mut out: Vec<(u16, Option<u16>)> = Vec::new();
     for &(a, w) in &pairs {
-        if owned.contains(&a) && !out.iter().any(|(v, _)| *v == a) {
+        if !out.iter().any(|(v, _)| *v == a) {
             out.push((a, Some(w)));
         }
     }

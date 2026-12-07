@@ -2208,10 +2208,19 @@ impl Run<'_> {
         if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_STOP_AT_YIELD").is_some()) {
             return;
         }
-        let release = crate::gen_facts::stopped_frame_release(self.data, self.d_nr);
+        // A generator handle the frame was handed is held by it (`(G-Hold)`) and released with
+        // it, but the records do not follow a generator handed on into another generator
+        // (§ Call, generator frame): here it is the caller's, and its release is that cascade's.
+        let function = &self.data.def(self.d_nr).variables;
+        let release: Vec<(u16, Option<u16>)> =
+            crate::gen_facts::stopped_frame_release(self.data, self.d_nr)
+                .into_iter()
+                .filter(|(v, _)| !function.is_argument(*v))
+                .collect();
         if release.is_empty() {
             return;
         }
+        let before: BTreeSet<Finding> = self.findings.keys().cloned().collect();
         let ends: Vec<BTreeSet<String>> = self.sites.iter().map(|s| s.ends.clone()).collect();
         let end_lines = self.end_lines.clone();
         let mut stop = st.clone();
@@ -2229,5 +2238,12 @@ impl Run<'_> {
             site.ends = e;
         }
         self.end_lines = end_lines;
+        let made: Vec<Finding> = self
+            .findings
+            .keys()
+            .filter(|f| !before.contains(*f))
+            .cloned()
+            .collect();
+        self.stop_found.extend(made);
     }
 }

@@ -241,7 +241,19 @@ impl Run<'_> {
         // caller (`Summary::Slot`), not at a free here: what owns a field's value — a record a
         // stored reference names, a generator handle a hand-off flag guards — is not one fact
         // these records know.
-        if report && params.len() == 1 && how != "OpFreeText" && matches!(params[0], Pt::Param(_)) {
+        // A generator handle handed to a generator is held by its frame (`(G-Hold)`): the
+        // frame's free of it is the release of that hold, not of the caller's store.
+        let function = &self.data.def(self.d_nr).variables;
+        let held_handle = v < function.count()
+            && function.is_argument(v)
+            && matches!(function.tp(v).base(), crate::data::Type::Iterator(..))
+            && self.is_generator(self.d_nr);
+        if report
+            && params.len() == 1
+            && how != "OpFreeText"
+            && matches!(params[0], Pt::Param(_))
+            && !held_handle
+        {
             let name = self.var_name(v);
             self.find(
                 "wrong-end",

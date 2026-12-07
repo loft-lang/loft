@@ -83,6 +83,16 @@ the scope pass has placed the frees, so it describes exactly what both backends 
 - **Guarded free**: a free that is a no-op when this path's store is already ended, as in
   the free each arm of a value branch emits.  It is a separate kind, so a deliberate guarded
   re-free is never counted as a double free, and an unguarded one always is.
+- **Stop at a yield**: a generator's consumer may stop it at any yield, and its frame then
+  releases what its locals hold (`gen_facts::stopped_frame_release`, the one answer the C
+  release reads too): each owned local, freed only where it does not name its witness's store
+  when a guard or a bind (`v = f(…, w)`, `v = {…; w}`) says it may.  The records run that
+  release at each yield over a copy of the state, through the same frees the body's own run
+  through, so a store it ends twice is a finding at the yield, and the heap graphs, which
+  follow no such stop, do not veto it.  A yield of a number, a boolean or a character hands the
+  consumer a copy and leaves the frame's stores as they were, so it keeps the function
+  precise; any other yield still does not (`LOFT_RECORDS_NO_SCALAR_YIELD=1`,
+  `LOFT_RECORDS_NO_STOP_AT_YIELD=1` turn each part off).
 
 **Return summary.**  A function's records answer what its result is to a caller: a fresh
 store, a view of parameter *i*, or a join of the two.  The summaries are the least fixpoint
@@ -593,7 +603,9 @@ or a wrong free — is fixed in three places, in the same change:
    new origin, use or end kind, or the shape the record builder did not follow).
 3. **The checker**: with the cure switched off (its `LOFT_NO_*` switch, or the build `make
    falsify` uses), the checker reports the defect.  `scripts/own_sweep.py --cell <cell>`
-   with that switch reads CAUGHT, not MISS.
+   with that switch reads CAUGHT, not MISS.  A defect only the C pipeline makes (a call's
+   buffer minted before the call, then its guard removed) is read with `--native`, which runs
+   the cell's `main` as a C program.
 
 A **scope defect** follows the same rule: a pass that leaves a use of a variable outside its
 scope (`@FR-B-Scope`) is cured in the compiler, and with the cure switched off the check reports
@@ -795,7 +807,7 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 
 ## Open work
 
-- **Five defects owe their records and checker half** (§ Every new defect; each has its
+- **Four defects owe their records and checker half** (§ Every new defect; each has its
   compiler cure):
   - *A renamed return buffer's lifted tail* — cell `O-Oracle/a-rewritten-enum-tail-in-a-renamed-
     return-buffer-is-lifted-and-freed`.  `own_sweep.py --cell` reads **MISS** (leak).  Owed: a
@@ -815,12 +827,6 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     **MISS** (wrong-free): the records run in the scope pass, before `compile`'s value-record
     pass makes the tuple.  Owed: a record of the value-record lowering (the local holds no
     store), or the records' run moved after the passes that change what a local holds.
-  - *A stopped generator's release of a call's answer* — `loft-suite` `attic/scripts/1586-…`
-    (`built1586` left after one value), cure switch `LOFT_C_PLAIN_ABANDON_FREE=1`.  The C
-    release of a frame left at a yield freed `p` and the buffer `__ref_1` it names; the cure
-    reads `Function::buffer_answers`.  The sweep reads CLEAN: it runs the interpreter, whose
-    release skips a store already gone, and a plain `yield` makes the records imprecise.  Owed:
-    a yield as an exit the stopped frame may take, releasing what its locals hold once each.
   - *`Optional(Unknown)` in the pass-1 view mark* (`reads_a_record_local`, `@FR-O-Borrow-Final`)
     — the cure follows the self-host porter's report; no program here fails without it.  Owed:
     the porter's failing shape as a suite cell, then its checker reading.
