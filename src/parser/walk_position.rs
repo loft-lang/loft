@@ -1105,6 +1105,7 @@ impl Parser {
                 );
                 crate::rewrite_census::declined_in("R-WalkPlain", env.def_name.as_str(), &at, why);
             }
+            report_registered_walk(env, cur_line, self.vars.name(iter_var), why);
 
             let site = env.next_site;
             env.next_site = env.next_site.wrapping_add(1).max(1);
@@ -2299,6 +2300,39 @@ impl Parser {
             }
             _ => {}
         }
+    }
+}
+
+/// `LOFT_WALK_LOUD` — names every walk the compiler leaves on the walk table, at the moment it
+/// decides so (@PLN241: which programs still need the table, and why).  `1` prints the line on
+/// standard error; any other value is a file the line is appended to, so a test run whose many
+/// processes each compile programs collects every walk in one place.  The line is
+/// `reason<TAB>file:line<TAB>function<TAB>loop variable`; the reasons are those of the decline
+/// census (`walk_decline_reason`).  A program served from a cache is not compiled and names
+/// nothing, but the switch is in every cache key, so its first run with the switch compiles.
+fn report_registered_walk(env: &FnWalkEnv<'_>, line: u32, var: &str, why: &str) {
+    static LOUD: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let Some(loud) = LOUD.get_or_init(|| {
+        std::env::var("LOFT_WALK_LOUD")
+            .ok()
+            .filter(|v| !v.is_empty() && v != "0")
+    }) else {
+        return;
+    };
+    let text = format!(
+        "{why}\t{}:{line}\t{}\t{var}\n",
+        env.file.as_str(),
+        env.def_name
+    );
+    if loud == "1" {
+        eprint!("loft: walk on the table: {text}");
+    } else if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(loud)
+    {
+        // One `write` per line: appends from several processes do not interleave.
+        let _ = std::io::Write::write_all(&mut f, text.as_bytes());
     }
 }
 
