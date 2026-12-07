@@ -1,0 +1,26 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 F1 case — recursion under a walk (README.md § Where the design can fail).
+// `f` walks `v`, and at 2 removes the first element and calls itself on the same vector, so
+// as many walks of `v` run at once as the recursion is deep.  Guards @FR-I-Position: each
+// running walk, at every depth, sees every element once.
+// Hand-computed: depth 0 stands on 2 (index 1) and removes 1: it now stands on index 0.
+// Depth 1 walks [2,3,4], stands on 2 (index 0) and removes it: its own element by another
+// route, so both depth 1 and depth 0 go on from index 0, which is 3.  Depth 2 walks [3,4].
+// EXPECT: 0:1 0:2 1:2 2:3 2:4 1:3 1:4 0:3 0:4 | [3,4]
+fn f(v: vector<integer>, depth: integer) -> text {
+  out = "";
+  for n in v {
+    out += "{depth}:{n} ";
+    if n == 2 && depth < 2 {
+      v.remove(0);
+      out += f(v, depth + 1);
+    }
+  }
+  out
+}
+fn main() {
+  v = [1, 2, 3, 4];
+  r = f(v, 0);
+  println("{r}| {v}");
+}
