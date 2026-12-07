@@ -51,8 +51,9 @@ fn gate(repo: &Path, home: &Path, batch: Option<&Path>) -> (bool, String) {
 
 #[test]
 fn a_shim_reads_its_dependencys_header_from_the_signing_batch() {
-    // exemption (asked of the owner): the signing run's gate builds shims with a Unix `cc`, on
-    // the registry's Linux CI.  Windows substitute: none.
+    // exemption (approved by the owner): the gate builds no shim on Windows
+    // (`thirdparty.py` `shim_artifact`: a `.so` whose links `readelf`/`otool` read), so there
+    // is nothing here to observe.  Windows substitute: none.
     if cfg!(windows) {
         return;
     }

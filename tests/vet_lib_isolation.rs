@@ -1,10 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Guards the finding written up in doc/security/2026-11-library-vetting-beside-a-signing-key.md.
-// exemption (asked of the owner): `scripts/vet-lib.sh` is the maintainers' bash tool, and the
-// registry CI that vets a submission runs it on Linux; the test puts a stub `git` on a Unix
-// PATH.  Windows substitute: none.
-#![cfg(unix)]
 
 //! `scripts/vet-lib.sh` runs a submitted library's tests, its code and a C part's, as whoever
 //! runs it.  A submission from outside the project is vetted in the registry's CI instead
@@ -46,15 +42,13 @@ fn vet(tmp: &Path, name: &str, key: bool, args: &[&str]) -> (i32, String, bool) 
         format!("#!/bin/sh\ntouch '{}'\nexit 1\n", called.display()),
     )
     .unwrap();
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let path = format!(
-        "{}:{}",
-        bin.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
+    // Git Bash runs a `#!` script with no mode bit; elsewhere the stub needs one.
+    #[cfg(unix)]
+    fa::set_executable(&stub).unwrap();
+    let path = std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
     let out = loft::platform::process::harness_command("bash")
         .arg(repo_root().join("scripts/vet-lib.sh"))
         .args(args)
