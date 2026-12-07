@@ -983,10 +983,13 @@ a LIST node is a struct with one field of its own kind; `l#remove` parses as the
 | what stays legal: a plain walk, a tree unlink, `l = null`, a literal, a field write, the step | `remove/a01`–`a07` |
 | the 8 sites in 5 programs rewritten; `(I-Remove)`, `(B-OutOfLine)`, the docs and F21 | — |
 
-**Found on the way, owed:** a local field link to a list node declared BELOW its users that
-never stepped escapes the refusal (pass 1 cannot see the field as a child), the same root as
-three declaration-order defects met here — `cur = &l` with `l: L?` refused, a stepped link
-written whole refused, `cur = &l.next; cur = null` writing nothing.  A by-value parameter's walk
+**Found on the way:** a field link to a list node declared BELOW its users escaped the
+refusal, the same root as three declaration-order defects met here — `cur = &l` with `l: L?`
+refused, a stepped link written whole refused, `cur = &l.next; cur = null` writing nothing; all
+four are fixed ([c4-declaration-order.md § Links into a list](c4-declaration-order.md#links-into-a-list)).
+Owed, in every order: a re-point `cur = &cur.next` after `cur = &l` with `l` a parameter writes
+through to the caller (`9,.`, silent); a whole link to a parameter escapes `@C192`; and a write
+through a stepped link from a `&` parameter warns that it is never modified.  A by-value parameter's walk
 `cur = cur.next` read after a free (`remove/a02` under `LOFT_POISON`) is fixed: the release waits
 for the copy (`@FR-O-Detach`), and the records count a copy as a read of its source
 (`F-ParamRebind/a-rebind-to-a-view-of-the-parameters-own-store-copies-before-the-release`); so is
