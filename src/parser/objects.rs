@@ -6396,6 +6396,18 @@ impl Parser {
         base_ok && index_ok
     }
 
+    /// The reset of the embedded enum place a variant literal is written into
+    /// (`crate::enum_place`): `h.e = Add { … }` over a `Num`.  None for an enum field of a
+    /// literal under construction, primed fresh (`Parser::fresh_enum_field`).
+    fn variant_place_reset(&mut self, td_nr: u32, code: &Value) -> Vec<Value> {
+        let parent = self.data.def(td_nr).parent;
+        if parent == u32::MAX || self.data.def_type(parent) != DefType::Enum {
+            return Vec::new();
+        }
+        let kt = self.data.def(parent).known_type();
+        crate::enum_place::reset(&self.data, &self.database, code, kt)
+    }
+
     /// @PLN164 C6 (`@FR-R-InPlaceLiteral`) — the place a nested record literal is written
     /// into, when this field's value is one: `Op { paint: Paint { … } }` builds `Paint`'s
     /// fields straight into `paint`, the way a literal assigned to a field already does,
@@ -6874,7 +6886,11 @@ impl Parser {
                 };
                 let outer_watch = watch.map(|xv| self.arm_rebuild_watch(xv));
                 let value_pos = *self.lexer.peek_pos();
+                // An enum field primed above was zeroed: the variant literal built in it
+                // needs no reset (`variant_place_reset`).
+                self.fresh_enum_field = primed && matches!(td_base, Type::Enum(_, true, _));
                 let mut t = self.parse_operators(&td, &mut value, &mut parent_tp, 0);
+                self.fresh_enum_field = false;
                 if let Some((w, hit)) = outer_watch {
                     if self.rebuild_watch_hit {
                         sinks.build_apart = true;
@@ -7678,6 +7694,7 @@ impl Parser {
         // (DIAGNOSTICS.md § Adding a code, step 4).
         let literal_pos = *self.lexer.pos();
         let declined_place = std::mem::take(&mut self.inplace_place_declined);
+        let fresh_enum_field = std::mem::take(&mut self.fresh_enum_field);
         let mut place_hint: Option<Value> = None;
         let mut list = Vec::new();
         let mut new_object = false;
@@ -7699,6 +7716,9 @@ impl Parser {
         // hoist and must not reach the retry.
         let mut self_read_root: Option<(u16, u32)> = None;
         let mut sinks = FieldSinks::default();
+        // The reset of an embedded enum place a variant literal is written into (see
+        // `variant_place_reset`), spliced after the hoisted reads and before the first write.
+        let mut variant_reset: Vec<Value> = Vec::new();
         let work = self.vars.work_ref();
         // Both sequences: the construction arms below mint from the pass-2-only
         // `__ref_p2_N` one (loft#848), and an abandoned construction must clean
@@ -8000,6 +8020,9 @@ impl Parser {
             // A field, a captured collection or an admitted element: the literal is written
             // into the place it is assigned to (`@FR-R-InPlaceLiteral`).
             crate::rewrite_census::fired("R-InPlaceLiteral", 1);
+            if self.data.def_type(td_nr) == DefType::EnumValue && !fresh_enum_field {
+                variant_reset = self.variant_place_reset(td_nr, code);
+            }
         }
         // @PLN93 (#511): a captured-collection append target (`h += K{…}` inside a closure,
         // where `code` is the `OpGetDbRef` of the closure-record field) is a DbRef lvalue like
@@ -8197,6 +8220,8 @@ impl Parser {
         // headers lead it — same position, same reason, and a member of a group is
         // primed only here.
         group_headers.append(&mut sinks.vector_headers);
+        variant_reset.append(&mut group_headers);
+        let group_headers = variant_reset;
         for (i, header) in group_headers.into_iter().enumerate() {
             list.insert(prelude_len + i, header);
         }

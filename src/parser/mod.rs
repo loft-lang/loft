@@ -447,6 +447,10 @@ pub struct Parser {
     /// zeroes before any field value runs.  Taken (and cleared) by the literal it is meant
     /// for, so a literal nested inside keeps its own road.
     pub(crate) inplace_place_declined: bool,
+    /// loft#2832 — the enum field about to be parsed was primed (zeroed) by the literal under
+    /// construction: the variant literal built in it skips its place reset
+    /// (`Parser::variant_place_reset`).  Taken by the literal it is meant for.
+    pub(crate) fresh_enum_field: bool,
     /// The local a literal is being rebuilt into, and every variable viewing its store
     /// ([`crate::variables::Function::store_viewers`]), while one of its COLLECTION members is
     /// parsed; empty otherwise.  Such a member is written through its field after the record
@@ -2433,6 +2437,7 @@ impl Parser {
             prefix_operand: false,
             inplace_hint_declined: false,
             inplace_place_declined: false,
+            fresh_enum_field: false,
             rebuild_watch: Vec::new(),
             rebuild_watch_hit: false,
             in_tuple_lhs: false,
