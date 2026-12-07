@@ -760,6 +760,10 @@ pub fn bound_from_fresh_call(e: el::El, vars: el_vars::Vars, op: ir::Node, v: in
           }
           true
         },
+        NdBlock { block } => {
+          bn = block[0]!.name;
+          bn == "reading file" || bn == "Vector comprehension" || bn == "reduce" || bn == "iter_vec" || bn == "predicted_vec_call"
+        },
         _ => false
       }
     },
@@ -1415,6 +1419,17 @@ pub fn syn_bound_from_fresh_call(e: el::El, n: integer, name: text) -> boolean {
                 return true;
               }
             },
+            _ => {}
+          }
+        }
+      },
+      SVarAttr { attr: va } => if va == "read" { return true; },
+      SMember { name: ma } => if ma == "#read" { return true; },
+      SBin { op: bop, l: bl } => {
+        if bop == "as" && bl != null {
+          match e.p.nodes[bl!] {
+            SVarAttr { attr: va } => if va == "read" { return true; },
+            SMember { name: ma } => if ma == "#read" { return true; },
             _ => {}
           }
         }

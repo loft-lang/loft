@@ -64,6 +64,16 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   release frees its closure record, never those stores, and the graphs do not veto a finding
   about them.  The caller's take-over (`capture_takeover`) reads as the owner's store handed on.
   `LOFT_RECORDS_NO_FACTORY_CAPTURE=1` and `LOFT_RECORDS_NO_TAKEOVER=1` read them as the ops.
+  A captured FN-REF parameter's argument is the closure record the caller's fn-ref owns, so
+  one store can be one fn-ref's own record and another's borrow: which fn-refs borrow it is
+  kept per holder (`fn_borrowed`, set where a fn-ref is bound to a factory's answer), and a
+  borrowing fn-ref's release ends none of it, holds none of it for a drop, and is never the
+  record an identity test (`OpDistinctStore`, `OpFnRefDetachShared`) compares — two records,
+  one borrowing the other's store, are distinct.
+- **Bind, a fn-ref known to hold one lambda** — the variable table's `fn_lambda_of(f) = L` says
+  every value bound to `f` is `L`'s closure; `f`'s release then runs `L`'s record cascade and a
+  call through `f` calls `L` directly.  A bind of any other value to such an `f` (null aside) is
+  a `wrong-end`: the release would end that store as a record of the wrong type.
   The static escape move (a "capture escape move" block: the closure's owner slot takes the
   capture's store, then the owner lets go) reads the same way, and only where the block does
   that hand-over; from then on the owner's re-mint ends no alias of its store and its free —
@@ -235,6 +245,10 @@ back holds the closure record its caller built, though a function type names no 
 whose summary answers a view of its arguments (`fn pass(f) -> fn(…) { f }`) is read through
 that summary, so the holder and the record's own local are two names for one store
 (`LOFT_RECORDS_NO_FN_RETURN=1` reads such an answer as holding nothing).
+A closure a callee builds and answers (`fn mkf(…) -> fn(…) { …; fn(…) { … } }`, summary
+`Fresh`) is a store of its own, as a fn-ref copied out of a field is: the fn-ref bound to it
+releases it or hands it on (`LOFT_RECORDS_NO_FN_FRESH=1` reads it as holding nothing, and
+leaves every factory-shared store unowned by any fn-ref).
 A finding names the source line it was first seen at, and a re-free or a use after the end names
 the free that ended the store (`(ended at line L by OpFreeRefIfDistinct(x))`).  Which statement
 of a block is its value is one reading shared with the C writer
@@ -543,6 +557,8 @@ The closure records' releases, each switch bringing back one second free (doc st
 - `LOFT_NO_FDISP_KEEP_TEMP` — a displaced fn-ref snapshot reads as a value use after the scope pass.
 - `LOFT_NO_LOOP_BUFFER_CAPTURE_BORROWS` — a staying record owns a capture rebound from a call buffer.
 - `LOFT_NO_VIEW_TEMP_TRANSITION_GUARD` — a rebind's displaced free releases a frame temporary's store.
+- `LOFT_NO_CAPTURED_VIEW_BORROWS` — a record adopts a view the loop binds again; the frame frees a view.
+- `LOFT_NO_PASS_CAPTURE_IDENTITY` — any record there keeps a pass's own capture from release (a leak).
 - `LOFT_NO_FKEEP_REBUILD_DETACH` — a rebuild's release leaves the `__fkeep_N` snapshot naming the record.  Two closure records
 built over a loop-reassigned capture between the same two assignments group by the store
 they adopt, so one owns it (`capture_adoption`, `@FR-L-CapOne`);
@@ -816,6 +832,13 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
 
 - **Four defects owe their records and checker half** (§ Every new defect; each has its
   compiler cure):
+  - *A capture the loop binds to a fresh store each pass* — cell `L-CapOwn/2835-a-
+    closure-over-a-view-the-loop-binds-again-borrows-it`, cure switch
+    `LOFT_NO_PASS_CAPTURE_IDENTITY=1`.  The sweep reads **MISS** (leak): a loop site's store is
+    one key for the current pass, so the capture made in the pass that built the record marks
+    every later pass's copy `captured_by` it, and the step-end "free unless a record is there"
+    reads them all as held.  Owed: the present arm decides the store held only where the
+    record's capture slot holds that generation and no older one (`slots: #r@off={#k,#k'}`).
   - *A renamed return buffer's lifted tail* — cell `O-Oracle/a-rewritten-enum-tail-in-a-renamed-
     return-buffer-is-lifted-and-freed`.  `own_sweep.py --cell` reads **MISS** (leak).  Owed: a
     `LOFT_NO_*` switch on the cure (inline returns asking for the buffer by position, not by the

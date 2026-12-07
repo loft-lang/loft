@@ -111,7 +111,7 @@ Gate: every unit byte-identical over the corpus and the suite, and the bootstrap
 seed-built binary regenerates a seed equal to the one it was built from.
 
 **Phase 3 — the tool, the subset the switch needs (the interpreter stream, after its gate).**
-The driver's options, `loft test`, and `loft install` with the registry and the lock file:
+The driver's options, `loft test` ([test-runner.md](test-runner.md)), and `loft install` with the registry and the lock file:
 what CI and a release call.  The debugger, the REPL, the language server, `gendoc` and the
 exports follow the switch (strand 8).  Gate: each diffed against the Rust tool's output on the
 same inputs.

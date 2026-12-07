@@ -147,6 +147,9 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     SStructLit { at: fat, name: sn, member, fields: fs, base } => {
       // (Declared below: not built on the first pass, `forward_literal`.)
       if base == null && el_ex_object::forward_literal(e, vars, sn, member, fat) {
+        if member == "" {
+          defer_forward_literal_fields(e, vars, sn, fs);
+        }
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
       if (member != "" && !el::use_exists(e, sn)) || base != null {
@@ -169,6 +172,9 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   // (A struct declared below its literal: not built on the first pass, `forward_literal`.)
   lat = match e.p.nodes[n] { SStructLit { at: sat } => sat, _ => -1 };
   if lat >= 0 && el_ex_object::forward_literal(e, vars, name, qual, lat) {
+    if qual == "" {
+      defer_forward_literal_fields(e, vars, name, fields);
+    }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if el_types::is_open_instance(e, d) || (d >= 0 && el::def(e, d).def_type == el::DT_ENUM_VALUE && el_types::is_open_instance(e, el::def(e, d).parent)) {
@@ -1426,9 +1432,15 @@ pub fn fields_at(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: int
         fc: ir::Node? = null;
         if el_types::is_pointer(at) {
           // A pointer field names the record given, or nothing.
+          ptr_td = match el_types::base(at) { TyReference { n: ptn } => ptn, _ => -1 };
+          val_td = match el_types::base(x.tp) {
+            TyReference { n: vrn } => if el::def(e, vrn).def_type == el::DT_ENUM_VALUE && el::def(e, vrn).parent >= 0 { el::def(e, vrn).parent } else { vrn },
+            TyEnum { n: ven, is_ref } => if is_ref { ven } else { -1 },
+            _ => -1
+          };
           if x.tp is TyNull {
             fc = el_ir::cl(e, "OpNullRefSentinel", []);
-          } else if struct_ref(e, el_types::base(x.tp)) == struct_ref(e, el_types::base(at)) {
+          } else if ptr_td >= 0 && val_td == ptr_td {
             // A pointer field takes a nullable or dense record: its null is the reference
             // sentinel either way (`@FR-L-Null`, `@FR-N-Store`).
             fc = x.code;
@@ -1947,6 +1959,33 @@ pub fn literal_of(e: el::El, node: integer, sd: integer) -> boolean {
 
 // `build_nullable_set_null` (loft#896): the slot `to` set absent — a present payload's heap
 // claims released first (`OpClearKeyed`), then discriminant 0.
+pub fn defer_forward_literal_fields(e: el::El, vars: el_vars::Vars, name: text, fields: vector<integer>) {
+  if !e.first_pass {
+    return;
+  }
+  stub = el::def_nr(e, name);
+  saved_exp = vars.expect;
+  saved_node = vars.expect_node;
+  vars.expect = ir::TyUnknown { n: 0 };
+  vars.expect_node = -1;
+  for fi in fields {
+    match e.p.nodes[fi] {
+      SFieldInit { name: fname, e: fe } => {
+        if fe != null {
+          _ = el_ex_assign::expression(e, vars, fe!);
+          lam = el_ex_object::closure_lambda_at(e, vars, fe!);
+          if stub >= 0 && lam >= 0 {
+            e.deferred_lambda_fields += [el::DeferredLambdaField { stub: stub, field: fname, lambda: lam }];
+          }
+        }
+      },
+      _ => {}
+    }
+  }
+  vars.expect = saved_exp;
+  vars.expect_node = saved_node;
+}
+
 pub fn nullable_set_null(e: el::El, syn: integer, to: ir::Node) -> ir::Node {
   set_null = el_ir::cl(e, "OpSetEnum", [to, ir::NdInt { n: 0 }, ir::NdEnum { ord: 0, tp: el_schema::NO_TYPE }]);
   kt = el::def(e, syn).known_type;
@@ -2284,14 +2323,6 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
     if vpr >= 0 && literal_place_read(e, vars, x.code, vpr, vpl) {
       vars.lit_declined = "variant_reads_place";
     }
-  }
-  // `place_demote` (`@FR-R-Demote`, the place clause): a literal written into this out-of-line
-  // field whose own out-of-line field is given the field's child (`h.next = N { …, next:
-  // h.next }`) moves the old child's payload instead of copying it, behind the place read the
-  // literal hoists first (`#330`) — neither carried: refused by name.
-  if literal && sets_child_from(e, x.code, el_ir::unspan(field)) {
-    el::refuse(e, "an out-of-line field of a literal given the place it is written into (the place demote)");
-    return null;
   }
   if !literal {
     xc = el_ir::unspan(x.code);

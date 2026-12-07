@@ -25,12 +25,23 @@ impl Run<'_> {
         {
             let own: BTreeSet<SKey> = Self::stores_of(&Self::pts(st, v))
                 .into_iter()
-                .filter(|k| !self.factory_shared.contains(&k.site))
+                .filter(|k| !self.borrowed_by(v, *k))
                 .collect();
             self.end_only(st, v, how, report, Some(&own));
             return;
         }
         self.end_only(st, v, how, report, None);
+    }
+
+    /// Does fn-ref `v` reach store `k` only as a borrow through a factory's capture (@C180)?
+    /// A closure record a fresh fn answer made (`fn_fresh_sites`) is borrowed only by the
+    /// holders bound to a factory's answer over it (`fn_borrowed`); any other shared store is
+    /// borrowed by every fn-ref.
+    pub(super) fn borrowed_by(&self, v: u16, k: SKey) -> bool {
+        if self.fn_borrowed.get(&v).is_some_and(|b| b.contains(&k)) {
+            return true;
+        }
+        self.factory_shared.contains(&k.site) && !self.fn_fresh_sites.contains(&k.site)
     }
 
     /// [`Self::end`], limited to the stores in `only` when it is given.

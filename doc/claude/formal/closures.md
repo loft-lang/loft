@@ -116,6 +116,7 @@ available). A bare `f` (a function's name used as a value) is a first-class func
                  hooks first, once (loft#1606).
                  A captured PARAMETER is the caller's store, so the defining frame has no
                  release to hand over — but the record can still outlive the store's owner.
+                 A fn-ref parameter is one: the closure record it holds is the caller's.
                  A function whose returned closure captures a heap parameter therefore
                  BORROWS that parameter: its return names it (@FR-O-Borrow), and at the call
                  the result borrows the ARGUMENT.  Where that result reaches a holder that

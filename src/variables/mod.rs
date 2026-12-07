@@ -7086,6 +7086,16 @@ impl Function {
             .or_insert(l);
     }
 
+    /// An instance's copy of the variable table names the instance's lambda where the template
+    /// named `from` (`instantiate_template_lambda`): the fact follows the node it describes.
+    pub fn remap_fn_lambda(&mut self, from: u32, to: u32) {
+        for l in self.fn_lambda_map.values_mut() {
+            if *l == from {
+                *l = to;
+            }
+        }
+    }
+
     /// The one capturing lambda fn-ref local `fn_ref` is ever assigned, if that is all it holds.
     pub fn fn_lambda_of(&self, fn_ref: u16) -> Option<u32> {
         self.fn_lambda_map

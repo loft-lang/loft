@@ -172,7 +172,7 @@ table and is listed here as what the table is still for.
 | F4 | **a generator that walks** a vector its caller moves between two steps | the walk's frame is suspended while the mover runs | `probes/f4-*`: the caller holding the place for the generator, by hand |
 | F5 | **nested walks** of one vector, and a slice walk whose END moves | one move, several places; a place with two numbers | `probes/f5-*`: two and three levels; `c10-shared-cursor/full/f10` by hand |
 | F6 | **a move two calls deep** and through a function value holding one function (`w6`, @C187) | the form must reach through every call between | `probes/f6-*` |
-| F7 | **a keyed cursor's change stamp** (`c10-shared-cursor.md`): it resumes by key and uses a stamp on the collection to skip the seek | a run-time check, but one that hides nothing: resuming by key is the meaning | measure the seek at every step against the stamp; the owner decides whether the stamp stays |
+| F7 | **a keyed walk's resume** (`c10-shared-cursor.md` planned a change stamp on the collection; none was built): a body that cannot write the collection steps by position; one that can steps by key, from a per-thread hint of its last tree position that one key compare checks before each use, and seeks the key otherwise (`btree::step_by_key`, `loft_bt_step_by_key`) | a run-time check, but one that hides nothing: resuming by key is the meaning, and the hint holds no fact a program depends on | measured in open question 3 |
 
 ## Phases
 
@@ -217,7 +217,18 @@ Each cell that graduates becomes a suite cell under its rule with a `@falsified-
    the five programs that do not compile?  In the 245 real-code programs that compile, yes
    (finishing.md § What real code does); `crawler`, the game's `main.loft` and the five
    programs still do not compile.
-3. F7: is a change stamp that only skips a seek run-time logic to remove?
+3. F7: is a change stamp that only skips a seek run-time logic to remove?  Answered: no stamp
+   exists, and the hint that took its place stays.  Seeking at every step instead gives the same
+   answers (the `I-Resume` cells and @PLN236 `full/f13`, `f14`, both backends) and costs 1.6× on
+   the interpreter, 5.5× native (finishing.md § F7, measured).  A change stamp would cost every
+   write into every keyed collection a counter bump to save what the hint saves with one compare.
+4. Where is the count of registered walks held?  The rewrite census (a PR step, seconds) holds
+   the benches at zero.  The selfhost's walks sit in two programs: `selfhost/compare/scoped.loft`
+   (19 walks, 77 s for the census on the release binary) and `selfhost/front/cgen.loft` (14,
+   71 s); the other compiling entry programs hold none or one, at 16 s and up.  The count is
+   the same on a second run, and `LOFT_NO_WALK_APART_CALLS=1` raises `scoped`'s to 40.  The
+   owner's call: a PR step over the two programs, a nightly step over every entry program, or
+   no ratchet.
 
 ## Cross-arc dependencies
 

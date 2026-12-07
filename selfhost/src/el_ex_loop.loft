@@ -2041,37 +2041,29 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       dest = el_ir::cl(e, "OpGetField", [ir::NdVar { n: pre_db }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }]);
     }
   }
+  ren_bsrc = -1;
   if reads_dest && (arg_vec_dest || deferred_repoint) {
     bsrc = el_vars::create_unique(vars, "build_src", ir::TyVector { inner: elem_tp, dep: [] });
     el_vars::set_defined(vars, bsrc);
     snap_ops = el_ex_pattern::literal_store(e, vars, bsrc, r) + [el_ir::cl(e, "OpAppendVector", [ir::NdVar { n: bsrc }, ir::NdVar { n: v }, ir::NdInt { n: snap_row }])];
-    x = ex(el_ex_base::rename_var(x.code, v, bsrc), x.tp);
-    snap_fill = el_ex_base::rename_var(snap_fill, v, bsrc);
-    snap_start = el_ex_base::rename_var(snap_start, v, bsrc);
-    if rw != null {
-      rw_v = rw!;
-      rw_v.prelude = [for rpn in rw_v.prelude { el_ex_base::rename_var(rpn, v, bsrc) }];
-      rw_v.steps = [for rsn in rw_v.steps { el_ex_base::rename_var(rsn, v, bsrc) }];
-      rw_v.counter = el_ex_base::rename_var(rw_v.counter, v, bsrc);
-      rw_v.next_init = [for rnin in rw_v.next_init { el_ex_base::rename_var(rnin, v, bsrc) }];
-      rw = rw_v;
-    }
-    if ss != null {
-      ss_v = ss!;
-      ss_v.init = el_ex_base::rename_var(ss_v.init, v, bsrc);
-      ss = ss_v;
-    }
-    nx = el_ex_base::rename_var(nx!, v, bsrc);
-    cheads = [for chn in cheads { el_ex_base::rename_var(chn, v, bsrc) }];
-    if fc != null {
-      fc = el_ex_base::rename_var(fc!, v, bsrc);
-    }
-    b = ex(el_ex_base::rename_var(b.code, v, bsrc), b.tp);
-    conv_body = el_ex_base::rename_var(conv_body, v, bsrc);
-    rs_kr.setup = [for rsn2 in rs_kr.setup { el_ex_base::rename_var(rsn2, v, bsrc) }];
-    rr_kr.start = el_ex_base::rename_var(rr_kr.start, v, bsrc);
+    ren_bsrc = bsrc;
   }
-  steps: vector<ir::Node> = [el_ir::v_set(step_v, nx!)];
+  x_code = if ren_bsrc >= 0 { el_ex_base::rename_var(x.code, v, ren_bsrc) } else { x.code };
+  sfill_code = if ren_bsrc >= 0 { el_ex_base::rename_var(snap_fill, v, ren_bsrc) } else { snap_fill };
+  sstart_code = if ren_bsrc >= 0 { el_ex_base::rename_var(snap_start, v, ren_bsrc) } else { snap_start };
+  rw_init_ops = if ranged {
+    if ren_bsrc >= 0 { [for rwi in el_ex_pattern::range_init(rw!) { el_ex_base::rename_var(rwi, v, ren_bsrc) }] } else { el_ex_pattern::range_init(rw!) }
+  } else { [] };
+  ss_init_code = if sliced {
+    if ren_bsrc >= 0 { el_ex_base::rename_var(ss!.init, v, ren_bsrc) } else { ss!.init }
+  } else { ir::NdNull };
+  nx_code = if ren_bsrc >= 0 { el_ex_base::rename_var(nx!, v, ren_bsrc) } else { nx! };
+  cheads_ops = if ren_bsrc >= 0 { [for chn in cheads { el_ex_base::rename_var(chn, v, ren_bsrc) }] } else { cheads };
+  b_code = if ren_bsrc >= 0 { el_ex_base::rename_var(b.code, v, ren_bsrc) } else { b.code };
+  cbody_code = if ren_bsrc >= 0 { el_ex_base::rename_var(conv_body, v, ren_bsrc) } else { conv_body };
+  rs_setup_ops = if ren_bsrc >= 0 { [for rsn2 in rs_kr.setup { el_ex_base::rename_var(rsn2, v, ren_bsrc) }] } else { rs_kr.setup };
+  rr_start_code = if ren_bsrc >= 0 { el_ex_base::rename_var(rr_kr.start, v, ren_bsrc) } else { rr_kr.start };
+  steps: vector<ir::Node> = [el_ir::v_set(step_v, nx_code)];
   if keyed || snap {
     steps += [el_ir::v_if(el_ex_walk::item_absent_node(e, step_v, elem), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull)];
   } else if gen {
@@ -2090,9 +2082,9 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   if step_v != lv {
     steps += [el_ir::v_set(lv, ir::NdVar { n: step_v })];
   }
-  steps += cheads;
+  steps += cheads_ops;
   if fc != null {
-    steps += [fc!];
+    steps += [if ren_bsrc >= 0 { el_ex_base::rename_var(fc!, v, ren_bsrc) } else { fc! }];
   }
   if made_tup {
     if fill_count >= 0 {
@@ -2110,7 +2102,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       tsets += [el_ir::cl(e, el_ex_object::tuple_set_op(el_types::base(tm)), [ir::NdVar { n: celm }, ir::NdInt { n: tfs[tm#index]!.position }, ir::NdTupleGet { var: comp, idx: tm#index }])];
     }
     tek = ir::NdInt { n: r.vec_known };
-    steps += [el_ir::v_set(comp, b.code), el_ir::v_set(celm, el_ir::cl(e, "OpNewRecord", [dest, tek, ir::NdInt { n: 65535 }])), el_ir::v_block(tsets, ir::TyVoid, "tuple_elem_set"), el_ir::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, tek, ir::NdInt { n: 65535 }])];
+    steps += [el_ir::v_set(comp, b_code), el_ir::v_set(celm, el_ir::cl(e, "OpNewRecord", [dest, tek, ir::NdInt { n: 65535 }])), el_ir::v_block(tsets, ir::TyVoid, "tuple_elem_set"), el_ir::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, tek, ir::NdInt { n: 65535 }])];
   } else if made {
     if fill_count >= 0 {
       el::refuse(e, "a range comprehension that fills or unrolls a constant");
@@ -2125,9 +2117,9 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       if el::def(e, made_d).name.starts_with("__tuple<") { el_ir::v_block([mcp], ir::TyVoid, "tuple_elem_set") } else { mcp }
     };
     // (A record body answers its record: the body's block is typed without the work ref.)
-    body_code = b.code;
+    body_code = b_code;
     if made_d >= 0 {
-      match b.code {
+      match b_code {
         NdBlock { block } => {
           bb = block[0]!;
           bb.result = [rec_t];
@@ -2160,7 +2152,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       steps += [el_ir::v_set(comp, body_code), el_ir::v_set(celm, el_ir::cl(e, "OpNewRecord", [dest, ek, ir::NdInt { n: 65535 }])), wr, el_ir::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, ek, ir::NdInt { n: 65535 }])];
     }
   } else {
-    steps += [el_ir::v_set(comp, conv_body), el_ir::cl(e, push, el_ex_pattern::push_args(e, vars, in_t, dest, ir::NdVar { n: comp }))];
+    steps += [el_ir::v_set(comp, cbody_code), el_ir::cl(e, push, el_ex_pattern::push_args(e, vars, in_t, dest, ir::NdVar { n: comp }))];
   }
   items: vector<ir::Node> = [];
   froot = if len(vars.lit_place) > 0 { -1 } else { el_ex_base::place_root(e, dest) };
@@ -2249,11 +2241,11 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   // (A field's build keeps a range start of more than one statement as a group of its own,
   // as the value form does.)
-  if v < 0 && ranged && len(el_ex_pattern::range_init(rw!)) > 1 {
-    items += [ir::NdInsert { items: el_ex_pattern::range_init(rw!) }, el_ir::v_loop(steps, "For comprehension")];
+  if v < 0 && ranged && len(rw_init_ops) > 1 {
+    items += [ir::NdInsert { items: rw_init_ops }, el_ir::v_loop(steps, "For comprehension")];
     return ex(ir::NdInsert { items: items }, ir::TyVoid);
   }
-  items += if snap { [snap_fill, el_ir::v_set(snap_state, snap_start), el_ir::v_set(idx, ir::NdInt { n: -1 })] } else if keyed && kr!.whole { kr!.pre + [el_ir::v_set(kr!.iter, kr!.start), el_ir::v_set(idx, ir::NdInt { n: -1 })] + rs_kr.setup } else if keyed { match rr_kr.start { NdInsert { items: rri } => rri, _ => [rr_kr.start] } } else if ranged { el_ex_pattern::range_init(rw!) } else if sliced { match ss!.init { NdInsert { items: si } => si, _ => [] } } else if texted { [el_ir::v_set(idx, ir::NdInt { n: 0 }), el_ir::v_set(ttv, x.code), el_ir::v_set(tpos, ir::NdInt { n: 0 })] } else if gen { [if gheld >= 0 { ir::NdNull } else { el_ir::v_set(gvar, x.code) }] } else if ref_vec { [el_ir::v_set(idx, ir::NdInt { n: -1 })] } else { [el_ir::v_set(vec, x.code), el_ir::v_set(idx, if rev { el_ir::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]) } else { ir::NdInt { n: -1 } })] };
+  items += if snap { [sfill_code, el_ir::v_set(snap_state, sstart_code), el_ir::v_set(idx, ir::NdInt { n: -1 })] } else if keyed && kr!.whole { kr!.pre + [el_ir::v_set(kr!.iter, kr!.start), el_ir::v_set(idx, ir::NdInt { n: -1 })] + rs_setup_ops } else if keyed { match rr_start_code { NdInsert { items: rri } => rri, _ => [rr_start_code] } } else if ranged { rw_init_ops } else if sliced { match ss_init_code { NdInsert { items: si } => si, _ => [] } } else if texted { [el_ir::v_set(idx, ir::NdInt { n: 0 }), el_ir::v_set(ttv, x_code), el_ir::v_set(tpos, ir::NdInt { n: 0 })] } else if gen { [if gheld >= 0 { ir::NdNull } else { el_ir::v_set(gvar, x_code) }] } else if ref_vec { [el_ir::v_set(idx, ir::NdInt { n: -1 })] } else { [el_ir::v_set(vec, x_code), el_ir::v_set(idx, if rev { el_ir::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]) } else { ir::NdInt { n: -1 } })] };
   items += [el_ir::v_loop(steps, "For comprehension")];
   if deferred_repoint {
     items += [el_ir::v_set(v, dest)];
