@@ -1181,6 +1181,43 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
+    /// `@FR-F-ParamHeap`, implemented as a move (`variants`): a moved variant `f@mv<mask>` is
+    /// handed the store of each parameter its mask names, so that store is the frame's own —
+    /// made at entry, released on every exit that does not answer it, an answer that is fresh
+    /// to the caller — in the records and in the heap graphs alike.  A nullable one may be null.
+    fn own_moved_params(&mut self, st: &mut State) {
+        let def = self.data.def(self.d_nr);
+        let mask = def.moved_params();
+        if mask == 0 {
+            return;
+        }
+        let line = def.position().line;
+        for (i, &p) in self.params.clone().iter().enumerate() {
+            if i >= 64 || mask & (1 << i) == 0 {
+                continue;
+            }
+            let site = self.sites.len() as u32;
+            self.sites.push(SiteRec {
+                origin: Some(Origin::Mint),
+                line,
+                ..Default::default()
+            });
+            let k = Self::fresh(st, site);
+            if let Some(info) = st.stores.get_mut(&k) {
+                info.live.insert(p);
+                if let Some(c) = info.cover.as_mut() {
+                    c.insert(p);
+                }
+            }
+            let mut pts: Pts = [Pt::Store(k)].into();
+            if matches!(def.variables.tp(p), crate::data::Type::Optional(_)) {
+                pts.insert(Pt::Null);
+            }
+            st.vars.insert(p, pts);
+            st.shapes.own_param(p, site);
+        }
+    }
+
     fn site(&mut self, node: &Value, origin: Origin) -> u32 {
         let key = std::ptr::from_ref(node) as usize;
         if let Some(&s) = self.site_of.get(&key) {
@@ -1615,6 +1652,7 @@ fn run_fn<'a>(
     standdown_drops(data, vars, &body, &mut Vec::new(), &mut run.standdown_drops);
     released_records(data, vars, &body, &mut run.released_records);
     closure_records(data, vars, &body, &mut run.fn_record, &mut run.leaving);
+    run.own_moved_params(&mut st);
     if let Some((mut s, value)) = run.eval(&body, st) {
         run.answer = run.answer.join(run.summary_of(&value.pts));
         run.leaving(&s, &value, Run::tail_var(&body));

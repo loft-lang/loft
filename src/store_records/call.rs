@@ -1686,6 +1686,26 @@ impl Run<'_> {
             };
             return Some((s, val));
         }
+        // A moved variant (`variants`, `@FR-F-ParamHeap` as a move) is handed the store of each
+        // argument its mask names: the callee releases it or answers it, so the caller holds it
+        // no longer (`Run::own_moved_params` is the callee's half).
+        let moved = def.moved_params();
+        if moved != 0 {
+            for (i, v) in vals.iter().enumerate() {
+                if i >= 64 || moved & (1 << i) == 0 {
+                    continue;
+                }
+                for k in Self::stores_of(&v.pts) {
+                    if let Some(info) = s.stores.get_mut(&k)
+                        && info.status & LIVE != 0
+                    {
+                        info.status = (info.status & !LIVE) | HANDED;
+                        info.live.clear();
+                        info.alts.clear();
+                    }
+                }
+            }
+        }
         let val = match self.summaries.get(&d).copied().unwrap_or(Summary::Unknown) {
             Summary::Bottom => Val::null(),
             Summary::Unknown => Val::unknown(),

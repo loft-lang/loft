@@ -748,17 +748,33 @@ the parameter only whole — not a view of it, not in an arm of a value `if` (th
 temporary's bind copies an owned local), never rebinding it (`(F-ParamRebind)` keeps an entry
 store forever), and on at least one exit (an always-fresh answer gains nothing).
 `@FR-R-Rebind` has the first claim: where the local's own record can be the buffer, the write
-is in place and costs no store, so `rebind_place` reads a moved call as its origin and, when
-it admits, names the origin again.  What S4a takes is therefore the nullable local
-(`t: Tree? = insert_rec(t, k)`) and callees `@FR-R-Rebind` declines.  Guard
+is in place and costs no store.  Its other conditions are read on the settled IR only, so
+`variants::decide` leaves it every non-null local handed to a callee that fills an unpromoted
+`__retbuf` (a variant made there and then not called was dead code the census counted: M2/M3
+rose by 13 in the first build).  What S4a takes is therefore the nullable local
+(`t: Tree? = insert_rec(t, k)`) and callees with no such buffer.  Guard
 `tests/scripts/239-a-local-stored-back-moves-its-store-into-the-callee.loft` (m1–m3 moved,
 r1–r3 in place, k1–k8 declined, v1), IR and byte-code pins in `tests/answer_guards.rs`, receipt
 `tests/falsified/239-a-local-stored-back-moves-its-store-into-the-callee.patch` (the caller
 still releasing the displaced store).  Switch: `LOFT_NO_MOVED_VARIANT=1`.
-Open: S4b, the field store-back.  `@FR-R-HostStore` already proves the answer is the child or
-a record minted into the host's store; its remaining `OpDistinctStore` guard covers a host
-that is not a heap store and a callee that rebinds its argument, so removing it first needs a
-usage sentinel showing whether a write-back host is ever a stack record or null.
+
+*Record (2026-12-07) — S4b, the field store-back's release, built* (tuxedo-performance).  The
+sentinel question first: a write-back host is never a stack record, but it is null at run time
+where its type is nullable — a write to a field of null does nothing, the callee's buffer is
+null and it mints its own store, which the `if OpDistinctStore(r, h) OpFreeRefIfDistinct(r,
+__ref_N)` after the adopt releases.  So that release goes (`host_store::answer_in_host`) where
+the host is not null at the call — by its type, or by a leading `if h == null { return … }`
+after which nothing writes `h` (`guarded_after`; this covers a moved variant's `_mv_N` as well
+as a parameter) — and the callee never writes the argument's slot (a rebound argument answers a
+store of the callee's own).  Guard
+`tests/scripts/239-a-field-stored-back-in-a-non-null-host-keeps-no-store-test.loft` (s1, s2
+removed; k1–k5 kept: a null host in a loop, a late guard, a rebound host, a host handed
+through, a rebinding callee), pin in `tests/answer_guards.rs`, receipt
+`tests/falsified/239-a-field-stored-back-in-a-non-null-host-keeps-no-store-test.patch` (every
+host taken as non-null: the null host's minted store leaks).  Switch:
+`LOFT_NO_HOST_STORE_STATIC=1`.  q3 answers `50 20 2` on both backends.
+Open: `vector_call_rebind`, `fnref_call_rebind` and `host_result`, each its own sub-step; the
+moved variant takes record parameters only.
 
 **S5 — bound use: the move body when the argument is dead after, the copy body when it is live
 (M).** The rest of G1 and G3 (`get_free_vars.rs:970`, `:1057`, `pair_literal_buffers`,

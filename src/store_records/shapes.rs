@@ -581,6 +581,20 @@ impl Shapes {
         Shapes::Set([g].into())
     }
 
+    /// A moved variant's parameter `p` (`Run::own_moved_params`): its node is a store this
+    /// frame owns, made at `site`, not the caller's.
+    pub(super) fn own_param(&mut self, p: u16, site: u32) {
+        if let Shapes::Set(gs) = self {
+            *self = Self::from_graphs(std::mem::take(gs).into_iter().map(|mut g| {
+                if let Tgt::Node(n) = g.get(p) {
+                    g.nodes[n as usize].param = u16::MAX;
+                    g.nodes[n as usize].site = site;
+                }
+                g
+            }));
+        }
+    }
+
     pub(super) fn active(&self) -> bool {
         !matches!(self, Shapes::Off)
     }
