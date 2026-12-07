@@ -281,6 +281,8 @@ impl Parser {
         let root = |v: &Value| {
             self.replace_place_of(v)
                 .map(|raw| resolve_full_place(&raw, links, aliases).root)
+                .or_else(|| self.result_buffer_root(v, links, aliases))
+                .or_else(|| self.built_value_root(caller, v, links, aliases))
         };
         let (Some(ra), Some(rb)) = (root(a), root(b)) else {
             let why = self.unplaced_argument(a, b);
@@ -318,6 +320,64 @@ impl Parser {
             }
         }
         Ok(rests_on)
+    }
+
+    /// @PLN241 P1a — where a call's result lives when the callee delivers it through a hidden
+    /// return buffer: the store of the place the caller hands as that buffer, so the result
+    /// is apart from everything that place is apart from.  A callee that returns a place
+    /// (`-> &`) has no buffer and answers `None`, as does an argument that is no call:
+    /// both stay unplaced, the refusing direction.  `LOFT_NO_WALK_APART_RESULT=1` answers
+    /// `None` for every call.
+    fn result_buffer_root(
+        &self,
+        v: &Value,
+        links: &HashMap<u16, ReplacePlace>,
+        aliases: &HashMap<u16, ReplacePlace>,
+    ) -> Option<u16> {
+        if crate::env_once!(std::env::var("LOFT_NO_WALK_APART_RESULT").is_ok_and(|v| v != "0")) {
+            return None;
+        }
+        let Value::Call(d, args) = v.unspan() else {
+            return None;
+        };
+        let at = self.data.def(*d).hidden_return_buffer_attr()?;
+        let raw = self.replace_place_of(args.get(at)?)?;
+        Some(resolve_full_place(&raw, links, aliases).root)
+    }
+
+    /// @PLN241 P1a — where a built value lives: a block that opens a store of its own
+    /// (`OpDatabase` on a variable of the block) and ends in a place rooted at that store.
+    /// That variable is new at this argument, so no other argument is rooted at it; what the
+    /// value holds that points elsewhere is a stored reference, which `arguments_apart`
+    /// refuses by the root's type.  A block that ends in any other place — an existing
+    /// variable, a store it did not open — answers `None`, the refusing direction.
+    /// `LOFT_NO_WALK_APART_BUILT=1` answers `None` for every block.
+    fn built_value_root(
+        &self,
+        caller: u32,
+        v: &Value,
+        links: &HashMap<u16, ReplacePlace>,
+        aliases: &HashMap<u16, ReplacePlace>,
+    ) -> Option<u16> {
+        if crate::env_once!(std::env::var("LOFT_NO_WALK_APART_BUILT").is_ok_and(|v| v != "0")) {
+            return None;
+        }
+        let Value::Block(b) = v.unspan() else {
+            return None;
+        };
+        let (tail, ops) = b.operators.split_last()?;
+        let raw = self.replace_place_of(tail)?;
+        let root = resolve_full_place(&raw, links, aliases).root;
+        let vars = &self.data.def(caller).variables;
+        let opened = |s: u16| {
+            ops.iter().any(|op| {
+                matches!(op.unspan(), Value::Call(d, a)
+                    if self.data.def(*d).name() == "OpDatabase"
+                        && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == s))
+            })
+        };
+        let bases = store_bases(vars, root)?;
+        (!bases.is_empty() && bases.iter().all(|s| opened(*s))).then_some(root)
     }
 
     /// @PLN241 P1a — may a call this compilation does not hold reach `d`?  The standard
