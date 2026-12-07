@@ -159,7 +159,10 @@ impl Parser {
         let link = if param {
             matches!(self.vars.tp(v).base(), Type::RefVar(_))
         } else {
+            // `(F-Order)` — on pass 1 a link bound only to fields of a type declared below is
+            // not lowered yet, but its `&` binds gave it link facts.
             self.vars.is_amp_link(v)
+                || (self.first_pass && self.slot_links.get(self.context, name).is_some())
         };
         if !link {
             return None;

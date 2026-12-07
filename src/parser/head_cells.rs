@@ -40,6 +40,12 @@ fn head_target(data: &Data, tp: &Type) -> Option<u32> {
     let t = match inner.base() {
         Type::Reference(t, _) if data.def_type(*t) == DefType::Struct => *t,
         Type::Enum(t, true, _) if data.def_type(*t) == DefType::Enum => *t,
+        // A stub its declaration below has adopted since pass 1 typed the local (`(F-Order)`).
+        Type::Unknown(t)
+            if *t != 0 && matches!(data.def_type(*t), DefType::Struct | DefType::Enum) =>
+        {
+            *t
+        }
         _ => return None,
     };
     (!data.def(t).name().starts_with("__") && data.on_size_cycle(t)).then_some(t)
@@ -65,7 +71,11 @@ impl Parser {
             && self.vars.exists(v)
             && !self.vars.is_argument(v)
             && (self.vars.head_cell(v) != u32::MAX
-                || head_target(&self.data, self.vars.tp(v)).is_some())
+                || head_target(&self.data, self.vars.tp(v)).is_some()
+                // `(F-Order)` — a type declared below is judged by `mint_head_cells`.
+                || (self.first_pass
+                    && (self.names_undeclared_type(self.vars.tp(v))
+                        || matches!(self.vars.tp(v).base(), Type::Unknown(0)))))
     }
 
     /// Is `tp` a head node's struct-enum slot, `E?` held as a child — whose read already names
@@ -153,6 +163,7 @@ impl Parser {
     pub(crate) fn mint_head_cells(&mut self) {
         // A link that also names something other than a field (a variable, a place return of a
         // `&` parameter) keeps every local it names in its frame slot: one link, one shape.
+        self.settle_unresolved_binds();
         let links = std::mem::take(&mut self.head_links);
         let vetoed: Vec<(u32, u16)> = links
             .iter()
@@ -178,7 +189,9 @@ impl Parser {
             if !vars.exists(v) || vars.is_argument(v) || vars.head_cell(v) != u32::MAX {
                 continue;
             }
-            let Some(t) = head_target(&self.data, &vars.tp(v).clone()) else {
+            // `(F-Order)` — a local pass 1 could not type takes the type of the item below.
+            let tp = self.late_local_type(f, v);
+            let Some(t) = head_target(&self.data, &tp) else {
                 continue;
             };
             // A struct-enum local moves only where a link that names it is re-pointed into a
@@ -191,7 +204,7 @@ impl Parser {
             {
                 continue;
             }
-            let dense = !matches!(vars.tp(v), Type::Optional(_));
+            let dense = !matches!(tp, Type::Optional(_));
             let name = format!("__head<{}>", self.data.def(t).name());
             let mut cell = self.data.def_nr(&name);
             if cell == u32::MAX {
@@ -206,6 +219,7 @@ impl Parser {
                 .set_head_cell(v, cell, dense);
         }
         self.head_copied.clear();
+        self.late_local_sources.clear();
         for (f, link, v) in links {
             let field = self.data.definitions[f as usize].variables.head_cell(v) != u32::MAX;
             if let Some(facts) = self.slot_links.get_mut(f, &link) {

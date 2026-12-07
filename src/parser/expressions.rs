@@ -4431,6 +4431,10 @@ use a separate collection or add after the loop"
             self.head_links.push((self.context, link, *src));
             return;
         }
+        // `(F-Order)` — a field read off a node type declared below is judged once it is known.
+        if self.defer_unresolved_bind(*v, rhs) {
+            return;
+        }
         let field = self.child_rec_place(rhs).is_some()
             || self.tagged_element_place(rhs)
             || matches!(rhs.unspan(), Value::Call(d, _)
@@ -5135,6 +5139,7 @@ use a separate collection or add after the loop"
         let place_fact = std::mem::take(&mut self.operand_fact);
         let outer_snapshot = self.tuple_self_snapshot.take();
         self.last_forward_call = None;
+        self.last_forward_value = None;
         self.assign_rhs_link = false;
         let tp = self.parse_assign_op_inner(code, op, f_type, to, parent_tp, var_nr, skip_validate);
         // `@FR-B-Ref-Write` — a `&` RECORD link (`l = &h.a`) is written through by every value
@@ -5169,6 +5174,13 @@ use a separate collection or add after the loop"
         {
             let (dst, rhs) = (*dst, rhs.clone());
             self.mark_const_view(dst, &rhs, false);
+        }
+        if self.first_pass && op == "=" {
+            let rhs = match to.unspan() {
+                Value::Var(dst) => bound_rhs(code, *dst),
+                _ => None,
+            };
+            self.note_forward_bind(to, rhs);
         }
         self.note_late_call_join(op, to);
         self.rebind_local_heap_param(code, op, to, var_nr);
@@ -6167,6 +6179,9 @@ use a separate collection or add after the loop"
             && !rhs_link
             && matches!(to.unspan(), Value::Var(_))
             && let Value::Var(src) = code.unspan()
+            // `(F-Order)` — `x = x` is no copy: it is the destination a value pass 1 cannot
+            // build yet (a literal or call of an item declared below) left in place.
+            && !matches!(to.unspan(), Value::Var(t) if t == src)
             && self.head_candidate(*src)
         {
             self.head_copied.push((self.context, *src));
@@ -6512,6 +6527,9 @@ use a separate collection or add after the loop"
         let snapshot_len = std::mem::replace(&mut self.build_snapshot_len, prev_snapshot_len);
         self.amp_head = AmpHead::No;
         self.expected = prev_read_target;
+        if op == "=" && !self.amp_pending {
+            self.refuse_null_into_dense_head(to, &s_type);
+        }
         if let Some(steps) = self.ref_tuple_whole_write(op, to, code, &s_type) {
             *code = steps;
             return Type::Void;
@@ -6672,6 +6690,7 @@ use a separate collection or add after the loop"
             if let Value::Var(src) = code.unspan() {
                 self.note_linked_local(*src);
             }
+            self.note_dense_head_link(var_nr, code);
             // C18 step 3 — a local that keeps its frame slot cannot share a link with a field.
             if !self.first_pass
                 && let (Value::Var(link), Value::Var(src)) = (to.unspan(), code.unspan())
@@ -6780,7 +6799,10 @@ use a separate collection or add after the loop"
                                 | Type::Function(..)
                         )
                         || (var_nr != u16::MAX
-                            && matches!(self.vars.tp(src).base(), Type::Enum(_, true, _))) =>
+                            && matches!(self.vars.tp(src).base(), Type::Enum(_, true, _)))
+                        // `(F-Order)` — a local of a type declared below links as it will
+                        // once the type is known, or pass 2 reads the link as a retype.
+                        || (self.first_pass && self.names_undeclared_type(self.vars.tp(src))) =>
                 {
                     Some(src)
                 }
@@ -7299,7 +7321,15 @@ use a separate collection or add after the loop"
         // for the scalar slot; a HEAP slot's `= null` is asked where it LOWERS, which is the
         // only place the five things that spelling can mean are told apart (loft#1404 —
         // `Parser::copy_ref`).
-        if s_type == Type::Null && op == "=" && !crate::data::is_dbref(f_type) {
+        // A `&` link to a record is no scalar slot either: a whole `null` through it is refused
+        // as a retype of the link (`Variables::change_var_type`), so there is no store to warn
+        // about — and pass 1 refuses it before this pass runs when the record is declared above
+        // (`(F-Order)`).
+        if s_type == Type::Null
+            && op == "="
+            && !crate::data::is_dbref(f_type)
+            && !matches!(f_type.base(), Type::RefVar(inner) if crate::data::is_dbref(inner))
+        {
             // loft#1616 — a `text?` local promoted to a hidden `&text` work buffer keeps its `?`
             // (`@FR-N-Shape`): the store is converted against the NULLABLE slot it is, which
             // lowers `null` to the sentinel without reporting an `@FR-N-Store` breach.

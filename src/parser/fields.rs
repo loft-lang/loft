@@ -173,7 +173,11 @@ impl Parser {
                 return self.field(code, vec_tp);
             }
         }
-        if let Type::Unknown(_) | Type::Never = tp {
+        // `(F-Order)` — on pass 1 a `τ?` or `&τ` of a `τ` not declared yet is as unknown as a
+        // bare one: read as `l` itself, `cur = &l.next` linked the whole local.
+        let pending = self.first_pass
+            && matches!(tp.peel_link().peel_optional().0, Type::Unknown(_));
+        if pending || matches!(tp, Type::Unknown(_) | Type::Never) {
             // @P376 — `Type::Never` is the poison an errored struct construction
             // (`p = Plyer { … }` with an unknown `Plyer`) assigns to its
             // variable.  Recover exactly like an unknown field access but
@@ -193,8 +197,13 @@ impl Parser {
             // so the receiver's real problem was never reported, and a forward
             // reference to a tuple-returning function (legal, and Unknown on
             // pass 1 by design) could not be tuple-accessed at all.
-            if self.lexer.has_identifier().is_none() {
+            let member = self.lexer.has_identifier();
+            if member.is_none() {
                 self.lexer.has_integer();
+            }
+            if self.first_pass {
+                let member = member.filter(|_| !self.lexer.peek_token("("));
+                self.note_unresolved_read(code, member);
             }
             // @P281 — when the dot-access is followed by `(args)`
             // (i.e., `s.method(arg1, arg2)`), the parser must
@@ -228,7 +237,7 @@ impl Parser {
             // `assign_var_nr` returns u16::MAX and `change_var` skips the
             // type update.
             *code = Value::Drop(Box::new(code.clone()));
-            return tp;
+            return if pending { Type::Unknown(0) } else { tp };
         }
         let mut t = tp;
         // @PLN115 S6 — capture the member name's position for the resolution index,

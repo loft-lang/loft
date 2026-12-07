@@ -1204,6 +1204,27 @@ pub struct Parser {
     /// link name, local)`: the local gets its head node only when every link that names it
     /// names fields alone (`mint_head_cells`), and the link's slot facts are settled then.
     head_links: Vec<(u32, String, u16)>,
+    /// `(F-Order)` — pass 1's last field read off a receiver whose type was not declared yet
+    /// (`l.next` with `struct L` below): the local it starts at and the field names, one per
+    /// `.`, which the read's `Value::Drop` chain no longer spells (`Parser::note_unresolved_read`).
+    unresolved_read: Option<(u16, Vec<String>)>,
+    /// `(F-Order)` — pass 1's `&` binds of a local link to such a read, `(function, link name,
+    /// local, field names)`: whether each names a field held out of line is judged once every
+    /// declaration is in (`Parser::settle_unresolved_binds`), so the link's facts are those of
+    /// the same program with the types declared above.
+    unresolved_binds: Vec<(u32, String, u16, Vec<String>)>,
+    /// `(F-Order)` — pass 1's last value of an item declared further down: a call of a function
+    /// (`n_<name>`) or a literal of a struct (its name), `None` after any other call.  Set where
+    /// the value is finished, so an enclosing call or literal replaces it.
+    pub(crate) last_forward_value: Option<String>,
+    /// `(F-Order)` — pass 1's inferred locals bound to such a value whole, `(function, local,
+    /// item)`: the type pass 1 could not give them, read back at its end
+    /// (`Parser::late_local_type`).
+    late_local_sources: Vec<(u32, u16, String)>,
+    /// `(F-Order)` — pass 2's links whose last `&` bind named a DENSE head-node local, `(function,
+    /// link) → local`: a `null` written whole through one is refused as pass 1 refuses it when
+    /// it typed the link `&τ` (`Parser::refuse_null_into_dense_head`).
+    dense_head_link: HashMap<(u32, u16), u16>,
     /// C18 step 3 — pass 1's whole-value binds `x = v` of a head-node candidate `v`, `(function,
     /// v)`: a bind of a whole local copies it (`@FR-B-Copy`) where a bind of a field views it,
     /// so such a local keeps its frame slot.
@@ -2265,6 +2286,7 @@ pub(super) mod exposed_write;
 mod generic_writes;
 mod generics;
 mod head_cells;
+mod forward_links;
 mod hints;
 mod imports;
 pub(crate) mod length_locals;
@@ -2532,6 +2554,11 @@ impl Parser {
             head_cell_last: None,
             head_cell_narrowed: Vec::new(),
             head_links: Vec::new(),
+            unresolved_read: None,
+            unresolved_binds: Vec::new(),
+            last_forward_value: None,
+            late_local_sources: Vec::new(),
+            dense_head_link: HashMap::new(),
             head_copied: Vec::new(),
             head_refused: Vec::new(),
             tuple_param_seeds: Vec::new(),
