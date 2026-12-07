@@ -2593,6 +2593,9 @@ fn a_seed_read_a_month_ago_is_too_old_to_install_with() {
 /// read in this very install, is reported as signed that many days ago.  The same copy with its
 /// signature taken away is an unsigned registry's, whose `updated` promises nothing: it is as
 /// old as its read.  Fails on a build that ages the copy in use from when it was last read.
+///
+/// @falsified-at: d11cddeecc — with `current_since`'s signed arm switched off the install
+/// prints no signed age, and the test fails.
 #[test]
 fn a_replayed_signed_feed_is_as_old_as_its_signature() {
     use loft::registry_cache::{Since, current_age, rfc3339_secs};
