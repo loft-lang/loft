@@ -11,6 +11,7 @@
 //! Runs in [`Parser::after_pass2`], after [`Parser::isolate_replaced_walk_sources`], once every
 //! pass-2 body and monomorphised generic in the compilation unit exists (`@FR-F-Order`).
 
+use super::walk_holder::HolderScope;
 use super::walk_replace::{
     CAPTURE_SLOT_BIT, PlaceStep, ReplacePlace, collect_closure_builds, collect_fnref_targets,
     collect_local_links, push_unique, resolve_place_links,
@@ -103,6 +104,9 @@ struct FnWalkEnv<'a> {
     shared_at_calls: &'a HashMap<(u32, u16, u16), &'static str>,
     op_ids: WalkOpIds,
     walk_tp: Type,
+    /// The function's code before the rewrite: where the holder form finds each view's
+    /// definition (`walk_holder.rs`).
+    code: Value,
     next_site: u16,
     diagnostics: Vec<(crate::lexer::FileName, u32, String)>,
 }
@@ -187,6 +191,7 @@ impl Parser {
                 shared_at_calls: &shared_at_calls,
                 op_ids,
                 walk_tp: walk_tp.clone(),
+                code: code_snapshot,
                 next_site: 1,
                 diagnostics: Vec::new(),
             };
@@ -1083,7 +1088,27 @@ impl Parser {
                     *iter_var
                 }
             };
-            let decline_reason = self.walk_decline_reason(&ops[i], &kind, &src_places, env);
+            let mut grown = Vec::new();
+            let decline_reason =
+                self.walk_decline_reason(&ops[i], &kind, &src_places, env, &mut grown);
+            // @PLN241 P1c — a walk that only a holder's growth reaches re-reads its vector
+            // from a root the growth does not move, and keeps its plain step
+            // (`walk_holder.rs`, `LOFT_NO_WALK_HOLDER=1` registers it as before).
+            let holder_form = decline_reason == Some("holder") && {
+                let vec_expr = match &kind {
+                    VecWalkKind::Whole { vec_expr, .. } | VecWalkKind::Slice { vec_expr, .. } => {
+                        vec_expr.clone()
+                    }
+                };
+                let scope = HolderScope {
+                    code: &env.code,
+                    links: &env.links,
+                    aliases: &env.aliases,
+                    grown: &grown,
+                };
+                self.reread_holder_views(&mut ops[i], &vec_expr, &scope)
+            };
+            let decline_reason = if holder_form { None } else { decline_reason };
             let Some(why) = decline_reason else {
                 if !env.is_default_file {
                     let _in_body =
@@ -1690,6 +1715,7 @@ impl Parser {
         kind: &VecWalkKind,
         src_places: &[ReplacePlace],
         env: &FnWalkEnv<'_>,
+        grown: &mut Vec<ReplacePlace>,
     ) -> Option<&'static str> {
         if crate::env_once!(std::env::var("LOFT_NO_WALK_PLAIN").is_ok_and(|v| v != "0")) {
             return Some("switch");
@@ -1780,11 +1806,12 @@ impl Parser {
             return Some(why);
         }
 
-        let holder_grown = direct_grows
-            .iter()
-            .chain(call_grows.iter())
-            .any(|gp| is_strict_holder_prefix(gp, src_places, &self.database));
-        if holder_grown {
+        for gp in direct_grows.iter().chain(call_grows.iter()) {
+            if is_strict_holder_prefix(gp, src_places, &self.database) {
+                push_unique(grown, gp.clone());
+            }
+        }
+        if !grown.is_empty() {
             return Some("holder");
         }
 
@@ -2422,7 +2449,7 @@ fn collect_local_source_aliases(
         .collect()
 }
 
-fn resolve_full_place(
+pub(super) fn resolve_full_place(
     place: &ReplacePlace,
     links: &HashMap<u16, ReplacePlace>,
     aliases: &HashMap<u16, ReplacePlace>,
