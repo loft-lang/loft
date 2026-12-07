@@ -3610,40 +3610,31 @@ fn test() {
 // Every REFUSED case below compiled and silently dropped the write before the fix; the
 // POSITIVE cases at the end are the ones the refusal must not swallow.
 
-/// B-Ref-Reshape (a) — the removal does not even move the linked element, and is still refused:
-/// the rule is about an OPEN reference, not about whether this particular removal would have
-/// invalidated it.  Deciding otherwise needs the removal index and the view index, which are
-/// usually only known at run time.
+/// B-Ref-Reshape (a) — a removal after the linked element, in the link's block, moves nothing
+/// of it: the link is followed and the write lands (@C191, @PLN236 C13 step 5).
 #[test]
-fn b_ref_reshape_removal_under_open_amp_link_is_error() {
+fn b_ref_reshape_removal_after_an_open_amp_link_is_followed() {
     code!(
         "struct Box { n: integer } \
-         fn test() { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
-           c = &v[0]; v.remove(2); c.n = 99; print(\"{v[0].n}\\n\"); }"
+         fn moved() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
+           c = &v[0]; v.remove(2); c.n = 99; v[0].n }"
     )
-    .error(
-        "cannot remove from `v` while `c` references a place inside it — a removal renumbers \
-         the remaining elements, so a write through `c` would no longer reach the element it \
-         names. Move it after the last use of `c`, or bind without `&` to work on a copy at \
-         b_ref_reshape_removal_under_open_amp_link_is_error:1:1",
-    );
+    .expr("moved()")
+    .result(Value::Int(99));
 }
 
-/// B-Ref-Reshape (b) — the linked element MOVES (index 2 → 1).  Refused for the same reason,
-/// which is why no follow-the-element machinery is needed.
+/// B-Ref-Reshape (b) — the linked element MOVES (index 2 → 1): the compiler moves the link's
+/// position beside the removal, so the write reaches the element at its new place (@C191,
+/// @PLN236 C13 step 5).
 #[test]
-fn b_ref_reshape_removal_moving_linked_element_is_error() {
+fn b_ref_reshape_removal_moving_linked_element_is_followed() {
     code!(
         "struct Box { n: integer } \
-         fn test() { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
-           c = &v[2]; v.remove(0); c.n = 99; print(\"{v[1].n}\\n\"); }"
+         fn moved() -> integer { v = [Box { n: 11 }, Box { n: 22 }, Box { n: 33 }]; \
+           c = &v[2]; v.remove(0); c.n = 99; v[1].n }"
     )
-    .error(
-        "cannot remove from `v` while `c` references a place inside it — a removal renumbers \
-         the remaining elements, so a write through `c` would no longer reach the element it \
-         names. Move it after the last use of `c`, or bind without `&` to work on a copy at \
-         b_ref_reshape_removal_moving_linked_element_is_error:1:1",
-    );
+    .expr("moved()")
+    .result(Value::Int(99));
 }
 
 /// B-Ref-Reshape (c) — the removal is in the CALLEE, through a `&` parameter: loft#779's own

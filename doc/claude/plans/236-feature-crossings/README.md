@@ -552,7 +552,7 @@ element](p3-element-links.md#a-link-that-follows-its-element--how-hard-measured-
 | 2 | across a call: a second form of the callee that takes the container and the index, chosen at the call site | C12 across a call; P3-R1 then breaks no running program | `alias/q22`, `element-link/c2a`, `s5` |
 | 3 | a call through a function value inside a link's window counts as a move, as it does for a walk | P3-D13 for an element | `element-link/f1`–`f4`, `s7` |
 | 4 | the loop variable and `e#index` read the place the walk follows; `(I-Item)` copies at the removal of that element only | P3-D15, and the writes `(I-Item)` loses today | **built for the moves in the body:** `follow/u8`, `v1` (the write lands), `v2`, `k1`–`k7`, the `loopvar/` matrix; a move after a removal in one step keeps the copy; `u3` waits on P3-D39; `u1` runs by proof (@C190, P3-D37) |
-| 5 | a removal under a local link, and under a `&Rec` parameter | the last refusal a move causes | `follow/l1`, `u5` — needs C14 |
+| 5 | a removal under a local link, and under a `&Rec` parameter | the last refusal a move causes | **built in the link's block (@C191):** `follow/l1`, `element-link/c3a`–`c5a`, the `linkremove/` matrix; a removal in a nested block or under a field link stays refused; `u5` is a callee's removal and waits on P3-D39's second form |
 
 Every step is compile-time and none reads a table (owner, 2026-12-06): a link or a loop
 variable costs a compare at the move it follows and nothing at a use, and what the compiler

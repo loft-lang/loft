@@ -792,20 +792,30 @@ appends are each followed in the body, so a use at the top of the next turn read
 too; the body is walked a second time whenever a link it shakes is still shaken at its end,
 so a growth no re-bind follows still meets the next turn's uses.  Every other disturbance
 under a live link stays refused, as `(B-Ref-Reshape)` says: an insert (it shifts the elements
-after it), a removal, a new value, an index the compiler does not evaluate again (a call, a
+after it), a new value, an index the compiler does not evaluate again (a call, a
 field of a record), and a growth inside a callee; a refusal names the event that ended the
-link, not an append before it that was followed.  Nothing is tested at run time; the copy of
+link, not an append before it that was followed.  A REMOVAL by position is followed where it
+is a statement of its own in the bind's block, from the vector the link names a whole element
+of (C13 step 5): the link's position is a local the compiler writes beside the bind, taken one
+down where the removal lay before it, and where the removal takes the link's own element that
+element is first copied into a keep the frame owns, which the link then names — it can be read
+and changed, and the changes land nowhere (C14, the owner's G2).  Each keep is null from the
+function's entry and released at its end, whether a removal filled it or not.  A followed
+removal ends the bind, so a later event under the link is refused.  Nothing is tested at run time; the copy of
 an index is a local the compiler writes.  **Why.** @PLN236's
 ruling P3-R2 (*a link follows its element*) and C13's step 1: the use case — spawn an element,
 then update the current one through its link (`element-link/c1a`, `c8a`) — was refused in every
 round, and the owner's direction is that an append under a link costs nothing at a use.
 
-**Revisit when.** C13's step 2 follows a growth inside a callee.  A link bound by a place return or
+**Revisit when.** C13's step 2 follows a growth inside a callee; a removal inside a callee waits
+on the variant registry (@PLN239 P4).  A removal in a nested block, or under a link to a field
+of an element, is refused today and is the next reach.  A link bound by a place return or
 to an out-of-line child is not a projection the compiler evaluates again, and stays refused.
 Decided 2026-12-06 by the owner's ruling P3-R2 (C13 step 1), building @PLN236 P3.
 **Holds at:** `@C191` — `scopes::link_reaim` (`src/scopes/link_reaim.rs`, run by
-`Parser::check_reshape_under_reference` before the refusal) and `ViewWalk::link_reaims` /
-`followable_links` (`src/scopes/view_walk.rs`); switch `LOFT_NO_LINK_REAIM=1`;
+`Parser::check_reshape_under_reference` before the refusal; the removal's fix-up
+`removal_fixups`) and `ViewWalk::link_reaims` / `followable_links` /
+`followable_removal_links` (`src/scopes/view_walk.rs`); switch `LOFT_NO_LINK_REAIM=1`;
 `(B-Ref-Reshape)` in [formal/binding.md](formal/binding.md); guard: the `loft-suite` cell
 `binding/B-Ref-Reshape/a-link-follows-its-element-across-an-append-in-its-frame`; the @PLN236
 probes `p3-field-links/element-link/c1a`, `c8a`, `s9`.

@@ -120,6 +120,12 @@ read and changed, and the change lands nowhere unless `e` is added again.  A bod
 function which may change `v`, or that makes another move after a removal in one step, still
 copies `e`, as before.
 
+**A link to an element survives a removal before it.**  `p = &v[2]; v.remove(0); p.n = 30`
+used to be refused; it now sets the element `p` named, now at position 1.  When the removal
+takes `p`'s own element, `p` keeps the removed value: it can be read and changed, and the
+change lands nowhere.  The removal must be a statement of its own in the block that made the
+link; one inside an `if` or a loop below it, or made by a called function, is still refused.
+
 **A `par` worker can no longer crash by writing through a link into its input.**
 `cur = &a.next; cur.v = 99` inside a worker is refused at compile time, as handing `a.next` to
 a writing helper already was; it used to stop the run.

@@ -96,8 +96,8 @@ impl Reaim {
             }
         });
         Reaim {
-            placeable,
             block_of,
+            placeable,
             ..Reaim::default()
         }
     }
@@ -468,7 +468,6 @@ fn removal_fixups(
     removals: Vec<RemovalFollow>,
     plan: &mut Plan,
 ) -> Vec<u16> {
-    let call = |data: &Data, op: &str, args: Vec<Value>| Value::Call(data.def_nr(op), args);
     let mut by_stmt: Vec<(*const Value, Vec<RemovalFollow>)> = Vec::new();
     for r in removals {
         match by_stmt.iter_mut().find(|(s, _)| *s == r.stmt) {
@@ -478,140 +477,163 @@ fn removal_fixups(
     }
     let mut keeps = Vec::new();
     for (stmt, links) in by_stmt {
-        // SAFETY of the read: `stmt` points into the body `link_reaims` walked, which is
-        // unchanged until `insert_rebinds` writes this plan.
-        let (container, tp, j) = {
-            let code = &data.definitions[d as usize].code;
-            let mut found = None;
-            code.walk(&mut |n| {
-                if found.is_none()
-                    && (std::ptr::eq(n, stmt) || std::ptr::eq(n.unspan(), stmt))
-                    && let Value::Drop(inner) = n.unspan()
-                    && let Value::Call(_, args) = inner.unspan()
-                {
-                    found = Some((args[0].clone(), args[1].clone(), args[2].clone()));
-                }
-            });
-            let Some(found) = found else { continue };
-            found
+        let Some((container, tp, j)) = removal_args(data, d, stmt) else {
+            continue;
         };
         let Value::Int(kt) = tp.unspan() else {
             continue;
         };
-        let kt = *kt;
         let vars = &mut data.definitions[d as usize].variables;
         let n = vars.count();
-        let rm = vars.add_temp_var(&format!("__link_rm_{n}"), &crate::data::I32);
-        let removed = vars.add_temp_var(&format!("__link_removed_{n}"), &Type::Boolean);
+        let at = Removal {
+            container,
+            kt: *kt,
+            rm: vars.add_temp_var(&format!("__link_rm_{n}"), &crate::data::I32),
+            removed: vars.add_temp_var(&format!("__link_removed_{n}"), &Type::Boolean),
+        };
+        let len = call(data, "OpLengthVector", vec![at.container.clone()]);
         let mut ops = vec![
-            v_set(rm, j),
+            v_set(at.rm, j),
             v_if(
-                call(data, "OpLtInt", vec![Value::Var(rm), Value::Int(0)]),
-                v_set(
-                    rm,
-                    call(
-                        data,
-                        "OpAddInt",
-                        vec![
-                            Value::Var(rm),
-                            call(data, "OpLengthVector", vec![container.clone()]),
-                        ],
-                    ),
-                ),
+                call(data, "OpLtInt", vec![Value::Var(at.rm), Value::Int(0)]),
+                v_set(at.rm, call(data, "OpAddInt", vec![Value::Var(at.rm), len])),
                 Value::Null,
             ),
         ];
         let mut after = Vec::new();
         for r in links {
-            let Value::Call(_, args) = r.bind.rhs.unspan() else {
-                continue;
-            };
-            let (size, k) = (args[1].clone(), args[2].clone());
-            let Type::Reference(elem, _) = data.definitions[d as usize]
-                .variables
-                .tp(r.link)
-                .base()
-                .clone()
-            else {
-                continue;
-            };
-            let vars = &mut data.definitions[d as usize].variables;
-            let n = vars.count();
-            let ix = vars.add_temp_var(&format!("__link_ix_{n}"), &crate::data::I32);
-            let own = vars.add_temp_var(&format!("__link_own_{n}"), &Type::Boolean);
-            let keep = vars.add_temp_var(
-                &format!("__link_keep_{n}"),
-                &Type::Reference(elem, crate::data::Deps::none()),
-            );
-            keeps.push(keep);
-            plan.after.entry(r.bind.at).or_default().push((ix, k));
-            let element = call(
-                data,
-                "OpGetVector",
-                vec![container.clone(), size.clone(), Value::Var(ix)],
-            );
-            ops.push(v_set(
-                own,
-                call(data, "OpEqInt", vec![Value::Var(rm), Value::Var(ix)]),
-            ));
-            ops.push(v_if(
-                Value::Var(own),
-                v_block(
-                    vec![
-                        call(data, "OpFreeRef", vec![Value::Var(keep)]),
-                        call(data, "OpDatabase", vec![Value::Var(keep), Value::Int(kt)]),
-                        call(
-                            data,
-                            "OpCopyRecord",
-                            vec![element.clone(), Value::Var(keep), Value::Int(kt)],
-                        ),
-                    ],
-                    Type::Void,
-                    "link follow keep",
-                ),
-                Value::Null,
-            ));
-            let shift = v_set(
-                ix,
-                call(data, "OpMinInt", vec![Value::Var(ix), Value::Int(1)]),
-            );
-            after.push(v_if(
-                Value::Var(removed),
-                v_if(
-                    Value::Var(own),
-                    Value::Null,
-                    v_if(
-                        call(data, "OpLtInt", vec![Value::Var(rm), Value::Var(ix)]),
-                        shift,
-                        Value::Null,
-                    ),
-                ),
-                Value::Null,
-            ));
-            let tp = data.definitions[d as usize].variables.tp(r.link).clone();
-            let kept = call(
-                data,
-                "OpGetField",
-                vec![Value::Var(keep), Value::Int(0), Value::Int(kt)],
-            );
-            after.push(v_set(
-                r.link,
-                v_if(
-                    Value::Var(own),
-                    v_block(vec![kept], tp.clone(), "link follow kept"),
-                    v_block(vec![element], tp, "link follow element"),
-                ),
-            ));
+            if let Some((before, rebind, keep)) = link_fixup(data, d, &r, &at, plan) {
+                ops.extend(before);
+                after.extend(rebind);
+                keeps.push(keep);
+            }
         }
-        ops.push(v_set(
-            removed,
-            call(data, "OpRemoveVector", vec![container, tp, Value::Var(rm)]),
-        ));
+        let remove = call(
+            data,
+            "OpRemoveVector",
+            vec![at.container.clone(), tp, Value::Var(at.rm)],
+        );
+        ops.push(v_set(at.removed, remove));
         ops.extend(after);
         plan.replace
             .insert(stmt, v_block(ops, Type::Void, "link follow remove"));
     }
     keeps
+}
+
+/// One followed removal: the vector, the element's known type, and the locals holding the
+/// position it removes and whether it removed.
+struct Removal {
+    container: Value,
+    kt: i32,
+    rm: u16,
+    removed: u16,
+}
+
+fn call(data: &Data, op: &str, args: Vec<Value>) -> Value {
+    Value::Call(data.def_nr(op), args)
+}
+
+/// The vector, element type and index of the removal `stmt` (`drop OpRemoveVector(c, tp, j)`):
+/// `stmt` points into the body `link_reaims` walked, which is unchanged until
+/// `insert_rebinds` writes the plan.
+fn removal_args(data: &Data, d: u32, stmt: *const Value) -> Option<(Value, Value, Value)> {
+    let mut found = None;
+    data.definitions[d as usize].code.walk(&mut |n| {
+        if found.is_none()
+            && (std::ptr::eq(n, stmt) || std::ptr::eq(n.unspan(), stmt))
+            && let Value::Drop(inner) = n.unspan()
+            && let Value::Call(_, args) = inner.unspan()
+        {
+            found = Some((args[0].clone(), args[1].clone(), args[2].clone()));
+        }
+    });
+    found
+}
+
+/// One link's part of the fix-up: what runs before the removal (the keep's copy where the
+/// removal takes the link's element), what runs after it (the position one down, the link
+/// bound again), and the keep.  `ix = k` goes after the link's bind.
+fn link_fixup(
+    data: &mut Data,
+    d: u32,
+    r: &RemovalFollow,
+    at: &Removal,
+    plan: &mut Plan,
+) -> Option<(Vec<Value>, Vec<Value>, u16)> {
+    let Value::Call(_, args) = r.bind.rhs.unspan() else {
+        return None;
+    };
+    let (size, k) = (args[1].clone(), args[2].clone());
+    let link_tp = data.definitions[d as usize].variables.tp(r.link).clone();
+    let Type::Reference(elem, _) = link_tp.base().clone() else {
+        return None;
+    };
+    let vars = &mut data.definitions[d as usize].variables;
+    let n = vars.count();
+    let ix = vars.add_temp_var(&format!("__link_ix_{n}"), &crate::data::I32);
+    let own = vars.add_temp_var(&format!("__link_own_{n}"), &Type::Boolean);
+    let keep = vars.add_temp_var(
+        &format!("__link_keep_{n}"),
+        &Type::Reference(elem, crate::data::Deps::none()),
+    );
+    plan.after.entry(r.bind.at).or_default().push((ix, k));
+    let kt = Value::Int(at.kt);
+    let element = call(
+        data,
+        "OpGetVector",
+        vec![at.container.clone(), size, Value::Var(ix)],
+    );
+    let copy = vec![
+        call(data, "OpFreeRef", vec![Value::Var(keep)]),
+        call(data, "OpDatabase", vec![Value::Var(keep), kt.clone()]),
+        call(
+            data,
+            "OpCopyRecord",
+            vec![element.clone(), Value::Var(keep), kt.clone()],
+        ),
+    ];
+    let before = vec![
+        v_set(
+            own,
+            call(data, "OpEqInt", vec![Value::Var(at.rm), Value::Var(ix)]),
+        ),
+        v_if(
+            Value::Var(own),
+            v_block(copy, Type::Void, "link follow keep"),
+            Value::Null,
+        ),
+    ];
+    let shift = v_set(
+        ix,
+        call(data, "OpMinInt", vec![Value::Var(ix), Value::Int(1)]),
+    );
+    let lies_before = call(data, "OpLtInt", vec![Value::Var(at.rm), Value::Var(ix)]);
+    let kept = call(
+        data,
+        "OpGetField",
+        vec![Value::Var(keep), Value::Int(0), kt],
+    );
+    let after = vec![
+        v_if(
+            Value::Var(at.removed),
+            v_if(
+                Value::Var(own),
+                Value::Null,
+                v_if(lies_before, shift, Value::Null),
+            ),
+            Value::Null,
+        ),
+        v_set(
+            r.link,
+            v_if(
+                Value::Var(own),
+                v_block(vec![kept], link_tp.clone(), "link follow kept"),
+                v_block(vec![element], link_tp, "link follow element"),
+            ),
+        ),
+    ];
+    Some((before, after, keep))
 }
 
 /// `LOFT_NO_LINK_REAIM=1` leaves every link a growth ends refused, as before @C191.
