@@ -460,9 +460,19 @@ impl Parser {
                 }
             }
         }
+        self.settle_shared_pairs(shared, &needs)
+    }
+
+    /// A pair whose calls rest on a caller's own pair (C2) is shared when that pair is; the
+    /// result goes to the decline census when one is asked for.
+    fn settle_shared_pairs(
+        &self,
+        mut shared: HashMap<(u32, u16, u16), &'static str>,
+        needs: &[((u32, u16, u16), (u32, u16, u16))],
+    ) -> HashMap<(u32, u16, u16), &'static str> {
         loop {
             let before = shared.len();
-            for (key, on) in &needs {
+            for (key, on) in needs {
                 if shared.contains_key(on) {
                     shared
                         .entry(*key)
@@ -1587,7 +1597,9 @@ impl Parser {
                 // registers it as before.
                 let off = match why {
                     "move_param_apart_by_type" => {
-                        crate::env_once!(std::env::var("LOFT_NO_WALK_APART").is_ok_and(|v| v != "0"))
+                        crate::env_once!(
+                            std::env::var("LOFT_NO_WALK_APART").is_ok_and(|v| v != "0")
+                        )
                     }
                     "move_param_apart_at_calls" => crate::env_once!(
                         std::env::var("LOFT_NO_WALK_APART_CALLS").is_ok_and(|v| v != "0")
