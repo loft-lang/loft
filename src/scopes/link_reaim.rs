@@ -431,6 +431,55 @@ pub(super) fn appends_only(stmt: &Value, data: &Data) -> bool {
     ok
 }
 
+/// @PLN236 C13 step 2 — does callee `d`, and everything it calls, change its collections only
+/// by appending: no insert, keyed fill, removal, clear or reorder, and no call through a
+/// function value it cannot see into?  A growth such a callee makes keeps every position, so a
+/// link to an element names it again by its projection after the call, as after an append
+/// written in the frame.
+pub(super) fn callee_appends_only(data: &Data, d: u32, seen: &mut HashMap<u32, bool>) -> bool {
+    const RESHAPES: [&str; 15] = [
+        "OpInsertVector",
+        "OpFillKeyed",
+        "OpHashAdd",
+        "OpSetKeyed",
+        "OpReplaceKeyed",
+        "OpRemove",
+        "OpRemoveVector",
+        "OpHashRemove",
+        "OpClear",
+        "OpClearVector",
+        "OpClearKeyed",
+        "OpCursorRemove",
+        "OpCursorStageKeyedRemove",
+        "OpCursorStageVecRemove",
+        "OpSortVector",
+    ];
+    if let Some(&known) = seen.get(&d) {
+        return known;
+    }
+    let name = data.def(d).name();
+    if RESHAPES.contains(&name) || name == "OpReverseVector" {
+        return false;
+    }
+    let code = &data.def(d).code;
+    if matches!(code, Value::Null) {
+        // An operator or a native with no body: only the ones named above reshape.
+        return true;
+    }
+    // A cycle answers true while it is open: the bodies around it decide.
+    seen.insert(d, true);
+    let mut calls: Vec<u32> = Vec::new();
+    let mut unseen = false;
+    code.walk(&mut |n| match n {
+        Value::Call(c, _) => calls.push(*c),
+        Value::CallRef(..) => unseen = true,
+        _ => {}
+    });
+    let ok = !unseen && calls.into_iter().all(|c| callee_appends_only(data, c, seen));
+    seen.insert(d, ok);
+    ok
+}
+
 /// The vector a statement that is one removal by position removes from: `drop
 /// OpRemoveVector(c, tp, j)`.
 pub(super) fn removal_container<'a>(stmt: &'a Value, data: &Data) -> Option<&'a Value> {

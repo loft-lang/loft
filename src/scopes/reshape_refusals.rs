@@ -373,7 +373,7 @@ fn arg_element_depth(arg: &Value, data: &Data) -> Option<(u16, u8)> {
     found
 }
 
-fn arg_target<'a>(arg: &'a Value, data: &Data) -> &'a Value {
+pub(super) fn arg_target<'a>(arg: &'a Value, data: &Data) -> &'a Value {
     let mut inner = arg.tail().unspan();
     if let Value::Call(gf, gargs) = inner
         && data.def(*gf).name() == "OpGetField"
@@ -590,13 +590,37 @@ fn may_be_disturbed(data: &Data, tp: &Type, seen: &mut HashSet<u32>) -> bool {
     }
 }
 
-#[expect(clippy::too_many_lines, reason = "inherited")]
-fn def_reshape_refusals(
+/// @PLN236 C13 step 2 — a call refused because a callee GROWS the container one argument
+/// names while another argument names an element of it: the call node, the element
+/// argument's position and the container's.  `by_index` hands such a call the callee's
+/// by-index form.
+pub(super) struct GrowthHazard {
+    pub call: *const Value,
+    pub elem: usize,
+    pub container: usize,
+    pub grown: bool,
+}
+
+pub(super) fn def_reshape_refusals(
     data: &Data,
     d_nr: u32,
     removed: &RemovedParams,
     disturbed: Option<&DisturbedParams>,
     database: &crate::database::Stores,
+) -> Vec<ReshapeRefusal> {
+    def_reshape_hazards(data, d_nr, removed, disturbed, database, None)
+}
+
+/// [`def_reshape_refusals`], and each call it refuses for an argument inside another one the
+/// callee disturbs, into `hazards`.
+#[expect(clippy::too_many_lines, reason = "inherited")]
+pub(super) fn def_reshape_hazards(
+    data: &Data,
+    d_nr: u32,
+    removed: &RemovedParams,
+    disturbed: Option<&DisturbedParams>,
+    database: &crate::database::Stores,
+    mut hazards: Option<&mut Vec<GrowthHazard>>,
 ) -> Vec<ReshapeRefusal> {
     let def = data.def(d_nr);
     if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
@@ -1094,6 +1118,17 @@ fn def_reshape_refusals(
                 reported.insert((k, j));
                 let cname = function.name(place.0);
                 let captured = slot & CAPTURE_SLOT_BIT != 0;
+                if let Some(h) = hazards.as_deref_mut()
+                    && !captured
+                    && cdef.is_some()
+                {
+                    h.push(GrowthHazard {
+                        call: std::ptr::from_ref(node),
+                        elem: j,
+                        container: k,
+                        grown: cause == ViewCause::Grown,
+                    });
+                }
                 // The callee as the call names it, and its parameters as the reason names them.
                 let (to, fname) = match (via, cdef) {
                     (None, Some(c)) => {

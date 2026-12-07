@@ -2253,7 +2253,7 @@ pub use definitions::UpgradeRoutineDef;
 pub(super) mod dispatch;
 pub(super) mod expressions;
 pub(super) mod fields;
-pub(super) mod fit;
+pub(crate) mod fit;
 pub(super) mod objects;
 pub(super) mod operators;
 mod result_buffer;

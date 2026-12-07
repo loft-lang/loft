@@ -81,6 +81,8 @@ mod backings;
 mod branches;
 mod buffer_detach;
 mod buffers;
+mod by_index;
+pub(crate) use by_index::{rewrite_program as by_index_forms, withdraw_refused as withdraw_by_index};
 pub(crate) use buffers::body_block_mut;
 mod capture_adoption;
 mod capture_builds;
