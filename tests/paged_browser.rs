@@ -612,15 +612,16 @@ fn run_url_program(tmp: &Path, name: &str, source: &str, store: &Path) -> String
     stdout
 }
 
+// Guards the finding written up in doc/security/2026-11-paged-store-page-table-wrap.md.
 /// A server may state any size.  A page is a 32-bit target, and a stated size whose page table
 /// (one pointer per 64 KiB page) does not fit its `size_t` is refused when the store opens: cut
 /// to 32 bits, 2^50 bytes plus five pages would be a table of five, which the 64-bit page
 /// numbers index past.  The harness claims that size for a real image of ~20 pages; the load
 /// answers `false`, names the reason, and the program runs on.
 ///
-/// @falsified-at: none — the machine it was written on has no node, so the cell has not run
-/// yet; its first run is CI's.  The claim to check there: with the `npages > SIZE_MAX / …`
-/// refusal in `src/c/loft_paged.h` removed, the reason is not printed.
+/// @falsified-at: 8efa044064 — with the `npages > SIZE_MAX / …` refusal in
+/// `src/c/loft_paged.h` removed, the page traps (`RuntimeError: memory access out of bounds`,
+/// the cut table indexed past) and the test fails.
 // @speed 1.0
 #[test]
 fn a_stated_size_past_a_32_bit_page_table_is_refused_in_the_browser() {

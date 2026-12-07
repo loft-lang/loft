@@ -41,6 +41,7 @@ the reviews below cite findings by it.
 | 38 | [Package tarballs missing a `<pkg>-<version>/` top directory unpacked into the registry cache root](2026-11-tarball-root-directory-containment.md) | [loft#2816](https://github.com/loft-lang/loft/issues/2816) |
 | 39 | [Downloaded prebuilt native library artifacts were placed on their load path before SHA-256 verification](2026-11-binary-artifact-verify-before-write.md) | [loft#2817](https://github.com/loft-lang/loft/issues/2817) |
 | 40 | [`store_load_url` pinned the store image SHA-256 without pinning its `.dschema` layout sidecar](2026-11-store-load-url-sidecar-pin.md) | [loft#2818](https://github.com/loft-lang/loft/issues/2818) |
+| 41 | [A paged remote store's page table wrapped on a 32-bit target, and paged reads trusted their transport unsaid](2026-11-paged-store-page-table-wrap.md) | — |
 | 42 | [HTTP server response helpers allowed CR/LF header injection in content types and header lines](2026-11-server-response-header-crlf.md) | [loft#2819](https://github.com/loft-lang/loft/issues/2819) |
 | 43 | [C HTTP client wrote raw spaces and control characters in URLs/headers and dropped same-origin headers on default ports](2026-11-http-client-control-chars-and-default-port.md) | [loft#2820](https://github.com/loft-lang/loft/issues/2820) |
 | 44 | [A library file in the working directory outranked the version the lock pins](2026-11-working-directory-outranked-lock-pins.md) | [loft#2796](https://github.com/loft-lang/loft/issues/2796) |
