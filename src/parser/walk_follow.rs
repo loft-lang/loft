@@ -312,6 +312,12 @@ impl Parser {
         if !matches!(self.data.def_type(d), DefType::Struct) {
             return None;
         }
+        // A closure that captures the variable may outlive the walk, and with it the home the
+        // variable is aimed at after its own removal: the variable keeps the copy, which the
+        // closure's record holds (`@FR-L-CapOwn`).
+        if self.vars.is_captured(var) {
+            return None;
+        }
         // The variable is bound once, by the step, and handed on by value only; the step's
         // element is read by that bind only.
         let mut binds = 0;

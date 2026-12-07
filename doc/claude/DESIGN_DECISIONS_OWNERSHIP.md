@@ -826,7 +826,8 @@ nowhere unless the program adds it to a collection again (`v.insert(0, e)`) befo
 ends.  The home is made before the loop and freed where the walk's block ends, on every path;
 nothing about it is decided at run time.  A walk the table follows (a move in a callee, through
 a function value, a generator, a cursor that leaves its frame) keeps `(I-Item)`'s copy, as does
-a walk whose vector is read through a holder that grows.  **Why.** @PLN236's ruling C14 (G2):
+a walk whose vector is read through a holder that grows, and one whose loop variable a closure
+captures: the closure may outlive the walk's home.  **Why.** @PLN236's ruling C14 (G2):
 *the variable points to the removed object; it can still be observed and even changed, but
 those changes will not land anywhere unless it is added again.*  Under the copy, the writes of
 `follow/u8`, `v1` and a write before an `e#remove` were lost in every round, with an advice.

@@ -208,7 +208,8 @@ Guards: `loft-suite/rules/iteration/I-Resume/`.
                                         through x lands.  At the removal of x's own element,
                                         x keeps the removed record: it is read and written as
                                         before, and a write reaches the collection only if x
-                                        is added to it again (@C192).
+                                        is added to it again (@C192).  An x a
+                                        closure captures keeps the copy.
 ```
 
 **In words.** A loop and a cursor are one walk, and a write between its steps is classified
