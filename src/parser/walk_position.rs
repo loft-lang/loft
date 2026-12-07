@@ -1912,8 +1912,14 @@ impl Parser {
                 };
                 self.reread_holder_views(&mut ops[*i], vec_expr, &scope)
             })
-            && let Some(init) =
-                self.follow_moves_in_a_plain_walk(&mut ops[*i], *iter_var, &names, *rev, fn_scope)
+            && let Some(init) = self.follow_moves_in_a_plain_walk(
+                &mut ops[*i],
+                *iter_var,
+                vec_expr,
+                &names,
+                *rev,
+                fn_scope,
+            )
         {
             for stmt in init {
                 ops.insert(*i, stmt);

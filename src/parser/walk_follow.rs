@@ -227,12 +227,16 @@ impl Parser {
     /// element it gave; a removal of that element itself sets the forward walk's stay flag,
     /// so its next step reads the same index, where the next element now is (the lowering
     /// table, README § The lowering).  A reverse walk steps down from the index and needs no
-    /// flag.  Answers the statements to put before the loop (the one that clears the flag), or
-    /// `None` when the step is not the shape this rewrites (the walk then stays on the table).
+    /// flag.  The loop variables follow their element as a registered walk's do
+    /// ([`Self::loop_views`], `@FR-I-Item`): the plain step changes how the index moves, not
+    /// what the loop variable names.  Answers the statements to put before the loop (the one
+    /// that clears the flag), or `None` when the step is not the shape this rewrites (the walk
+    /// then stays on the table).
     pub(super) fn follow_moves_in_a_plain_walk(
         &mut self,
         loop_node: &mut Value,
         index: u16,
+        vec_expr: &Value,
         vectors: &[Value],
         rev: bool,
         scope: u16,
@@ -241,13 +245,14 @@ impl Parser {
         let Value::Loop(lp) = loop_node.unspan_mut() else {
             return None;
         };
+        if !rev && !has_forward_step(lp.operators.first()?, index, ids.add) {
+            return None;
+        }
+        let views = self.loop_views(&lp.operators, vec_expr, vectors, ids, scope);
         let (header, body) = lp.operators.split_first_mut()?;
         let (stay, init) = if rev {
             (None, Vec::new())
         } else {
-            if !has_forward_step(header, index, ids.add) {
-                return None;
-            }
             let stay = self.vars.add_unique("walk_stay", &Type::Boolean, scope);
             self.vars.defined(stay);
             stay_step(header, index, stay, ids.add, self.vars.tp(index));
@@ -258,12 +263,17 @@ impl Parser {
             vectors,
             scope,
             ids,
-            views: None,
+            views: views.as_ref(),
             kept: std::cell::Cell::new(false),
             stay,
         };
         for stmt in body {
             self.follow_in(stmt, &w);
+        }
+        if let Some(lv) = &views
+            && w.kept.get()
+        {
+            lp.operators.insert(1, v_set(lv.keep, Value::Null));
         }
         Some(init)
     }
