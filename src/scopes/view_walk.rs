@@ -864,7 +864,10 @@ impl ViewWalk<'_> {
         disturbed: Option<&DisturbedParams>,
         database: &crate::database::Stores,
         start_line: u32,
-    ) -> Vec<super::link_reaim::Rebind> {
+    ) -> (
+        Vec<super::link_reaim::Rebind>,
+        Vec<super::link_reaim::RemovalFollow>,
+    ) {
         let mut walk = Self::start(
             code,
             function,
@@ -878,7 +881,9 @@ impl ViewWalk<'_> {
         );
         walk.reaim = Some(super::link_reaim::Reaim::of(code));
         walk.walk_block(std::slice::from_ref(code));
-        walk.reaim.map(|r| r.confirmed).unwrap_or_default()
+        walk.reaim
+            .map(|r| (r.confirmed, r.removals))
+            .unwrap_or_default()
     }
 
     fn walk_block(&mut self, stmts: &[Value]) {
@@ -1551,8 +1556,18 @@ impl ViewWalk<'_> {
                     .collect()
             })
             .unwrap_or_default();
+        let followed = self.followable_removal_links(stmt);
+        let before: Vec<(u16, Option<Disturbance>, Option<Disturbance>)> = followed
+            .iter()
+            .map(|v| (*v, self.shaken.get(v).copied(), self.out.get(v).copied()))
+            .collect();
         self.disturb_reshaped_all(stmt);
-        for (view, shaken, out) in spared {
+        if let Some(r) = self.reaim.as_mut() {
+            for e in &followed {
+                r.follow_removal(stmt, *e);
+            }
+        }
+        for (view, shaken, out) in spared.into_iter().chain(before) {
             match shaken {
                 Some(d) => self.shaken.insert(view, d),
                 None => self.shaken.remove(&view),
@@ -1983,6 +1998,48 @@ impl ViewWalk<'_> {
             .copied()
             .filter(|e| !named.contains(e) && !self.shaken.contains_key(e))
             .collect()
+    }
+
+    /// @PLN236 C13 step 5 — the links a removal in `stmt` is followed past in the re-aim mode:
+    /// `stmt` is one removal by position from the vector a link names a whole element of, by
+    /// a bind in the same block with no copied local, not ended by any event yet and not named
+    /// by `stmt`, to an element that owns no droppable.  The rewrite then moves the link's
+    /// position beside the removal, or keeps its element (`link_reaim::rewrite_program`).
+    fn followable_removal_links(&self, stmt: &Value) -> Vec<u16> {
+        let Some(r) = self.reaim.as_ref() else {
+            return Vec::new();
+        };
+        if self.loop_edge != 0 || !r.placeable.contains(&std::ptr::from_ref(stmt)) {
+            return Vec::new();
+        }
+        let Some(container) = super::link_reaim::removal_container(stmt, self.data) else {
+            return Vec::new();
+        };
+        let mut named = HashSet::default();
+        stmt.walk(&mut |n| {
+            if let Value::Var(x) = n {
+                named.insert(*x);
+            }
+        });
+        let mut out: Vec<u16> = r
+            .binds
+            .iter()
+            .filter(|(e, bind)| {
+                !named.contains(*e)
+                    && !self.shaken.contains_key(*e)
+                    && bind.saved.is_empty()
+                    && r.same_block(bind, stmt)
+                    // A kept copy of an element that owns a droppable would hold a second
+                    // lease of what the removal releases (`@FR-H-View-Drop`): refused.
+                    && matches!(self.function.tp(**e).base(),
+                        Type::Reference(d, _) if !self.data.owns_droppable(*d))
+                    && super::link_reaim::element_container(&bind.rhs, self.data)
+                        .is_some_and(|c| c.unspan() == container.unspan())
+            })
+            .map(|(e, _)| *e)
+            .collect();
+        out.sort_unstable();
+        out
     }
 
     /// @C191 — an arm of an `if` starts from the binds before it.

@@ -14,11 +14,19 @@
 //! Which statements qualify is the view walk's answer, read in its re-aim mode
 //! ([`super::view_walk::ViewWalk::link_reaims`]): a growth made inline, in source order (not a
 //! loop's edge), by a statement that does not itself name the link, under a link no other
-//! event has ended.  Any other event — a removal, an insert, a reorder, a new value, a callee's
-//! disturbance — still ends the link, and the refusal reads the rewritten body as it read the
-//! old one.
+//! event has ended.
+//!
+//! A removal by position follows too (C13 step 5), where it is a statement of its own in the
+//! bind's block from the vector the link names a whole element of
+//! ([`super::view_walk::ViewWalk::followable_removal_links`]): the link's position becomes a
+//! local written beside the bind, moved one down where the removal lay before it, and where the
+//! removal takes the link's own element the link names a kept copy the frame owns (C14, G2) —
+//! see [`removal_fixups`].  The bind ends at the removal.
+//!
+//! Any other event — an insert, a reorder, a new value, a callee's disturbance — still ends
+//! the link, and the refusal reads the rewritten body as it read the old one.
 
-use crate::data::{Data, Value};
+use crate::data::{Data, Type, Value, v_block, v_if, v_set};
 use crate::variables::Function;
 use std::collections::{HashMap, HashSet};
 
@@ -40,6 +48,15 @@ pub(super) struct Rebind {
     pub bind: Bind,
 }
 
+/// A removal a link follows (@PLN236 C13 step 5): beside the removal `stmt`, the link's
+/// position goes one down where the removal lay before it, and the link names a kept copy of
+/// its element where the removal took that element (C14).  The bind ends at the removal.
+pub(super) struct RemovalFollow {
+    pub stmt: *const Value,
+    pub link: u16,
+    pub bind: Bind,
+}
+
 /// The re-aim mode's state inside one walk.
 #[derive(Default)]
 pub(super) struct Reaim {
@@ -53,6 +70,10 @@ pub(super) struct Reaim {
     pub ended: HashMap<u16, Vec<(*const Value, Bind)>>,
     /// The re-binds to write.
     pub confirmed: Vec<Rebind>,
+    /// The removals followed, with their links.
+    pub removals: Vec<RemovalFollow>,
+    /// Each placeable statement → the block that holds it.
+    pub block_of: HashMap<*const Value, *const Value>,
     /// Each statement a block holds, by its own address and its unspanned one, so a re-bind
     /// can be written after it.
     pub placeable: HashSet<*const Value>,
@@ -61,6 +82,7 @@ pub(super) struct Reaim {
 impl Reaim {
     pub fn of(code: &Value) -> Self {
         let mut placeable = HashSet::new();
+        let mut block_of = HashMap::new();
         code.walk(&mut |n| {
             let ops = match n {
                 Value::Block(b) | Value::Loop(b) => &b.operators,
@@ -69,11 +91,32 @@ impl Reaim {
             for o in ops {
                 placeable.insert(std::ptr::from_ref(o));
                 placeable.insert(std::ptr::from_ref(o.unspan()));
+                block_of.insert(std::ptr::from_ref(o), std::ptr::from_ref(n));
+                block_of.insert(std::ptr::from_ref(o.unspan()), std::ptr::from_ref(n));
             }
         });
         Reaim {
             placeable,
+            block_of,
             ..Reaim::default()
+        }
+    }
+
+    /// Do the bind and `stmt` sit in one block, so the removal runs once for each bind?
+    pub fn same_block(&self, bind: &Bind, stmt: &Value) -> bool {
+        let block = |s: *const Value| self.block_of.get(&s).copied();
+        block(bind.at).is_some_and(|b| block(std::ptr::from_ref(stmt)) == Some(b))
+    }
+
+    /// @PLN236 C13 step 5 — `link` follows the removal `stmt`: its bind ends here.
+    pub fn follow_removal(&mut self, stmt: &Value, link: u16) {
+        if let Some(bind) = self.binds.remove(&link) {
+            self.pending.remove(&link);
+            self.removals.push(RemovalFollow {
+                stmt: std::ptr::from_ref(stmt),
+                link,
+                bind,
+            });
         }
     }
 
@@ -266,6 +309,28 @@ pub(super) fn appends_only(stmt: &Value, data: &Data) -> bool {
     ok
 }
 
+/// The vector a statement that is one removal by position removes from: `drop
+/// OpRemoveVector(c, tp, j)`.
+pub(super) fn removal_container<'a>(stmt: &'a Value, data: &Data) -> Option<&'a Value> {
+    let Value::Drop(inner) = stmt.unspan() else {
+        return None;
+    };
+    let Value::Call(d, args) = inner.unspan() else {
+        return None;
+    };
+    (data.def(*d).name() == "OpRemoveVector")
+        .then(|| args.first())
+        .flatten()
+}
+
+/// The vector a bind names a whole element of: `OpGetVector(c, size, k)` gives `c`.
+pub(super) fn element_container<'a>(rhs: &'a Value, data: &Data) -> Option<&'a Value> {
+    let Value::Call(d, args) = rhs.unspan() else {
+        return None;
+    };
+    (data.def(*d).name() == "OpGetVector" && args.len() == 3).then(|| &args[0])
+}
+
 /// Is `rhs` a place reached by field reads and at least one element read, from locals and
 /// constants — an element or an in-line field of one, by a projection that reads its place
 /// again when it is evaluated again?
@@ -316,6 +381,8 @@ struct Plan {
     after: HashMap<*const Value, Vec<(u16, Value)>>,
     /// Before the statement (a bind): `copy = local`.
     before: HashMap<*const Value, Vec<(u16, u16)>>,
+    /// In place of the statement (a followed removal): the fix-up block.
+    replace: HashMap<*const Value, Value>,
 }
 
 /// Write the plan into `code`.
@@ -327,6 +394,15 @@ fn insert_rebinds(code: &mut Value, plan: &Plan) {
         Value::Span(_) => return,
         _ => return,
     };
+    for o in ops.iter_mut() {
+        if let Some(block) = plan
+            .replace
+            .get(&std::ptr::from_ref(o))
+            .or_else(|| plan.replace.get(&std::ptr::from_ref(o.unspan())))
+        {
+            *o.unspan_mut() = block.clone();
+        }
+    }
     let mut edits: Vec<(usize, Vec<Value>)> = Vec::new();
     for (k, o) in ops.iter().enumerate() {
         if let Some(binds) = find(&plan.after, o) {
@@ -374,6 +450,170 @@ fn renamed(v: &Value, map: &HashMap<u16, u16>) -> Value {
     out
 }
 
+/// @PLN236 C13 step 5, C14 — the fix-up beside each followed removal, in its place:
+///
+/// ```text
+/// rm = j;  if rm < 0 { rm = rm + len(c) }
+/// own_e = rm == ix_e;  if own_e { free keep_e; keep_e = a copy of c[ix_e] }
+/// removed = remove(c, rm)
+/// if removed && !own_e && rm < ix_e { ix_e = ix_e - 1 }
+/// e = if own_e { keep_e } else { c[ix_e] }
+/// ```
+///
+/// with `ix_e = k` written after the link's bind `e = c[k]`.  The keeps are returned: the
+/// caller nulls each at the function's entry.
+fn removal_fixups(
+    data: &mut Data,
+    d: u32,
+    removals: Vec<RemovalFollow>,
+    plan: &mut Plan,
+) -> Vec<u16> {
+    let call = |data: &Data, op: &str, args: Vec<Value>| Value::Call(data.def_nr(op), args);
+    let mut by_stmt: Vec<(*const Value, Vec<RemovalFollow>)> = Vec::new();
+    for r in removals {
+        match by_stmt.iter_mut().find(|(s, _)| *s == r.stmt) {
+            Some((_, rs)) => rs.push(r),
+            None => by_stmt.push((r.stmt, vec![r])),
+        }
+    }
+    let mut keeps = Vec::new();
+    for (stmt, links) in by_stmt {
+        // SAFETY of the read: `stmt` points into the body `link_reaims` walked, which is
+        // unchanged until `insert_rebinds` writes this plan.
+        let (container, tp, j) = {
+            let code = &data.definitions[d as usize].code;
+            let mut found = None;
+            code.walk(&mut |n| {
+                if found.is_none()
+                    && (std::ptr::eq(n, stmt) || std::ptr::eq(n.unspan(), stmt))
+                    && let Value::Drop(inner) = n.unspan()
+                    && let Value::Call(_, args) = inner.unspan()
+                {
+                    found = Some((args[0].clone(), args[1].clone(), args[2].clone()));
+                }
+            });
+            let Some(found) = found else { continue };
+            found
+        };
+        let Value::Int(kt) = tp.unspan() else {
+            continue;
+        };
+        let kt = *kt;
+        let vars = &mut data.definitions[d as usize].variables;
+        let n = vars.count();
+        let rm = vars.add_temp_var(&format!("__link_rm_{n}"), &crate::data::I32);
+        let removed = vars.add_temp_var(&format!("__link_removed_{n}"), &Type::Boolean);
+        let mut ops = vec![
+            v_set(rm, j),
+            v_if(
+                call(data, "OpLtInt", vec![Value::Var(rm), Value::Int(0)]),
+                v_set(
+                    rm,
+                    call(
+                        data,
+                        "OpAddInt",
+                        vec![
+                            Value::Var(rm),
+                            call(data, "OpLengthVector", vec![container.clone()]),
+                        ],
+                    ),
+                ),
+                Value::Null,
+            ),
+        ];
+        let mut after = Vec::new();
+        for r in links {
+            let Value::Call(_, args) = r.bind.rhs.unspan() else {
+                continue;
+            };
+            let (size, k) = (args[1].clone(), args[2].clone());
+            let Type::Reference(elem, _) = data.definitions[d as usize]
+                .variables
+                .tp(r.link)
+                .base()
+                .clone()
+            else {
+                continue;
+            };
+            let vars = &mut data.definitions[d as usize].variables;
+            let n = vars.count();
+            let ix = vars.add_temp_var(&format!("__link_ix_{n}"), &crate::data::I32);
+            let own = vars.add_temp_var(&format!("__link_own_{n}"), &Type::Boolean);
+            let keep = vars.add_temp_var(
+                &format!("__link_keep_{n}"),
+                &Type::Reference(elem, crate::data::Deps::none()),
+            );
+            keeps.push(keep);
+            plan.after.entry(r.bind.at).or_default().push((ix, k));
+            let element = call(
+                data,
+                "OpGetVector",
+                vec![container.clone(), size.clone(), Value::Var(ix)],
+            );
+            ops.push(v_set(
+                own,
+                call(data, "OpEqInt", vec![Value::Var(rm), Value::Var(ix)]),
+            ));
+            ops.push(v_if(
+                Value::Var(own),
+                v_block(
+                    vec![
+                        call(data, "OpFreeRef", vec![Value::Var(keep)]),
+                        call(data, "OpDatabase", vec![Value::Var(keep), Value::Int(kt)]),
+                        call(
+                            data,
+                            "OpCopyRecord",
+                            vec![element.clone(), Value::Var(keep), Value::Int(kt)],
+                        ),
+                    ],
+                    Type::Void,
+                    "link follow keep",
+                ),
+                Value::Null,
+            ));
+            let shift = v_set(
+                ix,
+                call(data, "OpMinInt", vec![Value::Var(ix), Value::Int(1)]),
+            );
+            after.push(v_if(
+                Value::Var(removed),
+                v_if(
+                    Value::Var(own),
+                    Value::Null,
+                    v_if(
+                        call(data, "OpLtInt", vec![Value::Var(rm), Value::Var(ix)]),
+                        shift,
+                        Value::Null,
+                    ),
+                ),
+                Value::Null,
+            ));
+            let tp = data.definitions[d as usize].variables.tp(r.link).clone();
+            let kept = call(
+                data,
+                "OpGetField",
+                vec![Value::Var(keep), Value::Int(0), Value::Int(kt)],
+            );
+            after.push(v_set(
+                r.link,
+                v_if(
+                    Value::Var(own),
+                    v_block(vec![kept], tp.clone(), "link follow kept"),
+                    v_block(vec![element], tp, "link follow element"),
+                ),
+            ));
+        }
+        ops.push(v_set(
+            removed,
+            call(data, "OpRemoveVector", vec![container, tp, Value::Var(rm)]),
+        ));
+        ops.extend(after);
+        plan.replace
+            .insert(stmt, v_block(ops, Type::Void, "link follow remove"));
+    }
+    keeps
+}
+
 /// `LOFT_NO_LINK_REAIM=1` leaves every link a growth ends refused, as before @C191.
 pub(crate) fn enabled() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_LINK_REAIM").is_some())
@@ -400,7 +640,8 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
     let removed = super::disturbance::removed_params_map(data);
     let disturbed = crate::keys::callee_disturb_enabled()
         .then(|| super::disturbance::disturbed_params_map(data, Some(database)));
-    let mut plans: Vec<(u32, Vec<super::link_reaim::Rebind>)> = Vec::new();
+    type Found = (Vec<Rebind>, Vec<RemovalFollow>);
+    let mut plans: Vec<(u32, Found)> = Vec::new();
     for d in candidates {
         let def = data.def(d);
         let found = super::view_walk::ViewWalk::link_reaims(
@@ -412,12 +653,13 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
             database,
             def.position.line,
         );
-        if !found.is_empty() {
+        if !found.0.is_empty() || !found.1.is_empty() {
             plans.push((d, found));
         }
     }
-    for (d, found) in plans {
+    for (d, (found, removals)) in plans {
         let mut plan = Plan::default();
+        let keeps = removal_fixups(data, d, removals, &mut plan);
         // One copy per bind and local, shared by every re-bind of that bind.
         let mut copies: HashMap<(*const Value, u16), u16> = HashMap::new();
         for r in found {
@@ -437,6 +679,13 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
         }
         let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
         insert_rebinds(&mut code, &plan);
+        // Each keep is null from the function's entry, so its release at the end is
+        // unconditional whether a removal filled it or not.
+        if let Value::Block(b) = code.unspan_mut() {
+            for k in keeps.into_iter().rev() {
+                b.operators.insert(0, v_set(k, Value::Null));
+            }
+        }
         data.definitions[d as usize].code = code;
     }
 }
