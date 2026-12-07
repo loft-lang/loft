@@ -1,0 +1,20 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1a cell — a call the pass must still see: `f` called from a lambda's body, the lambda itself a function value (p1a-apart-at-the-calls.md § The claims, C3).  The two arguments share a store.
+// The measure must report `n_f`'s pair not shown apart (`R-WalkPlain/apart-at-calls`: the caller's own parameters are not shown apart); a rule that cleared the walk would skip the element after the removal.  Guards @FR-I-Position and @FR-F-ParamHeap.
+// EXPECT: c3f 1 2 3 4 | [2,3,4]
+// REPORTED: n_f
+struct Ctx { items: vector<integer>, tag: integer }
+fn drop_one(c: Ctx) { c.items.remove(0); }
+fn f(walked: vector<integer>, c: Ctx) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_one(c); } out += "{n} "; }
+  out
+}
+fn main() {
+  c = Ctx { items: [1, 2, 3, 4], tag: 0 };
+  v = &c.items;
+  run = fn(w: vector<integer>, x: Ctx) -> text { f(w, x) };
+  r = run(v, c);
+  println("c3f {r}| {c.items}");
+}

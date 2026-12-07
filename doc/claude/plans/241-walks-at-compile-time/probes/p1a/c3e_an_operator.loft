@@ -1,0 +1,18 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1a cell — a call the pass must still see: the function is an operator, reached as `c + c` (p1a-apart-at-the-calls.md § The claims, C3).  The two arguments share a store.
+// The measure must report `t_3Ctx_#plus`'s pair not shown apart (`R-WalkPlain/apart-at-calls`: both arguments rooted at one variable); a rule that cleared the walk would skip the element after the removal.  Guards @FR-I-Position and @FR-F-ParamHeap.
+// EXPECT: c3c 1234 | [2,3,4]
+// REPORTED: t_3Ctx_#plus
+struct Ctx { items: vector<integer>, tag: integer }
+fn drop_one(c: Ctx) { c.items.remove(0); }
+operator plus(self: Ctx, other: Ctx) -> integer {
+  s = 0;
+  for n in self.items { if n == 2 { drop_one(other); } s = s * 10 + n; }
+  s
+}
+fn main() {
+  c = Ctx { items: [1, 2, 3, 4], tag: 0 };
+  r = c + c;
+  println("c3c {r} | {c.items}");
+}

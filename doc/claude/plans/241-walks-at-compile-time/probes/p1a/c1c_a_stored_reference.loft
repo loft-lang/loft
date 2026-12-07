@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1a cell — the two arguments of `f` DO share a store: the second argument holds a `reference<T>` to the first: no dependency of its variable names that store (p1a-apart-at-the-calls.md § The claims).
+// The measure must report `f`'s pair not shown apart (`R-WalkPlain/apart-at-calls`: an argument holds a stored reference); a rule that cleared the walk would skip the element after the removal.  Guards @FR-I-Position and @FR-F-ParamHeap.
+// EXPECT: k5 1 2 3 4 | items=3
+struct Ctx { items: vector<integer>, tag: integer }
+struct Holder { r: reference<Ctx> }
+fn drop_one(h: Holder) { h.r.items.remove(0); }
+fn f(c: Ctx, h: Holder) -> text {
+  out = "";
+  for n in c.items { if n == 2 { drop_one(h); } out += "{n} "; }
+  out
+}
+fn main() {
+  c = Ctx { items: [1, 2, 3, 4], tag: 0 };
+  h = Holder { r: c };
+  r = f(c, h);
+  println("k5 {r}| items={len(c.items)}");
+}

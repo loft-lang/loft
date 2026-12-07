@@ -10,6 +10,41 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A callee's change deeper than any walked place is kept by its root (loft#2779)
+
+- A function's effect summary (`build_vector_effect_maps`: reorder, move, grow) dropped a place
+  deeper than the deepest walked place of the program, since no walk matches it by its steps.
+  The shared-parameter test (`shares_a_param_store`, `@FR-F-ParamHeap`) reads only the root, so
+  the dropped effect was lost to it and a walk over one parameter kept its plain step while a
+  callee changed the same vector through another.  `record_param_or_capture_effect` now cuts
+  such a place at the bound and ends it with `PlaceStep::Deeper`, which matches no step.
+- Guard: `tests/walk_apart_param_deep.rs`, three programs on both backends.
+
+### A walk that a move through another parameter cannot reach, by type, is plain (@PLN241)
+
+- `(R-WalkPlain)` compared the TYPES OF TWO PARAMETERS to decide whether a move rooted at one
+  could reach a walk rooted at the other (`data::store_sharing_params`), and registered the walk
+  in the walk table when one could hold the other.  It now compares the moved PLACE's declared
+  type with the walked vector's (`Parser::place_types`, `data::type_may_hold`): a move reaches a
+  walk only on the walked vector or on one whose elements hold it.  A walk every such mover is
+  apart from keeps its plain step.  `LOFT_NO_WALK_APART=1` registers it as before.
+- `(R-WalkPlain)` also leaves plain a walk whose mover sits under another parameter that
+  EVERY CALL shows apart from the walked one (`Parser::param_pairs_shared_at_calls`,
+  `arguments_apart`): both arguments are variables of the caller that own their stores, or the
+  caller's own parameters shown apart by its calls (a fixpoint).  Never shown apart: an
+  argument with no place, one whose type holds a stored reference, a function taken as a value
+  or named by no call, and a function a unit built without its callers exports
+  (`callable_from_outside`: the standard library, a `pub` function under a `loft.toml`).
+  `LOFT_NO_WALK_APART_CALLS=1` registers such a walk as before.
+- A field read from a struct-enum value whose variant the place does not name is typed over every
+  variant with a field at that position; a candidate the place's later steps rule out (no
+  element, no field there), a walked candidate that is no vector and a moved one that is a
+  scalar are not the place's type.  A walk's source places name one vector, so its type is one
+  every name gives.
+- The decline reason `move` is split by where the movers sit: `move_body`, `move_callee`,
+  `move_param` and their mixes, `move_param_apart_by_type` (under the switch),
+  `move_param_type_unknown`, `move_cursor`.
+
 ### A `??` is its reader's: inline the statement's, bound the local's; a null answer is handed no placeholder
 
 - An owned record `??` subject that no binding receives (the value is formatted, passed, or

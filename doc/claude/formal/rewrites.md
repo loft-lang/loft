@@ -8710,7 +8710,13 @@ suspend (`yield`), call an opaque function value (`CallRef`), move elements of t
 (inline or through any direct/monomorphised/forward-declared callee, `@FR-F-Order`), or grow an
 enclosing vector of holders (`holders[0].items`).  When none of those is reachable after pass 2,
 the plain counter step answers identically with zero frame-slot or runtime overhead, leaving
-`(R-Header)`, `(R-ForwardWalk)` and `(R-Base)` untouched.  Switch `LOFT_NO_WALK_PLAIN=1`
+`(R-Header)`, `(R-ForwardWalk)` and `(R-Base)` untouched.  A move rooted at ANOTHER parameter
+is a move of the walked vector only where the two may be one store (`(F-ParamHeap)`): not where
+the moved place's declared type is apart from the walked vector's (`LOFT_NO_WALK_APART=1`), and
+not where every call that can reach the function hands the two parameters stores that are
+apart (`LOFT_NO_WALK_APART_CALLS=1`; a function taken as a value, one no call names, and one
+a unit built without its callers exports — a library's `pub` function, the standard library —
+are never shown so).  Switch `LOFT_NO_WALK_PLAIN=1`
 registers every vector and slice walk (`both-backend` switch A/B); guard
 `loft-suite/rules/rewrites/R-WalkPlain/a-walk-no-move-can-reach-keeps-its-plain-step.loft`.
 Sites: `Parser::register_moved_vector_walks` in `src/parser/walk_position.rs`,

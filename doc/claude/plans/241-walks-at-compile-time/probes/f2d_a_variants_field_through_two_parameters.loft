@@ -1,0 +1,33 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1 probe — a field of a struct-enum value, walked and moved through two parameters (README.md § Phases).
+// One value handed to both parameters.  `same` walks the variant's `kids` while a callee removes from the other parameter's `kids`: one vector, so the walk stays followed by the table (a plain step gives `1 2 4`).  `other` walks `kids` while the callee removes from `tags`, a vector of another type: nothing reaches the walk.  Guards @FR-I-Position and @FR-R-WalkPlain.
+// Hand-computed: `same` stands on 2 when 1 is removed and goes on with 3; `other` loses its one tag.
+// EXPECT: 1 2 3 4 | 2 3 4 / 1 2 3 4 | 1 2 3 4 0
+enum Item { Leaf { v: integer }, Group { kids: vector<integer>, tags: vector<text> } }
+fn drop_kid(b: Item) { match b { Group { kids, tags } => { if len(tags) >= 0 { kids.remove(0); } }, _ => {} } }
+fn drop_tag(b: Item) { match b { Group { kids, tags } => { if len(kids) >= 0 { tags.remove(0); } }, _ => {} } }
+fn same(a: Item, b: Item) -> text {
+  out = "";
+  match a { Group { kids, tags } => { for n in kids { if n == 2 and len(tags) >= 0 { drop_kid(b); } out += "{n} "; } }, _ => {} }
+  out
+}
+fn other(a: Item, b: Item) -> text {
+  out = "";
+  match a { Group { kids, tags } => { for n in kids { if n == 2 and len(tags) >= 0 { drop_tag(b); } out += "{n} "; } }, _ => {} }
+  out
+}
+fn show(i: Item) -> text {
+  r = "";
+  match i { Group { kids, tags } => { for n in kids { if r != "" { r += " "; } r += "{n}"; } if len(tags) < 0 { r += "?"; } }, _ => {} }
+  r
+}
+fn count_tags(i: Item) -> integer { match i { Group { kids, tags } => if len(kids) >= 0 { len(tags) } else { 0 }, _ => 0 } }
+fn main() {
+  x = Group { kids: [1, 2, 3, 4], tags: ["p"] };
+  r1 = same(x, x);
+  s1 = show(x);
+  y = Group { kids: [1, 2, 3, 4], tags: ["p"] };
+  r2 = other(y, y);
+  println("{r1}| {s1} / {r2}| {show(y)} {count_tags(y)}");
+}

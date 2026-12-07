@@ -1,0 +1,34 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1 probe — the walked place reads an element of a variant's field, where another variant holds a scalar in that field's position (README.md § Phases).
+// `rows[0].kids` is reached through `Group`'s first field; `Leaf` and `Mark` hold an integer and a text there, which have no element, so they are not the place's type.  One value handed to both parameters.  `same` walks `rows[0].kids` while a callee removes from it through the other parameter: the walk stays followed by the table (a plain step gives `1 2 4`).  `other` walks it while the callee removes from `rows[0].tags`, a vector of another type: nothing reaches the walk.  Guards @FR-I-Position and @FR-R-WalkPlain.
+// Hand-computed: `same` stands on 2 when 1 is removed and goes on with 3; `other` loses its one tag.
+// EXPECT: 1 2 3 4 | 2 3 4 / 1 2 3 4 | 1 2 3 4 0
+struct Row { kids: vector<integer>, tags: vector<text> }
+enum Item { Leaf { v: integer }, Mark { name: text }, Group { rows: vector<Row> } }
+fn drop_kid(b: Item) { match b { Group { rows } => { rows[0].kids.remove(0); }, _ => {} } }
+fn drop_tag(b: Item) { match b { Group { rows } => { rows[0].tags.remove(0); }, _ => {} } }
+fn same(a: Item, b: Item) -> text {
+  out = "";
+  match a { Group { rows } => { for n in rows[0].kids { if n == 2 { drop_kid(b); } out += "{n} "; } }, _ => {} }
+  out
+}
+fn other(a: Item, b: Item) -> text {
+  out = "";
+  match a { Group { rows } => { for n in rows[0].kids { if n == 2 { drop_tag(b); } out += "{n} "; } }, _ => {} }
+  out
+}
+fn show(i: Item) -> text {
+  r = "";
+  match i { Group { rows } => { for n in rows[0].kids { if r != "" { r += " "; } r += "{n}"; } }, _ => {} }
+  r
+}
+fn count_tags(i: Item) -> integer { match i { Group { rows } => len(rows[0].tags), _ => 0 } }
+fn main() {
+  x = Group { rows: [Row { kids: [1, 2, 3, 4], tags: ["p"] }] };
+  r1 = same(x, x);
+  s1 = show(x);
+  y = Group { rows: [Row { kids: [1, 2, 3, 4], tags: ["p"] }] };
+  r2 = other(y, y);
+  println("{r1}| {s1} / {r2}| {show(y)} {count_tags(y)}");
+}

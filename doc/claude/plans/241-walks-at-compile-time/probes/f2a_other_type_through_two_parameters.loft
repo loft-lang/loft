@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 P1 probe — a move through another parameter that cannot reach the walk, by type (README.md § Phases).
+// One record handed to both parameters: the body walks `a.nums` and removes from `b.names`.  A vector of text is not a vector of integers and holds none, so nothing reaches the walk and its step is the plain one.  Guards @FR-R-WalkPlain and @FR-I-Position: every number once.
+// Hand-computed: 1+2+3+4 = 10; one name removed, `q` left.
+// EXPECT: 10 1 2 3 4 | q
+struct Box { nums: vector<integer>, names: vector<text> }
+fn g(a: Box, b: Box) -> text {
+  s = 0; out = "";
+  for n in a.nums { if n == 2 { b.names.remove(0); } s += n; out += "{n} "; }
+  "{s} {out}"
+}
+fn main() {
+  x = Box { nums: [1, 2, 3, 4], names: ["p", "q"] };
+  r = g(x, x);
+  rest = "";
+  for t in x.names { rest += t; }
+  println("{r}| {rest}");
+}
