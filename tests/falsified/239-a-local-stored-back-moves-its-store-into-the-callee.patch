@@ -1,0 +1,13 @@
+diff --git a/src/bind_lowering.rs b/src/bind_lowering.rs
+index 33440eed4c..a35c26eb69 100644
+--- a/src/bind_lowering.rs
++++ b/src/bind_lowering.rs
+@@ -1067,7 +1067,7 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
+     // @PLN239 P4 S4 — the call MOVES `v` in (`variants`): the callee owns the store `v` held
+     // and frees it on every exit that does not answer it, so this assignment displaces nothing.
+     let moved_in = moves_in(data, d_nr, function, value, v, owned_ref);
+-    let free = if null_reset_of_temp || moved_in {
++    let free = if null_reset_of_temp {
+         DisplacedFree::None
+     } else if owned_ref && (rhs_reads_v || rhs_is_new_record || nullable_local || reads_view) {
+         DisplacedFree::Stash

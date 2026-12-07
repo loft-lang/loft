@@ -1,0 +1,13 @@
+diff --git a/src/scopes/backings.rs b/src/scopes/backings.rs
+index 8291286837..e7ad359b31 100644
+--- a/src/scopes/backings.rs
++++ b/src/scopes/backings.rs
+@@ -79,7 +79,7 @@ pub(super) fn producer_owned_vectors(
+     backings: &HashMap<u16, Vec<u16>>,
+ ) -> HashMap<u16, Vec<u16>> {
+     let mut out: HashMap<u16, Vec<u16>> = HashMap::default();
+-    if std::env::var_os("LOFT_NO_PRODUCER_OWNED").is_some() {
++    if true || std::env::var_os("LOFT_NO_PRODUCER_OWNED").is_some() {
+         return out;
+     }
+     let null_test = [data.def_nr("OpRefIsNull"), data.def_nr("OpConvBoolFromRef")];

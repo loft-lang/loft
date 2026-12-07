@@ -5954,6 +5954,17 @@ impl Definition {
         }
     }
 
+    /// `@PLN239` P4 S4 — the parameters this MOVED variant (`<key>@mv<mask>`) owns, as an
+    /// attribute mask; 0 for every other definition.  Read off the name, which every image of
+    /// the program carries, so a writer run over a decoded image decides as the cold run did.
+    #[must_use]
+    pub fn moved_params(&self) -> u64 {
+        self.name
+            .rsplit_once("@mv")
+            .and_then(|(_, m)| m.parse::<u64>().ok())
+            .unwrap_or(0)
+    }
+
     /// Is this a STORE instance of a function (`<key>@st<mask>`, @PLN167 C3)?  Never a function
     /// value: it is reached only through the call or dispatch arm that names the function it
     /// copies, so a candidate walk over function values must pass it by.

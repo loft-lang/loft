@@ -1224,7 +1224,14 @@ impl Parser {
         let mut i = 0;
         while i < ops.len() {
             self.rotate_retbufs_in(&mut ops[i], in_loop, partners);
-            if in_loop && let Some((target, buf)) = self.self_feeding_call(&ops[i]) {
+            // `@FR-O-Owner` — a vector whose elements have a drop cascade is not rotated: its
+            // rebind takes the buffer aside before the call (`Scopes::producer_owned_rebind`,
+            // or the identity form `vector_call_rebind`), so the callee mints and never clears
+            // the value it reads, and the buffer names the one value its local holds.
+            if in_loop
+                && let Some((target, buf)) = self.self_feeding_call(&ops[i])
+                && !self.drops_elements(target)
+            {
                 let partner = if let Some((_, p)) = partners.iter().find(|(b, _)| *b == buf) {
                     *p
                 } else {
@@ -1242,6 +1249,13 @@ impl Parser {
             }
             i += 1;
         }
+    }
+
+    /// Is `v` a vector whose elements own a droppable (`OpDrop` on the element type or a member
+    /// of it)?  Asked of the TYPE: the cascade functions are synthesized after the parse.
+    fn drops_elements(&self, v: u16) -> bool {
+        let tp = self.vars.tp(v).base();
+        matches!(tp, Type::Vector(..)) && self.data.type_owns_droppable_anywhere(tp)
     }
 
     /// Is `stmt` an assignment whose value is a user call that both writes into

@@ -70,6 +70,11 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   plain or guarded — reads as the store handed on: on the path the move ran the owner is null
   and the closure holds the store, on the others the owner is its only name.
 - **Copy** — a deep copy into a new store.
+- **Moved in** — a moved variant's moved parameter (`f@mv<mask>`, `variants`): the caller handed
+  its store over, so in the variant it is a store of the frame's own, made at entry, ended on
+  every exit that does not answer it, and an answer that is fresh to the caller.  At the call
+  the argument's stores end for the caller under every name that held it; the heap graphs read
+  the same, and a stashed free of such a store is a re-free.
 - **Foreign** — a parameter's store, a constant or a global: held here, never ended here.
   A free of a foreign store is a fault.
 
@@ -815,6 +820,15 @@ on one path together: [STORE_GRAPHS.md](STORE_GRAPHS.md).
     **MISS** (wrong-free): the records run in the scope pass, before `compile`'s value-record
     pass makes the tuple.  Owed: a record of the value-record lowering (the local holds no
     store), or the records' run moved after the passes that change what a local holds.
+  - *A droppable vector's identity rebind* (`tests/scripts/239-a-droppable-vector-rebind-…`,
+    cure switch `LOFT_NO_PRODUCER_OWNED=1`).  Two defects:
+    - `z0`, one value dropped twice.  Read only under `LOFT_RECORDS_HOOK_TWICE=1`, which is
+      opt-in: `dropped_must` means "hooked on every path where live", and a loop join leaves a
+      store only maybe live, so 92 correct programs read as two drops.  Owed: a path-sensitive
+      hook state.
+    - `c1`, a leak.  Read as CLEAN.  On pass two the null buffer makes a new store; the records
+      file it under the call site's role, joined with pass one's freed store, and the identity
+      test that skips it reads as may.  Owed: an answer tied to the buffer's null state.
   - *`Optional(Unknown)` in the pass-1 view mark* (`reads_a_record_local`, `@FR-O-Borrow-Final`)
     — the cure follows the self-host porter's report; no program here fails without it.  Owed:
     the porter's failing shape as a suite cell, then its checker reading.

@@ -90,7 +90,7 @@ LAYERS: list[tuple[str, list[str]]] = [
         "loop_kernel_rewrite",
         "ownership_cfg", "par_facts", "parser", "place_result", "rebind_place", "same_read",
         "scope_check", "scopes", "single_use", "slice_into", "spent", "store_records",
-        "tail_frame", "typedef", "use_analysis",
+        "tail_frame", "typedef", "use_analysis", "variants",
     ]),
     ("opt", [
         "ctor_literal", "exp_pow", "leaf_inline", "lib_ids", "native_gate", "opt", "self_replace",

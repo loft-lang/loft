@@ -141,6 +141,30 @@ impl Scopes<'_> {
         };
         let new_backing = literal_backing_of(rhs, function, data);
         let mut out = Vec::new();
+        // `@FR-O-Owner` — a literal rebind of a producer-owned local displaces whatever one of
+        // its call buffers held too; each releases through itself (`producer_owned_rebind`).
+        if new_backing.is_some()
+            && let Some(bufs) = self.producer_owned.get(ov)
+            && let Type::Vector(elem, _) = function.tp(v).base()
+        {
+            let nr = data.drop_cascade_nr(data.collection_def_nr(elem));
+            for &b in bufs {
+                let b = *self.var_mapping.get(&b).unwrap_or(&b);
+                if !self.var_scope.contains_key(&b) {
+                    continue;
+                }
+                out.push(v_if(
+                    Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(b)]),
+                    Value::Call(nr, vec![Value::Var(b)]),
+                    Value::Null,
+                ));
+                out.push(call("OpFreeRef", b, data));
+                out.push(v_set(
+                    b,
+                    Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new()),
+                ));
+            }
+        }
         for &b in candidates {
             if Some(b) == new_backing || !self.var_scope.contains_key(&b) {
                 continue;
@@ -179,6 +203,9 @@ impl Scopes<'_> {
             return None;
         };
         let v = *self.var_mapping.get(ov).unwrap_or(ov);
+        if let Some(bufs) = self.producer_owned.get(ov).cloned() {
+            return self.producer_owned_rebind(v, rhs, &bufs, function, data);
+        }
         let Type::Vector(elem, _) = function.tp(v).base().clone() else {
             return None;
         };
@@ -255,6 +282,74 @@ impl Scopes<'_> {
         }
         post.push(call("OpFreeRef", tmp, data));
         post.push(v_set(tmp, sentinel()));
+        Some((pre, post))
+    }
+
+    /// `@FR-H-Drop`, the reassignment clause, for a local whose producers own its values
+    /// ([`super::backings::producer_owned_vectors`]): `v = f(…, b)` with `b` one of its call
+    /// buffers.  `@FR-O-Owner` holds by construction: one producer names the value, every other
+    /// holds the sentinel, so the release is by NAME and asks nothing at run time.
+    ///
+    /// Before the call `b` is taken aside and set to the sentinel: it holds the value displaced
+    /// here when this site bound it last, and the sentinel otherwise, and a sentinel buffer
+    /// makes the callee mint, so the value `f` reads is never the one it clears.  After the
+    /// call `b` is pointed at the new value (its record, which the binding names — on the
+    /// interpreter a filled buffer can still name the empty record it held) by a raw slot write, then the taken
+    /// value and every other buffer of `v` are released through their own cascade and set to
+    /// the sentinel.  The literal backings are released by [`Self::vector_rebind_release`].
+    /// A first bind displaces nothing; it only points `b` at the value.
+    fn producer_owned_rebind(
+        &mut self,
+        v: u16,
+        rhs: &Value,
+        bufs: &[u16],
+        function: &mut Function,
+        data: &Data,
+    ) -> Option<(Vec<Value>, Vec<Value>)> {
+        let b = call_buffer_of(rhs, function)?;
+        let b = *self.var_mapping.get(&b).unwrap_or(&b);
+        let Type::Vector(elem, _) = function.tp(v).base().clone() else {
+            return None;
+        };
+        let nr = data.drop_cascade_nr(data.collection_def_nr(&elem));
+        // A RAW slot write (`OpPutRef`), never a `Set`: an assignment to an owning reference
+        // releases the store the variable held first, on the interpreter, and that store is
+        // the value being pointed at.
+        let put = |dst: u16, src: u16| {
+            Value::Call(
+                data.def_nr("OpPutRef"),
+                vec![Value::Var(dst), Value::Var(src)],
+            )
+        };
+        let sentinel = || Value::Call(data.def_nr("OpNullRefSentinel"), Vec::new());
+        let release = |x: u16| {
+            vec![
+                v_if(
+                    Value::Call(data.def_nr("OpConvBoolFromRef"), vec![Value::Var(x)]),
+                    Value::Call(nr, vec![Value::Var(x)]),
+                    Value::Null,
+                ),
+                call("OpFreeRef", x, data),
+                v_set(x, sentinel()),
+            ]
+        };
+        if !self.var_scope.contains_key(&v) {
+            return Some((Vec::new(), vec![put(b, v)]));
+        }
+        let tp = function.tp(v).base().without_deps();
+        self.lift_counter += 1;
+        let tmp = function.add_temp_var(&format!("__vdisp_{}", self.lift_counter), &tp);
+        self.var_scope.insert(tmp, self.scope);
+        self.var_order.push(tmp);
+        let pre = vec![v_set(tmp, sentinel()), put(tmp, b), v_set(b, sentinel())];
+        let mut post = vec![put(b, v)];
+        post.extend(release(tmp));
+        for &o in bufs {
+            let o = *self.var_mapping.get(&o).unwrap_or(&o);
+            if o != b && self.var_scope.contains_key(&o) {
+                post.extend(release(o));
+            }
+        }
         Some((pre, post))
     }
 
@@ -677,6 +772,7 @@ pub(super) fn drop_hook(function: &Function, v: u16, data: &Data) -> Option<Valu
         // buffer nobody bound handed its value somewhere that releases it (a field, an
         // argument), and cascading over the buffer as well releases twice — measured on
         // `b.v = mkv()`, which doubles on `--native` where the field's place IS the buffer.
+        Type::Vector(_, _) if function.is_self_dropping_buffer(v) => v,
         Type::Vector(_, _) => delivered_binding(function, v)?,
         _ => v,
     };

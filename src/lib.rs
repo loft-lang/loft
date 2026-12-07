@@ -389,6 +389,7 @@ pub mod twins;
 pub mod use_analysis;
 pub mod value_record;
 mod variables;
+pub mod variants;
 pub mod vec_copy;
 pub mod vector;
 pub mod wrapper_inline;

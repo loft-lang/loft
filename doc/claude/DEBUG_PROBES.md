@@ -77,6 +77,13 @@ naming `/tmp/loft_native_*.rs` on `--native` for as long as both existed (loft#1
 while a green oracle sat over it.  A field in the harness's own result struct reads like
 coverage and is not.
 
+
+**A switch is read by presence, so an empty value turns it on.**  `keys::env_set` asks whether
+the variable exists, not what it holds: `LOFT_NO_X= prog` and `env LOFT_NO_X= …` switch the
+cure OFF exactly as `LOFT_NO_X=1` does.  A matrix that writes its "on" column as
+`LOFT_NO_X=$off` with `off` empty runs both columns with the cure off and reports the two
+agreeing.  Leave the variable out for the "on" cell (`${off:+LOFT_NO_X=1}`), and prove the
+column can fail: one cell the cure changes must read differently in the two columns.
 **A fourth door: a cell that does not USE its value does not compile the code that
 would have faulted.**  The three above are about which channel a cell reads.  This one is
 about whether the faulting code is ever emitted at all — and it can turn one defect into

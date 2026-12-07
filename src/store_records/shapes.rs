@@ -581,6 +581,20 @@ impl Shapes {
         Shapes::Set([g].into())
     }
 
+    /// A moved variant's parameter `p` (`Run::own_moved_params`): its node is a store this
+    /// frame owns, made at `site`, not the caller's.
+    pub(super) fn own_param(&mut self, p: u16, site: u32) {
+        if let Shapes::Set(gs) = self {
+            *self = Self::from_graphs(std::mem::take(gs).into_iter().map(|mut g| {
+                if let Tgt::Node(n) = g.get(p) {
+                    g.nodes[n as usize].param = u16::MAX;
+                    g.nodes[n as usize].site = site;
+                }
+                g
+            }));
+        }
+    }
+
     pub(super) fn active(&self) -> bool {
         !matches!(self, Shapes::Off)
     }
@@ -1269,6 +1283,18 @@ impl Run<'_> {
                 _ if summary.is_some() => {}
                 _ => return vec![Tgt::Unknown],
             }
+            // A moved variant is handed the store of each argument its mask names
+            // (`Run::own_moved_params`): the callee releases it or answers it as a store of its
+            // own, so for this frame it is gone, as the records read it (`call.rs`).
+            let moved = run.data.def(d).moved_params();
+            for i in 0..args.len().min(64) {
+                if moved & (1 << i) != 0
+                    && let Tgt::Node(n) = arg(run, g, i as u16)
+                    && g.nodes[n as usize].param == u16::MAX
+                {
+                    g.nodes[n as usize].freed = FREED;
+                }
+            }
             let mut alts = match summary {
                 Some(super::Summary::Fresh) => vec![run.mint(g, site)],
                 Some(super::Summary::Arg(i)) => vec![arg(run, g, i)],
@@ -1351,6 +1377,15 @@ impl Run<'_> {
                 ) =>
             {
                 self.operand(g, v)
+            }
+            // `OpPlaceRecord(host, tp)` builds the record inside the host's store, so it names
+            // that store (`State::placed`); a null host makes a fresh root, which the call's own
+            // mint (`bind_target`'s `call_fresh`) answers, and an unknown one stays unknown.
+            Value::Call(op, args) if self.op_name(*op) == "OpPlaceRecord" => {
+                match args.first().map(|host| self.operand(g, host)) {
+                    Some(placed @ Tgt::Node(_)) => placed,
+                    _ => Tgt::Unknown,
+                }
             }
             _ => Tgt::Unknown,
         }
