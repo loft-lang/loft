@@ -521,6 +521,9 @@ pub(crate) struct WriteBack {
 
 /// The state of [`collect_views_to_materialise`]'s in-order walk.
 pub(super) struct ViewWalk<'a> {
+    /// `@C193` — set while [`Self::disturb_via_calls`] shakes the places of a callee that hands
+    /// them to a function value it cannot see into; it words the refusal ([`Disturbance::opaque`]).
+    call_opaque: bool,
     function: &'a Function,
     data: &'a Data,
     /// One frame per open block: the views the block OWNS, and the container each one views.
@@ -823,6 +826,7 @@ impl ViewWalk<'_> {
             })
             .collect();
         ViewWalk {
+            call_opaque: false,
             function,
             data,
             open: vec![seeds.to_vec()],
@@ -1719,8 +1723,16 @@ impl ViewWalk<'_> {
         let Some(disturbed) = self.disturbed else {
             return;
         };
-        let mut hits: Vec<(ParamPlace, ContainerAt, ViewCause, Option<u32>, Option<u32>)> =
-            Vec::new();
+        // The place, where it sits, the cause, a whole write's span, the callee, and whether the
+        // callee hands the place to a function value it cannot see into.
+        let mut hits: Vec<(
+            ParamPlace,
+            ContainerAt,
+            ViewCause,
+            Option<u32>,
+            Option<u32>,
+            bool,
+        )> = Vec::new();
         let data = self.data;
         stmt.walk(&mut |v| match v {
             Value::Call(d, args) => {
@@ -1735,7 +1747,7 @@ impl ViewWalk<'_> {
                         continue;
                     };
                     let (place, at) = compose_param_at(base, base_at, inner, pd.at);
-                    hits.push((place, at, pd.cause, pd.span, Some(*d)));
+                    hits.push((place, at, pd.cause, pd.span, Some(*d), pd.opaque));
                 }
             }
             Value::CallRef(fv, args) => {
@@ -1757,7 +1769,7 @@ impl ViewWalk<'_> {
                             continue;
                         };
                         let (place, at) = compose_param_at(base, base_at, inner, pd.at);
-                        hits.push((place, at, pd.cause, pd.span, Some(d)));
+                        hits.push((place, at, pd.cause, pd.span, Some(d), pd.opaque));
                     }
                 } else if let Type::Function(params, ..) = self.function.tp(*fv).peel_link().base()
                 {
@@ -1766,7 +1778,7 @@ impl ViewWalk<'_> {
                             && let Some(arg) = args.get(i)
                             && let Some((place, at)) = call_arg_at(arg, data)
                         {
-                            hits.push((place, at, ViewCause::Reshaped, None, None));
+                            hits.push((place, at, ViewCause::Reshaped, None, None, false));
                         }
                     }
                 }
@@ -1793,14 +1805,16 @@ impl ViewWalk<'_> {
         } else {
             Vec::new()
         };
-        for (place, at, cause, span, callee) in hits {
+        for (place, at, cause, span, callee, opaque) in hits {
             let places = match span {
                 Some(_) => self.overwritten_slots(place, span),
                 None => vec![place],
             };
+            self.call_opaque = opaque;
             for place in places {
                 self.shake_plain_places(place, at, cause, callee);
             }
+            self.call_opaque = false;
         }
         self.release_followed(kept);
     }
@@ -2555,6 +2569,7 @@ impl ViewWalk<'_> {
             container,
             replaced: false,
             rebuilt_part: false,
+            opaque: false,
             provisional: self.loop_edge,
         }
     }
@@ -3095,6 +3110,7 @@ impl ViewWalk<'_> {
                     && via.is_none()
                     && self.rebound == Some(container),
                 rebuilt_part: cause == ViewCause::Reassigned && min_depth > 0,
+                opaque: self.call_opaque && via.is_some(),
                 provisional: self.loop_edge,
             };
             record_cause(&mut self.shaken, view, d);
