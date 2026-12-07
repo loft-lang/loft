@@ -74,6 +74,13 @@ same split is `bench/portal/rule_phases.tsv`, which `make rewrite-census` keeps
 `make decline-census ARGS="--functions <prog.loft> [name …]"`
 ([REWRITE_REASONS.md](REWRITE_REASONS.md) § The per-function listing).
 
+**`LOFT_WALK_LOUD=1|<file>`** names every walk the compiler leaves on the walk table, as it
+decides so: `reason<TAB>file:line<TAB>function<TAB>loop variable`, with the reasons of
+`(R-WalkPlain)`'s census.  `1` prints each line on standard error; a path appends each line to
+that file, which collects the walks of every process of a test run.  A program served from a
+cache is not compiled and names nothing; the switch is in every cache key, so a first run with
+it compiles.
+
 **`LOFT_OP_NGRAMS=<file>`** (with `LOFT_OP_CENSUS`) counts the runs of two to four operators
 that execute one after the other within a function, keeping only runs whose control operators
 come last — the statically adjacent ones, which a superinstruction can fuse.

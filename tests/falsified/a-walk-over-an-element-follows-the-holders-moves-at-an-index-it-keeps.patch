@@ -1,0 +1,13 @@
+diff --git a/src/parser/walk_follow.rs b/src/parser/walk_follow.rs
+index 2becf7c40a..f5da6b6521 100644
+--- a/src/parser/walk_follow.rs
++++ b/src/parser/walk_follow.rs
+@@ -205,7 +205,7 @@ impl Parser {
+             stay: Some(gone),
+         };
+         for stmt in body {
+-            self.follow_in(stmt, &w);
++            let _ = (&stmt, &w);
+         }
+         Some(())
+     }

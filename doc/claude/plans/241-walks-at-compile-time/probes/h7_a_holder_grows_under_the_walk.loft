@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 case for the reason `holder` — the walked vector is an element of another vector,
+// and that outer vector grows while the walk runs, so the element may move to new storage.
+// Guards @FR-I-Position: the walk goes on over the same elements, wherever its vector now is.
+// Hand-computed: the walk over vv[0] stands on 2 when a second vector is appended to vv; vv[0]
+// keeps 1 2 3, so the walk gives 1 2 3.  vv then holds two vectors.
+// EXPECT: 1 2 3 | 2
+fn main() {
+  vv = [[1, 2, 3]];
+  out = "";
+  for n in vv[0] {
+    if n == 2 { vv += [[9, 9, 9, 9, 9, 9, 9, 9]]; }
+    out += "{n} ";
+  }
+  println("{out}| {len(vv)}");
+}

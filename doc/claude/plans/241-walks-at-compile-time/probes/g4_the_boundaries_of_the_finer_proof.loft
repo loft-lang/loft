@@ -1,0 +1,73 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 F2 finer proof, its boundaries (finishing.md § F2).  Each walking function is called
+// once.  `elem_fields` gets two fields of one element of a vector of records: they part at a
+// field, so the walk keeps its plain step.  The rest stay on the table: `two_elems` gets two
+// elements of one vector (two indices may be one), `variant_fields` two fields of one
+// struct-enum variant (variants' fields lie over one another), `nested_choice` a choice whose
+// last arm holds the walked vector, `field_or_whole` a choice of another field or the whole
+// record.  Guards @FR-R-WalkPlain and @FR-I-Position: every walk gives every element once.
+// Census: `move_param` for every function but `elem_fields`.
+// Hand-computed: each walk stands on 2 when its mover removes the first element of the other
+// argument.  A: the other field loses 7.  B: rs[1] loses 7.  C: the variant's b loses 7.
+// D: k is 3, so the last arm, the walked vector, loses 1 before the place: 3 is not skipped.
+// E: the whole record's a loses 1, which is the walked vector.
+// EXPECT: A 1 2 3 4 | [8,9]
+// EXPECT: B 1 2 3 4 | [8,9]
+// EXPECT: C 1 2 3 4 | [8,9]
+// EXPECT: D 1 2 3 4 | [2,3,4]
+// EXPECT: E 1 2 3 4 | [2,3,4]
+struct Bag { items: vector<integer> }
+struct Two { a: Bag, b: Bag }
+enum Shape {
+  Dot { x: integer },
+  Pair { a: vector<integer>, b: vector<integer> }
+}
+fn elem_fields(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { c.items.remove(0); } out += "{n} "; }
+  out
+}
+fn two_elems(walked: vector<integer>, c: vector<integer>) -> text {
+  out = "";
+  for n in walked { if n == 2 { c.remove(0); } out += "{n} "; }
+  out
+}
+fn variant_fields(walked: vector<integer>, c: vector<integer>) -> text {
+  out = "";
+  for n in walked { if n == 2 { c.remove(0); } out += "{n} "; }
+  out
+}
+fn nested_choice(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { c.items.remove(0); } out += "{n} "; }
+  out
+}
+fn field_or_whole(walked: vector<integer>, c: Two) -> text {
+  out = "";
+  for n in walked { if n == 2 { c.a.items.remove(0); } out += "{n} "; }
+  out
+}
+fn fresh() -> Two { Two { a: Bag { items: [1, 2, 3, 4] }, b: Bag { items: [7, 8, 9] } } }
+fn main() {
+  rs = [fresh(), fresh()];
+  ra = elem_fields(rs[0].a.items, rs[0].b);
+  println("A {ra}| {rs[0].b.items}");
+  vv = [[1, 2, 3, 4], [7, 8, 9]];
+  rb = two_elems(vv[0], vv[1]);
+  println("B {rb}| {vv[1]}");
+  sh = [Pair { a: [1, 2, 3, 4], b: [7, 8, 9] }];
+  rc = "";
+  match sh[0] {
+    Pair { a, b } => { rc = variant_fields(a, b); rc += "| {b}"; },
+    _ => {}
+  }
+  println("C {rc}");
+  t = fresh();
+  k = len(t.b.items);
+  rd = nested_choice(t.a.items, if k > 5 { t.b } else if k > 4 { t.b } else { t.a });
+  println("D {rd}| {t.a.items}");
+  u = fresh();
+  re = field_or_whole(u.a.items, if k > 5 { fresh() } else { u });
+  println("E {re}| {u.a.items}");
+}

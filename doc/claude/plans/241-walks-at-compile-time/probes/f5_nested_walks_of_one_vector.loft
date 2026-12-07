@@ -1,0 +1,21 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN241 F5 case — two walks of one vector, one inside the other, and a removal that both
+// must follow (README.md § Where the design can fail).  Guards @FR-I-Position: one move,
+// two places, each adjusted.
+// Hand-computed: the outer walk stands on 2 (index 1), the inner on 3 (index 2) when the
+// first element is removed.  Both places move down one: the inner goes on with 4, the outer
+// with 3.  v is then [2,3,4].
+// EXPECT: 11 12 13 14 | 21 22 23 24 | 32 33 34 | 42 43 44 | [2,3,4]
+fn main() {
+  v = [1, 2, 3, 4];
+  out = "";
+  for a in v {
+    for b in v {
+      if a == 2 && b == 3 { v.remove(0); }
+      out += "{a}{b} ";
+    }
+    out += "| ";
+  }
+  println("{out}{v}");
+}

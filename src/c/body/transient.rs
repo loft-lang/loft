@@ -766,11 +766,12 @@ fn write_twin(cx: &Cx, key: TrKey, name: &str) -> Result<(String, String, Option
         ("", "")
     };
     let push = crate::c::frame_push(cx, key.d);
+    let (walk_enter, walk_leave) = crate::c::walk_frame(&body);
     let wrapper = if rtype == "void" {
-        format!("{push}{mark}    {call};\n{back}    loft_frame_pop(cx);\n")
+        format!("{push}{mark}{walk_enter}    {call};\n{walk_leave}{back}    loft_frame_pop(cx);\n")
     } else {
         format!(
-            "{push}{mark}    {rtype} r = {call};\n{back}    loft_frame_pop(cx);\n    return r;\n"
+            "{push}{mark}{walk_enter}    {rtype} r = {call};\n{walk_leave}{back}    loft_frame_pop(cx);\n    return r;\n"
         )
     };
     let inner_sig = format!("static {rtype} {inner}({params})");
@@ -1134,6 +1135,7 @@ impl Cx<'_> {
             .map(|p| p.rsplit([' ', '*']).next().unwrap_or(""))
             .collect();
         let push = crate::c::frame_push(self, d);
+        let (walk_enter, walk_leave) = crate::c::walk_frame(&body);
         let (enter, leave) = match dv_root {
             Some(b) => {
                 let frame = super::var_name(self.data.def(d).variables().name(b), b);
@@ -1147,7 +1149,7 @@ impl Cx<'_> {
         let _ = writeln!(self.gen_decls.borrow_mut(), "{inner_sig};\n{sig};");
         let _ = write!(
             self.gen_bodies.borrow_mut(),
-            "\n{inner_sig} {{\n{body}}}\n\n{sig} {{\n{push}{enter}    {inner}({});\n{leave}    loft_frame_pop(cx);\n}}\n",
+            "\n{inner_sig} {{\n{body}}}\n\n{sig} {{\n{push}{walk_enter}{enter}    {inner}({});\n{leave}{walk_leave}    loft_frame_pop(cx);\n}}\n",
             call.join(", ")
         );
         Ok(())

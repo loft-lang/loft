@@ -45,14 +45,15 @@ calls can.
 Step a is built (`Parser::param_pairs_shared_at_calls`; the decline census,
 `LOFT_DECLINE_CENSUS_FN=<file>`, lists under `R-WalkPlain/apart-at-calls` each
 pair of parameters some call does not show apart, with the first reason found).  Over the
-programs of the sample that compile, 37 walks are held by a mover of the walked type or one
-that holds it:
+programs of the sample that compile, 38 walks are held by a mover of the walked type or one
+that holds it (37 before the census gave each walk its own site, 1135b816d6):
 
 | what counts as a store of its own | walks the calls would clear | left |
 |---|---|---|
-| a variable of the caller with no dependency (the measure as built) | 13 | 24 |
-| and a built value — a record or vector literal handed in directly (a trial, not built) | 22 | 15 |
-| and a call's result (a trial, not built) | 26 | 11 |
+| a variable of the caller with no dependency (the measure as built) | 13 | 25 |
+| and a call's result and a block (the trials, built: § The trials) | 20 | 18 |
+
+The trials were first estimated, out of 37 and before the library refusal, at 22 and 26.
 
 Why a pair is not shown apart, in `selfhost/front/cgen.loft` (1,910 pairs): the caller's own
 parameters are not shown apart, 900; an argument is a built value, 479; both arguments are
@@ -118,7 +119,17 @@ two arguments that are apart and `c4b` hands it one vector twice.  Before the re
 measure cleared `walk` in `c4a`; now it reports it not apart in both, and both programs
 answer as hand-computed on both backends, the library run from its own unit.
 
-**What it costs:** 13 of the 37 walks are still cleared (16 before); the three lost are in
+**When the refusal is what holds.**  In the package's own unit a `pub` function that the
+package never calls is refused already, because no call names it.  The refusal is the only
+thing that holds when the package calls the function itself with arguments that are apart:
+that unit then sees one call, apart, and a program's call that hands it one vector twice is
+not in view.  `tests/walk_apart_at_calls.rs` is that shape.  On a build without the refusal,
+`loft --interpret` answers `1 2 4` there, because it runs the package from its own unit.  The
+C backend answers right, and `loft --tests` builds no unit of a package of its own, so no
+suite cell reaches the case.  `c4b` alone (the package never calls `walk`) passes without the
+refusal.
+
+**What it costs:** 13 of the 38 walks are still cleared (16 before); the three lost are in
 two `pub` functions of files the sample's programs `use` from the `selfhost` package.  The
 two trial rows of the table above were taken before this refusal.
 
@@ -128,7 +139,81 @@ Since loft#2779 a change deeper than the bound is kept by its root, so the bound
 exactly a change is placed, never whether it is kept; `c4b` is that case (the library walks a
 parameter and its callee changes a field of the other).
 
-## Before step c
+## Step c — the rule, and what verifies it
+
+A walk the measure clears keeps its plain step (`param_move_reason` answers
+`move_param_apart_at_calls`, and `move_reason` registers it only under
+`LOFT_NO_WALK_APART_CALLS=1`).
+
+- **The sample:** registered walks 41 → 28, the 13 the measure reports, in 11 functions.
+  The 25 walks under `move_param` are the same 25 with the rule on and off, so the rule
+  clears nothing its measure does not report.  The five programs that abort in the compiler
+  abort either way and are not counted.
+- **The cells:** three suite cells under `rules/rewrites/R-WalkPlain/`, one per claim
+  (C1, C2, C3), on both backends.  On a build whose measure answers "apart" for every pair,
+  every case where the two arguments share answers `1 2 4` for `1 2 3 4` (the receipt patches
+  are in `tests/falsified/`).
+- **The library case:** `tests/walk_apart_at_calls.rs` (§ A library is built without its
+  callers).
+- **The suite:** green with the rule on, after the new test binary joined a subject.
+
+## The trials — a call's result and a block
+
+Two kinds of argument name no variable and were left unplaced; each is now rooted at a store.
+
+- **A call's result** delivered through a hidden return buffer lives in the place the caller
+  hands as that buffer (`result_buffer_root`): a new store, apart from every other argument.
+  A `-> &` callee returns a place and has no buffer, so its result stays unplaced.
+- **A block** is where the place it ends in is (`built_value_root`), when each base of that
+  place is a store the block opens (`OpDatabase`: a record or vector literal) or a variable
+  from outside it (the null check of `x!` ends in its operand).  A variable the block sets and
+  does not open is a temporary whose store no dependency may name: refused.  In the sample the
+  blocks are mostly `x!`, not literals; the census still labels a refused one "a built value".
+- A value that holds a stored reference stays refused by its root's type, as for a variable.
+
+**What verifies it.**  The cell
+`rules/rewrites/R-WalkPlain/a-fresh-value-handed-to-a-walking-function-is-apart.loft`:
+eleven calls, each its own walking function; the six apart are cleared and the five that share
+stay followed — a result or a built record holding a `reference<Bag>`, a block ending in the
+moved record, a block opening one store and ending in another, a `-> &` result.  Its patch
+roots a block at the first store it opens and reads no stored reference; three tests then
+answer `1 2 4` on both backends.  The sample: 26 → 19 registered walks.  The probes of @PLN236
+and this plan whose emitted C changes with the trials (143) answer the same with them on and
+off on both backends, and so do the 70 sample programs on the interpreter.  No cell reaches the
+refused temporary: it is the refusing direction, kept because no rule says such a temporary
+owns its store.
+
+## What holds the last 18, and what a twin would cost
+
+Measured 2026-12-07 with a throwaway print of every call's answer and of each shared pair's
+reason (removed again).  The 18 `move_param` walks sit in 13 functions of the `selfhost`
+package (`selfhost/loft.toml`), reached by five entry programs under `selfhost/`; no bench
+lane registers a walk.
+
+- **Where the chains end.**  Followed through the calls that hand a caller's own parameters
+  on, almost every shared pair ends at a `pub` function of the package: "callable from
+  outside the unit it is built in" (`range_guard`, `parallel_block`, `close_open`,
+  `tuple_def`, `stmt`, `loop_stmt`, …).  The rest end at "taken as a value" (the grammar of
+  `syntax.loft` names its rules as function values), "both arguments rooted at one variable"
+  (`char_walk_loop` 1,3, `walk`, `find`, `free_before_use`) and "no place" (a choice, an
+  operator's result, a built value).  The refusals are right: the package is built as a unit
+  of its own (`native-auto/`) and serves every program.
+- **A twin would reach almost all of them.**  Every walk function has a pair that some call
+  shows apart, directly or through a caller whose pair is shown apart; only three pairs have
+  no such call (`call` 2,3 in one program, `char_walk_loop` 1,3, `range_guard` 2,3).
+- **But a twin per call is not enough.**  The calls shown apart mostly rest on the caller's
+  own parameters, so the twin must be carried down the chain: a twin of every function
+  between an apart call and the walk.  In `compare/scoped.loft` that is 310 (function, pair)
+  contexts in 167 functions; in `front/cgen.loft` 282 in 139 — the statement recursion of
+  the C writer (`stmt` → `stmt_kind` → `ops_stmt` → `stmts_upto`) twinned whole.  The `pub`
+  originals keep the followed walk for callers outside the unit, so the count of registered
+  walks would not drop; only the twinned calls would run plain.
+- **The ratchet.**  The rewrite census (`scripts/rewrite_census.py`, every PR) already holds
+  the benches at zero registered walks: on a fixed body a walk is admitted or registered, and
+  a lost admission fails.  The 19 are outside that body, and one selfhost program takes about
+  a minute to census on the release binary.
+
+## What the rule asks first
 
 - A `Deeper` mover gives `move_param_type_unknown` in a small program, which is asked before
   the calls: the calls proof needs no type, so the rule asks it first.

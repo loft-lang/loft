@@ -5798,6 +5798,26 @@ fn strip_safepoints(body: &str) -> String {
     out
 }
 
+/// The walk frame of a body that registers a walk (`loft_walk_begin`): the statements that
+/// enter it and leave it, or two empty strings for a body that registers none.  A walk's slot
+/// is owned by `cx->walk_depth` (`loft_rt.h`), and a `loft_walk_begin` frees a live slot of the
+/// same owner and site, the slot an earlier pass of the same loop left.  So every frame that
+/// registers a walk raises the depth: a callee whose walk took its caller's depth would free
+/// the caller's walk at its own begin when the two loops share a site number, and its
+/// `OpWalkEndFrame` would end the caller's walks too, and the caller's loop would stop
+/// early (`@FR-I-Position`).  Every wrapper that calls a body keeps it — [`framed`]'s and each
+/// twin's, beside [`frame_push`].
+pub(crate) fn walk_frame(body: &str) -> (&'static str, &'static str) {
+    if body.contains("loft_walk_begin(") {
+        (
+            "    uint32_t wm = ++cx->walk_depth;\n",
+            "    if (cx->nlive_walks) loft_walk_end_frame(cx, wm);\n    cx->walk_depth--;\n",
+        )
+    } else {
+        ("", "")
+    }
+}
+
 /// The statement that pushes the frame a call of loft function `d` keeps: the call chain a
 /// halt prints and, in a development build, the call-depth cap (`loft_frame_push`).  Every
 /// form a call of `d` can take keeps it — [`framed`]'s wrapper and each twin's (the work
@@ -5965,12 +5985,9 @@ fn framed(
             "    if (cx->nfnrefs != fm) loft_fnref_release(cx, fm);\n".to_string(),
         )
     };
-    if body.contains("loft_walk_begin(") {
-        push.push_str("    uint32_t wm = ++cx->walk_depth;\n");
-        release.push_str(
-            "    if (cx->nlive_walks) loft_walk_end_frame(cx, wm);\n    cx->walk_depth--;\n",
-        );
-    }
+    let (walk_enter, walk_leave) = walk_frame(body);
+    push.push_str(walk_enter);
+    release.push_str(walk_leave);
     if ret == CType::Void {
         format!(
             "{push}{dv_enter}    {call};\n{dv_leave}{release}    LOFT_HOLD_BACK(hm);\n    loft_frame_pop(cx);\n"

@@ -11,6 +11,7 @@
 //! Runs in [`Parser::after_pass2`], after [`Parser::isolate_replaced_walk_sources`], once every
 //! pass-2 body and monomorphised generic in the compilation unit exists (`@FR-F-Order`).
 
+use super::walk_holder::HolderScope;
 use super::walk_replace::{
     CAPTURE_SLOT_BIT, PlaceStep, ReplacePlace, collect_closure_builds, collect_fnref_targets,
     collect_local_links, push_unique, resolve_place_links,
@@ -103,11 +104,41 @@ struct FnWalkEnv<'a> {
     shared_at_calls: &'a HashMap<(u32, u16, u16), &'static str>,
     op_ids: WalkOpIds,
     walk_tp: Type,
+    /// The function's code before the rewrite: where the holder form finds each view's
+    /// definition (`walk_holder.rs`).
+    code: Value,
     next_site: u16,
     diagnostics: Vec<(crate::lexer::FileName, u32, String)>,
 }
 
 impl Parser {
+    /// The element type of the vector a stdlib cursor coroutine (`___cursor_vector`,
+    /// `___cursor_slice`) walks, read off its first argument; `None` for any other function.
+    fn cursor_elem_db_tp(&mut self, d_nr: u32, is_coroutine: bool, def_name: &str) -> Option<u16> {
+        let def = self.data.def(d_nr);
+        if !is_coroutine
+            || !(def_name.contains("___cursor_vector") || def_name.contains("___cursor_slice"))
+        {
+            return None;
+        }
+        let &v_arg = def.variables.arguments().first()?;
+        let Type::Vector(vtp, _) = def.variables.tp(v_arg).peel_link().base().clone() else {
+            return None;
+        };
+        let vec_tp = self.data.type_def_nr(&vtp);
+        Some(
+            self.data
+                .vector_element_type(&vtp, &mut self.database)
+                .unwrap_or_else(|| {
+                    if vec_tp == u32::MAX {
+                        u16::MAX
+                    } else {
+                        self.data.def(vec_tp).known_type()
+                    }
+                }),
+        )
+    }
+
     pub(crate) fn register_moved_vector_walks(&mut self) {
         let Some(op_ids) = WalkOpIds::lookup(&self.data) else {
             return;
@@ -149,26 +180,7 @@ impl Parser {
                 || file_str.contains("/default/")
                 || file_str.contains("\\default\\");
             let def_name = def.name().to_string();
-            let cursor_elem_db_tp = if is_coroutine
-                && (def_name.contains("___cursor_vector") || def_name.contains("___cursor_slice"))
-                && let Some(&v_arg) = def.variables.arguments().first()
-                && let Type::Vector(vtp, _) = def.variables.tp(v_arg).peel_link().base().clone()
-            {
-                let vec_tp = self.data.type_def_nr(&vtp);
-                Some(
-                    self.data
-                        .vector_element_type(&vtp, &mut self.database)
-                        .unwrap_or_else(|| {
-                            if vec_tp == u32::MAX {
-                                u16::MAX
-                            } else {
-                                self.data.def(vec_tp).known_type()
-                            }
-                        }),
-                )
-            } else {
-                None
-            };
+            let cursor_elem_db_tp = self.cursor_elem_db_tp(d_nr, is_coroutine, &def_name);
             let def = self.data.def(d_nr);
             let mut env = FnWalkEnv {
                 d_nr,
@@ -187,6 +199,7 @@ impl Parser {
                 shared_at_calls: &shared_at_calls,
                 op_ids,
                 walk_tp: walk_tp.clone(),
+                code: code_snapshot,
                 next_site: 1,
                 diagnostics: Vec::new(),
             };
@@ -278,9 +291,22 @@ impl Parser {
         aliases: &HashMap<u16, ReplacePlace>,
     ) -> Result<Vec<(u16, u16)>, &'static str> {
         let vars = &self.data.def(caller).variables;
+        // @PLN241 P1d — a choice is apart when each of its arms is.
+        for (choice, other, swap) in [(a, b, false), (b, a, true)] {
+            if let Some(arms) = choice_arms(choice) {
+                let mut rests_on = Vec::new();
+                for arm in &arms {
+                    let pair = if swap { (other, arm) } else { (arm, other) };
+                    rests_on.extend(self.arguments_apart(caller, pair, links, aliases)?);
+                }
+                return Ok(rests_on);
+            }
+        }
         let root = |v: &Value| {
             self.replace_place_of(v)
                 .map(|raw| resolve_full_place(&raw, links, aliases).root)
+                .or_else(|| self.result_buffer_root(v, links, aliases))
+                .or_else(|| self.built_value_root(caller, v, links, aliases))
         };
         let (Some(ra), Some(rb)) = (root(a), root(b)) else {
             let why = self.unplaced_argument(a, b);
@@ -294,9 +320,6 @@ impl Parser {
         let (Some(ba), Some(bb)) = (store_bases(vars, ra), store_bases(vars, rb)) else {
             return Err("dependencies too deep");
         };
-        if ba.iter().any(|v| bb.contains(v)) {
-            return Err("both arguments rooted at one variable");
-        }
         // A stored reference points into a store no dependency of its variable names.
         if ba
             .iter()
@@ -305,6 +328,14 @@ impl Parser {
             .any(|v| crate::data::type_holds_stored_ref(&self.data, vars.tp(*v)))
         {
             return Err("an argument holds a stored reference");
+        }
+        if ba.iter().any(|v| bb.contains(v)) {
+            // @PLN241 P1d — two places in one value are apart where they read different
+            // fields of one record: neither holds the other.
+            if self.places_part(vars, a, b, links, aliases) {
+                return Ok(Vec::new());
+            }
+            return Err("both arguments rooted at one variable");
         }
         let mut rests_on = Vec::new();
         for p in &ba {
@@ -318,6 +349,154 @@ impl Parser {
             }
         }
         Ok(rests_on)
+    }
+
+    /// @PLN241 P1d — do `a` and `b` name parts of one value that neither holds: rooted at one
+    /// variable, with steps alike up to a record whose two different fields they then read?
+    /// Each field is its own storage (a vector field its own record), so nothing moved under
+    /// one is under the other.  The record must be a plain struct: the fields of a
+    /// struct-enum's variants lie over one another, and a linked keyed group's members view
+    /// one record set (`@FR-Col-Group`), so either answers `false`, as do a place one of them
+    /// is a prefix of, an element read on both sides (two indices may be one), and any
+    /// argument without a place of its own.  `LOFT_NO_WALK_APART_PARTS=1` answers `false`.
+    fn places_part(
+        &self,
+        vars: &Function,
+        a: &Value,
+        b: &Value,
+        links: &HashMap<u16, ReplacePlace>,
+        aliases: &HashMap<u16, ReplacePlace>,
+    ) -> bool {
+        if crate::env_once!(std::env::var("LOFT_NO_WALK_APART_PARTS").is_ok_and(|v| v != "0")) {
+            return false;
+        }
+        // The places as the call writes them, when they share a root there: their record is
+        // typed through the variables the call names.  Otherwise through every alias.
+        let written = |v: &Value| {
+            self.replace_place_of(v)
+                .map(|raw| resolve_place_links(&raw, links))
+        };
+        let full = |v: &Value| {
+            self.replace_place_of(v)
+                .map(|raw| resolve_full_place(&raw, links, aliases))
+        };
+        let (pa, pb) = match (written(a), written(b)) {
+            (Some(x), Some(y)) if x.root == y.root => (x, y),
+            _ => match (full(a), full(b)) {
+                (Some(x), Some(y)) if x.root == y.root => (x, y),
+                _ => return false,
+            },
+        };
+        let k = pa
+            .steps
+            .iter()
+            .zip(&pb.steps)
+            .take_while(|(x, y)| x == y)
+            .count();
+        let (Some(sa), Some(sb)) = (pa.steps.get(k), pb.steps.get(k)) else {
+            return false;
+        };
+        if !matches!(sa, PlaceStep::Field { .. }) || !matches!(sb, PlaceStep::Field { .. }) {
+            return false;
+        }
+        let one = |s: &PlaceStep| ReplacePlace {
+            root: pa.root,
+            steps: vec![s.clone()],
+        };
+        if one(sa).replaces(&one(sb), &self.database) || one(sb).replaces(&one(sa), &self.database)
+        {
+            return false;
+        }
+        let record = ReplacePlace {
+            root: pa.root,
+            steps: pa.steps[..k].to_vec(),
+        };
+        self.place_types_in(vars, &record)
+            .is_some_and(|tps| !tps.is_empty() && tps.iter().all(|t| self.is_plain_struct(t)))
+    }
+
+    /// Is `t` a reference to a struct record: a `struct`, not an enum's variant?
+    fn is_plain_struct(&self, t: &Type) -> bool {
+        let mut t = t;
+        while let Type::RefVar(b) | Type::Rewritten(b) | Type::Optional(b) = t {
+            t = b;
+        }
+        let Type::Reference(d, _) = t else {
+            return false;
+        };
+        let d = *d;
+        matches!(self.data.def(d).def_type, DefType::Struct)
+            && matches!(
+                self.database
+                    .types
+                    .get(usize::from(self.data.def(d).known_type()))
+                    .map(|k| &k.parts),
+                Some(Parts::Struct(_))
+            )
+    }
+
+    /// @PLN241 P1a — where a call's result lives when the callee delivers it through a hidden
+    /// return buffer: the store of the place the caller hands as that buffer, so the result
+    /// is apart from everything that place is apart from.  A callee that returns a place
+    /// (`-> &`) has no buffer and answers `None`, as does an argument that is no call:
+    /// both stay unplaced, the refusing direction.  `LOFT_NO_WALK_APART_RESULT=1` answers
+    /// `None` for every call.
+    fn result_buffer_root(
+        &self,
+        v: &Value,
+        links: &HashMap<u16, ReplacePlace>,
+        aliases: &HashMap<u16, ReplacePlace>,
+    ) -> Option<u16> {
+        if crate::env_once!(std::env::var("LOFT_NO_WALK_APART_RESULT").is_ok_and(|v| v != "0")) {
+            return None;
+        }
+        let Value::Call(d, args) = v.unspan() else {
+            return None;
+        };
+        let at = self.data.def(*d).hidden_return_buffer_attr()?;
+        let raw = self.replace_place_of(args.get(at)?)?;
+        Some(resolve_full_place(&raw, links, aliases).root)
+    }
+
+    /// @PLN241 P1a — where a block's value lives: where the place it ends in is rooted, as
+    /// for that place handed alone.  A base of that place is either a store the block opens
+    /// (`OpDatabase` on a variable of the block: a built record or vector, new at this
+    /// argument, so no other argument is rooted at it) or a variable from outside the block
+    /// (the null check of `x!` ends in its operand's place).  A variable the block sets and
+    /// does not open is a temporary whose store no dependency may name, so the block answers
+    /// `None`, the refusing direction, as it does when it ends in no place.  What the value
+    /// holds that points elsewhere is a stored reference, which `arguments_apart` refuses by
+    /// the root's type.  `LOFT_NO_WALK_APART_BUILT=1` answers `None` for every block.
+    fn built_value_root(
+        &self,
+        caller: u32,
+        v: &Value,
+        links: &HashMap<u16, ReplacePlace>,
+        aliases: &HashMap<u16, ReplacePlace>,
+    ) -> Option<u16> {
+        if crate::env_once!(std::env::var("LOFT_NO_WALK_APART_BUILT").is_ok_and(|v| v != "0")) {
+            return None;
+        }
+        let Value::Block(b) = v.unspan() else {
+            return None;
+        };
+        let (tail, ops) = b.operators.split_last()?;
+        let raw = self.replace_place_of(tail)?;
+        let root = resolve_full_place(&raw, links, aliases).root;
+        let vars = &self.data.def(caller).variables;
+        let opened = |s: u16| {
+            ops.iter().any(|op| {
+                matches!(op.unspan(), Value::Call(d, a)
+                    if self.data.def(*d).name() == "OpDatabase"
+                        && matches!(a.first().map(Value::unspan), Some(Value::Var(x)) if *x == s))
+            })
+        };
+        let set_here = |s: u16| {
+            ops.iter()
+                .any(|op| op.any_node(&mut |n| matches!(n, Value::Set(x, _) if *x == s)))
+        };
+        let bases = store_bases(vars, root)?;
+        (!bases.is_empty() && bases.iter().all(|s| opened(*s) || !set_here(*s))).then_some(root)
     }
 
     /// @PLN241 P1a — may a call this compilation does not hold reach `d`?  The standard
@@ -464,9 +643,19 @@ impl Parser {
                 }
             }
         }
+        self.settle_shared_pairs(shared, &needs)
+    }
+
+    /// A pair whose calls rest on a caller's own pair (C2) is shared when that pair is; the
+    /// result goes to the decline census when one is asked for.
+    fn settle_shared_pairs(
+        &self,
+        mut shared: HashMap<(u32, u16, u16), &'static str>,
+        needs: &[((u32, u16, u16), (u32, u16, u16))],
+    ) -> HashMap<(u32, u16, u16), &'static str> {
         loop {
             let before = shared.len();
-            for (key, on) in &needs {
+            for (key, on) in needs {
                 if shared.contains_key(on) {
                     shared
                         .entry(*key)
@@ -479,7 +668,7 @@ impl Parser {
         }
         if crate::rewrite_census::declines_wanted() {
             for ((d, i, j), why) in &shared {
-                let site = format!("{i},{j}");
+                let site = format!("{i},{j}@{d}");
                 let name = self.data.def(*d).name();
                 crate::rewrite_census::declined_in("R-WalkPlain/apart-at-calls", name, &site, why);
             }
@@ -1011,7 +1200,8 @@ impl Parser {
                     *iter_var
                 }
             };
-            let decline_reason = self.walk_decline_reason(&ops[i], &kind, &src_places, env);
+            let decline_reason =
+                self.decline_or_plain_form(ops, &mut i, &kind, &src_places, env, fn_scope);
             let Some(why) = decline_reason else {
                 if !env.is_default_file {
                     let _in_body =
@@ -1023,13 +1213,17 @@ impl Parser {
             };
 
             if !env.is_default_file {
-                crate::rewrite_census::declined_in(
-                    "R-WalkPlain",
-                    env.def_name.as_str(),
+                // A site per walk: functions of one name in two files, and two loops of one
+                // variable name, are each counted (`n_call:a` was one site for several walks).
+                let at = format!(
+                    "{}@{}#{}",
                     self.vars.name(iter_var),
-                    why,
+                    env.decl_line,
+                    env.next_site
                 );
+                crate::rewrite_census::declined_in("R-WalkPlain", env.def_name.as_str(), &at, why);
             }
+            report_registered_walk(env, cur_line, self.vars.name(iter_var), why);
 
             let site = env.next_site;
             env.next_site = env.next_site.wrapping_add(1).max(1);
@@ -1148,9 +1342,64 @@ impl Parser {
         let mut out = Vec::new();
         if let Some(raw) = self.replace_place_of(vec_expr) {
             push_unique(&mut out, resolve_place_links(&raw, &env.links));
-            push_unique(&mut out, resolve_full_place(&raw, &env.links, &env.aliases));
+            let full = resolve_full_place(&raw, &env.links, &env.aliases);
+            // `@FR-I-Position` — a view local the alias map cannot place (a choice, a `??`
+            // default) is read where each value its one definition can give is: a move of
+            // any of those places moves what the walk reads.
+            if full.steps.is_empty()
+                && !self.vars.is_argument(full.root)
+                && !env.links.contains_key(&full.root)
+                && !env.aliases.contains_key(&full.root)
+                && let [def] = super::walk_holder::definitions(&env.code, full.root).as_slice()
+            {
+                let mut alts = Vec::new();
+                self.alternative_places(def, &mut alts, 0);
+                for p in alts {
+                    push_unique(&mut out, resolve_place_links(&p, &env.links));
+                    push_unique(&mut out, resolve_full_place(&p, &env.links, &env.aliases));
+                }
+            }
+            push_unique(&mut out, full);
         }
         out
+    }
+
+    /// The places the value of `e` can be: each arm of a choice, the value and the default of a
+    /// `??`, the operand of `x!`.  A literal or a null names no place.  A value of any other
+    /// shape adds what `replace_place_of` reads, or nothing where it reads none — the reading
+    /// the walk gave such a value before, a value of its own that no move reaches.
+    fn alternative_places(&self, e: &Value, out: &mut Vec<ReplacePlace>, depth: u8) {
+        if depth > 8 {
+            return;
+        }
+        match e.unspan() {
+            Value::Null => {}
+            Value::If(_, a, b) => {
+                self.alternative_places(a, out, depth + 1);
+                self.alternative_places(b, out, depth + 1);
+            }
+            Value::Block(bl) if bl.name == "Vector" => {}
+            Value::Block(bl)
+                if bl.name == "ncc"
+                    && let [Value::Set(t, x), last] = bl.operators.as_slice()
+                    && let Value::If(_, a, dflt) = last.unspan()
+                    && matches!(a.unspan(), Value::Var(v) if v == t) =>
+            {
+                self.alternative_places(x, out, depth + 1);
+                self.alternative_places(dflt, out, depth + 1);
+            }
+            // A block's value is its last operator: an arm `{ vv[1] }`.
+            Value::Block(bl) if bl.name != "ncr" && !bl.operators.is_empty() => {
+                if let Some(last) = bl.operators.last() {
+                    self.alternative_places(last, out, depth + 1);
+                }
+            }
+            _ => {
+                if let Some(p) = self.replace_place_of(e) {
+                    push_unique(out, p);
+                }
+            }
+        }
     }
 
     /// `@FR-I-Position` (`A8`) — check the loop body for any visible reorder (`sort`, `sort_by`,
@@ -1394,7 +1643,12 @@ impl Parser {
     /// leaves what the declarations say (a keyed lookup, an unknown layout), which every
     /// caller reads as "cannot tell".
     fn place_types(&self, p: &ReplacePlace) -> Option<Vec<Type>> {
-        let mut now = vec![self.vars.tp(p.root).clone()];
+        self.place_types_in(&self.vars, p)
+    }
+
+    /// [`Self::place_types`] for a place of the function whose variables are `vars`.
+    fn place_types_in(&self, vars: &Function, p: &ReplacePlace) -> Option<Vec<Type>> {
+        let mut now = vec![vars.tp(p.root).clone()];
         for step in &p.steps {
             let mut next = Vec::new();
             for t in now {
@@ -1604,12 +1858,208 @@ impl Parser {
         }
     }
 
+    /// Why the walk at `ops[*i]` keeps the table, or `None` when its plain step stays: no move
+    /// reaches it, or one of the forms below follows what does.  A form that answers `false`
+    /// leaves the loop untouched, so the reason it had registers the walk as before.  When the
+    /// form puts statements before the loop, `*i` moves past them.
+    fn decline_or_plain_form(
+        &mut self,
+        ops: &mut Vec<Value>,
+        i: &mut usize,
+        kind: &VecWalkKind,
+        src_places: &[ReplacePlace],
+        env: &FnWalkEnv<'_>,
+        fn_scope: u16,
+    ) -> Option<&'static str> {
+        let mut grown = Vec::new();
+        let decline_reason = self.walk_decline_reason(&ops[*i], kind, src_places, env, &mut grown);
+        // @PLN241 P1c — a walk that only a holder's growth reaches re-reads its vector
+        // from a root the growth does not move, and keeps its plain step
+        // (`walk_holder.rs`, `LOFT_NO_WALK_HOLDER=1` registers it as before).
+        let holder_form = decline_reason == Some("holder") && {
+            let vec_expr = match kind {
+                VecWalkKind::Whole { vec_expr, .. } | VecWalkKind::Slice { vec_expr, .. } => {
+                    vec_expr.clone()
+                }
+            };
+            let scope = HolderScope {
+                code: &env.code,
+                links: &env.links,
+                aliases: &env.aliases,
+                grown: &grown,
+            };
+            self.reread_holder_views(&mut ops[*i], &vec_expr, &scope)
+        };
+        // @PLN241 P1b step b — a walk whose every move is an insert or a removal its body
+        // makes by a name of the walked vector follows them beside each move, without the
+        // table (`walk_follow.rs`, `LOFT_NO_WALK_FIXUP=1` registers it as before).
+        let mut body_form = false;
+        if !holder_form
+            && decline_reason == Some("move_body")
+            && let VecWalkKind::Whole {
+                vec_expr,
+                iter_var,
+                rev,
+            } = kind
+            && let Some(names) =
+                self.followable_body_moves(&ops[*i], *iter_var, vec_expr, src_places, env)
+            && (grown.is_empty() || {
+                let scope = HolderScope {
+                    code: &env.code,
+                    links: &env.links,
+                    aliases: &env.aliases,
+                    grown: &grown,
+                };
+                self.reread_holder_views(&mut ops[*i], vec_expr, &scope)
+            })
+            && let Some(init) =
+                self.follow_moves_in_a_plain_walk(&mut ops[*i], *iter_var, &names, *rev, fn_scope)
+        {
+            for stmt in init {
+                ops.insert(*i, stmt);
+                *i += 1;
+            }
+            body_form = true;
+        }
+        // @PLN241 step 3 — a walk whose every move is an insert or a removal its body makes
+        // on the holder its vector is read from reads that vector at a holder index the
+        // moves keep (`walk_holder.rs`, `LOFT_NO_WALK_HOLDER_MOVES=1` registers it as before).
+        let mut holder_moves_form = false;
+        if !holder_form
+            && !body_form
+            && decline_reason == Some("move_body")
+            && let VecWalkKind::Whole {
+                vec_expr, iter_var, ..
+            } = kind
+            && let Some((h, hp)) = self.holder_moves_only(&ops[*i], *iter_var, src_places, env)
+        {
+            let mut held = grown.clone();
+            push_unique(&mut held, hp);
+            let scope = HolderScope {
+                code: &env.code,
+                links: &env.links,
+                aliases: &env.aliases,
+                grown: &held,
+            };
+            if let Some(init) =
+                self.follow_holder_moves(&mut ops[*i], vec_expr, &scope, h, *iter_var, fn_scope)
+            {
+                for stmt in init {
+                    ops.insert(*i, stmt);
+                    *i += 1;
+                }
+                holder_moves_form = true;
+            }
+        }
+        if holder_form || body_form || holder_moves_form {
+            None
+        } else {
+            decline_reason
+        }
+    }
+
+    /// @PLN241 step 3 — the holder a walk's every move is made on, with its place: each insert
+    /// or removal that reaches the walk names one variable `h` whose place lies strictly
+    /// above the walked vector, each insert is the right side of an assignment (the form the
+    /// fix-up rewrites), and nothing else moves or reorders what the walk reads.  `None` when
+    /// any move is of another shape — a move of the walked vector itself, through a callee, a
+    /// `#remove` of another walk, a `clear` — or the walk has no `iter next` header; those
+    /// keep the table, which follows any move.
+    fn holder_moves_only(
+        &self,
+        loop_node: &Value,
+        iter_var: u16,
+        src_places: &[ReplacePlace],
+        env: &FnWalkEnv<'_>,
+    ) -> Option<(u16, ReplacePlace)> {
+        let Value::Loop(lp) = loop_node.unspan() else {
+            return None;
+        };
+        if !lp.operators[0].any_node(&mut |n| matches!(n, Value::Block(b) if b.name == "iter next"))
+        {
+            return None;
+        }
+        let body = &lp.operators[1..];
+        if body
+            .iter()
+            .any(|s| s.any_node(&mut |n| is_whole_walk_last_expr(n, iter_var, env.op_ids)))
+        {
+            return None;
+        }
+        let insert = self.data.def_nr("OpInsertVector");
+        let remove = self.data.def_nr("OpRemoveVector");
+        let reaches = |arg: Option<&Value>| {
+            arg.and_then(|a| self.resolve_vec_place(a, &env.links, &env.aliases))
+                .is_none_or(|p| mp_affects_walk(&p, src_places, &self.database))
+        };
+        let mut ok = true;
+        let mut holders: Vec<u16> = Vec::new();
+        let mut inserts = 0usize;
+        let mut set_inserts = 0usize;
+        for stmt in body {
+            stmt.walk(&mut |n| match n {
+                Value::Set(_, rhs) => {
+                    if let Value::Call(d, args) = rhs.unspan()
+                        && *d == insert
+                        && reaches(args.first())
+                    {
+                        set_inserts += 1;
+                    }
+                }
+                Value::Call(d, args) => {
+                    let name = self.data.def(*d).name();
+                    if *d == env.op_ids.op_remove {
+                        let own = matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if *v == iter_var);
+                        if !own && reaches(args.get(1)) {
+                            ok = false;
+                        }
+                    } else if *d == insert || *d == remove {
+                        if reaches(args.first()) {
+                            match args.first().map(Value::unspan) {
+                                Some(Value::Var(h)) => push_unique(&mut holders, *h),
+                                _ => ok = false,
+                            }
+                            if *d == insert {
+                                inserts += 1;
+                            }
+                        }
+                    } else if matches!(
+                        name,
+                        "OpClearVector"
+                            | "OpClear"
+                            | "OpKeepRange"
+                            | "OpKeepVectorRange"
+                            | "OpPrependVector"
+                            | "OpHashRemove"
+                            | "OpClearKeyed"
+                            | "OpSetKeyed"
+                            | "OpSortVector"
+                            | "OpReverseVector"
+                    ) && reaches(args.first())
+                    {
+                        ok = false;
+                    }
+                }
+                _ => {}
+            });
+        }
+        let [h] = holders.as_slice() else {
+            return None;
+        };
+        if !ok || inserts != set_inserts {
+            return None;
+        }
+        let hp = self.resolve_vec_place(&Value::Var(*h), &env.links, &env.aliases)?;
+        is_strict_holder_prefix(&hp, src_places, &self.database).then_some((*h, hp))
+    }
+
     fn walk_decline_reason(
         &self,
         loop_node: &Value,
         kind: &VecWalkKind,
         src_places: &[ReplacePlace],
         env: &FnWalkEnv<'_>,
+        grown: &mut Vec<ReplacePlace>,
     ) -> Option<&'static str> {
         if crate::env_once!(std::env::var("LOFT_NO_WALK_PLAIN").is_ok_and(|v| v != "0")) {
             return Some("switch");
@@ -1656,6 +2106,10 @@ impl Parser {
                 .iter()
                 .any(|s| s.any_node(&mut |n| is_whole_walk_last_expr(n, iter_var, env.op_ids)));
 
+        // @PLN241 P1b — what a statement after which every path leaves the walk moves, the walk
+        // never steps over: its effects are read off the body without those statements.
+        let stepped_body = body_without_exits(body_stmts);
+        let body_stmts: &[Value] = stepped_body.as_deref().unwrap_or(body_stmts);
         let mut direct_reorders = Vec::new();
         let mut direct_moves = Vec::new();
         let mut direct_grows = Vec::new();
@@ -1692,15 +2146,17 @@ impl Parser {
             }
         }
 
+        // The holders that grow are named even where a move registers the walk: a walk that
+        // follows its moves without the table re-reads its vector past them as well.
+        for gp in direct_grows.iter().chain(call_grows.iter()) {
+            if is_strict_holder_prefix(gp, src_places, &self.database) {
+                push_unique(grown, gp.clone());
+            }
+        }
         if let Some(why) = self.move_reason(env, src_places, &direct_moves, &call_moves) {
             return Some(why);
         }
-
-        let holder_grown = direct_grows
-            .iter()
-            .chain(call_grows.iter())
-            .any(|gp| is_strict_holder_prefix(gp, src_places, &self.database));
-        if holder_grown {
+        if !grown.is_empty() {
             return Some("holder");
         }
 
@@ -1963,18 +2419,131 @@ impl Parser {
         env: &FnWalkEnv<'_>,
         fn_scope: u16,
     ) {
-        let movers = self.exprs_moving_the_walked_vector(&ops[1..], src_places, env);
+        let movers = self.exprs_moving_the_walked_vector(&ops[1..], src_places, vec_expr, env);
         self.follow_moves_before_the_element(ops, iter_var, vec_expr, movers, fn_scope);
+    }
+
+    /// @PLN241 P1b step b — the names of the walked vector the plain walk follows its moves
+    /// by, when every move in the loop's body that reaches the walk is an insert (the value
+    /// of a `Set`, as [`Parser::follow_moves_in_a_plain_walk`] rewrites it) or a removal by
+    /// one of those names.  `None` keeps the table: a move of another kind (`clear`,
+    /// `keep_range`, a keyed removal, another walk's `#remove`), a move of the holder or by a
+    /// name the body re-binds or hands on, and a body that reads `#last`, which the plain
+    /// step answers against an index the stay flag has not moved yet.
+    fn followable_body_moves(
+        &self,
+        loop_node: &Value,
+        iter_var: u16,
+        vec_expr: &Value,
+        src_places: &[ReplacePlace],
+        env: &FnWalkEnv<'_>,
+    ) -> Option<Vec<Value>> {
+        if crate::env_once!(std::env::var("LOFT_NO_WALK_FIXUP").is_ok_and(|v| v != "0")) {
+            return None;
+        }
+        let Value::Loop(lp) = loop_node.unspan() else {
+            return None;
+        };
+        let body = &lp.operators[1..];
+        if body
+            .iter()
+            .any(|s| s.any_node(&mut |n| is_whole_walk_last_expr(n, iter_var, env.op_ids)))
+        {
+            return None;
+        }
+        // The step the form rewrites must be there before anything is rewritten: a walk
+        // that falls back to the table is left as the parser wrote it.
+        let rev = has_rev_init_for(iter_var, &[], env.op_ids.len_vec)
+            || lp.operators[0]
+                .any_node(&mut |n| matches!(n, Value::Block(rb) if rb.name == "rev step"));
+        if !rev
+            && !super::walk_follow::has_forward_step(
+                &lp.operators[0],
+                iter_var,
+                self.data.def_nr("OpAddInt"),
+            )
+        {
+            return None;
+        }
+        let movers = self.exprs_moving_the_walked_vector(body, src_places, vec_expr, env);
+        let names = super::walk_follow::followable_names(body, movers, vec_expr, &self.data);
+        let insert = self.data.def_nr("OpInsertVector");
+        let remove = self.data.def_nr("OpRemoveVector");
+        let reaches = |arg: Option<&Value>| {
+            arg.and_then(|a| self.resolve_vec_place(a, &env.links, &env.aliases))
+                .is_none_or(|p| mp_affects_walk(&p, src_places, &self.database))
+        };
+        let mut ok = true;
+        let mut inserts = 0usize;
+        let mut set_inserts = 0usize;
+        for stmt in body {
+            stmt.walk(&mut |n| {
+                match n {
+                    Value::Set(_, rhs) => {
+                        if let Value::Call(d, args) = rhs.unspan()
+                            && *d == insert
+                            && reaches(args.first())
+                        {
+                            set_inserts += 1;
+                        }
+                    }
+                    Value::Call(d, args) => {
+                        let name = self.data.def(*d).name();
+                        if *d == env.op_ids.op_remove {
+                            let own = matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if *v == iter_var);
+                            if !own && reaches(args.get(1)) {
+                                ok = false;
+                            }
+                        } else if *d == insert || *d == remove {
+                            if reaches(args.first()) {
+                                if !super::walk_follow::names_walked(args.first(), &names) {
+                                    ok = false;
+                                }
+                                if *d == insert {
+                                    inserts += 1;
+                                }
+                            }
+                        } else if matches!(
+                            name,
+                            "OpClearVector"
+                                | "OpClear"
+                                | "OpKeepRange"
+                                | "OpKeepVectorRange"
+                                | "OpPrependVector"
+                                | "OpHashRemove"
+                                | "OpClearKeyed"
+                                | "OpSetKeyed"
+                                | "OpSortVector"
+                                | "OpReverseVector"
+                        ) && reaches(args.first())
+                        {
+                            ok = false;
+                        }
+                    }
+                    _ => {}
+                }
+            });
+        }
+        (ok && inserts == set_inserts && !names.is_empty()).then_some(names)
     }
 
     /// The expressions an insert or a removal in `body` names the walked vector by (`v`,
     /// `b.v`): its place, through the frame's links and aliases, is the walk's source
-    /// (`places_match_same_vec`, as the walk's registration decides it).  A vector built in
-    /// the frame from a literal resolves to the literal's place, not to the variable's.
+    /// (`places_match_same_vec`, as the walk's registration decides it), and the expression
+    /// is the walk's own ([`Parser::names_exactly`]).  A vector built in the frame from a
+    /// literal resolves to the literal's place, not to the variable's.
+    ///
+    /// `@FR-I-Position` — the place match alone answers which vector a move MAY be: it erases
+    /// an element's index (`vv[0]` and `vv[1]` are one place), and the alias map reads a
+    /// user's bind (`x = vv[1]`, a copy) as the place it was read from.  A fix-up written for
+    /// a move of another vector moves the walk off its element, so a move is followed only
+    /// where it names the walked vector itself; any other move that may reach the walk keeps
+    /// it registered, and the table follows it.
     fn exprs_moving_the_walked_vector(
         &self,
         body: &[Value],
         src_places: &[ReplacePlace],
+        vec_expr: &Value,
         env: &FnWalkEnv<'_>,
     ) -> Vec<Value> {
         let movers = [
@@ -1991,12 +2560,103 @@ impl Parser {
                     && self
                         .resolve_vec_place(vector, &env.links, &env.aliases)
                         .is_some_and(|p| places_match_same_vec(&p, src_places, &self.database))
+                    && self.names_exactly(vector, vec_expr, body, env)
                 {
                     out.push(vector.clone());
                 }
             });
         }
         out
+    }
+
+    /// Does `mover` name the vector `vec_expr` walks — the same chain of field and element
+    /// reads from the same root, at the same constant or the same unchanged variable index?
+    /// Both are read through the compiler's views (`_vector_N`, each with one definition),
+    /// `&` links and `x!`, never through a user's bind, which copies (`@C181`).  `false` for
+    /// any index of another shape: the move then counts as one that may reach the walk.
+    fn names_exactly(
+        &self,
+        mover: &Value,
+        vec_expr: &Value,
+        body: &[Value],
+        env: &FnWalkEnv<'_>,
+    ) -> bool {
+        let (Some(a), Some(b)) = (
+            self.walked_chain(mover, env, 0),
+            self.walked_chain(vec_expr, env, 0),
+        ) else {
+            return false;
+        };
+        if a != b {
+            return false;
+        }
+        let mut stable = true;
+        a.walk(&mut |n| {
+            if let Value::Var(v) = n
+                && body.iter().any(|s| {
+                    s.any_node(
+                        &mut |m| matches!(m, Value::Set(x, _) | Value::TuplePut(x, _, _) if x == v),
+                    )
+                })
+            {
+                stable = false;
+            }
+        });
+        stable
+    }
+
+    /// `e` as a chain of field and element reads, each view and link replaced by its one
+    /// definition; `None` where an index or a step is of another shape.
+    fn walked_chain(&self, e: &Value, env: &FnWalkEnv<'_>, depth: u8) -> Option<Value> {
+        if depth > 16 {
+            return None;
+        }
+        match e.unspan() {
+            Value::Int(_) => Some(e.unspan().clone()),
+            Value::Var(v) => {
+                let view = self.vars.name(*v).starts_with("_vector_") || env.links.contains_key(v);
+                if view
+                    && !self.vars.is_argument(*v)
+                    && let [def] = super::walk_holder::definitions(&env.code, *v).as_slice()
+                {
+                    return self.walked_chain(def, env, depth + 1);
+                }
+                Some(Value::Var(*v))
+            }
+            Value::Block(bl)
+                if bl.name == "ncr"
+                    && let [Value::Set(tmp, rhs), _, tail] = bl.operators.as_slice()
+                    && matches!(tail.unspan(), Value::Var(t) if t == tmp) =>
+            {
+                self.walked_chain(rhs, env, depth + 1)
+            }
+            Value::Call(d, args) if !args.is_empty() => {
+                let name = self.data.def(*d).name();
+                if matches!(name, "OpCreateStack" | "OpVarRef") {
+                    return self.walked_chain(&args[0], env, depth + 1);
+                }
+                if !matches!(
+                    name,
+                    "OpGetField"
+                        | "OpGetVector"
+                        | "OpGetVectorNullable"
+                        | "OpVectorRef"
+                        | "OpVectorRefNullable"
+                ) {
+                    return None;
+                }
+                let mut out = Vec::with_capacity(args.len());
+                out.push(self.walked_chain(&args[0], env, depth + 1)?);
+                for a in &args[1..] {
+                    match a.unspan() {
+                        Value::Int(_) | Value::Var(_) => out.push(a.unspan().clone()),
+                        _ => return None,
+                    }
+                }
+                Some(Value::Call(*d, out))
+            }
+            _ => None,
+        }
     }
 
     #[expect(
@@ -2213,6 +2873,71 @@ impl Parser {
     }
 }
 
+/// `LOFT_WALK_LOUD` — names every walk the compiler leaves on the walk table, at the moment it
+/// decides so (@PLN241: which programs still need the table, and why).  `1` prints the line on
+/// standard error; any other value is a file the line is appended to, so a test run whose many
+/// processes each compile programs collects every walk in one place.  The line is
+/// `reason<TAB>file:line<TAB>function<TAB>loop variable`; the reasons are those of the decline
+/// census (`walk_decline_reason`).  A program served from a cache is not compiled and names
+/// nothing, but the switch is in every cache key, so its first run with the switch compiles.
+fn report_registered_walk(env: &FnWalkEnv<'_>, line: u32, var: &str, why: &str) {
+    static LOUD: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    let Some(loud) = LOUD.get_or_init(|| {
+        std::env::var("LOFT_WALK_LOUD")
+            .ok()
+            .filter(|v| !v.is_empty() && v != "0")
+    }) else {
+        return;
+    };
+    let text = format!(
+        "{why}\t{}:{line}\t{}\t{var}\n",
+        env.file.as_str(),
+        env.def_name
+    );
+    if loud == "1" {
+        eprint!("loft: walk on the table: {text}");
+    } else if let Ok(mut f) = crate::file_access::open_append(loud.as_str()) {
+        // One `write` per line: appends from several processes do not interleave.
+        let _ = std::io::Write::write_all(&mut f, text.as_bytes());
+    }
+}
+
+/// @PLN241 P1d — the values a choice argument may be (`if c { t.b } else { t.c }`): each arm
+/// that is one expression, a nested choice opened in turn.  `None` for no choice, or for one
+/// with an arm that does more than give a value, which stays unplaced.
+/// `LOFT_NO_WALK_APART_CHOICE=1` answers `None`.
+fn choice_arms(v: &Value) -> Option<Vec<Value>> {
+    if crate::env_once!(std::env::var("LOFT_NO_WALK_APART_CHOICE").is_ok_and(|v| v != "0")) {
+        return None;
+    }
+    let Value::If(_, t, e) = v.unspan() else {
+        return None;
+    };
+    let mut out = Vec::new();
+    for arm in [t, e] {
+        let arm = match arm.unspan() {
+            Value::Block(bl) => {
+                let ops: Vec<&Value> = bl
+                    .operators
+                    .iter()
+                    .filter(|o| !matches!(o.unspan(), Value::Line(_)))
+                    .collect();
+                let [one] = ops.as_slice() else {
+                    return None;
+                };
+                (*one).clone()
+            }
+            other => other.clone(),
+        };
+        match choice_arms(&arm) {
+            Some(inner) => out.extend(inner),
+            None if matches!(arm.unspan(), Value::If(..)) => return None,
+            None => out.push(arm),
+        }
+    }
+    Some(out)
+}
+
 fn display_vec_name(vars: &Function, root: u16) -> &str {
     if vars.is_compiler_generated(root) {
         for u in 0..vars.count() {
@@ -2303,7 +3028,7 @@ fn collect_local_source_aliases(
         .collect()
 }
 
-fn resolve_full_place(
+pub(super) fn resolve_full_place(
     place: &ReplacePlace,
     links: &HashMap<u16, ReplacePlace>,
     aliases: &HashMap<u16, ReplacePlace>,
@@ -2911,4 +3636,80 @@ fn inject_vec_stage_before_yield(
             inject_vec_stage_before_yield(child, op_stage, live_vec, walk_var, elem_db_tp);
         }),
     }
+}
+
+/// @PLN241 P1b, `@FR-R-WalkPlain` — the walk's body with every statement after which each path
+/// leaves the walk taken out (`None` where there is none), for reading what can reach its next
+/// step.  Such a statement runs, and then the function returns before the walk steps again, so
+/// a move it makes reaches no step: `v.remove(i); return;`, or `return []` written into the
+/// return buffer the walk reads.  A statement that holds a `break` or `continue` is never taken
+/// out whole, since it may jump back to the next step; its blocks are read instead.
+/// `LOFT_NO_WALK_EXIT=1` reads the whole body.
+fn body_without_exits(body: &[Value]) -> Option<Vec<Value>> {
+    if crate::env_once!(std::env::var("LOFT_NO_WALK_EXIT").is_ok_and(|v| v != "0")) {
+        return None;
+    }
+    let mut out = body.to_vec();
+    strip_exits(&mut out).then_some(out)
+}
+
+/// Take out each statement of `ops` that every path after it leaves by `return`, and look
+/// inside the others.  Answers whether anything was taken out.
+fn strip_exits(ops: &mut [Value]) -> bool {
+    let mut changed = false;
+    for k in 0..ops.len() {
+        if !has_jump(&ops[k]) && seq_leaves(&ops[k + 1..]) {
+            ops[k] = Value::Null;
+            changed = true;
+        } else {
+            changed |= strip_exits_in(&mut ops[k]);
+        }
+    }
+    changed
+}
+
+/// The statement sequences under `v`: a block's, an inlined block's, a loop body's.  Every
+/// sequence is read with nothing assumed after it, so a statement inside one is taken out only
+/// where its own sequence returns after it — whatever the enclosing statement does next.
+fn strip_exits_in(v: &mut Value) -> bool {
+    let mut changed = false;
+    match v.unspan_mut() {
+        Value::Block(b) | Value::Loop(b) => changed |= strip_exits(&mut b.operators),
+        Value::Insert(ops) => changed |= strip_exits(ops),
+        other => other.for_each_child_mut(&mut |c| changed |= strip_exits_in(c)),
+    }
+    changed
+}
+
+/// Every path through `ops`, run in order, reaches a `return` before any `break` or `continue`.
+/// The fallback answers no: a statement this does not read as leaving (a loop, a call, an
+/// expression) may finish normally, and a jump before the return may reach the next step.
+fn seq_leaves(ops: &[Value]) -> bool {
+    for s in ops {
+        if always_leaves(s) {
+            return true;
+        }
+        if has_jump(s) {
+            return false;
+        }
+    }
+    false
+}
+
+/// `v` returns on every path: a `return`, a block whose statements do, an `if` whose two
+/// branches do.  Anything else may finish normally, so it answers no.
+fn always_leaves(v: &Value) -> bool {
+    match v.unspan() {
+        Value::Return(_) => true,
+        Value::Block(b) => seq_leaves(&b.operators),
+        Value::Insert(ops) => seq_leaves(ops),
+        Value::If(c, t, e) => !has_jump(c) && always_leaves(t) && always_leaves(e),
+        _ => false,
+    }
+}
+
+/// `v` holds a `break` or `continue` anywhere, in an inner loop too: read as one that may jump
+/// to the walk's next step, the refusing direction.
+fn has_jump(v: &Value) -> bool {
+    v.any_node(&mut |n| matches!(n, Value::Break(_) | Value::Continue(_)))
 }
