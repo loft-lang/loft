@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// a named field built from TWO levels of the base (a rotation): each field reads the base as it was.
+// EXPECT: 1,2,3,4,5,6,7, 2 4
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn ino(t: Tree?) -> text { if t == null { "" } else { "{ino(t.left)}{t.key},{ino(t.right)}" } }
+fn mk() -> Tree { Tree { key: 4, left: Tree { key: 2, left: Tree { key: 1 }, right: Tree { key: 3 } }, right: Tree { key: 6, left: Tree { key: 5 }, right: Tree { key: 7 } } } }
+fn rot(t: Tree) -> Tree { l = t.left; if l == null { t } else { Tree { right: Tree { left: l.right, ..t }, ..l } } }
+fn main() {
+  t = mk();
+  t = rot(t);
+  r = t.right;
+  rk = if r == null { -1 } else { r.key };
+  println("{ino(t)} {t.key} {rk}");
+}

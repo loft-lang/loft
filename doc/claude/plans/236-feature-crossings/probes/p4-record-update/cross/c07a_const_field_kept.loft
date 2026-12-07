@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// a struct with a `const` field, updated WITHOUT naming it: the copy carries it.
+// EXPECT: 5 9 a
+struct Id { const id: integer, n: integer, t: text }
+fn main() {
+  a = Id { id: 5, n: 1, t: "a" };
+  b = Id { n: 9, ..a };
+  println("{b.id} {b.n} {b.t}");
+}

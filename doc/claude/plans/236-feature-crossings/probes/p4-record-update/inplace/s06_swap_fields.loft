@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// second form by hand — two named fields that each read the other's old value.
+// EXPECT: 2 1 2 1
+struct P { x: integer, y: integer, z: integer }
+fn flip(p: P) -> P { P { x: p.y, y: p.x, ..p } }
+fn flip_ip(p: &P) { ox = p.x; oy = p.y; p.x = oy; p.y = ox; }
+fn main() {
+  a = P { x: 1, y: 2, z: 3 };
+  b = P { x: 1, y: 2, z: 3 };
+  a = flip(a); flip_ip(b);
+  println("{a.x} {a.y} {b.x} {b.y}");
+}

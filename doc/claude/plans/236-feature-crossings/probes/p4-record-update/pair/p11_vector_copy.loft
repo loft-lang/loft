@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// a plain bind of the whole VECTOR, then one element updated from itself.
+// EXPECT: 8 0
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn main() {
+  v = [Unit { hp: 7, name: "elf", items: [1] }, Unit { hp: 8, name: "orc", items: [1, 2] }];
+  w = v;
+  v[1] = Unit { hp: 0, ..v[1] };
+  println("{w[1].hp} {v[1].hp}");
+}

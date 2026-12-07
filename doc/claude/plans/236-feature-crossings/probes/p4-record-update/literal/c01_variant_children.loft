@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a full literal that READS the record it is assigned to (p4-record-update.md § The literal that reads its target).
+// the two children of a variant exchanged through the names its pattern bound.
+// EXPECT: ((2+3)+1)
+enum Ex { Num { v: integer }, Add { l: Ex, r: Ex } }
+fn sh(e: Ex) -> text { match e { Num { v } => "{v}", Add { l, r } => "({sh(l)}+{sh(r)})" } }
+fn main() {
+  e: Ex = Add { l: Num { v: 1 }, r: Add { l: Num { v: 2 }, r: Num { v: 3 } } };
+  if e is Add { l, r } { e = Add { l: r, r: l }; }
+  println("{sh(e)}");
+}

@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// the LOOP VARIABLE updated from itself, the named field a constant: today the ELEMENT is written.  What a whole write to a view means is open (P4-Q1): read as a rebind the answer is `7 8 elf orc`, and `view/view_matrix.py` holds every form.
+// EXPECT: 0 0 elf orc
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn main() {
+  v = [Unit { hp: 7, name: "elf", items: [1] }, Unit { hp: 8, name: "orc", items: [1, 2] }];
+  for e in v { e = Unit { hp: 0, ..e }; }
+  println("{v[0].hp} {v[1].hp} {v[0].name} {v[1].name}");
+}

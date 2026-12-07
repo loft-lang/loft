@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// the update names a text and a collection field: the bind made before keeps its own text and vector.
+// EXPECT: 2 orc 1 new 2
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn main() {
+  v = [Unit { hp: 7, name: "elf", items: [1] }, Unit { hp: 8, name: "orc", items: [1, 2] }];
+  e = v[1];
+  v[1] = Unit { items: [9], name: "new", ..v[1] };
+  println("{len(e.items)} {e.name} {len(v[1].items)} {v[1].name} {e.items[1]}");
+}

@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// a loop that keeps the previous state by a plain bind, then updates the state from itself.
+// EXPECT: 3 3
+struct State { tick: integer, log: vector<integer> }
+fn main() {
+  s = State { tick: 0, log: [] };
+  sum = 0;
+  for _i in 0..3 {
+    prev = s;
+    s = State { tick: s.tick + 1, ..s };
+    sum += prev.tick;
+  }
+  println("{sum} {s.tick}");
+}

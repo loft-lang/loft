@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// second form by hand — one exit answers the PARAMETER itself, the other an update of it.
+// EXPECT: 1 1
+struct State { tick: integer, log: vector<integer> }
+fn idle(s: State, c: boolean) -> State { if c { s } else { State { tick: s.tick + 1, ..s } } }
+fn idle_ip(s: &State, c: boolean) { if !c { s.tick += 1; } }
+fn main() {
+  a = State { tick: 0, log: [5] };
+  b = State { tick: 0, log: [5] };
+  a = idle(a, true); a = idle(a, false);
+  idle_ip(b, true); idle_ip(b, false);
+  println("{a.tick} {b.tick}");
+}

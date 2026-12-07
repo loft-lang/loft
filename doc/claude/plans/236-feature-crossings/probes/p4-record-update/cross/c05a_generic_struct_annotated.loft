@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// a GENERIC struct updated, the result's instance named on the binding.
+// EXPECT: 2 1 9 3 z y
+struct Pair<T> { a: T, b: T, n: integer }
+fn main() {
+  p = Pair { a: 1, b: 2, n: 3 };
+  q: Pair<integer> = Pair { b: 9, ..p };
+  pt = Pair { a: "x", b: "y", n: 1 };
+  qt: Pair<text> = Pair { a: "z", ..pt };
+  println("{p.b} {q.a} {q.b} {q.n} {qt.a} {qt.b}");
+}

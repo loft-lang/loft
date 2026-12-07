@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// Run: loft --lib libs <probe>   (the library found through --lib)
+// a `pub` struct with a PRIVATE field, updated from outside naming only `pub` fields: the copy carries the private field.
+// EXPECT: 9 42 3
+use updlib::*;
+fn main() {
+  c = mk(3);
+  d = Card { rank: 9, ..c };
+  println("{d.rank} {peek(d)} {c.rank}");
+}

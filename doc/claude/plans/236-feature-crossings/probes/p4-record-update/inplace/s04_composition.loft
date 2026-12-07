@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// second form by hand — a reducer that is two reducers, one inside the other.
+// EXPECT: 2 3 1 2 3 1
+struct State { tick: integer, log: vector<integer> }
+fn app(v: vector<integer>, x: integer) -> vector<integer> { r = v; r += [x]; r }
+fn logit(s: State) -> State { State { log: app(s.log, s.tick), ..s } }
+fn tick(s: State) -> State { State { tick: s.tick + 1, ..s } }
+fn both(s: State) -> State { tick(logit(s)) }
+fn both_ip(s: &State) { s.log += [s.tick]; s.tick += 1; }
+fn main() {
+  a = State { tick: 0, log: [5] };
+  b = State { tick: 0, log: [5] };
+  for _i in 0..2 { a = both(a); both_ip(b); }
+  println("{a.tick} {len(a.log)} {a.log[2]} {b.tick} {len(b.log)} {b.log[2]}");
+}

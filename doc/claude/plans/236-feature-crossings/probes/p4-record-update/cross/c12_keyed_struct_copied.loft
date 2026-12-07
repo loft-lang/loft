@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// a struct that HOLDS a keyed collection, updated: the result has its own collection.
+// EXPECT: x1|y2 1 2
+struct E { key: text, value: integer }
+struct T { data: hash<E[key]>, n: integer }
+fn keys(t: T) -> text { r = ""; for row in t.data { if r != "" { r += " "; } r += "{row.key}{row.value}"; } r }
+fn none() -> E { E { key: "-", value: 0 } }
+fn main() {
+  t = T { data: [], n: 1 };
+  t.data += [E { key: "x", value: 1 }];
+  t2 = T { n: 2, ..t };
+  t2.data += [E { key: "y", value: 2 }];
+  t2.data["x"] = null;
+  println("{keys(t)}|{keys(t2)} {t.n} {t2.n}");
+}

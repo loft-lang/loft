@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a full literal that READS the record it is assigned to (p4-record-update.md § The literal that reads its target).
+// control: the same literal assigned to a NEW name; the record it reads keeps its value.
+// EXPECT: (((.5.)6(.7.))4((.1.)2(.3.))) (((.1.)2(.3.))4((.5.)6(.7.)))
+struct Tree { key: integer, left: Tree?, right: Tree? }
+fn show(t: Tree?) -> text { if t == null { "." } else { "({show(t.left)}{t.key}{show(t.right)})" } }
+fn mk() -> Tree { Tree { key: 4, left: Tree { key: 2, left: Tree { key: 1 }, right: Tree { key: 3 } }, right: Tree { key: 6, left: Tree { key: 5 }, right: Tree { key: 7 } } } }
+fn main() { a = mk(); b = Tree { key: a.key, left: a.right, right: a.left }; println("{show(b)} {show(a)}"); }

@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// a method that answers an update of `self`, stored back.
+// EXPECT: 10 orc 3
+struct Unit { hp: integer, name: text, items: vector<integer> }
+fn healed(self: Unit) -> Unit { Unit { hp: 10, ..self } }
+fn main() {
+  u = Unit { hp: 7, name: "orc", items: [1, 2, 3] };
+  u = u.healed();
+  println("{u.hp} {u.name} {len(u.items)}");
+}

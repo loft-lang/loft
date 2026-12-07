@@ -1,0 +1,8 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — a full literal that READS the record it is assigned to (p4-record-update.md § The literal that reads its target).
+// two struct fields stored IN the record, scalars only, exchanged.
+// EXPECT: 3 4 1 2
+struct In { n: integer, m: integer }
+struct O { a: In, b: In }
+fn main() { o = O { a: In { n: 1, m: 2 }, b: In { n: 3, m: 4 } }; o = O { a: o.b, b: o.a }; println("{o.a.n} {o.a.m} {o.b.n} {o.b.m}"); }

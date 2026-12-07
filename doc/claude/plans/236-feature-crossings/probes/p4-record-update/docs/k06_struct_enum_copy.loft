@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @PLN236 P4 probe — the record update against the other families (p4-record-update.md § The crossing batch).
+// LOFT_DATA § Structs: a whole struct-enum is copied by naming the enum, `Ty { ..st.expect }`, and survives a change of the place.
+// EXPECT: A3a I
+enum Ty { Int, Arr { n: integer, name: text } }
+struct St { expect: Ty, k: integer }
+fn show(t: Ty) -> text { match t { Int => "I", Arr { n, name } => "A{n}{name}" } }
+fn main() {
+  st = St { expect: Arr { n: 3, name: "a" }, k: 1 };
+  saved = Ty { ..st.expect };
+  st.expect = Int;
+  println("{show(saved)} {show(st.expect)}");
+}
