@@ -503,11 +503,24 @@ impl FnWriter<'_> {
     }
 
     /// The `OpFreeRefIfDistinct(a, w)` pairs of two local variables in this generator's body, as
-    /// C field names: `a` is freed only where it does not name `w`'s store.
+    /// C field names: `a` is freed only where it does not name `w`'s store.  With them the
+    /// guards `opt::buffer_guards` removed because `a` names `w`'s store there
+    /// (`Function::buffer_answers`): the body never frees `a` by name, and a release that freed
+    /// it plainly freed `w`'s store twice.
     fn distinct_free_pairs(&self) -> Vec<(String, String)> {
         let data = self.cx.data;
         let if_distinct = data.def_nr("OpFreeRefIfDistinct");
-        let mut out: Vec<(String, String)> = Vec::new();
+        let mut out: Vec<(String, String)> = self
+            .vars
+            .buffer_answers()
+            .iter()
+            .map(|&(a, w)| {
+                (
+                    super::var_name(self.vars.name(a), a),
+                    super::var_name(self.vars.name(w), w),
+                )
+            })
+            .collect();
         data.def(self.d).code().walk(&mut |n| {
             if let Value::Call(op, args) = n
                 && *op == if_distinct
@@ -550,7 +563,9 @@ impl FnWriter<'_> {
         // (`OpFreeRefIfDistinct(p, __ref_1)`: `p` adopted the call's buffer) is released the
         // same way here, and before the witness, whose own release nulls its slot.  Freed
         // plainly, an abandoned frame released the one store both name twice (1586's
-        // `built1586` left after one value).  `LOFT_C_PLAIN_ABANDON_FREE=1` frees each plainly.
+        // `built1586` left after one value).  The same holds where `opt::buffer_guards` removed
+        // the guard because the local names the witness's store there: the body never frees it
+        // by name.  `LOFT_C_PLAIN_ABANDON_FREE=1` frees each plainly.
         let pairs = if crate::env_once!(std::env::var_os("LOFT_C_PLAIN_ABANDON_FREE").is_some()) {
             Vec::new()
         } else {
